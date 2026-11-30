@@ -5129,6 +5129,7 @@ const inject = [
 	"sessionQuery",
 	"credentials",
 	"connection",
+	"connection.authentication",
 	"webServer",
 	"worktrees",
 	"forgeSession"
