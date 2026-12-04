@@ -102,6 +102,9 @@ packages:
 overrides:
   '@types/react': 19.3.0
   '@types/react-dom': 19.3.0
+patchedDependencies:
+  dsh-client-hoist@0.1.0: patches/dsh-client-hoist@0.1.0.patch
+
 allowBuilds:
   '@prisma/engines': true
   dsh-supermesh: true
