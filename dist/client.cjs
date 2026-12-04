@@ -7364,6 +7364,39 @@ function Overview() {
 	} else t6 = $[13];
 	return t6;
 }
+// src/client/pages/setting/components/rank-by-name.ts
+function firstMatch(name, query) {
+	let first;
+	let from = 0;
+	for (const char of query) {
+		const index = name.indexOf(char, from);
+		if (index < 0) return void 0;
+		first ??= index;
+		from = index + 1;
+	}
+	return first;
+}
+/**
+* 按菜单查询过滤并排序名字：前缀命中在前，其次首个命中位置更靠前，最后保持来源顺序。
+* @param items - 按来源顺序排列的候选。
+* @param rawQuery - 输入框里的查询，按不区分大小写匹配；空查询原样返回。
+*/
+function rankByName(items, rawQuery) {
+	const query = rawQuery.toLowerCase();
+	if (query === "") return items;
+	const ranked = [];
+	items.forEach((item, index) => {
+		const start = firstMatch(item.name.toLowerCase(), query);
+		if (start !== void 0) ranked.push({
+			item,
+			prefix: start === 0,
+			start,
+			index
+		});
+	});
+	ranked.sort((left, right) => Number(right.prefix) - Number(left.prefix) || left.start - right.start || left.index - right.index);
+	return ranked.map((match) => match.item);
+}
 // src/client/pages/setting/components/model-select.tsx
 function orderModelProviders(groups) {
 	return [...groups].sort((left, right) => (left.id === "deepseek-account" ? 0 : left.id === "deepseek-official" ? 1 : 2) - (right.id === "deepseek-account" ? 0 : right.id === "deepseek-official" ? 1 : 2));
@@ -7406,7 +7439,7 @@ function ModelSelect({ catalog, value, pending, disabled = false, loading = fals
 	const showSearch = choices.length > 4;
 	const filteredGroups = (0, react.useMemo)(() => groups.map((group_1) => ({
 		...group_1,
-		models: (0, _deepseek_ai_dsh_client_ui_primitives.rankByName)(group_1.models, showSearch ? query.trim() : "")
+		models: rankByName(group_1.models, showSearch ? query.trim() : "")
 	})).filter((group_2) => group_2.models.length > 0), [
 		groups,
 		query,

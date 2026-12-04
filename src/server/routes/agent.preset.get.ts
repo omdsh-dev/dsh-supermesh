@@ -25,7 +25,7 @@ export default defineHandler(async (): Promise<AgentPresetCatalog> => {
   const defaultId = ctx.agentPresets.defaultId
   return {
     selected: workerPreset,
-    defaultId,
+    defaultId: defaultId ?? '',
     presets: list
       .filter(preset => session.isWorkerPresetAllowed(preset.id))
       .map(preset => ({

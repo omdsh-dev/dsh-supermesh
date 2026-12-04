@@ -2922,7 +2922,7 @@ var agent_preset_get_default = defineHandler(async () => {
 	const defaultId = ctx.agentPresets.defaultId;
 	return {
 		selected: workerPreset,
-		defaultId,
+		defaultId: defaultId ?? "",
 		presets: list.filter((preset) => session.isWorkerPresetAllowed(preset.id)).map((preset) => ({
 			id: preset.id,
 			isDefault: preset.id === defaultId,
@@ -3484,14 +3484,14 @@ const devops = defineService({
 	},
 	save(kind, patch) {
 		return channel.serialize(() => save(kind, patch)).then(async (view) => {
-			const { shell } = await import("./shell-BHjdugnb.js");
+			const { shell } = await import("./shell-Da5HTK00.js");
 			await shell.refresh();
 			return view;
 		});
 	},
 	removeCredentials(kind) {
 		return channel.serialize(() => removeCredentials(kind)).then(async (view) => {
-			const { shell } = await import("./shell-BHjdugnb.js");
+			const { shell } = await import("./shell-Da5HTK00.js");
 			await shell.refresh();
 			return view;
 		});
