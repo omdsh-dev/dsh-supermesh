@@ -44,6 +44,28 @@ export class Worker extends Model<DB, 'worker'> {
       .execute()
   }
 
+  /**
+   * 已结束但会话还在：把记录拉回 running，让续发的一轮有人收尾。
+   * 票还在等答案或 review 意见时同样回到 running；票已终态就不再拉起。
+   */
+  async resume(id: string, at: string): Promise<boolean> {
+    return this.db.transaction().execute(async (trx) => {
+      const worker = await trx.selectFrom('worker').selectAll().where('id', '=', id).executeTakeFirst()
+      if (!worker || worker.status !== 'ended')
+        return false
+      await trx
+        .updateTable('worker')
+        .set({ status: 'running', endedAt: null, endedReason: null, backgroundUntil: null })
+        .where('id', '=', id)
+        .where('status', '=', 'ended')
+        .execute()
+      const ticket = await trx.selectFrom('ticket').selectAll().where('id', '=', worker.ticketId).executeTakeFirst()
+      if (ticket && !['done', 'completed', 'cancelled'].includes(ticket.status))
+        await new Ticket(trx).start(ticket.id, at, at)
+      return true
+    })
+  }
+
   async end(id: string, endedReason: WorkerEndReason, endedAt: string): Promise<void> {
     await this.db
       .updateTable('worker')

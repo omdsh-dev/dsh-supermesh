@@ -10,7 +10,7 @@ interface RoleModelPatch {
   reasoningEffort?: string
 }
 
-const roles: readonly RoleName[] = ['main', 'manager', 'project', 'worker', 'supervisor']
+const roles: readonly RoleName[] = ['main', 'project', 'supervisor', 'worker']
 
 export default defineHandler(async (event): Promise<RoleModels> => {
   const body = await readBody<RoleModelPatch>(event)

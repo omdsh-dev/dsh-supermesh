@@ -34,7 +34,7 @@ export const create_worker = defineTool({
 
 export const send = defineTool({
   name: 'send',
-  description: '直接将完整消息交给活跃 Worker，跳过业务排队；只有需要立刻止损才用 interrupt。Worker 没有收件箱。票已结束不拦，Worker 还活着就能收到。',
+  description: '直接把消息交给 Worker，跳过业务排队；这一轮已结束、会话还在时会把它重新拉起来。只有需要立刻止损才用 interrupt。Worker 没有收件箱。票已结束不拦，Worker 还活着就能收到。',
   parameters: {
     workerId: {
       type: 'string',
@@ -76,11 +76,18 @@ export const send = defineTool({
       await db.inbox.answerScoped(asks[0]!.id, args.text, { type: 'project', projectId: identity.projectId }, new Date().toISOString())
       return JSON.stringify({ askId: asks[0]!.id, delivery: 'queued' })
     }
-    if (worker.status === 'ended')
-      throw new Error('Worker 已结束')
-    if (!(await session.lookup(worker.id)))
-      throw new Error('Worker 未在运行时加载、已归档或不属于 Supermesh；不能直接发送')
+    if (worker.status === 'queued')
+      throw new Error('Worker 还在排队，派工完成后再发送')
+    // ended 只是「这一轮跑完了」，会话还在就还能续：记录回到 running，续发的一轮才有人收尾。
+    // 只有会话已归档（resolve 不到）才是真的发不出去。
+    if (!(await session.resolve(worker.id)))
+      throw new Error('Worker 会话已归档或日志缺失，不能直接发送')
+    await session.activate(worker.id)
+    await db.worker.resume(worker.id, new Date().toISOString())
     const messageId = await session.send(worker.id, args.text, args.mode === 'interrupt' ? 'interrupt' : 'wake')
+    // send 与回合结束并发时，finish 可能刚好把记录写成 ended：再拉一次，
+    // 别让续发的消息没有收尾方。
+    await db.worker.resume(worker.id, new Date().toISOString())
     return JSON.stringify({ messageId })
   },
 })
@@ -153,7 +160,7 @@ export const cancel = defineTool({
 
 export const list_worker = defineTool({
   name: 'list_worker',
-  description: '列出本项目还没结束的 Worker 和当前回合状态。running 表示正在跑；inactive 表示没有回合在跑，可以 send 继续。',
+  description: '列出本项目还能接消息的 Worker 和当前回合状态。running 表示正在跑；inactive 表示没有回合在跑，可以 send 继续。会话已归档的不会列出。',
   parameters: {},
   output: {
     schema: { type: 'string', description: 'Worker 列表：id、票号、标题、状态。' },
@@ -168,7 +175,8 @@ export const list_worker = defineTool({
       if (['done', 'completed', 'cancelled'].includes(ticket.status))
         continue
       for (const worker of await db.worker.listByTicket(ticket.id)) {
-        if (worker.status === 'ended')
+        // ended 只表示这一轮跑完了：会话还在就仍能 send 续上，不能从列表里消失。
+        if (!(await session.resolve(worker.id)))
           continue
         const agent = await session.lookup(worker.id)
         rows.push({ id: worker.id, ticketId: ticket.id, title: ticket.title, status: agent?.status === 'running' ? 'running' : 'inactive' })

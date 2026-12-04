@@ -5,6 +5,7 @@ minimumReleaseAgeExclude:
   - tsx@4.22.2
   - dsh-h3@0.2.2
   - bumpp@12.0.0
+  - dsh-client-hoist@0.1.0
   - '@deepseek-ai/cordis-plugin-group@1.2.0-alpha.2'
   - '@deepseek-ai/cordis-plugin-loader@1.2.0-alpha.2'
   - '@deepseek-ai/cosmokit@1.10.0-alpha.2'
@@ -142,6 +143,7 @@ catalogs:
     '@deepseek-ai/dsh-agent-default-model': 0.2.3-alpha.3
     '@deepseek-ai/dsh-agent-preset': 0.2.3-alpha.3
     '@deepseek-ai/dsh-agent-preset-registry': 0.2.3-alpha.3
+    '@deepseek-ai/dsh-api-gateway': 0.2.3-alpha.3
     '@deepseek-ai/dsh-api-session-controller': 0.2.3-alpha.3
     '@deepseek-ai/dsh-client-connection': 0.2.3-alpha.3
     '@deepseek-ai/dsh-client-locale': 0.2.3-alpha.3
@@ -190,6 +192,7 @@ catalogs:
     '@reause/core': ^0.1.9
     '@tanstack/react-query': ^5.107.1
     croner: ^11.0.0
+    dsh-client-hoist: ^0.1.0
     dsh-h3: ^0.2.2
     dsh-taiwind: ^0.3.8
     tinyexec: ^1.3.1

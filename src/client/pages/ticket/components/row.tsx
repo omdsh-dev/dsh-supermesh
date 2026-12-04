@@ -1,26 +1,20 @@
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ReactNode } from 'react'
-import type { GetApiSupermeshChannelResponse, GetApiSupermeshNodeResponse, GetApiSupermeshSubscriptionResponse, GetApiSupermeshTicketidResponse, GetApiSupermeshTriggerResponse } from '@/client/apis/index.type'
+import type { GetApiSupermeshTicketResponse } from '@/client/apis/index.type'
 import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { TasksIcon } from '@/client/components/icons'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 
-export function Row({ task, nodes, channels, triggers, subscriptions, refreshedAt }: {
-  task: GetApiSupermeshTicketidResponse['ticket']
-  nodes: GetApiSupermeshNodeResponse
-  channels: GetApiSupermeshChannelResponse
-  triggers: GetApiSupermeshTriggerResponse
-  subscriptions: GetApiSupermeshSubscriptionResponse
+export function Row({ task, refreshedAt, className = '' }: {
+  task: GetApiSupermeshTicketResponse['data'][number]
   refreshedAt: string | null
+  className?: string
 }): ReactNode {
   const { t } = useTranslation()
   const { openTicket } = useActions()
   const ctx = useDshContext()
-  const sessions = nodes.filter(node => node.ticketId === task.id && node.sessionId)
-  const session = sessions.find(node => node.status === 'running') ?? sessions.at(-1)
-  const channel = channels.find(channel => channel.id === task.channelId)
   const status = {
     queued: { label: 'ticketStatusQueued', tone: 'quiet' },
     running: { label: 'overviewStatusRunning', tone: 'info' },
@@ -31,19 +25,19 @@ export function Row({ task, nodes, channels, triggers, subscriptions, refreshedA
     cancelled: { label: 'ticketStatusCancelled', tone: 'quiet' },
   } as const
   const intervention = Boolean(task.prepareError || task.paused) && !['done', 'completed', 'cancelled'].includes(task.status)
-  const ticketSubscriptions = subscriptions.filter(subscription => subscription.ticketId === task.id)
-  const trigger = triggers
-    .filter(trigger => ticketSubscriptions.some(subscription => subscription.threadId === trigger.threadId))
-    .toSorted((a, b) => b.at.localeCompare(a.at))[0]
   const prUrl = task.prUrl && /^https?:\/\//i.test(task.prUrl) ? task.prUrl : null
   const prNumber = prUrl?.match(/\/(?:pull|merge_requests)\/(\d+)(?:[/?#]|$)/)?.[1]
-  const event = prNumber ? `PR #${prNumber}${task.prState ? ` ${task.prState}` : ''}` : trigger ? `${trigger.ref ?? ''} ${trigger.kind}`.trim() : null
+  const event = prNumber
+    ? `PR #${prNumber}${task.prState ? ` ${task.prState}` : ''}`
+    : task.latestTriggerKind
+      ? `${task.latestTriggerRef ?? ''} ${task.latestTriggerKind}`.trim()
+      : null
   const start = task.status === 'queued' ? null : task.startedAt
   const end = task.endedAt ?? (start ? refreshedAt : null)
   const seconds = start && end ? Math.max(0, Math.floor((Date.parse(end) - Date.parse(start)) / 1000)) : Number.NaN
   const duration = Number.isFinite(seconds) ? `${seconds >= 3600 ? `${Math.floor(seconds / 3600)}h ` : ''}${seconds >= 60 ? `${Math.floor(seconds / 60) % 60}m ` : ''}${seconds % 60}s` : null
   return (
-    <li className="flex flex-col gap-3 border-b border-(--dsw-alias-border-l3) py-5 last:border-b-0 @min-[640px]:flex-row @min-[640px]:items-center @min-[640px]:justify-between @min-[640px]:gap-5">
+    <li className={`flex flex-col gap-3 border-b border-(--dsw-alias-border-l3) py-5 last:border-b-0 @min-[640px]:flex-row @min-[640px]:items-center @min-[640px]:justify-between @min-[640px]:gap-5 ${className}`.trim()}>
       <div className="flex min-w-0 items-start gap-3">
         <span className="mt-0.5 text-(--dsw-alias-label-tertiary)"><TasksIcon width={17} height={17} /></span>
         <div className="min-w-0">
@@ -57,14 +51,20 @@ export function Row({ task, nodes, channels, triggers, subscriptions, refreshedA
               ? <span>{task.prepareError ?? t('ticketStatusPaused')}</span>
               : (
                   <>
-                    <span>{`${t('overviewSource')}: ${channel?.name ?? task.channelId}`}</span>
+                    <span>{`${t('overviewSource')}: ${task.channelName ?? task.channelId}`}</span>
+                    {task.projectName && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{task.projectName}</span>
+                      </>
+                    )}
                     {event && (
                       <>
                         <span aria-hidden="true">·</span>
                         <span>{event}</span>
                       </>
                     )}
-                    {task.status === 'idle' && session?.status === 'running' && (
+                    {task.status === 'idle' && task.activeSessionStatus === 'running' && (
                       <>
                         <span aria-hidden="true">·</span>
                         <span>{t('overviewTriggerRunning')}</span>
@@ -83,7 +83,7 @@ export function Row({ task, nodes, channels, triggers, subscriptions, refreshedA
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2 pl-[29px] @min-[640px]:pl-0">
         {prUrl && <Button size="sm" variant="outline" onClick={() => window.open(prUrl, '_blank', 'noopener,noreferrer')}>{t('overviewOpenPr')}</Button>}
-        {session?.sessionId && <Button size="sm" variant="outline" onClick={() => ctx.uiWorkspace.openSession(session.sessionId as SessionId)}>{t('overviewOpenSession')}</Button>}
+        {task.activeSessionId && <Button size="sm" variant="outline" onClick={() => ctx.uiWorkspace.openSession(task.activeSessionId as SessionId)}>{t('overviewOpenSession')}</Button>}
         <Button size="sm" variant="primary" aria-label={`${t('overviewOpenDetails')} ${task.id}`} onClick={() => openTicket(task.id)}>{t('overviewOpenDetails')}</Button>
       </div>
     </li>

@@ -36,6 +36,7 @@ if (!worker) {
     copyFileSync(legacy, file)
 }
 const database = new DatabaseSync(file)
+database.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;')
 
 const connection = new Kysely<DB>({
   dialect: new NodeSqliteDialect({ database }),

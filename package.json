@@ -1,7 +1,7 @@
 {
   "name": "dsh-supermesh",
   "type": "module",
-  "version": "0.0.22",
+  "version": "0.0.26",
   "packageManager": "pnpm@11.15.1",
   "description": "把 GitHub / GitLab 的 issue、PR 与评论变成任务，交给各自 worktree 里的 Worker 改代码、开 PR，再由上级代理验收收尾。",
   "author": "Hairy <wwu710632@gmail.com>",
@@ -52,9 +52,15 @@
         "@deepseek-ai/dsh-client-ui-layout",
         "@deepseek-ai/dsh-client-ui-sidebar",
         "@deepseek-ai/dsh-client-ui-conversation",
-        "@deepseek-ai/dsh-client-ui-chat"
+        "@deepseek-ai/dsh-client-ui-chat",
+        "dsh-client-hoist"
       ],
-      "platform": "web"
+      "platform": "web",
+      "share": [
+        "@tanstack/react-query",
+        "react-compiler-runtime",
+        "recharts"
+      ]
     },
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -94,16 +100,13 @@
   "dependencies": {
     "@deepseek-ai/dsh-http-proxy": "catalog:dsh",
     "@fileshed/kysely-node-sqlite": "catalog:database",
-    "@reause/core": "catalog:utils",
-    "@tanstack/react-query": "catalog:utils",
     "croner": "catalog:utils",
+    "dsh-client-hoist": "catalog:utils",
     "dsh-h3": "catalog:utils",
     "dsh-taiwind": "catalog:utils",
     "h3": "catalog:http",
     "kysely": "catalog:database",
     "kysely-model": "catalog:database",
-    "react-if-lite": "catalog:react",
-    "recharts": "catalog:react",
     "undici": "catalog:http",
     "unstorage": "catalog:utils"
   },
@@ -117,6 +120,7 @@
     "@deepseek-ai/dsh-agent-default-model": "catalog:dsh",
     "@deepseek-ai/dsh-agent-preset": "catalog:dsh",
     "@deepseek-ai/dsh-agent-preset-registry": "catalog:dsh",
+    "@deepseek-ai/dsh-api-gateway": "catalog:dsh",
     "@deepseek-ai/dsh-api-session-controller": "catalog:dsh",
     "@deepseek-ai/dsh-client-connection": "catalog:dsh",
     "@deepseek-ai/dsh-client-locale": "catalog:dsh",
@@ -148,7 +152,9 @@
     "@genapi/core": "catalog:cli",
     "@genapi/pipeline": "catalog:cli",
     "@genapi/presets": "catalog:cli",
+    "@reause/core": "catalog:utils",
     "@rolldown/plugin-babel": "catalog:cli",
+    "@tanstack/react-query": "catalog:utils",
     "@types/node": "catalog:types",
     "@types/react": "catalog:types",
     "@vitejs/plugin-react": "catalog:cli",
@@ -163,6 +169,8 @@
     "publint": "catalog:cli",
     "react": "catalog:react",
     "react-compiler-runtime": "catalog:react",
+    "react-if-lite": "catalog:react",
+    "recharts": "catalog:react",
     "simple-git-hooks": "catalog:cli",
     "skills-npm": "catalog:cli",
     "tinyexec": "catalog:utils",

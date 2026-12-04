@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { execFile } from 'node:child_process'
-import { lstat, mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
@@ -37,6 +37,20 @@ export const worktree = defineService({
     directory => `worktree:peek:${resolve(directory)}`,
     async (directory: string): Promise<{ directory: string, remoteUrl: string | null } | null> => {
       const root = await realpath(directory)
+      let gitEntry
+      try {
+        gitEntry = await lstat(join(root, '.git'))
+      }
+      catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
+          return null
+        throw error
+      }
+      if (gitEntry.isDirectory()) {
+        const parsed = await readOriginFromConfig(join(root, '.git', 'config'))
+        if (parsed !== undefined)
+          return { directory: root, remoteUrl: parsed }
+      }
       let gitRoot: string
       try {
         gitRoot = await git(root, ['rev-parse', '--show-toplevel'])
@@ -164,4 +178,39 @@ async function git(cwd: string, args: string[], signal?: AbortSignal, timeout = 
 
 function samePath(left: string, right: string): boolean {
   return process.platform === 'win32' ? resolve(left).toLowerCase() === resolve(right).toLowerCase() : resolve(left) === resolve(right)
+}
+
+// Fast-path reading [remote "origin"] url from .git/config to avoid spawning 3 git.exe processes per workspace on Windows.
+// Falls back to undefined (which invokes git CLI) if include/includeIf/url.insteadOf directives or unreadable config are present.
+async function readOriginFromConfig(configPath: string): Promise<string | null | undefined> {
+  let text: string
+  try {
+    text = await readFile(configPath, 'utf8')
+  }
+  catch {
+    return undefined
+  }
+  let inOrigin = false
+  let originUrl: string | null = null
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim()
+    if (!line || line.startsWith('#') || line.startsWith(';'))
+      continue
+    if (line.startsWith('[')) {
+      const lower = line.toLowerCase()
+      if (lower.startsWith('[include') || lower.startsWith('[url '))
+        return undefined
+      inOrigin = /^\[remote\s+"origin"\]$/i.test(line)
+      continue
+    }
+    if (!inOrigin)
+      continue
+    const eq = line.indexOf('=')
+    if (eq > 0 && line.slice(0, eq).trim().toLowerCase() === 'url') {
+      const value = line.slice(eq + 1).trim()
+      if (value)
+        originUrl = value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value
+    }
+  }
+  return originUrl
 }

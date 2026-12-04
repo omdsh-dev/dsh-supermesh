@@ -62,7 +62,8 @@ cwd 是**笔记区**，不是仓库。仓库在 `Project.directory`，用绝对�
 
 | 工具 | 谁有 | 发给谁 | 等不等 |
 | --- | --- | --- | :-: |
-| `report(state, summary)` | worker / supervisor | 各自的上级 | ❌ |
+| `report(state, summary, changeRequest?)` | worker | 项目编排 | ❌ |
+| `report(state, summary)` | supervisor | 主编排 | ❌ |
 | `report(state, summary, supervisorId?, ticketId?)` | project | main，带 `supervisorId` 则 supervisor | ❌ |
 | `ask(question)` | worker / supervisor | 各自的上级 | ✅ |
 | `ask(question, supervisorId?, ticketId?)` | project | main，带 `supervisorId` 则 supervisor | ✅ |

@@ -80,8 +80,9 @@ export async function getApiSupermeshTicket(query?: Types.GetApiSupermeshTicketQ
 }
 
 /** @method get */
-export async function getApiSupermeshTicketCount(config?: RequestInit) {
-  const response = await fetch("/api/supermesh/ticket/count", {
+export async function getApiSupermeshTicketCount(query?: Types.GetApiSupermeshTicketCountQuery, config?: RequestInit) {
+  const querystr = new URLSearchParams(Object.entries(query || {}));
+  const response = await fetch(`/api/supermesh/ticket/count?${querystr}`, {
     ...config,
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
@@ -368,6 +369,27 @@ export async function getApiSupermeshAgentModelCatalog(config?: RequestInit) {
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
   return response.json() as Promise<Types.GetApiSupermeshAgentModelCatalogResponse>;
+}
+
+/** @method get */
+export async function getApiSupermeshAgentPreset(config?: RequestInit) {
+  const response = await fetch("/api/supermesh/agent/preset", {
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.GetApiSupermeshAgentPresetResponse>;
+}
+
+/** @method patch */
+export async function patchApiSupermeshAgentPreset(body: Types.PatchApiSupermeshAgentPresetBody, config?: RequestInit) {
+  const response = await fetch("/api/supermesh/agent/preset", {
+    headers: { "Content-Type": "application/json" },
+    method: "PATCH",
+    body: JSON.stringify(body),
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.PatchApiSupermeshAgentPresetResponse>;
 }
 
 /** @method put */

@@ -2,21 +2,28 @@
 
 ## 工作入口
 
-- 首次工作前运行 `pnpm install --frozen-lockfile`；CI 与本地 E2E 预装 DSH CLI 和 Playwright Chromium。
-- 分析、修改、重构或编写测试前，按路径和业务域读取下表中所有适用规范。
+- 首次工作前运行 `pnpm install --frozen-lockfile`；E2E 额外需要官方 DSH CLI 与 Playwright Chromium，CI 已预装。
+- 分析、修改、重构或编写测试前，按装配表读取适用的规范；未装配的规范除非用户明确要求，不读。
 - 用户的明确要求优先于仓库规范，领域规范优先于通用建议。不得机械套用精简、内联或目录规则改变 UI/UX、组件边界或业务协议。
 - 规范仅在用户明确授权维护时修改，采用现行规则的覆盖式写法；同一事项只保留一致结论，不写历史经过、迁移对照或互相冲突的补充条款。
 - `docs/specs/` 只收录通用开发与插件工程协议，不创建项目专属规范，不写具体产品功能、角色规则、页面数据或接口清单。
 
-## 规范路由
+## 规范装配表
 
-| 修改范围 / 触发条件 | 必须读取的规范 |
-| --- | --- |
-| 所有代码分析与修改 | [通用开发协议](<docs/specs/devlopment.md>) |
-| 客户端入口、页面、组件、状态、Hook、HTTP API、官方插槽与样式 | [客户端协议](<docs/specs/plugin.client.md>) |
-| 宿主装配、Agent 工具、事件、数据库、文件存储、调度器、HTTP 路由 | [宿主架构协议](<docs/specs/plugin.host.md>) |
-| 领域服务、宿主能力访问、异步任务与资源清理 | [领域服务协议](<docs/specs/plugin.host.service.md>) |
-| 新增或修改测试、视觉对照、故障验证、交付声明 | [测试与验证协议](<docs/specs/testing.md>) |
+| 规范 | 装配 | 读取时机 | 样板 |
+| --- | --- | --- | --- |
+| [通用开发协议](<docs/specs/devlopment.md>) | 已装配 | 所有代码分析与修改 | — |
+| [客户端协议](<docs/specs/plugin.client.md>) | 已装配 | 客户端入口、插槽、组件、状态、样式 | — |
+| [宿主架构协议](<docs/specs/plugin.host.md>) | 已装配 | 宿主装配、Agent 工具、事件、文件存储、调度、HTTP 路由 | — |
+| [领域服务协议](<docs/specs/plugin.host.service.md>) | 已装配 | 领域服务、宿主能力访问、异步任务与清理 | — |
+| [测试与验证协议](<docs/specs/testing.md>) | 已装配 | 测试、视觉对照、故障验证、交付声明 | — |
+| [数据库协议](<docs/specs/plugin.database.md>) | 已装配 | 数据库 schema、迁移、SQL 与持久化 | `skills/database` |
+| [页面协议](<docs/specs/plugin.page.md>) | 已装配 | `pages/` 下的页面与页面子组件 | `skills/page` |
+| [查询协议](<docs/specs/plugin.query.md>) | 已装配 | 客户端数据请求、缓存 key、变更与刷新 | `skills/query` |
+
+- 已装配：仓库现状已是该规范描述的架构，按读取时机读取；未装配：仓库没有该架构，除非用户明确要求，不读该规范。
+- 可选规范只在本表引用；新增、替换或移除架构后同步更新本表。
+- 需要新建对应架构时，先用同名 skill 的样板代码，再按规范落地。
 
 ## 执行边界
 
@@ -48,7 +55,7 @@
 ```bash
 pnpm run lint --fix
 pnpm run typecheck
-pnpm run test -- --run
+pnpm run test
 ```
 
 接口和模型类型变更须先运行对应生成命令。不得手改生成文件、放宽测试或覆盖视觉基线来制造通过结果。文档任务检查规范一致性、路由和链接，不执行构建或无关业务操作。

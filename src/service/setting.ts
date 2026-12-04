@@ -4,7 +4,8 @@ import { storage } from '@/storage'
 import { defineService } from '@/utils/service'
 
 const defaults: Settings = {
-  models: { main: null, manager: null, project: null, worker: null, supervisor: null },
+  models: { main: null, project: null, supervisor: null, worker: null },
+  workerPreset: null,
   administrators: [],
   inferred: 'observe',
   maxWorkers: 10,
@@ -14,6 +15,7 @@ const defaults: Settings = {
   autoArchiveWorkers: false,
   deliveryMaxAttempts: 3,
   deliveryRetryCeilingSeconds: 60,
+  collectIntervalSeconds: 60,
   updatedAt: '',
 }
 const limits = {
@@ -22,26 +24,40 @@ const limits = {
   autoMergeMaxLines: [1, 10000],
   deliveryMaxAttempts: [1, 20],
   deliveryRetryCeilingSeconds: [2, 3600],
+  collectIntervalSeconds: [60, 3600],
 } as const
-const roles = ['main', 'manager', 'project', 'worker', 'supervisor'] as const
+const roles = ['main', 'project', 'supervisor', 'worker'] as const
+const legacyRoles = ['main', 'manager', 'project', 'supervisor', 'worker'] as const
 let writing: Promise<void> = Promise.resolve()
 
 export const setting = defineService({
   async load(): Promise<Settings> {
     const value: unknown = await storage.getItem('setting.json')
     if (value === null)
-      return { ...defaults, administrators: [] }
+      return { ...defaults, administrators: [], models: { ...defaults.models } }
     if (!value || typeof value !== 'object' || Array.isArray(value))
       throw new Error('invalid_stored_settings')
     const { updatedAt, ...patch } = value as Record<string, unknown>
     if ((updatedAt !== undefined && typeof updatedAt !== 'string') || !valid(patch, true))
       throw new Error('invalid_stored_settings')
-    return { ...defaults, ...patch, administrators: normalizeAdministrators((patch.administrators ?? []) as string[]), models: normalizeModels(patch.models), ...(updatedAt === undefined ? {} : { updatedAt }) } as Settings
+    return {
+      ...defaults,
+      ...patch,
+      workerPreset: normalizeWorkerPreset(patch.workerPreset),
+      administrators: normalizeAdministrators((patch.administrators ?? []) as string[]),
+      models: normalizeModels(patch.models),
+      ...(updatedAt === undefined ? {} : { updatedAt }),
+    } as Settings
   },
   save(patch: SettingsPatch): Promise<Settings> {
     if (!valid(patch))
       return Promise.reject(new TypeError('invalid_config'))
-    const updates = { ...patch, ...(patch.administrators === undefined ? {} : { administrators: normalizeAdministrators(patch.administrators) }), ...(patch.models === undefined ? {} : { models: normalizeModels(patch.models) }) }
+    const updates = {
+      ...patch,
+      ...(patch.workerPreset === undefined ? {} : { workerPreset: normalizeWorkerPreset(patch.workerPreset) }),
+      ...(patch.administrators === undefined ? {} : { administrators: normalizeAdministrators(patch.administrators) }),
+      ...(patch.models === undefined ? {} : { models: normalizeModels(patch.models) }),
+    }
     const operation = writing.then(async () => {
       const next = { ...await setting.load(), ...updates, updatedAt: new Date().toISOString() }
       await storage.setItem('setting.json', next)
@@ -66,7 +82,9 @@ function valid(value: unknown, allowEmpty = false): value is SettingsPatch {
     if (key === 'inferred')
       return entry === 'off' || entry === 'observe' || entry === 'auto'
     if (key === 'models')
-      return validModels(entry)
+      return validModels(entry, allowEmpty)
+    if (key === 'workerPreset')
+      return entry === null || (typeof entry === 'string' && entry.trim().length > 0)
     if (!Object.hasOwn(limits, key))
       return false
     const [min, max] = limits[key as keyof typeof limits]
@@ -74,11 +92,12 @@ function valid(value: unknown, allowEmpty = false): value is SettingsPatch {
   })
 }
 
-function validModels(value: unknown): value is RoleModels {
+function validModels(value: unknown, allowLegacy = false): value is RoleModels {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     return false
   const entries = Object.entries(value)
-  return entries.length > 0 && entries.every(([role, model]) => (roles as readonly string[]).includes(role) && validModel(model))
+  const accepted: readonly string[] = allowLegacy ? legacyRoles : roles
+  return entries.length > 0 && entries.every(([role, model]) => accepted.includes(role) && validModel(model))
 }
 
 function validModel(value: unknown): value is RoleModel | null {
@@ -94,11 +113,18 @@ function validModel(value: unknown): value is RoleModel | null {
 }
 
 function normalizeModels(value: unknown): RoleModels {
-  const source = (value ?? {}) as Partial<Record<keyof RoleModels, RoleModel | null>>
+  const source = (value ?? {}) as Partial<Record<keyof RoleModels | 'manager', RoleModel | null>>
   return Object.fromEntries(roles.map((role) => {
-    const model = source[role]
+    const model = source[role] ?? (role === 'project' ? source.manager : null)
     return [role, model ? { provider: model.provider, model: model.model, ...(model.reasoningEffort ? { reasoningEffort: model.reasoningEffort } : {}) } : null]
   })) as RoleModels
+}
+
+function normalizeWorkerPreset(value: unknown): string | null {
+  if (typeof value !== 'string')
+    return null
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : null
 }
 
 function normalizeAdministrators(names: string[]): string[] {

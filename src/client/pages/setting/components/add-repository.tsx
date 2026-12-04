@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { PostApiSupermeshRepositoryBody } from '@/client/apis/index.type'
-import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconPlusOutlineRegular, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useRef, useState } from 'react'
 import { getApiSupermeshChannel, postApiSupermeshRepository } from '@/client/apis'
@@ -62,6 +62,7 @@ export function AddRepository(): ReactNode {
       <Button
         size="sm"
         variant="primary"
+        icon={<IconPlusOutlineRegular size={14} />}
         onClick={() => {
           setNotice('')
           setError('')

@@ -23,6 +23,9 @@ let observing = false
 /** 终态：不再派工、不再投递、授权已收回。 */
 const closed = (ticket: Selectable<DB['ticket']>): boolean => ticket.status === 'done' || ticket.status === 'completed' || ticket.status === 'cancelled'
 
+/** 重派复用同一个会话时只发这句：完整派工指令已经在会话里，不要再铺一遍。 */
+const RESUME_NOTE = '恢复继续：会话里已有完整派工指令，不要重做已经做过的步骤。先核对目录、git 历史与渠道的当前事实，再决定下一步；不要重复开 PR 或发布评论。'
+
 /** 票进终态后归档它名下所有已结束的 Worker 会话：已归档跳过，单个失败只告警，不阻断结单。 */
 const archiveEndedWorkers = singlet(
   (ticketId: string) => `worker:archive:${ticketId}`,
@@ -60,6 +63,11 @@ const finish = singlet(
       }
     }
     if (stopped)
+      return
+    // 投递侧可能在结算读取之后把这一轮重新续上（send 与回合结束并发）：
+    // 还有回合在跑或排队时不能结束记录，否则续发的消息没有收尾方，票会卡住。
+    const activity = await session.activity(worker.id).catch(() => null)
+    if (activity && (activity.running || activity.queued))
       return
     const now = new Date().toISOString()
     await db.worker.setBackgroundUntil(worker.id, null)
@@ -216,7 +224,13 @@ export const worker = defineService({
           const latest = await db.trigger.findLatestByThread(thread.threadId)
           return latest ? `${thread.threadId}（trigger ${latest.id}）` : thread.threadId
         }))
-        const prompt = [`${ticket.id}: ${ticket.title}`, ticket.description ?? '', `执行配置：${JSON.stringify({ autoMerge: settings.autoMerge, autoMergeMaxLines: settings.autoMergeMaxLines })}`, '来源话题：', ...sources, worker.recoveryNote ?? '', '你的最后一条消息会原样转给项目编排。'].filter(Boolean).join(String.fromCharCode(10))
+        // 完整派工指令只在会话里还没有派工记录时发一次。重派（create_worker / retry_ticket /
+        // 渠道新事实 / 重启恢复）复用同一个会话，Worker 已经读过票号、标题、执行配置和来源，
+        // 再铺一遍只会让它重读范围，甚至把已经做过的外部动作再做一次。
+        const dispatched = existing && await session.dispatched(worker.id)
+        const prompt = dispatched
+          ? [`${ticket.id}: ${ticket.title}`, worker.recoveryNote ?? RESUME_NOTE, ...(sources.length ? ['来源话题：', ...sources] : [])].filter(Boolean).join(String.fromCharCode(10))
+          : [`${ticket.id}: ${ticket.title}`, ticket.description ?? '', `执行配置：${JSON.stringify({ autoMerge: settings.autoMerge, autoMergeMaxLines: settings.autoMergeMaxLines })}`, '来源话题：', ...sources, worker.recoveryNote ?? '', '你的最后一条消息会原样转给项目编排。'].filter(Boolean).join(String.fromCharCode(10))
         const now = new Date().toISOString()
         await db.worker.start(worker.id, now)
         await db.ticket.start(ticket.id, now, now)
@@ -329,6 +343,12 @@ export const worker = defineService({
         if (worker.worktree && worker.branch)
           await worktree.verify(project.directory, worker.worktree, worker.branch)
         if (!(await session.resolve(worker.id))) {
+          await db.worker.requeue(worker.id)
+          continue
+        }
+        // 会话里还没有派工记录：上次在投递前就中断了。退回 queued 让派工补发完整指令，
+        // 只发恢复提示会让它连票号都不知道。
+        if (!(await session.dispatched(worker.id))) {
           await db.worker.requeue(worker.id)
           continue
         }

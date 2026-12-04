@@ -4,7 +4,7 @@ import process from "node:process";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { NodeSqliteDialect } from "@fileshed/kysely-node-sqlite";
-import { Kysely } from "kysely";
+import { Kysely, sql } from "kysely";
 import { Migrator } from "kysely/migration";
 import { homedir } from "node:os";
 import { Model } from "kysely-model";
@@ -14,7 +14,7 @@ import { defineWebServer } from "dsh-h3";
 import { HTTPError, defineHandler, getQuery, getRouterParam, readBody } from "h3";
 import { createStorage } from "unstorage";
 import fs from "unstorage/drivers/fs";
-import { access, lstat, mkdir, mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { Session, SessionId } from "@deepseek-ai/dsh-session";
 import { realpathNormalize } from "@deepseek-ai/dsh-workspace";
 import { execFile, spawn } from "node:child_process";
@@ -1058,12 +1058,62 @@ var Thread = class extends Model {
 		return this.db.selectFrom("thread").selectAll().where("channelId", "=", channelId).where("projectId", "is", null).orderBy("id").execute();
 	}
 };
+// src/database/models/ticket-thread.ts
+var TicketThread = class {
+	db;
+	constructor(db) {
+		this.db = db;
+	}
+	async listByTicket(ticketId) {
+		return this.db.selectFrom("ticket_thread").selectAll().where("ticketId", "=", ticketId).orderBy("createdAt").execute();
+	}
+	async listByThread(threadId) {
+		return this.db.selectFrom("ticket_thread").selectAll().where("threadId", "=", threadId).orderBy("createdAt").execute();
+	}
+	/**
+	* 话题的订阅票及其状态。
+	*
+	* 人叫停的票订阅是死的：人收回了授权，那里既收不到消息也不会被唤醒。
+	* 判断一条话题还有没有活票跟着只看这一列 —— 只剩已取消的票时，话题等于没有票跟着。
+	*/
+	async listFollowers(threadId) {
+		return this.db.selectFrom("ticket_thread").innerJoin("ticket", "ticket.id", "ticket_thread.ticketId").select(["ticket_thread.ticketId", "ticket.status"]).where("ticket_thread.threadId", "=", threadId).orderBy("ticket_thread.createdAt").execute();
+	}
+	async listTicketIds(threadId) {
+		return (await this.db.selectFrom("ticket_thread").select("ticketId").where("threadId", "=", threadId).orderBy("createdAt").execute()).map((row) => row.ticketId);
+	}
+	async link(ticketId, threadId, createdAt) {
+		const result = await this.db.insertInto("ticket_thread").values({
+			ticketId,
+			threadId,
+			createdAt
+		}).onConflict((oc) => oc.columns(["ticketId", "threadId"]).doNothing()).executeTakeFirst();
+		return Number(result.numInsertedOrUpdatedRows) > 0;
+	}
+	async unlink(ticketId, threadId) {
+		await this.db.deleteFrom("ticket_thread").where("ticketId", "=", ticketId).where("threadId", "=", threadId).execute();
+	}
+	async listAll() {
+		return this.db.selectFrom("ticket_thread").selectAll().orderBy("createdAt").execute();
+	}
+};
 // src/database/models/ticket.ts
 const CLOSED_STATUS = [
 	"done",
 	"completed",
 	"cancelled"
 ];
+const IN_PROGRESS_STATUS = [
+	"running",
+	"queued",
+	"review"
+];
+const COMPLETED_STATUS = ["done", "completed"];
+const CHANNEL_FALLBACK = {
+	github: "GitHub",
+	gitlab: "GitLab",
+	feishu: "飞书"
+};
 const closedName = (threadId) => `thread_closed:${threadId}`;
 let creation = Promise.resolve();
 var Ticket = class Ticket extends Model {
@@ -1106,11 +1156,11 @@ var Ticket = class Ticket extends Model {
 	async listByPullRequest(projectId, prUrl) {
 		return this.db.selectFrom("ticket").selectAll().where("projectId", "=", projectId).where("prUrl", "=", prUrl).execute();
 	}
-	/** 票是否已经归属某个变更请求：prUrl 或任一 PR 话题都算。ready 时据此决定 review 还是 completed。 */
+	/** 票是否已经归属某个变更请求：prUrl 或来源话题里的 PR 都算。ready 时据此决定 review 还是 completed。 */
 	async hasPullRequest(id) {
 		const ticket = await this.findById(id);
 		if (!ticket) return false;
-		return Boolean(ticket.prUrl) || (await this.pullThreads(id)).length > 0;
+		return Boolean(ticket.prUrl) || (await this.ownPullThreads(ticket)).length > 0;
 	}
 	async setPullRequest(id, prUrl, prState, ciState) {
 		await this.db.updateTable("ticket").set({
@@ -1118,6 +1168,36 @@ var Ticket = class Ticket extends Model {
 			prState,
 			ciState
 		}).where("id", "=", id).execute();
+	}
+	/**
+	* 认领变更请求：一张票只认一条 PR，一条 PR 也只归一张票。
+	*
+	* 订阅决定消息投给谁，但「这条 PR 是这张票的活」只由票上的 prUrl 记录。
+	* 没有这道唯一性校验，Worker 只是看过别人的 PR 也会把票挂上去，
+	* 那条 PR 合并时两张票一起结单，没做的那张就成了静默的成功假象。
+	* 写 prUrl 与建订阅在同一笔事务里，不留「只挂上订阅、归属没落」的中间态。
+	*/
+	async claimPullRequest(ticketId, threadId, prUrl, at) {
+		return this.db.transaction().execute(async (trx) => {
+			const ticket = await trx.selectFrom("ticket").selectAll().where("id", "=", ticketId).executeTakeFirst();
+			if (!ticket || CLOSED_STATUS.includes(ticket.status)) return {
+				ok: false,
+				reason: "closed"
+			};
+			if (ticket.prUrl && ticket.prUrl !== prUrl) return {
+				ok: false,
+				reason: "bound"
+			};
+			const owner = await trx.selectFrom("ticket").select("id").where("prUrl", "=", prUrl).where("id", "!=", ticketId).where("status", "!=", "cancelled").executeTakeFirst();
+			if (owner) return {
+				ok: false,
+				reason: "owned",
+				owner: owner.id
+			};
+			await new TicketThread(trx).link(ticketId, threadId, at);
+			if (!ticket.prUrl) await trx.updateTable("ticket").set({ prUrl }).where("id", "=", ticketId).execute();
+			return { ok: true };
+		});
 	}
 	async setPaused(id, paused, updatedAt) {
 		await this.db.updateTable("ticket").set({
@@ -1156,14 +1236,102 @@ var Ticket = class Ticket extends Model {
 	findManyQuery() {
 		return this.db.selectFrom("ticket").selectAll().orderBy("createdAt", "desc").orderBy("id");
 	}
-	async findManyPage(page = 1, pageSize = 8) {
+	filteredQuery(filters = {}, includeStatus = true) {
+		let query = this.db.selectFrom("ticket");
+		if (filters.channel && filters.channel !== "all") query = query.where("ticket.channelId", "=", filters.channel);
+		if (filters.projectId && filters.projectId !== "all") query = query.where("ticket.projectId", "=", filters.projectId);
+		if (filters.hasPrOnly) query = query.where("ticket.prUrl", "is not", null).where("ticket.prUrl", "!=", "");
+		const search = (filters.query ?? "").trim().toLowerCase();
+		if (search) {
+			const pattern = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
+			query = query.where((eb) => eb.or([
+				sql`lower("ticket"."id") like ${pattern} escape '\\'`,
+				sql`lower("ticket"."title") like ${pattern} escape '\\'`,
+				sql`lower(coalesce("ticket"."description", '')) like ${pattern} escape '\\'`,
+				sql`lower(coalesce("ticket"."prUrl", '')) like ${pattern} escape '\\'`,
+				eb.exists(eb.selectFrom("project").select("project.id").whereRef("project.id", "=", "ticket.projectId").where(sql`lower("project"."name") like ${pattern} escape '\\'`))
+			]));
+		}
+		if (includeStatus && filters.status && filters.status !== "all") {
+			if (filters.status === "in_progress") query = query.where("ticket.status", "in", [...IN_PROGRESS_STATUS]).where("ticket.paused", "=", 0).where("ticket.prepareError", "is", null);
+			else if (filters.status === "blocked") query = query.where("ticket.status", "not in", [...CLOSED_STATUS]).where((eb) => eb.or([eb("ticket.paused", "!=", 0), eb("ticket.prepareError", "is not", null)]));
+			else if (filters.status === "completed") query = query.where("ticket.status", "in", [...COMPLETED_STATUS]);
+			else query = query.where("ticket.status", "=", filters.status);
+		}
+		return query;
+	}
+	async findManyPage(page = 1, pageSize = 8, filters = {}) {
 		const size = Math.max(1, Math.min(100, pageSize));
 		const offset = (Math.max(1, page) - 1) * size;
-		const base = this.findManyQuery();
-		const [counted, data] = await Promise.all([base.clearSelect().select(this.db.fn.count("ticket.id").as("count")).executeTakeFirst(), base.limit(size).offset(offset).execute()]);
-		return {
-			data,
+		const base = this.filteredQuery(filters, true);
+		const [counted, rows] = await Promise.all([base.select(this.db.fn.count("ticket.id").as("count")).executeTakeFirst(), base.selectAll("ticket").orderBy("ticket.createdAt", "desc").orderBy("ticket.id").limit(size).offset(offset).execute()]);
+		if (!rows.length) return {
+			data: [],
 			total: Number(counted?.count ?? 0)
+		};
+		const ticketIds = rows.map((row) => row.id);
+		const projectIds = [...new Set(rows.map((row) => row.projectId))];
+		const channelIds = [...new Set(rows.map((row) => row.channelId))];
+		const [projects, channels, workers, triggers] = await Promise.all([
+			this.db.selectFrom("project").select(["id", "name"]).where("id", "in", projectIds).execute(),
+			this.db.selectFrom("channel").select(["id", "name"]).where("id", "in", channelIds).execute(),
+			this.db.selectFrom("worker").select([
+				"id",
+				"ticketId",
+				"status",
+				"createdAt"
+			]).where("ticketId", "in", ticketIds).where("status", "=", "running").orderBy("createdAt", "desc").execute(),
+			this.db.selectFrom("ticket_thread").innerJoin("trigger", "trigger.threadId", "ticket_thread.threadId").select([
+				"ticket_thread.ticketId",
+				"trigger.ref",
+				"trigger.kind",
+				"trigger.at"
+			]).where("ticket_thread.ticketId", "in", ticketIds).orderBy("trigger.at", "desc").execute()
+		]);
+		const projectById = new Map(projects.map((item) => [item.id, item.name]));
+		const channelById = new Map(channels.map((item) => [item.id, item.name]));
+		const workerByTicket = /* @__PURE__ */ new Map();
+		for (const worker of workers) if (!workerByTicket.has(worker.ticketId)) workerByTicket.set(worker.ticketId, {
+			id: worker.id,
+			status: worker.status
+		});
+		const triggerByTicket = /* @__PURE__ */ new Map();
+		for (const trigger of triggers) if (!triggerByTicket.has(trigger.ticketId)) triggerByTicket.set(trigger.ticketId, {
+			ref: trigger.ref,
+			kind: trigger.kind
+		});
+		return {
+			data: rows.map((row) => {
+				const active = workerByTicket.get(row.id);
+				const latestTrigger = triggerByTicket.get(row.id);
+				return {
+					...row,
+					channelName: channelById.get(row.channelId) ?? CHANNEL_FALLBACK[row.channelId] ?? row.channelId,
+					projectName: projectById.get(row.projectId) ?? null,
+					activeSessionId: active?.id ?? null,
+					activeSessionStatus: active?.status ?? null,
+					latestTriggerRef: latestTrigger?.ref ?? null,
+					latestTriggerKind: latestTrigger?.kind ?? null
+				};
+			}),
+			total: Number(counted?.count ?? 0)
+		};
+	}
+	async countFiltered(filters = {}) {
+		const since = (/* @__PURE__ */ new Date(Date.now() - 864e5)).toISOString();
+		const row = await this.filteredQuery(filters, false).select([
+			sql`count(*)`.as("all"),
+			sql`coalesce(sum(case when "ticket"."createdAt" >= ${since} then 1 else 0 end), 0)`.as("added"),
+			sql`coalesce(sum(case when "ticket"."status" in ('running', 'queued', 'review') and "ticket"."paused" = 0 and "ticket"."prepareError" is null then 1 else 0 end), 0)`.as("inProgress"),
+			sql`coalesce(sum(case when "ticket"."status" in ('done', 'completed') then 1 else 0 end), 0)`.as("completed"),
+			sql`coalesce(sum(case when "ticket"."status" not in ('done', 'completed', 'cancelled') and ("ticket"."paused" != 0 or "ticket"."prepareError" is not null) then 1 else 0 end), 0)`.as("blocked")
+		]).executeTakeFirst();
+		return {
+			all: Number(row?.all ?? 0),
+			added: Number(row?.added ?? 0),
+			inProgress: Number(row?.inProgress ?? 0),
+			completed: Number(row?.completed ?? 0),
+			blocked: Number(row?.blocked ?? 0)
 		};
 	}
 	/** 全量票，供统计类接口使用；不受分页上限影响。 */
@@ -1186,8 +1354,8 @@ var Ticket = class Ticket extends Model {
 			const ids = [...new Set(threadIds)];
 			const threads = await trx.selectFrom("thread").selectAll().where("id", "in", ids).execute();
 			if (threads.length !== ids.length) throw new Error("来源话题不存在");
-			const duplicate = await trx.selectFrom("ticket_thread").innerJoin("ticket", "ticket.id", "ticket_thread.ticketId").select("ticket_thread.ticketId").where("ticket_thread.threadId", "in", ids).where("ticket.projectId", "=", projectId).executeTakeFirst();
-			if (duplicate) throw new Error(`来源话题已关联工单：${duplicate.ticketId}`);
+			const duplicate = await trx.selectFrom("ticket_thread").innerJoin("ticket", "ticket.id", "ticket_thread.ticketId").select(["ticket_thread.ticketId", "ticket.status"]).where("ticket_thread.threadId", "in", ids).where("ticket.projectId", "=", projectId).where("ticket.status", "not in", [...CLOSED_STATUS]).executeTakeFirst();
+			if (duplicate) throw new Error(`来源话题已关联工单：${duplicate.ticketId}（${duplicate.status}）`);
 			const now = (/* @__PURE__ */ new Date()).toISOString();
 			let sequence = (await trx.selectFrom("ticket").select("id").execute()).reduce((max, row) => {
 				const match = /^T-(\d+)$/.exec(row.id);
@@ -1258,7 +1426,7 @@ var Ticket = class Ticket extends Model {
 		for (const { ticketId } of await this.db.selectFrom("ticket_thread").select("ticketId").where("threadId", "=", threadId).orderBy("createdAt").execute()) {
 			const row = await this.findById(ticketId);
 			if (!row || CLOSED_STATUS.includes(row.status)) continue;
-			if (row.prUrl && row.prUrl !== thread.url) continue;
+			if (!await this.ownsPullRequest(row, thread)) continue;
 			if (row.prUrl === thread.url) await this.setPullRequest(ticketId, thread.url, outcome, row.ciState);
 			const ticket = await this.findById(ticketId);
 			const closed = await this.followsDone(ticket);
@@ -1306,10 +1474,17 @@ var Ticket = class Ticket extends Model {
 			updatedAt
 		})).execute();
 	}
+	/** 这条 PR 是不是这张票自己的：记了 prUrl 只认它，没记时只认建票时的触发来源。 */
+	async ownsPullRequest(ticket, thread) {
+		if (ticket.prUrl) return ticket.prUrl === thread.url;
+		return (await this.sourceThread(ticket.id))?.id === thread.id;
+	}
+	/** 建票时的触发来源：这条票最早的一条订阅。 */
+	async sourceThread(ticketId) {
+		return this.db.selectFrom("ticket_thread").innerJoin("thread", "thread.id", "ticket_thread.threadId").selectAll("thread").where("ticket_thread.ticketId", "=", ticketId).orderBy("ticket_thread.createdAt").executeTakeFirst();
+	}
 	async followsDone(ticket) {
-		const threads = await this.pullThreads(ticket.id);
-		const own = threads.filter((thread) => thread.url === ticket.prUrl);
-		const counted = own.length ? own : threads;
+		const counted = await this.ownPullThreads(ticket);
 		if (!counted.length) return void 0;
 		const closes = [];
 		for (const thread of counted) {
@@ -1318,6 +1493,16 @@ var Ticket = class Ticket extends Model {
 			closes.push(closed);
 		}
 		return closes.sort((left, right) => left.at.localeCompare(right.at)).at(-1);
+	}
+	/**
+	* 算作这张票完成信号的话题：记了 prUrl 就只认它；
+	* 没记 prUrl 时只看来源话题里的那条 PR —— 订阅到别的票的 PR 不能让它静默结单。
+	*/
+	async ownPullThreads(ticket) {
+		const threads = await this.pullThreads(ticket.id);
+		if (ticket.prUrl) return threads.filter((thread) => thread.url === ticket.prUrl);
+		const source = await this.sourceThread(ticket.id);
+		return source?.kind === "pull" ? threads.filter((thread) => thread.id === source.id) : [];
 	}
 	async threadClosedAt(thread) {
 		const row = await this.db.selectFrom("source_state").select("value").where("channelId", "=", thread.channelId).where("name", "=", closedName(thread.id)).executeTakeFirst();
@@ -1373,36 +1558,6 @@ var TicketLink = class {
 	}
 	async listAll() {
 		return this.db.selectFrom("ticket_link").selectAll().orderBy("createdAt").execute();
-	}
-};
-// src/database/models/ticket-thread.ts
-var TicketThread = class {
-	db;
-	constructor(db) {
-		this.db = db;
-	}
-	async listByTicket(ticketId) {
-		return this.db.selectFrom("ticket_thread").selectAll().where("ticketId", "=", ticketId).orderBy("createdAt").execute();
-	}
-	async listByThread(threadId) {
-		return this.db.selectFrom("ticket_thread").selectAll().where("threadId", "=", threadId).orderBy("createdAt").execute();
-	}
-	async listTicketIds(threadId) {
-		return (await this.db.selectFrom("ticket_thread").select("ticketId").where("threadId", "=", threadId).orderBy("createdAt").execute()).map((row) => row.ticketId);
-	}
-	async link(ticketId, threadId, createdAt) {
-		const result = await this.db.insertInto("ticket_thread").values({
-			ticketId,
-			threadId,
-			createdAt
-		}).onConflict((oc) => oc.columns(["ticketId", "threadId"]).doNothing()).executeTakeFirst();
-		return Number(result.numInsertedOrUpdatedRows) > 0;
-	}
-	async unlink(ticketId, threadId) {
-		await this.db.deleteFrom("ticket_thread").where("ticketId", "=", ticketId).where("threadId", "=", threadId).execute();
-	}
-	async listAll() {
-		return this.db.selectFrom("ticket_thread").selectAll().orderBy("createdAt").execute();
 	}
 };
 // src/database/models/trigger.ts
@@ -1471,6 +1626,29 @@ var Worker = class Worker extends Model {
 			status: "running",
 			startedAt: eb.fn.coalesce("startedAt", eb.val(startedAt))
 		})).where("id", "=", id).execute();
+	}
+	/**
+	* 已结束但会话还在：把记录拉回 running，让续发的一轮有人收尾。
+	* 票还在等答案或 review 意见时同样回到 running；票已终态就不再拉起。
+	*/
+	async resume(id, at) {
+		return this.db.transaction().execute(async (trx) => {
+			const worker = await trx.selectFrom("worker").selectAll().where("id", "=", id).executeTakeFirst();
+			if (!worker || worker.status !== "ended") return false;
+			await trx.updateTable("worker").set({
+				status: "running",
+				endedAt: null,
+				endedReason: null,
+				backgroundUntil: null
+			}).where("id", "=", id).where("status", "=", "ended").execute();
+			const ticket = await trx.selectFrom("ticket").selectAll().where("id", "=", worker.ticketId).executeTakeFirst();
+			if (ticket && ![
+				"done",
+				"completed",
+				"cancelled"
+			].includes(ticket.status)) await new Ticket(trx).start(ticket.id, at, at);
+			return true;
+		});
 	}
 	async end(id, endedReason, endedAt) {
 		await this.db.updateTable("worker").set({
@@ -1656,6 +1834,7 @@ if (!worker$1) {
 	if (!existsSync(file) && existsSync(legacy)) copyFileSync(legacy, file);
 }
 const database = new DatabaseSync(file);
+database.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;");
 const connection = new Kysely({ dialect: new NodeSqliteDialect({ database }) });
 const db = Object.assign(connection, {
 	channel: new Channel(connection),
@@ -1812,11 +1991,11 @@ function defineService(service) {
 const defaults = {
 	models: {
 		main: null,
-		manager: null,
 		project: null,
-		worker: null,
-		supervisor: null
+		supervisor: null,
+		worker: null
 	},
+	workerPreset: null,
 	administrators: [],
 	inferred: "observe",
 	maxWorkers: 10,
@@ -1826,6 +2005,7 @@ const defaults = {
 	autoArchiveWorkers: false,
 	deliveryMaxAttempts: 3,
 	deliveryRetryCeilingSeconds: 60,
+	collectIntervalSeconds: 60,
 	updatedAt: ""
 };
 const limits = {
@@ -1833,14 +2013,21 @@ const limits = {
 	backgroundLimitMinutes: [1, 1440],
 	autoMergeMaxLines: [1, 1e4],
 	deliveryMaxAttempts: [1, 20],
-	deliveryRetryCeilingSeconds: [2, 3600]
+	deliveryRetryCeilingSeconds: [2, 3600],
+	collectIntervalSeconds: [60, 3600]
 };
 const roles$1 = [
 	"main",
+	"project",
+	"supervisor",
+	"worker"
+];
+const legacyRoles = [
+	"main",
 	"manager",
 	"project",
-	"worker",
-	"supervisor"
+	"supervisor",
+	"worker"
 ];
 let writing$2 = Promise.resolve();
 const setting = defineService({
@@ -1848,7 +2035,8 @@ const setting = defineService({
 		const value = await storage.getItem("setting.json");
 		if (value === null) return {
 			...defaults,
-			administrators: []
+			administrators: [],
+			models: { ...defaults.models }
 		};
 		if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("invalid_stored_settings");
 		const { updatedAt, ...patch } = value;
@@ -1856,6 +2044,7 @@ const setting = defineService({
 		return {
 			...defaults,
 			...patch,
+			workerPreset: normalizeWorkerPreset(patch.workerPreset),
 			administrators: normalizeAdministrators(patch.administrators ?? []),
 			models: normalizeModels(patch.models),
 			...updatedAt === void 0 ? {} : { updatedAt }
@@ -1865,6 +2054,7 @@ const setting = defineService({
 		if (!valid(patch)) return Promise.reject(/* @__PURE__ */ new TypeError("invalid_config"));
 		const updates = {
 			...patch,
+			...patch.workerPreset === void 0 ? {} : { workerPreset: normalizeWorkerPreset(patch.workerPreset) },
 			...patch.administrators === void 0 ? {} : { administrators: normalizeAdministrators(patch.administrators) },
 			...patch.models === void 0 ? {} : { models: normalizeModels(patch.models) }
 		};
@@ -1889,16 +2079,18 @@ function valid(value, allowEmpty = false) {
 		if (key === "administrators") return Array.isArray(entry) && entry.length <= 100 && entry.every((name) => typeof name === "string" && /^[a-z0-9][\w.-]{0,254}$/i.test(name.trim()));
 		if (key === "autoMerge" || key === "autoArchiveWorkers") return typeof entry === "boolean";
 		if (key === "inferred") return entry === "off" || entry === "observe" || entry === "auto";
-		if (key === "models") return validModels(entry);
+		if (key === "models") return validModels(entry, allowEmpty);
+		if (key === "workerPreset") return entry === null || typeof entry === "string" && entry.trim().length > 0;
 		if (!Object.hasOwn(limits, key)) return false;
 		const [min, max] = limits[key];
 		return typeof entry === "number" && Number.isInteger(entry) && entry >= min && entry <= max;
 	});
 }
-function validModels(value) {
+function validModels(value, allowLegacy = false) {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
 	const entries = Object.entries(value);
-	return entries.length > 0 && entries.every(([role, model]) => roles$1.includes(role) && validModel(model));
+	const accepted = allowLegacy ? legacyRoles : roles$1;
+	return entries.length > 0 && entries.every(([role, model]) => accepted.includes(role) && validModel(model));
 }
 function validModel(value) {
 	if (value === null) return true;
@@ -1909,13 +2101,18 @@ function validModel(value) {
 function normalizeModels(value) {
 	const source = value ?? {};
 	return Object.fromEntries(roles$1.map((role) => {
-		const model = source[role];
+		const model = source[role] ?? (role === "project" ? source.manager : null);
 		return [role, model ? {
 			provider: model.provider,
 			model: model.model,
 			...model.reasoningEffort ? { reasoningEffort: model.reasoningEffort } : {}
 		} : null];
 	}));
+}
+function normalizeWorkerPreset(value) {
+	if (typeof value !== "string") return null;
+	const trimmed = value.trim();
+	return trimmed.length > 0 ? trimmed : null;
 }
 function normalizeAdministrators(names) {
 	const unique = /* @__PURE__ */ new Map();
@@ -1987,10 +2184,9 @@ const roleModel = defineService({
 // src/server/routes/agent.model.patch.ts
 const roles = [
 	"main",
-	"manager",
 	"project",
-	"worker",
-	"supervisor"
+	"supervisor",
+	"worker"
 ];
 var agent_model_patch_default = defineHandler(async (event) => {
 	const body = await readBody(event);
@@ -2061,16 +2257,312 @@ async function latestTriggerStrength(threadIds, triggerId) {
 		triggerId: trigger.id
 	} : void 0;
 }
+// src/utils/repository.ts
+function parseGitRemote(value, site) {
+	const invalid = () => /* @__PURE__ */ new Error("invalid_repository_remote");
+	if (typeof value !== "string" || !value || value !== value.trim() || /[\s\\%]/.test(value)) throw invalid();
+	const scp = /^git@([^/:]+):(.+)$/.exec(value);
+	let url;
+	try {
+		url = new URL(scp ? `ssh://git@${scp[1]}/${scp[2]}` : value);
+	} catch {
+		throw invalid();
+	}
+	if (![
+		"http:",
+		"https:",
+		"ssh:"
+	].includes(url.protocol) || !url.hostname || url.password || url.search || url.hash) throw invalid();
+	if (url.protocol === "ssh:" ? url.username !== "git" || Boolean(url.port) : Boolean(url.username) || url.hostname === "github.com" && (url.protocol !== "https:" || Boolean(url.port))) throw invalid();
+	const segments = (scp ? scp[2] : value.slice(value.indexOf("://") + 3).replace(/^[^/]+\//, "")).replace(/\/$/, "").replace(/\.git$/, "").split("/");
+	if (segments.length < 2 || !segments.every((segment) => /^\w[\w.-]*$/.test(segment) && !segment.endsWith(".") && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(segment))) throw invalid();
+	const owner = segments.slice(0, -1).join("/");
+	const name = segments.at(-1);
+	const webUrl = `${webProtocol(site, url.host, url.protocol)}//${url.host}/${segments.join("/")}`;
+	return {
+		host: url.host,
+		owner,
+		name,
+		remoteUrl: url.protocol === "ssh:" ? `git@${url.hostname}:${segments.join("/")}.git` : `${webUrl}.git`,
+		webUrl
+	};
+}
+/** ssh 远端没有网页协议，按渠道配置的站点协议归一；站点不是同一台主机时退回 https。 */
+function webProtocol(site, host, protocol) {
+	if (protocol !== "ssh:" || !site) return protocol;
+	try {
+		const configured = new URL(site);
+		return configured.host === host && configured.protocol === "http:" ? "http:" : "https:";
+	} catch {
+		return "https:";
+	}
+}
+/**
+* 归一化仓库路径：git remote 与 issue / PR 网页地址都归到 `owner/repo`（小写）。
+* 话题 refId、项目 remoteUrl 和邮件里的 repository 用同一种形式，匹配不再受大小写影响。
+*/
+function repositoryOf(value) {
+	if (!value) return null;
+	const scp = /^git@[^/:]+:(.+)$/.exec(value);
+	let path;
+	if (scp) path = scp[1];
+	else try {
+		path = new URL(value).pathname;
+	} catch {
+		return null;
+	}
+	const topic = /^\/(.+?)\/(?:-\/)?(?:issues|pull|merge_requests|work_items)\/[1-9]\d*\/?$/.exec(path);
+	return (topic ? topic[1] : path.replace(/^\/+/, "").replace(/\/+$/, "").replace(/\.git$/, "")).toLowerCase() || null;
+}
+function parseRepositoryRemote(value, gitlabHost = "https://gitlab.com") {
+	const invalid = () => /* @__PURE__ */ new Error("invalid_repository_remote");
+	let configured;
+	try {
+		configured = new URL(gitlabHost);
+	} catch {
+		throw invalid();
+	}
+	if (!["http:", "https:"].includes(configured.protocol) || configured.username || configured.password || configured.pathname !== "/" || configured.search || configured.hash) throw invalid();
+	const remote = parseGitRemote(value, gitlabHost);
+	const platform = remote.host === "github.com" ? "github" : remote.host === configured.host ? "gitlab" : null;
+	if (!platform || platform === "github" && remote.owner.includes("/")) throw invalid();
+	return {
+		...remote,
+		platform,
+		defaultName: `${platform}/${remote.name}`
+	};
+}
+// src/service/inbox.ts
+let stopped$3 = false;
+const inbox = defineService({
+	notify: singlet((agent) => `inbox:notify:${agent.session.id}`, async (agent) => {
+		if (agent.status !== "idle") return;
+		const mailbox = await inbox.peek(agent.session.id);
+		if (!mailbox) return;
+		const revision = mailbox.messages.map((message) => [message.id, message.escalations]).sort().map((parts) => parts.join(":")).join("|");
+		if (!revision) return;
+		const { events } = await session.history(agent.session.id);
+		if ([...agent.inbox.nextTurn, ...agent.inbox.nextStep].some((message) => message.source.kind === "supermesh-mailbox" && message.source.revision === revision)) return;
+		if (events.some((event) => (event.type === "user/message" ? [event.data] : event.type === "agent/inbox/spliced" ? event.data.inserted : []).some((message) => message.source.kind === "supermesh-mailbox" && message.source.revision === revision))) return;
+		const text = `你有${mailbox.pendingCount}个未处理邮件。用 read_mailbox 读取邮件和项目上下文，处理完成后显式完成邮件。`;
+		const message = createUserMessage({
+			content: [{
+				type: "text",
+				text
+			}],
+			source: {
+				kind: "supermesh-mailbox",
+				form: "notice",
+				summary: text,
+				revision
+			}
+		});
+		if (stopped$3 || !await session.resolve(agent.session.id)) return;
+		agent.followup(message);
+	}),
+	async peek(id) {
+		const identity = await session.resolve(id);
+		if (!identity) return null;
+		const scope = scopeOf(identity);
+		if (!scope) return null;
+		const rows = await db.inbox.listScoped(scope);
+		const triggers = /* @__PURE__ */ new Map();
+		for (const triggerId of new Set(rows.map((message) => message.triggerId).filter(Boolean))) {
+			const trigger = await db.trigger.findById(triggerId);
+			if (trigger) triggers.set(triggerId, {
+				kind: trigger.kind,
+				actorName: trigger.actorName,
+				human: Boolean(trigger.human),
+				mentioned: Boolean(trigger.mentioned),
+				strength: await triggerStrength(trigger)
+			});
+		}
+		const threads = /* @__PURE__ */ new Map();
+		for (const threadId of new Set(rows.map((message) => message.threadId).filter(Boolean))) {
+			const thread = await db.thread.findById(threadId);
+			if (!thread) continue;
+			const owner = thread.projectId ? await db.project.findById(thread.projectId) : void 0;
+			threads.set(thread.id, {
+				id: thread.id,
+				kind: thread.kind,
+				refId: thread.refId,
+				title: thread.title,
+				url: thread.url,
+				triage: thread.triage,
+				projectId: thread.projectId,
+				repository: thread.channelId === "github" || thread.channelId === "gitlab" ? repositoryOf(thread.url) : null,
+				project: owner ? {
+					id: owner.id,
+					name: owner.name,
+					enabled: Boolean(owner.enabled)
+				} : null
+			});
+		}
+		const messages = rows.map((message) => ({
+			...message,
+			...message.triggerId && triggers.has(message.triggerId) ? { trigger: triggers.get(message.triggerId) } : {},
+			...message.threadId && threads.has(message.threadId) ? { thread: threads.get(message.threadId) } : {}
+		}));
+		const projects = (await db.project.listAll()).filter((project) => project.enabled && (identity.role === "main" || project.id === identity.projectId)).map(({ id, name, directory, remoteUrl }) => ({
+			id,
+			name,
+			directory,
+			remoteUrl,
+			repository: repositoryOf(remoteUrl)
+		}));
+		return {
+			sessionId: id,
+			role: scope.type,
+			projects,
+			pendingCount: messages.length,
+			messages
+		};
+	},
+	async read(id, ids) {
+		const mailbox = await inbox.peek(id);
+		if (!mailbox) throw new Error("unknown_session");
+		const now = (/* @__PURE__ */ new Date()).toISOString();
+		const selected = ids?.length ? mailbox.messages.filter((message) => ids.includes(message.id)) : mailbox.messages;
+		await db.inbox.markRead(selected.filter((message) => !message.readAt).map((message) => message.id), now);
+		if (!ids?.length) return mailbox;
+		const missing = ids.filter((id) => !mailbox.messages.some((message) => message.id === id));
+		return {
+			...mailbox,
+			messages: selected,
+			missing
+		};
+	},
+	async complete(id, ids) {
+		const identity = await session.resolve(id);
+		if (!identity) throw new Error("unknown_session");
+		const scope = scopeOf(identity);
+		if (!scope) throw new Error("unknown_session");
+		return db.inbox.completeScoped(ids, scope, (/* @__PURE__ */ new Date()).toISOString());
+	},
+	start() {
+		if (singlet.busy("inbox:delivery") || singlet.busy("inbox:answers")) throw new Error("inbox_busy");
+		stopped$3 = false;
+		return async () => {
+			stopped$3 = true;
+			await Promise.allSettled([singlet.drain()]);
+		};
+	},
+	deliver: singlet("inbox:delivery", async () => {
+		const settings = await setting.load();
+		const notified = /* @__PURE__ */ new Set();
+		const woken = /* @__PURE__ */ new Set();
+		for (const message of await db.inbox.listDelivery()) {
+			if (stopped$3) break;
+			const key = [
+				message.type,
+				message.projectId,
+				message.supervisorId,
+				message.ticketId
+			].join(":");
+			if (message.ticketId && (await db.ticket.findById(message.ticketId))?.paused) continue;
+			if (message.type === "project" && message.projectId && !(await db.project.findById(message.projectId))?.enabled) continue;
+			if (message.type === "supervisor" && message.supervisorId && (await db.supervisor.findById(message.supervisorId))?.status !== "active") continue;
+			if (notified.has(key)) continue;
+			if (message.status === "stalled" || message.nextRetryAt && message.nextRetryAt > (/* @__PURE__ */ new Date()).toISOString()) continue;
+			try {
+				const id = await recipient(message);
+				if (!id) throw new Error("recipient_session_unavailable");
+				const agent = await session.activate(id);
+				if (stopped$3) break;
+				if (agent.status === "idle" && !woken.has(id)) {
+					woken.add(id);
+					await inbox.notify(agent);
+				}
+				notified.add(key);
+				await db.inbox.resetDelivery(message.id);
+			} catch (error) {
+				if (stopped$3) break;
+				const reason = error instanceof Error ? error.message : String(error);
+				const attempts = message.deliveryAttempts + 1;
+				const delay = Math.min(2 ** Math.min(attempts, 20), settings.deliveryRetryCeilingSeconds) * 1e3;
+				await db.inbox.recordDeliveryFailure(message.id, reason, new Date(Date.now() + delay).toISOString());
+				if (attempts >= settings.deliveryMaxAttempts) await db.inbox.markStalled(message.id, reason);
+			}
+		}
+	}),
+	deliverAnswers: singlet("inbox:answers", async () => {
+		for (const message of await db.inbox.listAnswered()) {
+			if (stopped$3) break;
+			if (!message.answer || message.nextRetryAt && message.nextRetryAt > (/* @__PURE__ */ new Date()).toISOString()) continue;
+			try {
+				if (message.origin !== "worker") {
+					await db.inbox.enqueueAnswer(message);
+					await db.inbox.settleAnswer(message.id, (/* @__PURE__ */ new Date()).toISOString());
+					continue;
+				}
+				if (message.ticketId && (await db.ticket.findById(message.ticketId))?.paused) continue;
+				const worker = message.workerId ? await db.worker.findById(message.workerId) : void 0;
+				if (!worker) {
+					await db.inbox.relayAnswer(message.id, "提问的 Worker 记录已不存在，答案没能送到它手里", (/* @__PURE__ */ new Date()).toISOString());
+					continue;
+				}
+				if (worker.status === "queued") continue;
+				if (!await session.resolve(worker.id)) {
+					await db.inbox.relayAnswer(message.id, `${worker.id} 的会话已归档或日志缺失，答案没能送到它手里`, (/* @__PURE__ */ new Date()).toISOString());
+					continue;
+				}
+				await resumeWorker(worker);
+				await session.activate(worker.id);
+				await session.send(worker.id, `[Answer ${message.id}] ${message.answer}`, "reply", `supermesh:answer:${message.id}`);
+				await db.inbox.finishAnswer(message.id, (/* @__PURE__ */ new Date()).toISOString());
+			} catch (error) {
+				if (stopped$3) break;
+				const reason = error instanceof Error ? error.message : String(error);
+				const settings = await setting.load();
+				const attempts = message.deliveryAttempts + 1;
+				const delays = Math.min(2 ** Math.min(attempts, 20), settings.deliveryRetryCeilingSeconds) * 1e3;
+				await db.inbox.recordDeliveryFailure(message.id, reason, new Date(Date.now() + delays).toISOString());
+				if (attempts >= settings.deliveryMaxAttempts) await db.inbox.relayAnswer(message.id, `答案投递失败（${reason}）`, (/* @__PURE__ */ new Date()).toISOString());
+			}
+		}
+	})
+});
+/**
+* 把已经结束、但会话还在的 Worker 重新拉起来。
+*
+* 答案要送进一个 ended 的 Worker，光 send 不够：worker 记录不回到 running，
+* 这一轮结束时就没人收尾（observe 只认 running），票会一直停在原状态。
+*/
+async function resumeWorker(worker) {
+	if (worker.status !== "ended") return;
+	await db.worker.resume(worker.id, (/* @__PURE__ */ new Date()).toISOString());
+}
+async function recipient(message) {
+	if (message.type === "main") return session.create("main", {});
+	if (message.type === "project" && message.projectId) return session.create("project", { projectId: message.projectId });
+	if (message.type === "supervisor" && message.supervisorId) return session.create("supervisor", { supervisorId: message.supervisorId });
+	throw new Error("invalid_inbox_recipient");
+}
+function scopeOf(identity) {
+	if (identity.role === "main") return { type: "main" };
+	if (identity.role === "project" && identity.projectId) return {
+		type: "project",
+		projectId: identity.projectId
+	};
+	if (identity.role === "supervisor" && identity.supervisorId) return {
+		type: "supervisor",
+		supervisorId: identity.supervisorId
+	};
+	return null;
+}
 // src/service/session.ts
 const presets$1 = {
 	main: "orchestrator",
 	project: "manager",
-	supervisor: "supervisor",
-	worker: "worker"
+	supervisor: "supervisor"
 };
+const workerExcludedPresets = /* @__PURE__ */ new Set(["cordis"]);
 const registered = /* @__PURE__ */ new Set();
+const activeWorkers = /* @__PURE__ */ new Set();
+const persistedMetaCache = /* @__PURE__ */ new Map();
+const PERSISTED_META_TTL_MS = 15e3;
 let controller$2 = new AbortController();
-let stopped$3 = false;
+let stopped$2 = false;
 const session = defineService({
 	register(id) {
 		registered.add(id);
@@ -2078,16 +2570,33 @@ const session = defineService({
 			registered.delete(id);
 		};
 	},
-	/** 同步判定一个 Agent 是不是插件的四个角色会话：只按预设判断，不读会话历史。 */
+	isOwnPreset(id) {
+		return registered.has(id) || Object.values(presets$1).includes(id);
+	},
+	isWorkerPresetAllowed(id) {
+		return !session.isOwnPreset(id) && !workerExcludedPresets.has(id);
+	},
+	/** 同步判定一个 Agent 是不是插件的四个角色会话：Worker 靠活跃集合，其余按预设判断。 */
 	roleOf(agent) {
+		if (activeWorkers.has(agent.session.id)) return "worker";
+		if (agent.session.header.parentSession && activeWorkers.has(agent.session.header.parentSession)) return "worker";
 		const preset = getServerContext(server).agentPresets.composedPreset(agent.ctx);
 		if (!preset || !registered.has(preset)) return null;
 		return Object.keys(presets$1).find((role) => presets$1[role] === preset) ?? null;
 	},
 	async attach(agent) {
 		const ctx = getServerContext(server);
+		if (agent.session.header.origin === "subagent" || agent.session.header.parentSession || ctx.workspaceRegistry.archivedSessionIds.includes(agent.session.id)) return null;
+		if (await db.worker.findById(agent.session.id)) {
+			activeWorkers.add(agent.session.id);
+			agent.ctx.effect(() => () => {
+				activeWorkers.delete(agent.session.id);
+			}, "supermesh:worker-role");
+			await bindWorkspace(agent.session.id, agent.session.header.cwd);
+			return "worker";
+		}
 		const preset = ctx.agentPresets.composedPreset(agent.ctx);
-		if (!preset || !registered.has(preset) || agent.session.header.origin === "subagent" || agent.session.header.parentSession || ctx.workspaceRegistry.archivedSessionIds.includes(agent.session.id)) return null;
+		if (!preset || !registered.has(preset)) return null;
 		const role = Object.keys(presets$1).find((role) => presets$1[role] === preset);
 		if (!role) return null;
 		if (role === "main") {
@@ -2101,9 +2610,11 @@ const session = defineService({
 	start() {
 		if (singlet.busy("session:workspace")) throw new Error("session_busy");
 		controller$2 = new AbortController();
-		stopped$3 = false;
+		stopped$2 = false;
+		persistedMetaCache.clear();
 		return async () => {
-			stopped$3 = true;
+			stopped$2 = true;
+			persistedMetaCache.clear();
 			controller$2.abort(/* @__PURE__ */ new Error("session_stopped"));
 			await Promise.allSettled([singlet.drain()]);
 		};
@@ -2114,15 +2625,30 @@ const session = defineService({
 		if (ctx.workspaceRegistry.archivedSessionIds.includes(sid)) return null;
 		let header;
 		let preset;
-		try {
-			const snapshot = await ctx.sessionQuery.readSession(sid);
-			header = snapshot.session;
-			preset = ctx.agentPresets.presetForSession(Session.create(sid, snapshot.events, snapshot.session));
-		} catch (error) {
-			if (error instanceof Error && "code" in error && error.code === "SESSION_QUERY_SESSION_NOT_FOUND") return null;
-			throw error;
+		const live = ctx.agents.get(sid);
+		if (live) {
+			header = live.session.header;
+			preset = ctx.agentPresets.composedPreset(live.ctx) ?? ctx.agentPresets.presetForSession(live.session);
+		} else {
+			const cached = persistedMetaCache.get(id);
+			if (cached && cached.expiresAt > Date.now()) {
+				header = cached.header;
+				preset = cached.preset;
+			} else try {
+				const snapshot = await ctx.sessionQuery.readSession(sid);
+				header = snapshot.session;
+				preset = ctx.agentPresets.presetForSession(Session.create(sid, snapshot.events, snapshot.session));
+				persistedMetaCache.set(id, {
+					header,
+					preset,
+					expiresAt: Date.now() + PERSISTED_META_TTL_MS
+				});
+			} catch (error) {
+				if (error instanceof Error && "code" in error && error.code === "SESSION_QUERY_SESSION_NOT_FOUND") return null;
+				throw error;
+			}
 		}
-		if (!preset || !registered.has(preset) || header.origin === "subagent" || header.parentSession) return null;
+		if (header.origin === "subagent" || header.parentSession) return null;
 		const [worker, project, supervisor] = await Promise.all([
 			db.worker.findById(id),
 			db.project.findBySession(id),
@@ -2134,8 +2660,6 @@ const session = defineService({
 			supervisor
 		].filter(Boolean).length > 1) throw new Error("session_binding_conflict");
 		if (worker) {
-			const agent = ctx.agents.get(sid);
-			if (preset !== presets$1.worker || agent && ctx.agentPresets.composedPreset(agent.ctx) !== presets$1.worker) return null;
 			const ticket = await db.ticket.findById(worker.ticketId);
 			return ticket ? {
 				role: "worker",
@@ -2144,6 +2668,7 @@ const session = defineService({
 				workerId: worker.id
 			} : null;
 		}
+		if (!preset || !registered.has(preset)) return null;
 		if (project) return preset === presets$1.project ? {
 			role: "project",
 			projectId: project.id
@@ -2174,7 +2699,7 @@ const session = defineService({
 		return id && (await session.resolve(id))?.role === "main" ? id : null;
 	},
 	create: singlet((role, options) => `session:create:${role}:${role === "worker" ? options.sessionId : role === "project" ? options.projectId : role === "supervisor" ? options.supervisorId : "main"}`, async (role, options) => {
-		if (stopped$3) throw new Error("runtime_stopping");
+		if (stopped$2) throw new Error("runtime_stopping");
 		const ctx = getServerContext(server);
 		const project = options.projectId ? await db.project.findById(options.projectId) : void 0;
 		const supervisor = options.supervisorId ? await db.supervisor.findById(options.supervisorId) : void 0;
@@ -2211,10 +2736,12 @@ const session = defineService({
 			if (!options.directory) throw new Error("worker_directory_required");
 		}
 		const location = role === "worker" ? { cwd: options.directory } : { workspaceId: (await session.workspace()).id };
+		const rawWorkerPreset = role === "worker" ? (await setting.load()).workerPreset : void 0;
+		const workerPreset = rawWorkerPreset && session.isWorkerPresetAllowed(rawWorkerPreset) ? rawWorkerPreset : void 0;
 		const id = (await ctx.sessionController.create({
 			sessionId: SessionId(requestedId),
 			...location,
-			agentPreset: presets$1[role]
+			...role === "worker" ? workerPreset ? { agentPreset: workerPreset } : {} : { agentPreset: presets$1[role] }
 		})).sessionId;
 		if (id !== requestedId) throw new Error("session_identity_conflict");
 		if (role === "main") await storage.setItem("orchestrator.id", id);
@@ -2232,7 +2759,7 @@ const session = defineService({
 	}),
 	send: singlet((id, text, _mode, requestId = "") => `session:send:${id}:${requestId}:${text.length}:${text.slice(0, 64)}`, async (id, text, mode = "queue", requestId = randomUUID()) => {
 		if (!text.trim()) throw new Error("empty_message");
-		if (stopped$3) throw new Error("runtime_stopping");
+		if (stopped$2) throw new Error("runtime_stopping");
 		if (!await session.resolve(id)) throw new Error(await db.worker.findById(id) ? "worker_session_unavailable" : "unknown_session");
 		const ctx = getServerContext(server);
 		if (mode === "interrupt") await session.cancel(id, true);
@@ -2321,6 +2848,18 @@ const session = defineService({
 		}
 		return receipts;
 	},
+	/**
+	* 会话里是否已经投递过派工指令。派工 prompt 的 rpcId 固定以
+	* `supermesh:worker:<id>:` 开头：有记录说明 Worker 已经知道票号、标题和边界，
+	* 重派只能发续跑通知，不能再把整条指令铺一遍。
+	*/
+	async dispatched(id) {
+		const { events } = await getServerContext(server).sessionQuery.readSession(SessionId(id));
+		const prefix = `supermesh:worker:${id}:`;
+		return events.some((event) => {
+			return (event.type === "user/message" ? [event.data] : event.type === "agent/inbox/spliced" ? event.data.inserted : []).some((message) => message.source.kind === "user" && "rpcId" in message.source && typeof message.source.rpcId === "string" && message.source.rpcId.startsWith(prefix));
+		});
+	},
 	async activity(id) {
 		const ctx = getServerContext(server);
 		const activities = await ctx.waterfall("workspace/session-activity", { sessionId: SessionId(id) }, () => Promise.resolve([]));
@@ -2376,310 +2915,50 @@ async function resolveAgent(id) {
 	if ("error" in result) throw result.error;
 	return result.agent;
 }
-// src/utils/repository.ts
-function parseGitRemote(value, site) {
-	const invalid = () => /* @__PURE__ */ new Error("invalid_repository_remote");
-	if (typeof value !== "string" || !value || value !== value.trim() || /[\s\\%]/.test(value)) throw invalid();
-	const scp = /^git@([^/:]+):(.+)$/.exec(value);
-	let url;
-	try {
-		url = new URL(scp ? `ssh://git@${scp[1]}/${scp[2]}` : value);
-	} catch {
-		throw invalid();
-	}
-	if (![
-		"http:",
-		"https:",
-		"ssh:"
-	].includes(url.protocol) || !url.hostname || url.password || url.search || url.hash) throw invalid();
-	if (url.protocol === "ssh:" ? url.username !== "git" || Boolean(url.port) : Boolean(url.username) || url.hostname === "github.com" && (url.protocol !== "https:" || Boolean(url.port))) throw invalid();
-	const segments = (scp ? scp[2] : value.slice(value.indexOf("://") + 3).replace(/^[^/]+\//, "")).replace(/\/$/, "").replace(/\.git$/, "").split("/");
-	if (segments.length < 2 || !segments.every((segment) => /^\w[\w.-]*$/.test(segment) && !segment.endsWith(".") && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(segment))) throw invalid();
-	const owner = segments.slice(0, -1).join("/");
-	const name = segments.at(-1);
-	const webUrl = `${webProtocol(site, url.host, url.protocol)}//${url.host}/${segments.join("/")}`;
+// src/server/routes/agent.preset.get.ts
+var agent_preset_get_default = defineHandler(async () => {
+	const ctx = getServerContext(server);
+	const [{ workerPreset }, list] = await Promise.all([setting.load(), ctx.agentPresets.list()]);
+	const defaultId = ctx.agentPresets.defaultId;
 	return {
-		host: url.host,
-		owner,
-		name,
-		remoteUrl: url.protocol === "ssh:" ? `git@${url.hostname}:${segments.join("/")}.git` : `${webUrl}.git`,
-		webUrl
+		selected: workerPreset,
+		defaultId,
+		presets: list.filter((preset) => session.isWorkerPresetAllowed(preset.id)).map((preset) => ({
+			id: preset.id,
+			isDefault: preset.id === defaultId,
+			...preset.name === void 0 ? {} : { name: preset.name },
+			...preset.description === void 0 ? {} : { description: preset.description },
+			...preset.broken === void 0 ? {} : { broken: preset.broken }
+		}))
 	};
-}
-/** ssh 远端没有网页协议，按渠道配置的站点协议归一；站点不是同一台主机时退回 https。 */
-function webProtocol(site, host, protocol) {
-	if (protocol !== "ssh:" || !site) return protocol;
-	try {
-		const configured = new URL(site);
-		return configured.host === host && configured.protocol === "http:" ? "http:" : "https:";
-	} catch {
-		return "https:";
-	}
-}
-/**
-* 归一化仓库路径：git remote 与 issue / PR 网页地址都归到 `owner/repo`（小写）。
-* 话题 refId、项目 remoteUrl 和邮件里的 repository 用同一种形式，匹配不再受大小写影响。
-*/
-function repositoryOf(value) {
-	if (!value) return null;
-	const scp = /^git@[^/:]+:(.+)$/.exec(value);
-	let path;
-	if (scp) path = scp[1];
-	else try {
-		path = new URL(value).pathname;
-	} catch {
-		return null;
-	}
-	const topic = /^\/(.+?)\/(?:-\/)?(?:issues|pull|merge_requests|work_items)\/[1-9]\d*\/?$/.exec(path);
-	return (topic ? topic[1] : path.replace(/^\/+/, "").replace(/\/+$/, "").replace(/\.git$/, "")).toLowerCase() || null;
-}
-function parseRepositoryRemote(value, gitlabHost = "https://gitlab.com") {
-	const invalid = () => /* @__PURE__ */ new Error("invalid_repository_remote");
-	let configured;
-	try {
-		configured = new URL(gitlabHost);
-	} catch {
-		throw invalid();
-	}
-	if (!["http:", "https:"].includes(configured.protocol) || configured.username || configured.password || configured.pathname !== "/" || configured.search || configured.hash) throw invalid();
-	const remote = parseGitRemote(value, gitlabHost);
-	const platform = remote.host === "github.com" ? "github" : remote.host === configured.host ? "gitlab" : null;
-	if (!platform || platform === "github" && remote.owner.includes("/")) throw invalid();
-	return {
-		...remote,
-		platform,
-		defaultName: `${platform}/${remote.name}`
-	};
-}
-// src/service/inbox.ts
-let stopped$2 = false;
-const inbox = defineService({
-	notify: singlet((agent) => `inbox:notify:${agent.session.id}`, async (agent) => {
-		if (agent.status !== "idle") return;
-		const mailbox = await inbox.peek(agent.session.id);
-		if (!mailbox) return;
-		const revision = mailbox.messages.map((message) => [message.id, message.escalations]).sort().map((parts) => parts.join(":")).join("|");
-		if (!revision) return;
-		const { events } = await session.history(agent.session.id);
-		if ([...agent.inbox.nextTurn, ...agent.inbox.nextStep].some((message) => message.source.kind === "supermesh-mailbox" && message.source.revision === revision)) return;
-		if (events.some((event) => (event.type === "user/message" ? [event.data] : event.type === "agent/inbox/spliced" ? event.data.inserted : []).some((message) => message.source.kind === "supermesh-mailbox" && message.source.revision === revision))) return;
-		const text = `你有${mailbox.pendingCount}个未处理邮件。用 read_mailbox 读取邮件和项目上下文，处理完成后显式完成邮件。`;
-		const message = createUserMessage({
-			content: [{
-				type: "text",
-				text
-			}],
-			source: {
-				kind: "supermesh-mailbox",
-				form: "notice",
-				summary: text,
-				revision
-			}
-		});
-		if (stopped$2 || !await session.resolve(agent.session.id)) return;
-		agent.followup(message);
-	}),
-	async peek(id) {
-		const identity = await session.resolve(id);
-		if (!identity) return null;
-		const scope = scopeOf(identity);
-		if (!scope) return null;
-		const rows = await db.inbox.listScoped(scope);
-		const triggers = /* @__PURE__ */ new Map();
-		for (const triggerId of new Set(rows.map((message) => message.triggerId).filter(Boolean))) {
-			const trigger = await db.trigger.findById(triggerId);
-			if (trigger) triggers.set(triggerId, {
-				kind: trigger.kind,
-				actorName: trigger.actorName,
-				human: Boolean(trigger.human),
-				mentioned: Boolean(trigger.mentioned),
-				strength: await triggerStrength(trigger)
-			});
-		}
-		const threads = /* @__PURE__ */ new Map();
-		for (const threadId of new Set(rows.map((message) => message.threadId).filter(Boolean))) {
-			const thread = await db.thread.findById(threadId);
-			if (!thread) continue;
-			const owner = thread.projectId ? await db.project.findById(thread.projectId) : void 0;
-			threads.set(thread.id, {
-				id: thread.id,
-				kind: thread.kind,
-				refId: thread.refId,
-				title: thread.title,
-				url: thread.url,
-				triage: thread.triage,
-				projectId: thread.projectId,
-				repository: thread.channelId === "github" || thread.channelId === "gitlab" ? repositoryOf(thread.url) : null,
-				project: owner ? {
-					id: owner.id,
-					name: owner.name,
-					enabled: Boolean(owner.enabled)
-				} : null
-			});
-		}
-		const messages = rows.map((message) => ({
-			...message,
-			...message.triggerId && triggers.has(message.triggerId) ? { trigger: triggers.get(message.triggerId) } : {},
-			...message.threadId && threads.has(message.threadId) ? { thread: threads.get(message.threadId) } : {}
-		}));
-		const projects = (await db.project.listAll()).filter((project) => project.enabled && (identity.role === "main" || project.id === identity.projectId)).map(({ id, name, directory, remoteUrl }) => ({
-			id,
-			name,
-			directory,
-			remoteUrl,
-			repository: repositoryOf(remoteUrl)
-		}));
-		return {
-			sessionId: id,
-			role: scope.type,
-			projects,
-			pendingCount: messages.length,
-			messages
-		};
-	},
-	async read(id, ids) {
-		const mailbox = await inbox.peek(id);
-		if (!mailbox) throw new Error("unknown_session");
-		const now = (/* @__PURE__ */ new Date()).toISOString();
-		const selected = ids?.length ? mailbox.messages.filter((message) => ids.includes(message.id)) : mailbox.messages;
-		await db.inbox.markRead(selected.filter((message) => !message.readAt).map((message) => message.id), now);
-		if (!ids?.length) return mailbox;
-		const missing = ids.filter((id) => !mailbox.messages.some((message) => message.id === id));
-		return {
-			...mailbox,
-			messages: selected,
-			missing
-		};
-	},
-	async complete(id, ids) {
-		const identity = await session.resolve(id);
-		if (!identity) throw new Error("unknown_session");
-		const scope = scopeOf(identity);
-		if (!scope) throw new Error("unknown_session");
-		return db.inbox.completeScoped(ids, scope, (/* @__PURE__ */ new Date()).toISOString());
-	},
-	start() {
-		if (singlet.busy("inbox:delivery") || singlet.busy("inbox:answers")) throw new Error("inbox_busy");
-		stopped$2 = false;
-		return async () => {
-			stopped$2 = true;
-			await Promise.allSettled([singlet.drain()]);
-		};
-	},
-	deliver: singlet("inbox:delivery", async () => {
-		const settings = await setting.load();
-		const notified = /* @__PURE__ */ new Set();
-		const woken = /* @__PURE__ */ new Set();
-		for (const message of await db.inbox.listDelivery()) {
-			if (stopped$2) break;
-			const key = [
-				message.type,
-				message.projectId,
-				message.supervisorId,
-				message.ticketId
-			].join(":");
-			if (message.ticketId && (await db.ticket.findById(message.ticketId))?.paused) continue;
-			if (message.type === "project" && message.projectId && !(await db.project.findById(message.projectId))?.enabled) continue;
-			if (message.type === "supervisor" && message.supervisorId && (await db.supervisor.findById(message.supervisorId))?.status !== "active") continue;
-			if (notified.has(key)) continue;
-			if (message.status === "stalled" || message.nextRetryAt && message.nextRetryAt > (/* @__PURE__ */ new Date()).toISOString()) continue;
-			try {
-				const id = await recipient(message);
-				if (!id) throw new Error("recipient_session_unavailable");
-				const agent = await session.activate(id);
-				if (stopped$2) break;
-				if (agent.status === "idle" && !woken.has(id)) {
-					woken.add(id);
-					await inbox.notify(agent);
-				}
-				notified.add(key);
-				await db.inbox.resetDelivery(message.id);
-			} catch (error) {
-				if (stopped$2) break;
-				const reason = error instanceof Error ? error.message : String(error);
-				const attempts = message.deliveryAttempts + 1;
-				const delay = Math.min(2 ** Math.min(attempts, 20), settings.deliveryRetryCeilingSeconds) * 1e3;
-				await db.inbox.recordDeliveryFailure(message.id, reason, new Date(Date.now() + delay).toISOString());
-				if (attempts >= settings.deliveryMaxAttempts) await db.inbox.markStalled(message.id, reason);
-			}
-		}
-	}),
-	deliverAnswers: singlet("inbox:answers", async () => {
-		for (const message of await db.inbox.listAnswered()) {
-			if (stopped$2) break;
-			if (!message.answer || message.nextRetryAt && message.nextRetryAt > (/* @__PURE__ */ new Date()).toISOString()) continue;
-			try {
-				if (message.origin !== "worker") {
-					await db.inbox.enqueueAnswer(message);
-					await db.inbox.settleAnswer(message.id, (/* @__PURE__ */ new Date()).toISOString());
-					continue;
-				}
-				if (message.ticketId && (await db.ticket.findById(message.ticketId))?.paused) continue;
-				const worker = message.workerId ? await db.worker.findById(message.workerId) : void 0;
-				if (!worker) {
-					await db.inbox.relayAnswer(message.id, "提问的 Worker 记录已不存在，答案没能送到它手里", (/* @__PURE__ */ new Date()).toISOString());
-					continue;
-				}
-				if (worker.status === "queued") continue;
-				if (!await session.resolve(worker.id)) {
-					await db.inbox.relayAnswer(message.id, `${worker.id} 的会话已归档或日志缺失，答案没能送到它手里`, (/* @__PURE__ */ new Date()).toISOString());
-					continue;
-				}
-				await resumeWorker(worker);
-				await session.activate(worker.id);
-				await session.send(worker.id, `[Answer ${message.id}] ${message.answer}`, "reply", `supermesh:answer:${message.id}`);
-				await db.inbox.finishAnswer(message.id, (/* @__PURE__ */ new Date()).toISOString());
-			} catch (error) {
-				if (stopped$2) break;
-				const reason = error instanceof Error ? error.message : String(error);
-				const settings = await setting.load();
-				const attempts = message.deliveryAttempts + 1;
-				const delays = Math.min(2 ** Math.min(attempts, 20), settings.deliveryRetryCeilingSeconds) * 1e3;
-				await db.inbox.recordDeliveryFailure(message.id, reason, new Date(Date.now() + delays).toISOString());
-				if (attempts >= settings.deliveryMaxAttempts) await db.inbox.relayAnswer(message.id, `答案投递失败（${reason}）`, (/* @__PURE__ */ new Date()).toISOString());
-			}
-		}
-	})
 });
-/**
-* 把已经结束、但会话还在的 Worker 重新拉起来。
-*
-* 答案要送进一个 ended 的 Worker，光 send 不够：worker 记录不回到 running，
-* 这一轮结束时就没人收尾（observe 只认 running），票会一直停在原状态。
-*/
-async function resumeWorker(worker) {
-	if (worker.status !== "ended") return;
-	const now = (/* @__PURE__ */ new Date()).toISOString();
-	await db.worker.update(worker.id, {
-		status: "running",
-		endedAt: null,
-		endedReason: null
+// src/server/routes/agent.preset.patch.ts
+var agent_preset_patch_default = defineHandler(async (event) => {
+	const body = await readBody(event);
+	if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((key) => key !== "preset") || body.preset !== null && typeof body.preset !== "string") throw new HTTPError({
+		status: 400,
+		message: "invalid_agent_preset"
 	});
-	const ticket = await db.ticket.findById(worker.ticketId);
-	if (ticket && ![
-		"done",
-		"completed",
-		"cancelled"
-	].includes(ticket.status)) await db.ticket.start(ticket.id, now, now);
-}
-async function recipient(message) {
-	if (message.type === "main") return session.create("main", {});
-	if (message.type === "project" && message.projectId) return session.create("project", { projectId: message.projectId });
-	if (message.type === "supervisor" && message.supervisorId) return session.create("supervisor", { supervisorId: message.supervisorId });
-	throw new Error("invalid_inbox_recipient");
-}
-function scopeOf(identity) {
-	if (identity.role === "main") return { type: "main" };
-	if (identity.role === "project" && identity.projectId) return {
-		type: "project",
-		projectId: identity.projectId
-	};
-	if (identity.role === "supervisor" && identity.supervisorId) return {
-		type: "supervisor",
-		supervisorId: identity.supervisorId
-	};
-	return null;
-}
+	const trimmed = typeof body.preset === "string" ? body.preset.trim() : "";
+	const next = trimmed.length > 0 ? trimmed : null;
+	if (next !== null) {
+		if (!session.isWorkerPresetAllowed(next)) throw new HTTPError({
+			status: 400,
+			message: "invalid_agent_preset"
+		});
+		const ctx = getServerContext(server);
+		try {
+			const resolved = await ctx.agentPresets.resolve(next);
+			if (resolved.broken) throw new Error(resolved.broken);
+		} catch (error) {
+			throw new HTTPError({
+				status: 400,
+				message: `unresolved_agent_preset: ${error instanceof Error ? error.message : String(error)}`
+			});
+		}
+	}
+	return { selected: (await setting.save({ workerPreset: next })).workerPreset };
+});
 // src/server/routes/ask.[id].answer.post.ts
 var ask__id__answer_post_default = defineHandler(async (event) => {
 	const id = getRouterParam(event, "id", { decode: true });
@@ -2800,9 +3079,12 @@ const channel = defineService({
 				createdAt
 			}));
 			const supported = preset.id !== "feishu";
-			const hasCredential = preset.id !== "feishu" && Boolean((await credentials().resolve(ref(preset.id)))?.value?.trim() || (await credentials().resolve(legacyRef(preset.id)))?.value?.trim());
+			const [hasCredential, stored, lastDropRow] = await Promise.all([
+				preset.id === "feishu" ? Promise.resolve(false) : credentials().resolve(ref(preset.id)).then(async (current) => Boolean(current?.value?.trim() || (await credentials().resolve(legacyRef(preset.id)))?.value?.trim())),
+				db.sourceState.find(preset.id, "configuration"),
+				db.sourceState.find(preset.id, "admission:last_drop")
+			]);
 			const enabled = supported && Boolean(row?.enabled);
-			const stored = await db.sourceState.find(preset.id, "configuration");
 			const configured = hasCredential || members.length > 0 || Boolean(stored);
 			const metadata = readMetadata(stored?.value);
 			const bot = members.find((account) => account.role === "bot");
@@ -2823,7 +3105,7 @@ const channel = defineService({
 				commitEmail: metadata.commitEmail,
 				commitEmailSuggestion: suggestion,
 				providerId: metadata.providerId,
-				lastDrop: dropOf(await db.sourceState.find(preset.id, "admission:last_drop"))
+				lastDrop: dropOf(lastDropRow)
 			};
 		}));
 	},
@@ -2898,6 +3180,19 @@ function dropOf(row) {
 		actor,
 		at
 	} : null;
+}
+// src/service/devops.verification.ts
+function verificationRequest(kind, site, token) {
+	return {
+		endpoint: kind === "github" ? new URL("https://api.github.com/user") : new URL("/api/v4/user", site),
+		headers: kind === "github" ? {
+			authorization: `Bearer ${token}`,
+			accept: "application/vnd.github+json"
+		} : {
+			"private-token": token,
+			"accept": "application/json"
+		}
+	};
 }
 // src/service/shell.ts
 const directory = join(DSH_PLUGIN_HOME, "cli");
@@ -3189,14 +3484,14 @@ const devops = defineService({
 	},
 	save(kind, patch) {
 		return channel.serialize(() => save(kind, patch)).then(async (view) => {
-			const { shell } = await import("./shell-BKWo3wWF.js");
+			const { shell } = await import("./shell-BHjdugnb.js");
 			await shell.refresh();
 			return view;
 		});
 	},
 	removeCredentials(kind) {
 		return channel.serialize(() => removeCredentials(kind)).then(async (view) => {
-			const { shell } = await import("./shell-BKWo3wWF.js");
+			const { shell } = await import("./shell-BHjdugnb.js");
 			await shell.refresh();
 			return view;
 		});
@@ -3269,18 +3564,15 @@ async function save(kind, patch) {
 	return (await channel.list()).find((item) => item.kind === kind);
 }
 async function verify(kind, url, token) {
-	const endpoint = kind === "github" ? "https://api.github.com/user" : `${url.origin}/api/v4/user`;
-	const env = await channelProxyEnvironment(new URL(endpoint), process.env);
+	const { endpoint, headers } = verificationRequest(kind, url, token);
+	const env = await channelProxyEnvironment(endpoint, process.env);
 	const dispatcher = await createRouteDispatcher({ get: (name) => env[name] === void 0 ? void 0 : { value: env[name] } }, { allowH2: false });
 	try {
 		let response;
 		try {
 			response = await fetch(endpoint, {
 				dispatcher,
-				headers: {
-					authorization: `Bearer ${token}`,
-					accept: kind === "github" ? "application/vnd.github+json" : "application/json"
-				},
+				headers,
 				signal: AbortSignal.timeout(15e3),
 				redirect: "error"
 			});
@@ -3289,22 +3581,22 @@ async function verify(kind, url, token) {
 		}
 		if (!response.ok) {
 			await response.body?.cancel();
-			throw new Error("channel_auth_failed");
+			throw new Error(response.status === 401 ? "channel_auth_failed" : "channel_verification_failed");
 		}
 		let identity;
 		try {
 			identity = await response.json();
 		} catch {
-			throw new Error("channel_auth_failed");
+			throw new Error("channel_verification_failed");
 		}
-		if (!identity || typeof identity !== "object" || Array.isArray(identity)) throw new Error("channel_auth_failed");
+		if (!identity || typeof identity !== "object" || Array.isArray(identity)) throw new Error("channel_verification_failed");
 		const user = identity;
 		const login = kind === "github" ? user.login : user.username ?? user.name;
-		if (typeof login !== "string" || !login.trim() || login.length > 200 || /[\r\n]/.test(login)) throw new Error("channel_auth_failed");
+		if (typeof login !== "string" || !login.trim() || login.length > 200 || /[\r\n]/.test(login)) throw new Error("channel_verification_failed");
 		const id = user.id;
-		if (typeof id !== "number" && typeof id !== "string") throw new Error("channel_auth_failed");
+		if (typeof id !== "number" && typeof id !== "string") throw new Error("channel_verification_failed");
 		const providerId = String(id);
-		if (!/^\d+$/.test(providerId)) throw new Error("channel_auth_failed");
+		if (!/^\d+$/.test(providerId)) throw new Error("channel_verification_failed");
 		return {
 			name: login.trim(),
 			avatar: null,
@@ -3702,6 +3994,118 @@ var group_get_default = defineHandler(async () => {
 });
 // src/server/routes/message.get.ts
 var message_get_default = defineHandler(async () => db.inbox.listRecent());
+// src/server/routes/node.get.ts
+var node_get_default = defineHandler(async () => {
+	const [projects, runningWorkers, queuedWorkers, openTickets, channelCatalog] = await Promise.all([
+		db.project.listAll(),
+		db.worker.listRunning(),
+		db.worker.listQueued(),
+		db.ticket.listOpen(),
+		channel.list()
+	]);
+	async function activity(id, role, projectId) {
+		if (!id) return {
+			sessionId: null,
+			status: "not_created"
+		};
+		const identity = await session.resolve(id);
+		if (identity?.role !== role || role === "project" && identity.projectId !== projectId) return {
+			sessionId: null,
+			status: "not_created"
+		};
+		const state = await session.activity(id);
+		return {
+			sessionId: id,
+			status: state.running ? "running" : state.background ? "background" : state.queued ? "queued" : "idle"
+		};
+	}
+	const mainBinding = await activity(await session.findMain(), "main");
+	const projectBindings = await Promise.all(projects.map(async (item) => ({
+		id: item.id,
+		...await activity(item.orchestratorSessionId ?? null, "project", item.id)
+	})));
+	const projectSessions = new Map(projectBindings.map((item) => [item.id, item]));
+	const activeWorkers = [...new Map([...queuedWorkers, ...runningWorkers].map((worker) => [worker.id, worker])).values()];
+	const runningTicketIds = new Set(runningWorkers.map((worker) => worker.ticketId));
+	const ticketMap = new Map(openTickets.map((ticket) => [ticket.id, ticket]));
+	for (const ticket of await Promise.all([...new Set(activeWorkers.map((worker) => worker.ticketId))].filter((id) => !ticketMap.has(id)).map((id) => db.ticket.findById(id)))) if (ticket) ticketMap.set(ticket.id, ticket);
+	const currentTickets = [...ticketMap.values()].filter((ticket) => ![
+		"closed",
+		"done",
+		"completed",
+		"cancelled"
+	].includes(ticket.status) || runningTicketIds.has(ticket.id));
+	const currentTicketIds = new Set(currentTickets.map((ticket) => ticket.id));
+	const currentWorkers = activeWorkers.filter((worker) => currentTicketIds.has(worker.ticketId) && (worker.status === "running" || ![
+		"closed",
+		"done",
+		"completed",
+		"cancelled"
+	].includes(ticketMap.get(worker.ticketId).status)));
+	const currentProjects = projects.filter((item) => [
+		"running",
+		"background",
+		"queued"
+	].includes(projectSessions.get(item.id).status) || currentTickets.some((ticket) => ticket.projectId === item.id));
+	const hasRuntime = currentTickets.length > 0 || currentProjects.length > 0 || [
+		"running",
+		"background",
+		"queued"
+	].includes(mainBinding.status);
+	const channels = channelCatalog.filter((item) => item.configured && item.supported && currentTickets.some((ticket) => ticket.channelId === item.id));
+	return [
+		...channels.length ? [{
+			id: "channel",
+			kind: "channel",
+			label: channels.map((item) => item.name).join(" · "),
+			status: "configured",
+			projectId: null,
+			ticketId: null,
+			sessionId: null
+		}] : [],
+		...hasRuntime ? [{
+			id: "orchestrator",
+			kind: "orchestrator",
+			label: mainBinding.sessionId ?? "",
+			status: mainBinding.status,
+			projectId: null,
+			ticketId: null,
+			sessionId: mainBinding.sessionId
+		}] : [],
+		...currentProjects.map((item) => ({
+			id: `project:${item.id}`,
+			kind: "project",
+			label: item.name,
+			status: projectSessions.get(item.id).status,
+			projectId: item.id,
+			ticketId: null,
+			sessionId: projectSessions.get(item.id).sessionId
+		})),
+		...currentTickets.map((ticket) => ({
+			id: `ticket:${ticket.id}`,
+			kind: "ticket",
+			label: ticket.title,
+			status: ticket.paused ? "paused" : ticket.prepareError ? "error" : ticket.status,
+			projectId: ticket.projectId,
+			ticketId: ticket.id,
+			sessionId: null
+		})),
+		...currentWorkers.map((worker) => ({
+			id: `worker:${worker.id}`,
+			kind: "worker",
+			label: worker.title,
+			status: worker.status,
+			projectId: ticketMap.get(worker.ticketId).projectId,
+			ticketId: worker.ticketId,
+			sessionId: worker.status === "running" ? worker.id : null
+		}))
+	];
+});
+// src/server/routes/pending.get.ts
+var pending_get_default = defineHandler(async () => {
+	const [pending, openTickets] = await Promise.all([db.inbox.listPending("user"), db.ticket.listOpen()]);
+	return pending.filter((message) => !message.ticketId || openTickets.some((ticket) => ticket.id === message.ticketId));
+});
 // src/service/worktree.ts
 const execute = promisify(execFile);
 let controller$1 = new AbortController();
@@ -3716,6 +4120,20 @@ const worktree = defineService({
 	},
 	peek: singlet((directory) => `worktree:peek:${resolve(directory)}`, async (directory) => {
 		const root = await realpath(directory);
+		let gitEntry;
+		try {
+			gitEntry = await lstat(join(root, ".git"));
+		} catch (error) {
+			if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+			throw error;
+		}
+		if (gitEntry.isDirectory()) {
+			const parsed = await readOriginFromConfig(join(root, ".git", "config"));
+			if (parsed !== void 0) return {
+				directory: root,
+				remoteUrl: parsed
+			};
+		}
 		let gitRoot;
 		try {
 			gitRoot = await git(root, ["rev-parse", "--show-toplevel"]);
@@ -3859,19 +4277,50 @@ async function git(cwd, args, signal, timeout = 15e3) {
 function samePath$1(left, right) {
 	return process.platform === "win32" ? resolve(left).toLowerCase() === resolve(right).toLowerCase() : resolve(left) === resolve(right);
 }
+async function readOriginFromConfig(configPath) {
+	let text;
+	try {
+		text = await readFile(configPath, "utf8");
+	} catch {
+		return;
+	}
+	let inOrigin = false;
+	let originUrl = null;
+	for (const raw of text.split(/\r?\n/)) {
+		const line = raw.trim();
+		if (!line || line.startsWith("#") || line.startsWith(";")) continue;
+		if (line.startsWith("[")) {
+			const lower = line.toLowerCase();
+			if (lower.startsWith("[include") || lower.startsWith("[url ")) return void 0;
+			inOrigin = /^\[remote\s+"origin"\]$/i.test(line);
+			continue;
+		}
+		if (!inOrigin) continue;
+		const eq = line.indexOf("=");
+		if (eq > 0 && line.slice(0, eq).trim().toLowerCase() === "url") {
+			const value = line.slice(eq + 1).trim();
+			if (value) originUrl = value.startsWith("\"") && value.endsWith("\"") ? value.slice(1, -1) : value;
+		}
+	}
+	return originUrl;
+}
 // src/service/project.ts
 let syncing;
 let controller = new AbortController();
 let stopped$1 = false;
 const repositories = /* @__PURE__ */ new Map();
+const factsCache = /* @__PURE__ */ new Map();
+const FACTS_TTL_MS = 3e4;
 const COLLECTION_STATE = "collection_status";
 const project = defineService({
 	start() {
 		if (repositories.size || syncing) throw new Error("project_busy");
 		controller = new AbortController();
 		stopped$1 = false;
+		factsCache.clear();
 		return async () => {
 			stopped$1 = true;
+			factsCache.clear();
 			controller.abort(/* @__PURE__ */ new Error("project_stopped"));
 			await Promise.allSettled([...repositories.values(), ...syncing ? [syncing] : []]);
 		};
@@ -3968,6 +4417,7 @@ function queueSync() {
 	return task;
 }
 async function synchronize() {
+	factsCache.clear();
 	const registry = getServerContext(server).workspaceRegistry;
 	const gitlabHost = await gitlabChannelHost();
 	const available = [];
@@ -3991,6 +4441,9 @@ async function synchronize() {
 	return db.project.listAll();
 }
 async function repositoryFacts(directory, gitlabHost) {
+	const key = `${resolve(directory)}\0${gitlabHost ?? ""}`;
+	const cached = factsCache.get(key);
+	if (cached && cached.expiresAt > Date.now()) return cached.value;
 	let facts;
 	try {
 		facts = await worktree.peek(directory);
@@ -3998,18 +4451,24 @@ async function repositoryFacts(directory, gitlabHost) {
 		if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
 		throw error;
 	}
-	if (!facts?.remoteUrl) return facts;
-	try {
-		return {
+	let resolved;
+	if (!facts?.remoteUrl) resolved = facts;
+	else try {
+		resolved = {
 			...facts,
 			remoteUrl: parseGitRemote(facts.remoteUrl, gitlabHost).webUrl
 		};
 	} catch {
-		return {
+		resolved = {
 			...facts,
 			remoteUrl: null
 		};
 	}
+	factsCache.set(key, {
+		value: resolved,
+		expiresAt: Date.now() + FACTS_TTL_MS
+	});
+	return resolved;
 }
 async function gitlabChannelHost() {
 	return (await db.channel.findById("gitlab"))?.host ?? void 0;
@@ -4033,118 +4492,6 @@ function collectionStatus(value) {
 function samePath(left, right) {
 	return process.platform === "win32" ? resolve(left).toLowerCase() === resolve(right).toLowerCase() : resolve(left) === resolve(right);
 }
-// src/server/routes/node.get.ts
-var node_get_default = defineHandler(async () => {
-	const [projects, runningWorkers, queuedWorkers, openTickets, channelCatalog] = await Promise.all([
-		project.list(),
-		db.worker.listRunning(),
-		db.worker.listQueued(),
-		db.ticket.listOpen(),
-		channel.list()
-	]);
-	async function activity(id, role, projectId) {
-		if (!id) return {
-			sessionId: null,
-			status: "not_created"
-		};
-		const identity = await session.resolve(id);
-		if (identity?.role !== role || role === "project" && identity.projectId !== projectId) return {
-			sessionId: null,
-			status: "not_created"
-		};
-		const state = await session.activity(id);
-		return {
-			sessionId: id,
-			status: state.running ? "running" : state.background ? "background" : state.queued ? "queued" : "idle"
-		};
-	}
-	const mainBinding = await activity(await session.findMain(), "main");
-	const projectBindings = await Promise.all(projects.map(async (item) => ({
-		id: item.id,
-		...await activity(item.orchestratorSessionId ?? null, "project", item.id)
-	})));
-	const projectSessions = new Map(projectBindings.map((item) => [item.id, item]));
-	const activeWorkers = [...new Map([...queuedWorkers, ...runningWorkers].map((worker) => [worker.id, worker])).values()];
-	const runningTicketIds = new Set(runningWorkers.map((worker) => worker.ticketId));
-	const ticketMap = new Map(openTickets.map((ticket) => [ticket.id, ticket]));
-	for (const ticket of await Promise.all([...new Set(activeWorkers.map((worker) => worker.ticketId))].filter((id) => !ticketMap.has(id)).map((id) => db.ticket.findById(id)))) if (ticket) ticketMap.set(ticket.id, ticket);
-	const currentTickets = [...ticketMap.values()].filter((ticket) => ![
-		"closed",
-		"done",
-		"completed",
-		"cancelled"
-	].includes(ticket.status) || runningTicketIds.has(ticket.id));
-	const currentTicketIds = new Set(currentTickets.map((ticket) => ticket.id));
-	const currentWorkers = activeWorkers.filter((worker) => currentTicketIds.has(worker.ticketId) && (worker.status === "running" || ![
-		"closed",
-		"done",
-		"completed",
-		"cancelled"
-	].includes(ticketMap.get(worker.ticketId).status)));
-	const currentProjects = projects.filter((item) => [
-		"running",
-		"background",
-		"queued"
-	].includes(projectSessions.get(item.id).status) || currentTickets.some((ticket) => ticket.projectId === item.id));
-	const hasRuntime = currentTickets.length > 0 || currentProjects.length > 0 || [
-		"running",
-		"background",
-		"queued"
-	].includes(mainBinding.status);
-	const channels = channelCatalog.filter((item) => item.configured && item.supported && currentTickets.some((ticket) => ticket.channelId === item.id));
-	return [
-		...channels.length ? [{
-			id: "channel",
-			kind: "channel",
-			label: channels.map((item) => item.name).join(" · "),
-			status: "configured",
-			projectId: null,
-			ticketId: null,
-			sessionId: null
-		}] : [],
-		...hasRuntime ? [{
-			id: "orchestrator",
-			kind: "orchestrator",
-			label: mainBinding.sessionId ?? "",
-			status: mainBinding.status,
-			projectId: null,
-			ticketId: null,
-			sessionId: mainBinding.sessionId
-		}] : [],
-		...currentProjects.map((item) => ({
-			id: `project:${item.id}`,
-			kind: "project",
-			label: item.name,
-			status: projectSessions.get(item.id).status,
-			projectId: item.id,
-			ticketId: null,
-			sessionId: projectSessions.get(item.id).sessionId
-		})),
-		...currentTickets.map((ticket) => ({
-			id: `ticket:${ticket.id}`,
-			kind: "ticket",
-			label: ticket.title,
-			status: ticket.paused ? "paused" : ticket.prepareError ? "error" : ticket.status,
-			projectId: ticket.projectId,
-			ticketId: ticket.id,
-			sessionId: null
-		})),
-		...currentWorkers.map((worker) => ({
-			id: `worker:${worker.id}`,
-			kind: "worker",
-			label: worker.title,
-			status: worker.status,
-			projectId: ticketMap.get(worker.ticketId).projectId,
-			ticketId: worker.ticketId,
-			sessionId: worker.status === "running" ? worker.id : null
-		}))
-	];
-});
-// src/server/routes/pending.get.ts
-var pending_get_default = defineHandler(async () => {
-	const [pending, openTickets] = await Promise.all([db.inbox.listPending("user"), db.ticket.listOpen()]);
-	return pending.filter((message) => !message.ticketId || openTickets.some((ticket) => ticket.id === message.ticketId));
-});
 // src/server/routes/project.[id].opening.post.ts
 var project__id__opening_post_default = defineHandler(async (event) => {
 	const id = getRouterParam(event, "id", { decode: true });
@@ -4375,7 +4722,7 @@ var setting_patch_default = defineHandler(async (event) => {
 // src/server/routes/status.get.ts
 var status_get_default = defineHandler(async () => {
 	const [projects, runningWorkers, queuedWorkers, messages, mainSessionId] = await Promise.all([
-		project.list(),
+		db.project.listAll(),
 		db.worker.listRunning(),
 		db.worker.listQueued(),
 		db.inbox.listRecent(),
@@ -4477,36 +4824,14 @@ var ticket__id__patch_default = defineHandler(async (event) => {
 	return updated;
 });
 // src/server/routes/ticket.count.get.ts
-/** 任务卡片的统计：全量计数，不受分页与列表取数上限影响。 */
-var ticket_count_get_default = defineHandler(async () => {
-	const rows = await db.ticket.listAll();
-	const since = Date.now() - 864e5;
-	let added = 0;
-	let inProgress = 0;
-	let completed = 0;
-	let blocked = 0;
-	for (const ticket of rows) {
-		if (Date.parse(ticket.createdAt) >= since) added++;
-		const closed = [
-			"done",
-			"completed",
-			"cancelled"
-		].includes(ticket.status);
-		if (ticket.status === "done" || ticket.status === "completed") completed++;
-		else if (!closed && (ticket.paused || ticket.prepareError)) blocked++;
-		else if (!closed && !ticket.paused && !ticket.prepareError && [
-			"running",
-			"queued",
-			"review"
-		].includes(ticket.status)) inProgress++;
-	}
-	return {
-		all: rows.length,
-		added,
-		inProgress,
-		completed,
-		blocked
-	};
+var ticket_count_get_default = defineHandler(async (event) => {
+	const query = getQuery(event);
+	return db.ticket.countFiltered({
+		query: query.query || void 0,
+		channel: query.channel || void 0,
+		projectId: query.projectId || void 0,
+		hasPrOnly: query.hasPrOnly === "true"
+	});
 });
 // src/server/routes/ticket.current.get.ts
 var ticket_current_get_default = defineHandler(async () => {
@@ -4532,7 +4857,13 @@ var ticket_get_default = defineHandler(async (event) => {
 	const page = Math.max(1, Number(query.page) || 1);
 	const pageSize = Math.max(1, Math.min(100, Number(query.pageSize) || 8));
 	return {
-		...await db.ticket.findManyPage(page, pageSize),
+		...await db.ticket.findManyPage(page, pageSize, {
+			query: query.query || void 0,
+			channel: query.channel || void 0,
+			projectId: query.projectId || void 0,
+			status: query.status,
+			hasPrOnly: query.hasPrOnly === "true"
+		}),
 		page,
 		pageSize
 	};
@@ -4607,14 +4938,36 @@ async function collect(filters) {
 		db.thread.listRecent(1e3),
 		db.project.listAll(),
 		db.ticketThread.listAll(),
-		db.inbox.listRecent()
+		db.inbox.listRecent(1e3)
 	]);
 	const threadById = new Map(threads.map((item) => [item.id, item]));
 	const projectById = new Map(projects.map((item) => [item.id, item]));
+	const ticketsByThread = /* @__PURE__ */ new Map();
+	for (const link of subscriptions) {
+		const list = ticketsByThread.get(link.threadId);
+		if (list) list.push(link.ticketId);
+		else ticketsByThread.set(link.threadId, [link.ticketId]);
+	}
+	const deliveriesByTrigger = /* @__PURE__ */ new Map();
+	for (const message of deliveries) {
+		if (!message.triggerId) continue;
+		const entry = {
+			target: message.type,
+			project: message.projectId ? projectById.get(message.projectId)?.name : void 0,
+			status: message.status,
+			read: Boolean(message.readAt),
+			attempts: message.deliveryAttempts,
+			error: message.deliveryError ?? void 0
+		};
+		const list = deliveriesByTrigger.get(message.triggerId);
+		if (list) list.push(entry);
+		else deliveriesByTrigger.set(message.triggerId, [entry]);
+	}
 	const grouped = /* @__PURE__ */ new Map();
 	for (const item of triggers) {
 		const thread = threadById.get(item.threadId);
 		if (!thread) continue;
+		const projectName = thread.projectId ? projectById.get(thread.projectId)?.name : void 0;
 		const event = {
 			id: item.id,
 			channel: item.channelId,
@@ -4632,20 +4985,13 @@ async function collect(filters) {
 				ref: thread.refId,
 				title: thread.title,
 				triage: thread.triage,
-				project: thread.projectId ? projectById.get(thread.projectId)?.name : void 0,
+				project: projectName,
 				url: thread.url ?? void 0
 			},
-			tickets: subscriptions.filter((link) => link.threadId === thread.id).map((link) => link.ticketId),
-			deliveries: deliveries.filter((message) => message.triggerId === item.id).map((message) => ({
-				target: message.type,
-				project: message.projectId ? projectById.get(message.projectId)?.name : void 0,
-				status: message.status,
-				read: Boolean(message.readAt),
-				attempts: message.deliveryAttempts,
-				error: message.deliveryError ?? void 0
-			}))
+			tickets: ticketsByThread.get(thread.id) ?? [],
+			deliveries: deliveriesByTrigger.get(item.id) ?? []
 		};
-		if (!matchEvent(event, filters, thread, projectById.get(thread.projectId ?? "")?.name)) continue;
+		if (!matchEvent(event, filters, thread, projectName)) continue;
 		const events = grouped.get(thread.id) ?? [];
 		events.push(event);
 		grouped.set(thread.id, events);
@@ -4744,6 +5090,8 @@ const server = defineWebServer((app) => {
 	app.get("/api/supermesh/agent/model", agent_model_get_default);
 	app.patch("/api/supermesh/agent/model", agent_model_patch_default);
 	app.get("/api/supermesh/agent/model/catalog", agent_model_catalog_get_default);
+	app.get("/api/supermesh/agent/preset", agent_preset_get_default);
+	app.patch("/api/supermesh/agent/preset", agent_preset_patch_default);
 	app.put("/api/supermesh/session/main", session_open_post_default);
 	app.get("/api/supermesh/session/role", session_role_get_default);
 	app.get("/api/supermesh/session/:id/context", session__id__context_get_default);
@@ -4786,6 +5134,8 @@ let stopped = false;
 let observing = false;
 /** 终态：不再派工、不再投递、授权已收回。 */
 const closed = (ticket) => ticket.status === "done" || ticket.status === "completed" || ticket.status === "cancelled";
+/** 重派复用同一个会话时只发这句：完整派工指令已经在会话里，不要再铺一遍。 */
+const RESUME_NOTE = "恢复继续：会话里已有完整派工指令，不要重做已经做过的步骤。先核对目录、git 历史与渠道的当前事实，再决定下一步；不要重复开 PR 或发布评论。";
 /** 票进终态后归档它名下所有已结束的 Worker 会话：已归档跳过，单个失败只告警，不阻断结单。 */
 const archiveEndedWorkers = singlet((ticketId) => `worker:archive:${ticketId}`, async (ticketId) => {
 	for (const current of await db.worker.listByTicket(ticketId)) {
@@ -4814,6 +5164,8 @@ const finish = singlet((current) => `worker:finish:${current.id}`, async (curren
 		}
 	}
 	if (stopped) return;
+	const activity = await session.activity(worker.id).catch(() => null);
+	if (activity && (activity.running || activity.queued)) return;
 	const now = (/* @__PURE__ */ new Date()).toISOString();
 	await db.worker.setBackgroundUntil(worker.id, null);
 	await db.worker.end(worker.id, reason ?? (worker.reportState === "failed" ? "failed" : "completed"), now);
@@ -4908,7 +5260,8 @@ const worker = defineService({
 				if (directory && worker.branch) await worktree.verify(project.directory, directory, worker.branch).catch(() => {
 					directory = null;
 				});
-				if (!await session.resolve(worker.id).then(Boolean).catch(() => false)) {
+				const existing = await session.resolve(worker.id).then(Boolean).catch(() => false);
+				if (!existing) {
 					await session.create("worker", {
 						sessionId: worker.id,
 						ticketId: ticket.id,
@@ -4932,7 +5285,11 @@ const worker = defineService({
 					const latest = await db.trigger.findLatestByThread(thread.threadId);
 					return latest ? `${thread.threadId}（trigger ${latest.id}）` : thread.threadId;
 				}));
-				const prompt = [
+				const prompt = existing && await session.dispatched(worker.id) ? [
+					`${ticket.id}: ${ticket.title}`,
+					worker.recoveryNote ?? RESUME_NOTE,
+					...sources.length ? ["来源话题：", ...sources] : []
+				].filter(Boolean).join(String.fromCharCode(10)) : [
 					`${ticket.id}: ${ticket.title}`,
 					ticket.description ?? "",
 					`执行配置：${JSON.stringify({
@@ -5028,6 +5385,10 @@ const worker = defineService({
 				}
 				if (worker.worktree && worker.branch) await worktree.verify(project.directory, worker.worktree, worker.branch);
 				if (!await session.resolve(worker.id)) {
+					await db.worker.requeue(worker.id);
+					continue;
+				}
+				if (!await session.dispatched(worker.id)) {
 					await db.worker.requeue(worker.id);
 					continue;
 				}
@@ -5224,4 +5585,4 @@ async function notifyRouter(current, reason) {
 		getServerContext(server).logger.warn("supermesh: worker %s settlement notice failed: %s", current.id, error instanceof Error ? error.message : String(error));
 	}
 }
-export { channelTriggerRejection as _, worktree as a, db as b, channel as c, session as d, latestTriggerStrength as f, addressedToBot as g, singlet as h, project as i, channelProxyEnvironment as l, defineService as m, archive as n, devops as o, setting as p, server as r, shell as s, worker as t, inbox as u, channelTriggerStrength as v, DSH_PLUGIN_HOME as x, ticketAllowed as y };
+export { DSH_PLUGIN_HOME as S, addressedToBot as _, worktree as a, ticketAllowed as b, channel as c, inbox as d, latestTriggerStrength as f, singlet as g, defineService as h, project as i, channelProxyEnvironment as l, setting as m, archive as n, devops as o, roleModel as p, server as r, shell as s, worker as t, session as u, channelTriggerRejection as v, db as x, channelTriggerStrength as y };

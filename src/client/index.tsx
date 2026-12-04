@@ -17,6 +17,7 @@ import { keys } from '@/client/config/query-keys'
 import { dicts } from '@/client/locale'
 import { Panel as SupermeshPanel } from '@/client/panel'
 import { store } from '@/client/store'
+import { PresetSeat, PresetSeatController } from '@/client/ui/agent-preset/seat'
 import { Notification } from '@/client/ui/mailbox/notification'
 import { Panel as MailboxPanel } from '@/client/ui/mailbox/panel'
 
@@ -39,7 +40,7 @@ function SessionRoleIcon({ sessionId }: { sessionId: string }) {
 const PANEL_ID = 'dsh-supermesh' as MainPanelId
 const NS = 'dshSupermesh' as const
 
-export const inject = ['slots', 'locale', 'sessions', 'layout', 'uiWorkspace', 'uiConversation']
+export const inject = ['slots', 'locale', 'sessions', 'layout', 'uiWorkspace', 'uiConversation', 'configForms', 'remote', 'remote.agentPresets']
 
 export function apply(ctx: ClientContext): void {
   ctx.effect(
@@ -94,6 +95,23 @@ export function apply(ctx: ClientContext): void {
       </QueryClientProvider>
     ),
   ))
+
+  // 官方选择器把插件内部预设也列出来；内部会话没有身份，手选只会得到一条坏会话。
+  // 以 priority -10 覆盖新会话页的预设条目，只隐藏展示，注册与注入逻辑不动。
+  const presetSeat = new PresetSeatController(ctx, ctx.configForms.developerTools.enabled)
+  ctx.effect(() => ctx.sessions.list.subscribe(() => presetSeat.reconcile()), 'supermesh:preset-seat:sessions')
+  ctx.effect(() => ctx.configForms.developerTools.enabled.subscribe(() => void presetSeat.load()), 'supermesh:preset-seat:developer-tools')
+  ctx.slots.inject('conversation.hero.agentPreset', () => ctx.slots.register({
+    name: 'conversation.hero.agentPreset',
+    priority: -10,
+    locale: NS,
+    inject: () => ({
+      hooks: { presetSeat: presetSeat.store },
+      load: () => presetSeat.load(),
+      select: (id: string) => { presetSeat.select(id) },
+      dismiss: () => { presetSeat.dismiss() },
+    }),
+  }, PresetSeat))
 
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(
     { name: 'conversation.chat.node', key: 'supermesh-mailbox-notification', locale: NS },

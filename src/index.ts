@@ -8,7 +8,7 @@ import type { } from '@deepseek-ai/dsh-session-query'
 import type { } from '@deepseek-ai/dsh-shell-env'
 import type { } from '@deepseek-ai/dsh-workspace'
 
-import { agents } from '@/ai'
+import { presets } from '@/ai/presets'
 import { handleAgentCreated } from '@/events/agent-created'
 import { handleSessionEvent } from '@/events/session-event'
 import { server } from '@/server'
@@ -20,9 +20,9 @@ export const inject = ['agents', 'agentPresets', 'sessionController', 'workspace
 
 export async function apply(ctx: Context): Promise<void> {
   await ctx.effect(async function* () {
-    for (const definition of Object.values(agents)) {
-      yield await ctx.agentPresets.register(definition.preset)
-      yield session.register(definition.preset.id)
+    for (const preset of presets) {
+      yield await ctx.agentPresets.register(preset)
+      yield session.register(preset.id)
     }
   }, 'supermesh:presets')
 

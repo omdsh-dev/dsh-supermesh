@@ -14,6 +14,7 @@ export default antfu(
       'soruce/**',
       'temp/**',
       '.temp/**',
+      'skills/**',
       'dist/**',
       'docs/specs/**',
       'src/client/apis',

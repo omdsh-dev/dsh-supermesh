@@ -1,12 +1,19 @@
+import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ReactNode } from 'react'
 import type { PatchApiSupermeshSettingBody } from '@/client/apis/index.type'
 import type { RuntimeSettings } from '@/client/store/setting'
-import { Button, Input, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
-import { useId } from 'react'
+import type { InferredMode } from '@/types/admission'
+import { Button, IconChevronDownOutlineRegular, Menu, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useId, useState } from 'react'
 import { useTranslation } from '@/client/hooks/use-translation'
+import { AdministratorsInput, isValidAdministrator } from '@/client/pages/setting/components/administrators-input'
 import { administratorSignature, INFERRED_MODES } from '@/client/store/setting'
 
-const INFERRED_LABELS = { off: 'settingInferredOff', observe: 'settingInferredObserve', auto: 'settingInferredAuto' } as const
+const INFERRED_COPY = {
+  off: { label: 'settingInferredOff', description: 'settingInferredOffDesc' },
+  observe: { label: 'settingInferredObserve', description: 'settingInferredObserveDesc' },
+  auto: { label: 'settingInferredAuto', description: 'settingInferredAutoDesc' },
+} as const
 
 export function General({ value, baseline, pending, failed, onChange, onDiscard, onSave }: {
   value: RuntimeSettings
@@ -19,10 +26,23 @@ export function General({ value, baseline, pending, failed, onChange, onDiscard,
 }): ReactNode {
   const { t } = useTranslation()
   const id = useId()
-  const administrators = value.administrators.join(',')
-  const names = administrators.split(/[,\s]+/).filter(Boolean)
-  const valid = names.length <= 100 && names.every(name => /^[a-z0-9][\w.-]{0,254}$/i.test(name))
-  const dirty = administratorSignature(value.administrators) !== administratorSignature(baseline.administrators) || value.inferred !== baseline.inferred || value.autoArchiveWorkers !== baseline.autoArchiveWorkers
+  const [policyOpen, setPolicyOpen] = useState(false)
+  const names = value.administrators.map(name => name.trim()).filter(Boolean)
+  const valid = names.length <= 100 && names.every(isValidAdministrator)
+  const dirty = administratorSignature(value.administrators) !== administratorSignature(baseline.administrators)
+    || value.inferred !== baseline.inferred
+    || value.autoArchiveWorkers !== baseline.autoArchiveWorkers
+
+  const inferredItems: MenuEntry[] = INFERRED_MODES.map(mode => ({
+    id: mode,
+    label: (
+      <span className="flex max-w-64 flex-col gap-0.5 py-0.5">
+        <span className="text-[13px] leading-[18px] font-normal text-(--dsw-alias-label-primary)">{t(INFERRED_COPY[mode].label)}</span>
+        <span className="text-[11px] leading-4 whitespace-normal text-(--dsw-alias-label-tertiary)">{t(INFERRED_COPY[mode].description)}</span>
+      </span>
+    ),
+  }))
+
   return (
     <form
       className="overflow-hidden rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)"
@@ -33,54 +53,66 @@ export function General({ value, baseline, pending, failed, onChange, onDiscard,
           void onSave({ administrators: names, inferred: value.inferred, autoArchiveWorkers: value.autoArchiveWorkers })
       }}
     >
-      <header className="px-4 py-3">
-        <h3 id={`${id}-title`} className="m-0 text-sm font-medium">{t('settingGeneral')}</h3>
-        <p className="m-0 mt-1.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('settingGeneralDescription')}</p>
+      <header className="px-5 py-4">
+        <h3 id={`${id}-title`} className="m-0 text-sm font-medium text-(--dsw-alias-label-primary)">{t('settingGeneral')}</h3>
+        <p className="m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('settingGeneralDescription')}</p>
       </header>
-      <div className="flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) px-4 py-3">
-        <label htmlFor={`${id}-administrators`} className="text-xs font-medium">{t('settingAdministrators')}</label>
-        <Input
+      <div className="flex flex-col gap-2.5 border-t border-(--dsw-alias-border-l3) px-5 py-4">
+        <div className="min-w-0">
+          <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('settingAdministrators')}</h4>
+          <p id={`${id}-help`} className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('settingAdministratorsHelp')}</p>
+        </div>
+        <AdministratorsInput
           id={`${id}-administrators`}
-          value={administrators}
-          onChange={event => onChange({ administrators: event.target.value.split(',') })}
+          value={value.administrators}
           disabled={pending}
-          autoComplete="off"
-          spellCheck={false}
-          aria-invalid={!valid}
-          aria-describedby={`${id}-help`}
+          invalid={!valid}
+          describedBy={`${id}-help`}
+          onChange={administrators => onChange({ administrators })}
         />
-        <p id={`${id}-help`} className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('settingAdministratorsHelp')}</p>
-        {!valid && <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{t('settingAdministratorsInvalid')}</p>}
         {failed && <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{t('settingGeneralSaveFailed')}</p>}
       </div>
-      <div className="flex items-start justify-between gap-5 border-t border-(--dsw-alias-border-l3) px-4 py-3">
-        <div className="min-w-0">
-          <h4 className="m-0 text-xs font-medium">{t('settingInferred')}</h4>
-          <p className="m-0 mt-1.5 max-w-lg text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('settingInferredHelp')}</p>
+      <div className="flex flex-wrap items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) px-5 py-4">
+        <div className="min-w-0 flex-1 basis-56">
+          <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('settingInferred')}</h4>
+          <p className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('settingInferredHelp')}</p>
         </div>
-        <div role="group" aria-label={t('settingInferred')} className="flex shrink-0 gap-1 rounded-lg bg-(--dsw-alias-card-fill) p-1">
-          {INFERRED_MODES.map(mode => (
+        <Menu
+          open={policyOpen}
+          onClose={() => setPolicyOpen(false)}
+          items={inferredItems}
+          selectedId={value.inferred}
+          onSelect={(mode) => {
+            setPolicyOpen(false)
+            onChange({ inferred: mode as InferredMode })
+          }}
+          align="end"
+          side="bottom"
+          portal
+          anchor={(
             <button
-              key={mode}
               type="button"
-              aria-pressed={value.inferred === mode}
               disabled={pending}
-              onClick={() => onChange({ inferred: mode })}
-              className={`cursor-pointer rounded-md border-0 px-2.5 py-1.5 font-[inherit] text-xs outline-none transition-colors focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary) ${value.inferred === mode ? 'bg-(--dsw-alias-bg-layer-1) font-medium text-(--dsw-alias-label-primary)' : 'bg-transparent text-(--dsw-alias-label-secondary) hover:bg-(--dsw-alias-bg-layer-1)'}`}
+              aria-haspopup="menu"
+              aria-expanded={policyOpen}
+              aria-label={t('settingInferred')}
+              onClick={() => setPolicyOpen(open => !open)}
+              className="inline-flex h-8 min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2) pr-2 pl-2.5 text-xs leading-4 font-normal text-(--dsw-alias-label-primary) outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) aria-[expanded=true]:bg-(--dsw-alias-interactive-bg-hover) focus-visible:ring-2 focus-visible:ring-(--dsw-alias-state-business-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)"
             >
-              {t(INFERRED_LABELS[mode])}
+              <span className="truncate">{t(INFERRED_COPY[value.inferred].label)}</span>
+              <IconChevronDownOutlineRegular size={15} className={`flex-none translate-y-[0.5px] text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${policyOpen ? 'rotate-180' : ''}`} />
             </button>
-          ))}
-        </div>
+          )}
+        />
       </div>
-      <div className="flex items-start justify-between gap-5 border-t border-(--dsw-alias-border-l3) px-4 py-3">
+      <div className="flex items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) px-5 py-4">
         <div className="min-w-0">
-          <h4 className="m-0 text-xs font-medium">{t('settingAutoArchiveWorkers')}</h4>
-          <p className="m-0 mt-1.5 max-w-lg text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('settingAutoArchiveWorkersHelp')}</p>
+          <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('settingAutoArchiveWorkers')}</h4>
+          <p className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('settingAutoArchiveWorkersHelp')}</p>
         </div>
         <Switch disabled={pending} checked={value.autoArchiveWorkers} label={t('settingAutoArchiveWorkers')} onChange={autoArchiveWorkers => onChange({ autoArchiveWorkers })} />
       </div>
-      <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-4 py-2.5">
+      <footer className="flex items-center justify-end gap-2 border-t border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-5 py-3">
         <Button type="button" size="sm" variant="ghost" disabled={pending || !dirty} onClick={onDiscard}>{t('settingDiscard')}</Button>
         <Button type="submit" size="sm" variant="primary" disabled={pending || !dirty || !valid}>{t(pending ? 'channelSaving' : 'settingSave')}</Button>
       </footer>

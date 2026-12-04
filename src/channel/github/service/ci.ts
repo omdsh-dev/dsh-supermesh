@@ -1,8 +1,9 @@
 import type { CiSnapshot, RemotePort } from '@/channel/github/service/ci.types'
 import { notifyBranchCi } from '@/channel/_shared/ci'
-import { array, digest, identity, number, record, text, timestamp } from '@/channel/_shared/primitives'
+import { array, digest, identity, now, number, record, text, timestamp } from '@/channel/_shared/primitives'
 import { GhError } from '@/channel/github/runner'
 import { resource } from '@/channel/github/service/resource'
+import { db } from '@/database'
 import { courier } from '@/service/courier'
 import { defineService } from '@/utils/service'
 
@@ -50,8 +51,10 @@ export const ci = defineService({
   },
   async branch(remote: RemotePort, projectId: string, branch: string, signal?: AbortSignal): Promise<void> {
     const project = await remote.project(projectId)
-    await remote.probe(projectId, signal)
     const repository = resource.of(project.remoteUrl)!
+    if (!await observed(projectId, repository, branch))
+      return
+    await remote.probe(projectId, signal)
     const commit = record(await remote.request(`repos/${repository}/commits/${encodeURIComponent(branch)}`, signal))
     const head = text(commit.sha)
     const snapshot = await ci.snapshot(remote, `repos/${repository}`, head, signal)
@@ -70,3 +73,25 @@ export const ci = defineService({
     })
   },
 })
+
+/**
+ * 分支 CI 只有挂了活票才有消费方：没人订阅时不再每轮为它花 5 个请求。
+ * 每个分支第一次观察时仍会跑一次，把话题和 ciWatch 基线落下来，之后订阅了才会继续轮询。
+ */
+async function observed(projectId: string, repository: string, branch: string): Promise<boolean> {
+  const ref = `${repository}:branch:${branch}`
+  const threadId = `github:${ref}`
+  const live = (await db.ticketThread.listFollowers(threadId)).some(follower => !['done', 'completed', 'cancelled'].includes(follower.status))
+  if (live)
+    return true
+  const known = await db.ciWatch.findTarget('github', 'branch', ref)
+  const thread = await db.thread.findById(threadId)
+  if (known && thread)
+    return false
+  // 升级前的实现只在 CI 失败时建话题：补上话题作为订阅入口，已有基线的分支不必再跑一遍。
+  if (!thread) {
+    const at = now()
+    await db.thread.record({ id: threadId, channelId: 'github', refId: ref, kind: 'ci', title: `CI ${branch}`, url: null, projectId, triage: 'claimed', triagedAt: at, createdAt: at, updatedAt: at })
+  }
+  return !known
+}

@@ -57,10 +57,10 @@ send 默认用 queue。只有确定它正在把事情做错、需要立刻止损
 | `stop_ticket` | `ticketId, triggerId, reason?` | 结单为 `cancelled`，必须绑人类触发 |
 | `retry_ticket` | `ticketId` | 只对卡住的 open 票：结束旧 Worker，开新的 |
 | `create_worker` | `ticketId, branch?` | 建 worktree + 分支 + 会话 |
-| `send` | `workerId, text, mode` | `interrupt`=steer；`queue`=排队一轮；`reply`=答它的 ask。返回 `messageId` |
+| `send` | `workerId, text, mode` | `interrupt`=steer；`queue`=排队一轮；`reply`=答它的 ask。这一轮已结束、会话还在时会自动拉起 Worker。返回 `messageId` |
 | `view` | `workerId, offset?` | 读会话正文，分片。**不是 `report`** |
 | `cancel` | `workerId, keepInbox?` | 只停当前回合，会话留着还能 `send` |
-| `list_worker` | — | 本项目未结束的 Worker 与 `running` / `inactive` |
+| `list_worker` | — | 本项目还能接消息的 Worker 与 `running` / `inactive`；会话已归档的不列 |
 | `report` | `state, summary, supervisorId?, ticketId?` | 不等答复 |
 | `ask` | `question, supervisorId?, ticketId?` | 这条线停下，答案到了回来 |
 | `escalate` | `askId` | 原样上交，问题文本不改 |
@@ -145,5 +145,7 @@ Worker：ask「需要同步改 B/x，暂时阻塞」
 - Worker ask 了但任务已结束 → 已结束的票你复活不了，那是插件在人类消息到达时做的事。
   `retry_ticket` 只对还开着、卡在 `failed` 的票。
 - Worker 死了不报错 → `view` 看最后一步，再决定 `cancel` 还是 `retry_ticket`。
+- Worker 这一轮结束后还在列表里（`inactive`）→ 直接 `send` 续上，不要 `create_worker` 重派。
+  重派只会复用同一个会话再发一遍续跑通知，还会让 Worker 分不清哪条是完整指令。
 - 派活下来但本项目不该接 → `ask` 说明原因，别硬接。
 - 工单进终态且在某 Supervisor 下 → **必须** `report` 带 `supervisorId`。

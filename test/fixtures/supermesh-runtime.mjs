@@ -35,6 +35,7 @@ const { WebServer } = await import('@deepseek-ai/dsh-host-webserver')
 const { SessionId } = await import('@deepseek-ai/dsh-session')
 const { server } = await import('@/server/index.ts')
 const { session } = await import('@/service/session.ts')
+const { legacyWorkerPreset } = await import('@/ai/worker/legacy.ts')
 const { inbox } = await import('@/service/inbox.ts')
 const { db } = await import('@/database/index.ts')
 const { storage } = await import('@/storage/index.ts')
@@ -44,14 +45,14 @@ const { project: projects } = await import('@/service/project.ts')
 const { worker: workers } = await import('@/service/worker.ts')
 const { worktree } = await import('@/service/worktree.ts')
 const git = promisify(execFile)
-const roles = ['orchestrator', 'manager', 'supervisor', 'worker']
+const roles = ['orchestrator', 'manager', 'supervisor']
 const pluginHome = join(process.env.DSH_HOME, '.supermesh')
 const agentDirectory = join(pluginHome, 'workspace')
 const now = new Date().toISOString()
 const caseName = process.argv[2]
 // 只有需要真实工作树的用例才挂官方 worktree 服务：其余用例保持最小装配，
 // 免得沙箱策略等新服务改变它们正在验证的行为。
-const worktreeCases = new Set(['workerDispatchWorktree', 'workerDispatchFailure', 'workerRedispatch'])
+const worktreeCases = new Set(['workerDispatchWorktree', 'workerDispatchFailure', 'workerRedispatch', 'workerRestartBeforeDispatch'])
 let runtime
 
 async function start() {
@@ -97,7 +98,7 @@ async function start() {
     ['dsh-client-connection', {}],
     ['dsh-commands', {}],
     ['dsh-client-file-upload', {}],
-    ['dsh-agent-preset-registry', { default: 'orchestrator' }],
+    ['dsh-agent-preset-registry', { default: 'standard' }],
     ['dsh-api-session-controller', {}],
     ...worktreeCases.has(caseName)
       ? [
@@ -119,7 +120,7 @@ async function start() {
       assert.equal(fiber.state, 2, `${name} must activate using real official services`)
     }
     const { default: AgentPreset } = await import('@deepseek-ai/dsh-agent-preset')
-    for (const id of roles)
+    for (const id of ['standard', 'ptc', ...roles])
       await ctx.plugin(AgentPreset, { id, plugins: [] })
     await loader.await()
     const unregister = roles.map(id => session.register(id))
@@ -595,6 +596,7 @@ const cases = {
   },
   async roleMarker() {
     const { shell } = await import('@/service/shell.ts')
+    const { setting } = await import('@/service/setting.ts')
     const { default: AgentPreset } = await import('@deepseek-ai/dsh-agent-preset')
     await runtime.ctx.plugin(AgentPreset, { id: 'plain', plugins: [] })
     const stopShell = await shell.start()
@@ -605,8 +607,21 @@ const cases = {
       const plain = await runtime.ctx.sessionController.create({ cwd: agentDirectory, agentPreset: 'plain' })
       const plainAgent = runtime.ctx.agents.get(SessionId(plain.sessionId)) ?? null
       assert.equal(plainAgent !== null, true, 'plain session must be live before collecting its environment')
+      await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+      await setting.save({ workerPreset: 'ptc' })
+      const ticketId = 'marker-worker-ticket'
+      await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: 'Worker preset check', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+      const queuedWorker = await db.worker.queue(ticketId, p.id)
+      await session.create('worker', { sessionId: queuedWorker.id, ticketId, projectId: p.id, directory: p.directory })
+      const workerAgent = await session.activate(queuedWorker.id)
+      assert.equal(runtime.ctx.agentPresets.composedPreset(workerAgent.ctx), 'ptc', 'worker session must inherit the configured preset')
+      const { assembleContextFor } = await import('@deepseek-ai/dsh-agent')
+      const workerPrompt = await workerAgent.ctx.systemPrompt.assemble(assembleContextFor(workerAgent))
+      assert.equal(workerPrompt.sections.some(section => section.name === 'supermesh:worker' && section.text.length > 0), true, 'worker session must receive injected supermesh:worker prompt section')
+      assert.equal(workerPrompt.tools.some(tool => tool.name === 'report'), true, 'worker session must receive injected worker tools')
       assert.equal(runtime.ctx.shellEnv.list().some(item => item.key === 'DSH_SUPERMESH_ROLE' && item.contributor === 'supermesh-role'), true, 'the role marker must be declared by the plugin')
       assert.equal(runtime.ctx.shellEnv.collect({ agent: role }).DSH_SUPERMESH_ROLE, 'project', 'role sessions must receive the bot marker')
+      assert.equal(runtime.ctx.shellEnv.collect({ agent: workerAgent }).DSH_SUPERMESH_ROLE, 'worker', 'worker sessions on inherited presets must receive the worker role marker')
       assert.equal(runtime.ctx.shellEnv.collect({ agent: plainAgent }).DSH_SUPERMESH_ROLE, undefined, 'sessions outside the four roles must not receive the bot marker')
       assert.equal(runtime.ctx.shellEnv.collect({}).DSH_SUPERMESH_ROLE, undefined, 'executions without an agent must not receive the bot marker')
     }
@@ -720,7 +735,9 @@ const cases = {
     const dispatches = () => dispatchPrompts(queued.id, ticketId)
     await workers.reconcile()
     await settle()
-    assert.equal((await dispatches()).length, 1, 'the first dispatch must reach the worker session')
+    const initial = await dispatches()
+    assert.equal(initial.length, 1, 'the first dispatch must reach the worker session')
+    assert.match(initial[0], /执行配置：/, 'the first dispatch carries the full instructions')
     // worker 结束、票回 idle 之后不能自动重开：拿同一份 prompt 反复重派就是线上那个死循环。
     assert.equal((await db.worker.findById(queued.id)).status, 'ended')
     assert.equal((await db.ticket.findById(ticketId)).status, 'idle')
@@ -732,7 +749,10 @@ const cases = {
     await db.worker.queue(ticketId, p.id)
     await workers.reconcile()
     await waitFor(async () => (await dispatches()).length === 2)
-    assert.equal((await dispatches()).length, 2, 'an explicit re-queue must land a second prompt instead of being deduplicated by its request id')
+    const redispatched = await dispatches()
+    assert.equal(redispatched.length, 2, 'an explicit re-queue must land a second prompt instead of being deduplicated by its request id')
+    assert.match(redispatched[1], /恢复继续/, 'a re-dispatch must send a continuation note')
+    assert.doesNotMatch(redispatched[1], /执行配置：/, 'a re-dispatch must not paste the full dispatch prompt into the same session again')
   },
   async workerRestart(withWorktree = true) {
     const p = await project('restart-project')
@@ -752,7 +772,7 @@ const cases = {
     await session.create('worker', { sessionId: queued.id, ticketId, projectId: p.id, directory: p.directory })
     await db.worker.start(queued.id, now)
     await db.ticket.start(ticketId, now, now)
-    await session.send(queued.id, `${ticketId}: 执行这张票`, 'queue', 'restart:prompt')
+    await session.send(queued.id, `${ticketId}: 执行这张票`, 'queue', `supermesh:worker:${queued.id}:restart:prompt`)
     await settle()
     const dispatched = await session.history(queued.id)
     assert.equal(dispatched.events.some(event => event.type === 'turn/start'), true, 'the worker session must have run a turn before the restart')
@@ -787,6 +807,61 @@ const cases = {
     assert.equal(resumed.session.id, dispatched.session.id, '恢复必须续在同一个会话 id 上')
   },
   workerRestartWithoutWorktree: () => cases.workerRestart(false),
+  /**
+   * 0.0.25 的 Worker 会话把 `worker` 记在会话头上；升级后必须还能恢复，
+   * 且仍由 agent/created 注入 report 与 Worker 提示词。新 Worker 不选这个预设。
+   */
+  async legacyWorkerResume() {
+    const p = await project('legacy-worker-project')
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    const ticketId = 'legacy-worker-ticket'
+    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: '兼容旧 Worker 预设', description: null, status: 'review', createdAt: now, updatedAt: now, startedAt: now, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+    const worker = await db.worker.queue(ticketId, p.id)
+    await db.worker.start(worker.id, now)
+    await runtime.ctx.agentPresets.register({ id: legacyWorkerPreset.id, plugins: [] })
+    session.register('worker')
+    await runtime.ctx.sessionController.create({ sessionId: SessionId(worker.id), cwd: p.directory, agentPreset: 'worker' })
+    await runtime.close()
+    runtime = await start()
+    await runtime.ctx.agentPresets.register({ id: legacyWorkerPreset.id, plugins: [] })
+    session.register('worker')
+    assert.notEqual(await session.resolve(worker.id), null, '旧 Worker 会话必须先能按数据库记录解析')
+    const agent = await session.activate(worker.id)
+    assert.equal(runtime.ctx.agentPresets.composedPreset(agent.ctx), 'worker', '恢复后的 Agent 仍运行旧 worker 预设')
+    const { assembleContextFor } = await import('@deepseek-ai/dsh-agent')
+    const prompt = await agent.ctx.systemPrompt.assemble(assembleContextFor(agent))
+    assert.equal(prompt.sections.some(section => section.name === 'supermesh:worker' && section.text.length > 0), true, '旧 Worker 会话仍收到注入的 Worker 提示词')
+    assert.equal(prompt.tools.some(tool => tool.name === 'report'), true, '旧 Worker 会话仍收到 report 工具')
+  },
+  /**
+   * 重启前还没投递过派工指令：会话是空的，恢复只能补发一次完整指令，
+   * 不能只发恢复提示让 Worker 连票号都不知道。
+   */
+  async workerRestartBeforeDispatch() {
+    const p = await project('restart-empty-project')
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    await initRepository(p.directory)
+    const ticketId = 'restart-empty-ticket'
+    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: '重启补发完整指令', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+    const queued = await db.worker.queue(ticketId, p.id)
+    await session.create('worker', { sessionId: queued.id, ticketId, projectId: p.id, directory: p.directory })
+    await db.worker.start(queued.id, now)
+    await db.ticket.start(ticketId, now, now)
+    // 会话存在、但还没有派工指令：上次在 session.create 之后、投递之前中断。
+    await settle()
+    await runtime.close()
+    runtime = await start()
+    await db.worker.start(queued.id, now)
+    await db.ticket.start(ticketId, now, now)
+    await workers.recover()
+    assert.equal((await db.worker.findById(queued.id)).status, 'queued', 'a session without a dispatch prompt must be requeued for the full instructions')
+    await workers.reconcile()
+    await settle()
+    const prompts = await dispatchPrompts(queued.id, ticketId)
+    assert.equal(prompts.length, 1, 'the first dispatch after recovery must deliver the full instructions')
+    assert.match(prompts[0], /执行配置：/, 'recovery without a prior dispatch must send the full prompt')
+    assert.equal((await db.worker.listByTicket(ticketId)).length, 1, 'recovery must not create a second worker record')
+  },
   /**
    * 首轮派工在 session.create 之后、worktree 建好之前失败：会话已经落盘，worker 还没有分支和工作树。
    * 下一轮派工必须补建工作树，不能降级到项目主 clone。
@@ -920,6 +995,53 @@ const cases = {
     assert.notEqual((await db.inbox.findById(ask.id)).answerRelayedAt, null, 'a delivered answer must be marked so it is never replayed')
     await inbox.deliverAnswers()
     assert.equal((await db.inbox.listAnswered()).length, 0, 'a delivered answer must not be queued again on the next pass')
+  },
+  /**
+   * Worker 这一轮结束、会话还在时，编排的 send 必须直接把它拉起来续上。
+   * 旧行为抛「Worker 已结束」，把编排逼回 create_worker 重派整条 prompt。
+   */
+  async sendEndedWorker() {
+    const p = await project('send-ended-project')
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    const ticketId = 'send-ended-ticket'
+    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: '结束后还能 send', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+    const worker = await db.worker.queue(ticketId, p.id)
+    await session.create('worker', { sessionId: worker.id, ticketId, projectId: p.id, directory: p.directory })
+    await db.worker.start(worker.id, now)
+    await db.ticket.start(ticketId, now, now)
+    await session.send(worker.id, `${ticketId}: 执行这张票\n执行配置：{"autoMerge":true,"autoMergeMaxLines":200}`, 'queue', `supermesh:worker:${worker.id}:initial`)
+    await settle()
+    assert.equal((await db.worker.findById(worker.id)).status, 'ended', 'the first turn must finish and end the worker record')
+    assert.equal((await db.ticket.findById(ticketId)).status, 'idle', 'the ticket returns to idle between turns')
+
+    const manager = await session.activate(await session.create('project', { projectId: p.id }))
+    const listed = await runtime.ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: 'call-list-ended', name: 'list_worker', arguments: '{}' }],
+      signal: AbortSignal.timeout(15000),
+      agent: manager,
+    })
+    assert.equal(listed.results[0].result.isError, false, `list_worker must succeed: ${JSON.stringify(listed.results[0].result)}`)
+    const listedText = listed.results[0].result.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
+    assert.deepEqual(JSON.parse(listedText).map(row => [row.id, row.status]), [[worker.id, 'inactive']], 'an ended but live worker stays listed so send can resume it')
+
+    const held = runtime.holdPreStep()
+    const outcome = await runtime.ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: 'call-send-ended', name: 'send', arguments: JSON.stringify({ workerId: worker.id, text: '继续：把 review 意见改掉', mode: 'queue' }) }],
+      signal: AbortSignal.timeout(15000),
+      agent: manager,
+    })
+    assert.equal(outcome.results[0].result.isError, false, `send must accept an ended but live worker: ${JSON.stringify(outcome.results[0].result)}`)
+    await held.entered
+    assert.equal((await db.worker.findById(worker.id)).status, 'running', 'send must put the worker record back to running')
+    assert.equal((await db.ticket.findById(ticketId)).status, 'running', 'send must put the ticket back to running')
+    held.release()
+    await settle()
+    const texts = (await session.history(worker.id)).events.flatMap(event => event.type === 'user/message'
+      ? [event.data]
+      : event.type === 'agent/inbox/spliced' ? event.data.inserted : []).flatMap(message => message.content.flatMap(part => part.type === 'text' ? [part.text] : []))
+    assert.equal(texts.some(text => text.includes('继续：把 review 意见改掉')), true, 'the message must reach the ended worker session')
+    assert.equal(texts.filter(text => text.includes(`${ticketId}: 执行这张票`)).length, 1, 'send must not re-dispatch the worker prompt')
+    assert.equal(texts.filter(text => text.includes('执行配置：')).length, 1, 'send must not paste the full dispatch prompt again')
   },
   /** 对外回复彻底送不出去时，必须让编排知道「这条没送到」，而不是只在行上留个错误码。 */
   async replyFailure() {
@@ -1154,6 +1276,135 @@ const cases = {
     assert.equal(await db.inbox.findById(`${commentTriggerId}:inbox:project`), undefined)
     await courier.ingest(binding.of(github).ingestor, thread, { ...issue(1), id: 9201, body: '票建好之后再评论' }, 'comment', baseline, 'comment')
     assert.equal(await db.inbox.findById(`${thread.id}:comment:9201:inbox:main`), undefined, 'an already subscribed thread must not let a self comment through')
+  },
+  async cancelledThread() {
+    const { setting } = await import('@/service/setting.ts')
+    const { courier } = await import('@/service/courier.ts')
+    const { github } = await import('@/channel/github/channel.ts')
+    const { binding } = await import('@/channel/github/service/binding.ts')
+    const { recordThread } = await import('@/channel/_shared/thread.ts')
+    await setting.save({ administrators: ['hairyf'] })
+    await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', false, { commitName: 'Supermesh bot', commitEmail: 'bot@example.invalid' }, { name: 'hairyfbot', avatar: null })
+    const p = await project('cancelled-thread-project')
+    await db.project.setRemoteUrl(p.id, 'https://github.com/example/cancelled-thread', now)
+    const baseline = '1970-01-01T00:00:00.000Z'
+    const thread = await recordThread({ channel: 'github', refId: 'example/cancelled-thread:1', kind: 'issue', title: 'Cancelled thread', url: 'https://github.com/example/cancelled-thread/issues/1', createdAt: now, updatedAt: now, projectId: p.id })
+    await db.thread.claim(thread.id, p.id, now)
+    const cancelledId = 'cancelled-thread-ticket'
+    await db.ticket.create({ id: cancelledId, projectId: p.id, channelId: 'github', title: '被人叫停的活', description: null, status: 'cancelled', createdAt: now, updatedAt: now, startedAt: now, endedAt: now, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+    await db.ticketThread.link(cancelledId, thread.id, now)
+    const comment = (id, login, body, type = 'User') => ({ id, body, html_url: `${thread.url}#issuecomment-${id}`, user: { login, type }, created_at: now, updated_at: now })
+    const ingestor = binding.of(github).ingestor
+    // 人叫停的票保留订阅，但那条线已经停了：票收不到东西，人的话要回到主编排重新分诊。
+    await courier.ingest(ingestor, thread, comment(7001, 'hairyf', '这个再开一下'), 'comment', baseline, 'comment')
+    const humanTrigger = `${thread.id}:comment:7001`
+    assert.notEqual(await db.inbox.findById(`${humanTrigger}:inbox:main`), undefined, 'a human comment on a cancelled thread must reach main for triage')
+    assert.equal(await db.inbox.findById(`${humanTrigger}:inbox:${p.id}`), undefined, 'a cancelled ticket must not receive the trigger')
+    assert.deepEqual(await db.inbox.listByTicket(cancelledId), [], 'a cancelled ticket must stay silent')
+    assert.equal((await db.ticketThread.listFollowers(thread.id)).some(row => row.ticketId === cancelledId), true, 'a cancelled ticket keeps its subscription')
+    // 机器人说话只作上下文：已取消的票收不到，也不叫醒主编排。
+    await courier.ingest(ingestor, thread, comment(7002, 'ci-bot', '构建完成', 'Bot'), 'comment', baseline, 'comment')
+    assert.equal(await db.inbox.findById(`${thread.id}:comment:7002:inbox:main`), undefined, 'a bot comment must not wake main')
+    assert.equal(await db.inbox.findById(`${thread.id}:comment:7002:inbox:${p.id}`), undefined)
+    // 主编排重新接受这条话题：分诊和建票都不再被已取消的票挡住。
+    const main = await session.activate(await session.create('main', {}))
+    const triage = await runtime.ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: 'call-cancelled-triage', name: 'triage_thread', arguments: JSON.stringify({ threadId: thread.id, action: 'claim', projectId: p.id }) }],
+      signal: AbortSignal.timeout(15000),
+      agent: main,
+    })
+    assert.equal(triage.results[0].result.isError, false, `triage_thread must accept a thread whose only ticket was cancelled: ${JSON.stringify(triage.results[0].result)}`)
+    // 触发来源那条仍然摘不掉，但要说清原因和出路，而不是一个互不相干的错。
+    const unlink = await runtime.ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: 'call-cancelled-unlink', name: 'unlink_thread', arguments: JSON.stringify({ ticketId: cancelledId, threadId: thread.id, reason: '想挂到新票上' }) }],
+      signal: AbortSignal.timeout(15000),
+      agent: main,
+    })
+    assert.equal(unlink.results[0].result.isError, true, 'the trigger source stays attached to the ticket it came from')
+    assert.match(JSON.stringify(unlink.results[0].result), /另开一张票/)
+    const created = await runtime.ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: 'call-cancelled-ticket', name: 'create_ticket', arguments: JSON.stringify({ title: '重新开工', projectId: p.id, threadIds: [thread.id] }) }],
+      signal: AbortSignal.timeout(15000),
+      agent: main,
+    })
+    assert.equal(created.results[0].result.isError, false, `create_ticket must accept a thread whose only ticket was cancelled: ${JSON.stringify(created.results[0].result)}`)
+    const reopened = (await db.ticketThread.listFollowers(thread.id)).filter(row => row.status !== 'cancelled')
+    assert.equal(reopened.length, 1, 'the new ticket must be the only live subscription')
+    const reopenedId = reopened[0].ticketId
+    assert.notEqual(reopenedId, cancelledId)
+    // 新票跟着之后，同一条话题上的话回到项目编排；重复建票和重新分诊都被这张活票挡住。
+    await courier.ingest(ingestor, thread, comment(7003, 'hairyf', '按刚才说的改'), 'comment', baseline, 'comment')
+    const followMail = await db.inbox.findById(`${thread.id}:comment:7003:inbox:${p.id}`)
+    assert.equal(followMail?.ticketId, reopenedId, 'a live ticket must take the thread back')
+    const duplicate = await runtime.ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: 'call-cancelled-duplicate', name: 'create_ticket', arguments: JSON.stringify({ title: '再来一张', projectId: p.id, threadIds: [thread.id] }) }],
+      signal: AbortSignal.timeout(15000),
+      agent: main,
+    })
+    assert.equal(duplicate.results[0].result.isError, true, 'a live ticket must still block a duplicate ticket')
+    assert.match(JSON.stringify(duplicate.results[0].result), new RegExp(reopenedId))
+    const retriage = await runtime.ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: 'call-cancelled-retriage', name: 'triage_thread', arguments: JSON.stringify({ threadId: thread.id, action: 'claim', projectId: p.id }) }],
+      signal: AbortSignal.timeout(15000),
+      agent: main,
+    })
+    assert.equal(retriage.results[0].result.isError, true, 'a live ticket must still block re-triage')
+    assert.match(JSON.stringify(retriage.results[0].result), new RegExp(reopenedId))
+  },
+  async completedThread() {
+    const { setting } = await import('@/service/setting.ts')
+    const { courier } = await import('@/service/courier.ts')
+    const { github } = await import('@/channel/github/channel.ts')
+    const { binding } = await import('@/channel/github/service/binding.ts')
+    const { recordThread } = await import('@/channel/_shared/thread.ts')
+    await setting.save({ administrators: ['hairyf'] })
+    await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', false, { commitName: 'Supermesh bot', commitEmail: 'bot@example.invalid' }, { name: 'hairyfbot', avatar: null })
+    const p = await project('completed-thread-project')
+    await db.project.setRemoteUrl(p.id, 'https://github.com/example/completed-thread', now)
+    const baseline = '1970-01-01T00:00:00.000Z'
+    const thread = await recordThread({ channel: 'github', refId: 'example/completed-thread:1', kind: 'issue', title: 'Completed thread', url: 'https://github.com/example/completed-thread/issues/1', createdAt: now, updatedAt: now, projectId: p.id })
+    await db.thread.claim(thread.id, p.id, now)
+    const researchId = 'completed-thread-research'
+    await db.ticket.create({ id: researchId, projectId: p.id, channelId: 'github', title: '调研兼容方案', description: null, status: 'completed', createdAt: now, updatedAt: now, startedAt: now, endedAt: now, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+    await db.ticketThread.link(researchId, thread.id, now)
+    const comment = (id, login, body, type = 'User') => ({ id, body, html_url: `${thread.url}#issuecomment-${id}`, user: { login, type }, created_at: now, updated_at: now })
+    const ingestor = binding.of(github).ingestor
+    // 做完的票保留订阅：人没 @ bot 时那条线保持结束，也不改投主编排。
+    await courier.ingest(ingestor, thread, comment(8001, 'hairyf', '就按你这个方向做'), 'comment', baseline, 'comment')
+    const approvalTrigger = `${thread.id}:comment:8001`
+    assert.equal(await db.inbox.findById(`${approvalTrigger}:inbox:${p.id}`), undefined, 'a completed ticket must not receive the approval')
+    assert.equal(await db.inbox.findById(`${approvalTrigger}:inbox:main`), undefined, 'a completed ticket still holds the thread against re-triage')
+    assert.equal((await db.ticket.findById(researchId))?.status, 'completed', 'the completed ticket must not be revived without a mention')
+    // 做完的票不占话题：调研结论获批后，主编排可以在同一条话题上开实施票。
+    const main = await session.activate(await session.create('main', {}))
+    const created = await runtime.ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: 'call-completed-ticket', name: 'create_ticket', arguments: JSON.stringify({ title: '按调研结论做兼容构建', projectId: p.id, threadIds: [thread.id] }) }],
+      signal: AbortSignal.timeout(15000),
+      agent: main,
+    })
+    assert.equal(created.results[0].result.isError, false, `create_ticket must accept a thread whose only ticket completed: ${JSON.stringify(created.results[0].result)}`)
+    const followers = await db.ticketThread.listFollowers(thread.id)
+    assert.equal(followers.length, 2, 'the completed ticket keeps its subscription while the new ticket joins it')
+    assert.equal(followers[0].ticketId, researchId, 'the research ticket stays as the trigger source')
+    const implementationId = followers[1].ticketId
+    assert.notEqual(implementationId, researchId)
+    assert.equal(followers.filter(row => row.ticketId === implementationId).length, 1, 'the new ticket must be the current line on the thread')
+    // 新票跟着之后，同一条话题上的话回到项目编排，并挂在这张票上。
+    await courier.ingest(ingestor, thread, comment(8002, 'hairyf', '开始吧'), 'comment', baseline, 'comment')
+    assert.equal((await db.inbox.findById(`${thread.id}:comment:8002:inbox:${p.id}`))?.ticketId, implementationId, 'the live ticket must take the thread')
+    // 人 @ bot 时只唤醒当前那张票：更早的调研票保持结束，不会被一起拉起来。
+    await courier.ingest(ingestor, thread, comment(8003, 'hairyf', '@hairyfbot 继续'), 'comment', baseline, 'comment')
+    assert.equal((await db.ticket.findById(researchId))?.status, 'completed', 'an older completed ticket must stay finished')
+    assert.deepEqual(await db.worker.listByTicket(researchId), [], 'an older completed ticket must not queue a worker')
+    assert.equal((await db.inbox.findById(`${thread.id}:comment:8003:inbox:${p.id}`))?.ticketId, implementationId)
+    // 活票仍然挡住重复建票。
+    const duplicate = await runtime.ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: 'call-completed-duplicate', name: 'create_ticket', arguments: JSON.stringify({ title: '再来一张', projectId: p.id, threadIds: [thread.id] }) }],
+      signal: AbortSignal.timeout(15000),
+      agent: main,
+    })
+    assert.equal(duplicate.results[0].result.isError, true, 'the live ticket must still block a duplicate ticket')
+    assert.match(JSON.stringify(duplicate.results[0].result), new RegExp(implementationId))
   },
   async supervisorOpen() {
     const p = await project('supervisor-open-project')

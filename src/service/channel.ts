@@ -19,9 +19,14 @@ export const channel = defineService({
       const row = rows.find(row => row.id === preset.id)
       const members = accounts.filter(account => account.channelId === preset.id).map(({ id, channelId, role, name, avatar, status, createdAt }) => ({ id, channelId, role, name, avatar, status, createdAt }))
       const supported = preset.id !== 'feishu'
-      const hasCredential = preset.id !== 'feishu' && Boolean((await credentials().resolve(ref(preset.id as 'github' | 'gitlab')))?.value?.trim() || (await credentials().resolve(legacyRef(preset.id as 'github' | 'gitlab')))?.value?.trim())
+      const [hasCredential, stored, lastDropRow] = await Promise.all([
+        preset.id === 'feishu'
+          ? Promise.resolve(false)
+          : credentials().resolve(ref(preset.id)).then(async current => Boolean(current?.value?.trim() || (await credentials().resolve(legacyRef(preset.id)))?.value?.trim())),
+        db.sourceState.find(preset.id, 'configuration'),
+        db.sourceState.find(preset.id, 'admission:last_drop'),
+      ])
       const enabled = supported && Boolean(row?.enabled)
-      const stored = await db.sourceState.find(preset.id, 'configuration')
       const configured = hasCredential || members.length > 0 || Boolean(stored)
       const metadata = readMetadata(stored?.value)
       const bot = members.find(account => account.role === 'bot')
@@ -42,7 +47,7 @@ export const channel = defineService({
         commitEmail: metadata.commitEmail,
         commitEmailSuggestion: suggestion,
         providerId: metadata.providerId,
-        lastDrop: dropOf(await db.sourceState.find(preset.id, 'admission:last_drop')),
+        lastDrop: dropOf(lastDropRow),
       }
     }))
   },

@@ -1,11 +1,48 @@
 import type { Insertable, Kysely, Selectable, SelectQueryBuilder, Updateable } from 'kysely'
 import type { CiState, DB, PullRequestState, TicketStatus } from '@/database/types'
+import { sql } from 'kysely'
 import { Model } from 'kysely-model'
 import { Inbox } from '@/database/models/inbox'
+import { TicketThread } from '@/database/models/ticket-thread'
 
 const CLOSED_STATUS: readonly TicketStatus[] = ['done', 'completed', 'cancelled']
+const IN_PROGRESS_STATUS: readonly TicketStatus[] = ['running', 'queued', 'review']
+const COMPLETED_STATUS: readonly TicketStatus[] = ['done', 'completed']
+const CHANNEL_FALLBACK: Record<string, string> = { github: 'GitHub', gitlab: 'GitLab', feishu: '飞书' }
 const closedName = (threadId: string): string => `thread_closed:${threadId}`
 let creation: Promise<unknown> = Promise.resolve()
+
+export type TicketStatusFilter = 'all' | 'in_progress' | 'blocked' | 'queued' | 'running' | 'idle' | 'review' | 'completed' | 'cancelled'
+
+export interface TicketListFilters {
+  query?: string
+  channel?: string
+  projectId?: string
+  status?: TicketStatusFilter
+  hasPrOnly?: boolean
+}
+
+export interface TicketListItem extends Selectable<DB['ticket']> {
+  channelName: string | null
+  projectName: string | null
+  activeSessionId: string | null
+  activeSessionStatus: string | null
+  latestTriggerRef: string | null
+  latestTriggerKind: string | null
+}
+
+/** 认领变更请求的结果：拒绝时带原因，占用者用于向发起方说清这条 PR 归谁。 */
+export type PullRequestClaim
+  = | { readonly ok: true }
+    | { readonly ok: false, readonly reason: 'closed' | 'bound' | 'owned', readonly owner?: string }
+
+export interface TicketCounts {
+  all: number
+  added: number
+  inProgress: number
+  completed: number
+  blocked: number
+}
 
 export class Ticket extends Model<DB, 'ticket'> {
   constructor(db: Kysely<DB>) {
@@ -76,12 +113,12 @@ export class Ticket extends Model<DB, 'ticket'> {
       .execute()
   }
 
-  /** 票是否已经归属某个变更请求：prUrl 或任一 PR 话题都算。ready 时据此决定 review 还是 completed。 */
+  /** 票是否已经归属某个变更请求：prUrl 或来源话题里的 PR 都算。ready 时据此决定 review 还是 completed。 */
   async hasPullRequest(id: string): Promise<boolean> {
     const ticket = await this.findById(id)
     if (!ticket)
       return false
-    return Boolean(ticket.prUrl) || (await this.pullThreads(id)).length > 0
+    return Boolean(ticket.prUrl) || (await this.ownPullThreads(ticket)).length > 0
   }
 
   async setPullRequest(id: string, prUrl: string | null, prState: PullRequestState | null, ciState: CiState | null): Promise<void> {
@@ -90,6 +127,37 @@ export class Ticket extends Model<DB, 'ticket'> {
       .set({ prUrl, prState, ciState })
       .where('id', '=', id)
       .execute()
+  }
+
+  /**
+   * 认领变更请求：一张票只认一条 PR，一条 PR 也只归一张票。
+   *
+   * 订阅决定消息投给谁，但「这条 PR 是这张票的活」只由票上的 prUrl 记录。
+   * 没有这道唯一性校验，Worker 只是看过别人的 PR 也会把票挂上去，
+   * 那条 PR 合并时两张票一起结单，没做的那张就成了静默的成功假象。
+   * 写 prUrl 与建订阅在同一笔事务里，不留「只挂上订阅、归属没落」的中间态。
+   */
+  async claimPullRequest(ticketId: string, threadId: string, prUrl: string, at: string): Promise<PullRequestClaim> {
+    return this.db.transaction().execute(async (trx) => {
+      const ticket = await trx.selectFrom('ticket').selectAll().where('id', '=', ticketId).executeTakeFirst()
+      if (!ticket || CLOSED_STATUS.includes(ticket.status))
+        return { ok: false, reason: 'closed' }
+      if (ticket.prUrl && ticket.prUrl !== prUrl)
+        return { ok: false, reason: 'bound' }
+      const owner = await trx
+        .selectFrom('ticket')
+        .select('id')
+        .where('prUrl', '=', prUrl)
+        .where('id', '!=', ticketId)
+        .where('status', '!=', 'cancelled')
+        .executeTakeFirst()
+      if (owner)
+        return { ok: false, reason: 'owned', owner: owner.id }
+      await new TicketThread(trx).link(ticketId, threadId, at)
+      if (!ticket.prUrl)
+        await trx.updateTable('ticket').set({ prUrl }).where('id', '=', ticketId).execute()
+      return { ok: true }
+    })
   }
 
   async setPaused(id: string, paused: boolean, updatedAt: string): Promise<void> {
@@ -145,15 +213,123 @@ export class Ticket extends Model<DB, 'ticket'> {
     return this.db.selectFrom('ticket').selectAll().orderBy('createdAt', 'desc').orderBy('id')
   }
 
-  async findManyPage(page = 1, pageSize = 8): Promise<{ data: Selectable<DB['ticket']>[], total: number }> {
+  private filteredQuery(filters: TicketListFilters = {}, includeStatus = true) {
+    let query = this.db.selectFrom('ticket')
+    if (filters.channel && filters.channel !== 'all')
+      query = query.where('ticket.channelId', '=', filters.channel)
+    if (filters.projectId && filters.projectId !== 'all')
+      query = query.where('ticket.projectId', '=', filters.projectId)
+    if (filters.hasPrOnly)
+      query = query.where('ticket.prUrl', 'is not', null).where('ticket.prUrl', '!=', '')
+    const search = (filters.query ?? '').trim().toLowerCase()
+    if (search) {
+      const pattern = `%${search.replace(/[\\%_]/g, '\\$&')}%`
+      query = query.where(eb => eb.or([
+        sql<boolean>`lower("ticket"."id") like ${pattern} escape '\\'`,
+        sql<boolean>`lower("ticket"."title") like ${pattern} escape '\\'`,
+        sql<boolean>`lower(coalesce("ticket"."description", '')) like ${pattern} escape '\\'`,
+        sql<boolean>`lower(coalesce("ticket"."prUrl", '')) like ${pattern} escape '\\'`,
+        eb.exists(
+          eb.selectFrom('project')
+            .select('project.id')
+            .whereRef('project.id', '=', 'ticket.projectId')
+            .where(sql<boolean>`lower("project"."name") like ${pattern} escape '\\'`),
+        ),
+      ]))
+    }
+    if (includeStatus && filters.status && filters.status !== 'all') {
+      if (filters.status === 'in_progress') {
+        query = query
+          .where('ticket.status', 'in', [...IN_PROGRESS_STATUS])
+          .where('ticket.paused', '=', 0)
+          .where('ticket.prepareError', 'is', null)
+      }
+      else if (filters.status === 'blocked') {
+        query = query
+          .where('ticket.status', 'not in', [...CLOSED_STATUS])
+          .where(eb => eb.or([eb('ticket.paused', '!=', 0), eb('ticket.prepareError', 'is not', null)]))
+      }
+      else if (filters.status === 'completed') {
+        query = query.where('ticket.status', 'in', [...COMPLETED_STATUS])
+      }
+      else {
+        query = query.where('ticket.status', '=', filters.status)
+      }
+    }
+    return query
+  }
+
+  async findManyPage(page = 1, pageSize = 8, filters: TicketListFilters = {}): Promise<{ data: TicketListItem[], total: number }> {
     const size = Math.max(1, Math.min(100, pageSize))
     const offset = (Math.max(1, page) - 1) * size
-    const base = this.findManyQuery()
-    const [counted, data] = await Promise.all([
-      base.clearSelect().select(this.db.fn.count('ticket.id').as('count')).executeTakeFirst(),
-      base.limit(size).offset(offset).execute(),
+    const base = this.filteredQuery(filters, true)
+    const [counted, rows] = await Promise.all([
+      base.select(this.db.fn.count('ticket.id').as('count')).executeTakeFirst(),
+      base.selectAll('ticket').orderBy('ticket.createdAt', 'desc').orderBy('ticket.id').limit(size).offset(offset).execute(),
     ])
+    if (!rows.length)
+      return { data: [], total: Number(counted?.count ?? 0) }
+    const ticketIds = rows.map(row => row.id)
+    const projectIds = [...new Set(rows.map(row => row.projectId))]
+    const channelIds = [...new Set(rows.map(row => row.channelId))]
+    const [projects, channels, workers, triggers] = await Promise.all([
+      this.db.selectFrom('project').select(['id', 'name']).where('id', 'in', projectIds).execute(),
+      this.db.selectFrom('channel').select(['id', 'name']).where('id', 'in', channelIds).execute(),
+      this.db.selectFrom('worker').select(['id', 'ticketId', 'status', 'createdAt']).where('ticketId', 'in', ticketIds).where('status', '=', 'running').orderBy('createdAt', 'desc').execute(),
+      this.db
+        .selectFrom('ticket_thread')
+        .innerJoin('trigger', 'trigger.threadId', 'ticket_thread.threadId')
+        .select(['ticket_thread.ticketId', 'trigger.ref', 'trigger.kind', 'trigger.at'])
+        .where('ticket_thread.ticketId', 'in', ticketIds)
+        .orderBy('trigger.at', 'desc')
+        .execute(),
+    ])
+    const projectById = new Map(projects.map(item => [item.id, item.name]))
+    const channelById = new Map(channels.map(item => [item.id, item.name]))
+    const workerByTicket = new Map<string, { id: string, status: string }>()
+    for (const worker of workers) {
+      if (!workerByTicket.has(worker.ticketId))
+        workerByTicket.set(worker.ticketId, { id: worker.id, status: worker.status })
+    }
+    const triggerByTicket = new Map<string, { ref: string | null, kind: string }>()
+    for (const trigger of triggers) {
+      if (!triggerByTicket.has(trigger.ticketId))
+        triggerByTicket.set(trigger.ticketId, { ref: trigger.ref, kind: trigger.kind })
+    }
+    const data: TicketListItem[] = rows.map((row) => {
+      const active = workerByTicket.get(row.id)
+      const latestTrigger = triggerByTicket.get(row.id)
+      return {
+        ...row,
+        channelName: channelById.get(row.channelId) ?? CHANNEL_FALLBACK[row.channelId] ?? row.channelId,
+        projectName: projectById.get(row.projectId) ?? null,
+        activeSessionId: active?.id ?? null,
+        activeSessionStatus: active?.status ?? null,
+        latestTriggerRef: latestTrigger?.ref ?? null,
+        latestTriggerKind: latestTrigger?.kind ?? null,
+      }
+    })
     return { data, total: Number(counted?.count ?? 0) }
+  }
+
+  async countFiltered(filters: TicketListFilters = {}): Promise<TicketCounts> {
+    const since = new Date(Date.now() - 86_400_000).toISOString()
+    const row = await this.filteredQuery(filters, false)
+      .select([
+        sql<number>`count(*)`.as('all'),
+        sql<number>`coalesce(sum(case when "ticket"."createdAt" >= ${since} then 1 else 0 end), 0)`.as('added'),
+        sql<number>`coalesce(sum(case when "ticket"."status" in ('running', 'queued', 'review') and "ticket"."paused" = 0 and "ticket"."prepareError" is null then 1 else 0 end), 0)`.as('inProgress'),
+        sql<number>`coalesce(sum(case when "ticket"."status" in ('done', 'completed') then 1 else 0 end), 0)`.as('completed'),
+        sql<number>`coalesce(sum(case when "ticket"."status" not in ('done', 'completed', 'cancelled') and ("ticket"."paused" != 0 or "ticket"."prepareError" is not null) then 1 else 0 end), 0)`.as('blocked'),
+      ])
+      .executeTakeFirst()
+    return {
+      all: Number(row?.all ?? 0),
+      added: Number(row?.added ?? 0),
+      inProgress: Number(row?.inProgress ?? 0),
+      completed: Number(row?.completed ?? 0),
+      blocked: Number(row?.blocked ?? 0),
+    }
   }
 
   /** 全量票，供统计类接口使用；不受分页上限影响。 */
@@ -186,17 +362,20 @@ export class Ticket extends Model<DB, 'ticket'> {
       const threads = await trx.selectFrom('thread').selectAll().where('id', 'in', ids).execute()
       if (threads.length !== ids.length)
         throw new Error('来源话题不存在')
-      // 去重限同一项目内：同一话题在同一项目里重复建票是噪音，
+      // 去重限同一项目内的活票：同一话题在同一项目里重复建票是噪音，
       // 但跨项目共用同一话题是正常协调（flow.md：一条话题可以同时被两个项目的票跟着）。
+      // 终态的票不占话题：人叫停的是那张票，做完的也是那张票 ——
+      // 那里的新活（调研结论获批后开工实施就是这样）本来就该另开一张票。
       const duplicate = await trx
         .selectFrom('ticket_thread')
         .innerJoin('ticket', 'ticket.id', 'ticket_thread.ticketId')
-        .select('ticket_thread.ticketId')
+        .select(['ticket_thread.ticketId', 'ticket.status'])
         .where('ticket_thread.threadId', 'in', ids)
         .where('ticket.projectId', '=', projectId)
+        .where('ticket.status', 'not in', [...CLOSED_STATUS])
         .executeTakeFirst()
       if (duplicate)
-        throw new Error(`来源话题已关联工单：${duplicate.ticketId}`)
+        throw new Error(`来源话题已关联工单：${duplicate.ticketId}（${duplicate.status}）`)
       const now = new Date().toISOString()
       const previous = await trx.selectFrom('ticket').select('id').execute()
       const highest = previous.reduce((max, row) => {
@@ -256,8 +435,9 @@ export class Ticket extends Model<DB, 'ticket'> {
       const row = await this.findById(ticketId)
       if (!row || CLOSED_STATUS.includes(row.status))
         continue
-      // 归属只认票上记下的 prUrl：分支名不参与匹配，挂着别的 PR 的票不受这条话题影响。
-      if (row.prUrl && row.prUrl !== thread.url)
+      // 结单只认票自己的变更请求：订阅本身不构成归属，
+      // 被误挂上别的票的 PR 时这张票既不记 prState 也不结单。
+      if (!(await this.ownsPullRequest(row, thread)))
         continue
       if (row.prUrl === thread.url)
         await this.setPullRequest(ticketId, thread.url, outcome, row.ciState)
@@ -299,10 +479,26 @@ export class Ticket extends Model<DB, 'ticket'> {
       .execute()
   }
 
+  /** 这条 PR 是不是这张票自己的：记了 prUrl 只认它，没记时只认建票时的触发来源。 */
+  private async ownsPullRequest(ticket: Selectable<DB['ticket']>, thread: Selectable<DB['thread']>): Promise<boolean> {
+    if (ticket.prUrl)
+      return ticket.prUrl === thread.url
+    return (await this.sourceThread(ticket.id))?.id === thread.id
+  }
+
+  /** 建票时的触发来源：这条票最早的一条订阅。 */
+  private async sourceThread(ticketId: string): Promise<Selectable<DB['thread']> | undefined> {
+    return this.db
+      .selectFrom('ticket_thread')
+      .innerJoin('thread', 'thread.id', 'ticket_thread.threadId')
+      .selectAll('thread')
+      .where('ticket_thread.ticketId', '=', ticketId)
+      .orderBy('ticket_thread.createdAt')
+      .executeTakeFirst()
+  }
+
   private async followsDone(ticket: Selectable<DB['ticket']>): Promise<{ at: string, outcome: 'merged' | 'closed' } | undefined> {
-    const threads = await this.pullThreads(ticket.id)
-    const own = threads.filter(thread => thread.url === ticket.prUrl)
-    const counted = own.length ? own : threads
+    const counted = await this.ownPullThreads(ticket)
     if (!counted.length)
       return undefined
     const closes: { at: string, outcome: 'merged' | 'closed' }[] = []
@@ -313,6 +509,18 @@ export class Ticket extends Model<DB, 'ticket'> {
       closes.push(closed)
     }
     return closes.sort((left, right) => left.at.localeCompare(right.at)).at(-1)
+  }
+
+  /**
+   * 算作这张票完成信号的话题：记了 prUrl 就只认它；
+   * 没记 prUrl 时只看来源话题里的那条 PR —— 订阅到别的票的 PR 不能让它静默结单。
+   */
+  private async ownPullThreads(ticket: Selectable<DB['ticket']>): Promise<Selectable<DB['thread']>[]> {
+    const threads = await this.pullThreads(ticket.id)
+    if (ticket.prUrl)
+      return threads.filter(thread => thread.url === ticket.prUrl)
+    const source = await this.sourceThread(ticket.id)
+    return source?.kind === 'pull' ? threads.filter(thread => thread.id === source.id) : []
   }
 
   private async threadClosedAt(thread: Selectable<DB['thread']>): Promise<{ at: string, outcome: 'merged' | 'closed' } | undefined> {

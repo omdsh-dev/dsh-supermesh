@@ -99,8 +99,8 @@ sequenceDiagram
 | `link_dependency_ticket` | **结构**：谁等谁 | ✅ 在库里 | 你重启后不知道还该盯什么 |
 | `dispatch_ticket` | **通知**：现在该动了 | ❌ 是一次投递 | B 不知道要动 |
 
-只是「让 B 知道，不要求它做什么」→ 用 `note_ticket`。票已经 done 时尤其要走它：
-`dispatch_ticket` 会把终态的票重新拉起来，一句「顺带说一下」就能复活收工的活。
+只是「让 B 知道，不要求它做什么」→ 用 `note_ticket`。票已经结束时尤其要走它：
+`dispatch_ticket` 不接受终态的票，重新开工得另开一张。
 
 **你不碰 Worker。** 上面那条 `send` 是 B 自己做的 —— 你和 B 之间只有 `Inbox`。
 

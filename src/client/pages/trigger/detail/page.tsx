@@ -18,9 +18,6 @@ export function TriggerDetail(): ReactNode {
   const project = useQuery({
     queryKey: keys.project,
     queryFn: () => getApiSupermeshProject(),
-    staleTime: 0,
-    gcTime: 0,
-    refetchOnMount: 'always',
   })
   const trigger = useQuery({
     queryKey: keys.trigger,

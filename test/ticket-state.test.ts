@@ -28,6 +28,10 @@ beforeEach(async () => {
     { id: 'T-002', projectId: 'p1', channelId: 'github', title: 'done', description: null, status: 'done', createdAt: at, updatedAt: at, startedAt: null, endedAt: at, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null },
     { id: 'T-003', projectId: 'p1', channelId: 'github', title: 'queued', description: null, status: 'queued', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null },
   ]).execute()
+  await connection.insertInto('thread').values([
+    { id: 'github:1', channelId: 'github', projectId: 'p1', refId: 'owner/repo:1', kind: 'issue', title: 'cancelled source', url: 'https://github.com/owner/repo/issues/1', createdAt: at, updatedAt: at, triage: 'claimed', triagedAt: at },
+    { id: 'github:2', channelId: 'github', projectId: 'p1', refId: 'owner/repo:2', kind: 'issue', title: 'live source', url: 'https://github.com/owner/repo/issues/2', createdAt: at, updatedAt: at, triage: 'claimed', triagedAt: at },
+  ]).execute()
 })
 afterEach(async () => connection.destroy())
 
@@ -65,6 +69,29 @@ describe('人新的 @ 唤醒票', () => {
   })
 })
 
+describe('话题上的重复建票', () => {
+  it('人叫停的票不占话题，同一话题可以另开一张', async () => {
+    await connection.insertInto('ticket_thread').values({ ticketId: 'T-001', threadId: 'github:1', createdAt: at }).execute()
+    const created = await ticket.createWithThreads('p1', '重新开工', ['github:1'])
+    expect(created).toMatchObject({ status: 'queued', title: '重新开工' })
+    expect(await connection.selectFrom('ticket_thread').select('ticketId').where('threadId', '=', 'github:1').orderBy('createdAt').execute()).toEqual([{ ticketId: 'T-001' }, { ticketId: created.id }])
+  })
+
+  it('还活着的票挡住重复建票，并说明是哪一张', async () => {
+    await connection.insertInto('ticket_thread').values({ ticketId: 'T-003', threadId: 'github:2', createdAt: at }).execute()
+    await expect(ticket.createWithThreads('p1', '重复', ['github:2'])).rejects.toThrow('来源话题已关联工单：T-003（queued）')
+    expect(await connection.selectFrom('ticket').select('id').where('title', '=', '重复').execute()).toEqual([])
+  })
+
+  it('做完的票不占话题，同一话题上的新活另开一张', async () => {
+    await connection.insertInto('ticket').values({ id: 'T-004', projectId: 'p1', channelId: 'github', title: 'completed', description: null, status: 'completed', createdAt: at, updatedAt: at, startedAt: at, endedAt: at, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null }).execute()
+    await connection.insertInto('ticket_thread').values([{ ticketId: 'T-002', threadId: 'github:2', createdAt: at }, { ticketId: 'T-004', threadId: 'github:2', createdAt: later }]).execute()
+    const created = await ticket.createWithThreads('p1', '按调研结论开工实施', ['github:2'])
+    expect(created).toMatchObject({ status: 'queued', title: '按调研结论开工实施' })
+    expect(await connection.selectFrom('ticket_thread').select('ticketId').where('threadId', '=', 'github:2').orderBy('createdAt').execute()).toEqual([{ ticketId: 'T-002' }, { ticketId: 'T-004' }, { ticketId: created.id }])
+  })
+})
+
 describe('派工排队', () => {
   it('已结束的票排不进队列，也不会留下 worker 行', async () => {
     await expect(worker.queue('T-001', 'p1')).rejects.toThrow('工单不存在、已结束或不属于当前项目')
@@ -75,6 +102,29 @@ describe('派工排队', () => {
   it('还开着的票排队后进入 queued', async () => {
     const queued = await worker.queue('T-003', 'p1')
     expect(queued).toMatchObject({ ticketId: 'T-003', status: 'queued' })
+    expect((await ticket.findById('T-003'))?.status).toBe('queued')
+  })
+})
+
+describe('这一轮结束后的 Worker 续跑', () => {
+  const ended = (id: string, ticketId: string) => connection.insertInto('worker').values({ id, ticketId, status: 'ended', createdAt: at, startedAt: at, endedAt: at, title: ticketId, endedReason: 'completed', branch: null, worktree: null, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null }).execute()
+
+  it('会话还在时把 Worker 和票一起拉回 running', async () => {
+    await ended('w-1', 'T-003')
+    expect(await worker.resume('w-1', later)).toBe(true)
+    expect(await worker.findById('w-1')).toMatchObject({ status: 'running', startedAt: at, endedAt: null, endedReason: null })
+    expect(await ticket.findById('T-003')).toMatchObject({ status: 'running', startedAt: later })
+  })
+
+  it('票已终态时不再拉起票面', async () => {
+    await ended('w-2', 'T-001')
+    expect(await worker.resume('w-2', later)).toBe(true)
+    expect((await ticket.findById('T-001'))?.status).toBe('cancelled')
+  })
+
+  it('还在跑的记录不重复拉起', async () => {
+    await connection.insertInto('worker').values({ id: 'w-3', ticketId: 'T-003', status: 'running', createdAt: at, startedAt: at, endedAt: null, title: 'T-003', endedReason: null, branch: null, worktree: null, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null }).execute()
+    expect(await worker.resume('w-3', later)).toBe(false)
     expect((await ticket.findById('T-003'))?.status).toBe('queued')
   })
 })

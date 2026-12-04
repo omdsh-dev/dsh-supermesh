@@ -201,11 +201,7 @@ export const inbox = defineService({
 async function resumeWorker(worker: Selectable<DB['worker']>): Promise<void> {
   if (worker.status !== 'ended')
     return
-  const now = new Date().toISOString()
-  await db.worker.update(worker.id, { status: 'running', endedAt: null, endedReason: null })
-  const ticket = await db.ticket.findById(worker.ticketId)
-  if (ticket && !['done', 'completed', 'cancelled'].includes(ticket.status))
-    await db.ticket.start(ticket.id, now, now)
+  await db.worker.resume(worker.id, new Date().toISOString())
 }
 
 async function recipient(message: Message): Promise<string> {

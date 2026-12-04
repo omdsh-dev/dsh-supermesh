@@ -17,6 +17,7 @@ import { DSH_PLUGIN_HOME } from '@/config/paths'
 import { db } from '@/database'
 import { server } from '@/server'
 import { channel } from '@/service/channel'
+import { verificationRequest } from '@/service/devops.verification'
 import { shell } from '@/service/shell'
 import { noreplyEmail } from '@/utils/git-identity'
 import { defineService } from '@/utils/service'
@@ -168,40 +169,40 @@ async function save(kind: string, patch: ChannelConfiguration): Promise<ChannelV
 }
 
 async function verify(kind: 'github' | 'gitlab', url: URL, token: string): Promise<{ name: string, avatar: string | null, providerId: string }> {
-  const endpoint = kind === 'github' ? 'https://api.github.com/user' : `${url.origin}/api/v4/user`
-  const env = await channelProxyEnvironment(new URL(endpoint), process.env)
+  const { endpoint, headers } = verificationRequest(kind, url, token)
+  const env = await channelProxyEnvironment(endpoint, process.env)
   const dispatcher = await createRouteDispatcher({ get: name => env[name] === undefined ? undefined : { value: env[name] } }, { allowH2: false })
   try {
     let response: Awaited<ReturnType<typeof fetch>>
     try {
-      response = await fetch(endpoint, { dispatcher, headers: { authorization: `Bearer ${token}`, accept: kind === 'github' ? 'application/vnd.github+json' : 'application/json' }, signal: AbortSignal.timeout(15000), redirect: 'error' })
+      response = await fetch(endpoint, { dispatcher, headers, signal: AbortSignal.timeout(15000), redirect: 'error' })
     }
     catch {
       throw new Error('channel_verification_failed')
     }
     if (!response.ok) {
       await response.body?.cancel()
-      throw new Error('channel_auth_failed')
+      throw new Error(response.status === 401 ? 'channel_auth_failed' : 'channel_verification_failed')
     }
     let identity: unknown
     try {
       identity = await response.json()
     }
     catch {
-      throw new Error('channel_auth_failed')
+      throw new Error('channel_verification_failed')
     }
     if (!identity || typeof identity !== 'object' || Array.isArray(identity))
-      throw new Error('channel_auth_failed')
+      throw new Error('channel_verification_failed')
     const user = identity as Record<string, unknown>
     const login = kind === 'github' ? user.login : user.username ?? user.name
     if (typeof login !== 'string' || !login.trim() || login.length > 200 || /[\r\n]/.test(login))
-      throw new Error('channel_auth_failed')
+      throw new Error('channel_verification_failed')
     const id = user.id
     if (typeof id !== 'number' && typeof id !== 'string')
-      throw new Error('channel_auth_failed')
+      throw new Error('channel_verification_failed')
     const providerId = String(id)
     if (!/^\d+$/.test(providerId))
-      throw new Error('channel_auth_failed')
+      throw new Error('channel_verification_failed')
     return { name: login.trim(), avatar: null, providerId }
   }
   finally {

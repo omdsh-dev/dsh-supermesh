@@ -1,5 +1,6 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { db } from '@/database'
+import { forge } from '@/service/forge'
 import { session } from '@/service/session'
 
 export const report = defineTool({
@@ -17,6 +18,10 @@ export const report = defineTool({
       required: true,
       description: '一句话摘要，短。给机器和面板看，详细解释写正文。',
     },
+    changeRequest: {
+      type: 'string',
+      description: '变更请求的真实 Web 地址（GitHub PR / GitLab MR）。开完或接手 PR/MR 后带上，插件据此把票挂到变更请求上；不要编造。',
+    },
   },
   output: {
     schema: { type: 'string', description: '是否已记录。' },
@@ -31,6 +36,18 @@ export const report = defineTool({
     const worker = await db.worker.findById(identity.workerId)
     if (!worker || worker.status === 'ended')
       throw new Error('Worker 已结束')
+    // 先挂变更请求再写 report：ready 会在同一笔事务里结算票，晚挂就会先被判成「没有 PR」。
+    if (args.changeRequest !== undefined) {
+      const bound = await forge.bind(identity.ticketId, args.changeRequest)
+      if (!bound.ok) {
+        const ticket = await db.ticket.findById(identity.ticketId)
+        if (!ticket || ['done', 'completed', 'cancelled'].includes(ticket.status))
+          throw new Error('工单已结束')
+        if (bound.reason === 'owned')
+          throw new Error(`这个变更请求已经绑定在 ${bound.owner} 上：一个 PR 只能属于一张票，不能同时挂到两张。`)
+        throw new Error('changeRequest 不是这个项目仓库的 PR/MR 地址')
+      }
+    }
     await db.worker.reportProgress(worker.id, args.state, args.summary)
     return JSON.stringify({ recorded: true, state: args.state })
   },

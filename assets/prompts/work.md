@@ -21,7 +21,7 @@
 
 ## PR 绑定
 
-**开完或接手 PR 后，立刻用 `report progress` 带上 PR 编号和真实 URL**，让插件把 PR 挂到票上。
+**开完或接手 PR 后，立刻用 `report progress` 的 `changeRequest` 字段带上真实 URL**，让插件把 PR 挂到票上。
 这是内部记账，**不是对外发言的开关**。
 
 插件也能靠 PR 的 head 仓库和分支唯一匹配回一张在跑的票。

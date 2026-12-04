@@ -6,6 +6,8 @@ import { defineHandler, HTTPError } from 'h3'
 import agentModelCatalogGet from '@/server/routes/agent.model.catalog.get'
 import agentModelGet from '@/server/routes/agent.model.get'
 import agentModelPatch from '@/server/routes/agent.model.patch'
+import agentPresetGet from '@/server/routes/agent.preset.get'
+import agentPresetPatch from '@/server/routes/agent.preset.patch'
 import askAnswerPost from '@/server/routes/ask.[id].answer.post'
 import channelAuthenticationGet from '@/server/routes/channel.[id].authentication.[authenticationId].get'
 import channelAuthenticationPost from '@/server/routes/channel.[id].authentication.post'
@@ -106,6 +108,8 @@ export const server = defineWebServer<ServerOptions>((app) => {
   app.get('/api/supermesh/agent/model', agentModelGet)
   app.patch('/api/supermesh/agent/model', agentModelPatch)
   app.get('/api/supermesh/agent/model/catalog', agentModelCatalogGet)
+  app.get('/api/supermesh/agent/preset', agentPresetGet)
+  app.patch('/api/supermesh/agent/preset', agentPresetPatch)
 
   app.put('/api/supermesh/session/main', sessionMainPut)
   app.get('/api/supermesh/session/role', sessionRoleGet)

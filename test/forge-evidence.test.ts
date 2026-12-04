@@ -14,6 +14,10 @@ function dispatch(rootCallId: string, name: string, command: string): SessionEve
   return { type: 'tool/ptc-dispatch', seq: 1, time: 0, data: { rootCallId, parentCallId: rootCallId, subCallId: `${rootCallId}:ptc:1`, name, arguments: { command } } } as unknown as SessionEvent
 }
 
+function program(callId: string, code: string): SessionEvent {
+  return { type: 'tool/call', seq: 1, time: 0, data: { turn: 1, step: 1, callId, name: 'run_code', arguments: JSON.stringify({ code, description: 'run a command' }) } } as unknown as SessionEvent
+}
+
 const turnEnd = { type: 'turn/end', seq: 3, time: 0, data: { reason: { kind: 'completed' } } } as unknown as SessionEvent
 
 describe('pushedBranches', () => {
@@ -96,7 +100,7 @@ describe('shellEvidence', () => {
       call('e', 'bash', 'git status'),
       result('e', 'To https://gitlab.com/owner/repo.git\n * [new branch]      x -> x'),
     ])
-    expect(evidence).toEqual({ urls: [], branches: [] })
+    expect(evidence).toEqual({ urls: [], branches: [], pushed: false })
   })
 
   it('drops a call whose turn ended without a result', () => {
@@ -138,7 +142,7 @@ describe('shellEvidence', () => {
       dispatch('root4', 'read_channel', 'glab mr create --fill'),
       result('root4', 'https://gitlab.com/owner/repo/-/merge_requests/12'),
     ])
-    expect(evidence).toEqual({ urls: [], branches: [] })
+    expect(evidence).toEqual({ urls: [], branches: [], pushed: false })
   })
 
   it('keeps both the direct and the run_code call shapes in one session', () => {
@@ -155,6 +159,51 @@ describe('shellEvidence', () => {
       { remote: 'https://gitlab.com/owner/repo.git', branch: 'feat/program' },
     ])
     expect(evidence.urls).toEqual(['https://gitlab.com/owner/repo/-/merge_requests/31'])
+  })
+
+  it('reads a git push that run_code spawned directly', () => {
+    const evidence = shellEvidence([
+      program('run1', 'execSync(\'git push -u origin feat/direct-spawn\', { encoding: \'utf8\' })'),
+      result('run1', 'To https://gitlab.com/owner/repo.git\n * [new branch]      feat/direct-spawn -> feat/direct-spawn'),
+    ])
+    expect(evidence.branches).toEqual([{ remote: 'https://gitlab.com/owner/repo.git', branch: 'feat/direct-spawn' }])
+    expect(evidence.pushed).toBe(true)
+  })
+
+  it('marks a run_code push as evidence even when the program prints no ref lines', () => {
+    const evidence = shellEvidence([
+      program('run2', 'execSync(\'git push origin feat/silent\')'),
+      result('run2', 'done'),
+    ])
+    expect(evidence.branches).toEqual([])
+    expect(evidence.pushed).toBe(true)
+  })
+
+  it('reads a merge request that run_code created directly', () => {
+    const evidence = shellEvidence([
+      program('run3', 'execSync(\'glab mr create --fill --yes\', { encoding: \'utf8\' })'),
+      result('run3', 'https://gitlab.com/owner/repo/-/merge_requests/32'),
+    ])
+    expect(evidence.urls).toEqual(['https://gitlab.com/owner/repo/-/merge_requests/32'])
+    expect(evidence.pushed).toBe(false)
+  })
+
+  it('recognizes spawn and execFile argv forms inside run_code', () => {
+    const evidence = shellEvidence([
+      program('run4', 'spawn(\'git\', [\'push\', \'-u\', \'origin\', \'feat/argv\'])'),
+      program('run5', 'execFileSync(\'gh-default\', [\'pr\', \'create\', \'--fill\'])'),
+      result('run5', 'https://github.com/owner/repo/pull/42'),
+    ])
+    expect(evidence.pushed).toBe(true)
+    expect(evidence.urls).toEqual(['https://github.com/owner/repo/pull/42'])
+  })
+
+  it('ignores run_code code that only mentions unrelated git commands', () => {
+    const evidence = shellEvidence([
+      program('run6', 'execSync(\'git status --short\')'),
+      result('run6', '?? notes.md'),
+    ])
+    expect(evidence).toEqual({ urls: [], branches: [], pushed: false })
   })
 })
 
@@ -200,7 +249,7 @@ describe('githubEvidence', () => {
       dispatch('call_failed', 'pwsh', 'gh pr create --draft --fill'),
       result('call_failed', 'https://github.com/dsh-tauri/deepseek-harness-desktop/pull/1636', true),
     ], repository)
-    expect(evidence).toEqual({ urls: [], branches: [], forks: [] })
+    expect(evidence).toEqual({ urls: [], branches: [], forks: [], pushed: false })
   })
 
   it('drops pull requests of another repository but keeps its pushes as fork heads', () => {
@@ -232,5 +281,22 @@ describe('githubEvidence', () => {
     ], repository)
     expect(evidence.branches).toEqual([{ remote: 'https://github.com/dsh-tauri/deepseek-harness-desktop.git', branch: 'dsh/T-046' }])
     expect(evidence.urls).toEqual(['https://github.com/dsh-tauri/deepseek-harness-desktop/pull/1635'])
+  })
+
+  it('reads a push run_code spawned directly and keeps it as branch evidence', () => {
+    const evidence = githubEvidence([
+      program('call_spawn', 'execSync(\'git push -u origin dsh/T-085\')'),
+      result('call_spawn', 'done'),
+    ], repository)
+    expect(evidence).toEqual({ urls: [], branches: [], forks: [], pushed: true })
+  })
+
+  it('reads a pull request run_code created directly', () => {
+    const evidence = githubEvidence([
+      program('call_spawn_create', 'execSync(\'gh-default pr create --fill --base main\', { encoding: \'utf8\' })'),
+      result('call_spawn_create', 'https://github.com/dsh-tauri/deepseek-harness-desktop/pull/1642'),
+    ], repository)
+    expect(evidence.urls).toEqual(['https://github.com/dsh-tauri/deepseek-harness-desktop/pull/1642'])
+    expect(evidence.pushed).toBe(false)
   })
 })

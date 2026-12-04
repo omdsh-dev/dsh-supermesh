@@ -20,5 +20,7 @@
       disabled: !!js "(ctx.get('profileContext')?.startedBundles ?? []).includes('@deepseek-ai/dsh-experimental-forge-bundle')"
     - id: dsh-supermesh
       name: dsh-supermesh
+    - id: dsh-client-hoist
+      name: dsh-client-hoist
     - id: dsh-taiwind
       name: dsh-taiwind

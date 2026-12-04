@@ -15,6 +15,8 @@ let syncing: Promise<Selectable<DB['project']>[]> | undefined
 let controller = new AbortController()
 let stopped = false
 const repositories = new Map<string, Promise<{ project: Selectable<DB['project']>, workspaceId: string }>>()
+const factsCache = new Map<string, { value: { directory: string, remoteUrl: string | null } | null, expiresAt: number }>()
+const FACTS_TTL_MS = 30_000
 const COLLECTION_STATE = 'collection_status'
 
 export interface CollectionStatus {
@@ -29,8 +31,10 @@ export const project = defineService({
       throw new Error('project_busy')
     controller = new AbortController()
     stopped = false
+    factsCache.clear()
     return async () => {
       stopped = true
+      factsCache.clear()
       controller.abort(new Error('project_stopped'))
       await Promise.allSettled([...repositories.values(), ...(syncing ? [syncing] : [])])
     }
@@ -130,6 +134,7 @@ function queueSync(): Promise<Selectable<DB['project']>[]> {
 }
 
 async function synchronize(): Promise<Selectable<DB['project']>[]> {
+  factsCache.clear()
   const registry = getServerContext<Context>(server).workspaceRegistry
   const gitlabHost = await gitlabChannelHost()
   const available: string[] = []
@@ -158,6 +163,10 @@ async function synchronize(): Promise<Selectable<DB['project']>[]> {
 }
 
 async function repositoryFacts(directory: string, gitlabHost?: string): Promise<{ directory: string, remoteUrl: string | null } | null> {
+  const key = `${resolve(directory)}\0${gitlabHost ?? ''}`
+  const cached = factsCache.get(key)
+  if (cached && cached.expiresAt > Date.now())
+    return cached.value
   let facts: Awaited<ReturnType<typeof worktree.peek>>
   try {
     facts = await worktree.peek(directory)
@@ -167,12 +176,20 @@ async function repositoryFacts(directory: string, gitlabHost?: string): Promise<
       return null
     throw error
   }
-  if (!facts?.remoteUrl)
-    return facts
-  try {
-    return { ...facts, remoteUrl: parseGitRemote(facts.remoteUrl, gitlabHost).webUrl }
+  let resolved: { directory: string, remoteUrl: string | null } | null
+  if (!facts?.remoteUrl) {
+    resolved = facts
   }
-  catch { return { ...facts, remoteUrl: null } }
+  else {
+    try {
+      resolved = { ...facts, remoteUrl: parseGitRemote(facts.remoteUrl, gitlabHost).webUrl }
+    }
+    catch {
+      resolved = { ...facts, remoteUrl: null }
+    }
+  }
+  factsCache.set(key, { value: resolved, expiresAt: Date.now() + FACTS_TTL_MS })
+  return resolved
 }
 
 async function gitlabChannelHost(): Promise<string | undefined> {

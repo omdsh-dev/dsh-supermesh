@@ -1,10 +1,11 @@
 import type { Selectable } from 'kysely'
 import type { ChannelAdapter, ChannelIdentity, ChannelRow, CollectOutcome, DeliveryResult, ResourceReaded } from '@/channel/_shared/types'
 import type { Resource } from '@/channel/github/service/resource.types'
-import type { GhRunner } from '@/channel/github/types'
+import type { GhMetadata, GhRunner } from '@/channel/github/types'
 import type { DB } from '@/database/types'
 import type { AnswerPort, CollectContext, CollectPort, Cursor, DeliveryPort, IngestPort } from '@/service/courier.types'
 import { ChannelError } from '@/channel/_shared/error'
+import { POLL_INTERVAL_MIN } from '@/channel/_shared/poll'
 import { array, identity, now, number, record, text, timestamp } from '@/channel/_shared/primitives'
 import { bindThreads, recordThread } from '@/channel/_shared/thread'
 import { ExecFileGhRunner, GhError } from '@/channel/github/runner'
@@ -17,11 +18,19 @@ import { courier } from '@/service/courier'
 
 type Thread = Selectable<DB['thread']>
 
+/** 身份与仓库校验按项目缓存：闲置项目每轮为它重复花 2 个请求。 */
+const PROBE_TTL_MS = 10 * 60_000
+
+/** GitHub 的 x-poll-interval 只在 notifications 响应里，低频刷新即可。 */
+const SERVER_POLL_TTL_MS = 5 * 60_000
+
 export class GitHubChannel implements ChannelAdapter {
   private readonly delivery: DeliveryPort<Resource>
   private readonly collector: CollectPort
   private readonly ingestor: IngestPort
   private readonly answerer: AnswerPort
+  private readonly probes = new Map<string, { at: number, identity: Promise<ChannelIdentity> }>()
+  private serverPoll: { at: number, seconds: number } | null = null
 
   constructor(private readonly runner: GhRunner = new ExecFileGhRunner()) {
     const ports = binding.of(this)
@@ -34,6 +43,38 @@ export class GitHubChannel implements ChannelAdapter {
   async request(path: string, signal?: AbortSignal, method: 'GET' | 'POST' | 'PATCH' = 'GET', body?: Record<string, unknown>, headers?: Record<string, string>): Promise<unknown> {
     signal?.throwIfAborted()
     return this.runner.request({ site: 'github.com', path, method, body, headers, signal })
+  }
+
+  /** 读一次响应头：仓库级流要 ETag，通知接口要 x-poll-interval。 */
+  private async requestValue(path: string, signal?: AbortSignal, headers?: Record<string, string>): Promise<GhMetadata> {
+    const value = await this.runner.request({ site: 'github.com', method: 'GET', path, headers, signal, withEtag: true })
+    if (!value || typeof value !== 'object')
+      throw new GhError('invalid_response')
+    return value as GhMetadata
+  }
+
+  /**
+   * GitHub 通过 notifications 的 x-poll-interval 要求不早于某个间隔轮询。
+   * 我们只取这个头，不消费通知内容；失败时退回配置间隔，并按 TTL 缓存，避免每轮重试。
+   */
+  async pollInterval(signal?: AbortSignal): Promise<number> {
+    if (this.serverPoll && Date.now() - this.serverPoll.at < SERVER_POLL_TTL_MS)
+      return this.serverPoll.seconds
+    try {
+      const value = await this.requestValue('notifications?per_page=1', signal)
+      this.serverPoll = { at: Date.now(), seconds: value.pollInterval ?? POLL_INTERVAL_MIN }
+    }
+    catch (error) {
+      if (signal?.aborted)
+        throw error
+      this.serverPoll = { at: Date.now(), seconds: POLL_INTERVAL_MIN }
+    }
+    return this.serverPoll.seconds
+  }
+
+  /** 最近一次读到的服务端间隔，不发请求；调度器先用它判断是否到点。 */
+  pollIntervalSeconds(): number {
+    return this.serverPoll?.seconds ?? POLL_INTERVAL_MIN
   }
 
   async project(projectId: string) {
@@ -77,6 +118,21 @@ export class GitHubChannel implements ChannelAdapter {
   }
 
   async probe(projectId: string, signal?: AbortSignal): Promise<ChannelIdentity> {
+    const cached = this.probes.get(projectId)
+    if (cached && Date.now() - cached.at < PROBE_TTL_MS)
+      return cached.identity
+    const identity = this.verify(projectId, signal)
+    const entry = { at: Date.now(), identity }
+    this.probes.set(projectId, entry)
+    identity.catch(() => {
+      // 失败结果不留缓存：下一轮重新校验，而不是把一个拒绝缓存十分钟。
+      if (this.probes.get(projectId) === entry)
+        this.probes.delete(projectId)
+    })
+    return identity
+  }
+
+  private async verify(projectId: string, signal?: AbortSignal): Promise<ChannelIdentity> {
     const project = await this.project(projectId)
     const channel = await db.channel.findById('github')
     if (!channel?.enabled)
@@ -227,17 +283,19 @@ export class GitHubChannel implements ChannelAdapter {
       read: async (cursor: Cursor) => {
         // 游标未动时带 If-None-Match：未变更会返回 304，不消耗 rate limit。
         const conditional: Record<string, string> | undefined = cursor.etag && cursor.etagSince === cursor.since ? { 'If-None-Match': cursor.etag } : undefined
-        const value = await this.request(`${path}&since=${encodeURIComponent(cursor.since)}&per_page=100`, signal, 'GET', undefined, conditional)
-        if (value && typeof value === 'object' && (value as { notModified?: boolean }).notModified)
-          return { rows: [], notModified: true }
-        return { rows: array(value).map(record), notModified: false }
+        const value = await this.requestValue(`${path}&since=${encodeURIComponent(cursor.since)}&per_page=100`, signal, conditional)
+        if (value.notModified)
+          return { rows: [], notModified: true, etag: cursor.etag ?? value.etag }
+        return { rows: array(value.body).map(record), notModified: false, etag: value.etag }
       },
       // 游标按「读到的最新条目时间」推进，回退 5 秒重叠（官方 cursorAt 同值）。
       // 空结果不动游标 —— 按 startedAt 推进会跳过采集窗口内新建的条目，正是漏采的原因。
       advance: (cursor, rows) => {
         const newest = Math.max(...rows.map(row => Date.parse(timestamp(row.updated_at))).filter(Number.isFinite))
         const moved = Number.isFinite(newest) ? new Date(newest - 5_000).toISOString() : cursor.since
-        return { since: moved > cursor.since ? moved : cursor.since }
+        const since = moved > cursor.since ? moved : cursor.since
+        // ETag 只对应发出请求时用的 since：游标没动才能在下一次继续带上它。
+        return { since, etagSince: cursor.since }
       },
       accept,
       signal,

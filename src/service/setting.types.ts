@@ -3,6 +3,7 @@ import type { InferredMode } from '@/types/admission'
 
 export interface Settings {
   models: RoleModels
+  workerPreset: string | null
   administrators: string[]
   inferred: InferredMode
   maxWorkers: number
@@ -12,6 +13,7 @@ export interface Settings {
   autoArchiveWorkers: boolean
   deliveryMaxAttempts: number
   deliveryRetryCeilingSeconds: number
+  collectIntervalSeconds: number
   updatedAt: string
 }
 

@@ -210,9 +210,13 @@ describe('terminal ticket state', () => {
     expect(await models.ticket.hasPullRequest(ticketId)).toBe(false)
     await models.ticket.save(ticketId, { prUrl: 'https://github.com/org/p1/pull/9' })
     expect(await models.ticket.hasPullRequest(ticketId)).toBe(true)
+    // 只订阅话题不算归属：一条被误挂上来的 PR 不能让票停在 review 等人审。
     const linked = await models.ticket.createWithThreads('p1', 'Pull thread', ['thread-3'])
-    await models.thread.record({ id: 'github:org/p1:9', channelId: 'github', projectId: 'p1', refId: 'org/p1:9', kind: 'pull', title: 'PR #9', url: 'https://github.com/org/p1/pull/9', createdAt: now, updatedAt: now, triagedAt: null })
-    await models.ticketThread.link(linked.id, 'github:org/p1:9', now)
+    const url = 'https://github.com/org/p1/pull/10'
+    await models.thread.record({ id: 'github:org/p1:10', channelId: 'github', projectId: 'p1', refId: 'org/p1:10', kind: 'pull', title: 'PR #10', url, createdAt: now, updatedAt: now, triagedAt: null })
+    await models.ticketThread.link(linked.id, 'github:org/p1:10', '2099-01-01T00:00:00.000Z')
+    expect(await models.ticket.hasPullRequest(linked.id)).toBe(false)
+    expect(await models.ticket.claimPullRequest(linked.id, 'github:org/p1:10', url, now)).toEqual({ ok: true })
     expect(await models.ticket.hasPullRequest(linked.id)).toBe(true)
   })
 

@@ -57,7 +57,7 @@ flowchart TB
 
 ```mermaid
 flowchart TD
-    T["新 Trigger"] --> S{"TicketThread 有记录?"}
+    T["新 Trigger"] --> S{"TicketThread 有活票?"}
 
     S -->|有| K["投给这些票所在的项目编排"]
     S -->|没有| Q{"Thread.triage"}
@@ -65,6 +65,7 @@ flowchart TD
     Q -->|pending| M["投给主编排"]
     Q -->|claimed| P["投给该项目编排"]
     Q -->|ignored| I{"mentioned?"}
+    S -->|"只剩已取消的票"| M
 
     I -->|否| DROP["丢弃"]
     I -->|是| M
@@ -77,6 +78,13 @@ flowchart TD
     M -->|"已有票在跟"| A["attach_thread_to_ticket"]
     A -.->|"只写 TicketThread"| K
 ```
+
+**终态的票不占话题。** 订阅行保留，但它已经不挡新活：`create_ticket` 只看还有没有活票跟着。
+人叫停的票那条线已经停了：既不投递，也不借订阅唤醒 —— 只剩已取消的票跟着时，人的消息回主编排重新分诊，
+机器人和 CI 在那里只是上下文。
+做完（`done` / `completed`）的票同样可以另开一张票：调研结论获批后开工实施，就是在同一条话题上再开一张。
+新票跟着之后，话题的当前工作线是最后一张票 —— 人新的 @ 只唤醒它，更早的终态票保持结束，
+不会被一起拉起来变成两条并行的工作线。
 
 **所有没票跟着的新话题都先进主编排**（分支 CI 除外，见 8.5）。它是唯一做归属判断的地方。
 
@@ -124,7 +132,7 @@ stateDiagram-v2
 → `idle`（跑过一轮、Worker 已结束，等新触发）或 `review`（报 `ready` 且票归属某个变更请求）
 → `done` / `completed` / `cancelled`。
 
-**`ready` 的落点看有没有变更请求。** `prUrl` 或任一 PR 话题都算归属：有就进 `review` 等人审，
+**`ready` 的落点看有没有变更请求。** `prUrl` 或建票来源里的 PR 话题都算归属：有就进 `review` 等人审，
 没有就是正常完成，直接 `completed` —— 没有 PR 可审的票不该停在 `review`，也不该退回 `idle` 等一个不会来的触发。
 
 **没有 `draft`。** 任务一旦存在，`projectId` 就必须确定 ——「还没想好归谁」属于话题分诊。
@@ -182,7 +190,8 @@ stateDiagram-v2
 `branch` / `worktree` 缺失时插件补建，建不出来就整票退回 `queued` 并留 `prepareError`，
 绝不降级到项目主 clone —— 那等于让多个 Worker 抢同一个 checkout。
 
-应用重启时，仍在运行且会话可恢复的 Worker 沿用原会话和派工时间。空闲时向原会话发送恢复提示。
+应用重启时，仍在运行且会话可恢复的 Worker 沿用原会话和派工时间。空闲时只向原会话发送恢复提示；
+会话里还没有派工记录的退回 `queued`，补发一次完整指令。
 
 | `WorkerEndReason` | 编排动作 |
 | --- | --- |
@@ -193,6 +202,9 @@ stateDiagram-v2
 
 **重开必须重新投递**：`queued → running` 每一轮都用新的 requestId 投 prompt。
 会话控制器按 rpcId 去重，复用同一个 id 会让重派工被静默吞掉 —— worker 置 `running`、会话里却什么都没有。
+**完整派工指令只在首次派发时投一次。** 重派（`create_worker` / `retry_ticket` / 渠道新事实 / 恢复）
+复用同一个会话，只投「恢复通知 + 最新来源触发」的短消息；再铺一遍完整指令会让 Worker 重读范围、
+重复已经做过的外部动作。
 
 **`idle` 不自动重开**：worker 结束后回 `idle` 是等新事实（评论、`retry_ticket`、编排 `send`），
 拿同一份 prompt 反复重派只会让票在 `idle` / `running` 之间空转。
@@ -302,7 +314,8 @@ flowchart LR
 
 **Worker 这一轮结束了不等于会话没了。** `worker.status = ended` 只表示当前回合跑完，
 票还在等答案时这就是常态：投递侧会把 Worker 重新拉起来（记录回 `running`、票回 `running`），
-答案照常送进它的会话。只有会话已经归档、再也解析不出来时，才改投它所属项目的编排
+答案照常送进它的会话。编排的 `send` 走同一条恢复路径，不需要先 `create_worker` 重派。
+只有会话已经归档、再也解析不出来时，才改投它所属项目的编排
 （`kind=notice`，并写明退回原因）—— 那条答案对人仍然有用，烂在队列里等于丢了。
 
 答案交出去（送进会话或改投）就写 `answerRelayedAt`，投递队列按这一列为准。
@@ -450,17 +463,24 @@ PR 合并 / 关闭 → closePull → threadClosed(thread, outcome, at)
 
 挂票只认 **Worker 会话自己的 shell 证据**。分支名不参与匹配。
 
-| 证据 | 从哪来 | 绑定来源 |
-| --- | --- | --- |
-| `gh pr create` 打印的 PR 地址 | 官方 `forgeSession` 的会话投影 | `created` |
-| `gh pr view` / `edit` / `checkout` 选中的 PR | 同上 | `referenced` |
-| `git push` 之后按被推分支反查打开的 PR | 同上（`forge.findByHead`） | `discovered` |
-| `glab mr create` 打印的 MR 地址 | 插件读 Worker 会话的 `tool/result` | 直接挂票 |
-| `git push` 之后按 `source_branch` 反查打开的 MR | 插件查 GitLab API | 直接挂票 |
+| 证据 | 从哪来 | 绑定来源 | 能算这张票的活 |
+| --- | --- | --- | :-: |
+| `gh pr create` 打印的 PR 地址 | 官方 `forgeSession` 的会话投影 | `created` | ✅ |
+| `gh pr view` / `edit` / `checkout` 选中的 PR | 同上 | `referenced` | ❌ 只是看过 |
+| `git push` 之后按被推分支反查打开的 PR | 同上（`forge.findByHead`） | `discovered` | ✅ |
+| `glab mr create` 打印的 MR 地址 | 插件读 Worker 会话的 `tool/result` | 直接挂票 | ✅ |
+| `git push` 之后按 `source_branch` 反查打开的 MR | 插件查 GitLab API | 直接挂票 | ✅ |
+
+**一条 PR 只归一张票。** `prUrl` 是唯一归属记录，只能由认领写入：
+票已经绑了别的 PR、或这条 PR 已经属于另一张未取消的票时，第二次挂载被拒绝并说明占用者。
+`gh pr view` 看过别人的 PR 不是归属证据 —— 否则 Worker 只是读了一眼，就把那张 PR 挂到自己的票上。
 
 Worker 回合结束时插件把证据里的地址写进票的 `prUrl` 并订阅那条 PR 话题；
 采集侧随后按 `prUrl` 反查就能接回票，合并 / 关闭照常推成 `done`。
 运行时启动后还会给 `idle` / `review` 里 `prUrl` 为空的票补挂一次，历史票因此能自己收尾。
+
+结单也只认票自己的变更请求：`prUrl` 指向的那条 PR，或建票时的触发来源本身就是 PR 话题。
+订阅只决定消息投给谁，**不构成结单依据** —— 被误挂上别票 PR 的话题，合并时不能让这张票结单。
 
 ### 8.5 两套 CI
 
@@ -533,8 +553,8 @@ sequenceDiagram
     CH->>M: Inbox kind=notice
 ```
 
-**同话题追加消息不经过主编排**：`TicketThread` 已有票跟着，直接投给该项目编排 ——
-分诊已完成，不该被同一件事反复叫醒。
+**同话题追加消息不经过主编排**：`TicketThread` 已有活票跟着，直接投给该项目编排 ——
+分诊已完成，不该被同一件事反复叫醒。人叫停的票不算：那条线已经停了，那里的新活要重新分诊。
 
 ---
 

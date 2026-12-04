@@ -33,18 +33,12 @@ export function TicketDetail(): ReactNode {
   const { data: channelList } = useQuery({
     queryKey: keys.channel,
     queryFn: getApiSupermeshChannel,
-    staleTime: 0,
-    gcTime: 0,
-    refetchOnMount: 'always',
   })
 
   const { data: groupList } = useQuery({
     queryKey: keys.group,
     queryFn: getApiSupermeshGroup,
     refetchInterval: 15_000,
-    staleTime: 0,
-    gcTime: 0,
-    refetchOnMount: 'always',
   })
 
   const client = useQueryClient()

@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react'
 import type * as Types from '@/client/apis/index.type'
 import type { DeliveryStatus } from '@/client/pages/trigger/model'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { getApiSupermeshTopicCount } from '@/client/apis'
+import { keys } from '@/client/config/query-keys'
 import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { STATUSES } from '@/client/pages/trigger/model'
@@ -20,9 +21,10 @@ export function Summary({ filters }: { filters: TriggerFiltersForCount }): React
   const selected = useStore(state => state.trigger.filters.status)
   const params = Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== undefined && value !== ''))
   const counts = useQuery({
-    queryKey: ['supermesh', 'topic', 'count', params],
+    queryKey: keys.topicCount(params),
     queryFn: () => getApiSupermeshTopicCount(params),
     refetchInterval: 30_000,
+    placeholderData: keepPreviousData,
   })
   const data = counts.data as Types.GetApiSupermeshTopicCountResponse | undefined
   const cards: { value: 'all' | DeliveryStatus, label: string, count: number, color: string }[] = [

@@ -109,15 +109,42 @@ async function collect(filters: TopicFilters): Promise<TopicRow[]> {
     db.thread.listRecent(1000),
     db.project.listAll(),
     db.ticketThread.listAll(),
-    db.inbox.listRecent(),
+    db.inbox.listRecent(1000),
   ])
   const threadById = new Map(threads.map(item => [item.id, item]))
   const projectById = new Map(projects.map(item => [item.id, item]))
+  const ticketsByThread = new Map<string, string[]>()
+  for (const link of subscriptions) {
+    const list = ticketsByThread.get(link.threadId)
+    if (list)
+      list.push(link.ticketId)
+    else
+      ticketsByThread.set(link.threadId, [link.ticketId])
+  }
+  const deliveriesByTrigger = new Map<string, TopicEvent['deliveries']>()
+  for (const message of deliveries) {
+    if (!message.triggerId)
+      continue
+    const entry = {
+      target: message.type,
+      project: message.projectId ? projectById.get(message.projectId)?.name : undefined,
+      status: message.status,
+      read: Boolean(message.readAt),
+      attempts: message.deliveryAttempts,
+      error: message.deliveryError ?? undefined,
+    }
+    const list = deliveriesByTrigger.get(message.triggerId)
+    if (list)
+      list.push(entry)
+    else
+      deliveriesByTrigger.set(message.triggerId, [entry])
+  }
   const grouped = new Map<string, TopicEvent[]>()
   for (const item of triggers) {
     const thread = threadById.get(item.threadId)
     if (!thread)
       continue
+    const projectName = thread.projectId ? projectById.get(thread.projectId)?.name : undefined
     const event: TopicEvent = {
       id: item.id,
       channel: item.channelId,
@@ -129,18 +156,11 @@ async function collect(filters: TopicFilters): Promise<TopicRow[]> {
       at: item.at,
       ref: item.ref ?? undefined,
       url: item.url ?? undefined,
-      thread: { id: thread.id, kind: thread.kind, ref: thread.refId, title: thread.title, triage: thread.triage, project: thread.projectId ? projectById.get(thread.projectId)?.name : undefined, url: thread.url ?? undefined },
-      tickets: subscriptions.filter(link => link.threadId === thread.id).map(link => link.ticketId),
-      deliveries: deliveries.filter(message => message.triggerId === item.id).map(message => ({
-        target: message.type,
-        project: message.projectId ? projectById.get(message.projectId)?.name : undefined,
-        status: message.status,
-        read: Boolean(message.readAt),
-        attempts: message.deliveryAttempts,
-        error: message.deliveryError ?? undefined,
-      })),
+      thread: { id: thread.id, kind: thread.kind, ref: thread.refId, title: thread.title, triage: thread.triage, project: projectName, url: thread.url ?? undefined },
+      tickets: ticketsByThread.get(thread.id) ?? [],
+      deliveries: deliveriesByTrigger.get(item.id) ?? [],
     }
-    if (!matchEvent(event, filters, thread, projectById.get(thread.projectId ?? '')?.name))
+    if (!matchEvent(event, filters, thread, projectName))
       continue
     const events = grouped.get(thread.id) ?? []
     events.push(event)

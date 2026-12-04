@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import type { T } from '@/client/locale'
 import type { SettingNotice } from '@/client/pages/setting/page'
-import { Button, Input, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconRefreshOutlineRegular, IconRightUpOutlineRegular, Input, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { getApiSupermeshChannel, getApiSupermeshProject, patchApiSupermeshProjectId, postApiSupermeshProject } from '@/client/apis'
@@ -33,7 +33,6 @@ function collectionReason(t: T, code: string): string {
   return key ? t(key) : code
 }
 
-/** 网络抖动和中断是暂时的，不该当成采集失败长期挂在项目上。 */
 function transient(code: string): boolean {
   return code.startsWith('transport_unknown') || code === 'interrupted'
 }
@@ -63,6 +62,7 @@ export function Projects({ onNotice }: { onNotice: (notice: SettingNotice | null
   const [error, setError] = useState('')
   const saving = toggleProject.isPending
   const refreshing = refreshProject.isPending
+
   const toggle = async (projectId: string, enabled: boolean): Promise<void> => {
     onNotice(null)
     setError('')
@@ -76,6 +76,7 @@ export function Projects({ onNotice }: { onNotice: (notice: SettingNotice | null
       setError(reason instanceof Error ? reason.message : '项目设置保存失败')
     }
   }
+
   const refresh = async (): Promise<void> => {
     onNotice(null)
     setError('')
@@ -88,6 +89,7 @@ export function Projects({ onNotice }: { onNotice: (notice: SettingNotice | null
       setError(reason instanceof Error ? reason.message : '项目发现失败')
     }
   }
+
   const id = useId()
   const [query, setQuery] = useState('')
   const normalized = query.trim().toLocaleLowerCase()
@@ -102,23 +104,24 @@ export function Projects({ onNotice }: { onNotice: (notice: SettingNotice | null
   const visible = candidates.filter(project => !normalized || [project.name, project.repository!.platform, project.repository!.owner, project.repository!.name].join(' ').toLocaleLowerCase().includes(normalized))
   const enabled = candidates.filter(project => Boolean(project.enabled)).length
   const loadError = projects.error ?? channels.error
+
   return (
     <section className="overflow-hidden rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)" aria-labelledby={id}>
-      <header className="flex flex-wrap items-start justify-between gap-3 p-5 pb-4">
+      <header className="flex flex-wrap items-start justify-between gap-3 px-5 py-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 id={id} className="m-0 text-sm font-medium">{t('settingProjects')}</h3>
+            <h3 id={id} className="m-0 text-sm font-medium text-(--dsw-alias-label-primary)">{t('settingProjects')}</h3>
             <Tag tone="quiet">{t('settingEnabledCount', { enabled, total: candidates.length })}</Tag>
           </div>
-          <p className="m-0 mt-1.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('settingProjectsDescription')}</p>
+          <p className="m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('settingProjectsDescription')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <AddRepository />
-          <Button size="sm" variant="outline" disabled={refreshing || saving} onClick={() => void refresh()}>{t('settingRefresh')}</Button>
+          <Button size="sm" variant="outline" icon={<IconRefreshOutlineRegular size={14} />} disabled={refreshing || saving} onClick={() => void refresh()}>{t('settingRefresh')}</Button>
         </div>
       </header>
-      <div className="flex flex-wrap items-center justify-between gap-3 px-5 pb-4">
-        <Input type="search" aria-label={t('settingSearchProjects')} placeholder={t('settingSearchProjects')} value={query} onChange={event => setQuery(event.currentTarget.value)} className="min-w-40 flex-1 !text-xs @min-[620px]:max-w-xs" />
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-(--dsw-alias-border-l3) px-5 py-3">
+        <Input type="search" aria-label={t('settingSearchProjects')} placeholder={t('settingSearchProjects')} value={query} onChange={event => setQuery(event.currentTarget.value)} className="min-w-44 flex-1 !text-xs @min-[620px]:max-w-xs" />
         {refreshedAt && (
           <time dateTime={refreshedAt} title={refreshedAt} className="text-[11px] text-(--dsw-alias-label-tertiary)">
             {t('settingLastSynced')}
@@ -127,34 +130,50 @@ export function Projects({ onNotice }: { onNotice: (notice: SettingNotice | null
           </time>
         )}
       </div>
-      {(error || loadError) && <p role="alert" className="px-5">{error || loadError?.message}</p>}
+      {(error || loadError) && <p role="alert" className="m-0 px-5 pb-3 text-xs text-(--dsw-alias-state-error-primary)">{error || loadError?.message}</p>}
       {projects.isLoading
-        ? <p role="status" className="px-5 pb-4 text-xs leading-5 text-(--dsw-alias-label-secondary)">正在载入项目列表…</p>
+        ? <p role="status" className="m-0 border-t border-(--dsw-alias-border-l3) px-5 py-4 text-xs leading-5 text-(--dsw-alias-label-secondary)">正在载入项目列表…</p>
         : visible.length
           ? (
               <ul className="m-0 list-none p-0">
                 {visible.map((project) => {
-                  const pathId = `${id}-path-${project.id}`
+                  const failure = project.collection ? collectionFailure(project.collection) : []
+                  const status = project.collection && (project.collection.ok || failure.length > 0)
+                    ? (project.collection.ok
+                        ? t('settingCollectionOk', { time: new Date(project.collection.collectedAt).toLocaleTimeString() })
+                        : t('settingCollectionFailed', { reasons: failure.map(code => collectionReason(t, code)).join('、'), time: new Date(project.collection.collectedAt).toLocaleTimeString() }))
+                    : null
                   return (
-                    <li key={project.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-(--dsw-alias-border-l3) px-5 py-4">
-                      <div className="flex min-w-0 flex-1 basis-48 items-start gap-2">
-                        <label className="flex size-6 shrink-0 cursor-pointer items-center justify-center">
-                          <input type="checkbox" disabled={saving || refreshing || (!project.remoteUrl && !project.enabled)} checked={Boolean(project.enabled)} aria-label={t('settingSelectProject', { name: project.name })} aria-describedby={pathId} onChange={event => void toggle(project.id, event.currentTarget.checked)} className="size-3 cursor-pointer accent-(--dsw-alias-state-business-primary)" />
-                        </label>
-                        <div className="min-w-0 pt-0.5">
-                          <div className="truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{project.name}</div>
-                          <p id={pathId} className="m-0 mt-1 truncate font-mono text-[11px] leading-5 text-(--dsw-alias-label-tertiary)" title={project.repository!.webUrl}>{`${project.repository!.platform}:${project.repository!.owner}/${project.repository!.name}`}</p>
-                          {project.collection && (project.collection.ok || collectionFailure(project.collection).length > 0) && (
-                            <p className={`m-0 mt-0.5 truncate text-[11px] leading-5 ${project.collection.ok ? 'text-(--dsw-alias-label-tertiary)' : 'text-(--dsw-alias-state-error-primary)'}`}>
-                              {project.collection.ok
-                                ? t('settingCollectionOk', { time: new Date(project.collection.collectedAt).toLocaleTimeString() })
-                                : t('settingCollectionFailed', { reasons: collectionFailure(project.collection).map(code => collectionReason(t, code)).join('、'), time: new Date(project.collection.collectedAt).toLocaleTimeString() })}
-                            </p>
-                          )}
-                        </div>
+                    <li key={project.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-(--dsw-alias-border-l3) px-5 py-3.5">
+                      <div className="min-w-0 flex-1 basis-52">
+                        <div className="truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{project.name}</div>
+                        <a
+                          href={project.repository!.webUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`${t('settingOpenRepository')} ${project.name}`}
+                          title={project.repository!.webUrl}
+                          className="mt-0.5 inline-flex max-w-full items-center gap-0.5 text-xs leading-4 text-(--dsw-alias-label-tertiary) no-underline transition-colors hover:text-(--dsw-alias-label-primary) focus-visible:rounded focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary)"
+                        >
+                          <span className="truncate font-mono">{`${project.repository!.platform}:${project.repository!.owner}/${project.repository!.name}`}</span>
+                          <IconRightUpOutlineRegular size={12} className="shrink-0" />
+                        </a>
                       </div>
-                      <div className="ml-auto flex shrink-0 items-center gap-2">
-                        <a href={project.repository!.webUrl} target="_blank" rel="noopener noreferrer" className="inline-flex h-7 items-center rounded-lg border border-(--dsw-alias-border-l3) px-3 text-xs text-(--dsw-alias-label-primary) no-underline hover:bg-(--dsw-alias-card-fill) focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary)">{t('settingOpenRepository')}</a>
+                      <div className="flex shrink-0 items-center gap-3">
+                        {status && (
+                          <span
+                            title={status}
+                            className={`max-w-72 truncate text-right text-xs leading-4 ${project.collection?.ok ? 'text-(--dsw-alias-label-tertiary)' : 'text-(--dsw-alias-state-error-primary)'}`}
+                          >
+                            {status}
+                          </span>
+                        )}
+                        <Switch
+                          disabled={saving || refreshing || (!project.remoteUrl && !project.enabled)}
+                          checked={Boolean(project.enabled)}
+                          label={t('settingSelectProject', { name: project.name })}
+                          onChange={next => void toggle(project.id, next)}
+                        />
                       </div>
                     </li>
                   )
@@ -162,7 +181,7 @@ export function Projects({ onNotice }: { onNotice: (notice: SettingNotice | null
               </ul>
             )
           : (
-              <Empty compact className="items-center !gap-2 border-t border-(--dsw-alias-border-l3) px-4 py-7 !text-center [&>p:first-of-type]:text-xs [&>p:first-of-type]:leading-4 [&>p:first-of-type]:font-medium [&>p:first-of-type]:text-(--dsw-alias-label-primary) [&>p:nth-of-type(2)]:text-(--dsw-alias-label-secondary)" title={t(normalized ? 'settingNoMatchingProjects' : 'settingNoProjects')} description={t(normalized ? 'settingNoMatchingProjectsHelp' : 'settingNoProjectsHelp')}>
+              <Empty compact className="items-center !gap-2 border-t border-(--dsw-alias-border-l3) px-4 py-8 !text-center [&>p:first-of-type]:text-xs [&>p:first-of-type]:leading-4 [&>p:first-of-type]:font-medium [&>p:first-of-type]:text-(--dsw-alias-label-primary) [&>p:nth-of-type(2)]:text-(--dsw-alias-label-secondary)" title={t(normalized ? 'settingNoMatchingProjects' : 'settingNoProjects')} description={t(normalized ? 'settingNoMatchingProjectsHelp' : 'settingNoProjectsHelp')}>
                 {normalized && <Button size="sm" variant="ghost" onClick={() => setQuery('')}>{t('settingClearSearch')}</Button>}
               </Empty>
             )}

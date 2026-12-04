@@ -50,6 +50,17 @@ try {
   assert.equal((await setting.save({ autoArchiveWorkers: false })).autoArchiveWorkers, false)
   assert.equal((await setting.save({ autoMerge: true })).autoMerge, true)
   assert.equal((await setting.load()).autoMerge, true)
+  assert.equal((await setting.load()).workerPreset, null)
+  assert.equal((await setting.save({ workerPreset: 'ptc' })).workerPreset, 'ptc')
+  assert.equal((await setting.load()).workerPreset, 'ptc')
+  assert.equal((await setting.save({ workerPreset: null })).workerPreset, null)
+  for (const workerPreset of ['', '   ', 123, {}]) {
+    await assert.rejects(setting.save({ workerPreset }), { message: 'invalid_config' })
+  }
+  await storage.setItem('setting.json', { models: { manager: { provider: 'deepseek-official', model: 'deepseek-chat' } } })
+  const migrated = await setting.load()
+  assert.deepEqual(migrated.models.project, { provider: 'deepseek-official', model: 'deepseek-chat' })
+  assert.equal('manager' in migrated.models, false)
   await storage.setItem('setting.json', { autoMerge: 'yes' })
   await assert.rejects(setting.load(), { message: 'invalid_stored_settings' })
   await storage.setItem('setting.json', { administrators: ['@invalid'] })

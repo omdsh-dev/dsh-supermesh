@@ -22,13 +22,11 @@
 
 | 内容 | 归属 |
 | --- | --- |
-| 既有页面与页面子组件 | 对应 `src/client/pages/<领域>/` 及其 `components/` |
 | 插槽业务 UI | `src/client/ui/<领域>/` |
 | 无业务语义的共享展示组件 | `components/` |
 | 可复用组件状态与上下文访问 | `hooks/` |
 | 单 Store 专属逻辑与初始状态 | 对应 Store 模块 |
 | 宿主领域编排 | `src/service/` |
-| SQL 查询和数据库写入 | `src/database/models/` |
 | 跨模块共享纯计算 | `utils/`；不得放有状态调度器或领域预设组装 |
 | 模块专属类型 | 同目录同名的 `<module>.types.ts` |
 | 跨模块共享类型 | `types/` |

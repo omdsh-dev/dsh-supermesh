@@ -1,18 +1,18 @@
 import type { ReactNode } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
-import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
 import { getApiSupermeshTopic } from '@/client/apis'
 import { Empty } from '@/client/components/empty'
 import { ActivityIcon } from '@/client/components/icons'
 import { Pagination } from '@/client/components/pagination'
 import { keys } from '@/client/config/query-keys'
+import { useDebouncedValue } from '@/client/hooks/use-debounced-value'
 import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { Filters } from '@/client/pages/trigger/components/filters'
 import { Row } from '@/client/pages/trigger/components/row'
 import { Summary } from '@/client/pages/trigger/components/summary'
-import { KINDS } from '@/client/pages/trigger/model'
 
 export const TRIGGER_PAGE_SIZE = 5
 
@@ -20,19 +20,29 @@ export function Trigger(): ReactNode {
   const { t } = useTranslation()
   const filters = useStore(state => state.trigger.filters)
   const { resetTriggerFilters } = useActions()
+  const debouncedQuery = useDebouncedValue(filters.query.trim())
   const [page, setPage] = useState(1)
-  const query = {
-    query: filters.query || undefined,
+  // keep:effect Reset pagination back to page 1 whenever active trigger filters change.
+  useEffect(() => {
+    setPage(1)
+  }, [debouncedQuery, filters.channel, filters.status, filters.kind, filters.mentionedOnly])
+
+  const countFilters = {
+    query: debouncedQuery || undefined,
     channel: filters.channel === 'all' ? undefined : filters.channel,
-    status: filters.status === 'all' ? undefined : filters.status,
-    kind: filters.kind === 'all' ? undefined : KINDS[filters.kind],
+    kind: filters.kind === 'all' ? undefined : filters.kind,
     mentionedOnly: filters.mentionedOnly ? 'true' : undefined,
+  }
+  const query = {
+    ...countFilters,
+    status: filters.status === 'all' ? undefined : filters.status,
   }
   const params = Object.fromEntries(Object.entries(query).filter(([, value]) => value !== undefined))
   const topic = useQuery({
     queryKey: keys.topicPage(page, TRIGGER_PAGE_SIZE, query),
     queryFn: () => getApiSupermeshTopic({ ...params, page: String(page), pageSize: String(TRIGGER_PAGE_SIZE) }),
     refetchInterval: 30_000,
+    placeholderData: keepPreviousData,
   })
   const records = topic.data?.data ?? []
   const total = topic.data?.total ?? 0
@@ -65,7 +75,7 @@ export function Trigger(): ReactNode {
           <p className="m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('triggerDescription')}</p>
         </div>
       </header>
-      <Summary filters={params} />
+      <Summary filters={countFilters} />
       <div className="flex flex-col gap-3">
         <Filters />
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-(--dsw-alias-label-tertiary)">

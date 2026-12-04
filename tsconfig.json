@@ -21,6 +21,7 @@
     "soruce",
     "node_modules",
     "temp",
-    ".temp"
+    ".temp",
+    "skills"
   ]
 }

@@ -32,7 +32,8 @@ PR 描述里的正式 issue 链接必须从 `read_channel` 的 `ticket/<当前�
 `ready` 的意思是**已自查、相关检查已通过**，不是「差不多」。没做完就 `failed` 或 `progress`，不要谎报。
 草稿没做完就是 `failed`，就算部分测试过了也一样。
 
-**PR 绑定是内部记账。** 开完或接手 PR 后立刻用 `report progress` 带上 PR 编号和真实 URL，
+**PR 绑定是内部记账。** 开完或接手 PR 后立刻用 `report progress` 的 `changeRequest` 字段带上真实 URL
+（如 `https://github.com/<owner>/<repo>/pull/123` 或 `https://<gitlab>/<group>/<repo>/merge_requests/45`），
 让插件把 PR 挂到票上。这一步不进渠道，不会对外发言。
 
 `ask` 要一句话才能继续。**发完这条工作线就停下**，答案到了会重新 prompt 你。

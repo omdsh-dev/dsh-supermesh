@@ -13,6 +13,10 @@ import { Environment } from '@/client/pages/channel/detail/components/environmen
 import { DetailHeader } from '@/client/pages/channel/detail/components/header'
 import { Section } from '@/client/pages/channel/detail/components/section'
 
+function credentialRejected(error: unknown): boolean {
+  return error instanceof Error && error.message.includes('channel_auth_failed')
+}
+
 export function GitlabDetail(): ReactNode {
   const { t } = useTranslation()
   const client = useQueryClient()
@@ -92,9 +96,9 @@ export function GitlabDetail(): ReactNode {
       reset(saved)
       setNotice(t('channelGitlabSaved'))
     }
-    catch {
+    catch (error) {
       if (!lifetime.current.signal.aborted)
-        setNotice(t('channelSaveFailed'))
+        setNotice(t(credentialRejected(error) ? 'channelGitlabAuthRejected' : 'channelSaveFailed'))
     }
     finally {
       savingRequest.current = false

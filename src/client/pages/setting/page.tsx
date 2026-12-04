@@ -2,11 +2,17 @@ import type { ReactNode } from 'react'
 import type { PatchApiSupermeshSettingBody } from '@/client/apis/index.type'
 import type { RuntimeSettings } from '@/client/store/setting'
 import type { InferredMode } from '@/types/admission'
+import {
+  IconAgentPresetOutlineRegular,
+  IconBranchOutlineRegular,
+  IconSendOutlineRegular,
+  IconSettingsOutlineRegular,
+  IconSlidersTwoOutlineRegular,
+} from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Case, Switch } from 'react-if-lite'
 import { getApiSupermeshSetting, patchApiSupermeshSetting } from '@/client/apis'
-import { ActivityIcon, AgentIcon, GitBranchIcon, TasksIcon } from '@/client/components/icons'
 import { keys } from '@/client/config/query-keys'
 import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
@@ -96,19 +102,25 @@ export function Setting(): ReactNode {
   const generalDirty = draft !== null && baseline !== null && (administratorSignature(draft.administrators) !== administratorSignature(baseline.administrators) || draft.inferred !== baseline.inferred || draft.autoArchiveWorkers !== baseline.autoArchiveWorkers)
   const executionDirty = dirtyOf('execution')
   const deliveryDirty = dirtyOf('delivery')
-  const invalid = draft !== null && !numbersValid(draft)
   const id = useId()
   const notices = { saved: 'settingSaved', refreshed: 'settingRefreshed', project: 'settingProjectSaved' } as const
   const sections = [
-    { value: 'general', label: 'settingGeneral', icon: TasksIcon },
-    { value: 'projects', label: 'settingProjects', icon: GitBranchIcon },
-    { value: 'agents', label: 'settingAgents', icon: AgentIcon },
-    { value: 'execution', label: 'settingExecution', icon: TasksIcon },
-    { value: 'delivery', label: 'settingDelivery', icon: ActivityIcon },
+    { value: 'general', label: 'settingGeneral', icon: IconSettingsOutlineRegular },
+    { value: 'projects', label: 'settingProjects', icon: IconBranchOutlineRegular },
+    { value: 'agents', label: 'settingAgents', icon: IconAgentPresetOutlineRegular },
+    { value: 'execution', label: 'settingExecution', icon: IconSlidersTwoOutlineRegular },
+    { value: 'delivery', label: 'settingDelivery', icon: IconSendOutlineRegular },
   ] as const
   const dirty = { general: generalDirty, projects: false, agents: false, execution: executionDirty, delivery: deliveryDirty }
+
   let content: ReactNode
-  if (setting.error) {
+  if (activeSection === 'projects') {
+    content = <Projects onNotice={setNotice} />
+  }
+  else if (activeSection === 'agents') {
+    content = <Agents />
+  }
+  else if (setting.error) {
     content = <p role="alert" className="m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)">{setting.error.message || '设置加载失败'}</p>
   }
   else if (!draft || !baseline) {
@@ -118,40 +130,45 @@ export function Setting(): ReactNode {
     content = (
       <Switch value={activeSection}>
         <Case cond="general"><General value={draft} baseline={baseline} pending={saveSetting.isPending} failed={failed === 'general'} onChange={change} onDiscard={() => discard('general')} onSave={patch => save(patch, 'general')} /></Case>
-        <Case cond="projects"><Projects onNotice={setNotice} /></Case>
-        <Case cond="agents"><Agents /></Case>
         <Case cond="execution"><Runtime key="execution" section="execution" value={draft} baseline={baseline} pending={saveSetting.isPending} failed={failed === 'execution'} onChange={change} onDiscard={() => discard('execution')} onSave={patch => save(patch, 'execution')} /></Case>
         <Case cond="delivery"><Runtime key="delivery" section="delivery" value={draft} baseline={baseline} pending={saveSetting.isPending} failed={failed === 'delivery'} onChange={change} onDiscard={() => discard('delivery')} onSave={patch => save(patch, 'delivery')} /></Case>
       </Switch>
     )
   }
+
   return (
-    <section className="@container flex min-w-0 flex-col gap-4 pb-8" aria-label={t('tabSettings')}>
+    <section className="@container flex min-w-0 flex-col gap-5 pb-10" aria-label={t('tabSettings')}>
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="m-0 text-base font-medium">{t('tabSettings')}</h2>
-          <p className="m-0 mt-1.5 text-[13px] leading-5 text-(--dsw-alias-label-secondary)">{t('settingDescription')}</p>
+          <h2 className="m-0 text-base font-medium text-(--dsw-alias-label-primary)">{t('tabSettings')}</h2>
+          <p className="m-0 mt-1 text-[13px] leading-5 text-(--dsw-alias-label-secondary)">{t('settingDescription')}</p>
         </div>
       </header>
-      <div className="grid min-w-0 gap-4 @min-[740px]:grid-cols-[160px_minmax(0,1fr)] @min-[940px]:gap-5">
+      <div className="grid min-w-0 gap-5 @min-[740px]:grid-cols-[172px_minmax(0,1fr)] @min-[940px]:gap-6">
         <aside className="self-start @min-[740px]:sticky @min-[740px]:top-4">
           <nav aria-label={t('settingNavigation')} className="flex flex-wrap gap-1 rounded-xl bg-(--dsw-alias-card-fill) p-1 @min-[740px]:flex-col @min-[740px]:bg-transparent @min-[740px]:p-0">
             {sections.map(section => (
-              <button key={section.value} id={`${id}-${section.value}`} type="button" aria-current={activeSection === section.value ? 'page' : undefined} aria-controls={`${id}-content`} onClick={() => setSettingSection(section.value)} className={`flex cursor-pointer items-center gap-2.5 rounded-lg border-0 px-3 py-2.5 text-left font-[inherit] text-xs outline-none transition-colors focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary) ${activeSection === section.value ? 'bg-(--dsw-alias-card-fill) font-medium text-(--dsw-alias-label-primary)' : 'bg-transparent text-(--dsw-alias-label-secondary) hover:bg-(--dsw-alias-card-fill)'}`}>
-                <section.icon width={16} height={16} />
-                <span>{t(section.label)}</span>
+              <button
+                key={section.value}
+                id={`${id}-${section.value}`}
+                type="button"
+                aria-current={activeSection === section.value ? 'page' : undefined}
+                aria-controls={`${id}-content`}
+                onClick={() => setSettingSection(section.value)}
+                className={`flex cursor-pointer items-center gap-2.5 rounded-lg border-0 px-3 py-2 text-left font-[inherit] text-[13px] leading-5 outline-none transition-colors focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary) ${activeSection === section.value ? 'bg-(--dsw-alias-card-fill) font-medium text-(--dsw-alias-label-primary)' : 'bg-transparent text-(--dsw-alias-label-secondary) hover:bg-(--dsw-alias-card-fill)'}`}
+              >
+                <section.icon size={16} />
+                <span className="truncate">{t(section.label)}</span>
                 {dirty[section.value] && <span className="ml-auto size-1.5 rounded-full bg-(--dsw-alias-state-business-primary)" aria-label={t('settingUnsaved')} />}
               </button>
             ))}
           </nav>
         </aside>
-        <div id={`${id}-content`} role="region" aria-labelledby={`${id}-${activeSection}`} className="flex min-w-0 flex-col gap-4">
+        <div id={`${id}-content`} role="region" aria-labelledby={`${id}-${activeSection}`} className="flex min-w-0 flex-col gap-3">
           {content}
-          {invalid ? <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{t('settingInvalid')}</p> : notice && !failed && <p role="status" className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t(notices[notice])}</p>}
-          <p className="m-0 text-[11px] leading-5 text-(--dsw-alias-label-tertiary)">
-            {t('settingPreview')}
-            {(generalDirty || executionDirty || deliveryDirty) && <span className="ml-1">{t('settingUnsaved')}</span>}
-          </p>
+          {notice && !failed && (
+            <p role="status" className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t(notices[notice])}</p>
+          )}
         </div>
       </div>
     </section>

@@ -5,6 +5,7 @@ import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import pluginBabel from '@rolldown/plugin-babel'
 import { reactCompilerPreset } from '@vitejs/plugin-react'
+import { DshClientHoist } from 'dsh-client-hoist/tsdown'
 import { defineConfig } from 'tsdown'
 
 export const neverBundle = [
@@ -15,16 +16,11 @@ export const neverBundle = [
   /^@deepseek-ai\//,
 ]
 
-/**
- * Packages the browser module table provides at runtime. Everything else the
- * Client half imports — browser-safe helpers such as `@reause/core` — must be
- * bundled, or the factory throws `Cannot find module` while loading and no
- * slot ever registers.
- */
+/** Platform modules and Node builtins the browser module table never resolves from a bundle. */
 export const clientNeverBundle = [...neverBundle, 'node:*']
 
 /** Client-safe dependencies that must be inlined into the Client artifact. */
-export const clientAlwaysBundle = [/^@reause\//, /^@tanstack\//, /^react-compiler-runtime$/, /^react-if-lite$/, /^recharts$/]
+export const clientAlwaysBundle = [/^@reause\//, /^react-if-lite$/]
 
 const pkg = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as { name: string }
 const id = JSON.stringify(pkg.name)
@@ -60,8 +56,9 @@ export default defineConfig([
     footer: 'return module.exports;}});',
     // The Host shell provides React 18, which has no `react/compiler-runtime`
     // entry; target 18 makes React Compiler emit `react-compiler-runtime`,
-    // a standalone runtime bundled into this artifact.
+    // a standalone runtime shared through dsh-client-hoist.
     plugins: [
+      DshClientHoist(),
       pluginBabel({
         presets: [reactCompilerPreset({ target: '18' })],
       }),

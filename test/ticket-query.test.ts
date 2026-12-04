@@ -1,0 +1,83 @@
+import type { DB } from '@/database/types'
+import { DatabaseSync } from 'node:sqlite'
+import { NodeSqliteDialect } from '@fileshed/kysely-node-sqlite'
+import { Kysely } from 'kysely'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { migrations } from '@/database/migrations'
+import { Ticket } from '@/database/models/ticket'
+
+let native: DatabaseSync
+let connection: Kysely<DB>
+let model: Ticket
+
+beforeEach(async () => {
+  native = new DatabaseSync(':memory:')
+  for (const sql of Object.values(migrations))
+    native.exec(sql)
+  connection = new Kysely<DB>({ dialect: new NodeSqliteDialect({ database: native }) })
+  model = new Ticket(connection)
+
+  const now = new Date().toISOString()
+  await connection.insertInto('channel').values([
+    { id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: now },
+    { id: 'gitlab', name: 'GitLab', enabled: 1, host: 'https://gitlab.com', createdAt: now },
+  ]).execute()
+  await connection.insertInto('project').values([
+    { id: 'p1', workspaceId: 'w1', name: 'Alpha', directory: '/alpha', remoteUrl: 'https://github.com/org/alpha', enabled: 1, createdAt: now, updatedAt: now },
+    { id: 'p2', workspaceId: 'w2', name: 'Beta', directory: '/beta', remoteUrl: 'https://gitlab.com/org/beta', enabled: 1, createdAt: now, updatedAt: now },
+  ]).execute()
+  await connection.insertInto('thread').values([
+    { id: 'th1', channelId: 'github', kind: 'issue', refId: 'org/alpha#1', title: 'Issue 1', projectId: 'p1', triage: 'claimed', createdAt: now, updatedAt: now },
+  ]).execute()
+  await connection.insertInto('trigger').values([
+    { id: 'tr1', channelId: 'github', threadId: 'th1', kind: 'comment', actorName: 'alice', human: 1, mentioned: 1, text: 'please fix', ref: '#1', at: '2026-01-01T10:00:00.000Z' },
+    { id: 'tr2', channelId: 'github', threadId: 'th1', kind: 'push', actorName: 'bob', human: 1, mentioned: 0, text: 'pushed', ref: 'main', at: '2026-01-01T12:00:00.000Z' },
+  ]).execute()
+  await connection.insertInto('ticket').values([
+    { id: 'T-001', projectId: 'p1', channelId: 'github', title: 'Fix login crash', description: 'token error', status: 'running', paused: 0, prepareError: null, prUrl: 'https://github.com/org/alpha/pull/12', prState: 'open', createdAt: now, updatedAt: now },
+    { id: 'T-002', projectId: 'p1', channelId: 'github', title: 'Blocked task', description: null, status: 'queued', paused: 1, prepareError: null, prUrl: null, prState: null, createdAt: '2025-01-01T00:00:00.000Z', updatedAt: '2025-01-01T00:00:00.000Z' },
+    { id: 'T-003', projectId: 'p2', channelId: 'gitlab', title: 'Done migration', description: 'schema', status: 'done', paused: 0, prepareError: null, prUrl: null, prState: null, createdAt: '2025-01-02T00:00:00.000Z', updatedAt: '2025-01-02T00:00:00.000Z' },
+    { id: 'T-004', projectId: 'p2', channelId: 'gitlab', title: 'Cancelled work', description: null, status: 'cancelled', paused: 0, prepareError: 'boom', prUrl: null, prState: null, createdAt: '2025-01-03T00:00:00.000Z', updatedAt: '2025-01-03T00:00:00.000Z' },
+  ]).execute()
+  await connection.insertInto('ticket_thread').values([
+    { ticketId: 'T-001', threadId: 'th1', createdAt: now },
+  ]).execute()
+  await connection.insertInto('worker').values([
+    { id: 'sess-run', ticketId: 'T-001', title: 'Worker 1', status: 'running', createdAt: now },
+  ]).execute()
+})
+
+afterEach(async () => connection.destroy())
+
+describe('ticket backend filtering, pagination and enrichment', () => {
+  it('enriches paginated rows with channel, project, running session, and latest trigger', async () => {
+    const page = await model.findManyPage(1, 2)
+    expect(page.total).toBe(4)
+    expect(page.data).toHaveLength(2)
+    expect(page.data[0]).toMatchObject({
+      id: 'T-001',
+      channelName: 'GitHub',
+      projectName: 'Alpha',
+      activeSessionId: 'sess-run',
+      activeSessionStatus: 'running',
+      latestTriggerRef: 'main',
+      latestTriggerKind: 'push',
+    })
+  })
+
+  it('filters by status bucket, channel, project, hasPrOnly, and search query', async () => {
+    expect((await model.findManyPage(1, 10, { status: 'in_progress' })).data.map(r => r.id)).toEqual(['T-001'])
+    expect((await model.findManyPage(1, 10, { status: 'blocked' })).data.map(r => r.id)).toEqual(['T-002'])
+    expect((await model.findManyPage(1, 10, { status: 'completed' })).data.map(r => r.id)).toEqual(['T-003'])
+    expect((await model.findManyPage(1, 10, { channel: 'gitlab' })).data.map(r => r.id)).toEqual(['T-004', 'T-003'])
+    expect((await model.findManyPage(1, 10, { projectId: 'p1', hasPrOnly: true })).data.map(r => r.id)).toEqual(['T-001'])
+    expect((await model.findManyPage(1, 10, { query: 'beta' })).data.map(r => r.id)).toEqual(['T-004', 'T-003'])
+    expect((await model.findManyPage(1, 10, { query: 't-002' })).data.map(r => r.id)).toEqual(['T-002'])
+  })
+
+  it('counts filtered tickets across buckets without status filter', async () => {
+    expect(await model.countFiltered()).toEqual({ all: 4, added: 1, inProgress: 1, completed: 1, blocked: 1 })
+    expect(await model.countFiltered({ channel: 'github' })).toEqual({ all: 2, added: 1, inProgress: 1, completed: 0, blocked: 1 })
+    expect(await model.countFiltered({ projectId: 'p2' })).toEqual({ all: 2, added: 0, inProgress: 0, completed: 1, blocked: 0 })
+  })
+})

@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller'
+import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { randomUUID } from 'node:crypto'
@@ -15,14 +16,20 @@ import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
 import { server } from '@/server'
 import { inbox } from '@/service/inbox'
+import { setting } from '@/service/setting'
 import { storage } from '@/storage'
 import { defineService } from '@/utils/service'
 
 type Role = 'main' | 'project' | 'supervisor' | 'worker'
+type PresetRole = Exclude<Role, 'worker'>
 interface Identity { role: Role, projectId?: string, supervisorId?: string, ticketId?: string, workerId?: string }
-const presets = { main: 'orchestrator', project: 'manager', supervisor: 'supervisor', worker: 'worker' } as const
+const presets: Record<PresetRole, string> = { main: 'orchestrator', project: 'manager', supervisor: 'supervisor' }
+const workerExcludedPresets = new Set(['cordis'])
 
 const registered = new Set<string>()
+const activeWorkers = new Set<string>()
+const persistedMetaCache = new Map<string, { header: SessionHeader, preset: string | null, expiresAt: number }>()
+const PERSISTED_META_TTL_MS = 15_000
 let controller = new AbortController()
 let stopped = false
 
@@ -33,19 +40,39 @@ export const session = defineService({
       registered.delete(id)
     }
   },
-  /** 同步判定一个 Agent 是不是插件的四个角色会话：只按预设判断，不读会话历史。 */
+  isOwnPreset(id: string): boolean {
+    return registered.has(id) || Object.values(presets).includes(id)
+  },
+  isWorkerPresetAllowed(id: string): boolean {
+    return !session.isOwnPreset(id) && !workerExcludedPresets.has(id)
+  },
+  /** 同步判定一个 Agent 是不是插件的四个角色会话：Worker 靠活跃集合，其余按预设判断。 */
   roleOf(agent: Agent): Role | null {
+    if (activeWorkers.has(agent.session.id))
+      return 'worker'
+    if (agent.session.header.parentSession && activeWorkers.has(agent.session.header.parentSession))
+      return 'worker'
     const preset = getServerContext<Context>(server).agentPresets.composedPreset(agent.ctx)
     if (!preset || !registered.has(preset))
       return null
-    return (Object.keys(presets) as Role[]).find(role => presets[role] === preset) ?? null
+    return (Object.keys(presets) as PresetRole[]).find(role => presets[role] === preset) ?? null
   },
   async attach(agent: Agent): Promise<Role | null> {
     const ctx = getServerContext<Context>(server)
-    const preset = ctx.agentPresets.composedPreset(agent.ctx)
-    if (!preset || !registered.has(preset) || agent.session.header.origin === 'subagent' || agent.session.header.parentSession || ctx.workspaceRegistry.archivedSessionIds.includes(agent.session.id))
+    if (agent.session.header.origin === 'subagent' || agent.session.header.parentSession || ctx.workspaceRegistry.archivedSessionIds.includes(agent.session.id))
       return null
-    const role = (Object.keys(presets) as Role[]).find(role => presets[role] === preset)
+    if (await db.worker.findById(agent.session.id)) {
+      activeWorkers.add(agent.session.id)
+      agent.ctx.effect(() => () => {
+        activeWorkers.delete(agent.session.id)
+      }, 'supermesh:worker-role')
+      await bindWorkspace(agent.session.id, agent.session.header.cwd)
+      return 'worker'
+    }
+    const preset = ctx.agentPresets.composedPreset(agent.ctx)
+    if (!preset || !registered.has(preset))
+      return null
+    const role = (Object.keys(presets) as PresetRole[]).find(role => presets[role] === preset)
     if (!role)
       return null
     if (role === 'main') {
@@ -63,8 +90,10 @@ export const session = defineService({
       throw new Error('session_busy')
     controller = new AbortController()
     stopped = false
+    persistedMetaCache.clear()
     return async () => {
       stopped = true
+      persistedMetaCache.clear()
       controller.abort(new Error('session_stopped'))
       await Promise.allSettled([singlet.drain()])
     }
@@ -74,19 +103,34 @@ export const session = defineService({
     const sid = SessionId(id)
     if (ctx.workspaceRegistry.archivedSessionIds.includes(sid))
       return null
-    let header
-    let preset
-    try {
-      const snapshot = await ctx.sessionQuery.readSession(sid)
-      header = snapshot.session
-      preset = ctx.agentPresets.presetForSession(Session.create(sid, snapshot.events, snapshot.session))
+    let header: SessionHeader
+    let preset: string | null
+    const live = ctx.agents.get(sid)
+    if (live) {
+      header = live.session.header
+      preset = ctx.agentPresets.composedPreset(live.ctx) ?? ctx.agentPresets.presetForSession(live.session)
     }
-    catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'SESSION_QUERY_SESSION_NOT_FOUND')
-        return null
-      throw error
+    else {
+      const cached = persistedMetaCache.get(id)
+      if (cached && cached.expiresAt > Date.now()) {
+        header = cached.header
+        preset = cached.preset
+      }
+      else {
+        try {
+          const snapshot = await ctx.sessionQuery.readSession(sid)
+          header = snapshot.session
+          preset = ctx.agentPresets.presetForSession(Session.create(sid, snapshot.events, snapshot.session))
+          persistedMetaCache.set(id, { header, preset, expiresAt: Date.now() + PERSISTED_META_TTL_MS })
+        }
+        catch (error) {
+          if (error instanceof Error && 'code' in error && error.code === 'SESSION_QUERY_SESSION_NOT_FOUND')
+            return null
+          throw error
+        }
+      }
     }
-    if (!preset || !registered.has(preset) || header.origin === 'subagent' || header.parentSession)
+    if (header.origin === 'subagent' || header.parentSession)
       return null
     const [worker, project, supervisor] = await Promise.all([
       db.worker.findById(id),
@@ -96,14 +140,13 @@ export const session = defineService({
     if ([worker, project, supervisor].filter(Boolean).length > 1)
       throw new Error('session_binding_conflict')
     // 重启后会话日志还在、Agent 尚未 resume：这仍是同一个 Worker 会话，不能当成不存在。
-    // 只有会话已归档、日志缺失或预设不符才算不可用，真正的激活由 resolveAgent 完成。
+    // Worker 可自由继承任意非编排预设，身份以数据库记录为准，不再绑定固定预设名。
     if (worker) {
-      const agent = ctx.agents.get(sid)
-      if (preset !== presets.worker || (agent && ctx.agentPresets.composedPreset(agent.ctx) !== presets.worker))
-        return null
       const ticket = await db.ticket.findById(worker.ticketId)
       return ticket ? { role: 'worker', projectId: ticket.projectId, ticketId: ticket.id, workerId: worker.id } : null
     }
+    if (!preset || !registered.has(preset))
+      return null
     if (project)
       return preset === presets.project ? { role: 'project', projectId: project.id } : null
     if (supervisor)
@@ -181,7 +224,15 @@ export const session = defineService({
       const location = role === 'worker'
         ? { cwd: options.directory! }
         : { workspaceId: (await session.workspace()).id }
-      const created = await ctx.sessionController.create({ sessionId: SessionId(requestedId), ...location, agentPreset: presets[role] })
+      const rawWorkerPreset = role === 'worker' ? (await setting.load()).workerPreset : undefined
+      const workerPreset = rawWorkerPreset && session.isWorkerPresetAllowed(rawWorkerPreset) ? rawWorkerPreset : undefined
+      const created = await ctx.sessionController.create({
+        sessionId: SessionId(requestedId),
+        ...location,
+        ...(role === 'worker'
+          ? (workerPreset ? { agentPreset: workerPreset } : {})
+          : { agentPreset: presets[role] }),
+      })
       const id = created.sessionId
       if (id !== requestedId)
         throw new Error('session_identity_conflict')
@@ -311,6 +362,23 @@ export const session = defineService({
       }
     }
     return receipts
+  },
+  /**
+   * 会话里是否已经投递过派工指令。派工 prompt 的 rpcId 固定以
+   * `supermesh:worker:<id>:` 开头：有记录说明 Worker 已经知道票号、标题和边界，
+   * 重派只能发续跑通知，不能再把整条指令铺一遍。
+   */
+  async dispatched(id: string): Promise<boolean> {
+    const { events } = await getServerContext<Context>(server).sessionQuery.readSession(SessionId(id))
+    const prefix = `supermesh:worker:${id}:`
+    return events.some((event) => {
+      const messages = event.type === 'user/message'
+        ? [event.data]
+        : event.type === 'agent/inbox/spliced'
+          ? event.data.inserted
+          : []
+      return messages.some(message => message.source.kind === 'user' && 'rpcId' in message.source && typeof message.source.rpcId === 'string' && message.source.rpcId.startsWith(prefix))
+    })
   },
   async activity(id: string): Promise<{ running: boolean, background: boolean, queued: boolean }> {
     const ctx = getServerContext<Context>(server)

@@ -1,3 +1,4 @@
+import { pollDue, pollInterval } from '@/channel/_shared/poll'
 import { github } from '@/channel/github/channel'
 import { gitlab } from '@/channel/gitlab/channel'
 import { db } from '@/database'
@@ -8,6 +9,7 @@ import { forge } from '@/service/forge'
 import { inbox } from '@/service/inbox'
 import { project } from '@/service/project'
 import { session } from '@/service/session'
+import { setting } from '@/service/setting'
 import { shell } from '@/service/shell'
 import { worker } from '@/service/worker'
 import { worktree } from '@/service/worktree'
@@ -98,12 +100,27 @@ async function activate(): Promise<() => Promise<void>> {
       await project.sync()
       await shell.refresh()
     })))
-    unregister.push(scheduler.use({ id: 'supermesh:github', cron: '*/30 * * * * *' }, () => track(async () => {
-      await project.sync()
-      const collected = await github.harvest?.(controller.signal) ?? []
-      const failures = collected.filter(result => !result.ok)
-      if (failures.length)
-        throw new Error(failures.map(result => result.reason ?? 'channel_operation_failed').join(', '))
+    // 采集间隔由设置（默认 60 秒）与 GitHub 的 x-poll-interval 共同决定；每次 tick 只做时间比较。
+    let collectedGithubAt = 0
+    let collectedGitlabAt = 0
+    unregister.push(scheduler.use({ id: 'supermesh:github', cron: '*/10 * * * * *' }, () => track(async () => {
+      const configured = (await setting.load()).collectIntervalSeconds
+      if (!pollDue(collectedGithubAt, Math.max(configured, github.pollIntervalSeconds())))
+        return
+      const interval = pollInterval(configured, await github.pollInterval(controller.signal))
+      if (!pollDue(collectedGithubAt, interval))
+        return
+      try {
+        await project.sync()
+        const collected = await github.harvest?.(controller.signal) ?? []
+        const failures = collected.filter(result => !result.ok)
+        if (failures.length)
+          throw new Error(failures.map(result => result.reason ?? 'channel_operation_failed').join(', '))
+      }
+      finally {
+        // 从这一轮结束算下一次到点：采集本身可能超过间隔，不能在结束后立刻再来一轮。
+        collectedGithubAt = Date.now()
+      }
     })))
     // 投递独立于采集：采集要遍历全部历史 PR，耗时可达数分钟；
     // 串在一起会让人的回答和确认排在采集之后，表现为「回复迟迟不出现」。
@@ -113,11 +130,18 @@ async function activate(): Promise<() => Promise<void>> {
       if (failures.length)
         throw new Error(failures.map(result => result.reason ?? 'channel_operation_failed').join(', '))
     })))
-    unregister.push(scheduler.use({ id: 'supermesh:gitlab', cron: '*/30 * * * * *' }, () => track(async () => {
-      const collected = await gitlab.harvest?.(controller.signal) ?? []
-      const failures = collected.filter(result => !result.ok)
-      if (failures.length)
-        throw new Error(failures.map(result => result.reason ?? 'channel_operation_failed').join(', '))
+    unregister.push(scheduler.use({ id: 'supermesh:gitlab', cron: '*/10 * * * * *' }, () => track(async () => {
+      if (!pollDue(collectedGitlabAt, (await setting.load()).collectIntervalSeconds))
+        return
+      try {
+        const collected = await gitlab.harvest?.(controller.signal) ?? []
+        const failures = collected.filter(result => !result.ok)
+        if (failures.length)
+          throw new Error(failures.map(result => result.reason ?? 'channel_operation_failed').join(', '))
+      }
+      finally {
+        collectedGitlabAt = Date.now()
+      }
     })))
     unregister.push(scheduler.use({ id: 'supermesh:gitlab:flush', cron: '*/10 * * * * *' }, () => track(async () => {
       const flushed = await gitlab.flush(controller.signal)
