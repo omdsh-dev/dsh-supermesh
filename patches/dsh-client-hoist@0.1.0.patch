@@ -1,0 +1,13 @@
+diff --git a/dist/index.js b/dist/index.js
+index 4874437..3f7c2a1 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -161,7 +161,7 @@
+ 	"    if (modules.makeRequire.__dshClientHoist === true) return",
+ 	"    var original = modules.makeRequire.bind(modules)",
+ 	"    var wrap = function (ownerId, edges) {",
+-	"      var base = original(ownerId, edges)",
++	"      var base = original.apply(null, arguments)",
+ 	"      var owned = data.ownerMap[ownerId]",
+ 	"      var require = function (spec) {",
+ 	"        var id = owned && Object.prototype.hasOwnProperty.call(owned, spec) ? owned[spec] : data.defaults[spec]",

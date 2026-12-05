@@ -10,12 +10,12 @@ import {
   MenuGroup,
   MenuSurface,
   observeStickyMenuGroups,
-  rankByName,
   StateDot,
   Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from '@/client/hooks/use-translation'
+import { rankByName } from './rank-by-name'
 
 type Catalog = GetApiSupermeshAgentModelCatalogResponse
 type CatalogGroup = Catalog['groups'][number]

@@ -4,7 +4,7 @@ import process from "node:process";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { NodeSqliteDialect } from "@fileshed/kysely-node-sqlite";
-import { Kysely } from "kysely";
+import { Kysely, sql } from "kysely";
 import { Migrator } from "kysely/migration";
 import { homedir } from "node:os";
 import { Model } from "kysely-model";
@@ -14,7 +14,7 @@ import { defineWebServer } from "dsh-h3";
 import { HTTPError, defineHandler, getQuery, getRouterParam, readBody } from "h3";
 import { createStorage } from "unstorage";
 import fs from "unstorage/drivers/fs";
-import { access, lstat, mkdir, mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { Session, SessionId } from "@deepseek-ai/dsh-session";
 import { realpathNormalize } from "@deepseek-ai/dsh-workspace";
 import { execFile, spawn } from "node:child_process";
@@ -1058,12 +1058,62 @@ var Thread = class extends Model {
 		return this.db.selectFrom("thread").selectAll().where("channelId", "=", channelId).where("projectId", "is", null).orderBy("id").execute();
 	}
 };
+// src/database/models/ticket-thread.ts
+var TicketThread = class {
+	db;
+	constructor(db) {
+		this.db = db;
+	}
+	async listByTicket(ticketId) {
+		return this.db.selectFrom("ticket_thread").selectAll().where("ticketId", "=", ticketId).orderBy("createdAt").execute();
+	}
+	async listByThread(threadId) {
+		return this.db.selectFrom("ticket_thread").selectAll().where("threadId", "=", threadId).orderBy("createdAt").execute();
+	}
+	/**
+	* 话题的订阅票及其状态。
+	*
+	* 人叫停的票订阅是死的：人收回了授权，那里既收不到消息也不会被唤醒。
+	* 判断一条话题还有没有活票跟着只看这一列 —— 只剩已取消的票时，话题等于没有票跟着。
+	*/
+	async listFollowers(threadId) {
+		return this.db.selectFrom("ticket_thread").innerJoin("ticket", "ticket.id", "ticket_thread.ticketId").select(["ticket_thread.ticketId", "ticket.status"]).where("ticket_thread.threadId", "=", threadId).orderBy("ticket_thread.createdAt").execute();
+	}
+	async listTicketIds(threadId) {
+		return (await this.db.selectFrom("ticket_thread").select("ticketId").where("threadId", "=", threadId).orderBy("createdAt").execute()).map((row) => row.ticketId);
+	}
+	async link(ticketId, threadId, createdAt) {
+		const result = await this.db.insertInto("ticket_thread").values({
+			ticketId,
+			threadId,
+			createdAt
+		}).onConflict((oc) => oc.columns(["ticketId", "threadId"]).doNothing()).executeTakeFirst();
+		return Number(result.numInsertedOrUpdatedRows) > 0;
+	}
+	async unlink(ticketId, threadId) {
+		await this.db.deleteFrom("ticket_thread").where("ticketId", "=", ticketId).where("threadId", "=", threadId).execute();
+	}
+	async listAll() {
+		return this.db.selectFrom("ticket_thread").selectAll().orderBy("createdAt").execute();
+	}
+};
 // src/database/models/ticket.ts
 const CLOSED_STATUS = [
 	"done",
 	"completed",
 	"cancelled"
 ];
+const IN_PROGRESS_STATUS = [
+	"running",
+	"queued",
+	"review"
+];
+const COMPLETED_STATUS = ["done", "completed"];
+const CHANNEL_FALLBACK = {
+	github: "GitHub",
+	gitlab: "GitLab",
+	feishu: "飞书"
+};
 const closedName = (threadId) => `thread_closed:${threadId}`;
 let creation = Promise.resolve();
 var Ticket = class Ticket extends Model {
@@ -1106,11 +1156,11 @@ var Ticket = class Ticket extends Model {
 	async listByPullRequest(projectId, prUrl) {
 		return this.db.selectFrom("ticket").selectAll().where("projectId", "=", projectId).where("prUrl", "=", prUrl).execute();
 	}
-	/** 票是否已经归属某个变更请求：prUrl 或任一 PR 话题都算。ready 时据此决定 review 还是 completed。 */
+	/** 票是否已经归属某个变更请求：prUrl 或来源话题里的 PR 都算。ready 时据此决定 review 还是 completed。 */
 	async hasPullRequest(id) {
 		const ticket = await this.findById(id);
 		if (!ticket) return false;
-		return Boolean(ticket.prUrl) || (await this.pullThreads(id)).length > 0;
+		return Boolean(ticket.prUrl) || (await this.ownPullThreads(ticket)).length > 0;
 	}
 	async setPullRequest(id, prUrl, prState, ciState) {
 		await this.db.updateTable("ticket").set({
@@ -1118,6 +1168,36 @@ var Ticket = class Ticket extends Model {
 			prState,
 			ciState
 		}).where("id", "=", id).execute();
+	}
+	/**
+	* 认领变更请求：一张票只认一条 PR，一条 PR 也只归一张票。
+	*
+	* 订阅决定消息投给谁，但「这条 PR 是这张票的活」只由票上的 prUrl 记录。
+	* 没有这道唯一性校验，Worker 只是看过别人的 PR 也会把票挂上去，
+	* 那条 PR 合并时两张票一起结单，没做的那张就成了静默的成功假象。
+	* 写 prUrl 与建订阅在同一笔事务里，不留「只挂上订阅、归属没落」的中间态。
+	*/
+	async claimPullRequest(ticketId, threadId, prUrl, at) {
+		return this.db.transaction().execute(async (trx) => {
+			const ticket = await trx.selectFrom("ticket").selectAll().where("id", "=", ticketId).executeTakeFirst();
+			if (!ticket || CLOSED_STATUS.includes(ticket.status)) return {
+				ok: false,
+				reason: "closed"
+			};
+			if (ticket.prUrl && ticket.prUrl !== prUrl) return {
+				ok: false,
+				reason: "bound"
+			};
+			const owner = await trx.selectFrom("ticket").select("id").where("prUrl", "=", prUrl).where("id", "!=", ticketId).where("status", "!=", "cancelled").executeTakeFirst();
+			if (owner) return {
+				ok: false,
+				reason: "owned",
+				owner: owner.id
+			};
+			await new TicketThread(trx).link(ticketId, threadId, at);
+			if (!ticket.prUrl) await trx.updateTable("ticket").set({ prUrl }).where("id", "=", ticketId).execute();
+			return { ok: true };
+		});
 	}
 	async setPaused(id, paused, updatedAt) {
 		await this.db.updateTable("ticket").set({
@@ -1156,14 +1236,102 @@ var Ticket = class Ticket extends Model {
 	findManyQuery() {
 		return this.db.selectFrom("ticket").selectAll().orderBy("createdAt", "desc").orderBy("id");
 	}
-	async findManyPage(page = 1, pageSize = 8) {
+	filteredQuery(filters = {}, includeStatus = true) {
+		let query = this.db.selectFrom("ticket");
+		if (filters.channel && filters.channel !== "all") query = query.where("ticket.channelId", "=", filters.channel);
+		if (filters.projectId && filters.projectId !== "all") query = query.where("ticket.projectId", "=", filters.projectId);
+		if (filters.hasPrOnly) query = query.where("ticket.prUrl", "is not", null).where("ticket.prUrl", "!=", "");
+		const search = (filters.query ?? "").trim().toLowerCase();
+		if (search) {
+			const pattern = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
+			query = query.where((eb) => eb.or([
+				sql`lower("ticket"."id") like ${pattern} escape '\\'`,
+				sql`lower("ticket"."title") like ${pattern} escape '\\'`,
+				sql`lower(coalesce("ticket"."description", '')) like ${pattern} escape '\\'`,
+				sql`lower(coalesce("ticket"."prUrl", '')) like ${pattern} escape '\\'`,
+				eb.exists(eb.selectFrom("project").select("project.id").whereRef("project.id", "=", "ticket.projectId").where(sql`lower("project"."name") like ${pattern} escape '\\'`))
+			]));
+		}
+		if (includeStatus && filters.status && filters.status !== "all") {
+			if (filters.status === "in_progress") query = query.where("ticket.status", "in", [...IN_PROGRESS_STATUS]).where("ticket.paused", "=", 0).where("ticket.prepareError", "is", null);
+			else if (filters.status === "blocked") query = query.where("ticket.status", "not in", [...CLOSED_STATUS]).where((eb) => eb.or([eb("ticket.paused", "!=", 0), eb("ticket.prepareError", "is not", null)]));
+			else if (filters.status === "completed") query = query.where("ticket.status", "in", [...COMPLETED_STATUS]);
+			else query = query.where("ticket.status", "=", filters.status);
+		}
+		return query;
+	}
+	async findManyPage(page = 1, pageSize = 8, filters = {}) {
 		const size = Math.max(1, Math.min(100, pageSize));
 		const offset = (Math.max(1, page) - 1) * size;
-		const base = this.findManyQuery();
-		const [counted, data] = await Promise.all([base.clearSelect().select(this.db.fn.count("ticket.id").as("count")).executeTakeFirst(), base.limit(size).offset(offset).execute()]);
-		return {
-			data,
+		const base = this.filteredQuery(filters, true);
+		const [counted, rows] = await Promise.all([base.select(this.db.fn.count("ticket.id").as("count")).executeTakeFirst(), base.selectAll("ticket").orderBy("ticket.createdAt", "desc").orderBy("ticket.id").limit(size).offset(offset).execute()]);
+		if (!rows.length) return {
+			data: [],
 			total: Number(counted?.count ?? 0)
+		};
+		const ticketIds = rows.map((row) => row.id);
+		const projectIds = [...new Set(rows.map((row) => row.projectId))];
+		const channelIds = [...new Set(rows.map((row) => row.channelId))];
+		const [projects, channels, workers, triggers] = await Promise.all([
+			this.db.selectFrom("project").select(["id", "name"]).where("id", "in", projectIds).execute(),
+			this.db.selectFrom("channel").select(["id", "name"]).where("id", "in", channelIds).execute(),
+			this.db.selectFrom("worker").select([
+				"id",
+				"ticketId",
+				"status",
+				"createdAt"
+			]).where("ticketId", "in", ticketIds).where("status", "=", "running").orderBy("createdAt", "desc").execute(),
+			this.db.selectFrom("ticket_thread").innerJoin("trigger", "trigger.threadId", "ticket_thread.threadId").select([
+				"ticket_thread.ticketId",
+				"trigger.ref",
+				"trigger.kind",
+				"trigger.at"
+			]).where("ticket_thread.ticketId", "in", ticketIds).orderBy("trigger.at", "desc").execute()
+		]);
+		const projectById = new Map(projects.map((item) => [item.id, item.name]));
+		const channelById = new Map(channels.map((item) => [item.id, item.name]));
+		const workerByTicket = /* @__PURE__ */ new Map();
+		for (const worker of workers) if (!workerByTicket.has(worker.ticketId)) workerByTicket.set(worker.ticketId, {
+			id: worker.id,
+			status: worker.status
+		});
+		const triggerByTicket = /* @__PURE__ */ new Map();
+		for (const trigger of triggers) if (!triggerByTicket.has(trigger.ticketId)) triggerByTicket.set(trigger.ticketId, {
+			ref: trigger.ref,
+			kind: trigger.kind
+		});
+		return {
+			data: rows.map((row) => {
+				const active = workerByTicket.get(row.id);
+				const latestTrigger = triggerByTicket.get(row.id);
+				return {
+					...row,
+					channelName: channelById.get(row.channelId) ?? CHANNEL_FALLBACK[row.channelId] ?? row.channelId,
+					projectName: projectById.get(row.projectId) ?? null,
+					activeSessionId: active?.id ?? null,
+					activeSessionStatus: active?.status ?? null,
+					latestTriggerRef: latestTrigger?.ref ?? null,
+					latestTriggerKind: latestTrigger?.kind ?? null
+				};
+			}),
+			total: Number(counted?.count ?? 0)
+		};
+	}
+	async countFiltered(filters = {}) {
+		const since = (/* @__PURE__ */ new Date(Date.now() - 864e5)).toISOString();
+		const row = await this.filteredQuery(filters, false).select([
+			sql`count(*)`.as("all"),
+			sql`coalesce(sum(case when "ticket"."createdAt" >= ${since} then 1 else 0 end), 0)`.as("added"),
+			sql`coalesce(sum(case when "ticket"."status" in ('running', 'queued', 'review') and "ticket"."paused" = 0 and "ticket"."prepareError" is null then 1 else 0 end), 0)`.as("inProgress"),
+			sql`coalesce(sum(case when "ticket"."status" in ('done', 'completed') then 1 else 0 end), 0)`.as("completed"),
+			sql`coalesce(sum(case when "ticket"."status" not in ('done', 'completed', 'cancelled') and ("ticket"."paused" != 0 or "ticket"."prepareError" is not null) then 1 else 0 end), 0)`.as("blocked")
+		]).executeTakeFirst();
+		return {
+			all: Number(row?.all ?? 0),
+			added: Number(row?.added ?? 0),
+			inProgress: Number(row?.inProgress ?? 0),
+			completed: Number(row?.completed ?? 0),
+			blocked: Number(row?.blocked ?? 0)
 		};
 	}
 	/** 全量票，供统计类接口使用；不受分页上限影响。 */
@@ -1186,7 +1354,7 @@ var Ticket = class Ticket extends Model {
 			const ids = [...new Set(threadIds)];
 			const threads = await trx.selectFrom("thread").selectAll().where("id", "in", ids).execute();
 			if (threads.length !== ids.length) throw new Error("来源话题不存在");
-			const duplicate = await trx.selectFrom("ticket_thread").innerJoin("ticket", "ticket.id", "ticket_thread.ticketId").select(["ticket_thread.ticketId", "ticket.status"]).where("ticket_thread.threadId", "in", ids).where("ticket.projectId", "=", projectId).where("ticket.status", "!=", "cancelled").executeTakeFirst();
+			const duplicate = await trx.selectFrom("ticket_thread").innerJoin("ticket", "ticket.id", "ticket_thread.ticketId").select(["ticket_thread.ticketId", "ticket.status"]).where("ticket_thread.threadId", "in", ids).where("ticket.projectId", "=", projectId).where("ticket.status", "not in", [...CLOSED_STATUS]).executeTakeFirst();
 			if (duplicate) throw new Error(`来源话题已关联工单：${duplicate.ticketId}（${duplicate.status}）`);
 			const now = (/* @__PURE__ */ new Date()).toISOString();
 			let sequence = (await trx.selectFrom("ticket").select("id").execute()).reduce((max, row) => {
@@ -1258,7 +1426,7 @@ var Ticket = class Ticket extends Model {
 		for (const { ticketId } of await this.db.selectFrom("ticket_thread").select("ticketId").where("threadId", "=", threadId).orderBy("createdAt").execute()) {
 			const row = await this.findById(ticketId);
 			if (!row || CLOSED_STATUS.includes(row.status)) continue;
-			if (row.prUrl && row.prUrl !== thread.url) continue;
+			if (!await this.ownsPullRequest(row, thread)) continue;
 			if (row.prUrl === thread.url) await this.setPullRequest(ticketId, thread.url, outcome, row.ciState);
 			const ticket = await this.findById(ticketId);
 			const closed = await this.followsDone(ticket);
@@ -1306,10 +1474,17 @@ var Ticket = class Ticket extends Model {
 			updatedAt
 		})).execute();
 	}
+	/** 这条 PR 是不是这张票自己的：记了 prUrl 只认它，没记时只认建票时的触发来源。 */
+	async ownsPullRequest(ticket, thread) {
+		if (ticket.prUrl) return ticket.prUrl === thread.url;
+		return (await this.sourceThread(ticket.id))?.id === thread.id;
+	}
+	/** 建票时的触发来源：这条票最早的一条订阅。 */
+	async sourceThread(ticketId) {
+		return this.db.selectFrom("ticket_thread").innerJoin("thread", "thread.id", "ticket_thread.threadId").selectAll("thread").where("ticket_thread.ticketId", "=", ticketId).orderBy("ticket_thread.createdAt").executeTakeFirst();
+	}
 	async followsDone(ticket) {
-		const threads = await this.pullThreads(ticket.id);
-		const own = threads.filter((thread) => thread.url === ticket.prUrl);
-		const counted = own.length ? own : threads;
+		const counted = await this.ownPullThreads(ticket);
 		if (!counted.length) return void 0;
 		const closes = [];
 		for (const thread of counted) {
@@ -1318,6 +1493,16 @@ var Ticket = class Ticket extends Model {
 			closes.push(closed);
 		}
 		return closes.sort((left, right) => left.at.localeCompare(right.at)).at(-1);
+	}
+	/**
+	* 算作这张票完成信号的话题：记了 prUrl 就只认它；
+	* 没记 prUrl 时只看来源话题里的那条 PR —— 订阅到别的票的 PR 不能让它静默结单。
+	*/
+	async ownPullThreads(ticket) {
+		const threads = await this.pullThreads(ticket.id);
+		if (ticket.prUrl) return threads.filter((thread) => thread.url === ticket.prUrl);
+		const source = await this.sourceThread(ticket.id);
+		return source?.kind === "pull" ? threads.filter((thread) => thread.id === source.id) : [];
 	}
 	async threadClosedAt(thread) {
 		const row = await this.db.selectFrom("source_state").select("value").where("channelId", "=", thread.channelId).where("name", "=", closedName(thread.id)).executeTakeFirst();
@@ -1373,45 +1558,6 @@ var TicketLink = class {
 	}
 	async listAll() {
 		return this.db.selectFrom("ticket_link").selectAll().orderBy("createdAt").execute();
-	}
-};
-// src/database/models/ticket-thread.ts
-var TicketThread = class {
-	db;
-	constructor(db) {
-		this.db = db;
-	}
-	async listByTicket(ticketId) {
-		return this.db.selectFrom("ticket_thread").selectAll().where("ticketId", "=", ticketId).orderBy("createdAt").execute();
-	}
-	async listByThread(threadId) {
-		return this.db.selectFrom("ticket_thread").selectAll().where("threadId", "=", threadId).orderBy("createdAt").execute();
-	}
-	/**
-	* 话题的订阅票及其状态。
-	*
-	* 人叫停的票订阅是死的：人收回了授权，那里既收不到消息也不会被唤醒。
-	* 判断一条话题还有没有活票跟着只看这一列 —— 只剩已取消的票时，话题等于没有票跟着。
-	*/
-	async listFollowers(threadId) {
-		return this.db.selectFrom("ticket_thread").innerJoin("ticket", "ticket.id", "ticket_thread.ticketId").select(["ticket_thread.ticketId", "ticket.status"]).where("ticket_thread.threadId", "=", threadId).orderBy("ticket_thread.createdAt").execute();
-	}
-	async listTicketIds(threadId) {
-		return (await this.db.selectFrom("ticket_thread").select("ticketId").where("threadId", "=", threadId).orderBy("createdAt").execute()).map((row) => row.ticketId);
-	}
-	async link(ticketId, threadId, createdAt) {
-		const result = await this.db.insertInto("ticket_thread").values({
-			ticketId,
-			threadId,
-			createdAt
-		}).onConflict((oc) => oc.columns(["ticketId", "threadId"]).doNothing()).executeTakeFirst();
-		return Number(result.numInsertedOrUpdatedRows) > 0;
-	}
-	async unlink(ticketId, threadId) {
-		await this.db.deleteFrom("ticket_thread").where("ticketId", "=", ticketId).where("threadId", "=", threadId).execute();
-	}
-	async listAll() {
-		return this.db.selectFrom("ticket_thread").selectAll().orderBy("createdAt").execute();
 	}
 };
 // src/database/models/trigger.ts
@@ -1688,6 +1834,7 @@ if (!worker$1) {
 	if (!existsSync(file) && existsSync(legacy)) copyFileSync(legacy, file);
 }
 const database = new DatabaseSync(file);
+database.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;");
 const connection = new Kysely({ dialect: new NodeSqliteDialect({ database }) });
 const db = Object.assign(connection, {
 	channel: new Channel(connection),
@@ -2412,6 +2559,8 @@ const presets$1 = {
 const workerExcludedPresets = /* @__PURE__ */ new Set(["cordis"]);
 const registered = /* @__PURE__ */ new Set();
 const activeWorkers = /* @__PURE__ */ new Set();
+const persistedMetaCache = /* @__PURE__ */ new Map();
+const PERSISTED_META_TTL_MS = 15e3;
 let controller$2 = new AbortController();
 let stopped$2 = false;
 const session = defineService({
@@ -2462,8 +2611,10 @@ const session = defineService({
 		if (singlet.busy("session:workspace")) throw new Error("session_busy");
 		controller$2 = new AbortController();
 		stopped$2 = false;
+		persistedMetaCache.clear();
 		return async () => {
 			stopped$2 = true;
+			persistedMetaCache.clear();
 			controller$2.abort(/* @__PURE__ */ new Error("session_stopped"));
 			await Promise.allSettled([singlet.drain()]);
 		};
@@ -2474,13 +2625,28 @@ const session = defineService({
 		if (ctx.workspaceRegistry.archivedSessionIds.includes(sid)) return null;
 		let header;
 		let preset;
-		try {
-			const snapshot = await ctx.sessionQuery.readSession(sid);
-			header = snapshot.session;
-			preset = ctx.agentPresets.presetForSession(Session.create(sid, snapshot.events, snapshot.session));
-		} catch (error) {
-			if (error instanceof Error && "code" in error && error.code === "SESSION_QUERY_SESSION_NOT_FOUND") return null;
-			throw error;
+		const live = ctx.agents.get(sid);
+		if (live) {
+			header = live.session.header;
+			preset = ctx.agentPresets.composedPreset(live.ctx) ?? ctx.agentPresets.presetForSession(live.session);
+		} else {
+			const cached = persistedMetaCache.get(id);
+			if (cached && cached.expiresAt > Date.now()) {
+				header = cached.header;
+				preset = cached.preset;
+			} else try {
+				const snapshot = await ctx.sessionQuery.readSession(sid);
+				header = snapshot.session;
+				preset = ctx.agentPresets.presetForSession(Session.create(sid, snapshot.events, snapshot.session));
+				persistedMetaCache.set(id, {
+					header,
+					preset,
+					expiresAt: Date.now() + PERSISTED_META_TTL_MS
+				});
+			} catch (error) {
+				if (error instanceof Error && "code" in error && error.code === "SESSION_QUERY_SESSION_NOT_FOUND") return null;
+				throw error;
+			}
 		}
 		if (header.origin === "subagent" || header.parentSession) return null;
 		const [worker, project, supervisor] = await Promise.all([
@@ -2756,7 +2922,7 @@ var agent_preset_get_default = defineHandler(async () => {
 	const defaultId = ctx.agentPresets.defaultId;
 	return {
 		selected: workerPreset,
-		defaultId,
+		defaultId: defaultId ?? "",
 		presets: list.filter((preset) => session.isWorkerPresetAllowed(preset.id)).map((preset) => ({
 			id: preset.id,
 			isDefault: preset.id === defaultId,
@@ -2913,9 +3079,12 @@ const channel = defineService({
 				createdAt
 			}));
 			const supported = preset.id !== "feishu";
-			const hasCredential = preset.id !== "feishu" && Boolean((await credentials().resolve(ref(preset.id)))?.value?.trim() || (await credentials().resolve(legacyRef(preset.id)))?.value?.trim());
+			const [hasCredential, stored, lastDropRow] = await Promise.all([
+				preset.id === "feishu" ? Promise.resolve(false) : credentials().resolve(ref(preset.id)).then(async (current) => Boolean(current?.value?.trim() || (await credentials().resolve(legacyRef(preset.id)))?.value?.trim())),
+				db.sourceState.find(preset.id, "configuration"),
+				db.sourceState.find(preset.id, "admission:last_drop")
+			]);
 			const enabled = supported && Boolean(row?.enabled);
-			const stored = await db.sourceState.find(preset.id, "configuration");
 			const configured = hasCredential || members.length > 0 || Boolean(stored);
 			const metadata = readMetadata(stored?.value);
 			const bot = members.find((account) => account.role === "bot");
@@ -2936,7 +3105,7 @@ const channel = defineService({
 				commitEmail: metadata.commitEmail,
 				commitEmailSuggestion: suggestion,
 				providerId: metadata.providerId,
-				lastDrop: dropOf(await db.sourceState.find(preset.id, "admission:last_drop"))
+				lastDrop: dropOf(lastDropRow)
 			};
 		}));
 	},
@@ -3315,14 +3484,14 @@ const devops = defineService({
 	},
 	save(kind, patch) {
 		return channel.serialize(() => save(kind, patch)).then(async (view) => {
-			const { shell } = await import("./shell-BW6lsKRw.js");
+			const { shell } = await import("./shell-Da5HTK00.js");
 			await shell.refresh();
 			return view;
 		});
 	},
 	removeCredentials(kind) {
 		return channel.serialize(() => removeCredentials(kind)).then(async (view) => {
-			const { shell } = await import("./shell-BW6lsKRw.js");
+			const { shell } = await import("./shell-Da5HTK00.js");
 			await shell.refresh();
 			return view;
 		});
@@ -3825,6 +3994,118 @@ var group_get_default = defineHandler(async () => {
 });
 // src/server/routes/message.get.ts
 var message_get_default = defineHandler(async () => db.inbox.listRecent());
+// src/server/routes/node.get.ts
+var node_get_default = defineHandler(async () => {
+	const [projects, runningWorkers, queuedWorkers, openTickets, channelCatalog] = await Promise.all([
+		db.project.listAll(),
+		db.worker.listRunning(),
+		db.worker.listQueued(),
+		db.ticket.listOpen(),
+		channel.list()
+	]);
+	async function activity(id, role, projectId) {
+		if (!id) return {
+			sessionId: null,
+			status: "not_created"
+		};
+		const identity = await session.resolve(id);
+		if (identity?.role !== role || role === "project" && identity.projectId !== projectId) return {
+			sessionId: null,
+			status: "not_created"
+		};
+		const state = await session.activity(id);
+		return {
+			sessionId: id,
+			status: state.running ? "running" : state.background ? "background" : state.queued ? "queued" : "idle"
+		};
+	}
+	const mainBinding = await activity(await session.findMain(), "main");
+	const projectBindings = await Promise.all(projects.map(async (item) => ({
+		id: item.id,
+		...await activity(item.orchestratorSessionId ?? null, "project", item.id)
+	})));
+	const projectSessions = new Map(projectBindings.map((item) => [item.id, item]));
+	const activeWorkers = [...new Map([...queuedWorkers, ...runningWorkers].map((worker) => [worker.id, worker])).values()];
+	const runningTicketIds = new Set(runningWorkers.map((worker) => worker.ticketId));
+	const ticketMap = new Map(openTickets.map((ticket) => [ticket.id, ticket]));
+	for (const ticket of await Promise.all([...new Set(activeWorkers.map((worker) => worker.ticketId))].filter((id) => !ticketMap.has(id)).map((id) => db.ticket.findById(id)))) if (ticket) ticketMap.set(ticket.id, ticket);
+	const currentTickets = [...ticketMap.values()].filter((ticket) => ![
+		"closed",
+		"done",
+		"completed",
+		"cancelled"
+	].includes(ticket.status) || runningTicketIds.has(ticket.id));
+	const currentTicketIds = new Set(currentTickets.map((ticket) => ticket.id));
+	const currentWorkers = activeWorkers.filter((worker) => currentTicketIds.has(worker.ticketId) && (worker.status === "running" || ![
+		"closed",
+		"done",
+		"completed",
+		"cancelled"
+	].includes(ticketMap.get(worker.ticketId).status)));
+	const currentProjects = projects.filter((item) => [
+		"running",
+		"background",
+		"queued"
+	].includes(projectSessions.get(item.id).status) || currentTickets.some((ticket) => ticket.projectId === item.id));
+	const hasRuntime = currentTickets.length > 0 || currentProjects.length > 0 || [
+		"running",
+		"background",
+		"queued"
+	].includes(mainBinding.status);
+	const channels = channelCatalog.filter((item) => item.configured && item.supported && currentTickets.some((ticket) => ticket.channelId === item.id));
+	return [
+		...channels.length ? [{
+			id: "channel",
+			kind: "channel",
+			label: channels.map((item) => item.name).join(" · "),
+			status: "configured",
+			projectId: null,
+			ticketId: null,
+			sessionId: null
+		}] : [],
+		...hasRuntime ? [{
+			id: "orchestrator",
+			kind: "orchestrator",
+			label: mainBinding.sessionId ?? "",
+			status: mainBinding.status,
+			projectId: null,
+			ticketId: null,
+			sessionId: mainBinding.sessionId
+		}] : [],
+		...currentProjects.map((item) => ({
+			id: `project:${item.id}`,
+			kind: "project",
+			label: item.name,
+			status: projectSessions.get(item.id).status,
+			projectId: item.id,
+			ticketId: null,
+			sessionId: projectSessions.get(item.id).sessionId
+		})),
+		...currentTickets.map((ticket) => ({
+			id: `ticket:${ticket.id}`,
+			kind: "ticket",
+			label: ticket.title,
+			status: ticket.paused ? "paused" : ticket.prepareError ? "error" : ticket.status,
+			projectId: ticket.projectId,
+			ticketId: ticket.id,
+			sessionId: null
+		})),
+		...currentWorkers.map((worker) => ({
+			id: `worker:${worker.id}`,
+			kind: "worker",
+			label: worker.title,
+			status: worker.status,
+			projectId: ticketMap.get(worker.ticketId).projectId,
+			ticketId: worker.ticketId,
+			sessionId: worker.status === "running" ? worker.id : null
+		}))
+	];
+});
+// src/server/routes/pending.get.ts
+var pending_get_default = defineHandler(async () => {
+	const [pending, openTickets] = await Promise.all([db.inbox.listPending("user"), db.ticket.listOpen()]);
+	return pending.filter((message) => !message.ticketId || openTickets.some((ticket) => ticket.id === message.ticketId));
+});
 // src/service/worktree.ts
 const execute = promisify(execFile);
 let controller$1 = new AbortController();
@@ -3839,6 +4120,20 @@ const worktree = defineService({
 	},
 	peek: singlet((directory) => `worktree:peek:${resolve(directory)}`, async (directory) => {
 		const root = await realpath(directory);
+		let gitEntry;
+		try {
+			gitEntry = await lstat(join(root, ".git"));
+		} catch (error) {
+			if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+			throw error;
+		}
+		if (gitEntry.isDirectory()) {
+			const parsed = await readOriginFromConfig(join(root, ".git", "config"));
+			if (parsed !== void 0) return {
+				directory: root,
+				remoteUrl: parsed
+			};
+		}
 		let gitRoot;
 		try {
 			gitRoot = await git(root, ["rev-parse", "--show-toplevel"]);
@@ -3982,19 +4277,50 @@ async function git(cwd, args, signal, timeout = 15e3) {
 function samePath$1(left, right) {
 	return process.platform === "win32" ? resolve(left).toLowerCase() === resolve(right).toLowerCase() : resolve(left) === resolve(right);
 }
+async function readOriginFromConfig(configPath) {
+	let text;
+	try {
+		text = await readFile(configPath, "utf8");
+	} catch {
+		return;
+	}
+	let inOrigin = false;
+	let originUrl = null;
+	for (const raw of text.split(/\r?\n/)) {
+		const line = raw.trim();
+		if (!line || line.startsWith("#") || line.startsWith(";")) continue;
+		if (line.startsWith("[")) {
+			const lower = line.toLowerCase();
+			if (lower.startsWith("[include") || lower.startsWith("[url ")) return void 0;
+			inOrigin = /^\[remote\s+"origin"\]$/i.test(line);
+			continue;
+		}
+		if (!inOrigin) continue;
+		const eq = line.indexOf("=");
+		if (eq > 0 && line.slice(0, eq).trim().toLowerCase() === "url") {
+			const value = line.slice(eq + 1).trim();
+			if (value) originUrl = value.startsWith("\"") && value.endsWith("\"") ? value.slice(1, -1) : value;
+		}
+	}
+	return originUrl;
+}
 // src/service/project.ts
 let syncing;
 let controller = new AbortController();
 let stopped$1 = false;
 const repositories = /* @__PURE__ */ new Map();
+const factsCache = /* @__PURE__ */ new Map();
+const FACTS_TTL_MS = 3e4;
 const COLLECTION_STATE = "collection_status";
 const project = defineService({
 	start() {
 		if (repositories.size || syncing) throw new Error("project_busy");
 		controller = new AbortController();
 		stopped$1 = false;
+		factsCache.clear();
 		return async () => {
 			stopped$1 = true;
+			factsCache.clear();
 			controller.abort(/* @__PURE__ */ new Error("project_stopped"));
 			await Promise.allSettled([...repositories.values(), ...syncing ? [syncing] : []]);
 		};
@@ -4091,6 +4417,7 @@ function queueSync() {
 	return task;
 }
 async function synchronize() {
+	factsCache.clear();
 	const registry = getServerContext(server).workspaceRegistry;
 	const gitlabHost = await gitlabChannelHost();
 	const available = [];
@@ -4114,6 +4441,9 @@ async function synchronize() {
 	return db.project.listAll();
 }
 async function repositoryFacts(directory, gitlabHost) {
+	const key = `${resolve(directory)}\0${gitlabHost ?? ""}`;
+	const cached = factsCache.get(key);
+	if (cached && cached.expiresAt > Date.now()) return cached.value;
 	let facts;
 	try {
 		facts = await worktree.peek(directory);
@@ -4121,18 +4451,24 @@ async function repositoryFacts(directory, gitlabHost) {
 		if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
 		throw error;
 	}
-	if (!facts?.remoteUrl) return facts;
-	try {
-		return {
+	let resolved;
+	if (!facts?.remoteUrl) resolved = facts;
+	else try {
+		resolved = {
 			...facts,
 			remoteUrl: parseGitRemote(facts.remoteUrl, gitlabHost).webUrl
 		};
 	} catch {
-		return {
+		resolved = {
 			...facts,
 			remoteUrl: null
 		};
 	}
+	factsCache.set(key, {
+		value: resolved,
+		expiresAt: Date.now() + FACTS_TTL_MS
+	});
+	return resolved;
 }
 async function gitlabChannelHost() {
 	return (await db.channel.findById("gitlab"))?.host ?? void 0;
@@ -4156,118 +4492,6 @@ function collectionStatus(value) {
 function samePath(left, right) {
 	return process.platform === "win32" ? resolve(left).toLowerCase() === resolve(right).toLowerCase() : resolve(left) === resolve(right);
 }
-// src/server/routes/node.get.ts
-var node_get_default = defineHandler(async () => {
-	const [projects, runningWorkers, queuedWorkers, openTickets, channelCatalog] = await Promise.all([
-		project.list(),
-		db.worker.listRunning(),
-		db.worker.listQueued(),
-		db.ticket.listOpen(),
-		channel.list()
-	]);
-	async function activity(id, role, projectId) {
-		if (!id) return {
-			sessionId: null,
-			status: "not_created"
-		};
-		const identity = await session.resolve(id);
-		if (identity?.role !== role || role === "project" && identity.projectId !== projectId) return {
-			sessionId: null,
-			status: "not_created"
-		};
-		const state = await session.activity(id);
-		return {
-			sessionId: id,
-			status: state.running ? "running" : state.background ? "background" : state.queued ? "queued" : "idle"
-		};
-	}
-	const mainBinding = await activity(await session.findMain(), "main");
-	const projectBindings = await Promise.all(projects.map(async (item) => ({
-		id: item.id,
-		...await activity(item.orchestratorSessionId ?? null, "project", item.id)
-	})));
-	const projectSessions = new Map(projectBindings.map((item) => [item.id, item]));
-	const activeWorkers = [...new Map([...queuedWorkers, ...runningWorkers].map((worker) => [worker.id, worker])).values()];
-	const runningTicketIds = new Set(runningWorkers.map((worker) => worker.ticketId));
-	const ticketMap = new Map(openTickets.map((ticket) => [ticket.id, ticket]));
-	for (const ticket of await Promise.all([...new Set(activeWorkers.map((worker) => worker.ticketId))].filter((id) => !ticketMap.has(id)).map((id) => db.ticket.findById(id)))) if (ticket) ticketMap.set(ticket.id, ticket);
-	const currentTickets = [...ticketMap.values()].filter((ticket) => ![
-		"closed",
-		"done",
-		"completed",
-		"cancelled"
-	].includes(ticket.status) || runningTicketIds.has(ticket.id));
-	const currentTicketIds = new Set(currentTickets.map((ticket) => ticket.id));
-	const currentWorkers = activeWorkers.filter((worker) => currentTicketIds.has(worker.ticketId) && (worker.status === "running" || ![
-		"closed",
-		"done",
-		"completed",
-		"cancelled"
-	].includes(ticketMap.get(worker.ticketId).status)));
-	const currentProjects = projects.filter((item) => [
-		"running",
-		"background",
-		"queued"
-	].includes(projectSessions.get(item.id).status) || currentTickets.some((ticket) => ticket.projectId === item.id));
-	const hasRuntime = currentTickets.length > 0 || currentProjects.length > 0 || [
-		"running",
-		"background",
-		"queued"
-	].includes(mainBinding.status);
-	const channels = channelCatalog.filter((item) => item.configured && item.supported && currentTickets.some((ticket) => ticket.channelId === item.id));
-	return [
-		...channels.length ? [{
-			id: "channel",
-			kind: "channel",
-			label: channels.map((item) => item.name).join(" · "),
-			status: "configured",
-			projectId: null,
-			ticketId: null,
-			sessionId: null
-		}] : [],
-		...hasRuntime ? [{
-			id: "orchestrator",
-			kind: "orchestrator",
-			label: mainBinding.sessionId ?? "",
-			status: mainBinding.status,
-			projectId: null,
-			ticketId: null,
-			sessionId: mainBinding.sessionId
-		}] : [],
-		...currentProjects.map((item) => ({
-			id: `project:${item.id}`,
-			kind: "project",
-			label: item.name,
-			status: projectSessions.get(item.id).status,
-			projectId: item.id,
-			ticketId: null,
-			sessionId: projectSessions.get(item.id).sessionId
-		})),
-		...currentTickets.map((ticket) => ({
-			id: `ticket:${ticket.id}`,
-			kind: "ticket",
-			label: ticket.title,
-			status: ticket.paused ? "paused" : ticket.prepareError ? "error" : ticket.status,
-			projectId: ticket.projectId,
-			ticketId: ticket.id,
-			sessionId: null
-		})),
-		...currentWorkers.map((worker) => ({
-			id: `worker:${worker.id}`,
-			kind: "worker",
-			label: worker.title,
-			status: worker.status,
-			projectId: ticketMap.get(worker.ticketId).projectId,
-			ticketId: worker.ticketId,
-			sessionId: worker.status === "running" ? worker.id : null
-		}))
-	];
-});
-// src/server/routes/pending.get.ts
-var pending_get_default = defineHandler(async () => {
-	const [pending, openTickets] = await Promise.all([db.inbox.listPending("user"), db.ticket.listOpen()]);
-	return pending.filter((message) => !message.ticketId || openTickets.some((ticket) => ticket.id === message.ticketId));
-});
 // src/server/routes/project.[id].opening.post.ts
 var project__id__opening_post_default = defineHandler(async (event) => {
 	const id = getRouterParam(event, "id", { decode: true });
@@ -4498,7 +4722,7 @@ var setting_patch_default = defineHandler(async (event) => {
 // src/server/routes/status.get.ts
 var status_get_default = defineHandler(async () => {
 	const [projects, runningWorkers, queuedWorkers, messages, mainSessionId] = await Promise.all([
-		project.list(),
+		db.project.listAll(),
 		db.worker.listRunning(),
 		db.worker.listQueued(),
 		db.inbox.listRecent(),
@@ -4600,36 +4824,14 @@ var ticket__id__patch_default = defineHandler(async (event) => {
 	return updated;
 });
 // src/server/routes/ticket.count.get.ts
-/** 任务卡片的统计：全量计数，不受分页与列表取数上限影响。 */
-var ticket_count_get_default = defineHandler(async () => {
-	const rows = await db.ticket.listAll();
-	const since = Date.now() - 864e5;
-	let added = 0;
-	let inProgress = 0;
-	let completed = 0;
-	let blocked = 0;
-	for (const ticket of rows) {
-		if (Date.parse(ticket.createdAt) >= since) added++;
-		const closed = [
-			"done",
-			"completed",
-			"cancelled"
-		].includes(ticket.status);
-		if (ticket.status === "done" || ticket.status === "completed") completed++;
-		else if (!closed && (ticket.paused || ticket.prepareError)) blocked++;
-		else if (!closed && !ticket.paused && !ticket.prepareError && [
-			"running",
-			"queued",
-			"review"
-		].includes(ticket.status)) inProgress++;
-	}
-	return {
-		all: rows.length,
-		added,
-		inProgress,
-		completed,
-		blocked
-	};
+var ticket_count_get_default = defineHandler(async (event) => {
+	const query = getQuery(event);
+	return db.ticket.countFiltered({
+		query: query.query || void 0,
+		channel: query.channel || void 0,
+		projectId: query.projectId || void 0,
+		hasPrOnly: query.hasPrOnly === "true"
+	});
 });
 // src/server/routes/ticket.current.get.ts
 var ticket_current_get_default = defineHandler(async () => {
@@ -4655,7 +4857,13 @@ var ticket_get_default = defineHandler(async (event) => {
 	const page = Math.max(1, Number(query.page) || 1);
 	const pageSize = Math.max(1, Math.min(100, Number(query.pageSize) || 8));
 	return {
-		...await db.ticket.findManyPage(page, pageSize),
+		...await db.ticket.findManyPage(page, pageSize, {
+			query: query.query || void 0,
+			channel: query.channel || void 0,
+			projectId: query.projectId || void 0,
+			status: query.status,
+			hasPrOnly: query.hasPrOnly === "true"
+		}),
 		page,
 		pageSize
 	};
@@ -4730,14 +4938,36 @@ async function collect(filters) {
 		db.thread.listRecent(1e3),
 		db.project.listAll(),
 		db.ticketThread.listAll(),
-		db.inbox.listRecent()
+		db.inbox.listRecent(1e3)
 	]);
 	const threadById = new Map(threads.map((item) => [item.id, item]));
 	const projectById = new Map(projects.map((item) => [item.id, item]));
+	const ticketsByThread = /* @__PURE__ */ new Map();
+	for (const link of subscriptions) {
+		const list = ticketsByThread.get(link.threadId);
+		if (list) list.push(link.ticketId);
+		else ticketsByThread.set(link.threadId, [link.ticketId]);
+	}
+	const deliveriesByTrigger = /* @__PURE__ */ new Map();
+	for (const message of deliveries) {
+		if (!message.triggerId) continue;
+		const entry = {
+			target: message.type,
+			project: message.projectId ? projectById.get(message.projectId)?.name : void 0,
+			status: message.status,
+			read: Boolean(message.readAt),
+			attempts: message.deliveryAttempts,
+			error: message.deliveryError ?? void 0
+		};
+		const list = deliveriesByTrigger.get(message.triggerId);
+		if (list) list.push(entry);
+		else deliveriesByTrigger.set(message.triggerId, [entry]);
+	}
 	const grouped = /* @__PURE__ */ new Map();
 	for (const item of triggers) {
 		const thread = threadById.get(item.threadId);
 		if (!thread) continue;
+		const projectName = thread.projectId ? projectById.get(thread.projectId)?.name : void 0;
 		const event = {
 			id: item.id,
 			channel: item.channelId,
@@ -4755,20 +4985,13 @@ async function collect(filters) {
 				ref: thread.refId,
 				title: thread.title,
 				triage: thread.triage,
-				project: thread.projectId ? projectById.get(thread.projectId)?.name : void 0,
+				project: projectName,
 				url: thread.url ?? void 0
 			},
-			tickets: subscriptions.filter((link) => link.threadId === thread.id).map((link) => link.ticketId),
-			deliveries: deliveries.filter((message) => message.triggerId === item.id).map((message) => ({
-				target: message.type,
-				project: message.projectId ? projectById.get(message.projectId)?.name : void 0,
-				status: message.status,
-				read: Boolean(message.readAt),
-				attempts: message.deliveryAttempts,
-				error: message.deliveryError ?? void 0
-			}))
+			tickets: ticketsByThread.get(thread.id) ?? [],
+			deliveries: deliveriesByTrigger.get(item.id) ?? []
 		};
-		if (!matchEvent(event, filters, thread, projectById.get(thread.projectId ?? "")?.name)) continue;
+		if (!matchEvent(event, filters, thread, projectName)) continue;
 		const events = grouped.get(thread.id) ?? [];
 		events.push(event);
 		grouped.set(thread.id, events);

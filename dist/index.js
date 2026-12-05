@@ -1,4 +1,4 @@
-import { S as DSH_PLUGIN_HOME, _ as addressedToBot, a as worktree, b as ticketAllowed, c as channel, d as inbox, f as latestTriggerStrength, g as singlet, h as defineService, i as project, l as channelProxyEnvironment, m as setting, n as archive, o as devops, p as roleModel, r as server, s as shell, t as worker$1, u as session, v as channelTriggerRejection, x as db, y as channelTriggerStrength } from "./worker-VvoiACVe.js";
+import { S as DSH_PLUGIN_HOME, _ as addressedToBot, a as worktree, b as ticketAllowed, c as channel, d as inbox, f as latestTriggerStrength, g as singlet, h as defineService, i as project, l as channelProxyEnvironment, m as setting, n as archive, o as devops, p as roleModel, r as server, s as shell, t as worker$1, u as session, v as channelTriggerRejection, x as db, y as channelTriggerStrength } from "./worker-C4pJdB5X.js";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -165,6 +165,47 @@ const compaction = {
 		}
 	]
 };
+const delegation = {
+	id: "delegation",
+	name: "cordis:group",
+	group: true,
+	isolate: { workflowEngine: true },
+	config: [
+		{
+			id: "tool-subagent-control",
+			name: "@deepseek-ai/dsh-tool-subagent-control"
+		},
+		{
+			id: "tool-subagent",
+			name: "@deepseek-ai/dsh-tool-subagent",
+			config: {
+				provider: "spawn",
+				toolName: "subagent",
+				modelSelection: true,
+				modelDiscovery: true
+			}
+		},
+		{
+			id: "tool-subagent-fork",
+			name: "@deepseek-ai/dsh-tool-subagent",
+			config: {
+				provider: "fork",
+				toolName: "subagent_fork"
+			}
+		},
+		{
+			id: "workflow-ptc",
+			name: "@deepseek-ai/dsh-workflow-ptc",
+			disabled: true,
+			config: { provider: "spawn" }
+		},
+		{
+			id: "tool-workflow",
+			name: "@deepseek-ai/dsh-tool-workflow",
+			disabled: true
+		}
+	]
+};
 const toolTodo = {
 	id: "tool-todo",
 	name: "@deepseek-ai/dsh-tool-todo",
@@ -178,9 +219,9 @@ const toolWeb = {
 		searchTimeoutMs: 6e4
 	}
 };
-const toolExecutorPtc = {
-	id: "tool-executor-ptc",
-	name: "@deepseek-ai/dsh-tool-executor-ptc"
+const toolRegistryPtc = {
+	id: "tool-registry-ptc",
+	name: "@deepseek-ai/dsh-tool-registry-ptc"
 };
 const toolPresent = {
 	id: "present",
@@ -646,6 +687,8 @@ const resource$1 = defineService({
 // src/service/courier.ts
 /** 没有活票的话题，最后一次活动超过这个时长就不再轮询（官方 POLL_HORIZON_MS）。 */
 const POLL_HORIZON_MS = 12096e5;
+/** 做完的票：人再 @ 可以唤醒它，但它已经不占着这条话题。 */
+const FINISHED_TICKET_STATUS = ["done", "completed"];
 /** 同话题投递串行化：同一时刻只允许一条在途，避免重复发言。 */
 const publishing = /* @__PURE__ */ new Map();
 const courier = defineService({
@@ -736,17 +779,20 @@ const courier = defineService({
 	* 人叫停的票保留订阅，但那条线已经停了：既不投递，也不借订阅把票拉回来。
 	* 所以只剩已取消的票跟着时，人的话回主编排重新分诊 —— 那里的新活要重新接受；
 	* 机器人和 CI 在同样的情况下只是上下文，不叫醒任何人。
+	*
+	* 一条话题可以先后跟过多张票（做完的那张不挡新活）。当前工作线是最后一张：
+	* 只要还有活票跟着，人新的 @ 就归它，更早的终态票不能被一起拉起来变成两条并行的工作线。
 	*/
 	recipients(input) {
 		const revive = [];
 		const follow = [];
-		let following = false;
-		for (const ticket of input.tickets) {
-			if (ticket.status === "cancelled") continue;
-			following = true;
+		const followers = input.tickets.filter((ticket) => ticket.status !== "cancelled");
+		const current = followers.at(-1);
+		const working = followers.some((ticket) => !FINISHED_TICKET_STATUS.includes(ticket.status));
+		for (const ticket of followers) {
 			const target = courier.route(input.thread, ticket);
-			if (ticket.status === "done" || ticket.status === "completed") {
-				if (input.fresh && input.mentioned) revive.push({
+			if (FINISHED_TICKET_STATUS.includes(ticket.status)) {
+				if (!working && input.fresh && input.mentioned && ticket.id === current?.id) revive.push({
 					ticket,
 					target
 				});
@@ -757,7 +803,7 @@ const courier = defineService({
 				target
 			});
 		}
-		if (following) return {
+		if (followers.length) return {
 			revive,
 			follow,
 			fallback: null
@@ -3343,7 +3389,7 @@ const manager = definePreset({
 		skillFilesystem,
 		timeContext,
 		toolBash,
-		toolExecutorPtc,
+		toolRegistryPtc,
 		toolFs,
 		toolFsSearch,
 		toolJobs,
@@ -3892,11 +3938,17 @@ const attach_thread_to_ticket = defineTool({
 			linked: true,
 			existing: true
 		});
-		if (!await db.ticketThread.link(ticket.id, thread.id, (/* @__PURE__ */ new Date()).toISOString())) return JSON.stringify({
+		if (thread.kind === "pull" && thread.url) {
+			const claim = await db.ticket.claimPullRequest(ticket.id, thread.id, thread.url, (/* @__PURE__ */ new Date()).toISOString());
+			if (!claim.ok) {
+				if (claim.reason === "owned") throw new Error(`这条变更请求已经绑定在 ${claim.owner} 上：一个 PR 只能属于一张票，不能同时挂到两张。`);
+				if (claim.reason === "bound") throw new Error(`这张票已经绑定了另一个变更请求（${(await db.ticket.findById(ticket.id))?.prUrl}），不能再挂第二个。`);
+				throw new Error("工单已结束");
+			}
+		} else if (!await db.ticketThread.link(ticket.id, thread.id, (/* @__PURE__ */ new Date()).toISOString())) return JSON.stringify({
 			linked: true,
 			existing: true
 		});
-		if (thread.kind === "pull" && thread.url && !ticket.prUrl) await db.ticket.save(ticket.id, { prUrl: thread.url });
 		await db.inbox.enqueue({
 			type: "project",
 			projectId: ticket.projectId,
@@ -4087,7 +4139,7 @@ const orchestrator = definePreset({
 		skillFilesystem,
 		timeContext,
 		toolBash,
-		toolExecutorPtc,
+		toolRegistryPtc,
 		toolFs,
 		toolFsSearch,
 		toolJobs,
@@ -4372,7 +4424,7 @@ const agents = {
 			skillFilesystem,
 			timeContext,
 			toolBash,
-			toolExecutorPtc,
+			toolRegistryPtc,
 			toolFs,
 			toolFsSearch,
 			toolJobs,
@@ -4384,6 +4436,472 @@ const agents = {
 		]
 	})
 };
+// src/ai/worker/legacy.ts
+/**
+* 0.0.25 及更早的 Worker 会话把 `worker` 记在会话头上；预设删掉后，官方恢复会话
+* 会在 `agent-preset/not-found` 上失败。这份旧组合只用于恢复旧会话，新 Worker
+* 仍按设置继承预设或跟随宿主默认，不会选中它。
+*/
+const legacyWorkerPreset = {
+	id: "worker",
+	plugins: [
+		agentInstructions,
+		compaction,
+		commandGoal,
+		delegation,
+		skillFilesystem,
+		timeContext,
+		toolBash,
+		toolRegistryPtc,
+		toolFs,
+		toolFsSearch,
+		toolJobs,
+		toolPresent,
+		toolPwsh,
+		toolSkill,
+		toolTodo,
+		toolWeb
+	]
+};
+// src/ai/presets.ts
+/**
+* 插件注册的全部预设：三个角色预设，以及只用于恢复 0.0.25 Worker 会话的兼容预设。
+* 兼容预设与角色预设一样注册，但客户端新会话选择器不会展示它。
+*/
+const presets = [...Object.values(agents).map((definition) => definition.preset), legacyWorkerPreset];
+// src/service/forge.evidence.ts
+/** 直接把命令交给 shell 的工具；程序模式下 `run_code` 里也可能直跑子进程，同样留证据。 */
+const SHELL_TOOLS = /* @__PURE__ */ new Set(["bash", "pwsh"]);
+const PROGRAM_TOOLS = /* @__PURE__ */ new Set(["run_code"]);
+const CREATE = /\b(?:glab(?:-\w+)?\s+mr\s+(?:create|new)|gh(?:-\w+)?\s+pr\s+(?:create|new))\b/;
+const PUSH = /\bgit(?:\s+(?:-[Cc]\s+\S+|--[\w-]+(?:=\S+)?))*\s+push\b/;
+const SPAWN_PUSH = /\b(?:execFile|execFileSync|spawn|spawnSync)\s*\(\s*['"`]git['"`]\s*,\s*\[[^\]]*?['"`]push['"`]/;
+const SPAWN_CREATE = /\b(?:execFile|execFileSync|spawn|spawnSync)\s*\(\s*['"`](?:gh(?:-\w+)?|glab(?:-\w+)?)['"`]\s*,\s*\[[^\]]*?['"`](?:pr|mr)['"`]\s*,\s*['"`](?:create|new)['"`]/;
+const TARGET = /^To (\S+)$/;
+const REF = /^ [ +*=] (\[[^\]]+\]|\S+) +\S+ -> (\S+)(?: \(.*\))?$/;
+const CHANGE_REQUEST_URL = /\bhttps?:\/\/[^\s"'<>]+?\/(?:merge_requests|pull)\/\d+(?![\w-])/g;
+/**
+* 读 `git push` 输出里被推上去的分支。每条引用行归属最近一条 `To <remote>`，
+* 被拒绝、被删除的引用和新标签不算 —— 它们不会开出变更请求。
+*/
+function pushedBranches(text) {
+	const pushed = [];
+	let remote;
+	for (const line of text.split(/\r?\n/)) {
+		const target = TARGET.exec(line);
+		if (target) {
+			remote = target[1];
+			continue;
+		}
+		const ref = REF.exec(line);
+		if (!remote || !ref) continue;
+		const [, summary = "", destination = ""] = ref;
+		if (summary === "[new tag]") continue;
+		const branch = destination.startsWith("refs/heads/") ? destination.slice(11) : destination;
+		if (branch.startsWith("refs/")) continue;
+		if (!pushed.some((entry) => entry.remote === remote && entry.branch === branch)) pushed.push({
+			remote,
+			branch
+		});
+	}
+	return pushed;
+}
+/** 取命令输出里的变更请求地址，保持首次出现的顺序。 */
+function changeRequestUrls(text) {
+	return [...new Set(text.match(CHANGE_REQUEST_URL) ?? [])];
+}
+/**
+* 从会话日志里取属于这个仓库的 GitHub 证据：`gh pr create` 打印的 PR 地址，
+* 以及推到这个仓库的分支。官方 forge-session 投影只认 `tool/call` 里的
+* `bash` / `pwsh`，Worker 在程序模式下用 `run_code` 调 shell 时它一条都看不到，
+* 所以 GitHub 与 GitLab 共用同一份 shell 证据。
+*
+* @param events - Worker 会话的完整事件。
+* @param repository - 项目仓库全名，小写 `owner/name`。
+*/
+function githubEvidence(events, repository) {
+	const evidence = shellEvidence(events);
+	const pushed = evidence.branches.flatMap((entry) => {
+		const remote = resource$1.of(entry.remote);
+		return remote === null ? [] : [{
+			entry,
+			remote
+		}];
+	});
+	return {
+		urls: evidence.urls.filter((url) => pullRepositoryOf(url) === repository),
+		branches: pushed.filter((item) => item.remote === repository).map((item) => item.entry),
+		forks: pushed.filter((item) => item.remote !== repository).map((item) => item.entry),
+		pushed: evidence.pushed
+	};
+}
+function pullRepositoryOf(url) {
+	try {
+		const target = resource$1.parse(url);
+		return target.kind === "pull" ? target.repository : null;
+	} catch {
+		return null;
+	}
+}
+/**
+* 从会话日志里取 Worker 自己留下的开单证据：`glab mr create` / `gh pr create`
+* 打印的地址，以及 `git push` 推上去的分支。只认工具调用本身成功的结果。
+*
+* 三种调用形态都要认，Worker 换模式时不能丢绑定：
+* - 标准模式：模型直接调 `pwsh` / `bash`，命令在 `tool/call` 里；
+* - 程序模式调用工具：模型在 `run_code` 里调 `tools.pwsh(...)`，命令在 `tool/ptc-dispatch` 里；
+* - 程序模式直跑子进程：模型在 `run_code` 里用 `execSync` / `spawn` 执行命令，
+*   命令只在 `run_code` 的代码文本里，结果在同一个 `tool/result` 里。
+*/
+function shellEvidence(events) {
+	const pending = /* @__PURE__ */ new Map();
+	const urls = [];
+	const branches = [];
+	let pushed = false;
+	for (const event of events) {
+		if (event.type === "turn/end") {
+			pending.clear();
+			continue;
+		}
+		const call = shellCall(event);
+		if (call) {
+			const creates = CREATE.test(call.command) || SPAWN_CREATE.test(call.command);
+			const pushes = PUSH.test(call.command) || SPAWN_PUSH.test(call.command);
+			if (!creates && !pushes) continue;
+			if (pushes) pushed = true;
+			const previous = pending.get(call.key);
+			pending.set(call.key, {
+				urls: creates || Boolean(previous?.urls),
+				pushes: pushes || Boolean(previous?.pushes)
+			});
+			continue;
+		}
+		if (event.type !== "tool/result") continue;
+		const { message } = event.data;
+		const evidence = pending.get(message.toolCallId);
+		if (!evidence) continue;
+		pending.delete(message.toolCallId);
+		if (message.isError === true) continue;
+		const text = message.content.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n");
+		if (evidence.urls) urls.push(...changeRequestUrls(text));
+		if (evidence.pushes) branches.push(...pushedBranches(text));
+	}
+	return {
+		urls: [...new Set(urls)],
+		branches: branches.filter((entry, index) => branches.findIndex((other) => other.remote === entry.remote && other.branch === entry.branch) === index),
+		pushed
+	};
+}
+/** 直接调用的 shell 工具、run_code 里代理调用的同一个工具、以及 run_code 里直跑的子进程都算一次 shell 调用。 */
+function shellCall(event) {
+	if (event.type === "tool/call") {
+		const program = PROGRAM_TOOLS.has(event.data.name);
+		if (!program && !SHELL_TOOLS.has(event.data.name)) return null;
+		const command = program ? codeOf(event.data.arguments) : commandOf(event.data.arguments);
+		return command === void 0 ? null : {
+			key: event.data.callId,
+			name: event.data.name,
+			command
+		};
+	}
+	if (event.type === "tool/ptc-dispatch") {
+		if (!SHELL_TOOLS.has(event.data.name)) return null;
+		const command = commandOf(event.data.arguments);
+		return command === void 0 ? null : {
+			key: event.data.rootCallId,
+			name: event.data.name,
+			command
+		};
+	}
+	return null;
+}
+function argumentsOf(raw) {
+	let parsed = raw;
+	if (typeof raw === "string") try {
+		parsed = JSON.parse(raw);
+	} catch {
+		return;
+	}
+	return typeof parsed === "object" && parsed !== null ? parsed : void 0;
+}
+function commandOf(raw) {
+	const command = argumentsOf(raw)?.command;
+	return typeof command === "string" ? command : void 0;
+}
+function codeOf(raw) {
+	const code = argumentsOf(raw)?.code;
+	return typeof code === "string" ? code : void 0;
+}
+// src/service/forge.ts
+/** 已经补挂过的票：同一个运行时里不重复读会话日志。 */
+const reconciled = /* @__PURE__ */ new Set();
+/** 确认过不是 Worker 的会话：主编排、项目编排的每条工具结果都查一次库没有意义。 */
+const outsiders = /* @__PURE__ */ new Set();
+const forge = defineService({
+	/**
+	* Worker 会话里出现开单证据时把变更请求挂到票上。
+	* 分支名是模型的自由发挥，不能当唯一依据；这里读的是会话自己的 shell 结果。
+	*/
+	async observe(source, event) {
+		if (event.type !== "tool/result" && event.type !== "turn/end") return;
+		if (outsiders.has(source.id)) return;
+		try {
+			const worker = await db.worker.findById(source.id);
+			if (!worker) {
+				outsiders.add(source.id);
+				return;
+			}
+			const ticket = await db.ticket.findById(worker.ticketId);
+			if (!ticket || ticket.prUrl || [
+				"done",
+				"completed",
+				"cancelled"
+			].includes(ticket.status)) return;
+			const project = await db.project.findById(ticket.projectId);
+			if (!project?.enabled) return;
+			reconciled.add(ticket.id);
+			const bound = await attach(ticket, await evidenceOf(source, project, ticket, worker.branch ?? null, event.type === "turn/end", true));
+			if (!bound.ok && bound.reason === "owned") getServerContext(server).logger.warn("supermesh: forge binding for %s refused: change request already owned by %s", ticket.id, bound.owner);
+		} catch (error) {
+			getServerContext(server).logger.warn("supermesh: forge binding failed for %s: %s", source.id, error instanceof Error ? error.message : String(error));
+		}
+	},
+	/** 补挂历史票：Worker 早就开过 PR，但当时没挂上。每个运行时每张票只补一次。 */
+	async reconcile() {
+		for (const ticket of await db.ticket.listOpen()) {
+			if (ticket.prUrl || reconciled.has(ticket.id)) continue;
+			if (ticket.status !== "idle" && ticket.status !== "review") continue;
+			reconciled.add(ticket.id);
+			const worker = (await db.worker.listByTicket(ticket.id)).at(-1);
+			const project = await db.project.findById(ticket.projectId);
+			if (!worker || !project?.enabled) continue;
+			const source = await session.instance(worker.id);
+			if (!source) continue;
+			try {
+				await attach(ticket, await evidenceOf(source, project, ticket, worker.branch ?? null, true, false));
+			} catch (error) {
+				getServerContext(server).logger.warn("supermesh: forge backfill failed for %s: %s", ticket.id, error instanceof Error ? error.message : String(error));
+			}
+		}
+	},
+	/**
+	* Worker 在 report 里带上的变更请求地址：会话证据链漏掉时靠它兜底挂票。
+	* 地址必须属于这张票的项目仓库，且这条变更请求还没被别的票认领，否则什么都不写。
+	*/
+	async bind(ticketId, url) {
+		const target = url.trim();
+		if (!target) return {
+			ok: false,
+			reason: "repository"
+		};
+		const ticket = await db.ticket.findById(ticketId);
+		if (!ticket || [
+			"done",
+			"completed",
+			"cancelled"
+		].includes(ticket.status)) return {
+			ok: false,
+			reason: "closed"
+		};
+		if (ticket.prUrl === target) return { ok: true };
+		const project = await db.project.findById(ticket.projectId);
+		if (!project?.enabled || !await changeRequestOf(ticket, project, target)) return {
+			ok: false,
+			reason: "repository"
+		};
+		return attach(ticket, [target]);
+	}
+});
+/**
+* 官方 forge 会话把 `gh pr view` / `edit` / `checkout` 选中的 PR 记成 `referenced`，
+* 那只是「看过」，不是这张票的活。只有 Worker 自己开出来的（`created`）
+* 和按自己推的分支反查到的（`discovered`）才构成归属，`tracked` 同理不算。
+*/
+function ownedChangeRequestUrls(entries, repository) {
+	return entries.filter((entry) => entry.origin === "created" || entry.origin === "discovered").map((entry) => entry.url).filter((url) => repository !== null && githubRepositoryOf(url) === repository);
+}
+/** 回合结束才回读整份会话日志；只有活着的会话才值得让官方按分支反查。 */
+async function evidenceOf(source, project, ticket, branch, settled, live) {
+	if (ticket.channelId === "github") return githubUrls(source, project, branch, settled, live);
+	if (ticket.channelId === "gitlab" && settled) return gitlabUrls(source, project, branch);
+	return [];
+}
+/**
+* GitHub 走官方 forge-session：绑定来自会话自己的 `gh pr create`、`gh pr view` 等
+* 命令结果，以及推送后按分支反查到的打开状态 PR。官方投影只认 `tool/call` 里的
+* `bash` / `pwsh`，Worker 在程序模式下用 `run_code` 调 shell 时它看不到，
+* 所以再叠一份会话自己的 shell 证据；官方绑定在前，仍是权威来源。
+*/
+async function githubUrls(source, project, branch, settled, live) {
+	const service = getServerContext(server).forgeSession;
+	const repository = project.remoteUrl ? resource$1.of(project.remoteUrl) : null;
+	const evidence = settled && repository ? githubEvidence((await session.history(source.id)).events, repository) : {
+		urls: [],
+		branches: [],
+		forks: [],
+		pushed: false
+	};
+	if (live && service) {
+		for (const entry of evidence.branches) await service.discoverBranch(source, entry.remote, entry.branch);
+		if (evidence.pushed && branch && project.remoteUrl) await service.discoverBranch(source, project.remoteUrl, branch);
+	}
+	const official = service && repository ? ownedChangeRequestUrls(service.changeRequests(source), repository) : [];
+	const urls = [.../* @__PURE__ */ new Set([...official, ...evidence.urls])];
+	if (urls.length || !repository) return urls;
+	for (const entry of [...evidence.branches, ...evidence.forks]) {
+		const head = resource$1.of(entry.remote);
+		if (!head) continue;
+		for (const url of await openPullRequests(repository, head.split("/")[0], entry.branch).catch(() => [])) if (!urls.includes(url)) urls.push(url);
+	}
+	if (evidence.pushed && branch) {
+		for (const url of await openPullRequestsByHead(repository, branch).catch(() => [])) if (!urls.includes(url)) urls.push(url);
+	}
+	return urls;
+}
+/** 按 head 分支查这个仓库里打开的 PR：push 之后没走 create 命令时，绑定只能靠这一步。 */
+async function openPullRequests(repository, owner, branch) {
+	const rows = await github.pages(`repos/${repository}/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`);
+	const urls = [];
+	for (const row of rows) {
+		if (text(row.state) !== "open" || text(record(row.head).ref) !== branch) continue;
+		const url = text(row.html_url);
+		if (githubRepositoryOf(url) === repository && !urls.includes(url)) urls.push(url);
+	}
+	return urls;
+}
+/** head 的 owner 未知时（fork PR、直 spawn 的 push）只能列打开的 PR，再按 head 分支匹配。 */
+async function openPullRequestsByHead(repository, branch) {
+	const rows = await github.pages(`repos/${repository}/pulls?state=open`);
+	const urls = [];
+	for (const row of rows) {
+		if (text(row.state) !== "open" || text(record(row.head).ref) !== branch) continue;
+		const url = text(row.html_url);
+		if (githubRepositoryOf(url) === repository && !urls.includes(url)) urls.push(url);
+	}
+	return urls;
+}
+function githubRepositoryOf(url) {
+	try {
+		const target = resource$1.parse(url);
+		return target.kind === "pull" ? target.repository : null;
+	} catch {
+		return null;
+	}
+}
+/**
+* GitLab 没有官方 provider，按同一套证据自己做：`glab mr create` 打印的地址，
+* 以及 `git push` 之后按源分支反查到的打开状态 MR。
+*/
+async function gitlabUrls(source, project, branch) {
+	const site = await gitlab.site();
+	const scope = await gitlab.scopeOf(project).catch(() => null);
+	if (!scope) return [];
+	const { events } = await session.history(source.id);
+	const evidence = shellEvidence(events);
+	const urls = evidence.urls.filter((url) => gitlabScopeOf(url, site) === scope);
+	const branches = new Set(evidence.branches.map((entry) => entry.branch));
+	if (evidence.pushed && branch) branches.add(branch);
+	for (const name of branches) for (const url of await openMergeRequests(site, scope, name)) if (!urls.includes(url)) urls.push(url);
+	return urls;
+}
+function gitlabScopeOf(url, site) {
+	try {
+		const target = resource.parse(url, site);
+		return target.kind === "pull" ? resource.source(target) : null;
+	} catch {
+		return null;
+	}
+}
+async function openMergeRequests(site, scope, branch) {
+	const repository = scope.slice(site.length + 1);
+	if (!repository) return [];
+	const { rows } = await gitlab.pages(site, `projects/${encodeURIComponent(repository)}/merge_requests?state=opened&source_branch=${encodeURIComponent(branch)}`);
+	const urls = [];
+	for (const row of rows) {
+		if (row.state !== "opened" || row.source_branch !== branch || typeof row.web_url !== "string") continue;
+		if (gitlabScopeOf(row.web_url, site) === scope) urls.push(row.web_url);
+	}
+	return urls;
+}
+/** report 兜底来的地址同样要过两道校验：属于这张票的项目仓库，且还没被别的票认领。 */
+async function changeRequestOf(ticket, project, url) {
+	if (ticket.channelId === "github") {
+		const repository = project.remoteUrl ? resource$1.of(project.remoteUrl) : null;
+		return repository !== null && githubRepositoryOf(url) === repository;
+	}
+	if (ticket.channelId === "gitlab") {
+		const scope = await gitlab.scopeOf(project).catch(() => null);
+		return scope !== null && gitlabScopeOf(url, await gitlab.site()) === scope;
+	}
+	return false;
+}
+/** 挂票并订阅 PR 话题：采集只轮询有票订阅的 PR，不建这条链接就永远等不到状态与结单。 */
+async function attach(ticket, urls) {
+	let refusal = {
+		ok: false,
+		reason: "repository"
+	};
+	for (const url of urls) {
+		const current = await db.ticket.findById(ticket.id);
+		if (!current) return {
+			ok: false,
+			reason: "closed"
+		};
+		if (current.prUrl) return current.prUrl === url ? { ok: true } : {
+			ok: false,
+			reason: "bound"
+		};
+		const threadId = await ensureThread(current, url);
+		if (!threadId) continue;
+		const claim = await db.ticket.claimPullRequest(current.id, threadId, url, now());
+		if (claim.ok) return claim;
+		refusal = claim;
+	}
+	return refusal;
+}
+async function ensureThread(ticket, url) {
+	if (ticket.channelId === "github") {
+		const target = resource$1.parse(url);
+		const refId = `${target.repository}:${target.number}`;
+		const existing = await db.thread.findByRef("github", refId);
+		if (existing) return existing.id;
+		const at = now();
+		return (await db.thread.record({
+			id: `github:${refId}`,
+			channelId: "github",
+			refId,
+			kind: "pull",
+			title: `PR #${target.number}`,
+			url: `https://github.com/${target.repository}/pull/${target.number}`,
+			createdAt: at,
+			updatedAt: at,
+			projectId: ticket.projectId,
+			triage: "claimed",
+			triagedAt: at
+		})).id;
+	}
+	if (ticket.channelId === "gitlab") {
+		const target = resource.parse(url, await gitlab.site());
+		const refId = `${resource.source(target)}:${target.kind}:${target.number}`;
+		const existing = await db.thread.findByRef("gitlab", refId);
+		if (existing) return existing.id;
+		const at = now();
+		return (await db.thread.record({
+			id: `gitlab:${refId}`,
+			channelId: "gitlab",
+			refId,
+			kind: "pull",
+			title: `MR !${target.number}`,
+			url: resource.url(target),
+			createdAt: at,
+			updatedAt: at,
+			projectId: ticket.projectId,
+			triage: "claimed",
+			triagedAt: at
+		})).id;
+	}
+	return null;
+}
 // src/ai/worker/tools/index.ts
 const report = defineTool({
 	name: "report",
@@ -4404,6 +4922,10 @@ const report = defineTool({
 			type: "string",
 			required: true,
 			description: "一句话摘要，短。给机器和面板看，详细解释写正文。"
+		},
+		changeRequest: {
+			type: "string",
+			description: "变更请求的真实 Web 地址（GitHub PR / GitLab MR）。开完或接手 PR/MR 后带上，插件据此把票挂到变更请求上；不要编造。"
 		}
 	},
 	output: {
@@ -4422,6 +4944,19 @@ const report = defineTool({
 		if (identity.role !== "worker" || !identity.workerId || !identity.ticketId) throw new Error("仅 Worker 可调用");
 		const worker = await db.worker.findById(identity.workerId);
 		if (!worker || worker.status === "ended") throw new Error("Worker 已结束");
+		if (args.changeRequest !== void 0) {
+			const bound = await forge.bind(identity.ticketId, args.changeRequest);
+			if (!bound.ok) {
+				const ticket = await db.ticket.findById(identity.ticketId);
+				if (!ticket || [
+					"done",
+					"completed",
+					"cancelled"
+				].includes(ticket.status)) throw new Error("工单已结束");
+				if (bound.reason === "owned") throw new Error(`这个变更请求已经绑定在 ${bound.owner} 上：一个 PR 只能属于一张票，不能同时挂到两张。`);
+				throw new Error("changeRequest 不是这个项目仓库的 PR/MR 地址");
+			}
+		}
 		await db.worker.reportProgress(worker.id, args.state, args.summary);
 		return JSON.stringify({
 			recorded: true,
@@ -4504,340 +5039,6 @@ async function handleAgentCreated(ctx, agent) {
 		if (status === "idle") inbox.notify(agent).catch((error) => ctx.logger.error(error));
 	}), "supermesh:mailbox-notice");
 	await inbox.notify(agent);
-}
-// src/service/forge.evidence.ts
-/** 只有这两个工具会把命令交给 shell，证据也只从它们的调用与结果里取。 */
-const SHELL_TOOLS = /* @__PURE__ */ new Set(["bash", "pwsh"]);
-const CREATE = /\b(?:glab(?:-\w+)?\s+mr\s+(?:create|new)|gh(?:-\w+)?\s+pr\s+(?:create|new))\b/;
-const PUSH = /\bgit(?:\s+(?:-[Cc]\s+\S+|--[\w-]+(?:=\S+)?))*\s+push\b/;
-const TARGET = /^To (\S+)$/;
-const REF = /^ [ +*=] (\[[^\]]+\]|\S+) +\S+ -> (\S+)(?: \(.*\))?$/;
-const CHANGE_REQUEST_URL = /\bhttps?:\/\/[^\s"'<>]+?\/(?:merge_requests|pull)\/\d+(?![\w-])/g;
-/**
-* 读 `git push` 输出里被推上去的分支。每条引用行归属最近一条 `To <remote>`，
-* 被拒绝、被删除的引用和新标签不算 —— 它们不会开出变更请求。
-*/
-function pushedBranches(text) {
-	const pushed = [];
-	let remote;
-	for (const line of text.split(/\r?\n/)) {
-		const target = TARGET.exec(line);
-		if (target) {
-			remote = target[1];
-			continue;
-		}
-		const ref = REF.exec(line);
-		if (!remote || !ref) continue;
-		const [, summary = "", destination = ""] = ref;
-		if (summary === "[new tag]") continue;
-		const branch = destination.startsWith("refs/heads/") ? destination.slice(11) : destination;
-		if (branch.startsWith("refs/")) continue;
-		if (!pushed.some((entry) => entry.remote === remote && entry.branch === branch)) pushed.push({
-			remote,
-			branch
-		});
-	}
-	return pushed;
-}
-/** 取命令输出里的变更请求地址，保持首次出现的顺序。 */
-function changeRequestUrls(text) {
-	return [...new Set(text.match(CHANGE_REQUEST_URL) ?? [])];
-}
-/**
-* 从会话日志里取属于这个仓库的 GitHub 证据：`gh pr create` 打印的 PR 地址，
-* 以及推到这个仓库的分支。官方 forge-session 投影只认 `tool/call` 里的
-* `bash` / `pwsh`，Worker 在程序模式下用 `run_code` 调 shell 时它一条都看不到，
-* 所以 GitHub 与 GitLab 共用同一份 shell 证据。
-*
-* @param events - Worker 会话的完整事件。
-* @param repository - 项目仓库全名，小写 `owner/name`。
-*/
-function githubEvidence(events, repository) {
-	const evidence = shellEvidence(events);
-	const pushed = evidence.branches.flatMap((entry) => {
-		const remote = resource$1.of(entry.remote);
-		return remote === null ? [] : [{
-			entry,
-			remote
-		}];
-	});
-	return {
-		urls: evidence.urls.filter((url) => pullRepositoryOf(url) === repository),
-		branches: pushed.filter((item) => item.remote === repository).map((item) => item.entry),
-		forks: pushed.filter((item) => item.remote !== repository).map((item) => item.entry)
-	};
-}
-function pullRepositoryOf(url) {
-	try {
-		const target = resource$1.parse(url);
-		return target.kind === "pull" ? target.repository : null;
-	} catch {
-		return null;
-	}
-}
-/**
-* 从会话日志里取 Worker 自己留下的开单证据：`glab mr create` / `gh pr create`
-* 打印的地址，以及 `git push` 推上去的分支。只认工具调用本身成功的结果。
-*
-* 两种调用形态都要认，Worker 换模式时不能丢绑定：
-* - 标准模式：模型直接调 `pwsh` / `bash`，命令在 `tool/call` 里；
-* - 程序模式：模型在 `run_code` 里调 `tools.pwsh(...)`，命令在 `tool/ptc-dispatch` 里。
-*/
-function shellEvidence(events) {
-	const pending = /* @__PURE__ */ new Map();
-	const urls = [];
-	const branches = [];
-	for (const event of events) {
-		if (event.type === "turn/end") {
-			pending.clear();
-			continue;
-		}
-		const call = shellCall(event);
-		if (call) {
-			if (!SHELL_TOOLS.has(call.name)) continue;
-			const creates = CREATE.test(call.command);
-			const pushes = PUSH.test(call.command);
-			if (!creates && !pushes) continue;
-			const previous = pending.get(call.key);
-			pending.set(call.key, {
-				urls: creates || Boolean(previous?.urls),
-				pushes: pushes || Boolean(previous?.pushes)
-			});
-			continue;
-		}
-		if (event.type !== "tool/result") continue;
-		const { message } = event.data;
-		const evidence = pending.get(message.toolCallId);
-		if (!evidence) continue;
-		pending.delete(message.toolCallId);
-		if (message.isError === true) continue;
-		const text = message.content.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n");
-		if (evidence.urls) urls.push(...changeRequestUrls(text));
-		if (evidence.pushes) branches.push(...pushedBranches(text));
-	}
-	return {
-		urls: [...new Set(urls)],
-		branches: branches.filter((entry, index) => branches.findIndex((other) => other.remote === entry.remote && other.branch === entry.branch) === index)
-	};
-}
-/** 直接调用的 shell 工具（标准模式）与 run_code 里程序化调用的同一个工具（程序模式）都算一次 shell 调用。 */
-function shellCall(event) {
-	if (event.type === "tool/call") {
-		const command = commandOf(event.data.arguments);
-		return command === void 0 ? null : {
-			key: event.data.callId,
-			name: event.data.name,
-			command
-		};
-	}
-	if (event.type === "tool/ptc-dispatch") {
-		const command = commandOf(event.data.arguments);
-		return command === void 0 ? null : {
-			key: event.data.rootCallId,
-			name: event.data.name,
-			command
-		};
-	}
-	return null;
-}
-function commandOf(raw) {
-	let parsed = raw;
-	if (typeof raw === "string") try {
-		parsed = JSON.parse(raw);
-	} catch {
-		return;
-	}
-	if (typeof parsed !== "object" || parsed === null) return void 0;
-	const command = parsed.command;
-	return typeof command === "string" ? command : void 0;
-}
-// src/service/forge.ts
-/** 已经补挂过的票：同一个运行时里不重复读会话日志。 */
-const reconciled = /* @__PURE__ */ new Set();
-/** 确认过不是 Worker 的会话：主编排、项目编排的每条工具结果都查一次库没有意义。 */
-const outsiders = /* @__PURE__ */ new Set();
-const forge = defineService({
-	/**
-	* Worker 会话里出现开单证据时把变更请求挂到票上。
-	* 分支名是模型的自由发挥，不能当唯一依据；这里读的是会话自己的 shell 结果。
-	*/
-	async observe(source, event) {
-		if (event.type !== "tool/result" && event.type !== "turn/end") return;
-		if (outsiders.has(source.id)) return;
-		try {
-			const worker = await db.worker.findById(source.id);
-			if (!worker) {
-				outsiders.add(source.id);
-				return;
-			}
-			const ticket = await db.ticket.findById(worker.ticketId);
-			if (!ticket || ticket.prUrl || [
-				"done",
-				"completed",
-				"cancelled"
-			].includes(ticket.status)) return;
-			const project = await db.project.findById(ticket.projectId);
-			if (!project?.enabled) return;
-			reconciled.add(ticket.id);
-			await attach(ticket, await evidenceOf(source, project, ticket, event.type === "turn/end", true));
-		} catch (error) {
-			getServerContext(server).logger.warn("supermesh: forge binding failed for %s: %s", source.id, error instanceof Error ? error.message : String(error));
-		}
-	},
-	/** 补挂历史票：Worker 早就开过 PR，但当时没挂上。每个运行时每张票只补一次。 */
-	async reconcile() {
-		for (const ticket of await db.ticket.listOpen()) {
-			if (ticket.prUrl || reconciled.has(ticket.id)) continue;
-			if (ticket.status !== "idle" && ticket.status !== "review") continue;
-			reconciled.add(ticket.id);
-			const worker = (await db.worker.listByTicket(ticket.id)).at(-1);
-			const project = await db.project.findById(ticket.projectId);
-			if (!worker || !project?.enabled) continue;
-			const source = await session.instance(worker.id);
-			if (!source) continue;
-			try {
-				await attach(ticket, await evidenceOf(source, project, ticket, true, false));
-			} catch (error) {
-				getServerContext(server).logger.warn("supermesh: forge backfill failed for %s: %s", ticket.id, error instanceof Error ? error.message : String(error));
-			}
-		}
-	}
-});
-/** 回合结束才回读整份会话日志；只有活着的会话才值得让官方按分支反查。 */
-async function evidenceOf(source, project, ticket, settled, live) {
-	if (ticket.channelId === "github") return githubUrls(source, project, settled, live);
-	if (ticket.channelId === "gitlab" && settled) return gitlabUrls(source, project);
-	return [];
-}
-/**
-* GitHub 走官方 forge-session：绑定来自会话自己的 `gh pr create`、`gh pr view` 等
-* 命令结果，以及推送后按分支反查到的打开状态 PR。官方投影只认 `tool/call` 里的
-* `bash` / `pwsh`，Worker 在程序模式下用 `run_code` 调 shell 时它看不到，
-* 所以再叠一份会话自己的 shell 证据；官方绑定在前，仍是权威来源。
-*/
-async function githubUrls(source, project, settled, live) {
-	const service = getServerContext(server).forgeSession;
-	const repository = project.remoteUrl ? resource$1.of(project.remoteUrl) : null;
-	const evidence = settled && repository ? githubEvidence((await session.history(source.id)).events, repository) : {
-		urls: [],
-		branches: [],
-		forks: []
-	};
-	if (live && service) for (const entry of evidence.branches) await service.discoverBranch(source, entry.remote, entry.branch);
-	const official = service ? service.changeRequests(source).map((entry) => entry.url).filter((url) => githubRepositoryOf(url) === repository) : [];
-	const urls = [.../* @__PURE__ */ new Set([...official, ...evidence.urls])];
-	if (urls.length || !repository) return urls;
-	for (const entry of [...evidence.branches, ...evidence.forks]) {
-		const head = resource$1.of(entry.remote);
-		if (!head) continue;
-		for (const url of await openPullRequests(repository, head.split("/")[0], entry.branch).catch(() => [])) if (!urls.includes(url)) urls.push(url);
-	}
-	return urls;
-}
-/** 按 head 分支查这个仓库里打开的 PR：push 之后没走 create 命令时，绑定只能靠这一步。 */
-async function openPullRequests(repository, owner, branch) {
-	const rows = await github.pages(`repos/${repository}/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`);
-	const urls = [];
-	for (const row of rows) {
-		if (text(row.state) !== "open" || text(record(row.head).ref) !== branch) continue;
-		const url = text(row.html_url);
-		if (githubRepositoryOf(url) === repository && !urls.includes(url)) urls.push(url);
-	}
-	return urls;
-}
-function githubRepositoryOf(url) {
-	try {
-		return resource$1.parse(url).repository;
-	} catch {
-		return null;
-	}
-}
-/**
-* GitLab 没有官方 provider，按同一套证据自己做：`glab mr create` 打印的地址，
-* 以及 `git push` 之后按源分支反查到的打开状态 MR。
-*/
-async function gitlabUrls(source, project) {
-	const site = await gitlab.site();
-	const scope = await gitlab.scopeOf(project).catch(() => null);
-	if (!scope) return [];
-	const { events } = await session.history(source.id);
-	const evidence = shellEvidence(events);
-	const urls = evidence.urls.filter((url) => gitlabScopeOf(url, site) === scope);
-	const branches = new Set(evidence.branches.map((entry) => entry.branch));
-	for (const name of branches) for (const url of await openMergeRequests(site, scope, name)) if (!urls.includes(url)) urls.push(url);
-	return urls;
-}
-function gitlabScopeOf(url, site) {
-	try {
-		return resource.source(resource.parse(url, site));
-	} catch {
-		return null;
-	}
-}
-async function openMergeRequests(site, scope, branch) {
-	const repository = scope.slice(site.length + 1);
-	if (!repository) return [];
-	const { rows } = await gitlab.pages(site, `projects/${encodeURIComponent(repository)}/merge_requests?state=opened&source_branch=${encodeURIComponent(branch)}`);
-	const urls = [];
-	for (const row of rows) {
-		if (row.state !== "opened" || row.source_branch !== branch || typeof row.web_url !== "string") continue;
-		if (gitlabScopeOf(row.web_url, site) === scope) urls.push(row.web_url);
-	}
-	return urls;
-}
-/** 挂票并订阅 PR 话题：采集只轮询有票订阅的 PR，不建这条链接就永远等不到状态与结单。 */
-async function attach(ticket, urls) {
-	for (const url of urls) {
-		const current = await db.ticket.findById(ticket.id);
-		if (!current || current.prUrl) return;
-		const threadId = await ensureThread(current, url);
-		if (!threadId) continue;
-		await db.ticketThread.link(current.id, threadId, now());
-		await db.ticket.save(current.id, { prUrl: url });
-	}
-}
-async function ensureThread(ticket, url) {
-	if (ticket.channelId === "github") {
-		const target = resource$1.parse(url);
-		const refId = `${target.repository}:${target.number}`;
-		const existing = await db.thread.findByRef("github", refId);
-		if (existing) return existing.id;
-		const at = now();
-		return (await db.thread.record({
-			id: `github:${refId}`,
-			channelId: "github",
-			refId,
-			kind: "pull",
-			title: `PR #${target.number}`,
-			url: `https://github.com/${target.repository}/pull/${target.number}`,
-			createdAt: at,
-			updatedAt: at,
-			projectId: ticket.projectId,
-			triage: "claimed",
-			triagedAt: at
-		})).id;
-	}
-	if (ticket.channelId === "gitlab") {
-		const target = resource.parse(url, await gitlab.site());
-		const refId = `${resource.source(target)}:${target.kind}:${target.number}`;
-		const existing = await db.thread.findByRef("gitlab", refId);
-		if (existing) return existing.id;
-		const at = now();
-		return (await db.thread.record({
-			id: `gitlab:${refId}`,
-			channelId: "gitlab",
-			refId,
-			kind: "pull",
-			title: `MR !${target.number}`,
-			url: resource.url(target),
-			createdAt: at,
-			updatedAt: at,
-			projectId: ticket.projectId,
-			triage: "claimed",
-			triagedAt: at
-		})).id;
-	}
-	return null;
 }
 // src/events/session-event.ts
 async function handleSessionEvent(source, event) {
@@ -5298,15 +5499,16 @@ const inject = [
 	"sessionQuery",
 	"credentials",
 	"connection",
+	"connection.authentication",
 	"webServer",
 	"worktrees",
 	"forgeSession"
 ];
 async function apply(ctx) {
 	await ctx.effect(async function* () {
-		for (const definition of Object.values(agents)) {
-			yield await ctx.agentPresets.register(definition.preset);
-			yield session.register(definition.preset.id);
+		for (const preset of presets) {
+			yield await ctx.agentPresets.register(preset);
+			yield session.register(preset.id);
 		}
 	}, "supermesh:presets");
 	ctx.on("agent/created", ({ agent }) => handleAgentCreated(ctx, agent));

@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "deps": {
+    "@tanstack/react-query": {
+      "version": "5.107.1",
+      "major": 5,
+      "minor": 107,
+      "file": "client.tanstack-react-query.5.107.1.cccbe439.js"
+    },
+    "react-compiler-runtime": {
+      "version": "1.0.0",
+      "major": 1,
+      "minor": 0,
+      "file": "client.react-compiler-runtime.1.0.0.19217338.js"
+    },
+    "recharts": {
+      "version": "3.10.1",
+      "major": 3,
+      "minor": 10,
+      "file": "client.recharts.3.10.1.cd7ef86a.js"
+    }
+  }
+}
