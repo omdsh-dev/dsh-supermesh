@@ -1,21 +1,6 @@
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-tool-registry-ptc/types'
 import { resource as githubResource } from '@/channel/github/service/resource'
-
-declare module '@deepseek-ai/dsh-session' {
-  interface SessionEventMap {
-    /**
-     * 程序化工具调用：Worker 在 run_code 里调 `tools.pwsh({ command })` 时，
-     * 命令只出现在这个事件里，结果仍以 rootCallId 对应的 `tool/result` 落库。
-     */
-    'tool/ptc-dispatch': {
-      rootCallId: string
-      parentCallId?: string
-      subCallId?: string
-      name: string
-      arguments: unknown
-    }
-  }
-}
 
 /** 直接把命令交给 shell 的工具；程序模式下 `run_code` 里也可能直跑子进程，同样留证据。 */
 const SHELL_TOOLS = new Set(['bash', 'pwsh'])

@@ -1,6 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { } from '@deepseek-ai/dsh-agent-preset-registry'
 import type { } from '@deepseek-ai/dsh-api-session-controller'
+import type { } from '@deepseek-ai/dsh-api-settings-controller'
+import type { } from '@deepseek-ai/dsh-api-workspace-files'
 import type { } from '@deepseek-ai/dsh-client-connection'
 import type { } from '@deepseek-ai/dsh-credentials'
 import type { } from '@deepseek-ai/dsh-session'
@@ -16,7 +18,7 @@ import { runtime } from '@/service/runtime'
 import { session } from '@/service/session'
 import { skill } from '@/service/skill'
 
-export const inject = ['agents', 'agentPresets', 'sessionController', 'workspaceRegistry', 'sessionQuery', 'credentials', 'connection', 'webServer', 'worktrees', 'forgeSession']
+export const inject = ['agents', 'agentPresets', 'sessionController', 'workspaceRegistry', 'sessionQuery', 'credentials', 'connection', 'connection.authentication', 'modelController', 'webServer', 'worktrees', 'forgeSession']
 
 export async function apply(ctx: Context): Promise<void> {
   await ctx.effect(async function* () {

@@ -5,5 +5,5 @@ import { server } from '@/server/index'
 
 export default defineHandler(async () => {
   const ctx = getServerContext<Context>(server)
-  return ctx.sessionController.modelCatalog()
+  return ctx.modelController.catalog()
 })

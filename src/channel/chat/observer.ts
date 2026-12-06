@@ -342,8 +342,8 @@ async function resolveObserverRoute(
     }
   }
 
-  const sessionCtrl = ctx.get('sessionController') as Context['sessionController'] | undefined
-  const catalog = await sessionCtrl?.modelCatalog()
+  const modelCtrl = ctx.get('modelController') as Context['modelController'] | undefined
+  const catalog = await modelCtrl?.catalog()
   if (catalog?.default?.provider && catalog.default.model) {
     return {
       provider: catalog.default.provider,

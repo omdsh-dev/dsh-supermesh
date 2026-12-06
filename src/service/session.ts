@@ -8,7 +8,10 @@ import type {} from '@deepseek-ai/dsh-workspace'
 import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { basename } from 'node:path'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { agentPresetProjectionDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
+import { checkSessionLog, SessionId } from '@deepseek-ai/dsh-session'
+import { ArraySessionData, ReadonlyArraySessionData } from '@deepseek-ai/dsh-session-data'
+import { Session } from '@deepseek-ai/dsh-session-store'
 import { realpathNormalize } from '@deepseek-ai/dsh-workspace'
 import { getServerContext } from 'dsh-h3/utils'
 import { DSH_PLUGIN_HOME, DSH_WORKSPACE_HOME } from '@/config/paths'
@@ -120,7 +123,8 @@ export const session = defineService({
         try {
           const snapshot = await ctx.sessionQuery.readSession(sid)
           header = snapshot.session
-          preset = ctx.agentPresets.presetForSession(Session.create(sid, snapshot.events, snapshot.session))
+          const data = new ReadonlyArraySessionData(checkSessionLog(sid, snapshot.session, snapshot.events, snapshot.inheritedEventCount, 'snapshot'))
+          preset = data.evaluateState(agentPresetProjectionDefinition)
           persistedMetaCache.set(id, { header, preset, expiresAt: Date.now() + PERSISTED_META_TTL_MS })
         }
         catch (error) {
@@ -164,7 +168,8 @@ export const session = defineService({
       return null
     try {
       const snapshot = await ctx.sessionQuery.readSession(sid)
-      return Session.create(sid, snapshot.events, snapshot.session)
+      const data = new ArraySessionData(checkSessionLog(sid, snapshot.session, snapshot.events, snapshot.inheritedEventCount, 'snapshot'))
+      return Session.fromData(data, { mode: 'restore' })
     }
     catch {
       return null

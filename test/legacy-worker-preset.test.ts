@@ -20,7 +20,7 @@ describe('旧 Worker 会话的兼容预设', () => {
       'skill-filesystem',
       'time-context',
       'tool-bash',
-      'tool-executor-ptc',
+      'tool-registry-ptc',
       'tool-fs',
       'tool-fs-search',
       'tool-jobs',

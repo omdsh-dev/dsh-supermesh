@@ -57,10 +57,10 @@ export const project = defineService({
     const current = await db.project.findById(id)
     if (!current)
       throw new Error('project_not_found')
-    const ctx = getServerContext<Context>(server)
-    if (!ctx.sessionController.canOpenWorkspacePath())
+    const desktop = getServerContext<Context>(server).get('desktopFiles')
+    if (!desktop?.canOpen())
       throw new Error('native_open_unavailable')
-    return ctx.sessionController.openWorkspacePath({ path: current.directory }, signal)
+    return desktop.open({ path: current.directory }, signal)
   },
   sync(): Promise<Selectable<DB['project']>[]> {
     if (stopped)
