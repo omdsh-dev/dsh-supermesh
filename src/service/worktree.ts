@@ -1,8 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { execFile } from 'node:child_process'
-import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm } from 'node:fs/promises'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
 import { getServerContext } from 'dsh-h3/utils'
@@ -21,16 +21,31 @@ declare module '@deepseek-ai/cordis' {
 }
 
 const execute = promisify(execFile)
+const createQueues = new Map<string, Promise<void>>()
+const TRANSIENT_MAX_ATTEMPTS = 3
+const TRANSIENT_BACKOFF_MS = [150, 400]
+const TRANSIENT_ERROR_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'EMFILE', 'ENFILE', 'EAGAIN'])
+const TRANSIENT_ERROR_PATTERNS = [
+  /permission denied/i,
+  /cannot lock ref/i,
+  /sharing violation/i,
+  /used by another process/i,
+  /access is denied/i,
+  /resource temporarily unavailable/i,
+  /unable to create .*\.lock/i,
+  /\b(?:eperm|ebusy|eacces)\b/i,
+]
 let controller = new AbortController()
 
 export const worktree = defineService({
   start(): () => Promise<void> {
-    if (singlet.busy())
+    if (singlet.busy() || createQueues.size)
       throw new Error('worktree_busy')
     controller = new AbortController()
     return async () => {
       controller.abort(new Error('worktree_stopped'))
-      await Promise.allSettled([singlet.drain()])
+      while (singlet.busy() || createQueues.size)
+        await Promise.allSettled([singlet.drain(), ...createQueues.values()])
     }
   },
   peek: singlet(
@@ -108,21 +123,56 @@ export const worktree = defineService({
     const ctx = getServerContext<Context>(server)
     if (!ctx.worktrees)
       throw new Error('worktrees_unavailable')
-    let failure: unknown
-    // 同名分支会撞车：官方对已存在的分支直接报错，换个后缀再试。
-    for (let attempt = 1; attempt <= 5; attempt++) {
-      const name = attempt === 1 ? branch : `${branch}-${attempt}`
-      try {
-        const created = await ctx.worktrees.create(agent, { name, from: 'HEAD' })
-        return { branch: created.branch, worktree: created.path, baseCommit: created.baseCommit, repositoryRoot: created.repositoryRoot }
+    const key = await repositoryKey(agent)
+    return serializeCreate(key, async () => {
+      controller.signal.throwIfAborted()
+      const context = await repositoryContext(agent)
+      let conflict: unknown
+      // 同名分支会撞车：官方对已存在的分支直接报错，换个后缀再试。
+      for (let suffix = 1; suffix <= 5; suffix++) {
+        const name = suffix === 1 ? branch : `${branch}-${suffix}`
+        const branchExistedBefore = context.repoRoot ? await refExists(context.repoRoot, name) : false
+        const defaultPath = context.repoRoot ? join(context.repoRoot, '.agents', 'worktrees', ...name.split('/')) : undefined
+        const defaultPathExistedBefore = defaultPath ? await pathExists(defaultPath) : false
+        const worktreeEntriesBefore = context.gitCommonDir
+          ? await snapshotWorktreeAdmins(join(context.gitCommonDir, 'worktrees'))
+          : { known: false, entries: new Set<string>() }
+        for (let attempt = 1; attempt <= TRANSIENT_MAX_ATTEMPTS; attempt++) {
+          controller.signal.throwIfAborted()
+          try {
+            const created = await ctx.worktrees.create(agent, { name, from: 'HEAD' }, controller.signal)
+            return { branch: created.branch, worktree: created.path, baseCommit: created.baseCommit, repositoryRoot: created.repositoryRoot }
+          }
+          catch (error) {
+            if (controller.signal.aborted)
+              throw createFailure(name, error, attempt, context.repoRoot)
+            if (isTransientCreateError(error)) {
+              if (attempt < TRANSIENT_MAX_ATTEMPTS)
+                await delay(TRANSIENT_BACKOFF_MS[attempt - 1] ?? TRANSIENT_BACKOFF_MS.at(-1)!, controller.signal)
+              await cleanupFailedAttempt({
+                repoRoot: context.repoRoot,
+                gitCommonDir: context.gitCommonDir,
+                branch: name,
+                error,
+                branchExistedBefore,
+                defaultPath,
+                defaultPathExistedBefore,
+                worktreeEntriesBefore,
+              })
+              if (attempt < TRANSIENT_MAX_ATTEMPTS)
+                continue
+              throw createFailure(name, error, attempt, context.repoRoot)
+            }
+            if (isAlreadyExistsError(error)) {
+              conflict = error
+              break
+            }
+            throw createFailure(name, error, attempt, context.repoRoot)
+          }
+        }
       }
-      catch (error) {
-        if (!(error instanceof Error) || !error.message.includes('already exists'))
-          throw createFailure(name, error)
-        failure = error
-      }
-    }
-    throw createFailure(branch, failure ?? new Error('worktree_branch_conflict'))
+      throw createFailure(branch, conflict ?? new Error('worktree_branch_conflict'), 1, context.repoRoot)
+    })
   },
   verify: singlet(
     (_directory, target) => `worktree:verify:${resolve(target)}`,
@@ -142,8 +192,236 @@ export const worktree = defineService({
   ),
 })
 
-function createFailure(branch: string, error: unknown): Error {
-  return new Error(`worktree.create(${branch}, from HEAD) failed: ${error instanceof Error ? error.message : String(error)}`, { cause: error })
+function createFailure(branch: string, error: unknown, attempts = 1, repoRoot?: string): Error {
+  const details = extractErrorDetails(error)
+  const suffix = attempts > 1 ? ` (after ${attempts} attempts)` : ''
+  const parts = [details.message]
+  if (details.argv)
+    parts.push(`argv=${details.argv}`)
+  const reportedPath = extractFailedCheckoutPath(branch, error)
+  parts.push(`request=${JSON.stringify({ name: branch, from: 'HEAD', cwd: repoRoot ?? null, path: reportedPath ?? null })}`)
+  if (details.stderr && !details.message.includes(details.stderr))
+    parts.push(`stderr=${details.stderr}`)
+  return new Error(`worktree.create(${branch}, from HEAD) failed${suffix}: ${parts.join(' | ')}`, { cause: error })
+}
+
+function extractErrorDetails(error: unknown): { message: string, argv?: string, stderr?: string, codes: string[] } {
+  const visited = new Set<unknown>()
+  const messages: string[] = []
+  const stderrs: string[] = []
+  const codes: string[] = []
+  let argv: string | undefined
+  let current: unknown = error
+  while (current !== undefined && current !== null && !visited.has(current)) {
+    visited.add(current)
+    if (current instanceof Error) {
+      const errorMessage = current.message
+      if (errorMessage && !messages.some(existing => existing.includes(errorMessage)))
+        messages.push(errorMessage)
+      const record = current as Error & { code?: unknown, stderr?: unknown, argv?: unknown, spawnargs?: unknown, cmd?: unknown }
+      if (typeof record.code === 'string')
+        codes.push(record.code)
+      if (!argv) {
+        if (Array.isArray(record.argv) && record.argv.every(item => typeof item === 'string'))
+          argv = JSON.stringify(record.argv)
+        else if (Array.isArray(record.spawnargs) && record.spawnargs.every(item => typeof item === 'string'))
+          argv = JSON.stringify(record.spawnargs)
+        else if (typeof record.cmd === 'string' && record.cmd.trim())
+          argv = record.cmd.trim()
+      }
+      const stderr = typeof record.stderr === 'string'
+        ? record.stderr.trim()
+        : record.stderr instanceof Uint8Array
+          ? new TextDecoder().decode(record.stderr).trim()
+          : ''
+      if (stderr && !stderrs.some(existing => existing.includes(stderr)))
+        stderrs.push(stderr)
+      current = current.cause
+    }
+    else {
+      const text = String(current)
+      if (text && !messages.some(existing => existing.includes(text)))
+        messages.push(text)
+      break
+    }
+  }
+  return {
+    message: messages.join('; ') || String(error),
+    argv,
+    stderr: stderrs.join('\n') || undefined,
+    codes,
+  }
+}
+
+function isAlreadyExistsError(error: unknown): boolean {
+  return error instanceof Error && error.message.includes('already exists')
+}
+
+function isTransientCreateError(error: unknown): boolean {
+  if (error instanceof Error && error.name === 'AbortError')
+    return false
+  const details = extractErrorDetails(error)
+  if (details.codes.some(code => TRANSIENT_ERROR_CODES.has(code)))
+    return true
+  const combined = [details.message, details.stderr ?? ''].join('\n')
+  return TRANSIENT_ERROR_PATTERNS.some(pattern => pattern.test(combined))
+}
+
+function serializeCreate<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const previous = createQueues.get(key) ?? Promise.resolve()
+  const run = previous.then(fn, fn)
+  const tail = run.then(() => undefined, () => undefined)
+  createQueues.set(key, tail)
+  tail.finally(() => {
+    if (createQueues.get(key) === tail)
+      createQueues.delete(key)
+  })
+  return run
+}
+
+async function repositoryContext(agent: Agent): Promise<{ repoRoot?: string, gitCommonDir?: string }> {
+  const cwd = agent.session.header.cwd
+  if (!cwd)
+    return {}
+  const repoRoot = await git(cwd, ['rev-parse', '--show-toplevel'])
+    .then(value => realpath(value).catch(() => resolve(value)))
+    .catch(() => undefined)
+  const gitCommonDir = await git(cwd, ['rev-parse', '--git-common-dir'])
+    .then(value => resolve(cwd, value))
+    .then(value => realpath(value).catch(() => value))
+    .catch(() => undefined)
+  return { repoRoot, gitCommonDir }
+}
+
+async function repositoryKey(agent: Agent): Promise<string> {
+  const cwd = agent.session.header.cwd
+  if (!cwd)
+    return 'default'
+  const common = await git(cwd, ['rev-parse', '--git-common-dir'])
+    .then(value => resolve(cwd, value))
+    .then(value => realpath(value).catch(() => value))
+    .catch(() => realpath(cwd).catch(() => resolve(cwd)))
+  return process.platform === 'win32' ? common.toLowerCase() : common
+}
+
+async function refExists(repoRoot: string, branch: string): Promise<boolean> {
+  try {
+    await git(repoRoot, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`])
+    return true
+  }
+  catch {
+    return false
+  }
+}
+
+async function pathExists(target: string): Promise<boolean> {
+  try {
+    await lstat(target)
+    return true
+  }
+  catch {
+    return false
+  }
+}
+
+function isInside(root: string, candidate: string): boolean {
+  const base = process.platform === 'win32' ? resolve(root).toLowerCase() : resolve(root)
+  const target = process.platform === 'win32' ? resolve(candidate).toLowerCase() : resolve(candidate)
+  const rel = relative(base, target)
+  return rel.length > 0 && !rel.startsWith('..') && !isAbsolute(rel)
+}
+
+function extractFailedCheckoutPath(branch: string, error: unknown): string | undefined {
+  if (!(error instanceof Error))
+    return undefined
+  const prefix = `Could not finish worktree ${branch} at `
+  const start = error.message.indexOf(prefix)
+  if (start < 0)
+    return undefined
+  const rest = error.message.slice(start + prefix.length)
+  const marker = '. Any created checkout and branch are retained.'
+  const end = rest.indexOf(marker)
+  if (end <= 0)
+    return undefined
+  return rest.slice(0, end)
+}
+
+async function snapshotWorktreeAdmins(directory: string): Promise<{ known: boolean, entries: Set<string> }> {
+  try {
+    return { known: true, entries: new Set(await readdir(directory)) }
+  }
+  catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
+      return { known: true, entries: new Set() }
+    return { known: false, entries: new Set() }
+  }
+}
+
+async function cleanupFailedAttempt(options: {
+  repoRoot?: string
+  gitCommonDir?: string
+  branch: string
+  error: unknown
+  branchExistedBefore: boolean
+  defaultPath?: string
+  defaultPathExistedBefore: boolean
+  worktreeEntriesBefore: { known: boolean, entries: Set<string> }
+}): Promise<void> {
+  const { repoRoot, gitCommonDir, branch, error, branchExistedBefore, defaultPath, defaultPathExistedBefore, worktreeEntriesBefore } = options
+  if (gitCommonDir) {
+    const lockPath = `${join(gitCommonDir, 'refs', 'heads', ...branch.split('/'))}.lock`
+    await rm(lockPath, { force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined)
+  }
+  const reportedPath = extractFailedCheckoutPath(branch, error)
+  const checkoutPath = reportedPath ?? (!defaultPathExistedBefore ? defaultPath : undefined)
+  if (repoRoot && checkoutPath && isInside(repoRoot, checkoutPath) && !samePath(repoRoot, checkoutPath))
+    await rm(checkoutPath, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined)
+  if (gitCommonDir) {
+    const worktreesDir = join(gitCommonDir, 'worktrees')
+    // 本次预期新建的 admin 目录名就是 checkout 的末段；只有它才可能属于这次失败。
+    const expectedAdmin = checkoutPath ? basename(checkoutPath) : undefined
+    const entries = await snapshotWorktreeAdmins(worktreesDir)
+    for (const entry of entries.entries) {
+      const entryDir = join(worktreesDir, entry)
+      const gitdirRaw = await readFile(join(entryDir, 'gitdir'), 'utf8').then(text => text.trim()).catch(() => '')
+      const gitdirTarget = gitdirRaw ? resolve(entryDir, gitdirRaw) : undefined
+      const matchesCheckout = Boolean(
+        checkoutPath
+        && gitdirTarget
+        && (samePath(gitdirTarget, join(checkoutPath, '.git')) || samePath(dirname(gitdirTarget), checkoutPath)),
+      )
+      const headRaw = !branchExistedBefore
+        ? await readFile(join(entryDir, 'HEAD'), 'utf8').then(text => text.trim()).catch(() => '')
+        : ''
+      const matchesOrphanBranch = !branchExistedBefore
+        && headRaw === `ref: refs/heads/${branch}`
+        && (!gitdirTarget || !(await pathExists(gitdirTarget)))
+      // 本次失败前就存在的 admin 目录一律不动：快照读失败时无法区分「空」与「读失败」，只靠内容匹配。
+      const createdByThisAttempt = worktreeEntriesBefore.known
+        && !worktreeEntriesBefore.entries.has(entry)
+        && entry === expectedAdmin
+      if (matchesCheckout || matchesOrphanBranch || createdByThisAttempt)
+        await rm(entryDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined)
+    }
+  }
+  if (repoRoot && !branchExistedBefore && await refExists(repoRoot, branch))
+    await git(repoRoot, ['update-ref', '-d', `refs/heads/${branch}`]).catch(() => undefined)
+}
+
+async function delay(ms: number, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted()
+  await new Promise<void>((resolveDelay, rejectDelay) => {
+    let timer: ReturnType<typeof setTimeout>
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      rejectDelay(signal.reason instanceof Error ? signal.reason : new Error('aborted'))
+    }
+    timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolveDelay()
+    }, ms)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 async function existingRepository(target: string, webUrl: string, gitlabHost?: string): Promise<{ directory: string, remoteUrl: string } | null> {

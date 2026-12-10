@@ -28,7 +28,11 @@ export const create_worker = defineTool({
       throw new Error('仅项目编排可调用')
     const worker = await db.worker.queue(args.ticketId, identity.projectId, `dsh/${args.branch}`)
     await workerService.reconcile()
-    return JSON.stringify(await db.worker.findById(worker.id))
+    // 轮换会换掉 worker 记录：按 createdAt+id 确定性地取最新一条，同毫秒也不会漂。
+    const latest = (await db.worker.listByTicket(args.ticketId))
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+      .at(-1)
+    return JSON.stringify(latest ?? await db.worker.findById(worker.id))
   },
 })
 
@@ -82,6 +86,8 @@ export const send = defineTool({
     // 只有会话已归档（resolve 不到）才是真的发不出去。
     if (!(await session.resolve(worker.id)))
       throw new Error('Worker 会话已归档或日志缺失，不能直接发送')
+    if (!(await session.isDedicatedWorker(worker.id)))
+      throw new Error('Worker 会话已有人工交互，不能直接发送，请用 create_worker 重新派工')
     await session.activate(worker.id)
     await db.worker.resume(worker.id, new Date().toISOString())
     const messageId = await session.send(worker.id, args.text, args.mode === 'interrupt' ? 'interrupt' : 'wake')

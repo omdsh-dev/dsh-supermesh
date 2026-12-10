@@ -52,7 +52,15 @@ const now = new Date().toISOString()
 const caseName = process.argv[2]
 // 只有需要真实工作树的用例才挂官方 worktree 服务：其余用例保持最小装配，
 // 免得沙箱策略等新服务改变它们正在验证的行为。
-const worktreeCases = new Set(['workerDispatchWorktree', 'workerDispatchFailure', 'workerRedispatch', 'workerRestartBeforeDispatch'])
+const worktreeCases = new Set([
+  'workerDispatchWorktree',
+  'workerDispatchFailure',
+  'workerRedispatch',
+  'workerRestartBeforeDispatch',
+  'worktreeTransientLockRetry',
+  'worktreeSerializeAndFailureDetails',
+  'workerHumanContaminatedSession',
+])
 const skillCases = new Set(['roleSkills'])
 let runtime
 
@@ -977,6 +985,20 @@ const cases = {
     const notice = (await db.inbox.listByTicket(ticketId)).find(row => row.id.startsWith(`supermesh:dispatch-failed:${ticketId}:`))
     assert.equal(notice?.type, 'project', '派工失败必须通知项目编排')
     assert.equal(notice.message.includes(ticket.prepareError), true, '通知里必须带上失败原因')
+    assert.equal(runtime.ctx.workspaceRegistry.archivedSessionIds.includes(queued.id), true, '建树失败且未起跑的 worker 会话必须被立即归档，不留在会话列表')
+    assert.equal(await session.resolve(queued.id), null, '已归档的失败 worker 会话不得再被解析为可用会话')
+
+    // 仓库修复后重派：必须换全新 worker 记录与会话成功派工，不能复用已归档的失败会话。
+    await git('git', ['-c', 'user.name=Initial author', '-c', 'user.email=initial@example.invalid', '-c', 'core.hooksPath=', '-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '-m', 'Add initial commit'], { cwd: p.directory })
+    const retried = await db.worker.queue(ticketId, p.id, 'dsh/dispatch-after-failure')
+    assert.notEqual(retried.id, queued.id, '起跑前失败的 worker 重派必须分配新记录')
+    await workers.reconcile()
+    await settle()
+    const running = await db.worker.findById(retried.id)
+    assert.equal(running.branch, 'dsh/dispatch-after-failure')
+    assert.equal(typeof running.worktree, 'string')
+    assert.equal((await dispatchPrompts(retried.id, ticketId)).length, 1, '新 worker 必须收到完整派工 prompt')
+    assert.equal((await dispatchPrompts(queued.id, ticketId)).length, 0, '失败归档的旧会话仍不得收到任何派工 prompt')
   },
   /** 会话已经归档、答案再也送不回去：改投项目编排，并说明退回原因。 */
   async answerRelay() {
@@ -1788,6 +1810,186 @@ const cases = {
     // 复用项目会话：再次调用 session.create('project', { projectId }) 返回同一个会话 ID。
     const reopened = await session.create('project', { projectId: enabled.id })
     assert.equal(reopened, managerId, 'opening an existing project orchestrator session must reuse it')
+  },
+  /**
+   * 建树遇到瞬时 ref lock / 残留目录时，自动清理本次失败的 lock 与 worktree 残留并短退避重试，
+   * 仍在同一个分支名上建树成功，不撞 already exists 也不凭空跳后缀。
+   */
+  async worktreeTransientLockRetry() {
+    const p = await project('worktree-retry-project')
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    await initRepository(p.directory)
+    const ticketId = 'worktree-retry-ticket'
+    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: 'Transient lock retry', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+    const queued = await db.worker.queue(ticketId, p.id, 'dsh/lock-retry')
+    await session.create('worker', { sessionId: queued.id, ticketId, projectId: p.id, directory: p.directory })
+    const agent = await session.activate(queued.id)
+
+    // 模拟 Windows 上瞬时锁冲突 + 残留 admin 目录：首次 git worktree add 会因 .lock 报 cannot lock ref，
+    // 且 prepareDirectory 会留下空 checkout 目录；重试前清理完所有残留后第二次应以原分支名成功。
+    const lockFile = join(p.directory, '.git', 'refs', 'heads', 'dsh', 'lock-retry.lock')
+    const staleAdmin = join(p.directory, '.git', 'worktrees', 'lock-retry')
+    await mkdir(join(p.directory, '.git', 'refs', 'heads', 'dsh'), { recursive: true })
+    await writeFile(lockFile, 'stale lock')
+    await mkdir(staleAdmin, { recursive: true })
+    await writeFile(join(staleAdmin, 'gitdir'), `${join(p.directory, '.agents', 'worktrees', 'dsh', 'lock-retry', '.git')}\n`)
+    await writeFile(join(staleAdmin, 'HEAD'), 'ref: refs/heads/dsh/lock-retry\n')
+
+    const created = await worktree.create(agent, 'dsh/lock-retry')
+    assert.equal(created.branch, 'dsh/lock-retry', '清理残留后重试必须保留原分支名，不应跳到 -2')
+    assert.equal(existsSync(lockFile), false, '残留的 ref lock 文件必须被清理')
+    const branch = await git('git', ['branch', '--show-current'], { cwd: created.worktree })
+    assert.equal(branch.stdout.trim(), 'dsh/lock-retry')
+    const listed = await git('git', ['worktree', 'list', '--porcelain'], { cwd: p.directory })
+    assert.equal(listed.stdout.replace(/\\/g, '/').includes(created.worktree.replace(/\\/g, '/')), true)
+  },
+  /**
+   * 同一仓库并发建树按仓库串行化避免抢锁；持续失败耗尽有限重试后抛出完整 argv 与 stderr，且不留空目录残留。
+   */
+  async worktreeSerializeAndFailureDetails() {
+    const p = await project('worktree-serial-project')
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    await initRepository(p.directory)
+    const makeAgent = async (ticketId) => {
+      await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: ticketId, description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+      const w = await db.worker.queue(ticketId, p.id)
+      await session.create('worker', { sessionId: w.id, ticketId, projectId: p.id, directory: p.directory })
+      return session.activate(w.id)
+    }
+
+    const [agentA, agentB, agentC] = await Promise.all([
+      makeAgent('serial-ticket-a'),
+      makeAgent('serial-ticket-b'),
+      makeAgent('serial-ticket-c'),
+    ])
+    const [first, second] = await Promise.all([
+      worktree.create(agentA, 'dsh/concurrent-same'),
+      worktree.create(agentB, 'dsh/concurrent-same'),
+    ])
+    assert.deepEqual([first.branch, second.branch].sort(), ['dsh/concurrent-same', 'dsh/concurrent-same-2'], '同一仓库并发同名建树串行化后应分别落到原名与 -2')
+
+    // 构造确定性的持久 cannot lock ref（D/F 冲突：refs/heads/dsh-blocked 已作为分支存在，无法建 dsh-blocked/child）。
+    await git('git', ['branch', 'dsh-blocked'], { cwd: p.directory })
+    let caught = null
+    try {
+      await worktree.create(agentC, 'dsh-blocked/child')
+    }
+    catch (error) {
+      caught = error
+    }
+    assert.ok(caught instanceof Error, '持续 lock 失败在耗尽重试后必须抛错')
+    assert.match(caught.message, /after 3 attempts/, '报错必须体现已完成有限重试')
+    assert.match(caught.message, /request=/, '报错必须保留建树请求参数（分支/起点/目录/路径）')
+    assert.match(caught.message, /cannot lock ref/i, '报错必须保留完整 git stderr')
+    assert.match(caught.message, /dsh-blocked/, '报错必须保留具体冲突引用名')
+    assert.equal(existsSync(join(p.directory, '.agents', 'worktrees', 'dsh-blocked', 'child')), false, '耗尽重试后不得残留半成品 checkout 目录')
+  },
+  /**
+   * 注入上下文（user 角色、无 rpcId 的裸 source，官方 agent.inject 落盘即此形态）不是人类接管：
+   * 已正常派工的干净 worker 会话收到后再派工时仍必须可复用，不能被判成「人用过」而轮换丢上下文。
+   */
+  async workerInjectedContextStaysDedicated() {
+    const p = await project('injected-context-project')
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    const ticketId = 'injected-context-ticket'
+    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: '注入上下文不影响会话归属', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+    const worker = await db.worker.queue(ticketId, p.id)
+    await session.create('worker', { sessionId: worker.id, ticketId, projectId: p.id, directory: p.directory })
+    const agent = await session.activate(worker.id)
+    await session.send(worker.id, `${ticketId}: 执行这张票`, 'queue', `supermesh:worker:${worker.id}:injected`)
+    await settle()
+    const { createUserMessage } = await import('@deepseek-ai/dsh-llm')
+    agent.session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: '子目录 AGENTS.md 已更新：新增一条构建约束。' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    await runtime.ctx.sessionPersistence.flush()
+    await settle()
+
+    const messages = (await session.history(worker.id)).events.flatMap(event => event.type === 'user/message'
+      ? [event.data]
+      : event.type === 'agent/inbox/spliced' ? event.data.inserted : [])
+    const injected = messages.filter(message => message.source.kind === 'user' && !('rpcId' in message.source))
+    assert.equal(injected.length > 0, true, '注入的 user 角色上下文必须真的以裸 source 落盘')
+    assert.equal(injected.some(message => message.content.some(part => part.type === 'text' && part.text.includes('子目录 AGENTS.md'))), true)
+    assert.equal(await session.isDedicatedWorker(worker.id), true, '注入上下文不得把专用 worker 会话判成人类接管')
+    assert.equal(await session.dispatched(worker.id), true, '派工记录仍然可识别')
+  },
+  /**
+   * 已有 worker 会话一旦发生人工交互（发消息或人工停止），重派绝不能往里灌派工 prompt，
+   * 必须保留原会话不动并分配全新 worker 会话；结单归档也不能误归档被人用过的会话。
+   */
+  async workerHumanContaminatedSession() {
+    const { setting } = await import('@/service/setting.ts')
+    const p = await project('human-contaminated-project')
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    await initRepository(p.directory)
+    const ticketId = 'human-contaminated-ticket'
+    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: '不劫持人工使用的会话', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+    const initial = await db.worker.queue(ticketId, p.id, 'dsh/human-guard')
+    await session.create('worker', { sessionId: initial.id, ticketId, projectId: p.id, directory: p.directory })
+
+    // 模拟人在这个 worker 会话里直接发调试消息（客户端非 supermesh 前缀的 requestId）。
+    await runtime.ctx.sessionController.prompt({
+      sessionId: SessionId(initial.id),
+      requestId: 'client-human-debug-1',
+      mode: 'queue',
+      content: [{ type: 'text', text: '刚才建树报错是什么原因？' }],
+    }, new AbortController().signal)
+    await settle()
+    assert.equal(await session.isDedicatedWorker(initial.id), false, '含有人类消息的 worker 会话必须被判定为非专用会话')
+
+    // 编排的 send 工具也不能直接向被人工接管的会话发消息。
+    const manager = await session.activate(await session.create('project', { projectId: p.id }))
+    await db.worker.end(initial.id, 'stopped', now)
+    const sent = await runtime.ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: 'call-send-human', name: 'send', arguments: JSON.stringify({ workerId: initial.id, text: '继续做', mode: 'queue' }) }],
+      signal: AbortSignal.timeout(15000),
+      agent: manager,
+    })
+    assert.equal(sent.results[0].result.isError, true, 'send 必须拒绝向已有人工交互的会话投递')
+
+    // 重派：原会话保持未归档且不收到派工 prompt；系统必须新开 worker 记录与全新会话完成派工。
+    await db.worker.requeue(initial.id)
+    await workers.reconcile()
+    await settle()
+    const allWorkers = await db.worker.listByTicket(ticketId)
+    assert.equal(allWorkers.length, 2, '重派遇到被人工使用的会话时必须新建一条 worker 记录')
+    const [oldWorker, freshWorker] = allWorkers
+    assert.equal(oldWorker.id, initial.id)
+    assert.equal(oldWorker.status, 'ended')
+    assert.equal(runtime.ctx.workspaceRegistry.archivedSessionIds.includes(oldWorker.id), false, '原人类会话不得被归档')
+    assert.equal((await dispatchPrompts(oldWorker.id, ticketId)).length, 0, '绝不能把派工 prompt 灌进人用过的会话')
+    assert.notEqual(freshWorker.id, oldWorker.id)
+    assert.equal(typeof freshWorker.worktree, 'string')
+    assert.equal((await dispatchPrompts(freshWorker.id, ticketId)).length, 1, '新分配的 worker 会话必须收到完整派工 prompt')
+    assert.equal(await session.isDedicatedWorker(freshWorker.id), true, '全新 worker 会话仍是干净的专用会话')
+
+    // 场景 2：正常派工过的会话后来被用户点击「停止」（aborted(user)），再重派时同样不能复用，且结单归档不误伤原会话。
+    const held = runtime.holdPreStep()
+    await session.send(freshWorker.id, '继续排查', 'queue')
+    await held.entered
+    runtime.ctx.sessionController.cancel({ sessionId: SessionId(freshWorker.id) })
+    held.release()
+    await settle()
+    assert.equal(await session.isDedicatedWorker(freshWorker.id), false, '被用户主动停止的会话必须视为已有人工介入')
+
+    await db.worker.queue(ticketId, p.id)
+    await workers.reconcile()
+    await settle()
+    const afterAbort = await db.worker.listByTicket(ticketId)
+    assert.equal(afterAbort.length, 3, '被用户中断的会话重派时也必须换新 worker 会话')
+    const thirdWorker = afterAbort[2]
+    assert.equal((await dispatchPrompts(freshWorker.id, ticketId)).length, 1, '被用户停止的旧会话不得再被灌入新派工 prompt')
+    assert.equal((await dispatchPrompts(thirdWorker.id, ticketId)).length, 1, '第三个全新 worker 会话必须收到完整派工 prompt')
+
+    // 开启自动归档并结单：干净的 thirdWorker 被归档，被人介入过的 oldWorker / freshWorker 保持不被归档。
+    await setting.save({ autoArchiveWorkers: true })
+    await db.worker.end(thirdWorker.id, 'completed', now)
+    await workers.archiveSessions(ticketId)
+    assert.equal(runtime.ctx.workspaceRegistry.archivedSessionIds.includes(thirdWorker.id), true, '干净的 worker 会话结单时照常归档')
+    assert.equal(runtime.ctx.workspaceRegistry.archivedSessionIds.includes(oldWorker.id), false, '人类聊过的会话结单时不得被误归档')
+    assert.equal(runtime.ctx.workspaceRegistry.archivedSessionIds.includes(freshWorker.id), false, '用户介入中断过的会话结单时不得被误归档')
   },
 }
 

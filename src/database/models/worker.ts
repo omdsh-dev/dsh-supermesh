@@ -151,7 +151,8 @@ export class Worker extends Model<DB, 'worker'> {
       if (!Number(queued.numUpdatedRows ?? 0))
         throw new Error('工单已结束')
       // 排队就是一次显式重派：上一次准备阶段的失败原因到此为止，失败本身已经另行通知过编排。
-      if (previous && !fresh) {
+      // 起跑前就失败的 worker（如建树失败）其会话已被强制归档，必须新建记录而不是复用已归档的 id。
+      if (previous && !fresh && !(previous.endedReason === 'failed' && !previous.startedAt)) {
         await trx.updateTable('worker').set({ status: 'queued', startedAt: null, endedAt: null, endedReason: null, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null, branch: branch ?? previous.branch }).where('id', '=', previous.id).execute()
         return (await new Worker(trx).findById(previous.id))!
       }
