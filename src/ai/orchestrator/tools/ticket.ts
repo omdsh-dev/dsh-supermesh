@@ -1,5 +1,5 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { ticketAllowed } from '@/channel/_shared/admission'
+import { ticketAllowed, ticketAuthorizationRequired } from '@/channel/_shared/admission'
 import {
   consumeTicketApprovalGrant,
   hasTicketApprovalGrant,
@@ -7,14 +7,14 @@ import {
   resolveEffectiveTicketPolicy,
 } from '@/channel/chat'
 import { db } from '@/database'
-import { latestTriggerStrength, registerMissingThreads } from '@/service/admission'
+import { isConfiguredAdministrator, latestTriggerStrength, registerMissingThreads } from '@/service/admission'
 import { chat } from '@/service/chat'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
 
 export const create_ticket = defineTool({
   name: 'create_ticket',
-  description: '开一张票。任务一旦存在，projectId 就必须确定。没 @ bot 的触发只是 inferred 候选，inferred 模式不是 auto 时会被拒绝；inferred 为 auto 时，未入库但形式合法的来源话题会先登记再建票；聊天群聊被动触发（require_approval）须先经 ask_user(approval) 获批；strength 为 self（你自己开的 issue）不是 inferred，不受这条限制。',
+  description: '开一张票。任务一旦存在，projectId 就必须确定。没 @ bot 的触发只是 inferred 候选，inferred 模式不是 auto 时会被拒绝，除非由管理员在会话里明确要求开工并传入经数据校验的 authorizedBy；inferred 为 auto 时，未入库但形式合法的来源话题会先登记再建票；聊天群聊被动触发（require_approval）须先经 ask_user(approval) 获批；strength 为 self（你自己开的 issue）不是 inferred，不受这条限制。',
   parameters: {
     title: {
       type: 'string',
@@ -40,6 +40,10 @@ export const create_ticket = defineTool({
       type: 'string',
       description: '引起这张票的触发，取邮件里的 triggerId。省略时按 threadIds 里最新的一条触发判准入强度。',
     },
+    authorizedBy: {
+      type: 'string',
+      description: '人明确要求开工时，填这个人的身份（GitHub 登录名或渠道用户名）。只有它匹配设置里配置的管理员，非 explicit 且 inferred 不是 auto 的触发才允许建票；填了但不是管理员会直接拒绝。',
+    },
   },
   output: {
     schema: { type: 'string', description: '新票的 id 和状态。' },
@@ -54,6 +58,12 @@ export const create_ticket = defineTool({
 
     const settings = await setting.load()
     const admission = await latestTriggerStrength(args.threadIds, args.triggerId)
+    const needsAuthorization = Boolean(admission) && ticketAuthorizationRequired(admission!.strength, settings.inferred)
+    const authorized = needsAuthorization && args.authorizedBy !== undefined
+      ? await isConfiguredAdministrator(args.authorizedBy)
+      : false
+    if (needsAuthorization && args.authorizedBy !== undefined && !authorized)
+      throw new Error(`authorizedBy "${args.authorizedBy}" 不是设置里配置的管理员，不能作为开工授权。请让人在 issue 上 @ bot 一次，或先把该人加入管理员名单。`)
     if (admission) {
       const trigger = await db.trigger.findById(admission.triggerId)
       const thread = trigger
@@ -89,8 +99,8 @@ export const create_ticket = defineTool({
         return JSON.stringify(created)
       }
 
-      if (!ticketAllowed(admission.strength, settings.inferred))
-        throw new Error(`触发 ${admission.triggerId} 没有 @ bot，只是 inferred 候选，当前 inferred 模式不是 auto：只能做分诊记录，不能建票。要开工请让人 @ bot 一次，或在设置里把 inferred 改成 auto。你自己开的 issue 强度是 self，不走这条限制。`)
+      if (!ticketAllowed(admission.strength, settings.inferred, authorized))
+        throw new Error(`触发 ${admission.triggerId} 没有 @ bot，只是 inferred 候选，当前 inferred 模式不是 auto：只能做分诊记录，不能建票。要开工请让人 @ bot 一次，或由管理员在会话里明确要求开工并传入 authorizedBy；也可以在设置里把 inferred 改成 auto。你自己开的 issue 强度是 self，不走这条限制。`)
     }
 
     await registerMissingThreads(args.threadIds, settings.inferred)
