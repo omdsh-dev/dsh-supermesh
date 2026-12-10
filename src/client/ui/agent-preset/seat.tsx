@@ -6,14 +6,20 @@ import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ClientContext } from '@/client/types/context'
+import type { InternalRolePreset } from '@/client/ui/agent-preset/presets'
+import type { SessionRole } from '@/client/ui/session-role/role'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
-import { IconAgentPresetOutlineRegular, IconChevronDownOutlineRegular, IconWarningOutlineRegular, Menu, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconAgentPresetOutlineRegular, IconChevronDownOutlineRegular, IconWarningOutlineRegular, Menu, Tag, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import { fallbackPreset, selectablePresets } from '@/client/ui/agent-preset/presets'
+import { getApiSupermeshSessionRole } from '@/client/apis'
+import { AgentIcon, GitForkIcon, Layers2Icon, UsersRoundIcon } from '@/client/components/icons'
+import { keys } from '@/client/config/query-keys'
+import { fallbackPreset, isInternalPreset, reconcileBlankSessionPreset, resolveSeatPresentation, selectablePresets } from '@/client/ui/agent-preset/presets'
+import { resolveSessionRole, sessionRoleCopy } from '@/client/ui/session-role/role'
 
 const REFUSAL_HOLD_MS = 8000
 
-/** 官方内置预设没有自带 name，按 id 走本插件的字典；其余预设用自己发布的文案。 */
 const BUILT_IN_COPY = {
   standard: { name: 'presetStandardName', description: 'presetStandardDescription' },
   ptc: { name: 'presetPtcName', description: 'presetPtcDescription' },
@@ -30,9 +36,20 @@ function presetText(preset: AgentPresetRow, t: (key: PresetCopyKey) => string): 
   return { name: preset.name ?? preset.id, ...(preset.description === undefined ? {} : { description: preset.description }) }
 }
 
+function RoleGlyph({ role }: { role: SessionRole }) {
+  if (role === 'main')
+    return <GitForkIcon width={14} height={14} className="shrink-0" />
+  if (role === 'project')
+    return <Layers2Icon width={14} height={14} className="shrink-0" />
+  if (role === 'supervisor')
+    return <UsersRoundIcon width={14} height={14} className="shrink-0" />
+  return <AgentIcon width={14} height={14} className="shrink-0" />
+}
+
 export interface PresetSeatState {
   readonly options: readonly AgentPresetRow[]
   readonly current: string
+  readonly lockedPreset: InternalRolePreset | null
   readonly busy: boolean
   readonly error: string | null
 }
@@ -46,9 +63,8 @@ export interface PresetSeatInjected {
   dismiss: () => void
 }
 
-/** 新会话选择器背后的一次性预设选择：挑中的预设先落在这，等空白会话出现后再交给宿主。 */
 export class PresetSeatController {
-  readonly store = createSnapshotStore<PresetSeatState>({ options: [], current: '', busy: false, error: null })
+  readonly store = createSnapshotStore<PresetSeatState>({ options: [], current: '', lockedPreset: null, busy: false, error: null })
   private staged: string | undefined
   private generation = 0
 
@@ -66,36 +82,59 @@ export class PresetSeatController {
     const options = selectablePresets(result.value.presets, this.developerTools.getSnapshot())
     if (this.staged !== undefined && !options.some(preset => preset.id === this.staged))
       this.staged = undefined
-    this.set({ options, current: this.staged ?? presetOf(this.mainBlankSession()) ?? fallbackPreset(options), error: null })
+    const actual = presetOf(this.mainBlankSession())
+    if (isInternalPreset(actual)) {
+      this.staged = undefined
+      this.set({ options, current: actual, lockedPreset: actual, error: null })
+      return
+    }
+    this.set({ options, current: this.staged ?? actual ?? fallbackPreset(options), lockedPreset: null, error: null })
     this.reconcile()
   }
 
   select(id: string): void {
-    if (this.store.getSnapshot().busy || !this.store.getSnapshot().options.some(preset => preset.id === id))
+    if (this.store.getSnapshot().busy || isInternalPreset(presetOf(this.mainBlankSession())) || !this.store.getSnapshot().options.some(preset => preset.id === id))
       return
     this.staged = id
-    this.set({ current: id, error: null })
+    this.set({ current: id, lockedPreset: null, error: null })
     void this.apply()
   }
 
-  /** 会话列表或 Coding Tools 变化后，把舞台选择交给当前空白会话，并纠正隐藏的宿主默认。 */
   reconcile(): void {
-    const options = this.store.getSnapshot().options
-    if (this.staged !== undefined) {
+    const state = this.store.getSnapshot()
+    const session = this.mainBlankSession()
+    const actual = presetOf(session)
+    const decision = reconcileBlankSessionPreset({
+      blank: Boolean(session?.blank),
+      actual,
+      options: state.options,
+      staged: this.staged,
+      current: state.current,
+    })
+    if (decision.kind === 'locked') {
+      this.staged = undefined
+      if (state.lockedPreset !== decision.preset || state.current !== decision.preset)
+        this.set({ lockedPreset: decision.preset, current: decision.preset })
+      return
+    }
+    if (decision.kind === 'apply') {
+      if (state.lockedPreset !== null)
+        this.set({ lockedPreset: null })
       void this.apply()
       return
     }
-    if (!options.length)
-      return
-    const session = this.mainBlankSession()
-    const actual = presetOf(session)
-    if (session?.blank && actual !== undefined && !options.some(preset => preset.id === actual)) {
-      this.select(fallbackPreset(options))
+    if (decision.kind === 'reconcile') {
+      if (state.lockedPreset !== null)
+        this.set({ lockedPreset: null })
+      this.select(decision.preset)
       return
     }
-    const current = actual !== undefined && options.some(preset => preset.id === actual) ? actual : this.store.getSnapshot().current
-    if (current !== this.store.getSnapshot().current)
-      this.set({ current })
+    if (decision.kind === 'sync') {
+      this.set({ lockedPreset: null, current: decision.preset })
+      return
+    }
+    if (state.lockedPreset !== null)
+      this.set({ lockedPreset: null })
   }
 
   dismiss(): void {
@@ -119,7 +158,13 @@ export class PresetSeatController {
     const session = this.mainBlankSession()
     if (!session)
       return
-    if (presetOf(session) === staged) {
+    const actual = presetOf(session)
+    if (isInternalPreset(actual)) {
+      this.staged = undefined
+      this.set({ lockedPreset: actual, current: actual })
+      return
+    }
+    if (actual === staged) {
       this.staged = undefined
       return
     }
@@ -137,20 +182,52 @@ export class PresetSeatController {
 
 export type PresetSeatProps = PropsRuntime<'conversation.hero.agentPreset'> & PropsLocale<'dshSupermesh'> & InjectFace<PresetSeatInjected>
 
-export function PresetSeat({ sessionId, useSessionRetainInfo, load, select, dismiss, usePresetSeat, t }: PresetSeatProps) {
+export function PresetSeat({ sessionId, useSessions, useSessionRetainInfo, load, select, dismiss, usePresetSeat, t }: PresetSeatProps) {
   const main = useSessionRetainInfo(info => sessionId === undefined || (info?.retainedBy.mainView ?? 0) > 0)
+  const sessionPreset = useSessions(snapshot => sessionId === undefined ? undefined : presetOf(snapshot.byId[sessionId]))
+  const roles = useQuery({
+    queryKey: keys.sessionRole,
+    queryFn: () => getApiSupermeshSessionRole(),
+    enabled: main && sessionId !== undefined,
+  })
   const state = usePresetSeat(snapshot => snapshot)
   const [open, setOpen] = useState(false)
 
+  // keep:effect Load the host agent preset roster when the hero seat becomes active in the main view.
   useEffect(() => {
     if (main)
       void load()
   }, [main, load])
 
-  if (!main || state.options.length === 0)
+  if (!main)
     return null
-  const chosen = state.options.find(option => option.id === state.current) ?? state.options[0]!
-  const chosenText = presetText(chosen, t)
+
+  const sessionRole = resolveSessionRole(sessionId, roles.data?.sessions, sessionPreset)
+  const presentation = resolveSeatPresentation({
+    sessionPreset,
+    lockedPreset: state.lockedPreset,
+    sessionRole,
+    options: state.options,
+    current: state.current,
+  })
+
+  if (presentation.kind === 'hidden')
+    return null
+
+  if (presentation.kind === 'readonly') {
+    const copy = sessionRoleCopy(presentation.role)
+    return (
+      <span
+        className="inline-flex min-h-7 max-w-60 min-w-0 items-center gap-1.5 px-1.5 text-[13px] leading-5 font-medium whitespace-nowrap text-(--dsw-alias-label-secondary)"
+        title={t(copy.hintKey)}
+      >
+        <RoleGlyph role={presentation.role} />
+        <Tag tone={copy.tone}>{t(copy.labelKey)}</Tag>
+      </span>
+    )
+  }
+
+  const chosenText = presetText(presentation.chosen, t)
 
   return (
     <>
