@@ -83,6 +83,7 @@ import { server } from '@/server'
 import { channel } from '@/service/channel'
 import { inbox } from '@/service/inbox'
 import { storage } from '@/storage'
+import { sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
 import { defineService } from '@/utils/service'
 
 interface ChatAuthSession {
@@ -577,18 +578,21 @@ async function buildChannelOverviewAndRooms(
       : meta?.scope ?? threadInfo?.scope ?? lastArchived?.scope ?? 'group'
     const policy = resolveGroupPolicy(config, chatId)
     const listened = scope === 'group' ? isGroupListened(config, chatId) : true
-    const title = override?.name
+    const rawTitle = override?.name
       || meta?.title
       || buffer?.chatTitle
       || threadInfo?.title
-      || chatId
+      || ''
+    const title = sanitizeChatTitle(rawTitle) || chatId
     const lastMessageAt = meta?.lastMessageAt
       || lastArchived?.createdAt
       || (buffer?.lastAtMs ? new Date(buffer.lastAtMs).toISOString() : undefined)
       || threadInfo?.updatedAt
-    const lastMessagePreview = meta?.lastMessagePreview
-      || lastArchived?.text?.replace(/\s+/g, ' ').trim().slice(0, 140)
-      || buffer?.messages.at(-1)?.text?.replace(/\s+/g, ' ').trim().slice(0, 140)
+    const rawPreview = meta?.lastMessagePreview
+      || lastArchived?.text
+      || buffer?.messages.at(-1)?.text
+      || ''
+    const lastMessagePreview = sanitizeChatText(rawPreview).replace(/\s+/g, ' ').trim().slice(0, 140) || undefined
     const lastSenderName = meta?.lastSenderName
       || lastArchived?.senderName
       || buffer?.messages.at(-1)?.senderName
@@ -919,7 +923,8 @@ export const chat = defineService({
         metaTitles.set(meta.chatId, meta.title.trim())
     }
     const members: ChatMemberView[] = rawMembers.map((item) => {
-      const chatTitle = groupNames.get(item.chatId) || metaTitles.get(item.chatId) || item.chatTitle
+      const rawChatTitle = groupNames.get(item.chatId) || metaTitles.get(item.chatId) || item.chatTitle
+      const chatTitle = rawChatTitle ? sanitizeChatTitle(rawChatTitle) : undefined
       const boundAccount = resolveBoundAccount(config, item.senderId)
       return {
         ...item,
@@ -1259,7 +1264,7 @@ export const chat = defineService({
       channelId,
       chatId: targetChatId,
       scope,
-      title: groupOverride?.name || roomMeta?.title || targetChatId,
+      title: sanitizeChatTitle(groupOverride?.name || roomMeta?.title || '') || targetChatId,
       configured: Boolean(groupOverride),
       listened,
       passiveGroupEnabled: scope === 'group' ? policy.passiveGroupEnabled : false,
@@ -1267,7 +1272,7 @@ export const chat = defineService({
       ...(policy.defaultProjectId ? { defaultProjectId: policy.defaultProjectId } : {}),
       archivedCount: archived.length,
       ...(roomMeta?.lastMessageAt ? { lastMessageAt: roomMeta.lastMessageAt } : {}),
-      ...(roomMeta?.lastMessagePreview ? { lastMessagePreview: roomMeta.lastMessagePreview } : {}),
+      ...(roomMeta?.lastMessagePreview ? { lastMessagePreview: sanitizeChatText(roomMeta.lastMessagePreview) } : {}),
       ...(roomMeta?.lastSenderName ? { lastSenderName: roomMeta.lastSenderName } : {}),
       live: buildLiveState({
         channelEnabled: overview.enabled,

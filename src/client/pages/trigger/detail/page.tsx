@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useQuery } from '@tanstack/react-query'
 import { getApiSupermeshDelivery, getApiSupermeshProject, getApiSupermeshSubscription, getApiSupermeshThread, getApiSupermeshTrigger } from '@/client/apis'
+import { CompactId } from '@/client/components/compact-id'
 import { Empty } from '@/client/components/empty'
 import { ArrowLeftIcon } from '@/client/components/icons'
 import { keys } from '@/client/config/query-keys'
@@ -9,7 +10,8 @@ import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { AnswerBox } from '@/client/pages/trigger/detail/components/answer-box'
 import { Event } from '@/client/pages/trigger/detail/components/event'
-import { groupTopics, recordsOf, sourceHref, THREAD_KINDS, TRIAGE } from '@/client/pages/trigger/model'
+import { formatTriggerThreadLabel, groupTopics, recordsOf, sourceHref, THREAD_KINDS, TRIAGE } from '@/client/pages/trigger/model'
+import { sanitizeChatTitle } from '@/utils/display'
 
 export function TriggerDetail(): ReactNode {
   const { t } = useTranslation()
@@ -80,6 +82,8 @@ export function TriggerDetail(): ReactNode {
   const { latest, events } = topic
   const href = sourceHref(latest.channel, latest.thread.url)
   const channel = latest.channel === 'feishu' ? t('triggerFeishu') : latest.channel === 'qq' ? t('triggerQq') : latest.channel === 'wechat' ? t('triggerWechat') : latest.channel === 'github' ? 'GitHub' : 'GitLab'
+  const threadLabel = formatTriggerThreadLabel(latest.thread, latest.channel, t)
+  const threadTitle = sanitizeChatTitle(latest.thread.title, threadLabel.text)
   const tickets = [...new Set(events.flatMap(event => [...event.tickets]))]
   return (
     <section className="@container flex min-w-0 flex-col gap-5 pb-10" aria-label={t('triggerTopicDetail')}>
@@ -89,17 +93,17 @@ export function TriggerDetail(): ReactNode {
           <span>{channel}</span>
           {href
             ? (
-                <a href={href} target="_blank" rel="noopener noreferrer" title={t('triggerSampleLink')} className="text-(--dsw-alias-state-business-primary) underline-offset-4 hover:underline focus-visible:underline">
-                  {latest.thread.ref}
+                <a href={href} target="_blank" rel="noopener noreferrer" title={t('triggerSampleLink')} className="whitespace-nowrap text-(--dsw-alias-state-business-primary) underline-offset-4 hover:underline focus-visible:underline">
+                  {threadLabel.text}
                   {' '}
                   ↗
                 </a>
               )
-            : <span>{latest.thread.ref}</span>}
+            : <span title={threadLabel.title} className="whitespace-nowrap">{threadLabel.text}</span>}
           <Tag tone="neutral">{t(THREAD_KINDS[latest.thread.kind])}</Tag>
           <Tag tone="outline">{t(TRIAGE[latest.thread.triage])}</Tag>
         </div>
-        <h2 className="m-0 text-lg leading-7 font-medium [overflow-wrap:anywhere]">{latest.thread.title}</h2>
+        <h2 className="m-0 text-lg leading-7 font-medium [overflow-wrap:anywhere]">{threadTitle}</h2>
       </header>
       <div className="grid min-w-0 gap-5 @min-[780px]:grid-cols-[minmax(0,1fr)_250px]">
         <div className="min-w-0">
@@ -124,8 +128,16 @@ export function TriggerDetail(): ReactNode {
                 <dd className="m-0 mt-1 break-all leading-5">{latest.thread.project ?? t('triggerNoProject')}</dd>
               </div>
               <div>
-                <dt className="text-(--dsw-alias-label-tertiary)">{t('triggerThreadId')}</dt>
-                <dd className="m-0 mt-1 break-all font-mono text-[11px] leading-5">{latest.thread.id}</dd>
+                <dt className="text-(--dsw-alias-label-tertiary)">{t('triggerThreadSource')}</dt>
+                <dd className="m-0 mt-1 text-xs leading-5">
+                  {href
+                    ? (
+                        <a href={href} target="_blank" rel="noopener noreferrer" title={latest.thread.id} className="inline-block max-w-full truncate whitespace-nowrap text-(--dsw-alias-state-business-primary) underline-offset-4 hover:underline focus-visible:underline">
+                          {threadLabel.text}
+                        </a>
+                      )
+                    : <CompactId value={latest.thread.id} label={threadLabel.text} mono={false} copyable />}
+                </dd>
               </div>
             </dl>
           </section>

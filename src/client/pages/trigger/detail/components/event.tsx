@@ -3,9 +3,11 @@ import type { ReactNode } from 'react'
 import type { EventRecord } from '@/client/pages/trigger/model'
 import { Button, MarkdownText, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useId, useMemo, useState } from 'react'
+import { CompactId } from '@/client/components/compact-id'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useTranslation } from '@/client/hooks/use-translation'
-import { KINDS, sourceHref, STATUSES } from '@/client/pages/trigger/model'
+import { formatTriggerEventRef, KINDS, sourceHref, STATUSES } from '@/client/pages/trigger/model'
+import { formatActorDisplay, sanitizeChatText } from '@/utils/display'
 
 export function Event({ event }: { event: EventRecord }): ReactNode {
   const ctx = useDshContext()
@@ -21,6 +23,9 @@ export function Event({ event }: { event: EventRecord }): ReactNode {
     footnotes,
   }), [copyLabel, copiedLabel, footnotes])
   const href = sourceHref(event.channel, event.url)
+  const actorLabel = formatActorDisplay(event.actor)
+  const bodyText = event.text ? sanitizeChatText(event.text) : ''
+  const refDisplay = event.ref ? formatTriggerEventRef(event.ref, t) : null
   const targets = { main: 'graphOrchestrator', project: 'triggerProjectAgent', supervisor: 'graphSupervisor', worker: 'triggerWorkerAgent', user: 'triggerUser' } as const
   return (
     <li className="relative min-w-0 border-l border-(--dsw-alias-border-l3) pb-6 pl-5 last:pb-0">
@@ -28,13 +33,13 @@ export function Event({ event }: { event: EventRecord }): ReactNode {
       <article className="min-w-0 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-4">
         <header className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium">{event.actor}</span>
+            <span title={event.actor || undefined} className="whitespace-nowrap font-medium">{actorLabel}</span>
             <Tag tone="neutral">{t(KINDS[event.kind])}</Tag>
             {event.mentioned && <Tag tone="info">{t('triggerMentioned')}</Tag>}
             {!event.human && <span className="text-(--dsw-alias-label-tertiary)">{t('triggerAutomated')}</span>}
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            {event.text && (
+            {bodyText && (
               <Button size="sm" variant="ghost" aria-expanded={expanded} aria-controls={bodyId} onClick={() => setExpanded(value => !value)}>
                 {t(expanded ? 'triggerCollapseBody' : 'triggerExpandBody')}
               </Button>
@@ -55,9 +60,9 @@ export function Event({ event }: { event: EventRecord }): ReactNode {
             </time>
           </div>
         </header>
-        {event.text && (
+        {bodyText && (
           <div id={bodyId} hidden={!expanded} className="my-3 min-w-0 text-[13px] leading-6 text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]">
-            {expanded && <MarkdownText text={event.text} labels={labels} />}
+            {expanded && <MarkdownText text={bodyText} labels={labels} />}
           </div>
         )}
         <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-(--dsw-alias-border-l3) pt-3 text-xs text-(--dsw-alias-label-secondary)">
@@ -88,12 +93,15 @@ export function Event({ event }: { event: EventRecord }): ReactNode {
               </ul>
             )
           : <p className="mb-0 mt-2 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t(event.skipped === 'ignored' ? 'triggerSkipIgnored' : event.skipped === 'not-mentioned' ? 'triggerSkipMention' : 'triggerNoDelivery')}</p>}
-        {event.ref && (
-          <p className="mb-0 mt-3 break-all text-[11px] text-(--dsw-alias-label-secondary)">
-            {t('triggerRef')}
-            :
-            {' '}
-            <code>{event.ref}</code>
+        {refDisplay && event.ref && (
+          <p className="mb-0 mt-3 flex flex-wrap items-center gap-1.5 text-[11px] text-(--dsw-alias-label-secondary)">
+            <span>{`${t('triggerRef')}:`}</span>
+            <CompactId
+              value={event.ref}
+              label={refDisplay.text}
+              mono={event.ref !== 'passive_batch'}
+              copyable={refDisplay.isEllipsized}
+            />
           </p>
         )}
       </article>

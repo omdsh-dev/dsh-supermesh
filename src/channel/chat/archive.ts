@@ -14,6 +14,7 @@ import type {
 import { ChannelError } from '@/channel/_shared/error'
 import { now } from '@/channel/_shared/primitives'
 import { db } from '@/database'
+import { sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
 
 export const MAX_CHAT_ARCHIVE_MESSAGES = 400
 export const MAX_WATERMARK_TAIL = 2
@@ -248,11 +249,13 @@ export async function recordChatRoomMeta(channelId: ChatChannelId, meta: ChatRoo
     const keepIncomingMessage = Boolean(
       incomingAt && (!existing?.lastMessageAt || incomingAt >= existing.lastMessageAt),
     )
-    const preview = meta.lastMessagePreview?.replace(/\s+/g, ' ').trim().slice(0, MAX_PREVIEW_LENGTH)
+    const preview = meta.lastMessagePreview ? sanitizeChatText(meta.lastMessagePreview).replace(/\s+/g, ' ').trim().slice(0, MAX_PREVIEW_LENGTH) : undefined
+    const incomingTitle = meta.title ? sanitizeChatTitle(meta.title) : ''
+    const existingTitle = existing?.title ? sanitizeChatTitle(existing.title) : ''
     const merged: ChatRoomMeta = {
       chatId,
       scope: meta.scope ?? existing?.scope ?? 'group',
-      ...(meta.title?.trim() || existing?.title ? { title: meta.title?.trim() || existing?.title } : {}),
+      ...(incomingTitle || existingTitle ? { title: incomingTitle || existingTitle } : {}),
       ...(keepIncomingMessage
         ? {
             lastMessageAt: incomingAt,

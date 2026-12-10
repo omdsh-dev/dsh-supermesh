@@ -11,6 +11,7 @@ import {
   suppressionReasonLabel,
   triggerReasonLabel,
 } from '@/client/pages/chat/model'
+import { sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
 
 export function ObserverHistory({
   detail,
@@ -122,20 +123,20 @@ export function ObserverHistory({
 
                       {run.title && (
                         <p className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">
-                          {run.title}
+                          {sanitizeChatTitle(run.title)}
                         </p>
                       )}
 
                       {run.summary && (
                         <p className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">
-                          {run.summary}
+                          {sanitizeChatText(run.summary)}
                         </p>
                       )}
 
                       {run.keyQuotes && run.keyQuotes.length > 0 && (
                         <div className="flex flex-col gap-1 border-l-2 border-(--dsw-alias-border-l2) pl-2.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">
                           {run.keyQuotes.map(quote => (
-                            <span key={quote}>{`「${quote}」`}</span>
+                            <span key={quote}>{`「${sanitizeChatText(quote)}」`}</span>
                           ))}
                         </div>
                       )}

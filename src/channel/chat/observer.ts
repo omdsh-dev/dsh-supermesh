@@ -16,6 +16,7 @@ import { now } from '@/channel/_shared/primitives'
 import { db } from '@/database'
 import { server } from '@/server'
 import { setting } from '@/service/setting'
+import { formatActorDisplay, middleEllipsis, sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
 
 const HOUR_WINDOW_MS = 3_600_000
 const OBSERVER_MAX_TOKENS = 512
@@ -269,17 +270,19 @@ export function formatObserverProposalCard(
   decision: ChatObserverDecision,
 ): string {
   const urgencyLabel = decision.urgency === 'urgent' ? '紧急' : '常规'
-  const groupLabel = state.chatTitle ? `${state.chatTitle} (${state.chatId})` : state.chatId
+  const fallbackGroup = middleEllipsis(state.chatId, { head: 8, tail: 6 })
+  const groupLabel = state.chatTitle ? sanitizeChatTitle(state.chatTitle, fallbackGroup) : fallbackGroup
   const titleSuffix = decision.title ? `：${decision.title}` : ''
   const header = `[旁听提案 · ${urgencyLabel} · ${groupLabel}]${titleSuffix}`
 
   const summaryText = decision.summary || decision.reason
   const quotes = decision.keyQuotes && decision.keyQuotes.length > 0
-    ? decision.keyQuotes.slice(0, MAX_KEY_QUOTES)
+    ? decision.keyQuotes.slice(0, MAX_KEY_QUOTES).map(q => sanitizeChatText(q)).filter(Boolean)
     : state.messages
         .map((item) => {
-          const snippet = item.text.replace(/\s+/g, ' ').trim().slice(0, 80)
-          return snippet ? `${item.senderName || item.senderId}: ${snippet}` : ''
+          const snippet = sanitizeChatText(item.text).replace(/\s+/g, ' ').trim().slice(0, 80)
+          const actor = formatActorDisplay(item.senderName, item.senderId)
+          return snippet ? `${actor}: ${snippet}` : ''
         })
         .filter(Boolean)
         .slice(-2)
@@ -294,8 +297,8 @@ export function formatObserverProposalCard(
   const firstMsg = state.messages[0]
   const lastMsg = state.messages.at(-1)
   if (firstMsg && lastMsg) {
-    const lastActor = lastMsg.senderName || lastMsg.senderId
-    lines.push(`范围：共 ${state.messages.length} 条消息（${firstMsg.createdAt} ~ ${lastMsg.createdAt}，最新发言：${lastActor}，锚点：${lastMsg.messageId}）`)
+    const lastActor = formatActorDisplay(lastMsg.senderName, lastMsg.senderId)
+    lines.push(`范围：共 ${state.messages.length} 条消息（${firstMsg.createdAt} ~ ${lastMsg.createdAt}，最新发言：${lastActor}）`)
   }
   return lines.join('\n')
 }

@@ -1,5 +1,6 @@
 import type { GetApiSupermeshChatRoomchannelIdchatIdResponse, GetApiSupermeshChatRoomResponse } from '@/client/apis/index.type'
 import type { DshSupermeshKey, T } from '@/client/locale'
+import { formatActorDisplay, isOpaqueIdentifier, middleEllipsis, sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
 
 export type ChatRoomItem = GetApiSupermeshChatRoomResponse['rooms'][number]
 export type ChatChannelItem = GetApiSupermeshChatRoomResponse['channels'][number]
@@ -119,4 +120,45 @@ export function suppressionReasonLabel(reason: string | undefined, t: T): string
     default:
       return reason
   }
+}
+
+export function formatChatRoomTitle(
+  room: Pick<ChatRoomItem, 'title' | 'chatId' | 'channelId' | 'scope'>,
+  t: T,
+): { text: string, title?: string } {
+  const cleaned = sanitizeChatTitle(room.title)
+  if (cleaned && cleaned !== room.chatId && !isOpaqueIdentifier(cleaned))
+    return { text: cleaned, title: cleaned }
+  const channelLabel = room.channelId === 'feishu' ? t('triggerFeishu') : room.channelId === 'qq' ? t('triggerQq') : t('triggerWechat')
+  const scopeLabel = room.scope === 'direct' ? t('chatRoomScopeDirect') : t('chatRoomScopeGroup')
+  return {
+    text: `${channelLabel} ${scopeLabel} · ${middleEllipsis(room.chatId, { head: 8, tail: 7 })}`,
+    title: room.chatId,
+  }
+}
+
+export function formatChatMessageSender(
+  msg: Pick<ChatRoomMessage, 'senderName' | 'senderId'>,
+): { text: string, title?: string } {
+  const name = msg.senderName?.trim() ?? ''
+  const id = msg.senderId?.trim() ?? ''
+  if (name && name !== id && !isOpaqueIdentifier(name))
+    return { text: name, ...(id ? { title: id } : {}) }
+  const raw = name || id
+  if (!raw)
+    return { text: '' }
+  const text = isOpaqueIdentifier(raw) || raw.length > 20
+    ? middleEllipsis(raw, { head: 8, tail: 6 })
+    : raw
+  return { text, title: raw }
+}
+
+export function formatChatRoomPreview(
+  room: Pick<ChatRoomItem, 'lastMessagePreview' | 'lastSenderName'>,
+): string {
+  const body = sanitizeChatText(room.lastMessagePreview ?? '').replace(/\s+/g, ' ').trim()
+  if (!body)
+    return ''
+  const sender = formatActorDisplay(room.lastSenderName)
+  return sender ? `${sender}: ${body}` : body
 }

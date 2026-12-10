@@ -243,6 +243,46 @@ describe('qq inbound message normalization for C2C, group, quotes, and image att
       mentionedBot: true,
       text: '帮忙建个工单跟进',
     })
+
+    const atHexOpenidGroup = normalizeQqMessage(
+      {
+        message: {
+          messageId: 'ROBOT1.0_aOQ00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000FPmyNe',
+          kind: 'group',
+          rawEventType: 'GROUP_AT_MESSAGE_CREATE',
+          groupOpenid: '0AA47ACF54FCEF133435869D422E5214',
+          author: { id: '728619B3AABBCCDD1122334455667788', name: 'Hairyf' },
+          content: '<@5EEA767DFEACD340DF024D7D31ACC6A9> 你好，看下登录问题',
+          timestamp: '2026-12-04T12:02:30.000Z',
+        },
+      },
+      { botAppId: '10203040' },
+    )
+    expect(atHexOpenidGroup).toMatchObject({
+      scope: 'group',
+      mentionedBot: true,
+      text: '你好，看下登录问题',
+    })
+
+    const ambientOtherHexMention = normalizeQqMessage(
+      {
+        message: {
+          messageId: 'qq_msg_grp_other_at',
+          kind: 'group',
+          rawEventType: 'GROUP_MSG_RECEIVE',
+          groupOpenid: '0AA47ACF54FCEF133435869D422E5214',
+          author: { id: '728619B3AABBCCDD1122334455667788', name: 'Hairyf' },
+          content: '<@!27e19089aabbccdd1122334455667788> 帮我看下这个报错',
+          timestamp: '2026-12-04T12:02:45.000Z',
+        },
+      },
+      { botAppId: '10203040' },
+    )
+    expect(ambientOtherHexMention).toMatchObject({
+      scope: 'group',
+      mentionedBot: false,
+      text: '帮我看下这个报错',
+    })
   })
 
   it('detects quote-replies to ownMessageIds/refStore and extracts normalized HTTPS image attachments', () => {

@@ -6,6 +6,8 @@ import { TasksIcon } from '@/client/components/icons'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
+import { formatTicketTriggerSource } from '@/client/pages/ticket/model'
+import { sanitizeChatTitle } from '@/utils/display'
 
 export function Row({ task, refreshedAt, className = '' }: {
   task: GetApiSupermeshTicketResponse['data'][number]
@@ -26,12 +28,8 @@ export function Row({ task, refreshedAt, className = '' }: {
   } as const
   const intervention = Boolean(task.prepareError || task.paused) && !['done', 'completed', 'cancelled'].includes(task.status)
   const prUrl = task.prUrl && /^https?:\/\//i.test(task.prUrl) ? task.prUrl : null
-  const prNumber = prUrl?.match(/\/(?:pull|merge_requests)\/(\d+)(?:[/?#]|$)/)?.[1]
-  const event = prNumber
-    ? `PR #${prNumber}${task.prState ? ` ${task.prState}` : ''}`
-    : task.latestTriggerKind
-      ? `${task.latestTriggerRef ?? ''} ${task.latestTriggerKind}`.trim()
-      : null
+  const source = formatTicketTriggerSource(task, t)
+  const title = sanitizeChatTitle(task.title, task.title)
   const start = task.status === 'queued' ? null : task.startedAt
   const end = task.endedAt ?? (start ? refreshedAt : null)
   const seconds = start && end ? Math.max(0, Math.floor((Date.parse(end) - Date.parse(start)) / 1000)) : Number.NaN
@@ -43,7 +41,7 @@ export function Row({ task, refreshedAt, className = '' }: {
         <div className="min-w-0">
           <h3 className="text-[13px] leading-5 font-medium [overflow-wrap:anywhere] m-0">
             <span className="mr-2 text-xs font-normal text-(--dsw-alias-label-tertiary)">{task.id}</span>
-            {task.title}
+            {title}
           </h3>
           <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">
             <Tag tone={intervention ? 'danger' : status[task.status].tone}>{t(intervention ? (task.paused ? 'ticketStatusPaused' : 'overviewStatusIntervention') : status[task.status].label)}</Tag>
@@ -58,10 +56,26 @@ export function Row({ task, refreshedAt, className = '' }: {
                         <span>{task.projectName}</span>
                       </>
                     )}
-                    {event && (
+                    {source && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span>{event}</span>
+                        {source.href
+                          ? (
+                              <a
+                                href={source.href}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={source.title}
+                                className="whitespace-nowrap text-(--dsw-alias-state-business-primary) underline-offset-4 hover:underline focus-visible:underline"
+                              >
+                                {source.text}
+                              </a>
+                            )
+                          : (
+                              <span title={source.title} className="whitespace-nowrap">
+                                {source.text}
+                              </span>
+                            )}
                       </>
                     )}
                     {task.status === 'idle' && task.activeSessionStatus === 'running' && (

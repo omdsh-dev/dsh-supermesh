@@ -630,17 +630,19 @@ describe('observer prompt, verdict parser, proposal card, and sliding hourly bud
       keyQuotes: ['结算接口超时了', '商户侧全部卡在待支付'],
       reason: '线上紧急故障',
     })
-    expect(urgentCard).toContain('[旁听提案 · 紧急 · 支付核心群 (oc_pay)]：核心结算超时')
+    expect(urgentCard).toContain('[旁听提案 · 紧急 · 支付核心群]：核心结算超时')
+    expect(urgentCard).not.toContain('oc_pay')
+    expect(urgentCard).not.toContain('锚点：')
     expect(urgentCard).toContain('摘要：商户侧结算请求大面积超时')
     expect(urgentCard).toContain('关键原话：「结算接口超时了」；「商户侧全部卡在待支付」')
-    expect(urgentCard).toContain('范围：共 2 条消息（2026-12-04T14:01:00.000Z ~ 2026-12-04T14:01:08.000Z，最新发言：Bob，锚点：n2）')
+    expect(urgentCard).toContain('范围：共 2 条消息（2026-12-04T14:01:00.000Z ~ 2026-12-04T14:01:08.000Z，最新发言：Bob）')
 
     const normalCardFallbackQuotes = formatObserverProposalCard(bufferState, {
       verdict: 'notify',
       urgency: 'normal',
       reason: '一般体验反馈',
     })
-    expect(normalCardFallbackQuotes).toContain('[旁听提案 · 常规 · 支付核心群 (oc_pay)]')
+    expect(normalCardFallbackQuotes).toContain('[旁听提案 · 常规 · 支付核心群]')
     expect(normalCardFallbackQuotes).toContain('摘要：一般体验反馈')
     expect(normalCardFallbackQuotes).toContain('关键原话：「Alice: 结算接口超时了」；「Bob: 商户侧全部卡在待支付」')
   })
@@ -1080,7 +1082,8 @@ describe('createChatChannel end-to-end observer concurrency, chitchat folding, c
       projectId,
       threadId,
     })
-    expect(firstInbox?.message).toContain('[旁听提案 · 常规 · 支付值班群 (')
+    expect(firstInbox?.message).toContain('[旁听提案 · 常规 · 支付值班群]')
+    expect(firstInbox?.message).not.toContain(chatId)
     expect(firstInbox?.message).toContain('摘要：商户导出月度账单耗时超过 20 秒')
     expect(firstInbox?.message).toContain('关键原话：「月度对账单导出要 25 秒」')
 
@@ -1159,7 +1162,8 @@ describe('createChatChannel end-to-end observer concurrency, chitchat folding, c
     const secondInboxId = `${urgentPenetrated.triggerId}:inbox:main`
     const pendingForThread = (await db.inbox.listPending('main')).filter(row => row.threadId === threadId)
     expect(pendingForThread.map(row => row.id)).toEqual([secondInboxId])
-    expect(pendingForThread[0]?.message).toContain('[旁听提案 · 紧急 · 支付值班群 (')
+    expect(pendingForThread[0]?.message).toContain('[旁听提案 · 紧急 · 支付值班群]')
+    expect(pendingForThread[0]?.message).not.toContain(chatId)
 
     const approvalAsk = await db.inbox.enqueue({
       id: `ask-dup-appr-${suffix}`,

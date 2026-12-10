@@ -4,9 +4,10 @@ import type { ChatRoomDetailData } from '@/client/pages/chat/model'
 import type { ChatDetailSubTab } from '@/client/store'
 import { Button, SegmentedTabs, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useId } from 'react'
+import { CompactId } from '@/client/components/compact-id'
 import { ArrowLeftIcon, FeishuIcon, QQIcon } from '@/client/components/icons'
 import { useTranslation } from '@/client/hooks/use-translation'
-import { formatShortTime, phaseMeta } from '@/client/pages/chat/model'
+import { formatChatRoomTitle, formatShortTime, phaseMeta } from '@/client/pages/chat/model'
 
 export function RoomHeader({
   detail,
@@ -31,6 +32,7 @@ export function RoomHeader({
   const baseId = useId().replaceAll(':', '')
   const { room, policy } = detail
   const Icon = room.channelId === 'feishu' ? FeishuIcon : QQIcon
+  const roomTitle = formatChatRoomTitle(room, t)
   const phase = phaseMeta(room.live.phase, room.live.bufferedCount, t)
   const canObserve = room.scope === 'group' && room.live.bufferedCount > 0 && !observing && room.live.phase !== 'evaluating'
 
@@ -54,8 +56,8 @@ export function RoomHeader({
               <ArrowLeftIcon width={14} height={14} />
             </button>
             <Icon width={16} height={16} className="shrink-0" />
-            <h3 className="m-0 min-w-0 truncate text-sm leading-5 font-semibold text-(--dsw-alias-label-primary)">
-              {room.title}
+            <h3 title={roomTitle.title} className="m-0 min-w-0 truncate text-sm leading-5 font-semibold text-(--dsw-alias-label-primary)">
+              {roomTitle.text}
             </h3>
             <Tag tone="quiet">{room.scope === 'direct' ? t('chatRoomScopeDirect') : t('chatRoomScopeGroup')}</Tag>
             {room.scope === 'group' && (
@@ -68,7 +70,7 @@ export function RoomHeader({
             )}
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">
-            <span className="font-mono break-all">{room.chatId}</span>
+            <CompactId value={room.chatId} head={8} tail={7} copyable />
             {room.scope === 'group' && (
               <span className="tabular-nums">
                 {t('chatRulesPolicyHint', {
@@ -121,7 +123,7 @@ export function RoomHeader({
           items={subTabs}
           value={subTab}
           onChange={onSubTabChange}
-          label={room.title}
+          label={roomTitle.text}
           className="w-fit"
         />
       </div>
