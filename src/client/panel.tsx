@@ -38,15 +38,16 @@ function tabOf(page: Page): TabKind {
 export function Panel(): ReactNode {
   const { t } = useTranslation()
   const ctx = useDshContext()
+  const client = useQueryClient()
   const [opening, openMain] = useAsyncFn(async () => {
     const navigation = ctx.layout.beginNavigation()
     const result = await putApiSupermeshSessionMain()
     if (!result || typeof result.sessionId !== 'string' || !result.sessionId.trim())
       throw new Error(result && 'message' in result && typeof result.message === 'string' ? result.message : '打开主会话失败')
+    void client.invalidateQueries({ queryKey: keys.sessionRole })
     if (!navigation.aborted)
       ctx.uiWorkspace.openSession(result.sessionId as SessionId)
   })
-  const client = useQueryClient()
   const [projectMenuOpen, setProjectMenuOpen] = useState(false)
   const projects = useQuery({ queryKey: keys.project, queryFn: () => getApiSupermeshProject() })
   const [openingProject, openProject] = useAsyncFn(async (projectId: string) => {
@@ -55,6 +56,7 @@ export function Panel(): ReactNode {
     if (!result || typeof result.sessionId !== 'string' || !result.sessionId.trim())
       throw new Error(result && 'message' in result && typeof result.message === 'string' ? result.message : t('openProjectSessionFailed'))
     void client.invalidateQueries({ queryKey: keys.project })
+    void client.invalidateQueries({ queryKey: keys.sessionRole })
     if (!navigation.aborted)
       ctx.uiWorkspace.openSession(result.sessionId as SessionId)
   })

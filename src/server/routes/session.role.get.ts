@@ -1,7 +1,10 @@
+import type { SessionRoleCandidate } from '@/utils/session-role'
 import { defineHandler } from 'h3'
 import { db } from '@/database'
+import { session } from '@/service/session'
 import { storage } from '@/storage'
 import { orchestratorId } from '@/storage/orchestrator'
+import { resolveVerifiedSessionRoles } from '@/utils/session-role'
 
 export default defineHandler(async () => {
   const [mainSessionId, projects, supervisors, workerSessionIds] = await Promise.all([
@@ -10,12 +13,13 @@ export default defineHandler(async () => {
     db.supervisor.listByStatus('active'),
     db.worker.listSessionIds(),
   ])
+  const candidates: SessionRoleCandidate[] = [
+    ...(mainSessionId ? [{ sessionId: mainSessionId, role: 'main' as const }] : []),
+    ...projects.flatMap(project => project.orchestratorSessionId ? [{ sessionId: project.orchestratorSessionId, role: 'project' as const, projectId: project.id }] : []),
+    ...supervisors.flatMap(supervisor => supervisor.sessionId ? [{ sessionId: supervisor.sessionId, role: 'supervisor' as const, supervisorId: supervisor.id }] : []),
+    ...workerSessionIds.map(sessionId => ({ sessionId, role: 'worker' as const, workerId: sessionId })),
+  ]
   return {
-    sessions: [
-      ...(mainSessionId ? [{ sessionId: mainSessionId, role: 'main' as const }] : []),
-      ...projects.flatMap(project => project.orchestratorSessionId ? [{ sessionId: project.orchestratorSessionId, role: 'project' as const }] : []),
-      ...supervisors.flatMap(supervisor => supervisor.sessionId ? [{ sessionId: supervisor.sessionId, role: 'supervisor' as const }] : []),
-      ...workerSessionIds.map(sessionId => ({ sessionId, role: 'worker' as const })),
-    ],
+    sessions: await resolveVerifiedSessionRoles(candidates, id => session.resolve(id)),
   }
 })

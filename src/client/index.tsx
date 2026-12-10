@@ -20,6 +20,7 @@ import { store } from '@/client/store'
 import { PresetSeat, PresetSeatController } from '@/client/ui/agent-preset/seat'
 import { Notification } from '@/client/ui/mailbox/notification'
 import { Panel as MailboxPanel } from '@/client/ui/mailbox/panel'
+import { SessionRoleHeaderBadge } from '@/client/ui/session-role/header-badge'
 
 type MailboxNoticeEvent = Extract<SessionEvent, { type: 'user/message' }>
 
@@ -111,7 +112,23 @@ export function apply(ctx: ClientContext): void {
       select: (id: string) => { presetSeat.select(id) },
       dismiss: () => { presetSeat.dismiss() },
     }),
-  }, PresetSeat))
+  }, props => (
+    <QueryClientProvider client={client}>
+      <PresetSeat {...props} />
+    </QueryClientProvider>
+  )))
+
+  // Worker 会话不再能被误认为普通会话：标题栏常驻只读角色标识。
+  ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register(
+    { name: 'conversation.session.header.actions', id: `${PANEL_ID}:role-badge`, order: 10, locale: NS },
+    props => (
+      <QueryClientProvider client={client}>
+        <PluginContext.Provider value={{ ctx, t: props.t }}>
+          <SessionRoleHeaderBadge sessionId={props.sessionId} useSessions={props.useSessions} />
+        </PluginContext.Provider>
+      </QueryClientProvider>
+    ),
+  ))
 
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(
     { name: 'conversation.chat.node', key: 'supermesh-mailbox-notification', locale: NS },
