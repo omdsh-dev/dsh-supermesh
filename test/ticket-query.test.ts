@@ -80,4 +80,59 @@ describe('ticket backend filtering, pagination and enrichment', () => {
     expect(await model.countFiltered({ channel: 'github' })).toEqual({ all: 2, added: 1, inProgress: 1, completed: 0, blocked: 1 })
     expect(await model.countFiltered({ projectId: 'p2' })).toEqual({ all: 2, added: 0, inProgress: 0, completed: 1, blocked: 0 })
   })
+
+  it('resolves each ticket own trigger separately when multiple tickets share one chat thread', async () => {
+    const now = new Date().toISOString()
+    await connection.insertInto('channel').values([
+      { id: 'qq', name: 'QQ', enabled: 1, host: null, createdAt: now },
+    ]).execute()
+    await connection.insertInto('thread').values([
+      { id: 'qq:group:0AA47ACF54FCEF133435869D422E5214', channelId: 'qq', kind: 'chat', refId: 'group:0AA47ACF54FCEF133435869D422E5214', title: 'QQ 群聊：你好', projectId: 'p1', triage: 'claimed', createdAt: '2026-02-01T09:00:00.000Z', updatedAt: '2026-02-01T12:00:00.000Z' },
+    ]).execute()
+    await connection.insertInto('trigger').values([
+      { id: 'qq-tr-1', channelId: 'qq', threadId: 'qq:group:0AA47ACF54FCEF133435869D422E5214', kind: 'open', actorName: 'Hairyf', human: 1, mentioned: 1, text: '第一张票触发', ref: 'ROBOT1.0_first_msg', at: '2026-02-01T10:00:00.000Z' },
+      { id: 'qq-tr-2', channelId: 'qq', threadId: 'qq:group:0AA47ACF54FCEF133435869D422E5214', kind: 'comment', actorName: '绯红之刃', human: 1, mentioned: 1, text: '第二张票触发', ref: 'ROBOT1.0_second_msg', at: '2026-02-01T12:00:00.000Z' },
+      { id: 'qq-tr-3', channelId: 'qq', threadId: 'qq:group:0AA47ACF54FCEF133435869D422E5214', kind: 'comment', actorName: 'Alice', human: 1, mentioned: 1, text: '追问第一张票', ref: 'ROBOT1.0_followup_msg', at: '2026-02-01T13:00:00.000Z' },
+    ]).execute()
+    await connection.insertInto('ticket').values([
+      { id: 'T-010', projectId: 'p1', channelId: 'qq', title: '第一张 QQ 票', description: null, status: 'done', paused: 0, prepareError: null, prUrl: null, prState: null, createdAt: '2026-02-01T10:05:00.000Z', updatedAt: '2026-02-01T10:05:00.000Z' },
+      { id: 'T-011', projectId: 'p1', channelId: 'qq', title: '第二张 QQ 票', description: null, status: 'running', paused: 0, prepareError: null, prUrl: null, prState: null, createdAt: '2026-02-01T12:05:00.000Z', updatedAt: '2026-02-01T12:05:00.000Z' },
+    ]).execute()
+    await connection.insertInto('ticket_thread').values([
+      { ticketId: 'T-010', threadId: 'qq:group:0AA47ACF54FCEF133435869D422E5214', createdAt: '2026-02-01T10:05:00.000Z' },
+      { ticketId: 'T-011', threadId: 'qq:group:0AA47ACF54FCEF133435869D422E5214', createdAt: '2026-02-01T12:05:00.000Z' },
+    ]).execute()
+
+    const beforeDirect = await model.findManyPage(1, 10, { channel: 'qq' })
+    const t10Before = beforeDirect.data.find(item => item.id === 'T-010')
+    const t11Before = beforeDirect.data.find(item => item.id === 'T-011')
+    expect(t10Before).toMatchObject({
+      latestTriggerRef: 'ROBOT1.0_first_msg',
+      latestTriggerKind: 'open',
+      latestTriggerActor: 'Hairyf',
+      latestThreadKind: 'chat',
+    })
+    expect(t11Before).toMatchObject({
+      latestTriggerRef: 'ROBOT1.0_second_msg',
+      latestTriggerKind: 'comment',
+      latestTriggerActor: '绯红之刃',
+      latestThreadKind: 'chat',
+    })
+
+    await connection.insertInto('inbox').values([
+      { id: 'inb-t10-followup', seq: 1, type: 'project', projectId: 'p1', origin: 'channel', status: 'pending', kind: 'trigger', title: '追问', message: '追问第一张票', createdAt: '2026-02-01T13:01:00.000Z', triggerId: 'qq-tr-3', threadId: 'qq:group:0AA47ACF54FCEF133435869D422E5214', ticketId: 'T-010' },
+    ]).execute()
+
+    const afterDirect = await model.findManyPage(1, 10, { channel: 'qq' })
+    expect(afterDirect.data.find(item => item.id === 'T-010')).toMatchObject({
+      latestTriggerRef: 'ROBOT1.0_followup_msg',
+      latestTriggerKind: 'comment',
+      latestTriggerActor: 'Alice',
+    })
+    expect(afterDirect.data.find(item => item.id === 'T-011')).toMatchObject({
+      latestTriggerRef: 'ROBOT1.0_second_msg',
+      latestTriggerKind: 'comment',
+      latestTriggerActor: '绯红之刃',
+    })
+  })
 })

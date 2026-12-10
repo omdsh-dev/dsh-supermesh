@@ -4,7 +4,12 @@ export type PatchApiSupermeshProjectidResponse = { updatedAt: string; id: string
 export type PutApiSupermeshProjectidSessionResponse = { sessionId: string };
 export type PostApiSupermeshProjectidOpeningResponse = { opened: true };
 export type PostApiSupermeshRepositoryResponse = { project: { updatedAt: string; id: string; name: string; enabled: number; createdAt: string; workspaceId: string; directory: string; remoteUrl: null | string; orchestratorSessionId: null | string }; workspaceId: string };
-export type GetApiSupermeshTicketResponse = { data: { channelName: null | string; projectName: null | string; activeSessionId: null | string; activeSessionStatus: null | string; latestTriggerRef: null | string; latestTriggerKind: null | string; updatedAt: string; id: string; createdAt: string; channelId: string; status: "done" | "queued" | "running" | "idle" | "review" | "completed" | "cancelled"; description: null | string; projectId: string; title: string; startedAt: null | string; endedAt: null | string; prUrl: null | string; prState: null | "closed" | "open" | "merged"; ciState: null | "pending" | "running" | "passing" | "failing"; paused: number; prepareError: null | string }[]; total: number; page: number; pageSize: number };
+export type GetApiSupermeshTicketResponse = {
+  data: { channelName: null | string; projectName: null | string; activeSessionId: null | string; activeSessionStatus: null | string; latestTriggerRef: null | string; latestTriggerKind: null | string; latestTriggerActor: null | string; latestTriggerUrl: null | string; latestThreadRef: null | string; latestThreadKind: null | string; updatedAt: string; id: string; createdAt: string; channelId: string; status: "done" | "queued" | "running" | "idle" | "review" | "completed" | "cancelled"; description: null | string; projectId: string; title: string; startedAt: null | string; endedAt: null | string; prUrl: null | string; prState: null | "closed" | "open" | "merged"; ciState: null | "pending" | "running" | "passing" | "failing"; paused: number; prepareError: null | string }[];
+  total: number;
+  page: number;
+  pageSize: number;
+};
 export type GetApiSupermeshTicketQueryPage = undefined | string;
 export type GetApiSupermeshTicketQueryPageSize = undefined | string;
 export type GetApiSupermeshTicketQueryQuery = undefined | string;
@@ -792,8 +797,8 @@ export interface PatchApiSupermeshChatObserverCriteriaBody {
   channelId?: undefined | "feishu" | "qq" | "wechat";
   threadId?: undefined | string;
   reason?: undefined | string;
-  chatId?: undefined | string;
   scope?: undefined | "channel" | "group";
+  chatId?: undefined | string;
   instructions?: undefined | string;
   focusTopics?: undefined | string[];
   ignoreTopics?: undefined | string[];

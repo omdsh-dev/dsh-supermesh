@@ -670,8 +670,10 @@ describe('passive group message buffer and SQLite persistence', () => {
     expect(isBufferDue(state, { passiveIntervalSeconds: 0, passiveMessageCount: 0 }, t0 + 86_400_000)).toBe(false)
 
     const formatted = formatPassiveBatchText(state)
-    expect(formatted).toContain('[群聊被动聚合：故障应急群 (oc_dev)，共 2 条消息]')
-    expect(formatted).toContain('[2026-12-04T12:00:00.000Z] Alice (ou_u1): 线上支付接口 502 了')
+    expect(formatted).toContain('[群聊被动聚合：故障应急群，共 2 条消息]')
+    expect(formatted).not.toContain('oc_dev')
+    expect(formatted).toContain('[2026-12-04T12:00:00.000Z] Alice: 线上支付接口 502 了')
+    expect(formatted).not.toContain('ou_u1')
     expect(formatted).toContain('[2026-12-04T12:00:20.000Z] ou_u2: 错误日志截图如下')
     expect(formatted).toContain('[图片附件: /uploads/feishu/err.png]')
   })

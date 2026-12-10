@@ -80,6 +80,7 @@ import { singlet } from '@/runtime/singlet'
 import { courier } from '@/service/courier'
 import { inbox } from '@/service/inbox'
 import { setting } from '@/service/setting'
+import { formatActorDisplay, sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
 
 const FIFO_LIMIT = 256
 const OWN_MESSAGES_STATE_KEY = 'own_messages'
@@ -276,18 +277,20 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
   }
 
   function defaultThreadRef(message: ChatInboundMessage): { refId: string, title: string, url?: string } {
+    const cleanChatTitle = message.chatTitle ? sanitizeChatTitle(message.chatTitle) : ''
     if (driver.resolveThreadRef) {
       const resolved = driver.resolveThreadRef(message)
+      const resolvedTitle = resolved.title ? sanitizeChatTitle(resolved.title) : ''
       return {
         refId: resolved.refId,
-        title: resolved.title ?? message.chatTitle ?? defaultTitle(message.scope, message.senderName || message.chatId, message.text),
+        title: resolvedTitle || cleanChatTitle || defaultTitle(message.scope, message.senderName || message.chatId, message.text),
         url: resolved.url ?? message.url,
       }
     }
     if (message.refId) {
       return {
         refId: message.refId,
-        title: message.chatTitle ?? defaultTitle(message.scope, message.senderName || message.chatId, message.text),
+        title: cleanChatTitle || defaultTitle(message.scope, message.senderName || message.chatId, message.text),
         url: message.url,
       }
     }
@@ -295,35 +298,36 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       if (message.scope === 'direct') {
         return {
           refId: `dm:${message.chatId}`,
-          title: message.chatTitle ?? defaultTitle('direct', message.senderName || message.chatId, message.text),
+          title: cleanChatTitle || defaultTitle('direct', message.senderName || message.chatId, message.text),
           url: message.url,
         }
       }
       const anchor = message.rootId || message.messageId
       return {
         refId: `${message.chatId}:${anchor}`,
-        title: message.chatTitle ?? defaultTitle('group', message.chatId, message.text),
+        title: cleanChatTitle || defaultTitle('group', message.chatId, message.text),
         url: message.url,
       }
     }
     if (message.scope === 'direct') {
       return {
         refId: `c2c:${message.chatId}`,
-        title: message.chatTitle ?? defaultTitle('direct', message.senderName || message.chatId, message.text),
+        title: cleanChatTitle || defaultTitle('direct', message.senderName || message.chatId, message.text),
         url: message.url,
       }
     }
     return {
       refId: `group:${message.chatId}`,
-      title: message.chatTitle ?? defaultTitle('group', message.chatId, message.text),
+      title: cleanChatTitle || defaultTitle('group', message.chatId, message.text),
       url: message.url,
     }
   }
 
   function defaultTitle(scope: ChatScope, label: string, body: string): string {
-    const snippet = body.replace(/\s+/g, ' ').trim().slice(0, 40)
+    const snippet = sanitizeChatText(body).replace(/\s+/g, ' ').trim().slice(0, 40)
     const prefix = `${driver.name}${scope === 'direct' ? '私聊' : '群聊'}`
-    return snippet ? `${prefix}：${snippet}` : `${prefix} (${label})`
+    const cleanLabel = formatActorDisplay(label)
+    return snippet ? `${prefix}：${snippet}` : cleanLabel ? `${prefix} (${cleanLabel})` : prefix
   }
 
   async function recordDrop(reason: string, actor: string, threadId?: string, senderId?: string): Promise<void> {
@@ -658,7 +662,9 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     const canonicalThreadId = `${driver.id}:${refId}`
     const existingThread = await db.thread.findByRef(driver.id, refId)
     const createdAt = normalizeIsoTimestamp(lastMsg.createdAt)
-    const title = state.chatTitle ?? existingThread?.title ?? defaultTitle('group', state.chatId, decision?.title ?? lastMsg.text)
+    const cleanStateTitle = state.chatTitle ? sanitizeChatTitle(state.chatTitle) : ''
+    const cleanExistingTitle = existingThread?.title ? sanitizeChatTitle(existingThread.title) : ''
+    const title = cleanStateTitle || cleanExistingTitle || defaultTitle('group', state.chatId, decision?.title ?? lastMsg.text)
     const url = `thread/${canonicalThreadId}`
     const projectId = await resolveEffectiveProjectId(existingThread?.projectId, policy.defaultProjectId)
 
@@ -1697,11 +1703,12 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         existingThread?.projectId,
         groupPolicy?.defaultProjectId,
       )
+      const cleanExistingTitle = existingThread?.title ? sanitizeChatTitle(existingThread.title) : ''
       const thread = await recordThread({
         channel: driver.id,
         refId: resolvedRef.refId,
         kind: 'chat',
-        title: existingThread?.title ?? resolvedRef.title,
+        title: cleanExistingTitle || resolvedRef.title,
         url,
         createdAt: existingThread?.createdAt ?? createdAt,
         updatedAt: createdAt,

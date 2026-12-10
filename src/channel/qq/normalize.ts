@@ -1,6 +1,7 @@
 import type { RefEntry, ResolvedQuote } from '@tencent-connect/qqbot-nodejs'
 import type { ChatAttachment, ChatInboundMessage } from '@/channel/chat/types'
 import type { ChatScope } from '@/types/chat'
+import { stripQqMentions } from '@/utils/display'
 
 export interface QqRawAttachmentLike {
   content_type?: string
@@ -99,17 +100,6 @@ function isImageMime(contentType: string | undefined): boolean {
     return false
   const lower = contentType.trim().toLowerCase()
   return lower === 'image' || lower.startsWith('image/')
-}
-
-function stripBotMentions(content: string, botAppId: string | undefined): string {
-  if (!content)
-    return ''
-  let next = content
-  if (botAppId) {
-    const escaped = botAppId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    next = next.replace(new RegExp(`<@!?${escaped}>\\s*`, 'g'), '')
-  }
-  return next.trim()
 }
 
 function hasBotMentionInText(content: string | undefined, botAppId: string | undefined): boolean {
@@ -295,8 +285,15 @@ export function normalizeQqMessage(
     || hasBotMentionInText(rawTextContent, botAppId)
     || quotedOwnMessage
 
-  const cleanedText = stripBotMentions(msg.content ?? rawTextContent ?? '', botAppId)
-  const quoteBlock = quote.quoteText ? formatQuoteBlock(quote.quoteText) : ''
+  const botMentionIds = [
+    botAppId,
+    ...mentions
+      .filter(m => m && (m.is_you === true || m.bot === true))
+      .flatMap(m => [m.id, m.user_openid, m.member_openid]),
+  ]
+  const cleanedText = stripQqMentions(msg.content ?? rawTextContent ?? '', botMentionIds)
+  const cleanedQuote = quote.quoteText ? stripQqMentions(quote.quoteText, botMentionIds) : ''
+  const quoteBlock = cleanedQuote ? formatQuoteBlock(cleanedQuote) : ''
   const text = quoteBlock && cleanedText
     ? `${quoteBlock}\n${cleanedText}`
     : (cleanedText || quoteBlock)

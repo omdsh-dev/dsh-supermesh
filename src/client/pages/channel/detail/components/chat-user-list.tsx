@@ -5,6 +5,7 @@ import type { ChatUserBinding } from '@/types/chat'
 import { IconChevronDownOutlineRegular, IconCloseOutlineRegular, IconPlusOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from '@/client/hooks/use-translation'
+import { middleEllipsis, sanitizeChatTitle } from '@/utils/display'
 
 const MAX_USER_ITEMS = 200
 
@@ -15,7 +16,7 @@ export function isValidChatUserId(value: string): boolean {
 }
 
 export function formatShortMemberId(value: string): string {
-  return value.length > 18 ? `${value.slice(0, 8)}…${value.slice(-6)}` : value
+  return middleEllipsis(value, { maxLength: 18, head: 8, tail: 6 })
 }
 
 export function ChatUserList({
@@ -157,7 +158,7 @@ export function ChatUserList({
     const targetValue = pickMode === 'access' && boundAccount ? boundAccount : member.senderId
     const scopeLabel = member.scope === 'direct'
       ? t('channelChatMemberDirect')
-      : (member.chatTitle || member.chatId)
+      : (member.chatTitle ? sanitizeChatTitle(member.chatTitle, formatShortMemberId(member.chatId)) : formatShortMemberId(member.chatId))
     const hasNickname = Boolean(member.senderName && member.senderName !== member.senderId)
     const entryId = `member:${member.senderId}`
     pickerEntries.push({
@@ -177,8 +178,8 @@ export function ChatUserList({
               </span>
             )}
           </span>
-          <span className="truncate font-mono text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">
-            {`${member.senderId} · ${scopeLabel}`}
+          <span title={member.senderId} className="truncate font-mono text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">
+            {`${formatShortMemberId(member.senderId)} · ${scopeLabel}`}
           </span>
         </span>
       ),
@@ -241,7 +242,7 @@ export function ChatUserList({
                       </>
                     )
                   : (
-                      <span className="truncate font-mono">{userId}</span>
+                      <span title={userId} className="whitespace-nowrap font-mono">{formatShortMemberId(userId)}</span>
                     )}
               <button
                 type="button"

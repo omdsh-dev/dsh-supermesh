@@ -1,6 +1,7 @@
 import type { ChatChannelId, ChatObserverConfig, ChatTriggerPolicy } from '@/types/chat'
 import { now } from '@/channel/_shared/primitives'
 import { db } from '@/database'
+import { formatActorDisplay, middleEllipsis, sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
 
 const BUFFER_KEY_PREFIX = 'passive_buffer:'
 const DEFAULT_MAX_BUFFER_SIZE = 200
@@ -191,17 +192,16 @@ export function removeSnapshotMessages(
 }
 
 export function formatPassiveBatchText(state: PassiveGroupBufferState): string {
-  const header = state.chatTitle
-    ? `[群聊被动聚合：${state.chatTitle} (${state.chatId})，共 ${state.messages.length} 条消息]`
-    : `[群聊被动聚合：${state.chatId}，共 ${state.messages.length} 条消息]`
+  const fallbackGroup = middleEllipsis(state.chatId, { head: 8, tail: 6 })
+  const groupLabel = state.chatTitle ? sanitizeChatTitle(state.chatTitle, fallbackGroup) : fallbackGroup
+  const header = `[群聊被动聚合：${groupLabel}，共 ${state.messages.length} 条消息]`
 
   const lines = state.messages.map((item) => {
-    const actor = item.senderName && item.senderName !== item.senderId
-      ? `${item.senderName} (${item.senderId})`
-      : item.senderId
+    const actor = formatActorDisplay(item.senderName, item.senderId)
+    const cleanText = sanitizeChatText(item.text).trim()
     const parts: string[] = []
-    if (item.text.trim())
-      parts.push(`[${item.createdAt}] ${actor}: ${item.text.trim()}`)
+    if (cleanText)
+      parts.push(`[${item.createdAt}] ${actor}: ${cleanText}`)
     else
       parts.push(`[${item.createdAt}] ${actor}:`)
     if (item.imagePaths?.length) {

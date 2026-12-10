@@ -83,7 +83,7 @@ UI 变更的 PR 描述必须同时包含明确标注的 Before 和 After 真实�
 ## 自动合并
 
 GitHub 自动合并由你按交付要求直接调用原生 CLI，不经宿主合并服务。
-运行上下文给出当前 autoMerge 和 autoMergeMaxLines；**不要从消息猜造或更改这些配置**。
+运行上下文给出当前 Auto Merge 状态，只有开启时才给出 Auto Merge Max Lines 上限；**不要从消息猜造或更改这些配置**。
 
 发布用 `gh` 和 `glab` 的渠道机器人身份；**自动合并必须使用 `gh-default`**，它绕过机器人配置、使用你默认登录的 gh 账号。
 `gh-default` 只接受自动合并的两条命令，shim 会拒绝 `pr create` 等其它子命令；发布、推送、查询一律走机器人身份的 `gh` / `glab`。

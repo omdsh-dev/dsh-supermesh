@@ -1,7 +1,8 @@
 import type { GetApiSupermeshDeliveryResponse, GetApiSupermeshProjectResponse, GetApiSupermeshSubscriptionResponse, GetApiSupermeshThreadResponse, GetApiSupermeshTriggerResponse } from '@/client/apis/index.type'
-import type { DshSupermeshKey } from '@/client/locale'
+import type { DshSupermeshKey, T } from '@/client/locale'
 import type { OverviewChannelKind } from '@/client/types'
 import type { InboxStatus, InboxTarget, ThreadKind, ThreadTriage, TriggerKind } from '@/database/types'
+import { middleEllipsis, parseThreadTarget } from '@/utils/display'
 
 export interface EventRecord {
   id: string
@@ -49,6 +50,60 @@ export function sourceHref(channel: string, url?: string): string | undefined {
     return undefined
   const parsed = new URL(url)
   return ['http:', 'https:'].includes(parsed.protocol) && !parsed.username && !parsed.password ? parsed.href : undefined
+}
+
+export function formatTriggerThreadLabel(
+  thread: Pick<EventRecord['thread'], 'id' | 'kind' | 'ref' | 'url'>,
+  channel: string,
+  t: T,
+): { text: string, title: string } {
+  const target = parseThreadTarget({
+    channelId: channel,
+    kind: thread.kind,
+    refId: thread.ref,
+    threadId: thread.id,
+    url: thread.url,
+  })
+  if (target.type === 'forge') {
+    return {
+      text: `${target.repo}${target.symbol}${target.number}`,
+      title: thread.url ?? thread.id,
+    }
+  }
+  if (target.type === 'branch_ci') {
+    return {
+      text: middleEllipsis(`${target.repo}:${target.branch}`, 32),
+      title: thread.id,
+    }
+  }
+  if (target.type === 'chat') {
+    const channelLabel = channel === 'feishu' ? t('triggerFeishu') : channel === 'qq' ? t('triggerQq') : t('triggerWechat')
+    const scopeLabel = target.scope === 'direct' ? t('chatRoomScopeDirect') : t('chatRoomScopeGroup')
+    return {
+      text: `${channelLabel} ${scopeLabel} · ${middleEllipsis(target.chatId, { head: 8, tail: 7 })}`,
+      title: thread.id,
+    }
+  }
+  return {
+    text: middleEllipsis(target.value || thread.id, 28),
+    title: thread.id,
+  }
+}
+
+export function formatTriggerEventRef(ref: string, t: T): { text: string, title: string, isEllipsized: boolean } {
+  if (ref === 'passive_batch') {
+    return {
+      text: t('triggerKindPassiveBatch'),
+      title: ref,
+      isEllipsized: false,
+    }
+  }
+  const text = middleEllipsis(ref, { head: 12, tail: 6 })
+  return {
+    text,
+    title: ref,
+    isEllipsized: text !== ref,
+  }
 }
 
 export function deliveryStatus(record: EventRecord): DeliveryStatus {

@@ -3,12 +3,13 @@ import type { GetApiSupermeshTicketidResponse } from '@/client/apis/index.type'
 import { StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
 import { Empty } from '@/client/components/empty'
 import { useTranslation } from '@/client/hooks/use-translation'
+import { sanitizeChatText } from '@/utils/display'
 
 export function Arrivals({ triggers, inbox }: { triggers: GetApiSupermeshTicketidResponse['triggers'], inbox: GetApiSupermeshTicketidResponse['inbox'] }): ReactNode {
   const { t } = useTranslation()
   const arrivals = [
-    ...triggers.map(trigger => ({ id: `trigger-${trigger.id}`, message: trigger.text, at: trigger.at, answer: null })),
-    ...inbox.filter(message => !message.triggerId || !triggers.some(trigger => trigger.id === message.triggerId)).map(message => ({ id: `inbox-${message.id}`, message: message.message, at: message.createdAt, answer: message.answer })),
+    ...triggers.map(trigger => ({ id: `trigger-${trigger.id}`, message: sanitizeChatText(trigger.text), at: trigger.at, answer: null })),
+    ...inbox.filter(message => !message.triggerId || !triggers.some(trigger => trigger.id === message.triggerId)).map(message => ({ id: `inbox-${message.id}`, message: sanitizeChatText(message.message), at: message.createdAt, answer: message.answer })),
   ].sort((a, b) => b.at.localeCompare(a.at))
   const row = (arrival: (typeof arrivals)[number]): ReactNode => (
     <li key={arrival.id} className="flex min-w-0 items-start gap-2 text-[13px] leading-5">

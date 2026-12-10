@@ -29,6 +29,20 @@ export interface TicketListItem extends Selectable<DB['ticket']> {
   activeSessionStatus: string | null
   latestTriggerRef: string | null
   latestTriggerKind: string | null
+  latestTriggerActor: string | null
+  latestTriggerUrl: string | null
+  latestThreadRef: string | null
+  latestThreadKind: string | null
+}
+
+/** 列表里这张票自己的触发事实：正文里的 QQ 消息 ID、群 openid 不向外暴露，只有公开 URL。 */
+interface TicketTriggerSummary {
+  ref: string | null
+  kind: string
+  actor: string | null
+  url: string | null
+  threadRef: string | null
+  threadKind: string | null
 }
 
 /** 认领变更请求的结果：拒绝时带原因，占用者用于向发起方说清这条 PR 归谁。 */
@@ -272,16 +286,51 @@ export class Ticket extends Model<DB, 'ticket'> {
     const ticketIds = rows.map(row => row.id)
     const projectIds = [...new Set(rows.map(row => row.projectId))]
     const channelIds = [...new Set(rows.map(row => row.channelId))]
-    const [projects, channels, workers, triggers] = await Promise.all([
+    const [projects, channels, workers, directTriggers, linkedTriggers] = await Promise.all([
       this.db.selectFrom('project').select(['id', 'name']).where('id', 'in', projectIds).execute(),
       this.db.selectFrom('channel').select(['id', 'name']).where('id', 'in', channelIds).execute(),
       this.db.selectFrom('worker').select(['id', 'ticketId', 'status', 'createdAt']).where('ticketId', 'in', ticketIds).where('status', '=', 'running').orderBy('createdAt', 'desc').execute(),
       this.db
+        .selectFrom('inbox')
+        .innerJoin('trigger', 'trigger.id', 'inbox.triggerId')
+        .innerJoin('thread', 'thread.id', 'trigger.threadId')
+        .select([
+          'inbox.ticketId',
+          'trigger.ref',
+          'trigger.kind',
+          'trigger.actorName',
+          'trigger.url as triggerUrl',
+          'trigger.at',
+          'trigger.id as triggerId',
+          'thread.refId as threadRef',
+          'thread.kind as threadKind',
+          'thread.url as threadUrl',
+        ])
+        .where('inbox.ticketId', 'in', ticketIds)
+        .where('inbox.triggerId', 'is not', null)
+        .orderBy('trigger.at', 'desc')
+        .orderBy('trigger.id', 'desc')
+        .execute(),
+      this.db
         .selectFrom('ticket_thread')
         .innerJoin('trigger', 'trigger.threadId', 'ticket_thread.threadId')
-        .select(['ticket_thread.ticketId', 'trigger.ref', 'trigger.kind', 'trigger.at'])
+        .innerJoin('thread', 'thread.id', 'ticket_thread.threadId')
+        .select([
+          'ticket_thread.ticketId',
+          'ticket_thread.createdAt as linkedAt',
+          'trigger.ref',
+          'trigger.kind',
+          'trigger.actorName',
+          'trigger.url as triggerUrl',
+          'trigger.at',
+          'trigger.id as triggerId',
+          'thread.refId as threadRef',
+          'thread.kind as threadKind',
+          'thread.url as threadUrl',
+        ])
         .where('ticket_thread.ticketId', 'in', ticketIds)
         .orderBy('trigger.at', 'desc')
+        .orderBy('trigger.id', 'desc')
         .execute(),
     ])
     const projectById = new Map(projects.map(item => [item.id, item.name]))
@@ -291,10 +340,45 @@ export class Ticket extends Model<DB, 'ticket'> {
       if (!workerByTicket.has(worker.ticketId))
         workerByTicket.set(worker.ticketId, { id: worker.id, status: worker.status })
     }
-    const triggerByTicket = new Map<string, { ref: string | null, kind: string }>()
-    for (const trigger of triggers) {
-      if (!triggerByTicket.has(trigger.ticketId))
-        triggerByTicket.set(trigger.ticketId, { ref: trigger.ref, kind: trigger.kind })
+    const publicHttpUrl = (value: string | null | undefined): string | null => value && /^https?:\/\//i.test(value) ? value : null
+    const triggerByTicket = new Map<string, TicketTriggerSummary>()
+    for (const item of directTriggers) {
+      if (!item.ticketId || triggerByTicket.has(item.ticketId))
+        continue
+      triggerByTicket.set(item.ticketId, {
+        ref: item.ref,
+        kind: item.kind,
+        actor: item.actorName ?? null,
+        url: publicHttpUrl(item.triggerUrl) ?? publicHttpUrl(item.threadUrl),
+        threadRef: item.threadRef ?? null,
+        threadKind: item.threadKind ?? null,
+      })
+    }
+    const linkedByTicket = new Map<string, typeof linkedTriggers>()
+    for (const item of linkedTriggers) {
+      if (triggerByTicket.has(item.ticketId))
+        continue
+      const list = linkedByTicket.get(item.ticketId)
+      if (list)
+        list.push(item)
+      else
+        linkedByTicket.set(item.ticketId, [item])
+    }
+    for (const row of rows) {
+      if (triggerByTicket.has(row.id))
+        continue
+      const candidates = linkedByTicket.get(row.id)
+      if (!candidates?.length)
+        continue
+      const picked = candidates.find(item => item.at <= item.linkedAt) ?? candidates.at(-1)!
+      triggerByTicket.set(row.id, {
+        ref: picked.ref,
+        kind: picked.kind,
+        actor: picked.actorName ?? null,
+        url: publicHttpUrl(picked.triggerUrl) ?? publicHttpUrl(picked.threadUrl),
+        threadRef: picked.threadRef ?? null,
+        threadKind: picked.threadKind ?? null,
+      })
     }
     const data: TicketListItem[] = rows.map((row) => {
       const active = workerByTicket.get(row.id)
@@ -307,6 +391,10 @@ export class Ticket extends Model<DB, 'ticket'> {
         activeSessionStatus: active?.status ?? null,
         latestTriggerRef: latestTrigger?.ref ?? null,
         latestTriggerKind: latestTrigger?.kind ?? null,
+        latestTriggerActor: latestTrigger?.actor ?? null,
+        latestTriggerUrl: latestTrigger?.url ?? null,
+        latestThreadRef: latestTrigger?.threadRef ?? null,
+        latestThreadKind: latestTrigger?.threadKind ?? null,
       }
     })
     return { data, total: Number(counted?.count ?? 0) }

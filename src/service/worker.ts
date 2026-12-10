@@ -12,6 +12,7 @@ import { archive } from '@/service/archive'
 import { inbox } from '@/service/inbox'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
+import { formatWorkerDispatchPrompt } from '@/service/worker.prompt'
 import { worktree } from '@/service/worktree'
 import { worktreeBranch } from '@/utils/branch'
 import { defineService } from '@/utils/service'
@@ -232,17 +233,25 @@ export const worker = defineService({
         if (stopped)
           throw new Error('worker_stopped')
         const threads = await db.ticketThread.listByTicket(ticket.id)
-        const sources = await Promise.all(threads.map(async (thread) => {
-          const latest = await db.trigger.findLatestByThread(thread.threadId)
-          return latest ? `thread/${thread.threadId}（最新触发 trigger/${latest.id}）` : `thread/${thread.threadId}`
+        const sources = await Promise.all(threads.map(async (link) => {
+          const [thread, latest] = await Promise.all([
+            db.thread.findById(link.threadId),
+            db.trigger.findLatestByThread(link.threadId),
+          ])
+          return { threadId: link.threadId, thread, latest }
         }))
         // 完整派工指令只在会话里还没有派工记录时发一次。重派（create_worker / retry_ticket /
         // 渠道新事实 / 重启恢复）复用同一个会话，Worker 已经读过票号、标题、执行配置和来源，
         // 再铺一遍只会让它重读范围，甚至把已经做过的外部动作再做一次。
         const dispatched = existing && await session.dispatched(worker.id)
-        const prompt = dispatched
-          ? [`${ticket.id}: ${ticket.title}`, worker.recoveryNote ?? RESUME_NOTE, ...(sources.length ? ['来源话题：', ...sources] : [])].filter(Boolean).join(String.fromCharCode(10))
-          : [`${ticket.id}: ${ticket.title}`, ticket.description ?? '', `执行配置：${JSON.stringify({ autoMerge: settings.autoMerge, autoMergeMaxLines: settings.autoMergeMaxLines })}`, '来源话题：', ...sources, worker.recoveryNote ?? '', '你的最后一条消息会原样转给项目编排。'].filter(Boolean).join(String.fromCharCode(10))
+        const prompt = formatWorkerDispatchPrompt({
+          ticket,
+          settings,
+          sources,
+          dispatched,
+          recoveryNote: worker.recoveryNote,
+          resumeNote: RESUME_NOTE,
+        })
         const now = new Date().toISOString()
         await db.worker.start(worker.id, now)
         await db.ticket.start(ticket.id, now, now)

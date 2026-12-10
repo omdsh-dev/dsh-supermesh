@@ -4,7 +4,8 @@ import { Button, Input, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitive
 import { Empty } from '@/client/components/empty'
 import { ActivityIcon } from '@/client/components/icons'
 import { useTranslation } from '@/client/hooks/use-translation'
-import { formatShortTime, messageStatusMeta } from '@/client/pages/chat/model'
+import { formatChatMessageSender, formatShortTime, messageStatusMeta } from '@/client/pages/chat/model'
+import { sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
 
 const STATUS_FILTERS: readonly { id: ChatMessageFilterStatus, label: 'chatStatusAll' | 'chatStatusBuffered' | 'chatStatusNotified' | 'chatStatusDismissed' | 'chatStatusDirect' | 'chatStatusFollowed' | 'chatStatusBot' }[] = [
   { id: 'all', label: 'chatStatusAll' },
@@ -105,6 +106,9 @@ export function MessageStream({
                 {detail.messages.map((msg) => {
                   const meta = messageStatusMeta(msg.status)
                   const muted = msg.status === 'dismissed'
+                  const sender = formatChatMessageSender(msg)
+                  const bodyText = msg.text ? sanitizeChatText(msg.text) : ''
+                  const runTitle = msg.runTitle ? sanitizeChatTitle(msg.runTitle) : ''
                   return (
                     <li
                       key={msg.messageId}
@@ -114,17 +118,9 @@ export function MessageStream({
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                          <span className="truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">
-                            {msg.senderName}
+                          <span title={sender.title} className="truncate whitespace-nowrap text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">
+                            {sender.text}
                           </span>
-                          {!msg.isBot && msg.senderId && msg.senderId !== msg.senderName && (
-                            <span
-                              title={msg.senderId}
-                              className="max-w-36 truncate font-mono text-[11px] leading-4 text-(--dsw-alias-label-tertiary)"
-                            >
-                              {msg.senderId}
-                            </span>
-                          )}
                           <Tag tone={meta.tone}>{t(meta.label)}</Tag>
                           {msg.imagePaths && msg.imagePaths.length > 0 && (
                             <Tag tone="outline">{t('chatMessageImageCount', { count: msg.imagePaths.length })}</Tag>
@@ -147,15 +143,15 @@ export function MessageStream({
                         </div>
                       </div>
 
-                      {msg.text && (
+                      {bodyText && (
                         <p className="m-0 text-[13px] leading-5 whitespace-pre-wrap break-words text-(--dsw-alias-label-primary)">
-                          {msg.text}
+                          {bodyText}
                         </p>
                       )}
 
-                      {msg.runTitle && (
+                      {runTitle && (
                         <p className="m-0 text-xs leading-4 text-(--dsw-alias-label-secondary)">
-                          {t('chatMessageProposalTitle', { title: msg.runTitle })}
+                          {t('chatMessageProposalTitle', { title: runTitle })}
                         </p>
                       )}
 
