@@ -488,6 +488,17 @@ const cases = {
     assert.notEqual(replacement.id, workspace.id)
     assert.equal((await db.project.findByWorkspace(replacement.id)).enabled, 1)
     assert.equal((await db.project.findById(initial.id)).enabled, 0)
+    // 派工 worktree 也是宿主工作区，同步会给同一 remoteUrl upsert 出第二行：只允许一行保持启用。
+    const duplicateDirectory = join(process.cwd(), 'duplicate-repository')
+    await mkdir(duplicateDirectory)
+    await git('git', ['init'], { cwd: duplicateDirectory })
+    await git('git', ['remote', 'add', 'origin', 'git@github.com:example/supermesh-project.git'], { cwd: duplicateDirectory })
+    const duplicate = await runtime.ctx.workspaceRegistry.create(duplicateDirectory, 'fix-project-session-reuse')
+    await projects.sync()
+    assert.equal((await db.project.findByWorkspace(duplicate.id)).enabled, 0, '同一 remoteUrl 同步后只能保留一行启用项目')
+    assert.equal((await db.project.findByWorkspace(replacement.id)).enabled, 1, '同步前已启用的正式项目必须保留')
+    await projects.sync()
+    assert.equal((await db.project.findByWorkspace(duplicate.id)).enabled, 0, '重复同步不得把派生行重新启用')
   },
   async workspace() {
     const p = await project('workspace-project')

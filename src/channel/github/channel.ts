@@ -93,7 +93,7 @@ export class GitHubChannel implements ChannelAdapter {
   }
 
   async projectForRepository(repository: string) {
-    const match = async (name: string) => (await db.project.listAll()).filter(project => resource.of(project.remoteUrl) === name)
+    const match = async (name: string) => (await db.project.listAll()).filter(project => project.enabled && resource.of(project.remoteUrl) === name)
     let projects = await match(repository)
     if (!projects.length) {
       // 仓库改名/转移后旧全名仍可访问：跟随一次重定向再匹配。

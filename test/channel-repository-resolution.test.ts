@@ -1,0 +1,147 @@
+import type { GhRunner } from '@/channel/github/types'
+import type { GitLabRunner } from '@/channel/gitlab/types'
+import { randomUUID } from 'node:crypto'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { GitHubChannel } from '@/channel/github/channel'
+import { GitLabChannel } from '@/channel/gitlab/channel'
+import { db } from '@/database'
+
+const at = '2026-12-10T02:09:25.000Z'
+
+let previousGitLabChannel: { host: string | null, enabled: number } | undefined
+const insertedProjects: string[] = []
+
+async function addProject(input: { id: string, name: string, remoteUrl: string, enabled: number }): Promise<void> {
+  insertedProjects.push(input.id)
+  await db.insertInto('project').values({
+    id: input.id,
+    name: input.name,
+    workspaceId: `ws-${input.id}`,
+    directory: `/isolated/${input.id}`,
+    remoteUrl: input.remoteUrl,
+    enabled: input.enabled,
+    orchestratorSessionId: null,
+    createdAt: at,
+    updatedAt: at,
+  }).execute()
+}
+
+const silentGhRunner: GhRunner = {
+  async request(request) {
+    throw new Error(`unexpected gh request: ${request.path}`)
+  },
+}
+
+const silentGitLabRunner: GitLabRunner = {
+  async request(request) {
+    throw new Error(`unexpected gitlab request: ${request.path}`)
+  },
+}
+
+beforeAll(async () => {
+  await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
+  previousGitLabChannel = await db.channel.findById('gitlab')
+  if (!previousGitLabChannel)
+    await db.insertInto('channel').values({ id: 'gitlab', name: 'GitLab', enabled: 1, host: 'https://gitlab.com', createdAt: at }).execute()
+})
+
+beforeEach(async () => {
+  await db.updateTable('channel').set({ host: 'https://gitlab.com', enabled: 1 }).where('id', '=', 'gitlab').execute()
+})
+
+afterEach(async () => {
+  for (const id of insertedProjects.splice(0))
+    await db.deleteFrom('project').where('id', '=', id).execute()
+})
+
+afterAll(async () => {
+  if (previousGitLabChannel)
+    await db.updateTable('channel').set({ host: previousGitLabChannel.host, enabled: previousGitLabChannel.enabled }).where('id', '=', 'gitlab').execute()
+  else
+    await db.deleteFrom('channel').where('id', '=', 'gitlab').execute()
+})
+
+describe('gitHub projectForRepository 与 bindingProject 仓库解析', () => {
+  it('同仓库存在派工 worktree 留下的多条已禁用项目行时只匹配唯一启用项目', async () => {
+    const suffix = randomUUID().slice(0, 8)
+    const repo = `omdsh-dev/supermesh-${suffix}`
+    const remoteUrl = `https://github.com/${repo}`
+    const formalId = `gh-formal-${suffix}`
+    await addProject({ id: formalId, name: 'DSH Supermesh', remoteUrl, enabled: 1 })
+    await addProject({ id: `gh-disabled-a-${suffix}`, name: 'fix-project-session-reuse', remoteUrl, enabled: 0 })
+    await addProject({ id: `gh-disabled-b-${suffix}`, name: 'fix-trigger-source-display', remoteUrl: `${remoteUrl}.git`, enabled: 0 })
+
+    const channel = new GitHubChannel(silentGhRunner)
+    expect((await channel.projectForRepository(repo)).id).toBe(formalId)
+    expect(await channel.bindingProject(repo)).toBe(formalId)
+  })
+
+  it('同仓库存在多个启用项目时仍按 ambiguous_repository 拒绝，不猜测', async () => {
+    const suffix = randomUUID().slice(0, 8)
+    const repo = `omdsh-dev/ambiguous-${suffix}`
+    const remoteUrl = `https://github.com/${repo}`
+    await addProject({ id: `gh-dup-a-${suffix}`, name: 'Formal A', remoteUrl, enabled: 1 })
+    await addProject({ id: `gh-dup-b-${suffix}`, name: 'Formal B', remoteUrl: `${remoteUrl}.git`, enabled: 1 })
+
+    const channel = new GitHubChannel(silentGhRunner)
+    await expect(channel.projectForRepository(repo)).rejects.toThrow('ambiguous_repository')
+    expect(await channel.bindingProject(repo)).toBeNull()
+  })
+
+  it('同仓库只剩已禁用项目行或无项目时退化为 unknown_repository', async () => {
+    const suffix = randomUUID().slice(0, 8)
+    const disabledRepo = `omdsh-dev/disabled-${suffix}`
+    await addProject({ id: `gh-only-disabled-${suffix}`, name: 'Disabled', remoteUrl: `https://github.com/${disabledRepo}`, enabled: 0 })
+
+    const channel = new GitHubChannel(silentGhRunner)
+    await expect(channel.projectForRepository(disabledRepo)).rejects.toThrow('unknown_repository')
+    await expect(channel.projectForRepository(`omdsh-dev/missing-${suffix}`)).rejects.toThrow('unknown_repository')
+    expect(await channel.bindingProject(disabledRepo)).toBeNull()
+  })
+
+  it('旧名只剩已禁用行时仍跟随改名重定向，解析到新名下的启用项目', async () => {
+    const suffix = randomUUID().slice(0, 8)
+    const oldRepo = `omdsh-dev/old-${suffix}`
+    const newRepo = `omdsh-dev/new-${suffix}`
+    const newId = `gh-new-${suffix}`
+    await addProject({ id: `gh-old-${suffix}`, name: 'Old', remoteUrl: `https://github.com/${oldRepo}`, enabled: 0 })
+    await addProject({ id: newId, name: 'New', remoteUrl: `https://github.com/${newRepo}`, enabled: 1 })
+
+    const channel = new GitHubChannel({
+      async request(request) {
+        if (request.path === `repos/${oldRepo}`)
+          return { full_name: newRepo }
+        throw new Error(`unexpected gh request: ${request.path}`)
+      },
+    })
+    expect((await channel.projectForRepository(oldRepo)).id).toBe(newId)
+  })
+})
+
+describe('gitLab projectForRepository 与 bindingProject 仓库解析', () => {
+  it('同仓库存在多条已禁用项目行时只匹配唯一启用项目，不再按 available 口径报 ambiguous_repository', async () => {
+    const suffix = randomUUID().slice(0, 8)
+    const repoPath = `group/sub/project-${suffix}`
+    const remoteUrl = `https://gitlab.com/${repoPath}`
+    const formalId = `gl-formal-${suffix}`
+    await addProject({ id: formalId, name: 'GitLab Formal', remoteUrl, enabled: 1 })
+    await addProject({ id: `gl-disabled-a-${suffix}`, name: 'fix-a', remoteUrl, enabled: 0 })
+    await addProject({ id: `gl-disabled-b-${suffix}`, name: 'fix-b', remoteUrl: `${remoteUrl}.git`, enabled: 0 })
+
+    const channel = new GitLabChannel(silentGitLabRunner)
+    expect((await channel.projectForRepository(remoteUrl)).id).toBe(formalId)
+    expect(await channel.bindingProject('https://gitlab.com', repoPath)).toBe(formalId)
+  })
+
+  it('同仓库存在多个启用项目时仍按 ambiguous_repository 拒绝，不猜测', async () => {
+    const suffix = randomUUID().slice(0, 8)
+    const repoPath = `group/ambiguous-${suffix}`
+    const remoteUrl = `https://gitlab.com/${repoPath}`
+    await addProject({ id: `gl-dup-a-${suffix}`, name: 'GitLab A', remoteUrl, enabled: 1 })
+    await addProject({ id: `gl-dup-b-${suffix}`, name: 'GitLab B', remoteUrl: `${remoteUrl}.git`, enabled: 1 })
+
+    const channel = new GitLabChannel(silentGitLabRunner)
+    await expect(channel.projectForRepository(remoteUrl)).rejects.toThrow('ambiguous_repository')
+    expect(await channel.bindingProject('https://gitlab.com', repoPath)).toBeNull()
+  })
+})
