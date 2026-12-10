@@ -137,6 +137,8 @@ async function synchronize(): Promise<Selectable<DB['project']>[]> {
   factsCache.clear()
   const registry = getServerContext<Context>(server).workspaceRegistry
   const gitlabHost = await gitlabChannelHost()
+  // 同步会给每个宿主工作区（含派工 worktree）upsert 一行项目；保留谁必须先看同步前的启用状态，之后才不会被新行盖掉。
+  const previouslyEnabled = (await db.project.listAll()).filter(row => row.enabled).map(row => row.id)
   const available: string[] = []
   const now = new Date().toISOString()
   for (const workspace of registry.list()) {
@@ -159,6 +161,7 @@ async function synchronize(): Promise<Selectable<DB['project']>[]> {
     }, now)
   }
   await db.project.disableUnavailable(available, now)
+  await db.project.keepSingleEnabledPerRemote(previouslyEnabled, now)
   return db.project.listAll()
 }
 

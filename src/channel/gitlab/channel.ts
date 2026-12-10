@@ -64,9 +64,11 @@ export class GitLabChannel implements ChannelAdapter {
 
   async projectForRepository(repository: string) {
     const site = await this.site()
-    const matches = (await projects.list()).filter((project) => {
+    const matches = (await db.project.listAll()).filter((project) => {
+      if (!project.enabled)
+        return false
       const remote = resource.remote(project.remoteUrl, site)
-      return remote && resource.source(remote) === repository && project.available !== false
+      return remote && resource.source(remote) === repository
     })
     if (matches.length !== 1)
       throw new GitLabError(matches.length ? 'ambiguous_repository' : 'unknown_repository')

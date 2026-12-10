@@ -73,3 +73,37 @@ describe('repository remote security', () => {
     expect(await project.upsertWorkspace(workspace('empty', null), now)).toMatchObject({ enabled: 0 })
   })
 })
+
+describe('同一仓库只保留一行启用项目', () => {
+  async function insert(id: string, remoteUrl: string, enabled: number, createdAt: string): Promise<void> {
+    await connection.insertInto('project').values({ id, name: id, workspaceId: `workspace-${id}`, directory: `/isolated/${id}`, remoteUrl, enabled, orchestratorSessionId: null, createdAt, updatedAt: createdAt }).execute()
+  }
+
+  it('派工 worktree 带来的同仓库行被关闭，同步前已启用的正式项目保留', async () => {
+    await insert('worktree-a', 'https://github.com/org/repository', 1, '2026-12-10T02:09:25.000Z')
+    await insert('worktree-b', 'https://github.com/org/repository', 1, '2026-12-10T02:09:26.000Z')
+    await insert('formal', 'https://github.com/org/repository', 1, '2026-12-11T00:00:00.000Z')
+    await project.keepSingleEnabledPerRemote(['formal'], now)
+    expect(await project.findById('formal')).toMatchObject({ enabled: 1 })
+    expect(await project.findById('worktree-a')).toMatchObject({ enabled: 0 })
+    expect(await project.findById('worktree-b')).toMatchObject({ enabled: 0 })
+  })
+
+  it('同步前没有任何启用行时按创建时间保留最早的一行，其余关闭', async () => {
+    await insert('later', 'https://github.com/org/repository', 1, '2026-12-11T00:00:01.000Z')
+    await insert('earlier', 'https://github.com/org/repository', 1, '2026-12-11T00:00:00.000Z')
+    await project.keepSingleEnabledPerRemote([], now)
+    expect(await project.findById('earlier')).toMatchObject({ enabled: 1 })
+    expect(await project.findById('later')).toMatchObject({ enabled: 0 })
+  })
+
+  it('不同仓库各自保留一行，已禁用行不会被重新启用', async () => {
+    await insert('one-a', 'https://github.com/org/one', 1, '2026-12-11T00:00:00.000Z')
+    await insert('one-b', 'https://github.com/org/one', 1, '2026-12-11T00:00:01.000Z')
+    await insert('two-a', 'https://github.com/org/two', 1, '2026-12-11T00:00:00.000Z')
+    await insert('two-b', 'https://github.com/org/two', 1, '2026-12-11T00:00:01.000Z')
+    await insert('three', 'https://github.com/org/three', 0, '2026-12-11T00:00:00.000Z')
+    await project.keepSingleEnabledPerRemote([], now)
+    expect((await project.listAll()).filter(row => row.enabled).map(row => row.id)).toEqual(['one-a', 'two-a'])
+  })
+})
