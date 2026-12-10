@@ -39,7 +39,7 @@ See [the data model](prisma/README.md#相对官方删掉的概念) for the reaso
 dsh plugin --profile <name> add github:omdsh-dev/dsh-supermesh
 ```
 
-Requires DSH `0.2.2-rc.2`. For local development run `pnpm run dev:dsh`; it defaults to the `supermesh-dev` profile and the `3091` port.
+Requires DSH `0.2.3-alpha.4`. For local development run `pnpm run dev:dsh`; it defaults to the `supermesh-dev` profile and the `3091` port.
 
 ## ✨ Features
 

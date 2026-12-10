@@ -3,12 +3,14 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
-import type {} from '@deepseek-ai/dsh-session-query'
+import type { SessionLogSnapshot } from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { basename } from 'node:path'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { checkSessionLog, SessionId } from '@deepseek-ai/dsh-session'
+import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
+import { Session } from '@deepseek-ai/dsh-session-store'
 import { realpathNormalize } from '@deepseek-ai/dsh-workspace'
 import { getServerContext } from 'dsh-h3/utils'
 import { DSH_PLUGIN_HOME, DSH_WORKSPACE_HOME } from '@/config/paths'
@@ -33,6 +35,10 @@ const persistedMetaCache = new Map<string, { header: SessionHeader, preset: stri
 const PERSISTED_META_TTL_MS = 15_000
 let controller = new AbortController()
 let stopped = false
+
+function detached(sid: SessionId, snapshot: SessionLogSnapshot): Session {
+  return Session.fromData(new ArraySessionData(checkSessionLog(sid, snapshot.session, snapshot.events, snapshot.inheritedEventCount, 'snapshot')), { mode: 'restore' })
+}
 
 export const session = defineService({
   register(id: string): () => void {
@@ -121,7 +127,7 @@ export const session = defineService({
         try {
           const snapshot = await ctx.sessionQuery.readSession(sid)
           header = snapshot.session
-          preset = ctx.agentPresets.presetForSession(Session.create(sid, snapshot.events, snapshot.session))
+          preset = ctx.agentPresets.presetForSession(detached(sid, snapshot))
           persistedMetaCache.set(id, { header, preset, expiresAt: Date.now() + PERSISTED_META_TTL_MS })
         }
         catch (error) {
@@ -165,7 +171,7 @@ export const session = defineService({
       return null
     try {
       const snapshot = await ctx.sessionQuery.readSession(sid)
-      return Session.create(sid, snapshot.events, snapshot.session)
+      return detached(sid, snapshot)
     }
     catch {
       return null

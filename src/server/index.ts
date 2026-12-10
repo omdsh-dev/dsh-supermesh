@@ -26,7 +26,6 @@ import groupGet from '@/server/routes/group.get'
 import messageGet from '@/server/routes/message.get'
 import nodeGet from '@/server/routes/node.get'
 import pendingGet from '@/server/routes/pending.get'
-import projectOpeningPost from '@/server/routes/project.[id].opening.post'
 import projectPatch from '@/server/routes/project.[id].patch'
 import projectSessionPut from '@/server/routes/project.[id].session.put'
 import projectGet from '@/server/routes/project.get'
@@ -78,7 +77,6 @@ export const server = defineWebServer<ServerOptions>((app) => {
   app.post('/api/supermesh/project', projectPost)
   app.patch('/api/supermesh/project/:id', projectPatch)
   app.put('/api/supermesh/project/:id/session', projectSessionPut)
-  app.post('/api/supermesh/project/:id/opening', projectOpeningPost)
   app.post('/api/supermesh/repository', repositoryPost)
 
   app.get('/api/supermesh/ticket', ticketsGet)

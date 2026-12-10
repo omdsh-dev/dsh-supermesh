@@ -82,11 +82,12 @@ async function start() {
   const rows = [
     ['dsh-llm', {}],
     ['dsh-subprocess-local', {}],
-    ['dsh-session', {}],
+    ['dsh-session-store', {}],
+    ['dsh-session-data-persisted', {}],
     ['dsh-session-projection', {}],
     ['dsh-agent', {}],
     ['dsh-tools', {}],
-    ['dsh-tool-executor-native', {}],
+    ['dsh-tool-registry-native', {}],
     ['dsh-system-prompt', {}],
     ['dsh-agent-loop', {}],
     ['dsh-typert-registry', {}],
@@ -1632,29 +1633,15 @@ const cases = {
   async trustedHostOrigin() {
     const { H3 } = await import('h3')
     const { authorize } = await import('@/server/index.ts')
-    const url = new URL(runtime.ctx.connection.authenticatedUrl('http://127.0.0.1/'))
-    const mintCookie = (host) => {
-      let value = ''
-      runtime.ctx.connection.authorizeIndex(
-        {
-          method: 'GET',
-          url: `${url.pathname}${url.search}`,
-          headers: { host },
-        },
-        {
-          writeHead(_status, headers) {
-            const setCookie = headers?.['set-cookie'] ?? headers?.['Set-Cookie']
-            if (typeof setCookie === 'string')
-              value = setCookie.split(';')[0]
-          },
-          end() {},
-        },
-      )
-      assert.ok(value.length > 0, `real browser-token exchange must mint a signed session cookie for ${host}`)
-      return value
-    }
-    const loopbackCookie = mintCookie('127.0.0.1')
-    const trustedCookie = mintCookie('assistant.example.com')
+    const owner = runtime.ctx.connection.createPeer({ principal: { kind: 'owner' } })
+    const disposeAuthentication = runtime.ctx['connection.authentication'].register({
+      authenticate: (request) => {
+        const { headers } = request
+        const credential = typeof headers.get === 'function' ? headers.get('x-supermesh-test-owner') : headers['x-supermesh-test-owner']
+        return credential === '1' ? owner : undefined
+      },
+    })
+    const authenticated = { 'x-supermesh-test-owner': '1' }
 
     const app = new H3()
     app.use((event) => {
@@ -1668,24 +1655,26 @@ const cases = {
 
     const call = headers => app.fetch(new Request('http://127.0.0.1/api/supermesh/ping', { headers }))
 
-    const loopback = await call({ host: '127.0.0.1', origin: 'http://127.0.0.1', cookie: loopbackCookie })
+    const loopback = await call({ host: '127.0.0.1', origin: 'http://127.0.0.1', ...authenticated })
     assert.equal(loopback.status, 200)
     assert.equal(loopback.headers.get('cache-control'), 'no-store')
 
-    const trusted = await call({ host: 'assistant.example.com', origin: 'https://assistant.example.com', cookie: trustedCookie })
+    const trusted = await call({ host: 'assistant.example.com', origin: 'https://assistant.example.com', ...authenticated })
     assert.equal(trusted.status, 200)
 
     const unauthenticated = await call({ host: 'assistant.example.com', origin: 'https://assistant.example.com' })
     assert.equal(unauthenticated.status, 401)
     assert.equal((await unauthenticated.json()).message, 'owner_required')
 
-    const untrustedHost = await call({ host: 'evil.example.com', origin: 'https://evil.example.com', cookie: trustedCookie })
+    const untrustedHost = await call({ host: 'evil.example.com', origin: 'https://evil.example.com', ...authenticated })
     assert.equal(untrustedHost.status, 403)
     assert.equal((await untrustedHost.json()).message, 'origin_denied')
 
-    const crossOrigin = await call({ host: 'assistant.example.com', origin: 'https://evil.example.com', cookie: trustedCookie })
+    const crossOrigin = await call({ host: 'assistant.example.com', origin: 'https://evil.example.com', ...authenticated })
     assert.equal(crossOrigin.status, 403)
     assert.equal((await crossOrigin.json()).message, 'origin_denied')
+
+    await disposeAuthentication()
   },
   async roleSkills() {
     const { scopeOf } = await import('@deepseek-ai/dsh-scope')

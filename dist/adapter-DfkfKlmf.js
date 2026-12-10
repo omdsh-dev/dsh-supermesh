@@ -1,5 +1,5 @@
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
-import { basename, delimiter, dirname, extname, isAbsolute, join, resolve } from "node:path";
+import { basename, delimiter, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import process from "node:process";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -14,8 +14,10 @@ import { defineWebServer } from "dsh-h3";
 import { HTTPError, defineHandler, getQuery, getRouterParam, readBody } from "h3";
 import { createStorage } from "unstorage";
 import fs from "unstorage/drivers/fs";
-import { Session, SessionId } from "@deepseek-ai/dsh-session";
-import { access as access$1, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { SessionId, checkSessionLog } from "@deepseek-ai/dsh-session";
+import { access as access$1, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { ArraySessionData } from "@deepseek-ai/dsh-session-data";
+import { Session } from "@deepseek-ai/dsh-session-store";
 import { realpathNormalize } from "@deepseek-ai/dsh-workspace";
 import { credentialRef } from "@deepseek-ai/dsh-credentials";
 import { ApiError, MemoryRefIndexStore, MsgType, QQBot, contentSanitizer, errorHandler, messageFilter, quoteRef } from "@tencent-connect/qqbot-nodejs";
@@ -76,7 +78,7 @@ function now() {
 function digest(value) {
 	return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
-function escapeRegex(value) {
+function escapeRegex$1(value) {
 	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 /** 游标回退 5 秒，靠确定性 id 去重，避免远程迟到的事件被漏掉（官方 cursorAt）。 */
@@ -686,10 +688,14 @@ var Inbox = class Inbox extends Model {
 	* 这条触发上是否已经有别的角色说过话。
 	*
 	* 提问不算占位：escalate 出去的提问还在等人回答，后面必然要跟一条结果，两者语义不同，都该出现。
-	* 只有已经说出口的结论才占住这次事件。
+	* 只有仍可能送达或已经送达的结论才占住这次事件；投递失败转 stalled 的行从未发出，
+	* 继续占位会让另一个角色再也补不上这条结果。
 	*/
 	async repliedByOther(threadId, triggerId, role) {
-		return await this.db.selectFrom("inbox").select("id").where("threadId", "=", threadId).where("triggerId", "=", triggerId).where("type", "=", "user").where("kind", "=", "notice").where("origin", "!=", role).executeTakeFirst() !== void 0;
+		return await this.db.selectFrom("inbox").select("id").where("threadId", "=", threadId).where("triggerId", "=", triggerId).where("type", "=", "user").where("kind", "=", "notice").where("status", "!=", "stalled").where("origin", "!=", role).executeTakeFirst() !== void 0;
+	}
+	async isRoutedToProject(projectId, triggerId) {
+		return await this.db.selectFrom("inbox").select("id").where("type", "=", "project").where("origin", "=", "main").where("projectId", "=", projectId).where("triggerId", "=", triggerId).executeTakeFirst() !== void 0;
 	}
 	async enqueue(value) {
 		if (![
@@ -936,6 +942,27 @@ var Project = class extends Model {
 		if (workspaceIds.length) query = query.where("workspaceId", "not in", workspaceIds);
 		await query.execute();
 	}
+	/**
+	* 同一 remoteUrl 只留一行启用项目，其余置 0：派工 worktree 也是宿主工作区，同步会给它 upsert 出同仓库的第二行，
+	* 两行都启用时渠道就再也解析不出唯一项目。保留顺序确定 —— 同步前已启用的行优先，同等条件下 createdAt、id 最早的一行。
+	*/
+	async keepSingleEnabledPerRemote(previouslyEnabledIds, updatedAt) {
+		const enabled = await this.db.selectFrom("project").selectAll().where("enabled", "=", 1).orderBy("createdAt").orderBy("id").execute();
+		const preferred = new Set(previouslyEnabledIds);
+		const keep = /* @__PURE__ */ new Map();
+		for (const row of enabled) {
+			const remote = row.remoteUrl?.trim();
+			if (!remote) continue;
+			const current = keep.get(remote);
+			if (!current || !preferred.has(current.id) && preferred.has(row.id)) keep.set(remote, row);
+		}
+		const disabled = enabled.filter((row) => row.remoteUrl?.trim() && keep.get(row.remoteUrl.trim()).id !== row.id).map((row) => row.id);
+		if (!disabled.length) return;
+		await this.db.updateTable("project").set({
+			enabled: 0,
+			updatedAt
+		}).where("id", "in", disabled).execute();
+	}
 	async upsertWorkspace(value, updatedAt) {
 		const hasRemote = Boolean(value.remoteUrl?.trim());
 		const existing = await this.findByWorkspace(value.workspaceId);
@@ -1105,11 +1132,16 @@ var Thread = class extends Model {
 	}
 	async record(value) {
 		await this.db.insertInto("thread").values(value).onConflict((oc) => oc.column("id").doUpdateSet({
+			kind: value.kind,
 			title: value.title,
 			url: value.url,
 			updatedAt: value.updatedAt
 		})).execute();
 		return await this.findById(value.id);
+	}
+	/** 占位话题只在缺失时登记：采集侧已经写下的事实不能被推导出来的占位元数据覆盖。 */
+	async recordPlaceholder(value) {
+		await this.db.insertInto("thread").values(value).onConflict((oc) => oc.column("id").doNothing()).execute();
 	}
 	async listByChannel(channelId) {
 		return this.db.selectFrom("thread").selectAll().where("channelId", "=", channelId).orderBy("id").execute();
@@ -1334,7 +1366,7 @@ var Ticket = class Ticket extends Model {
 		const ticketIds = rows.map((row) => row.id);
 		const projectIds = [...new Set(rows.map((row) => row.projectId))];
 		const channelIds = [...new Set(rows.map((row) => row.channelId))];
-		const [projects, channels, workers, triggers] = await Promise.all([
+		const [projects, channels, workers, directTriggers, linkedTriggers] = await Promise.all([
 			this.db.selectFrom("project").select(["id", "name"]).where("id", "in", projectIds).execute(),
 			this.db.selectFrom("channel").select(["id", "name"]).where("id", "in", channelIds).execute(),
 			this.db.selectFrom("worker").select([
@@ -1343,12 +1375,31 @@ var Ticket = class Ticket extends Model {
 				"status",
 				"createdAt"
 			]).where("ticketId", "in", ticketIds).where("status", "=", "running").orderBy("createdAt", "desc").execute(),
-			this.db.selectFrom("ticket_thread").innerJoin("trigger", "trigger.threadId", "ticket_thread.threadId").select([
-				"ticket_thread.ticketId",
+			this.db.selectFrom("inbox").innerJoin("trigger", "trigger.id", "inbox.triggerId").innerJoin("thread", "thread.id", "trigger.threadId").select([
+				"inbox.ticketId",
 				"trigger.ref",
 				"trigger.kind",
-				"trigger.at"
-			]).where("ticket_thread.ticketId", "in", ticketIds).orderBy("trigger.at", "desc").execute()
+				"trigger.actorName",
+				"trigger.url as triggerUrl",
+				"trigger.at",
+				"trigger.id as triggerId",
+				"thread.refId as threadRef",
+				"thread.kind as threadKind",
+				"thread.url as threadUrl"
+			]).where("inbox.ticketId", "in", ticketIds).where("inbox.triggerId", "is not", null).orderBy("trigger.at", "desc").orderBy("trigger.id", "desc").execute(),
+			this.db.selectFrom("ticket_thread").innerJoin("trigger", "trigger.threadId", "ticket_thread.threadId").innerJoin("thread", "thread.id", "ticket_thread.threadId").select([
+				"ticket_thread.ticketId",
+				"ticket_thread.createdAt as linkedAt",
+				"trigger.ref",
+				"trigger.kind",
+				"trigger.actorName",
+				"trigger.url as triggerUrl",
+				"trigger.at",
+				"trigger.id as triggerId",
+				"thread.refId as threadRef",
+				"thread.kind as threadKind",
+				"thread.url as threadUrl"
+			]).where("ticket_thread.ticketId", "in", ticketIds).orderBy("trigger.at", "desc").orderBy("trigger.id", "desc").execute()
 		]);
 		const projectById = new Map(projects.map((item) => [item.id, item.name]));
 		const channelById = new Map(channels.map((item) => [item.id, item.name]));
@@ -1357,11 +1408,40 @@ var Ticket = class Ticket extends Model {
 			id: worker.id,
 			status: worker.status
 		});
+		const publicHttpUrl = (value) => value && /^https?:\/\//i.test(value) ? value : null;
 		const triggerByTicket = /* @__PURE__ */ new Map();
-		for (const trigger of triggers) if (!triggerByTicket.has(trigger.ticketId)) triggerByTicket.set(trigger.ticketId, {
-			ref: trigger.ref,
-			kind: trigger.kind
-		});
+		for (const item of directTriggers) {
+			if (!item.ticketId || triggerByTicket.has(item.ticketId)) continue;
+			triggerByTicket.set(item.ticketId, {
+				ref: item.ref,
+				kind: item.kind,
+				actor: item.actorName ?? null,
+				url: publicHttpUrl(item.triggerUrl) ?? publicHttpUrl(item.threadUrl),
+				threadRef: item.threadRef ?? null,
+				threadKind: item.threadKind ?? null
+			});
+		}
+		const linkedByTicket = /* @__PURE__ */ new Map();
+		for (const item of linkedTriggers) {
+			if (triggerByTicket.has(item.ticketId)) continue;
+			const list = linkedByTicket.get(item.ticketId);
+			if (list) list.push(item);
+			else linkedByTicket.set(item.ticketId, [item]);
+		}
+		for (const row of rows) {
+			if (triggerByTicket.has(row.id)) continue;
+			const candidates = linkedByTicket.get(row.id);
+			if (!candidates?.length) continue;
+			const picked = candidates.find((item) => item.at <= item.linkedAt) ?? candidates.at(-1);
+			triggerByTicket.set(row.id, {
+				ref: picked.ref,
+				kind: picked.kind,
+				actor: picked.actorName ?? null,
+				url: publicHttpUrl(picked.triggerUrl) ?? publicHttpUrl(picked.threadUrl),
+				threadRef: picked.threadRef ?? null,
+				threadKind: picked.threadKind ?? null
+			});
+		}
 		return {
 			data: rows.map((row) => {
 				const active = workerByTicket.get(row.id);
@@ -1373,7 +1453,11 @@ var Ticket = class Ticket extends Model {
 					activeSessionId: active?.id ?? null,
 					activeSessionStatus: active?.status ?? null,
 					latestTriggerRef: latestTrigger?.ref ?? null,
-					latestTriggerKind: latestTrigger?.kind ?? null
+					latestTriggerKind: latestTrigger?.kind ?? null,
+					latestTriggerActor: latestTrigger?.actor ?? null,
+					latestTriggerUrl: latestTrigger?.url ?? null,
+					latestThreadRef: latestTrigger?.threadRef ?? null,
+					latestThreadKind: latestTrigger?.threadKind ?? null
 				};
 			}),
 			total: Number(counted?.count ?? 0)
@@ -1779,7 +1863,7 @@ var Worker = class Worker extends Model {
 				"cancelled"
 			]).executeTakeFirst();
 			if (!Number(queued.numUpdatedRows ?? 0)) throw new Error("工单已结束");
-			if (previous && !fresh) {
+			if (previous && !fresh && !(previous.endedReason === "failed" && !previous.startedAt)) {
 				await trx.updateTable("worker").set({
 					status: "queued",
 					startedAt: null,
@@ -1986,19 +2070,64 @@ singlet.stale = function stale() {
 singlet.drain = async function drain() {
 	while (pending.size) await Promise.allSettled([...pending.values()].map((record) => record.promise));
 };
+// src/utils/service.ts
+function defineService(service) {
+	return service;
+}
+// src/service/model-catalog.ts
+const modelCatalog = defineService({ async list() {
+	const ctx = getServerContext(server);
+	const llm = ctx.get("llm");
+	const defaultModel = ctx.get("agentDefaultModel");
+	if (!llm || !defaultModel) throw new Error("llm_unavailable");
+	const entries = await Promise.all(llm.listProviders().map(async (provider) => {
+		try {
+			const models = await llm.listModels(provider.id);
+			return { group: {
+				id: provider.id,
+				name: provider.name,
+				models: await Promise.all(models.map(async (model) => {
+					const resolved = await llm.resolveModelInfo(provider.id, model.id);
+					const reasoning = resolved.reasoning === void 0 ? void 0 : {
+						efforts: resolved.reasoning.efforts.map((effort) => ({
+							id: effort.id,
+							name: effort.name,
+							...effort.description === void 0 ? {} : { description: effort.description }
+						})),
+						...resolved.reasoning.defaultEffort === void 0 ? {} : { defaultEffort: resolved.reasoning.defaultEffort }
+					};
+					return {
+						id: model.id,
+						name: model.name,
+						...model.description === void 0 ? {} : { description: model.description },
+						...reasoning === void 0 ? {} : { reasoning },
+						...model.badge === void 0 ? {} : { badge: model.badge }
+					};
+				}))
+			} };
+		} catch (error) {
+			return { failure: {
+				id: provider.id,
+				name: provider.name,
+				message: error instanceof Error ? error.message : String(error)
+			} };
+		}
+	}));
+	const groups = entries.flatMap((entry) => "group" in entry ? entry.group.models.length > 0 ? [entry.group] : [] : []);
+	return {
+		default: { ...defaultModel.currentSelection() },
+		routableProviders: groups.map((group) => group.id),
+		groups,
+		failures: entries.flatMap((entry) => "failure" in entry ? [entry.failure] : [])
+	};
+} });
 // src/server/routes/agent.model.catalog.get.ts
-var agent_model_catalog_get_default = defineHandler(async () => {
-	return getServerContext(server).sessionController.modelCatalog();
-});
+var agent_model_catalog_get_default = defineHandler(async () => modelCatalog.list());
 // src/storage/index.ts
 const storage = createStorage({ driver: fs({
 	atomic: true,
 	base: DSH_PLUGIN_HOME
 }) });
-// src/utils/service.ts
-function defineService(service) {
-	return service;
-}
 // src/service/setting.ts
 const defaults = {
 	models: {
@@ -2320,9 +2449,21 @@ function latestTrigger(rows) {
 	const human = rows.filter((row) => row.human === 1);
 	return [...human.length ? human : rows].sort((left, right) => right.at.localeCompare(left.at) || right.mentioned - left.mentioned || right.id.localeCompare(left.id))[0];
 }
-/** 建票闸：没有触发来源（人工建票）放行，inferred 候选只有 auto 模式才允许开票；self 是自己开的活，不等于 explicit，也不受 inferred 档位限制。 */
-function ticketAllowed(strength, inferred) {
+/**
+* 建票闸：没有触发来源（人工建票）放行，inferred 候选只有 auto 模式才允许开票；
+* self 是自己开的活，不等于 explicit，也不受 inferred 档位限制。
+* authorized 表示调用方带来了经数据校验的管理员开工指令，按 explicit 处理。
+*/
+function ticketAllowed(strength, inferred, authorized = false) {
+	if (authorized) return true;
 	return strength !== "inferred" || inferred === "auto";
+}
+/**
+* authorizedBy 只在「当前闸门本来会拒绝」时才需要校验：
+* explicit、self、inferred=auto 与无触发本来就放行，多传的名字直接忽略，不能让建票失败。
+*/
+function ticketAuthorizationRequired(strength, inferred) {
+	return strength !== void 0 && !ticketAllowed(strength, inferred);
 }
 /**
 * 进流程不等于被点名。没 @ bot 的消息只是时间线记录：可以分诊，但不建票、不派工、也不在渠道上发言。
@@ -2330,6 +2471,53 @@ function ticketAllowed(strength, inferred) {
 */
 function addressedToBot(input) {
 	return input.mentioned || input.subscribed;
+}
+// src/channel/_shared/thread-id.ts
+const GITHUB_THREAD = /^github:([a-z0-9._-]+\/[a-z0-9._-]+):([1-9]\d*)$/;
+const GITLAB_THREAD = /^gitlab:(https?:\/\/[^/\s]+)((?:\/\w[\w.-]*){2,}):(issue|pull):([1-9]\d*)$/;
+/**
+* 从 threadId 推导占位话题。auto 准入靠它登记本地还没记录的话题；
+* 采集侧之后按同一个 id/refId 写真实元数据，不会多出第二条。
+*/
+function placeholderThread(id, at) {
+	const github = GITHUB_THREAD.exec(id);
+	if (github) {
+		const repository = github[1];
+		const number = github[2];
+		return {
+			id,
+			channelId: "github",
+			projectId: null,
+			refId: `${repository}:${number}`,
+			kind: "issue",
+			title: `#${number}`,
+			url: `https://github.com/${repository}/issues/${number}`,
+			createdAt: at,
+			updatedAt: at,
+			triage: "pending",
+			triagedAt: null
+		};
+	}
+	const gitlab = GITLAB_THREAD.exec(id);
+	if (gitlab) {
+		const source = `${gitlab[1]}${gitlab[2]}`;
+		const kind = gitlab[3];
+		const number = gitlab[4];
+		return {
+			id,
+			channelId: "gitlab",
+			projectId: null,
+			refId: `${source}:${kind}:${number}`,
+			kind,
+			title: `${kind === "issue" ? "#" : "!"}${number}`,
+			url: `${source}/${kind === "issue" ? "issues" : "merge_requests"}/${number}`,
+			createdAt: at,
+			updatedAt: at,
+			triage: "pending",
+			triagedAt: null
+		};
+	}
+	return null;
 }
 // src/channel/chat/media.ts
 const CHAT_IMAGE_MAX_BYTES = 10485760;
@@ -3991,6 +4179,170 @@ function parseQqInteractionAction(event) {
 		...createdAt ? { createdAt } : {}
 	};
 }
+// src/utils/display.ts
+const HEX32_MENTION_RE = /<@!?[0-9a-f]{32}>/gi;
+const ROBOT_ID_RE = /^ROBOT\d+\.\d+_/;
+const HEX32_RE = /^[0-9a-f]{32}$/i;
+const GIT_SHA_RE = /^[0-9a-f]{40}$/i;
+const FEISHU_ID_RE = /^(?:oc|ou|om|on|cli)_[a-z0-9]{12,}$/i;
+const INTERNAL_PREFIX_RE = /^(?:github|gitlab|qq|feishu|wechat):/;
+const OPAQUE_TOKEN_RE = /^(?=.*\d)[\w.-]{28,}$/;
+const GITHUB_URL_RE = /^https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(pull|issues)\/([1-9]\d*)(?:[/?#]|$)/i;
+const GITLAB_URL_RE = /^https?:\/\/[^/\s]+\/(.+?)(?:\/-)?\/(merge_requests|issues)\/([1-9]\d*)(?:[/?#]|$)/i;
+const GITHUB_COLON_REF_RE = /^([\w.-]+\/[\w.-]+):([1-9]\d*)$/;
+const FORGE_HASH_REF_RE = /^([\w.-]+\/[\w.-]+)([#!])([1-9]\d*)$/;
+const GITLAB_REF_RE = /^https?:\/\/[^/\s]+\/(.+?):(issue|pull):([1-9]\d*)$/i;
+const BRANCH_CI_REF_RE = /^(.+):branch:(.+)$/;
+const CHAT_SCOPE_REF_RE = /^(group|c2c|dm):(.+)$/i;
+function escapeRegex(value) {
+	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function middleEllipsis(value, options = 20) {
+	const chars = [...value];
+	let maxLength;
+	let head;
+	let tail;
+	if (typeof options === "number") {
+		maxLength = Math.max(0, Math.trunc(options));
+		head = Math.ceil((maxLength - 1) * .6);
+		tail = Math.max(1, maxLength - 1 - head);
+	} else {
+		const hasBoth = options.head !== void 0 && options.tail !== void 0;
+		maxLength = Math.max(0, Math.trunc(options.maxLength ?? (hasBoth ? options.head + options.tail + 1 : 20)));
+		head = options.head !== void 0 ? Math.trunc(options.head) : Math.ceil((maxLength - 1) * .6);
+		tail = options.tail !== void 0 ? Math.trunc(options.tail) : Math.max(1, maxLength - 1 - head);
+	}
+	if (chars.length <= maxLength) return value;
+	if (maxLength <= 1) return chars.slice(0, maxLength).join("");
+	if (maxLength <= 3) return `${chars.slice(0, maxLength - 1).join("")}…`;
+	const safeHead = Math.max(1, Math.min(head, maxLength - 2));
+	const safeTail = Math.max(1, Math.min(tail, maxLength - 1 - safeHead));
+	return `${chars.slice(0, safeHead).join("")}…${chars.slice(-safeTail).join("")}`;
+}
+function isOpaqueIdentifier(value) {
+	const trimmed = value?.trim();
+	if (!trimmed) return false;
+	return ROBOT_ID_RE.test(trimmed) || HEX32_RE.test(trimmed) || GIT_SHA_RE.test(trimmed) || FEISHU_ID_RE.test(trimmed) || INTERNAL_PREFIX_RE.test(trimmed) || OPAQUE_TOKEN_RE.test(trimmed);
+}
+function stripQqMentions(text, extraIds) {
+	if (!text) return "";
+	const extraPatterns = (extraIds ?? []).map((id) => id?.trim()).filter((id) => Boolean(id)).map((id) => new RegExp(`<@!?${escapeRegex(id)}>`, "g"));
+	const patterns = [HEX32_MENTION_RE, ...extraPatterns];
+	return text.split("\n").map((line) => {
+		let next = line;
+		let touched = false;
+		for (const pattern of patterns) {
+			const replaced = next.replace(pattern, " ");
+			if (replaced !== next) {
+				next = replaced;
+				touched = true;
+			}
+		}
+		return touched ? next.replace(/[ \t]{2,}/g, " ").trim() : line.trimEnd();
+	}).join("\n").trim();
+}
+function sanitizeChatText(text) {
+	return stripQqMentions(text);
+}
+function sanitizeChatTitle(title, fallback = "") {
+	if (!title) return fallback;
+	return stripQqMentions(title).replace(/\s+/g, " ").replace(/^((?:QQ|飞书|微信)\s*(?:群聊|私聊))\s*([：:])\s*/, (_, prefix, sep) => sep === ":" ? `${prefix}: ` : `${prefix}：`).replace(/^((?:QQ|飞书|微信)\s*(?:群聊|私聊))\s*[：:]\s*$/, "$1").trim() || fallback;
+}
+function formatActorDisplay(actorName, fallbackId) {
+	const name = actorName?.trim() ?? "";
+	const id = fallbackId?.trim() ?? "";
+	if (name && !isOpaqueIdentifier(name)) return name;
+	const raw = name || id;
+	if (!raw) return "";
+	return isOpaqueIdentifier(raw) || raw.length > 20 ? middleEllipsis(raw, {
+		head: 8,
+		tail: 6
+	}) : raw;
+}
+function parseThreadTarget(input) {
+	const url = input.url?.trim() ?? "";
+	const ghUrl = GITHUB_URL_RE.exec(url);
+	if (ghUrl) return {
+		type: "forge",
+		repo: ghUrl[1],
+		kind: ghUrl[2].toLowerCase() === "pull" ? "pull" : "issue",
+		number: ghUrl[3],
+		symbol: "#"
+	};
+	const glUrl = GITLAB_URL_RE.exec(url);
+	if (glUrl) {
+		const kind = glUrl[2].toLowerCase() === "merge_requests" ? "pull" : "issue";
+		return {
+			type: "forge",
+			repo: glUrl[1],
+			kind,
+			number: glUrl[3],
+			symbol: kind === "pull" ? "!" : "#"
+		};
+	}
+	const channel = input.channelId?.trim().toLowerCase() ?? /^(github|gitlab|qq|feishu|wechat):/i.exec(input.threadId?.trim() ?? "")?.[1]?.toLowerCase() ?? "";
+	const rawRef = input.refId?.trim() || (input.threadId?.trim() ? channel && input.threadId.trim().toLowerCase().startsWith(`${channel}:`) ? input.threadId.trim().slice(channel.length + 1) : input.threadId.trim() : "");
+	const ghRef = GITHUB_COLON_REF_RE.exec(rawRef);
+	if (ghRef) return {
+		type: "forge",
+		repo: ghRef[1],
+		number: ghRef[2],
+		kind: input.kind === "pull" ? "pull" : "issue",
+		symbol: "#"
+	};
+	const hashRef = FORGE_HASH_REF_RE.exec(rawRef);
+	if (hashRef) {
+		const symbol = hashRef[2];
+		return {
+			type: "forge",
+			repo: hashRef[1],
+			number: hashRef[3],
+			kind: symbol === "!" || input.kind === "pull" ? "pull" : "issue",
+			symbol
+		};
+	}
+	const glRef = GITLAB_REF_RE.exec(rawRef);
+	if (glRef) {
+		const kind = glRef[2].toLowerCase() === "pull" ? "pull" : "issue";
+		return {
+			type: "forge",
+			repo: glRef[1],
+			kind,
+			number: glRef[3],
+			symbol: kind === "pull" ? "!" : "#"
+		};
+	}
+	const branchCi = BRANCH_CI_REF_RE.exec(rawRef);
+	if (branchCi) return {
+		type: "branch_ci",
+		repo: branchCi[1],
+		branch: branchCi[2]
+	};
+	const chatScope = CHAT_SCOPE_REF_RE.exec(rawRef);
+	if (chatScope) return {
+		type: "chat",
+		scope: chatScope[1].toLowerCase() === "group" ? "group" : "direct",
+		chatId: chatScope[2]
+	};
+	if (input.kind === "chat" || channel === "feishu" || channel === "qq" || channel === "wechat") {
+		const colon = rawRef.indexOf(":");
+		if (colon > 0) return {
+			type: "chat",
+			scope: "group",
+			chatId: rawRef.slice(0, colon),
+			anchorId: rawRef.slice(colon + 1)
+		};
+		if (rawRef) return {
+			type: "chat",
+			scope: "group",
+			chatId: rawRef
+		};
+	}
+	return {
+		type: "raw",
+		value: rawRef || input.threadId?.trim() || ""
+	};
+}
 // src/channel/qq/normalize.ts
 function nonEmpty$1(value) {
 	if (typeof value !== "string") return void 0;
@@ -4009,15 +4361,6 @@ function isImageMime(contentType) {
 	if (!contentType) return false;
 	const lower = contentType.trim().toLowerCase();
 	return lower === "image" || lower.startsWith("image/");
-}
-function stripBotMentions(content, botAppId) {
-	if (!content) return "";
-	let next = content;
-	if (botAppId) {
-		const escaped = botAppId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-		next = next.replace(new RegExp(`<@!?${escaped}>\\s*`, "g"), "");
-	}
-	return next.trim();
 }
 function hasBotMentionInText(content, botAppId) {
 	if (!content || !botAppId) return false;
@@ -4095,7 +4438,8 @@ function normalizeQqMessage(mCtx, opts) {
 	const quote = extractQuoteInfo(mCtx, rawRecord, opts);
 	const ownIds = opts?.ownMessageIds;
 	const quotedOwnMessage = Boolean(quote.quotedBotEntry || ownIds && quote.replyToMessageId && ownIds.has(quote.replyToMessageId) || ownIds && quote.refKey && ownIds.has(quote.refKey));
-	const mentionedInArray = (Array.isArray(msg.mentions) ? msg.mentions : Array.isArray(rawRecord?.mentions) ? rawRecord.mentions : []).some((m) => {
+	const mentions = Array.isArray(msg.mentions) ? msg.mentions : Array.isArray(rawRecord?.mentions) ? rawRecord.mentions : [];
+	const mentionedInArray = mentions.some((m) => {
 		if (!m) return false;
 		if (m.is_you === true) return true;
 		if (botAppId) return m.id === botAppId || m.user_openid === botAppId || m.member_openid === botAppId;
@@ -4103,8 +4447,14 @@ function normalizeQqMessage(mCtx, opts) {
 	});
 	const rawTextContent = typeof rawRecord?.content === "string" ? rawRecord.content : void 0;
 	const mentionedBot = scope === "direct" || eventType === "GROUP_AT_MESSAGE_CREATE" || eventType === "AT_MESSAGE_CREATE" || mCtx.state?.mention?.wasMentioned === true || mentionedInArray || hasBotMentionInText(msg.content, botAppId) || hasBotMentionInText(rawTextContent, botAppId) || quotedOwnMessage;
-	const cleanedText = stripBotMentions(msg.content ?? rawTextContent ?? "", botAppId);
-	const quoteBlock = quote.quoteText ? formatQuoteBlock$1(quote.quoteText) : "";
+	const botMentionIds = [botAppId, ...mentions.filter((m) => m && (m.is_you === true || m.bot === true)).flatMap((m) => [
+		m.id,
+		m.user_openid,
+		m.member_openid
+	])];
+	const cleanedText = stripQqMentions(msg.content ?? rawTextContent ?? "", botMentionIds);
+	const cleanedQuote = quote.quoteText ? stripQqMentions(quote.quoteText, botMentionIds) : "";
+	const quoteBlock = cleanedQuote ? formatQuoteBlock$1(cleanedQuote) : "";
 	const text = quoteBlock && cleanedText ? `${quoteBlock}\n${cleanedText}` : cleanedText || quoteBlock;
 	const attachments = extractImageAttachments(msg, rawRecord, messageId);
 	const refId = scope === "direct" ? `c2c:${senderId}` : `group:${groupOpenid}`;
@@ -6273,9 +6623,9 @@ async function buildChannelOverviewAndRooms(id, nowMs) {
 		const scope = override ? "group" : meta?.scope ?? threadInfo?.scope ?? lastArchived?.scope ?? "group";
 		const policy = resolveGroupPolicy(config, chatId);
 		const listened = scope === "group" ? isGroupListened(config, chatId) : true;
-		const title = override?.name || meta?.title || buffer?.chatTitle || threadInfo?.title || chatId;
+		const title = sanitizeChatTitle(override?.name || meta?.title || buffer?.chatTitle || threadInfo?.title || "") || chatId;
 		const lastMessageAt = meta?.lastMessageAt || lastArchived?.createdAt || (buffer?.lastAtMs ? new Date(buffer.lastAtMs).toISOString() : void 0) || threadInfo?.updatedAt;
-		const lastMessagePreview = meta?.lastMessagePreview || lastArchived?.text?.replace(/\s+/g, " ").trim().slice(0, 140) || buffer?.messages.at(-1)?.text?.replace(/\s+/g, " ").trim().slice(0, 140);
+		const lastMessagePreview = sanitizeChatText(meta?.lastMessagePreview || lastArchived?.text || buffer?.messages.at(-1)?.text || "").replace(/\s+/g, " ").trim().slice(0, 140) || void 0;
 		const lastSenderName = meta?.lastSenderName || lastArchived?.senderName || buffer?.messages.at(-1)?.senderName;
 		return {
 			channelId: id,
@@ -6530,7 +6880,8 @@ const chat = defineService({
 		return {
 			channelId: id,
 			members: rawMembers.map((item) => {
-				const chatTitle = groupNames.get(item.chatId) || metaTitles.get(item.chatId) || item.chatTitle;
+				const rawChatTitle = groupNames.get(item.chatId) || metaTitles.get(item.chatId) || item.chatTitle;
+				const chatTitle = rawChatTitle ? sanitizeChatTitle(rawChatTitle) : void 0;
 				const boundAccount = resolveBoundAccount(config, item.senderId);
 				return {
 					...item,
@@ -6790,7 +7141,7 @@ const chat = defineService({
 			channelId,
 			chatId: targetChatId,
 			scope,
-			title: groupOverride?.name || roomMeta?.title || targetChatId,
+			title: sanitizeChatTitle(groupOverride?.name || roomMeta?.title || "") || targetChatId,
 			configured: Boolean(groupOverride),
 			listened,
 			passiveGroupEnabled: scope === "group" ? policy.passiveGroupEnabled : false,
@@ -6798,7 +7149,7 @@ const chat = defineService({
 			...policy.defaultProjectId ? { defaultProjectId: policy.defaultProjectId } : {},
 			archivedCount: archived.length,
 			...roomMeta?.lastMessageAt ? { lastMessageAt: roomMeta.lastMessageAt } : {},
-			...roomMeta?.lastMessagePreview ? { lastMessagePreview: roomMeta.lastMessagePreview } : {},
+			...roomMeta?.lastMessagePreview ? { lastMessagePreview: sanitizeChatText(roomMeta.lastMessagePreview) } : {},
 			...roomMeta?.lastSenderName ? { lastSenderName: roomMeta.lastSenderName } : {},
 			live: buildLiveState({
 				channelEnabled: overview.enabled,
@@ -7885,9 +8236,13 @@ const CLOSED_TICKET_STATUS = /* @__PURE__ */ new Set([
 	"completed",
 	"cancelled"
 ]);
+/** 配置里的管理员身份：去空白、大小写不敏感；空值或未配置一律不通过。 */
+async function isConfiguredAdministrator(name) {
+	const normalized = (name ?? "").trim().toLowerCase();
+	return normalized !== "" && (await setting.load()).administrators.some((entry) => entry.trim().toLowerCase() === normalized);
+}
 async function admin(actorName) {
-	const name = (actorName ?? "").toLowerCase();
-	return name !== "" && (await setting.load()).administrators.some((entry) => entry.toLowerCase() === name);
+	return isConfiguredAdministrator(actorName);
 }
 /** 触发作者是不是我们在该渠道的 bot 账号；读取时现查账号表，不额外存 self 列。 */
 async function ownAccount(trigger) {
@@ -7954,6 +8309,19 @@ async function triggerStrength(trigger) {
 		subscribed,
 		admin: await admin(trigger.actorName)
 	});
+}
+/**
+* 建票前的来源话题登记：auto 模式下把本地还没有记录、但形式合法的来源话题补成占位，
+* 主编排不必等人到那条话题上补一句话。非 auto 保持原样，仍由建票侧拒绝未入库话题。
+*/
+async function registerMissingThreads(threadIds, inferred) {
+	if (inferred !== "auto") return;
+	const at = (/* @__PURE__ */ new Date()).toISOString();
+	for (const id of new Set(threadIds)) {
+		if (await db.thread.findById(id)) continue;
+		const row = placeholderThread(id, at);
+		if (row) await db.thread.recordPlaceholder(row);
+	}
 }
 /** 建票闸用：指定 triggerId 时按那条触发判，否则取这些话题里最新的一条人类触发。带上判的是哪条，拒绝时才能指出实际触发。 */
 async function latestTriggerStrength(threadIds, triggerId) {
@@ -8392,6 +8760,9 @@ const persistedMetaCache = /* @__PURE__ */ new Map();
 const PERSISTED_META_TTL_MS = 15e3;
 let controller$2 = new AbortController();
 let stopped$2 = false;
+function detached(sid, snapshot) {
+	return Session.fromData(new ArraySessionData(checkSessionLog(sid, snapshot.session, snapshot.events, snapshot.inheritedEventCount, "snapshot")), { mode: "restore" });
+}
 const session = defineService({
 	register(id) {
 		registered.add(id);
@@ -8466,7 +8837,7 @@ const session = defineService({
 			} else try {
 				const snapshot = await ctx.sessionQuery.readSession(sid);
 				header = snapshot.session;
-				preset = ctx.agentPresets.presetForSession(Session.create(sid, snapshot.events, snapshot.session));
+				preset = ctx.agentPresets.presetForSession(detached(sid, snapshot));
 				persistedMetaCache.set(id, {
 					header,
 					preset,
@@ -8517,8 +8888,7 @@ const session = defineService({
 		const sid = SessionId(id);
 		if (ctx.workspaceRegistry.archivedSessionIds.includes(sid)) return null;
 		try {
-			const snapshot = await ctx.sessionQuery.readSession(sid);
-			return Session.create(sid, snapshot.events, snapshot.session);
+			return detached(sid, await ctx.sessionQuery.readSession(sid));
 		} catch {
 			return null;
 		}
@@ -8567,12 +8937,16 @@ const session = defineService({
 		const location = role === "worker" ? { cwd: options.directory } : { workspaceId: (await session.workspace()).id };
 		const rawWorkerPreset = role === "worker" ? (await setting.load()).workerPreset : void 0;
 		const workerPreset = rawWorkerPreset && session.isWorkerPresetAllowed(rawWorkerPreset) ? rawWorkerPreset : void 0;
+		if (options.sessionId && ctx.workspaceRegistry.archivedSessionIds.includes(SessionId(requestedId))) throw new Error("session_identity_conflict");
 		const id = (await ctx.sessionController.create({
 			sessionId: SessionId(requestedId),
 			...location,
 			...role === "worker" ? workerPreset ? { agentPreset: workerPreset } : {} : { agentPreset: presets[role] }
 		})).sessionId;
-		if (id !== requestedId) throw new Error("session_identity_conflict");
+		if (id !== requestedId) {
+			await ctx.workspaceRegistry.archiveSession(id, { stopActivity: true }).catch(() => void 0);
+			throw new Error("session_identity_conflict");
+		}
 		if (role === "main") await orchestratorId(() => storage.setItem("orchestrator.id", id));
 		if (project && role === "project") await db.project.setOrchestrator(project.id, id, (/* @__PURE__ */ new Date()).toISOString());
 		if (supervisor && role === "supervisor") await db.supervisor.attachSession(supervisor.id, id);
@@ -8586,7 +8960,7 @@ const session = defineService({
 		if (options.prompt) await session.send(id, options.prompt);
 		return id;
 	}),
-	send: singlet((id, text, _mode, requestId = "") => `session:send:${id}:${requestId}:${text.length}:${text.slice(0, 64)}`, async (id, text, mode = "queue", requestId = randomUUID()) => {
+	send: singlet((id, text, _mode, requestId = "") => `session:send:${id}:${requestId}:${text.length}:${text.slice(0, 64)}`, async (id, text, mode = "queue", requestId = `supermesh:send:${randomUUID()}`) => {
 		if (!text.trim()) throw new Error("empty_message");
 		if (stopped$2) throw new Error("runtime_stopping");
 		if (!await session.resolve(id)) throw new Error(await db.worker.findById(id) ? "worker_session_unavailable" : "unknown_session");
@@ -8677,6 +9051,31 @@ const session = defineService({
 		}
 		return receipts;
 	},
+	isArchived(id) {
+		return getServerContext(server).workspaceRegistry.archivedSessionIds.includes(SessionId(id));
+	},
+	/**
+	* 核验会话是否仍是未被人工接管的专用 Worker 会话：
+	* 出现非 supermesh 前缀的 user/retry 消息、斜杠命令（command/run）或人工中断（aborted(user)），
+	* 说明人已经把它当普通会话使用，重派绝不能再往里灌派工指令。
+	*/
+	async isDedicatedWorker(id) {
+		const identity = await session.resolve(id);
+		if (!identity || identity.role !== "worker") return false;
+		const ctx = getServerContext(server);
+		const sid = SessionId(id);
+		const { events } = await ctx.sessionQuery.readSession(sid);
+		const live = ctx.agents.get(sid);
+		if ((live ? [...live.inbox.nextTurn, ...live.inbox.nextStep] : []).some(isHumanUserMessage)) return false;
+		for (const event of events) if (event.type === "user/message") {
+			if (isHumanUserMessage(event.data)) return false;
+		} else if (event.type === "agent/inbox/spliced") {
+			if (event.data.inserted.some(isHumanUserMessage)) return false;
+		} else if (event.type === "turn/end") {
+			if (event.data.reason.kind === "aborted" && event.data.reason.reason.kind === "user") return false;
+		} else if (event.type === "command/run") return false;
+		return true;
+	},
 	/**
 	* 会话里是否已经投递过派工指令。派工 prompt 的 rpcId 固定以
 	* `supermesh:worker:<id>:` 开头：有记录说明 Worker 已经知道票号、标题和边界，
@@ -8738,6 +9137,12 @@ async function bindWorkspace(id, cwd) {
 	}
 	await (await ctx.workspaceRegistry.create(actual, basename(actual)).catch(() => void 0))?.attachSession(sid).catch(() => void 0);
 }
+function isHumanUserMessage(message) {
+	if (message.source.kind !== "user" && message.source.kind !== "retry") return false;
+	if (message.source.principal !== void 0) return true;
+	if (typeof message.source.rpcId !== "string" || !message.source.rpcId) return false;
+	return !message.source.rpcId.startsWith("supermesh:");
+}
 async function resolveAgent(id) {
 	if (!await session.resolve(id)) throw new Error("unknown_session");
 	const result = await getServerContext(server).sessionController.resolveAgent(SessionId(id));
@@ -8748,7 +9153,7 @@ async function resolveAgent(id) {
 var agent_preset_get_default = defineHandler(async () => {
 	const ctx = getServerContext(server);
 	const [{ workerPreset }, list] = await Promise.all([setting.load(), ctx.agentPresets.list()]);
-	const defaultId = ctx.agentPresets.defaultId;
+	const defaultId = ctx.agentPresets.defaultId ?? null;
 	return {
 		selected: workerPreset,
 		defaultId,
@@ -9295,7 +9700,7 @@ const devops = defineService({
 	save(kind, patch) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.saveConfig(kind, patch));
 		return channel.serialize(() => save(kind, patch)).then(async (view) => {
-			const { shell } = await import("./shell-DptOib8N.js");
+			const { shell } = await import("./shell-BPOBoo7N.js");
 			await shell.refresh();
 			return view;
 		});
@@ -9303,7 +9708,7 @@ const devops = defineService({
 	removeCredentials(kind) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.removeCredentials(kind));
 		return channel.serialize(() => removeCredentials(kind)).then(async (view) => {
-			const { shell } = await import("./shell-DptOib8N.js");
+			const { shell } = await import("./shell-BPOBoo7N.js");
 			await shell.refresh();
 			return view;
 		});
@@ -10049,16 +10454,78 @@ var pending_get_default = defineHandler(async () => {
 		} : message;
 	}));
 });
+// src/server/routes/project.[id].patch.ts
+var project__id__patch_default = defineHandler(async (event) => {
+	const id = getRouterParam(event, "id", { decode: true });
+	const body = await readBody(event);
+	if (!id?.trim() || !body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((key) => key !== "enabled") || typeof body.enabled !== "boolean") throw new HTTPError({
+		status: 400,
+		message: "invalid_enabled"
+	});
+	const current = await db.project.findById(id);
+	if (!current) throw new HTTPError({
+		status: 404,
+		message: "not_found"
+	});
+	if (body.enabled && !current.remoteUrl?.trim()) throw new HTTPError({
+		status: 409,
+		message: "repository_identity_unverified"
+	});
+	const project = await db.project.setEnabled(id, body.enabled, (/* @__PURE__ */ new Date()).toISOString());
+	if (!project) throw new HTTPError({
+		status: 409,
+		message: "project_unavailable"
+	});
+	return project;
+});
+// src/server/routes/project.[id].session.put.ts
+var project__id__session_put_default = defineHandler(async (event) => {
+	const id = getRouterParam(event, "id", { decode: true });
+	if (!id?.trim()) throw new HTTPError({
+		status: 400,
+		message: "project_id_required"
+	});
+	try {
+		return { sessionId: await session.create("project", { projectId: id }) };
+	} catch (error) {
+		const message = error instanceof Error ? error.message : "session_open_failed";
+		throw new HTTPError({
+			status: message === "project_not_found" ? 404 : message === "session_binding_conflict" ? 409 : message === "runtime_stopping" ? 503 : 502,
+			message
+		});
+	}
+});
 // src/service/worktree.ts
 const execute = promisify(execFile);
+const createQueues = /* @__PURE__ */ new Map();
+const TRANSIENT_MAX_ATTEMPTS = 3;
+const TRANSIENT_BACKOFF_MS = [150, 400];
+const TRANSIENT_ERROR_CODES = /* @__PURE__ */ new Set([
+	"EPERM",
+	"EBUSY",
+	"EACCES",
+	"EMFILE",
+	"ENFILE",
+	"EAGAIN"
+]);
+const TRANSIENT_ERROR_PATTERNS = [
+	/permission denied/i,
+	/cannot lock ref/i,
+	/sharing violation/i,
+	/used by another process/i,
+	/access is denied/i,
+	/resource temporarily unavailable/i,
+	/unable to create .*\.lock/i,
+	/\b(?:eperm|ebusy|eacces)\b/i
+];
 let controller$1 = new AbortController();
 const worktree = defineService({
 	start() {
-		if (singlet.busy()) throw new Error("worktree_busy");
+		if (singlet.busy() || createQueues.size) throw new Error("worktree_busy");
 		controller$1 = new AbortController();
 		return async () => {
 			controller$1.abort(/* @__PURE__ */ new Error("worktree_stopped"));
-			await Promise.allSettled([singlet.drain()]);
+			while (singlet.busy() || createQueues.size) await Promise.allSettled([singlet.drain(), ...createQueues.values()]);
 		};
 	},
 	peek: singlet((directory) => `worktree:peek:${resolve(directory)}`, async (directory) => {
@@ -10139,26 +10606,59 @@ const worktree = defineService({
 	async create(agent, branch) {
 		const ctx = getServerContext(server);
 		if (!ctx.worktrees) throw new Error("worktrees_unavailable");
-		let failure;
-		for (let attempt = 1; attempt <= 5; attempt++) {
-			const name = attempt === 1 ? branch : `${branch}-${attempt}`;
-			try {
-				const created = await ctx.worktrees.create(agent, {
-					name,
-					from: "HEAD"
-				});
-				return {
-					branch: created.branch,
-					worktree: created.path,
-					baseCommit: created.baseCommit,
-					repositoryRoot: created.repositoryRoot
+		return serializeCreate(await repositoryKey(agent), async () => {
+			controller$1.signal.throwIfAborted();
+			const context = await repositoryContext(agent);
+			let conflict;
+			for (let suffix = 1; suffix <= 5; suffix++) {
+				const name = suffix === 1 ? branch : `${branch}-${suffix}`;
+				const branchExistedBefore = context.repoRoot ? await refExists(context.repoRoot, name) : false;
+				const defaultPath = context.repoRoot ? join(context.repoRoot, ".agents", "worktrees", ...name.split("/")) : void 0;
+				const defaultPathExistedBefore = defaultPath ? await pathExists(defaultPath) : false;
+				const worktreeEntriesBefore = context.gitCommonDir ? await snapshotWorktreeAdmins(join(context.gitCommonDir, "worktrees")) : {
+					known: false,
+					entries: /* @__PURE__ */ new Set()
 				};
-			} catch (error) {
-				if (!(error instanceof Error) || !error.message.includes("already exists")) throw createFailure(name, error);
-				failure = error;
+				for (let attempt = 1; attempt <= TRANSIENT_MAX_ATTEMPTS; attempt++) {
+					controller$1.signal.throwIfAborted();
+					try {
+						const created = await ctx.worktrees.create(agent, {
+							name,
+							from: "HEAD"
+						}, controller$1.signal);
+						return {
+							branch: created.branch,
+							worktree: created.path,
+							baseCommit: created.baseCommit,
+							repositoryRoot: created.repositoryRoot
+						};
+					} catch (error) {
+						if (controller$1.signal.aborted) throw createFailure(name, error, attempt, context.repoRoot);
+						if (isTransientCreateError(error)) {
+							if (attempt < TRANSIENT_MAX_ATTEMPTS) await delay(TRANSIENT_BACKOFF_MS[attempt - 1] ?? TRANSIENT_BACKOFF_MS.at(-1), controller$1.signal);
+							await cleanupFailedAttempt({
+								repoRoot: context.repoRoot,
+								gitCommonDir: context.gitCommonDir,
+								branch: name,
+								error,
+								branchExistedBefore,
+								defaultPath,
+								defaultPathExistedBefore,
+								worktreeEntriesBefore
+							});
+							if (attempt < TRANSIENT_MAX_ATTEMPTS) continue;
+							throw createFailure(name, error, attempt, context.repoRoot);
+						}
+						if (isAlreadyExistsError(error)) {
+							conflict = error;
+							break;
+						}
+						throw createFailure(name, error, attempt, context.repoRoot);
+					}
+				}
 			}
-		}
-		throw createFailure(branch, failure ?? /* @__PURE__ */ new Error("worktree_branch_conflict"));
+			throw createFailure(branch, conflict ?? /* @__PURE__ */ new Error("worktree_branch_conflict"), 1, context.repoRoot);
+		});
 	},
 	verify: singlet((_directory, target) => `worktree:verify:${resolve(target)}`, async (directory, target, branch) => {
 		const root = await realpath(directory);
@@ -10174,8 +10674,200 @@ const worktree = defineService({
 		if (!samePath$1(resolve(root, await git(root, ["rev-parse", "--git-common-dir"])), resolve(actual, await git(actual, ["rev-parse", "--git-common-dir"]))) || await git(actual, ["branch", "--show-current"]) !== branch) throw new Error("worktree_branch_conflict");
 	})
 });
-function createFailure(branch, error) {
-	return new Error(`worktree.create(${branch}, from HEAD) failed: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+function createFailure(branch, error, attempts = 1, repoRoot) {
+	const details = extractErrorDetails(error);
+	const suffix = attempts > 1 ? ` (after ${attempts} attempts)` : "";
+	const parts = [details.message];
+	if (details.argv) parts.push(`argv=${details.argv}`);
+	const reportedPath = extractFailedCheckoutPath(branch, error);
+	parts.push(`request=${JSON.stringify({
+		name: branch,
+		from: "HEAD",
+		cwd: repoRoot ?? null,
+		path: reportedPath ?? null
+	})}`);
+	if (details.stderr && !details.message.includes(details.stderr)) parts.push(`stderr=${details.stderr}`);
+	return new Error(`worktree.create(${branch}, from HEAD) failed${suffix}: ${parts.join(" | ")}`, { cause: error });
+}
+function extractErrorDetails(error) {
+	const visited = /* @__PURE__ */ new Set();
+	const messages = [];
+	const stderrs = [];
+	const codes = [];
+	let argv;
+	let current = error;
+	while (current !== void 0 && current !== null && !visited.has(current)) {
+		visited.add(current);
+		if (current instanceof Error) {
+			const errorMessage = current.message;
+			if (errorMessage && !messages.some((existing) => existing.includes(errorMessage))) messages.push(errorMessage);
+			const record = current;
+			if (typeof record.code === "string") codes.push(record.code);
+			if (!argv) {
+				if (Array.isArray(record.argv) && record.argv.every((item) => typeof item === "string")) argv = JSON.stringify(record.argv);
+				else if (Array.isArray(record.spawnargs) && record.spawnargs.every((item) => typeof item === "string")) argv = JSON.stringify(record.spawnargs);
+				else if (typeof record.cmd === "string" && record.cmd.trim()) argv = record.cmd.trim();
+			}
+			const stderr = typeof record.stderr === "string" ? record.stderr.trim() : record.stderr instanceof Uint8Array ? new TextDecoder().decode(record.stderr).trim() : "";
+			if (stderr && !stderrs.some((existing) => existing.includes(stderr))) stderrs.push(stderr);
+			current = current.cause;
+		} else {
+			const text = String(current);
+			if (text && !messages.some((existing) => existing.includes(text))) messages.push(text);
+			break;
+		}
+	}
+	return {
+		message: messages.join("; ") || String(error),
+		argv,
+		stderr: stderrs.join("\n") || void 0,
+		codes
+	};
+}
+function isAlreadyExistsError(error) {
+	return error instanceof Error && error.message.includes("already exists");
+}
+function isTransientCreateError(error) {
+	if (error instanceof Error && error.name === "AbortError") return false;
+	const details = extractErrorDetails(error);
+	if (details.codes.some((code) => TRANSIENT_ERROR_CODES.has(code))) return true;
+	const combined = [details.message, details.stderr ?? ""].join("\n");
+	return TRANSIENT_ERROR_PATTERNS.some((pattern) => pattern.test(combined));
+}
+function serializeCreate(key, fn) {
+	const run = (createQueues.get(key) ?? Promise.resolve()).then(fn, fn);
+	const tail = run.then(() => void 0, () => void 0);
+	createQueues.set(key, tail);
+	tail.finally(() => {
+		if (createQueues.get(key) === tail) createQueues.delete(key);
+	});
+	return run;
+}
+async function repositoryContext(agent) {
+	const cwd = agent.session.header.cwd;
+	if (!cwd) return {};
+	return {
+		repoRoot: await git(cwd, ["rev-parse", "--show-toplevel"]).then((value) => realpath(value).catch(() => resolve(value))).catch(() => void 0),
+		gitCommonDir: await git(cwd, ["rev-parse", "--git-common-dir"]).then((value) => resolve(cwd, value)).then((value) => realpath(value).catch(() => value)).catch(() => void 0)
+	};
+}
+async function repositoryKey(agent) {
+	const cwd = agent.session.header.cwd;
+	if (!cwd) return "default";
+	const common = await git(cwd, ["rev-parse", "--git-common-dir"]).then((value) => resolve(cwd, value)).then((value) => realpath(value).catch(() => value)).catch(() => realpath(cwd).catch(() => resolve(cwd)));
+	return process.platform === "win32" ? common.toLowerCase() : common;
+}
+async function refExists(repoRoot, branch) {
+	try {
+		await git(repoRoot, [
+			"show-ref",
+			"--verify",
+			"--quiet",
+			`refs/heads/${branch}`
+		]);
+		return true;
+	} catch {
+		return false;
+	}
+}
+async function pathExists(target) {
+	try {
+		await lstat(target);
+		return true;
+	} catch {
+		return false;
+	}
+}
+function isInside(root, candidate) {
+	const base = process.platform === "win32" ? resolve(root).toLowerCase() : resolve(root);
+	const target = process.platform === "win32" ? resolve(candidate).toLowerCase() : resolve(candidate);
+	const rel = relative(base, target);
+	return rel.length > 0 && !rel.startsWith("..") && !isAbsolute(rel);
+}
+function extractFailedCheckoutPath(branch, error) {
+	if (!(error instanceof Error)) return void 0;
+	const prefix = `Could not finish worktree ${branch} at `;
+	const start = error.message.indexOf(prefix);
+	if (start < 0) return void 0;
+	const rest = error.message.slice(start + prefix.length);
+	const end = rest.indexOf(". Any created checkout and branch are retained.");
+	if (end <= 0) return void 0;
+	return rest.slice(0, end);
+}
+async function snapshotWorktreeAdmins(directory) {
+	try {
+		return {
+			known: true,
+			entries: new Set(await readdir(directory))
+		};
+	} catch (error) {
+		if (error instanceof Error && "code" in error && error.code === "ENOENT") return {
+			known: true,
+			entries: /* @__PURE__ */ new Set()
+		};
+		return {
+			known: false,
+			entries: /* @__PURE__ */ new Set()
+		};
+	}
+}
+async function cleanupFailedAttempt(options) {
+	const { repoRoot, gitCommonDir, branch, error, branchExistedBefore, defaultPath, defaultPathExistedBefore, worktreeEntriesBefore } = options;
+	if (gitCommonDir) {
+		const lockPath = `${join(gitCommonDir, "refs", "heads", ...branch.split("/"))}.lock`;
+		await rm(lockPath, {
+			force: true,
+			maxRetries: 3,
+			retryDelay: 50
+		}).catch(() => void 0);
+	}
+	const checkoutPath = extractFailedCheckoutPath(branch, error) ?? (!defaultPathExistedBefore ? defaultPath : void 0);
+	if (repoRoot && checkoutPath && isInside(repoRoot, checkoutPath) && !samePath$1(repoRoot, checkoutPath)) await rm(checkoutPath, {
+		recursive: true,
+		force: true,
+		maxRetries: 3,
+		retryDelay: 50
+	}).catch(() => void 0);
+	if (gitCommonDir) {
+		const worktreesDir = join(gitCommonDir, "worktrees");
+		const expectedAdmin = checkoutPath ? basename(checkoutPath) : void 0;
+		const entries = await snapshotWorktreeAdmins(worktreesDir);
+		for (const entry of entries.entries) {
+			const entryDir = join(worktreesDir, entry);
+			const gitdirRaw = await readFile(join(entryDir, "gitdir"), "utf8").then((text) => text.trim()).catch(() => "");
+			const gitdirTarget = gitdirRaw ? resolve(entryDir, gitdirRaw) : void 0;
+			const matchesCheckout = Boolean(checkoutPath && gitdirTarget && (samePath$1(gitdirTarget, join(checkoutPath, ".git")) || samePath$1(dirname(gitdirTarget), checkoutPath)));
+			const headRaw = !branchExistedBefore ? await readFile(join(entryDir, "HEAD"), "utf8").then((text) => text.trim()).catch(() => "") : "";
+			const matchesOrphanBranch = !branchExistedBefore && headRaw === `ref: refs/heads/${branch}` && (!gitdirTarget || !await pathExists(gitdirTarget));
+			const createdByThisAttempt = worktreeEntriesBefore.known && !worktreeEntriesBefore.entries.has(entry) && entry === expectedAdmin;
+			if (matchesCheckout || matchesOrphanBranch || createdByThisAttempt) await rm(entryDir, {
+				recursive: true,
+				force: true,
+				maxRetries: 3,
+				retryDelay: 50
+			}).catch(() => void 0);
+		}
+	}
+	if (repoRoot && !branchExistedBefore && await refExists(repoRoot, branch)) await git(repoRoot, [
+		"update-ref",
+		"-d",
+		`refs/heads/${branch}`
+	]).catch(() => void 0);
+}
+async function delay(ms, signal) {
+	signal.throwIfAborted();
+	await new Promise((resolveDelay, rejectDelay) => {
+		let timer;
+		const onAbort = () => {
+			clearTimeout(timer);
+			rejectDelay(signal.reason instanceof Error ? signal.reason : /* @__PURE__ */ new Error("aborted"));
+		};
+		timer = setTimeout(() => {
+			signal.removeEventListener("abort", onAbort);
+			resolveDelay();
+		}, ms);
+		signal.addEventListener("abort", onAbort, { once: true });
+	});
 }
 async function existingRepository(target, webUrl, gitlabHost) {
 	try {
@@ -10289,13 +10981,6 @@ const project = defineService({
 	addRepository(remoteUrl, name, signal) {
 		return addRepository(remoteUrl, name, signal);
 	},
-	async open(id, signal) {
-		const current = await db.project.findById(id);
-		if (!current) throw new Error("project_not_found");
-		const ctx = getServerContext(server);
-		if (!ctx.sessionController.canOpenWorkspacePath()) throw new Error("native_open_unavailable");
-		return ctx.sessionController.openWorkspacePath({ path: current.directory }, signal);
-	},
 	sync() {
 		if (stopped$1) return Promise.reject(/* @__PURE__ */ new Error("project_stopped"));
 		return queueSync();
@@ -10363,6 +11048,7 @@ async function synchronize() {
 	factsCache.clear();
 	const registry = getServerContext(server).workspaceRegistry;
 	const gitlabHost = await gitlabChannelHost();
+	const previouslyEnabled = (await db.project.listAll()).filter((row) => row.enabled).map((row) => row.id);
 	const available = [];
 	const now = (/* @__PURE__ */ new Date()).toISOString();
 	for (const workspace of registry.list()) {
@@ -10381,6 +11067,7 @@ async function synchronize() {
 		}, now);
 	}
 	await db.project.disableUnavailable(available, now);
+	await db.project.keepSingleEnabledPerRemote(previouslyEnabled, now);
 	return db.project.listAll();
 }
 async function repositoryFacts(directory, gitlabHost) {
@@ -10435,64 +11122,6 @@ function collectionStatus(value) {
 function samePath(left, right) {
 	return process.platform === "win32" ? resolve(left).toLowerCase() === resolve(right).toLowerCase() : resolve(left) === resolve(right);
 }
-// src/server/routes/project.[id].opening.post.ts
-var project__id__opening_post_default = defineHandler(async (event) => {
-	const id = getRouterParam(event, "id", { decode: true });
-	if (!id?.trim()) throw new HTTPError({
-		status: 400,
-		message: "project_id_required"
-	});
-	try {
-		return await project.open(id, event.req.signal);
-	} catch (error) {
-		const message = error instanceof Error ? error.message : "repository_open_failed";
-		throw new HTTPError({
-			status: message === "project_not_found" ? 404 : message === "native_open_unavailable" ? 503 : 502,
-			message
-		});
-	}
-});
-// src/server/routes/project.[id].patch.ts
-var project__id__patch_default = defineHandler(async (event) => {
-	const id = getRouterParam(event, "id", { decode: true });
-	const body = await readBody(event);
-	if (!id?.trim() || !body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((key) => key !== "enabled") || typeof body.enabled !== "boolean") throw new HTTPError({
-		status: 400,
-		message: "invalid_enabled"
-	});
-	const current = await db.project.findById(id);
-	if (!current) throw new HTTPError({
-		status: 404,
-		message: "not_found"
-	});
-	if (body.enabled && !current.remoteUrl?.trim()) throw new HTTPError({
-		status: 409,
-		message: "repository_identity_unverified"
-	});
-	const project = await db.project.setEnabled(id, body.enabled, (/* @__PURE__ */ new Date()).toISOString());
-	if (!project) throw new HTTPError({
-		status: 409,
-		message: "project_unavailable"
-	});
-	return project;
-});
-// src/server/routes/project.[id].session.put.ts
-var project__id__session_put_default = defineHandler(async (event) => {
-	const id = getRouterParam(event, "id", { decode: true });
-	if (!id?.trim()) throw new HTTPError({
-		status: 400,
-		message: "project_id_required"
-	});
-	try {
-		return { sessionId: await session.create("project", { projectId: id }) };
-	} catch (error) {
-		const message = error instanceof Error ? error.message : "session_open_failed";
-		throw new HTTPError({
-			status: message === "project_not_found" ? 404 : message === "session_binding_conflict" ? 409 : message === "runtime_stopping" ? 503 : 502,
-			message
-		});
-	}
-});
 // src/server/routes/project.get.ts
 var project_get_default = defineHandler(async () => {
 	const projects = await project.list();
@@ -10616,6 +11245,34 @@ var session_open_post_default = defineHandler(async () => {
 		});
 	}
 });
+// src/utils/session-role.ts
+function matchesSessionRole(candidate, identity) {
+	if (!identity || identity.role !== candidate.role) return false;
+	if (candidate.role === "project") return identity.projectId === candidate.projectId;
+	if (candidate.role === "supervisor") return identity.supervisorId === candidate.supervisorId;
+	if (candidate.role === "worker") return identity.workerId === candidate.workerId;
+	return true;
+}
+async function resolveVerifiedSessionRoles(candidates, resolve) {
+	const seen = /* @__PURE__ */ new Set();
+	const unique = candidates.filter((candidate) => {
+		if (!candidate.sessionId || seen.has(candidate.sessionId)) return false;
+		seen.add(candidate.sessionId);
+		return true;
+	});
+	return (await Promise.all(unique.map(async (candidate) => {
+		try {
+			if (!matchesSessionRole(candidate, await resolve(candidate.sessionId))) return null;
+			return {
+				sessionId: candidate.sessionId,
+				role: candidate.role
+			};
+		} catch (error) {
+			if (error instanceof Error && error.message === "session_binding_conflict") return null;
+			throw error;
+		}
+	}))).filter((entry) => entry !== null);
+}
 // src/server/routes/session.role.get.ts
 var session_role_get_default = defineHandler(async () => {
 	const [mainSessionId, projects, supervisors, workerSessionIds] = await Promise.all([
@@ -10624,24 +11281,27 @@ var session_role_get_default = defineHandler(async () => {
 		db.supervisor.listByStatus("active"),
 		db.worker.listSessionIds()
 	]);
-	return { sessions: [
+	return { sessions: await resolveVerifiedSessionRoles([
 		...mainSessionId ? [{
 			sessionId: mainSessionId,
 			role: "main"
 		}] : [],
 		...projects.flatMap((project) => project.orchestratorSessionId ? [{
 			sessionId: project.orchestratorSessionId,
-			role: "project"
+			role: "project",
+			projectId: project.id
 		}] : []),
 		...supervisors.flatMap((supervisor) => supervisor.sessionId ? [{
 			sessionId: supervisor.sessionId,
-			role: "supervisor"
+			role: "supervisor",
+			supervisorId: supervisor.id
 		}] : []),
 		...workerSessionIds.map((sessionId) => ({
 			sessionId,
-			role: "worker"
+			role: "worker",
+			workerId: sessionId
 		}))
-	] };
+	], (id) => session.resolve(id)) };
 });
 // src/server/routes/setting.get.ts
 var setting_get_default = defineHandler(async () => setting.load());
@@ -11005,7 +11665,6 @@ const server = defineWebServer((app) => {
 	app.post("/api/supermesh/project", project_post_default);
 	app.patch("/api/supermesh/project/:id", project__id__patch_default);
 	app.put("/api/supermesh/project/:id/session", project__id__session_put_default);
-	app.post("/api/supermesh/project/:id/opening", project__id__opening_post_default);
 	app.post("/api/supermesh/repository", project_repository_post_default);
 	app.get("/api/supermesh/ticket", ticket_get_default);
 	app.get("/api/supermesh/ticket/count", ticket_count_get_default);
@@ -11052,8 +11711,9 @@ const server = defineWebServer((app) => {
 	app.patch("/api/supermesh/session/:id/mailbox/:messageId", session__id__mailbox__messageId__patch_default);
 });
 // src/service/archive.ts
-const archive = defineService({ async session(id) {
-	if (!(await setting.load()).autoArchiveWorkers) return false;
+const archive = defineService({ async session(id, options) {
+	const settings = await setting.load();
+	if (!options?.force && !settings.autoArchiveWorkers) return false;
 	const ctx = getServerContext(server);
 	if (ctx.workspaceRegistry.archivedSessionIds.includes(id)) return false;
 	await session.stop(id).catch(() => void 0);
@@ -11061,6 +11721,7 @@ const archive = defineService({ async session(id) {
 		await ctx.workspaceRegistry.archiveSession(id, { stopActivity: true });
 		return true;
 	} catch (error) {
+		if (error instanceof Error && error.name === "WorkspaceUnknownSessionError") return false;
 		if (attempt === 2) {
 			ctx.logger.warn("supermesh: archiving session %s failed: %s", id, error instanceof Error ? error.message : String(error));
 			return false;
@@ -11069,6 +11730,82 @@ const archive = defineService({ async session(id) {
 	}
 	return false;
 } });
+// src/service/worker.prompt.ts
+const REVISION_SUFFIX_RE = /:revision:(\d+)$/;
+const CHANNEL_LABELS = {
+	github: "GitHub",
+	gitlab: "GitLab",
+	feishu: "飞书",
+	qq: "QQ",
+	wechat: "微信"
+};
+const TRIGGER_KIND_LABELS = {
+	comment: "评论",
+	open: "新建",
+	close: "关闭",
+	ci: "CI 变化",
+	push: "推送"
+};
+function formatWorkerExecutionConfig(settings) {
+	const lines = ["执行配置：", `Auto Merge：${settings.autoMerge ? "开启" : "关闭"}`];
+	if (settings.autoMerge) lines.push(`Auto Merge Max Lines：${settings.autoMergeMaxLines}`);
+	return lines.join("\n");
+}
+function triggerDetailLabel(latest) {
+	if (!latest) return null;
+	const revision = REVISION_SUFFIX_RE.exec(latest.id)?.[1];
+	if (revision) return `第 ${revision} 次修订`;
+	if (latest.ref === "passive_batch") return "群聊旁听";
+	return TRIGGER_KIND_LABELS[latest.kind] ?? latest.kind;
+}
+function formatWorkerSourceLines(source) {
+	const target = parseThreadTarget({
+		channelId: source.thread?.channelId,
+		kind: source.thread?.kind,
+		refId: source.thread?.refId,
+		threadId: source.threadId,
+		url: source.thread?.url
+	});
+	const detail = triggerDetailLabel(source.latest);
+	let headline;
+	if (target.type === "forge") {
+		const isPull = target.kind === "pull" || source.thread?.kind === "pull" || /^github:pull:/i.test(source.latest?.id ?? "");
+		const meta = [target.symbol === "!" ? "MR" : isPull ? "PR" : "Issue", detail].filter(Boolean).join(" · ");
+		headline = `${target.repo}${target.symbol}${target.number}（${meta}）`;
+	} else if (target.type === "branch_ci") {
+		const meta = ["分支 CI", detail].filter(Boolean).join(" · ");
+		headline = `${middleEllipsis(`${target.repo}:${target.branch}`, 48)}（${meta}）`;
+	} else if (target.type === "chat") {
+		const channelId = source.thread?.channelId ?? source.threadId.split(":")[0] ?? "";
+		const channelName = CHANNEL_LABELS[channelId] ?? channelId;
+		const scopeName = target.scope === "direct" ? "私聊" : "群聊";
+		const base = (source.thread?.title ? sanitizeChatTitle(source.thread.title) : "") || `${channelName}${scopeName} ${middleEllipsis(target.chatId, {
+			head: 8,
+			tail: 6
+		})}`;
+		headline = detail ? `${base}（${detail}）` : base;
+	} else {
+		const base = (source.thread?.title ? sanitizeChatTitle(source.thread.title) : "") || middleEllipsis(target.value || source.threadId, 32);
+		headline = detail ? `${base}（${detail}）` : base;
+	}
+	const idsLine = source.latest ? `threadId=${source.threadId} triggerId=${source.latest.id}` : `threadId=${source.threadId}`;
+	return [headline, idsLine];
+}
+function formatWorkerDispatchPrompt(input) {
+	const sourceLines = input.sources.flatMap(formatWorkerSourceLines);
+	if (input.dispatched) return [
+		`${input.ticket.id}: ${input.ticket.title}`,
+		input.recoveryNote ?? input.resumeNote,
+		...sourceLines.length ? ["来源话题：", ...sourceLines] : []
+	].filter(Boolean).join("\n");
+	return [
+		`${input.ticket.id}: ${input.ticket.title}`,
+		input.ticket.description ?? "",
+		formatWorkerExecutionConfig(input.settings),
+		...sourceLines.length ? ["来源话题：", ...sourceLines] : [],
+		input.recoveryNote ?? ""
+	].filter(Boolean).join("\n");
+}
 // src/utils/branch.ts
 /**
 * 分支名固定为 `dsh/<任务名称>`，只用 ASCII 字母数字：标题里的字母数字压成一段，
@@ -11093,6 +11830,7 @@ const RESUME_NOTE = "恢复继续：会话里已有完整派工指令，不要�
 const archiveEndedWorkers = singlet((ticketId) => `worker:archive:${ticketId}`, async (ticketId) => {
 	for (const current of await db.worker.listByTicket(ticketId)) {
 		if (current.status !== "ended" || !current.startedAt) continue;
+		if (!await session.isDedicatedWorker(current.id).catch(() => false)) continue;
 		await archive.session(current.id).catch((error) => {
 			getServerContext(server).logger.warn("supermesh: archiving worker %s failed: %s", current.id, error instanceof Error ? error.message : String(error));
 		});
@@ -11183,6 +11921,7 @@ const worker = defineService({
 		let running = (await db.worker.listRunning()).length;
 		const queueable = /* @__PURE__ */ new Map();
 		for (const worker of await db.worker.listQueued()) queueable.set(worker.id, worker);
+		const rotated = /* @__PURE__ */ new Set();
 		for (const worker of queueable.values()) {
 			if (stopped || running >= settings.maxWorkers) break;
 			const current = await db.worker.findById(worker.id);
@@ -11208,19 +11947,24 @@ const worker = defineService({
 			}
 			if (!project.enabled) continue;
 			let started = false;
+			let createdSession = false;
 			try {
 				let directory = worker.worktree && worker.branch ? worker.worktree : null;
 				if (directory && worker.branch) await worktree.verify(project.directory, directory, worker.branch).catch(() => {
 					directory = null;
 				});
 				const existing = await session.resolve(worker.id).then(Boolean).catch(() => false);
-				if (!existing) {
+				if (existing) {
+					if (!await session.isDedicatedWorker(worker.id)) throw new Error("worker_session_contaminated");
+				} else {
+					if (session.isArchived(worker.id)) throw new Error("session_identity_conflict");
 					await session.create("worker", {
 						sessionId: worker.id,
 						ticketId: ticket.id,
 						projectId: project.id,
 						directory: directory ?? project.directory
 					});
+					createdSession = true;
 					if (stopped) throw new Error("worker_stopped");
 				}
 				const agent = await session.activate(worker.id);
@@ -11234,26 +11978,21 @@ const worker = defineService({
 				}
 				if (stopped) throw new Error("worker_stopped");
 				const threads = await db.ticketThread.listByTicket(ticket.id);
-				const sources = await Promise.all(threads.map(async (thread) => {
-					const latest = await db.trigger.findLatestByThread(thread.threadId);
-					return latest ? `thread/${thread.threadId}（最新触发 trigger/${latest.id}）` : `thread/${thread.threadId}`;
-				}));
-				const prompt = existing && await session.dispatched(worker.id) ? [
-					`${ticket.id}: ${ticket.title}`,
-					worker.recoveryNote ?? RESUME_NOTE,
-					...sources.length ? ["来源话题：", ...sources] : []
-				].filter(Boolean).join(String.fromCharCode(10)) : [
-					`${ticket.id}: ${ticket.title}`,
-					ticket.description ?? "",
-					`执行配置：${JSON.stringify({
-						autoMerge: settings.autoMerge,
-						autoMergeMaxLines: settings.autoMergeMaxLines
-					})}`,
-					"来源话题：",
-					...sources,
-					worker.recoveryNote ?? "",
-					"你的最后一条消息会原样转给项目编排。"
-				].filter(Boolean).join(String.fromCharCode(10));
+				const prompt = formatWorkerDispatchPrompt({
+					ticket,
+					settings,
+					sources: await Promise.all(threads.map(async (link) => {
+						const [thread, latest] = await Promise.all([db.thread.findById(link.threadId), db.trigger.findLatestByThread(link.threadId)]);
+						return {
+							threadId: link.threadId,
+							thread,
+							latest
+						};
+					})),
+					dispatched: existing && await session.dispatched(worker.id),
+					recoveryNote: worker.recoveryNote,
+					resumeNote: RESUME_NOTE
+				});
 				const now = (/* @__PURE__ */ new Date()).toISOString();
 				await db.worker.start(worker.id, now);
 				await db.ticket.start(ticket.id, now, now);
@@ -11263,16 +12002,21 @@ const worker = defineService({
 			} catch (error) {
 				const reason = error instanceof Error ? error.message : String(error);
 				const now = (/* @__PURE__ */ new Date()).toISOString();
-				if (reason === "unknown_session" || reason === "session_identity_conflict") {
+				if (reason === "unknown_session" || reason === "session_identity_conflict" || reason === "worker_session_contaminated") {
 					await db.worker.end(worker.id, "stopped", now);
-					await db.worker.queue(ticket.id, ticket.projectId, worker.branch ?? void 0, true).catch(() => void 0);
+					const replacement = await db.worker.queue(ticket.id, ticket.projectId, worker.branch ?? void 0, true).catch(() => void 0);
+					if (replacement && !rotated.has(ticket.id)) {
+						rotated.add(ticket.id);
+						queueable.set(replacement.id, replacement);
+					}
 					if (stopped) break;
 					continue;
 				}
 				if (started) {
-					await session.stop(worker.id);
+					await session.stop(worker.id).catch(() => void 0);
 					running--;
 				}
+				if (createdSession ? !await session.dispatched(worker.id).catch(() => true) : !started && !await session.dispatched(worker.id).catch(() => true)) await archive.session(worker.id, { force: true }).catch(() => void 0);
 				await db.worker.end(worker.id, "failed", now);
 				await db.ticket.setPrepareError(ticket.id, reason, now);
 				const latest = await db.ticket.findById(ticket.id);
@@ -11339,6 +12083,11 @@ const worker = defineService({
 				if (worker.worktree && worker.branch) await worktree.verify(project.directory, worker.worktree, worker.branch);
 				if (!await session.resolve(worker.id)) {
 					await db.worker.requeue(worker.id);
+					continue;
+				}
+				if (!await session.isDedicatedWorker(worker.id)) {
+					await db.worker.end(worker.id, "stopped", (/* @__PURE__ */ new Date()).toISOString());
+					await db.worker.queue(ticket.id, ticket.projectId, worker.branch ?? void 0, true).catch(() => void 0);
 					continue;
 				}
 				if (!await session.dispatched(worker.id)) {
@@ -12482,11 +13231,13 @@ async function recordChatRoomMeta(channelId, meta) {
 		const existing = await readChatRoomMeta(channelId, chatId);
 		const incomingAt = meta.lastMessageAt ? normalizeIso(meta.lastMessageAt) : void 0;
 		const keepIncomingMessage = Boolean(incomingAt && (!existing?.lastMessageAt || incomingAt >= existing.lastMessageAt));
-		const preview = meta.lastMessagePreview?.replace(/\s+/g, " ").trim().slice(0, MAX_PREVIEW_LENGTH);
+		const preview = meta.lastMessagePreview ? sanitizeChatText(meta.lastMessagePreview).replace(/\s+/g, " ").trim().slice(0, MAX_PREVIEW_LENGTH) : void 0;
+		const incomingTitle = meta.title ? sanitizeChatTitle(meta.title) : "";
+		const existingTitle = existing?.title ? sanitizeChatTitle(existing.title) : "";
 		const merged = {
 			chatId,
 			scope: meta.scope ?? existing?.scope ?? "group",
-			...meta.title?.trim() || existing?.title ? { title: meta.title?.trim() || existing?.title } : {},
+			...incomingTitle || existingTitle ? { title: incomingTitle || existingTitle } : {},
 			...keepIncomingMessage ? {
 				lastMessageAt: incomingAt,
 				...preview ? { lastMessagePreview: preview } : existing?.lastMessagePreview ? { lastMessagePreview: existing.lastMessagePreview } : {},
@@ -13106,10 +13857,15 @@ function removeSnapshotMessages(state, consumedMessageIds) {
 	};
 }
 function formatPassiveBatchText(state) {
-	return [state.chatTitle ? `[群聊被动聚合：${state.chatTitle} (${state.chatId})，共 ${state.messages.length} 条消息]` : `[群聊被动聚合：${state.chatId}，共 ${state.messages.length} 条消息]`, ...state.messages.map((item) => {
-		const actor = item.senderName && item.senderName !== item.senderId ? `${item.senderName} (${item.senderId})` : item.senderId;
+	const fallbackGroup = middleEllipsis(state.chatId, {
+		head: 8,
+		tail: 6
+	});
+	return [`[群聊被动聚合：${state.chatTitle ? sanitizeChatTitle(state.chatTitle, fallbackGroup) : fallbackGroup}，共 ${state.messages.length} 条消息]`, ...state.messages.map((item) => {
+		const actor = formatActorDisplay(item.senderName, item.senderId);
+		const cleanText = sanitizeChatText(item.text).trim();
 		const parts = [];
-		if (item.text.trim()) parts.push(`[${item.createdAt}] ${actor}: ${item.text.trim()}`);
+		if (cleanText) parts.push(`[${item.createdAt}] ${actor}: ${cleanText}`);
 		else parts.push(`[${item.createdAt}] ${actor}:`);
 		if (item.imagePaths?.length) for (const path of item.imagePaths) parts.push(`[图片附件: ${path}]`);
 		return parts.join("\n");
@@ -13331,19 +14087,25 @@ function parseObserverVerdict(rawText) {
 	};
 }
 function formatObserverProposalCard(state, decision) {
-	const header = `[旁听提案 · ${decision.urgency === "urgent" ? "紧急" : "常规"} · ${state.chatTitle ? `${state.chatTitle} (${state.chatId})` : state.chatId}]${decision.title ? `：${decision.title}` : ""}`;
+	const urgencyLabel = decision.urgency === "urgent" ? "紧急" : "常规";
+	const fallbackGroup = middleEllipsis(state.chatId, {
+		head: 8,
+		tail: 6
+	});
+	const header = `[旁听提案 · ${urgencyLabel} · ${state.chatTitle ? sanitizeChatTitle(state.chatTitle, fallbackGroup) : fallbackGroup}]${decision.title ? `：${decision.title}` : ""}`;
 	const summaryText = decision.summary || decision.reason;
-	const quotes = decision.keyQuotes && decision.keyQuotes.length > 0 ? decision.keyQuotes.slice(0, MAX_KEY_QUOTES) : state.messages.map((item) => {
-		const snippet = item.text.replace(/\s+/g, " ").trim().slice(0, 80);
-		return snippet ? `${item.senderName || item.senderId}: ${snippet}` : "";
+	const quotes = decision.keyQuotes && decision.keyQuotes.length > 0 ? decision.keyQuotes.slice(0, MAX_KEY_QUOTES).map((q) => sanitizeChatText(q)).filter(Boolean) : state.messages.map((item) => {
+		const snippet = sanitizeChatText(item.text).replace(/\s+/g, " ").trim().slice(0, 80);
+		const actor = formatActorDisplay(item.senderName, item.senderId);
+		return snippet ? `${actor}: ${snippet}` : "";
 	}).filter(Boolean).slice(-2);
 	const lines = [header, `摘要：${summaryText}`];
 	if (quotes.length > 0) lines.push(`关键原话：${quotes.map((q) => `「${q}」`).join("；")}`);
 	const firstMsg = state.messages[0];
 	const lastMsg = state.messages.at(-1);
 	if (firstMsg && lastMsg) {
-		const lastActor = lastMsg.senderName || lastMsg.senderId;
-		lines.push(`范围：共 ${state.messages.length} 条消息（${firstMsg.createdAt} ~ ${lastMsg.createdAt}，最新发言：${lastActor}，锚点：${lastMsg.messageId}）`);
+		const lastActor = formatActorDisplay(lastMsg.senderName, lastMsg.senderId);
+		lines.push(`范围：共 ${state.messages.length} 条消息（${firstMsg.createdAt} ~ ${lastMsg.createdAt}，最新发言：${lastActor}）`);
 	}
 	return lines.join("\n");
 }
@@ -13371,11 +14133,6 @@ async function resolveObserverRoute(ctx, resolveModel) {
 	if (defaultSel?.provider && defaultSel.model) return {
 		provider: defaultSel.provider,
 		model: defaultSel.model
-	};
-	const catalog = await ctx.get("sessionController")?.modelCatalog();
-	if (catalog?.default?.provider && catalog.default.model) return {
-		provider: catalog.default.provider,
-		model: catalog.default.model
 	};
 	throw new Error("observer_model_unconfigured");
 }
@@ -13550,47 +14307,50 @@ function createChatChannel(driver, deps) {
 		});
 	}
 	function defaultThreadRef(message) {
+		const cleanChatTitle = message.chatTitle ? sanitizeChatTitle(message.chatTitle) : "";
 		if (driver.resolveThreadRef) {
 			const resolved = driver.resolveThreadRef(message);
+			const resolvedTitle = resolved.title ? sanitizeChatTitle(resolved.title) : "";
 			return {
 				refId: resolved.refId,
-				title: resolved.title ?? message.chatTitle ?? defaultTitle(message.scope, message.senderName || message.chatId, message.text),
+				title: resolvedTitle || cleanChatTitle || defaultTitle(message.scope, message.senderName || message.chatId, message.text),
 				url: resolved.url ?? message.url
 			};
 		}
 		if (message.refId) return {
 			refId: message.refId,
-			title: message.chatTitle ?? defaultTitle(message.scope, message.senderName || message.chatId, message.text),
+			title: cleanChatTitle || defaultTitle(message.scope, message.senderName || message.chatId, message.text),
 			url: message.url
 		};
 		if (driver.id === "feishu") {
 			if (message.scope === "direct") return {
 				refId: `dm:${message.chatId}`,
-				title: message.chatTitle ?? defaultTitle("direct", message.senderName || message.chatId, message.text),
+				title: cleanChatTitle || defaultTitle("direct", message.senderName || message.chatId, message.text),
 				url: message.url
 			};
 			const anchor = message.rootId || message.messageId;
 			return {
 				refId: `${message.chatId}:${anchor}`,
-				title: message.chatTitle ?? defaultTitle("group", message.chatId, message.text),
+				title: cleanChatTitle || defaultTitle("group", message.chatId, message.text),
 				url: message.url
 			};
 		}
 		if (message.scope === "direct") return {
 			refId: `c2c:${message.chatId}`,
-			title: message.chatTitle ?? defaultTitle("direct", message.senderName || message.chatId, message.text),
+			title: cleanChatTitle || defaultTitle("direct", message.senderName || message.chatId, message.text),
 			url: message.url
 		};
 		return {
 			refId: `group:${message.chatId}`,
-			title: message.chatTitle ?? defaultTitle("group", message.chatId, message.text),
+			title: cleanChatTitle || defaultTitle("group", message.chatId, message.text),
 			url: message.url
 		};
 	}
 	function defaultTitle(scope, label, body) {
-		const snippet = body.replace(/\s+/g, " ").trim().slice(0, 40);
+		const snippet = sanitizeChatText(body).replace(/\s+/g, " ").trim().slice(0, 40);
 		const prefix = `${driver.name}${scope === "direct" ? "私聊" : "群聊"}`;
-		return snippet ? `${prefix}：${snippet}` : `${prefix} (${label})`;
+		const cleanLabel = formatActorDisplay(label);
+		return snippet ? `${prefix}：${snippet}` : cleanLabel ? `${prefix} (${cleanLabel})` : prefix;
 	}
 	async function recordDrop(reason, actor, threadId, senderId) {
 		await db.sourceState.set(driver.id, "admission:last_drop", JSON.stringify({
@@ -13855,7 +14615,9 @@ function createChatChannel(driver, deps) {
 		const canonicalThreadId = `${driver.id}:${refId}`;
 		const existingThread = await db.thread.findByRef(driver.id, refId);
 		const createdAt = normalizeIsoTimestamp(lastMsg.createdAt);
-		const title = state.chatTitle ?? existingThread?.title ?? defaultTitle("group", state.chatId, decision?.title ?? lastMsg.text);
+		const cleanStateTitle = state.chatTitle ? sanitizeChatTitle(state.chatTitle) : "";
+		const cleanExistingTitle = existingThread?.title ? sanitizeChatTitle(existingThread.title) : "";
+		const title = cleanStateTitle || cleanExistingTitle || defaultTitle("group", state.chatId, decision?.title ?? lastMsg.text);
 		const url = `thread/${canonicalThreadId}`;
 		const projectId = await resolveEffectiveProjectId(existingThread?.projectId, policy.defaultProjectId);
 		const thread = await recordThread({
@@ -14791,11 +15553,12 @@ function createChatChannel(driver, deps) {
 			const existingThread = await db.thread.findByRef(driver.id, resolvedRef.refId);
 			const url = resolvedRef.url ?? `thread/${threadId}`;
 			const projectId = await resolveEffectiveProjectId(existingThread?.projectId, groupPolicy?.defaultProjectId);
+			const cleanExistingTitle = existingThread?.title ? sanitizeChatTitle(existingThread.title) : "";
 			const thread = await recordThread({
 				channel: driver.id,
 				refId: resolvedRef.refId,
 				kind: "chat",
-				title: existingThread?.title ?? resolvedRef.title,
+				title: cleanExistingTitle || resolvedRef.title,
 				url,
 				createdAt: existingThread?.createdAt ?? createdAt,
 				updatedAt: createdAt,
@@ -15413,4 +16176,4 @@ function createChatChannel(driver, deps) {
 		}
 	};
 }
-export { roleModel as A, identity as B, latestTriggerStrength as C, channel as D, chat as E, DSH_PLUGIN_HOME as F, timestamp as G, number as H, array as I, ChannelError as K, cursorAt as L, defineService as M, singlet as N, addressedToBot as O, db as P, digest as R, inbox as S, courier as T, record as U, now as V, text as W, worktree as _, resolveEffectiveTicketPolicy as a, channelProxyEnvironment as b, extractChatScopeAndId as c, closeThread as d, recordThread as f, project as g, server as h, registerTicketApproval as i, setting as j, ticketAllowed as k, answerLines as l, archive as m, hasTicketApprovalGrant as n, isChatChannelId as o, worker as p, normalizeAndValidateTicketApproval as r, listChatChannelIds as s, consumeTicketApprovalGrant as t, bindThreads as u, devops as v, resolveChatTriggerAuthority as w, session as x, shell as y, escapeRegex as z };
+export { addressedToBot as A, cursorAt as B, isConfiguredAdministrator as C, courier as D, resolveChatTriggerAuthority as E, defineService as F, number as G, escapeRegex$1 as H, singlet as I, timestamp as J, record as K, db as L, ticketAuthorizationRequired as M, roleModel as N, chat as O, setting as P, DSH_PLUGIN_HOME as R, inbox as S, registerMissingThreads as T, identity as U, digest as V, now as W, ChannelError as Y, worktree as _, resolveEffectiveTicketPolicy as a, channelProxyEnvironment as b, extractChatScopeAndId as c, closeThread as d, recordThread as f, project as g, server as h, registerTicketApproval as i, ticketAllowed as j, channel as k, answerLines as l, archive as m, hasTicketApprovalGrant as n, isChatChannelId as o, worker as p, text as q, normalizeAndValidateTicketApproval as r, listChatChannelIds as s, consumeTicketApprovalGrant as t, bindThreads as u, devops as v, latestTriggerStrength as w, session as x, shell as y, array as z };

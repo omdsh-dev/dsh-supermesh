@@ -15,14 +15,14 @@ export interface AgentPresetOption {
 
 export interface AgentPresetCatalog {
   selected: string | null
-  defaultId: string
+  defaultId: string | null
   presets: AgentPresetOption[]
 }
 
 export default defineHandler(async (): Promise<AgentPresetCatalog> => {
   const ctx = getServerContext<Context>(server)
   const [{ workerPreset }, list] = await Promise.all([setting.load(), ctx.agentPresets.list()])
-  const defaultId = ctx.agentPresets.defaultId
+  const defaultId = ctx.agentPresets.defaultId ?? null
   return {
     selected: workerPreset,
     defaultId,

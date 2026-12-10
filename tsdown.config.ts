@@ -5,7 +5,6 @@ import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import pluginBabel from '@rolldown/plugin-babel'
 import { reactCompilerPreset } from '@vitejs/plugin-react'
-import { DshClientHoist } from 'dsh-client-hoist/tsdown'
 import { defineConfig } from 'tsdown'
 
 export const neverBundle = [
@@ -55,10 +54,8 @@ export default defineConfig([
     banner: `window.__ModuleLoader__.load({id:${id},factory:(require)=>{var module={exports:{}};var exports=module.exports;`,
     footer: 'return module.exports;}});',
     // The Host shell provides React 18, which has no `react/compiler-runtime`
-    // entry; target 18 makes React Compiler emit `react-compiler-runtime`,
-    // a standalone runtime shared through dsh-client-hoist.
+    // entry; target 18 makes React Compiler emit `react-compiler-runtime`.
     plugins: [
-      DshClientHoist(),
       pluginBabel({
         presets: [reactCompilerPreset({ target: '18' })],
       }),

@@ -55,15 +55,9 @@
         "@deepseek-ai/dsh-client-ui-sidebar",
         "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-client-ui-chat",
-        "dsh-client-hoist",
         "dsh-unified-model"
       ],
-      "platform": "web",
-      "share": [
-        "@tanstack/react-query",
-        "react-compiler-runtime",
-        "recharts"
-      ]
+      "platform": "web"
     },
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -108,7 +102,6 @@
     "@tencent-connect/qqbot-nodejs": "catalog:chat",
     "@wechatbot/wechatbot": "catalog:chat",
     "croner": "catalog:utils",
-    "dsh-client-hoist": "catalog:utils",
     "dsh-h3": "catalog:utils",
     "dsh-taiwind": "catalog:utils",
     "dsh-unified-model": "catalog:utils",
@@ -149,11 +142,14 @@
     "@deepseek-ai/dsh-host-webserver": "catalog:dsh",
     "@deepseek-ai/dsh-llm": "catalog:dsh",
     "@deepseek-ai/dsh-session": "catalog:dsh",
+    "@deepseek-ai/dsh-session-data": "catalog:dsh",
     "@deepseek-ai/dsh-session-persistence": "catalog:dsh",
     "@deepseek-ai/dsh-session-projection": "catalog:dsh",
     "@deepseek-ai/dsh-session-query": "catalog:dsh",
+    "@deepseek-ai/dsh-session-store": "catalog:dsh",
     "@deepseek-ai/dsh-shell-env": "catalog:dsh",
     "@deepseek-ai/dsh-skill-filesystem": "catalog:dsh",
+    "@deepseek-ai/dsh-tool-registry-ptc": "catalog:dsh",
     "@deepseek-ai/dsh-tools": "catalog:dsh",
     "@deepseek-ai/dsh-user-approval": "catalog:dsh",
     "@deepseek-ai/dsh-util-values": "catalog:dsh",
