@@ -7,9 +7,9 @@ import { setting } from '@/service/setting'
 import { defineService } from '@/utils/service'
 
 export const archive = defineService({
-  async session(id: string): Promise<boolean> {
+  async session(id: string, options?: { force?: boolean }): Promise<boolean> {
     const settings = await setting.load()
-    if (!settings.autoArchiveWorkers)
+    if (!options?.force && !settings.autoArchiveWorkers)
       return false
     const ctx = getServerContext<Context>(server)
     if (ctx.workspaceRegistry.archivedSessionIds.includes(id as SessionId))
@@ -21,6 +21,8 @@ export const archive = defineService({
         return true
       }
       catch (error) {
+        if (error instanceof Error && error.name === 'WorkspaceUnknownSessionError')
+          return false
         if (attempt === 2) {
           ctx.logger.warn('supermesh: archiving session %s failed: %s', id, error instanceof Error ? error.message : String(error))
           return false

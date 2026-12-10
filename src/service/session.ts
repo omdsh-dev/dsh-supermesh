@@ -227,6 +227,8 @@ export const session = defineService({
         : { workspaceId: (await session.workspace()).id }
       const rawWorkerPreset = role === 'worker' ? (await setting.load()).workerPreset : undefined
       const workerPreset = rawWorkerPreset && session.isWorkerPresetAllowed(rawWorkerPreset) ? rawWorkerPreset : undefined
+      if (options.sessionId && ctx.workspaceRegistry.archivedSessionIds.includes(SessionId(requestedId)))
+        throw new Error('session_identity_conflict')
       const created = await ctx.sessionController.create({
         sessionId: SessionId(requestedId),
         ...location,
@@ -235,8 +237,10 @@ export const session = defineService({
           : { agentPreset: presets[role] }),
       })
       const id = created.sessionId
-      if (id !== requestedId)
+      if (id !== requestedId) {
+        await ctx.workspaceRegistry.archiveSession(id, { stopActivity: true }).catch(() => undefined)
         throw new Error('session_identity_conflict')
+      }
       if (role === 'main')
         await orchestratorId(() => storage.setItem('orchestrator.id', id))
       if (project && role === 'project')
@@ -259,7 +263,7 @@ export const session = defineService({
     // key 必须带上正文摘要：worker 派工传的是固定 requestId，只按 id+requestId 去重会把
     // 第二轮及以后的所有 prompt 都判成重复投递，Worker 永远只收到第一条。
     (id, text, _mode, requestId = '') => `session:send:${id}:${requestId}:${text.length}:${text.slice(0, 64)}`,
-    async (id: string, text: string, mode: 'queue' | 'interrupt' | 'reply' | 'wake' = 'queue', requestId: string = randomUUID()): Promise<string> => {
+    async (id: string, text: string, mode: 'queue' | 'interrupt' | 'reply' | 'wake' = 'queue', requestId: string = `supermesh:send:${randomUUID()}`): Promise<string> => {
       if (!text.trim())
         throw new Error('empty_message')
       if (stopped)
@@ -364,6 +368,44 @@ export const session = defineService({
     }
     return receipts
   },
+  isArchived(id: string): boolean {
+    return getServerContext<Context>(server).workspaceRegistry.archivedSessionIds.includes(SessionId(id))
+  },
+  /**
+   * 核验会话是否仍是未被人工接管的专用 Worker 会话：
+   * 出现非 supermesh 前缀的 user/retry 消息、斜杠命令（command/run）或人工中断（aborted(user)），
+   * 说明人已经把它当普通会话使用，重派绝不能再往里灌派工指令。
+   */
+  async isDedicatedWorker(id: string): Promise<boolean> {
+    const identity = await session.resolve(id)
+    if (!identity || identity.role !== 'worker')
+      return false
+    const ctx = getServerContext<Context>(server)
+    const sid = SessionId(id)
+    const { events } = await ctx.sessionQuery.readSession(sid)
+    const live = ctx.agents.get(sid)
+    const pendingMessages = live ? [...live.inbox.nextTurn, ...live.inbox.nextStep] : []
+    if (pendingMessages.some(isHumanUserMessage))
+      return false
+    for (const event of events) {
+      if (event.type === 'user/message') {
+        if (isHumanUserMessage(event.data))
+          return false
+      }
+      else if (event.type === 'agent/inbox/spliced') {
+        if (event.data.inserted.some(isHumanUserMessage))
+          return false
+      }
+      else if (event.type === 'turn/end') {
+        if (event.data.reason.kind === 'aborted' && event.data.reason.reason.kind === 'user')
+          return false
+      }
+      else if ((event as { type: string }).type === 'command/run') {
+        return false
+      }
+    }
+    return true
+  },
   /**
    * 会话里是否已经投递过派工指令。派工 prompt 的 rpcId 固定以
    * `supermesh:worker:<id>:` 开头：有记录说明 Worker 已经知道票号、标题和边界，
@@ -437,6 +479,18 @@ async function bindWorkspace(id: string, cwd?: string): Promise<void> {
   }
   const created = await ctx.workspaceRegistry.create(actual, basename(actual)).catch(() => undefined)
   await created?.attachSession(sid).catch(() => undefined)
+}
+
+function isHumanUserMessage(message: { source: { kind: string, rpcId?: unknown, principal?: unknown } }): boolean {
+  if (message.source.kind !== 'user' && message.source.kind !== 'retry')
+    return false
+  if (message.source.principal !== undefined)
+    return true
+  // 无 rpcId 的 user 消息是 agent.inject() 合成的注入上下文（文件变更、子目录 AGENTS.md、定时通知），
+  // 协议上只有 user-rpc / retry-rpc 才带 rpcId；不能把它当成人类接管了会话。
+  if (typeof message.source.rpcId !== 'string' || !message.source.rpcId)
+    return false
+  return !message.source.rpcId.startsWith('supermesh:')
 }
 
 async function resolveAgent(id: string): Promise<Agent> {

@@ -33,6 +33,8 @@ const archiveEndedWorkers = singlet(
     for (const current of await db.worker.listByTicket(ticketId)) {
       if (current.status !== 'ended' || !current.startedAt)
         continue
+      if (!(await session.isDedicatedWorker(current.id).catch(() => false)))
+        continue
       await archive.session(current.id).catch((error: unknown) => {
         getServerContext<Context>(server).logger.warn('supermesh: archiving worker %s failed: %s', current.id, error instanceof Error ? error.message : String(error))
       })
@@ -161,6 +163,7 @@ export const worker = defineService({
     const queueable = new Map<string, Selectable<DB['worker']>>()
     for (const worker of await db.worker.listQueued())
       queueable.set(worker.id, worker)
+    const rotated = new Set<string>()
     for (const worker of queueable.values()) {
       if (stopped || running >= settings.maxWorkers)
         break
@@ -193,6 +196,7 @@ export const worker = defineService({
       if (!project.enabled)
         continue
       let started = false
+      let createdSession = false
       try {
         let directory = worker.worktree && worker.branch ? worker.worktree : null
         // 记录下来的工作树可能已经被回收（会话归档时会清掉干净的 checkout）：核对不过就当它不存在，
@@ -202,9 +206,17 @@ export const worker = defineService({
         // 复用判据必须与 activate 一致：归档后的会话仍有 history，但 resolve 返回 null，
         // 复用它只会在激活时 unknown_session，票就永远卡在 queued。
         const existing = await session.resolve(worker.id).then(Boolean).catch(() => false)
-        if (!existing) {
+        if (existing) {
+          // 已有会话被人当普通会话使用过时，保留原会话不动，改建全新 worker 记录与会话。
+          if (!(await session.isDedicatedWorker(worker.id)))
+            throw new Error('worker_session_contaminated')
+        }
+        else {
+          if (session.isArchived(worker.id))
+            throw new Error('session_identity_conflict')
           // 已有工作树就直接起在里面；没有就先落在项目目录，紧接着由 worktree.create 迁进去。
           await session.create('worker', { sessionId: worker.id, ticketId: ticket.id, projectId: project.id, directory: directory ?? project.directory })
+          createdSession = true
           if (stopped)
             throw new Error('worker_stopped')
         }
@@ -243,19 +255,28 @@ export const worker = defineService({
       catch (error) {
         const reason = error instanceof Error ? error.message : String(error)
         const now = new Date().toISOString()
-        // 会话相关的失败（已归档 / id 被占）只有换新 worker 记录才能恢复：
-        // 老 id 的会话归档后既激活不了、也建不了同 id，继续复用只会一直失败。
-        if (reason === 'unknown_session' || reason === 'session_identity_conflict') {
+        // 会话相关的失败（已归档 / id 被占 / 已有人工交互）只有换新 worker 记录才能恢复：
+        // 老 id 的会话归档后既激活不了、也建不了同 id；被人用过的会话必须原样保留，绝不灌入派工指令。
+        if (reason === 'unknown_session' || reason === 'session_identity_conflict' || reason === 'worker_session_contaminated') {
           await db.worker.end(worker.id, 'stopped', now)
-          await db.worker.queue(ticket.id, ticket.projectId, worker.branch ?? undefined, true).catch(() => undefined)
+          const replacement = await db.worker.queue(ticket.id, ticket.projectId, worker.branch ?? undefined, true).catch(() => undefined)
+          if (replacement && !rotated.has(ticket.id)) {
+            rotated.add(ticket.id)
+            queueable.set(replacement.id, replacement)
+          }
           if (stopped)
             break
           continue
         }
         if (started) {
-          await session.stop(worker.id)
+          await session.stop(worker.id).catch(() => undefined)
           running--
         }
+        const neverDispatched = createdSession
+          ? !(await session.dispatched(worker.id).catch(() => true))
+          : !started && !(await session.dispatched(worker.id).catch(() => true))
+        if (neverDispatched)
+          await archive.session(worker.id, { force: true }).catch(() => undefined)
         // 派工没成：结束这条 worker 记录，票退回 queued 并留下原因。不自动重试 ——
         // 每轮扫描重撞同一个失败只会刷屏，原因留在票面上，由编排 create_worker 显式重派。
         await db.worker.end(worker.id, 'failed', now)
@@ -344,6 +365,11 @@ export const worker = defineService({
           await worktree.verify(project.directory, worker.worktree, worker.branch)
         if (!(await session.resolve(worker.id))) {
           await db.worker.requeue(worker.id)
+          continue
+        }
+        if (!(await session.isDedicatedWorker(worker.id))) {
+          await db.worker.end(worker.id, 'stopped', new Date().toISOString())
+          await db.worker.queue(ticket.id, ticket.projectId, worker.branch ?? undefined, true).catch(() => undefined)
           continue
         }
         // 会话里还没有派工记录：上次在投递前就中断了。退回 queued 让派工补发完整指令，
