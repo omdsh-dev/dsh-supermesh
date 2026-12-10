@@ -27,9 +27,14 @@ export interface ChatTriggerAuthority {
   account?: string
 }
 
+/** 配置里的管理员身份：去空白、大小写不敏感；空值或未配置一律不通过。 */
+export async function isConfiguredAdministrator(name: string | null | undefined): Promise<boolean> {
+  const normalized = (name ?? '').trim().toLowerCase()
+  return normalized !== '' && (await setting.load()).administrators.some(entry => entry.trim().toLowerCase() === normalized)
+}
+
 async function admin(actorName: string | null): Promise<boolean> {
-  const name = (actorName ?? '').toLowerCase()
-  return name !== '' && (await setting.load()).administrators.some(entry => entry.toLowerCase() === name)
+  return isConfiguredAdministrator(actorName)
 }
 
 /** 触发作者是不是我们在该渠道的 bot 账号；读取时现查账号表，不额外存 self 列。 */

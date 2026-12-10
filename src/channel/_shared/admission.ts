@@ -70,9 +70,23 @@ export function latestTrigger<T extends { id: string, at: string, human: number,
     right.at.localeCompare(left.at) || right.mentioned - left.mentioned || right.id.localeCompare(left.id))[0]
 }
 
-/** 建票闸：没有触发来源（人工建票）放行，inferred 候选只有 auto 模式才允许开票；self 是自己开的活，不等于 explicit，也不受 inferred 档位限制。 */
-export function ticketAllowed(strength: TriggerStrength | undefined, inferred: InferredMode): boolean {
+/**
+ * 建票闸：没有触发来源（人工建票）放行，inferred 候选只有 auto 模式才允许开票；
+ * self 是自己开的活，不等于 explicit，也不受 inferred 档位限制。
+ * authorized 表示调用方带来了经数据校验的管理员开工指令，按 explicit 处理。
+ */
+export function ticketAllowed(strength: TriggerStrength | undefined, inferred: InferredMode, authorized = false): boolean {
+  if (authorized)
+    return true
   return strength !== 'inferred' || inferred === 'auto'
+}
+
+/**
+ * authorizedBy 只在「当前闸门本来会拒绝」时才需要校验：
+ * explicit、self、inferred=auto 与无触发本来就放行，多传的名字直接忽略，不能让建票失败。
+ */
+export function ticketAuthorizationRequired(strength: TriggerStrength | undefined, inferred: InferredMode): boolean {
+  return strength !== undefined && !ticketAllowed(strength, inferred)
 }
 
 /**
