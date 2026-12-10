@@ -73,8 +73,13 @@ export class Thread extends Model<DB, 'thread'> {
   }
 
   async record(value: Insertable<DB['thread']>): Promise<Selectable<DB['thread']>> {
-    await this.db.insertInto('thread').values(value).onConflict(oc => oc.column('id').doUpdateSet({ title: value.title, url: value.url, updatedAt: value.updatedAt })).execute()
+    await this.db.insertInto('thread').values(value).onConflict(oc => oc.column('id').doUpdateSet({ kind: value.kind, title: value.title, url: value.url, updatedAt: value.updatedAt })).execute()
     return (await this.findById(value.id))!
+  }
+
+  /** 占位话题只在缺失时登记：采集侧已经写下的事实不能被推导出来的占位元数据覆盖。 */
+  async recordPlaceholder(value: Insertable<DB['thread']>): Promise<void> {
+    await this.db.insertInto('thread').values(value).onConflict(oc => oc.column('id').doNothing()).execute()
   }
 
   async listByChannel(channelId: string): Promise<Selectable<DB['thread']>[]> {

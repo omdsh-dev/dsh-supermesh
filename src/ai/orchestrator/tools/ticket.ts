@@ -7,14 +7,14 @@ import {
   resolveEffectiveTicketPolicy,
 } from '@/channel/chat'
 import { db } from '@/database'
-import { latestTriggerStrength } from '@/service/admission'
+import { latestTriggerStrength, registerMissingThreads } from '@/service/admission'
 import { chat } from '@/service/chat'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
 
 export const create_ticket = defineTool({
   name: 'create_ticket',
-  description: '开一张票。任务一旦存在，projectId 就必须确定。没 @ bot 的触发只是 inferred 候选，inferred 模式不是 auto 时会被拒绝；聊天群聊被动触发（require_approval）须先经 ask_user(approval) 获批；strength 为 self（你自己开的 issue）不是 inferred，不受这条限制。',
+  description: '开一张票。任务一旦存在，projectId 就必须确定。没 @ bot 的触发只是 inferred 候选，inferred 模式不是 auto 时会被拒绝；inferred 为 auto 时，未入库但形式合法的来源话题会先登记再建票；聊天群聊被动触发（require_approval）须先经 ask_user(approval) 获批；strength 为 self（你自己开的 issue）不是 inferred，不受这条限制。',
   parameters: {
     title: {
       type: 'string',
@@ -52,6 +52,7 @@ export const create_ticket = defineTool({
     if (identity.role !== 'main')
       throw new Error('仅主编排可调用')
 
+    const settings = await setting.load()
     const admission = await latestTriggerStrength(args.threadIds, args.triggerId)
     if (admission) {
       const trigger = await db.trigger.findById(admission.triggerId)
@@ -78,6 +79,7 @@ export const create_ticket = defineTool({
             }
           }
         }
+        await registerMissingThreads(args.threadIds, settings.inferred)
         const created = await db.ticket.createWithThreads(args.projectId, args.title, args.threadIds, args.description)
         await consumeTicketApprovalGrant(thread.channelId, {
           triggerId: admission.triggerId,
@@ -87,10 +89,11 @@ export const create_ticket = defineTool({
         return JSON.stringify(created)
       }
 
-      if (!ticketAllowed(admission.strength, (await setting.load()).inferred))
+      if (!ticketAllowed(admission.strength, settings.inferred))
         throw new Error(`触发 ${admission.triggerId} 没有 @ bot，只是 inferred 候选，当前 inferred 模式不是 auto：只能做分诊记录，不能建票。要开工请让人 @ bot 一次，或在设置里把 inferred 改成 auto。你自己开的 issue 强度是 self，不走这条限制。`)
     }
 
+    await registerMissingThreads(args.threadIds, settings.inferred)
     return JSON.stringify(await db.ticket.createWithThreads(args.projectId, args.title, args.threadIds, args.description))
   },
 })

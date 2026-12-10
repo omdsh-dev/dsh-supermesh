@@ -1,8 +1,9 @@
 import type { Selectable } from 'kysely'
 import type { DB } from '@/database/types'
-import type { TriggerStrength } from '@/types/admission'
+import type { InferredMode, TriggerStrength } from '@/types/admission'
 import type { ChatActorRole, ChatScope } from '@/types/chat'
 import { latestTrigger, triggerStrengthOf } from '@/channel/_shared/admission'
+import { placeholderThread } from '@/channel/_shared/thread-id'
 import {
   checkUserAccess,
   extractChatScopeAndId,
@@ -107,6 +108,23 @@ export async function triggerStrength(trigger: Selectable<DB['trigger']>): Promi
     subscribed,
     admin: await admin(trigger.actorName),
   })
+}
+
+/**
+ * 建票前的来源话题登记：auto 模式下把本地还没有记录、但形式合法的来源话题补成占位，
+ * 主编排不必等人到那条话题上补一句话。非 auto 保持原样，仍由建票侧拒绝未入库话题。
+ */
+export async function registerMissingThreads(threadIds: string[], inferred: InferredMode): Promise<void> {
+  if (inferred !== 'auto')
+    return
+  const at = new Date().toISOString()
+  for (const id of new Set(threadIds)) {
+    if (await db.thread.findById(id))
+      continue
+    const row = placeholderThread(id, at)
+    if (row)
+      await db.thread.recordPlaceholder(row)
+  }
 }
 
 /** 建票闸用：指定 triggerId 时按那条触发判，否则取这些话题里最新的一条人类触发。带上判的是哪条，拒绝时才能指出实际触发。 */
