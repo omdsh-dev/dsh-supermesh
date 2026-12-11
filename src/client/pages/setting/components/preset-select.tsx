@@ -43,7 +43,7 @@ export function PresetSelect({
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const defaultPreset = catalog.presets.find(preset => preset.id === catalog.defaultId)
-  const defaultName = defaultPreset ? presetCopy(defaultPreset, t).name : catalog.defaultId
+  const defaultName = defaultPreset ? presetCopy(defaultPreset, t).name : (catalog.defaultId ?? t('settingWorkerPresetDefaultTag'))
   const selectedPreset = value ? catalog.presets.find(preset => preset.id === value) : undefined
   const isDefault = value === null
   const primaryLabel = isDefault

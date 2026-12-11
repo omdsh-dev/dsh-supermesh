@@ -53,15 +53,6 @@ export const project = defineService({
   addRepository(remoteUrl: string, name?: string, signal?: AbortSignal): Promise<{ project: Selectable<DB['project']>, workspaceId: string }> {
     return addRepository(remoteUrl, name, signal)
   },
-  async open(id: string, signal: AbortSignal): Promise<{ opened: true }> {
-    const current = await db.project.findById(id)
-    if (!current)
-      throw new Error('project_not_found')
-    const ctx = getServerContext<Context>(server)
-    if (!ctx.sessionController.canOpenWorkspacePath())
-      throw new Error('native_open_unavailable')
-    return ctx.sessionController.openWorkspacePath({ path: current.directory }, signal)
-  },
   sync(): Promise<Selectable<DB['project']>[]> {
     if (stopped)
       return Promise.reject(new Error('project_stopped'))

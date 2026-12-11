@@ -48,16 +48,6 @@ export async function putApiSupermeshProjectIdSession(paths: Types.PutApiSuperme
 }
 
 /** @method post */
-export async function postApiSupermeshProjectIdOpening(paths: Types.PostApiSupermeshProjectidOpeningPath, config?: RequestInit) {
-  const response = await fetch(`/api/supermesh/project/${paths.id}/opening`, {
-    method: "POST",
-    ...config,
-  });
-  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
-  return response.json() as Promise<Types.PostApiSupermeshProjectidOpeningResponse>;
-}
-
-/** @method post */
 export async function postApiSupermeshRepository(body: Types.PostApiSupermeshRepositoryBody, config?: RequestInit) {
   const response = await fetch("/api/supermesh/repository", {
     headers: { "Content-Type": "application/json" },

@@ -1,6 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
-import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type { ConfigureCall } from '@deepseek-ai/dsh-llm'
 import type { BufferedChatMessage, PassiveGroupBufferState } from '@/channel/chat/buffer'
 import type {
@@ -342,15 +341,6 @@ async function resolveObserverRoute(
     return {
       provider: defaultSel.provider,
       model: defaultSel.model,
-    }
-  }
-
-  const sessionCtrl = ctx.get('sessionController') as Context['sessionController'] | undefined
-  const catalog = await sessionCtrl?.modelCatalog()
-  if (catalog?.default?.provider && catalog.default.model) {
-    return {
-      provider: catalog.default.provider,
-      model: catalog.default.model,
     }
   }
 
