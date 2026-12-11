@@ -53,6 +53,7 @@ const caseName = process.argv[2]
 // 只有需要真实工作树的用例才挂官方 worktree 服务：其余用例保持最小装配，
 // 免得沙箱策略等新服务改变它们正在验证的行为。
 const worktreeCases = new Set([
+  'mainReadOnlyTools',
   'workerDispatchWorktree',
   'workerDispatchFailure',
   'workerRedispatch',
@@ -692,7 +693,12 @@ const cases = {
     await mkdir(probeDirectory, { recursive: true })
     await writeFile(join(probeDirectory, 'probe.txt'), 'supermesh read-only probe\n')
 
-    const created = await runtime.ctx.sessionController.create({ cwd: probeDirectory, agentPreset: 'orchestrator' })
+    const { orchestrator } = await import('@/ai/orchestrator/index.ts')
+    const readOnly = orchestrator.preset.plugins.filter(plugin => plugin.id === 'tool-fs' || plugin.id === 'tool-fs-search')
+    assert.deepEqual(readOnly.map(plugin => plugin.id), ['tool-fs', 'tool-fs-search'], 'the main orchestrator preset must wire the read-only filesystem tools')
+    await runtime.ctx.agentPresets.register({ ...orchestrator.preset, id: 'orchestrator-readonly', plugins: readOnly })
+
+    const created = await runtime.ctx.sessionController.create({ cwd: probeDirectory, agentPreset: 'orchestrator-readonly' })
     const agent = runtime.ctx.agents.get(SessionId(created.sessionId)) ?? null
     assert.equal(agent !== null, true, 'main session must be live before collecting its tools')
 
