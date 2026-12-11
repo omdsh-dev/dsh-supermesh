@@ -35,7 +35,7 @@ let react = require("react");
 let react$1 = __toESM(react, 1);
 react = __toESM(react);
 let react_dom = require("react-dom");
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/clsx@2.1.1/node_modules/clsx/dist/clsx.mjs
+// node_modules/.pnpm/clsx@2.1.1/node_modules/clsx/dist/clsx.mjs
 function r(e) {
 	var t, f, n = "";
 	if ("string" == typeof e || "number" == typeof e) n += e;
@@ -49,7 +49,7 @@ function clsx() {
 	for (var e, t, f = 0, n = "", o = arguments.length; f < o; f++) (e = arguments[f]) && (t = r(e)) && (n && (n += " "), n += t);
 	return n;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/excludeEventProps.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/excludeEventProps.js
 var EventKeys = [
 	"dangerouslySetInnerHTML",
 	"onCopy",
@@ -217,7 +217,7 @@ function isEventKey(key) {
 	if (typeof key !== "string") return false;
 	return EventKeys.includes(key);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/svgPropertiesNoEvents.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/svgPropertiesNoEvents.js
 var SVGElementPropKeySet = /* @__PURE__ */ new Set([
 	"aria-activedescendant",
 	"aria-atomic",
@@ -570,7 +570,7 @@ function svgPropertiesNoEventsFromUnknown(input) {
 	if (typeof input === "object" && !Array.isArray(input)) return svgPropertiesNoEvents(input);
 	return null;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/svgPropertiesAndEvents.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/svgPropertiesAndEvents.js
 /**
 * Filters an object to only include SVG properties, data attributes, and event handlers.
 * @param obj - The object to filter.
@@ -604,7 +604,7 @@ function svgPropertiesAndEventsFromUnknown(input) {
 	if (typeof input === "object" && !Array.isArray(input)) return svgPropertiesAndEvents(input);
 	return null;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/container/Surface.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/container/Surface.js
 var _excluded$43 = [
 	"children",
 	"width",
@@ -667,7 +667,7 @@ var Surface = /*#__PURE__*/ (0, react.forwardRef)((props, ref) => {
 		ref
 	}), /*#__PURE__*/ react.createElement("title", null, title), /*#__PURE__*/ react.createElement("desc", null, desc), children);
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/container/Layer.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/container/Layer.js
 var _excluded$42 = ["children", "className"];
 function _extends$50() {
 	return _extends$50 = Object.assign ? Object.assign.bind() : function(n) {
@@ -709,7 +709,7 @@ var Layer = /*#__PURE__*/ react.forwardRef((props, ref) => {
 	var layerClass = clsx("recharts-layer", className);
 	return /*#__PURE__*/ react.createElement("g", _extends$50({ className: layerClass }, svgPropertiesAndEvents(others), { ref }), children);
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/_internal/isUnsafeProperty.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/_internal/isUnsafeProperty.mjs
 /**
 * Checks if a property key is unsafe to access or copy directly.
 *
@@ -726,7 +726,7 @@ var Layer = /*#__PURE__*/ react.forwardRef((props, ref) => {
 function isUnsafeProperty(key) {
 	return key === "__proto__";
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/hasOwn.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/hasOwn.mjs
 const hasOwnProperty = Object.prototype.hasOwnProperty;
 /**
 * Checks if `key` is an own property of `object`, like `Object.hasOwn`, which is not available on ES2015 engines.
@@ -738,7 +738,7 @@ const hasOwnProperty = Object.prototype.hasOwnProperty;
 function hasOwn(object, key) {
 	return hasOwnProperty.call(object, key);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/isDeepKey.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/isDeepKey.mjs
 /** Matches any deep property path. Examples: `a.b`, `a[0]`, `a["b"]` */
 const regexIsDeepProp$1 = /\.|(\[(?:[^[\]]*|(["'])(?:(?!\2)[^\\]|\\.)*?\2)\])/;
 /**
@@ -776,7 +776,7 @@ function isDeepKey(key) {
 		default: return false;
 	}
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/toKey.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/toKey.mjs
 /**
 * Converts `value` to a string key if it's not a string or symbol.
 *
@@ -790,7 +790,7 @@ function toKey(value) {
 	if (Object.is(value === null || value === void 0 || (_value$valueOf = value.valueOf) === null || _value$valueOf === void 0 ? void 0 : _value$valueOf.call(value), -0)) return "-0";
 	return String(value);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/predicate/isSymbol.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/predicate/isSymbol.mjs
 /**
 * Check whether a value is a symbol.
 *
@@ -808,7 +808,7 @@ function toKey(value) {
 function isSymbol(value) {
 	return typeof value === "symbol" || value instanceof Symbol;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/baseToString.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/baseToString.mjs
 /**
 * Converts `value` to a string like Lodash's `baseToString`.
 *
@@ -832,7 +832,7 @@ function baseToString(value) {
 	if (result === "0" && Object.is(Number(value), -0)) return "-0";
 	return result;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/util/toString.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/util/toString.mjs
 /**
 * Converts `value` to a string.
 *
@@ -853,7 +853,7 @@ function toString(value) {
 	if (value == null) return "";
 	return baseToString(value);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/util/toPath.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/util/toPath.mjs
 /**
 * Converts a deep key string into an array of path segments.
 *
@@ -925,7 +925,7 @@ function toPath(deepKey) {
 	if (key) result.push(key);
 	return result;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/object/get.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/object/get.mjs
 /**
 * Retrieves the value at a given path from an object. If the resolved value is undefined, the defaultValue is returned instead.
 *
@@ -986,7 +986,7 @@ function getWithPath(object, path, defaultValue) {
 	if (current === void 0) return defaultValue;
 	return current;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/round.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/round.js
 var defaultRoundPrecision = 4;
 function round(num) {
 	var factor = 10 ** (arguments.length > 1 && arguments[1] !== void 0 ? arguments[1] : defaultRoundPrecision);
@@ -1008,7 +1008,7 @@ function roundTemplateLiteral(strings) {
 		return result + string;
 	}, "");
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/DataUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/DataUtils.js
 var mathSign = (value) => {
 	if (value === 0) return 0;
 	if (value > 0) return 1;
@@ -1158,7 +1158,7 @@ function isNotNil(value) {
 * Useful as a placeholder or default callback function.
 */
 function noop$4() {}
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/cartesianViewBoxToTrapezoid.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/cartesianViewBoxToTrapezoid.js
 function cartesianViewBoxToTrapezoid(box) {
 	if (!box) return;
 	return {
@@ -1170,7 +1170,7 @@ function cartesianViewBoxToTrapezoid(box) {
 		height: box.height
 	};
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/getCartesianPosition.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/getCartesianPosition.js
 function ownKeys$68(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -1373,23 +1373,23 @@ function isOutsidePosition(position) {
 	if (typeof position === "object") return true;
 	return absolutePositions.includes(position);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/context/legendPortalContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/context/legendPortalContext.js
 var LegendPortalContext = /*#__PURE__*/ (0, react.createContext)(null);
 var useLegendPortal = () => (0, react.useContext)(LegendPortalContext);
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/constant.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/constant.js
 function constant_default$1(x) {
 	return function constant() {
 		return x;
 	};
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/math.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/math.js
 const cos = Math.cos;
 const sin = Math.sin;
 const sqrt$1 = Math.sqrt;
 const pi$1 = Math.PI;
 pi$1 / 2;
 const tau$1 = 2 * pi$1;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-path@3.1.1/node_modules/d3-path/dist/d3-path.mjs
+// node_modules/.pnpm/d3-path@3.1.1/node_modules/d3-path/dist/d3-path.mjs
 const pi = Math.PI;
 const tau = 2 * pi;
 const epsilon = 1e-6;
@@ -1491,7 +1491,7 @@ function path() {
 	return new Path();
 }
 path.prototype = Path.prototype;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/path.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/path.js
 function withPath(shape) {
 	let digits = 3;
 	shape.digits = function(_) {
@@ -1510,7 +1510,7 @@ Array.prototype.slice;
 function array_default(x) {
 	return typeof x === "object" && "length" in x ? x : Array.from(x);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/curve/linear.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/curve/linear.js
 function Linear(context) {
 	this._context = context;
 }
@@ -1543,14 +1543,14 @@ Linear.prototype = {
 function linear_default(context) {
 	return new Linear(context);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/point.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/point.js
 function x(p) {
 	return p[0];
 }
 function y(p) {
 	return p[1];
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/line.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/line.js
 function line_default(x$1, y$1) {
 	var defined = constant_default$1(true), context = null, curve = linear_default, output = null, path = withPath(line);
 	x$1 = typeof x$1 === "function" ? x$1 : x$1 === void 0 ? x : constant_default$1(x$1);
@@ -1584,7 +1584,7 @@ function line_default(x$1, y$1) {
 	};
 	return line;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/area.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/area.js
 function area_default(x0, y0, y1) {
 	var x1 = null, defined = constant_default$1(true), context = null, curve = linear_default, output = null, path = withPath(area);
 	x0 = typeof x0 === "function" ? x0 : x0 === void 0 ? x : constant_default$1(+x0);
@@ -1655,7 +1655,7 @@ function area_default(x0, y0, y1) {
 	};
 	return area;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/curve/bump.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/curve/bump.js
 var Bump = class {
 	constructor(context, x) {
 		this._context = context;
@@ -1695,13 +1695,13 @@ function bumpX(context) {
 function bumpY(context) {
 	return new Bump(context, false);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/symbol/circle.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/symbol/circle.js
 var circle_default = { draw(context, size) {
 	const r = sqrt$1(size / pi$1);
 	context.moveTo(r, 0);
 	context.arc(0, 0, r, 0, tau$1);
 } };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/symbol/cross.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/symbol/cross.js
 var cross_default = { draw(context, size) {
 	const r = sqrt$1(size / 5) / 2;
 	context.moveTo(-3 * r, -r);
@@ -1718,7 +1718,7 @@ var cross_default = { draw(context, size) {
 	context.lineTo(-3 * r, r);
 	context.closePath();
 } };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/symbol/diamond.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/symbol/diamond.js
 const tan30 = sqrt$1(1 / 3);
 const tan30_2 = tan30 * 2;
 var diamond_default = { draw(context, size) {
@@ -1730,13 +1730,13 @@ var diamond_default = { draw(context, size) {
 	context.lineTo(-x, 0);
 	context.closePath();
 } };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/symbol/square.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/symbol/square.js
 var square_default = { draw(context, size) {
 	const w = sqrt$1(size);
 	const x = -w / 2;
 	context.rect(x, x, w, w);
 } };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/symbol/star.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/symbol/star.js
 const ka = .8908130915292852;
 const kr = sin(pi$1 / 10) / sin(7 * pi$1 / 10);
 const kx = sin(tau$1 / 10) * kr;
@@ -1756,7 +1756,7 @@ var star_default = { draw(context, size) {
 	}
 	context.closePath();
 } };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/symbol/triangle.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/symbol/triangle.js
 const sqrt3 = sqrt$1(3);
 var triangle_default = { draw(context, size) {
 	const y = -sqrt$1(size / (sqrt3 * 3));
@@ -1765,7 +1765,7 @@ var triangle_default = { draw(context, size) {
 	context.lineTo(sqrt3 * y, -y);
 	context.closePath();
 } };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/symbol/wye.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/symbol/wye.js
 const c = -.5;
 const s = sqrt$1(3) / 2;
 const k = 1 / sqrt$1(12);
@@ -1786,7 +1786,7 @@ var wye_default = { draw(context, size) {
 	context.lineTo(c * x2 + s * y2, c * y2 - s * x2);
 	context.closePath();
 } };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/symbol.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/symbol.js
 function Symbol$1(type, size) {
 	let context = null, path = withPath(symbol);
 	type = typeof type === "function" ? type : constant_default$1(type || circle_default);
@@ -1808,9 +1808,9 @@ function Symbol$1(type, size) {
 	};
 	return symbol;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/noop.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/noop.js
 function noop_default() {}
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/curve/basis.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/curve/basis.js
 function point$2(that, x, y) {
 	that._context.bezierCurveTo((2 * that._x0 + that._x1) / 3, (2 * that._y0 + that._y1) / 3, (that._x0 + 2 * that._x1) / 3, (that._y0 + 2 * that._y1) / 3, (that._x0 + 4 * that._x1 + x) / 6, (that._y0 + 4 * that._y1 + y) / 6);
 }
@@ -1858,7 +1858,7 @@ Basis.prototype = {
 function basis_default$1(context) {
 	return new Basis(context);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/curve/basisClosed.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/curve/basisClosed.js
 function BasisClosed(context) {
 	this._context = context;
 }
@@ -1911,7 +1911,7 @@ BasisClosed.prototype = {
 function basisClosed_default$1(context) {
 	return new BasisClosed(context);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/curve/basisOpen.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/curve/basisOpen.js
 function BasisOpen(context) {
 	this._context = context;
 }
@@ -1954,7 +1954,7 @@ BasisOpen.prototype = {
 function basisOpen_default(context) {
 	return new BasisOpen(context);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/curve/linearClosed.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/curve/linearClosed.js
 function LinearClosed(context) {
 	this._context = context;
 }
@@ -1976,7 +1976,7 @@ LinearClosed.prototype = {
 function linearClosed_default(context) {
 	return new LinearClosed(context);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/curve/monotone.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/curve/monotone.js
 function sign(x) {
 	return x < 0 ? -1 : 1;
 }
@@ -2068,7 +2068,7 @@ function monotoneX(context) {
 function monotoneY(context) {
 	return new MonotoneY(context);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/curve/natural.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/curve/natural.js
 function Natural(context) {
 	this._context = context;
 }
@@ -2117,7 +2117,7 @@ function controlPoints(x) {
 function natural_default(context) {
 	return new Natural(context);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/curve/step.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/curve/step.js
 function Step(context, t) {
 	this._context = context;
 	this._t = t;
@@ -2167,7 +2167,7 @@ function stepBefore(context) {
 function stepAfter(context) {
 	return new Step(context, 1);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/offset/none.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/offset/none.js
 function none_default$1(series, order) {
 	if (!((n = series.length) > 1)) return;
 	for (var i = 1, j, s0, s1 = series[order[0]], n, m = s1.length; i < n; ++i) {
@@ -2175,13 +2175,13 @@ function none_default$1(series, order) {
 		for (j = 0; j < m; ++j) s1[j][1] += s1[j][0] = isNaN(s0[j][1]) ? s0[j][0] : s0[j][1];
 	}
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/order/none.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/order/none.js
 function none_default(series) {
 	var n = series.length, o = new Array(n);
 	while (--n >= 0) o[n] = n;
 	return o;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/stack.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/stack.js
 function stackValue(d, key) {
 	return d[key];
 }
@@ -2213,7 +2213,7 @@ function stack_default() {
 	};
 	return stack;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/offset/expand.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/offset/expand.js
 function expand_default(series, order) {
 	if (!((n = series.length) > 0)) return;
 	for (var i, n, j = 0, m = series[0].length, y; j < m; ++j) {
@@ -2222,7 +2222,7 @@ function expand_default(series, order) {
 	}
 	none_default$1(series, order);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/offset/silhouette.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/offset/silhouette.js
 function silhouette_default(series, order) {
 	if (!((n = series.length) > 0)) return;
 	for (var j = 0, s0 = series[order[0]], n, m = s0.length; j < m; ++j) {
@@ -2231,7 +2231,7 @@ function silhouette_default(series, order) {
 	}
 	none_default$1(series, order);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/offset/wiggle.js
+// node_modules/.pnpm/d3-shape@3.2.0/node_modules/d3-shape/src/offset/wiggle.js
 function wiggle_default(series, order) {
 	if (!((n = series.length) > 0) || !((m = (s0 = series[order[0]]).length) > 0)) return;
 	for (var y = 0, j = 1, s0, m, n; j < m; ++j) {
@@ -2249,7 +2249,7 @@ function wiggle_default(series, order) {
 	s0[j - 1][1] += s0[j - 1][0] = y;
 	none_default$1(series, order);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/shape/Symbols.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/shape/Symbols.js
 var _excluded$41 = [
 	"type",
 	"size",
@@ -2387,7 +2387,7 @@ var Symbols = (_ref) => {
 	return null;
 };
 Symbols.registerSymbol = registerSymbol;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/types.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/types.js
 /**
 * Determines how values are stacked:
 *
@@ -2638,7 +2638,7 @@ var adaptEventsOfChild = (props, data, index) => {
 var isNonEmptyArray = (arr) => {
 	return Array.isArray(arr) && arr.length > 0;
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/resolveDefaultProps.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/resolveDefaultProps.js
 function ownKeys$66(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -2731,7 +2731,7 @@ function resolveDefaultProps(realProps, defaultProps) {
 *
 * This is useful for creating a type that represents the resolved props of a component with default props.
 */
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/DefaultLegendContent.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/DefaultLegendContent.js
 function _extends$48() {
 	return _extends$48 = Object.assign ? Object.assign.bind() : function(n) {
 		for (var e = 1; e < arguments.length; e++) {
@@ -2914,7 +2914,7 @@ var DefaultLegendContent = (outsideProps) => {
 		style: finalStyle
 	}, /*#__PURE__*/ react.createElement(Items, _extends$48({}, props, { payload })));
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/array/uniqBy.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/array/uniqBy.mjs
 /**
 * Returns a new array containing only the unique elements from the original array,
 * based on the values returned by the mapper function.
@@ -2952,7 +2952,7 @@ function uniqBy$1(arr, mapper) {
 	}
 	return Array.from(map.values());
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/function/ary.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/function/ary.mjs
 /**
 * Creates a function that invokes func, with up to n arguments, ignoring any additional arguments.
 *
@@ -2976,7 +2976,7 @@ function ary(func, n) {
 		return func.apply(this, args.slice(0, n));
 	};
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/function/identity.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/function/identity.mjs
 /**
 * Returns the input value unchanged.
 *
@@ -2999,7 +2999,7 @@ function ary(func, n) {
 function identity$2(x) {
 	return x;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/predicate/isLength.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/predicate/isLength.mjs
 /**
 * Checks if a given value is a valid length.
 *
@@ -3024,7 +3024,7 @@ function identity$2(x) {
 function isLength(value) {
 	return Number.isSafeInteger(value) && value >= 0;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/predicate/isArrayLike.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/predicate/isArrayLike.mjs
 /**
 * Checks if `value` is array-like.
 *
@@ -3042,7 +3042,7 @@ function isLength(value) {
 function isArrayLike(value) {
 	return value != null && typeof value !== "function" && isLength(value.length);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/object/property.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/object/property.mjs
 /**
 * Creates a function that returns the value at a given path of an object.
 *
@@ -3066,7 +3066,7 @@ function property(path) {
 		return get$1(object, path);
 	};
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/predicate/isPrimitive.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/predicate/isPrimitive.mjs
 /**
 * Checks whether a value is a JavaScript primitive.
 * JavaScript primitives include null, undefined, strings, numbers, booleans, symbols, and bigints.
@@ -3091,7 +3091,7 @@ function property(path) {
 function isPrimitive(value) {
 	return value == null || typeof value !== "object" && typeof value !== "function";
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/getTag.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/getTag.mjs
 /**
 * Gets the `toStringTag` of `value`.
 *
@@ -3103,7 +3103,7 @@ function getTag(value) {
 	if (value == null) return value === void 0 ? "[object Undefined]" : "[object Null]";
 	return Object.prototype.toString.call(value);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/tags.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/tags.mjs
 const regexpTag = "[object RegExp]";
 const stringTag = "[object String]";
 const numberTag = "[object Number]";
@@ -3130,7 +3130,7 @@ const int32ArrayTag = "[object Int32Array]";
 const bigInt64ArrayTag = "[object BigInt64Array]";
 const float32ArrayTag = "[object Float32Array]";
 const float64ArrayTag = "[object Float64Array]";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/util/eq.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/util/eq.mjs
 /**
 * Performs a `SameValueZero` comparison between two values to determine if they are equivalent.
 *
@@ -3147,7 +3147,7 @@ const float64ArrayTag = "[object Float64Array]";
 function eq(value, other) {
 	return value === other || Number.isNaN(value) && Number.isNaN(other);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/predicate/isObject.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/predicate/isObject.mjs
 /**
 * Checks if the given value is an object. An object is a value that is
 * not a primitive type (string, number, boolean, symbol, null, or undefined).
@@ -3174,7 +3174,7 @@ function eq(value, other) {
 function isObject(value) {
 	return value !== null && (typeof value === "object" || typeof value === "function");
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/predicate/isMatchWith.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/predicate/isMatchWith.mjs
 /**
 * Performs a deep comparison between a target value and a source pattern to determine if they match,
 * using a custom comparison function for fine-grained control over the matching logic.
@@ -3332,7 +3332,7 @@ function isSetMatch(target, source, compare, stack) {
 	if (!(target instanceof Set)) return false;
 	return isArrayMatch([...target], [...source], compare, stack);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/predicate/isMatch.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/predicate/isMatch.mjs
 /**
 * Checks if the target matches the source by comparing their structures and values.
 * This function supports deep comparison for objects, arrays, maps, and sets.
@@ -3364,15 +3364,15 @@ function isSetMatch(target, source, compare, stack) {
 function isMatch(target, source) {
 	return isMatchWith(target, source, () => void 0);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/getSymbols.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/getSymbols.mjs
 function getSymbols(object) {
 	return Object.getOwnPropertySymbols(object).filter((symbol) => Object.prototype.propertyIsEnumerable.call(object, symbol));
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/_internal/globalThis.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/_internal/globalThis.mjs
 const globalThis_ = typeof globalThis === "object" && globalThis || typeof window === "object" && window || typeof self === "object" && self || typeof global === "object" && global || (function() {
 	return this;
 })();
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/predicate/isBuffer.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/predicate/isBuffer.mjs
 /**
 * Checks if the given value is a Buffer instance.
 *
@@ -3394,7 +3394,7 @@ const globalThis_ = typeof globalThis === "object" && globalThis || typeof windo
 function isBuffer$1(x) {
 	return typeof globalThis_.Buffer !== "undefined" && globalThis_.Buffer.isBuffer(x);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/predicate/isBuffer.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/predicate/isBuffer.mjs
 /**
 * Checks if the given value is a Buffer instance.
 *
@@ -3416,7 +3416,7 @@ function isBuffer$1(x) {
 function isBuffer(x) {
 	return isBuffer$1(x);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/predicate/isTypedArray.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/predicate/isTypedArray.mjs
 /**
 * Checks if a value is a TypedArray.
 * @param x The value to check.
@@ -3435,7 +3435,7 @@ function isBuffer(x) {
 function isTypedArray$1(x) {
 	return ArrayBuffer.isView(x) && !(x instanceof DataView);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/predicate/isTypedArray.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/predicate/isTypedArray.mjs
 /**
 * Checks if a value is a TypedArray.
 * @param x The value to check.
@@ -3454,7 +3454,7 @@ function isTypedArray$1(x) {
 function isTypedArray(x) {
 	return isTypedArray$1(x);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/object/cloneDeepWith.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/object/cloneDeepWith.mjs
 /**
 * Creates a deep clone of the given object using a customizer function.
 *
@@ -3624,7 +3624,7 @@ function isCloneableObject(tag) {
 		default: return false;
 	}
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/object/cloneDeep.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/object/cloneDeep.mjs
 /**
 * Creates a deep clone of the given object.
 *
@@ -3674,7 +3674,7 @@ function isCloneableObject(tag) {
 function cloneDeep(obj) {
 	return cloneDeepWith(obj);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/predicate/matches.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/predicate/matches.mjs
 /**
 * Creates a function that performs a deep comparison between a given target and the source object.
 *
@@ -3707,7 +3707,7 @@ function matches(source) {
 		return isMatch(target, source);
 	};
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/isIndex.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/isIndex.mjs
 const IS_UNSIGNED_INTEGER = /^(?:0|[1-9]\d*)$/;
 function isIndex(value, length = Number.MAX_SAFE_INTEGER) {
 	switch (typeof value) {
@@ -3716,7 +3716,7 @@ function isIndex(value, length = Number.MAX_SAFE_INTEGER) {
 		case "string": return IS_UNSIGNED_INTEGER.test(value);
 	}
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/predicate/isArguments.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/predicate/isArguments.mjs
 /**
 * Checks if the given value is an arguments object.
 *
@@ -3740,7 +3740,7 @@ function isIndex(value, length = Number.MAX_SAFE_INTEGER) {
 function isArguments(value) {
 	return value !== null && typeof value === "object" && getTag(value) === "[object Arguments]";
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/object/has.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/object/has.mjs
 /**
 * Checks if a given path exists within an object.
 *
@@ -3786,7 +3786,7 @@ function has$1(object, path) {
 	}
 	return true;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/predicate/matchesProperty.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/predicate/matchesProperty.mjs
 /**
 * Creates a function that checks if a given target object matches a specific property value.
 *
@@ -3827,7 +3827,7 @@ function matchesProperty(property, source) {
 		return isMatch(result, source);
 	};
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/util/iteratee.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/util/iteratee.mjs
 /**
 * Creates a function that returns a value from an element in a collection.
 *
@@ -3868,7 +3868,7 @@ function iteratee(value) {
 		default: return property(value);
 	}
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/normalizeZero.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/normalizeZero.mjs
 /**
 * Normalizes `-0` to `0` to match Lodash, which normalizes `-0` to `+0` in the
 * results of functions like `uniq`, `union`, and `difference`.
@@ -3879,12 +3879,12 @@ function iteratee(value) {
 function normalizeZero(value) {
 	return value === 0 ? 0 : value;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/array/uniqBy.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/array/uniqBy.mjs
 function uniqBy(array, iteratee$1 = identity$2) {
 	if (!isArrayLike(array)) return [];
 	return uniqBy$1(Array.from(array), ary(iteratee(iteratee$1), 1)).map(normalizeZero);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/payload/getUniqPayload.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/payload/getUniqPayload.js
 /**
 * This is configuration option that decides how to filter for unique values only:
 *
@@ -3897,7 +3897,7 @@ function getUniqPayload(payload, option, defaultUniqBy) {
 	if (typeof option === "function") return uniqBy(payload, option);
 	return payload;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/use-sync-external-store@1.7.0_react@18.3.1/node_modules/use-sync-external-store/cjs/use-sync-external-store-shim.production.js
+// node_modules/.pnpm/use-sync-external-store@1.7.0_react@18.3.1/node_modules/use-sync-external-store/cjs/use-sync-external-store-shim.production.js
 /**
 * @license React
 * use-sync-external-store-shim.production.js
@@ -3956,11 +3956,11 @@ var require_use_sync_external_store_shim_production = /* @__PURE__ */ __commonJS
 	var shim = "undefined" === typeof window || "undefined" === typeof window.document || "undefined" === typeof window.document.createElement ? useSyncExternalStore$1 : useSyncExternalStore$2;
 	exports.useSyncExternalStore = void 0 !== React.useSyncExternalStore ? React.useSyncExternalStore : shim;
 }));
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/use-sync-external-store@1.7.0_react@18.3.1/node_modules/use-sync-external-store/shim/index.js
+// node_modules/.pnpm/use-sync-external-store@1.7.0_react@18.3.1/node_modules/use-sync-external-store/shim/index.js
 var require_shim = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_use_sync_external_store_shim_production();
 }));
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/use-sync-external-store@1.7.0_react@18.3.1/node_modules/use-sync-external-store/cjs/use-sync-external-store-shim/with-selector.production.js
+// node_modules/.pnpm/use-sync-external-store@1.7.0_react@18.3.1/node_modules/use-sync-external-store/cjs/use-sync-external-store-shim/with-selector.production.js
 /**
 * @license React
 * use-sync-external-store-shim/with-selector.production.js
@@ -4031,7 +4031,7 @@ var require_with_selector_production = /* @__PURE__ */ __commonJSMin(((exports) 
 		return value;
 	};
 }));
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/RechartsReduxContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/RechartsReduxContext.js
 var import_with_selector$1 = (/* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_with_selector_production();
 })))();
@@ -4042,7 +4042,7 @@ var import_with_selector$1 = (/* @__PURE__ */ __commonJSMin(((exports, module) =
 * https://react-redux.js.org/using-react-redux/accessing-store#providing-custom-context
 */
 var RechartsReduxContext = /*#__PURE__*/ (0, react.createContext)(null);
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/hooks.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/hooks.js
 var noopDispatch = (a) => a;
 var useAppDispatch = () => {
 	var context = (0, react.useContext)(RechartsReduxContext);
@@ -4079,7 +4079,7 @@ function useAppSelector(selector) {
 	}, [context, selector]);
 	return (0, import_with_selector$1.useSyncExternalStoreWithSelector)(context ? context.subscription.addNestedSub : addNestedSubNoop, context ? context.store.getState : noop$3, context ? context.store.getState : noop$3, outOfContextSelector, refEquality);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/reselect@5.2.0/node_modules/reselect/dist/reselect.mjs
+// node_modules/.pnpm/reselect@5.2.0/node_modules/reselect/dist/reselect.mjs
 function assertIsFunction(func, errorMessage = `expected a function, instead received ${typeof func}`) {
 	if (typeof func !== "function") throw new TypeError(errorMessage);
 }
@@ -4238,7 +4238,7 @@ function createSelectorCreator(memoizeOrOptions, ...memoizeOptionsFromArgs) {
 	return createSelector2;
 }
 var createSelector = /* @__PURE__ */ createSelectorCreator(weakMapMemoize);
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/array/flatten.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/array/flatten.mjs
 /**
 * Flattens an array up to the specified depth.
 *
@@ -4268,20 +4268,20 @@ function flatten$1(arr, depth = 1) {
 	recursive(arr, 0);
 	return result;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/isIterateeCall.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/isIterateeCall.mjs
 function isIterateeCall(value, index, object) {
 	if (!isObject(object)) return false;
 	if (typeof index === "number" && isArrayLike(object) && isIndex(index) && index < object.length || typeof index === "string" && index in object) return eq(object[index], value);
 	return false;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/objectValues.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/objectValues.mjs
 function objectValues(object) {
 	const keys = Object.keys(object);
 	const result = new Array(keys.length);
 	for (let i = 0; i < keys.length; i++) result[i] = object[keys[i]];
 	return result;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/compareValues.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/compareValues.mjs
 function getPriority(a) {
 	if (typeof a === "symbol") return 1;
 	if (a === null) return 2;
@@ -4301,7 +4301,7 @@ const compareValues = (a, b, order) => {
 	}
 	return 0;
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/isKey.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/isKey.mjs
 /**  Matches any deep property path. (e.g. `a.b[0].c`)*/
 const regexIsDeepProp = /\.|\[(?:[^[\]]*|(["'])(?:(?!\1)[^\\]|\\.)*?\1)\]/;
 /**  Matches any word character (alphanumeric & underscore).*/
@@ -4324,7 +4324,7 @@ function isKey(value, object) {
 	if (typeof value === "number" || typeof value === "boolean" || value == null || isSymbol(value)) return true;
 	return typeof value === "string" && (regexIsPlainProp.test(value) || !regexIsDeepProp.test(value)) || object != null && hasOwn(object, value);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/array/orderBy.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/array/orderBy.mjs
 /**
 * Sorts an array of objects based on multiple properties and their corresponding order directions.
 *
@@ -4400,14 +4400,14 @@ function orderBy(collection, criteria, orders, guard) {
 		return 0;
 	}).map((item) => item.original);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/array/sortBy.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/array/sortBy.mjs
 function sortBy$1(collection, ...criteria) {
 	const length = criteria.length;
 	if (length > 1 && isIterateeCall(collection, criteria[0], criteria[1])) criteria = [];
 	else if (length > 2 && isIterateeCall(criteria[0], criteria[1], criteria[2])) criteria = [criteria[0]];
 	return orderBy(collection, flatten$1(criteria), ["asc"]);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/legendSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/legendSelectors.js
 var selectLegendSettings = (state) => state.legend.settings;
 var selectLegendSize = (state) => state.legend.size;
 var selectAllLegendPayload2DArray = (state) => state.legend.payload;
@@ -4416,7 +4416,7 @@ var selectLegendPayload = createSelector([selectAllLegendPayload2DArray, selectL
 	var flat = payloads.flat(1);
 	return itemSorter ? sortBy$1(flat, itemSorter) : flat;
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/context/legendPayloadContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/context/legendPayloadContext.js
 /**
 * Use this hook in Legend, or anywhere else where you want to read the current Legend items.
 * @return all Legend items ready to be rendered
@@ -4424,7 +4424,7 @@ var selectLegendPayload = createSelector([selectAllLegendPayload2DArray, selectL
 function useLegendPayload() {
 	return useAppSelector(selectLegendPayload);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/useElementOffset.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/useElementOffset.js
 function _slicedToArray$29(r, e) {
 	return _arrayWithHoles$29(r) || _iterableToArrayLimit$29(r, e) || _unsupportedIterableToArray$29(r, e) || _nonIterableRest$29();
 }
@@ -4554,7 +4554,7 @@ function useElementOffset() {
 	}, []);
 	return [lastBoundingBox, updateBoundingBox];
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/redux@5.0.1/node_modules/redux/dist/redux.mjs
+// node_modules/.pnpm/redux@5.0.1/node_modules/redux/dist/redux.mjs
 function formatProdErrorMessage$1(code) {
 	return `Minified Redux error #${code}; visit https://redux.js.org/Errors?code=${code} for the full message or use the non-minified dev environment for full errors. `;
 }
@@ -4737,7 +4737,7 @@ function applyMiddleware(...middlewares) {
 function isAction(action) {
 	return isPlainObject$3(action) && "type" in action && typeof action.type === "string";
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/immer@11.2.10/node_modules/immer/dist/immer.mjs
+// node_modules/.pnpm/immer@11.2.10/node_modules/immer/dist/immer.mjs
 var NOTHING = Symbol.for("immer-nothing");
 var DRAFTABLE = Symbol.for("immer-draftable");
 var DRAFT_STATE = Symbol.for("immer-state");
@@ -5354,7 +5354,7 @@ function currentImpl(value) {
 globalThis.Iterator?.from;
 var produce = new Immer2().produce;
 var castDraft = (value) => value;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/redux-thunk@3.1.0_redux@5.0.1/node_modules/redux-thunk/dist/redux-thunk.mjs
+// node_modules/.pnpm/redux-thunk@3.1.0_redux@5.0.1/node_modules/redux-thunk/dist/redux-thunk.mjs
 function createThunkMiddleware(extraArgument) {
 	const middleware = ({ dispatch, getState }) => (next) => (action) => {
 		if (typeof action === "function") return action(dispatch, getState, extraArgument);
@@ -5364,7 +5364,7 @@ function createThunkMiddleware(extraArgument) {
 }
 var thunk = createThunkMiddleware();
 var withExtraArgument = createThunkMiddleware;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/@reduxjs+toolkit@2.14.0_@ty_75d012ad6312a87b081b449d74c0a5a8/node_modules/@reduxjs/toolkit/dist/redux-toolkit.modern.mjs
+// node_modules/.pnpm/@reduxjs+toolkit@2.14.0_@ty_75d012ad6312a87b081b449d74c0a5a8/node_modules/@reduxjs/toolkit/dist/redux-toolkit.modern.mjs
 const composeWithDevTools = typeof window !== "undefined" && window.__REDUX_DEVTOOLS_EXTENSION_COMPOSE__ ? window.__REDUX_DEVTOOLS_EXTENSION_COMPOSE__ : function() {
 	if (arguments.length === 0) return void 0;
 	if (typeof arguments[0] === "object") return compose;
@@ -6162,7 +6162,7 @@ const createListenerMiddleware = (middlewareOptions = {}) => {
 function formatProdErrorMessage(code) {
 	return `Minified Redux Toolkit error #${code}; visit https://redux-toolkit.js.org/Errors?code=${code} for the full message or use the non-minified dev environment for full errors. `;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/layoutSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/layoutSlice.js
 var chartLayoutSlice = createSlice({
 	name: "chartLayout",
 	initialState: {
@@ -6203,20 +6203,20 @@ var setLayout = _chartLayoutSlice$act.setLayout;
 var setChartSize = _chartLayoutSlice$act.setChartSize;
 var setScale = _chartLayoutSlice$act.setScale;
 var chartLayoutReducer = chartLayoutSlice.reducer;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/getSliced.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/getSliced.js
 function getSliced(arr, startIndex, endIndex) {
 	if (!Array.isArray(arr)) return arr;
 	if (arr && startIndex + endIndex !== 0) return arr.slice(startIndex, endIndex + 1);
 	return arr;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/isWellBehavedNumber.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/isWellBehavedNumber.js
 function isWellBehavedNumber(n) {
 	return Number.isFinite(n);
 }
 function isPositiveNumber(n) {
 	return typeof n === "number" && n > 0 && Number.isFinite(n);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/ChartUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/ChartUtils.js
 function ownKeys$64(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -6604,19 +6604,19 @@ var calculatePolarTooltipPos = (rangeObj, layout) => {
 	if (layout === "centric") return rangeObj.angle;
 	return rangeObj.radius;
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/containerSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/containerSelectors.js
 var selectChartWidth = (state) => state.layout.width;
 var selectChartHeight = (state) => state.layout.height;
 var selectContainerScale = (state) => state.layout.scale;
 var selectMargin = (state) => state.layout.margin;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/selectAllAxes.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/selectAllAxes.js
 var selectAllXAxes = createSelector((state) => state.cartesianAxis.xAxis, (xAxisMap) => {
 	return Object.values(xAxisMap);
 });
 var selectAllYAxes = createSelector((state) => state.cartesianAxis.yAxis, (yAxisMap) => {
 	return Object.values(yAxisMap);
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/Constants.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/Constants.js
 var COLOR_PANEL = [
 	"#1890FF",
 	"#66B5FF",
@@ -6654,7 +6654,7 @@ var DATA_ITEM_INDEX_ATTRIBUTE_NAME = "data-recharts-item-index";
 * Unlike dataKey, or name, it is always unique.
 */
 var DATA_ITEM_GRAPHICAL_ITEM_ID_ATTRIBUTE_NAME = "data-recharts-item-id";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/selectChartOffsetInternal.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/selectChartOffsetInternal.js
 function ownKeys$63(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -6771,14 +6771,14 @@ var selectAxisViewBox = createSelector(selectChartWidth, selectChartHeight, (wid
 	width,
 	height
 }));
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/context/PanoramaContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/context/PanoramaContext.js
 var PanoramaContext = /*#__PURE__*/ (0, react.createContext)(null);
 var useIsPanorama = () => (0, react.useContext)(PanoramaContext) != null;
 var PanoramaContextProvider = (_ref) => {
 	var children = _ref.children;
 	return /*#__PURE__*/ react.createElement(PanoramaContext.Provider, { value: true }, children);
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/brushSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/brushSelectors.js
 var selectBrushSettings = (state) => state.brush;
 var selectBrushDimensions = createSelector([
 	selectBrushSettings,
@@ -6790,7 +6790,7 @@ var selectBrushDimensions = createSelector([
 	y: isNumber(brushSettings.y) ? brushSettings.y : offset.top + offset.height + offset.brushBottom - ((margin === null || margin === void 0 ? void 0 : margin.bottom) || 0),
 	width: isNumber(brushSettings.width) ? brushSettings.width : offset.width
 }));
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/function/debounce.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/function/debounce.mjs
 /**
 * Creates a debounced function that delays invoking the provided function until after `debounceMs` milliseconds
 * have elapsed since the last time the debounced function was invoked. The debounced function also has a `cancel`
@@ -6879,7 +6879,7 @@ function debounce$1(func, debounceMs, { signal, edges } = {}) {
 	signal === null || signal === void 0 || signal.addEventListener("abort", cancel, { once: true });
 	return debounced;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/function/debounce.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/function/debounce.mjs
 function debounce(func, debounceMs = 0, options = {}) {
 	if (typeof options !== "object") options = {};
 	const { leading = false, trailing = true, maxWait } = options;
@@ -6914,7 +6914,7 @@ function debounce(func, debounceMs = 0, options = {}) {
 	debounced.flush = flush;
 	return debounced;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/function/throttle.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/function/throttle.mjs
 /**
 * Creates a throttled function that only invokes the provided function at most once
 * per every `throttleMs` milliseconds. Subsequent calls to the throttled function
@@ -6953,7 +6953,7 @@ function throttle(func, throttleMs = 0, options = {}) {
 		trailing
 	});
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/LogUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/LogUtils.js
 var warn = function warn(condition, format) {
 	for (var _len = arguments.length, args = new Array(_len > 2 ? _len - 2 : 0), _key = 2; _key < _len; _key++) args[_key - 2] = arguments[_key];
 	if (typeof console !== "undefined" && console.warn) {
@@ -6967,7 +6967,7 @@ var warn = function warn(condition, format) {
 		}
 	}
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/responsiveContainerUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/responsiveContainerUtils.js
 var defaultResponsiveContainerProps = {
 	width: "100%",
 	height: "100%",
@@ -7043,7 +7043,7 @@ function getDefaultWidthAndHeight(_ref) {
 		height: calculatedHeight
 	};
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/ResponsiveContainer.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/ResponsiveContainer.js
 var _excluded$40 = [
 	"aspect",
 	"initialDimension",
@@ -7291,7 +7291,7 @@ var ResponsiveContainer = /*#__PURE__*/ (0, react.forwardRef)((props, ref) => {
 		ref
 	}));
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/context/chartLayoutContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/context/chartLayoutContext.js
 var useViewBox = () => {
 	var _useAppSelector;
 	var panorama = useIsPanorama();
@@ -7476,7 +7476,7 @@ var ReportChartMargin = (_ref) => {
 	}, [dispatch, margin]);
 	return null;
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/legendSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/legendSlice.js
 var legendSlice = createSlice({
 	name: "legend",
 	initialState: {
@@ -7537,7 +7537,7 @@ var addLegendPayload = _legendSlice$actions.addLegendPayload;
 var replaceLegendPayload = _legendSlice$actions.replaceLegendPayload;
 var removeLegendPayload = _legendSlice$actions.removeLegendPayload;
 var legendReducer = legendSlice.reducer;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/use-sync-external-store@1.7.0_react@18.3.1/node_modules/use-sync-external-store/cjs/use-sync-external-store-with-selector.production.js
+// node_modules/.pnpm/use-sync-external-store@1.7.0_react@18.3.1/node_modules/use-sync-external-store/cjs/use-sync-external-store-with-selector.production.js
 /**
 * @license React
 * use-sync-external-store-with-selector.production.js
@@ -7739,7 +7739,7 @@ function Provider(providerProps) {
 	const Context = context || ReactReduxContext;
 	return /* @__PURE__ */ react$1.createElement(Context.Provider, { value: contextValue }, children);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/propsAreEqual.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/propsAreEqual.js
 var propsToShallowCompare = /* @__PURE__ */ new Set([
 	"axisLine",
 	"tickLine",
@@ -7799,7 +7799,7 @@ function propsAreEqual(prevProps, nextProps) {
 	} else if (!sameValueZero(prevProps[key], nextProps[key])) return false;
 	return true;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/selectLegendArea.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/selectLegendArea.js
 var selectLegendArea = createSelector([
 	selectChartWidth,
 	selectChartHeight,
@@ -7812,7 +7812,7 @@ var selectLegendArea = createSelector([
 		height: Math.max(chartHeight - (margin.top || 0) - (margin.bottom || 0), 0)
 	};
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/cartesianPositionToCSSTranslate.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/cartesianPositionToCSSTranslate.js
 /**
 * CalculatedCartesianPosition returns horizontalAnchor and verticalAnchor
 * which work directly with an SVG text element
@@ -7843,7 +7843,7 @@ function cartesianPositionToCSSTranslate(horizontalPosition, verticalPosition) {
 	var y = (_verticalValues$verti = verticalValues[verticalPosition]) !== null && _verticalValues$verti !== void 0 ? _verticalValues$verti : "0";
 	return "translate(".concat(x, ", ").concat(y, ")");
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/Legend.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/Legend.js
 var _excluded$39 = ["contextPayload"];
 function _extends$46() {
 	return _extends$46 = Object.assign ? Object.assign.bind() : function(n) {
@@ -8127,7 +8127,7 @@ function LegendImpl(outsideProps) {
 }
 var Legend = /*#__PURE__*/ react.memo(LegendImpl, propsAreEqual);
 Legend.displayName = "Legend";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/DefaultTooltipContent.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/DefaultTooltipContent.js
 /**
 * @fileOverview Default Tooltip Content
 */
@@ -8315,7 +8315,7 @@ var DefaultTooltipContent = (props) => {
 		style: finalLabelStyle
 	}, /*#__PURE__*/ react.isValidElement(finalLabel) ? finalLabel : "".concat(finalLabel)), renderContent());
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/tooltip/translate.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/tooltip/translate.js
 var CSS_CLASS_PREFIX = "recharts-tooltip-wrapper";
 var TOOLTIP_HIDDEN = { visibility: "hidden" };
 function getTooltipCSSClassName(_ref) {
@@ -8388,13 +8388,13 @@ function getTooltipTranslate(_ref4) {
 		})
 	};
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/Global.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/Global.js
 var parseIsSsrByDefault = () => !(typeof window !== "undefined" && window.document && Boolean(window.document.createElement) && window.setTimeout);
 var Global = {
 	devToolsEnabled: true,
 	isSsr: parseIsSsrByDefault()
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/usePrefersReducedMotion.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/usePrefersReducedMotion.js
 function _slicedToArray$25(r, e) {
 	return _arrayWithHoles$25(r) || _iterableToArrayLimit$25(r, e) || _unsupportedIterableToArray$25(r, e) || _nonIterableRest$25();
 }
@@ -8461,7 +8461,7 @@ function usePrefersReducedMotion() {
 	}, []);
 	return prefersReducedMotion;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/TooltipBoundingBox.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/TooltipBoundingBox.js
 function ownKeys$59(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -8615,12 +8615,12 @@ function TooltipBoundingBoxImpl(props) {
 	}, props.children);
 }
 var TooltipBoundingBox = /*#__PURE__*/ react.memo(TooltipBoundingBoxImpl);
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/context/accessibilityContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/context/accessibilityContext.js
 var useAccessibilityLayer = () => {
 	var _useAppSelector;
 	return (_useAppSelector = useAppSelector((state) => state.rootProps.accessibilityLayer)) !== null && _useAppSelector !== void 0 ? _useAppSelector : true;
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/shape/Curve.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/shape/Curve.js
 /**
 * @fileOverview Curve
 */
@@ -8753,7 +8753,7 @@ var Curve = (props) => {
 		ref: pathRef
 	}));
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/shape/Cross.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/shape/Cross.js
 /**
 * @fileOverview Cross
 */
@@ -8855,7 +8855,7 @@ var Cross = (_ref) => {
 		d: getPath(x, y, width, height, top, left)
 	}));
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/cursor/getCursorRectangle.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/cursor/getCursorRectangle.js
 function getCursorRectangle(layout, activeCoordinate, offset, tooltipAxisBandSize) {
 	var halfSize = tooltipAxisBandSize / 2;
 	return {
@@ -9017,7 +9017,7 @@ var createEasingFunction = (easing) => {
 	if (typeof easing === "function") return easing;
 	return null;
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/animation/AnimationControllerImpl.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/animation/AnimationControllerImpl.js
 /**
 * JavaScript animations require trigger and repaint as soon as possible,
 * so this class uses the timeoutController to trigger updates as quickly as the controller allows.
@@ -9047,7 +9047,7 @@ var animationControllerImpl = (timeoutController, animationHandle, listener) => 
 		return (_cancellable = cancellable) === null || _cancellable === void 0 ? void 0 : _cancellable();
 	};
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/animation/useAnimationController.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/animation/useAnimationController.js
 var AnimationControllerContext = /*#__PURE__*/ (0, react.createContext)(animationControllerImpl);
 /**
 * Allows overriding the default AnimationController that Recharts uses internally to drive animations.
@@ -9074,7 +9074,7 @@ function useAnimationController(animationControllerFromProps) {
 	var animationControllerFromContext = (0, react.useContext)(AnimationControllerContext);
 	return (0, react.useMemo)(() => animationControllerFromProps !== null && animationControllerFromProps !== void 0 ? animationControllerFromProps : animationControllerFromContext, [animationControllerFromProps, animationControllerFromContext]);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/animation/AnimationHandle.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/animation/AnimationHandle.js
 function _defineProperty$59(e, r, t) {
 	return (r = _toPropertyKey$59(r)) in e ? Object.defineProperty(e, r, {
 		value: t,
@@ -9319,7 +9319,7 @@ var CSSTransitionAnimation = class extends RechartsAnimation {
 *
 * @since 3.9
 */
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/animation/timeoutController.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/animation/timeoutController.js
 /**
 * Callback type for the timeout function.
 * Receives current time as an argument.
@@ -9359,7 +9359,7 @@ var RequestAnimationFrameTimeoutController = class {
 		};
 	}
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/animation/JavascriptAnimate.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/animation/JavascriptAnimate.js
 function _slicedToArray$23(r, e) {
 	return _arrayWithHoles$23(r) || _iterableToArrayLimit$23(r, e) || _unsupportedIterableToArray$23(r, e) || _nonIterableRest$23();
 }
@@ -9449,7 +9449,7 @@ function JavascriptAnimate(outsideProps) {
 	]);
 	return children(Number(style));
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/useAnimationId.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/useAnimationId.js
 /**
 * This hook returns a unique animation id for the object input.
 * If input changes (as in, reference equality is different), the animation id will change.
@@ -9474,10 +9474,10 @@ function useAnimationId(input) {
 	}
 	return animationId.current;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/animation/util.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/animation/util.js
 var getDashCase = (name) => name.replace(/([A-Z])/g, (v) => "-".concat(v.toLowerCase()));
 var getTransitionVal = (props, duration, easing) => props.map((prop) => "".concat(getDashCase(prop), " ").concat(duration, "ms ").concat(easing)).join(",");
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/shape/Rectangle.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/shape/Rectangle.js
 /**
 * @fileOverview Rectangle
 */
@@ -9840,7 +9840,7 @@ var Rectangle = (rectangleProps) => {
 		}));
 	});
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/PolarUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/PolarUtils.js
 function ownKeys$55(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -9974,7 +9974,7 @@ var inRangeOfSector = (_ref5, viewBox) => {
 	});
 	return null;
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/cursor/getRadialCursorPoints.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/cursor/getRadialCursorPoints.js
 /**
 * Only applicable for radial layouts
 * @param {Object} activeCoordinate ChartCoordinate
@@ -9991,7 +9991,7 @@ function getRadialCursorPoints(activeCoordinate) {
 		endAngle
 	};
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/shape/Sector.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/shape/Sector.js
 var _templateObject$2;
 var _templateObject2$1;
 var _templateObject3$1;
@@ -10229,7 +10229,7 @@ var Sector = (sectorProps) => {
 		d: path
 	}));
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/cursor/getCursorPoints.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/cursor/getCursorPoints.js
 function getCursorPoints(layout, activeCoordinate, offset) {
 	if (layout === "horizontal") return [{
 		x: activeCoordinate.x,
@@ -10261,7 +10261,7 @@ function getCursorPoints(layout, activeCoordinate, offset) {
 		return getRadialCursorPoints(activeCoordinate);
 	}
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/util/toNumber.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/util/toNumber.mjs
 /**
 * Converts `value` to a number.
 *
@@ -10282,7 +10282,7 @@ function toNumber(value) {
 	if (isSymbol(value)) return NaN;
 	return Number(value);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/util/toFinite.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/util/toFinite.mjs
 /**
 * Converts `value` to a finite number.
 *
@@ -10303,7 +10303,7 @@ function toFinite(value) {
 	if (value === 1e400 || value === -1e400) return (value < 0 ? -1 : 1) * Number.MAX_VALUE;
 	return value === value ? value : 0;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/math/range.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/math/range.mjs
 /**
 * Returns an array of numbers from `start` (inclusive) to `end` (exclusive), incrementing by `step`.
 *
@@ -10336,7 +10336,7 @@ function range$1(start, end, step) {
 	}
 	return result;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/dataSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/dataSelectors.js
 /**
 * This selector always returns the data with the indexes set by a Brush.
 * Trouble is, that might or might not be what you want.
@@ -10400,7 +10400,7 @@ var selectChartDataSliceWithIndexes = createSelector([selectChartDataWithIndexes
 	var chartData = _ref3.chartData, dataStartIndex = _ref3.dataStartIndex, dataEndIndex = _ref3.dataEndIndex;
 	return chartData != null ? chartData.slice(dataStartIndex, dataEndIndex + 1) : [];
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/isDomainSpecifiedByUser.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/isDomainSpecifiedByUser.js
 function _slicedToArray$21(r, e) {
 	return _arrayWithHoles$21(r) || _iterableToArrayLimit$21(r, e) || _unsupportedIterableToArray$21(r, e) || _nonIterableRest$21();
 }
@@ -10555,7 +10555,7 @@ function parseNumericalUserDomain(userDomain, dataDomain, allowDataOverflow) {
 	}
 }
 /*! decimal.js-light v2.5.1 https://github.com/MikeMcl/decimal.js-light/LICENCE */
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/scale/util/arithmetic.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/scale/util/arithmetic.js
 var import_decimal = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports, module, this$1) => {
 	(function(globalScope) {
 		"use strict";
@@ -11489,7 +11489,7 @@ function rangeStep(start, end, step) {
 	}
 	return result;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/scale/getNiceTickValues.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/scale/getNiceTickValues.js
 /**
 * @fileOverview calculate tick values of scale
 * @author xile611, arcthur
@@ -11717,7 +11717,7 @@ var getTickValuesFixedDomain = function getTickValuesFixedDomain(_ref5, tickCoun
 	}
 	return min > max ? values.reverse() : values;
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/rootPropsSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/rootPropsSelectors.js
 var selectRootMaxBarSize = (state) => state.rootProps.maxBarSize;
 var selectBarGap = (state) => state.rootProps.barGap;
 var selectBarCategoryGap = (state) => state.rootProps.barCategoryGap;
@@ -11729,7 +11729,7 @@ var selectSyncId = (state) => state.rootProps.syncId;
 var selectSyncMethod = (state) => state.rootProps.syncMethod;
 var selectEventEmitter = (state) => state.options.eventEmitter;
 var selectChartBaseValue = (state) => state.rootProps.baseValue;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/zIndex/DefaultZIndexes.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/zIndex/DefaultZIndexes.js
 /**
 * A collection of all default zIndex values used by Recharts.
 *
@@ -11798,7 +11798,7 @@ var DefaultZIndexes = {
 	*/
 	label: 2e3
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/polar/defaultPolarAngleAxisProps.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/polar/defaultPolarAngleAxisProps.js
 var defaultPolarAngleAxisProps = {
 	allowDecimals: false,
 	allowDuplicatedCategory: true,
@@ -11822,7 +11822,7 @@ var defaultPolarAngleAxisProps = {
 	type: "auto",
 	zIndex: DefaultZIndexes.axis
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/polar/defaultPolarRadiusAxisProps.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/polar/defaultPolarRadiusAxisProps.js
 var defaultPolarRadiusAxisProps = {
 	allowDataOverflow: false,
 	allowDecimals: false,
@@ -11844,13 +11844,13 @@ var defaultPolarRadiusAxisProps = {
 	type: "auto",
 	zIndex: DefaultZIndexes.axis
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineAxisRangeWithReverse.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineAxisRangeWithReverse.js
 var combineAxisRangeWithReverse = (axisSettings, axisRange) => {
 	if (!axisSettings || !axisRange) return;
 	if (axisSettings !== null && axisSettings !== void 0 && axisSettings.reversed) return [axisRange[1], axisRange[0]];
 	return axisRange;
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/getAxisTypeBasedOnLayout.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/getAxisTypeBasedOnLayout.js
 /**
 * This function evaluates the "auto" axis domain type based on the chart layout and axis type.
 * It outputs a definitive axis domain type that can be used for further processing.
@@ -11860,7 +11860,7 @@ function getAxisTypeBasedOnLayout(layout, axisType, axisDomainType) {
 	if (layout == null) return;
 	return isCategoricalAxis(layout, axisType) ? "category" : "number";
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/polarAxisSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/polarAxisSelectors.js
 function ownKeys$54(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -12008,11 +12008,11 @@ var selectPolarViewBox = createSelector([
 		clockWise: false
 	};
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/pickAxisType.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/pickAxisType.js
 var pickAxisType = (_state, axisType) => axisType;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/pickAxisId.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/pickAxisId.js
 var pickAxisId = (_state, _axisType, axisId) => axisId;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/stacks/getStackSeriesIdentifier.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/stacks/getStackSeriesIdentifier.js
 /**
 * Returns identifier for stack series which is one individual graphical item in the stack.
 * @param graphicalItem - The graphical item representing the series in the stack.
@@ -12021,7 +12021,7 @@ var pickAxisId = (_state, _axisType, axisId) => axisId;
 function getStackSeriesIdentifier(graphicalItem) {
 	return graphicalItem === null || graphicalItem === void 0 ? void 0 : graphicalItem.id;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineDisplayedStackedData.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineDisplayedStackedData.js
 /**
 * In a stacked chart, each graphical item has its own data. That data could be either:
 * - defined on the chart root, in which case the item gets a unique dataKey
@@ -12053,7 +12053,7 @@ function combineDisplayedStackedData(stackedGraphicalItems, _ref, tooltipAxisSet
 	});
 	return Array.from(knownItemsByDataKey.values());
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/types/StackedGraphicalItem.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/types/StackedGraphicalItem.js
 /**
 * Some graphical items allow data stacking. The stacks are optional,
 * so all props here are optional too.
@@ -12066,13 +12066,13 @@ function combineDisplayedStackedData(stackedGraphicalItems, _ref, tooltipAxisSet
 function isStacked(graphicalItem) {
 	return "stackId" in graphicalItem && graphicalItem.stackId != null && graphicalItem.dataKey != null;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/numberDomainEqualityCheck.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/numberDomainEqualityCheck.js
 var numberDomainEqualityCheck = (a, b) => {
 	if (a === b) return true;
 	if (a == null || b == null) return false;
 	return a[0] === b[0] && a[1] === b[1];
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/arrayEqualityCheck.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/arrayEqualityCheck.js
 /**
 * Checks if two arrays are equal, treating empty arrays as equal regardless of reference.
 * If both arrays are non-empty, it checks for reference equality.
@@ -12095,7 +12095,7 @@ function arrayContentsAreEqualCheck(a, b) {
 	}
 	return false;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/selectTooltipAxisType.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/selectTooltipAxisType.js
 /**
 * angle, radius, X, Y, and Z axes all have domain and range and scale and associated settings
 */
@@ -12109,9 +12109,9 @@ var selectTooltipAxisType = (state) => {
 	if (layout === "centric") return "angleAxis";
 	return "radiusAxis";
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/selectTooltipAxisId.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/selectTooltipAxisId.js
 var selectTooltipAxisId = (state) => state.tooltip.settings.axisId;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/scale/RechartsScale.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/scale/RechartsScale.js
 /**
 * This is internal representation of scale used in Recharts.
 * Users will provide CustomScaleDefinition or a string, which we will parse into RechartsScale.
@@ -12167,7 +12167,7 @@ function rechartsScaleFactory(d3Scale) {
 		}
 	};
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineCheckedDomain.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineCheckedDomain.js
 /**
 * This function validates and transforms the axis domain so that it is safe to use in the provided scale.
 */
@@ -12190,15 +12190,15 @@ var combineCheckedDomain = (realScaleType, axisDomain) => {
 		default: return axisDomain;
 	}
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-array@3.2.4/node_modules/d3-array/src/ascending.js
+// node_modules/.pnpm/d3-array@3.2.4/node_modules/d3-array/src/ascending.js
 function ascending(a, b) {
 	return a == null || b == null ? NaN : a < b ? -1 : a > b ? 1 : a >= b ? 0 : NaN;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-array@3.2.4/node_modules/d3-array/src/descending.js
+// node_modules/.pnpm/d3-array@3.2.4/node_modules/d3-array/src/descending.js
 function descending(a, b) {
 	return a == null || b == null ? NaN : b < a ? -1 : b > a ? 1 : b >= a ? 0 : NaN;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-array@3.2.4/node_modules/d3-array/src/bisector.js
+// node_modules/.pnpm/d3-array@3.2.4/node_modules/d3-array/src/bisector.js
 function bisector(f) {
 	let compare1, compare2, delta;
 	if (f.length !== 2) {
@@ -12245,7 +12245,7 @@ function bisector(f) {
 function zero$1() {
 	return 0;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-array@3.2.4/node_modules/d3-array/src/number.js
+// node_modules/.pnpm/d3-array@3.2.4/node_modules/d3-array/src/number.js
 function number$2(x) {
 	return x === null ? NaN : +x;
 }
@@ -12257,12 +12257,12 @@ function* numbers(values, valueof) {
 		for (let value of values) if ((value = valueof(value, ++index, values)) != null && (value = +value) >= value) yield value;
 	}
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-array@3.2.4/node_modules/d3-array/src/bisect.js
+// node_modules/.pnpm/d3-array@3.2.4/node_modules/d3-array/src/bisect.js
 const ascendingBisect = bisector(ascending);
 const bisectRight = ascendingBisect.right;
 ascendingBisect.left;
 bisector(number$2).center;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/internmap@2.0.3/node_modules/internmap/src/index.js
+// node_modules/.pnpm/internmap@2.0.3/node_modules/internmap/src/index.js
 var InternMap = class extends Map {
 	constructor(entries, key = keyof) {
 		super();
@@ -12306,7 +12306,7 @@ function intern_delete({ _intern, _key }, value) {
 function keyof(value) {
 	return value !== null && typeof value === "object" ? value.valueOf() : value;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-array@3.2.4/node_modules/d3-array/src/sort.js
+// node_modules/.pnpm/d3-array@3.2.4/node_modules/d3-array/src/sort.js
 function compareDefined(compare = ascending) {
 	if (compare === ascending) return ascendingDefined;
 	if (typeof compare !== "function") throw new TypeError("compare is not a function");
@@ -12319,7 +12319,7 @@ function compareDefined(compare = ascending) {
 function ascendingDefined(a, b) {
 	return (a == null || !(a >= a)) - (b == null || !(b >= b)) || (a < b ? -1 : a > b ? 1 : 0);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-array@3.2.4/node_modules/d3-array/src/ticks.js
+// node_modules/.pnpm/d3-array@3.2.4/node_modules/d3-array/src/ticks.js
 const e10 = Math.sqrt(50);
 const e5 = Math.sqrt(10);
 const e2 = Math.sqrt(2);
@@ -12370,7 +12370,7 @@ function tickStep(start, stop, count) {
 	const reverse = stop < start, inc = reverse ? tickIncrement(stop, start, count) : tickIncrement(start, stop, count);
 	return (reverse ? -1 : 1) * (inc < 0 ? 1 / -inc : inc);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-array@3.2.4/node_modules/d3-array/src/max.js
+// node_modules/.pnpm/d3-array@3.2.4/node_modules/d3-array/src/max.js
 function max(values, valueof) {
 	let max;
 	if (valueof === void 0) {
@@ -12381,7 +12381,7 @@ function max(values, valueof) {
 	}
 	return max;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-array@3.2.4/node_modules/d3-array/src/min.js
+// node_modules/.pnpm/d3-array@3.2.4/node_modules/d3-array/src/min.js
 function min(values, valueof) {
 	let min;
 	if (valueof === void 0) {
@@ -12392,7 +12392,7 @@ function min(values, valueof) {
 	}
 	return min;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-array@3.2.4/node_modules/d3-array/src/quickselect.js
+// node_modules/.pnpm/d3-array@3.2.4/node_modules/d3-array/src/quickselect.js
 function quickselect(array, k, left = 0, right = 1e400, compare) {
 	k = Math.floor(k);
 	left = Math.floor(Math.max(0, left));
@@ -12432,7 +12432,7 @@ function swap(array, i, j) {
 	array[i] = array[j];
 	array[j] = t;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-array@3.2.4/node_modules/d3-array/src/quantile.js
+// node_modules/.pnpm/d3-array@3.2.4/node_modules/d3-array/src/quantile.js
 function quantile$1(values, p, valueof) {
 	values = Float64Array.from(numbers(values, valueof));
 	if (!(n = values.length) || isNaN(p = +p)) return;
@@ -12448,14 +12448,14 @@ function quantileSorted(values, p, valueof = number$2) {
 	var n, i = (n - 1) * p, i0 = Math.floor(i), value0 = +valueof(values[i0], i0, values);
 	return value0 + (+valueof(values[i0 + 1], i0 + 1, values) - value0) * (i - i0);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-array@3.2.4/node_modules/d3-array/src/range.js
+// node_modules/.pnpm/d3-array@3.2.4/node_modules/d3-array/src/range.js
 function range(start, stop, step) {
 	start = +start, stop = +stop, step = (n = arguments.length) < 2 ? (stop = start, start = 0, 1) : n < 3 ? 1 : +step;
 	var i = -1, n = Math.max(0, Math.ceil((stop - start) / step)) | 0, range = new Array(n);
 	while (++i < n) range[i] = start + i * step;
 	return range;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/init.js
+// node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/init.js
 function initRange(domain, range) {
 	switch (arguments.length) {
 		case 0: break;
@@ -12480,7 +12480,7 @@ function initInterpolator(domain, interpolator) {
 	}
 	return this;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/ordinal.js
+// node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/ordinal.js
 const implicit = Symbol("implicit");
 function ordinal() {
 	var index = new InternMap(), domain = [], range = [], unknown = implicit;
@@ -12513,7 +12513,7 @@ function ordinal() {
 	initRange.apply(scale, arguments);
 	return scale;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/band.js
+// node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/band.js
 function band() {
 	var scale = ordinal().unknown(void 0), domain = scale.domain, ordinalRange = scale.range, r0 = 0, r1 = 1, step, bandwidth, round = false, paddingInner = 0, paddingOuter = 0, align = .5;
 	delete scale.unknown;
@@ -12577,7 +12577,7 @@ function pointish(scale) {
 function point() {
 	return pointish(band.apply(null, arguments).paddingInner(1));
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-color@3.1.0/node_modules/d3-color/src/define.js
+// node_modules/.pnpm/d3-color@3.1.0/node_modules/d3-color/src/define.js
 function define_default(constructor, factory, prototype) {
 	constructor.prototype = factory.prototype = prototype;
 	prototype.constructor = constructor;
@@ -12587,7 +12587,7 @@ function extend(parent, definition) {
 	for (var key in definition) prototype[key] = definition[key];
 	return prototype;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-color@3.1.0/node_modules/d3-color/src/color.js
+// node_modules/.pnpm/d3-color@3.1.0/node_modules/d3-color/src/color.js
 function Color() {}
 var darker = .7;
 var brighter = 1 / darker;
@@ -12913,9 +12913,9 @@ function clampt(value) {
 function hsl2rgb(h, m1, m2) {
 	return (h < 60 ? m1 + (m2 - m1) * h / 60 : h < 180 ? m2 : h < 240 ? m1 + (m2 - m1) * (240 - h) / 60 : m1) * 255;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-interpolate@3.0.1/node_modules/d3-interpolate/src/constant.js
+// node_modules/.pnpm/d3-interpolate@3.0.1/node_modules/d3-interpolate/src/constant.js
 var constant_default = (x) => () => x;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-interpolate@3.0.1/node_modules/d3-interpolate/src/color.js
+// node_modules/.pnpm/d3-interpolate@3.0.1/node_modules/d3-interpolate/src/color.js
 function linear$1(a, d) {
 	return function(t) {
 		return a + t * d;
@@ -12935,7 +12935,7 @@ function nogamma(a, b) {
 	var d = b - a;
 	return d ? linear$1(a, d) : constant_default(isNaN(a) ? b : a);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-interpolate@3.0.1/node_modules/d3-interpolate/src/rgb.js
+// node_modules/.pnpm/d3-interpolate@3.0.1/node_modules/d3-interpolate/src/rgb.js
 var rgb_default = (function rgbGamma(y) {
 	var color = gamma(y);
 	function rgb$1(start, end) {
@@ -12951,7 +12951,7 @@ var rgb_default = (function rgbGamma(y) {
 	rgb$1.gamma = rgbGamma;
 	return rgb$1;
 })(1);
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-interpolate@3.0.1/node_modules/d3-interpolate/src/numberArray.js
+// node_modules/.pnpm/d3-interpolate@3.0.1/node_modules/d3-interpolate/src/numberArray.js
 function numberArray_default(a, b) {
 	if (!b) b = [];
 	var n = a ? Math.min(b.length, a.length) : 0, c = b.slice(), i;
@@ -12963,7 +12963,7 @@ function numberArray_default(a, b) {
 function isNumberArray(x) {
 	return ArrayBuffer.isView(x) && !(x instanceof DataView);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-interpolate@3.0.1/node_modules/d3-interpolate/src/array.js
+// node_modules/.pnpm/d3-interpolate@3.0.1/node_modules/d3-interpolate/src/array.js
 function genericArray(a, b) {
 	var nb = b ? b.length : 0, na = a ? Math.min(nb, a.length) : 0, x = new Array(na), c = new Array(nb), i = 0;
 	for (; i < na; ++i) x[i] = value_default(a[i], b[i]);
@@ -12973,20 +12973,20 @@ function genericArray(a, b) {
 		return c;
 	};
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-interpolate@3.0.1/node_modules/d3-interpolate/src/date.js
+// node_modules/.pnpm/d3-interpolate@3.0.1/node_modules/d3-interpolate/src/date.js
 function date_default(a, b) {
 	var d = /* @__PURE__ */ new Date();
 	return a = +a, b = +b, function(t) {
 		return d.setTime(a * (1 - t) + b * t), d;
 	};
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-interpolate@3.0.1/node_modules/d3-interpolate/src/number.js
+// node_modules/.pnpm/d3-interpolate@3.0.1/node_modules/d3-interpolate/src/number.js
 function number_default(a, b) {
 	return a = +a, b = +b, function(t) {
 		return a * (1 - t) + b * t;
 	};
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-interpolate@3.0.1/node_modules/d3-interpolate/src/object.js
+// node_modules/.pnpm/d3-interpolate@3.0.1/node_modules/d3-interpolate/src/object.js
 function object_default(a, b) {
 	var i = {}, c = {}, k;
 	if (a === null || typeof a !== "object") a = {};
@@ -12998,7 +12998,7 @@ function object_default(a, b) {
 		return c;
 	};
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-interpolate@3.0.1/node_modules/d3-interpolate/src/string.js
+// node_modules/.pnpm/d3-interpolate@3.0.1/node_modules/d3-interpolate/src/string.js
 var reA = /[-+]?(?:\d+\.?\d*|\.?\d+)(?:[eE][-+]?\d+)?/g;
 var reB = new RegExp(reA.source, "g");
 function zero(b) {
@@ -13042,18 +13042,18 @@ function string_default(a, b) {
 		return s.join("");
 	});
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-interpolate@3.0.1/node_modules/d3-interpolate/src/value.js
+// node_modules/.pnpm/d3-interpolate@3.0.1/node_modules/d3-interpolate/src/value.js
 function value_default(a, b) {
 	var t = typeof b, c;
 	return b == null || t === "boolean" ? constant_default(b) : (t === "number" ? number_default : t === "string" ? (c = color(b)) ? (b = c, rgb_default) : string_default : b instanceof color ? rgb_default : b instanceof Date ? date_default : isNumberArray(b) ? numberArray_default : Array.isArray(b) ? genericArray : typeof b.valueOf !== "function" && typeof b.toString !== "function" || isNaN(b) ? object_default : number_default)(a, b);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-interpolate@3.0.1/node_modules/d3-interpolate/src/round.js
+// node_modules/.pnpm/d3-interpolate@3.0.1/node_modules/d3-interpolate/src/round.js
 function round_default(a, b) {
 	return a = +a, b = +b, function(t) {
 		return Math.round(a * (1 - t) + b * t);
 	};
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-interpolate@3.0.1/node_modules/d3-interpolate/src/piecewise.js
+// node_modules/.pnpm/d3-interpolate@3.0.1/node_modules/d3-interpolate/src/piecewise.js
 function piecewise(interpolate, values) {
 	if (values === void 0) values = interpolate, interpolate = value_default;
 	var i = 0, n = values.length - 1, v = values[0], I = new Array(n < 0 ? 0 : n);
@@ -13063,17 +13063,17 @@ function piecewise(interpolate, values) {
 		return I[i](t - i);
 	};
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/constant.js
+// node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/constant.js
 function constants(x) {
 	return function() {
 		return x;
 	};
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/number.js
+// node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/number.js
 function number$1(x) {
 	return +x;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/continuous.js
+// node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/continuous.js
 var unit = [0, 1];
 function identity$1(x) {
 	return x;
@@ -13157,7 +13157,7 @@ function transformer$2() {
 function continuous() {
 	return transformer$2()(identity$1, identity$1);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/formatDecimal.js
+// node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/formatDecimal.js
 function formatDecimal_default(x) {
 	return Math.abs(x = Math.round(x)) >= 1e21 ? x.toLocaleString("en").replace(/,/g, "") : x.toString(10);
 }
@@ -13166,11 +13166,11 @@ function formatDecimalParts(x, p) {
 	var i, coefficient = x.slice(0, i);
 	return [coefficient.length > 1 ? coefficient[0] + coefficient.slice(2) : coefficient, +x.slice(i + 1)];
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/exponent.js
+// node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/exponent.js
 function exponent_default(x) {
 	return x = formatDecimalParts(Math.abs(x)), x ? x[1] : NaN;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/formatGroup.js
+// node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/formatGroup.js
 function formatGroup_default(grouping, thousands) {
 	return function(value, width) {
 		var i = value.length, t = [], j = 0, g = grouping[0], length = 0;
@@ -13183,7 +13183,7 @@ function formatGroup_default(grouping, thousands) {
 		return t.reverse().join(thousands);
 	};
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/formatNumerals.js
+// node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/formatNumerals.js
 function formatNumerals_default(numerals) {
 	return function(value) {
 		return value.replace(/[0-9]/g, function(i) {
@@ -13191,7 +13191,7 @@ function formatNumerals_default(numerals) {
 		});
 	};
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/formatSpecifier.js
+// node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/formatSpecifier.js
 var re = /^(?:(.)?([<>=^]))?([+\-( ])?([$#])?(0)?(\d+)?(,)?(\.\d+)?(~)?([a-z%])?$/i;
 function formatSpecifier(specifier) {
 	if (!(match = re.exec(specifier))) throw new Error("invalid format: " + specifier);
@@ -13225,7 +13225,7 @@ function FormatSpecifier(specifier) {
 FormatSpecifier.prototype.toString = function() {
 	return this.fill + this.align + this.sign + this.symbol + (this.zero ? "0" : "") + (this.width === void 0 ? "" : Math.max(1, this.width | 0)) + (this.comma ? "," : "") + (this.precision === void 0 ? "" : "." + Math.max(0, this.precision | 0)) + (this.trim ? "~" : "") + this.type;
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/formatTrim.js
+// node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/formatTrim.js
 function formatTrim_default(s) {
 	out: for (var n = s.length, i = 1, i0 = -1, i1; i < n; ++i) switch (s[i]) {
 		case ".":
@@ -13241,7 +13241,7 @@ function formatTrim_default(s) {
 	}
 	return i0 > 0 ? s.slice(0, i0) + s.slice(i1 + 1) : s;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/formatPrefixAuto.js
+// node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/formatPrefixAuto.js
 var prefixExponent;
 function formatPrefixAuto_default(x, p) {
 	var d = formatDecimalParts(x, p);
@@ -13249,14 +13249,14 @@ function formatPrefixAuto_default(x, p) {
 	var coefficient = d[0], exponent = d[1], i = exponent - (prefixExponent = Math.max(-8, Math.min(8, Math.floor(exponent / 3))) * 3) + 1, n = coefficient.length;
 	return i === n ? coefficient : i > n ? coefficient + new Array(i - n + 1).join("0") : i > 0 ? coefficient.slice(0, i) + "." + coefficient.slice(i) : "0." + new Array(1 - i).join("0") + formatDecimalParts(x, Math.max(0, p + i - 1))[0];
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/formatRounded.js
+// node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/formatRounded.js
 function formatRounded_default(x, p) {
 	var d = formatDecimalParts(x, p);
 	if (!d) return x + "";
 	var coefficient = d[0], exponent = d[1];
 	return exponent < 0 ? "0." + new Array(-exponent).join("0") + coefficient : coefficient.length > exponent + 1 ? coefficient.slice(0, exponent + 1) + "." + coefficient.slice(exponent + 1) : coefficient + new Array(exponent - coefficient.length + 2).join("0");
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/formatTypes.js
+// node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/formatTypes.js
 var formatTypes_default = {
 	"%": (x, p) => (x * 100).toFixed(p),
 	"b": (x) => Math.round(x).toString(2),
@@ -13272,11 +13272,11 @@ var formatTypes_default = {
 	"X": (x) => Math.round(x).toString(16).toUpperCase(),
 	"x": (x) => Math.round(x).toString(16)
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/identity.js
+// node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/identity.js
 function identity_default(x) {
 	return x;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/locale.js
+// node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/locale.js
 var map = Array.prototype.map;
 var prefixes = [
 	"y",
@@ -13363,7 +13363,7 @@ function locale_default(locale) {
 		formatPrefix
 	};
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/defaultLocale.js
+// node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/defaultLocale.js
 var locale$1;
 var format;
 var formatPrefix;
@@ -13378,20 +13378,20 @@ function defaultLocale$1(definition) {
 	formatPrefix = locale$1.formatPrefix;
 	return locale$1;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/precisionFixed.js
+// node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/precisionFixed.js
 function precisionFixed_default(step) {
 	return Math.max(0, -exponent_default(Math.abs(step)));
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/precisionPrefix.js
+// node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/precisionPrefix.js
 function precisionPrefix_default(step, value) {
 	return Math.max(0, Math.max(-8, Math.min(8, Math.floor(exponent_default(value) / 3))) * 3 - exponent_default(Math.abs(step)));
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/precisionRound.js
+// node_modules/.pnpm/d3-format@3.1.0/node_modules/d3-format/src/precisionRound.js
 function precisionRound_default(step, max) {
 	step = Math.abs(step), max = Math.abs(max) - step;
 	return Math.max(0, exponent_default(max) - exponent_default(step)) + 1;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/tickFormat.js
+// node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/tickFormat.js
 function tickFormat(start, stop, count, specifier) {
 	var step = tickStep(start, stop, count), precision;
 	specifier = formatSpecifier(specifier == null ? ",f" : specifier);
@@ -13412,7 +13412,7 @@ function tickFormat(start, stop, count, specifier) {
 	}
 	return format(specifier);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/linear.js
+// node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/linear.js
 function linearish(scale) {
 	var domain = scale.domain;
 	scale.ticks = function(count) {
@@ -13464,7 +13464,7 @@ function linear() {
 	initRange.apply(scale, arguments);
 	return linearish(scale);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/identity.js
+// node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/identity.js
 function identity(domain) {
 	var unknown;
 	function scale(x) {
@@ -13483,7 +13483,7 @@ function identity(domain) {
 	domain = arguments.length ? Array.from(domain, number$1) : [0, 1];
 	return linearish(scale);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/nice.js
+// node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/nice.js
 function nice(domain, interval) {
 	domain = domain.slice();
 	var i0 = 0, i1 = domain.length - 1, x0 = domain[i0], x1 = domain[i1], t;
@@ -13495,7 +13495,7 @@ function nice(domain, interval) {
 	domain[i1] = interval.ceil(x1);
 	return domain;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/log.js
+// node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/log.js
 function transformLog(x) {
 	return Math.log(x);
 }
@@ -13599,7 +13599,7 @@ function log() {
 	initRange.apply(scale, arguments);
 	return scale;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/symlog.js
+// node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/symlog.js
 function transformSymlog(c) {
 	return function(x) {
 		return Math.sign(x) * Math.log1p(Math.abs(x / c));
@@ -13624,7 +13624,7 @@ function symlog() {
 	};
 	return initRange.apply(scale, arguments);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/pow.js
+// node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/pow.js
 function transformPow(exponent) {
 	return function(x) {
 		return x < 0 ? -Math.pow(-x, exponent) : Math.pow(x, exponent);
@@ -13657,7 +13657,7 @@ function pow() {
 function sqrt() {
 	return pow.apply(null, arguments).exponent(.5);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/radial.js
+// node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/radial.js
 function square(x) {
 	return Math.sign(x) * x * x;
 }
@@ -13697,7 +13697,7 @@ function radial() {
 	initRange.apply(scale, arguments);
 	return linearish(scale);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/quantile.js
+// node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/quantile.js
 function quantile() {
 	var domain = [], range = [], thresholds = [], unknown;
 	function rescale() {
@@ -13734,7 +13734,7 @@ function quantile() {
 	};
 	return initRange.apply(scale, arguments);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/quantize.js
+// node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/quantize.js
 function quantize() {
 	var x0 = 0, x1 = 1, n = 1, domain = [.5], range = [0, 1], unknown;
 	function scale(x) {
@@ -13767,7 +13767,7 @@ function quantize() {
 	};
 	return initRange.apply(linearish(scale), arguments);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/threshold.js
+// node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/threshold.js
 function threshold() {
 	var domain = [.5], range = [0, 1], unknown, n = 1;
 	function scale(x) {
@@ -13791,7 +13791,7 @@ function threshold() {
 	};
 	return initRange.apply(scale, arguments);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-time@3.1.0/node_modules/d3-time/src/interval.js
+// node_modules/.pnpm/d3-time@3.1.0/node_modules/d3-time/src/interval.js
 const t0 = /* @__PURE__ */ new Date();
 const t1 = /* @__PURE__ */ new Date();
 function timeInterval(floori, offseti, count, field) {
@@ -13845,7 +13845,7 @@ function timeInterval(floori, offseti, count, field) {
 	}
 	return interval;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-time@3.1.0/node_modules/d3-time/src/millisecond.js
+// node_modules/.pnpm/d3-time@3.1.0/node_modules/d3-time/src/millisecond.js
 const millisecond = timeInterval(() => {}, (date, step) => {
 	date.setTime(+date + step);
 }, (start, end) => {
@@ -13864,7 +13864,7 @@ millisecond.every = (k) => {
 	});
 };
 millisecond.range;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-time@3.1.0/node_modules/d3-time/src/duration.js
+// node_modules/.pnpm/d3-time@3.1.0/node_modules/d3-time/src/duration.js
 const durationSecond = 1e3;
 const durationMinute = durationSecond * 60;
 const durationHour = durationMinute * 60;
@@ -13872,7 +13872,7 @@ const durationDay = durationHour * 24;
 const durationWeek = durationDay * 7;
 const durationMonth = durationDay * 30;
 const durationYear = durationDay * 365;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-time@3.1.0/node_modules/d3-time/src/second.js
+// node_modules/.pnpm/d3-time@3.1.0/node_modules/d3-time/src/second.js
 const second = timeInterval((date) => {
 	date.setTime(date - date.getMilliseconds());
 }, (date, step) => {
@@ -13883,7 +13883,7 @@ const second = timeInterval((date) => {
 	return date.getUTCSeconds();
 });
 second.range;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-time@3.1.0/node_modules/d3-time/src/minute.js
+// node_modules/.pnpm/d3-time@3.1.0/node_modules/d3-time/src/minute.js
 const timeMinute = timeInterval((date) => {
 	date.setTime(date - date.getMilliseconds() - date.getSeconds() * durationSecond);
 }, (date, step) => {
@@ -13904,7 +13904,7 @@ const utcMinute = timeInterval((date) => {
 	return date.getUTCMinutes();
 });
 utcMinute.range;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-time@3.1.0/node_modules/d3-time/src/hour.js
+// node_modules/.pnpm/d3-time@3.1.0/node_modules/d3-time/src/hour.js
 const timeHour = timeInterval((date) => {
 	date.setTime(date - date.getMilliseconds() - date.getSeconds() * durationSecond - date.getMinutes() * durationMinute);
 }, (date, step) => {
@@ -13925,7 +13925,7 @@ const utcHour = timeInterval((date) => {
 	return date.getUTCHours();
 });
 utcHour.range;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-time@3.1.0/node_modules/d3-time/src/day.js
+// node_modules/.pnpm/d3-time@3.1.0/node_modules/d3-time/src/day.js
 const timeDay = timeInterval((date) => date.setHours(0, 0, 0, 0), (date, step) => date.setDate(date.getDate() + step), (start, end) => (end - start - (end.getTimezoneOffset() - start.getTimezoneOffset()) * durationMinute) / durationDay, (date) => date.getDate() - 1);
 timeDay.range;
 const utcDay = timeInterval((date) => {
@@ -13948,7 +13948,7 @@ const unixDay = timeInterval((date) => {
 	return Math.floor(date / durationDay);
 });
 unixDay.range;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-time@3.1.0/node_modules/d3-time/src/week.js
+// node_modules/.pnpm/d3-time@3.1.0/node_modules/d3-time/src/week.js
 function timeWeekday(i) {
 	return timeInterval((date) => {
 		date.setDate(date.getDate() - (date.getDay() + 7 - i) % 7);
@@ -13997,7 +13997,7 @@ utcWednesday.range;
 utcThursday.range;
 utcFriday.range;
 utcSaturday.range;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-time@3.1.0/node_modules/d3-time/src/month.js
+// node_modules/.pnpm/d3-time@3.1.0/node_modules/d3-time/src/month.js
 const timeMonth = timeInterval((date) => {
 	date.setDate(1);
 	date.setHours(0, 0, 0, 0);
@@ -14020,7 +14020,7 @@ const utcMonth = timeInterval((date) => {
 	return date.getUTCMonth();
 });
 utcMonth.range;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-time@3.1.0/node_modules/d3-time/src/year.js
+// node_modules/.pnpm/d3-time@3.1.0/node_modules/d3-time/src/year.js
 const timeYear = timeInterval((date) => {
 	date.setMonth(0, 1);
 	date.setHours(0, 0, 0, 0);
@@ -14061,7 +14061,7 @@ utcYear.every = (k) => {
 	});
 };
 utcYear.range;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-time@3.1.0/node_modules/d3-time/src/ticks.js
+// node_modules/.pnpm/d3-time@3.1.0/node_modules/d3-time/src/ticks.js
 function ticker(year, month, week, day, hour, minute) {
 	const tickIntervals = [
 		[
@@ -14174,7 +14174,7 @@ function ticker(year, month, week, day, hour, minute) {
 }
 const [utcTicks, utcTickInterval] = ticker(utcYear, utcMonth, utcSunday, unixDay, utcHour, utcMinute);
 const [timeTicks, timeTickInterval] = ticker(timeYear, timeMonth, timeSunday, timeDay, timeHour, timeMinute);
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-time-format@4.1.0/node_modules/d3-time-format/src/locale.js
+// node_modules/.pnpm/d3-time-format@4.1.0/node_modules/d3-time-format/src/locale.js
 function localDate(d) {
 	if (0 <= d.y && d.y < 100) {
 		var date = new Date(-1, d.m, d.d, d.H, d.M, d.S, d.L);
@@ -14722,7 +14722,7 @@ function formatUnixTimestamp(d) {
 function formatUnixTimestampSeconds(d) {
 	return Math.floor(+d / 1e3);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-time-format@4.1.0/node_modules/d3-time-format/src/defaultLocale.js
+// node_modules/.pnpm/d3-time-format@4.1.0/node_modules/d3-time-format/src/defaultLocale.js
 var locale;
 var timeFormat;
 var utcFormat;
@@ -14786,7 +14786,7 @@ function defaultLocale(definition) {
 	locale.utcParse;
 	return locale;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/time.js
+// node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/time.js
 function date(t) {
 	return new Date(t);
 }
@@ -14825,11 +14825,11 @@ function calendar(ticks, tickInterval, year, month, week, day, hour, minute, sec
 function time() {
 	return initRange.apply(calendar(timeTicks, timeTickInterval, timeYear, timeMonth, timeSunday, timeDay, timeHour, timeMinute, second, timeFormat).domain([new Date(2e3, 0, 1), new Date(2e3, 0, 2)]), arguments);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/utcTime.js
+// node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/utcTime.js
 function utcTime() {
 	return initRange.apply(calendar(utcTicks, utcTickInterval, utcYear, utcMonth, utcSunday, utcDay, utcHour, utcMinute, second, utcFormat).domain([Date.UTC(2e3, 0, 1), Date.UTC(2e3, 0, 2)]), arguments);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/sequential.js
+// node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/sequential.js
 function transformer$1() {
 	var x0 = 0, x1 = 1, t0, t1, k10, transform, interpolator = identity$1, clamp = false, unknown;
 	function scale(x) {
@@ -14894,7 +14894,7 @@ function sequentialPow() {
 function sequentialSqrt() {
 	return sequentialPow.apply(null, arguments).exponent(.5);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/sequentialQuantile.js
+// node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/sequentialQuantile.js
 function sequentialQuantile() {
 	var domain = [], interpolator = identity$1;
 	function scale(x) {
@@ -14921,7 +14921,7 @@ function sequentialQuantile() {
 	};
 	return initInterpolator.apply(scale, arguments);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/diverging.js
+// node_modules/.pnpm/d3-scale@4.0.2/node_modules/d3-scale/src/diverging.js
 function transformer() {
 	var x0 = 0, x1 = .5, x2 = 1, s = 1, t0, t1, t2, k10, k21, interpolator = identity$1, transform, clamp = false, unknown;
 	function scale(x) {
@@ -14999,7 +14999,7 @@ function divergingPow() {
 function divergingSqrt() {
 	return divergingPow.apply(null, arguments).exponent(.5);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/victory-vendor@37.4.1/node_modules/victory-vendor/es/d3-scale.js
+// node_modules/.pnpm/victory-vendor@37.4.1/node_modules/victory-vendor/es/d3-scale.js
 var d3_scale_exports = /* @__PURE__ */ __exportAll({
 	scaleBand: () => band,
 	scaleDiverging: () => diverging,
@@ -15030,7 +15030,7 @@ var d3_scale_exports = /* @__PURE__ */ __exportAll({
 	scaleUtc: () => utcTime,
 	tickFormat: () => tickFormat
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineConfiguredScale.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineConfiguredScale.js
 function getD3ScaleFromType(realScaleType) {
 	var scales = d3_scale_exports;
 	if (realScaleType in scales && typeof scales[realScaleType] === "function") return scales[realScaleType]();
@@ -15056,7 +15056,7 @@ function combineConfiguredScale(axis, realScaleType, axisDomain, axisRange) {
 	if (typeof axis.scale === "function") return combineConfiguredScaleInternal(axis.scale, axisDomain, axisRange);
 	return combineConfiguredScaleInternal(realScaleType, axisDomain, axisRange);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineRealScaleType.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineRealScaleType.js
 function getD3ScaleName(name) {
 	return "scale".concat(upperFirst(name));
 }
@@ -15073,7 +15073,7 @@ var combineRealScaleType = (axisConfig, hasBar, chartType) => {
 	}
 	if (typeof scale === "string") return isSupportedScaleName(scale) ? scale : "point";
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/scale/createCategoricalInverse.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/scale/createCategoricalInverse.js
 /**
 * Binary search to find the index where x would fit in array a.
 * Works for arrays that are sorted both ascending and descending.
@@ -15119,13 +15119,13 @@ function createCategoricalInverse(scale, allDataPointsOnAxis) {
 		return domain[index];
 	};
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineInverseScaleFunction.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineInverseScaleFunction.js
 function combineInverseScaleFunction(configuredScale) {
 	if (configuredScale == null) return;
 	if ("invert" in configuredScale && typeof configuredScale.invert === "function") return configuredScale.invert.bind(configuredScale);
 	return createCategoricalInverse(configuredScale, void 0);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/axisSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/axisSelectors.js
 function ownKeys$53(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -16297,7 +16297,7 @@ var selectAxisInverseTickSnapScale = createSelector([selectRenderedTicksOfAxis],
 		return (_closestTick = closestTick) === null || _closestTick === void 0 ? void 0 : _closestTick.value;
 	};
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/selectTooltipEventType.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/selectTooltipEventType.js
 var selectDefaultTooltipEventType = (state) => state.options.defaultTooltipEventType;
 var selectValidateTooltipEventTypes = (state) => state.options.validateTooltipEventTypes;
 function combineTooltipEventType(shared, defaultTooltipEventType, validateTooltipEventTypes) {
@@ -16312,16 +16312,16 @@ function selectTooltipEventType$1(state, shared) {
 function useTooltipEventType(shared) {
 	return useAppSelector((state) => selectTooltipEventType$1(state, shared));
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineActiveLabel.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineActiveLabel.js
 var combineActiveLabel = (tooltipTicks, activeIndex) => {
 	var _tooltipTicks$n;
 	var n = Number(activeIndex);
 	if (isNan(n) || activeIndex == null) return;
 	return n >= 0 ? tooltipTicks === null || tooltipTicks === void 0 || (_tooltipTicks$n = tooltipTicks[n]) === null || _tooltipTicks$n === void 0 ? void 0 : _tooltipTicks$n.value : void 0;
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/selectTooltipSettings.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/selectTooltipSettings.js
 var selectTooltipSettings = (state) => state.tooltip.settings;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/tooltipSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/tooltipSlice.js
 /**
 * One Tooltip can display multiple TooltipPayloadEntries at a time.
 */
@@ -16507,7 +16507,7 @@ var setMouseClickAxisIndex = _tooltipSlice$actions.setMouseClickAxisIndex;
 var setSyncInteraction = _tooltipSlice$actions.setSyncInteraction;
 var setKeyboardInteraction = _tooltipSlice$actions.setKeyboardInteraction;
 var tooltipReducer = tooltipSlice.reducer;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineTooltipInteractionState.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineTooltipInteractionState.js
 function ownKeys$52(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -16581,7 +16581,7 @@ var combineTooltipInteractionState = (tooltipState, tooltipEventType, trigger, d
 	};
 	return _objectSpread$52(_objectSpread$52({}, noInteraction), {}, { coordinate: appropriateMouseInteraction.coordinate });
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineActiveTooltipIndex.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineActiveTooltipIndex.js
 function toFiniteNumber(value) {
 	if (typeof value === "number") return Number.isFinite(value) ? value : void 0;
 	if (value instanceof Date) {
@@ -16619,7 +16619,7 @@ var combineActiveTooltipIndex = (tooltipInteraction, chartData, axisDataKey, dom
 	if (!isValueWithinDomain(entry, axisDataKey, domain)) return null;
 	return String(clampedIndex);
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineCoordinateForDefaultIndex.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineCoordinateForDefaultIndex.js
 var combineCoordinateForDefaultIndex = (width, height, layout, offset, tooltipTicks, defaultIndex, tooltipConfigurations) => {
 	if (defaultIndex == null) return;
 	var firstConfiguration = tooltipConfigurations[0];
@@ -16638,7 +16638,7 @@ var combineCoordinateForDefaultIndex = (width, height, layout, offset, tooltipTi
 		};
 	}
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineTooltipPayloadConfigurations.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineTooltipPayloadConfigurations.js
 var combineTooltipPayloadConfigurations = (tooltipState, tooltipEventType, trigger, defaultIndex) => {
 	if (tooltipEventType === "axis") return tooltipState.tooltipItemPayloads;
 	if (tooltipState.tooltipItemPayloads.length === 0) return [];
@@ -16656,11 +16656,11 @@ var combineTooltipPayloadConfigurations = (tooltipState, tooltipEventType, trigg
 		return ((_tpc$settings = tpc.settings) === null || _tpc$settings === void 0 ? void 0 : _tpc$settings.graphicalItemId) === filterByGraphicalItemId;
 	});
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/selectTooltipPayloadSearcher.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/selectTooltipPayloadSearcher.js
 var selectTooltipPayloadSearcher = (state) => state.options.tooltipPayloadSearcher;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/selectTooltipState.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/selectTooltipState.js
 var selectTooltipState = (state) => state.tooltip;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineTooltipPayload.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineTooltipPayload.js
 function ownKeys$51(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -16780,7 +16780,7 @@ var combineTooltipPayload = (tooltipPayloadConfigurations, activeIndex, chartDat
 		return agg;
 	}, []);
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/tooltipSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/tooltipSelectors.js
 var selectTooltipAxisRealScaleType = createSelector([
 	selectTooltipAxis,
 	selectHasBar,
@@ -17013,7 +17013,7 @@ var selectActiveTooltipDataPoints = createSelector([createSelector([
 	var dataPoints = payload.map((p) => p.payload).filter((p) => p != null);
 	return Array.from(new Set(dataPoints));
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/context/useTooltipAxis.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/context/useTooltipAxis.js
 function ownKeys$50(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -17065,7 +17065,7 @@ var useTooltipAxisBandSize = () => {
 	if (!tooltipAxis || !tooltipAxisScale) return getBandSizeOfAxis(void 0, tooltipTicks);
 	return getBandSizeOfAxis(_objectSpread$50(_objectSpread$50({}, tooltipAxis), {}, { scale: tooltipAxisScale }), tooltipTicks);
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/getActiveCoordinate.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/getActiveCoordinate.js
 function ownKeys$49(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -17230,7 +17230,7 @@ var calculateActiveTickIndex = (coordinate, ticks, unsortedTicks, axisType, rang
 	}
 	return -1;
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/selectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/selectors.js
 var useChartName = () => {
 	return useAppSelector(selectChartName);
 };
@@ -17321,7 +17321,7 @@ var combineActiveProps = (chartEvent, layout, polarViewBox, tooltipAxisType, too
 	if (layout === "horizontal" || layout === "vertical") return combineActiveCartesianProps(chartEvent, layout, tooltipAxisType, tooltipAxisRange, tooltipTicks, orderedTooltipTicks, offset);
 	return combineActivePolarProps(chartEvent, layout, polarViewBox, tooltipAxisType, tooltipAxisRange, tooltipTicks, orderedTooltipTicks);
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/zIndex/zIndexSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/zIndex/zIndexSelectors.js
 /**
 * Given a zIndex, returns the corresponding portal element reference.
 * If no zIndex is provided or if the zIndex is not registered, returns undefined.
@@ -17339,7 +17339,7 @@ var selectAllRegisteredZIndexes = createSelector((state) => state.zIndex.zIndexM
 	var allNumbers = Object.keys(zIndexMap).map((zIndexStr) => parseInt(zIndexStr, 10)).concat(Object.values(DefaultZIndexes));
 	return Array.from(new Set(allNumbers)).sort((a, b) => a - b);
 }, { memoizeOptions: { resultEqualityCheck: arrayContentsAreEqualCheck } });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/zIndexSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/zIndexSlice.js
 /**
 * This slice contains a registry of z-index values for various components.
 * The state is a map from z-index numbers to element references.
@@ -17454,7 +17454,7 @@ var unregisterZIndexPortal = _zIndexSlice$actions.unregisterZIndexPortal;
 var registerZIndexPortalElement = _zIndexSlice$actions.registerZIndexPortalElement;
 var unregisterZIndexPortalElement = _zIndexSlice$actions.unregisterZIndexPortalElement;
 var zIndexReducer = zIndexSlice.reducer;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/zIndex/ZIndexLayer.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/zIndex/ZIndexLayer.js
 /**
 * @since 3.4
 */
@@ -17533,7 +17533,7 @@ function ZIndexLayer(_ref) {
 	if (!targetElement) return null;
 	return /*#__PURE__*/ (0, react_dom.createPortal)(children, targetElement);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/Cursor.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/Cursor.js
 function _extends$40() {
 	return _extends$40 = Object.assign ? Object.assign.bind() : function(n) {
 		for (var e = 1; e < arguments.length; e++) {
@@ -17657,7 +17657,7 @@ function Cursor(props) {
 		chartName
 	}));
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/context/tooltipPortalContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/context/tooltipPortalContext.js
 var TooltipPortalContext = /*#__PURE__*/ (0, react.createContext)(null);
 var useTooltipPortal = () => (0, react.useContext)(TooltipPortalContext);
 var eventemitter3_default = (/* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports, module) => {
@@ -17894,11 +17894,11 @@ var eventemitter3_default = (/* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJS
 	EventEmitter.EventEmitter = EventEmitter;
 	if ("undefined" !== typeof module) module.exports = EventEmitter;
 })))(), 1)).default;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/Events.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/Events.js
 var eventCenter = new eventemitter3_default();
 var TOOLTIP_SYNC_EVENT = "recharts.syncEvent.tooltip";
 var BRUSH_SYNC_EVENT = "recharts.syncEvent.brush";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/optionsSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/optionsSlice.js
 /**
 * These chart options are decided internally, by Recharts,
 * and will not change during the lifetime of the chart.
@@ -17930,7 +17930,7 @@ var optionsSlice = createSlice({
 });
 var optionsReducer = optionsSlice.reducer;
 var createEventEmitter = optionsSlice.actions.createEventEmitter;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/synchronisation/syncSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/synchronisation/syncSelectors.js
 function selectSynchronisedTooltipState(state) {
 	return state.tooltip.syncInteraction;
 }
@@ -17967,7 +17967,7 @@ var setChartData = _chartDataSlice$actio.setChartData;
 var setDataStartEndIndexes = _chartDataSlice$actio.setDataStartEndIndexes;
 var setComputedData = _chartDataSlice$actio.setComputedData;
 var chartDataReducer = chartDataSlice.reducer;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/synchronisation/useChartSynchronisation.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/synchronisation/useChartSynchronisation.js
 var _excluded$36 = ["x", "y"];
 function ownKeys$46(e, r) {
 	var t = Object.keys(e);
@@ -18269,7 +18269,7 @@ function useBrushChartSynchronisation() {
 		syncId
 	]);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/Tooltip.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/Tooltip.js
 function ownKeys$45(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -18478,7 +18478,7 @@ function Tooltip(outsideProps) {
 		index: activeIndex
 	}));
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/Cell.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/Cell.js
 /**
 * Cell component used to define colors and styles of chart elements.
 *
@@ -18494,7 +18494,7 @@ function Tooltip(outsideProps) {
 */
 var Cell = (_props) => null;
 Cell.displayName = "Cell";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/LRUCache.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/LRUCache.js
 function _defineProperty$46(e, r, t) {
 	return (r = _toPropertyKey$46(r)) in e ? Object.defineProperty(e, r, {
 		value: t,
@@ -18548,7 +18548,7 @@ var LRUCache = class {
 		return this.cache.size;
 	}
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/DOMUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/DOMUtils.js
 function ownKeys$44(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -18659,7 +18659,7 @@ var getStringSize = function getStringSize(text) {
 	stringCache.set(cacheKey, result);
 	return result;
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/ReduceCSSCalc.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/ReduceCSSCalc.js
 var _DecimalCSS;
 function _slicedToArray$17(r, e) {
 	return _arrayWithHoles$17(r) || _iterableToArrayLimit$17(r, e) || _unsupportedIterableToArray$17(r, e) || _nonIterableRest$17();
@@ -18852,7 +18852,7 @@ function reduceCSSCalc(expression) {
 	if (result === STR_NAN) return "";
 	return result;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/Text.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/Text.js
 var _excluded$35 = [
 	"x",
 	"y",
@@ -19128,7 +19128,7 @@ var Text = /*#__PURE__*/ (0, react.forwardRef)((outsideProps, ref) => {
 	}));
 });
 Text.displayName = "Text";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/Label.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/Label.js
 var _excluded$34 = ["labelRef"];
 var _excluded2$16 = ["content"];
 function _objectWithoutProperties$34(e, t) {
@@ -19462,7 +19462,7 @@ function PolarLabelFromLabelProp(_ref4) {
 	var label = _ref4.label;
 	return parseLabel(label, usePolarLabelContext()) || null;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/LabelList.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/LabelList.js
 var _excluded$33 = ["valueAccessor"];
 var _excluded2$15 = [
 	"dataKey",
@@ -19577,7 +19577,7 @@ function LabelListFromLabelProp(_ref2) {
 	if (typeof label === "object") return /*#__PURE__*/ react.createElement(LabelList, _extends$37({ key: "labelList-implicit" }, label, { type: String(label.type) }));
 	return null;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/Customized.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/Customized.js
 /**
 * @fileOverview Customized
 */
@@ -19619,7 +19619,7 @@ function Customized(_ref) {
 	return /*#__PURE__*/ react.createElement(Layer, { className: "recharts-customized-wrapper" }, child);
 }
 Customized.displayName = "Customized";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/shape/Polygon.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/shape/Polygon.js
 /**
 * @fileOverview Polygon
 */
@@ -19727,7 +19727,7 @@ var Polygon = (props) => {
 		d: singlePath
 	}));
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/shape/Dot.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/shape/Dot.js
 function _extends$35() {
 	return _extends$35 = Object.assign ? Object.assign.bind() : function(n) {
 		for (var e = 1; e < arguments.length; e++) {
@@ -19758,7 +19758,7 @@ var Dot = (props) => {
 	}));
 	return null;
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/polarSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/polarSelectors.js
 var selectUnfilteredPolarItems = (state) => state.graphicalItems.polarItems;
 var selectPolarItemsSettings = createSelector([
 	selectUnfilteredPolarItems,
@@ -19831,7 +19831,7 @@ var selectPolarAxisCheckedDomain = createSelector([selectRealScaleType, createSe
 	selectPolarNiceTicks,
 	pickAxisType
 ], combineAxisDomainWithNiceTicks)], combineCheckedDomain);
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/polarScaleSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/polarScaleSelectors.js
 var selectPolarAxis = (state, axisType, axisId) => {
 	switch (axisType) {
 		case "angleAxis": return selectAngleAxis(state, axisId);
@@ -19887,7 +19887,7 @@ var selectPolarGraphicalItemAxisTicks = createSelector([
 	selectPolarCategoricalDomain,
 	pickAxisType
 ], combineGraphicalItemTicks);
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/polarGridSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/polarGridSelectors.js
 var selectAngleAxisTicks$2 = (state, anglexisId) => selectPolarAxisTicks(state, "angleAxis", anglexisId, false);
 var selectPolarGridAngles = createSelector([selectAngleAxisTicks$2], (ticks) => {
 	if (!ticks) return;
@@ -19898,7 +19898,7 @@ var selectPolarGridRadii = createSelector([selectRadiusAxisTicks$2], (ticks) => 
 	if (!ticks) return;
 	return ticks.map((tick) => tick.coordinate);
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/polar/PolarGrid.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/polar/PolarGrid.js
 var _excluded$30 = [
 	"gridType",
 	"radialLines",
@@ -20089,11 +20089,11 @@ var PolarGrid = (outsideProps) => {
 	}))));
 };
 PolarGrid.displayName = "PolarGrid";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/toArray.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/toArray.mjs
 function toArray$1(value) {
 	return Array.isArray(value) ? value : Array.from(value);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/math/maxBy.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/math/maxBy.mjs
 /**
 * Finds the element in an array that has the maximum value when applying
 * the `iteratee` to each element.
@@ -20140,7 +20140,7 @@ function maxBy(items, iteratee$1 = identity$2) {
 	}
 	return maxElement;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/math/minBy.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/math/minBy.mjs
 /**
 * Finds the element in an array that has the minimum value when applying
 * the `iteratee` to each element.
@@ -20187,7 +20187,7 @@ function minBy(items, iteratee$1 = identity$2) {
 	}
 	return minElement;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/polarAxisSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/polarAxisSlice.js
 var polarAxisSlice = createSlice({
 	name: "polarAxis",
 	initialState: {
@@ -20215,12 +20215,12 @@ var removeRadiusAxis = _polarAxisSlice$actio.removeRadiusAxis;
 var addAngleAxis = _polarAxisSlice$actio.addAngleAxis;
 var removeAngleAxis = _polarAxisSlice$actio.removeAngleAxis;
 var polarAxisReducer = polarAxisSlice.reducer;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/getClassNameFromUnknown.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/getClassNameFromUnknown.js
 function getClassNameFromUnknown(u) {
 	if (u && typeof u === "object" && "className" in u && typeof u.className === "string") return u.className;
 	return "";
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/polar/PolarRadiusAxis.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/polar/PolarRadiusAxis.js
 var _excluded$29 = ["type"];
 var _excluded2$14 = [
 	"cx",
@@ -20439,7 +20439,7 @@ function PolarRadiusAxis(outsideProps) {
 	}), /*#__PURE__*/ react.createElement(PolarRadiusAxisWrapper, props));
 }
 PolarRadiusAxis.displayName = "PolarRadiusAxis";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/polar/PolarAngleAxis.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/polar/PolarAngleAxis.js
 var _excluded$28 = ["children", "type"];
 var _excluded2$13 = ["ref"];
 function _extends$32() {
@@ -20669,7 +20669,7 @@ function PolarAngleAxis(outsideProps) {
 	}, /*#__PURE__*/ react.createElement(PolarAngleAxisWrapper, props));
 }
 PolarAngleAxis.displayName = "PolarAngleAxis";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/pieSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/pieSelectors.js
 function ownKeys$39(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -20770,7 +20770,7 @@ var selectPieSectors = createSelector([
 		cells
 	});
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/react-is@19.3.1/node_modules/react-is/cjs/react-is.production.js
+// node_modules/.pnpm/react-is@19.3.1/node_modules/react-is/cjs/react-is.production.js
 /**
 * @license React
 * react-is.production.js
@@ -20822,7 +20822,7 @@ var require_react_is_production = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return typeOf(object) === REACT_FRAGMENT_TYPE;
 	};
 }));
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/ReactUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/ReactUtils.js
 var import_react_is = (/* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_react_is_production();
 })))();
@@ -20882,7 +20882,7 @@ var isClipDot = (dot) => {
 	if (dot && typeof dot === "object" && "clipDot" in dot) return Boolean(dot.clipDot);
 	return true;
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/ActiveShapeUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/ActiveShapeUtils.js
 function ownKeys$38(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -20977,7 +20977,7 @@ function Shape(_ref) {
 	if (isActiveShape(shapeProps)) return /*#__PURE__*/ react.createElement(Layer, { className: activeClassName }, shape);
 	return /*#__PURE__*/ react.createElement(Layer, { className: inActiveClassName }, shape);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/context/tooltipContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/context/tooltipContext.js
 /**
 * Some graphical items choose to provide more information to the tooltip
 * and some do not.
@@ -21013,7 +21013,7 @@ var useMouseClickItemDispatch = (onMouseClickFromProps, dataKey, graphicalItemId
 		}));
 	};
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/SetTooltipEntrySettings.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/SetTooltipEntrySettings.js
 function SetTooltipEntrySettings(_ref) {
 	var tooltipEntrySettings = _ref.tooltipEntrySettings;
 	var dispatch = useAppDispatch();
@@ -21042,7 +21042,7 @@ function SetTooltipEntrySettings(_ref) {
 	}, [dispatch]);
 	return null;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/SetLegendPayload.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/SetLegendPayload.js
 function SetLegendPayload(_ref) {
 	var legendPayload = _ref.legendPayload;
 	var dispatch = useAppDispatch();
@@ -21099,7 +21099,7 @@ function SetPolarLegendPayload(_ref2) {
 	}, [dispatch]);
 	return null;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/animation/matchBy.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/animation/matchBy.js
 function _slicedToArray$15(r, e) {
 	return _arrayWithHoles$15(r) || _iterableToArrayLimit$15(r, e) || _unsupportedIterableToArray$15(r, e) || _nonIterableRest$15();
 }
@@ -21316,7 +21316,7 @@ function matchAnimationItems(prevItems, nextItems, matchBy) {
 	if (matchBy === "append") return matchAppendImpl(prevItems, nextItems);
 	return matchByKey(prevItems, nextItems, matchBy);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/animation/useAnimationStartSnapshot.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/animation/useAnimationStartSnapshot.js
 /**
 * Small state machine shared by animated components that need interruption-safe
 * animations.
@@ -21375,7 +21375,7 @@ function useAnimationStartSnapshot(animationInput, previousValueRef) {
 		syncStepValue
 	};
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/animation/AnimatedItems.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/animation/AnimatedItems.js
 function _slicedToArray$14(r, e) {
 	return _arrayWithHoles$14(r) || _iterableToArrayLimit$14(r, e) || _unsupportedIterableToArray$14(r, e) || _nonIterableRest$14();
 }
@@ -21495,7 +21495,7 @@ function AnimatedItems(props) {
 		return children(stepData, animationElapsedTime, isEntrance);
 	});
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/useId.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/useId.js
 var _ref;
 function _slicedToArray$13(r, e) {
 	return _arrayWithHoles$13(r) || _iterableToArrayLimit$13(r, e) || _unsupportedIterableToArray$13(r, e) || _nonIterableRest$13();
@@ -21549,7 +21549,7 @@ var useIdFallback = () => {
 	return _slicedToArray$13(react.useState(() => uniqueId("uid-")), 1)[0];
 };
 var useId = (_ref = react["useId".toString()]) !== null && _ref !== void 0 ? _ref : useIdFallback;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/useUniqueId.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/useUniqueId.js
 /**
 * A hook that generates a unique ID. It uses React.useId() in React 18+ for SSR safety
 * and falls back to a client-side-only unique ID generator for older versions.
@@ -21569,7 +21569,7 @@ function useUniqueId(prefix, customId) {
 * The useUniqueId hook returns a unique ID that is either reused from external props or generated internally.
 * Either way the ID is now guaranteed to be present so no more nulls or undefined.
 */
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/context/RegisterGraphicalItemId.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/context/RegisterGraphicalItemId.js
 var GraphicalItemIdContext = /*#__PURE__*/ (0, react.createContext)(void 0);
 var RegisterGraphicalItemId = (_ref) => {
 	var id = _ref.id, type = _ref.type, children = _ref.children;
@@ -21579,7 +21579,7 @@ var RegisterGraphicalItemId = (_ref) => {
 function useGraphicalItemId() {
 	return (0, react.useContext)(GraphicalItemIdContext);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/graphicalItemsSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/graphicalItemsSlice.js
 var graphicalItemsSlice = createSlice({
 	name: "graphicalItems",
 	initialState: {
@@ -21639,7 +21639,7 @@ var addPolarGraphicalItem = _graphicalItemsSlice$.addPolarGraphicalItem;
 var removePolarGraphicalItem = _graphicalItemsSlice$.removePolarGraphicalItem;
 var replacePolarGraphicalItem = _graphicalItemsSlice$.replacePolarGraphicalItem;
 var graphicalItemsReducer = graphicalItemsSlice.reducer;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/SetGraphicalItem.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/SetGraphicalItem.js
 var SetCartesianGraphicalItemImpl = (props) => {
 	var dispatch = useAppDispatch();
 	var prevPropsRef = (0, react.useRef)(null);
@@ -21684,7 +21684,7 @@ var SetPolarGraphicalItemImpl = (props) => {
 	return null;
 };
 var SetPolarGraphicalItem = /*#__PURE__*/ (0, react.memo)(SetPolarGraphicalItemImpl);
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/polar/Pie.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/polar/Pie.js
 var _excluded$27 = ["key"];
 var _excluded2$12 = [
 	"onMouseEnter",
@@ -22228,7 +22228,7 @@ function PieFn(outsideProps) {
 }
 var Pie = PieFn;
 Pie.displayName = "Pie";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/array/last.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/array/last.mjs
 /**
 * Returns the last element of an array.
 *
@@ -22254,7 +22254,7 @@ Pie.displayName = "Pie";
 function last$1(arr) {
 	return arr[arr.length - 1];
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/array/last.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/array/last.mjs
 /**
 * Returns the last element of an array.
 *
@@ -22281,7 +22281,7 @@ function last(array) {
 	if (!isArrayLike(array) || array.length === 0) return;
 	return last$1(toArray$1(array));
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/Dots.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/Dots.js
 var _excluded$26 = ["points"];
 function ownKeys$36(e, r) {
 	var t = Object.keys(e);
@@ -22394,7 +22394,7 @@ function Dots(_ref3) {
 	if (needClip && clipPathId != null) layerProps.clipPath = "url(#clipPath-".concat(clipDot ? "" : "dots-").concat(clipPathId, ")");
 	return /*#__PURE__*/ react.createElement(ZIndexLayer, { zIndex }, /*#__PURE__*/ react.createElement(Layer, _extends$30({ className }, layerProps), dots));
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/cartesianAxisSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/cartesianAxisSlice.js
 function ownKeys$35(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -22559,7 +22559,7 @@ var removeZAxis = _cartesianAxisSlice$a.removeZAxis;
 var updateYAxisWidth = _cartesianAxisSlice$a.updateYAxisWidth;
 var updateXAxisHeight = _cartesianAxisSlice$a.updateXAxisHeight;
 var cartesianAxisReducer = cartesianAxisSlice.reducer;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/selectChartOffset.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/selectChartOffset.js
 var selectChartOffset = createSelector([selectChartOffsetInternal], (offsetInternal) => {
 	return {
 		top: offsetInternal.top,
@@ -22568,7 +22568,7 @@ var selectChartOffset = createSelector([selectChartOffsetInternal], (offsetInter
 		right: offsetInternal.right
 	};
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/selectPlotArea.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/selectPlotArea.js
 var selectPlotArea = createSelector([
 	selectChartOffset,
 	selectChartWidth,
@@ -22582,7 +22582,7 @@ var selectPlotArea = createSelector([
 		height: Math.max(0, chartHeight - offset.top - offset.bottom)
 	};
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/hooks.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/hooks.js
 var useXAxis = (xAxisId) => {
 	var isPanorama = useIsPanorama();
 	return useAppSelector((state) => selectAxisWithScale(state, "xAxis", xAxisId, isPanorama));
@@ -23035,7 +23035,7 @@ var useActiveTooltipCoordinate = () => {
 		y: coordinate.y
 	};
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/ActivePoints.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/component/ActivePoints.js
 function ownKeys$34(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -23119,7 +23119,7 @@ function ActivePoints(_ref2) {
 		clipPath
 	}));
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/radarSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/radarSelectors.js
 function ownKeys$33(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -23230,7 +23230,7 @@ var selectRadarPoints = createSelector([
 		bandSize
 	});
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/polar/Radar.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/polar/Radar.js
 var _excluded$25 = ["id"];
 function _extends$29() {
 	return _extends$29 = Object.assign ? Object.assign.bind() : function(n) {
@@ -23565,7 +23565,7 @@ function Radar(outsideProps) {
 	}), /*#__PURE__*/ react.createElement(RadarImpl, _extends$29({}, props, { id }))));
 }
 Radar.displayName = "Radar";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/RadialBarUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/RadialBarUtils.js
 var _excluded$24 = ["option"];
 function _objectWithoutProperties$24(e, t) {
 	if (null == e) return {};
@@ -23598,7 +23598,7 @@ function RadialBarSector(_ref) {
 		shapeProps
 	});
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineBarSizeList.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineBarSizeList.js
 function _slicedToArray$12(r, e) {
 	return _arrayWithHoles$12(r) || _iterableToArrayLimit$12(r, e) || _unsupportedIterableToArray$12(r, e) || _nonIterableRest$12();
 }
@@ -23675,7 +23675,7 @@ var combineBarSizeList = (allBars, globalSize, totalSize) => {
 	});
 	return [...stackedSizeList, ...unstackedSizeList];
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineAllBarPositions.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineAllBarPositions.js
 function ownKeys$31(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -23781,7 +23781,7 @@ var combineAllBarPositions = (sizeList, globalMaxBarSize, barGap, barCategoryGap
 	if (barBandSize !== bandSize && allBarPositions != null) allBarPositions = allBarPositions.map((pos) => _objectSpread$31(_objectSpread$31({}, pos), {}, { position: _objectSpread$31(_objectSpread$31({}, pos.position), {}, { offset: pos.position.offset - barBandSize / 2 }) }));
 	return allBarPositions;
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineStackedData.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineStackedData.js
 var combineStackedData = (stackGroups, barSettings) => {
 	var stackSeriesIdentifier = getStackSeriesIdentifier(barSettings);
 	if (!stackGroups || stackSeriesIdentifier == null || barSettings == null) return;
@@ -23793,14 +23793,14 @@ var combineStackedData = (stackGroups, barSettings) => {
 	if (!stackedData) return;
 	return stackedData.find((sd) => sd.key === stackSeriesIdentifier);
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineBarPosition.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/combiners/combineBarPosition.js
 var combineBarPosition = (allBarPositions, barSettings) => {
 	if (allBarPositions == null || barSettings == null) return;
 	var position = allBarPositions.find((p) => p.stackId === barSettings.stackId && barSettings.dataKey != null && p.dataKeys.includes(barSettings.dataKey));
 	if (position == null) return;
 	return position.position;
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/radialBarSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/radialBarSelectors.js
 function ownKeys$30(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -24006,12 +24006,12 @@ var selectRadialBarLegendPayload = createSelector([selectChartDataAndAlwaysIgnor
 		};
 	});
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/zIndex/getZIndexFromUnknown.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/zIndex/getZIndexFromUnknown.js
 function getZIndexFromUnknown(input, defaultZIndex) {
 	if (input && typeof input === "object" && "zIndex" in input && typeof input.zIndex === "number" && isWellBehavedNumber(input.zIndex)) return input.zIndex;
 	return defaultZIndex;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/polar/RadialBar.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/polar/RadialBar.js
 var _excluded$23 = [
 	"shape",
 	"activeShape",
@@ -24410,7 +24410,7 @@ function RadialBar(outsideProps) {
 	});
 }
 RadialBar.displayName = "RadialBar";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/CssPrefixUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/CssPrefixUtils.js
 function ownKeys$28(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -24467,7 +24467,7 @@ var generatePrefixStyle = (name, value) => {
 	result[name] = value;
 	return result;
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/context/chartDataContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/context/chartDataContext.js
 var ChartDataContextProvider = (props) => {
 	var chartData = props.chartData;
 	var dispatch = useAppDispatch();
@@ -24532,9 +24532,9 @@ var selectDataIndex = (state) => {
 var useDataIndex = () => {
 	return useAppSelector(selectDataIndex);
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/context/brushUpdateContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/context/brushUpdateContext.js
 var BrushUpdateDispatchContext = /*#__PURE__*/ (0, react.createContext)(() => {});
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/brushSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/brushSlice.js
 /**
 * From all Brush properties, only height has a default value and will always be defined.
 * Other properties are nullable and will be computed from offsets and margins if they are not set.
@@ -24561,7 +24561,7 @@ var brushSlice = createSlice({
 });
 var setBrushSettings = brushSlice.actions.setBrushSettings;
 var brushReducer = brushSlice.reducer;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/Brush.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/Brush.js
 function _extends$27() {
 	return _extends$27 = Object.assign ? Object.assign.bind() : function(n) {
 		for (var e = 1; e < arguments.length; e++) {
@@ -25203,7 +25203,7 @@ function Brush(outsideProps) {
 	}), /*#__PURE__*/ react.createElement(BrushInternal, props));
 }
 Brush.displayName = "Brush";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/CartesianUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/CartesianUtils.js
 var rectWithPoints = (_ref, _ref2) => {
 	var x1 = _ref.x, y1 = _ref.y;
 	var x2 = _ref2.x, y2 = _ref2.y;
@@ -25286,7 +25286,7 @@ var removeArea = _referenceElementsSli.removeArea;
 var addLine = _referenceElementsSli.addLine;
 var removeLine = _referenceElementsSli.removeLine;
 var referenceElementsReducer = referenceElementsSlice.reducer;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/container/ClipPathProvider.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/container/ClipPathProvider.js
 function _slicedToArray$11(r, e) {
 	return _arrayWithHoles$11(r) || _iterableToArrayLimit$11(r, e) || _unsupportedIterableToArray$11(r, e) || _nonIterableRest$11();
 }
@@ -25356,7 +25356,7 @@ var ClipPathProvider = (_ref) => {
 var useClipPathId = () => {
 	return (0, react.useContext)(ClipPathIdContext);
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/scale/CartesianScaleHelper.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/scale/CartesianScaleHelper.js
 /**
 * Groups X and Y scale functions together and provides helper methods.
 */
@@ -25396,7 +25396,7 @@ var CartesianScaleHelperImpl = class {
 		return xInRange && yInRange;
 	}
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/ReferenceLine.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/ReferenceLine.js
 /**
 * @fileOverview Reference Line
 */
@@ -25612,7 +25612,7 @@ function ReferenceLine(outsideProps) {
 	}), /*#__PURE__*/ react.createElement(ReferenceLineImpl, props));
 }
 ReferenceLine.displayName = "ReferenceLine";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/ReferenceDot.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/ReferenceDot.js
 function ownKeys$25(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -25763,7 +25763,7 @@ function ReferenceDot(outsideProps) {
 	}), /*#__PURE__*/ react.createElement(ReferenceDotImpl, props));
 }
 ReferenceDot.displayName = "ReferenceDot";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/ReferenceArea.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/ReferenceArea.js
 function ownKeys$24(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -25911,7 +25911,7 @@ function ReferenceArea(outsideProps) {
 	}), /*#__PURE__*/ react.createElement(ReferenceAreaImpl, props));
 }
 ReferenceArea.displayName = "ReferenceArea";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/function/noop.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/function/noop.mjs
 /**
 * A no-operation function that does nothing.
 * This can be used as a placeholder or default function.
@@ -25922,7 +25922,7 @@ ReferenceArea.displayName = "ReferenceArea";
 * @returns This function does not return anything.
 */
 function noop() {}
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/predicate/isPlainObject.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/predicate/isPlainObject.mjs
 /**
 * Checks if a given value is a plain object.
 *
@@ -25971,7 +25971,7 @@ function isPlainObject$1(value) {
 	if (!(proto === null || proto === Object.prototype || Object.getPrototypeOf(proto) === null)) return false;
 	return Object.prototype.toString.call(value) === "[object Object]";
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/baseIsEqualWith.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/baseIsEqualWith.mjs
 /**
 * A copy of `isEqualWith` from `es-toolkit/predicate` that only relies on ES2015 built-ins,
 * so that `es-toolkit/compat` runs on Node.js 6 without changing the main library.
@@ -26088,7 +26088,7 @@ function areObjectsEqual(a, b, stack, areValuesEqual) {
 		stack.delete(b);
 	}
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/predicate/isEqual.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/predicate/isEqual.mjs
 /**
 * Checks if two values are equal, including support for `Date`, `RegExp`, and deep object comparison.
 *
@@ -26106,7 +26106,7 @@ function areObjectsEqual(a, b, stack, areValuesEqual) {
 function isEqual(a, b) {
 	return baseIsEqualWith(a, b, noop);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/getEveryNth.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/getEveryNth.js
 /**
 * Given an array and a number N, return a new array which contains every nTh
 * element of the input array. For n below 1, an empty array is returned.
@@ -26128,7 +26128,7 @@ function getEveryNth(array, n) {
 	}
 	return result;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/TickUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/TickUtils.js
 function getAngledTickWidth(contentSize, unitSize, angle) {
 	return getAngledRectangleWidth({
 		width: contentSize.width + unitSize.width,
@@ -26155,7 +26155,7 @@ function isVisible(sign, tickPosition, getSize, start, end) {
 function getNumberIntervalTicks(ticks, interval) {
 	return getEveryNth(ticks, interval + 1);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/getEquidistantTicks.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/getEquidistantTicks.js
 function getEquidistantTicks(sign, boundaries, getTickSize, ticks, minTickGap) {
 	var result = (ticks || []).slice();
 	var initialStart = boundaries.start, end = boundaries.end;
@@ -26230,7 +26230,7 @@ function getEquidistantPreserveEndTicks(sign, boundaries, getTickSize, ticks, mi
 	}
 	return [];
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/getTicks.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/getTicks.js
 function ownKeys$23(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -26380,7 +26380,7 @@ function getTicks(props, fontSize, letterSpacing) {
 	else candidates = getTicksEnd(sign, boundaries, getTickSize, ticks, minTickGap);
 	return candidates.filter((entry) => entry.isShow);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/YAxisUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/YAxisUtils.js
 /**
 * Calculates the width of the Y-axis based on the tick labels and the axis label.
 * @param params - The parameters object.
@@ -26408,7 +26408,7 @@ var getCalculatedYAxisWidth = (_ref) => {
 	}
 	return 0;
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/XAxisUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/XAxisUtils.js
 /**
 * Calculates the height of the X-axis based on the tick labels and the axis label.
 * @param params - The parameters object.
@@ -26457,7 +26457,7 @@ var _renderedTicksSlice$a = renderedTicksSlice.actions;
 var setRenderedTicks = _renderedTicksSlice$a.setRenderedTicks;
 var removeRenderedTicks = _renderedTicksSlice$a.removeRenderedTicks;
 var renderedTicksReducer = renderedTicksSlice.reducer;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/CartesianAxis.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/CartesianAxis.js
 /**
 * @fileOverview Cartesian Axis
 */
@@ -26930,7 +26930,7 @@ var CartesianAxis = /*#__PURE__*/ react.forwardRef((outsideProps, ref) => {
 	return /*#__PURE__*/ react.createElement(CartesianAxisComponent, _extends$23({}, props, { ref }));
 });
 CartesianAxis.displayName = "CartesianAxis";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/theme/legacyTheme.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/theme/legacyTheme.js
 /**
 * This is the theme as was the default in 2.x and 3.x branches.
 *
@@ -26944,7 +26944,7 @@ var legacyTheme = { grid: {
 	stroke: "#ccc",
 	fill: "none"
 } };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/theme/RechartsThemeContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/theme/RechartsThemeContext.js
 var RechartsThemeContext = /*#__PURE__*/ (0, react.createContext)(legacyTheme);
 /**
 * Applies the provided theme to all charts in the children tree.
@@ -26958,7 +26958,7 @@ var RechartsThemeProvider = RechartsThemeContext.Provider;
 * @experimental
 */
 var useRechartsTheme = () => (0, react.useContext)(RechartsThemeContext);
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/CartesianGrid.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/CartesianGrid.js
 var _excluded$21 = [
 	"x1",
 	"y1",
@@ -27285,7 +27285,7 @@ function CartesianGrid(props) {
 	}))));
 }
 CartesianGrid.displayName = "CartesianGrid";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/LineDrawShape.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/LineDrawShape.js
 var _excluded$20 = [
 	"animationElapsedTime",
 	"isAnimating",
@@ -27460,7 +27460,7 @@ function LineDrawShape(props) {
 		strokeDasharray
 	}));
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/useAnimatedLineLength.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/useAnimatedLineLength.js
 /**
 * Tracks the animated visible length of a Line's SVG path across data changes.
 *
@@ -27501,7 +27501,7 @@ function useAnimatedLineLength(points) {
 		return visibleLength;
 	}, []);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/errorBarSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/errorBarSlice.js
 var errorBarSlice = createSlice({
 	name: "errorBars",
 	initialState: {},
@@ -27526,7 +27526,7 @@ var addErrorBar = _errorBarSlice$action.addErrorBar;
 var replaceErrorBar = _errorBarSlice$action.replaceErrorBar;
 var removeErrorBar = _errorBarSlice$action.removeErrorBar;
 var errorBarReducer = errorBarSlice.reducer;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/context/ErrorBarContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/context/ErrorBarContext.js
 var _excluded$19 = ["children"];
 function _objectWithoutProperties$19(e, t) {
 	if (null == e) return {};
@@ -27596,7 +27596,7 @@ function ReportErrorBarSettings(props) {
 	}, [dispatch, graphicalItemId]);
 	return null;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/GraphicalItemClipPath.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/GraphicalItemClipPath.js
 function useNeedsClip(xAxisId, yAxisId) {
 	var _xAxis$allowDataOverf, _yAxis$allowDataOverf;
 	var xAxis = useAppSelector((state) => selectXAxisSettings(state, xAxisId));
@@ -27628,7 +27628,7 @@ function GraphicalItemClipPath(_ref) {
 		height: clipHeight
 	}));
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/lineSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/lineSelectors.js
 var selectXAxisWithScale$3 = (state, xAxisId, _yAxisId, isPanorama) => selectAxisWithScale(state, "xAxis", xAxisId, isPanorama);
 var selectXAxisTicks$3 = (state, xAxisId, _yAxisId, isPanorama) => selectTicksOfGraphicalItem(state, "xAxis", xAxisId, isPanorama);
 var selectYAxisWithScale$3 = (state, _xAxisId, yAxisId, isPanorama) => selectAxisWithScale(state, "yAxis", yAxisId, isPanorama);
@@ -27675,7 +27675,7 @@ var selectLinePoints = createSelector([
 		displayedData
 	});
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/getRadiusAndStrokeWidthFromDot.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/getRadiusAndStrokeWidthFromDot.js
 function getRadiusAndStrokeWidthFromDot(dot) {
 	var props = svgPropertiesNoEventsFromUnknown(dot);
 	var defaultR = 3;
@@ -27696,7 +27696,7 @@ function getRadiusAndStrokeWidthFromDot(dot) {
 		strokeWidth: defaultStrokeWidth
 	};
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/Line.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/Line.js
 var _excluded$18 = ["id"];
 var _excluded2$9 = [
 	"type",
@@ -28178,7 +28178,7 @@ function LineFn(outsideProps) {
 */
 var Line = /*#__PURE__*/ react.memo(LineFn, propsAreEqual);
 Line.displayName = "Line";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/graphicalItemSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/graphicalItemSelectors.js
 function selectXAxisIdFromGraphicalItemId(state, id) {
 	var _state$graphicalItems, _state$graphicalItems2;
 	return (_state$graphicalItems = (_state$graphicalItems2 = state.graphicalItems.cartesianItems.find((item) => item.id === id)) === null || _state$graphicalItems2 === void 0 ? void 0 : _state$graphicalItems2.xAxisId) !== null && _state$graphicalItems !== void 0 ? _state$graphicalItems : 0;
@@ -28187,7 +28187,7 @@ function selectYAxisIdFromGraphicalItemId(state, id) {
 	var _state$graphicalItems3, _state$graphicalItems4;
 	return (_state$graphicalItems3 = (_state$graphicalItems4 = state.graphicalItems.cartesianItems.find((item) => item.id === id)) === null || _state$graphicalItems4 === void 0 ? void 0 : _state$graphicalItems4.yAxisId) !== null && _state$graphicalItems3 !== void 0 ? _state$graphicalItems3 : 0;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/areaSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/areaSelectors.js
 var selectXAxisWithScale$2 = (state, graphicalItemId, isPanorama) => selectAxisWithScale(state, "xAxis", selectXAxisIdFromGraphicalItemId(state, graphicalItemId), isPanorama);
 var selectXAxisTicks$2 = (state, graphicalItemId, isPanorama) => selectTicksOfGraphicalItem(state, "xAxis", selectXAxisIdFromGraphicalItemId(state, graphicalItemId), isPanorama);
 var selectYAxisWithScale$2 = (state, graphicalItemId, isPanorama) => selectAxisWithScale(state, "yAxis", selectYAxisIdFromGraphicalItemId(state, graphicalItemId), isPanorama);
@@ -28262,7 +28262,7 @@ var selectArea = createSelector([
 		stackDataKeys
 	});
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/AreaRevealShape.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/AreaRevealShape.js
 var _excluded$17 = [
 	"animationElapsedTime",
 	"isAnimating",
@@ -28423,7 +28423,7 @@ function AreaRevealShape(props) {
 	}
 	return /*#__PURE__*/ react.createElement(react.Fragment, null, fillCurve, strokeCurve, baselineCurve);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/Area.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/Area.js
 var _excluded$16 = ["id"];
 var _excluded2$7 = [
 	"activeDot",
@@ -28937,13 +28937,13 @@ function AreaFn(outsideProps) {
 */
 var Area = /*#__PURE__*/ react.memo(AreaFn, propsAreEqual);
 Area.displayName = "Area";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/tiny-invariant@1.3.3/node_modules/tiny-invariant/dist/esm/tiny-invariant.js
+// node_modules/.pnpm/tiny-invariant@1.3.3/node_modules/tiny-invariant/dist/esm/tiny-invariant.js
 var prefix = "Invariant failed";
 function invariant(condition, message) {
 	if (condition) return;
 	throw new Error(prefix);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/BarUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/BarUtils.js
 var _excluded$15 = ["option"];
 function _objectWithoutProperties$15(e, t) {
 	if (null == e) return {};
@@ -28990,7 +28990,7 @@ var minPointSizeCallback = function minPointSizeCallback(minPointSize) {
 		return defaultValue;
 	};
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/barSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/barSelectors.js
 var pickIsPanorama$1 = (_state, _id, isPanorama) => isPanorama;
 var pickBarId = (_state, id) => id;
 var selectSynchronisedBarSettings = createSelector([selectUnfilteredCartesianItems, pickBarId], (graphicalItems, id) => graphicalItems.filter((item) => item.type === "bar").find((item) => item.id === id));
@@ -29131,7 +29131,7 @@ var selectBarRectangles = createSelector([
 		dataStartIndex
 	});
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/barStackSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/barStackSelectors.js
 var pickStackId = (state, stackId) => stackId;
 var pickIsPanorama = (state, stackId, isPanorama) => isPanorama;
 var selectAllBarIdsInStack = createSelector([createSelector([
@@ -29181,7 +29181,7 @@ var selectStackRects = createSelector([
 	pickStackId,
 	pickIsPanorama
 ], combineStackRects);
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/BarStack.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/BarStack.js
 var _excluded$14 = ["index"];
 function _extends$17() {
 	return _extends$17 = Object.assign ? Object.assign.bind() : function(n) {
@@ -29285,7 +29285,7 @@ var BarStackImpl = (props) => {
 * @since 3.6
 */
 var BarStack = /*#__PURE__*/ react.memo(BarStackImpl, propsAreEqual);
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/Bar.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/Bar.js
 var _excluded$13 = [
 	"onMouseEnter",
 	"onMouseLeave",
@@ -29887,7 +29887,7 @@ function BarFn(outsideProps) {
 */
 var Bar = /*#__PURE__*/ react.memo(BarFn, propsAreEqual);
 Bar.displayName = "Bar";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/ScatterUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/ScatterUtils.js
 var _excluded$12 = ["option"];
 function _extends$15() {
 	return _extends$15 = Object.assign ? Object.assign.bind() : function(n) {
@@ -29932,7 +29932,7 @@ function ScatterSymbol(_ref) {
 		shapeProps: props
 	});
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/scatterSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/scatterSelectors.js
 var selectXAxisWithScale = (state, xAxisId, _yAxisId, _zAxisId, _id, _cells, isPanorama) => selectAxisWithScale(state, "xAxis", xAxisId, isPanorama);
 var selectXAxisTicks = (state, xAxisId, _yAxisId, _zAxisId, _id, _cells, isPanorama) => selectTicksOfGraphicalItem(state, "xAxis", xAxisId, isPanorama);
 var selectYAxisWithScale = (state, _xAxisId, yAxisId, _zAxisId, _id, _cells, isPanorama) => selectAxisWithScale(state, "yAxis", yAxisId, isPanorama);
@@ -29970,7 +29970,7 @@ var selectScatterPoints = createSelector([
 		cells
 	});
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/Scatter.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/Scatter.js
 var _excluded$11 = ["id"];
 var _excluded2$5 = [
 	"onMouseEnter",
@@ -30486,7 +30486,7 @@ function ScatterFn(outsideProps) {
 */
 var Scatter = /*#__PURE__*/ react.memo(ScatterFn, propsAreEqual);
 Scatter.displayName = "Scatter";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/axisPropsAreEqual.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/axisPropsAreEqual.js
 var _excluded$10 = ["domain", "range"];
 var _excluded2$4 = ["domain", "range"];
 function _objectWithoutProperties$10(e, t) {
@@ -30528,7 +30528,7 @@ function axisPropsAreEqual(prevProps, nextProps) {
 	if (!shortArraysAreEqual(prevRange, nextRange)) return false;
 	return propsAreEqual(prevRest, nextRest);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/XAxis.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/XAxis.js
 /**
 * @fileOverview X Axis
 */
@@ -30751,7 +30751,7 @@ var XAxisSettingsDispatcher = (outsideProps) => {
 */
 var XAxis = /*#__PURE__*/ react.memo(XAxisSettingsDispatcher, axisPropsAreEqual);
 XAxis.displayName = "XAxis";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/YAxis.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/YAxis.js
 var _excluded$8 = ["type"];
 var _excluded2$2 = [
 	"dangerouslySetInnerHTML",
@@ -30972,7 +30972,7 @@ var YAxisSettingsDispatcher = (outsideProps) => {
 */
 var YAxis = /*#__PURE__*/ react.memo(YAxisSettingsDispatcher, axisPropsAreEqual);
 YAxis.displayName = "YAxis";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/ZAxis.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/ZAxis.js
 function SetZAxisSettings(settings) {
 	var dispatch = useAppDispatch();
 	var prevSettingsRef = (0, react.useRef)(null);
@@ -31024,7 +31024,7 @@ function ZAxis(outsideProps) {
 	});
 }
 ZAxis.displayName = "ZAxis";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/animation/CSSTransitionAnimate.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/animation/CSSTransitionAnimate.js
 function _slicedToArray$8(r, e) {
 	return _arrayWithHoles$8(r) || _iterableToArrayLimit$8(r, e) || _unsupportedIterableToArray$8(r, e) || _nonIterableRest$8();
 }
@@ -31130,7 +31130,7 @@ function CSSTransitionAnimate(outsideProps) {
 	});
 	return children({ [attributeName]: from });
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/ErrorBar.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/ErrorBar.js
 /**
 * @fileOverview Render a group of error bar
 */
@@ -31422,7 +31422,7 @@ function ErrorBar(outsideProps) {
 	}))));
 }
 ErrorBar.displayName = "ErrorBar";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/selectActivePropsFromChartPointer.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/selectActivePropsFromChartPointer.js
 var pickChartPointer = (_state, chartPointer) => chartPointer;
 var selectActivePropsFromChartPointer = createSelector([
 	pickChartPointer,
@@ -31434,7 +31434,7 @@ var selectActivePropsFromChartPointer = createSelector([
 	selectOrderedTooltipTicks,
 	selectChartOffsetInternal
 ], combineActiveProps);
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/getRelativeCoordinate.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/getRelativeCoordinate.js
 /**
 * Type guard to check if the pointer event is from an SVG element.
 */
@@ -31513,7 +31513,7 @@ function getRelativeCoordinate(event) {
 	if ("touches" in event) return Array.from(event.touches).map((touch) => getCoordinates(touch.clientX, touch.clientY));
 	return getCoordinates(event.clientX, event.clientY);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/mouseEventsMiddleware.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/mouseEventsMiddleware.js
 var mouseClickAction = createAction("mouseClick");
 var mouseClickMiddleware = createListenerMiddleware();
 mouseClickMiddleware.startListening({
@@ -31578,14 +31578,14 @@ mouseMoveMiddleware.startListening({
 		}
 	}
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/reduxDevtoolsJsonStringifyReplacer.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/reduxDevtoolsJsonStringifyReplacer.js
 function reduxDevtoolsJsonStringifyReplacer(key, value) {
 	if (value instanceof HTMLElement) return "HTMLElement <".concat(value.tagName, " class=\"").concat(value.className, "\">");
 	if (value === window) return "global.window";
 	if (key === "children" && typeof value === "object" && value !== null) return "<<CHILDREN>>";
 	return value;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/rootPropsSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/rootPropsSlice.js
 /**
 * These are chart options that users can choose - which means they can also
 * choose to change them which should trigger a re-render.
@@ -31623,7 +31623,7 @@ var rootPropsSlice = createSlice({
 });
 var rootPropsReducer = rootPropsSlice.reducer;
 var updateOptions = rootPropsSlice.actions.updateOptions;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/polarOptionsSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/polarOptionsSlice.js
 var polarOptionsSlice = createSlice({
 	name: "polarOptions",
 	initialState: null,
@@ -31640,7 +31640,7 @@ var polarOptionsSlice = createSlice({
 });
 var updatePolarOptions = polarOptionsSlice.actions.updatePolarOptions;
 var polarOptionsReducer = polarOptionsSlice.reducer;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/keyboardEventsMiddleware.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/keyboardEventsMiddleware.js
 var keyDownAction = createAction("keyDown");
 var focusAction = createAction("focus");
 var blurAction = createAction("blur");
@@ -31777,7 +31777,7 @@ keyboardEventsMiddleware.startListening({
 		}));
 	}
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/createEventProxy.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/createEventProxy.js
 function createEventProxy(reactEvent) {
 	reactEvent.persist();
 	var currentTarget = reactEvent.currentTarget;
@@ -31788,7 +31788,7 @@ function createEventProxy(reactEvent) {
 		return value;
 	} });
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/externalEventsMiddleware.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/externalEventsMiddleware.js
 var externalEventAction = createAction("externalEvent");
 var externalEventsMiddleware = createListenerMiddleware();
 var rafIdMap = /* @__PURE__ */ new Map();
@@ -31869,7 +31869,7 @@ var selectTooltipCoordinate = createSelector([
 	if (getPosition == null) return;
 	return getPosition(tooltipIndex);
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/touchEventsMiddleware.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/touchEventsMiddleware.js
 var touchEventAction = createAction("touchMove");
 var touchEventMiddleware = createListenerMiddleware();
 var rafId = null;
@@ -31957,7 +31957,7 @@ touchEventMiddleware.startListening({
 		}
 	}
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/eventSettingsSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/eventSettingsSlice.js
 var initialEventSettingsState = {
 	throttleDelay: "raf",
 	throttledEvents: [
@@ -31978,7 +31978,7 @@ var eventSettingsSlice = createSlice({
 });
 var setEventSettings = eventSettingsSlice.actions.setEventSettings;
 var eventSettingsReducer = eventSettingsSlice.reducer;
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/store.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/store.js
 var rootReducer = combineReducers({
 	brush: brushReducer,
 	cartesianAxis: cartesianAxisReducer,
@@ -32030,7 +32030,7 @@ var createRechartsStore = function createRechartsStore(preloadedState) {
 		}
 	});
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/RechartsStoreProvider.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/RechartsStoreProvider.js
 function RechartsStoreProvider(_ref) {
 	var preloadedState = _ref.preloadedState, children = _ref.children, reduxStoreName = _ref.reduxStoreName;
 	var isPanorama = useIsPanorama();
@@ -32043,7 +32043,7 @@ function RechartsStoreProvider(_ref) {
 		store: storeRef.current
 	}, children);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/ReportMainChartProps.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/ReportMainChartProps.js
 /**
 * "Main" props are props that are only accepted on the main chart,
 * as opposed to the small panorama chart inside a Brush.
@@ -32066,7 +32066,7 @@ function ReportMainChartPropsImpl(_ref) {
 	return null;
 }
 var ReportMainChartProps = /*#__PURE__*/ (0, react.memo)(ReportMainChartPropsImpl, propsAreEqual);
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/ReportChartProps.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/ReportChartProps.js
 function ReportChartProps(props) {
 	var dispatch = useAppDispatch();
 	(0, react.useEffect)(() => {
@@ -32074,7 +32074,7 @@ function ReportChartProps(props) {
 	}, [dispatch, props]);
 	return null;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/ReportEventSettings.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/ReportEventSettings.js
 var ReportEventSettingsImpl = (props) => {
 	var dispatch = useAppDispatch();
 	(0, react.useEffect)(() => {
@@ -32083,7 +32083,7 @@ var ReportEventSettingsImpl = (props) => {
 	return null;
 };
 var ReportEventSettings = /*#__PURE__*/ (0, react.memo)(ReportEventSettingsImpl, propsAreEqual);
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/zIndex/ZIndexPortal.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/zIndex/ZIndexPortal.js
 function ZIndexSvgPortal(_ref) {
 	var zIndex = _ref.zIndex, isPanorama = _ref.isPanorama;
 	var ref = (0, react.useRef)(null);
@@ -32127,7 +32127,7 @@ function AllZIndexPortals(_ref2) {
 		isPanorama
 	})));
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/container/RootSurface.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/container/RootSurface.js
 var _excluded$6 = ["children"];
 function _objectWithoutProperties$6(e, t) {
 	if (null == e) return {};
@@ -32202,7 +32202,7 @@ var RootSurface = /*#__PURE__*/ (0, react.forwardRef)((_ref2, ref) => {
 	if (useIsPanorama()) return /*#__PURE__*/ react.createElement(BrushPanoramaSurface, null, /*#__PURE__*/ react.createElement(AllZIndexPortals, { isPanorama: true }, children));
 	return /*#__PURE__*/ react.createElement(MainChartSurface, _extends$10({ ref }, rest), /*#__PURE__*/ react.createElement(AllZIndexPortals, { isPanorama: false }, children));
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/useReportScale.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/useReportScale.js
 function _slicedToArray$6(r, e) {
 	return _arrayWithHoles$6(r) || _iterableToArrayLimit$6(r, e) || _unsupportedIterableToArray$6(r, e) || _nonIterableRest$6();
 }
@@ -32260,7 +32260,7 @@ function useReportScale() {
 	]);
 	return setRef;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/RechartsWrapper.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/RechartsWrapper.js
 function ownKeys$13(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -32602,7 +32602,7 @@ var RechartsWrapper = /*#__PURE__*/ (0, react.forwardRef)((props, ref) => {
 		ref: innerRef
 	}, /*#__PURE__*/ react.createElement(EventSynchronizer, null), children)));
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/CategoricalChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/CategoricalChart.js
 var _excluded$5 = [
 	"width",
 	"height",
@@ -32667,7 +32667,7 @@ var CategoricalChart = /*#__PURE__*/ (0, react.forwardRef)((props, ref) => {
 		ref
 	}, /*#__PURE__*/ react.createElement(ClipPathProvider, null, children)));
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/CartesianChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/CartesianChart.js
 function _extends$8() {
 	return _extends$8 = Object.assign ? Object.assign.bind() : function(n) {
 		for (var e = 1; e < arguments.length; e++) {
@@ -32775,7 +32775,7 @@ var CartesianChart = /*#__PURE__*/ (0, react.forwardRef)(function CartesianChart
 		reverseStackOrder: rootChartProps.reverseStackOrder
 	}), /*#__PURE__*/ react.createElement(CategoricalChart, _extends$8({}, rootChartProps, { ref })));
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/LineChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/LineChart.js
 var allowedTooltipTypes$8 = ["axis"];
 /**
 * @consumes ResponsiveContainerContext
@@ -32792,7 +32792,7 @@ var LineChart = /*#__PURE__*/ (0, react.forwardRef)((props, ref) => {
 		ref
 	});
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/BarChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/BarChart.js
 var allowedTooltipTypes$7 = ["axis", "item"];
 /**
 * @consumes ResponsiveContainerContext
@@ -32809,7 +32809,7 @@ var BarChart = /*#__PURE__*/ (0, react.forwardRef)((props, ref) => {
 		ref
 	});
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/ReportPolarOptions.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/ReportPolarOptions.js
 function ReportPolarOptions(props) {
 	var dispatch = useAppDispatch();
 	(0, react.useEffect)(() => {
@@ -32817,7 +32817,7 @@ function ReportPolarOptions(props) {
 	}, [dispatch, props]);
 	return null;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/PolarChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/PolarChart.js
 var _excluded$4 = ["layout"];
 function _extends$7() {
 	return _extends$7 = Object.assign ? Object.assign.bind() : function(n) {
@@ -32967,7 +32967,7 @@ var PolarChart = /*#__PURE__*/ (0, react.forwardRef)(function PolarChart(props, 
 		outerRadius: polarChartProps.outerRadius
 	}), /*#__PURE__*/ react.createElement(CategoricalChart, _extends$7({}, otherCategoricalProps, { ref })));
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/PieChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/PieChart.js
 function ownKeys$10(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -33033,7 +33033,7 @@ var PieChart = /*#__PURE__*/ (0, react.forwardRef)((props, ref) => {
 		ref
 	});
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/predicate/isPlainObject.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/predicate/isPlainObject.mjs
 /**
 * Checks if a given value is a plain object.
 *
@@ -33071,7 +33071,7 @@ function isPlainObject(object) {
 	while (Object.getPrototypeOf(proto) !== null) proto = Object.getPrototypeOf(proto);
 	return Object.getPrototypeOf(object) === proto;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/predicate/isArray.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/predicate/isArray.mjs
 /**
 * Checks if the given value is an array.
 *
@@ -33095,7 +33095,7 @@ function isPlainObject(object) {
 function isArray(value) {
 	return Array.isArray(value);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/array/flattenDepth.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/array/flattenDepth.mjs
 /**
 * Recursively flattens array up to depth times.
 *
@@ -33130,7 +33130,7 @@ function flattenDepth(array, depth = 1) {
 function isFlattenable(value) {
 	return isArray(value) || isArguments(value) || Boolean(value && value[Symbol.isConcatSpreadable]);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/array/flatten.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/array/flatten.mjs
 /**
 * Flattens array up to depth times.
 *
@@ -33145,7 +33145,7 @@ function isFlattenable(value) {
 function flatten(array) {
 	return flattenDepth(array, 1);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/_internal/isUnsafeToWriteProperty.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/_internal/isUnsafeToWriteProperty.mjs
 /**
 * Checks if a property key is unsafe to write to.
 *
@@ -33165,7 +33165,7 @@ function flatten(array) {
 function isUnsafeToWriteProperty(key) {
 	return key === "__proto__" || key === "constructor" || key === "prototype";
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/object/unset.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/object/unset.mjs
 /**
 * Removes the property at the given path of the object.
 *
@@ -33229,12 +33229,12 @@ function unsetWithPath(obj, path) {
 		return false;
 	}
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/isPrototype.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/isPrototype.mjs
 function isPrototype(value) {
 	const constructor = value === null || value === void 0 ? void 0 : value.constructor;
 	return value === (typeof constructor === "function" ? constructor.prototype : Object.prototype);
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/util/toInteger.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/util/toInteger.mjs
 /**
 * Converts `value` to an integer.
 *
@@ -33257,7 +33257,7 @@ function toInteger(value) {
 	const remainder = finite % 1;
 	return remainder ? finite - remainder : finite;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/util/times.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/util/times.mjs
 /**
 * Invokes the getValue function n times, returning an array of the results.
 *
@@ -33276,7 +33276,7 @@ function times(n, getValue) {
 	for (let i = 0; i < n; i++) result[i] = typeof getValue === "function" ? getValue(i) : i;
 	return result;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/object/keysIn.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/object/keysIn.mjs
 /**
 * This function retrieves the names of string-keyed properties from an object, including those inherited from its prototype.
 *
@@ -33335,7 +33335,7 @@ function arrayLikeKeysIn(object) {
 	if (Array.isArray(object)) return [...indices, ...inheritedKeys];
 	return [...indices.filter((index) => hasOwn(object, index)), ...inheritedKeys];
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/getSymbolsIn.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/_internal/getSymbolsIn.mjs
 function getSymbolsIn(object) {
 	const result = [];
 	while (object) {
@@ -33344,7 +33344,7 @@ function getSymbolsIn(object) {
 	}
 	return result;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/object/omit.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/object/omit.mjs
 /**
 * Creates a new object with specified keys omitted.
 *
@@ -33411,7 +33411,7 @@ function deepCloneInOmit(obj) {
 	}
 	return result;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/Treemap.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/Treemap.js
 var _excluded$3 = [
 	"width",
 	"height",
@@ -34146,7 +34146,7 @@ function Treemap(outsideProps) {
 		onTouchEnd: void 0
 	}, /*#__PURE__*/ react.createElement(TooltipPortalContext.Provider, { value: tooltipPortal }, /*#__PURE__*/ react.createElement(TreemapDispatchInject, props))));
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/math/sumBy.mjs
+// node_modules/.pnpm/es-toolkit@1.53.2/node_modules/es-toolkit/dist/compat/math/sumBy.mjs
 /**
 * Computes the sum of the values that are returned by the `iteratee` function.
 *
@@ -34178,7 +34178,7 @@ function sumBy(array, iteratee$1) {
 	}
 	return result;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/Sankey.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/Sankey.js
 var _excluded$2 = [
 	"sourceX",
 	"sourceY",
@@ -35054,7 +35054,7 @@ function Sankey(outsideProps) {
 	}), /*#__PURE__*/ react.createElement(SankeyImpl, _extends$5({}, props, { id })))))));
 }
 Sankey.displayName = "Sankey";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/RadarChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/RadarChart.js
 function ownKeys$7(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -35120,7 +35120,7 @@ var RadarChart = /*#__PURE__*/ (0, react.forwardRef)((props, ref) => {
 		ref
 	});
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/ScatterChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/ScatterChart.js
 var allowedTooltipTypes$4 = ["item"];
 /**
 * @consumes ResponsiveContainerContext
@@ -35137,7 +35137,7 @@ var ScatterChart = /*#__PURE__*/ (0, react.forwardRef)((props, ref) => {
 		ref
 	});
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/AreaChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/AreaChart.js
 var allowedTooltipTypes$3 = ["axis"];
 /**
 * @consumes ResponsiveContainerContext
@@ -35154,7 +35154,7 @@ var AreaChart = /*#__PURE__*/ (0, react.forwardRef)((props, ref) => {
 		ref
 	});
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/RadialBarChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/RadialBarChart.js
 function ownKeys$6(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -35220,7 +35220,7 @@ var RadialBarChart = /*#__PURE__*/ (0, react.forwardRef)((props, ref) => {
 		ref
 	});
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/ComposedChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/ComposedChart.js
 var allowedTooltipTypes$1 = ["axis"];
 /**
 * @consumes ResponsiveContainerContext
@@ -35237,7 +35237,7 @@ var ComposedChart = /*#__PURE__*/ (0, react.forwardRef)((props, ref) => {
 		ref
 	});
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/SunburstChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/SunburstChart.js
 function _slicedToArray$2(r, e) {
 	return _arrayWithHoles$2(r) || _iterableToArrayLimit$2(r, e) || _unsupportedIterableToArray$2(r, e) || _nonIterableRest$2();
 }
@@ -35553,7 +35553,7 @@ var SunburstChart = (outsideProps) => {
 		type: "sunburst"
 	}, (id) => /*#__PURE__*/ react.createElement(SunburstChartImpl, _extends$4({}, props, { id }))))));
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/shape/Trapezoid.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/shape/Trapezoid.js
 /**
 * @fileOverview Rectangle
 */
@@ -35764,7 +35764,7 @@ var Trapezoid = (outsideProps) => {
 		}));
 	});
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/FunnelUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/FunnelUtils.js
 var _excluded$1 = ["option"];
 function _objectWithoutProperties$1(e, t) {
 	if (null == e) return {};
@@ -35793,7 +35793,7 @@ function FunnelTrapezoid(_ref) {
 		shapeProps
 	});
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/funnelSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/state/selectors/funnelSelectors.js
 function ownKeys$3(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -35863,7 +35863,7 @@ var selectFunnelTrapezoids = createSelector([
 		graphicalItemId
 	});
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/Funnel.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/cartesian/Funnel.js
 var _excluded = [
 	"onMouseEnter",
 	"onClick",
@@ -36322,7 +36322,7 @@ function FunnelFn(outsideProps) {
 }
 var Funnel = FunnelFn;
 Funnel.displayName = "Funnel";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/FunnelChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/chart/FunnelChart.js
 var allowedTooltipTypes = ["item"];
 /**
 * @consumes ResponsiveContainerContext
@@ -36339,7 +36339,7 @@ var FunnelChart = /*#__PURE__*/ (0, react.forwardRef)((props, ref) => {
 		ref
 	});
 });
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/createCartesianCharts.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/createCartesianCharts.js
 function ownKeys$1(e, r) {
 	var t = Object.keys(e);
 	if (Object.getOwnPropertySymbols) {
@@ -36475,7 +36475,7 @@ function createVerticalChart() {
 		return _objectSpread$1(_objectSpread$1({}, createCartesianCharts("vertical")), {}, { FunnelChart: (props) => /*#__PURE__*/ react.createElement(FunnelChart, _extends$1({}, props, { layout: "vertical" })) }, components);
 	};
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/createPolarCharts.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/util/createPolarCharts.js
 function _extends() {
 	return _extends = Object.assign ? Object.assign.bind() : function(n) {
 		for (var e = 1; e < arguments.length; e++) {
@@ -36601,7 +36601,7 @@ function createRadialChart() {
 		}, components);
 	};
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/theme/darkTheme.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/theme/darkTheme.js
 /**
 * Dark mode theme
 *
@@ -36611,7 +36611,7 @@ var darkTheme = { grid: {
 	stroke: "#3f3f46",
 	fill: "none"
 } };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/theme/lightTheme.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/es6/theme/lightTheme.js
 /**
 * Light mode theme
 *

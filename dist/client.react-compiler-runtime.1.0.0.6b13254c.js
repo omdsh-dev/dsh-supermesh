@@ -1,7 +1,7 @@
 window.__ModuleLoader__.load({id:"react-compiler-runtime@1",factory:(require)=>{var module={exports:{}};var exports=module.exports;
 "use no memo";
 "use strict";
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/react-compiler-runtime@1.0.0_react@18.3.1/node_modules/react-compiler-runtime/dist/index.js
+// node_modules/.pnpm/react-compiler-runtime@1.0.0_react@18.3.1/node_modules/react-compiler-runtime/dist/index.js
 /**
 * Copyright (c) Meta Platforms, Inc. and affiliates.
 *

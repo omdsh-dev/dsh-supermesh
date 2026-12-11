@@ -36,8 +36,8 @@ const PERSISTED_META_TTL_MS = 15_000
 let controller = new AbortController()
 let stopped = false
 
-function detached(sid: SessionId, snapshot: SessionLogSnapshot): Session {
-  return Session.fromData(new ArraySessionData(checkSessionLog(sid, snapshot.session, snapshot.events, snapshot.inheritedEventCount, 'snapshot')), { mode: 'restore' })
+function detached(ctx: Context, sid: SessionId, snapshot: SessionLogSnapshot): Session {
+  return Session.fromData(new ArraySessionData(checkSessionLog(sid, snapshot.session, snapshot.events, snapshot.inheritedEventCount, 'snapshot'), ctx.sessionData), { mode: 'restore' })
 }
 
 export const session = defineService({
@@ -127,7 +127,7 @@ export const session = defineService({
         try {
           const snapshot = await ctx.sessionQuery.readSession(sid)
           header = snapshot.session
-          preset = ctx.agentPresets.presetForSession(detached(sid, snapshot))
+          preset = ctx.agentPresets.presetForSession(detached(ctx, sid, snapshot))
           persistedMetaCache.set(id, { header, preset, expiresAt: Date.now() + PERSISTED_META_TTL_MS })
         }
         catch (error) {
@@ -171,7 +171,7 @@ export const session = defineService({
       return null
     try {
       const snapshot = await ctx.sessionQuery.readSession(sid)
-      return detached(sid, snapshot)
+      return detached(ctx, sid, snapshot)
     }
     catch {
       return null

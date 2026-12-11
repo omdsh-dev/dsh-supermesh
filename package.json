@@ -43,6 +43,9 @@
     "src/client/components/icons.sources.md",
     "src/main.css"
   ],
+  "engines": {
+    "dsh": ">=0.3.0-alpha.1 <0.4.0"
+  },
   "dsh": {
     "manifestVersion": 1,
     "client": {
