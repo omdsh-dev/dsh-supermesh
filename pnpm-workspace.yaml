@@ -126,5 +126,3 @@ catalogs:
     qrcode: ^1.5.4
     tinyexec: ^1.3.1
     unstorage: 2.0.0-beta.0
-catalog:
-  '@deepseek-ai/dsh': 0.2.3-alpha.4
