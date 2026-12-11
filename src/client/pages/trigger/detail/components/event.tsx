@@ -38,7 +38,7 @@ export function Event({ event, focused = false }: { event: EventRecord, focused?
       <article className="min-w-0 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-4">
         <header className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="relative flex flex-wrap items-center gap-2">
-            <span className="absolute top-1/2 -left-[17px] size-1.5 -translate-y-1/2 rounded-full bg-(--dsw-alias-state-business-primary)" aria-hidden="true" />
+            <span className="absolute top-1/2 -left-[11px] size-1.5 -translate-y-1/2 rounded-full bg-(--dsw-alias-state-business-primary)" aria-hidden="true" />
             <span title={event.actor || undefined} className="whitespace-nowrap font-medium">{actorLabel}</span>
             <Tag tone="neutral">{t(KINDS[event.kind])}</Tag>
             {event.mentioned && <Tag tone="info">{t('triggerMentioned')}</Tag>}

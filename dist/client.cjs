@@ -1405,7 +1405,7 @@ function SupermeshIcon(props) {
 	} else t3 = $[4];
 	return t3;
 }
-// node_modules/.pnpm/@reause+shared@0.1.9_react@18.3.1/node_modules/@reause/shared/dist/index.js
+// ../trigger-highlight-ui-followup/node_modules/.pnpm/@reause+shared@0.1.9_react@18.3.1/node_modules/@reause/shared/dist/index.js
 function promiseTimeout(ms, throwOnTimeout = false, reason = "Timeout") {
 	return new Promise((resolve, reject) => {
 		if (throwOnTimeout) setTimeout(reject, ms, reason);
@@ -1485,7 +1485,7 @@ function useLatest(value) {
 Map.prototype;
 Set.prototype;
 function noop() {}
-// node_modules/.pnpm/@reause+core@0.1.9_react@18.3.1/node_modules/@reause/core/dist/index.js
+// ../trigger-highlight-ui-followup/node_modules/.pnpm/@reause+core@0.1.9_react@18.3.1/node_modules/@reause/core/dist/index.js
 /**
 * Default `onError` — mirrors upstream's `globalThis.reportError` fallback. `reportError` must be
 * invoked with the global object as `this`, otherwise Chromium throws "Illegal invocation" for a
@@ -3625,7 +3625,7 @@ const dicts = {
 		sessionRoleWorkerHint: "Auto-dispatched Supermesh worker session managed by project orchestration."
 	}
 };
-// node_modules/.pnpm/react-if-lite@0.1.0_react@18.3.1/node_modules/react-if-lite/dist/index.mjs
+// ../trigger-highlight-ui-followup/node_modules/.pnpm/react-if-lite@0.1.0_react@18.3.1/node_modules/react-if-lite/dist/index.mjs
 function wrapper(asChild, props, children) {
 	return asChild ? (0, react.createElement)(asChild, props, children) : children;
 }
@@ -21586,7 +21586,7 @@ function Event$1({ event, focused = false }) {
 						className: "relative flex flex-wrap items-center gap-2",
 						children: [
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "absolute top-1/2 -left-[17px] size-1.5 -translate-y-1/2 rounded-full bg-(--dsw-alias-state-business-primary)",
+								className: "absolute top-1/2 -left-[11px] size-1.5 -translate-y-1/2 rounded-full bg-(--dsw-alias-state-business-primary)",
 								"aria-hidden": "true"
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
