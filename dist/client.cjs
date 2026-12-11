@@ -21574,20 +21574,21 @@ function Event$1({ event, focused = false }) {
 		worker: "triggerWorkerAgent",
 		user: "triggerUser"
 	};
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("li", {
 		ref,
 		className: "relative min-w-0 border-l border-(--dsw-alias-border-l3) pb-6 pl-5 last:pb-0",
-		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: "absolute top-1.5 --left-[3.5px] size-1.5 rounded-full bg-(--dsw-alias-state-business-primary)",
-			"aria-hidden": "true"
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("article", {
-			className: `min-w-0 rounded-xl border bg-(--dsw-alias-bg-layer-1) p-4 ${focused ? "border-(--dsw-alias-state-error-primary)" : "border-(--dsw-alias-border-l3)"}`,
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("article", {
+			className: "min-w-0 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-4",
 			children: [
 				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
 					className: "flex flex-wrap items-center justify-between gap-2 text-xs",
 					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "flex flex-wrap items-center gap-2",
+						className: "relative flex flex-wrap items-center gap-2",
 						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "absolute top-1/2 -left-[17px] size-1.5 -translate-y-1/2 rounded-full bg-(--dsw-alias-state-business-primary)",
+								"aria-hidden": "true"
+							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 								title: event.actor || void 0,
 								className: "whitespace-nowrap font-medium",
@@ -21706,7 +21707,7 @@ function Event$1({ event, focused = false }) {
 					})]
 				})
 			]
-		})]
+		})
 	});
 }
 // src/client/pages/trigger/detail/page.tsx
