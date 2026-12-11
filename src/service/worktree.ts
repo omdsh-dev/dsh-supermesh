@@ -190,7 +190,60 @@ export const worktree = defineService({
         throw new Error('worktree_branch_conflict')
     },
   ),
+  /**
+   * 记录的工作树/分支对不上时，先在旧 checkout 上切到记录的分支。
+   * 复用旧树比新建一棵更安全：既不丢已推/未推的提交，也不会让 .agents/worktrees 越积越多。
+   */
+  adopt: singlet(
+    (_directory, target) => `worktree:adopt:${resolve(target)}`,
+    async (directory: string, target: string, branch: string): Promise<boolean> => {
+      const root = await worktreeRoot(directory)
+      const actual = await realpath(target).catch(() => '')
+      if (!root || !actual || samePath(root, actual) || !isInside(join(root, '.agents', 'worktrees'), actual) || !(await worktreeEntry(root, actual)))
+        return false
+      try {
+        if (await git(actual, ['branch', '--show-current']) !== branch) {
+          if (await refExists(root, branch))
+            await git(actual, ['switch', branch])
+          else
+            await git(actual, ['switch', '-c', branch])
+        }
+        return await git(actual, ['branch', '--show-current']) === branch
+      }
+      catch {
+        return false
+      }
+    },
+  ),
+  /**
+   * 回收一张已结束票的工作树：只承认 .agents/worktrees/ 下、本仓库登记过的路径。
+   * 结单即视为任务完成，删除时不再检查未提交改动或未推送提交；被锁定的工作树仍然不动。
+   */
+  reclaim: singlet(
+    (_directory, target) => `worktree:reclaim:${resolve(target)}`,
+    async (directory: string, target: string): Promise<{ path: string | null, missing: boolean }> => {
+      const root = await worktreeRoot(directory)
+      const actual = resolve(target)
+      const entry = root && !samePath(root, actual) && isInside(join(root, '.agents', 'worktrees'), actual) ? await worktreeEntry(root, actual) : undefined
+      if (!entry || entry.some(field => field === 'locked' || field.startsWith('locked ')))
+        return { path: null, missing: !(await pathExists(actual)) }
+      await git(root, ['worktree', 'remove', '--force', actual]).catch(async () => {
+        await rm(actual, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined)
+      })
+      await git(root, ['worktree', 'prune']).catch(() => undefined)
+      return { path: await pathExists(actual) ? null : actual, missing: false }
+    },
+  ),
 })
+
+async function worktreeRoot(directory: string): Promise<string> {
+  return git(directory, ['rev-parse', '--show-toplevel']).then(value => realpath(value)).catch(() => '')
+}
+
+async function worktreeEntry(root: string, target: string): Promise<string[] | undefined> {
+  const entries = (await git(root, ['worktree', 'list', '--porcelain', '-z'])).split('\0\0').map(entry => entry.split('\0'))
+  return entries.find(fields => fields.some(field => field.startsWith('worktree ') && samePath(field.slice(9), target)))
+}
 
 function createFailure(branch: string, error: unknown, attempts = 1, repoRoot?: string): Error {
   const details = extractErrorDetails(error)

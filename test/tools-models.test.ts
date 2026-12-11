@@ -70,6 +70,34 @@ describe('ticket and worker transactions', () => {
     await expect(models.worker.queue(ticketId, 'p1', 'dsh/中文分支')).rejects.toThrow('分支名只能是 ASCII')
   })
 
+  it('worker queue keeps branch and worktree in the same round', async () => {
+    const first = await models.worker.queue(ticketId, 'p1', 'dsh/first')
+    await models.worker.end(first.id, 'stopped', now)
+    await connection.updateTable('worker').set({ worktree: '/repo/.agents/worktrees/dsh/first' }).where('id', '=', first.id).execute()
+    // 复用同一会话的续派保留原工作树，由派工在旧 checkout 上切分支。
+    const resumed = await models.worker.queue(ticketId, 'p1', 'dsh/second')
+    expect(resumed).toMatchObject({ id: first.id, branch: 'dsh/second', worktree: '/repo/.agents/worktrees/dsh/first' })
+    // 换新记录时换了分支：不得沿用上一轮的工作树。
+    await models.worker.end(first.id, 'stopped', now)
+    const fresh = await models.worker.queue(ticketId, 'p1', 'dsh/third', true)
+    expect(fresh.id).not.toBe(first.id)
+    expect(fresh).toMatchObject({ branch: 'dsh/third', worktree: null })
+    // 换新记录但分支没变：沿用旧工作树，避免同一棵树被重复创建。
+    await models.worker.end(fresh.id, 'stopped', now)
+    await connection.updateTable('worker').set({ worktree: '/repo/.agents/worktrees/dsh/third' }).where('id', '=', fresh.id).execute()
+    const sameBranch = await models.worker.queue(ticketId, 'p1', 'dsh/third', true)
+    expect(sameBranch).toMatchObject({ branch: 'dsh/third', worktree: '/repo/.agents/worktrees/dsh/third' })
+  })
+
+  it('worker current sessions fold every earlier round of a ticket', async () => {
+    const first = await models.worker.queue(ticketId, 'p1')
+    await connection.updateTable('worker').set({ createdAt: '2026-01-01T00:00:00.000Z' }).where('id', '=', first.id).execute()
+    await models.worker.end(first.id, 'stopped', now)
+    const second = await models.worker.queue(ticketId, 'p1', undefined, true)
+    expect(await models.worker.listSessionIds()).toEqual(expect.arrayContaining([first.id, second.id]))
+    expect(await models.worker.listCurrentSessionIds()).toEqual([second.id])
+  })
+
   it('worker session ids keep every dispatched worker instead of a recent page', async () => {
     const workers = Array.from({ length: 150 }, (_, index) => ({
       id: `worker-session-${index}`,

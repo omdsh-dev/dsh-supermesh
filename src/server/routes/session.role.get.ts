@@ -11,7 +11,7 @@ export default defineHandler(async () => {
     orchestratorId(() => storage.getItem<string>('orchestrator.id')),
     db.project.listAll(),
     db.supervisor.listByStatus('active'),
-    db.worker.listSessionIds(),
+    db.worker.listCurrentSessionIds(),
   ])
   const candidates: SessionRoleCandidate[] = [
     ...(mainSessionId ? [{ sessionId: mainSessionId, role: 'main' as const }] : []),

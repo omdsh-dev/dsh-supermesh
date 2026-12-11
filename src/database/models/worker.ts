@@ -107,6 +107,37 @@ export class Worker extends Model<DB, 'worker'> {
     return rows.map(row => row.id)
   }
 
+  /** 每张票只有最新一条 worker 记录是当前执行会话；更早的轮次折叠，不再作为 Worker 展示。 */
+  async listCurrentSessionIds(): Promise<string[]> {
+    const rows = await this.db.selectFrom('worker').select(['id', 'ticketId']).orderBy('createdAt').orderBy('id').execute()
+    const current = new Map<string, string>()
+    for (const row of rows)
+      current.set(row.ticketId, row.id)
+    return [...current.values()]
+  }
+
+  /** 已结束但还记着工作树路径的记录：启动回收只扫这些票，避免每次启动遍历全部历史票。 */
+  async listEndedWorktrees(): Promise<Selectable<DB['worker']>[]> {
+    return this.db
+      .selectFrom('worker')
+      .selectAll()
+      .where('status', '=', 'ended')
+      .where('worktree', 'is not', null)
+      .execute()
+  }
+
+  /** 同一工作树可能被后来的轮次复用：回收前确认没有仍在跑的记录指着它。 */
+  async hasActiveWorktree(path: string, exceptId: string): Promise<boolean> {
+    const row = await this.db
+      .selectFrom('worker')
+      .select('id')
+      .where('worktree', '=', path)
+      .where('id', '!=', exceptId)
+      .where('status', '!=', 'ended')
+      .executeTakeFirst()
+    return Boolean(row)
+  }
+
   async listQueued(): Promise<Selectable<DB['worker']>[]> {
     return this.db.selectFrom('worker').selectAll().where('status', '=', 'queued').orderBy('createdAt').execute()
   }
@@ -140,6 +171,9 @@ export class Worker extends Model<DB, 'worker'> {
         return existing
       const previous = await trx.selectFrom('worker').selectAll().where('ticketId', '=', ticketId).orderBy('createdAt', 'desc').orderBy('id', 'desc').executeTakeFirst()
       const now = new Date().toISOString()
+      // 分支与工作树必须来自同一轮：换了分支还沿用旧 checkout，派工核对不过就会再建一棵树。
+      const nextBranch = branch ?? previous?.branch ?? null
+      const nextWorktree = previous?.branch === nextBranch ? previous?.worktree ?? null : null
       // 票状态是派工的前置条件，而结单可能正好插在上面那次读之后：写入必须带终态守卫，
       // 写不成就整笔回滚，绝不留下一个把已结单的票重新拉起的 worker 行。
       const queued = await trx
@@ -153,11 +187,12 @@ export class Worker extends Model<DB, 'worker'> {
       // 排队就是一次显式重派：上一次准备阶段的失败原因到此为止，失败本身已经另行通知过编排。
       // 起跑前就失败的 worker（如建树失败）其会话已被强制归档，必须新建记录而不是复用已归档的 id。
       if (previous && !fresh && !(previous.endedReason === 'failed' && !previous.startedAt)) {
-        await trx.updateTable('worker').set({ status: 'queued', startedAt: null, endedAt: null, endedReason: null, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null, branch: branch ?? previous.branch }).where('id', '=', previous.id).execute()
+        // 复用同一会话时保留原工作树：派工会先在旧 checkout 上切到新分支，不再另建一棵。
+        await trx.updateTable('worker').set({ status: 'queued', startedAt: null, endedAt: null, endedReason: null, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null, branch: nextBranch }).where('id', '=', previous.id).execute()
         return (await new Worker(trx).findById(previous.id))!
       }
       const id = randomUUID()
-      await trx.insertInto('worker').values({ id, ticketId, status: 'queued', createdAt: now, startedAt: null, endedAt: null, title: ticket.title, endedReason: null, branch: branch ?? previous?.branch ?? null, worktree: previous?.worktree ?? null, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null }).execute()
+      await trx.insertInto('worker').values({ id, ticketId, status: 'queued', createdAt: now, startedAt: null, endedAt: null, title: ticket.title, endedReason: null, branch: nextBranch, worktree: nextWorktree, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null }).execute()
       return (await new Worker(trx).findById(id))!
     })
   }
