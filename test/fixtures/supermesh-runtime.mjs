@@ -59,6 +59,7 @@ const dialect = process.platform === 'win32' ? 'pwsh' : 'bash'
 const worktreeCases = new Set([
   'pluginStartup',
   'workerSkillAccess',
+  'mainReadOnlyTools',
   'workerDispatchWorktree',
   'workerCheckoutMode',
   'workerDispatchFailure',
@@ -1010,7 +1011,12 @@ const cases = {
     await mkdir(probeDirectory, { recursive: true })
     await writeFile(join(probeDirectory, 'probe.txt'), 'supermesh read-only probe\n')
 
-    const created = await runtime.ctx.sessionController.create({ cwd: probeDirectory, agentPreset: 'orchestrator' })
+    const { orchestrator } = await import('@/ai/orchestrator/index.ts')
+    const readOnly = orchestrator.preset.plugins.filter(plugin => plugin.id === 'tool-fs' || plugin.id === 'tool-fs-search')
+    assert.deepEqual(readOnly.map(plugin => plugin.id), ['tool-fs', 'tool-fs-search'], 'the main orchestrator preset must wire the read-only filesystem tools')
+    await runtime.ctx.agentPresets.register({ ...orchestrator.preset, id: 'orchestrator-readonly', plugins: readOnly })
+
+    const created = await runtime.ctx.sessionController.create({ cwd: probeDirectory, agentPreset: 'orchestrator-readonly' })
     const agent = runtime.ctx.agents.get(SessionId(created.sessionId)) ?? null
     assert.equal(agent !== null, true, 'main session must be live before collecting its tools')
 
