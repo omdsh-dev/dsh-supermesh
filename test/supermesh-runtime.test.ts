@@ -138,6 +138,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['workerDirectInput', 'an owner prompt resumes only the original idle worker before report and ask, without another dispatch'],
     ['workerDirectGuards', 'direct prompts respect ticket, project, dependency, archive and execution ownership boundaries'],
     ['roleMarker', 'only the four role sessions receive the bot identity marker'],
+    ['mainReadOnlyTools', 'the main orchestrator session keeps only read/glob/grep and never exposes write, edit, apply_patch, bash, pwsh or run_code'],
     ['sendDelivery', 'running sessions steer at the next step while idle sessions and explicit queues open a new turn'],
     ['inboxPushToggle', 'turning Inbox push off stops only the notice while mail stays readable, and turning it back on pushes exactly one notice'],
     ['trustedHostOrigin', 'authorize delegates Host/Origin trust and owner authentication to connection.admit so configured trustedHosts succeed'],

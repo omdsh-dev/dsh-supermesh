@@ -36,6 +36,18 @@ export const toolFs: PresetPlugin = {
   },
 }
 
+export const toolFsRead: PresetPlugin = {
+  id: 'tool-fs',
+  name: '@deepseek-ai/dsh-tool-fs',
+  config: {
+    read: true,
+    readImage: false,
+    write: false,
+    edit: false,
+    applyPatch: false,
+  },
+}
+
 export const toolFsSearch: PresetPlugin = {
   id: 'tool-fs-search',
   name: '@deepseek-ai/dsh-tool-fs-search',
