@@ -109,6 +109,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['answerResume', 'an answer for an ended but live worker resumes it and reaches its session instead of being dropped'],
     ['sendEndedWorker', 'send resumes an ended worker session instead of being rejected and forcing a full re-dispatch'],
     ['roleMarker', 'only the four role sessions receive the bot identity marker'],
+    ['mainReadOnlyTools', 'the main orchestrator session keeps only read/glob/grep and never exposes write, edit, apply_patch, bash, pwsh or run_code'],
     ['sendDelivery', 'running sessions steer at the next step while idle sessions and explicit queues open a new turn'],
     ['inboxPushToggle', 'turning Inbox push off stops only the notice while mail stays readable, and turning it back on pushes exactly one notice'],
     ['trustedHostOrigin', 'authorize delegates Host/Origin trust and owner authentication to connection.admit so configured trustedHosts succeed'],

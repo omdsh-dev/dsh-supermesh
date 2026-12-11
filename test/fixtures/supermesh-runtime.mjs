@@ -686,6 +686,42 @@ const cases = {
       await stopShell()
     }
   },
+  async mainReadOnlyTools() {
+    const { assembleContextFor } = await import('@deepseek-ai/dsh-agent')
+    const probeDirectory = agentDirectory
+    await mkdir(probeDirectory, { recursive: true })
+    await writeFile(join(probeDirectory, 'probe.txt'), 'supermesh read-only probe\n')
+
+    const created = await runtime.ctx.sessionController.create({ cwd: probeDirectory, agentPreset: 'orchestrator' })
+    const agent = runtime.ctx.agents.get(SessionId(created.sessionId)) ?? null
+    assert.equal(agent !== null, true, 'main session must be live before collecting its tools')
+
+    const prompt = await agent.ctx.systemPrompt.assemble(assembleContextFor(agent))
+    const names = new Set(prompt.tools.map(tool => tool.name))
+    for (const name of ['read', 'glob', 'grep'])
+      assert.equal(names.has(name), true, `main session must expose the read-only ${name} tool`)
+    for (const name of ['write', 'edit', 'apply_patch', 'read_image', 'bash', 'pwsh', 'run_code'])
+      assert.equal(names.has(name), false, `main session must not expose the ${name} tool`)
+
+    const textOf = outcome => outcome.results[0].result.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
+    const callTool = (name, args) => runtime.ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: `call-${name}`, name, arguments: JSON.stringify(args) }],
+      signal: AbortSignal.timeout(15000),
+      agent,
+    })
+
+    const read = await callTool('read', { file_path: join(probeDirectory, 'probe.txt') })
+    assert.equal(read.results[0].result.isError, false, `main session read must succeed: ${JSON.stringify(read.results[0].result)}`)
+    assert.equal(textOf(read).includes('supermesh read-only probe'), true, 'main session read must return the probe content')
+
+    const globbed = await callTool('glob', { pattern: 'probe.txt' })
+    assert.equal(globbed.results[0].result.isError, false, `main session glob must succeed: ${JSON.stringify(globbed.results[0].result)}`)
+    assert.equal(textOf(globbed).includes('probe.txt'), true, 'main session glob must find the probe file')
+
+    const grepped = await callTool('grep', { pattern: 'read-only probe' })
+    assert.equal(grepped.results[0].result.isError, false, `main session grep must succeed: ${JSON.stringify(grepped.results[0].result)}`)
+    assert.equal(textOf(grepped).includes('read-only probe'), true, 'main session grep must match the probe content')
+  },
   async sendDelivery() {
     const p = await project('send-delivery-project')
     const id = await session.create('project', { projectId: p.id })
