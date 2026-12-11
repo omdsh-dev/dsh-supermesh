@@ -375,6 +375,12 @@ function isBotMention(mention: ParsedMention, ctx: FeishuNormalizeContext): bool
   return false
 }
 
+const ALL_MENTION_KEYS = new Set(['@_all', 'all', 'all_members', 'everyone'])
+
+function isAllMention(mention: ParsedMention): boolean {
+  return [mention.key, mention.openId, mention.userId, mention.unionId].some(value => typeof value === 'string' && ALL_MENTION_KEYS.has(value.toLowerCase()))
+}
+
 export function resolveFeishuThreadRefId(scope: ChatScope, chatId: string, rootId: string | undefined, messageId: string): string {
   if (scope === 'direct')
     return `dm:${chatId}`
@@ -437,11 +443,13 @@ export function normalizeFeishuMessage(
   const replyToMessageId = parentId ?? rootId
 
   const directMention = mentions.some(m => isBotMention(m, ctx))
+  const mentionedOthers = mentions.some(m => !isBotMention(m, ctx) && !isAllMention(m))
   const quotedOwnMessage = Boolean(
     ctx.ownMessageIds
     && ((parentId && ctx.ownMessageIds.has(parentId)) || (rootId && ctx.ownMessageIds.has(rootId))),
   )
-  const mentionedBot = directMention || quotedOwnMessage
+  // 引用 bot 只在没有 @ 别人时按对 bot 说话处理；@all 不算点名。
+  const mentionedBot = directMention || (quotedOwnMessage && !mentionedOthers)
 
   const eventIdRaw = typeof header?.event_id === 'string'
     ? header.event_id.trim()
@@ -460,6 +468,7 @@ export function normalizeFeishuMessage(
     ...(isBot ? { isBot: true } : {}),
     ...(isSelf ? { isSelf: true } : {}),
     mentionedBot,
+    ...(mentionedOthers ? { mentionedOthers: true } : {}),
     text: flattened.text,
     ...(flattened.attachments.length > 0 ? { attachments: flattened.attachments } : {}),
     ...(replyToMessageId ? { replyToMessageId } : {}),

@@ -53,6 +53,7 @@ export const orchestrator = definePreset({
     plugins.skillFilesystem,
     plugins.timeContext,
     plugins.toolPresent,
+    plugins.toolSchedule,
     plugins.toolSkill,
     plugins.toolTodo,
     plugins.toolWeb,

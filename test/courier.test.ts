@@ -1,6 +1,6 @@
 import type { ThreadRow, TicketRow } from '@/service/courier.types'
 import { describe, expect, it } from 'vitest'
-import { ChannelError } from '@/channel/_shared/error'
+import { ChannelError, sanitizePlatformText } from '@/channel/_shared/error'
 import { courier } from '@/service/courier'
 
 const at = '2026-01-01T00:00:00.000Z'
@@ -131,5 +131,23 @@ describe('采集失败定位', () => {
   it('可读原因随失败码一起给出，分类码仍在前缀', () => {
     const error = new ChannelError('unknown_repository', undefined, undefined, '话题仓库 owner/renamed 与项目远端地址 https://github.com/owner/old 不一致')
     expect(courier.failure(error, false)).toBe('unknown_repository(话题仓库 owner/renamed 与项目远端地址 https://github.com/owner/old 不一致)')
+  })
+})
+
+describe('平台投递失败保真', () => {
+  it('保留平台码和脱敏原话，分类码单独用于重试判断', () => {
+    const error = new ChannelError('rate_limited', 5, undefined, undefined, { code: '304045', text: '频率限制：单条消息 5 分钟内最多回复 4 条' })
+    expect(courier.failureCode(error)).toBe('rate_limited')
+    expect(courier.failure(error, false)).toBe('rate_limited[304045] 频率限制：单条消息 5 分钟内最多回复 4 条')
+  })
+  it('平台原文落库前脱敏、压平并截断', () => {
+    const sanitized = sanitizePlatformText(`send failed: access_token=abc123\n${'x'.repeat(400)}`)
+    expect(sanitized).toContain('access_token=***')
+    expect(sanitized).not.toContain('\n')
+    expect(sanitized.length).toBeLessThanOrEqual(300)
+  })
+  it('没有平台码时仍保留原始错误文本，不退化成空统称', () => {
+    expect(courier.failureCode(new Error('socket hang up'))).toBe('transport_unknown')
+    expect(courier.failure(new Error('socket hang up'), true)).toBe('transport_unknown(socket hang up)')
   })
 })

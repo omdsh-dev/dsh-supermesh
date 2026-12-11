@@ -42,6 +42,8 @@ export interface ChatInboundMessage {
   isBot?: boolean
   isSelf?: boolean
   mentionedBot: boolean
+  /** 这条消息 @ 了 bot 以外的人（@all 不算）：引用 bot 时用来区分是在对 bot 说话还是在找别人。 */
+  mentionedOthers?: boolean
   text: string
   attachments?: ChatAttachment[]
   replyToMessageId?: string

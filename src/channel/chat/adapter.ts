@@ -1567,7 +1567,9 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     const quotedIds = [message.replyToMessageId, message.parentId].filter((id): id is string => Boolean(id))
     const quotedBot = quotedIds.some(id => ownMessageIds.has(id))
     const quotedAskRef = quotedIds.length > 0 ? await lookupAskMessageRef(quotedIds) : undefined
-    const effectiveMentioned = message.scope === 'direct' || message.mentionedBot || quotedBot || Boolean(quotedAskRef)
+    // 引用 bot 不单独算点名：同时在 @ 别人时，这条消息是在找别人。
+    const quotedBotAddressed = !message.mentionedOthers
+    const effectiveMentioned = message.scope === 'direct' || message.mentionedBot || (quotedBotAddressed && (quotedBot || Boolean(quotedAskRef)))
 
     const resolvedRef = defaultThreadRef(message)
     const threadId = `${driver.id}:${resolvedRef.refId}`
@@ -2073,11 +2075,12 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
           return { ok: false, reason: 'gone' }
         }
 
-        const reason = courier.failure(error, false)
-        if (posting && !['rate_limited', 'forbidden', 'not_found', 'not_logged_in', 'remote_rejected'].includes(reason)) {
-          await courier.stall(row, 'transport_unknown')
+        const code = courier.failureCode(error)
+        const reason = courier.failure(error, true)
+        if (posting && !['rate_limited', 'forbidden', 'not_found', 'not_logged_in', 'remote_rejected'].includes(code)) {
+          await courier.stall(row, reason)
         }
-        else if (!['human_paused', 'channel_disabled', 'not_logged_in', 'retry_pending'].includes(reason)) {
+        else if (!['human_paused', 'channel_disabled', 'not_logged_in', 'retry_pending'].includes(code)) {
           row = (await db.inbox.findById(row.id)) as InboxRow
           const settings = await setting.load()
           const attempts = row.deliveryAttempts + (posting ? 0 : 1)
@@ -2095,7 +2098,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         }
         if (signal?.aborted)
           throw error
-        return { ok: false, reason: posting && reason === 'interrupted' ? 'transport_unknown' : reason }
+        return { ok: false, reason: posting && code === 'interrupted' ? 'transport_unknown' : reason }
       }
     }
 

@@ -2,18 +2,24 @@ import type { MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ReactNode } from 'react'
 import type { EventRecord } from '@/client/pages/trigger/model'
 import { Button, MarkdownText, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import { useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { CompactId } from '@/client/components/compact-id'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { formatTriggerEventRef, KINDS, sourceHref, STATUSES } from '@/client/pages/trigger/model'
 import { formatActorDisplay, sanitizeChatText } from '@/utils/display'
 
-export function Event({ event }: { event: EventRecord }): ReactNode {
+export function Event({ event, focused = false }: { event: EventRecord, focused?: boolean }): ReactNode {
   const ctx = useDshContext()
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   const bodyId = useId()
+  const ref = useRef<HTMLLIElement>(null)
+  // keep:effect 概览点进来的失败投递要在列表里滚到可见位置。
+  useEffect(() => {
+    if (focused)
+      ref.current?.scrollIntoView({ block: 'center' })
+  }, [focused])
   const common = ctx.locale.bind('common')
   const copyLabel = common('copy')
   const copiedLabel = common('copied')
@@ -28,9 +34,9 @@ export function Event({ event }: { event: EventRecord }): ReactNode {
   const refDisplay = event.ref ? formatTriggerEventRef(event.ref, t) : null
   const targets = { main: 'graphOrchestrator', project: 'triggerProjectAgent', supervisor: 'graphSupervisor', worker: 'triggerWorkerAgent', user: 'triggerUser' } as const
   return (
-    <li className="relative min-w-0 border-l border-(--dsw-alias-border-l3) pb-6 pl-5 last:pb-0">
+    <li ref={ref} className="relative min-w-0 border-l border-(--dsw-alias-border-l3) pb-6 pl-5 last:pb-0">
       <span className="absolute top-1.5 --left-[3.5px] size-1.5 rounded-full bg-(--dsw-alias-state-business-primary)" aria-hidden="true" />
-      <article className="min-w-0 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-4">
+      <article className={`min-w-0 rounded-xl border bg-(--dsw-alias-bg-layer-1) p-4 ${focused ? 'border-(--dsw-alias-state-error-primary)' : 'border-(--dsw-alias-border-l3)'}`}>
         <header className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <span title={event.actor || undefined} className="whitespace-nowrap font-medium">{actorLabel}</span>

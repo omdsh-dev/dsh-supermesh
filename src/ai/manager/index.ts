@@ -57,6 +57,7 @@ export const manager = definePreset({
     plugins.toolFsSearch,
     plugins.toolJobs,
     plugins.toolPresent,
+    plugins.toolSchedule,
     plugins.toolPwsh,
     plugins.toolSkill,
     plugins.toolTodo,

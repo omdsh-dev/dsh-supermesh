@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { useActions } from '@/client/hooks/use-store'
 import { ActivityCard } from '@/client/pages/overview/components/activity-card'
 import { AskCard } from '@/client/pages/overview/components/ask-card'
+import { BlockedCard } from '@/client/pages/overview/components/blocked-card'
 import { ChannelCard } from '@/client/pages/overview/components/channel-card'
 import { TaskCard } from '@/client/pages/overview/components/task-card'
 import { TaskViewCard } from '@/client/pages/overview/components/task-view-card'
@@ -18,6 +19,7 @@ export function Overview(): ReactNode {
         </div>
       </div>
       <AskCard />
+      <BlockedCard />
       <TaskViewCard />
     </div>
   )

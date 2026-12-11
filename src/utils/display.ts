@@ -256,3 +256,14 @@ export function formatThreadShortRef(input: {
       return middleEllipsis(target.value, 28)
   }
 }
+
+const CHANNEL_LABELS: Record<string, string> = { qq: 'QQ', feishu: '飞书', wechat: '微信', github: 'GitHub', gitlab: 'GitLab' }
+
+/** 投递目标的会话描述：失败回报、概览和收件箱都用同一句，别让人再从内部 id 反推是哪个群。 */
+export function formatDeliveryTarget(input: { channelId: string, kind: string, refId: string }): string {
+  const channel = CHANNEL_LABELS[input.channelId] ?? input.channelId
+  const scope = input.kind === 'chat'
+    ? (/^(?:c2c|dm):/i.test(input.refId) ? '私聊' : '群聊')
+    : (input.kind === 'pull' ? 'PR' : input.kind)
+  return `${channel} ${scope} ${input.refId}`
+}
