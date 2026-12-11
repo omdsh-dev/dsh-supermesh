@@ -27,18 +27,41 @@ const closed = (ticket: Selectable<DB['ticket']>): boolean => ticket.status === 
 /** 重派复用同一个会话时只发这句：完整派工指令已经在会话里，不要再铺一遍。 */
 const RESUME_NOTE = '恢复继续：会话里已有完整派工指令，不要重做已经做过的步骤。先核对目录、git 历史与渠道的当前事实，再决定下一步；不要重复开 PR 或发布评论。'
 
-/** 票进终态后归档它名下所有已结束的 Worker 会话：已归档跳过，单个失败只告警，不阻断结单。 */
+/**
+ * 票进终态后回收它名下所有已结束的 Worker：会话归档、.agents/worktrees 下的工作树删除，并留下审计日志。
+ * 结单即视为任务完成，删除工作树不再以有没有未提交改动为前提；未结单的票只归档干净的专用会话。
+ */
 const archiveEndedWorkers = singlet(
   (ticketId: string) => `worker:archive:${ticketId}`,
   async (ticketId: string): Promise<void> => {
+    const ticket = await db.ticket.findById(ticketId)
+    if (!ticket)
+      return
+    const finished = closed(ticket)
+    const project = finished ? await db.project.findById(ticket.projectId) : undefined
+    const ctx = getServerContext<Context>(server)
     for (const current of await db.worker.listByTicket(ticketId)) {
       if (current.status !== 'ended' || !current.startedAt)
         continue
-      if (!(await session.isDedicatedWorker(current.id).catch(() => false)))
+      if (!finished && !(await session.isDedicatedWorker(current.id).catch(() => false)))
         continue
-      await archive.session(current.id).catch((error: unknown) => {
-        getServerContext<Context>(server).logger.warn('supermesh: archiving worker %s failed: %s', current.id, error instanceof Error ? error.message : String(error))
+      const archived = await archive.session(current.id, finished ? { force: true } : undefined).catch((error: unknown) => {
+        ctx.logger.warn('supermesh: archiving worker %s failed: %s', current.id, error instanceof Error ? error.message : String(error))
+        return false
       })
+      if (archived)
+        ctx.logger.info('supermesh: reclaimed worker session ticket=%s session=%s at=%s', ticketId, current.id, new Date().toISOString())
+      if (!finished || !project || !current.worktree)
+        continue
+      // 工作树可能被新一轮复用：还有没结束的记录指着它就不能删。
+      if (await db.worker.hasActiveWorktree(current.worktree, current.id))
+        continue
+      const reclaimed = await worktree.reclaim(project.directory, current.worktree).catch(() => null)
+      if (!reclaimed || (!reclaimed.path && !reclaimed.missing))
+        continue
+      await db.worker.update(current.id, { worktree: null })
+      if (reclaimed.path)
+        ctx.logger.info('supermesh: reclaimed worker worktree ticket=%s session=%s path=%s at=%s', ticketId, current.id, reclaimed.path, new Date().toISOString())
     }
   },
 )
@@ -199,11 +222,14 @@ export const worker = defineService({
       let started = false
       let createdSession = false
       try {
-        let directory = worker.worktree && worker.branch ? worker.worktree : null
-        // 记录下来的工作树可能已经被回收（会话归档时会清掉干净的 checkout）：核对不过就当它不存在，
-        // 补建一个新的，而不是让这张票永远卡在同一个失败上。
-        if (directory && worker.branch)
-          await worktree.verify(project.directory, directory, worker.branch).catch(() => { directory = null })
+        const recorded = worker.worktree && worker.branch ? { path: worker.worktree, branch: worker.branch } : null
+        let directory = recorded?.path ?? null
+        // 记录下来的工作树可能已经被回收：核对不过先尝试在旧 checkout 上切到记录的分支，
+        // 复用旧树而不是再建一棵；确实拿不回来才当作不存在。
+        if (recorded && !(await worktree.verify(project.directory, recorded.path, recorded.branch).then(() => true, () => false))
+          && !(await worktree.adopt(project.directory, recorded.path, recorded.branch))) {
+          directory = null
+        }
         // 复用判据必须与 activate 一致：归档后的会话仍有 history，但 resolve 返回 null，
         // 复用它只会在激活时 unknown_session，票就永远卡在 queued。
         const existing = await session.resolve(worker.id).then(Boolean).catch(() => false)
@@ -353,6 +379,7 @@ export const worker = defineService({
         if (await session.lookup(worker.id))
           await session.stop(worker.id)
         await db.worker.end(worker.id, 'stopped', new Date().toISOString())
+        await archiveEndedWorkers(ticket.id)
         continue
       }
       if (ticket.paused)
@@ -416,6 +443,17 @@ export const worker = defineService({
         await db.worker.end(worker.id, 'failed', now)
       }
     }
+    // 历史结单票的遗留工作树：启动补一次回收，规则与结单一致（已合并、已结单、已取消）。
+    const staleTickets = new Set<string>()
+    for (const worker of await db.worker.listEndedWorktrees()) {
+      if (stopped)
+        break
+      const ticket = await db.ticket.findById(worker.ticketId)
+      if (ticket && closed(ticket))
+        staleTickets.add(ticket.id)
+    }
+    for (const ticketId of staleTickets)
+      await archiveEndedWorkers(ticketId)
   }),
   observe: singlet(
     source => `worker:event:${source.id}`,

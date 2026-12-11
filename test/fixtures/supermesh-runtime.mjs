@@ -60,6 +60,8 @@ const worktreeCases = new Set([
   'worktreeTransientLockRetry',
   'worktreeSerializeAndFailureDetails',
   'workerHumanContaminatedSession',
+  'workerRotationReusesWorktree',
+  'workerCompletionReclaims',
 ])
 const skillCases = new Set(['roleSkills'])
 let runtime
@@ -1990,6 +1992,102 @@ const cases = {
     assert.equal(runtime.ctx.workspaceRegistry.archivedSessionIds.includes(thirdWorker.id), true, '干净的 worker 会话结单时照常归档')
     assert.equal(runtime.ctx.workspaceRegistry.archivedSessionIds.includes(oldWorker.id), false, '人类聊过的会话结单时不得被误归档')
     assert.equal(runtime.ctx.workspaceRegistry.archivedSessionIds.includes(freshWorker.id), false, '用户介入中断过的会话结单时不得被误归档')
+  },
+  /**
+   * 轮换只换会话、不换工作树：续派沿用原 checkout，记录的分支被重派参数改写时先在旧 checkout
+   * 上切过去；会话不可复用而换新记录时，新记录也必须指向同一棵工作树，不能越积越多。
+   */
+  async workerRotationReusesWorktree() {
+    const p = await project('rotation-project')
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    await initRepository(p.directory)
+    const ticketId = 'rotation-ticket'
+    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: '轮换复用工作树', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+    const queued = await db.worker.queue(ticketId, p.id, 'dsh/rotation-first')
+    await session.create('worker', { sessionId: queued.id, ticketId, projectId: p.id, directory: p.directory })
+    await workers.reconcile()
+    await settle()
+    const first = await db.worker.findById(queued.id)
+    assert.equal(typeof first.worktree, 'string', '首轮派工必须建出工作树')
+    const managedPrefix = join(p.directory, '.agents', 'worktrees').replace(/\\/g, '/')
+    const managed = async () => (await git('git', ['worktree', 'list', '--porcelain'], { cwd: p.directory })).stdout.replace(/\\/g, '/').split('\n').filter(line => line.startsWith('worktree ') && line.slice(9).startsWith(managedPrefix))
+    assert.equal((await managed()).length, 1, '首轮只应有一个派工工作树')
+
+    // 记录被重派改到新分支、工作树仍是旧 checkout：派工必须在旧树上切分支，不能再建一棵。
+    await db.worker.end(first.id, 'completed', now)
+    const requeued = await db.worker.queue(ticketId, p.id, 'dsh/rotation-second')
+    assert.equal(requeued.id, first.id, '续派必须复用同一条 worker 记录')
+    assert.equal(requeued.worktree, first.worktree, '续派记录必须保留原工作树')
+    await workers.reconcile()
+    await settle()
+    const adopted = await db.worker.findById(first.id)
+    assert.equal(adopted.branch, 'dsh/rotation-second')
+    const current = await git('git', ['branch', '--show-current'], { cwd: adopted.worktree })
+    assert.equal(current.stdout.trim(), 'dsh/rotation-second', '派工必须把旧 checkout 切到记录的分支')
+    assert.equal((await managed()).length, 1, '分支改写不得再建一棵工作树')
+
+    // 会话归档导致轮换：新记录沿用旧分支与旧工作树，仍然只有一棵树。
+    await runtime.ctx.workspaceRegistry.archiveSession(SessionId(adopted.id), { stopActivity: true })
+    await db.worker.requeue(adopted.id)
+    await workers.reconcile()
+    await settle()
+    const all = await db.worker.listByTicket(ticketId)
+    assert.equal(all.length, 2, '会话不可复用时应换新 worker 记录')
+    const replacement = all[1]
+    assert.equal(replacement.worktree, adopted.worktree, '轮换后的新记录必须复用旧工作树')
+    assert.equal(replacement.branch, adopted.branch, '轮换不得把 branch 与 worktree 拆到两轮')
+    assert.equal((await managed()).length, 1, '轮换不得累积孤儿工作树')
+  },
+  /**
+   * 结单即视为任务完成：会话与 .agents/worktrees 下的工作树必须回收，未结单的票不清理；
+   * 进程重启后 recover 也要补收历史结单票遗留的目录。
+   */
+  async workerCompletionReclaims() {
+    const p = await project('reclaim-project')
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    await initRepository(p.directory)
+    const ticketId = 'reclaim-ticket'
+    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: '结单回收', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+    const queued = await db.worker.queue(ticketId, p.id)
+    await session.create('worker', { sessionId: queued.id, ticketId, projectId: p.id, directory: p.directory })
+    await workers.reconcile()
+    await settle()
+    const dispatched = await db.worker.findById(queued.id)
+    assert.equal(typeof dispatched.worktree, 'string', '派工必须建出工作树')
+    const managedPrefix = join(p.directory, '.agents', 'worktrees').replace(/\\/g, '/')
+    const managed = async () => (await git('git', ['worktree', 'list', '--porcelain'], { cwd: p.directory })).stdout.replace(/\\/g, '/').split('\n').filter(line => line.startsWith('worktree ') && line.slice(9).startsWith(managedPrefix))
+
+    // 票还没结单：会话可以按设置归档，但工作树必须留着。
+    await db.worker.end(dispatched.id, 'completed', now)
+    await workers.archiveSessions(ticketId)
+    assert.equal(existsSync(dispatched.worktree), true, '还没结单的票不得回收工作树')
+
+    // 结单后即使 checkout 里有未跟踪目录（IDE 技能缓存等）也必须删掉。
+    await mkdir(join(dispatched.worktree, '.qoder', 'skills'), { recursive: true })
+    await writeFile(join(dispatched.worktree, '.qoder', 'skills', 'cache.json'), '{}')
+    await db.ticket.finish(ticketId, 'done', now, now)
+    await workers.archiveSessions(ticketId)
+    assert.equal(existsSync(dispatched.worktree), false, '结单后必须删掉工作树，不再以工作树是否干净为前提')
+    assert.equal((await db.worker.findById(dispatched.id)).worktree, null, '回收后记录不得再指向已删除的目录')
+    assert.equal(runtime.ctx.workspaceRegistry.archivedSessionIds.includes(dispatched.id), true, '结单后旧会话必须归档')
+    assert.equal((await managed()).length, 0, 'git worktree 里不得留下已回收的登记')
+
+    // 历史孤儿：进程重启后 recover 也要回收已结单票遗留的会话与工作树。
+    const historyTicket = 'reclaim-history-ticket'
+    await db.ticket.create({ id: historyTicket, projectId: p.id, channelId: 'github', title: '历史孤儿', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+    const history = await db.worker.queue(historyTicket, p.id, 'dsh/reclaim-history')
+    await session.create('worker', { sessionId: history.id, ticketId: historyTicket, projectId: p.id, directory: p.directory })
+    await workers.reconcile()
+    await settle()
+    const orphan = await db.worker.findById(history.id)
+    assert.equal(typeof orphan.worktree, 'string', '历史孤儿场景必须先建出工作树')
+    await db.worker.end(orphan.id, 'completed', now)
+    await db.ticket.finish(historyTicket, 'cancelled', now, now)
+    await runtime.close()
+    runtime = await start()
+    await workers.recover()
+    await waitFor(async () => !existsSync(orphan.worktree) && (await db.worker.findById(orphan.id)).worktree === null)
+    assert.equal(runtime.ctx.workspaceRegistry.archivedSessionIds.includes(orphan.id), true, '重启回收历史结单票遗留的会话')
   },
 }
 

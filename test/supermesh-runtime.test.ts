@@ -104,6 +104,8 @@ describe('supermesh services composed with the installed official runtime', () =
     ['worktreeTransientLockRetry', 'a transient ref lock cleans up stale lock and worktree leftovers and succeeds on retry with the original branch'],
     ['worktreeSerializeAndFailureDetails', 'concurrent worktree creations serialize per repository and exhausted lock retries preserve full argv and stderr'],
     ['workerHumanContaminatedSession', 'a worker session touched by human prompts or cancellation is never hijacked on redispatch and rotates to a fresh worker session'],
+    ['workerRotationReusesWorktree', 'a rotated worker reuses its existing checkout and switches its branch instead of stacking another worktree'],
+    ['workerCompletionReclaims', 'a finished ticket reclaims its worker sessions and managed worktrees, while an open ticket keeps them'],
     ['workerInjectedContextStaysDedicated', 'injected user-role context without an rpc id does not mark a clean worker session as human-used'],
     ['answerRelay', 'an answer for an archived worker is relayed to the project orchestrator with the reason and never replayed'],
     ['answerResume', 'an answer for an ended but live worker resumes it and reaches its session instead of being dropped'],
