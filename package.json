@@ -157,6 +157,7 @@
     "@deepseek-ai/dsh-shell-env": "catalog:dsh",
     "@deepseek-ai/dsh-skill-filesystem": "catalog:dsh",
     "@deepseek-ai/dsh-tool-registry-ptc": "catalog:dsh",
+    "@deepseek-ai/dsh-tool-schedule": "catalog:dsh",
     "@deepseek-ai/dsh-tools": "catalog:dsh",
     "@deepseek-ai/dsh-user-approval": "catalog:dsh",
     "@deepseek-ai/dsh-util-values": "catalog:dsh",

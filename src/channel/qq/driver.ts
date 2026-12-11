@@ -22,6 +22,7 @@ import {
   QQBot,
   quoteRef,
 } from '@tencent-connect/qqbot-nodejs'
+import { ChannelError, sanitizePlatformText } from '@/channel/_shared/error'
 import {
   buildQqApprovalKeyboard,
   formatQqApprovalFallbackText,
@@ -117,13 +118,15 @@ function getBotForSend(credentials: ChatCredentials): QQBot {
 }
 
 export function isQqGoneError(error: unknown): boolean {
-  if (error instanceof ApiError) {
-    if (error.httpStatus === 404)
+  // 投递层会把 ApiError 包装成 ChannelError 保留平台明细，判断 gone 要看原始错误。
+  const target = error instanceof ChannelError && error.cause !== undefined ? error.cause : error
+  if (target instanceof ApiError) {
+    if (target.httpStatus === 404)
       return true
-    if (error.bizCode !== undefined && QQ_GONE_CODES.has(error.bizCode))
+    if (target.bizCode !== undefined && QQ_GONE_CODES.has(target.bizCode))
       return true
   }
-  const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase()
+  const message = target instanceof Error ? target.message.toLowerCase() : String(target).toLowerCase()
   return message.includes('robot not in group')
     || message.includes('not in group')
     || message.includes('机器人不在群')
@@ -201,7 +204,7 @@ function toSdkReplyTarget(resolved: ReturnType<typeof resolveReplyTarget>): {
   }
 }
 
-async function sendWithBot(
+async function sendWithBotInner(
   bot: QQBot,
   appId: string,
   request: ChatOutboundRequest,
@@ -269,6 +272,40 @@ async function sendWithBot(
   })
   recordOutboundMessage(response, appId, content)
   return { remoteId: response.id }
+}
+
+/** 平台拒绝要保留原码和原话：分类只决定重试策略，具体原因留给收件箱和概览页。 */
+function qqSendFailure(error: ApiError): ChannelError {
+  const status = error.httpStatus
+  const code = status === 401
+    ? 'not_logged_in'
+    : status === 429
+      ? 'rate_limited'
+      : status === 403
+        ? 'forbidden'
+        : status === 404
+          ? 'not_found'
+          : typeof status === 'number' && status >= 400 && status < 500
+            ? 'remote_rejected'
+            : 'transport_unknown'
+  const bizCode = error.bizCode !== undefined && error.bizCode !== null ? String(error.bizCode) : undefined
+  const platformCode = bizCode ?? (typeof status === 'number' && status > 0 ? `http_${status}` : undefined)
+  const text = error.message ? sanitizePlatformText(error.message) : undefined
+  return new ChannelError(code, undefined, undefined, undefined, {
+    ...(platformCode ? { code: platformCode } : {}),
+    ...(text ? { text } : {}),
+  }, error)
+}
+
+async function sendWithBot(bot: QQBot, appId: string, request: ChatOutboundRequest, signal?: AbortSignal): Promise<ChatOutboundResult> {
+  try {
+    return await sendWithBotInner(bot, appId, request, signal)
+  }
+  catch (error) {
+    if (error instanceof ApiError)
+      throw qqSendFailure(error)
+    throw error
+  }
 }
 
 function readReadyBotName(data: unknown): string | undefined {

@@ -1,4 +1,4 @@
-import { A as addressedToBot, B as cursorAt, C as isConfiguredAdministrator, D as courier, E as resolveChatTriggerAuthority, F as defineService, G as number, H as escapeRegex, I as singlet, J as timestamp, K as record, L as db, M as ticketAuthorizationRequired, N as roleModel, O as chat, P as setting, R as DSH_PLUGIN_HOME, S as inbox, T as registerMissingThreads, U as identity, V as digest, W as now, Y as ChannelError, _ as worktree, a as resolveEffectiveTicketPolicy, b as channelProxyEnvironment, c as extractChatScopeAndId, d as closeThread, f as recordThread, g as project, h as server, i as registerTicketApproval, j as ticketAllowed, k as channel, l as answerLines, m as archive, n as hasTicketApprovalGrant, o as isChatChannelId, p as worker$1, q as text, r as normalizeAndValidateTicketApproval, s as listChatChannelIds, t as consumeTicketApprovalGrant, u as bindThreads, v as devops, w as latestTriggerStrength, x as session, y as shell, z as array } from "./adapter-DfkfKlmf.js";
+import { A as addressedToBot, B as cursorAt, C as isConfiguredAdministrator, D as courier, E as resolveChatTriggerAuthority, F as defineService, G as number, H as escapeRegex, I as singlet, J as timestamp, K as record, L as db, M as ticketAuthorizationRequired, N as roleModel, O as chat, P as setting, R as DSH_PLUGIN_HOME, S as inbox, T as registerMissingThreads, U as identity, V as digest, W as now, Y as ChannelError, _ as worktree, a as resolveEffectiveTicketPolicy, b as channelProxyEnvironment, c as extractChatScopeAndId, d as closeThread, f as recordThread, g as project, h as server, i as registerTicketApproval, j as ticketAllowed, k as channel, l as answerLines, m as archive, n as hasTicketApprovalGrant, o as isChatChannelId, p as worker$1, q as text, r as normalizeAndValidateTicketApproval, s as listChatChannelIds, t as consumeTicketApprovalGrant, u as bindThreads, v as devops, w as latestTriggerStrength, x as session, y as shell, z as array } from "./adapter-BJps86gu.js";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -129,6 +129,10 @@ const toolJobs = {
 const skillFilesystem = {
 	id: "skill-filesystem",
 	name: "@deepseek-ai/dsh-skill-filesystem"
+};
+const toolSchedule = {
+	id: "tool-schedule",
+	name: "@deepseek-ai/dsh-tool-schedule"
 };
 const toolSkill = {
 	id: "tool-skill",
@@ -2915,6 +2919,7 @@ const manager = definePreset({
 		toolFsSearch,
 		toolJobs,
 		toolPresent,
+		toolSchedule,
 		toolPwsh,
 		toolSkill,
 		toolTodo,
@@ -3997,6 +4002,7 @@ const orchestrator = definePreset({
 		skillFilesystem,
 		timeContext,
 		toolPresent,
+		toolSchedule,
 		toolSkill,
 		toolTodo,
 		toolWeb

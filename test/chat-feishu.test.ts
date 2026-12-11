@@ -403,6 +403,53 @@ describe('feishu rich post flattening and inbound message normalization', () => 
       text: '同意',
     })
 
+    const quoteBotWhileAtOther = normalizeFeishuMessage(
+      {
+        event: {
+          sender: { sender_id: { open_id: 'ou_user_3' }, sender_type: 'user', name: '王五' },
+          message: {
+            message_id: 'om_grp_reply_at',
+            root_id: 'om_thread_root',
+            parent_id: 'om_bot_ask_99',
+            chat_id: 'oc_grp_1',
+            chat_type: 'group',
+            message_type: 'text',
+            create_time: '1764849660000',
+            mentions: [{ key: '@_user_2', id: { open_id: 'ou_other' }, name: '李四' }],
+            content: JSON.stringify({ text: '同意 @_user_2' }),
+          },
+        },
+      },
+      { botOpenId: 'ou_bot_main', ownMessageIds: ownIds },
+    )
+    expect(quoteBotWhileAtOther).toMatchObject({
+      mentionedBot: false,
+      mentionedOthers: true,
+      text: '同意 @李四',
+    })
+
+    const atAllOnly = normalizeFeishuMessage(
+      {
+        event: {
+          sender: { sender_id: { open_id: 'ou_user_5' }, sender_type: 'user', name: '赵六' },
+          message: {
+            message_id: 'om_grp_at_all',
+            chat_id: 'oc_grp_1',
+            chat_type: 'group',
+            message_type: 'text',
+            create_time: '1764849665000',
+            mentions: [{ key: '@_all' }],
+            content: JSON.stringify({ text: '@_all 今晚谁值班' }),
+          },
+        },
+      },
+      { botOpenId: 'ou_bot_main' },
+    )
+    expect(atAllOnly).toMatchObject({
+      mentionedBot: false,
+      text: '@all 今晚谁值班',
+    })
+
     const imageOnly = normalizeFeishuMessage({
       event: {
         sender: { sender_id: { open_id: 'ou_user_4' }, sender_type: 'user' },

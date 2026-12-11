@@ -17,6 +17,7 @@ export function TriggerDetail(): ReactNode {
   const { t } = useTranslation()
   const { go, openTicket } = useActions()
   const id = useStore(state => state.trigger.selectedId)
+  const focusTriggerId = useStore(state => state.trigger.focusTriggerId)
   const project = useQuery({
     queryKey: keys.project,
     queryFn: () => getApiSupermeshProject(),
@@ -117,7 +118,7 @@ export function TriggerDetail(): ReactNode {
               {t('triggerNewestFirst')}
             </span>
           </div>
-          <ol className="m-0 list-none p-0 pl-1.5">{events.map(event => <Event key={event.id} event={event} />)}</ol>
+          <ol className="m-0 list-none p-0 pl-1.5">{events.map(event => <Event key={event.id} event={event} focused={event.id === focusTriggerId} />)}</ol>
         </div>
         <aside className="flex min-w-0 flex-col gap-4 self-start @min-[780px]:sticky @min-[780px]:top-4">
           <section className="rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-4">

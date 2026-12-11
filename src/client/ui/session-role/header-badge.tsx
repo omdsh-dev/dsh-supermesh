@@ -18,7 +18,8 @@ export function SessionRoleHeaderBadge({ sessionId, useSessions }: Pick<PropsRun
   const sessionPreset = useSessions(snapshot => presetOf(snapshot.byId[sessionId]))
   const { data } = useQuery({ queryKey: keys.sessionRole, queryFn: () => getApiSupermeshSessionRole() })
   const role = resolveSessionRole(sessionId, data?.sessions, sessionPreset)
-  if (!role)
+  // 编排会话（主编排 / 项目编排 / 协调）的身份由标题表达，执行会话才保留角色 chip。
+  if (role !== 'worker')
     return null
   const copy = sessionRoleCopy(role)
   return (

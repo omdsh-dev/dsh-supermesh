@@ -2,12 +2,12 @@ import type { SegmentedTab } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ReactNode } from 'react'
 import type { ChatRoomDetailData } from '@/client/pages/chat/model'
 import type { ChatDetailSubTab } from '@/client/store'
-import { Button, SegmentedTabs, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, SegmentedTabs, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useId } from 'react'
 import { CompactId } from '@/client/components/compact-id'
 import { ArrowLeftIcon, FeishuIcon, QQIcon } from '@/client/components/icons'
 import { useTranslation } from '@/client/hooks/use-translation'
-import { formatChatRoomTitle, formatShortTime, phaseMeta } from '@/client/pages/chat/model'
+import { formatChatRoomTitle, formatShortTime } from '@/client/pages/chat/model'
 
 export function RoomHeader({
   detail,
@@ -33,7 +33,6 @@ export function RoomHeader({
   const { room, policy } = detail
   const Icon = room.channelId === 'feishu' ? FeishuIcon : QQIcon
   const roomTitle = formatChatRoomTitle(room, t)
-  const phase = phaseMeta(room.live.phase, room.live.bufferedCount, t)
   const canObserve = room.scope === 'group' && room.live.bufferedCount > 0 && !observing && room.live.phase !== 'evaluating'
 
   const subTabs: [SegmentedTab<ChatDetailSubTab>, ...SegmentedTab<ChatDetailSubTab>[]] = [
@@ -60,14 +59,6 @@ export function RoomHeader({
               {roomTitle.text}
             </h3>
             <Tag tone="quiet">{room.scope === 'direct' ? t('chatRoomScopeDirect') : t('chatRoomScopeGroup')}</Tag>
-            {room.scope === 'group' && (
-              <Tag tone={phase.tone}>
-                <span className="inline-flex items-center gap-1">
-                  <StateDot state={phase.dot} size={phase.dot === 'ongoing' ? 10 : 6} />
-                  <span className="tabular-nums">{phase.label}</span>
-                </span>
-              </Tag>
-            )}
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">
             <CompactId value={room.chatId} head={8} tail={7} copyable />

@@ -17,11 +17,12 @@ import type {
   TriggerTarget,
 } from '@/service/courier.types'
 import { channelTriggerRejection, channelTriggerStrength } from '@/channel/_shared/admission'
-import { ChannelError } from '@/channel/_shared/error'
+import { ChannelError, sanitizePlatformText } from '@/channel/_shared/error'
 import { digest, identity, now, timestamp } from '@/channel/_shared/primitives'
 import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
 import { setting } from '@/service/setting'
+import { formatDeliveryTarget } from '@/utils/display'
 import { defineService } from '@/utils/service'
 
 /** 没有活票的话题，最后一次活动超过这个时长就不再轮询（官方 POLL_HORIZON_MS）。 */
@@ -304,11 +305,12 @@ export const courier = defineService({
         return { ok: true, remoteId: result.remoteId }
       }
       catch (error) {
+        const code = courier.failureCode(error)
         const reason = courier.failure(error, port.detail)
-        if (posting && !['rate_limited', 'forbidden', 'not_found', 'not_logged_in', 'remote_rejected'].includes(reason)) {
-          await courier.stall(row, 'transport_unknown')
+        if (posting && !['rate_limited', 'forbidden', 'not_found', 'not_logged_in', 'remote_rejected'].includes(code)) {
+          await courier.stall(row, reason)
         }
-        else if (!['human_paused', 'project_disabled', 'channel_disabled', 'retry_pending', ...port.skipReasons].includes(reason)) {
+        else if (!['human_paused', 'project_disabled', 'channel_disabled', 'retry_pending', ...port.skipReasons].includes(code)) {
           row = (await db.inbox.findById(row.id))!
           const settings = await setting.load()
           const attempts = row.deliveryAttempts + (posting ? 0 : 1)
@@ -326,7 +328,7 @@ export const courier = defineService({
         }
         if (signal?.aborted)
           throw error
-        return { ok: false, reason: posting && reason === 'interrupted' ? 'transport_unknown' : reason }
+        return { ok: false, reason: posting && code === 'interrupted' ? 'transport_unknown' : reason }
       }
     }
     return singlet.immediate(`${port.channel}:exclusive:publish:${inboxId}`, async () => {
@@ -374,6 +376,7 @@ export const courier = defineService({
     await db.inbox.markStalled(row.id, reason)
     if (row.type !== 'user')
       return
+    const target = await deliveryTargetSuffix(row)
     await db.inbox.enqueue({
       id: `supermesh:reply-failed:${row.id}`,
       type: row.projectId ? 'project' : 'main',
@@ -385,7 +388,7 @@ export const courier = defineService({
       threadId: row.threadId,
       triggerId: row.triggerId,
       title: '回复没有送达',
-      message: `这条回复没能发到渠道（${reason}）：${row.message}`,
+      message: `这条回复没能发到渠道（${reason}）：${row.message}${target}`,
     }).catch(() => undefined)
   },
   async flush<Resource>(port: DeliveryPort<Resource>, signal?: AbortSignal): Promise<({ id: string } & DeliveryResult)[]> {
@@ -496,11 +499,19 @@ export const courier = defineService({
     const times = [updatedAt ?? '', ...tickets.map(ticket => ticket?.endedAt ?? '')].map(value => Date.parse(value)).filter(Number.isFinite)
     return times.length > 0 && at - Math.max(...times) < POLL_HORIZON_MS
   },
+  /** 失败分类码：重试、跳过和终态判断只看它；给人看的原因由 failure() 拼出平台明细。 */
+  failureCode(error: unknown): string {
+    if (error instanceof ChannelError)
+      return error.code
+    if (error instanceof Error)
+      return error.name === 'AbortError' ? 'interrupted' : 'transport_unknown'
+    return 'transport_unknown'
+  },
   failure(error: unknown, detail: boolean): string {
     if (error instanceof ChannelError)
-      return error.hint ? `${error.code}(${error.hint})` : error.code
+      return formatChannelFailure(error)
     if (error instanceof Error)
-      return error.name === 'AbortError' ? 'interrupted' : detail ? `transport_unknown(${error.message.slice(0, 120)})` : 'transport_unknown'
+      return error.name === 'AbortError' ? 'interrupted' : detail ? `transport_unknown(${sanitizePlatformText(error.message)})` : 'transport_unknown'
     return 'transport_unknown'
   },
   /** 采集失败要能定位到步骤或接口：错误自带位置优先，其次用调用方给的步骤名。 */
@@ -514,6 +525,21 @@ export const courier = defineService({
     return Math.max(error instanceof ChannelError ? error.retryAfterSeconds ?? 0 : 0, Math.min(ceiling, 2 ** Math.max(1, attempts)))
   },
 })
+
+/** 一条对外回复的失败原因：分类码在前，平台码和脱敏后的原话在后，能直接看出是窗口过期、权限还是网络。 */
+function formatChannelFailure(error: ChannelError): string {
+  const head = error.hint ? `${error.code}(${error.hint})` : error.code
+  const codes = error.platform?.code ? `[${error.platform.code}]` : ''
+  return error.platform?.text ? `${head}${codes} ${error.platform.text}` : `${head}${codes}`
+}
+
+/** 失败回报里点名目标会话：人不用再翻宿主日志才知道是哪个群。 */
+async function deliveryTargetSuffix(row: InboxRow): Promise<string> {
+  const thread = row.threadId
+    ? await db.thread.findById(row.threadId)
+    : (row.triggerId ? await db.trigger.findById(row.triggerId).then(trigger => trigger ? db.thread.findById(trigger.threadId) : undefined) : undefined)
+  return thread ? `\n目标会话：${formatDeliveryTarget(thread)}` : ''
+}
 
 /** 话题仓库对不上任何项目时把两边地址写进失败原因，否则回复只会停在 unknown_repository，看不出差在哪。 */
 async function projectFor<Resource>(port: DeliveryPort<Resource>, thread: ThreadRow, target: Resource): Promise<{ id: string }> {

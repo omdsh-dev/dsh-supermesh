@@ -31,18 +31,52 @@ import { promisify, stripVTControlCharacters } from "node:util";
 import { createRouteDispatcher, proxyEnvironmentForChild } from "@deepseek-ai/dsh-http-proxy";
 import { fetch as fetch$1 } from "undici";
 // src/channel/_shared/error.ts
+const MAX_PLATFORM_TEXT = 300;
+const SECRET_PARAM_RE = /\b(access_token|accessToken|token|secret|app_secret|appSecret|authorization)=([^&\s]+)/gi;
+/** 去掉终端转义序列与控制字符；换行压成空格，其余空白随后统一收敛。 */
+function stripAnsiAndControls(value) {
+	let output = "";
+	let index = 0;
+	while (index < value.length) {
+		const code = value.charCodeAt(index);
+		if (code === 27) {
+			index += 1;
+			if (value[index] === "[") {
+				index += 1;
+				while (index < value.length) {
+					const next = value.charCodeAt(index);
+					index += 1;
+					if (next >= 64 && next <= 126) break;
+				}
+			}
+			continue;
+		}
+		if (code === 9 || code === 10 || code === 13) output += " ";
+		else if (code >= 32 && code !== 127) output += value[index];
+		index += 1;
+	}
+	return output;
+}
+/** 平台原文要落库、进面板：去掉控制字符与凭据类参数，压平空白并截断，不能把整段响应塞进原因。 */
+function sanitizePlatformText(value) {
+	return stripAnsiAndControls(value).replace(SECRET_PARAM_RE, "$1=***").replace(/\s+/g, " ").trim().slice(0, MAX_PLATFORM_TEXT);
+}
 var ChannelError = class extends Error {
 	code;
 	retryAfterSeconds;
 	hint;
 	location;
+	platform;
+	cause;
 	/** hint 是给人看的补充说明，不参与失败分类，只随原因码一起显示。 */
-	constructor(code, retryAfterSeconds, location, hint) {
+	constructor(code, retryAfterSeconds, location, hint, platform, cause) {
 		super(code);
 		this.code = code;
 		this.retryAfterSeconds = retryAfterSeconds;
 		this.hint = hint;
 		this.location = location;
+		this.platform = platform;
+		if (cause !== void 0) this.cause = cause;
 	}
 };
 // src/channel/_shared/primitives.ts
@@ -3556,7 +3590,7 @@ function toIsoTimestamp(raw) {
 	}
 	return (/* @__PURE__ */ new Date()).toISOString();
 }
-function isBotMention(mention, ctx) {
+function isBotMention$1(mention, ctx) {
 	if (ctx.botOpenId) {
 		if (mention.openId === ctx.botOpenId || mention.unionId === ctx.botOpenId || mention.userId === ctx.botOpenId) return true;
 	}
@@ -3564,6 +3598,20 @@ function isBotMention(mention, ctx) {
 		if (mention.openId === ctx.botAppId || mention.userId === ctx.botAppId) return true;
 	}
 	return false;
+}
+const ALL_MENTION_KEYS = /* @__PURE__ */ new Set([
+	"@_all",
+	"all",
+	"all_members",
+	"everyone"
+]);
+function isAllMention$1(mention) {
+	return [
+		mention.key,
+		mention.openId,
+		mention.userId,
+		mention.unionId
+	].some((value) => typeof value === "string" && ALL_MENTION_KEYS.has(value.toLowerCase()));
 }
 function resolveFeishuThreadRefId(scope, chatId, rootId, messageId) {
 	if (scope === "direct") return `dm:${chatId}`;
@@ -3600,9 +3648,10 @@ function normalizeFeishuMessage(event, ctx = {}) {
 	const parentId = typeof message.parent_id === "string" && message.parent_id.trim() ? message.parent_id.trim() : void 0;
 	const rootId = typeof message.root_id === "string" && message.root_id.trim() ? message.root_id.trim() : void 0;
 	const replyToMessageId = parentId ?? rootId;
-	const directMention = mentions.some((m) => isBotMention(m, ctx));
+	const directMention = mentions.some((m) => isBotMention$1(m, ctx));
+	const mentionedOthers = mentions.some((m) => !isBotMention$1(m, ctx) && !isAllMention$1(m));
 	const quotedOwnMessage = Boolean(ctx.ownMessageIds && (parentId && ctx.ownMessageIds.has(parentId) || rootId && ctx.ownMessageIds.has(rootId)));
-	const mentionedBot = directMention || quotedOwnMessage;
+	const mentionedBot = directMention || quotedOwnMessage && !mentionedOthers;
 	const eventIdRaw = typeof header?.event_id === "string" ? header.event_id.trim() : typeof event.event_id === "string" ? event.event_id.trim() : "";
 	const refId = resolveFeishuThreadRefId(scope, chatId, rootId, messageId);
 	const createdAt = toIsoTimestamp(message.create_time ?? header?.create_time ?? event.create_time);
@@ -3616,6 +3665,7 @@ function normalizeFeishuMessage(event, ctx = {}) {
 		...isBot ? { isBot: true } : {},
 		...isSelf ? { isSelf: true } : {},
 		mentionedBot,
+		...mentionedOthers ? { mentionedOthers: true } : {},
 		text: flattened.text,
 		...flattened.attachments.length > 0 ? { attachments: flattened.attachments } : {},
 		...replyToMessageId ? { replyToMessageId } : {},
@@ -4343,6 +4393,17 @@ function parseThreadTarget(input) {
 		value: rawRef || input.threadId?.trim() || ""
 	};
 }
+const CHANNEL_LABELS$1 = {
+	qq: "QQ",
+	feishu: "飞书",
+	wechat: "微信",
+	github: "GitHub",
+	gitlab: "GitLab"
+};
+/** 投递目标的会话描述：失败回报、概览和收件箱都用同一句，别让人再从内部 id 反推是哪个群。 */
+function formatDeliveryTarget(input) {
+	return `${CHANNEL_LABELS$1[input.channelId] ?? input.channelId} ${input.kind === "chat" ? /^(?:c2c|dm):/i.test(input.refId) ? "私聊" : "群聊" : input.kind === "pull" ? "PR" : input.kind} ${input.refId}`;
+}
 // src/channel/qq/normalize.ts
 function nonEmpty$1(value) {
 	if (typeof value !== "string") return void 0;
@@ -4366,6 +4427,24 @@ function hasBotMentionInText(content, botAppId) {
 	if (!content || !botAppId) return false;
 	const escaped = botAppId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 	return new RegExp(`<@!?${escaped}>`).test(content);
+}
+const ALL_MENTION_IDS = /* @__PURE__ */ new Set([
+	"all",
+	"all_members",
+	"everyone"
+]);
+function isAllMention(mention) {
+	return [
+		mention.id,
+		mention.user_openid,
+		mention.member_openid
+	].some((value) => typeof value === "string" && ALL_MENTION_IDS.has(value.toLowerCase()));
+}
+/** 只有明确指向 bot 的 @ 才算点名：is_you 是平台确认，其余按 botAppId 比对，确认不了就返回 false。 */
+function isBotMention(mention, botAppId) {
+	if (mention.is_you === true) return true;
+	if (!botAppId) return false;
+	return mention.id === botAppId || mention.user_openid === botAppId || mention.member_openid === botAppId;
 }
 function formatQuoteBlock$1(quoteText) {
 	const lines = quoteText.split(/\r?\n/).map((line) => line.trimEnd());
@@ -4439,14 +4518,10 @@ function normalizeQqMessage(mCtx, opts) {
 	const ownIds = opts?.ownMessageIds;
 	const quotedOwnMessage = Boolean(quote.quotedBotEntry || ownIds && quote.replyToMessageId && ownIds.has(quote.replyToMessageId) || ownIds && quote.refKey && ownIds.has(quote.refKey));
 	const mentions = Array.isArray(msg.mentions) ? msg.mentions : Array.isArray(rawRecord?.mentions) ? rawRecord.mentions : [];
-	const mentionedInArray = mentions.some((m) => {
-		if (!m) return false;
-		if (m.is_you === true) return true;
-		if (botAppId) return m.id === botAppId || m.user_openid === botAppId || m.member_openid === botAppId;
-		return m.bot === true;
-	});
+	const mentionedBotInArray = mentions.some((m) => Boolean(m) && isBotMention(m, botAppId));
+	const mentionedOthers = mentions.some((m) => Boolean(m) && !isBotMention(m, botAppId) && !isAllMention(m));
 	const rawTextContent = typeof rawRecord?.content === "string" ? rawRecord.content : void 0;
-	const mentionedBot = scope === "direct" || eventType === "GROUP_AT_MESSAGE_CREATE" || eventType === "AT_MESSAGE_CREATE" || mCtx.state?.mention?.wasMentioned === true || mentionedInArray || hasBotMentionInText(msg.content, botAppId) || hasBotMentionInText(rawTextContent, botAppId) || quotedOwnMessage;
+	const mentionedBot = scope === "direct" || mentionedBotInArray || hasBotMentionInText(msg.content, botAppId) || hasBotMentionInText(rawTextContent, botAppId) || quotedOwnMessage && !mentionedOthers;
 	const botMentionIds = [botAppId, ...mentions.filter((m) => m && (m.is_you === true || m.bot === true)).flatMap((m) => [
 		m.id,
 		m.user_openid,
@@ -4467,6 +4542,7 @@ function normalizeQqMessage(mCtx, opts) {
 		senderName,
 		isBot,
 		mentionedBot,
+		...mentionedOthers ? { mentionedOthers: true } : {},
 		text,
 		...attachments.length > 0 ? { attachments } : {},
 		...quote.replyToMessageId ? { replyToMessageId: quote.replyToMessageId } : {},
@@ -4741,11 +4817,12 @@ function getBotForSend(credentials) {
 	return createBotInstance(credentials);
 }
 function isQqGoneError(error) {
-	if (error instanceof ApiError) {
-		if (error.httpStatus === 404) return true;
-		if (error.bizCode !== void 0 && QQ_GONE_CODES.has(error.bizCode)) return true;
+	const target = error instanceof ChannelError && error.cause !== void 0 ? error.cause : error;
+	if (target instanceof ApiError) {
+		if (target.httpStatus === 404) return true;
+		if (target.bizCode !== void 0 && QQ_GONE_CODES.has(target.bizCode)) return true;
 	}
-	const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+	const message = target instanceof Error ? target.message.toLowerCase() : String(target).toLowerCase();
 	return message.includes("robot not in group") || message.includes("not in group") || message.includes("机器人不在群") || message.includes("群不存在");
 }
 function shouldFallbackApprovalToText(error) {
@@ -4795,7 +4872,7 @@ function toSdkReplyTarget(resolved) {
 		targetId: resolved.targetId
 	} };
 }
-async function sendWithBot(bot, appId, request, signal) {
+async function sendWithBotInner(bot, appId, request, signal) {
 	signal?.throwIfAborted();
 	const qqScope = request.scope === "direct" ? "c2c" : "group";
 	const resolved = resolveReplyTarget({
@@ -4852,6 +4929,25 @@ async function sendWithBot(bot, appId, request, signal) {
 	});
 	recordOutboundMessage(response, appId, content);
 	return { remoteId: response.id };
+}
+/** 平台拒绝要保留原码和原话：分类只决定重试策略，具体原因留给收件箱和概览页。 */
+function qqSendFailure(error) {
+	const status = error.httpStatus;
+	const code = status === 401 ? "not_logged_in" : status === 429 ? "rate_limited" : status === 403 ? "forbidden" : status === 404 ? "not_found" : typeof status === "number" && status >= 400 && status < 500 ? "remote_rejected" : "transport_unknown";
+	const platformCode = (error.bizCode !== void 0 && error.bizCode !== null ? String(error.bizCode) : void 0) ?? (typeof status === "number" && status > 0 ? `http_${status}` : void 0);
+	const text = error.message ? sanitizePlatformText(error.message) : void 0;
+	return new ChannelError(code, void 0, void 0, void 0, {
+		...platformCode ? { code: platformCode } : {},
+		...text ? { text } : {}
+	}, error);
+}
+async function sendWithBot(bot, appId, request, signal) {
+	try {
+		return await sendWithBotInner(bot, appId, request, signal);
+	} catch (error) {
+		if (error instanceof ApiError) throw qqSendFailure(error);
+		throw error;
+	}
 }
 function readReadyBotName(data) {
 	if (!data || typeof data !== "object") return void 0;
@@ -8000,6 +8096,7 @@ const courier = defineService({
 					remoteId: result.remoteId
 				};
 			} catch (error) {
+				const code = courier.failureCode(error);
 				const reason = courier.failure(error, port.detail);
 				if (posting && ![
 					"rate_limited",
@@ -8007,14 +8104,14 @@ const courier = defineService({
 					"not_found",
 					"not_logged_in",
 					"remote_rejected"
-				].includes(reason)) await courier.stall(row, "transport_unknown");
+				].includes(code)) await courier.stall(row, reason);
 				else if (![
 					"human_paused",
 					"project_disabled",
 					"channel_disabled",
 					"retry_pending",
 					...port.skipReasons
-				].includes(reason)) {
+				].includes(code)) {
 					row = await db.inbox.findById(row.id);
 					const settings = await setting.load();
 					const attempts = row.deliveryAttempts + (posting ? 0 : 1);
@@ -8032,7 +8129,7 @@ const courier = defineService({
 				if (signal?.aborted) throw error;
 				return {
 					ok: false,
-					reason: posting && reason === "interrupted" ? "transport_unknown" : reason
+					reason: posting && code === "interrupted" ? "transport_unknown" : reason
 				};
 			}
 		};
@@ -8076,6 +8173,7 @@ const courier = defineService({
 	async stall(row, reason) {
 		await db.inbox.markStalled(row.id, reason);
 		if (row.type !== "user") return;
+		const target = await deliveryTargetSuffix(row);
 		await db.inbox.enqueue({
 			id: `supermesh:reply-failed:${row.id}`,
 			type: row.projectId ? "project" : "main",
@@ -8087,7 +8185,7 @@ const courier = defineService({
 			threadId: row.threadId,
 			triggerId: row.triggerId,
 			title: "回复没有送达",
-			message: `这条回复没能发到渠道（${reason}）：${row.message}`
+			message: `这条回复没能发到渠道（${reason}）：${row.message}${target}`
 		}).catch(() => void 0);
 	},
 	async flush(port, signal) {
@@ -8202,9 +8300,15 @@ const courier = defineService({
 		const times = [updatedAt ?? "", ...tickets.map((ticket) => ticket?.endedAt ?? "")].map((value) => Date.parse(value)).filter(Number.isFinite);
 		return times.length > 0 && at - Math.max(...times) < POLL_HORIZON_MS;
 	},
+	/** 失败分类码：重试、跳过和终态判断只看它；给人看的原因由 failure() 拼出平台明细。 */
+	failureCode(error) {
+		if (error instanceof ChannelError) return error.code;
+		if (error instanceof Error) return error.name === "AbortError" ? "interrupted" : "transport_unknown";
+		return "transport_unknown";
+	},
 	failure(error, detail) {
-		if (error instanceof ChannelError) return error.hint ? `${error.code}(${error.hint})` : error.code;
-		if (error instanceof Error) return error.name === "AbortError" ? "interrupted" : detail ? `transport_unknown(${error.message.slice(0, 120)})` : "transport_unknown";
+		if (error instanceof ChannelError) return formatChannelFailure(error);
+		if (error instanceof Error) return error.name === "AbortError" ? "interrupted" : detail ? `transport_unknown(${sanitizePlatformText(error.message)})` : "transport_unknown";
 		return "transport_unknown";
 	},
 	/** 采集失败要能定位到步骤或接口：错误自带位置优先，其次用调用方给的步骤名。 */
@@ -8217,6 +8321,17 @@ const courier = defineService({
 		return Math.max(error instanceof ChannelError ? error.retryAfterSeconds ?? 0 : 0, Math.min(ceiling, 2 ** Math.max(1, attempts)));
 	}
 });
+/** 一条对外回复的失败原因：分类码在前，平台码和脱敏后的原话在后，能直接看出是窗口过期、权限还是网络。 */
+function formatChannelFailure(error) {
+	const head = error.hint ? `${error.code}(${error.hint})` : error.code;
+	const codes = error.platform?.code ? `[${error.platform.code}]` : "";
+	return error.platform?.text ? `${head}${codes} ${error.platform.text}` : `${head}${codes}`;
+}
+/** 失败回报里点名目标会话：人不用再翻宿主日志才知道是哪个群。 */
+async function deliveryTargetSuffix(row) {
+	const thread = row.threadId ? await db.thread.findById(row.threadId) : row.triggerId ? await db.trigger.findById(row.triggerId).then((trigger) => trigger ? db.thread.findById(trigger.threadId) : void 0) : void 0;
+	return thread ? `\n目标会话：${formatDeliveryTarget(thread)}` : "";
+}
 /** 话题仓库对不上任何项目时把两边地址写进失败原因，否则回复只会停在 unknown_repository，看不出差在哪。 */
 async function projectFor(port, thread, target) {
 	let project;
@@ -9700,7 +9815,7 @@ const devops = defineService({
 	save(kind, patch) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.saveConfig(kind, patch));
 		return channel.serialize(() => save(kind, patch)).then(async (view) => {
-			const { shell } = await import("./shell-BPOBoo7N.js");
+			const { shell } = await import("./shell-D_G-sxUZ.js");
 			await shell.refresh();
 			return view;
 		});
@@ -9708,7 +9823,7 @@ const devops = defineService({
 	removeCredentials(kind) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.removeCredentials(kind));
 		return channel.serialize(() => removeCredentials(kind)).then(async (view) => {
-			const { shell } = await import("./shell-BPOBoo7N.js");
+			const { shell } = await import("./shell-D_G-sxUZ.js");
 			await shell.refresh();
 			return view;
 		});
@@ -11338,11 +11453,12 @@ var status_get_default = defineHandler(async () => {
 		queued: false
 	}));
 	const failed = messages.find((message) => message.status === "stalled" || message.status === "pending" && message.deliveryError);
+	const failedThread = failed?.threadId ? await db.thread.findById(failed.threadId) : failed?.triggerId ? await db.trigger.findById(failed.triggerId).then((trigger) => trigger ? db.thread.findById(trigger.threadId) : void 0) : void 0;
 	const active = activities.some((activity) => activity.running || activity.background);
 	const queued = queuedWorkers.length > 0 || activities.some((activity) => activity.queued);
 	return {
 		state: failed ? "delivery_failed" : runningWorkers.length || active ? "running" : queued ? "queued" : "idle",
-		reason: failed?.deliveryError ?? null
+		reason: failed ? [failed.deliveryError ?? "投递失败", failedThread ? formatDeliveryTarget(failedThread) : null].filter(Boolean).join(" · ") : null
 	};
 });
 // src/server/routes/subscription.get.ts
@@ -15429,7 +15545,8 @@ function createChatChannel(driver, deps) {
 		const quotedIds = [message.replyToMessageId, message.parentId].filter((id) => Boolean(id));
 		const quotedBot = quotedIds.some((id) => ownMessageIds.has(id));
 		const quotedAskRef = quotedIds.length > 0 ? await lookupAskMessageRef(quotedIds) : void 0;
-		const effectiveMentioned = message.scope === "direct" || message.mentionedBot || quotedBot || Boolean(quotedAskRef);
+		const quotedBotAddressed = !message.mentionedOthers;
+		const effectiveMentioned = message.scope === "direct" || message.mentionedBot || quotedBotAddressed && (quotedBot || Boolean(quotedAskRef));
 		const resolvedRef = defaultThreadRef(message);
 		const threadId = `${driver.id}:${resolvedRef.refId}`;
 		const administrators = isPrivateOnly ? [] : (await setting.load().catch(() => ({ administrators: [] }))).administrators;
@@ -15937,20 +16054,21 @@ function createChatChannel(driver, deps) {
 						reason: "gone"
 					};
 				}
-				const reason = courier.failure(error, false);
+				const code = courier.failureCode(error);
+				const reason = courier.failure(error, true);
 				if (posting && ![
 					"rate_limited",
 					"forbidden",
 					"not_found",
 					"not_logged_in",
 					"remote_rejected"
-				].includes(reason)) await courier.stall(row, "transport_unknown");
+				].includes(code)) await courier.stall(row, reason);
 				else if (![
 					"human_paused",
 					"channel_disabled",
 					"not_logged_in",
 					"retry_pending"
-				].includes(reason)) {
+				].includes(code)) {
 					row = await db.inbox.findById(row.id);
 					const settings = await setting.load();
 					const attempts = row.deliveryAttempts + (posting ? 0 : 1);
@@ -15968,7 +16086,7 @@ function createChatChannel(driver, deps) {
 				if (signal?.aborted) throw error;
 				return {
 					ok: false,
-					reason: posting && reason === "interrupted" ? "transport_unknown" : reason
+					reason: posting && code === "interrupted" ? "transport_unknown" : reason
 				};
 			}
 		};

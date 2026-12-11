@@ -252,6 +252,7 @@ describe('qq inbound message normalization for C2C, group, quotes, and image att
           rawEventType: 'GROUP_AT_MESSAGE_CREATE',
           groupOpenid: '0AA47ACF54FCEF133435869D422E5214',
           author: { id: '728619B3AABBCCDD1122334455667788', name: 'Hairyf' },
+          mentions: [{ id: '5EEA767DFEACD340DF024D7D31ACC6A9', is_you: true }],
           content: '<@5EEA767DFEACD340DF024D7D31ACC6A9> 你好，看下登录问题',
           timestamp: '2026-12-04T12:02:30.000Z',
         },
@@ -262,6 +263,49 @@ describe('qq inbound message normalization for C2C, group, quotes, and image att
       scope: 'group',
       mentionedBot: true,
       text: '你好，看下登录问题',
+    })
+
+    const atOtherMemberInAtEvent = normalizeQqMessage(
+      {
+        message: {
+          messageId: 'qq_msg_grp_at_other',
+          kind: 'group',
+          rawEventType: 'GROUP_AT_MESSAGE_CREATE',
+          groupOpenid: 'grp_openid_88',
+          author: { id: 'member_openid_7', name: '小刚' },
+          mentions: [{ id: 'member_openid_erp', bot: false }],
+          content: '<@member_openid_erp> 这单你来跟',
+          timestamp: '2026-12-04T12:02:40.000Z',
+        },
+      },
+      { botAppId: '10203040' },
+    )
+    expect(atOtherMemberInAtEvent).toMatchObject({
+      scope: 'group',
+      mentionedBot: false,
+      mentionedOthers: true,
+      text: '<@member_openid_erp> 这单你来跟',
+    })
+
+    const atAllOnly = normalizeQqMessage(
+      {
+        message: {
+          messageId: 'qq_msg_grp_at_all',
+          kind: 'group',
+          rawEventType: 'GROUP_AT_MESSAGE_CREATE',
+          groupOpenid: 'grp_openid_88',
+          author: { id: 'member_openid_8', name: '小明' },
+          mentions: [{ id: 'all' }],
+          content: '<@all> 今晚谁会值班',
+          timestamp: '2026-12-04T12:02:50.000Z',
+        },
+      },
+      { botAppId: '10203040' },
+    )
+    expect(atAllOnly).toMatchObject({
+      scope: 'group',
+      mentionedBot: false,
+      text: '<@all> 今晚谁会值班',
     })
 
     const ambientOtherHexMention = normalizeQqMessage(

@@ -52,6 +52,11 @@ export const skillFilesystem: PresetPlugin = {
   name: '@deepseek-ai/dsh-skill-filesystem',
 }
 
+export const toolSchedule: PresetPlugin = {
+  id: 'tool-schedule',
+  name: '@deepseek-ai/dsh-tool-schedule',
+}
+
 export const toolSkill: PresetPlugin = {
   id: 'tool-skill',
   name: '@deepseek-ai/dsh-tool-skill',

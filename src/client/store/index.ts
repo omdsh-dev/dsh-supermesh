@@ -27,7 +27,7 @@ export const store = defineStore({
       overview: { view: 'recent' as OverviewView },
       setting: { section: 'general' as Section, saved, draft: { ...saved }, notice: null as 'saved' | 'reset' | null, invalid: false },
       ticket: { openFilter: null as 'channel' | 'projectId' | 'status' | null, filters: { query: '', channel: 'all', projectId: 'all', status: 'all', hasPrOnly: false } as TicketFilters },
-      trigger: { selectedId: null as string | null, openFilter: null as 'channel' | 'kind' | 'status' | null, filters: { query: '', channel: 'all', status: 'all', kind: 'all', mentionedOnly: false } as Filters },
+      trigger: { selectedId: null as string | null, focusTriggerId: null as string | null, openFilter: null as 'channel' | 'kind' | 'status' | null, filters: { query: '', channel: 'all', status: 'all', kind: 'all', mentionedOnly: false } as Filters },
       graph: { zoom: 1, x: 0, y: 0, selectedId: null as string | null, fullscreen: false },
     })
   },
@@ -50,6 +50,7 @@ export const store = defineStore({
       draft.navigation.page = page
       draft.ticket.openFilter = null
       draft.trigger.openFilter = null
+      draft.trigger.focusTriggerId = null
       draft.graph.fullscreen = false
       if (page !== 'ticket/detail')
         draft.navigation.ticketId = null
@@ -72,6 +73,16 @@ export const store = defineStore({
     },
     openThread: (draft, id: string) => {
       draft.trigger.selectedId = id
+      draft.trigger.focusTriggerId = null
+      draft.navigation.ticketId = null
+      draft.channel.selected = null
+      draft.graph.fullscreen = false
+      draft.navigation.page = 'trigger/detail'
+    },
+    /** 从概览的受阻投递跳过来：打开话题详情，并让详情定位那条失败投递。 */
+    openTriggerDelivery: (draft, threadId: string, triggerId: string) => {
+      draft.trigger.selectedId = threadId
+      draft.trigger.focusTriggerId = triggerId
       draft.navigation.ticketId = null
       draft.channel.selected = null
       draft.graph.fullscreen = false

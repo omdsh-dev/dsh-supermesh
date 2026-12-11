@@ -109,6 +109,21 @@ function hasBotMentionInText(content: string | undefined, botAppId: string | und
   return new RegExp(`<@!?${escaped}>`).test(content)
 }
 
+const ALL_MENTION_IDS = new Set(['all', 'all_members', 'everyone'])
+
+function isAllMention(mention: QqMentionLike): boolean {
+  return [mention.id, mention.user_openid, mention.member_openid].some(value => typeof value === 'string' && ALL_MENTION_IDS.has(value.toLowerCase()))
+}
+
+/** 只有明确指向 bot 的 @ 才算点名：is_you 是平台确认，其余按 botAppId 比对，确认不了就返回 false。 */
+function isBotMention(mention: QqMentionLike, botAppId: string | undefined): boolean {
+  if (mention.is_you === true)
+    return true
+  if (!botAppId)
+    return false
+  return mention.id === botAppId || mention.user_openid === botAppId || mention.member_openid === botAppId
+}
+
 function formatQuoteBlock(quoteText: string): string {
   const lines = quoteText
     .split(/\r?\n/)
@@ -265,25 +280,16 @@ export function normalizeQqMessage(
     ? msg.mentions
     : (Array.isArray(rawRecord?.mentions) ? rawRecord.mentions as QqMentionLike[] : [])
 
-  const mentionedInArray = mentions.some((m) => {
-    if (!m)
-      return false
-    if (m.is_you === true)
-      return true
-    if (botAppId)
-      return m.id === botAppId || m.user_openid === botAppId || m.member_openid === botAppId
-    return m.bot === true
-  })
+  const mentionedBotInArray = mentions.some(m => Boolean(m) && isBotMention(m, botAppId))
+  const mentionedOthers = mentions.some(m => Boolean(m) && !isBotMention(m, botAppId) && !isAllMention(m))
 
   const rawTextContent = typeof rawRecord?.content === 'string' ? rawRecord.content : undefined
+  // event 类型只说明这条消息带 @，不说明 @ 了谁；引用 bot 也只在没有 @ 别人时按对 bot 说话处理。
   const mentionedBot = scope === 'direct'
-    || eventType === 'GROUP_AT_MESSAGE_CREATE'
-    || eventType === 'AT_MESSAGE_CREATE'
-    || mCtx.state?.mention?.wasMentioned === true
-    || mentionedInArray
+    || mentionedBotInArray
     || hasBotMentionInText(msg.content, botAppId)
     || hasBotMentionInText(rawTextContent, botAppId)
-    || quotedOwnMessage
+    || (quotedOwnMessage && !mentionedOthers)
 
   const botMentionIds = [
     botAppId,
@@ -310,6 +316,7 @@ export function normalizeQqMessage(
     senderName,
     isBot,
     mentionedBot,
+    ...(mentionedOthers ? { mentionedOthers: true } : {}),
     text,
     ...(attachments.length > 0 ? { attachments } : {}),
     ...(quote.replyToMessageId ? { replyToMessageId: quote.replyToMessageId } : {}),
