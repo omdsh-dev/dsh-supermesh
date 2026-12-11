@@ -257,6 +257,9 @@ catalogs:
     croner:
       specifier: ^11.0.0
       version: 11.0.0
+    dsh-client-hoist:
+      specifier: ^0.2.1
+      version: 0.2.1
     dsh-h3:
       specifier: ^0.2.3
       version: 0.2.3
@@ -305,6 +308,9 @@ importers:
       croner:
         specifier: catalog:utils
         version: 11.0.0
+      dsh-client-hoist:
+        specifier: catalog:utils
+        version: 0.2.1(tsdown@0.23.7(publint@0.3.21)(tsx@4.23.1)(typescript@6.0.3))
       dsh-h3:
         specifier: catalog:utils
         version: 0.2.3(@deepseek-ai/cordis@4.2.0-alpha.3)(@deepseek-ai/dsh-host-webserver@0.2.3-alpha.4(@deepseek-ai/cordis@4.2.0-alpha.3))(@genapi/shared@4.1.4)(typescript@6.0.3)
@@ -3327,6 +3333,15 @@ packages:
     resolution: {integrity: sha512-nI4U3TottKAcAD9LLud4Cb7b2QztQMUEfHbvhTH09bqXTxnSie8WnjPALV/WMCrJZ6UV/qHJ6L03OqO3LcdYZw==}
     engines: {node: '>=12'}
 
+  dsh-client-hoist@0.2.1:
+    resolution: {integrity: sha512-Dd3W3mcOZvKBHYSuaxIZLJt1wZ9v3ty2ruApR1a4SW4jKZTJibLjY4fjQrciQFMaJVMzrnOMvM415p7KjU00ng==}
+    peerDependencies:
+      '@deepseek-ai/dsh': '>=0.2.2-rc.1'
+      tsdown: '>=0.22.0'
+    peerDependenciesMeta:
+      '@deepseek-ai/dsh':
+        optional: true
+
   dsh-h3@0.2.3:
     resolution: {integrity: sha512-nkYZ98vx45uJd2YNgDWjDfcLPdYJrsBuy65A0H12uigJyCLkCRsKhjtwX7C/3kesmdnKvvb36jStG8a1mU/Xzg==}
     peerDependencies:
@@ -3365,6 +3380,7 @@ packages:
   dts-resolver@3.0.0:
     resolution: {integrity: sha512-1T1f+z+4tl9XD+m+0HBgWoL/nm0bOIffyWaUuUSBlFg/86IWvfx+wjNaO/ybU0AJzG9/Mi5hBUgGV6zCmWEN7Q==}
     engines: {node: ^22.18.0 || >=24.0.0}
+    deprecated: 'Deprecated: oxc-resolver now has a built-in .d.ts resolver. Use ResolverFactory#resolveDtsSync from oxc-resolver >= 11.25.0 instead. See https://github.com/sxzz/dts-resolver#migration'
     peerDependencies:
       oxc-resolver: '>=11.0.0'
     peerDependenciesMeta:
@@ -8440,6 +8456,10 @@ snapshots:
   dijkstrajs@1.0.3: {}
 
   dotenv@17.4.2: {}
+
+  dsh-client-hoist@0.2.1(tsdown@0.23.7(publint@0.3.21)(tsx@4.23.1)(typescript@6.0.3)):
+    dependencies:
+      tsdown: 0.23.7(publint@0.3.21)(tsx@4.23.1)(typescript@6.0.3)
 
   dsh-h3@0.2.3(@deepseek-ai/cordis@4.2.0-alpha.3)(@deepseek-ai/dsh-host-webserver@0.2.3-alpha.4(@deepseek-ai/cordis@4.2.0-alpha.3))(@genapi/shared@4.1.4)(typescript@6.0.3):
     dependencies:

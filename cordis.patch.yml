@@ -22,5 +22,7 @@
       name: dsh-supermesh
     - id: dsh-unified-model
       name: dsh-unified-model
+    - id: dsh-client-hoist
+      name: dsh-client-hoist
     - id: dsh-taiwind
       name: dsh-taiwind

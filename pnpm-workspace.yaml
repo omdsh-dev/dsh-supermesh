@@ -5,6 +5,7 @@ minimumReleaseAgeExclude:
   - tsx@4.22.2
   - dsh-h3@0.2.2
   - bumpp@12.0.0
+  - dsh-client-hoist@0.2.1
   - dsh-unified-model@0.1.4
 shellEmulator: true
 
@@ -117,6 +118,7 @@ catalogs:
     '@reause/core': ^0.1.9
     '@tanstack/react-query': ^5.107.1
     croner: ^11.0.0
+    dsh-client-hoist: ^0.2.1
     dsh-h3: ^0.2.3
     dsh-taiwind: ^0.3.9
     dsh-unified-model: ^0.1.4

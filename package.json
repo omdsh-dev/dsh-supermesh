@@ -55,9 +55,15 @@
         "@deepseek-ai/dsh-client-ui-sidebar",
         "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-client-ui-chat",
+        "dsh-client-hoist",
         "dsh-unified-model"
       ],
-      "platform": "web"
+      "platform": "web",
+      "share": [
+        "@tanstack/react-query",
+        "react-compiler-runtime",
+        "recharts"
+      ]
     },
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -102,6 +108,7 @@
     "@tencent-connect/qqbot-nodejs": "catalog:chat",
     "@wechatbot/wechatbot": "catalog:chat",
     "croner": "catalog:utils",
+    "dsh-client-hoist": "catalog:utils",
     "dsh-h3": "catalog:utils",
     "dsh-taiwind": "catalog:utils",
     "dsh-unified-model": "catalog:utils",
