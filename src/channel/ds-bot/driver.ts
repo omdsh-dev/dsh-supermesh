@@ -37,6 +37,8 @@ function supportsBridge(candidate: DsBotHost): boolean {
     rt.roomOf,
     rt.deletingRooms?.has,
     rt.ledger?.records,
+    rt.ledger?.record,
+    rt.ledger?.isPersisted,
     rt.ledger?.hasAnchor,
     rt.captureImOrigin,
     rt.roomHasImOrigin,
@@ -327,9 +329,16 @@ export const dsBotDriver: ChatDriver = {
     const room = memberRoom(rt, target.roomId, appId)
     if (!room || !rt.ledger.hasAnchor(`group-${room.id}`))
       throw new ChannelError('gone')
-    const posted = await rt.postToRoom(room, bot, request.text, { quiet: true, progress: true })
-    if (posted?.seq === undefined)
-      throw new ChannelError('transport_unknown')
-    return { remoteId: `${request.chatId}:${posted.seq}` }
+    const book = `group-${room.id}`
+    const before = room.seq
+    const delivery = rt.postToRoom(room, bot, request.text, { quiet: true, progress: true })
+    const appended = room.seq === before + 1 ? rt.ledger.record(book, before + 1) : undefined
+    const posted = await delivery
+    if (posted?.seq !== undefined)
+      return { remoteId: `${request.chatId}:${posted.seq}` }
+    // DS Bot 0.4.12 在写盘期间结束群轮次时不返回 seq，只认本次同步追加且已经落盘的原记录。
+    if (appended?.botId === appId && appended.text === request.text && rt.ledger.isPersisted(book, appended))
+      return { remoteId: `${request.chatId}:${before + 1}` }
+    throw new ChannelError('transport_unknown')
   },
 }

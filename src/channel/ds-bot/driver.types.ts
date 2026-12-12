@@ -9,6 +9,7 @@ export interface DsBot {
 
 interface Room {
   id: string
+  seq: number
   name: string
   members: readonly string[]
   sessions?: Record<string, string>
@@ -37,6 +38,8 @@ export interface DsBotHost {
     deletingRooms: ReadonlySet<string>
     ledger: {
       records: (book: string) => readonly unknown[]
+      record: (book: string, seq: number) => { botId?: string, text?: string } | undefined
+      isPersisted: (book: string, record: object) => boolean
       hasAnchor: (book: string) => boolean
     }
     originalSessionId: (options: GenerateOptions) => string | undefined
