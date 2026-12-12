@@ -1405,7 +1405,7 @@ function SupermeshIcon(props) {
 	} else t3 = $[4];
 	return t3;
 }
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/@reause+shared@0.1.9_react@18.3.1/node_modules/@reause/shared/dist/index.js
+// node_modules/.pnpm/@reause+shared@0.1.9_react@18.3.1/node_modules/@reause/shared/dist/index.js
 function promiseTimeout(ms, throwOnTimeout = false, reason = "Timeout") {
 	return new Promise((resolve, reject) => {
 		if (throwOnTimeout) setTimeout(reject, ms, reason);
@@ -1485,7 +1485,7 @@ function useLatest(value) {
 Map.prototype;
 Set.prototype;
 function noop() {}
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/@reause+core@0.1.9_react@18.3.1/node_modules/@reause/core/dist/index.js
+// node_modules/.pnpm/@reause+core@0.1.9_react@18.3.1/node_modules/@reause/core/dist/index.js
 /**
 * Default `onError` — mirrors upstream's `globalThis.reportError` fallback. `reportError` must be
 * invoked with the global object as `this`, otherwise Chromium throws "Illegal invocation" for a
@@ -3625,7 +3625,7 @@ const dicts = {
 		sessionRoleWorkerHint: "Auto-dispatched Supermesh worker session managed by project orchestration."
 	}
 };
-// ../trigger-highlight-ui-followup/node_modules/.pnpm/react-if-lite@0.1.0_react@18.3.1/node_modules/react-if-lite/dist/index.mjs
+// node_modules/.pnpm/react-if-lite@0.1.0_react@18.3.1/node_modules/react-if-lite/dist/index.mjs
 function wrapper(asChild, props, children) {
 	return asChild ? (0, react.createElement)(asChild, props, children) : children;
 }

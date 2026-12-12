@@ -1856,6 +1856,22 @@ var Worker = class Worker extends Model {
 	async listSessionIds() {
 		return (await this.db.selectFrom("worker").select("id").execute()).map((row) => row.id);
 	}
+	/** 每张票只有最新一条 worker 记录是当前执行会话；更早的轮次折叠，不再作为 Worker 展示。 */
+	async listCurrentSessionIds() {
+		const rows = await this.db.selectFrom("worker").select(["id", "ticketId"]).orderBy("createdAt").orderBy("id").execute();
+		const current = /* @__PURE__ */ new Map();
+		for (const row of rows) current.set(row.ticketId, row.id);
+		return [...current.values()];
+	}
+	/** 已结束但还记着工作树路径的记录：启动回收只扫这些票，避免每次启动遍历全部历史票。 */
+	async listEndedWorktrees() {
+		return this.db.selectFrom("worker").selectAll().where("status", "=", "ended").where("worktree", "is not", null).execute();
+	}
+	/** 同一工作树可能被后来的轮次复用：回收前确认没有仍在跑的记录指着它。 */
+	async hasActiveWorktree(path, exceptId) {
+		const row = await this.db.selectFrom("worker").select("id").where("worktree", "=", path).where("id", "!=", exceptId).where("status", "!=", "ended").executeTakeFirst();
+		return Boolean(row);
+	}
 	async listQueued() {
 		return this.db.selectFrom("worker").selectAll().where("status", "=", "queued").orderBy("createdAt").execute();
 	}
@@ -1887,6 +1903,8 @@ var Worker = class Worker extends Model {
 			if (existing) return existing;
 			const previous = await trx.selectFrom("worker").selectAll().where("ticketId", "=", ticketId).orderBy("createdAt", "desc").orderBy("id", "desc").executeTakeFirst();
 			const now = (/* @__PURE__ */ new Date()).toISOString();
+			const nextBranch = branch ?? previous?.branch ?? null;
+			const nextWorktree = previous?.branch === nextBranch ? previous?.worktree ?? null : null;
 			const queued = await trx.updateTable("ticket").set({
 				status: "queued",
 				prepareError: null,
@@ -1908,7 +1926,7 @@ var Worker = class Worker extends Model {
 					reportAt: null,
 					backgroundUntil: null,
 					recoveryNote: null,
-					branch: branch ?? previous.branch
+					branch: nextBranch
 				}).where("id", "=", previous.id).execute();
 				return await new Worker(trx).findById(previous.id);
 			}
@@ -1922,8 +1940,8 @@ var Worker = class Worker extends Model {
 				endedAt: null,
 				title: ticket.title,
 				endedReason: null,
-				branch: branch ?? previous?.branch ?? null,
-				worktree: previous?.worktree ?? null,
+				branch: nextBranch,
+				worktree: nextWorktree,
 				reportState: null,
 				report: null,
 				reportAt: null,
@@ -8875,8 +8893,8 @@ const persistedMetaCache = /* @__PURE__ */ new Map();
 const PERSISTED_META_TTL_MS = 15e3;
 let controller$2 = new AbortController();
 let stopped$2 = false;
-function detached(sid, snapshot) {
-	return Session.fromData(new ArraySessionData(checkSessionLog(sid, snapshot.session, snapshot.events, snapshot.inheritedEventCount, "snapshot")), { mode: "restore" });
+function detached(ctx, sid, snapshot) {
+	return Session.fromData(new ArraySessionData(checkSessionLog(sid, snapshot.session, snapshot.events, snapshot.inheritedEventCount, "snapshot"), ctx.sessionData), { mode: "restore" });
 }
 const session = defineService({
 	register(id) {
@@ -8952,7 +8970,7 @@ const session = defineService({
 			} else try {
 				const snapshot = await ctx.sessionQuery.readSession(sid);
 				header = snapshot.session;
-				preset = ctx.agentPresets.presetForSession(detached(sid, snapshot));
+				preset = ctx.agentPresets.presetForSession(detached(ctx, sid, snapshot));
 				persistedMetaCache.set(id, {
 					header,
 					preset,
@@ -9003,7 +9021,7 @@ const session = defineService({
 		const sid = SessionId(id);
 		if (ctx.workspaceRegistry.archivedSessionIds.includes(sid)) return null;
 		try {
-			return detached(sid, await ctx.sessionQuery.readSession(sid));
+			return detached(ctx, sid, await ctx.sessionQuery.readSession(sid));
 		} catch {
 			return null;
 		}
@@ -9815,7 +9833,7 @@ const devops = defineService({
 	save(kind, patch) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.saveConfig(kind, patch));
 		return channel.serialize(() => save(kind, patch)).then(async (view) => {
-			const { shell } = await import("./shell-D_G-sxUZ.js");
+			const { shell } = await import("./shell-Bty-zkLm.js");
 			await shell.refresh();
 			return view;
 		});
@@ -9823,7 +9841,7 @@ const devops = defineService({
 	removeCredentials(kind) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.removeCredentials(kind));
 		return channel.serialize(() => removeCredentials(kind)).then(async (view) => {
-			const { shell } = await import("./shell-D_G-sxUZ.js");
+			const { shell } = await import("./shell-Bty-zkLm.js");
 			await shell.refresh();
 			return view;
 		});
@@ -10787,8 +10805,72 @@ const worktree = defineService({
 		])).split("\0\0").map((entry) => entry.split("\0")).find((fields) => fields.some((field) => field.startsWith("worktree ") && samePath$1(field.slice(9), actual)));
 		if (!registered || registered.some((field) => field === "locked" || field.startsWith("locked "))) throw new Error("worktree_registration_conflict");
 		if (!samePath$1(resolve(root, await git(root, ["rev-parse", "--git-common-dir"])), resolve(actual, await git(actual, ["rev-parse", "--git-common-dir"]))) || await git(actual, ["branch", "--show-current"]) !== branch) throw new Error("worktree_branch_conflict");
+	}),
+	/**
+	* 记录的工作树/分支对不上时，先在旧 checkout 上切到记录的分支。
+	* 复用旧树比新建一棵更安全：既不丢已推/未推的提交，也不会让 .agents/worktrees 越积越多。
+	*/
+	adopt: singlet((_directory, target) => `worktree:adopt:${resolve(target)}`, async (directory, target, branch) => {
+		const root = await worktreeRoot(directory);
+		const actual = await realpath(target).catch(() => "");
+		if (!root || !actual || samePath$1(root, actual) || !isInside(join(root, ".agents", "worktrees"), actual) || !await worktreeEntry(root, actual)) return false;
+		try {
+			if (await git(actual, ["branch", "--show-current"]) !== branch) {
+				if (await refExists(root, branch)) await git(actual, ["switch", branch]);
+				else await git(actual, [
+					"switch",
+					"-c",
+					branch
+				]);
+			}
+			return await git(actual, ["branch", "--show-current"]) === branch;
+		} catch {
+			return false;
+		}
+	}),
+	/**
+	* 回收一张已结束票的工作树：只承认 .agents/worktrees/ 下、本仓库登记过的路径。
+	* 结单即视为任务完成，删除时不再检查未提交改动或未推送提交；被锁定的工作树仍然不动。
+	*/
+	reclaim: singlet((_directory, target) => `worktree:reclaim:${resolve(target)}`, async (directory, target) => {
+		const root = await worktreeRoot(directory);
+		const actual = resolve(target);
+		const entry = root && !samePath$1(root, actual) && isInside(join(root, ".agents", "worktrees"), actual) ? await worktreeEntry(root, actual) : void 0;
+		if (!entry || entry.some((field) => field === "locked" || field.startsWith("locked "))) return {
+			path: null,
+			missing: !await pathExists(actual)
+		};
+		await git(root, [
+			"worktree",
+			"remove",
+			"--force",
+			actual
+		]).catch(async () => {
+			await rm(actual, {
+				recursive: true,
+				force: true,
+				maxRetries: 3,
+				retryDelay: 50
+			}).catch(() => void 0);
+		});
+		await git(root, ["worktree", "prune"]).catch(() => void 0);
+		return {
+			path: await pathExists(actual) ? null : actual,
+			missing: false
+		};
 	})
 });
+async function worktreeRoot(directory) {
+	return git(directory, ["rev-parse", "--show-toplevel"]).then((value) => realpath(value)).catch(() => "");
+}
+async function worktreeEntry(root, target) {
+	return (await git(root, [
+		"worktree",
+		"list",
+		"--porcelain",
+		"-z"
+	])).split("\0\0").map((entry) => entry.split("\0")).find((fields) => fields.some((field) => field.startsWith("worktree ") && samePath$1(field.slice(9), target)));
+}
 function createFailure(branch, error, attempts = 1, repoRoot) {
 	const details = extractErrorDetails(error);
 	const suffix = attempts > 1 ? ` (after ${attempts} attempts)` : "";
@@ -11394,7 +11476,7 @@ var session_role_get_default = defineHandler(async () => {
 		orchestratorId(() => storage.getItem("orchestrator.id")),
 		db.project.listAll(),
 		db.supervisor.listByStatus("active"),
-		db.worker.listSessionIds()
+		db.worker.listCurrentSessionIds()
 	]);
 	return { sessions: await resolveVerifiedSessionRoles([
 		...mainSessionId ? [{
@@ -11942,14 +12024,29 @@ let observing = false;
 const closed = (ticket) => ticket.status === "done" || ticket.status === "completed" || ticket.status === "cancelled";
 /** 重派复用同一个会话时只发这句：完整派工指令已经在会话里，不要再铺一遍。 */
 const RESUME_NOTE = "恢复继续：会话里已有完整派工指令，不要重做已经做过的步骤。先核对目录、git 历史与渠道的当前事实，再决定下一步；不要重复开 PR 或发布评论。";
-/** 票进终态后归档它名下所有已结束的 Worker 会话：已归档跳过，单个失败只告警，不阻断结单。 */
+/**
+* 票进终态后回收它名下所有已结束的 Worker：会话归档、.agents/worktrees 下的工作树删除，并留下审计日志。
+* 结单即视为任务完成，删除工作树不再以有没有未提交改动为前提；未结单的票只归档干净的专用会话。
+*/
 const archiveEndedWorkers = singlet((ticketId) => `worker:archive:${ticketId}`, async (ticketId) => {
+	const ticket = await db.ticket.findById(ticketId);
+	if (!ticket) return;
+	const finished = closed(ticket);
+	const project = finished ? await db.project.findById(ticket.projectId) : void 0;
+	const ctx = getServerContext(server);
 	for (const current of await db.worker.listByTicket(ticketId)) {
 		if (current.status !== "ended" || !current.startedAt) continue;
-		if (!await session.isDedicatedWorker(current.id).catch(() => false)) continue;
-		await archive.session(current.id).catch((error) => {
-			getServerContext(server).logger.warn("supermesh: archiving worker %s failed: %s", current.id, error instanceof Error ? error.message : String(error));
-		});
+		if (!finished && !await session.isDedicatedWorker(current.id).catch(() => false)) continue;
+		if (await archive.session(current.id, finished ? { force: true } : void 0).catch((error) => {
+			ctx.logger.warn("supermesh: archiving worker %s failed: %s", current.id, error instanceof Error ? error.message : String(error));
+			return false;
+		})) ctx.logger.info("supermesh: reclaimed worker session ticket=%s session=%s at=%s", ticketId, current.id, (/* @__PURE__ */ new Date()).toISOString());
+		if (!finished || !project || !current.worktree) continue;
+		if (await db.worker.hasActiveWorktree(current.worktree, current.id)) continue;
+		const reclaimed = await worktree.reclaim(project.directory, current.worktree).catch(() => null);
+		if (!reclaimed || !reclaimed.path && !reclaimed.missing) continue;
+		await db.worker.update(current.id, { worktree: null });
+		if (reclaimed.path) ctx.logger.info("supermesh: reclaimed worker worktree ticket=%s session=%s path=%s at=%s", ticketId, current.id, reclaimed.path, (/* @__PURE__ */ new Date()).toISOString());
 	}
 });
 const finish = singlet((current) => `worker:finish:${current.id}`, async (current, reason) => {
@@ -12065,10 +12162,12 @@ const worker = defineService({
 			let started = false;
 			let createdSession = false;
 			try {
-				let directory = worker.worktree && worker.branch ? worker.worktree : null;
-				if (directory && worker.branch) await worktree.verify(project.directory, directory, worker.branch).catch(() => {
-					directory = null;
-				});
+				const recorded = worker.worktree && worker.branch ? {
+					path: worker.worktree,
+					branch: worker.branch
+				} : null;
+				let directory = recorded?.path ?? null;
+				if (recorded && !await worktree.verify(project.directory, recorded.path, recorded.branch).then(() => true, () => false) && !await worktree.adopt(project.directory, recorded.path, recorded.branch)) directory = null;
 				const existing = await session.resolve(worker.id).then(Boolean).catch(() => false);
 				if (existing) {
 					if (!await session.isDedicatedWorker(worker.id)) throw new Error("worker_session_contaminated");
@@ -12181,6 +12280,7 @@ const worker = defineService({
 			if (closed(ticket)) {
 				if (await session.lookup(worker.id)) await session.stop(worker.id);
 				await db.worker.end(worker.id, "stopped", (/* @__PURE__ */ new Date()).toISOString());
+				await archiveEndedWorkers(ticket.id);
 				continue;
 			}
 			if (ticket.paused) continue;
@@ -12233,6 +12333,13 @@ const worker = defineService({
 				await db.worker.end(worker.id, "failed", now);
 			}
 		}
+		const staleTickets = /* @__PURE__ */ new Set();
+		for (const worker of await db.worker.listEndedWorktrees()) {
+			if (stopped) break;
+			const ticket = await db.ticket.findById(worker.ticketId);
+			if (ticket && closed(ticket)) staleTickets.add(ticket.id);
+		}
+		for (const ticketId of staleTickets) await archiveEndedWorkers(ticketId);
 	}),
 	observe: singlet((source) => `worker:event:${source.id}`, async (source, event) => {
 		if (!observing || stopped || event.type !== "turn/end") return;
