@@ -2,6 +2,7 @@ import type { GetApiSupermeshDeliveryResponse, GetApiSupermeshProjectResponse, G
 import type { DshSupermeshKey, T } from '@/client/locale'
 import type { OverviewChannelKind } from '@/client/types'
 import type { InboxStatus, InboxTarget, ThreadKind, ThreadTriage, TriggerKind } from '@/database/types'
+import { CHANNELS, isChannelKind } from '@/client/config/channels'
 import { middleEllipsis, parseThreadTarget } from '@/utils/display'
 
 export interface EventRecord {
@@ -46,7 +47,7 @@ export const STATUSES = {
 } as const
 
 export function sourceHref(channel: string, url?: string): string | undefined {
-  if (channel === 'feishu' || channel === 'qq' || channel === 'wechat' || !url || !URL.canParse(url))
+  if (channel === 'feishu' || channel === 'qq' || channel === 'wechat' || channel === 'ds-bot' || !url || !URL.canParse(url))
     return undefined
   const parsed = new URL(url)
   return ['http:', 'https:'].includes(parsed.protocol) && !parsed.username && !parsed.password ? parsed.href : undefined
@@ -77,7 +78,7 @@ export function formatTriggerThreadLabel(
     }
   }
   if (target.type === 'chat') {
-    const channelLabel = channel === 'feishu' ? t('triggerFeishu') : channel === 'qq' ? t('triggerQq') : t('triggerWechat')
+    const channelLabel = isChannelKind(channel) ? t(CHANNELS[channel].label) : channel
     const scopeLabel = target.scope === 'direct' ? t('chatRoomScopeDirect') : t('chatRoomScopeGroup')
     return {
       text: `${channelLabel} ${scopeLabel} · ${middleEllipsis(target.chatId, { head: 8, tail: 7 })}`,

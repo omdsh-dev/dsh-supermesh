@@ -4,6 +4,7 @@ import { commands } from 'vitest/browser'
 declare module 'vitest/browser' {
   interface BrowserCommands {
     restartDsh: () => Promise<void>
+    reenableWithForge: () => Promise<void>
     openSupermeshMainSession: () => Promise<{ sessionId: string, panelSessionId: unknown, errors: string[] }>
     openSupermeshProjectSessionEmptyMenu: () => Promise<{ emptyText: string, errors: string[] }>
   }
@@ -43,5 +44,16 @@ describe('supermesh main session in an isolated official DSH instance', () => {
     const result = await commands.openSupermeshProjectSessionEmptyMenu()
     expect(result.emptyText).toMatch(/^(?:暂无项目|No projects yet)$/u)
     expect(result.errors).toEqual([])
+  })
+
+  it('reactivates on the same page after enabling Forge and survives another restart', async () => {
+    await commands.openDshPage()
+    await commands.reenableWithForge()
+    expect((await commands.supermeshRequest('/api/supermesh/status', 'GET')).status).toBe(200)
+    expect(await commands.getDshErrors()).toEqual([])
+    await commands.restartDsh()
+    await commands.openDshPage()
+    expect((await commands.supermeshRequest('/api/supermesh/status', 'GET')).status).toBe(200)
+    expect(await commands.getDshErrors()).toEqual([])
   })
 })

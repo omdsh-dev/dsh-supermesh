@@ -366,7 +366,9 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
 
     const text = reason === 'user_denied'
       ? '当前账号无权触发此机器人（已被加入黑名单）。'
-      : `当前账号不在允许名单中，无法触发此机器人（标识：${message.senderId}）。请联系管理员在渠道设置中添加白名单或绑定账号。`
+      : driver.id === 'ds-bot'
+        ? '当前账号不在允许名单中，无法触发此机器人。请联系管理员检查渠道权限。'
+        : `当前账号不在允许名单中，无法触发此机器人（标识：${message.senderId}）。请联系管理员在渠道设置中添加白名单或绑定账号。`
 
     const request: ChatOutboundRequest = {
       inboxId: `drop:${message.messageId}`,
@@ -465,6 +467,8 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
 
     if (parsed?.askId) {
       const approval = await lookupTicketApproval(parsed.askId, driver.id)
+      if (driver.id === 'ds-bot' && approval && approval.threadId !== threadId)
+        return { action: 'ignored', reason: 'wrong_thread', threadId }
       if (approval && parsed.decision) {
         const decided = await decideTicketApproval({
           askId: approval.askId,
@@ -491,6 +495,8 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         if (ask && ask.status === 'pending' && ask.kind === 'ask' && ask.type === 'user') {
           const askThread = ask.threadId ? await db.thread.findById(ask.threadId) : undefined
           const askTrigger = ask.triggerId ? await db.trigger.findById(ask.triggerId) : undefined
+          if (driver.id === 'ds-bot' && (ask.threadId ?? askTrigger?.threadId) !== threadId)
+            return { action: 'ignored', reason: 'wrong_thread', threadId }
           if ((askThread?.channelId === driver.id || askTrigger?.channelId === driver.id) && parsed.answerText) {
             await db.inbox.answerByUser(ask.id, parsed.answerText, now())
             await wakeAnswerMailboxes()
@@ -1579,6 +1585,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     const access: ChatInboundAccessDecision = isPrivateOnly
       ? { allowed: true, denied: false, role: 'admin', canDispatch: true }
       : evaluateChatAccess(config, {
+          channelId: driver.id,
           userId: message.senderId,
           scope: message.scope,
           chatId: message.chatId,
@@ -1971,15 +1978,22 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
 
         let outboundKind: ChatOutboundRequest['kind'] = 'notice'
         let text = current.message
+        const dsBotAnswer = driver.id === 'ds-bot' && current.kind === 'ask'
+          ? `${scope === 'group' ? '请在原群 @ 我并' : '请在此会话'}发送：answer [${current.id}]: `
+          : undefined
         if (approval) {
           outboundKind = 'approval'
           const titleLine = approval.title ? `【建单确认】${approval.title}` : '【建单确认】检测到可跟进事项'
           const bodyLine = approval.summary || current.message
-          text = `${titleLine}\n${bodyLine}\n\n请点击按钮确认，或直接引用回复「同意」允许建单 / 回复「忽略」取消（也可发送：answer ${current.id}: 同意）。`
+          text = dsBotAnswer
+            ? `${titleLine}\n${bodyLine}\n\n${dsBotAnswer}同意\n如需取消，将「同意」改成「忽略」。`
+            : `${titleLine}\n${bodyLine}\n\n请点击按钮确认，或直接引用回复「同意」允许建单 / 回复「忽略」取消（也可发送：answer ${current.id}: 同意）。`
         }
         else if (current.kind === 'ask') {
           outboundKind = 'ask'
-          text = `${current.message}\n\n请直接引用回复本消息，或发送：answer ${current.id}: 你的回答`
+          text = dsBotAnswer
+            ? `${current.message}\n\n${dsBotAnswer}你的回答`
+            : `${current.message}\n\n请直接引用回复本消息，或发送：answer ${current.id}: 你的回答`
         }
 
         const request: ChatOutboundRequest = {
@@ -2135,9 +2149,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       const handle = await driver.connect(
         credentials,
         {
-          onMessage: async (message) => {
-            await handleInbound(message, controller.signal)
-          },
+          onMessage: message => handleInbound(message, controller.signal),
           onInteraction: action => handleInteraction(action),
           onStatusChange: (driverStatus) => {
             updateStatus(driverStatus)
@@ -2178,7 +2190,8 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     activeCredentials = null
     if (handle)
       await handle.stop().catch(() => undefined)
-    updateStatus({ status: 'disconnected' })
+    statusState = { status: 'disconnected' }
+    deps.onStatusChange?.(statusState)
   }
 
   function runLifecycle(action: () => Promise<void>): Promise<void> {

@@ -3,6 +3,7 @@ import type { TicketFilters } from '@/client/pages/ticket/model'
 import { Button, IconChevronDownOutlineRegular, Input, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useQuery } from '@tanstack/react-query'
 import { getApiSupermeshProject } from '@/client/apis'
+import { channelFilterItems } from '@/client/config/channels'
 import { keys } from '@/client/config/query-keys'
 import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
@@ -21,7 +22,7 @@ export function Filters(): ReactNode {
       .map(item => ({ id: item.id, label: item.name })),
   ]
   const menus: { key: 'channel' | 'projectId' | 'status', label: string, items: { id: string, label: string }[] }[] = [
-    { key: 'channel', label: t('triggerChannelFilter'), items: [{ id: 'all', label: t('triggerAllChannels') }, { id: 'github', label: 'GitHub' }, { id: 'gitlab', label: 'GitLab' }, { id: 'feishu', label: t('triggerFeishu') }, { id: 'qq', label: t('triggerQq') }, { id: 'wechat', label: t('triggerWechat') }] },
+    { key: 'channel', label: t('triggerChannelFilter'), items: channelFilterItems(t) },
     { key: 'projectId', label: t('ticketProjectFilter'), items: projectItems },
     { key: 'status', label: t('ticketStatusFilter'), items: TICKET_STATUS_OPTIONS.map(option => ({ id: option.id, label: t(option.label) })) },
   ]

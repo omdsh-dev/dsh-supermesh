@@ -24,7 +24,7 @@ export const keys = {
   subscription: ['subscription'] as const,
   channel: ['channel'] as const,
   chat: ['chat'] as const,
-  chatMembers: (channelId: string) => ['chat', 'members', channelId] as const,
+  chatMembers: (channelId: string, botId?: string) => botId ? ['chat', 'members', channelId, botId] as const : ['chat', 'members', channelId] as const,
   chatRooms: (filters?: unknown) => filters ? ['chat', 'rooms', filters] as const : ['chat', 'rooms'] as const,
   chatRoomDetail: (channelId: string, chatId: string, filters?: unknown) => filters ? ['chat', 'room', channelId, chatId, filters] as const : ['chat', 'room', channelId, chatId] as const,
   setting: ['setting'] as const,

@@ -10,6 +10,7 @@ import {
   listDriverCapabilities,
   normalizeChatConfig,
 } from '@/channel/chat'
+import { isDsBotAvailable, listDsBots } from '@/channel/ds-bot/driver'
 import { db } from '@/database'
 import { server } from '@/server'
 import { chat } from '@/service/chat'
@@ -22,32 +23,40 @@ const presets = [
   { id: 'feishu', name: '飞书' },
   { id: 'qq', name: 'QQ' },
   { id: 'wechat', name: '微信' },
+  { id: 'ds-bot', name: 'DS Bot' },
 ] as const
 
 let writing: Promise<unknown> = Promise.resolve()
 
 export const channel = defineService({
-  async list(): Promise<ChannelView[]> {
+  async list(only?: ChannelKind): Promise<ChannelView[]> {
     const [rows, accounts] = await Promise.all([db.channel.listAll(), db.channelAccount.listAll()])
-    return Promise.all(presets.map(async (preset): Promise<ChannelView> => {
+    const selected = only ? presets.filter(item => item.id === only) : presets
+    return Promise.all(selected.map(async (preset): Promise<ChannelView> => {
       const row = rows.find(item => item.id === preset.id)
       const members = accounts
         .filter(account => account.channelId === preset.id)
         .map(({ id, channelId, role, name, avatar, status, createdAt }) => ({ id, channelId, role, name, avatar, status, createdAt }))
 
       if (isChatChannelId(preset.id)) {
+        const native = preset.id === 'ds-bot'
+        const mesh = native ? await channel.meshBot() : undefined
         const [credSummary, chatConfig, stored, lastDropRow] = await Promise.all([
-          chat.getCredentialsSummary(preset.id),
+          mesh ?? chat.getCredentialsSummary(preset.id),
           chat.loadConfig(preset.id).catch(() => normalizeChatConfig(null)),
-          db.sourceState.find(preset.id, 'configuration'),
+          native ? undefined : db.sourceState.find(preset.id, 'configuration'),
           db.sourceState.find(preset.id, 'admission:last_drop'),
         ])
         const driverStatus = chat.statusOf(preset.id)
         const driver = getChatDriver(preset.id)
-        const enabled = Boolean(row?.enabled)
-        const configured = credSummary.hasCredential || members.length > 0 || Boolean(stored)
+        const enabled = Boolean(row?.enabled) && (!mesh || mesh.hasCredential)
+        const configured = mesh?.configured ?? (credSummary.hasCredential || members.length > 0 || Boolean(stored))
         const metadata = readMetadata(stored?.value)
-        const isOnline = driverStatus.status === 'connected' || members.some(account => account.role === 'bot' && account.status === 'online')
+        const isOnline = driverStatus.status === 'connected' || (!native && members.some(account => account.role === 'bot' && account.status === 'online'))
+        const lastDrop = dropOf(lastDropRow)
+        const chatAccounts = mesh
+          ? members.filter(member => mesh.hasCredential && member.role === 'bot').map(member => ({ ...member, name: mesh.botName ?? member.name }))
+          : members
         return {
           id: preset.id,
           kind: preset.id,
@@ -56,21 +65,22 @@ export const channel = defineService({
           host: row?.host ?? null,
           enabled,
           createdAt: row?.createdAt ?? '',
-          accounts: members,
+          accounts: chatAccounts,
           configured,
           supported: true,
           hasCredential: credSummary.hasCredential,
-          status: !configured ? 'unconfigured' : !enabled ? 'disabled' : isOnline ? 'online' : 'offline',
+          status: !configured || (mesh && !mesh.hasCredential) ? 'unconfigured' : !enabled ? 'disabled' : isOnline ? 'online' : 'offline',
           commitName: metadata.commitName,
           commitEmail: metadata.commitEmail,
           commitEmailSuggestion: '',
-          providerId: metadata.providerId || driverStatus.botId || credSummary.appId,
-          lastDrop: dropOf(lastDropRow),
+          providerId: native ? credSummary.appId : metadata.providerId || driverStatus.botId || credSummary.appId,
+          lastDrop: mesh && lastDrop?.senderId !== `ds-bot:${mesh.appId}:user` && !lastDrop?.senderId?.startsWith(`ds-bot:${mesh.appId}:bot:`) ? null : lastDrop,
           capabilities: driver ? listDriverCapabilities(driver) : [],
           appId: credSummary.appId,
+          ...(mesh ? { dsBotAvailable: mesh.dsBotAvailable } : {}),
           chatConfig,
-          connectionStatus: driverStatus.status,
-          connectionError: driverStatus.lastError ?? null,
+          connectionStatus: mesh && !enabled ? 'disconnected' : driverStatus.status,
+          connectionError: mesh && !enabled ? null : driverStatus.lastError ?? null,
         }
       }
 
@@ -105,6 +115,15 @@ export const channel = defineService({
         lastDrop: dropOf(lastDropRow),
       }
     }))
+  },
+  async meshBot() {
+    const stored = await db.sourceState.find('ds-bot', 'configuration')
+    const metadata = readMetadata(stored?.value)
+    const providerId = metadata.meshBot ? metadata.providerId : ''
+    const dsBotAvailable = isDsBotAvailable()
+    const bot = providerId && dsBotAvailable ? listDsBots().find(item => item.botId === providerId) : undefined
+    const appId = dsBotAvailable ? bot?.botId ?? '' : providerId
+    return { configured: Boolean(providerId), dsBotAvailable, appId, hasCredential: Boolean(appId), botName: bot?.botName }
   },
   serialize<T>(action: () => Promise<T>): Promise<T> {
     const operation = writing.then(action)
@@ -150,13 +169,18 @@ function legacyRef(kind: 'github' | 'gitlab') {
   return credentialRef(kind === 'github' ? 'NEXUS_GITHUB_TOKEN' : 'NEXUS_GITLAB_TOKEN')
 }
 
-function readMetadata(raw: string | undefined): { commitName: string, commitEmail: string, providerId: string } {
+function readMetadata(raw: string | undefined): { commitName: string, commitEmail: string, providerId: string, meshBot?: boolean } {
   if (!raw)
     return { commitName: '', commitEmail: '', providerId: '' }
   const value: unknown = JSON.parse(raw)
   if (!value || typeof value !== 'object' || !('commitName' in value) || !('commitEmail' in value) || typeof value.commitName !== 'string' || typeof value.commitEmail !== 'string' || ('providerId' in value && value.providerId !== undefined && typeof value.providerId !== 'string'))
     throw new Error('invalid_channel_metadata')
-  return { commitName: value.commitName, commitEmail: value.commitEmail, providerId: 'providerId' in value && typeof value.providerId === 'string' ? value.providerId : '' }
+  return {
+    commitName: value.commitName,
+    commitEmail: value.commitEmail,
+    providerId: 'providerId' in value && typeof value.providerId === 'string' ? value.providerId : '',
+    meshBot: 'meshBot' in value && value.meshBot === true,
+  }
 }
 
 function dropOf(row: Selectable<DB['source_state']> | undefined): ChannelDrop | null {

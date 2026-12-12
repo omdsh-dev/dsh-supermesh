@@ -5,7 +5,8 @@ import type { ChatDetailSubTab } from '@/client/store'
 import { Button, SegmentedTabs, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useId } from 'react'
 import { CompactId } from '@/client/components/compact-id'
-import { ArrowLeftIcon, FeishuIcon, QQIcon } from '@/client/components/icons'
+import { ArrowLeftIcon } from '@/client/components/icons'
+import { CHANNELS } from '@/client/config/channels'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { formatChatRoomTitle, formatShortTime } from '@/client/pages/chat/model'
 
@@ -31,7 +32,8 @@ export function RoomHeader({
   const { t } = useTranslation()
   const baseId = useId().replaceAll(':', '')
   const { room, policy } = detail
-  const Icon = room.channelId === 'feishu' ? FeishuIcon : QQIcon
+  const Icon = CHANNELS[room.channelId].icon
+  const supportsObserver = room.channelId !== 'ds-bot'
   const roomTitle = formatChatRoomTitle(room, t)
   const canObserve = room.scope === 'group' && room.live.bufferedCount > 0 && !observing && room.live.phase !== 'evaluating'
 
@@ -62,7 +64,7 @@ export function RoomHeader({
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">
             <CompactId value={room.chatId} head={8} tail={7} copyable />
-            {room.scope === 'group' && (
+            {supportsObserver && room.scope === 'group' && (
               <span className="tabular-nums">
                 {t('chatRulesPolicyHint', {
                   count: policy.passiveMessageCount,
@@ -74,7 +76,7 @@ export function RoomHeader({
                 })}
               </span>
             )}
-            {room.live.nextEvaluateAt && (
+            {supportsObserver && room.live.nextEvaluateAt && (
               <span className="tabular-nums">
                 {t('chatStatNextEvaluate', { time: formatShortTime(room.live.nextEvaluateAt) })}
               </span>
@@ -82,7 +84,7 @@ export function RoomHeader({
           </div>
         </div>
 
-        {room.scope === 'group' && (
+        {supportsObserver && room.scope === 'group' && (
           <div className="flex shrink-0 items-center gap-2">
             <Button
               size="sm"
@@ -108,16 +110,18 @@ export function RoomHeader({
         </p>
       )}
 
-      <div className="w-full overflow-x-auto">
-        <SegmentedTabs
-          size="sm"
-          items={subTabs}
-          value={subTab}
-          onChange={onSubTabChange}
-          label={roomTitle.text}
-          className="w-fit"
-        />
-      </div>
+      {supportsObserver && (
+        <div className="w-full overflow-x-auto">
+          <SegmentedTabs
+            size="sm"
+            items={subTabs}
+            value={subTab}
+            onChange={onSubTabChange}
+            label={roomTitle.text}
+            className="w-fit"
+          />
+        </div>
+      )}
     </header>
   )
 }

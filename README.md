@@ -29,7 +29,7 @@
 | 授权模型 | Policy / Eval / Gate / Decision / Mandate | 机器人账号即授权身份，判定不入库 |
 | 消息投递 | 四张表协作 | 一张 `Inbox` |
 | 需人工介入 | 独立 Attention | pending `ask` 派生，不覆盖任务状态 |
-| 渠道 | GitHub、飞书 | GitHub、GitLab、飞书、QQ、微信（ClawBot） |
+| 渠道 | GitHub、飞书 | GitHub、GitLab、飞书、QQ、微信（ClawBot）、DS Bot |
 
 取舍理由见[数据模型](prisma/README.md#相对官方删掉的概念)，实际代理层级流程见[跨代理流程](docs/flow.md)。
 
@@ -73,6 +73,16 @@ dsh plugin --profile <name> add dsh-supermesh
 2. 在 **项目范围** 选取你目前的生效工作区范围（包含 remote 工作区都默认开启）。
 3. 在渠道页配置渠道机器人账号、Token 和提交身份，管理员账号在不同渠道中 @ 机器人开始分诊或提交 PR。
 
+### 在 DS Bot 中创建 Mesh
+
+1. 在同一个 DSH 宿主中启用 Supermesh 和 DS Bot。为 Supermesh 主编排配置可用的模型，保持 **Inbox 推送** 开启。
+2. 打开 **Supermesh → 渠道 → DS Bot**，使用默认名称 `Mesh` 或输入其他名称，点击创建。无需另配模型或 API Token。已有的普通机器人不会被接管。
+3. 在 DS Bot 中私聊 Mesh，或把它加入群聊并 `@Mesh`。如果改了名字，请点名新名称。不同群和私聊分别记录话题，主编排的回复回到原会话。普通群消息、仅引用和 `@所有人` 不会转交。
+4. 私聊默认可以交流，不自动授予派工和审批权限。只有信任所有共用该团队身份的用户时，才将该身份加入管理员名单。拒绝名单仍然生效。
+5. 同团队的普通机器人可以直接委派文本任务给 Mesh，例如让 Chief 询问工作进度。委派按发起机器人单独检查访问权限。首答通过原任务返回，超时或关闭后的回复不会转发到用户私聊。私密机器人、绑定外部 IM 的机器人和群内委派不支持此方式。
+
+可在 DS Bot 中重命名机器人。停用渠道会保留机器人和聊天记录，再次启用会复用原身份。此接入依赖 DS Bot 0.4.12 的原生插件运行时，不支持跨宿主连接。为避免消息转发到外部 IM，请使用未绑定外部 IM 的机器人和群聊。
+
 ## 📚 文档
 
 - [跨代理流程](docs/flow.md)：分诊、任务生命周期、汇报升级、PR 与 CI。
@@ -91,6 +101,13 @@ pnpm run prisma:generate
 pnpm run prisma:migrate
 
 pnpm run test:e2e
+```
+
+可选的 DS Bot 集成测试在独立目录中运行真实宿主，检查创建、重命名、私聊和连续两次机器人委派。原生工具和 PTC 模式分别覆盖两种群管理员、双群并发、重启后再次点名与回执隔离。脚本核对主编排收件箱后发布固定回复，无需模型密钥。
+
+```sh
+npm install --prefix .temp/dsh-cli --ignore-scripts --no-audit --no-fund @deepseek-ai/dsh@0.3.0-alpha.1 @deepseek-ai/dsh-workflow@0.3.0-alpha.1 ds-bot@0.4.12
+node test/fixtures/mesh-bot.mjs
 ```
 
 ## 📜 许可证

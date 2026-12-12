@@ -5,6 +5,7 @@ import { getApiSupermeshDelivery, getApiSupermeshProject, getApiSupermeshSubscri
 import { CompactId } from '@/client/components/compact-id'
 import { Empty } from '@/client/components/empty'
 import { ArrowLeftIcon } from '@/client/components/icons'
+import { CHANNELS, isChannelKind } from '@/client/config/channels'
 import { keys } from '@/client/config/query-keys'
 import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
@@ -82,7 +83,7 @@ export function TriggerDetail(): ReactNode {
   }
   const { latest, events } = topic
   const href = sourceHref(latest.channel, latest.thread.url)
-  const channel = latest.channel === 'feishu' ? t('triggerFeishu') : latest.channel === 'qq' ? t('triggerQq') : latest.channel === 'wechat' ? t('triggerWechat') : latest.channel === 'github' ? 'GitHub' : 'GitLab'
+  const channel = isChannelKind(latest.channel) ? t(CHANNELS[latest.channel].label) : latest.channel
   const threadLabel = formatTriggerThreadLabel(latest.thread, latest.channel, t)
   const threadTitle = sanitizeChatTitle(latest.thread.title, threadLabel.text)
   const tickets = [...new Set(events.flatMap(event => [...event.tickets]))]
