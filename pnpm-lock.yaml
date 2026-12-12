@@ -264,11 +264,11 @@ catalogs:
       specifier: ^0.2.1
       version: 0.2.1
     dsh-h3:
-      specifier: ^0.2.3
-      version: 0.2.3
+      specifier: ^0.3.0
+      version: 0.3.0
     dsh-taiwind:
-      specifier: ^0.3.9
-      version: 0.3.9
+      specifier: ^0.4.0
+      version: 0.4.0
     dsh-unified-model:
       specifier: ^0.2.0
       version: 0.2.0
@@ -316,10 +316,10 @@ importers:
         version: 0.2.1(tsdown@0.23.7(publint@0.3.21)(tsx@4.23.1)(typescript@6.0.3))
       dsh-h3:
         specifier: catalog:utils
-        version: 0.2.3(@deepseek-ai/cordis@4.2.0-alpha.4)(@deepseek-ai/dsh-host-webserver@0.3.0-alpha.1(@deepseek-ai/cordis@4.2.0-alpha.4))(@genapi/shared@4.1.4)(typescript@6.0.3)
+        version: 0.3.0(@deepseek-ai/cordis@4.2.0-alpha.4)(@deepseek-ai/dsh-host-webserver@0.3.0-alpha.1(@deepseek-ai/cordis@4.2.0-alpha.4))(@genapi/shared@4.1.4)(typescript@6.0.3)
       dsh-taiwind:
         specifier: catalog:utils
-        version: 0.3.9
+        version: 0.4.0
       dsh-unified-model:
         specifier: catalog:utils
         version: 0.2.0(@earendil-works/pi-ai@1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.11.2)(ws@8.21.3)(zod@4.6.6))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
@@ -3370,11 +3370,12 @@ packages:
       '@deepseek-ai/dsh':
         optional: true
 
-  dsh-h3@0.2.3:
-    resolution: {integrity: sha512-nkYZ98vx45uJd2YNgDWjDfcLPdYJrsBuy65A0H12uigJyCLkCRsKhjtwX7C/3kesmdnKvvb36jStG8a1mU/Xzg==}
+  dsh-h3@0.3.0:
+    resolution: {integrity: sha512-TebEeSBGv85cx+kJnq5siybliDA8vDa9YYXqDpXMIeQaF6i/Iza9FyZILeScdTUU7d8Y+uG0sSmJU1+H/AOXrA==}
+    engines: {dsh: '>=0.3.0-alpha.1 <0.4.0'}
     peerDependencies:
-      '@deepseek-ai/cordis': ^4.0.4
-      '@deepseek-ai/dsh-host-webserver': ^0.2.0-rc.2
+      '@deepseek-ai/cordis': ^4.2.0-alpha.4
+      '@deepseek-ai/dsh-host-webserver': ^0.3.0-alpha.1
       '@genapi/shared': ^4.1.4
       typescript: ^5.8.3 || ^6.0.3
     peerDependenciesMeta:
@@ -3386,6 +3387,10 @@ packages:
   dsh-taiwind@0.3.9:
     resolution: {integrity: sha512-TiXStwK55zlFkoNbG8TBrhfmrC4cKzJFJ+fnOpAVelWgOYdf7pVTNHrS+dODFvx+BK5AfdwBwbT0aWLUs5BOYg==}
     engines: {dsh: '>=0.2.3-alpha.3', node: '>=22.18.0'}
+
+  dsh-taiwind@0.4.0:
+    resolution: {integrity: sha512-cDbOGyAo4IRsJNAcWDbIVcjjucGAMaBQKUidmos/gcDBQyvpJCzh3VU8OZVhC7ZPcoUV801buE2XWLNC7sG0ag==}
+    engines: {dsh: '>=0.3.0-alpha.1 <0.4.0', node: '>=22.18.0'}
 
   dsh-unified-model@0.2.0:
     resolution: {integrity: sha512-OWJuqWsyGMIHMrar9NjKnh/Wyfixj6LesuaAo+v3f9rW6flFpUvea0BizMFg+xpnejz7aoU8wA9PKNHMpAsY9A==}
@@ -8521,7 +8526,7 @@ snapshots:
     dependencies:
       tsdown: 0.23.7(publint@0.3.21)(tsx@4.23.1)(typescript@6.0.3)
 
-  dsh-h3@0.2.3(@deepseek-ai/cordis@4.2.0-alpha.4)(@deepseek-ai/dsh-host-webserver@0.3.0-alpha.1(@deepseek-ai/cordis@4.2.0-alpha.4))(@genapi/shared@4.1.4)(typescript@6.0.3):
+  dsh-h3@0.3.0(@deepseek-ai/cordis@4.2.0-alpha.4)(@deepseek-ai/dsh-host-webserver@0.3.0-alpha.1(@deepseek-ai/cordis@4.2.0-alpha.4))(@genapi/shared@4.1.4)(typescript@6.0.3):
     dependencies:
       '@deepseek-ai/cordis': 4.2.0-alpha.4(@deepseek-ai/cordis-plugin-include@1.2.0-alpha.4)(@deepseek-ai/cordis-plugin-loader@1.2.0-alpha.4)
       '@deepseek-ai/dsh-host-webserver': 0.3.0-alpha.1(@deepseek-ai/cordis@4.2.0-alpha.4)
@@ -8534,6 +8539,12 @@ snapshots:
       - ocache
 
   dsh-taiwind@0.3.9:
+    dependencies:
+      '@tailwindcss/oxide': 4.3.3
+      postcss: 8.5.20
+      tailwindcss: 4.3.3
+
+  dsh-taiwind@0.4.0:
     dependencies:
       '@tailwindcss/oxide': 4.3.3
       postcss: 8.5.20
