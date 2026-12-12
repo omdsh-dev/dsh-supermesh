@@ -224,7 +224,7 @@ export type GetApiSupermeshChannelResponse = {
   accounts: { id: string; channelId: string; role: "bot" | "admin"; name: string; avatar: null | string; status: "online" | "offline"; createdAt: string }[];
   capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "qr_bind" | "streaming" | "private_only")[];
   appId?: undefined | string;
-  dsBots?: undefined | { botId: string; botName: string }[];
+  dsBotAvailable?: undefined | false | true;
   chatConfig?:
     | undefined
     | {
@@ -265,7 +265,7 @@ export type PutApiSupermeshChannelidConfigurationResponse = {
     accounts: { id: string; channelId: string; role: "bot" | "admin"; name: string; avatar: null | string; status: "online" | "offline"; createdAt: string }[];
     capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "qr_bind" | "streaming" | "private_only")[];
     appId?: undefined | string;
-    dsBots?: undefined | { botId: string; botName: string }[];
+    dsBotAvailable?: undefined | false | true;
     chatConfig?:
       | undefined
       | {
@@ -307,7 +307,7 @@ export type DeleteApiSupermeshChannelidCredentialResponse = {
     accounts: { id: string; channelId: string; role: "bot" | "admin"; name: string; avatar: null | string; status: "online" | "offline"; createdAt: string }[];
     capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "qr_bind" | "streaming" | "private_only")[];
     appId?: undefined | string;
-    dsBots?: undefined | { botId: string; botName: string }[];
+    dsBotAvailable?: undefined | false | true;
     chatConfig?:
       | undefined
       | {
@@ -777,6 +777,8 @@ export interface PutApiSupermeshChannelidConfigurationBody {
   token?: undefined | string;
   appId?: undefined | string;
   appSecret?: undefined | string;
+  createMeshBot?: undefined | false | true;
+  meshBotName?: undefined | string;
   chatConfig?:
     | undefined
     | ({

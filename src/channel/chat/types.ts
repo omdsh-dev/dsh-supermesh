@@ -190,7 +190,7 @@ export interface ChatBotProfile {
 }
 
 export interface ChatDriverHooks {
-  onMessage: (message: ChatInboundMessage) => Promise<void>
+  onMessage: (message: ChatInboundMessage) => Promise<ChatInboundOutcome | void>
   onInteraction: (action: ChatInteractionAction) => Promise<ChatInteractionResult>
   onStatusChange: (status: ChatDriverStatus) => void
 }

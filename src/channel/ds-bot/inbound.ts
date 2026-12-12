@@ -25,19 +25,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-export function dsBotTurn(messages: GenerateOptions['messages']) {
-  const exchangeIds: string[] = []
+export function dsBotTurn(messages: GenerateOptions['messages'], claimed: ReadonlySet<string>) {
   const inputs: { source: Record<string, unknown>, id: string, text: string }[] = []
-  const start = messages.findLastIndex(message => message.role === 'assistant' || message.role === 'tool') + 1
-  for (const message of messages.slice(start)) {
-    if (message.role !== 'user' || !message.id || !isRecord(message.source))
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]
+    if (message.role === 'assistant' || message.role === 'tool')
+      break
+    if (message.role !== 'user' || !message.id || !claimed.has(message.id) || !isRecord(message.source))
       continue
     const source: Record<string, unknown> = message.source
-    if (source.kind === 'bot' && source.form === 'relay' && source.role === 'request'
-      && source.audience === 'user' && source.deferred === true && source.senderName === 'Supermesh'
-      && typeof source.exchangeId === 'string' && source.exchangeId.startsWith('supermesh:reply:')) {
-      exchangeIds.push(source.exchangeId)
-    }
     if (source.kind === 'user') {
       const text = message.content.filter(block => block.type === 'text').map(block => block.text).join('\n').trim()
       inputs.push({ source, id: message.id, text })
@@ -46,7 +42,7 @@ export function dsBotTurn(messages: GenerateOptions['messages']) {
       inputs.push({ source, id: message.id, text: '' })
     }
   }
-  return { exchangeIds, inputs }
+  return { inputs: inputs.reverse() }
 }
 
 function localOrigin(value: Record<string, unknown>) {

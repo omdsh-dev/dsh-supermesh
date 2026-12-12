@@ -8,7 +8,7 @@ import type {
   ChatDriverStatus,
   PassiveGroupBufferState,
 } from '@/channel/chat'
-import type { ChannelView } from '@/service/channel.types'
+import type { ChannelConfiguration, ChannelView } from '@/service/channel.types'
 import type {
   ChatChannelObserverRules,
   ChatChannelOverview,
@@ -76,7 +76,7 @@ import {
   resolveBoundAccount,
   resolveGroupPolicy,
 } from '@/channel/chat'
-import { dsBotDriver } from '@/channel/ds-bot/driver'
+import { createMeshBot, dsBotDriver } from '@/channel/ds-bot/driver'
 import { feishuDriver } from '@/channel/feishu'
 import { qqDriver, startQqQrBind } from '@/channel/qq'
 import { startWechatQrBind, wechatDriver } from '@/channel/wechat'
@@ -153,7 +153,11 @@ function requireCredentials() {
   return getServerContext<Context>(server).credentials
 }
 
-function configStorageKey(id: ChatChannelId): string {
+async function configStorageKey(id: ChatChannelId): Promise<string> {
+  if (id === 'ds-bot') {
+    const { appId } = await channel.meshBot()
+    return `chat-config:${id}:${encodeURIComponent(appId)}.json`
+  }
   return `chat-config:${id}.json`
 }
 
@@ -181,7 +185,7 @@ function serializeAccountSync(id: ChatChannelId, fn: () => Promise<void>): Promi
 
 async function resolveStoredCredentials(id: ChatChannelId): Promise<ChatCredentials | null> {
   if (id === 'ds-bot') {
-    const appId = await channel.providerId(id)
+    const { appId } = await channel.meshBot()
     return appId ? { appId, appSecret: '' } : null
   }
   const creds = tryCredentials()
@@ -236,11 +240,16 @@ async function syncBotAccountStatus(driver: ChatDriver, status: ChatDriverStatus
   })
 }
 
+async function channelEnabled(id: ChatChannelId): Promise<boolean> {
+  const row = await db.channel.findById(id)
+  return Boolean(row?.enabled) && (id !== 'ds-bot' || (await channel.meshBot()).hasCredential)
+}
+
 function buildChannelInstance(driver: ChatDriver): ChatChannelInstance {
   return createChatChannel(driver, {
     loadCredentials: () => resolveStoredCredentials(driver.id),
     loadConfig: () => loadStoredConfig(driver.id),
-    isEnabled: async () => Boolean((await db.channel.findById(driver.id))?.enabled),
+    isEnabled: () => channelEnabled(driver.id),
     onStatusChange: (status) => {
       void syncBotAccountStatus(driver, status)
     },
@@ -516,7 +525,7 @@ async function buildChannelOverviewAndRooms(
     db.thread.listByChannel(id),
   ])
   const runtimeState = await getRuntimeStateSafe(id, config, nowMs)
-  const channelEnabled = Boolean(row?.enabled)
+  const channelEnabled = Boolean(row?.enabled) && (id !== 'ds-bot' || (await channel.meshBot()).hasCredential)
   const connectionStatus = instances.get(id)?.connectionStatus().status ?? 'disconnected'
 
   const overview: ChatChannelOverview = {
@@ -733,8 +742,8 @@ async function buildChannelObserverSummary(
   }
 }
 
-async function loadStoredConfig(id: ChatChannelId): Promise<ChatChannelConfig> {
-  const value: unknown = await storage.getItem(configStorageKey(id))
+async function loadStoredConfig(id: ChatChannelId, key?: string): Promise<ChatChannelConfig> {
+  const value: unknown = await storage.getItem(key ?? await configStorageKey(id))
   return normalizeChatConfig(value)
 }
 
@@ -917,10 +926,11 @@ export const chat = defineService({
     ensureBooted()
     if (!isChatChannelId(id) || isPrivateChatChannel(id))
       throw new TypeError('channel_unsupported')
-    const [config, rawMembers, metas] = await Promise.all([
+    const [config, rawMembers, metas, mesh] = await Promise.all([
       loadStoredConfig(id),
       readChatKnownMembers(id),
       listChatRoomMetas(id),
+      id === 'ds-bot' ? channel.meshBot() : undefined,
     ])
     const groupNames = new Map<string, string>()
     for (const group of config.groups) {
@@ -932,7 +942,8 @@ export const chat = defineService({
       if (meta.title?.trim())
         metaTitles.set(meta.chatId, meta.title.trim())
     }
-    const members: ChatMemberView[] = rawMembers.map((item) => {
+    const currentMembers = mesh ? rawMembers.filter(item => item.senderId === `ds-bot:${mesh.appId}:user`) : rawMembers
+    const members: ChatMemberView[] = currentMembers.map((item) => {
       const rawChatTitle = groupNames.get(item.chatId) || metaTitles.get(item.chatId) || item.chatTitle
       const chatTitle = rawChatTitle ? sanitizeChatTitle(rawChatTitle) : undefined
       const boundAccount = resolveBoundAccount(config, item.senderId)
@@ -1047,7 +1058,8 @@ export const chat = defineService({
     let afterSnapshot: Partial<ChatObserverCriteria> = {}
 
     await serializeConfigWrite(targetChannelId, async () => {
-      const current = await loadStoredConfig(targetChannelId)
+      const key = await configStorageKey(targetChannelId)
+      const current = await loadStoredConfig(targetChannelId, key)
       let updatedRaw: ChatChannelConfig
 
       if (targetChatId) {
@@ -1159,7 +1171,7 @@ export const chat = defineService({
         }
       }
 
-      await storage.setItem(configStorageKey(targetChannelId), updatedRaw)
+      await storage.setItem(key, updatedRaw)
       return updatedRaw
     })
 
@@ -1448,8 +1460,8 @@ export const chat = defineService({
 
   async getCredentialsSummary(id: ChatChannelId): Promise<ChatCredentialsSummary> {
     if (id === 'ds-bot') {
-      const appId = await channel.providerId(id)
-      return { hasCredential: Boolean(appId), appId }
+      const { appId, hasCredential } = await channel.meshBot()
+      return { hasCredential, appId }
     }
     const creds = tryCredentials()
     if (!creds)
@@ -1472,7 +1484,7 @@ export const chat = defineService({
     return instances.get(id)?.connectionStatus() ?? { status: 'disconnected' }
   },
 
-  async saveConfig(id: ChatChannelId, patch: ChatConfigSavePatch): Promise<ChannelView> {
+  async saveConfig(id: ChatChannelId, patch: ChannelConfiguration): Promise<ChannelView> {
     ensureBooted()
     if (!isChatChannelId(id))
       throw new TypeError('channel_unsupported')
@@ -1481,12 +1493,19 @@ export const chat = defineService({
 
     const native = id === 'ds-bot'
     const allowedKeys = new Set(native
-      ? ['enabled', 'appId', 'chatConfig']
+      ? ['enabled', 'createMeshBot', 'meshBotName', 'chatConfig']
       : ['host', 'enabled', 'appId', 'appSecret', 'chatConfig', 'commitName', 'commitEmail'])
     if (Object.keys(patch).some(key => !allowedKeys.has(key)))
       throw new TypeError('invalid_channel_config')
     if (patch.enabled !== undefined && typeof patch.enabled !== 'boolean')
       throw new TypeError('invalid_channel_config')
+    if (patch.createMeshBot !== undefined && (patch.createMeshBot !== true || patch.enabled !== true || patch.chatConfig !== undefined))
+      throw new TypeError('invalid_channel_config')
+    if (patch.meshBotName !== undefined && !patch.createMeshBot)
+      throw new TypeError('invalid_channel_config')
+    const meshBotName = patch.meshBotName === undefined ? 'Mesh' : typeof patch.meshBotName === 'string' ? patch.meshBotName.trim() : ''
+    if (!meshBotName || meshBotName.length > 40 || /[@`\r\n]/.test(meshBotName) || ['all', 'everyone', '所有人', '全体', 'user', 'you'].includes(meshBotName.toLowerCase()))
+      throw new TypeError('invalid_mesh_bot_name')
     if (patch.host !== undefined && typeof patch.host !== 'string')
       throw new TypeError('invalid_channel_config')
     if (patch.appId !== undefined && typeof patch.appId !== 'string')
@@ -1494,21 +1513,37 @@ export const chat = defineService({
     if (patch.appSecret !== undefined && typeof patch.appSecret !== 'string')
       throw new TypeError('invalid_channel_config')
 
+    if (native && patch.enabled === false && patch.chatConfig === undefined)
+      return chat.removeCredentials(id)
     const instance = instances.get(id)!
     const existingRow = await db.channel.findById(id)
     const storedCreds = await resolveStoredCredentials(id)
     const nextHost = native ? null : normalizeOptionalHost(id, patch.host, existingRow?.host ?? null)
     const hostChanged = (existingRow?.host ?? null) !== nextHost
 
+    let probed: ChatBotProfile | undefined
+    if (native && !storedCreds) {
+      if (!patch.createMeshBot)
+        throw new TypeError('channel_account_required')
+      try {
+        probed = await createMeshBot(meshBotName)
+      }
+      catch (error) {
+        if (error instanceof ChannelError && error.code === 'bot_name_taken')
+          throw new TypeError('bot_name_taken')
+        if (error instanceof ChannelError && (error.code === 'not_logged_in' || error.code === 'not_found'))
+          throw new TypeError('channel_account_required')
+        throw new Error('channel_save_failed')
+      }
+    }
     const updatingCreds = patch.appId !== undefined || patch.appSecret !== undefined
-    const nextAppId = patch.appId?.trim() ?? storedCreds?.appId ?? ''
+    const nextAppId = probed?.botId ?? patch.appId?.trim() ?? storedCreds?.appId ?? ''
     const nextAppSecret = patch.appSecret?.trim() ?? storedCreds?.appSecret ?? ''
     const hasEffectiveCreds = Boolean(nextAppId && (native || nextAppSecret))
     if (updatingCreds && (!hasEffectiveCreds || nextAppId.length > 512 || nextAppSecret.length > 2048 || /[\r\n]/.test(`${nextAppId}${nextAppSecret}`)))
       throw new TypeError('invalid_channel_token')
 
-    let probed: ChatBotProfile | undefined
-    if (updatingCreds || (hostChanged && hasEffectiveCreds)) {
+    if (!native && (updatingCreds || (hostChanged && hasEffectiveCreds))) {
       try {
         probed = await instance.driver.probe(
           { appId: nextAppId, appSecret: nextAppSecret, ...(nextHost ? { domain: nextHost } : {}) },
@@ -1516,8 +1551,6 @@ export const chat = defineService({
         )
       }
       catch (error) {
-        if (native && error instanceof ChannelError && (error.code === 'not_logged_in' || error.code === 'not_found'))
-          throw new TypeError('channel_account_required')
         const message = error instanceof Error ? error.message.toLowerCase() : ''
         if (message.includes('auth') || message.includes('401') || message.includes('secret') || message.includes('invalid') || message.includes('99991663'))
           throw new Error('channel_auth_failed')
@@ -1549,7 +1582,7 @@ export const chat = defineService({
         existingRow?.name ?? instance.driver.name,
         nextHost,
         enabled,
-        { commitName: '', commitEmail: '', providerId },
+        { commitName: '', commitEmail: '', providerId, ...(native ? { meshBot: true as const } : {}) },
         botAccount,
         hostChanged,
       )
@@ -1559,9 +1592,10 @@ export const chat = defineService({
       if (chatConfigPatch !== undefined) {
         const recordedChanges: ChatObserverCriteriaChangeRecord[] = []
         await serializeConfigWrite(id, async () => {
-          const latestConfig = await loadStoredConfig(id)
+          const key = await configStorageKey(id)
+          const latestConfig = await loadStoredConfig(id, key)
           const mergedConfig = mergeChatConfigPatch(latestConfig, chatConfigPatch)
-          await storage.setItem(configStorageKey(id), mergedConfig)
+          await storage.setItem(key, mergedConfig)
 
           const changeTime = now()
           if (!criteriaEqual(latestConfig.observer.criteria, mergedConfig.observer.criteria)) {

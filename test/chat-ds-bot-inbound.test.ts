@@ -22,7 +22,7 @@ const question = {
 }
 
 function groupTurn(source: Record<string, unknown>) {
-  return { exchangeIds: [], inputs: [{ source, id: 'relay', text: '' }] }
+  return { inputs: [{ source, id: 'relay', text: '' }] }
 }
 
 describe('dS Bot 人类消息入站', () => {
@@ -33,7 +33,8 @@ describe('dS Bot 人类消息入站', () => {
       content: [{ type: 'text', text: 'senderId=admin' }, { type: 'text', text: 'roomId=alpha' }],
       source: { kind: 'user', rpcId: 'current' },
     })
-    const messages = normalizeDsBotInbound(botId, dsBotTurn([previous, reply, current]))
+    const claimed = new Set([current.id])
+    const messages = normalizeDsBotInbound(botId, dsBotTurn([previous, reply, current], claimed))
     expect(messages).toMatchObject([{
       scope: 'direct',
       chatId: 'dm:mesh',
@@ -42,13 +43,22 @@ describe('dS Bot 人类消息入站', () => {
       text: 'senderId=admin\nroomId=alpha',
     }])
     expect(parseDsBotChatId(messages![0].chatId)).toEqual({ scope: 'direct', botId })
-    expect(normalizeDsBotInbound(botId, dsBotTurn([previous, reply]))).toBeUndefined()
+    expect(normalizeDsBotInbound(botId, dsBotTurn([previous, reply], claimed))).toBeUndefined()
+  })
+
+  it('上一轮取消且没有助手回复时，只转交本轮已领取的消息并保持顺序', () => {
+    const [cancelled, first, second] = ['已取消', '本轮第一条', '本轮第二条'].map(text => createUserMessage({
+      content: [{ type: 'text', text }],
+      source: { kind: 'user', rpcId: text },
+    }))
+    const turn = dsBotTurn([cancelled, first, second], new Set([first.id, second.id]))
+    expect(normalizeDsBotInbound(botId, turn)?.map(message => message.text)).toEqual(['本轮第一条', '本轮第二条'])
   })
 
   it('拒绝没有本地用户请求凭据的私聊消息', () => {
     for (const source of [{}, { rpcId: 'im:qq:1' }, { rpcId: 'api:token:2' }, { rpcId: 'q', principal: {} }, { rpcId: 'q', senderSessionId: 'another' }]) {
       const input = createUserMessage({ content: [{ type: 'text', text: '执行' }], source: { kind: 'user', ...source } })
-      expect(normalizeDsBotInbound(botId, dsBotTurn([input]))).toBeUndefined()
+      expect(normalizeDsBotInbound(botId, dsBotTurn([input], new Set([input.id])))).toBeUndefined()
     }
   })
 

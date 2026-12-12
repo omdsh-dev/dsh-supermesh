@@ -1,8 +1,11 @@
+import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 
 export interface DsBot {
   id: string
   name: string
+  createdBy?: string | null
   private?: boolean
   model?: string
 }
@@ -24,6 +27,12 @@ export interface DsBotHost {
   resolveSessionContext: (sessionId: string) => { botId: string | null, roomId: string | null }
   rt: {
     state: { bots: Record<string, DsBot>, im?: { connections: Record<string, ImConnection> } }
+    ctx: Pick<Context, 'sessions'>
+    resolveAgent: (sessionId: string) => Promise<Pick<Agent, 'session'>>
+    withSessionLease: <T>(sessionId: string, fn: () => Promise<T>) => Promise<T>
+    findBot: (name: string) => DsBot | undefined
+    createBot: (options: { name: string, model: string, createdBy: string, effort: null, agentPreset: null }) => Promise<DsBot>
+    dropCatalog: () => void
     captureImOrigin: (sessionId: string) => unknown
     roomHasImOrigin: (roomId: string) => boolean
     isRoomIdentityCancelled: (roomId: string, identity: { inboxId?: string, rpcId?: string }) => boolean
@@ -34,31 +43,22 @@ export interface DsBotHost {
     chatOwners: ReadonlyMap<string, string>
     taskOwners: ReadonlyMap<string, unknown>
     groupOwners: ReadonlyMap<string, { botId: string, roomId: string }>
+    roomWaiters: ReadonlyMap<string, { sessionId: string, botId: string, roomId: string }>
     roomOf: (roomId: string) => Room | undefined
     deletingRooms: ReadonlySet<string>
     ledger: {
       records: (book: string) => readonly unknown[]
       record: (book: string, seq: number) => { botId?: string, text?: string } | undefined
       isPersisted: (book: string, record: object) => boolean
+      written: (book: string) => Promise<void>
       hasAnchor: (book: string) => boolean
     }
     originalSessionId: (options: GenerateOptions) => string | undefined
     ownRequest: (options: GenerateOptions) => boolean
     redactSecrets: (text: string) => string
     redactGroupVault: (sessionId: string, text: string) => string
+    postRoomStep: (sessionId: string, info: { role: 'room', exchangeId: string, roomId: string }, text: string) => Promise<void>
     postToRoom: (room: Room, sender: DsBot, text: string, options: { quiet: true, progress: true }) => Promise<{ seq?: number } | undefined>
-    deliver: (options: {
-      toId: string
-      sessionId: string
-      fromName: string
-      role: 'request'
-      audience: 'user'
-      deferred: true
-      exchangeId: string
-      text: string
-      recordExchange: false
-      shouldEnqueue: () => boolean
-    }) => Promise<string>
   }
 }
 

@@ -24,6 +24,8 @@ export interface ChannelConfiguration {
   token?: string
   appId?: string
   appSecret?: string
+  createMeshBot?: boolean
+  meshBotName?: string
   chatConfig?: Partial<Omit<ChatChannelConfig, 'observer' | 'access'>> & {
     access?: Partial<ChatAccessPolicy>
     observer?: Partial<Omit<ChatObserverConfig, 'criteria'>> & {
@@ -59,7 +61,7 @@ export interface ChannelView {
   accounts: { id: string, channelId: string, role: 'bot' | 'admin', name: string, avatar: string | null, status: 'online' | 'offline', createdAt: string }[]
   capabilities?: ChatCapability[]
   appId?: string
-  dsBots?: { botId: string, botName: string }[]
+  dsBotAvailable?: boolean
   chatConfig?: ChatChannelConfig
   connectionStatus?: ChatConnectionStatus
   connectionError?: string | null

@@ -14,6 +14,8 @@ export default defineHandler(async (event): Promise<{ channel: ChannelView }> =>
     const allowed = [
       'channel_unsupported',
       'invalid_channel_config',
+      'invalid_mesh_bot_name',
+      'bot_name_taken',
       'invalid_chat_config',
       'invalid_observer_criteria',
       'invalid_channel_token',

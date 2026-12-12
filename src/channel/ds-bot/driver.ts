@@ -2,43 +2,61 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { DsBot, DsBotHost } from './driver.types'
 import type { ChatDriver, ChatDriverHooks, ChatDriverStatus, ChatOutboundRequest } from '@/channel/chat/types'
-import { randomUUID } from 'node:crypto'
-import { isAgentLoopRequest } from '@deepseek-ai/dsh-llm'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { isAgentLoopRequest, LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
 import { ChannelError } from '@/channel/_shared/error'
 import { now } from '@/channel/_shared/primitives'
 import { dsBotTurn, normalizeDsBotInbound, parseDsBotChatId } from './inbound'
+import { sendDirectNotice } from './notice'
+
+const owner = 'dsh-supermesh'
+const route = { provider: 'supermesh', model: 'mesh' }
+const modelRef = `${route.provider}/${route.model}`
+const creation = new AsyncLocalStorage<DsBotHost>()
+
+interface PendingTurn {
+  messages: Set<string>
+  ready: PromiseWithResolvers<void>
+  exchangeId?: string
+  rejection?: string
+  reply?: { text: string, receipt: PromiseWithResolvers<string>, index?: number }
+}
 
 interface Binding {
   botId: string
   hooks: ChatDriverHooks
-  rejections: Map<string, string[]>
-  pending: Map<string, {
-    sessionId: string
-    text: string
-    index?: number
-    receipt: PromiseWithResolvers<string>
-  }>
+  claimed: Map<string, Set<string>>
+  pending: Map<string, PendingTurn>
 }
 
 let host: DsBotHost | undefined
 let binding: Binding | undefined
+let creating: Promise<DsBot> | undefined
 
 function supportsBridge(candidate: DsBotHost): boolean {
   const rt = candidate?.rt
   return !!rt?.state?.bots && [
     candidate.resolveSessionContext,
     rt.readOnly,
+    rt.createBot,
+    rt.findBot,
+    rt.dropCatalog,
+    rt.resolveAgent,
+    rt.withSessionLease,
+    rt.ctx?.sessions?.flush,
     rt.botOf,
     rt.localAgentOf,
     rt.chatOf,
     rt.chatOwners?.get,
     rt.taskOwners?.has,
     rt.groupOwners?.get,
+    rt.roomWaiters?.get,
     rt.roomOf,
     rt.deletingRooms?.has,
     rt.ledger?.records,
     rt.ledger?.record,
     rt.ledger?.isPersisted,
+    rt.ledger?.written,
     rt.ledger?.hasAnchor,
     rt.captureImOrigin,
     rt.roomHasImOrigin,
@@ -47,8 +65,8 @@ function supportsBridge(candidate: DsBotHost): boolean {
     rt.ownRequest,
     rt.redactSecrets,
     rt.redactGroupVault,
+    rt.postRoomStep,
     rt.postToRoom,
-    rt.deliver,
   ].every(method => typeof method === 'function')
 }
 
@@ -61,9 +79,36 @@ function linkedToIm(rt: DsBotHost['rt'], target: 'botId' | 'roomId', id: string)
 
 function availableBot(rt: DsBotHost['rt'], botId: string): DsBot | undefined {
   const bot = rt.botOf(botId)
-  if (rt.readOnly() !== undefined || !bot?.model || bot.private || rt.localAgentOf(bot) || linkedToIm(rt, 'botId', botId))
+  if (rt.readOnly() !== undefined || bot?.createdBy !== owner || bot.model !== modelRef || bot.private || rt.localAgentOf(bot) || linkedToIm(rt, 'botId', botId))
     return
   return bot
+}
+
+export function isDsBotAvailable(): boolean {
+  return !!host && host.rt.readOnly() === undefined
+}
+
+export async function createMeshBot(name = 'Mesh'): Promise<{ botId: string, botName: string }> {
+  const current = host
+  if (!current || current.rt.readOnly() !== undefined)
+    throw new ChannelError('not_logged_in')
+  const { rt } = current
+  let bot = Object.values(rt.state.bots).find(bot => bot.createdBy === owner)
+  if (!bot || creating) {
+    if (!creating && rt.findBot(name))
+      throw new ChannelError('bot_name_taken')
+    creating ??= creation.run(current, () => rt.createBot({ name, createdBy: owner, model: modelRef, effort: null, agentPreset: null }))
+      .finally(() => { creating = undefined })
+    try {
+      bot = await creating
+    }
+    catch {
+      throw new ChannelError('bot_create_failed')
+    }
+  }
+  if (current !== host || !availableBot(rt, bot.id))
+    throw new ChannelError('not_found')
+  return { botId: bot.id, botName: bot.name }
 }
 
 export function listDsBots(): { botId: string, botName: string }[] {
@@ -82,14 +127,20 @@ function status(botId: string): ChatDriverStatus {
   const bot = availableBot(host.rt, botId)
   return bot
     ? { status: 'connected', botId, botName: bot.name, lastError: null }
-    : { status: 'error', botId, lastError: 'DS Bot 不可用，请重新选择普通模型机器人。' }
+    : { status: 'error', botId, lastError: '专属机器人不可用，请检查 DS Bot 设置。' }
+}
+
+function cancelTurn(link: Binding, sessionId: string) {
+  const pending = link.pending.get(sessionId)
+  link.pending.delete(sessionId)
+  pending?.ready.resolve()
+  pending?.reply?.receipt.reject(new ChannelError('transport_unknown'))
 }
 
 function cancelPending(link: Binding) {
-  for (const pending of link.pending.values())
-    pending.receipt.reject(new ChannelError('transport_unknown'))
-  link.pending.clear()
-  link.rejections.clear()
+  link.claimed.clear()
+  for (const sessionId of link.pending.keys())
+    cancelTurn(link, sessionId)
 }
 
 function memberRoom(rt: DsBotHost['rt'], roomId: string, botId: string) {
@@ -108,120 +159,131 @@ function directSession(rt: DsBotHost['rt'], sessionId: string, botId: string) {
   return rt.chatOf(botId) === sessionId && rt.chatOwners.get(sessionId) === botId && !rt.taskOwners.has(sessionId) && rt.captureImOrigin(sessionId) === undefined
 }
 
-async function sendDirect(rt: DsBotHost['rt'], link: Binding, request: ChatOutboundRequest, signal?: AbortSignal) {
-  const rejection = link.rejections.get(request.inboxId)
-  if (rejection) {
-    rejection.push(request.text)
+async function sendDirectReply(link: Binding, sessionId: string, turn: PendingTurn, request: ChatOutboundRequest, signal?: AbortSignal) {
+  if (request.inboxId === `drop:${request.replyToMessageId}`) {
+    turn.rejection = request.text
     return { remoteId: request.inboxId }
   }
-
-  const { botId } = link
-  const sessionId = rt.chatOf(botId)
-  if (!directSession(rt, sessionId, botId))
-    throw new ChannelError('gone')
-  const exchangeId = `supermesh:reply:${randomUUID()}`
   const receipt = Promise.withResolvers<string>()
-  link.pending.set(exchangeId, { sessionId, text: request.text, receipt })
+  turn.reply = { text: request.text, receipt }
+  turn.ready.resolve()
   const timeout = AbortSignal.timeout(60_000)
   const stop = signal ? AbortSignal.any([signal, timeout]) : timeout
-  const abort = () => receipt.reject(new ChannelError('transport_unknown'))
+  const abort = () => {
+    if (link.pending.get(sessionId) === turn)
+      cancelTurn(link, sessionId)
+  }
   stop.addEventListener('abort', abort, { once: true })
   try {
-    const [, remoteId] = await Promise.all([
-      rt.deliver({
-        toId: botId,
-        sessionId,
-        fromName: 'Supermesh',
-        role: 'request',
-        audience: 'user',
-        deferred: true,
-        exchangeId,
-        text: '[PASS]',
-        recordExchange: false,
-        shouldEnqueue() {
-          if (stop.aborted || !link.pending.has(exchangeId) || !availableBot(rt, botId) || !directSession(rt, sessionId, botId))
-            throw new ChannelError('delivery_superseded')
-          return true
-        },
-      }),
-      receipt.promise,
-    ])
-    return { remoteId }
+    return { remoteId: await receipt.promise }
   }
   finally {
     stop.removeEventListener('abort', abort)
-    link.pending.delete(exchangeId)
   }
 }
 
-function stream(options: GenerateOptions, next: () => AsyncIterable<StreamChunk>): AsyncIterable<StreamChunk> {
-  const link = binding
-  const current = host
-  if (!current || options.purpose !== undefined || !isAgentLoopRequest(options))
-    return next()
-  const { rt } = current
-  const sessionId = rt.originalSessionId(options) ?? options.sessionId
-  if (!sessionId || rt.ownRequest(options) || rt.taskOwners.has(sessionId))
-    return next()
-  const { botId, roomId } = current.resolveSessionContext(sessionId)
-  if (!botId)
-    return next()
-  const turn = dsBotTurn(options.messages)
-  const stale = !roomId && turn.exchangeIds.length > 0 && !turn.inputs.length
-    && turn.exchangeIds.every(id => link?.pending.get(id)?.sessionId !== sessionId)
-  if (stale)
-    return replyStream([])
-  if (!link || botId !== link.botId || !availableBot(rt, botId))
-    return next()
+class MeshAdapter extends LlmAdapter {
+  override async listModels() {
+    const current = creation.getStore()
+    if (!current || current !== host)
+      return []
+    // DS Bot 创建时只认目录中的模型，临时目录不能进入其默认模型缓存。
+    current.rt.dropCatalog()
+    return [{ provider: route.provider, id: route.model, name: 'Supermesh' }]
+  }
 
-  const room = roomId ? memberRoom(rt, roomId, botId) : undefined
-  if (roomId ? room?.sessions?.[botId] !== sessionId : !directSession(rt, sessionId, botId))
-    return next()
-
-  const inbound = normalizeDsBotInbound(botId, turn, room && {
-    id: room.id,
-    name: room.name,
-    members: room.members,
-    records: rt.ledger.records(`group-${room.id}`),
-    isCancelled: (inboxId, rpcId) => rt.isRoomIdentityCancelled(room.id, { inboxId, rpcId }),
-  })
-  const exchanges = room ? [] : turn.exchangeIds.filter(id => link.pending.get(id)?.sessionId === sessionId)
-  if (!inbound && !exchanges.length)
-    return next()
-
-  return (async function* (): AsyncGenerator<StreamChunk> {
-    const texts: string[] = []
-    for (const message of inbound ?? []) {
-      options.signal?.throwIfAborted()
-      if (binding !== link || current !== host)
-        throw new ChannelError('delivery_superseded')
-      const rejection = `drop:${message.messageId}`
-      if (!room)
-        link.rejections.set(rejection, texts)
-      try {
-        const text = room ? rt.redactGroupVault(sessionId, message.text) : rt.redactSecrets(message.text)
-        await link.hooks.onMessage({ ...message, text })
-      }
-      finally {
-        link.rejections.delete(rejection)
-      }
-    }
+  override async* stream(options: GenerateOptions): AsyncGenerator<StreamChunk> {
     options.signal?.throwIfAborted()
-    if (binding !== link || current !== host || !availableBot(rt, botId) || (!room && !directSession(rt, sessionId, botId)))
-      throw new ChannelError('delivery_superseded')
-    for (const id of exchanges) {
-      const reply = link.pending.get(id)
-      if (!reply || reply.index !== undefined)
-        continue
-      reply.index = texts.length
-      texts.push(reply.text)
+    const link = binding
+    const current = host
+    if (!current || options.model !== route.model || options.purpose !== undefined || !isAgentLoopRequest(options))
+      throw new LlmError('该路由仅供 Supermesh 专属机器人使用。', 'INVALID_REQUEST')
+    const { rt } = current
+    const sessionId = rt.originalSessionId(options) ?? options.sessionId
+    if (!sessionId || rt.ownRequest(options) || rt.taskOwners.has(sessionId))
+      return yield* replyStream([])
+    const { botId, roomId } = current.resolveSessionContext(sessionId)
+    if (!botId || rt.botOf(botId)?.createdBy !== owner)
+      throw new LlmError('该路由仅供 Supermesh 专属机器人使用。', 'INVALID_REQUEST')
+    if (!link || botId !== link.botId || !availableBot(rt, botId))
+      return yield* replyStream([])
+
+    const room = roomId ? memberRoom(rt, roomId, botId) : undefined
+    if (roomId ? room?.sessions?.[botId] !== sessionId : !directSession(rt, sessionId, botId))
+      return yield* replyStream([])
+    const claimed = link.claimed.get(sessionId)
+    if (!claimed)
+      return yield* replyStream([])
+    link.claimed.delete(sessionId)
+    const turn = dsBotTurn(options.messages, claimed)
+    const inbound = normalizeDsBotInbound(botId, turn, room && {
+      id: room.id,
+      name: room.name,
+      members: room.members,
+      records: rt.ledger.records(`group-${room.id}`),
+      isCancelled: (inboxId, rpcId) => rt.isRoomIdentityCancelled(room.id, { inboxId, rpcId }),
+    })
+    if (!inbound?.length)
+      return yield* replyStream([])
+
+    const pending: PendingTurn = { messages: new Set(), ready: Promise.withResolvers<void>() }
+    if (room) {
+      for (const { source } of turn.inputs) {
+        if (source.roomId !== room.id || typeof source.exchangeId !== 'string')
+          continue
+        const waiter = rt.roomWaiters.get(source.exchangeId)
+        if (waiter?.sessionId === sessionId && waiter.botId === botId && waiter.roomId === room.id) {
+          pending.exchangeId = source.exchangeId
+          break
+        }
+      }
     }
-    yield* replyStream(texts)
-  })()
+    cancelTurn(link, sessionId)
+    link.pending.set(sessionId, pending)
+    const abort = () => {
+      if (link.pending.get(sessionId) === pending)
+        cancelTurn(link, sessionId)
+    }
+    options.signal?.addEventListener('abort', abort, { once: true })
+    try {
+      for (const message of inbound) {
+        options.signal?.throwIfAborted()
+        if (binding !== link || current !== host || !availableBot(rt, botId))
+          throw new ChannelError('delivery_superseded')
+        pending.messages.add(message.messageId)
+        const text = room ? rt.redactGroupVault(sessionId, message.text) : rt.redactSecrets(message.text)
+        const outcome = await link.hooks.onMessage({ ...message, text })
+        if (outcome?.action !== 'triggered')
+          pending.messages.delete(message.messageId)
+      }
+      if (pending.messages.size && (!room || pending.exchangeId)) {
+        const timeout = AbortSignal.timeout(120_000)
+        timeout.addEventListener('abort', abort, { once: true })
+        await pending.ready.promise
+        timeout.removeEventListener('abort', abort)
+      }
+      options.signal?.throwIfAborted()
+      if (room || link.pending.get(sessionId) !== pending || binding !== link || host !== current || !availableBot(rt, botId))
+        return yield* replyStream([])
+      if (!directSession(rt, sessionId, botId))
+        return yield* replyStream([])
+      const texts = pending.rejection ? [pending.rejection] : []
+      if (pending.reply) {
+        pending.reply.index = texts.length
+        texts.push(pending.reply.text)
+      }
+      yield* replyStream(texts)
+    }
+    finally {
+      options.signal?.removeEventListener('abort', abort)
+      if (pending.reply?.index === undefined)
+        abort()
+    }
+  }
 }
 
 async function* replyStream(texts: string[]): AsyncGenerator<StreamChunk> {
-  for (const [index, text] of (texts.length ? texts : ['[PASS]']).entries()) {
+  for (const [index, text] of texts.entries()) {
     yield { type: 'block-start', index, blockType: 'text' }
     yield { type: 'text-delta', index, text }
     yield { type: 'block-end', index, block: { type: 'text', text } }
@@ -230,6 +292,8 @@ async function* replyStream(texts: string[]): AsyncGenerator<StreamChunk> {
 }
 
 export function registerDsBot(ctx: Context): void {
+  const adapter = new MeshAdapter()
+  ctx.llm.registerAdapter([route.provider], adapter)
   ctx.effect(() => {
     let active = true
     let mounted: DsBotHost | undefined
@@ -244,7 +308,7 @@ export function registerDsBot(ctx: Context): void {
       }
     }
     const unregister = ctx.dsBotPlugins.registerPlugin({
-      id: 'dsh-supermesh',
+      id: owner,
       name: 'Supermesh',
       supportsPerBot: false,
       mount(next) {
@@ -263,22 +327,49 @@ export function registerDsBot(ctx: Context): void {
       unregister()
     }
   }, 'supermesh:ds-bot')
-  ctx.on('llm/stream', stream, { prepend: true })
-  ctx.on('session/event', (session, event) => {
-    if (!binding?.pending.size || (event.type !== 'assistant/message' && event.type !== 'turn/end'))
+  ctx.on('agent/inbox/claimed', ({ agent, message }) => {
+    if (!host)
       return
-    for (const reply of binding.pending.values()) {
-      if (reply.sessionId !== session.id || reply.index === undefined)
-        continue
-      if (event.type === 'assistant/message' && !event.data.interrupted) {
-        const block = event.data.message.content[reply.index]
-        if (block?.type === 'text' && block.text === reply.text) {
-          reply.receipt.resolve(event.data.message.id)
-          continue
-        }
-      }
-      reply.receipt.reject(new ChannelError('transport_unknown'))
+    const sessionId = agent.session.id
+    const { botId } = host.resolveSessionContext(sessionId)
+    const bot = botId && host.rt.botOf(botId)
+    if (!bot || bot.createdBy !== owner || bot.model !== modelRef)
+      return
+    const selection = agent.model.current()
+    if (selection?.provider !== route.provider || selection.model !== route.model || selection.reasoningEffort !== undefined)
+      agent.model.select(route)
+    if (binding?.botId === botId) {
+      const claimed = binding.claimed.get(sessionId) ?? new Set<string>()
+      claimed.add(message.id)
+      binding.claimed.set(sessionId, claimed)
     }
+  })
+  ctx.on('llm/stream', (options, next) => {
+    if (!host || !options.sessionId)
+      return next()
+    const { botId } = host.resolveSessionContext(options.sessionId)
+    const bot = botId && host.rt.botOf(botId)
+    if (!bot || bot.createdBy !== owner || bot.model !== modelRef)
+      return next()
+    if (options.provider !== route.provider || options.model !== route.model || !isAgentLoopRequest(options) || options.purpose !== undefined)
+      return replyStream([])
+    return adapter.stream(options)
+  }, { prepend: true })
+  ctx.on('session/event', (session, event) => {
+    if (!binding || (event.type !== 'assistant/message' && event.type !== 'turn/end'))
+      return
+    if (event.type === 'turn/end')
+      binding.claimed.delete(session.id)
+    const reply = binding.pending.get(session.id)?.reply
+    if (reply?.index !== undefined && event.type === 'assistant/message' && !event.data.interrupted) {
+      const block = event.data.message.content[reply.index]
+      if (block?.type === 'text' && block.text === reply.text) {
+        binding.pending.delete(session.id)
+        reply.receipt.resolve(event.data.message.id)
+        return
+      }
+    }
+    cancelTurn(binding, session.id)
   })
 }
 
@@ -299,7 +390,9 @@ export const dsBotDriver: ChatDriver = {
     signal?.throwIfAborted()
     if (binding)
       throw new ChannelError('already_connected')
-    const link: Binding = { botId: appId, hooks, pending: new Map(), rejections: new Map() }
+    if (host && !availableBot(host.rt, appId))
+      throw new ChannelError('not_found')
+    const link: Binding = { botId: appId, hooks, claimed: new Map(), pending: new Map() }
     binding = link
     const disconnect = () => {
       signal?.removeEventListener('abort', disconnect)
@@ -324,13 +417,38 @@ export const dsBotDriver: ChatDriver = {
     const target = parseDsBotChatId(request.chatId)
     if (!bot || !target || target.botId !== appId || target.scope !== request.scope)
       throw new ChannelError('gone')
-    if (target.scope === 'direct')
-      return sendDirect(rt, binding, request, signal)
-    const room = memberRoom(rt, target.roomId, appId)
-    if (!room || !rt.ledger.hasAnchor(`group-${room.id}`))
+    const link = binding
+    const room = target.scope === 'group' ? memberRoom(rt, target.roomId, appId) : undefined
+    const sessionId = target.scope === 'group' ? room?.sessions?.[appId] : rt.chatOf(appId)
+    if (!sessionId || (room ? !rt.ledger.hasAnchor(`group-${room.id}`) : !directSession(rt, sessionId, appId)))
       throw new ChannelError('gone')
+    const turn = link.pending.get(sessionId)
+    const pending = turn && request.replyToMessageId && turn.messages.has(request.replyToMessageId) ? turn : undefined
+    if (!room) {
+      if (pending && !pending.reply)
+        return sendDirectReply(link, sessionId, pending, request, signal)
+      const valid = () => binding === link && host?.rt === rt && !!availableBot(rt, appId) && directSession(rt, sessionId, appId)
+      return sendDirectNotice(rt, appId, request.text, signal, request.inboxId, valid)
+    }
     const book = `group-${room.id}`
     const before = room.seq
+    if (pending?.exchangeId) {
+      const { exchangeId } = pending
+      const waiter = rt.roomWaiters.get(exchangeId)
+      try {
+        if (waiter?.sessionId !== sessionId || waiter.botId !== appId || waiter.roomId !== room.id)
+          throw new ChannelError('delivery_superseded')
+        const posted = rt.postRoomStep(sessionId, { role: 'room', exchangeId, roomId: room.id }, request.text)
+        const record = room.seq === before + 1 ? rt.ledger.record(book, room.seq) : undefined
+        await Promise.all([posted, rt.ledger.written(book)])
+        if (record?.botId !== appId || !rt.ledger.isPersisted(book, record))
+          throw new ChannelError('transport_unknown')
+        return { remoteId: `${request.chatId}:${before + 1}` }
+      }
+      finally {
+        pending.ready.resolve()
+      }
+    }
     const delivery = rt.postToRoom(room, bot, request.text, { quiet: true, progress: true })
     const appended = room.seq === before + 1 ? rt.ledger.record(book, before + 1) : undefined
     const posted = await delivery

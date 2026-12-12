@@ -366,7 +366,9 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
 
     const text = reason === 'user_denied'
       ? '当前账号无权触发此机器人（已被加入黑名单）。'
-      : `当前账号不在允许名单中，无法触发此机器人（标识：${message.senderId}）。请联系管理员在渠道设置中添加白名单或绑定账号。`
+      : driver.id === 'ds-bot'
+        ? '当前账号不在允许名单中，无法触发此机器人。请联系管理员检查渠道权限。'
+        : `当前账号不在允许名单中，无法触发此机器人（标识：${message.senderId}）。请联系管理员在渠道设置中添加白名单或绑定账号。`
 
     const request: ChatOutboundRequest = {
       inboxId: `drop:${message.messageId}`,
@@ -1583,6 +1585,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     const access: ChatInboundAccessDecision = isPrivateOnly
       ? { allowed: true, denied: false, role: 'admin', canDispatch: true }
       : evaluateChatAccess(config, {
+          channelId: driver.id,
           userId: message.senderId,
           scope: message.scope,
           chatId: message.chatId,
@@ -2146,9 +2149,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       const handle = await driver.connect(
         credentials,
         {
-          onMessage: async (message) => {
-            await handleInbound(message, controller.signal)
-          },
+          onMessage: message => handleInbound(message, controller.signal),
           onInteraction: action => handleInteraction(action),
           onStatusChange: (driverStatus) => {
             updateStatus(driverStatus)

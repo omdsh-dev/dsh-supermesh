@@ -13,6 +13,7 @@ const previousHome = process.env.DSH_HOME
 let home: string
 let db: typeof import('@/database').db
 let chat: typeof import('@/service/chat').chat
+let channel: typeof import('@/service/channel').channel
 let devops: typeof import('@/service/devops').devops
 
 beforeAll(async () => {
@@ -23,12 +24,14 @@ beforeAll(async () => {
   expect(resolve(DSH_PLUGIN_HOME)).toBe(join(home, '.supermesh'))
   db = (await import('@/database')).db
   chat = (await import('@/service/chat')).chat
+  channel = (await import('@/service/channel')).channel
   devops = (await import('@/service/devops')).devops
-  await db.channel.removeCredentials('ds-bot')
+  await db.sourceState.remove('ds-bot', 'configuration')
 })
 
 afterAll(async () => {
   await devops?.removeCredentials('ds-bot')
+  await db?.sourceState.remove('ds-bot', 'configuration')
   await db?.destroy()
   if (previousHome === undefined)
     delete process.env.DSH_HOME
@@ -39,32 +42,58 @@ afterAll(async () => {
 })
 
 describe('dS Bot 协作渠道', () => {
-  it('区分私聊与群聊，私聊须显式授权，公开群成员不获得派发权', async () => {
+  it('私聊默认可用但不授予派工权，黑名单仍能拒绝私聊', async () => {
     expect(isChatChannelId('ds-bot')).toBe(true)
     expect(chat.getChannel('ds-bot')?.driver.name).toBe('DS Bot')
     expect(listCollaborativeChatChannelIds()).toContain('ds-bot')
     expect(isPrivateChatChannel('ds-bot')).toBe(false)
     const config = await chat.loadConfig('ds-bot')
     const userId = 'ds-bot:bot-one:user'
-    expect(evaluateChatAccess(config, { scope: 'direct', userId })).toMatchObject({ allowed: false, canDispatch: false })
-    expect(evaluateChatAccess(config, { scope: 'group', userId })).toMatchObject({ allowed: true, canDispatch: false })
+    const direct = { channelId: 'ds-bot', scope: 'direct', userId } as const
+    expect(evaluateChatAccess(config, direct)).toMatchObject({ allowed: true, canDispatch: false, role: 'member' })
+    expect(evaluateChatAccess(config, { ...direct, scope: 'group' })).toMatchObject({ allowed: true, canDispatch: false })
+    expect(evaluateChatAccess({ ...config, access: { allowUsers: [userId], denyUsers: [userId] } }, direct)).toMatchObject({ allowed: false, denied: true, canDispatch: false })
+    expect(evaluateChatAccess(config, { ...direct, channelId: 'feishu' })).toMatchObject({ allowed: false, canDispatch: false })
     expect(extractChatScopeAndId('ds-bot', 'ds-bot:c2c:dm:bot-one')).toEqual({ scope: 'direct', chatId: 'dm:bot-one' })
     expect(formatWorkerSourceLines({ threadId: 'ds-bot:group:room:bot:team' })[0]).toBe('DS Bot群聊 room:bot:team')
     expect(formatDeliveryTarget({ channelId: 'ds-bot', kind: 'chat', refId: 'c2c:dm:bot-one' })).toBe('DS Bot 私聊 c2c:dm:bot-one')
   })
 
-  it('无同宿主机器人时拒绝任意绑定和外部凭据，不创建绑定', async () => {
+  it('拒绝绑定任意已有机器人，无宿主时创建失败且不落库', async () => {
     await expect(devops.save('ds-bot', { enabled: true })).rejects.toThrow('channel_account_required')
-    await expect(devops.save('ds-bot', { appId: 'missing' })).rejects.toThrow('channel_account_required')
+    await expect(devops.save('ds-bot', { appId: 'missing' })).rejects.toThrow('invalid_channel_config')
     await expect(devops.save('ds-bot', { appId: 'missing', host: 'https://example.com' })).rejects.toThrow('invalid_channel_config')
     await expect(devops.save('ds-bot', { appId: 'missing', appSecret: 'unused' })).rejects.toThrow('invalid_channel_config')
+    const create = { createMeshBot: true, enabled: true }
+    await expect(devops.save('ds-bot', { ...create, appId: 'existing' })).rejects.toThrow('invalid_channel_config')
+    await expect(devops.save('ds-bot', { ...create, enabled: false })).rejects.toThrow('invalid_channel_config')
+    await expect(devops.save('ds-bot', { ...create, chatConfig: { access: { allowUsers: ['old'] } } })).rejects.toThrow('invalid_channel_config')
+    await expect(devops.save('ds-bot', { meshBotName: 'Mesh' })).rejects.toThrow('invalid_channel_config')
+    await expect(devops.save('feishu', create)).rejects.toThrow('invalid_channel_config')
+    for (const meshBotName of [' ', 'x'.repeat(41), '@Mesh', 'Mesh`', 'a\nb', 'Everyone', '所有人'])
+      await expect(devops.save('ds-bot', { ...create, meshBotName })).rejects.toThrow('invalid_mesh_bot_name')
+    await expect(devops.save('ds-bot', create)).rejects.toThrow('channel_account_required')
+    await expect(devops.save('ds-bot', { ...create, meshBotName: '我的 Mesh' })).rejects.toThrow('channel_account_required')
     expect(await chat.getCredentialsSummary('ds-bot')).toEqual({ hasCredential: false, appId: '' })
     expect(await db.sourceState.find('ds-bot', 'configuration')).toBeUndefined()
   })
 
-  it('恢复已有绑定，停用保留身份，解绑后不能重新启用', async () => {
+  it('旧版绑定即使同名且已启用也不连接，不改写原身份', async () => {
+    const metadata = { commitName: '', commitEmail: '', providerId: 'ordinary' }
+    await db.channel.saveConfiguration('ds-bot', 'DS Bot', null, true, metadata, { name: 'Mesh', avatar: null })
+    await chat.reconcile('ds-bot')
+    expect(chat.statusOf('ds-bot').status).toBe('disconnected')
+    const [view] = await channel.list('ds-bot')
+    expect(view).toMatchObject({ enabled: false, configured: false, hasCredential: false, dsBotAvailable: false, appId: '', accounts: [], status: 'unconfigured' })
+    expect(view).not.toHaveProperty('dsBots')
+    await expect(devops.save('ds-bot', { enabled: true })).rejects.toThrow('channel_account_required')
+    await expect(devops.save('ds-bot', { appId: metadata.providerId })).rejects.toThrow('invalid_channel_config')
+    expect(JSON.parse((await db.sourceState.find('ds-bot', 'configuration'))!.value)).toEqual(metadata)
+  })
+
+  it('重启和停用后复用专属身份，换号后不继承旧授权', async () => {
     const providerId = 'bot-one'
-    const metadata = { commitName: '', commitEmail: '', providerId }
+    const metadata = { commitName: '', commitEmail: '', providerId, meshBot: true } as const
     await db.channel.saveConfiguration('ds-bot', 'DS Bot', null, true, metadata, { name: 'Bot One', avatar: null })
     await chat.reconcile('ds-bot')
     expect(chat.statusOf('ds-bot').status).toBe('connecting')
@@ -78,35 +107,41 @@ describe('dS Bot 协作渠道', () => {
       hasCredential: true,
       providerId,
       appId: providerId,
-      dsBots: [],
+      dsBotAvailable: false,
       accounts: [{ role: 'bot', name: 'Bot One', status: 'offline' }],
     })
     expect(JSON.parse((await db.sourceState.find('ds-bot', 'configuration'))!.value)).toEqual(metadata)
     const config = await chat.loadConfig('ds-bot')
-    expect(evaluateChatAccess(config, { scope: 'direct', userId })).toMatchObject({ allowed: true, canDispatch: true })
-    expect(evaluateChatAccess(config, { scope: 'direct', userId: 'ds-bot:bot-two:user' }).allowed).toBe(false)
+    expect(evaluateChatAccess(config, { channelId: 'ds-bot', scope: 'group', userId })).toMatchObject({ allowed: true, canDispatch: true })
+    expect(evaluateChatAccess(config, { channelId: 'ds-bot', scope: 'group', userId: 'ds-bot:bot-two:user' }).canDispatch).toBe(false)
     const enabled = await devops.save('ds-bot', { enabled: true })
     expect(enabled).toMatchObject({ enabled: true, connectionStatus: 'connecting', status: 'offline', appId: providerId })
     const removed = await devops.removeCredentials('ds-bot')
     expect(removed).toMatchObject({
       enabled: false,
-      status: 'unconfigured',
+      status: 'disabled',
       connectionStatus: 'disconnected',
-      accounts: [],
-      hasCredential: false,
-      configured: false,
-      providerId: '',
-      appId: '',
+      accounts: [{ name: 'Bot One', status: 'offline' }],
+      hasCredential: true,
+      configured: true,
+      providerId,
+      appId: providerId,
     })
-    expect(await db.sourceState.find('ds-bot', 'configuration')).toBeUndefined()
-    await expect(devops.save('ds-bot', { enabled: true })).rejects.toThrow('channel_account_required')
+    const restored = await devops.save('ds-bot', { enabled: true })
+    expect(restored.chatConfig?.access.allowUsers).toEqual([userId])
+    const drop = { actor: 'DS Bot 用户', senderId: userId, reason: 'user_denied', at: new Date().toISOString() }
+    await db.sourceState.set('ds-bot', 'admission:last_drop', JSON.stringify(drop), drop.at)
+    expect((await channel.list('ds-bot'))[0]?.lastDrop).toEqual(drop)
+    await db.channel.saveConfiguration('ds-bot', 'DS Bot', null, true, { ...metadata, providerId: 'bot-two' }, { name: 'Bot Two', avatar: null })
+    expect((await chat.loadConfig('ds-bot')).access.allowUsers).toEqual([])
+    expect((await channel.list('ds-bot'))[0]?.lastDrop).toBeNull()
+    await db.sourceState.remove('ds-bot', 'admission:last_drop')
   })
 
-  it('私聊和两个群分别入箱，重放不重复派工，跨会话不能代答', async () => {
+  it('私聊默认放行、两个群分别入箱，重放不重复派工，跨会话不能代答', async () => {
     const botId = randomUUID()
     const senderId = `ds-bot:${botId}:user`
-    await db.channel.saveConfiguration('ds-bot', 'DS Bot', null, true, { commitName: '', commitEmail: '', providerId: botId })
-    await devops.save('ds-bot', { chatConfig: { access: { allowUsers: [senderId] } } })
+    await db.channel.saveConfiguration('ds-bot', 'DS Bot', null, true, { commitName: '', commitEmail: '', providerId: botId, meshBot: true }, { name: 'Mesh', avatar: null })
     const instance = chat.getChannel('ds-bot')!
     const receive = (room: string | null, text: string, messageId = randomUUID()) => instance.handleInbound({
       scope: room ? 'group' : 'direct',
@@ -120,9 +155,11 @@ describe('dS Bot 协作渠道', () => {
     })
     const messageId = randomUUID()
     const dm = await receive(null, '私聊内容', messageId)
+    expect(dm.action).toBe('triggered')
+    expect((await receive(null, '私聊内容', messageId)).action).toBe('deduped')
+    await devops.save('ds-bot', { chatConfig: { access: { allowUsers: [senderId] } } })
     const alpha = await receive('alpha', '群 A')
     const beta = await receive('beta', '群 B')
-    expect((await receive(null, '私聊内容', messageId)).action).toBe('deduped')
     expect([dm.threadId, alpha.threadId, beta.threadId]).toEqual([
       `ds-bot:c2c:dm:${botId}`,
       `ds-bot:group:room:${botId}:alpha`,
@@ -137,5 +174,9 @@ describe('dS Bot 协作渠道', () => {
     expect((await db.inbox.findById(ask.id))?.status).toBe('pending')
     await receive('alpha', answer)
     expect(await db.inbox.findById(ask.id)).toMatchObject({ status: 'done', answer: 'v1', answeredBy: 'user' })
+    await devops.save('ds-bot', { enabled: false })
+    expect((await receive(null, '已停用')).action).toBe('ignored')
+    await devops.save('ds-bot', { enabled: true })
+    expect((await chat.getRoomDetail('ds-bot', `dm:${botId}`)).messages).toContainEqual(expect.objectContaining({ text: '私聊内容' }))
   })
 })

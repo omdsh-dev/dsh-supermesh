@@ -56,15 +56,15 @@ describe('supermesh in the official DSH shell', () => {
     expect(await commands.getDshErrors()).toEqual([])
   })
 
-  it('keeps DS Bot unbound when the host has no matching robot', async () => {
-    const result = await commands.supermeshRequest('/api/supermesh/channel/ds-bot/configuration', 'PUT', { appId: 'missing', enabled: true })
+  it('rejects Mesh creation without the DS Bot host', async () => {
+    const result = await commands.supermeshRequest('/api/supermesh/channel/ds-bot/configuration', 'PUT', { createMeshBot: true, enabled: true })
     expect(result.status).toBe(400)
     expect(result.body).toMatchObject({ message: 'channel_account_required' })
     const channels = await commands.supermeshRequest('/api/supermesh/channel', 'GET')
     expect(channels.status).toBe(200)
     expect(channels.body).toContainEqual(expect.objectContaining({
       id: 'ds-bot',
-      dsBots: [],
+      dsBotAvailable: false,
       enabled: false,
       status: 'unconfigured',
       accounts: [],

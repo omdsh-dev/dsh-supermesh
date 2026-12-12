@@ -30,7 +30,7 @@ export async function apply(ctx: Context): Promise<void> {
   ctx.on('agent/created', ({ agent }) => handleAgentCreated(ctx, agent))
 
   ctx.on('session/event', handleSessionEvent)
-  ctx.inject(['dsBotPlugins'], registerDsBot)
+  ctx.inject(['dsBotPlugins', 'llm'], registerDsBot)
 
   await ctx.effect(() => server(ctx, {
     admit: event => ctx.connection.admit({ headers: event.req.headers }),

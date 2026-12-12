@@ -1,0 +1,252 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, mkdtempSync } from 'node:fs'
+import { createRequire, registerHooks } from 'node:module'
+import { join, resolve } from 'node:path'
+import process from 'node:process'
+import { setTimeout as delay } from 'node:timers/promises'
+import { pathToFileURL } from 'node:url'
+
+const root = resolve(import.meta.dirname, '../..')
+const cli = resolve(root, '.temp/dsh-cli/package.json')
+const installation = createRequire(cli)
+
+if (!process.argv[2]) {
+  const cwd = mkdtempSync(join(root, '.temp/mesh-'))
+  for (const phase of ['create', 'restart', 'custom']) {
+    const dir = phase === 'custom' ? mkdtempSync(join(root, '.temp/mesh-')) : cwd
+    const isolatedHome = join(dir, 'home')
+    const isolatedProfile = join(isolatedHome, 'profiles/check')
+    mkdirSync(isolatedProfile, { recursive: true })
+    const { SystemRoot, PATH, ComSpec } = process.env
+    const run = spawnSync(process.execPath, [import.meta.filename, phase], {
+      cwd: dir,
+      env: {
+        SystemRoot,
+        PATH,
+        ComSpec,
+        HOME: dir,
+        USERPROFILE: dir,
+        APPDATA: dir,
+        LOCALAPPDATA: dir,
+        TMP: dir,
+        TEMP: dir,
+        DSH_HOME: isolatedHome,
+        DSH_PROFILE_DIR: isolatedProfile,
+        DSH_PROFILE: 'check',
+        DSH_TELEMETRY_DISABLED: '1',
+        TSX_TSCONFIG_PATH: join(root, 'tsconfig.json'),
+      },
+      stdio: 'inherit',
+      timeout: 120000,
+    })
+    if (run.error)
+      throw run.error
+    assert.equal(run.status, 0, phase)
+  }
+  process.exit(0)
+}
+
+assert.equal(process.env.DSH_HOME, join(process.cwd(), 'home'))
+assert.equal(process.env.DSH_PROFILE_DIR, join(process.cwd(), 'home/profiles/check'))
+assert.ok(process.cwd().startsWith(join(root, '.temp/mesh-')))
+registerHooks({
+  resolve(specifier, context, next) {
+    return specifier.startsWith('@deepseek-ai/')
+      ? next(specifier, { ...context, parentURL: pathToFileURL(cli).href })
+      : next(specifier, context)
+  },
+})
+const load = name => import(pathToFileURL(installation.resolve(`@deepseek-ai/${name}`)))
+const { Context } = await load('cordis')
+const ctx = new Context()
+const home = process.env.DSH_HOME
+const config = {
+  'session-persistence-jsonl': { root: join(home, 'sessions') },
+  'llm-pi-ai': { providers: { openai: { baseURL: 'https://offline.invalid', models: [{ id: 'gpt-4o' }] } } },
+  'agent-default-model': { provider: 'openai', model: 'gpt-4o' },
+  'session-title': { fallbackMaxWords: 5, fallbackMaxBytes: 40, maxTitleBytes: 80 },
+  'storage-json': { root: join(home, 'storages') },
+  'storage-domain': { backend: 'json' },
+  'attachment-local': { dshHome: home },
+  'session-query-sqlite': { path: ':memory:', openAt: 'never' },
+}
+const fibers = []
+async function mount(plugin, options = {}) {
+  const fiber = ctx.plugin(plugin, options)
+  fibers.unshift(fiber)
+  await fiber.await()
+}
+
+async function until(read) {
+  const signal = AbortSignal.timeout(30000)
+  for (;;) {
+    const value = await read()
+    if (value)
+      return value
+    await delay(25, undefined, { signal })
+  }
+}
+
+try {
+  for (const name of [
+    'session-persistence-jsonl',
+    'session-data-persisted',
+    'session-store',
+    'session-projection',
+    'agent',
+    'llm',
+    'system-prompt',
+    'tools',
+    'tool-registry-native',
+    'agent-loop',
+    'llm-pi-ai',
+    'agent-default-model',
+    'session-title',
+    'session-query-sqlite',
+    'storage',
+    'storage-json',
+    'storage-domain',
+    'workspace',
+    'commands',
+    'attachment-local',
+    'client-connection',
+    'client-file-upload',
+    'typert-registry',
+    'api-remote-access',
+    'api-gateway',
+    'api-session-controller',
+  ]) {
+    const mod = await load(`dsh-${name}`)
+    await mount(mod.default ?? mod, config[name])
+  }
+  const bot = await import(pathToFileURL(join(installation.resolve('ds-bot/package.json'), '../index.js')))
+  let rt
+  await mount({ name: bot.name, inject: bot.inject, apply(context) {
+    rt = bot.createRuntime(context, { updateCheck: false, telemetry: false, memoryReview: false })
+  } })
+  await rt.load()
+  await import('tsx')
+  const { registerDsBot } = await import('../../src/channel/ds-bot/driver.ts')
+  const mesh = ctx.inject(['dsBotPlugins', 'llm'], registerDsBot)
+  fibers.unshift(mesh)
+  await mesh.await()
+  await rt.reconcilePlugins()
+  const { db } = await import('../../src/database/index.ts')
+  const { chat } = await import('../../src/service/chat.ts')
+  const { devops } = await import('../../src/service/devops.ts')
+  const { channel } = await import('../../src/service/channel.ts')
+  const instance = chat.getChannel('ds-bot')
+  const events = []
+  ctx.on('session/event', (session, event) => {
+    events.push({ ...event, id: session.id })
+  })
+  ctx.on('agent/assistant-stream', ({ agent, frame }) => {
+    if (frame.type === 'start')
+      events.push({ id: agent.id, type: 'attempt' })
+  })
+  const create = meshBotName => devops.save('ds-bot', { createMeshBot: true, enabled: true, meshBotName })
+  const send = (sessionId, text) => rt.sendUser({ sessionId, ownerComposer: true, requestId: randomUUID(), content: [{ type: 'text', text }] })
+  const receive = text => until(async () => (await db.inbox.listPending('main')).find(row => row.origin === 'channel' && row.message === text))
+  async function publish(inbound, message) {
+    const { threadId, triggerId } = inbound
+    const row = await db.inbox.enqueue({ type: 'user', origin: 'main', kind: 'notice', message, threadId, triggerId })
+    const result = await instance.publish(row.id, AbortSignal.timeout(15000))
+    assert.equal(result.ok, true, JSON.stringify(result))
+    assert.ok(result.remoteId)
+    assert.equal((await instance.publish(row.id)).ok, true)
+    return result.remoteId
+  }
+  function checkTurns(id, start, count) {
+    const actual = events.slice(start).filter(event => event.id === id)
+    assert.equal(actual.filter(e => e.type === 'turn/start').length, count)
+    assert.equal(actual.filter(e => e.type === 'attempt').length, count)
+    assert.equal(actual.filter(e => e.type === 'turn/end').length, count)
+    assert.equal(actual.some(e => e.type === 'user/message' && e.data.source.role === 'request'), false)
+    assert.equal(actual.some(e => e.type === 'assistant/message' && e.data.message.content.some(block => block.text === '[PASS]')), false)
+  }
+  try {
+    const custom = process.argv[2] === 'custom'
+    const fresh = process.argv[2] !== 'restart'
+    if (custom) {
+      const ordinary = await rt.createBot({ name: 'Mesh', pickModel: true })
+      await assert.rejects(create(), /bot_name_taken/)
+      assert.equal(rt.botOf(ordinary.id).model, undefined)
+    }
+    if (!fresh)
+      await chat.reconcile('ds-bot')
+    const state = fresh ? await create(custom ? '我的助手' : undefined) : (await channel.list('ds-bot'))[0]
+    assert.equal(state.status, 'online')
+    const id = state.appId
+    const sid = rt.chatOf(id)
+    const agent = await rt.resolveAgent(sid)
+    if (fresh)
+      await until(() => events.some(e => e.id === sid && e.type === 'turn/end'))
+    await agent.whenIdle()
+    assert.equal(rt.botOf(id).name, custom ? '我的助手' : fresh ? 'Mesh' : 'Mesh Atlas')
+    assert.equal((await create()).appId, id)
+    if (!fresh) {
+      assert.ok((await rt.chatPage(id)).items.some(item => item.text === 'first notification'))
+      await devops.save('ds-bot', { enabled: false })
+      await send(sid, 'while disabled')
+      await agent.whenIdle()
+      assert.equal((await devops.save('ds-bot', { enabled: true })).appId, id)
+    }
+    await rt.syncModels()
+    const question = `hello ${process.argv[2]}`
+    const start = events.length
+    await send(sid, question)
+    const dm = await receive(question)
+    await publish(dm, 'hello back')
+    await agent.whenIdle()
+    checkTurns(sid, start, 1)
+    assert.equal((await db.trigger.listByChannelSince('ds-bot', '')).some(row => row.text === 'while disabled'), false)
+    const lines = (await rt.chatPage(id)).items.filter(item => item.text === question || item.text === 'hello back')
+    assert.equal(lines.at(-2).turn, lines.at(-1).turn)
+    assert.equal(lines.at(-1).kind, 'bot')
+    const notified = events.length
+    await publish(dm, fresh ? 'first notification' : 'second notification')
+    await agent.whenIdle()
+    checkTurns(sid, notified, 0)
+    if (fresh && !custom) {
+      await rt.updateBot(id, { name: 'Mesh Atlas' })
+      const other = await rt.createBot({ name: 'Other', pickModel: true })
+      const rooms = await Promise.all(['A', 'B'].map(name => rt.createRoom({ name, members: [id, other.id], admin: id })))
+      const before = events.length
+      await Promise.all(rooms.map(room => send(room.id, `@Mesh Atlas inspect ${room.name}`)))
+      const messages = await Promise.all(rooms.map(room => receive(`inspect ${room.name}`)))
+      assert.notEqual(messages[0].threadId, messages[1].threadId)
+      const replies = ['收到，我现在检查。', 'B only']
+      const receipts = await Promise.all(messages.map((message, i) => publish(message, replies[i])))
+      for (const [i, room] of rooms.entries()) {
+        await (await rt.resolveAgent(room.sessions[id])).whenIdle()
+        await until(async () => !(await rt.mobileEndpoint('room-chat', { roomId: room.id })).running)
+        checkTurns(room.sessions[id], before, 1)
+        const book = `group-${room.id}`
+        const rows = rt.ledger.records(book)
+        const answers = rows.filter(row => row.botId === id && row.text === replies[i])
+        assert.equal(answers.length, 1)
+        assert.ok(rt.ledger.isPersisted(book, answers[0]))
+        assert.equal(receipts[i], `room:${id}:${room.id}:${answers[0].seq}`)
+        assert.equal(rows.some(row => row.reason === 'admin-passed' || row.text === replies[1 - i]), false)
+      }
+      const noticeStart = events.length
+      await publish(messages[0], 'group notification')
+      await (await rt.resolveAgent(rooms[0].sessions[id])).whenIdle()
+      checkTurns(rooms[0].sessions[id], noticeStart, 0)
+      assert.equal(rt.ledger.records(`group-${rooms[0].id}`).filter(row => row.text === 'group notification').length, 1)
+    }
+    process.stdout.write(`Mesh ${process.argv[2]} passed\n`)
+  }
+  finally {
+    await chat.stop()
+    await rt.ledger.flush()
+    await db.destroy()
+  }
+}
+finally {
+  for (const fiber of fibers)
+    await fiber.dispose()
+  await ctx.fiber.dispose()
+}
