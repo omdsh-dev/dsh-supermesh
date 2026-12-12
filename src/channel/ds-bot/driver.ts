@@ -41,6 +41,7 @@ function supportsBridge(candidate: DsBotHost): boolean {
     rt.createBot,
     rt.findBot,
     rt.dropCatalog,
+    rt.cachedCatalog,
     rt.resolveAgent,
     rt.withSessionLease,
     rt.ctx?.sessions?.flush,
@@ -291,13 +292,32 @@ async function* replyStream(texts: string[]): AsyncGenerator<StreamChunk> {
   yield { type: 'finish', reason: { kind: 'stop' } }
 }
 
+// DS Bot 0.4.12 用 cachedCatalog 判断聊天页的模型是否丢失，自动选模则读取独立的 catalog。
+function exposeMeshRoute({ rt }: DsBotHost) {
+  const original = rt.cachedCatalog
+  const cachedCatalog = () => {
+    const entries = original.call(rt)
+    if (!Object.values(rt.state.bots).some(bot => bot.createdBy === owner && bot.model === modelRef) || entries.some(entry => entry.ref === modelRef))
+      return entries
+    return [...entries, { ref: modelRef, provider: route.provider, providerName: 'Supermesh', id: route.model, name: 'Mesh（专属机器人）' }]
+  }
+  rt.cachedCatalog = cachedCatalog
+  return () => {
+    if (rt.cachedCatalog === cachedCatalog)
+      rt.cachedCatalog = original
+  }
+}
+
 export function registerDsBot(ctx: Context): void {
   const adapter = new MeshAdapter()
   ctx.llm.registerAdapter([route.provider], adapter)
   ctx.effect(() => {
     let active = true
     let mounted: DsBotHost | undefined
+    let restoreCatalog: (() => void) | undefined
     const unmount = () => {
+      restoreCatalog?.()
+      restoreCatalog = undefined
       if (!mounted || host !== mounted)
         return
       mounted = undefined
@@ -316,6 +336,7 @@ export function registerDsBot(ctx: Context): void {
           return
         mounted = next
         host = next
+        restoreCatalog = exposeMeshRoute(next)
         if (binding)
           binding.hooks.onStatusChange({ ...status(binding.botId), lastConnectedAt: now() })
         return { dispose: unmount }

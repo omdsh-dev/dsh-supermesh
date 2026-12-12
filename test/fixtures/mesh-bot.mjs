@@ -179,6 +179,10 @@ try {
     const state = fresh ? await create(custom ? '我的助手' : undefined) : (await channel.list('ds-bot'))[0]
     assert.equal(state.status, 'online')
     const id = state.appId
+    await rt.catalog({ fresh: true })
+    assert.equal(rt.cachedCatalog().filter(entry => entry.ref === rt.botOf(id).model).length, 1)
+    assert.equal((await rt.catalog()).some(entry => entry.ref === 'supermesh/mesh'), false)
+    assert.notEqual(rt.cachedDefault(), 'supermesh/mesh')
     const sid = rt.chatOf(id)
     const agent = await rt.resolveAgent(sid)
     if (fresh)

@@ -33,6 +33,7 @@ export interface DsBotHost {
     findBot: (name: string) => DsBot | undefined
     createBot: (options: { name: string, model: string, createdBy: string, effort: null, agentPreset: null }) => Promise<DsBot>
     dropCatalog: () => void
+    cachedCatalog: () => { ref: string, provider: string, providerName: string, id: string, name: string }[]
     captureImOrigin: (sessionId: string) => unknown
     roomHasImOrigin: (roomId: string) => boolean
     isRoomIdentityCancelled: (roomId: string, identity: { inboxId?: string, rpcId?: string }) => boolean
