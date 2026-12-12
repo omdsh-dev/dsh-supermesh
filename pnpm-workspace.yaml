@@ -6,7 +6,7 @@ minimumReleaseAgeExclude:
   - dsh-h3@0.2.2
   - bumpp@12.0.0
   - dsh-client-hoist@0.2.1
-  - dsh-unified-model@0.7.0
+  - dsh-unified-model@0.7.1
   - '@deepseek-ai/*'
   - dsh-h3@0.3.0
   - dsh-taiwind@0.4.0
@@ -125,7 +125,7 @@ catalogs:
     dsh-client-hoist: ^0.2.1
     dsh-h3: ^0.3.0
     dsh-taiwind: ^0.4.0
-    dsh-unified-model: ^0.7.0
+    dsh-unified-model: ^0.7.1
     qrcode: ^1.5.4
     tinyexec: ^1.3.1
     unstorage: 2.0.0-beta.0

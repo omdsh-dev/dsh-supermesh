@@ -270,8 +270,8 @@ catalogs:
       specifier: ^0.4.0
       version: 0.4.0
     dsh-unified-model:
-      specifier: ^0.7.0
-      version: 0.7.0
+      specifier: ^0.7.1
+      version: 0.7.1
     qrcode:
       specifier: ^1.5.4
       version: 1.5.4
@@ -322,7 +322,7 @@ importers:
         version: 0.4.0
       dsh-unified-model:
         specifier: catalog:utils
-        version: 0.7.0(@earendil-works/pi-ai@1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.11.2)(ws@8.21.3)(zod@4.6.6))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        version: 0.7.1(@earendil-works/pi-ai@1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.11.2)(ws@8.21.3)(zod@4.6.6))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       h3:
         specifier: catalog:http
         version: 2.0.8
@@ -3388,8 +3388,8 @@ packages:
     resolution: {integrity: sha512-cDbOGyAo4IRsJNAcWDbIVcjjucGAMaBQKUidmos/gcDBQyvpJCzh3VU8OZVhC7ZPcoUV801buE2XWLNC7sG0ag==}
     engines: {dsh: '>=0.3.0-alpha.1 <0.4.0', node: '>=22.18.0'}
 
-  dsh-unified-model@0.7.0:
-    resolution: {integrity: sha512-pmD6jtqaFPIcgIHFE160reX0upLgUq4soWkE5zLwbxZ6EylKMsi0GYuQ6iX8Vso6TidxKHnfKJGDQPBusdNR4w==}
+  dsh-unified-model@0.7.1:
+    resolution: {integrity: sha512-tOyIbE7KF7nR/KWE4BXKJyz2YkWsuQMZCFLoeaifT9P0lGqdZhb5vh4s+qDoZDo98qK0xE58uos8/ENFGCFEtQ==}
     engines: {dsh: '>=0.3.0-alpha.1 <0.4.0', node: '>=22.18.0'}
     peerDependencies:
       '@deepseek-ai/dsh': '>=0.3.0-alpha.1'
@@ -8540,7 +8540,7 @@ snapshots:
       postcss: 8.5.20
       tailwindcss: 4.3.3
 
-  dsh-unified-model@0.7.0(@earendil-works/pi-ai@1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.11.2)(ws@8.21.3)(zod@4.6.6))(react-dom@18.3.1(react@18.3.1))(react@18.3.1):
+  dsh-unified-model@0.7.1(@earendil-works/pi-ai@1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.11.2)(ws@8.21.3)(zod@4.6.6))(react-dom@18.3.1(react@18.3.1))(react@18.3.1):
     dependencies:
       dsh-taiwind: 0.4.0
     optionalDependencies:
