@@ -52,6 +52,8 @@ export const orchestrator = definePreset({
     plugins.commandGoal,
     plugins.skillFilesystem,
     plugins.timeContext,
+    plugins.toolFsRead,
+    plugins.toolFsSearch,
     plugins.toolPresent,
     plugins.toolSchedule,
     plugins.toolSkill,

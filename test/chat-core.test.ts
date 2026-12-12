@@ -581,12 +581,13 @@ describe('chat channel config and access policy', () => {
     })
   })
 
-  it('strips host shell, filesystem, PTC, and jobs plugins from the main orchestrator preset', () => {
+  it('keeps only the read-only filesystem tools on the main orchestrator preset', () => {
     const pluginIds = orchestrator.preset.plugins.map(plugin => plugin.id)
     expect(pluginIds).not.toContain('tool-bash')
     expect(pluginIds).not.toContain('tool-pwsh')
-    expect(pluginIds).not.toContain('tool-fs')
-    expect(pluginIds).not.toContain('tool-fs-search')
+    const fsPlugin = orchestrator.preset.plugins.find(plugin => plugin.id === 'tool-fs')
+    expect(fsPlugin?.config).toMatchObject({ read: true, readImage: false, write: false, edit: false, applyPatch: false })
+    expect(pluginIds).toContain('tool-fs-search')
     expect(pluginIds).not.toContain('tool-executor-ptc')
     expect(pluginIds).not.toContain('tool-jobs')
   })
