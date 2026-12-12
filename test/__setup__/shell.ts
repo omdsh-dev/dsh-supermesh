@@ -14,6 +14,7 @@ export interface ShellScaffold {
   baseUrl: string
   home: string
   cookie: Awaited<ReturnType<typeof exchangeProcessLaunchToken>>
+  restart: () => Promise<ShellScaffold['cookie']>
   close: () => Promise<void>
 }
 
@@ -61,42 +62,49 @@ export async function launchShell(): Promise<ShellScaffold> {
     await writeFile(patch, '- id: ui-settings-models\n  config:\n    credentialOnboarding: false\n')
     const port = await freePort()
     const baseUrl = `http://127.0.0.1:${port}`
-    const result = x(node, [cli, '--profile', 'supermesh-e2e', '--patch', patch, '--port', String(port), '--no-open'], {
-      nodeOptions: { cwd: home, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
-    })
-    child = result.process
-    if (!child)
-      throw new Error('failed to start isolated DSH CLI')
-    const owned = child
-    const launchUrl = await new Promise<string>((resolve, reject) => {
-      let output = ''
-      const timer = setTimeout(() => reject(new Error('isolated DSH startup timed out')), 120_000)
-      const exit = () => {
-        clearTimeout(timer)
-        reject(new Error(`DSH exited: ${output.replace(/token=\S+/gu, 'token=[redacted]')}`))
-      }
-      owned.once('exit', exit)
-      owned.once('error', reject)
-      for (const stream of [owned.stdout, owned.stderr]) {
-        stream?.on('data', (chunk: Buffer) => {
-          output = (output + chunk.toString()).slice(-16_384)
-          for (const line of output.split(/\r?\n/u)) {
-            const match = /^dsh web:\s+(https?:\/\/\S+)\s*$/u.exec(line)
-            if (match && trustedProcessLaunchUrl(baseUrl, match[1]!) !== null) {
-              clearTimeout(timer)
-              owned.off('exit', exit)
-              resolve(match[1]!)
+    async function start() {
+      const result = x(node, [cli, '--profile', 'supermesh-e2e', '--patch', patch, '--port', String(port), '--no-open'], {
+        nodeOptions: { cwd: home, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
+      })
+      child = result.process
+      if (!child)
+        throw new Error('failed to start isolated DSH CLI')
+      const owned = child
+      const launchUrl = await new Promise<string>((resolve, reject) => {
+        let output = ''
+        const timer = setTimeout(() => reject(new Error('isolated DSH startup timed out')), 120_000)
+        const exit = () => {
+          clearTimeout(timer)
+          reject(new Error(`DSH exited: ${output.replace(/token=\S+/gu, 'token=[redacted]')}`))
+        }
+        owned.once('exit', exit)
+        owned.once('error', reject)
+        for (const stream of [owned.stdout, owned.stderr]) {
+          stream?.on('data', (chunk: Buffer) => {
+            output = (output + chunk.toString()).slice(-16_384)
+            for (const line of output.split(/\r?\n/u)) {
+              const match = /^dsh web:\s+(https?:\/\/\S+)\s*$/u.exec(line)
+              if (match && trustedProcessLaunchUrl(baseUrl, match[1]!) !== null) {
+                clearTimeout(timer)
+                owned.off('exit', exit)
+                resolve(match[1]!)
+              }
             }
-          }
-        })
-      }
-    })
-    const cookie = await exchangeProcessLaunchToken(baseUrl, launchUrl)
+          })
+        }
+      })
+      return exchangeProcessLaunchToken(baseUrl, launchUrl)
+    }
+    const cookie = await start()
     let closed = false
     return {
       baseUrl,
       home,
       cookie,
+      restart: async () => {
+        await stop(child!)
+        return start()
+      },
       close: async () => {
         if (closed)
           return

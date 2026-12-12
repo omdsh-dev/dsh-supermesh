@@ -21,6 +21,17 @@ export const launchDsh: BrowserCommand<[], { baseUrl: string }> = async (context
   return { baseUrl: scaffold.baseUrl }
 }
 
+export const restartDsh: BrowserCommand<[], void> = async (context) => {
+  const session = sessions.get(context.sessionId)
+  if (!session)
+    throw new Error('DSH shell must be launched first')
+  await session.page?.close()
+  session.page = undefined
+  const cookie = await session.scaffold.restart()
+  if (cookie)
+    await context.context.addCookies([cookie.cookie])
+}
+
 export const openDshPage: BrowserCommand<[], { url: string }> = async (context) => {
   const session = sessions.get(context.sessionId)
   if (!session)

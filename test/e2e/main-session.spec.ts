@@ -3,6 +3,7 @@ import { commands } from 'vitest/browser'
 
 declare module 'vitest/browser' {
   interface BrowserCommands {
+    restartDsh: () => Promise<void>
     openSupermeshMainSession: () => Promise<{ sessionId: string, panelSessionId: unknown, errors: string[] }>
     openSupermeshProjectSessionEmptyMenu: () => Promise<{ emptyText: string, errors: string[] }>
   }
@@ -17,7 +18,7 @@ describe('supermesh main session in an isolated official DSH instance', () => {
     await commands.closeDsh()
   })
 
-  it('creates and reuses the real main session through its UI without injection errors', async () => {
+  it('reuses the main session live and restores its role after a host restart', async () => {
     const first = await commands.openSupermeshMainSession()
     expect(first.sessionId).toEqual(expect.any(String))
     expect(first.sessionId.length).toBeGreaterThan(0)
@@ -27,6 +28,15 @@ describe('supermesh main session in an isolated official DSH instance', () => {
     expect(second.sessionId).toBe(first.sessionId)
     expect(second.panelSessionId).toBe(first.sessionId)
     expect(second.errors).toEqual([])
+
+    await commands.restartDsh()
+    await commands.openDshPage()
+    const roles = await commands.supermeshRequest('/api/supermesh/session/role', 'GET')
+    expect(roles.status).toBe(200)
+    expect(roles.body).toMatchObject({ sessions: [{ sessionId: first.sessionId, role: 'main' }] })
+    const restored = await commands.supermeshRequest('/api/supermesh/session/main', 'PUT')
+    expect(restored.status).toBe(200)
+    expect(restored.body).toMatchObject({ sessionId: first.sessionId })
   })
 
   it('shows an empty state menu for open project session when no projects exist', async () => {
