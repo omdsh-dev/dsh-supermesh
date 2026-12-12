@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { createRequire, registerHooks } from 'node:module'
-import { delimiter, join } from 'node:path'
+import { join } from 'node:path'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
@@ -50,10 +50,12 @@ const pluginHome = join(process.env.DSH_HOME, '.supermesh')
 const agentDirectory = join(pluginHome, 'workspace')
 const now = new Date().toISOString()
 const caseName = process.argv[2]
+const dialect = process.platform === 'win32' ? 'pwsh' : 'bash'
 // 只有需要真实工作树的用例才挂官方 worktree 服务：其余用例保持最小装配，
 // 免得沙箱策略等新服务改变它们正在验证的行为。
 const worktreeCases = new Set([
   'workerDispatchWorktree',
+  'workerCheckoutMode',
   'workerDispatchFailure',
   'workerRedispatch',
   'workerRestartBeforeDispatch',
@@ -112,6 +114,7 @@ async function start() {
     ['dsh-client-file-upload', {}],
     ['dsh-agent-preset-registry', { default: 'standard' }],
     ['dsh-api-session-controller', {}],
+    ...caseName === 'shell' ? [['dsh-working-directory', {}], [`dsh-${dialect}-local`, {}], [`dsh-tool-${dialect}`, {}]] : [],
     ...worktreeCases.has(caseName)
       ? [
           ['dsh-working-directory', {}],
@@ -269,6 +272,10 @@ const cases = {
     await git('git', ['remote', 'add', 'origin', 'https://github.com/example/supermesh-shell.git'], { cwd: directory })
     await git('git', ['-c', 'user.name=Initial author', '-c', 'user.email=initial@example.invalid', '-c', 'core.hooksPath=', '-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '-m', 'Initialize isolated test repository'], { cwd: directory })
     await git('git', ['worktree', 'add', '-b', 'dsh/shell-test', linked], { cwd: directory })
+    const localConfig = join(directory, '.git', 'config')
+    const initial = await readFile(localConfig)
+    await writeFile(process.env.GIT_CONFIG_GLOBAL, '[user]\n\tname = Ambient User\n\temail = human@example.invalid\n')
+    const ambientConfig = await readFile(process.env.GIT_CONFIG_GLOBAL)
     const workspace = await runtime.ctx.workspaceRegistry.create(directory, 'Shell repository')
     await projects.sync()
     assert.equal((await db.project.findByWorkspace(workspace.id)).enabled, 1)
@@ -291,14 +298,6 @@ const cases = {
     process.env.GH_TOKEN = personalToken
     const before = { ...process.env }
     let stop
-    const run = async (argv, cwd = directory, input, env, timeout = 15000) => {
-      const handle = runtime.ctx.subprocess.spawn({ argv, cwd, env, signal: AbortSignal.timeout(timeout), graceMs: 2000, stdio: { stdin: input === undefined ? 'ignore' : { data: input }, stdout: { maxBytes: 65536 }, stderr: { maxBytes: 65536 } } })
-      const outcome = await handle.done
-      return { code: outcome.exitCode, output: handle.collected.stdout.readFrom(0).text, error: handle.collected.stderr.readFrom(0).text }
-    }
-    const nativeShell = command => process.platform === 'win32' ? ['pwsh', '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', `${command}; exit $LASTEXITCODE`] : ['bash', '-c', command]
-    // 原生 shell 每次要串起 pwsh/bash → cmd → gh，冷启动在 CI 上能到十几秒，10 秒预算会把冷启动当成失败。
-    const native = (command, cwd = directory, env) => run(nativeShell(command), cwd, undefined, env, 30000)
     const describeRun = result => `exit=${result.code} stdout=${JSON.stringify(result.output)} stderr=${JSON.stringify(result.error)}`
     const shellPath = process.env.PATH
     const ambientGitConfig = process.env.GIT_CONFIG_GLOBAL
@@ -309,52 +308,64 @@ const cases = {
       assert.equal(process.env.GH_TOKEN, personalToken, 'start must not touch ambient tokens')
       assert.equal(process.env.GIT_CONFIG_GLOBAL, ambientGitConfig, 'start must not hijack the global git config')
       assert.equal(process.env.GIT_AUTHOR_NAME, original.GIT_AUTHOR_NAME, 'start must not delete ambient git identity variables')
-      assert.equal(process.env.PATH.split(delimiter)[0].endsWith(join('.supermesh', 'cli', 'bin')), true, 'shim directory must lead PATH')
-      const role = { GH_TOKEN: personalToken, GITHUB_TOKEN: personalToken, DSH_SUPERMESH_ROLE: 'worker' }
+      assert.equal(process.env.PATH, shellPath, 'the host must never resolve a role shim')
+      assert.deepEqual(await readFile(localConfig), initial)
+      const role = await session.activate(await session.create('project', { projectId: (await db.project.findByWorkspace(workspace.id)).id }))
+      const plain = await runtime.ctx.sessionController.create({ cwd: directory, agentPreset: 'standard' })
+      const plainAgent = runtime.ctx.agents.get(SessionId(plain.sessionId))
+      assert.ok(plainAgent)
+      const call = async (agent, command, workdir = linked) => {
+        const batch = await runtime.ctx.tools.execute({
+          calls: [{ type: 'tool-call', id: 'shell-check', name: dialect, arguments: JSON.stringify({ command, description: 'Verify the isolated Git identity', workdir }) }],
+          signal: AbortSignal.timeout(30000),
+          agent,
+        })
+        return batch.results[0].result
+      }
+      const [owned, ordinary] = await Promise.all([call(role, 'git config user.name'), call(plainAgent, 'git config user.name')])
+      assert.equal(owned.isError, false, JSON.stringify(owned))
+      assert.equal(owned.value.stdout.text.trim(), metadata.commitName, JSON.stringify(owned))
+      assert.equal(ordinary.isError, false, JSON.stringify(ordinary))
+      assert.equal(ordinary.value.stdout.text.trim(), 'Ambient User')
+      for (const command of ['git config --local credential.https://github.com.helper \'\'', 'git config --add credential.https://github.com.helper \'!gh auth git-credential\'', 'gh auth setup-git']) {
+        const denied = await call(role, command)
+        assert.equal(denied.isError, true, 'role shell must reject credential writes')
+        assert.match(denied.error.message, /持久化 Git/)
+      }
+      const native = async (command, cwd, agent = plainAgent) => {
+        const result = await call(agent, command, cwd)
+        assert.equal(result.isError, false, result.error?.message)
+        return { code: result.value.exitCode, output: result.value.stdout.text, error: result.value.stderr.text }
+      }
+      const fill = (cwd, host) => native(dialect === 'pwsh'
+        ? `"protocol=https\`nhost=${host}\`n" | git credential fill`
+        : `printf 'protocol=https\\nhost=${host}\\n\\n' | git credential fill`, cwd, role)
       const auth = await native('gh auth token', directory, role)
       assert.equal(auth.code, 0, `real native shell must resolve the gh shim (${describeRun(auth)})`)
       assert.equal(auth.output.trim() === botToken, true, `role sessions must use the private bot config (personal=${auth.output.trim() === personalToken}, botIncluded=${auth.output.includes(botToken)}, gitlab=${auth.output.trim() === gitlabToken}, chars=${auth.output.trim().length})`)
-      const ambient = await native('gh auth token', directory, { GH_TOKEN: personalToken, GITHUB_TOKEN: personalToken })
+      const ambient = await native('gh auth token', directory)
       assert.equal(ambient.output.trim(), personalToken, 'sessions outside the four roles must keep their own credential')
       assert.equal(ambient.output.includes(botToken), false)
-      const credential = await run(['git', 'credential', 'fill'], directory, 'protocol=https\nhost=github.com\n\n', { GIT_CONFIG_GLOBAL: join(process.env.DSH_HOME, '.supermesh', 'cli', 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1', DSH_SUPERMESH_ROLE: 'worker' })
+      const credential = await fill(directory, 'github.com')
       assert.equal(credential.code, 0, 'git must use the configured native gh credential helper')
       assert.equal(credential.output.includes(`password=${botToken}`), true, 'git helper must return only the isolated bot credential')
       assert.equal(credential.output.includes(personalToken), false)
-      const other = await run(['git', 'credential', 'fill'], directory, 'protocol=https\nhost=other.example.invalid\n\n', { GIT_CONFIG_GLOBAL: join(process.env.DSH_HOME, '.supermesh', 'cli', 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1', DSH_SUPERMESH_ROLE: 'worker' })
+      const other = await fill(directory, 'other.example.invalid')
       assert.notEqual(other.code, 0, 'unconfigured credential hosts must fail without prompting')
       assert.equal(`${other.output}${other.error}`.includes(botToken), false)
       assert.equal(`${other.output}${other.error}`.includes(personalToken), false)
-      // POSIX 上角色会话的 git shim 切到 bot 的 gitconfig；Windows 没有 git shim
-      // （.cmd 会吃掉 ^，无扩展名的 sh 版又会挡住 PowerShell 的真 git），改为把插件 gitconfig
-      // 挂到仓库 worktree gitdir 的 includeIf 上。主 checkout 不受影响。
       for (const cwd of [directory, linked]) {
-        const isWorktree = cwd === linked
-        const name = await native('git config user.name', cwd, { DSH_SUPERMESH_ROLE: 'worker' })
-        const email = await native('git config user.email', cwd, { DSH_SUPERMESH_ROLE: 'worker' })
-        const botIdentity = process.platform !== 'win32' || isWorktree
-        if (botIdentity) {
-          assert.equal(name.code, 0, `${isWorktree ? 'linked worktree' : 'main repository'} must resolve commit name (${describeRun(name)})`)
-          assert.equal(name.output.trim(), metadata.commitName)
-          assert.equal(email.code, 0, `${isWorktree ? 'linked worktree' : 'main repository'} must resolve commit email`)
-          assert.equal(email.output.trim(), metadata.commitEmail)
-        }
-        else {
-          assert.equal(name.output.trim(), '', `Windows main checkouts must keep the ambient git identity (${describeRun(name)})`)
-          assert.equal(email.output.trim(), '', `Windows main checkouts must keep the ambient git identity (${describeRun(email)})`)
-        }
+        const name = await native('git config user.name', cwd, role)
+        const email = await native('git config user.email', cwd, role)
+        assert.equal(name.output.trim(), metadata.commitName, describeRun(name))
+        assert.equal(email.output.trim(), metadata.commitEmail, describeRun(email))
         const outside = await native('git config user.name', cwd)
-        if (process.platform === 'win32' && isWorktree)
-          // Windows 的 includeIf 挂在 worktree gitdir 上，无法按角色区分；插件创建的 worktree 内一律用 bot 身份。
-          assert.equal(outside.output.trim(), metadata.commitName, 'Windows worktrees attach the bot identity at the path level')
-        else
-          assert.notEqual(outside.output.trim(), metadata.commitName, 'sessions outside the four roles must keep their own git identity')
+        assert.equal(outside.output.trim(), 'Ambient User')
       }
-      const authored = await native('git -c core.hooksPath= -c commit.gpgSign=false commit --allow-empty -m \'worktree identity check\'; git log -1 --format=\'%an <%ae>\'', linked, { DSH_SUPERMESH_ROLE: 'worker' })
+      const authored = await native('git -c core.hooksPath= -c commit.gpgSign=false commit --allow-empty -m \'worktree identity check\'; git log -1 --format=\'%an <%ae>\'', linked, role)
       assert.equal(authored.code, 0, `worktree commits must resolve an author (${describeRun(authored)})`)
       assert.equal(authored.output.trim().endsWith(`${metadata.commitName} <${metadata.commitEmail}>`), true, 'worktree commits must be authored by the bot identity')
-      // 凭据也必须跟着进入 worktree：Windows 没有 git shim，includeIf 里的 helper 仍要拿到 bot token。
-      const worktreeCredential = await run(['git', 'credential', 'fill'], linked, 'protocol=https\nhost=github.com\n\n', { DSH_SUPERMESH_ROLE: 'worker' })
+      const worktreeCredential = await fill(linked, 'github.com')
       assert.equal(worktreeCredential.code, 0, `worktree git must use the bot credential helper (${describeRun(worktreeCredential)})`)
       assert.equal(worktreeCredential.output.includes(`password=${botToken}`), true, 'worktree credential helper must return the bot token')
       assert.equal(worktreeCredential.output.includes(personalToken), false)
@@ -372,25 +383,24 @@ const cases = {
       assert.equal(`${merging.output}${merging.error}`.includes('only allows auto-merge'), false, 'the guard must let the auto-merge command reach the CLI')
       assert.equal(`${merging.output}${merging.error}`.includes(botToken), false, 'merged commands must never use the bot credential')
       if (process.env.SUPERMESH_TEST_GLAB_DIR) {
-        const glabRole = { GITLAB_TOKEN: personalToken, GLAB_TOKEN: personalToken, OAUTH_TOKEN: personalToken, CI_JOB_TOKEN: personalToken, DSH_SUPERMESH_ROLE: 'worker' }
-        const auth = await native(`glab config get token --host ${gitlabHost}`, gitlabDirectory, glabRole)
+        const auth = await native(`glab config get token --host ${gitlabHost}`, gitlabDirectory, role)
         assert.equal(auth.code, 0, `real portable glab must run through the native shell shim (${describeRun(auth)})`)
         assert.equal(auth.output.trim() === gitlabToken, true, 'glab shim must select the private bot config rather than ambient tokens/config')
-        const credential = await run(['git', 'credential', 'fill'], gitlabDirectory, `protocol=https\nhost=${gitlabHost}\n\n`, { GIT_CONFIG_GLOBAL: join(process.env.DSH_HOME, '.supermesh', 'cli', 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1', DSH_SUPERMESH_ROLE: 'worker' })
+        const credential = await fill(gitlabDirectory, gitlabHost)
         assert.equal(credential.code, 0, 'GitLab credential helper must execute the real glab')
         assert.equal(credential.output.includes(`password=${gitlabToken}`), true)
         assert.equal(credential.output.includes(personalToken), false)
-        const name = await native('git config user.name', gitlabDirectory, { DSH_SUPERMESH_ROLE: 'worker' })
-        const email = await native('git config user.email', gitlabDirectory, { DSH_SUPERMESH_ROLE: 'worker' })
+        const name = await native('git config user.name', gitlabDirectory, role)
+        const email = await native('git config user.email', gitlabDirectory, role)
         assert.equal(name.output.trim(), gitlabMetadata.commitName)
         assert.equal(email.output.trim(), gitlabMetadata.commitEmail)
         await db.channel.setEnabled('gitlab', false)
         await shell.refresh()
-        const disabled = await native(`glab config get token --host ${gitlabHost}`, gitlabDirectory, glabRole)
+        const disabled = await native(`glab config get token --host ${gitlabHost}`, gitlabDirectory, role)
         assert.equal(disabled.output.trim().length === 0, true, 'disabled GitLab config must not expose any ambient or keyring credential')
         assert.equal(`${disabled.output}${disabled.error}`.includes(gitlabToken), false)
         assert.equal(`${disabled.output}${disabled.error}`.includes(personalToken), false)
-        const disabledCredential = await run(['git', 'credential', 'fill'], gitlabDirectory, `protocol=https\nhost=${gitlabHost}\n\n`, { GIT_CONFIG_GLOBAL: join(process.env.DSH_HOME, '.supermesh', 'cli', 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1', DSH_SUPERMESH_ROLE: 'worker' })
+        const disabledCredential = await fill(gitlabDirectory, gitlabHost)
         assert.notEqual(disabledCredential.code, 0, 'disabled GitLab must not answer git credential requests')
         assert.equal(`${disabledCredential.output}${disabledCredential.error}`.includes(gitlabToken), false)
         assert.equal(`${disabledCredential.output}${disabledCredential.error}`.includes(personalToken), false)
@@ -402,8 +412,19 @@ const cases = {
       assert.notEqual(disabled.code, 0, 'disabled channel must not fall back to ambient CLI login or token')
       assert.equal(`${disabled.output}${disabled.error}`.includes(botToken), false)
       assert.equal(`${disabled.output}${disabled.error}`.includes(personalToken), false)
+      assert.deepEqual(await readFile(localConfig), initial)
+      await git('git', ['config', '--local', 'credential.https://github.com.helper', 'preserve-me'], { cwd: linked })
+      const conflictConfig = await readFile(localConfig)
+      const conflict = await call(role, 'git config user.name; echo SHOULD_NOT_RUN')
+      assert.notEqual(conflict.value.exitCode, 0)
+      assert.match(conflict.value.stderr.text, /cannot verify isolated credentials/)
+      assert.doesNotMatch(conflict.value.stdout.text, /SHOULD_NOT_RUN/)
       await stop()
       stop = undefined
+      assert.deepEqual(await readFile(localConfig), conflictConfig)
+      assert.deepEqual(await readFile(ambientGitConfig), ambientConfig)
+      assert.equal(runtime.ctx.shellEnv.collect({ agent: role }).DSH_SUPERMESH_ROLE, undefined)
+      assert.equal((await call(role, 'git config user.name')).value.stdout.text.trim(), 'Ambient User')
       const keys = new Set([...Object.keys(before), ...Object.keys(process.env)])
       assert.equal([...keys].every(key => process.env[key] === before[key]), true, 'stop must restore every changed process environment entry')
       assert.equal(process.env.PATH, shellPath, 'stop must restore the original PATH')
@@ -426,13 +447,10 @@ const cases = {
     const { shell } = await import('@/service/shell.ts')
     const stop = await shell.start()
     try {
-      const shim = join(process.env.DSH_HOME, '.supermesh', 'cli', 'bin')
+      const shim = join(process.env.DSH_HOME, '.supermesh', 'role-cli', 'bin')
       for (const name of ['git.com', 'git.exe', 'git.bat', 'git.cmd'])
         assert.equal(existsSync(join(shim, name)), false, `shim 目录不得留下会被官方解析器命中的 ${name}`)
-      if (process.platform === 'win32')
-        assert.equal(existsSync(join(shim, 'git')), false, 'Windows 上无扩展名的 sh 版会挡住 PowerShell 的真 git.exe')
-      else
-        assert.equal(existsSync(join(shim, 'git')), true, 'POSIX 上角色会话仍靠 sh shim 拿 bot 的 gitconfig')
+      assert.equal(existsSync(join(shim, 'git')), false, 'all platforms must resolve native git')
       const resolved = await runtime.ctx.subprocess.resolveExecutable('git')
       assert.equal(/\.(?:cmd|bat)$/i.test(resolved), false, `官方解析器必须落到真 git，实际解析到 ${resolved}`)
       const directory = join(process.cwd(), 'revision-repository')
@@ -948,6 +966,55 @@ const cases = {
     assert.equal((await dispatchPrompts(queued.id, ticketId)).length, 1, '补建工作树之后派工 prompt 必须送达')
     assert.notEqual((await db.worker.findById(queued.id)).startedAt, null, '补建工作树之后 Worker 必须真的起过')
     assert.equal((await db.ticket.findById(ticketId)).prepareError, null, '真正派工成功之后票面上不该留准备阶段的错误')
+  },
+  async workerCheckoutMode() {
+    const p = await project('checkout-mode-project')
+    await initRepository(p.directory)
+    const repo = async (...args) => (await git('git', args, { cwd: p.directory })).stdout
+    const original = await repo('worktree', 'list', '--porcelain')
+    const untracked = join(p.directory, 'local-only.txt')
+    await writeFile(untracked, 'untouched')
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    const ticketId = 'checkout-mode-ticket'
+    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: '发布版本', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+    const manager = await session.activate(await session.create('project', { projectId: p.id }))
+    const create = async (options) => {
+      const outcome = await runtime.ctx.tools.execute({
+        calls: [{ type: 'tool-call', id: 'checkout-mode', name: 'create_worker', arguments: JSON.stringify({ ticketId, ...options }) }],
+        signal: AbortSignal.timeout(30000),
+        agent: manager,
+      })
+      const result = outcome.results[0].result
+      if (result.isError)
+        throw new Error(result.error.message)
+      await settle()
+      return JSON.parse(result.value)
+    }
+    await assert.rejects(create({}), /branch/)
+    await assert.rejects(create({ worktree: false, branch: 'main' }), /branch/)
+    assert.equal((await db.worker.listByTicket(ticketId)).length, 0)
+    const direct = await create({ worktree: false })
+    assert.equal(direct.worktree, null)
+    assert.equal(direct.branch, null)
+    assert.equal(runtime.ctx.workingDirectory.get((await session.activate(direct.id)).session), p.directory)
+    assert.equal(await repo('worktree', 'list', '--porcelain'), original)
+    assert.match((await dispatchPrompts(direct.id, ticketId))[0], /worktree: false/)
+    await db.worker.end(direct.id, 'completed', now)
+    const isolated = await create({ branch: 'after-release' })
+    assert.notEqual(isolated.id, direct.id)
+    assert.equal(isolated.branch, 'dsh/after-release')
+    assert.ok(isolated.worktree && isolated.worktree !== p.directory)
+    assert.equal(runtime.ctx.workingDirectory.get((await session.activate(isolated.id)).session), isolated.worktree)
+    await db.worker.end(isolated.id, 'completed', now)
+    const again = await create({ worktree: false })
+    assert.notEqual(again.id, isolated.id)
+    assert.equal(runtime.ctx.workingDirectory.get((await session.activate(again.id)).session), p.directory)
+    assert.equal(again.worktree, null)
+    await db.worker.end(again.id, 'completed', now)
+    await db.ticket.finish(ticketId, 'done', now, now)
+    await workers.archiveSessions(ticketId)
+    assert.equal(await readFile(untracked, 'utf8'), 'untouched')
+    assert.equal(await repo('worktree', 'list', '--porcelain'), original)
   },
   /** 内部调度只通知编排，不自己建会话：可派工的票投一条通知，被依赖卡住的票不发。 */
   async workerDispatchNotice() {

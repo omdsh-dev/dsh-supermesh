@@ -100,6 +100,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['workerRestartBeforeDispatch', 'a restart before the first prompt re-queues the worker so the full instructions are delivered exactly once'],
     ['workerDispatchNotice', 'a dispatchable ticket only notifies the project orchestrator once instead of creating a worker itself'],
     ['workerDispatchWorktree', 'a dispatch without a worktree creates one instead of running in the project clone'],
+    ['workerCheckoutMode', 'create_worker defaults to an isolated checkout and only explicit false uses the project directory'],
     ['workerDispatchFailure', 'a dispatch that cannot create a worktree fails loudly, archives its orphaned session, and recovers on redispatch'],
     ['worktreeTransientLockRetry', 'a transient ref lock cleans up stale lock and worktree leftovers and succeeds on retry with the original branch'],
     ['worktreeSerializeAndFailureDetails', 'concurrent worktree creations serialize per repository and exhausted lock retries preserve full argv and stderr'],

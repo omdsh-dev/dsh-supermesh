@@ -29,6 +29,7 @@ export interface WorkerDispatchPromptInput {
   settings: { autoMerge: boolean, autoMergeMaxLines: number }
   sources: readonly WorkerPromptSource[]
   dispatched: boolean
+  worktree?: boolean
   recoveryNote?: string | null
   resumeNote: string
 }
@@ -100,9 +101,11 @@ export function formatWorkerSourceLines(source: WorkerPromptSource): string[] {
 
 export function formatWorkerDispatchPrompt(input: WorkerDispatchPromptInput): string {
   const sourceLines = input.sources.flatMap(formatWorkerSourceLines)
+  const checkout = input.worktree === false ? '工作目录：项目原目录（worktree: false）。先核对当前分支和已有改动，不切分支、不覆盖或提交他人改动；仅按明确授权直推或发布，不默认开 PR。' : ''
   if (input.dispatched) {
     return [
       `${input.ticket.id}: ${input.ticket.title}`,
+      checkout,
       input.recoveryNote ?? input.resumeNote,
       ...(sourceLines.length ? ['来源话题：', ...sourceLines] : []),
     ].filter(Boolean).join('\n')
@@ -111,6 +114,7 @@ export function formatWorkerDispatchPrompt(input: WorkerDispatchPromptInput): st
     `${input.ticket.id}: ${input.ticket.title}`,
     input.ticket.description ?? '',
     formatWorkerExecutionConfig(input.settings),
+    checkout,
     ...(sourceLines.length ? ['来源话题：', ...sourceLines] : []),
     input.recoveryNote ?? '',
   ].filter(Boolean).join('\n')

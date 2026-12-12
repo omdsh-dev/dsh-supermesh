@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { migrations } from '@/database/migrations'
 import { Ticket } from '@/database/models/ticket'
 import { Worker } from '@/database/models/worker'
+import { PROJECT_CHECKOUT } from '@/utils/branch'
 
 let native: DatabaseSync
 let connection: Kysely<DB>
@@ -103,6 +104,37 @@ describe('派工排队', () => {
     const queued = await worker.queue('T-003', 'p1')
     expect(queued).toMatchObject({ ticketId: 'T-003', status: 'queued' })
     expect((await ticket.findById('T-003'))?.status).toBe('queued')
+  })
+
+  it('项目目录模式保留到重排与会话轮换，不得切换在途 Worker 的模式', async () => {
+    const first = await worker.queue('T-003', 'p1', PROJECT_CHECKOUT)
+    await expect(worker.queue('T-003', 'p1', 'dsh/other')).rejects.toThrow('不能切换')
+    await worker.start(first.id, at)
+    await worker.requeue(first.id)
+    expect(await worker.listQueued()).toMatchObject([{ id: first.id, branch: PROJECT_CHECKOUT, worktree: null }])
+    await worker.end(first.id, 'stopped', later)
+    const next = await worker.queue('T-003', 'p1', first.branch ?? undefined, true)
+    expect(next.id).not.toBe(first.id)
+    expect(next).toMatchObject({ branch: PROJECT_CHECKOUT, worktree: null })
+    await worker.end(next.id, 'completed', later)
+    const automatic = await worker.queue('T-003', 'p1')
+    expect(automatic.id).not.toBe(next.id)
+    expect(automatic.branch).toBeNull()
+  })
+
+  it('项目目录有运行中的 Worker 时不续跑另一个，独立工作树不占项目目录', async () => {
+    await ticket.revive('T-002', later)
+    const first = await worker.queue('T-003', 'p1', PROJECT_CHECKOUT)
+    const second = await worker.queue('T-002', 'p1', PROJECT_CHECKOUT)
+    expect(await Promise.all([worker.start(first.id, at), worker.start(second.id, at)])).toEqual([true, false])
+    expect((await worker.findById(second.id))?.status).toBe('queued')
+    await worker.end(second.id, 'completed', later)
+    expect(await worker.projectCheckoutBusy('p1', second.id)).toBe(true)
+    await expect(worker.resume(second.id, later)).rejects.toThrow('项目目录已有 Worker')
+    await worker.end(first.id, 'completed', later)
+    const isolated = await worker.queue('T-003', 'p1', 'dsh/isolated')
+    await worker.start(isolated.id, later)
+    expect(await worker.resume(second.id, later)).toBe(true)
   })
 })
 

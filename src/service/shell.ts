@@ -1,10 +1,10 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { ShellEnvRegistry } from '@deepseek-ai/dsh-shell-env'
-import { execFile } from 'node:child_process'
-import { access, mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import type {} from '@deepseek-ai/dsh-shell-env'
+import type {} from '@deepseek-ai/dsh-tools'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { access, mkdir, rename, writeFile } from 'node:fs/promises'
 import { delimiter, join, resolve } from 'node:path'
 import process from 'node:process'
-import { promisify } from 'node:util'
 import { getServerContext } from 'dsh-h3/utils'
 import { DSH_PLUGIN_HOME } from '@/config/paths'
 import { db } from '@/database'
@@ -13,7 +13,7 @@ import { channel } from '@/service/channel'
 import { session } from '@/service/session'
 import { defineService } from '@/utils/service'
 
-const directory = join(DSH_PLUGIN_HOME, 'cli')
+const directory = join(DSH_PLUGIN_HOME, 'role-cli')
 const bin = join(directory, 'bin')
 const gitconfig = join(directory, 'gitconfig')
 const tokens = [
@@ -26,7 +26,20 @@ const tokens = [
   'OAUTH_TOKEN',
   'CI_JOB_TOKEN',
 ]
-const identities = [
+const cleared = [
+  ...tokens,
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_PREFIX',
+  'GIT_COMMON_DIR',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_NAMESPACE',
+  'GIT_CONFIG',
+  'GIT_CONFIG_COUNT',
+  'GIT_CONFIG_PARAMETERS',
+  'SSH_ASKPASS',
   'GIT_AUTHOR_NAME',
   'GIT_AUTHOR_EMAIL',
   'GIT_COMMITTER_NAME',
@@ -36,12 +49,9 @@ const identities = [
 const ROLE_MARKER = 'DSH_SUPERMESH_ROLE'
 /** `gh-default` 只接受自动合并的两条命令，其它子命令一律拒绝。 */
 const AUTO_MERGE_REJECT = 'gh-default only allows auto-merge: pr merge --auto --merge --match-head-commit SHA --repo OWNER/REPO, or pr merge --disable-auto. Publish with the bot gh.'
-const execute = promisify(execFile)
 let restore: (() => void) | undefined
 let writing: Promise<unknown> = Promise.resolve()
 let basePath = ''
-/** Windows 上已确认挂好 worktree includeIf 的项目目录：refresh 每 5 秒跑一次，不能每轮都起 git。 */
-const includedWorktrees = new Set<string>()
 
 export const shell = defineService({
   async start(): Promise<() => Promise<void>> {
@@ -49,31 +59,56 @@ export const shell = defineService({
       throw new Error('shell_already_started')
     basePath = (process.env.PATH ?? '').split(delimiter).filter(path => resolve(path).toLowerCase() !== resolve(bin).toLowerCase()).join(delimiter)
     await refresh()
-    // bot 身份只发给插件的四个角色会话：shim 靠这个标记决定是否切到 bot 凭据与 gitconfig。
-    // 宿主里其它会话拿不到标记，gh / git 的行为与没装插件时一致。
-    // 走 `ctx.get` 而不是 `ctx.shellEnv`：后者要求插件把 shellEnv 写进 inject，
-    // 而缺这个服务的 profile 会因此整块停用。没有注册表时退化为「没有角色标记」，
-    // shim 全部原样 exec 真实 CLI。
-    const registry = getServerContext<Context>(server).get('shellEnv') as ShellEnvRegistry | undefined
-    const release = registry?.register({
+    const ctx = getServerContext<Context>(server)
+    const active = new AsyncLocalStorage<'pwsh' | 'bash'>()
+    const disposers = [ctx.shellEnv.register({
       name: 'supermesh-role',
-      variables: { DSH_SUPERMESH_ROLE: { description: 'Supermesh 角色会话标记，决定 gh / glab / git 是否使用插件的机器人身份。' } },
+      variables: { DSH_SUPERMESH_ROLE: { description: 'Supermesh 角色会话标记。' } },
       resolve: (execution) => {
         const agent = execution.agent
         const role = agent ? session.roleOf(agent) : null
         return role ? { DSH_SUPERMESH_ROLE: role } : {}
       },
-    })
-    // 只把 shim 目录挂到 PATH：shim 在没有角色标记时原样 exec 真实 CLI，
-    // 所以宿主里其它会话看到的 gh/git 行为与没有插件时完全一致。
-    const previous = process.env.PATH
-    process.env.PATH = [bin, basePath].join(delimiter)
-    restore = () => {
-      release?.()
-      if (previous === undefined)
-        delete process.env.PATH
-      else
-        process.env.PATH = previous
+    })]
+    const dispose = () => {
+      for (const remove of disposers.reverse())
+        remove()
+      active.disable()
+    }
+    try {
+      disposers.push(ctx.tools.guard(({ agent, name, arguments: args, host }) => {
+        if ((name !== 'pwsh' && name !== 'bash' && name !== 'run_code') || !agent || !session.roleOf(agent))
+          return
+        if (name === 'run_code') {
+          if (args && typeof args === 'object' && 'code' in args && typeof args.code === 'string' && /\b(?:execFile|spawn)(?:Sync)?\s*\(\s*['"`](?:git|gh|glab)(?:\.exe)?['"`]/i.test(args.code))
+            return '请通过本机 Shell 工具执行 Git 和平台 CLI，直接启动子进程没有机器人环境。'
+          return
+        }
+        if (host)
+          return 'Supermesh 机器人身份只在本机 Shell 可用。'
+        if (!args || typeof args !== 'object' || !('command' in args) || typeof args.command !== 'string')
+          return '缺少 Shell 命令。'
+        if (writesAuthentication(args.command))
+          return '禁止持久化 Git 凭据或更改 CLI 登录。认证失败时请上报，不要修改仓库或全局配置。'
+      }))
+      disposers.push(ctx.on('tools/execute', ({ name, agent }, next) => {
+        if ((name === 'pwsh' || name === 'bash') && agent && session.roleOf(agent))
+          return active.run(name, next)
+        return next()
+      }))
+      // shellEnv 仅接受 DSH_*，普通变量在官方工具解析本次请求时交给执行器，保留原有沙箱与任务生命周期。
+      disposers.push(ctx.on('internal/get', (_ctx, key, _error, next) => {
+        const dialect = key === 'shell' && active.getStore()
+        if (!dialect)
+          return next()
+        const executor: Context['shell'] = next()
+        return roleShell(executor, dialect)
+      }))
+      restore = dispose
+    }
+    catch (error) {
+      dispose()
+      throw error
     }
     return async () => {
       const release = restore
@@ -94,6 +129,56 @@ export const shell = defineService({
   },
 })
 
+function roleShell(executor: Context['shell'], dialect: 'pwsh' | 'bash'): Context['shell'] {
+  const resolveRequest: Context['shell']['resolve'] = (request) => {
+    if (!request.dshEnv?.DSH_SUPERMESH_ROLE)
+      return executor.resolve(request)
+    return executor.resolve({
+      ...request,
+      command: initialization(dialect) + request.command,
+      env: {
+        ...request.env,
+        PATH: [bin, basePath].join(delimiter),
+        GIT_CONFIG_GLOBAL: gitconfig,
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_ASKPASS: '',
+        GIT_TERMINAL_PROMPT: '0',
+        GH_CONFIG_DIR: join(directory, 'gh'),
+        GLAB_CONFIG_DIR: join(directory, 'glab'),
+        GLAB_USE_KEYRING: 'false',
+      },
+    })
+  }
+  return new Proxy(executor, {
+    get(target, property) {
+      if (property === 'resolve')
+        return resolveRequest
+      if (property === 'execute')
+        return target.execute.bind(target)
+      return Reflect.get(target, property)
+    },
+  })
+}
+
+function writesAuthentication(command: string): boolean {
+  return command.replaceAll(/["'`]/g, '').split(/[;&|\n]/).some((part) => {
+    if (/\b(?:gh|glab)(?:\.exe|\.cmd)?\s+auth\s+(?:setup-git|login|logout|switch|refresh)\b/i.test(part))
+      return true
+    const words = part.toLowerCase().trim().split(/\s+/)
+    const git = words.findIndex(word => /(?:^|[\\/])git(?:\.exe)?$/.test(word))
+    const config = words.indexOf('config', git + 1)
+    if (git < 0 || config < 0)
+      return false
+    for (const word of words.slice(config + 1)) {
+      if (/^(?:--get(?:-all|-regexp|-urlmatch)?|--list|get|list)$/.test(word))
+        return false
+      if (/^(?:credential\.|http\..*extraheader|include(?:if)?\.)/.test(word))
+        return true
+    }
+    return false
+  })
+}
+
 async function refresh(): Promise<void> {
   const [github, gitlab, views, projects] = await Promise.all([channel.connection('github'), channel.connection('gitlab'), channel.list(), db.project.listAll()])
   await Promise.all([bin, join(directory, 'gh'), join(directory, 'glab')].map(path => mkdir(path, { recursive: true, mode: 0o700 })))
@@ -105,6 +190,12 @@ async function refresh(): Promise<void> {
   await own(join(directory, 'glab', 'config.yml'), JSON.stringify({ git_protocol: 'https', hosts: gitlab.enabled && gitlab.token ? { [gitlabHost]: { token: gitlab.token, user: bot('gitlab'), api_protocol: gitlabSite.protocol.slice(0, -1), git_protocol: 'https' } } : {} }))
   const shellPath = shellPathOf(basePath)
   for (const cli of ['gh', 'glab'] as const) {
+    const connection = cli === 'gh' ? github : gitlab
+    if (!connection.enabled || !connection.token) {
+      await own(join(bin, cli), `#!/bin/sh\necho '${cli} bot is disabled' >&2\nexit 1\n`, 0o700)
+      await own(join(bin, `${cli}.cmd`), `@echo off\r\necho ${cli} bot is disabled 1>&2\r\nexit /b 1\r\n`, 0o700)
+      continue
+    }
     const executable = await nativeCli(cli)
     const configKey = cli === 'gh' ? 'GH_CONFIG_DIR' : 'GLAB_CONFIG_DIR'
     const hostKey = cli === 'gh' ? 'GH_HOST' : 'GITLAB_HOST'
@@ -175,26 +266,7 @@ async function refresh(): Promise<void> {
   ]
   await own(join(bin, 'gh-default'), ['#!/bin/sh', `if [ -z "$${ROLE_MARKER}" ]; then exec ${nativeGh ? quote(nativeGh.replaceAll('\\', '/')) : 'exit 127'} "$@"; fi`, ...shGuard, ...escaping.map(key => `unset ${key}`), `export PATH=${quote(shellPath)}`, nativeGh ? `exec ${quote(nativeGh.replaceAll('\\', '/'))} "$@"` : 'echo gh is not installed >&2; exit 127', ''].join('\n'), 0o700)
   await own(join(bin, 'gh-default.cmd'), ['@echo off', 'setlocal', `if not defined ${ROLE_MARKER} goto plain`, ...cmdGuard, ...escaping.map(key => `set "${key}="`), `set "PATH=${basePath.replaceAll('%', '%%')}"`, nativeGh ? `"${nativeGh.replaceAll('%', '%%')}" %*` : 'echo gh is not installed 1>&2 & exit /b 127', 'exit /b %errorlevel%', ':plain', nativeGh ? `"${nativeGh.replaceAll('%', '%%')}" %*` : 'echo gh is not installed 1>&2 & exit /b 127', 'exit /b %errorlevel%', ''].join('\r\n'), 0o700)
-  // git 不能生成 .cmd：cmd.exe 解析命令行时吃掉 `^`，`HEAD^`、`HEAD^{commit}` 这类 rev 语法
-  // 全部变形，官方 worktree 服务按 PATHEXT 命中 shim 后建树直接 128。Windows 上连无扩展名的
-  // sh 版也不能留：PowerShell 会先命中它却无法执行，角色会话的 git 反而全废。
-  // 因此 Windows 改为把插件 gitconfig 挂到仓库的 worktree gitdir 上，见 includeWorktreeGitconfig。
   const gitQuote = (value: string) => JSON.stringify(value)
-  const nativeGit = await nativeCli('git')
-  if (process.platform === 'win32') {
-    await Promise.all(['git', 'git.cmd'].map(name => rm(join(bin, name), { force: true })))
-  }
-  else {
-    // 角色会话经这个 shim 拿到 bot 的 gitconfig，其它会话原样 exec 真实 git，读自己的全局配置。
-    const gitEnv = [
-      ...identities.map(key => `unset ${key}`),
-      `export GIT_CONFIG_GLOBAL=${quote(gitconfig.replaceAll('\\', '/'))}`,
-      'export GIT_CONFIG_NOSYSTEM=1',
-      'export GIT_ASKPASS=',
-      'export GIT_TERMINAL_PROMPT=0',
-    ]
-    await own(join(bin, 'git'), ['#!/bin/sh', `if [ -z "$${ROLE_MARKER}" ]; then exec ${nativeGit ? quote(nativeGit.replaceAll('\\', '/')) : 'exit 127'} "$@"; fi`, ...gitEnv, nativeGit ? `exec ${quote(nativeGit.replaceAll('\\', '/'))} "$@"` : 'echo git is not installed >&2; exit 127', ''].join('\n'), 0o700)
-  }
   const cliPath = (cli: string) => quote(join(bin, cli).replaceAll('\\', '/'))
   const lines = [
     '[user]',
@@ -228,40 +300,27 @@ async function refresh(): Promise<void> {
     const repositoryGitdir = join(project.directory, '.git').replaceAll('\\', '/')
     for (const pattern of [repositoryGitdir, `${repositoryGitdir}/`])
       lines.push(`[includeIf ${gitQuote(`gitdir/i:${pattern}`)}]`, `\tpath = ${gitQuote(identity)}`)
-    if (process.platform === 'win32' && !includedWorktrees.has(project.directory)) {
-      const directory = project.directory
-      includedWorktrees.add(directory)
-      await includeWorktreeGitconfig(nativeGit, directory, gitconfig.replaceAll('\\', '/')).catch((error: unknown) => {
-        includedWorktrees.delete(directory)
-        getServerContext<Context>(server).logger.warn('supermesh: worktree git config for %s failed: %s', directory, error instanceof Error ? error.message : String(error))
-      })
-    }
   }
   await own(gitconfig, `${lines.join('\n')}\n`)
 }
 
-/**
- * Windows 上不生成 git shim：只把插件 gitconfig 挂到这个仓库 worktree gitdir 的
- * includeIf 上，Worker 在自己的 worktree 里提交、推送仍拿到机器人身份与凭据；
- * 主 checkout 和其它会话不受影响。
- */
-async function includeWorktreeGitconfig(nativeGit: string | undefined, directory: string, config: string): Promise<void> {
-  if (!nativeGit)
-    return
-  const run = async (args: string[]): Promise<string> => (await execute(nativeGit, ['-C', directory, ...args], {
-    timeout: 15000,
-    windowsHide: true,
-    maxBuffer: 256 * 1024,
-    env: { ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
-  })).stdout.trim()
-  const common = (await run(['rev-parse', '--path-format=absolute', '--git-common-dir'])).replaceAll('\\', '/').replace(/\/+$/, '')
-  if (!common)
-    return
-  const key = `includeIf.gitdir/i:${common}/worktrees/.path`
-  const values = await run(['config', '--local', '--get-all', key]).catch(() => '')
-  if (values.split(/\r?\n/).includes(config))
-    return
-  await run(['config', '--local', '--add', key, config])
+function initialization(dialect: 'pwsh' | 'bash'): string {
+  const check = String.raw`git config --show-scope --name-only --get-regexp '^(credential\..*|http\..*extraheader)$'`
+  const conflict = 'Supermesh: cannot verify isolated credentials; check local/worktree Git configuration.'
+  if (dialect === 'pwsh') {
+    return [
+      ...cleared.map(key => `$env:${key} = $null`),
+      `$supermeshScopes = ${check}`,
+      `if ($LASTEXITCODE -ne 0 -or $supermeshScopes -match '^(local|worktree)\\s') { throw '${conflict}' }`,
+      '',
+    ].join('\r\n')
+  }
+  return [
+    `unset ${cleared.join(' ')}`,
+    `supermesh_scopes=$(${check}) || exit 1`,
+    `if [[ $supermesh_scopes =~ (^|[[:space:]])(local|worktree)[[:space:]] ]]; then echo '${conflict}' >&2; exit 1; fi`,
+    '',
+  ].join('\n')
 }
 
 function shellPathOf(value: string): string {

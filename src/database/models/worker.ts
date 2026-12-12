@@ -3,6 +3,7 @@ import type { DB, ReportState, WorkerEndReason } from '@/database/types'
 import { randomUUID } from 'node:crypto'
 import { Model } from 'kysely-model'
 import { Ticket } from '@/database/models/ticket'
+import { PROJECT_CHECKOUT } from '@/utils/branch'
 
 export class Worker extends Model<DB, 'worker'> {
   constructor(db: Kysely<DB>) {
@@ -36,12 +37,29 @@ export class Worker extends Model<DB, 'worker'> {
       .executeTakeFirst()
   }
 
-  async start(id: string, startedAt: string): Promise<void> {
-    await this.db
-      .updateTable('worker')
-      .set(eb => ({ status: 'running' as const, startedAt: eb.fn.coalesce('startedAt', eb.val(startedAt)) }))
-      .where('id', '=', id)
-      .execute()
+  async start(id: string, startedAt: string): Promise<boolean> {
+    return this.db.transaction().execute(async (trx) => {
+      const worker = await trx.selectFrom('worker').innerJoin('ticket', 'ticket.id', 'worker.ticketId').select(['worker.branch', 'ticket.projectId']).where('worker.id', '=', id).executeTakeFirstOrThrow()
+      if (worker.branch === PROJECT_CHECKOUT && await new Worker(trx).projectCheckoutBusy(worker.projectId, id))
+        return false
+      await trx.updateTable('worker')
+        .set(eb => ({ status: 'running' as const, startedAt: eb.fn.coalesce('startedAt', eb.val(startedAt)) }))
+        .where('id', '=', id)
+        .execute()
+      return true
+    })
+  }
+
+  async projectCheckoutBusy(projectId: string, exceptId: string): Promise<boolean> {
+    const running = await this.db.selectFrom('worker')
+      .innerJoin('ticket', 'ticket.id', 'worker.ticketId')
+      .select('worker.id')
+      .where('ticket.projectId', '=', projectId)
+      .where('worker.id', '!=', exceptId)
+      .where('worker.branch', '=', PROJECT_CHECKOUT)
+      .where('worker.status', '=', 'running')
+      .executeTakeFirst()
+    return Boolean(running)
   }
 
   /**
@@ -53,13 +71,15 @@ export class Worker extends Model<DB, 'worker'> {
       const worker = await trx.selectFrom('worker').selectAll().where('id', '=', id).executeTakeFirst()
       if (!worker || worker.status !== 'ended')
         return false
+      const ticket = await trx.selectFrom('ticket').selectAll().where('id', '=', worker.ticketId).executeTakeFirst()
+      if (worker.branch === PROJECT_CHECKOUT && ticket && await new Worker(trx).projectCheckoutBusy(ticket.projectId, id))
+        throw new Error('项目目录已有 Worker 在执行，请稍后再试')
       await trx
         .updateTable('worker')
         .set({ status: 'running', endedAt: null, endedReason: null, backgroundUntil: null })
         .where('id', '=', id)
         .where('status', '=', 'ended')
         .execute()
-      const ticket = await trx.selectFrom('ticket').selectAll().where('id', '=', worker.ticketId).executeTakeFirst()
       if (ticket && !['done', 'completed', 'cancelled'].includes(ticket.status))
         await new Ticket(trx).start(ticket.id, at, at)
       return true
@@ -167,13 +187,17 @@ export class Worker extends Model<DB, 'worker'> {
           throw new Error(`依赖的 ${related.id} 还没完成`)
       }
       const existing = await trx.selectFrom('worker').selectAll().where('ticketId', '=', ticketId).where('status', '!=', 'ended').executeTakeFirst()
+      if (existing && branch !== undefined && (existing.branch === PROJECT_CHECKOUT) !== (branch === PROJECT_CHECKOUT))
+        throw new Error('Worker 已排队或运行，不能切换工作目录模式')
       if (existing)
         return existing
       const previous = await trx.selectFrom('worker').selectAll().where('ticketId', '=', ticketId).orderBy('createdAt', 'desc').orderBy('id', 'desc').executeTakeFirst()
-      const now = new Date().toISOString()
+      const now = new Date(Math.max(Date.now(), previous ? Date.parse(previous.createdAt) + 1 : 0)).toISOString()
       // 分支与工作树必须来自同一轮：换了分支还沿用旧 checkout，派工核对不过就会再建一棵树。
-      const nextBranch = branch ?? previous?.branch ?? null
-      const nextWorktree = previous?.branch === nextBranch ? previous?.worktree ?? null : null
+      // 新的渠道触发没有直接操作项目目录的授权；重试和轮换则显式传回原模式。
+      const nextBranch = branch ?? (previous?.branch || null)
+      const nextWorktree = nextBranch !== PROJECT_CHECKOUT && previous?.branch === nextBranch ? previous?.worktree ?? null : null
+      const changedMode = (previous?.branch === PROJECT_CHECKOUT) !== (nextBranch === PROJECT_CHECKOUT)
       // 票状态是派工的前置条件，而结单可能正好插在上面那次读之后：写入必须带终态守卫，
       // 写不成就整笔回滚，绝不留下一个把已结单的票重新拉起的 worker 行。
       const queued = await trx
@@ -186,7 +210,7 @@ export class Worker extends Model<DB, 'worker'> {
         throw new Error('工单已结束')
       // 排队就是一次显式重派：上一次准备阶段的失败原因到此为止，失败本身已经另行通知过编排。
       // 起跑前就失败的 worker（如建树失败）其会话已被强制归档，必须新建记录而不是复用已归档的 id。
-      if (previous && !fresh && !(previous.endedReason === 'failed' && !previous.startedAt)) {
+      if (previous && !fresh && !changedMode && !(previous.endedReason === 'failed' && !previous.startedAt)) {
         // 复用同一会话时保留原工作树：派工会先在旧 checkout 上切到新分支，不再另建一棵。
         await trx.updateTable('worker').set({ status: 'queued', startedAt: null, endedAt: null, endedReason: null, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null, branch: nextBranch }).where('id', '=', previous.id).execute()
         return (await new Worker(trx).findById(previous.id))!

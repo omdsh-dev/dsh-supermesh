@@ -14,7 +14,7 @@ import { session } from '@/service/session'
 import { setting } from '@/service/setting'
 import { formatWorkerDispatchPrompt } from '@/service/worker.prompt'
 import { worktree } from '@/service/worktree'
-import { worktreeBranch } from '@/utils/branch'
+import { PROJECT_CHECKOUT, worktreeBranch } from '@/utils/branch'
 import { defineService } from '@/utils/service'
 
 const eventQueues = new Map<string, Promise<void>>()
@@ -51,7 +51,7 @@ const archiveEndedWorkers = singlet(
       })
       if (archived)
         ctx.logger.info('supermesh: reclaimed worker session ticket=%s session=%s at=%s', ticketId, current.id, new Date().toISOString())
-      if (!finished || !project || !current.worktree)
+      if (!finished || !project || !current.worktree || current.branch === PROJECT_CHECKOUT)
         continue
       // 工作树可能被新一轮复用：还有没结束的记录指着它就不能删。
       if (await db.worker.hasActiveWorktree(current.worktree, current.id))
@@ -219,11 +219,14 @@ export const worker = defineService({
       }
       if (!project.enabled)
         continue
+      const direct = worker.branch === PROJECT_CHECKOUT
+      if (direct && await db.worker.projectCheckoutBusy(project.id, worker.id))
+        continue
       let started = false
       let createdSession = false
       try {
         const recorded = worker.worktree && worker.branch ? { path: worker.worktree, branch: worker.branch } : null
-        let directory = recorded?.path ?? null
+        let directory = direct ? project.directory : recorded?.path ?? null
         // 记录下来的工作树可能已经被回收：核对不过先尝试在旧 checkout 上切到记录的分支，
         // 复用旧树而不是再建一棵；确实拿不回来才当作不存在。
         if (recorded && !(await worktree.verify(project.directory, recorded.path, recorded.branch).then(() => true, () => false))
@@ -241,7 +244,6 @@ export const worker = defineService({
         else {
           if (session.isArchived(worker.id))
             throw new Error('session_identity_conflict')
-          // 已有工作树就直接起在里面；没有就先落在项目目录，紧接着由 worktree.create 迁进去。
           await session.create('worker', { sessionId: worker.id, ticketId: ticket.id, projectId: project.id, directory: directory ?? project.directory })
           createdSession = true
           if (stopped)
@@ -250,7 +252,7 @@ export const worker = defineService({
         // 复用同一 worker 时上一轮会话已 end-seed；prompt 的契约是「先显式恢复会话再投递」，
         // 不在这里恢复，后面的 send 只会进空气，Worker 永远收不到这一轮的 prompt。
         const agent = await session.activate(worker.id)
-        if (!directory) {
+        if (!direct && !directory) {
           // 没有工作树就补建：绝不退回项目主 clone，一票一树的隔离不能靠降级实现。
           const created = await worktree.create(agent, worker.branch ?? worktreeBranch(ticket.title, ticket.id))
           directory = created.worktree
@@ -272,6 +274,7 @@ export const worker = defineService({
         const dispatched = existing && await session.dispatched(worker.id)
         const prompt = formatWorkerDispatchPrompt({
           ticket,
+          worktree: !direct,
           settings,
           sources,
           dispatched,
@@ -279,7 +282,8 @@ export const worker = defineService({
           resumeNote: RESUME_NOTE,
         })
         const now = new Date().toISOString()
-        await db.worker.start(worker.id, now)
+        if (!(await db.worker.start(worker.id, now)))
+          continue
         await db.ticket.start(ticket.id, now, now)
         running++
         started = true
@@ -578,7 +582,7 @@ async function notifyDispatchable(ticket: Selectable<DB['ticket']>): Promise<voi
     kind: 'ticket',
     ticketId: ticket.id,
     title: ticket.title,
-    message: `${ticket.id} 可以派工：没有未完成的前置依赖。用 create_worker 指定分支后开工。`,
+    message: `${ticket.id} 可以派工：没有未完成的前置依赖。用 create_worker 开工。`,
   }).catch(() => undefined)
 }
 
@@ -595,7 +599,7 @@ async function notifyDispatchFailure(ticketId: string, reason: string, at: strin
     kind: 'notice',
     ticketId: ticket.id,
     title: ticket.title,
-    message: `${ticket.id} 派工失败：${reason}。票已退回 queued，没有工作树就不会开工；用 create_worker 重新派工。`,
+    message: `${ticket.id} 派工失败：${reason}。票已退回 queued；用 create_worker 重新派工。`,
   }).catch(() => undefined)
 }
 

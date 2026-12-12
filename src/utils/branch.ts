@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto'
 
+// null 表示尚未生成分支；空串不是合法 Git 分支名，明确表示不申请分支，直接使用项目目录。
+export const PROJECT_CHECKOUT = ''
+
 /**
  * 分支名固定为 `dsh/<任务名称>`，只用 ASCII 字母数字：标题里的字母数字压成一段，
  * 标题本身没有可用的 ASCII 时用任务号的短摘要兜底。

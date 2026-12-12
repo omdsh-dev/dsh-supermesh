@@ -2,37 +2,48 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { db } from '@/database'
 import { session } from '@/service/session'
 import { worker as workerService } from '@/service/worker'
+import { PROJECT_CHECKOUT } from '@/utils/branch'
 
 export const create_worker = defineTool({
   name: 'create_worker',
-  description: '给一张票开 Worker：建 worktree、切分支、起会话一次配好。并发满了就让它留在 queued。',
+  description: '给本项目的一张票开 Worker。并发满了就留在 queued。',
   parameters: {
     ticketId: {
       type: 'string',
       required: true,
       description: '要开跑的票，必须是本项目的。',
     },
+    worktree: {
+      type: 'boolean',
+      description: '默认 true，使用独立工作树。发布版本或用户明确要求直接推送当前分支时可传 false，直接使用项目目录，不建树、不切分支。',
+    },
     branch: {
       type: 'string',
-      required: true,
-      description: '分支名称（英文）将会自动拼接为 dsh/[分支名称]',
+      description: '使用独立工作树时必填，传英文短语，自动加 dsh/ 前缀。worktree 为 false 时不传。',
     },
   },
   output: {
-    schema: { type: 'string', description: '新 Worker 的 id、分支与 worktree 路径。' },
+    schema: { type: 'string', description: 'Worker 记录。直接使用项目目录时 branch 和 worktree 均为 null。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (identity?.role !== 'project' || !identity.projectId)
       throw new Error('仅项目编排可调用')
-    const worker = await db.worker.queue(args.ticketId, identity.projectId, `dsh/${args.branch}`)
+    const isolated = args.worktree ?? true
+    const branch = args.branch?.trim()
+    if (isolated && !branch)
+      throw new Error('使用独立工作树时必须指定 branch')
+    if (!isolated && args.branch !== undefined)
+      throw new Error('worktree 为 false 时使用项目当前分支，不要指定 branch')
+    const worker = await db.worker.queue(args.ticketId, identity.projectId, isolated ? `dsh/${branch}` : PROJECT_CHECKOUT)
     await workerService.reconcile()
     // 轮换会换掉 worker 记录：按 createdAt+id 确定性地取最新一条，同毫秒也不会漂。
     const latest = (await db.worker.listByTicket(args.ticketId))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
       .at(-1)
-    return JSON.stringify(latest ?? await db.worker.findById(worker.id))
+    const result = latest ?? await db.worker.findById(worker.id)
+    return JSON.stringify(result?.branch === PROJECT_CHECKOUT ? { ...result, branch: null } : result)
   },
 })
 
