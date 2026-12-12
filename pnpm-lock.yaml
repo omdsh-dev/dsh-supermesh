@@ -260,9 +260,6 @@ catalogs:
     croner:
       specifier: ^11.0.0
       version: 11.0.0
-    dsh-client-hoist:
-      specifier: ^0.2.1
-      version: 0.2.1
     dsh-h3:
       specifier: ^0.3.0
       version: 0.3.0
@@ -311,9 +308,6 @@ importers:
       croner:
         specifier: catalog:utils
         version: 11.0.0
-      dsh-client-hoist:
-        specifier: catalog:utils
-        version: 0.2.1(tsdown@0.23.7(publint@0.3.21)(tsx@4.23.1)(typescript@6.0.3))
       dsh-h3:
         specifier: catalog:utils
         version: 0.3.0(@deepseek-ai/cordis@4.2.0-alpha.4)(@deepseek-ai/dsh-host-webserver@0.3.0-alpha.1(@deepseek-ai/cordis@4.2.0-alpha.4))(@genapi/shared@4.1.4)(typescript@6.0.3)
@@ -3360,15 +3354,6 @@ packages:
   dotenv@17.4.2:
     resolution: {integrity: sha512-nI4U3TottKAcAD9LLud4Cb7b2QztQMUEfHbvhTH09bqXTxnSie8WnjPALV/WMCrJZ6UV/qHJ6L03OqO3LcdYZw==}
     engines: {node: '>=12'}
-
-  dsh-client-hoist@0.2.1:
-    resolution: {integrity: sha512-Dd3W3mcOZvKBHYSuaxIZLJt1wZ9v3ty2ruApR1a4SW4jKZTJibLjY4fjQrciQFMaJVMzrnOMvM415p7KjU00ng==}
-    peerDependencies:
-      '@deepseek-ai/dsh': '>=0.2.2-rc.1'
-      tsdown: '>=0.22.0'
-    peerDependenciesMeta:
-      '@deepseek-ai/dsh':
-        optional: true
 
   dsh-h3@0.3.0:
     resolution: {integrity: sha512-TebEeSBGv85cx+kJnq5siybliDA8vDa9YYXqDpXMIeQaF6i/Iza9FyZILeScdTUU7d8Y+uG0sSmJU1+H/AOXrA==}
@@ -8517,10 +8502,6 @@ snapshots:
   dijkstrajs@1.0.3: {}
 
   dotenv@17.4.2: {}
-
-  dsh-client-hoist@0.2.1(tsdown@0.23.7(publint@0.3.21)(tsx@4.23.1)(typescript@6.0.3)):
-    dependencies:
-      tsdown: 0.23.7(publint@0.3.21)(tsx@4.23.1)(typescript@6.0.3)
 
   dsh-h3@0.3.0(@deepseek-ai/cordis@4.2.0-alpha.4)(@deepseek-ai/dsh-host-webserver@0.3.0-alpha.1(@deepseek-ai/cordis@4.2.0-alpha.4))(@genapi/shared@4.1.4)(typescript@6.0.3):
     dependencies:
