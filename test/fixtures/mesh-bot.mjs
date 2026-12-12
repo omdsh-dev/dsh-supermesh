@@ -13,9 +13,10 @@ const cli = resolve(root, '.temp/dsh-cli/package.json')
 const installation = createRequire(cli)
 
 if (!process.argv[2]) {
-  const cwd = mkdtempSync(join(root, '.temp/mesh-'))
-  for (const phase of ['create', 'restart', 'custom']) {
-    const dir = phase === 'custom' ? mkdtempSync(join(root, '.temp/mesh-')) : cwd
+  let dir
+  for (const phase of ['create', 'restart', 'custom', 'ptc', 'ptc-restart']) {
+    if (!phase.endsWith('restart'))
+      dir = mkdtempSync(join(root, '.temp/mesh-'))
     const isolatedHome = join(dir, 'home')
     const isolatedProfile = join(isolatedHome, 'profiles/check')
     mkdirSync(isolatedProfile, { recursive: true })
@@ -35,6 +36,7 @@ if (!process.argv[2]) {
         DSH_HOME: isolatedHome,
         DSH_PROFILE_DIR: isolatedProfile,
         DSH_PROFILE: 'check',
+        DSH_PERMISSION_MODE: process.env.DSH_PERMISSION_MODE,
         DSH_TELEMETRY_DISABLED: '1',
         TSX_TSCONFIG_PATH: join(root, 'tsconfig.json'),
       },
@@ -62,7 +64,10 @@ const load = name => import(pathToFileURL(installation.resolve(`@deepseek-ai/${n
 const { Context } = await load('cordis')
 const ctx = new Context()
 const home = process.env.DSH_HOME
+const ptc = process.argv[2].startsWith('ptc')
 const config = {
+  'sandbox-policy': { mode: process.env.DSH_PERMISSION_MODE ?? 'workspace-write', workspaceRoot: home },
+  'ptc-runtime-node': { executionMode: 'persistent-in-memory' },
   'session-persistence-jsonl': { root: join(home, 'sessions') },
   'llm-pi-ai': { providers: { openai: { baseURL: 'https://offline.invalid', models: [{ id: 'gpt-4o' }] } } },
   'agent-default-model': { provider: 'openai', model: 'gpt-4o' },
@@ -99,7 +104,9 @@ try {
     'llm',
     'system-prompt',
     'tools',
-    'tool-registry-native',
+    ...(ptc
+      ? ['fs-local', 'subprocess-local', 'sandbox-local', 'sandbox-policy', 'working-directory', 'ptc-runtime-node', 'tool-registry-ptc']
+      : ['tool-registry-native']),
     'agent-loop',
     'llm-pi-ai',
     'agent-default-model',
@@ -168,7 +175,7 @@ try {
   }
   try {
     const custom = process.argv[2] === 'custom'
-    const fresh = process.argv[2] !== 'restart'
+    const fresh = !process.argv[2].endsWith('restart')
     if (custom) {
       const ordinary = await rt.createBot({ name: 'Mesh', pickModel: true })
       await assert.rejects(create(), /bot_name_taken/)
@@ -216,12 +223,36 @@ try {
     if (fresh && !custom) {
       await rt.updateBot(id, { name: 'Mesh Atlas' })
       const other = await rt.createBot({ name: 'Other', pickModel: true })
-      const rooms = await Promise.all(['A', 'B'].map(name => rt.createRoom({ name, members: [id, other.id], admin: id })))
+      const threads = new Set([dm.threadId])
+      for (const [text, reply] of [['report current progress', 'Ready for review'], ['identify blockers', 'No blockers']]) {
+        const workId = randomUUID()
+        const from = other.id
+        const senderAddress = rt.returnAddress({ sessionId: rt.chatOf(from), botId: from })
+        const payload = { role: 'request', fromId: from, fromName: other.name, toId: id, text, source: { senderName: other.name }, when: 'now', exchangeId: workId, pairExchange: { id: workId, from, to: id, work: workId } }
+        rt.openCall({ workId, callerBotId: from, calleeBotId: id, returnAddr: senderAddress, title: text, sessionId: sid, initialMessage: { dedupKey: `call:${workId}:request`, senderAddress, senderBotId: from, bodyPreview: text, payload } })
+        await rt.kickScheduler({ botId: id, workId, throwOnError: true })
+        const delegated = await receive(text)
+        assert.ok(!threads.has(delegated.threadId))
+        threads.add(delegated.threadId)
+        await publish(delegated, reply)
+        await agent.whenIdle()
+        const closed = await until(() => rt.closedWorkOf(workId))
+        assert.equal(closed.work.resultSummary, reply)
+        const late = await db.inbox.enqueue({ type: 'user', origin: 'main', kind: 'notice', message: 'late reply', threadId: delegated.threadId, triggerId: delegated.triggerId })
+        assert.equal((await instance.publish(late.id)).ok, false)
+        assert.ok(!(await rt.chatPage(id)).items.some(item => item.text === 'late reply'))
+      }
+      await Promise.all(['A', 'B'].map(name => rt.createRoom({ name, members: [id, other.id], admin: name === 'A' ? id : other.id })))
+    }
+    if (!custom) {
+      const rooms = Object.values(rt.state.rooms).sort((a, b) => a.name.localeCompare(b.name))
+      assert.deepEqual(rooms.map(room => room.name), ['A', 'B'])
       const before = events.length
-      await Promise.all(rooms.map(room => send(room.id, `@Mesh Atlas inspect ${room.name}`)))
-      const messages = await Promise.all(rooms.map(room => receive(`inspect ${room.name}`)))
+      const prompts = fresh ? ['你好', 'inspect B'] : ['再问一次', 'inspect B again']
+      await Promise.all(rooms.map((room, i) => send(room.id, `@Mesh Atlas ${prompts[i]}`)))
+      const messages = await Promise.all(prompts.map(receive))
       assert.notEqual(messages[0].threadId, messages[1].threadId)
-      const replies = ['收到，我现在检查。', 'B only']
+      const replies = fresh ? ['收到，我现在检查。', 'B only'] : ['重新收到了。', 'B again']
       const receipts = await Promise.all(messages.map((message, i) => publish(message, replies[i])))
       for (const [i, room] of rooms.entries()) {
         await (await rt.resolveAgent(room.sessions[id])).whenIdle()
@@ -236,10 +267,11 @@ try {
         assert.equal(rows.some(row => row.reason === 'admin-passed' || row.text === replies[1 - i]), false)
       }
       const noticeStart = events.length
-      await publish(messages[0], 'group notification')
+      const notice = `group notification ${process.argv[2]}`
+      await publish(messages[0], notice)
       await (await rt.resolveAgent(rooms[0].sessions[id])).whenIdle()
       checkTurns(rooms[0].sessions[id], noticeStart, 0)
-      assert.equal(rt.ledger.records(`group-${rooms[0].id}`).filter(row => row.text === 'group notification').length, 1)
+      assert.equal(rt.ledger.records(`group-${rooms[0].id}`).filter(row => row.text === notice).length, 1)
     }
     process.stdout.write(`Mesh ${process.argv[2]} passed\n`)
   }

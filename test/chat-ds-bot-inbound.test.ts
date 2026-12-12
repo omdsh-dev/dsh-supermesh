@@ -126,6 +126,13 @@ describe('dS Bot 人类消息入站', () => {
     }
   })
 
+  it('委派按工作编号单独寻址，不当作用户私聊', () => {
+    expect(parseDsBotChatId('work:mesh:w1')).toEqual({ scope: 'direct', botId, workId: 'w1' })
+    expect(parseDsBotChatId('work:mesh:')).toBeUndefined()
+    expect(parseDsBotChatId('work:mesh:w1:extra')).toBeUndefined()
+    expect(normalizeDsBotInbound(botId, groupTurn({ kind: 'bot', role: 'request', form: 'relay', senderSessionId: 'chief' }))).toBeUndefined()
+  })
+
   it('拒绝空目标、错误前缀和多余的地址段', () => {
     for (const id of ['dm:', 'dm:mesh:alpha', 'room:mesh', 'room::alpha', 'room:mesh:', 'room:mesh:alpha:beta', 'group:mesh:alpha'])
       expect(parseDsBotChatId(id)).toBeUndefined()

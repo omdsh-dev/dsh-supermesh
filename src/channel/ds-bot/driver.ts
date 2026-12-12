@@ -1,13 +1,14 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { DsBot, DsBotHost } from './driver.types'
-import type { ChatDriver, ChatDriverHooks, ChatDriverStatus, ChatOutboundRequest } from '@/channel/chat/types'
+import type { ChatDriver, ChatDriverHooks, ChatDriverStatus, ChatInboundMessage, ChatOutboundRequest } from '@/channel/chat/types'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { isAgentLoopRequest, LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
 import { ChannelError } from '@/channel/_shared/error'
 import { now } from '@/channel/_shared/primitives'
 import { dsBotTurn, normalizeDsBotInbound, parseDsBotChatId } from './inbound'
 import { sendDirectNotice } from './notice'
+import { relayStream } from './relay'
 
 const owner = 'dsh-supermesh'
 const route = { provider: 'supermesh', model: 'mesh' }
@@ -18,6 +19,7 @@ interface PendingTurn {
   messages: Set<string>
   ready: PromiseWithResolvers<void>
   exchangeId?: string
+  workId?: string
   rejection?: string
   reply?: { text: string, receipt: PromiseWithResolvers<string>, index?: number }
 }
@@ -41,6 +43,7 @@ function supportsBridge(candidate: DsBotHost): boolean {
     rt.createBot,
     rt.findBot,
     rt.dropCatalog,
+    rt.resolveWork,
     rt.cachedCatalog,
     rt.resolveAgent,
     rt.withSessionLease,
@@ -53,6 +56,7 @@ function supportsBridge(candidate: DsBotHost): boolean {
     rt.groupOwners?.get,
     rt.roomWaiters?.get,
     rt.roomOf,
+    rt.sessionOfRoom,
     rt.deletingRooms?.has,
     rt.ledger?.records,
     rt.ledger?.record,
@@ -129,6 +133,35 @@ function status(botId: string): ChatDriverStatus {
   return bot
     ? { status: 'connected', botId, botName: bot.name, lastError: null }
     : { status: 'error', botId, lastError: '专属机器人不可用，请检查 DS Bot 设置。' }
+}
+
+function delegatedMessage(rt: DsBotHost['rt'], botId: string, sessionId: string, source: Record<string, unknown>): ChatInboundMessage | undefined {
+  const id = source.coordWorkId
+  if (source.kind !== 'bot' || source.role !== 'request' || source.form !== 'relay' || typeof id !== 'string'
+    || !id || /[:\s]/u.test(id) || source.work !== id || source.exchangeId !== id || source.roomId || source.imOrigin || source.principal || source.silent) {
+    return
+  }
+  const work = rt.resolveWork(id)?.work
+  if (!work || work.id !== id || work.to !== botId || work.toSession !== sessionId || work.kind !== 'task' || work.originKind !== 'bot'
+    || work.status !== 'running' || work.visibility !== 'direct' || work.privacyScoped || work.room || work.imOrigin || work.apiRunId
+    || !work.activeDeliveryKey || work.activeDeliveryKey !== source.coordDeliveryKey || !work.goal?.trim()
+    || !work.from || work.from === botId || work.from !== source.senderSessionId) {
+    return
+  }
+  const sender = rt.botOf(work.from)
+  if (!sender || sender.private || linkedToIm(rt, 'botId', sender.id))
+    return
+  const chatId = `work:${botId}:${id}`
+  return {
+    scope: 'direct',
+    chatId,
+    messageId: chatId,
+    senderId: `ds-bot:${botId}:bot:${sender.id}`,
+    senderName: `DS Bot · ${sender.name}`,
+    text: work.goal.trim(),
+    mentionedBot: false,
+    createdAt: now(),
+  }
 }
 
 function cancelTurn(link: Binding, sessionId: string) {
@@ -217,17 +250,22 @@ class MeshAdapter extends LlmAdapter {
       return yield* replyStream([])
     link.claimed.delete(sessionId)
     const turn = dsBotTurn(options.messages, claimed)
-    const inbound = normalizeDsBotInbound(botId, turn, room && {
-      id: room.id,
-      name: room.name,
-      members: room.members,
-      records: rt.ledger.records(`group-${room.id}`),
-      isCancelled: (inboxId, rpcId) => rt.isRoomIdentityCancelled(room.id, { inboxId, rpcId }),
-    })
+    const delegated = !room && turn.inputs.length === 1 ? delegatedMessage(rt, botId, sessionId, turn.inputs[0].source) : undefined
+    const inbound = delegated
+      ? [delegated]
+      : normalizeDsBotInbound(botId, turn, room && {
+          id: room.id,
+          name: room.name,
+          members: room.members,
+          records: rt.ledger.records(`group-${room.id}`),
+          isCancelled: (inboxId, rpcId) => rt.isRoomIdentityCancelled(room.id, { inboxId, rpcId }),
+        })
     if (!inbound?.length)
       return yield* replyStream([])
 
     const pending: PendingTurn = { messages: new Set(), ready: Promise.withResolvers<void>() }
+    if (delegated)
+      pending.workId = parseDsBotChatId(delegated.chatId)?.workId
     if (room) {
       for (const { source } of turn.inputs) {
         if (source.roomId !== room.id || typeof source.exchangeId !== 'string')
@@ -259,15 +297,18 @@ class MeshAdapter extends LlmAdapter {
       }
       if (pending.messages.size && (!room || pending.exchangeId)) {
         const timeout = AbortSignal.timeout(120_000)
-        timeout.addEventListener('abort', abort, { once: true })
+        const expire = pending.workId ? () => pending.ready.resolve() : abort
+        timeout.addEventListener('abort', expire, { once: true })
         await pending.ready.promise
-        timeout.removeEventListener('abort', abort)
+        timeout.removeEventListener('abort', expire)
       }
       options.signal?.throwIfAborted()
       if (room || link.pending.get(sessionId) !== pending || binding !== link || host !== current || !availableBot(rt, botId))
         return yield* replyStream([])
       if (!directSession(rt, sessionId, botId))
         return yield* replyStream([])
+      if (pending.workId && !pending.reply && !pending.rejection)
+        return yield* replyStream(['Mesh 未收到主编排的回复，请检查渠道权限和收件箱推送。'])
       const texts = pending.rejection ? [pending.rejection] : []
       if (pending.reply) {
         pending.reply.index = texts.length
@@ -368,8 +409,18 @@ export function registerDsBot(ctx: Context): void {
   ctx.on('llm/stream', (options, next) => {
     if (!host || !options.sessionId)
       return next()
-    const { botId } = host.resolveSessionContext(options.sessionId)
-    const bot = botId && host.rt.botOf(botId)
+    const { rt } = host
+    const sessionId = rt.originalSessionId(options) ?? options.sessionId
+    if (binding && options.purpose === undefined && options.tools?.some(tool => tool.name === 'run_code')
+      && !options.tools.some(tool => tool.name === 'group_relay') && isAgentLoopRequest(options)) {
+      const room = rt.roomOf(sessionId)
+      if (room && rt.sessionOfRoom(room) === sessionId && room.members.includes(binding.botId) && !rt.ownRequest(options)
+        && !rt.deletingRooms.has(room.id) && !rt.roomHasImOrigin(room.id) && !linkedToIm(rt, 'roomId', room.id) && availableBot(rt, binding.botId)) {
+        return relayStream(next())
+      }
+    }
+    const { botId } = host.resolveSessionContext(sessionId)
+    const bot = botId && rt.botOf(botId)
     if (!bot || bot.createdBy !== owner || bot.model !== modelRef)
       return next()
     if (options.provider !== route.provider || options.model !== route.model || !isAgentLoopRequest(options) || options.purpose !== undefined)
@@ -445,8 +496,14 @@ export const dsBotDriver: ChatDriver = {
       throw new ChannelError('gone')
     const turn = link.pending.get(sessionId)
     const pending = turn && request.replyToMessageId && turn.messages.has(request.replyToMessageId) ? turn : undefined
+    if (target.workId) {
+      const work = rt.resolveWork(target.workId)?.work
+      if (!pending || pending.workId !== target.workId || pending.reply || work?.status !== 'running' || work.toSession !== sessionId || work.to !== appId)
+        throw new ChannelError('gone')
+      return sendDirectReply(link, sessionId, pending, request, signal)
+    }
     if (!room) {
-      if (pending && !pending.reply)
+      if (pending && !pending.workId && !pending.reply)
         return sendDirectReply(link, sessionId, pending, request, signal)
       const valid = () => binding === link && host?.rt === rt && !!availableBot(rt, appId) && directSession(rt, sessionId, appId)
       return sendDirectNotice(rt, appId, request.text, signal, request.inboxId, valid)

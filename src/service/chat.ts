@@ -942,7 +942,7 @@ export const chat = defineService({
       if (meta.title?.trim())
         metaTitles.set(meta.chatId, meta.title.trim())
     }
-    const currentMembers = mesh ? rawMembers.filter(item => item.senderId === `ds-bot:${mesh.appId}:user`) : rawMembers
+    const currentMembers = mesh ? rawMembers.filter(item => item.senderId === `ds-bot:${mesh.appId}:user` || item.senderId.startsWith(`ds-bot:${mesh.appId}:bot:`)) : rawMembers
     const members: ChatMemberView[] = currentMembers.map((item) => {
       const rawChatTitle = groupNames.get(item.chatId) || metaTitles.get(item.chatId) || item.chatTitle
       const chatTitle = rawChatTitle ? sanitizeChatTitle(rawChatTitle) : undefined

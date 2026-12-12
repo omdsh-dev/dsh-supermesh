@@ -1115,34 +1115,38 @@ function ChatDetailForm({ kind, channel, loading, loadError }: {
                 </Section>
               )}
 
-              <Section title={t('channelChatAccessTitle')} description={t(isDsBot ? 'channelDsBotAccessDescription' : 'channelChatAccessDescription')}>
-                <div className="flex flex-col gap-2">
-                  <span className="text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('channelChatGroupListenMode')}</span>
-                  <div className="max-w-full overflow-x-auto">
-                    <SegmentedTabs
-                      size="sm"
-                      items={listenModeTabs}
-                      value={effectiveForm.groupListenMode}
-                      onChange={groupListenMode => editForm({ groupListenMode })}
-                      label={t('channelChatGroupListenMode')}
-                      className="w-fit"
-                    />
-                  </div>
-                  <p id={`${id}-listen-panel`} className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">
-                    {t(effectiveForm.groupListenMode === 'allowlist' ? 'channelChatGroupListenAllowlistHelp' : isDsBot ? 'channelDsBotListenAllHelp' : 'channelChatGroupListenAllHelp')}
-                  </p>
-                </div>
+              <Section title={t(isDsBot ? 'channelDsBotAccessTitle' : 'channelChatAccessTitle')} description={t(isDsBot ? 'channelDsBotAccessDescription' : 'channelChatAccessDescription')}>
+                {!isDsBot && (
+                  <>
+                    <div className="flex flex-col gap-2">
+                      <span className="text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('channelChatGroupListenMode')}</span>
+                      <div className="max-w-full overflow-x-auto">
+                        <SegmentedTabs
+                          size="sm"
+                          items={listenModeTabs}
+                          value={effectiveForm.groupListenMode}
+                          onChange={groupListenMode => editForm({ groupListenMode })}
+                          label={t('channelChatGroupListenMode')}
+                          className="w-fit"
+                        />
+                      </div>
+                      <p id={`${id}-listen-panel`} className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">
+                        {t(effectiveForm.groupListenMode === 'allowlist' ? 'channelChatGroupListenAllowlistHelp' : 'channelChatGroupListenAllHelp')}
+                      </p>
+                    </div>
 
-                <div className="flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-4">
-                  <ChatUserBindings
-                    rows={effectiveForm.bindings}
-                    members={knownMembers}
-                    disabled={!channel || busy}
-                    onChange={bindings => editForm({ bindings })}
-                  />
-                </div>
+                    <div className="flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-4">
+                      <ChatUserBindings
+                        rows={effectiveForm.bindings}
+                        members={knownMembers}
+                        disabled={!channel || busy}
+                        onChange={bindings => editForm({ bindings })}
+                      />
+                    </div>
+                  </>
+                )}
 
-                <div className="flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-4">
+                <div className={isDsBot ? 'flex flex-col gap-2' : 'flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-4'}>
                   <div>
                     <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('channelChatAllowUsers')}</h4>
                     <p id={`${id}-allow-help`} className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t(isDsBot ? 'channelDsBotAllowHelp' : 'channelChatAllowUsersHelp')}</p>

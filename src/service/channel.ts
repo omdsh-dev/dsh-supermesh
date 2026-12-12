@@ -74,7 +74,7 @@ export const channel = defineService({
           commitEmail: metadata.commitEmail,
           commitEmailSuggestion: '',
           providerId: native ? credSummary.appId : metadata.providerId || driverStatus.botId || credSummary.appId,
-          lastDrop: mesh && lastDrop?.senderId !== `ds-bot:${mesh.appId}:user` ? null : lastDrop,
+          lastDrop: mesh && lastDrop?.senderId !== `ds-bot:${mesh.appId}:user` && !lastDrop?.senderId?.startsWith(`ds-bot:${mesh.appId}:bot:`) ? null : lastDrop,
           capabilities: driver ? listDriverCapabilities(driver) : [],
           appId: credSummary.appId,
           ...(mesh ? { dsBotAvailable: mesh.dsBotAvailable } : {}),

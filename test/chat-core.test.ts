@@ -588,6 +588,7 @@ describe('chat channel config and access policy', () => {
     expect(pluginIds).not.toContain('tool-fs')
     expect(pluginIds).not.toContain('tool-fs-search')
     expect(pluginIds).not.toContain('tool-executor-ptc')
+    expect(pluginIds).not.toContain('tool-registry-ptc')
     expect(pluginIds).not.toContain('tool-jobs')
   })
 

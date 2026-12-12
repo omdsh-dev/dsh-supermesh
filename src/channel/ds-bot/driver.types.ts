@@ -33,6 +33,22 @@ export interface DsBotHost {
     findBot: (name: string) => DsBot | undefined
     createBot: (options: { name: string, model: string, createdBy: string, effort: null, agentPreset: null }) => Promise<DsBot>
     dropCatalog: () => void
+    resolveWork: (id: string) => { work: {
+      id: string
+      from?: string
+      to: string
+      toSession?: string
+      kind: string
+      originKind: string
+      status: string
+      visibility: string
+      privacyScoped: boolean
+      room?: string
+      imOrigin?: unknown
+      apiRunId?: string | null
+      activeDeliveryKey?: string
+      goal?: string
+    } } | undefined
     cachedCatalog: () => { ref: string, provider: string, providerName: string, id: string, name: string }[]
     captureImOrigin: (sessionId: string) => unknown
     roomHasImOrigin: (roomId: string) => boolean
@@ -46,6 +62,7 @@ export interface DsBotHost {
     groupOwners: ReadonlyMap<string, { botId: string, roomId: string }>
     roomWaiters: ReadonlyMap<string, { sessionId: string, botId: string, roomId: string }>
     roomOf: (roomId: string) => Room | undefined
+    sessionOfRoom: (room: Room) => string
     deletingRooms: ReadonlySet<string>
     ledger: {
       records: (book: string) => readonly unknown[]

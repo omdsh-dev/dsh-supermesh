@@ -1,4 +1,5 @@
 import type { ReactNode, SVGProps } from 'react'
+import { useId } from 'react'
 
 export function GitHubIcon(props: SVGProps<SVGSVGElement>): ReactNode {
   return (
@@ -59,11 +60,22 @@ export function WeChatIcon(props: SVGProps<SVGSVGElement>): ReactNode {
   )
 }
 
+// Adapted from Fei-Craft/DS-Bot (Apache-2.0): isolated the central whale and cropped its viewBox.
 export function DsBotIcon(props: SVGProps<SVGSVGElement>): ReactNode {
+  const eyes = useId()
   return (
-    <svg width={24} height={24} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
-      <rect x="3" y="6" width="18" height="15" rx="5" />
-      <path d="M12 6V2m-2 0h4M8.5 12v1m7-1v1M10 17h4" />
+    <svg width={24} height={24} viewBox="4 20.9 91.9 58.1" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" {...props}>
+      <defs>
+        <mask id={eyes}>
+          <rect width="100" height="100" fill="#fff" />
+          <rect transform="translate(72.5 48.4) rotate(-15.8)" x="-4.65" y="-11.5" width="9.3" height="23" rx="4.65" fill="#000" />
+          <rect transform="translate(85.6 43.4) rotate(-21.2)" x="-3.5" y="-11.45" width="7" height="22.9" rx="3.5" fill="#000" />
+        </mask>
+      </defs>
+      <g mask={`url(#${eyes})`} fillRule="evenodd">
+        <path d="M65.3 20.9l5.1 .1 4.8 .9 4.8 1.7 4.3 2.3 3.8 3.1 3 3.4 2.3 3.8 1.6 4.3 .9 4.3 0 4.8-.8 4.8-1.4 4.3-2.3 4.3-3.2 4.3-3.4 3.3-4.3 3.1-7.2 3.5-7.6 1.7-7.2 .1-9.6-1.6-3.3-1-2.9-1.7-8.8-8.9-6-4.7-3.3-.5-7.7 1.1-4.8-.1-4.7-1.2-1.9-1.2-1-1-.5-1.5 .4-1.4 1.1-1.3 1.9-1.3 4.7-1.5 7.7-.6 1.1-.5 .7-1 0-1.4-2.8-7.2-1.2-5.3-.1-4.3 .4-1.4 .9-1.2 1.9-.2 2 1 2.2 2.3 2.2 3.4 3.2 7.6 1.9 9.7 .5-.1 1.1-7.2 1.8-4.8 3.2-5.2 3.9-4.3 4.9-3.9 5.6-2.9 5.8-1.9z" fill="#4D6BFE" />
+        <path d="M93.3 55.8l1-.3 .1 1.2-2.4 5.3-3.4 4.8-3.8 3.8-4.8 3.4-5.7 2.8-4.8 1.5-4.8 .4 20.1-17.4 5.2-3.7z" fill="#fff" />
+      </g>
     </svg>
   )
 }

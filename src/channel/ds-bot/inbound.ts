@@ -9,7 +9,7 @@ interface Room {
   isCancelled?: (inboxId?: string, rpcId?: string) => boolean
 }
 
-type Address = { scope: 'direct', botId: string, roomId?: never } | { scope: 'group', botId: string, roomId: string }
+type Address = { scope: 'direct', botId: string, workId?: string, roomId?: never } | { scope: 'group', botId: string, roomId: string, workId?: never }
 
 export function parseDsBotChatId(chatId: string): Address | undefined {
   const [kind, botId, roomId, extra] = chatId.split(':')
@@ -17,6 +17,8 @@ export function parseDsBotChatId(chatId: string): Address | undefined {
     return
   if (kind === 'dm' && roomId === undefined)
     return { scope: 'direct', botId }
+  if (kind === 'work' && roomId)
+    return { scope: 'direct', botId, workId: roomId }
   if (kind === 'room' && roomId)
     return { scope: 'group', botId, roomId }
 }
@@ -38,7 +40,7 @@ export function dsBotTurn(messages: GenerateOptions['messages'], claimed: Readon
       const text = message.content.filter(block => block.type === 'text').map(block => block.text).join('\n').trim()
       inputs.push({ source, id: message.id, text })
     }
-    else if (source.kind === 'bot' && source.role === 'room') {
+    else if (source.kind === 'bot' && (source.role === 'room' || source.role === 'request')) {
       inputs.push({ source, id: message.id, text: '' })
     }
   }
