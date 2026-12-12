@@ -1,3 +1,4 @@
+import type { ChannelId } from '@/channel/_shared/types'
 import type {
   ChatAccessPolicy,
   ChatCapability,
@@ -7,7 +8,7 @@ import type {
   ChatObserverCriteria,
 } from '@/types/chat'
 
-export type ChannelKind = 'github' | 'gitlab' | 'feishu' | 'qq' | 'wechat'
+export type ChannelKind = ChannelId
 
 export interface ChannelConnection {
   readonly host: string | null
@@ -58,6 +59,7 @@ export interface ChannelView {
   accounts: { id: string, channelId: string, role: 'bot' | 'admin', name: string, avatar: string | null, status: 'online' | 'offline', createdAt: string }[]
   capabilities?: ChatCapability[]
   appId?: string
+  dsBots?: { botId: string, botName: string }[]
   chatConfig?: ChatChannelConfig
   connectionStatus?: ChatConnectionStatus
   connectionError?: string | null

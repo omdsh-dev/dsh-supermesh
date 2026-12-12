@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
 import type { Topic } from '@/client/pages/trigger/model'
 import { Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import { FeishuIcon, GitHubIcon, GitLabIcon, QQIcon, WeChatIcon } from '@/client/components/icons'
+import { ActivityIcon } from '@/client/components/icons'
+import { CHANNELS, isChannelKind } from '@/client/config/channels'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { deliveryStatus, formatTriggerThreadLabel, KINDS, STATUSES } from '@/client/pages/trigger/model'
@@ -11,9 +12,10 @@ export function Row({ topic }: { topic: Topic }): ReactNode {
   const { t } = useTranslation()
   const { openThread } = useActions()
   const record = topic.latest
-  const Icon = record.channel === 'github' ? GitHubIcon : record.channel === 'feishu' ? FeishuIcon : record.channel === 'qq' ? QQIcon : record.channel === 'wechat' ? WeChatIcon : GitLabIcon
+  const source = isChannelKind(record.channel) ? CHANNELS[record.channel] : undefined
+  const Icon = source?.icon ?? ActivityIcon
   const status = STATUSES[deliveryStatus({ ...record, deliveries: topic.events.flatMap(event => [...event.deliveries]) })]
-  const channel = record.channel === 'feishu' ? t('triggerFeishu') : record.channel === 'qq' ? t('triggerQq') : record.channel === 'wechat' ? t('triggerWechat') : record.channel === 'github' ? 'GitHub' : 'GitLab'
+  const channel = source ? t(source.label) : record.channel
   const threadLabel = formatTriggerThreadLabel(record.thread, record.channel, t)
   const title = sanitizeChatTitle(record.thread.title, threadLabel.text)
   const preview = sanitizeChatText(record.text)

@@ -59,6 +59,15 @@ export function WeChatIcon(props: SVGProps<SVGSVGElement>): ReactNode {
   )
 }
 
+export function DsBotIcon(props: SVGProps<SVGSVGElement>): ReactNode {
+  return (
+    <svg width={24} height={24} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
+      <rect x="3" y="6" width="18" height="15" rx="5" />
+      <path d="M12 6V2m-2 0h4M8.5 12v1m7-1v1M10 17h4" />
+    </svg>
+  )
+}
+
 export function CheckIcon(props: SVGProps<SVGSVGElement>): ReactNode {
   return (
     <svg width={24} height={24} xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>

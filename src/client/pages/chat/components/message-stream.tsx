@@ -17,6 +17,8 @@ const STATUS_FILTERS: readonly { id: ChatMessageFilterStatus, label: 'chatStatus
   { id: 'bot', label: 'chatStatusBot' },
 ]
 
+const DIRECT_FILTERS = STATUS_FILTERS.filter(item => item.id === 'all' || item.id === 'direct' || item.id === 'bot')
+
 export function MessageStream({
   detail,
   query,
@@ -37,6 +39,7 @@ export function MessageStream({
   onOpenThread: (threadId: string) => void
 }): ReactNode {
   const { t } = useTranslation()
+  const filters = detail.room.channelId === 'ds-bot' ? DIRECT_FILTERS : STATUS_FILTERS
 
   return (
     <div className="flex min-w-0 flex-col">
@@ -66,7 +69,7 @@ export function MessageStream({
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t('chatSubTabMessages')}>
-            {STATUS_FILTERS.map((item) => {
+            {filters.map((item) => {
               const active = statusFilter === item.id
               return (
                 <button

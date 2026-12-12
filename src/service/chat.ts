@@ -45,6 +45,7 @@ import type {
 import { randomUUID } from 'node:crypto'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { getServerContext } from 'dsh-h3/utils'
+import { ChannelError } from '@/channel/_shared/error'
 import { now } from '@/channel/_shared/primitives'
 import {
   createChatChannel,
@@ -75,6 +76,7 @@ import {
   resolveBoundAccount,
   resolveGroupPolicy,
 } from '@/channel/chat'
+import { dsBotDriver } from '@/channel/ds-bot/driver'
 import { feishuDriver } from '@/channel/feishu'
 import { qqDriver, startQqQrBind } from '@/channel/qq'
 import { startWechatQrBind, wechatDriver } from '@/channel/wechat'
@@ -83,7 +85,7 @@ import { server } from '@/server'
 import { channel } from '@/service/channel'
 import { inbox } from '@/service/inbox'
 import { storage } from '@/storage'
-import { sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
+import { formatChannelName, sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
 import { defineService } from '@/utils/service'
 
 interface ChatAuthSession {
@@ -109,6 +111,7 @@ function ensureBooted(): void {
   registerChatDriver(feishuDriver)
   registerChatDriver(qqDriver)
   registerChatDriver(wechatDriver)
+  registerChatDriver(dsBotDriver)
   for (const driver of listChatDrivers()) {
     if (!instances.has(driver.id))
       instances.set(driver.id, buildChannelInstance(driver))
@@ -116,7 +119,9 @@ function ensureBooted(): void {
   booted = true
 }
 
-function credentialKeys(id: ChatChannelId) {
+type CredentialChannelId = Exclude<ChatChannelId, 'ds-bot'>
+
+function credentialKeys(id: CredentialChannelId) {
   if (id === 'feishu') {
     return {
       appId: credentialRef('SUPERMESH_FEISHU_APP_ID'),
@@ -175,6 +180,10 @@ function serializeAccountSync(id: ChatChannelId, fn: () => Promise<void>): Promi
 }
 
 async function resolveStoredCredentials(id: ChatChannelId): Promise<ChatCredentials | null> {
+  if (id === 'ds-bot') {
+    const appId = await channel.providerId(id)
+    return appId ? { appId, appSecret: '' } : null
+  }
   const creds = tryCredentials()
   if (!creds)
     return null
@@ -213,7 +222,7 @@ async function syncBotAccountStatus(driver: ChatDriver, status: ChatDriverStatus
       }
       return
     }
-    if (online && status.botName) {
+    if (driver.id !== 'ds-bot' && online && status.botName) {
       await db.channelAccount.create({
         id: `${driver.id}:bot`,
         channelId: driver.id,
@@ -512,7 +521,7 @@ async function buildChannelOverviewAndRooms(
 
   const overview: ChatChannelOverview = {
     channelId: id,
-    name: row?.name ?? driver?.name ?? (id === 'feishu' ? '飞书' : id === 'qq' ? 'QQ' : '微信'),
+    name: row?.name ?? driver?.name ?? formatChannelName(id),
     enabled: channelEnabled,
     connectionStatus,
     observerEnabled: config.observer.enabled,
@@ -805,7 +814,7 @@ function normalizeOptionalHost(id: ChatChannelId, rawHost: string | undefined, c
 }
 
 async function storeCredentialPair(
-  id: ChatChannelId,
+  id: CredentialChannelId,
   appId: string,
   appSecret: string,
 ): Promise<{ previousAppId?: string, previousAppSecret?: string }> {
@@ -824,7 +833,7 @@ async function storeCredentialPair(
 }
 
 async function restoreCredentialPair(
-  id: ChatChannelId,
+  id: CredentialChannelId,
   backup: { previousAppId?: string, previousAppSecret?: string },
 ): Promise<void> {
   const creds = requireCredentials()
@@ -854,6 +863,7 @@ export const chat = defineService({
       cancelAuthSession(session)
     activeAuthByChannel.clear()
     await Promise.allSettled([...instances.values()].map(item => item.stop()))
+    await Promise.all(accountLocks.values())
   },
 
   async reconcile(channelId?: ChatChannelId, signal?: AbortSignal): Promise<void> {
@@ -1437,6 +1447,10 @@ export const chat = defineService({
   },
 
   async getCredentialsSummary(id: ChatChannelId): Promise<ChatCredentialsSummary> {
+    if (id === 'ds-bot') {
+      const appId = await channel.providerId(id)
+      return { hasCredential: Boolean(appId), appId }
+    }
     const creds = tryCredentials()
     if (!creds)
       return { hasCredential: false, appId: '' }
@@ -1465,7 +1479,10 @@ export const chat = defineService({
     if (!patch || typeof patch !== 'object' || Array.isArray(patch))
       throw new TypeError('invalid_channel_config')
 
-    const allowedKeys = new Set(['host', 'enabled', 'appId', 'appSecret', 'chatConfig', 'commitName', 'commitEmail'])
+    const native = id === 'ds-bot'
+    const allowedKeys = new Set(native
+      ? ['enabled', 'appId', 'chatConfig']
+      : ['host', 'enabled', 'appId', 'appSecret', 'chatConfig', 'commitName', 'commitEmail'])
     if (Object.keys(patch).some(key => !allowedKeys.has(key)))
       throw new TypeError('invalid_channel_config')
     if (patch.enabled !== undefined && typeof patch.enabled !== 'boolean')
@@ -1480,26 +1497,18 @@ export const chat = defineService({
     const instance = instances.get(id)!
     const existingRow = await db.channel.findById(id)
     const storedCreds = await resolveStoredCredentials(id)
-    const nextHost = normalizeOptionalHost(id, patch.host, existingRow?.host ?? null)
+    const nextHost = native ? null : normalizeOptionalHost(id, patch.host, existingRow?.host ?? null)
     const hostChanged = (existingRow?.host ?? null) !== nextHost
 
     const updatingCreds = patch.appId !== undefined || patch.appSecret !== undefined
-    let nextAppId = storedCreds?.appId ?? ''
-    let nextAppSecret = storedCreds?.appSecret ?? ''
-
-    if (updatingCreds) {
-      if (patch.appId !== undefined)
-        nextAppId = patch.appId.trim()
-      if (patch.appSecret !== undefined)
-        nextAppSecret = patch.appSecret.trim()
-      if (!nextAppId || !nextAppSecret || nextAppId.length > 512 || nextAppSecret.length > 2048 || /[\r\n]/.test(`${nextAppId}${nextAppSecret}`))
-        throw new TypeError('invalid_channel_token')
-    }
+    const nextAppId = patch.appId?.trim() ?? storedCreds?.appId ?? ''
+    const nextAppSecret = patch.appSecret?.trim() ?? storedCreds?.appSecret ?? ''
+    const hasEffectiveCreds = Boolean(nextAppId && (native || nextAppSecret))
+    if (updatingCreds && (!hasEffectiveCreds || nextAppId.length > 512 || nextAppSecret.length > 2048 || /[\r\n]/.test(`${nextAppId}${nextAppSecret}`)))
+      throw new TypeError('invalid_channel_token')
 
     let probed: ChatBotProfile | undefined
-    if (updatingCreds || (hostChanged && nextAppId && nextAppSecret)) {
-      if (!nextAppId || !nextAppSecret)
-        throw new TypeError('channel_account_required')
+    if (updatingCreds || (hostChanged && hasEffectiveCreds)) {
       try {
         probed = await instance.driver.probe(
           { appId: nextAppId, appSecret: nextAppSecret, ...(nextHost ? { domain: nextHost } : {}) },
@@ -1507,6 +1516,8 @@ export const chat = defineService({
         )
       }
       catch (error) {
+        if (native && error instanceof ChannelError && (error.code === 'not_logged_in' || error.code === 'not_found'))
+          throw new TypeError('channel_account_required')
         const message = error instanceof Error ? error.message.toLowerCase() : ''
         if (message.includes('auth') || message.includes('401') || message.includes('secret') || message.includes('invalid') || message.includes('99991663'))
           throw new Error('channel_auth_failed')
@@ -1514,7 +1525,6 @@ export const chat = defineService({
       }
     }
 
-    const hasEffectiveCreds = Boolean(nextAppId && nextAppSecret)
     const enabled = patch.enabled ?? (Boolean(probed) || Boolean(existingRow?.enabled))
     if (enabled && !hasEffectiveCreds)
       throw new TypeError('channel_account_required')
@@ -1526,7 +1536,7 @@ export const chat = defineService({
       mergeChatConfigPatch(await loadStoredConfig(id), chatConfigPatch)
     }
 
-    const backup = updatingCreds ? await storeCredentialPair(id, nextAppId, nextAppSecret) : undefined
+    const backup = updatingCreds && !native ? await storeCredentialPair(id, nextAppId, nextAppSecret) : undefined
     try {
       const existingAccount = await db.channelAccount.findById(`${id}:bot`)
       const providerId = probed?.botId ?? nextAppId
@@ -1543,6 +1553,8 @@ export const chat = defineService({
         botAccount,
         hostChanged,
       )
+      if (native && !enabled)
+        await instance.stop()
 
       if (chatConfigPatch !== undefined) {
         const recordedChanges: ChatObserverCriteriaChangeRecord[] = []
@@ -1589,15 +1601,17 @@ export const chat = defineService({
       }
     }
     catch (error) {
-      if (backup)
+      if (backup && !native)
         await restoreCredentialPair(id, backup).catch(() => undefined)
       if (error instanceof TypeError)
         throw error
       throw new Error('channel_save_failed')
     }
 
-    await instance.reconcile().catch(() => undefined)
-    return (await channel.list()).find(item => item.kind === id)!
+    if (!native || enabled)
+      await instance.reconcile().catch(() => undefined)
+    await accountLocks.get(id)
+    return (await channel.list(id))[0]!
   },
 
   async removeCredentials(id: ChatChannelId): Promise<ChannelView> {
@@ -1605,6 +1619,12 @@ export const chat = defineService({
     if (!isChatChannelId(id))
       throw new TypeError('channel_unsupported')
     const instance = instances.get(id)!
+    if (id === 'ds-bot') {
+      await db.channel.removeCredentials(id)
+      await instance.stop()
+      await accountLocks.get(id)
+      return (await channel.list(id))[0]!
+    }
     await instance.stop()
 
     const creds = requireCredentials()
@@ -1624,7 +1644,7 @@ export const chat = defineService({
     }
     if (id === 'wechat')
       await wechatDriver.stateStore.clearSessionData().catch(() => undefined)
-    return (await channel.list()).find(item => item.kind === id)!
+    return (await channel.list(id))[0]!
   },
 
   async startAuth(id: ChatChannelId): Promise<ChannelAuthentication> {

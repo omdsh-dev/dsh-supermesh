@@ -124,7 +124,7 @@ export type GetApiSupermeshMessageResponse = {
   workerId: null | string;
 }[];
 export type GetApiSupermeshPendingResponse = {
-  approval?: undefined | { askId: string; channelId: "feishu" | "qq" | "wechat"; threadId: string; triggerId: string; chatId?: undefined | string; question: string; title?: undefined | string; projectId?: undefined | string; summary?: undefined | string; status: "pending" | "approved" | "rejected"; decidedBy?: undefined | string; decidedOrigin?: undefined | "channel" | "web"; decidedAt?: undefined | string; remoteMessageId?: undefined | string; createdAt: string };
+  approval?: undefined | { askId: string; channelId: "ds-bot" | "feishu" | "qq" | "wechat"; threadId: string; triggerId: string; chatId?: undefined | string; question: string; title?: undefined | string; projectId?: undefined | string; summary?: undefined | string; status: "pending" | "approved" | "rejected"; decidedBy?: undefined | string; decidedOrigin?: undefined | "channel" | "web"; decidedAt?: undefined | string; remoteMessageId?: undefined | string; createdAt: string };
   id: string;
   createdAt: string;
   status: "pending" | "done" | "stalled";
@@ -206,7 +206,7 @@ export type GetApiSupermeshTopicCountQueryMentionedOnly = undefined | string;
 export type GetApiSupermeshSubscriptionResponse = { createdAt: string; threadId: string; ticketId: string }[];
 export type GetApiSupermeshChannelResponse = {
   id: string;
-  kind: "github" | "gitlab" | "feishu" | "qq" | "wechat";
+  kind: "ds-bot" | "feishu" | "qq" | "wechat" | "github" | "gitlab";
   category: "chat" | "forge";
   name: string;
   host: null | string;
@@ -224,6 +224,7 @@ export type GetApiSupermeshChannelResponse = {
   accounts: { id: string; channelId: string; role: "bot" | "admin"; name: string; avatar: null | string; status: "online" | "offline"; createdAt: string }[];
   capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "qr_bind" | "streaming" | "private_only")[];
   appId?: undefined | string;
+  dsBots?: undefined | { botId: string; botName: string }[];
   chatConfig?:
     | undefined
     | {
@@ -246,7 +247,7 @@ export type GetApiSupermeshChannelResponse = {
 export type PutApiSupermeshChannelidConfigurationResponse = {
   channel: {
     id: string;
-    kind: "github" | "gitlab" | "feishu" | "qq" | "wechat";
+    kind: "ds-bot" | "feishu" | "qq" | "wechat" | "github" | "gitlab";
     category: "chat" | "forge";
     name: string;
     host: null | string;
@@ -264,6 +265,7 @@ export type PutApiSupermeshChannelidConfigurationResponse = {
     accounts: { id: string; channelId: string; role: "bot" | "admin"; name: string; avatar: null | string; status: "online" | "offline"; createdAt: string }[];
     capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "qr_bind" | "streaming" | "private_only")[];
     appId?: undefined | string;
+    dsBots?: undefined | { botId: string; botName: string }[];
     chatConfig?:
       | undefined
       | {
@@ -287,7 +289,7 @@ export type PutApiSupermeshChannelidConfigurationResponse = {
 export type DeleteApiSupermeshChannelidCredentialResponse = {
   channel: {
     id: string;
-    kind: "github" | "gitlab" | "feishu" | "qq" | "wechat";
+    kind: "ds-bot" | "feishu" | "qq" | "wechat" | "github" | "gitlab";
     category: "chat" | "forge";
     name: string;
     host: null | string;
@@ -305,6 +307,7 @@ export type DeleteApiSupermeshChannelidCredentialResponse = {
     accounts: { id: string; channelId: string; role: "bot" | "admin"; name: string; avatar: null | string; status: "online" | "offline"; createdAt: string }[];
     capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "qr_bind" | "streaming" | "private_only")[];
     appId?: undefined | string;
+    dsBots?: undefined | { botId: string; botName: string }[];
     chatConfig?:
       | undefined
       | {
@@ -327,12 +330,12 @@ export type DeleteApiSupermeshChannelidCredentialResponse = {
 };
 export type PostApiSupermeshChannelidAuthenticationResponse = { id: string; channelId: string; status: "pending" | "failed" | "succeeded"; output: string; verificationUri?: undefined | string; userCode?: undefined | string; qrCodeDataUrl?: undefined | string; qrUrl?: undefined | string; qrStatus?: undefined | "wait" | "scanned"; error?: undefined | string; account?: undefined | { login: string } };
 export type GetApiSupermeshChannelidAuthenticationauthenticationIdResponse = { id: string; channelId: string; status: "pending" | "failed" | "succeeded"; output: string; verificationUri?: undefined | string; userCode?: undefined | string; qrCodeDataUrl?: undefined | string; qrUrl?: undefined | string; qrStatus?: undefined | "wait" | "scanned"; error?: undefined | string; account?: undefined | { login: string } };
-export type GetApiSupermeshChatMemberResponse = { channelId: "feishu" | "qq" | "wechat"; members: { boundAccount?: undefined | string; senderId: string; senderName: string; scope: "group" | "direct"; chatId: string; chatTitle?: undefined | string; lastSeenAt: string; lastDroppedReason?: undefined | "user_denied" | "user_not_allowed" }[] };
+export type GetApiSupermeshChatMemberResponse = { channelId: "ds-bot" | "feishu" | "qq" | "wechat"; members: { boundAccount?: undefined | string; senderId: string; senderName: string; scope: "group" | "direct"; chatId: string; chatTitle?: undefined | string; lastSeenAt: string; lastDroppedReason?: undefined | "user_denied" | "user_not_allowed" }[] };
 export type GetApiSupermeshChatMemberQueryChannel = undefined | string;
 export type GetApiSupermeshChatRoomResponse = {
-  channels: { channelId: "feishu" | "qq" | "wechat"; name: string; enabled: false | true; connectionStatus: "error" | "disconnected" | "connecting" | "connected"; observerEnabled: false | true; budget: { used: number; limit: number; remaining: null | number; windowResetAt: null | string }; criteria: { instructions: string; focusTopics: string[]; ignoreTopics: string[] } }[];
+  channels: { channelId: "ds-bot" | "feishu" | "qq" | "wechat"; name: string; enabled: false | true; connectionStatus: "error" | "disconnected" | "connecting" | "connected"; observerEnabled: false | true; budget: { used: number; limit: number; remaining: null | number; windowResetAt: null | string }; criteria: { instructions: string; focusTopics: string[]; ignoreTopics: string[] } }[];
   rooms: {
-    channelId: "feishu" | "qq" | "wechat";
+    channelId: "ds-bot" | "feishu" | "qq" | "wechat";
     chatId: string;
     scope: "group" | "direct";
     title: string;
@@ -358,7 +361,7 @@ export type GetApiSupermeshChatRoomResponse = {
         | undefined
         | {
             id: string;
-            channelId: "feishu" | "qq" | "wechat";
+            channelId: "ds-bot" | "feishu" | "qq" | "wechat";
             chatId: string;
             chatTitle?: undefined | string;
             startedAt: string;
@@ -391,7 +394,7 @@ export type GetApiSupermeshChatRoomQueryScope = undefined | string;
 export type GetApiSupermeshChatRoomQueryQuery = undefined | string;
 export type GetApiSupermeshChatRoomchannelIdchatIdResponse = {
   room: {
-    channelId: "feishu" | "qq" | "wechat";
+    channelId: "ds-bot" | "feishu" | "qq" | "wechat";
     chatId: string;
     scope: "group" | "direct";
     title: string;
@@ -417,7 +420,7 @@ export type GetApiSupermeshChatRoomchannelIdchatIdResponse = {
         | undefined
         | {
             id: string;
-            channelId: "feishu" | "qq" | "wechat";
+            channelId: "ds-bot" | "feishu" | "qq" | "wechat";
             chatId: string;
             chatTitle?: undefined | string;
             startedAt: string;
@@ -444,7 +447,7 @@ export type GetApiSupermeshChatRoomchannelIdchatIdResponse = {
           };
     };
   };
-  channel: { channelId: "feishu" | "qq" | "wechat"; name: string; enabled: false | true; connectionStatus: "error" | "disconnected" | "connecting" | "connected"; observerEnabled: false | true; budget: { used: number; limit: number; remaining: null | number; windowResetAt: null | string }; criteria: { instructions: string; focusTopics: string[]; ignoreTopics: string[] } };
+  channel: { channelId: "ds-bot" | "feishu" | "qq" | "wechat"; name: string; enabled: false | true; connectionStatus: "error" | "disconnected" | "connecting" | "connected"; observerEnabled: false | true; budget: { used: number; limit: number; remaining: null | number; windowResetAt: null | string }; criteria: { instructions: string; focusTopics: string[]; ignoreTopics: string[] } };
   policy: { directEnabled: false | true; passiveGroupEnabled: false | true; passiveIntervalSeconds: number; passiveMessageCount: number; passiveTicketPolicy: "require_approval" | "auto_create"; defaultProjectId?: undefined | string; observer: { enabled: false | true; quietSeconds: number; forceMessageCount: number; forceWaitSeconds: number; cooldownSeconds: number; hourlyBudget: number } };
   rules: {
     channelCriteria: { instructions: string; focusTopics: string[]; ignoreTopics: string[] };
@@ -454,14 +457,14 @@ export type GetApiSupermeshChatRoomchannelIdchatIdResponse = {
     ownFocusTopics: string[];
     inheritedIgnoreTopics: string[];
     ownIgnoreTopics: string[];
-    changes: { id: string; channelId: "feishu" | "qq" | "wechat"; chatId?: undefined | string; scope: "group" | "channel"; actor: "main" | "human"; reason: string; at: string; before: { instructions?: undefined | string; focusTopics?: undefined | string[]; ignoreTopics?: undefined | string[] }; after: { instructions?: undefined | string; focusTopics?: undefined | string[]; ignoreTopics?: undefined | string[] } }[];
+    changes: { id: string; channelId: "ds-bot" | "feishu" | "qq" | "wechat"; chatId?: undefined | string; scope: "group" | "channel"; actor: "main" | "human"; reason: string; at: string; before: { instructions?: undefined | string; focusTopics?: undefined | string[]; ignoreTopics?: undefined | string[] }; after: { instructions?: undefined | string; focusTopics?: undefined | string[]; ignoreTopics?: undefined | string[] } }[];
   };
   totalMessages: number;
   dismissedCount: number;
   messages: { messageId: string; senderId: string; senderName: string; isBot: false | true; text: string; createdAt: string; status: "bot" | "direct" | "buffered" | "dismissed" | "notified" | "followed" | "archived"; kind?: undefined | "ask" | "notice" | "approval"; imagePaths?: undefined | string[]; replyToMessageId?: undefined | string; rootId?: undefined | string; dismissedReason?: undefined | string; runId?: undefined | string; runTitle?: undefined | string; triggerId?: undefined | string; threadId?: undefined | string }[];
   runs: {
     id: string;
-    channelId: "feishu" | "qq" | "wechat";
+    channelId: "ds-bot" | "feishu" | "qq" | "wechat";
     chatId: string;
     chatTitle?: undefined | string;
     startedAt: string;
@@ -496,7 +499,7 @@ export type PostApiSupermeshChatRoomchannelIdchatIdObserveResponse = {
     | undefined
     | {
         id: string;
-        channelId: "feishu" | "qq" | "wechat";
+        channelId: "ds-bot" | "feishu" | "qq" | "wechat";
         chatId: string;
         chatTitle?: undefined | string;
         startedAt: string;
@@ -526,9 +529,9 @@ export type PostApiSupermeshChatRoomchannelIdchatIdObserveResponse = {
   reason?: undefined | string;
 };
 export type PatchApiSupermeshChatObserverCriteriaResponse = {
-  change: { id: string; channelId: "feishu" | "qq" | "wechat"; chatId?: undefined | string; scope: "group" | "channel"; actor: "main" | "human"; reason: string; at: string; before: { instructions?: undefined | string; focusTopics?: undefined | string[]; ignoreTopics?: undefined | string[] }; after: { instructions?: undefined | string; focusTopics?: undefined | string[]; ignoreTopics?: undefined | string[] } };
+  change: { id: string; channelId: "ds-bot" | "feishu" | "qq" | "wechat"; chatId?: undefined | string; scope: "group" | "channel"; actor: "main" | "human"; reason: string; at: string; before: { instructions?: undefined | string; focusTopics?: undefined | string[]; ignoreTopics?: undefined | string[] }; after: { instructions?: undefined | string; focusTopics?: undefined | string[]; ignoreTopics?: undefined | string[] } };
   notes?: undefined | string[];
-  channelId: "feishu" | "qq" | "wechat";
+  channelId: "ds-bot" | "feishu" | "qq" | "wechat";
   name: string;
   channelEnabled: false | true;
   connectionStatus: "error" | "disconnected" | "connecting" | "connected";
@@ -558,7 +561,7 @@ export type PatchApiSupermeshChatObserverCriteriaResponse = {
             | undefined
             | {
                 id: string;
-                channelId: "feishu" | "qq" | "wechat";
+                channelId: "ds-bot" | "feishu" | "qq" | "wechat";
                 chatId: string;
                 chatTitle?: undefined | string;
                 startedAt: string;
@@ -611,7 +614,7 @@ export type PatchApiSupermeshChatObserverCriteriaResponse = {
                 | undefined
                 | {
                     id: string;
-                    channelId: "feishu" | "qq" | "wechat";
+                    channelId: "ds-bot" | "feishu" | "qq" | "wechat";
                     chatId: string;
                     chatTitle?: undefined | string;
                     startedAt: string;
@@ -642,7 +645,7 @@ export type PatchApiSupermeshChatObserverCriteriaResponse = {
     | undefined
     | {
         id: string;
-        channelId: "feishu" | "qq" | "wechat";
+        channelId: "ds-bot" | "feishu" | "qq" | "wechat";
         chatId: string;
         chatTitle?: undefined | string;
         startedAt: string;
@@ -667,7 +670,7 @@ export type PatchApiSupermeshChatObserverCriteriaResponse = {
         threadId?: undefined | string;
         error?: undefined | string;
       }[];
-  recentChanges: { id: string; channelId: "feishu" | "qq" | "wechat"; chatId?: undefined | string; scope: "group" | "channel"; actor: "main" | "human"; reason: string; at: string; before: { instructions?: undefined | string; focusTopics?: undefined | string[]; ignoreTopics?: undefined | string[] }; after: { instructions?: undefined | string; focusTopics?: undefined | string[]; ignoreTopics?: undefined | string[] } }[];
+  recentChanges: { id: string; channelId: "ds-bot" | "feishu" | "qq" | "wechat"; chatId?: undefined | string; scope: "group" | "channel"; actor: "main" | "human"; reason: string; at: string; before: { instructions?: undefined | string; focusTopics?: undefined | string[]; ignoreTopics?: undefined | string[] }; after: { instructions?: undefined | string; focusTopics?: undefined | string[]; ignoreTopics?: undefined | string[] } }[];
 };
 export type GetApiSupermeshSettingResponse = {
   models: { main: null | { provider: string; model: string; reasoningEffort?: undefined | string }; project: null | { provider: string; model: string; reasoningEffort?: undefined | string }; supervisor: null | { provider: string; model: string; reasoningEffort?: undefined | string }; worker: null | { provider: string; model: string; reasoningEffort?: undefined | string }; observer: null | { provider: string; model: string; reasoningEffort?: undefined | string } };
@@ -703,7 +706,7 @@ export type PatchApiSupermeshSettingResponse = {
 };
 export type GetApiSupermeshAgentModelResponse = { main: null | { provider: string; model: string; reasoningEffort?: undefined | string }; project: null | { provider: string; model: string; reasoningEffort?: undefined | string }; supervisor: null | { provider: string; model: string; reasoningEffort?: undefined | string }; worker: null | { provider: string; model: string; reasoningEffort?: undefined | string }; observer: null | { provider: string; model: string; reasoningEffort?: undefined | string } };
 export type PatchApiSupermeshAgentModelResponse = { main: null | { provider: string; model: string; reasoningEffort?: undefined | string }; project: null | { provider: string; model: string; reasoningEffort?: undefined | string }; supervisor: null | { provider: string; model: string; reasoningEffort?: undefined | string }; worker: null | { provider: string; model: string; reasoningEffort?: undefined | string }; observer: null | { provider: string; model: string; reasoningEffort?: undefined | string } };
-export type GetApiSupermeshAgentModelCatalogResponse = { default: { provider: string; model: string; reasoningEffort?: undefined | (string & { "__@BRAND@874": "ReasoningEffortId" }) }; routableProviders: string[]; groups: { id: string; name: string; models: { id: string; name: string; description?: undefined | string; reasoning?: undefined | { efforts: { id: string; name: string; description?: undefined | string }[]; defaultEffort?: undefined | string }; badge?: undefined | { text: string | { en: string; [key: string]: string }; tone: "info" | "success" | "warning" | "neutral" } }[] }[]; failures: { id: string; name: string; message: string }[] };
+export type GetApiSupermeshAgentModelCatalogResponse = { default: { provider: string; model: string; reasoningEffort?: undefined | (string & { "__@BRAND@881": "ReasoningEffortId" }) }; routableProviders: string[]; groups: { id: string; name: string; models: { id: string; name: string; description?: undefined | string; reasoning?: undefined | { efforts: { id: string; name: string; description?: undefined | string }[]; defaultEffort?: undefined | string }; badge?: undefined | { text: string | { en: string; [key: string]: string }; tone: "info" | "success" | "warning" | "neutral" } }[] }[]; failures: { id: string; name: string; message: string }[] };
 export type GetApiSupermeshAgentPresetResponse = { selected: null | string; defaultId: null | string; presets: { id: string; isDefault: false | true; name?: undefined | string; description?: undefined | string; broken?: undefined | string }[] };
 export type PatchApiSupermeshAgentPresetResponse = { selected: null | string };
 export type PutApiSupermeshSessionMainResponse = { sessionId: string };
@@ -716,7 +719,7 @@ export type GetApiSupermeshSessionidMailboxResponse = {
     projects: { id: string; name: string; directory: string; remoteUrl: null | string; repository: null | string }[];
     pendingCount: number;
     messages: {
-      chatContext?: undefined | { channel: "feishu" | "qq" | "wechat"; scope: "group" | "direct"; chatId: string; recentMessages: { senderName: string; isBot: false | true; text: string; createdAt: string }[]; persona?: undefined | string; replyBudgetHint?: undefined | string };
+      chatContext?: undefined | { channel: "ds-bot" | "feishu" | "qq" | "wechat"; scope: "group" | "direct"; chatId: string; recentMessages: { senderName: string; isBot: false | true; text: string; createdAt: string }[]; persona?: undefined | string; replyBudgetHint?: undefined | string };
       thread?: undefined | { id: string; kind: "issue" | "pull" | "chat" | "ci"; refId: string; title: string; url: null | string; triage: "pending" | "claimed" | "ignored"; projectId: null | string; repository: null | string; project: null | { id: string; name: string; enabled: false | true } };
       trigger?: undefined | { kind: string; actorName: null | string; human: false | true; mentioned: false | true; strength: "explicit" | "inferred" | "self"; senderRole?: undefined | "admin" | "member"; canDispatch?: undefined | false | true; scope?: undefined | "group" | "direct" };
       id: string;
@@ -793,7 +796,7 @@ export interface PostApiSupermeshChannelidAuthenticationBody {
   host?: undefined | string;
 }
 export interface PatchApiSupermeshChatObserverCriteriaBody {
-  channelId?: undefined | "feishu" | "qq" | "wechat";
+  channelId?: undefined | "ds-bot" | "feishu" | "qq" | "wechat";
   threadId?: undefined | string;
   reason?: undefined | string;
   scope?: undefined | "group" | "channel";

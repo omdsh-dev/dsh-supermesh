@@ -56,6 +56,21 @@ describe('supermesh in the official DSH shell', () => {
     expect(await commands.getDshErrors()).toEqual([])
   })
 
+  it('keeps DS Bot unbound when the host has no matching robot', async () => {
+    const result = await commands.supermeshRequest('/api/supermesh/channel/ds-bot/configuration', 'PUT', { appId: 'missing', enabled: true })
+    expect(result.status).toBe(400)
+    expect(result.body).toMatchObject({ message: 'channel_account_required' })
+    const channels = await commands.supermeshRequest('/api/supermesh/channel', 'GET')
+    expect(channels.status).toBe(200)
+    expect(channels.body).toContainEqual(expect.objectContaining({
+      id: 'ds-bot',
+      dsBots: [],
+      enabled: false,
+      status: 'unconfigured',
+      accounts: [],
+    }))
+  })
+
   it('persists a safe settings change through real services and rejects invalid input without changing it', async () => {
     const saved = await commands.supermeshRequest('/api/supermesh/setting', 'PATCH', { maxWorkers: 3 })
     expect(saved.status).toBe(200)

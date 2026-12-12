@@ -103,6 +103,9 @@
     "typecheck": "Check types",
     "prepare": "Set up git hooks and skills"
   },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-llm": ">=0.3.0-alpha.1 <0.4.0"
+  },
   "dependencies": {
     "@deepseek-ai/dsh-http-proxy": "catalog:dsh",
     "@fileshed/kysely-node-sqlite": "catalog:database",

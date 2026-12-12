@@ -10,6 +10,7 @@ import {
   listDriverCapabilities,
   normalizeChatConfig,
 } from '@/channel/chat'
+import { listDsBots } from '@/channel/ds-bot/driver'
 import { db } from '@/database'
 import { server } from '@/server'
 import { chat } from '@/service/chat'
@@ -22,24 +23,27 @@ const presets = [
   { id: 'feishu', name: '飞书' },
   { id: 'qq', name: 'QQ' },
   { id: 'wechat', name: '微信' },
+  { id: 'ds-bot', name: 'DS Bot' },
 ] as const
 
 let writing: Promise<unknown> = Promise.resolve()
 
 export const channel = defineService({
-  async list(): Promise<ChannelView[]> {
+  async list(only?: ChannelKind): Promise<ChannelView[]> {
     const [rows, accounts] = await Promise.all([db.channel.listAll(), db.channelAccount.listAll()])
-    return Promise.all(presets.map(async (preset): Promise<ChannelView> => {
+    const selected = only ? presets.filter(item => item.id === only) : presets
+    return Promise.all(selected.map(async (preset): Promise<ChannelView> => {
       const row = rows.find(item => item.id === preset.id)
       const members = accounts
         .filter(account => account.channelId === preset.id)
         .map(({ id, channelId, role, name, avatar, status, createdAt }) => ({ id, channelId, role, name, avatar, status, createdAt }))
 
       if (isChatChannelId(preset.id)) {
+        const native = preset.id === 'ds-bot'
         const [credSummary, chatConfig, stored, lastDropRow] = await Promise.all([
           chat.getCredentialsSummary(preset.id),
           chat.loadConfig(preset.id).catch(() => normalizeChatConfig(null)),
-          db.sourceState.find(preset.id, 'configuration'),
+          native ? undefined : db.sourceState.find(preset.id, 'configuration'),
           db.sourceState.find(preset.id, 'admission:last_drop'),
         ])
         const driverStatus = chat.statusOf(preset.id)
@@ -47,7 +51,7 @@ export const channel = defineService({
         const enabled = Boolean(row?.enabled)
         const configured = credSummary.hasCredential || members.length > 0 || Boolean(stored)
         const metadata = readMetadata(stored?.value)
-        const isOnline = driverStatus.status === 'connected' || members.some(account => account.role === 'bot' && account.status === 'online')
+        const isOnline = driverStatus.status === 'connected' || (!native && members.some(account => account.role === 'bot' && account.status === 'online'))
         return {
           id: preset.id,
           kind: preset.id,
@@ -64,10 +68,11 @@ export const channel = defineService({
           commitName: metadata.commitName,
           commitEmail: metadata.commitEmail,
           commitEmailSuggestion: '',
-          providerId: metadata.providerId || driverStatus.botId || credSummary.appId,
+          providerId: native ? credSummary.appId : metadata.providerId || driverStatus.botId || credSummary.appId,
           lastDrop: dropOf(lastDropRow),
           capabilities: driver ? listDriverCapabilities(driver) : [],
           appId: credSummary.appId,
+          ...(native ? { dsBots: listDsBots() } : {}),
           chatConfig,
           connectionStatus: driverStatus.status,
           connectionError: driverStatus.lastError ?? null,
@@ -105,6 +110,10 @@ export const channel = defineService({
         lastDrop: dropOf(lastDropRow),
       }
     }))
+  },
+  async providerId(kind: ChannelKind): Promise<string> {
+    const stored = await db.sourceState.find(kind, 'configuration')
+    return readMetadata(stored?.value).providerId
   },
   serialize<T>(action: () => Promise<T>): Promise<T> {
     const operation = writing.then(action)

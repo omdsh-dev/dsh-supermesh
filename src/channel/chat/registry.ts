@@ -1,14 +1,16 @@
 import type { ChatDriver } from '@/channel/chat/types'
 import type { ChatCapability, ChatChannelId } from '@/types/chat'
 
-const drivers = new Map<ChatChannelId, ChatDriver>()
+const drivers = new Map<string, ChatDriver>()
+const builtinIds: ChatChannelId[] = ['feishu', 'qq', 'wechat', 'ds-bot']
+const builtinNames = new Set<string>(builtinIds)
 
 export function registerChatDriver(driver: ChatDriver): void {
   drivers.set(driver.id, driver)
 }
 
 export function getChatDriver(id: string): ChatDriver | undefined {
-  return isChatChannelId(id) ? drivers.get(id) : undefined
+  return drivers.get(id)
 }
 
 export function listChatDrivers(): ChatDriver[] {
@@ -17,12 +19,12 @@ export function listChatDrivers(): ChatDriver[] {
 
 export function listChatChannelIds(): ChatChannelId[] {
   if (drivers.size > 0)
-    return [...drivers.keys()]
-  return ['feishu', 'qq', 'wechat']
+    return listChatDrivers().map(driver => driver.id)
+  return [...builtinIds]
 }
 
 export function isChatChannelId(value: string): value is ChatChannelId {
-  return drivers.has(value as ChatChannelId) || value === 'feishu' || value === 'qq' || value === 'wechat'
+  return drivers.has(value) || builtinNames.has(value)
 }
 
 export function isPrivateChatChannel(id: ChatChannelId): boolean {

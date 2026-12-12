@@ -30,6 +30,8 @@ export class Channel extends Model<DB, 'channel'> {
       await trx.updateTable('channel').set({ enabled: 0 }).where('id', '=', id).execute()
       await trx.deleteFrom('channel_account').where('channelId', '=', id).where('role', '=', 'bot').execute()
       await trx.updateTable('channel_account').set({ status: 'offline' }).where('channelId', '=', id).where('role', '=', 'admin').execute()
+      if (id === 'ds-bot')
+        await trx.deleteFrom('source_state').where('channelId', '=', id).where('name', '=', 'configuration').execute()
     })
   }
 
