@@ -229,6 +229,19 @@ try {
     await publish(dm, fresh ? 'first notification' : 'second notification')
     await agent.whenIdle()
     checkTurns(sid, notified, 0)
+    if (fresh) {
+      const ask = await db.inbox.enqueueAsk({ type: 'user', origin: 'main', message: '选择一个项目？', threadId: dm.threadId, triggerId: dm.triggerId })
+      assert.equal((await instance.publish(ask.id)).ok, true)
+      const prompt = (await rt.chatPage(id)).items.find(item => item.text?.startsWith(ask.message))
+      await send(sid, `${prompt.text.split('\n').map(line => `> ${line}`).join('\n')}\n\n1`)
+      await until(async () => (await db.inbox.findById(ask.id)).answer === '1')
+      const answered = events.length
+      await publish(dm, '已选择第一个项目。')
+      await agent.whenIdle()
+      const replies = events.slice(answered).filter(e => e.id === sid && e.type === 'assistant/message')
+      assert.equal(replies.length, 1)
+      assert.equal(replies[0].data.message.content[0].text, '已选择第一个项目。')
+    }
     if (fresh && !custom) {
       await rt.updateBot(id, { name: 'Mesh Atlas', role: '', instructions: '自定义 Supermesh 描述' })
       const other = await rt.createBot({ name: 'Other', pickModel: true })

@@ -478,7 +478,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     if (!await db.inbox.answerByUser(askId, answer, now()))
       return { action: 'ignored', reason: 'already_answered', threadId }
     await wakeAnswerMailboxes()
-    return { action: 'answered', askId, threadId }
+    return { action: 'answered', askId, threadId, ...(driver.id === 'ds-bot' && message.scope === 'direct' && ask.triggerId ? { triggerId: ask.triggerId } : {}) }
   }
 
   async function resolveEffectiveProjectId(

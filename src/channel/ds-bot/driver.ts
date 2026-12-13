@@ -18,6 +18,8 @@ const creation = new AsyncLocalStorage<DsBotHost>()
 
 interface PendingTurn {
   messages: Set<string>
+  answerTriggers?: Set<string>
+  routing?: PromiseWithResolvers<void>
   ready: PromiseWithResolvers<void>
   exchangeId?: string
   workId?: string
@@ -171,6 +173,7 @@ function delegatedMessage(rt: DsBotHost['rt'], botId: string, sessionId: string,
 function cancelTurn(link: Binding, sessionId: string) {
   const pending = link.pending.get(sessionId)
   link.pending.delete(sessionId)
+  pending?.routing?.resolve()
   pending?.ready.resolve()
   pending?.reply?.receipt.reject(new ChannelError('transport_unknown'))
 }
@@ -330,6 +333,8 @@ class MeshAdapter extends LlmAdapter {
       }
     }
     cancelTurn(link, sessionId)
+    if (!room && !pending.workId)
+      pending.routing = Promise.withResolvers<void>()
     link.pending.set(sessionId, pending)
     const abort = () => {
       if (link.pending.get(sessionId) === pending)
@@ -344,9 +349,15 @@ class MeshAdapter extends LlmAdapter {
         pending.messages.add(message.messageId)
         const text = room ? rt.redactGroupVault(sessionId, message.text) : rt.redactSecrets(message.text)
         const outcome = await link.hooks.onMessage({ ...message, text })
-        if (outcome?.action !== 'triggered')
+        if (pending.routing && outcome?.action === 'answered' && outcome.triggerId) {
+          pending.answerTriggers ??= new Set()
+          pending.answerTriggers.add(outcome.triggerId)
+        }
+        else if (outcome?.action !== 'triggered') {
           pending.messages.delete(message.messageId)
+        }
       }
+      pending.routing?.resolve()
       if (pending.messages.size && (!room || pending.exchangeId)) {
         const timeout = AbortSignal.timeout(120_000)
         const expire = pending.workId ? () => pending.ready.resolve() : abort
@@ -565,7 +576,13 @@ export const dsBotDriver: ChatDriver = {
     if (!sessionId || (room ? !rt.ledger.hasAnchor(`group-${room.id}`) : !directSession(rt, sessionId, appId)))
       throw new ChannelError('gone')
     const turn = link.pending.get(sessionId)
-    const pending = turn && request.replyToMessageId && turn.messages.has(request.replyToMessageId) ? turn : undefined
+    const matchesMessage = request.replyToMessageId && turn?.messages.has(request.replyToMessageId)
+    if (!matchesMessage && turn?.routing) {
+      // 答案可在入站回调返回前唤醒主编排，续答仍指向原问题的触发。
+      await turn.routing.promise
+      signal?.throwIfAborted()
+    }
+    const pending = turn && link.pending.get(sessionId) === turn && (matchesMessage || turn.answerTriggers?.has(request.triggerId)) ? turn : undefined
     if (target.workId) {
       const work = rt.resolveWork(target.workId)?.work
       if (!pending || pending.workId !== target.workId || pending.reply || work?.status !== 'running' || work.toSession !== sessionId || work.to !== appId)
