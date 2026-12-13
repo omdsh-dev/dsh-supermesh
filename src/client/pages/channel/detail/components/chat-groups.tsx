@@ -382,13 +382,13 @@ export function ChatGroupOverrides({
     { id: 'auto_create', label: t('channelChatPolicyAutoCreate') },
   ]
 
-  const addRow = (room?: { chatId: string, name: string }): void => {
+  const addRow = (): void => {
     onChange([
       ...rows,
       {
         key: nextRowKey(),
-        chatId: room?.chatId ?? '',
-        name: room?.name ?? '',
+        chatId: '',
+        name: '',
         enabled: true,
         directEnabled: 'inherit',
         publicGroupChatEnabled: 'inherit',
@@ -424,30 +424,12 @@ export function ChatGroupOverrides({
       idCounts.set(trimmed, (idCounts.get(trimmed) ?? 0) + 1)
   }
 
-  const available = rooms.filter(room => !idCounts.has(room.chatId))
   return (
     <div className="flex flex-col gap-3">
       <div className="flex justify-end">
-        {kind === 'ds-bot'
-          ? (
-              <InlineChoiceMenu
-                label={t('channelChatGroupAdd')}
-                value=""
-                placeholder={t(!rooms.length ? 'channelDsBotNoRooms' : !available.length ? 'channelDsBotAllRooms' : 'channelDsBotSelectRoom')}
-                options={available.map(room => ({ id: room.chatId, label: room.name }))}
-                disabled={disabled || !available.length}
-                onChange={(id) => {
-                  const room = available.find(item => item.chatId === id)
-                  if (room)
-                    addRow(room)
-                }}
-              />
-            )
-          : (
-              <Button size="sm" variant="outline" icon={<IconPlusOutlineRegular size={14} />} disabled={disabled} onClick={() => addRow()}>
-                {t('channelChatGroupAdd')}
-              </Button>
-            )}
+        <Button size="sm" variant="outline" icon={<IconPlusOutlineRegular size={14} />} disabled={disabled} onClick={addRow}>
+          {t('channelChatGroupAdd')}
+        </Button>
       </div>
 
       {rows.length === 0
@@ -466,6 +448,7 @@ export function ChatGroupOverrides({
               {rows.map((row, index) => {
                 const trimmedId = row.chatId.trim()
                 const roomName = rooms.find(room => room.chatId === trimmedId)?.name
+                const roomOptions = rooms.filter(room => room.chatId === trimmedId || !idCounts.has(room.chatId))
                 const idInvalid = !trimmedId || /\s/.test(trimmedId) || (idCounts.get(trimmedId) ?? 0) > 1
                 const intervalInvalid = !isOptionalWholeNumberInRange(row.passiveIntervalSeconds, MAX_CHAT_INTERVAL_SECONDS)
                 const countInvalid = !isOptionalWholeNumberInRange(row.passiveMessageCount, MAX_CHAT_MESSAGE_COUNT)
@@ -490,7 +473,21 @@ export function ChatGroupOverrides({
                     <div className="flex flex-wrap items-end gap-3">
                       {kind === 'ds-bot'
                         ? (
-                            <span className="min-w-0 flex-1 self-center truncate text-[13px] font-medium">{roomName ?? t('channelDsBotMissingRoom')}</span>
+                            <div className="flex min-w-44 flex-1 flex-col gap-1.5">
+                              <span className="text-xs font-medium text-(--dsw-alias-label-primary)">{t('channelDsBotRoom')}</span>
+                              <InlineChoiceMenu
+                                label={t('channelDsBotRoom')}
+                                value={trimmedId}
+                                placeholder={t(trimmedId ? 'channelDsBotMissingRoom' : !rooms.length ? 'channelDsBotNoRooms' : !roomOptions.length ? 'channelDsBotAllRooms' : 'channelDsBotSelectRoom')}
+                                options={roomOptions.map(room => ({ id: room.chatId, label: room.name }))}
+                                disabled={disabled || !roomOptions.length}
+                                onChange={(chatId) => {
+                                  const room = roomOptions.find(item => item.chatId === chatId)
+                                  if (room)
+                                    updateRow(row.key, { chatId, name: room.name })
+                                }}
+                              />
+                            </div>
                           )
                         : (
                             <>
