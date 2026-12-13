@@ -8,7 +8,7 @@ import { ChannelError } from '@/channel/_shared/error'
 import { now } from '@/channel/_shared/primitives'
 import { dsBotTurn, normalizeDsBotInbound, observeDsBotLine, parseDsBotChatId } from './inbound'
 import { registerDirectNotices, sendDirectNotice } from './notice'
-import { meshProfile, missingMeshProfile } from './profile'
+import { meshProfile, meshProfilePatch } from './profile'
 import { relayStream } from './relay'
 
 const owner = 'dsh-supermesh'
@@ -443,7 +443,7 @@ export function registerDsBot(ctx: Context): void {
         const { rt } = next
         for (const id of Object.keys(rt.state.bots)) {
           const bot = availableBot(rt, id)
-          const patch = bot && missingMeshProfile(bot)
+          const patch = bot && meshProfilePatch(bot)
           if (patch) {
             await rt.updateBot(id, patch, id, rt.chatOf(id))
             if (!active)

@@ -201,7 +201,7 @@ try {
       await until(() => events.some(e => e.id === sid && e.type === 'turn/end'))
     await agent.whenIdle()
     assert.equal(rt.botOf(id).name, custom ? '我的助手' : fresh ? 'Mesh' : 'Mesh Atlas')
-    assert.equal(rt.botOf(id).role, 'Supermesh 任务协调')
+    assert.equal(rt.botOf(id).role, 'DSH工作区管理与GitHub/GitLab联动')
     assert.match(rt.botOf(id).instructions, /Supermesh/)
     if (!fresh)
       assert.equal(rt.botOf(id).instructions, '自定义 Supermesh 描述')
@@ -249,7 +249,7 @@ try {
       assert.equal(replies[0].data.message.content[0].text, '已选择第一个项目。')
     }
     if (fresh && !custom) {
-      await rt.updateBot(id, { name: 'Mesh Atlas', role: '', instructions: '自定义 Supermesh 描述' })
+      await rt.updateBot(id, { name: 'Mesh Atlas', role: ptc ? '' : 'Supermesh 任务协调', instructions: '自定义 Supermesh 描述' })
       const other = await rt.createBot({ name: 'Other', pickModel: true })
       const threads = new Set([dm.threadId])
       for (const [text, reply] of [['report current progress', 'Ready for review'], ['identify blockers', 'No blockers']]) {

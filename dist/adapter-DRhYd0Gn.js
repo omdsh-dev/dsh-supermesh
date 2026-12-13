@@ -3046,15 +3046,21 @@ async function sendDirectNotice(rt, botId, text, signal, inboxId, revalidate) {
 	});
 }
 // src/channel/ds-bot/profile.ts
-const meshProfile = {
+const previousProfile = {
 	role: "Supermesh 任务协调",
 	instructions: "负责把私聊和群聊中的任务交给 Supermesh，协调多个智能体分工协作，在原会话里追问细节、汇报进度和结果。"
 };
-function missingMeshProfile(bot) {
-	if (bot.role?.trim() && bot.instructions?.trim()) return;
+const meshProfile = {
+	role: "DSH工作区管理与GitHub/GitLab联动",
+	instructions: "受 DSH Superagent 启发，管理所有 DSH 工作区，打通 DS Bot、GitHub、GitLab 等渠道。查项目进度、跨工作区分派任务、跟进 Issue、PR 或 MR，通过 Supermesh 协调各工作区的智能体，在原会话或对应的讨论中追问细节、汇报进度和结果。"
+};
+function meshProfilePatch(bot) {
+	const role = !bot.role?.trim() || bot.role === previousProfile.role;
+	const instructions = !bot.instructions?.trim() || bot.instructions === previousProfile.instructions;
+	if (!role && !instructions) return;
 	return {
-		...!bot.role?.trim() && { role: meshProfile.role },
-		...!bot.instructions?.trim() && { instructions: meshProfile.instructions }
+		...role && { role: meshProfile.role },
+		...instructions && { instructions: meshProfile.instructions }
 	};
 }
 // src/channel/ds-bot/relay.ts
@@ -3494,7 +3500,7 @@ function registerDsBot(ctx) {
 				const { rt } = next;
 				for (const id of Object.keys(rt.state.bots)) {
 					const bot = availableBot(rt, id);
-					const patch = bot && missingMeshProfile(bot);
+					const patch = bot && meshProfilePatch(bot);
 					if (patch) {
 						await rt.updateBot(id, patch, id, rt.chatOf(id));
 						if (!active) return;
@@ -10916,7 +10922,7 @@ const devops = defineService({
 	save(kind, patch) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.saveConfig(kind, patch));
 		return channel.serialize(() => save(kind, patch)).then(async (view) => {
-			const { shell } = await import("./shell-TP8JR-6k.js");
+			const { shell } = await import("./shell-CbZ7dU-F.js");
 			await shell.refresh();
 			return view;
 		});
@@ -10924,7 +10930,7 @@ const devops = defineService({
 	removeCredentials(kind) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.removeCredentials(kind));
 		return channel.serialize(() => removeCredentials(kind)).then(async (view) => {
-			const { shell } = await import("./shell-TP8JR-6k.js");
+			const { shell } = await import("./shell-CbZ7dU-F.js");
 			await shell.refresh();
 			return view;
 		});
