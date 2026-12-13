@@ -103,7 +103,7 @@ pnpm run test:e2e
 可选的 DS Bot 集成测试在独立目录中运行真实宿主，检查创建、重命名、私聊和连续两次机器人委派。原生工具和 PTC 模式分别覆盖两种群管理员、双群并发、重启后再次点名与回执隔离。脚本核对主编排收件箱后发布固定回复，无需模型密钥。
 
 ```sh
-npm install --prefix .temp/dsh-cli --ignore-scripts --no-audit --no-fund @deepseek-ai/dsh@0.3.0-alpha.1 @deepseek-ai/dsh-workflow@0.3.0-alpha.1 ds-bot@0.4.12
+npm install --prefix .temp/dsh-cli --ignore-scripts --no-audit --no-fund @deepseek-ai/dsh@0.3.0-rc.1 @deepseek-ai/dsh-workflow@0.3.0-rc.1 ds-bot@0.4.12
 node test/fixtures/mesh-bot.mjs
 ```
 
