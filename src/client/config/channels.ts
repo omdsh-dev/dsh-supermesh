@@ -7,8 +7,8 @@ export const CHANNELS = {
   'gitlab': { icon: GitLabIcon, label: 'triggerGitlab', description: 'channelGitlabDescription' },
   'feishu': { icon: FeishuIcon, label: 'triggerFeishu', description: 'channelFeishuDescription' },
   'qq': { icon: QQIcon, label: 'triggerQq', description: 'channelQqDescription' },
-  'wechat': { icon: WeChatIcon, label: 'triggerWechat', description: 'channelWechatDescription' },
   'ds-bot': { icon: DsBotIcon, label: 'triggerDsBot', description: 'channelDsBotDescription' },
+  'wechat': { icon: WeChatIcon, label: 'triggerWechat', description: 'channelWechatDescription' },
 } as const satisfies Record<OverviewChannelKind, { icon: typeof GitHubIcon, label: DshSupermeshKey, description: DshSupermeshKey }>
 
 export function isChannelKind(id: string): id is OverviewChannelKind {

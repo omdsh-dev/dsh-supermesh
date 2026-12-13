@@ -8716,7 +8716,7 @@ function ObserverTopicList(t0) {
 	(0, react.useEffect)(t1, t2);
 	const commit = (raw, t3) => {
 		const keepOpen = t3 === void 0 ? false : t3;
-		const tokens = raw.split(/[,，\r\n]+/).map(_temp2$25).filter(Boolean);
+		const tokens = raw.split(/[,，\r\n]+/).map(_temp2$24).filter(Boolean);
 		if (tokens.length === 0) {
 			setDraft("");
 			setDraftError(false);
@@ -8724,7 +8724,7 @@ function ObserverTopicList(t0) {
 			return true;
 		}
 		const next = [...items];
-		const seen = new Set(items.map(_temp3$16));
+		const seen = new Set(items.map(_temp3$15));
 		const invalidTokens = [];
 		for (const token_0 of tokens) {
 			if (token_0.length > 100 || next.length >= 50) {
@@ -8853,10 +8853,10 @@ function ObserverTopicList(t0) {
 	} else t10 = $[22];
 	return t10;
 }
-function _temp3$16(entry_0) {
+function _temp3$15(entry_0) {
 	return entry_0.toLowerCase();
 }
-function _temp2$25(token) {
+function _temp2$24(token) {
 	return token.trim();
 }
 function _temp$36(entry) {
@@ -10525,15 +10525,15 @@ const CHANNELS = {
 		label: "triggerQq",
 		description: "channelQqDescription"
 	},
-	"wechat": {
-		icon: WeChatIcon,
-		label: "triggerWechat",
-		description: "channelWechatDescription"
-	},
 	"ds-bot": {
 		icon: DsBotIcon,
 		label: "triggerDsBot",
 		description: "channelDsBotDescription"
+	},
+	"wechat": {
+		icon: WeChatIcon,
+		label: "triggerWechat",
+		description: "channelWechatDescription"
 	}
 };
 function isChannelKind(id) {
@@ -11053,7 +11053,7 @@ function ChatDetailForm(t0) {
 	if ($[0] !== hasCredential) {
 		t1 = {
 			queryKey: keys.project,
-			queryFn: _temp2$24,
+			queryFn: _temp2$23,
 			enabled: hasCredential
 		};
 		$[0] = hasCredential;
@@ -11100,7 +11100,7 @@ function ChatDetailForm(t0) {
 	const knownMembers = t5;
 	let t6;
 	if ($[14] !== projects.data) {
-		t6 = (projects.data ?? []).filter(_temp3$15).map(_temp4$8);
+		t6 = (projects.data ?? []).filter(_temp3$14).map(_temp4$8);
 		$[14] = projects.data;
 		$[15] = t6;
 	} else t6 = $[15];
@@ -12839,10 +12839,10 @@ function _temp4$8(project_0) {
 		name: project_0.name
 	};
 }
-function _temp3$15(project) {
+function _temp3$14(project) {
 	return project.available !== false;
 }
-function _temp2$24() {
+function _temp2$23() {
 	return getApiSupermeshProject();
 }
 // src/client/pages/channel/detail/components/feishu.tsx
@@ -14015,7 +14015,7 @@ function WechatDetail() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.channel,
-			queryFn: _temp2$23,
+			queryFn: _temp2$22,
 			refetchInterval: 8e3,
 			staleTime: 0,
 			gcTime: 0,
@@ -14024,7 +14024,7 @@ function WechatDetail() {
 		$[0] = t0;
 	} else t0 = $[0];
 	const channels = useQuery(t0);
-	const channel = channels.data?.find(_temp3$14);
+	const channel = channels.data?.find(_temp3$13);
 	const hasCredential = Boolean(channel?.hasCredential);
 	const [showRelogin, setShowRelogin] = (0, react.useState)(false);
 	const [confirmingDelete, setConfirmingDelete] = (0, react.useState)(false);
@@ -14385,10 +14385,10 @@ function _temp5$5() {
 function _temp4$7(enabled) {
 	return putApiSupermeshChannelIdConfiguration({ id: "wechat" }, { enabled });
 }
-function _temp3$14(item) {
+function _temp3$13(item) {
 	return item.id === "wechat";
 }
-function _temp2$23() {
+function _temp2$22() {
 	return getApiSupermeshChannel();
 }
 // src/client/pages/channel/detail/page.tsx
@@ -14684,7 +14684,7 @@ function Card(t0) {
 }
 // src/client/pages/channel/page.tsx
 function Channel() {
-	const $ = (0, import_dist.c)(36);
+	const $ = (0, import_dist.c)(26);
 	const { t } = useTranslation();
 	let t0;
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
@@ -14696,128 +14696,98 @@ function Channel() {
 	} else t0 = $[0];
 	const { data: channels, isLoading, error } = useQuery(t0);
 	let t1;
+	if ($[1] !== t) {
+		t1 = t("tabChannels");
+		$[1] = t;
+		$[2] = t1;
+	} else t1 = $[2];
 	let t2;
+	if ($[3] !== t1) {
+		t2 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
+			className: "m-0 text-base font-medium",
+			children: t1
+		});
+		$[3] = t1;
+		$[4] = t2;
+	} else t2 = $[4];
 	let t3;
+	if ($[5] !== t) {
+		t3 = t("channelDescription");
+		$[5] = t;
+		$[6] = t3;
+	} else t3 = $[6];
 	let t4;
-	if ($[1] !== channels || $[2] !== error || $[3] !== isLoading || $[4] !== t) {
-		const kinds = channels?.length ? [...channels].sort(_temp2$22).map(_temp3$13) : channelKinds;
-		t3 = "@container flex flex-col gap-5 pb-10";
-		let t5;
-		if ($[9] !== t) {
-			t5 = t("tabChannels");
-			$[9] = t;
-			$[10] = t5;
-		} else t5 = $[10];
-		let t6;
-		if ($[11] !== t5) {
-			t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-				className: "m-0 text-base font-medium",
-				children: t5
-			});
-			$[11] = t5;
-			$[12] = t6;
-		} else t6 = $[12];
-		let t7;
-		if ($[13] !== t) {
-			t7 = t("channelDescription");
-			$[13] = t;
-			$[14] = t7;
-		} else t7 = $[14];
-		let t8;
-		if ($[15] !== t7) {
-			t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				className: "m-0 text-[13px] leading-5 text-(--dsw-alias-label-secondary)",
-				children: t7
-			});
-			$[15] = t7;
-			$[16] = t8;
-		} else t8 = $[16];
-		if ($[17] !== t6 || $[18] !== t8) {
-			t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
-				className: "flex flex-col gap-1.5",
-				children: [t6, t8]
-			});
-			$[17] = t6;
-			$[18] = t8;
-			$[19] = t4;
-		} else t4 = $[19];
-		t1 = "grid gap-4 @min-[500px]:grid-cols-2 @min-[880px]:grid-cols-3";
-		let t9;
-		if ($[20] !== channels || $[21] !== error || $[22] !== isLoading) {
-			t9 = (kind) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Card, {
-				kind,
-				channel: channels?.find((item) => item.kind === kind),
-				isLoading,
-				error
-			}, kind);
-			$[20] = channels;
-			$[21] = error;
-			$[22] = isLoading;
-			$[23] = t9;
-		} else t9 = $[23];
-		t2 = kinds.map(t9);
-		$[1] = channels;
-		$[2] = error;
-		$[3] = isLoading;
-		$[4] = t;
-		$[5] = t1;
-		$[6] = t2;
+	if ($[7] !== t3) {
+		t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: "m-0 text-[13px] leading-5 text-(--dsw-alias-label-secondary)",
+			children: t3
+		});
 		$[7] = t3;
 		$[8] = t4;
-	} else {
-		t1 = $[5];
-		t2 = $[6];
-		t3 = $[7];
-		t4 = $[8];
-	}
+	} else t4 = $[8];
 	let t5;
-	if ($[24] !== t1 || $[25] !== t2) {
-		t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-			className: t1,
-			children: t2
+	if ($[9] !== t2 || $[10] !== t4) {
+		t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
+			className: "flex flex-col gap-1.5",
+			children: [t2, t4]
 		});
-		$[24] = t1;
-		$[25] = t2;
-		$[26] = t5;
-	} else t5 = $[26];
+		$[9] = t2;
+		$[10] = t4;
+		$[11] = t5;
+	} else t5 = $[11];
 	let t6;
-	if ($[27] !== t) {
-		t6 = t("channelSingleAccount");
-		$[27] = t;
-		$[28] = t6;
-	} else t6 = $[28];
+	if ($[12] !== channels || $[13] !== error || $[14] !== isLoading) {
+		t6 = channelKinds.map((kind) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Card, {
+			kind,
+			channel: channels?.find((item) => item.kind === kind),
+			isLoading,
+			error
+		}, kind));
+		$[12] = channels;
+		$[13] = error;
+		$[14] = isLoading;
+		$[15] = t6;
+	} else t6 = $[15];
 	let t7;
-	if ($[29] !== t6) {
-		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
+	if ($[16] !== t6) {
+		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			className: "grid gap-4 @min-[500px]:grid-cols-2 @min-[880px]:grid-cols-3",
 			children: t6
 		});
-		$[29] = t6;
-		$[30] = t7;
-	} else t7 = $[30];
+		$[16] = t6;
+		$[17] = t7;
+	} else t7 = $[17];
 	let t8;
-	if ($[31] !== t3 || $[32] !== t4 || $[33] !== t5 || $[34] !== t7) {
-		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-			className: t3,
+	if ($[18] !== t) {
+		t8 = t("channelSingleAccount");
+		$[18] = t;
+		$[19] = t8;
+	} else t8 = $[19];
+	let t9;
+	if ($[20] !== t8) {
+		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
+			children: t8
+		});
+		$[20] = t8;
+		$[21] = t9;
+	} else t9 = $[21];
+	let t10;
+	if ($[22] !== t5 || $[23] !== t7 || $[24] !== t9) {
+		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+			className: "@container flex flex-col gap-5 pb-10",
 			children: [
-				t4,
 				t5,
-				t7
+				t7,
+				t9
 			]
 		});
-		$[31] = t3;
-		$[32] = t4;
-		$[33] = t5;
-		$[34] = t7;
-		$[35] = t8;
-	} else t8 = $[35];
-	return t8;
-}
-function _temp3$13(channel) {
-	return channel.kind;
-}
-function _temp2$22(left, right) {
-	return Number(right.status === "online") - Number(left.status === "online");
+		$[22] = t5;
+		$[23] = t7;
+		$[24] = t9;
+		$[25] = t10;
+	} else t10 = $[25];
+	return t10;
 }
 function _temp$31() {
 	return getApiSupermeshChannel();
