@@ -1,4 +1,4 @@
-import { A as addressedToBot, B as cursorAt, C as isConfiguredAdministrator, D as courier, E as resolveChatTriggerAuthority, F as defineService, G as number, H as escapeRegex, I as singlet, J as timestamp, K as record, L as db, M as ticketAuthorizationRequired, N as roleModel, O as chat, P as setting, R as DSH_PLUGIN_HOME, S as inbox, T as registerMissingThreads, U as identity, V as digest, W as now, Y as ChannelError, _ as worktree, a as resolveEffectiveTicketPolicy, b as channelProxyEnvironment, c as extractChatScopeAndId, d as closeThread, f as recordThread, g as project, h as server, i as registerTicketApproval, j as ticketAllowed, k as channel, l as answerLines, m as archive, n as hasTicketApprovalGrant, o as isChatChannelId, p as worker$1, q as text, r as normalizeAndValidateTicketApproval, s as listChatChannelIds, t as consumeTicketApprovalGrant, u as bindThreads, v as devops, w as latestTriggerStrength, x as session, y as shell, z as array } from "./adapter-Dk6vJWPv.js";
+import { A as addressedToBot, B as cursorAt, C as latestTriggerStrength, D as channel, E as courier, F as defineService, G as number, H as escapeRegex, I as singlet, J as timestamp, K as record, L as db, M as ticketAuthorizationRequired, N as roleModel, O as chat, P as setting, R as DSH_PLUGIN_HOME, S as isConfiguredAdministrator, T as resolveChatTriggerAuthority, U as identity, V as digest, W as now, Y as ChannelError, _ as devops, a as resolveEffectiveTicketPolicy, b as session, c as extractChatScopeAndId, d as recordThread, f as worker$1, g as worktree, h as project, i as registerTicketApproval, j as ticketAllowed, k as registerDsBot, l as bindThreads, m as server, n as hasTicketApprovalGrant, o as isChatChannelId, p as archive, q as text, r as normalizeAndValidateTicketApproval, s as listChatChannelIds, t as consumeTicketApprovalGrant, u as closeThread, v as shell, w as registerMissingThreads, x as inbox, y as channelProxyEnvironment, z as array } from "./adapter-By_ESKOh.js";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -224,9 +224,9 @@ const toolWeb = {
 		searchTimeoutMs: 6e4
 	}
 };
-const toolExecutorPtc = {
-	id: "tool-executor-ptc",
-	name: "@deepseek-ai/dsh-tool-executor-ptc"
+const toolRegistryPtc = {
+	id: "tool-registry-ptc",
+	name: "@deepseek-ai/dsh-tool-registry-ptc"
 };
 const toolPresent = {
 	id: "present",
@@ -747,7 +747,6 @@ const binding$1 = defineService({ of(channel) {
 				if (remote.repository !== target.repository || remote.number !== target.number) throw new GhError("managed_comment_mismatch");
 				return url;
 			},
-			askPrompt: (row) => `${row.message}\n\n回复格式：\`answer: 你的回答\``,
 			skipReasons: []
 		},
 		collector: {
@@ -789,35 +788,6 @@ const binding$1 = defineService({ of(channel) {
 				const accounts = await db.channelAccount.findByChannel("github");
 				if (author.type !== "User" || login.endsWith("[bot]") || accounts.some((account) => account.role === "bot" && account.name.toLowerCase() === login.toLowerCase())) return false;
 				return (await setting.load()).administrators.some((name) => name.toLowerCase() === login.toLowerCase());
-			},
-			parse: async (body, thread) => {
-				const answers = /* @__PURE__ */ new Map();
-				const conflicts = /* @__PURE__ */ new Set();
-				let anonymous;
-				for (const line of answerLines(body)) {
-					if (!/^answer(?:[ \t:：]|$)/i.test(line)) continue;
-					const content = line.slice(6).trim().replace(/^[:：]\s*/, "").trim();
-					if (!content) continue;
-					const separator = content.indexOf(": ");
-					const candidate = separator > 0 ? content.slice(0, separator).trim() : "";
-					if (candidate && /^[0-9a-f][\w:-]{7,}$/i.test(candidate) && content.slice(separator + 2).trim()) {
-						const answer = content.slice(separator + 2).trim();
-						if (answers.has(candidate) && answers.get(candidate) !== answer) conflicts.add(candidate);
-						answers.set(candidate, answer);
-						continue;
-					}
-					anonymous ??= content;
-				}
-				if (anonymous !== void 0) {
-					const pending = (await db.inbox.listPendingAsk()).filter((ask) => ask.type === "user");
-					const scoped = pending.filter((ask) => ask.threadId === thread.id);
-					const only = scoped.length === 1 ? scoped[0] : scoped.length === 0 && pending.length === 1 ? pending[0] : void 0;
-					if (only) answers.set(only.id, anonymous);
-				}
-				return {
-					answers,
-					conflicts
-				};
 			},
 			scope: async (thread) => resource$1.parse(thread.url).repository
 		}
@@ -1166,7 +1136,7 @@ var GitHubChannel = class {
 			if (!match || match[1].toLowerCase() !== repo) throw new GhError("source_repository_mismatch");
 			const thread = await db.thread.findByRef("github", `${repo}:${match[2]}`);
 			if (thread) {
-				await courier.answers(this.answerer, thread, row);
+				await courier.answers(this.answerer, thread, row, environment, "comment");
 				await courier.ingest(this.ingestor, thread, row, "comment", baseline, "comment");
 			}
 		}, signal));
@@ -1192,7 +1162,7 @@ var GitHubChannel = class {
 				const root = `repos/${repo}/pulls/${target.number}`;
 				for (const [path, kind] of [["reviews", "review"], ["comments", "review_comment"]]) await attempt(`pull:${target.number}:${path}`, async () => {
 					await this.stream(repo, `pull:${target.number}:${path}`, `${root}/${path}?sort=updated&direction=asc`, baseline, async (row) => {
-						await courier.answers(this.answerer, thread, row);
+						await courier.answers(this.answerer, thread, row, environment, kind);
 						await courier.ingest(this.ingestor, thread, row, "comment", baseline, kind);
 					}, signal);
 				});
@@ -1485,25 +1455,6 @@ const resource = defineService({
 			createdAt: timestamp(row.created_at),
 			updatedAt: timestamp(row.updated_at ?? row.created_at)
 		};
-	},
-	answers(body) {
-		const answers = /* @__PURE__ */ new Map();
-		const conflicts = /* @__PURE__ */ new Set();
-		for (const line of answerLines(body)) {
-			if (!/^answer[ \t]/i.test(line)) continue;
-			const content = line.slice(7).trim();
-			const separator = content.indexOf(": ");
-			if (separator < 1) continue;
-			const id = content.slice(0, separator).trim();
-			const answer = content.slice(separator + 2).trim();
-			if (!answer || /\s/.test(id)) continue;
-			if (answers.has(id) && answers.get(id) !== answer) conflicts.add(id);
-			answers.set(id, answer);
-		}
-		return {
-			answers,
-			conflicts
-		};
 	}
 });
 function hostnameOf(host) {
@@ -1595,7 +1546,6 @@ function deliveryPort(channel) {
 			resource.validateNote(row, target);
 			return `${resource.url(target)}#note_${identity(row.id)}`;
 		},
-		askPrompt: (row) => `${row.message}\n\n问题编号：${row.id}\n请回复：answer ${row.id}: 你的回答`,
 		skipReasons: ["project_unavailable"]
 	};
 }
@@ -1627,7 +1577,6 @@ function answerPort(channel) {
 			if (author.bot === true || row.system === true || accounts.some((account) => account.role === "bot" && account.name.toLowerCase() === login.toLowerCase())) return false;
 			return (await setting.load()).administrators.some((name) => name.toLowerCase() === login.toLowerCase());
 		},
-		parse: async (body) => resource.answers(body),
 		scope: async (thread) => resource.source(resource.parse(thread.url, await channel.site()))
 	};
 }
@@ -1864,7 +1813,7 @@ var GitLabChannel = class {
 					advance: (cursor, rows, startedAt) => this.advance(cursor, rows, startedAt),
 					accept: async (row) => {
 						resource.validateNote(row, threadTarget);
-						await courier.answers(this.ports.answer, thread, row);
+						await courier.answers(this.ports.answer, thread, row, context.environment, "note");
 						await courier.ingest(this.ports.ingest, thread, row, "comment", context.baseline, "note");
 					},
 					signal
@@ -2629,23 +2578,26 @@ const retry_ticket = defineTool({
 // src/ai/manager/tools/worker.ts
 const create_worker = defineTool({
 	name: "create_worker",
-	description: "给一张票开 Worker：建 worktree、切分支、起会话一次配好。并发满了就让它留在 queued。",
+	description: "给本项目的一张票开 Worker。并发满了就留在 queued。",
 	parameters: {
 		ticketId: {
 			type: "string",
 			required: true,
 			description: "要开跑的票，必须是本项目的。"
 		},
+		worktree: {
+			type: "boolean",
+			description: "默认 true，使用独立工作树。发布版本或用户明确要求直接推送当前分支时可传 false，直接使用项目目录，不建树、不切分支。"
+		},
 		branch: {
 			type: "string",
-			required: true,
-			description: "分支名称（英文）将会自动拼接为 dsh/[分支名称]"
+			description: "使用独立工作树时必填，传英文短语，自动加 dsh/ 前缀。worktree 为 false 时不传。"
 		}
 	},
 	output: {
 		schema: {
 			type: "string",
-			description: "新 Worker 的 id、分支与 worktree 路径。"
+			description: "Worker 记录。直接使用项目目录时 branch 和 worktree 均为 null。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -2655,10 +2607,17 @@ const create_worker = defineTool({
 	execute: async (args, exec) => {
 		const identity = await session.resolve(exec.agent?.session.id ?? "");
 		if (identity?.role !== "project" || !identity.projectId) throw new Error("仅项目编排可调用");
-		const worker = await db.worker.queue(args.ticketId, identity.projectId, `dsh/${args.branch}`);
+		const isolated = args.worktree ?? true;
+		const branch = args.branch?.trim();
+		if (isolated && !branch) throw new Error("使用独立工作树时必须指定 branch");
+		if (!isolated && args.branch !== void 0) throw new Error("worktree 为 false 时使用项目当前分支，不要指定 branch");
+		const worker = await db.worker.queue(args.ticketId, identity.projectId, isolated ? `dsh/${branch}` : "");
 		await worker$1.reconcile();
-		const latest = (await db.worker.listByTicket(args.ticketId)).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)).at(-1);
-		return JSON.stringify(latest ?? await db.worker.findById(worker.id));
+		const result = (await db.worker.listByTicket(args.ticketId)).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)).at(-1) ?? await db.worker.findById(worker.id);
+		return JSON.stringify(result?.branch === "" ? {
+			...result,
+			branch: null
+		} : result);
 	}
 });
 const send = defineTool({
@@ -2914,7 +2873,7 @@ const manager = definePreset({
 		},
 		timeContext,
 		toolBash,
-		toolExecutorPtc,
+		toolRegistryPtc,
 		toolFs,
 		toolFsSearch,
 		toolJobs,
@@ -4282,7 +4241,7 @@ const agents = {
 			skillFilesystem,
 			timeContext,
 			toolBash,
-			toolExecutorPtc,
+			toolRegistryPtc,
 			toolFs,
 			toolFsSearch,
 			toolJobs,
@@ -4310,7 +4269,7 @@ const legacyWorkerPreset = {
 		skillFilesystem,
 		timeContext,
 		toolBash,
-		toolExecutorPtc,
+		toolRegistryPtc,
 		toolFs,
 		toolFsSearch,
 		toolJobs,
@@ -5371,12 +5330,15 @@ const inject = [
 	"sessionController",
 	"workspaceRegistry",
 	"sessionQuery",
+	"sessionData",
 	"credentials",
 	"connection",
 	"connection.authentication",
 	"webServer",
 	"worktrees",
-	"forgeSession"
+	"forgeSession",
+	"shellEnv",
+	"tools"
 ];
 async function apply(ctx) {
 	await ctx.effect(async function* () {
@@ -5387,6 +5349,7 @@ async function apply(ctx) {
 	}, "supermesh:presets");
 	ctx.on("agent/created", ({ agent }) => handleAgentCreated(ctx, agent));
 	ctx.on("session/event", handleSessionEvent);
+	ctx.inject(["dsBotPlugins", "llm"], registerDsBot);
 	await ctx.effect(() => server(ctx, { admit: (event) => ctx.connection.admit({ headers: event.req.headers }) }), "supermesh:routes");
 	await ctx.effect(() => runtime.start(), "supermesh:runtime");
 	await ctx.effect(() => skill.install(ctx), "supermesh:skills");

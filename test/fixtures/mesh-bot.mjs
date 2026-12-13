@@ -165,10 +165,10 @@ try {
     assert.equal((await instance.publish(row.id)).ok, true)
     return result.remoteId
   }
-  function checkTurns(id, start, count) {
+  function checkTurns(id, start, count, attempts = count) {
     const actual = events.slice(start).filter(event => event.id === id)
     assert.equal(actual.filter(e => e.type === 'turn/start').length, count)
-    assert.equal(actual.filter(e => e.type === 'attempt').length, count)
+    assert.equal(actual.filter(e => e.type === 'attempt').length, attempts)
     assert.equal(actual.filter(e => e.type === 'turn/end').length, count)
     assert.equal(actual.some(e => e.type === 'user/message' && e.data.source.role === 'request'), false)
     assert.equal(actual.some(e => e.type === 'assistant/message' && e.data.message.content.some(block => block.text === '[PASS]')), false)
@@ -228,7 +228,13 @@ try {
     const notified = events.length
     await publish(dm, fresh ? 'first notification' : 'second notification')
     await agent.whenIdle()
-    checkTurns(sid, notified, 0)
+    checkTurns(sid, notified, 1, 0)
+    const delivery = events.slice(notified).filter(e => e.id === sid)
+    const posts = delivery.filter(e => e.type === 'user/message' && e.data.source.role === 'post')
+    assert.equal(posts.length, 1)
+    assert.equal(posts[0].data.source.silent, undefined)
+    assert.ok(delivery.findIndex(e => e.type === 'turn/start') < delivery.indexOf(posts[0]))
+    assert.ok(delivery.indexOf(posts[0]) < delivery.findIndex(e => e.type === 'turn/end'))
     if (fresh) {
       const ask = await db.inbox.enqueueAsk({ type: 'user', origin: 'main', message: '选择一个项目？', threadId: dm.threadId, triggerId: dm.triggerId })
       assert.equal((await instance.publish(ask.id)).ok, true)

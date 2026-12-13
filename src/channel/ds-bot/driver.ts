@@ -7,7 +7,7 @@ import { isAgentLoopRequest, LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
 import { ChannelError } from '@/channel/_shared/error'
 import { now } from '@/channel/_shared/primitives'
 import { dsBotTurn, normalizeDsBotInbound, observeDsBotLine, parseDsBotChatId } from './inbound'
-import { sendDirectNotice } from './notice'
+import { registerDirectNotices, sendDirectNotice } from './notice'
 import { meshProfile, missingMeshProfile } from './profile'
 import { relayStream } from './relay'
 
@@ -466,6 +466,7 @@ export function registerDsBot(ctx: Context): void {
       unregister()
     }
   }, 'supermesh:ds-bot')
+  registerDirectNotices(ctx)
   ctx.on('agent/inbox/claimed', ({ agent, message }) => {
     if (!host)
       return

@@ -30,7 +30,7 @@ export interface DsBotHost {
   rt: {
     state: { bots: Record<string, DsBot>, rooms: Record<string, Room>, im?: { connections: Record<string, ImConnection> } }
     ctx: Pick<Context, 'sessions'>
-    resolveAgent: (sessionId: string) => Promise<Pick<Agent, 'session'>>
+    resolveAgent: (sessionId: string) => Promise<Pick<Agent, 'session' | 'followup' | 'whenIdle'>>
     withSessionLease: <T>(sessionId: string, fn: () => Promise<T>) => Promise<T>
     findBot: (name: string) => DsBot | undefined
     createBot: (options: { name: string, role: string, instructions: string, model: string, createdBy: string, effort: null, agentPreset: null }) => Promise<DsBot>
