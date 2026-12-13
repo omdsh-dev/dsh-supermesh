@@ -1,5 +1,6 @@
 import type { GetApiSupermeshChatRoomchannelIdchatIdResponse, GetApiSupermeshChatRoomResponse } from '@/client/apis/index.type'
 import type { DshSupermeshKey, T } from '@/client/locale'
+import { CHANNELS } from '@/client/config/channels'
 import { formatActorDisplay, isOpaqueIdentifier, middleEllipsis, sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
 
 export type ChatRoomItem = GetApiSupermeshChatRoomResponse['rooms'][number]
@@ -129,7 +130,7 @@ export function formatChatRoomTitle(
   const cleaned = sanitizeChatTitle(room.title)
   if (cleaned && cleaned !== room.chatId && !isOpaqueIdentifier(cleaned))
     return { text: cleaned, title: cleaned }
-  const channelLabel = room.channelId === 'feishu' ? t('triggerFeishu') : room.channelId === 'qq' ? t('triggerQq') : t('triggerWechat')
+  const channelLabel = t(CHANNELS[room.channelId].label)
   const scopeLabel = room.scope === 'direct' ? t('chatRoomScopeDirect') : t('chatRoomScopeGroup')
   return {
     text: `${channelLabel} ${scopeLabel} · ${middleEllipsis(room.chatId, { head: 8, tail: 7 })}`,

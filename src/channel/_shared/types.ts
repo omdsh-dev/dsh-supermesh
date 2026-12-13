@@ -1,7 +1,8 @@
 import type { Selectable } from 'kysely'
 import type { DB } from '@/database/types'
+import type { ChatChannelId } from '@/types/chat'
 
-export type ChannelId = 'github' | 'gitlab' | 'feishu' | 'qq' | 'wechat'
+export type ChannelId = 'github' | 'gitlab' | ChatChannelId
 
 export type ThreadRow = Selectable<DB['thread']>
 export type InboxRow = Selectable<DB['inbox']>

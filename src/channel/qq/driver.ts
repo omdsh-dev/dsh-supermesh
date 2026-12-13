@@ -29,7 +29,7 @@ import {
   formatQqApprovalMarkdown,
   parseQqInteractionAction,
 } from './keyboard'
-import { normalizeQqMessage, sanitizeQqPlainText } from './normalize'
+import { normalizeQqMessage, normalizeQqOutboundResult, sanitizeQqPlainText } from './normalize'
 import { MsgIdCache, ReplyLimiter, resolveReplyTarget } from './reply-budget'
 
 const OWN_MESSAGE_ID_LIMIT = 256
@@ -149,19 +149,18 @@ function shouldFallbackApprovalToText(error: unknown): boolean {
     || message.includes('msg_type')
 }
 
-function recordOutboundMessage(res: MessageResponse, appId: string, content: string): void {
-  const remoteId = res.id?.trim()
-  const refIdx = res.ext_info?.ref_idx?.trim()
-  addOwnMessageId(remoteId)
-  addOwnMessageId(refIdx)
-
+function recordOutboundMessage(res: MessageResponse, appId: string, content: string): ChatOutboundResult {
+  const result = normalizeQqOutboundResult(res)
   const timestamp = typeof res.timestamp === 'number'
     ? new Date(res.timestamp * 1000).toISOString()
     : (typeof res.timestamp === 'string' && res.timestamp ? res.timestamp : new Date().toISOString())
 
-  if (remoteId) {
-    refStore.set(remoteId, {
-      messageId: remoteId,
+  for (const id of [result.remoteId, ...result.remoteIdAliases ?? []]) {
+    if (!id)
+      continue
+    addOwnMessageId(id)
+    refStore.set(id, {
+      messageId: result.remoteId,
       senderId: appId,
       senderName: 'QQ Bot',
       content: content.slice(0, 200),
@@ -169,16 +168,7 @@ function recordOutboundMessage(res: MessageResponse, appId: string, content: str
       isBot: true,
     })
   }
-  if (refIdx) {
-    refStore.set(refIdx, {
-      messageId: remoteId || refIdx,
-      senderId: appId,
-      senderName: 'QQ Bot',
-      content: content.slice(0, 200),
-      timestamp,
-      isBot: true,
-    })
-  }
+  return result
 }
 
 function toSdkReplyTarget(resolved: ReturnType<typeof resolveReplyTarget>): {
@@ -232,8 +222,7 @@ async function sendWithBotInner(
         keyboard,
         ...(extra ? { extra } : {}),
       })
-      recordOutboundMessage(response, appId, markdownContent)
-      return { remoteId: response.id }
+      return recordOutboundMessage(response, appId, markdownContent)
     }
     catch (error) {
       signal?.throwIfAborted()
@@ -255,9 +244,8 @@ async function sendWithBotInner(
         content: fallbackText,
         ...(retry.extra ? { extra: retry.extra } : {}),
       })
-      recordOutboundMessage(fallbackResponse, appId, fallbackText)
       return {
-        remoteId: fallbackResponse.id,
+        ...recordOutboundMessage(fallbackResponse, appId, fallbackText),
         usedFallback: true,
       }
     }
@@ -270,8 +258,7 @@ async function sendWithBotInner(
     content,
     ...(extra ? { extra } : {}),
   })
-  recordOutboundMessage(response, appId, content)
-  return { remoteId: response.id }
+  return recordOutboundMessage(response, appId, content)
 }
 
 /** 平台拒绝要保留原码和原话：分类只决定重试策略，具体原因留给收件箱和概览页。 */

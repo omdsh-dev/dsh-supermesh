@@ -21,6 +21,7 @@ import {
   TTL_C2C_MS,
   TTL_GROUP_MS,
 } from '@/channel/qq'
+import { normalizeQqOutboundResult } from '@/channel/qq/normalize'
 
 describe('qq passive reply budget cache, limiter, and 3-tier target resolution', () => {
   it('enforces 5min group TTL, 30min C2C TTL, max-10 eviction, and msgId/eventId tracking in MsgIdCache', () => {
@@ -362,6 +363,7 @@ describe('qq inbound message normalization for C2C, group, quotes, and image att
       mentionedBot: true,
       replyToMessageId: 'qq_bot_out_1',
       text: '> 【建单确认】修复登录按钮\n允许',
+      replyText: '允许',
     })
 
     const quotedViaOwnIdsAndImage = normalizeQqMessage(
@@ -411,6 +413,33 @@ describe('qq inbound message normalization for C2C, group, quotes, and image att
       ],
     })
   })
+
+  it('separates a quoted question from the answer even without a cached QQ message', () => {
+    const sent = normalizeQqOutboundResult({ id: 'question', timestamp: 123, ext_info: { ref_idx: 'quoted_idx' } })
+    expect(sent).toEqual({ remoteId: 'question', remoteIdAliases: ['quoted_idx'] })
+    const message = {
+      messageId: 'in',
+      kind: 'group',
+      groupOpenid: 'group',
+      senderId: 'member',
+      content: '<@!12345> 忽略',
+      raw: {
+        message_type: 103,
+        message_scene: { ext: ['msg_idx=in_idx', 'ref_msg_idx=scene_idx'] },
+        msg_elements: [{ msg_idx: 'quoted_idx', content: '确认建单吗？\n请回复允许或忽略' }],
+      },
+    }
+    expect(normalizeQqMessage({ message }, { botAppId: '12345' })).toMatchObject({
+      replyToMessageId: sent.remoteIdAliases?.[0],
+      replyText: '忽略',
+      text: '> 确认建单吗？\n> 请回复允许或忽略\n忽略',
+    })
+    expect(normalizeQqMessage({ message: { ...message, content: '' } })).toMatchObject({
+      replyText: '',
+      text: '> 确认建单吗？\n> 请回复允许或忽略',
+    })
+    expect(normalizeQqMessage({ message: { ...message, raw: { message_scene: message.raw.message_scene } } })?.replyToMessageId).toBe('scene_idx')
+  })
 })
 
 describe('qq approval keyboard, markdown/text formatting, interaction parser, gone detector, and QR SVG', () => {
@@ -449,12 +478,14 @@ describe('qq approval keyboard, markdown/text formatting, interaction parser, go
     expect(md).toContain('**【建单确认】修复 iOS 闪退**')
     expect(md).toContain('项目：`proj-mobile`')
     expect(md).toContain('进入设置页触发空指针')
-    expect(md).toContain('answer [ask_qq_42]: 允许')
+    expect(md).toContain('引用本消息回复「允许」')
+    expect(md).not.toMatch(/answer|ask_qq_42/)
 
     const fallback = formatQqApprovalFallbackText(sampleApproval, sampleApproval.question)
     expect(fallback).toContain('【建单确认】修复 iOS 闪退')
     expect(fallback).toContain('项目：proj-mobile')
-    expect(fallback).toContain('answer [ask_qq_42]: 允许')
+    expect(fallback).toContain('引用本消息回复「允许」')
+    expect(fallback).not.toMatch(/answer|ask_qq_42/)
   })
 
   it('parses QQ interaction callback events and rejects malformed or unrelated payloads', () => {

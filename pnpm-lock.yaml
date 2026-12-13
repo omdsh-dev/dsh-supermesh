@@ -260,9 +260,6 @@ catalogs:
     croner:
       specifier: ^11.0.0
       version: 11.0.0
-    dsh-client-hoist:
-      specifier: ^0.2.1
-      version: 0.2.1
     dsh-h3:
       specifier: ^0.3.0
       version: 0.3.0
@@ -270,8 +267,8 @@ catalogs:
       specifier: ^0.4.0
       version: 0.4.0
     dsh-unified-model:
-      specifier: ^0.7.0
-      version: 0.7.0
+      specifier: ^0.7.1
+      version: 0.7.1
     qrcode:
       specifier: ^1.5.4
       version: 1.5.4
@@ -311,9 +308,6 @@ importers:
       croner:
         specifier: catalog:utils
         version: 11.0.0
-      dsh-client-hoist:
-        specifier: catalog:utils
-        version: 0.2.1(tsdown@0.23.7(publint@0.3.21)(tsx@4.23.1)(typescript@6.0.3))
       dsh-h3:
         specifier: catalog:utils
         version: 0.3.0(@deepseek-ai/cordis@4.2.0-alpha.4)(@deepseek-ai/dsh-host-webserver@0.3.0-alpha.1(@deepseek-ai/cordis@4.2.0-alpha.4))(@genapi/shared@4.1.4)(typescript@6.0.3)
@@ -322,7 +316,7 @@ importers:
         version: 0.4.0
       dsh-unified-model:
         specifier: catalog:utils
-        version: 0.7.0(@earendil-works/pi-ai@1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.11.2)(ws@8.21.3)(zod@4.6.6))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        version: 0.7.1(@earendil-works/pi-ai@1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.11.2)(ws@8.21.3)(zod@4.6.6))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       h3:
         specifier: catalog:http
         version: 2.0.8
@@ -3361,15 +3355,6 @@ packages:
     resolution: {integrity: sha512-nI4U3TottKAcAD9LLud4Cb7b2QztQMUEfHbvhTH09bqXTxnSie8WnjPALV/WMCrJZ6UV/qHJ6L03OqO3LcdYZw==}
     engines: {node: '>=12'}
 
-  dsh-client-hoist@0.2.1:
-    resolution: {integrity: sha512-Dd3W3mcOZvKBHYSuaxIZLJt1wZ9v3ty2ruApR1a4SW4jKZTJibLjY4fjQrciQFMaJVMzrnOMvM415p7KjU00ng==}
-    peerDependencies:
-      '@deepseek-ai/dsh': '>=0.2.2-rc.1'
-      tsdown: '>=0.22.0'
-    peerDependenciesMeta:
-      '@deepseek-ai/dsh':
-        optional: true
-
   dsh-h3@0.3.0:
     resolution: {integrity: sha512-TebEeSBGv85cx+kJnq5siybliDA8vDa9YYXqDpXMIeQaF6i/Iza9FyZILeScdTUU7d8Y+uG0sSmJU1+H/AOXrA==}
     engines: {dsh: '>=0.3.0-alpha.1 <0.4.0'}
@@ -3388,8 +3373,8 @@ packages:
     resolution: {integrity: sha512-cDbOGyAo4IRsJNAcWDbIVcjjucGAMaBQKUidmos/gcDBQyvpJCzh3VU8OZVhC7ZPcoUV801buE2XWLNC7sG0ag==}
     engines: {dsh: '>=0.3.0-alpha.1 <0.4.0', node: '>=22.18.0'}
 
-  dsh-unified-model@0.7.0:
-    resolution: {integrity: sha512-pmD6jtqaFPIcgIHFE160reX0upLgUq4soWkE5zLwbxZ6EylKMsi0GYuQ6iX8Vso6TidxKHnfKJGDQPBusdNR4w==}
+  dsh-unified-model@0.7.1:
+    resolution: {integrity: sha512-tOyIbE7KF7nR/KWE4BXKJyz2YkWsuQMZCFLoeaifT9P0lGqdZhb5vh4s+qDoZDo98qK0xE58uos8/ENFGCFEtQ==}
     engines: {dsh: '>=0.3.0-alpha.1 <0.4.0', node: '>=22.18.0'}
     peerDependencies:
       '@deepseek-ai/dsh': '>=0.3.0-alpha.1'
@@ -8518,10 +8503,6 @@ snapshots:
 
   dotenv@17.4.2: {}
 
-  dsh-client-hoist@0.2.1(tsdown@0.23.7(publint@0.3.21)(tsx@4.23.1)(typescript@6.0.3)):
-    dependencies:
-      tsdown: 0.23.7(publint@0.3.21)(tsx@4.23.1)(typescript@6.0.3)
-
   dsh-h3@0.3.0(@deepseek-ai/cordis@4.2.0-alpha.4)(@deepseek-ai/dsh-host-webserver@0.3.0-alpha.1(@deepseek-ai/cordis@4.2.0-alpha.4))(@genapi/shared@4.1.4)(typescript@6.0.3):
     dependencies:
       '@deepseek-ai/cordis': 4.2.0-alpha.4(@deepseek-ai/cordis-plugin-include@1.2.0-alpha.4)(@deepseek-ai/cordis-plugin-loader@1.2.0-alpha.4)
@@ -8540,7 +8521,7 @@ snapshots:
       postcss: 8.5.20
       tailwindcss: 4.3.3
 
-  dsh-unified-model@0.7.0(@earendil-works/pi-ai@1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.11.2)(ws@8.21.3)(zod@4.6.6))(react-dom@18.3.1(react@18.3.1))(react@18.3.1):
+  dsh-unified-model@0.7.1(@earendil-works/pi-ai@1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.11.2)(ws@8.21.3)(zod@4.6.6))(react-dom@18.3.1(react@18.3.1))(react@18.3.1):
     dependencies:
       dsh-taiwind: 0.4.0
     optionalDependencies:

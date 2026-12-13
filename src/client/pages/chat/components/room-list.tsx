@@ -5,7 +5,8 @@ import type { ChatChannelId } from '@/types/chat'
 import { Button, Input, SegmentedTabs, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useId } from 'react'
 import { Empty } from '@/client/components/empty'
-import { FeishuIcon, QQIcon, UsersRoundIcon } from '@/client/components/icons'
+import { UsersRoundIcon } from '@/client/components/icons'
+import { CHANNELS } from '@/client/config/channels'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { formatChatRoomPreview, formatChatRoomTitle, formatShortTime, phaseMeta } from '@/client/pages/chat/model'
 
@@ -41,8 +42,9 @@ export function RoomList({
 
   const channelTabs: [SegmentedTab<'all' | ChatChannelId>, ...SegmentedTab<'all' | ChatChannelId>[]] = [
     { value: 'all', label: t('chatFilterAllChannels'), id: `${baseId}-ch-all`, panelId: `${baseId}-list` },
-    { value: 'feishu', label: '飞书', id: `${baseId}-ch-feishu`, panelId: `${baseId}-list` },
-    { value: 'qq', label: 'QQ', id: `${baseId}-ch-qq`, panelId: `${baseId}-list` },
+    { value: 'feishu', label: t('triggerFeishu'), id: `${baseId}-ch-feishu`, panelId: `${baseId}-list` },
+    { value: 'qq', label: t('triggerQq'), id: `${baseId}-ch-qq`, panelId: `${baseId}-list` },
+    { value: 'ds-bot', label: t('triggerDsBot'), id: `${baseId}-ch-ds-bot`, panelId: `${baseId}-list` },
   ]
 
   const scopeTabs: [SegmentedTab<'group' | 'all'>, SegmentedTab<'group' | 'all'>] = [
@@ -53,7 +55,7 @@ export function RoomList({
   return (
     <aside className="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)">
       <div className="flex flex-col gap-2.5 border-b border-(--dsw-alias-border-l3) p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 overflow-x-auto">
           <SegmentedTabs
             size="sm"
             items={channelTabs}
@@ -112,7 +114,7 @@ export function RoomList({
                   <ul className="m-0 flex list-none flex-col p-0" role="listbox" aria-label={t('chatTitle')}>
                     {rooms.map((room) => {
                       const active = selected?.channelId === room.channelId && selected?.chatId === room.chatId
-                      const Icon = room.channelId === 'feishu' ? FeishuIcon : QQIcon
+                      const Icon = CHANNELS[room.channelId].icon
                       const roomTitle = formatChatRoomTitle(room, t)
                       const preview = formatChatRoomPreview(room)
                       const phase = phaseMeta(room.live.phase, room.live.bufferedCount, t)
@@ -142,8 +144,8 @@ export function RoomList({
                             </div>
 
                             <div className="flex flex-wrap items-center gap-1.5">
-                              {room.scope === 'direct'
-                                ? <Tag tone="quiet">{t('chatRoomScopeDirect')}</Tag>
+                              {room.scope === 'direct' || room.channelId === 'ds-bot'
+                                ? <Tag tone="quiet">{t(room.scope === 'direct' ? 'chatRoomScopeDirect' : 'chatRoomScopeGroup')}</Tag>
                                 : (
                                     <Tag tone={phase.tone}>
                                       <span className="inline-flex items-center gap-1">

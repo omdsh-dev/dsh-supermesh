@@ -225,6 +225,12 @@ For more information, please see
 <http://creativecommons.org/publicdomain/zero/1.0/>
 
 
+## DS Bot
+
+Copyright 2026 Fei2411 and the DS Bot contributors
+
+This product is licensed under the Apache License, Version 2.0 (see text below).
+
 ## Macula
 
 Copyright (c) 2023 Macula
@@ -430,4 +436,3 @@ Copyright (c) 2023 Macula
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
-

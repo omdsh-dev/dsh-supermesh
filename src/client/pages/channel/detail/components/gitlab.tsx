@@ -1,14 +1,14 @@
 import type { ReactNode } from 'react'
 import type { GetApiSupermeshChannelResponse } from '@/client/apis/index.type'
-import { Button, Input, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useAsync } from '@reause/core'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState } from 'react'
 import { deleteApiSupermeshChannelIdCredential, getApiSupermeshChannel, putApiSupermeshChannelIdConfiguration } from '@/client/apis'
-import { GitLabIcon } from '@/client/components/icons'
 import { keys } from '@/client/config/query-keys'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { AdmissionNotice } from '@/client/pages/channel/detail/components/admission'
+import { DeleteConfirmation } from '@/client/pages/channel/detail/components/delete-confirmation'
 import { Environment } from '@/client/pages/channel/detail/components/environment'
 import { DetailHeader } from '@/client/pages/channel/detail/components/header'
 import { Section } from '@/client/pages/channel/detail/components/section'
@@ -210,15 +210,11 @@ export function GitlabDetail(): ReactNode {
   return (
     <>
       <DetailHeader
-        name={channel?.name ?? 'GitLab'}
-        icon={<GitLabIcon width={27} height={27} />}
-        actions={channel?.hasCredential && (
-          <>
-            <Tag>{t('channelConfigured')}</Tag>
-            <Button size="sm" variant="outline" className="[--dsh-button-outline-color:var(--dsw-alias-state-error-primary)] text-(--dsw-alias-state-error-primary)!" disabled={busy} onClick={openDelete}>{t('channelDelete')}</Button>
-            <Button size="sm" variant="primary" disabled={busy} onClick={() => void toggle()}>{t(channel.enabled ? 'channelDisable' : 'channelEnable')}</Button>
-          </>
-        )}
+        kind="gitlab"
+        channel={channel}
+        busy={busy}
+        onDelete={openDelete}
+        onToggle={() => void toggle()}
       />
       <Modal
         open={confirmingEmail}
@@ -242,18 +238,11 @@ export function GitlabDetail(): ReactNode {
           </>
         )}
       />
-      <Modal
+      <DeleteConfirmation
         open={deleteConfirming}
+        deleting={deleting}
         onClose={closeDelete}
-        title={t('channelDeleteTitle')}
-        closeLabel={t('channelCancel')}
-        description={t('channelDeleteDescription')}
-        footer={(
-          <>
-            <Button variant="outline" disabled={deleting} onClick={closeDelete} data-modal-autofocus>{t('channelCancel')}</Button>
-            <Button variant="outline" className="[--dsh-button-outline-color:var(--dsw-alias-state-error-primary)] text-(--dsw-alias-state-error-primary)!" disabled={deleting} onClick={() => void deleteCredential()}>{t(deleting ? 'channelDeleting' : 'channelDeleteConfirm')}</Button>
-          </>
-        )}
+        onConfirm={() => void deleteCredential()}
       />
       <p className="m-0 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-4 py-3 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelGitlabAvailability')}</p>
       <AdmissionNotice channel={channel} />

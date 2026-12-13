@@ -5,6 +5,7 @@ import { Empty } from '@/client/components/empty'
 import { ArrowLeftIcon } from '@/client/components/icons'
 import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
+import { ChatDetail } from '@/client/pages/channel/detail/components/chat'
 import { FeishuDetail } from '@/client/pages/channel/detail/components/feishu'
 import { GithubDetail } from '@/client/pages/channel/detail/components/github'
 import { GitlabDetail } from '@/client/pages/channel/detail/components/gitlab'
@@ -24,6 +25,7 @@ export function ChannelDetail(): ReactNode {
         <Case cond="feishu"><FeishuDetail /></Case>
         <Case cond="qq"><QqDetail /></Case>
         <Case cond="wechat"><WechatDetail /></Case>
+        <Case cond="ds-bot"><ChatDetail key="ds-bot" kind="ds-bot" /></Case>
         <Case cond={null}><Empty compact title={t('channelMissing')} /></Case>
       </Switch>
     </section>

@@ -229,7 +229,7 @@ export class GitHubChannel implements ChannelAdapter {
         throw new GhError('source_repository_mismatch')
       const thread = await db.thread.findByRef('github', `${repo}:${match[2]}`)
       if (thread) {
-        await courier.answers(this.answerer, thread, row)
+        await courier.answers(this.answerer, thread, row, environment, 'comment')
         await courier.ingest(this.ingestor, thread, row, 'comment', baseline, 'comment')
       }
     }, signal))
@@ -262,7 +262,7 @@ export class GitHubChannel implements ChannelAdapter {
           await attempt(`pull:${target.number}:${path}`, async () => {
             // 走增量游标而非全量翻页：每次只取上次之后的变化，避免逐个 PR 翻历史。
             await this.stream(repo, `pull:${target.number}:${path}`, `${root}/${path}?sort=updated&direction=asc`, baseline, async (row) => {
-              await courier.answers(this.answerer, thread, row)
+              await courier.answers(this.answerer, thread, row, environment, kind)
               await courier.ingest(this.ingestor, thread, row, 'comment', baseline, kind)
             }, signal)
           })

@@ -424,6 +424,7 @@ export function checkUserAccess(
 export function evaluateChatAccess(
   config: ChatChannelConfig,
   input: {
+    channelId?: ChatChannelId
     userId: string
     scope: ChatScope
     chatId?: string
@@ -450,16 +451,16 @@ export function evaluateChatAccess(
       ...(base.account ? { account: base.account } : {}),
     }
   }
-  if (input.scope === 'group') {
-    const policy = input.chatId ? resolveGroupPolicy(config, input.chatId) : config
-    if (policy.publicGroupChatEnabled) {
-      return {
-        allowed: true,
-        denied: false,
-        role: 'member',
-        canDispatch: false,
-        ...(base.account ? { account: base.account } : {}),
-      }
+  const memberAllowed = input.scope === 'direct'
+    ? input.channelId === 'ds-bot'
+    : (input.chatId ? resolveGroupPolicy(config, input.chatId) : config).publicGroupChatEnabled
+  if (memberAllowed) {
+    return {
+      allowed: true,
+      denied: false,
+      role: 'member',
+      canDispatch: false,
+      ...(base.account ? { account: base.account } : {}),
     }
   }
   return {

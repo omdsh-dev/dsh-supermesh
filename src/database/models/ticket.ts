@@ -4,11 +4,11 @@ import { sql } from 'kysely'
 import { Model } from 'kysely-model'
 import { Inbox } from '@/database/models/inbox'
 import { TicketThread } from '@/database/models/ticket-thread'
+import { formatChannelName } from '@/utils/display'
 
 const CLOSED_STATUS: readonly TicketStatus[] = ['done', 'completed', 'cancelled']
 const IN_PROGRESS_STATUS: readonly TicketStatus[] = ['running', 'queued', 'review']
 const COMPLETED_STATUS: readonly TicketStatus[] = ['done', 'completed']
-const CHANNEL_FALLBACK: Record<string, string> = { github: 'GitHub', gitlab: 'GitLab', feishu: '飞书', qq: 'QQ', wechat: '微信' }
 const closedName = (threadId: string): string => `thread_closed:${threadId}`
 let creation: Promise<unknown> = Promise.resolve()
 
@@ -385,7 +385,7 @@ export class Ticket extends Model<DB, 'ticket'> {
       const latestTrigger = triggerByTicket.get(row.id)
       return {
         ...row,
-        channelName: channelById.get(row.channelId) ?? CHANNEL_FALLBACK[row.channelId] ?? row.channelId,
+        channelName: channelById.get(row.channelId) ?? formatChannelName(row.channelId),
         projectName: projectById.get(row.projectId) ?? null,
         activeSessionId: active?.id ?? null,
         activeSessionStatus: active?.status ?? null,

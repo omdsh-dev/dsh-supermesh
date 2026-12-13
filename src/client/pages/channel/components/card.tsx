@@ -1,34 +1,34 @@
 import type { ReactNode } from 'react'
+import type { GetApiSupermeshChannelResponse } from '@/client/apis/index.type'
 import type { OverviewChannelKind } from '@/client/types'
 import { Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import { useQuery } from '@tanstack/react-query'
-import { getApiSupermeshChannel } from '@/client/apis'
-import { FeishuIcon, GitHubIcon, GitLabIcon, QQIcon, WeChatIcon } from '@/client/components/icons'
-import { keys } from '@/client/config/query-keys'
+import { CHANNELS } from '@/client/config/channels'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 
-export function Card({ kind }: { kind: OverviewChannelKind }): ReactNode {
+export function Card({ kind, channel, isLoading, error }: {
+  kind: OverviewChannelKind
+  channel?: GetApiSupermeshChannelResponse[number]
+  isLoading: boolean
+  error: Error | null
+}): ReactNode {
   const { t } = useTranslation()
   const { openChannel } = useActions()
-  const { data: channels, error, isLoading } = useQuery({ queryKey: keys.channel, queryFn: () => getApiSupermeshChannel() })
-  const channel = channels?.find(channel => channel.id === kind)
   const connected = channel?.status === 'online'
   const configured = channel?.configured ?? Boolean(channel?.accounts.length)
   const unsupported = channel?.supported === false || channel?.status === 'unsupported'
   const status = t(!configured ? 'channelNotConfigured' : unsupported ? 'channelUnsupported' : connected ? 'channelConnected' : channel?.status === 'disabled' ? 'channelDisabled' : 'overviewDisconnected')
-  const name = channel?.name ?? { github: 'GitHub', feishu: '飞书', gitlab: 'GitLab', qq: 'QQ', wechat: '微信' }[kind]
-  const Icon = { github: GitHubIcon, gitlab: GitLabIcon, feishu: FeishuIcon, qq: QQIcon, wechat: WeChatIcon }[kind]
-  const description = { github: 'channelGithubDescription', gitlab: 'channelGitlabDescription', feishu: 'channelFeishuDescription', qq: 'channelQqDescription', wechat: 'channelWechatDescription' } as const
+  const { icon: Icon, label, description } = CHANNELS[kind]
+  const name = channel?.name ?? t(label)
   return (
     <button type="button" onClick={() => openChannel(kind)} aria-label={`${name} · ${t('channelSettings')}`} className="group flex min-h-48 min-w-0 cursor-pointer flex-col gap-4 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-5 text-left font-[inherit] outline-none transition-colors hover:border-(--dsw-alias-border-l1) hover:bg-(--dsw-alias-card-fill) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--dsw-alias-state-business-primary)">
       <span className="flex w-full items-center justify-between gap-3">
         <span className="flex size-11 items-center justify-center rounded-xl bg-(--dsw-alias-card-fill)"><Icon width={27} height={27} /></span>
-        <Tag tone="quiet">{isLoading ? '加载中…' : status}</Tag>
+        <Tag tone="quiet">{isLoading ? t('channelLoading') : status}</Tag>
       </span>
       <span className="flex min-w-0 flex-col gap-1.5">
         <span className="text-sm font-medium text-(--dsw-alias-label-primary)">{name}</span>
-        <span className="text-xs leading-5 text-(--dsw-alias-label-secondary)">{t(description[kind])}</span>
+        <span className="text-xs leading-5 text-(--dsw-alias-label-secondary)">{t(description)}</span>
       </span>
       {error
         ? <span role="alert" className="mt-auto text-xs leading-5 text-(--dsw-alias-state-error-primary)">{t('channelLoadFailed', { error: error.message })}</span>

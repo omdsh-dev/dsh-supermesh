@@ -9,6 +9,7 @@ import type { } from '@deepseek-ai/dsh-shell-env'
 import type { } from '@deepseek-ai/dsh-workspace'
 
 import { presets } from '@/ai/presets'
+import { registerDsBot } from '@/channel/ds-bot/driver'
 import { handleAgentCreated } from '@/events/agent-created'
 import { handleSessionEvent } from '@/events/session-event'
 import { server } from '@/server'
@@ -29,6 +30,7 @@ export async function apply(ctx: Context): Promise<void> {
   ctx.on('agent/created', ({ agent }) => handleAgentCreated(ctx, agent))
 
   ctx.on('session/event', handleSessionEvent)
+  ctx.inject(['dsBotPlugins', 'llm'], registerDsBot)
 
   await ctx.effect(() => server(ctx, {
     admit: event => ctx.connection.admit({ headers: event.req.headers }),

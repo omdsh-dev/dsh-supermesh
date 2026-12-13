@@ -20,7 +20,7 @@ describe('旧 Worker 会话的兼容预设', () => {
       'skill-filesystem',
       'time-context',
       'tool-bash',
-      'tool-executor-ptc',
+      'tool-registry-ptc',
       'tool-fs',
       'tool-fs-search',
       'tool-jobs',
@@ -30,6 +30,11 @@ describe('旧 Worker 会话的兼容预设', () => {
       'tool-todo',
       'tool-web',
     ])
+  })
+
+  it.each(['manager', 'supervisor', 'worker'])('%s 引用宿主提供的 PTC 工具注册表', (id) => {
+    const preset = presets.find(item => item.id === id)
+    expect(preset?.plugins).toContainEqual(expect.objectContaining({ id: 'tool-registry-ptc', name: '@deepseek-ai/dsh-tool-registry-ptc' }))
   })
 
   it('不重复注入旧 Worker 提示词，提示词与 report/ask 仍由 agent/created 统一注入', () => {

@@ -14,6 +14,7 @@ import channelAuthenticationGet from '@/server/routes/channel.[id].authenticatio
 import channelAuthenticationPost from '@/server/routes/channel.[id].authentication.post'
 import channelConfigurationPut from '@/server/routes/channel.[id].configuration.put'
 import channelCredentialDelete from '@/server/routes/channel.[id].credential.delete'
+import channelDsBotRoleDelete from '@/server/routes/channel.ds-bot.role.[botId].delete'
 import channelGet from '@/server/routes/channel.get'
 import chatMemberGet from '@/server/routes/chat.member.get'
 import chatObserverCriteriaPatch from '@/server/routes/chat.observer.criteria.patch'
@@ -105,6 +106,7 @@ export const server = defineWebServer<ServerOptions>((app) => {
   app.get('/api/supermesh/channel', channelGet)
   app.put('/api/supermesh/channel/:id/configuration', channelConfigurationPut)
   app.delete('/api/supermesh/channel/:id/credential', channelCredentialDelete)
+  app.delete('/api/supermesh/channel/ds-bot/role/:botId', channelDsBotRoleDelete)
   app.post('/api/supermesh/channel/:id/authentication', channelAuthenticationPost)
   app.get('/api/supermesh/channel/:id/authentication/:authenticationId', channelAuthenticationGet)
 

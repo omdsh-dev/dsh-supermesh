@@ -1,15 +1,8 @@
 import type { Selectable } from 'kysely'
 import type { DB } from '@/database/types'
-import { middleEllipsis, parseThreadTarget, sanitizeChatTitle } from '@/utils/display'
+import { formatChannelName, middleEllipsis, parseThreadTarget, sanitizeChatTitle } from '@/utils/display'
 
 const REVISION_SUFFIX_RE = /:revision:(\d+)$/
-const CHANNEL_LABELS: Record<string, string> = {
-  github: 'GitHub',
-  gitlab: 'GitLab',
-  feishu: '飞书',
-  qq: 'QQ',
-  wechat: '微信',
-}
 const TRIGGER_KIND_LABELS: Record<string, string> = {
   comment: '评论',
   open: '新建',
@@ -80,7 +73,7 @@ export function formatWorkerSourceLines(source: WorkerPromptSource): string[] {
   }
   else if (target.type === 'chat') {
     const channelId = source.thread?.channelId ?? source.threadId.split(':')[0] ?? ''
-    const channelName = CHANNEL_LABELS[channelId] ?? channelId
+    const channelName = formatChannelName(channelId)
     const scopeName = target.scope === 'direct' ? '私聊' : '群聊'
     const cleanTitle = source.thread?.title ? sanitizeChatTitle(source.thread.title) : ''
     const base = cleanTitle || `${channelName}${scopeName} ${middleEllipsis(target.chatId, { head: 8, tail: 6 })}`

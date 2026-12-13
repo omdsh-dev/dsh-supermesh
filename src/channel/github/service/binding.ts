@@ -1,7 +1,6 @@
 import type { GitHubChannel } from '@/channel/github/channel'
 import type { Resource } from '@/channel/github/service/resource.types'
 import type { AnswerPort, CollectPort, DeliveryPort, IngestPort } from '@/service/courier.types'
-import { answerLines } from '@/channel/_shared/answers'
 import { githubMentioned } from '@/channel/_shared/mention'
 import { identity, record, text, timestamp } from '@/channel/_shared/primitives'
 import { GhError } from '@/channel/github/runner'
@@ -22,39 +21,6 @@ export const binding = defineService({
         if (author.type !== 'User' || login.endsWith('[bot]') || accounts.some(account => account.role === 'bot' && account.name.toLowerCase() === login.toLowerCase()))
           return false
         return (await setting.load()).administrators.some(name => name.toLowerCase() === login.toLowerCase())
-      },
-      parse: async (body, thread) => {
-        const answers = new Map<string, string>()
-        const conflicts = new Set<string>()
-        // 不带编号的回答：同话题只有一条待答问题时用它作答。
-        let anonymous: string | undefined
-        for (const line of answerLines(body)) {
-          if (!/^answer(?:[ \t:：]|$)/i.test(line))
-            continue
-          const content = line.slice(6).trim().replace(/^[:：]\s*/, '').trim()
-          if (!content)
-            continue
-          // `answer <id>: 内容` 才按编号归属；否则整行就是回答。
-          const separator = content.indexOf(': ')
-          const candidate = separator > 0 ? content.slice(0, separator).trim() : ''
-          if (candidate && /^[0-9a-f][\w:-]{7,}$/i.test(candidate) && content.slice(separator + 2).trim()) {
-            const answer = content.slice(separator + 2).trim()
-            if (answers.has(candidate) && answers.get(candidate) !== answer)
-              conflicts.add(candidate)
-            answers.set(candidate, answer)
-            continue
-          }
-          anonymous ??= content
-        }
-        // 无编号回答绑定到本话题唯一待答的 ask；多于一条则不猜。
-        if (anonymous !== undefined) {
-          const pending = (await db.inbox.listPendingAsk()).filter(ask => ask.type === 'user')
-          const scoped = pending.filter(ask => ask.threadId === thread.id)
-          const only = scoped.length === 1 ? scoped[0] : (scoped.length === 0 && pending.length === 1 ? pending[0] : undefined)
-          if (only)
-            answers.set(only.id, anonymous)
-        }
-        return { answers, conflicts }
       },
       scope: async thread => resource.parse(thread.url!).repository,
     }
@@ -99,7 +65,6 @@ export const binding = defineService({
           throw new GhError('managed_comment_mismatch')
         return url
       },
-      askPrompt: row => `${row.message}\n\n回复格式：\`answer: 你的回答\``,
       skipReasons: [],
     }
     const collector: CollectPort = {

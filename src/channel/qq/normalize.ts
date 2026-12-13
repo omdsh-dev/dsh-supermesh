@@ -1,6 +1,7 @@
-import type { RefEntry, ResolvedQuote } from '@tencent-connect/qqbot-nodejs'
+import type { MessageResponse, RefEntry, ResolvedQuote } from '@tencent-connect/qqbot-nodejs'
 import type { ChatAttachment, ChatInboundMessage } from '@/channel/chat/types'
 import type { ChatScope } from '@/types/chat'
+import { parseRefIndices } from '@tencent-connect/qqbot-nodejs/protocol'
 import { stripQqMentions } from '@/utils/display'
 
 export interface QqRawAttachmentLike {
@@ -156,9 +157,13 @@ function extractQuoteInfo(
     ? msg.msgElements
     : (Array.isArray(rawRecord?.msg_elements) ? rawRecord.msg_elements as QqMsgElementLike[] : undefined)
 
+  const ext = asRecord(rawRecord?.message_scene)?.ext
+  const messageType = typeof rawRecord?.message_type === 'number' ? rawRecord.message_type : undefined
   const refKey = nonEmpty(stateQuote?.refKey)
     ?? nonEmpty(msg.refMsgIdx)
-    ?? nonEmpty(rawElements?.[0]?.msg_idx)
+    ?? nonEmpty(parseRefIndices(Array.isArray(ext) ? ext : undefined, messageType, rawElements).refMsgIdx)
+    ?? (messageType === undefined ? nonEmpty(rawElements?.[0]?.msg_idx) : undefined)
+    ?? explicitRefMessageId
 
   const entryFromState = stateQuote?.entry
   const entryFromStore = !entryFromState && refKey ? opts?.refStore?.get(refKey) : undefined
@@ -178,7 +183,7 @@ function extractQuoteInfo(
   if (quoteText === '[empty message]')
     quoteText = undefined
 
-  const quotedBotEntry = Boolean(resolvedEntry && (resolvedEntry as Record<string, unknown>).isBot === true)
+  const quotedBotEntry = resolvedEntry?.isBot === true
 
   return {
     ...(quoteText ? { quoteText } : {}),
@@ -318,11 +323,21 @@ export function normalizeQqMessage(
     mentionedBot,
     ...(mentionedOthers ? { mentionedOthers: true } : {}),
     text,
+    ...(quote.replyToMessageId || quoteBlock ? { replyText: cleanedText } : {}),
     ...(attachments.length > 0 ? { attachments } : {}),
     ...(quote.replyToMessageId ? { replyToMessageId: quote.replyToMessageId } : {}),
     refId,
     createdAt,
     ...(rawRecord ? { raw: rawRecord } : {}),
+  }
+}
+
+export function normalizeQqOutboundResult(response: MessageResponse) {
+  const refIdx = nonEmpty(response.ext_info?.ref_idx)
+  const remoteId = nonEmpty(response.id) ?? refIdx ?? ''
+  return {
+    remoteId,
+    ...(refIdx && refIdx !== remoteId ? { remoteIdAliases: [refIdx] } : {}),
   }
 }
 

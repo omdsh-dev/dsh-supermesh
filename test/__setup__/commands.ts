@@ -116,6 +116,31 @@ export const openSupermeshProjectSessionEmptyMenu: BrowserCommand<[], { emptyTex
   return { emptyText, errors: session.errors() }
 }
 
+export const reenableWithForge: BrowserCommand<[], void> = async (context) => {
+  const session = sessions.get(context.sessionId)
+  const page = session?.page
+  if (!session || !page)
+    throw new Error('DSH page must be opened first')
+  const preview = page.getByRole('dialog', { name: /^(?:预览版说明|Preview notice)$/iu })
+  if (!session.previewDismissed) {
+    await preview.getByRole('button', { name: /^(?:继续|Continue)$/u }).click()
+    await preview.waitFor({ state: 'hidden' })
+    session.previewDismissed = true
+  }
+  await page.getByRole('button', { name: /^(?:插件|Plugins)$/iu }).click()
+  const mesh = /Supermesh/iu
+  const forge = /变更请求与工作树|Change requests & worktrees/iu
+  const button = page.getByRole('button', { name: 'Supermesh', exact: true })
+  for (const [name, checked] of [[mesh, false], [forge, true], [mesh, true]] as const) {
+    await page.getByRole('switch', { name, checked: !checked }).click()
+    await page.getByRole('switch', { name, checked, disabled: false }).waitFor()
+    if (name === mesh)
+      await button.waitFor({ state: checked ? 'visible' : 'hidden' })
+    if (await page.getByText(/entries did not activate|missed the module table/u).count())
+      throw new Error('DSH failed to activate the bundle or synchronize the page')
+  }
+}
+
 export const getDshErrors: BrowserCommand<[], string[]> = async (context) => {
   const session = sessions.get(context.sessionId)
   if (!session?.page)

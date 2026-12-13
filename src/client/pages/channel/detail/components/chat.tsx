@@ -1,28 +1,27 @@
 import type { MenuEntry, SegmentedTab } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ReactNode } from 'react'
-import type { PutApiSupermeshChannelidConfigurationBody } from '@/client/apis/index.type'
+import type { GetApiSupermeshChannelResponse, PutApiSupermeshChannelidConfigurationBody } from '@/client/apis/index.type'
 import type { ChatGroupDraft } from '@/client/pages/channel/detail/components/chat-groups'
 import type { ChatUserBindingDraft } from '@/client/pages/channel/detail/components/chat-user-bindings'
 import type {
   ChatChannelConfig,
   ChatChannelId,
-  ChatConnectionStatus,
   ChatGroupListenMode,
   ChatObserverConfig,
   ChatObserverCriteria,
   PassiveTicketPolicy,
 } from '@/types/chat'
-import { Button, IconChevronDownOutlineRegular, Input, Menu, Modal, SegmentedTabs, StateDot, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronDownOutlineRegular, Input, Menu, SegmentedTabs, StateDot, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import {
+  deleteApiSupermeshChannelDsBotRoleBotId,
   deleteApiSupermeshChannelIdCredential,
   getApiSupermeshChannel,
   getApiSupermeshChatMember,
   getApiSupermeshProject,
   putApiSupermeshChannelIdConfiguration,
 } from '@/client/apis'
-import { FeishuIcon, QQIcon } from '@/client/components/icons'
 import { keys } from '@/client/config/query-keys'
 import { useTranslation } from '@/client/hooks/use-translation'
 import {
@@ -50,9 +49,12 @@ import {
   toBindingDrafts,
 } from '@/client/pages/channel/detail/components/chat-user-bindings'
 import { ChatUserList } from '@/client/pages/channel/detail/components/chat-user-list'
+import { DeleteConfirmation } from '@/client/pages/channel/detail/components/delete-confirmation'
 import { Environment } from '@/client/pages/channel/detail/components/environment'
-import { DetailHeader } from '@/client/pages/channel/detail/components/header'
+import { channelStatus, DetailHeader } from '@/client/pages/channel/detail/components/header'
+import { MeshBotCreate } from '@/client/pages/channel/detail/components/mesh-bot-create'
 import { Section } from '@/client/pages/channel/detail/components/section'
+import { formatActorDisplay, middleEllipsis } from '@/utils/display'
 
 type CredentialMethod = 'qr' | 'manual'
 
@@ -200,12 +202,9 @@ function isCredentialAuthError(error: unknown): boolean {
 }
 
 export function ChatDetail({ kind }: { kind: ChatChannelId }): ReactNode {
-  const { t } = useTranslation()
-  const client = useQueryClient()
-  const id = useId()
   const channels = useQuery({
     queryKey: keys.channel,
-    queryFn: () => getApiSupermeshChannel(),
+    queryFn: ({ signal }) => getApiSupermeshChannel({ signal }),
     refetchInterval: 8_000,
     staleTime: 0,
     gcTime: 0,
@@ -213,15 +212,37 @@ export function ChatDetail({ kind }: { kind: ChatChannelId }): ReactNode {
   })
 
   const channel = channels.data?.find(item => item.id === kind)
+  return (
+    <ChatDetailForm
+      key={kind === 'ds-bot' ? channel?.appId : kind}
+      kind={kind}
+      channel={channel}
+      loading={channels.isLoading}
+      loadError={channels.error}
+    />
+  )
+}
+
+function ChatDetailForm({ kind, channel, loading, loadError }: {
+  kind: ChatChannelId
+  channel?: GetApiSupermeshChannelResponse[number]
+  loading: boolean
+  loadError: Error | null
+}): ReactNode {
+  const { t } = useTranslation()
+  const client = useQueryClient()
+  const id = useId()
   const hasCredential = Boolean(channel?.hasCredential)
+  const isDsBot = kind === 'ds-bot'
+  const groupError = isDsBot ? 'channelDsBotGroupInvalid' : 'channelChatGroupInvalid'
   const projects = useQuery({
     queryKey: keys.project,
     queryFn: () => getApiSupermeshProject(),
     enabled: hasCredential,
   })
   const membersQuery = useQuery({
-    queryKey: keys.chatMembers(kind),
-    queryFn: () => getApiSupermeshChatMember({ channel: kind }),
+    queryKey: keys.chatMembers(kind, isDsBot ? channel?.appId : undefined),
+    queryFn: ({ signal }) => getApiSupermeshChatMember({ channel: kind }, { signal }),
     enabled: hasCredential,
     refetchInterval: 8_000,
   })
@@ -241,18 +262,25 @@ export function ChatDetail({ kind }: { kind: ChatChannelId }): ReactNode {
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [bindingError, setBindingError] = useState<string | null>(null)
 
+  const refreshChannel = () => Promise.all([
+    client.invalidateQueries({ queryKey: keys.channel }),
+    client.invalidateQueries({ queryKey: keys.chatMembers(kind) }),
+  ])
   const saveMutation = useMutation({
     mutationFn: (body: PutApiSupermeshChannelidConfigurationBody) => putApiSupermeshChannelIdConfiguration({ id: kind }, body),
-    onSettled: () => Promise.all([
-      client.invalidateQueries({ queryKey: keys.channel }),
-      client.invalidateQueries({ queryKey: keys.chatMembers(kind) }),
-    ]),
+    onSettled: refreshChannel,
   })
 
   const clearMutation = useMutation({
-    mutationFn: () => deleteApiSupermeshChannelIdCredential({ id: kind }),
-    onSettled: () => client.invalidateQueries({ queryKey: keys.channel }),
+    mutationFn: async (botId?: string) => {
+      if (botId)
+        await deleteApiSupermeshChannelDsBotRoleBotId({ botId })
+      else
+        await deleteApiSupermeshChannelIdCredential({ id: kind })
+    },
+    onSettled: refreshChannel,
   })
 
   const effectiveMethod: CredentialMethod = supportsQrBind ? bindMethod : 'manual'
@@ -344,11 +372,12 @@ export function ChatDetail({ kind }: { kind: ChatChannelId }): ReactNode {
       return
     setNotice(null)
     setErrorMessage(null)
+    setBindingError(null)
     saveMutation.mutate(
       { enabled: nextEnabled },
       {
         onError: (error: unknown) => {
-          setErrorMessage(error instanceof Error ? error.message : t('channelSaveFailed'))
+          setBindingError(isDsBot ? t('channelDsBotSaveFailed') : error instanceof Error ? error.message : t('channelSaveFailed'))
         },
       },
     )
@@ -391,7 +420,7 @@ export function ChatDetail({ kind }: { kind: ChatChannelId }): ReactNode {
         return
       }
       if (!groupsValid) {
-        setErrorMessage(t('channelChatGroupInvalid'))
+        setErrorMessage(t(groupError))
         return
       }
       const trimmedPersona = effectiveForm.chatPersona.trim()
@@ -399,10 +428,6 @@ export function ChatDetail({ kind }: { kind: ChatChannelId }): ReactNode {
         directEnabled: effectiveForm.directEnabled,
         publicGroupChatEnabled: effectiveForm.publicGroupChatEnabled,
         chatPersona: trimmedPersona,
-        passiveGroupEnabled: effectiveForm.passiveGroupEnabled,
-        passiveIntervalSeconds: effectiveForm.passiveIntervalSeconds,
-        passiveMessageCount: effectiveForm.passiveMessageCount,
-        passiveTicketPolicy: effectiveForm.passiveTicketPolicy,
         groupListenMode: effectiveForm.groupListenMode,
         groups: fromGroupDrafts(effectiveForm.groups),
         access: {
@@ -410,6 +435,10 @@ export function ChatDetail({ kind }: { kind: ChatChannelId }): ReactNode {
           denyUsers: effectiveForm.denyUsers.map(item => item.trim()).filter(Boolean),
           bindings: fromBindingDrafts(effectiveForm.bindings),
         },
+        passiveGroupEnabled: effectiveForm.passiveGroupEnabled,
+        passiveIntervalSeconds: effectiveForm.passiveIntervalSeconds,
+        passiveMessageCount: effectiveForm.passiveMessageCount,
+        passiveTicketPolicy: effectiveForm.passiveTicketPolicy,
         observer: {
           enabled: effectiveForm.observer.enabled,
           quietSeconds: effectiveForm.observer.quietSeconds,
@@ -439,40 +468,38 @@ export function ChatDetail({ kind }: { kind: ChatChannelId }): ReactNode {
         setNotice(t('channelSaved'))
       },
       onError: (error: unknown) => {
-        setErrorMessage(isCredentialAuthError(error) ? t('channelChatAuthRejected') : t('channelSaveFailed'))
+        setErrorMessage(isDsBot ? t('channelDsBotSaveFailed') : isCredentialAuthError(error) ? t('channelChatAuthRejected') : t('channelSaveFailed'))
       },
     })
   }
 
   const handleClearCredentials = (): void => {
-    if (!hasCredential || clearMutation.isPending)
+    if (!hasCredential || busy || (isDsBot && (!channel?.dsBotAvailable || !channel.providerId)))
       return
     setNotice(null)
     setErrorMessage(null)
-    clearMutation.mutate(undefined, {
+    setBindingError(null)
+    clearMutation.mutate(isDsBot ? channel?.providerId : undefined, {
       onSuccess: () => {
         setConfirmingDelete(false)
         setEditingCredentials(false)
-        setAppIdDraft(null)
-        setAppSecret('')
+        discardDraft()
       },
-      onError: () => {
+      onError: (error) => {
         setConfirmingDelete(false)
-        setErrorMessage(t('channelDeleteFailed'))
+        if (!isDsBot)
+          setBindingError(t('channelDeleteFailed'))
+        else if (error.message.includes('mesh_bot_main'))
+          setBindingError(t('channelDsBotDeleteMain'))
+        else if (error.message.includes('mesh_bot_changed'))
+          setBindingError(t('channelDsBotDeleteChanged'))
+        else
+          setBindingError(t('channelDsBotDeleteFailed'))
       },
     })
   }
 
-  const connectionStatus: ChatConnectionStatus = channel?.connectionStatus ?? 'disconnected'
-  const statusMap = {
-    connected: { dot: 'done' as const, tone: 'success' as const, label: 'channelChatStatusConnected' as const },
-    connecting: { dot: 'ongoing' as const, tone: 'info' as const, label: 'channelChatStatusConnecting' as const },
-    error: { dot: 'error' as const, tone: 'danger' as const, label: 'channelChatStatusError' as const },
-    disconnected: { dot: 'idle' as const, tone: 'quiet' as const, label: 'channelChatStatusDisconnected' as const },
-  }[connectionStatus]
-
-  const Icon = kind === 'feishu' ? FeishuIcon : QQIcon
-  const defaultName = kind === 'feishu' ? '飞书' : 'QQ'
+  const status = channelStatus(channel)
   const botAccount = channel?.accounts.find(account => account.role === 'bot')?.name
 
   const methodTabs: [SegmentedTab<CredentialMethod>, SegmentedTab<CredentialMethod>] = [
@@ -508,7 +535,9 @@ export function ChatDetail({ kind }: { kind: ChatChannelId }): ReactNode {
 
   const lastDrop = channel?.lastDrop
   const lastDropActor = lastDrop
-    ? (lastDrop.senderId && lastDrop.senderId !== lastDrop.actor ? `${lastDrop.actor} (${lastDrop.senderId})` : lastDrop.actor)
+    ? isDsBot
+      ? formatActorDisplay(lastDrop.actor, lastDrop.senderId)
+      : (lastDrop.senderId && lastDrop.senderId !== lastDrop.actor ? `${lastDrop.actor} (${middleEllipsis(lastDrop.senderId, { head: 8, tail: 6 })})` : lastDrop.actor)
     : ''
   const lastDropText = lastDrop
     ? lastDrop.reason === 'user_denied'
@@ -524,6 +553,7 @@ export function ChatDetail({ kind }: { kind: ChatChannelId }): ReactNode {
     : undefined
   const canQuickAllowLastDrop = Boolean(
     hasCredential
+    && !isDsBot
     && lastDrop?.reason === 'user_not_allowed'
     && lastDrop.senderId
     && !effectiveForm.allowUsers.some(item => item.trim().toLowerCase() === lastDrop.senderId!.toLowerCase())
@@ -591,50 +621,24 @@ export function ChatDetail({ kind }: { kind: ChatChannelId }): ReactNode {
   return (
     <>
       <DetailHeader
-        name={channel?.name ?? defaultName}
-        icon={<Icon width={27} height={27} />}
-        actions={(
-          <div className="flex flex-wrap items-center gap-2.5">
-            <Tag tone={statusMap.tone}>
-              <span className="inline-flex items-center gap-1.5">
-                <StateDot state={statusMap.dot} size={statusMap.dot === 'ongoing' ? 12 : 7} />
-                <span>{t(statusMap.label)}</span>
-              </span>
-            </Tag>
-            {hasCredential && (
-              <>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="[--dsh-button-outline-color:var(--dsw-alias-state-error-primary)] text-(--dsw-alias-state-error-primary)!"
-                  disabled={busy}
-                  onClick={() => setConfirmingDelete(true)}
-                >
-                  {t('channelChatClearCredentials')}
-                </Button>
-                <Switch
-                  checked={Boolean(channel?.enabled)}
-                  disabled={busy}
-                  label={t('channelChatEnableSwitch')}
-                  onChange={handleToggleEnabled}
-                />
-              </>
-            )}
-          </div>
-        )}
+        kind={kind}
+        channel={channel}
+        busy={busy}
+        onDelete={() => setConfirmingDelete(true)}
+        onToggle={handleToggleEnabled}
       />
 
       <p className="m-0 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-4 py-3 text-xs leading-5 text-(--dsw-alias-label-secondary)">
-        {t(kind === 'feishu' ? 'channelFeishuAvailability' : 'channelQqAvailability')}
+        {t(isDsBot ? 'channelDsBotAvailability' : kind === 'feishu' ? 'channelFeishuAvailability' : 'channelQqAvailability')}
       </p>
 
-      {channels.isLoading && (
+      {loading && (
         <p role="status" className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelLoading')}</p>
       )}
 
-      {channels.error && (
+      {loadError && (
         <p role="alert" className="m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)">
-          {t('channelLoadFailed', { error: channels.error.message })}
+          {t('channelLoadFailed', { error: loadError.message })}
         </p>
       )}
 
@@ -665,53 +669,71 @@ export function ChatDetail({ kind }: { kind: ChatChannelId }): ReactNode {
         <p role="status" className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{notice}</p>
       )}
 
-      {!hasCredential && errorMessage && (
-        <p role="alert" className="m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)">{errorMessage}</p>
+      {(bindingError || (!hasCredential && errorMessage)) && (
+        <p role="alert" className="m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)">{bindingError ?? errorMessage}</p>
       )}
 
       <div className="grid min-w-0 items-start gap-4 @min-[780px]:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-4">
           <Section
-            title={t(hasCredential ? 'channelChatConnectionTitle' : 'channelChatOnboardingTitle')}
-            description={t(hasCredential ? 'channelChatConnectionDescription' : 'channelChatOnboardingDescription')}
+            title={t(isDsBot ? 'channelDsBotTitle' : hasCredential ? 'channelChatConnectionTitle' : 'channelChatOnboardingTitle')}
+            description={isDsBot
+              ? t(hasCredential ? 'channelDsBotConnectedHelp' : channel?.configured ? 'channelDsBotMissing' : 'channelDsBotCreateHelp')
+              : t(hasCredential ? 'channelChatConnectionDescription' : 'channelChatOnboardingDescription')}
           >
             {hasCredential && (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-3.5 py-2.5">
                 <div className="flex min-w-0 flex-col gap-0.5">
                   <span className="inline-flex flex-wrap items-center gap-2 text-xs font-medium text-(--dsw-alias-label-primary)">
-                    <StateDot state={statusMap.dot} size={statusMap.dot === 'ongoing' ? 12 : 8} />
-                    <span>{t(statusMap.label)}</span>
+                    <StateDot state={status.dot} size={status.dot === 'ongoing' ? 12 : 8} />
+                    <span>{t(status.label)}</span>
                     {botAccount && (
-                      <span className="font-normal text-(--dsw-alias-label-secondary)">
+                      <span className="font-normal break-all text-(--dsw-alias-label-secondary)">
                         {`· ${t('channelChatBotIdentity', { name: botAccount })}`}
                       </span>
                     )}
-                    {channel?.appId && (
+                    {!isDsBot && channel?.appId && (
                       <span className="font-mono text-[11px] font-normal text-(--dsw-alias-label-tertiary)">
-                        {`(${channel.appId})`}
+                        {`(${middleEllipsis(channel.appId, { head: 8, tail: 6 })})`}
                       </span>
                     )}
                   </span>
-                  <span className="text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">{t('channelChatEnableSwitchHelp')}</span>
+                  <span className="text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">{t(isDsBot ? 'channelDsBotEnableHelp' : 'channelChatEnableSwitchHelp')}</span>
                 </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => setEditingCredentials(open => !open)}
-                >
-                  {t(editingCredentials ? 'channelChatHideCredentials' : 'channelChatUpdateCredentials')}
-                </Button>
+                {!isDsBot && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => setEditingCredentials(open => !open)}
+                  >
+                    {t(editingCredentials ? 'channelChatHideCredentials' : 'channelChatUpdateCredentials')}
+                  </Button>
+                )}
               </div>
             )}
 
-            {!hasCredential && (
+            {isDsBot && !hasCredential && channel && !loadError && (
+              <MeshBotCreate
+                available={channel.dsBotAvailable === true}
+                recreate={channel.configured}
+                busy={busy}
+                error={saveMutation.error}
+                onClearError={saveMutation.reset}
+                onCreate={(meshBotName) => {
+                  saveMutation.reset()
+                  saveMutation.mutate({ createMeshBot: true, meshBotName, enabled: true })
+                }}
+              />
+            )}
+
+            {!isDsBot && !hasCredential && (
               <div className="rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-3.5 py-3 text-xs leading-5 whitespace-pre-line text-(--dsw-alias-label-secondary)">
                 {t(kind === 'feishu' ? 'channelFeishuSetupSteps' : 'channelQqSetupSteps')}
               </div>
             )}
 
-            {showCredentialForm && (
+            {!isDsBot && showCredentialForm && (
               <div className={hasCredential ? 'flex flex-col gap-3 border-t border-(--dsw-alias-border-l3) pt-4' : 'flex flex-col gap-3'}>
                 {supportsQrBind && (
                   <div className="max-w-full overflow-x-auto">
@@ -750,11 +772,11 @@ export function ChatDetail({ kind }: { kind: ChatChannelId }): ReactNode {
 
           {hasCredential && (
             <>
-              <Section title={t('channelChatTriggerTitle')} description={t('channelChatTriggerDescription')}>
+              <Section title={t('channelChatTriggerTitle')} description={t(isDsBot ? 'channelDsBotTriggerDescription' : 'channelChatTriggerDescription')}>
                 <div className="flex items-center justify-between gap-4">
                   <div className="min-w-0">
                     <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('channelChatDirectEnabled')}</h4>
-                    <p className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelChatDirectEnabledHelp')}</p>
+                    <p className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t(isDsBot ? 'channelDsBotDirectHelp' : 'channelChatDirectEnabledHelp')}</p>
                   </div>
                   <Switch
                     checked={effectiveForm.directEnabled}
@@ -767,7 +789,7 @@ export function ChatDetail({ kind }: { kind: ChatChannelId }): ReactNode {
                 <div className="flex items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) pt-4">
                   <div className="min-w-0">
                     <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('channelChatPublicGroupChat')}</h4>
-                    <p className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelChatPublicGroupChatHelp')}</p>
+                    <p className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t(isDsBot ? 'channelDsBotPublicGroupChatHelp' : 'channelChatPublicGroupChatHelp')}</p>
                   </div>
                   <Switch
                     checked={effectiveForm.publicGroupChatEnabled}
@@ -1058,37 +1080,41 @@ export function ChatDetail({ kind }: { kind: ChatChannelId }): ReactNode {
                 </div>
               </Section>
 
-              <Section title={t('channelChatAccessTitle')} description={t('channelChatAccessDescription')}>
-                <div className="flex flex-col gap-2">
-                  <span className="text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('channelChatGroupListenMode')}</span>
-                  <div className="max-w-full overflow-x-auto">
-                    <SegmentedTabs
-                      size="sm"
-                      items={listenModeTabs}
-                      value={effectiveForm.groupListenMode}
-                      onChange={groupListenMode => editForm({ groupListenMode })}
-                      label={t('channelChatGroupListenMode')}
-                      className="w-fit"
-                    />
-                  </div>
-                  <p id={`${id}-listen-panel`} className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">
-                    {t(effectiveForm.groupListenMode === 'allowlist' ? 'channelChatGroupListenAllowlistHelp' : 'channelChatGroupListenAllHelp')}
-                  </p>
-                </div>
+              <Section title={t(isDsBot ? 'channelDsBotAccessTitle' : 'channelChatAccessTitle')} description={t(isDsBot ? 'channelDsBotAccessDescription' : 'channelChatAccessDescription')}>
+                {!isDsBot && (
+                  <>
+                    <div className="flex flex-col gap-2">
+                      <span className="text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('channelChatGroupListenMode')}</span>
+                      <div className="max-w-full overflow-x-auto">
+                        <SegmentedTabs
+                          size="sm"
+                          items={listenModeTabs}
+                          value={effectiveForm.groupListenMode}
+                          onChange={groupListenMode => editForm({ groupListenMode })}
+                          label={t('channelChatGroupListenMode')}
+                          className="w-fit"
+                        />
+                      </div>
+                      <p id={`${id}-listen-panel`} className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">
+                        {t(effectiveForm.groupListenMode === 'allowlist' ? 'channelChatGroupListenAllowlistHelp' : 'channelChatGroupListenAllHelp')}
+                      </p>
+                    </div>
 
-                <div className="flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-4">
-                  <ChatUserBindings
-                    rows={effectiveForm.bindings}
-                    members={knownMembers}
-                    disabled={!channel || busy}
-                    onChange={bindings => editForm({ bindings })}
-                  />
-                </div>
+                    <div className="flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-4">
+                      <ChatUserBindings
+                        rows={effectiveForm.bindings}
+                        members={knownMembers}
+                        disabled={!channel || busy}
+                        onChange={bindings => editForm({ bindings })}
+                      />
+                    </div>
+                  </>
+                )}
 
-                <div className="flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-4">
+                <div className={isDsBot ? 'flex flex-col gap-2' : 'flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-4'}>
                   <div>
-                    <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('channelChatAllowUsers')}</h4>
-                    <p id={`${id}-allow-help`} className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelChatAllowUsersHelp')}</p>
+                    <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t(isDsBot ? 'channelDsBotAllowUsers' : 'channelChatAllowUsers')}</h4>
+                    <p id={`${id}-allow-help`} className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t(isDsBot ? 'channelDsBotAllowHelp' : 'channelChatAllowUsersHelp')}</p>
                   </div>
                   <ChatUserList
                     id={`${id}-allow-users`}
@@ -1118,9 +1144,10 @@ export function ChatDetail({ kind }: { kind: ChatChannelId }): ReactNode {
                 </div>
               </Section>
 
-              <Section title={t('channelChatGroupsTitle')} description={t('channelChatGroupsDescription')}>
+              <Section title={t('channelChatGroupsTitle')} description={t(isDsBot ? 'channelDsBotGroupsHelp' : 'channelChatGroupsDescription')}>
                 <ChatGroupOverrides
                   kind={kind}
+                  rooms={channel?.meshRooms}
                   listenMode={effectiveForm.groupListenMode}
                   rows={effectiveForm.groups}
                   projects={projectOptions}
@@ -1145,7 +1172,7 @@ export function ChatDetail({ kind }: { kind: ChatChannelId }): ReactNode {
                                     ? 'channelChatObserverInvalid'
                                     : !bindingsValid
                                         ? 'channelChatBindingInvalid'
-                                        : 'channelChatGroupInvalid',
+                                        : groupError,
                     )}
                   </p>
                 )}
@@ -1158,33 +1185,21 @@ export function ChatDetail({ kind }: { kind: ChatChannelId }): ReactNode {
           )}
         </div>
 
-        <Environment description={t(kind === 'feishu' ? 'channelFeishuEnvironment' : 'channelQqEnvironment')} />
+        {isDsBot
+          ? (
+              <Section title={t('channelDsBotIdentity')} description={t('channelDsBotIdentityHelp')}>
+                <p className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelDsBotAccessHelp')}</p>
+              </Section>
+            )
+          : <Environment description={t(kind === 'feishu' ? 'channelFeishuEnvironment' : 'channelQqEnvironment')} />}
       </div>
 
-      <Modal
+      <DeleteConfirmation
         open={confirmingDelete}
-        onClose={() => {
-          if (!clearMutation.isPending)
-            setConfirmingDelete(false)
-        }}
-        title={t('channelDeleteTitle')}
-        closeLabel={t('channelCancel')}
-        description={t('channelDeleteDescription')}
-        footer={(
-          <>
-            <Button variant="outline" disabled={clearMutation.isPending} onClick={() => setConfirmingDelete(false)}>
-              {t('channelCancel')}
-            </Button>
-            <Button
-              variant="outline"
-              className="[--dsh-button-outline-color:var(--dsw-alias-state-error-primary)] text-(--dsw-alias-state-error-primary)!"
-              disabled={clearMutation.isPending}
-              onClick={handleClearCredentials}
-            >
-              {t(clearMutation.isPending ? 'channelDeleting' : 'channelDeleteConfirm')}
-            </Button>
-          </>
-        )}
+        deleting={clearMutation.isPending}
+        botName={isDsBot ? botAccount || channel?.providerId : undefined}
+        onClose={() => setConfirmingDelete(false)}
+        onConfirm={handleClearCredentials}
       />
     </>
   )

@@ -7,7 +7,7 @@ export class Channel extends Model<DB, 'channel'> {
     super(db, 'channel', 'id')
   }
 
-  async saveConfiguration(id: string, name: string, host: string | null, enabled: boolean, metadata: { commitName: string, commitEmail: string, providerId?: string }, account?: { name: string, avatar: string | null, providerId?: string }, hostChanged = false): Promise<void> {
+  async saveConfiguration(id: string, name: string, host: string | null, enabled: boolean, metadata: { commitName: string, commitEmail: string, providerId?: string, meshBot?: true }, account?: { name: string, avatar: string | null, providerId?: string }, hostChanged = false): Promise<void> {
     const now = new Date().toISOString()
     await this.db.transaction().execute(async (trx) => {
       const previous = await trx.selectFrom('channel').selectAll().where('id', '=', id).executeTakeFirst()
@@ -25,9 +25,21 @@ export class Channel extends Model<DB, 'channel'> {
     })
   }
 
+  async removeMeshBinding(): Promise<void> {
+    await this.db.transaction().execute(async (trx) => {
+      await trx.updateTable('channel').set({ enabled: 0 }).where('id', '=', 'ds-bot').execute()
+      await trx.deleteFrom('source_state').where('channelId', '=', 'ds-bot').where('name', '=', 'configuration').execute()
+      await trx.deleteFrom('channel_account').where('channelId', '=', 'ds-bot').where('role', '=', 'bot').execute()
+    })
+  }
+
   async removeCredentials(id: string): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
       await trx.updateTable('channel').set({ enabled: 0 }).where('id', '=', id).execute()
+      if (id === 'ds-bot') {
+        await trx.updateTable('channel_account').set({ status: 'offline' }).where('channelId', '=', id).execute()
+        return
+      }
       await trx.deleteFrom('channel_account').where('channelId', '=', id).where('role', '=', 'bot').execute()
       await trx.updateTable('channel_account').set({ status: 'offline' }).where('channelId', '=', id).where('role', '=', 'admin').execute()
     })

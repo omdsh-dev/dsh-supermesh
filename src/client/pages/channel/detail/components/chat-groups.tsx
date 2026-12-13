@@ -132,6 +132,8 @@ export function fromGroupDrafts(rows: readonly ChatGroupDraft[]): ChatGroupOverr
       out.directEnabled = row.directEnabled === 'on'
     if (row.publicGroupChatEnabled !== 'inherit')
       out.publicGroupChatEnabled = row.publicGroupChatEnabled === 'on'
+    if (row.defaultProjectId.trim())
+      out.defaultProjectId = row.defaultProjectId.trim()
     if (row.passiveGroupEnabled !== 'inherit')
       out.passiveGroupEnabled = row.passiveGroupEnabled === 'on'
     if (row.passiveIntervalSeconds.trim() !== '')
@@ -140,8 +142,6 @@ export function fromGroupDrafts(rows: readonly ChatGroupDraft[]): ChatGroupOverr
       out.passiveMessageCount = Number(row.passiveMessageCount.trim())
     if (row.passiveTicketPolicy !== 'inherit')
       out.passiveTicketPolicy = row.passiveTicketPolicy
-    if (row.defaultProjectId.trim())
-      out.defaultProjectId = row.defaultProjectId.trim()
     const instructions = row.observerInstructions.trim()
     const focusTopics = row.observerFocusTopics.map(item => item.trim()).filter(Boolean)
     const ignoreTopics = row.observerIgnoreTopics.map(item => item.trim()).filter(Boolean)
@@ -300,12 +300,14 @@ export function ObserverTopicList({
 
 function InlineChoiceMenu<V extends string>({
   label,
+  placeholder,
   value,
   options,
   disabled,
   onChange,
 }: {
   label: string
+  placeholder?: string
   value: V
   options: readonly { id: V, label: string }[]
   disabled: boolean
@@ -313,7 +315,7 @@ function InlineChoiceMenu<V extends string>({
 }): ReactNode {
   const [open, setOpen] = useState(false)
   const items: MenuEntry[] = options.map(option => ({ id: option.id, label: option.label }))
-  const currentLabel = options.find(option => option.id === value)?.label ?? options[0]?.label ?? ''
+  const currentLabel = options.find(option => option.id === value)?.label ?? placeholder ?? options[0]?.label ?? ''
   return (
     <Menu
       open={open}
@@ -349,6 +351,7 @@ function InlineChoiceMenu<V extends string>({
 
 export function ChatGroupOverrides({
   kind,
+  rooms = [],
   listenMode,
   rows,
   projects = [],
@@ -356,6 +359,7 @@ export function ChatGroupOverrides({
   onChange,
 }: {
   kind: ChatChannelId
+  rooms?: readonly { chatId: string, name: string }[]
   listenMode: ChatGroupListenMode
   rows: ChatGroupDraft[]
   projects?: readonly ChatProjectOption[]
@@ -443,6 +447,8 @@ export function ChatGroupOverrides({
             <ul className="m-0 flex list-none flex-col gap-3 p-0">
               {rows.map((row, index) => {
                 const trimmedId = row.chatId.trim()
+                const roomName = rooms.find(room => room.chatId === trimmedId)?.name
+                const roomOptions = rooms.filter(room => room.chatId === trimmedId || !idCounts.has(room.chatId))
                 const idInvalid = !trimmedId || /\s/.test(trimmedId) || (idCounts.get(trimmedId) ?? 0) > 1
                 const intervalInvalid = !isOptionalWholeNumberInRange(row.passiveIntervalSeconds, MAX_CHAT_INTERVAL_SECONDS)
                 const countInvalid = !isOptionalWholeNumberInRange(row.passiveMessageCount, MAX_CHAT_MESSAGE_COUNT)
@@ -452,7 +458,7 @@ export function ChatGroupOverrides({
                   { id: '', label: t('channelChatGroupProjectUnbound') },
                   ...projects.map(project => ({ id: project.id, label: project.name })),
                   ...(selectedProjectId && !projects.some(project => project.id === selectedProjectId)
-                    ? [{ id: selectedProjectId, label: selectedProjectId }]
+                    ? [{ id: selectedProjectId, label: kind === 'ds-bot' ? t('channelDsBotMissingProject') : selectedProjectId }]
                     : []),
                 ]
                 const hasCustomObserver = Boolean(
@@ -465,39 +471,61 @@ export function ChatGroupOverrides({
                 return (
                   <li key={row.key} className="flex flex-col gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) p-3.5">
                     <div className="flex flex-wrap items-end gap-3">
-                      <div className="flex min-w-44 flex-1 flex-col gap-1.5">
-                        <label htmlFor={`${rowPrefix}-chat-id`} className="text-xs font-medium text-(--dsw-alias-label-primary)">{t('channelChatGroupIdLabel')}</label>
-                        <Input
-                          id={`${rowPrefix}-chat-id`}
-                          value={row.chatId}
-                          disabled={disabled}
-                          aria-invalid={idInvalid}
-                          placeholder={t(kind === 'feishu' ? 'channelChatGroupIdPlaceholderFeishu' : 'channelChatGroupIdPlaceholderQq')}
-                          autoComplete="off"
-                          spellCheck={false}
-                          className="font-mono !text-xs"
-                          onChange={event => updateRow(row.key, { chatId: event.target.value })}
-                        />
-                      </div>
-                      <div className="flex min-w-36 flex-1 flex-col gap-1.5">
-                        <label htmlFor={`${rowPrefix}-name`} className="text-xs font-medium text-(--dsw-alias-label-primary)">{t('channelChatGroupNameLabel')}</label>
-                        <Input
-                          id={`${rowPrefix}-name`}
-                          value={row.name}
-                          disabled={disabled}
-                          placeholder={t('channelChatGroupNamePlaceholder')}
-                          autoComplete="off"
-                          maxLength={120}
-                          className="!text-xs"
-                          onChange={event => updateRow(row.key, { name: event.target.value })}
-                        />
-                      </div>
+                      {kind === 'ds-bot'
+                        ? (
+                            <div className="flex min-w-44 flex-1 flex-col gap-1.5">
+                              <span className="text-xs font-medium text-(--dsw-alias-label-primary)">{t('channelDsBotRoom')}</span>
+                              <InlineChoiceMenu
+                                label={t('channelDsBotRoom')}
+                                value={trimmedId}
+                                placeholder={t(trimmedId ? 'channelDsBotMissingRoom' : !rooms.length ? 'channelDsBotNoRooms' : !roomOptions.length ? 'channelDsBotAllRooms' : 'channelDsBotSelectRoom')}
+                                options={roomOptions.map(room => ({ id: room.chatId, label: room.name }))}
+                                disabled={disabled || !roomOptions.length}
+                                onChange={(chatId) => {
+                                  const room = roomOptions.find(item => item.chatId === chatId)
+                                  if (room)
+                                    updateRow(row.key, { chatId, name: room.name })
+                                }}
+                              />
+                            </div>
+                          )
+                        : (
+                            <>
+                              <div className="flex min-w-44 flex-1 flex-col gap-1.5">
+                                <label htmlFor={`${rowPrefix}-chat-id`} className="text-xs font-medium text-(--dsw-alias-label-primary)">{t('channelChatGroupIdLabel')}</label>
+                                <Input
+                                  id={`${rowPrefix}-chat-id`}
+                                  value={row.chatId}
+                                  disabled={disabled}
+                                  aria-invalid={idInvalid}
+                                  placeholder={t(kind === 'feishu' ? 'channelChatGroupIdPlaceholderFeishu' : 'channelChatGroupIdPlaceholderQq')}
+                                  autoComplete="off"
+                                  spellCheck={false}
+                                  className="font-mono !text-xs"
+                                  onChange={event => updateRow(row.key, { chatId: event.target.value })}
+                                />
+                              </div>
+                              <div className="flex min-w-36 flex-1 flex-col gap-1.5">
+                                <label htmlFor={`${rowPrefix}-name`} className="text-xs font-medium text-(--dsw-alias-label-primary)">{t('channelChatGroupNameLabel')}</label>
+                                <Input
+                                  id={`${rowPrefix}-name`}
+                                  value={row.name}
+                                  disabled={disabled}
+                                  placeholder={t('channelChatGroupNamePlaceholder')}
+                                  autoComplete="off"
+                                  maxLength={120}
+                                  className="!text-xs"
+                                  onChange={event => updateRow(row.key, { name: event.target.value })}
+                                />
+                              </div>
+                            </>
+                          )}
                       <div className="flex h-8 items-center gap-2.5">
                         <span className="text-xs text-(--dsw-alias-label-secondary)">{t('channelChatGroupEnabled')}</span>
                         <Switch
                           checked={row.enabled}
                           disabled={disabled}
-                          label={`${t('channelChatGroupEnabled')} ${trimmedId || index + 1}`}
+                          label={`${t('channelChatGroupEnabled')} ${(kind === 'ds-bot' ? roomName : trimmedId) || index + 1}`}
                           onChange={enabled => updateRow(row.key, { enabled })}
                         />
                         <Button size="sm" variant="ghost" className="text-(--dsw-alias-state-error-primary)!" disabled={disabled} onClick={() => removeRow(row.key)}>

@@ -45,6 +45,7 @@ export interface ChatInboundMessage {
   /** 这条消息 @ 了 bot 以外的人（@all 不算）：引用 bot 时用来区分是在对 bot 说话还是在找别人。 */
   mentionedOthers?: boolean
   text: string
+  replyText?: string
   attachments?: ChatAttachment[]
   replyToMessageId?: string
   rootId?: string
@@ -92,6 +93,7 @@ export interface ChatOutboundRequest {
 
 export interface ChatOutboundResult {
   remoteId: string
+  remoteIdAliases?: string[]
   url?: string
   usedFallback?: boolean
 }
@@ -190,7 +192,7 @@ export interface ChatBotProfile {
 }
 
 export interface ChatDriverHooks {
-  onMessage: (message: ChatInboundMessage) => Promise<void>
+  onMessage: (message: ChatInboundMessage) => Promise<ChatInboundOutcome | void>
   onInteraction: (action: ChatInteractionAction) => Promise<ChatInteractionResult>
   onStatusChange: (status: ChatDriverStatus) => void
 }

@@ -1,4 +1,4 @@
-export type ChatChannelId = 'feishu' | 'qq' | 'wechat'
+export type ChatChannelId = 'feishu' | 'qq' | 'wechat' | 'ds-bot'
 
 export type ChatCapability
   = | 'text'

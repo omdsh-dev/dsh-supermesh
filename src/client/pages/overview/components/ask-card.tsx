@@ -4,7 +4,7 @@ import { Button, Input, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { getApiSupermeshPending, postApiSupermeshAskIdAnswer } from '@/client/apis'
-import { FeishuIcon, QQIcon, WeChatIcon } from '@/client/components/icons'
+import { CHANNELS } from '@/client/config/channels'
 import { keys } from '@/client/config/query-keys'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
@@ -44,8 +44,8 @@ export function AskCard(): ReactNode {
       <summary className="cursor-pointer text-sm font-medium">{t('askPendingTitle')}</summary>
       {asks.map((message) => {
         const approval = message.approval
-        const ChannelIcon = approval?.channelId === 'feishu' ? FeishuIcon : approval?.channelId === 'qq' ? QQIcon : approval?.channelId === 'wechat' ? WeChatIcon : null
-        const channelLabel = approval?.channelId === 'feishu' ? t('triggerFeishu') : approval?.channelId === 'qq' ? t('triggerQq') : approval?.channelId === 'wechat' ? t('triggerWechat') : null
+        const ChannelIcon = approval && CHANNELS[approval.channelId].icon
+        const channelLabel = approval && t(CHANNELS[approval.channelId].label)
 
         return (
           <div key={message.id} className="mt-3 flex flex-col gap-2.5 border-t border-(--dsw-alias-border-l3) pt-3">

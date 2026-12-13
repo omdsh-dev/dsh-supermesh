@@ -15,7 +15,7 @@ const ROBOT_ID_RE = /^ROBOT\d+\.\d+_/
 const HEX32_RE = /^[0-9a-f]{32}$/i
 const GIT_SHA_RE = /^[0-9a-f]{40}$/i
 const FEISHU_ID_RE = /^(?:oc|ou|om|on|cli)_[a-z0-9]{12,}$/i
-const INTERNAL_PREFIX_RE = /^(?:github|gitlab|qq|feishu|wechat):/
+const INTERNAL_PREFIX_RE = /^(github|gitlab|qq|feishu|wechat|ds-bot):/i
 const OPAQUE_TOKEN_RE = /^(?=.*\d)[\w.-]{28,}$/
 const GITHUB_URL_RE = /^https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(pull|issues)\/([1-9]\d*)(?:[/?#]|$)/i
 const GITLAB_URL_RE = /^https?:\/\/[^/\s]+\/(.+?)(?:\/-)?\/(merge_requests|issues)\/([1-9]\d*)(?:[/?#]|$)/i
@@ -103,8 +103,8 @@ export function sanitizeChatTitle(title: string, fallback = ''): string {
     return fallback
   const stripped = stripQqMentions(title)
     .replace(/\s+/g, ' ')
-    .replace(/^((?:QQ|飞书|微信)\s*(?:群聊|私聊))\s*([：:])\s*/, (_, prefix: string, sep: string) => sep === ':' ? `${prefix}: ` : `${prefix}：`)
-    .replace(/^((?:QQ|飞书|微信)\s*(?:群聊|私聊))\s*[：:]\s*$/, '$1')
+    .replace(/^((?:QQ|飞书|微信|DS Bot)\s*(?:群聊|私聊))\s*([：:])\s*/, (_, prefix: string, sep: string) => sep === ':' ? `${prefix}: ` : `${prefix}：`)
+    .replace(/^((?:QQ|飞书|微信|DS Bot)\s*(?:群聊|私聊))\s*[：:]\s*$/, '$1')
     .trim()
   return stripped || fallback
 }
@@ -153,7 +153,7 @@ export function parseThreadTarget(input: {
   }
 
   const channel = input.channelId?.trim().toLowerCase()
-    ?? (/^(github|gitlab|qq|feishu|wechat):/i.exec(input.threadId?.trim() ?? '')?.[1]?.toLowerCase() ?? '')
+    ?? (INTERNAL_PREFIX_RE.exec(input.threadId?.trim() ?? '')?.[1]?.toLowerCase() ?? '')
   const rawRef = input.refId?.trim()
     || (input.threadId?.trim()
       ? (channel && input.threadId.trim().toLowerCase().startsWith(`${channel}:`)
@@ -215,7 +215,7 @@ export function parseThreadTarget(input: {
     }
   }
 
-  if (input.kind === 'chat' || channel === 'feishu' || channel === 'qq' || channel === 'wechat') {
+  if (input.kind === 'chat' || channel === 'feishu' || channel === 'qq' || channel === 'wechat' || channel === 'ds-bot') {
     const colon = rawRef.indexOf(':')
     if (colon > 0) {
       return {
@@ -257,11 +257,15 @@ export function formatThreadShortRef(input: {
   }
 }
 
-const CHANNEL_LABELS: Record<string, string> = { qq: 'QQ', feishu: '飞书', wechat: '微信', github: 'GitHub', gitlab: 'GitLab' }
+const CHANNEL_LABELS: Record<string, string> = { 'qq': 'QQ', 'feishu': '飞书', 'wechat': '微信', 'ds-bot': 'DS Bot', 'github': 'GitHub', 'gitlab': 'GitLab' }
+
+export function formatChannelName(channelId: string): string {
+  return CHANNEL_LABELS[channelId] ?? channelId
+}
 
 /** 投递目标的会话描述：失败回报、概览和收件箱都用同一句，别让人再从内部 id 反推是哪个群。 */
 export function formatDeliveryTarget(input: { channelId: string, kind: string, refId: string }): string {
-  const channel = CHANNEL_LABELS[input.channelId] ?? input.channelId
+  const channel = formatChannelName(input.channelId)
   const scope = input.kind === 'chat'
     ? (/^(?:c2c|dm):/i.test(input.refId) ? '私聊' : '群聊')
     : (input.kind === 'pull' ? 'PR' : input.kind)

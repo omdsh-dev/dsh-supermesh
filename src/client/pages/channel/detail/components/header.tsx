@@ -1,18 +1,76 @@
 import type { ReactNode } from 'react'
-import { Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { GetApiSupermeshChannelResponse } from '@/client/apis/index.type'
+import type { OverviewChannelKind } from '@/client/types'
+import { Button, StateDot, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { CHANNELS } from '@/client/config/channels'
 import { useTranslation } from '@/client/hooks/use-translation'
 
-export function DetailHeader({ name, icon, supported = true, actions }: { name: string, icon: ReactNode, supported?: boolean, actions?: ReactNode }): ReactNode {
+type Channel = GetApiSupermeshChannelResponse[number]
+
+const statuses = {
+  connected: { dot: 'done', tone: 'success', label: 'channelChatStatusConnected' },
+  connecting: { dot: 'ongoing', tone: 'info', label: 'channelChatStatusConnecting' },
+  error: { dot: 'error', tone: 'danger', label: 'channelChatStatusError' },
+  disconnected: { dot: 'idle', tone: 'quiet', label: 'channelChatStatusDisconnected' },
+  configured: { dot: 'done', tone: 'success', label: 'channelConfigured' },
+  unconfigured: { dot: 'idle', tone: 'quiet', label: 'channelNotConfigured' },
+  disabled: { dot: 'idle', tone: 'quiet', label: 'channelDisabled' },
+  unsupported: { dot: 'idle', tone: 'quiet', label: 'channelUnsupported' },
+} as const
+
+export function channelStatus(channel?: Channel) {
+  if (!channel?.supported)
+    return statuses.unsupported
+  if (channel.hasCredential && !channel.enabled)
+    return statuses.disabled
+  if (channel.category === 'forge')
+    return channel.hasCredential ? statuses.configured : statuses.unconfigured
+  return statuses[channel.connectionStatus ?? 'disconnected']
+}
+
+export function DetailHeader({ kind, channel, busy, onDelete, onToggle }: {
+  kind: OverviewChannelKind
+  channel?: Channel
+  busy: boolean
+  onDelete: () => void
+  onToggle: (enabled: boolean) => void
+}): ReactNode {
   const { t } = useTranslation()
+  const { icon: Icon, label } = CHANNELS[kind]
+  const status = channelStatus(channel)
+  const canDelete = kind !== 'ds-bot' || Boolean(channel?.dsBotAvailable && channel.providerId)
   return (
     <header className="flex flex-wrap items-center gap-3">
-      <span className="flex size-11 items-center justify-center rounded-xl bg-(--dsw-alias-card-fill)">{icon}</span>
+      <span className="flex size-11 items-center justify-center rounded-xl bg-(--dsw-alias-card-fill)"><Icon width={27} height={27} /></span>
       <div className="flex flex-col gap-1">
-        <h2 className="m-0 text-base font-medium">{name}</h2>
+        <h2 className="m-0 text-base font-medium">{channel?.name ?? t(label)}</h2>
         <p className="m-0 text-xs text-(--dsw-alias-label-secondary)">{t('channelSettings')}</p>
       </div>
-      {!supported && <Tag tone="quiet">{t('channelUnsupported')}</Tag>}
-      {actions && <div className="ml-auto flex items-center gap-2">{actions}</div>}
+      {channel && (
+        <div className="ml-auto flex flex-wrap items-center gap-2.5">
+          {kind === 'wechat' && <Tag tone="quiet">{t('channelWechatPrivateBadge')}</Tag>}
+          <Tag tone={status.tone}>
+            <span className="inline-flex items-center gap-1.5">
+              <StateDot state={status.dot} size={status.dot === 'ongoing' ? 12 : 7} />
+              <span>{t(status.label)}</span>
+            </span>
+          </Tag>
+          {channel.hasCredential && (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                className="[--dsh-button-outline-color:var(--dsw-alias-state-error-primary)] text-(--dsw-alias-state-error-primary)!"
+                disabled={busy || !canDelete}
+                onClick={onDelete}
+              >
+                {t(kind === 'ds-bot' ? 'channelDsBotDelete' : 'channelChatClearCredentials')}
+              </Button>
+              <Switch checked={channel.enabled} disabled={busy} label={t('channelChatEnableSwitch')} onChange={onToggle} />
+            </>
+          )}
+        </div>
+      )}
     </header>
   )
 }

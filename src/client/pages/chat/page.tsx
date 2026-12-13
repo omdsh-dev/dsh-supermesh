@@ -10,7 +10,8 @@ import {
   postApiSupermeshChatRoomChannelIdChatIdObserve,
 } from '@/client/apis'
 import { Empty } from '@/client/components/empty'
-import { FeishuIcon, QQIcon, UsersRoundIcon } from '@/client/components/icons'
+import { UsersRoundIcon } from '@/client/components/icons'
+import { CHANNELS } from '@/client/config/channels'
 import { keys } from '@/client/config/query-keys'
 import { useDebouncedValue } from '@/client/hooks/use-debounced-value'
 import { useActions, useStore } from '@/client/hooks/use-store'
@@ -33,7 +34,7 @@ function RoomDetailPane({
 }): ReactNode {
   const { t } = useTranslation()
   const client = useQueryClient()
-  const subTab = useStore(state => state.chat.subTab)
+  const subTab = useStore(state => channelId === 'ds-bot' ? 'messages' : state.chat.subTab)
   const { setChatSubTab, openThread } = useActions()
 
   const [msgQuery, setMsgQuery] = useState('')
@@ -193,7 +194,7 @@ export function Chat(): ReactNode {
         {channels.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
             {channels.map((ch) => {
-              const Icon = ch.channelId === 'feishu' ? FeishuIcon : QQIcon
+              const Icon = CHANNELS[ch.channelId].icon
               const dotState = ch.connectionStatus === 'connected'
                 ? 'done'
                 : ch.connectionStatus === 'connecting'
@@ -212,9 +213,11 @@ export function Chat(): ReactNode {
                   <Icon width={14} height={14} className="shrink-0" />
                   <span className="font-medium text-(--dsw-alias-label-primary)">{ch.name}</span>
                   <StateDot state={dotState} size={dotState === 'ongoing' ? 10 : 6} />
-                  <span className="text-[11px] text-(--dsw-alias-label-secondary) tabular-nums">
-                    {`${t('chatBudgetLabel')} ${budgetText}`}
-                  </span>
+                  {ch.channelId !== 'ds-bot' && (
+                    <span className="text-[11px] text-(--dsw-alias-label-secondary) tabular-nums">
+                      {`${t('chatBudgetLabel')} ${budgetText}`}
+                    </span>
+                  )}
                 </div>
               )
             })}

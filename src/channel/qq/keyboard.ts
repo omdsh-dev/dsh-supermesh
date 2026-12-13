@@ -95,7 +95,7 @@ export function formatQqApprovalMarkdown(approval: ChatApprovalSummary, question
     lines.push(detail)
   }
   lines.push('')
-  lines.push(`> 请点击下方按钮确认，或直接引用回复「允许」/「忽略」（也可发送 \`answer [${approval.askId}]: 允许\`）。`)
+  lines.push('> 请点击下方按钮，或引用本消息回复「允许」或「忽略」。')
   return lines.join('\n')
 }
 
@@ -109,7 +109,7 @@ export function formatQqApprovalFallbackText(approval: ChatApprovalSummary, ques
   if (detail)
     lines.push(detail)
   lines.push('')
-  lines.push(`请直接引用回复「允许」确认建单，或回复「忽略」取消（也可发送：answer [${approval.askId}]: 允许）。`)
+  lines.push('请引用本消息回复「允许」确认建单，或回复「忽略」取消。')
   return lines.join('\n')
 }
 

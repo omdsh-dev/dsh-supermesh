@@ -60,7 +60,6 @@ export interface IngestPort {
 export interface AnswerPort {
   channel: ChannelId
   admin: (row: ChannelRow) => Promise<boolean>
-  parse: (body: string, thread: ThreadRow) => Promise<{ answers: Map<string, string>, conflicts: Set<string> }>
   scope: (thread: ThreadRow) => Promise<string>
 }
 
@@ -76,7 +75,6 @@ export interface DeliveryPort<Resource> {
   body: (row: ChannelRow) => string
   post: (resource: Resource, body: string, signal?: AbortSignal) => Promise<ChannelRow>
   commentUrl: (row: ChannelRow, resource: Resource) => string
-  askPrompt: (row: InboxRow) => string
   skipReasons: readonly string[]
 }
 
