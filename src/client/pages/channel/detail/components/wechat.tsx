@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react'
 import type { PostApiSupermeshChannelidAuthenticationResponse } from '@/client/apis/index.type'
-import type { ChatConnectionStatus } from '@/types/chat'
-import { Button, Modal, StateDot, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import {
@@ -11,11 +10,11 @@ import {
   postApiSupermeshChannelIdAuthentication,
   putApiSupermeshChannelIdConfiguration,
 } from '@/client/apis'
-import { WeChatIcon } from '@/client/components/icons'
 import { keys } from '@/client/config/query-keys'
 import { useTranslation } from '@/client/hooks/use-translation'
+import { DeleteConfirmation } from '@/client/pages/channel/detail/components/delete-confirmation'
 import { Environment } from '@/client/pages/channel/detail/components/environment'
-import { DetailHeader } from '@/client/pages/channel/detail/components/header'
+import { channelStatus, DetailHeader } from '@/client/pages/channel/detail/components/header'
 import { Section } from '@/client/pages/channel/detail/components/section'
 
 function WechatQrLogin({
@@ -218,51 +217,17 @@ export function WechatDetail(): ReactNode {
     })
   }
 
-  const connectionStatus: ChatConnectionStatus = channel?.connectionStatus ?? 'disconnected'
-  const statusMap = {
-    connected: { dot: 'done' as const, tone: 'success' as const, label: 'channelChatStatusConnected' as const },
-    connecting: { dot: 'ongoing' as const, tone: 'info' as const, label: 'channelChatStatusConnecting' as const },
-    error: { dot: 'error' as const, tone: 'danger' as const, label: 'channelChatStatusError' as const },
-    disconnected: { dot: 'idle' as const, tone: 'quiet' as const, label: 'channelChatStatusDisconnected' as const },
-  }[connectionStatus]
-
+  const status = channelStatus(channel)
   const botAccount = channel?.accounts.find(account => account.role === 'bot')?.name
 
   return (
     <>
       <DetailHeader
-        name={channel?.name ?? t('triggerWechat')}
-        icon={<WeChatIcon width={27} height={27} />}
-        actions={(
-          <div className="flex flex-wrap items-center gap-2.5">
-            <Tag tone="quiet">{t('channelWechatPrivateBadge')}</Tag>
-            <Tag tone={statusMap.tone}>
-              <span className="inline-flex items-center gap-1.5">
-                <StateDot state={statusMap.dot} size={statusMap.dot === 'ongoing' ? 12 : 7} />
-                <span>{t(statusMap.label)}</span>
-              </span>
-            </Tag>
-            {hasCredential && (
-              <>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="[--dsh-button-outline-color:var(--dsw-alias-state-error-primary)] text-(--dsw-alias-state-error-primary)!"
-                  disabled={busy}
-                  onClick={() => setConfirmingDelete(true)}
-                >
-                  {t('channelChatClearCredentials')}
-                </Button>
-                <Switch
-                  checked={Boolean(channel?.enabled)}
-                  disabled={busy}
-                  label={t('channelChatEnableSwitch')}
-                  onChange={handleToggleEnabled}
-                />
-              </>
-            )}
-          </div>
-        )}
+        kind="wechat"
+        channel={channel}
+        busy={busy}
+        onDelete={() => setConfirmingDelete(true)}
+        onToggle={handleToggleEnabled}
       />
 
       <p className="m-0 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-4 py-3 text-xs leading-5 text-(--dsw-alias-label-secondary)">
@@ -303,8 +268,8 @@ export function WechatDetail(): ReactNode {
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-3.5 py-2.5">
                 <div className="flex min-w-0 flex-col gap-0.5">
                   <span className="inline-flex flex-wrap items-center gap-2 text-xs font-medium text-(--dsw-alias-label-primary)">
-                    <StateDot state={statusMap.dot} size={statusMap.dot === 'ongoing' ? 12 : 8} />
-                    <span>{t(statusMap.label)}</span>
+                    <StateDot state={status.dot} size={status.dot === 'ongoing' ? 12 : 8} />
+                    <span>{t(status.label)}</span>
                     {botAccount && (
                       <span className="font-normal text-(--dsw-alias-label-secondary)">
                         {`· ${t('channelChatBotIdentity', { name: botAccount })}`}
@@ -361,30 +326,11 @@ export function WechatDetail(): ReactNode {
         <Environment description={t('channelWechatEnvironment')} />
       </div>
 
-      <Modal
+      <DeleteConfirmation
         open={confirmingDelete}
-        onClose={() => {
-          if (!clearMutation.isPending)
-            setConfirmingDelete(false)
-        }}
-        title={t('channelDeleteTitle')}
-        closeLabel={t('channelCancel')}
-        description={t('channelDeleteDescription')}
-        footer={(
-          <>
-            <Button variant="outline" disabled={clearMutation.isPending} onClick={() => setConfirmingDelete(false)}>
-              {t('channelCancel')}
-            </Button>
-            <Button
-              variant="outline"
-              className="[--dsh-button-outline-color:var(--dsw-alias-state-error-primary)] text-(--dsw-alias-state-error-primary)!"
-              disabled={clearMutation.isPending}
-              onClick={handleClearCredentials}
-            >
-              {t(clearMutation.isPending ? 'channelDeleting' : 'channelDeleteConfirm')}
-            </Button>
-          </>
-        )}
+        deleting={clearMutation.isPending}
+        onClose={() => setConfirmingDelete(false)}
+        onConfirm={handleClearCredentials}
       />
     </>
   )

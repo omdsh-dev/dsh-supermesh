@@ -563,6 +563,13 @@ var Channel = class extends Model {
 			}
 		});
 	}
+	async removeMeshBinding() {
+		await this.db.transaction().execute(async (trx) => {
+			await trx.updateTable("channel").set({ enabled: 0 }).where("id", "=", "ds-bot").execute();
+			await trx.deleteFrom("source_state").where("channelId", "=", "ds-bot").where("name", "=", "configuration").execute();
+			await trx.deleteFrom("channel_account").where("channelId", "=", "ds-bot").where("role", "=", "bot").execute();
+		});
+	}
 	async removeCredentials(id) {
 		await this.db.transaction().execute(async (trx) => {
 			await trx.updateTable("channel").set({ enabled: 0 }).where("id", "=", id).execute();
@@ -3046,17 +3053,13 @@ async function sendDirectNotice(rt, botId, text, signal, inboxId, revalidate) {
 	});
 }
 // src/channel/ds-bot/profile.ts
-const previousProfile = {
-	role: "Supermesh 任务协调",
-	instructions: "负责把私聊和群聊中的任务交给 Supermesh，协调多个智能体分工协作，在原会话里追问细节、汇报进度和结果。"
-};
 const meshProfile = {
-	role: "DSH工作区管理与GitHub/GitLab联动",
+	role: "Workspaces·GitHub/GitLab",
 	instructions: "受 DSH Superagent 启发，管理所有 DSH 工作区，打通 DS Bot、GitHub、GitLab 等渠道。查项目进度、跨工作区分派任务、跟进 Issue、PR 或 MR，通过 Supermesh 协调各工作区的智能体，在原会话或对应的讨论中追问细节、汇报进度和结果。"
 };
 function meshProfilePatch(bot) {
-	const role = !bot.role?.trim() || bot.role === previousProfile.role;
-	const instructions = !bot.instructions?.trim() || bot.instructions === previousProfile.instructions;
+	const role = !bot.role?.trim();
+	const instructions = !bot.instructions?.trim();
 	if (!role && !instructions) return;
 	return {
 		...role && { role: meshProfile.role },
@@ -3187,6 +3190,13 @@ async function createMeshBot(name = "Mesh") {
 		botId: bot.id,
 		botName: bot.name
 	};
+}
+async function deleteMeshBot(botId) {
+	const rt = host?.rt;
+	if (!rt || rt.readOnly() !== void 0 || typeof rt.deleteBot !== "function" || typeof rt.isMain !== "function") throw new ChannelError("mesh_bot_unavailable");
+	if (availableBot(rt, botId)?.id !== botId) throw new ChannelError("mesh_bot_changed");
+	if (rt.isMain(botId)) throw new ChannelError("mesh_bot_main");
+	await rt.deleteBot(botId);
 }
 function listDsBots() {
 	if (!host) return [];
@@ -8306,6 +8316,19 @@ const chat = defineService({
 		await accountLocks.get(id);
 		return (await channel.list(id))[0];
 	},
+	deleteMeshBot(botId) {
+		return channel.serialize(async () => {
+			ensureBooted();
+			const mesh = await channel.meshBot();
+			if (!mesh.dsBotAvailable) throw new ChannelError("mesh_bot_unavailable");
+			if (!mesh.hasCredential || mesh.appId !== botId) throw new ChannelError("mesh_bot_changed");
+			await deleteMeshBot(botId);
+			await instances.get("ds-bot").stop();
+			await accountLocks.get("ds-bot");
+			await db.channel.removeMeshBinding();
+			return (await channel.list("ds-bot"))[0];
+		});
+	},
 	async removeCredentials(id) {
 		ensureBooted();
 		if (!isChatChannelId(id)) throw new TypeError("channel_unsupported");
@@ -10922,7 +10945,7 @@ const devops = defineService({
 	save(kind, patch) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.saveConfig(kind, patch));
 		return channel.serialize(() => save(kind, patch)).then(async (view) => {
-			const { shell } = await import("./shell-CbZ7dU-F.js");
+			const { shell } = await import("./shell-Cx1lzJON.js");
 			await shell.refresh();
 			return view;
 		});
@@ -10930,7 +10953,7 @@ const devops = defineService({
 	removeCredentials(kind) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.removeCredentials(kind));
 		return channel.serialize(() => removeCredentials(kind)).then(async (view) => {
-			const { shell } = await import("./shell-CbZ7dU-F.js");
+			const { shell } = await import("./shell-Cx1lzJON.js");
 			await shell.refresh();
 			return view;
 		});
@@ -11364,6 +11387,32 @@ var channel__id__credential_delete_default = defineHandler(async (event) => {
 		throw new HTTPError({
 			status: unsupported ? 400 : 502,
 			message: unsupported ? "channel_unsupported" : "channel_credentials_delete_failed"
+		});
+	}
+});
+// src/server/routes/channel.ds-bot.role.[botId].delete.ts
+var channel_ds_bot_role__botId__delete_default = defineHandler(async (event) => {
+	const botId = getRouterParam(event, "botId");
+	if (!botId) throw new HTTPError({
+		status: 400,
+		message: "invalid_channel_config"
+	});
+	try {
+		return { channel: await chat.deleteMeshBot(botId) };
+	} catch (error) {
+		if (error instanceof ChannelError) {
+			if (error.code === "mesh_bot_changed" || error.code === "mesh_bot_main") throw new HTTPError({
+				status: 409,
+				message: error.code
+			});
+			if (error.code === "mesh_bot_unavailable") throw new HTTPError({
+				status: 503,
+				message: error.code
+			});
+		}
+		throw new HTTPError({
+			status: 502,
+			message: "mesh_bot_delete_failed"
 		});
 	}
 });
@@ -12979,6 +13028,7 @@ const server = defineWebServer((app) => {
 	app.get("/api/supermesh/channel", channel_get_default);
 	app.put("/api/supermesh/channel/:id/configuration", channel__id__configuration_put_default);
 	app.delete("/api/supermesh/channel/:id/credential", channel__id__credential_delete_default);
+	app.delete("/api/supermesh/channel/ds-bot/role/:botId", channel_ds_bot_role__botId__delete_default);
 	app.post("/api/supermesh/channel/:id/authentication", channel__id__authentication_post_default);
 	app.get("/api/supermesh/channel/:id/authentication/:authenticationId", channel__id__authentication__authenticationId__get_default);
 	app.get("/api/supermesh/chat/member", chat_member_get_default);

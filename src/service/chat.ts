@@ -76,7 +76,7 @@ import {
   resolveBoundAccount,
   resolveGroupPolicy,
 } from '@/channel/chat'
-import { createMeshBot, dsBotDriver } from '@/channel/ds-bot/driver'
+import { createMeshBot, deleteMeshBot, dsBotDriver } from '@/channel/ds-bot/driver'
 import { feishuDriver } from '@/channel/feishu'
 import { qqDriver, startQqQrBind } from '@/channel/qq'
 import { startWechatQrBind, wechatDriver } from '@/channel/wechat'
@@ -1646,6 +1646,22 @@ export const chat = defineService({
       await instance.reconcile().catch(() => undefined)
     await accountLocks.get(id)
     return (await channel.list(id))[0]!
+  },
+
+  deleteMeshBot(botId: string): Promise<ChannelView> {
+    return channel.serialize(async () => {
+      ensureBooted()
+      const mesh = await channel.meshBot()
+      if (!mesh.dsBotAvailable)
+        throw new ChannelError('mesh_bot_unavailable')
+      if (!mesh.hasCredential || mesh.appId !== botId)
+        throw new ChannelError('mesh_bot_changed')
+      await deleteMeshBot(botId)
+      await instances.get('ds-bot')!.stop()
+      await accountLocks.get('ds-bot')
+      await db.channel.removeMeshBinding()
+      return (await channel.list('ds-bot'))[0]!
+    })
   },
 
   async removeCredentials(id: ChatChannelId): Promise<ChannelView> {

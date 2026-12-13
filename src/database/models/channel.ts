@@ -25,6 +25,14 @@ export class Channel extends Model<DB, 'channel'> {
     })
   }
 
+  async removeMeshBinding(): Promise<void> {
+    await this.db.transaction().execute(async (trx) => {
+      await trx.updateTable('channel').set({ enabled: 0 }).where('id', '=', 'ds-bot').execute()
+      await trx.deleteFrom('source_state').where('channelId', '=', 'ds-bot').where('name', '=', 'configuration').execute()
+      await trx.deleteFrom('channel_account').where('channelId', '=', 'ds-bot').where('role', '=', 'bot').execute()
+    })
+  }
+
   async removeCredentials(id: string): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
       await trx.updateTable('channel').set({ enabled: 0 }).where('id', '=', id).execute()

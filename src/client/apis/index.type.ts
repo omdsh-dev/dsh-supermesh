@@ -331,6 +331,49 @@ export type DeleteApiSupermeshChannelidCredentialResponse = {
     connectionError?: undefined | null | string;
   };
 };
+export type DeleteApiSupermeshChannelDsBotRolebotIdResponse = {
+  channel: {
+    id: string;
+    kind: "ds-bot" | "feishu" | "qq" | "wechat" | "github" | "gitlab";
+    category: "chat" | "forge";
+    name: string;
+    host: null | string;
+    enabled: false | true;
+    createdAt: string;
+    configured: false | true;
+    supported: false | true;
+    hasCredential: false | true;
+    status: "online" | "offline" | "unsupported" | "unconfigured" | "disabled";
+    commitName: string;
+    commitEmail: string;
+    commitEmailSuggestion: string;
+    providerId: string;
+    lastDrop: null | { reason: string; actor: string; senderId?: undefined | string; at: string };
+    accounts: { id: string; channelId: string; role: "bot" | "admin"; name: string; avatar: null | string; status: "online" | "offline"; createdAt: string }[];
+    capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "qr_bind" | "streaming" | "private_only")[];
+    appId?: undefined | string;
+    dsBotAvailable?: undefined | false | true;
+    meshRooms?: undefined | { chatId: string; name: string }[];
+    chatConfig?:
+      | undefined
+      | {
+          groupListenMode: "all" | "allowlist";
+          groups: { chatId: string; name?: undefined | string; enabled?: undefined | false | true; directEnabled?: undefined | false | true; publicGroupChatEnabled?: undefined | false | true; passiveGroupEnabled?: undefined | false | true; passiveIntervalSeconds?: undefined | number; passiveMessageCount?: undefined | number; passiveTicketPolicy?: undefined | "require_approval" | "auto_create"; defaultProjectId?: undefined | string; observerCriteria?: undefined | { instructions?: undefined | string; focusTopics?: undefined | string[]; ignoreTopics?: undefined | string[] } }[];
+          access: { allowUsers: string[]; denyUsers: string[]; bindings?: undefined | { account: string; userIds: string[] }[] };
+          observer: { enabled: false | true; quietSeconds: number; forceMessageCount: number; forceWaitSeconds: number; cooldownSeconds: number; hourlyBudget: number; criteria: { instructions: string; focusTopics: string[]; ignoreTopics: string[] } };
+          chatPersona?: undefined | string;
+          updatedAt?: undefined | string;
+          directEnabled: false | true;
+          publicGroupChatEnabled: false | true;
+          passiveGroupEnabled: false | true;
+          passiveIntervalSeconds: number;
+          passiveMessageCount: number;
+          passiveTicketPolicy: "require_approval" | "auto_create";
+        };
+    connectionStatus?: undefined | "error" | "disconnected" | "connecting" | "connected";
+    connectionError?: undefined | null | string;
+  };
+};
 export type PostApiSupermeshChannelidAuthenticationResponse = { id: string; channelId: string; status: "pending" | "failed" | "succeeded"; output: string; verificationUri?: undefined | string; userCode?: undefined | string; qrCodeDataUrl?: undefined | string; qrUrl?: undefined | string; qrStatus?: undefined | "wait" | "scanned"; error?: undefined | string; account?: undefined | { login: string } };
 export type GetApiSupermeshChannelidAuthenticationauthenticationIdResponse = { id: string; channelId: string; status: "pending" | "failed" | "succeeded"; output: string; verificationUri?: undefined | string; userCode?: undefined | string; qrCodeDataUrl?: undefined | string; qrUrl?: undefined | string; qrStatus?: undefined | "wait" | "scanned"; error?: undefined | string; account?: undefined | { login: string } };
 export type GetApiSupermeshChatMemberResponse = { channelId: "ds-bot" | "feishu" | "qq" | "wechat"; members: { boundAccount?: undefined | string; senderId: string; senderName: string; scope: "group" | "direct"; chatId: string; chatTitle?: undefined | string; lastSeenAt: string; lastDroppedReason?: undefined | "user_denied" | "user_not_allowed" }[] };
@@ -893,6 +936,9 @@ export interface PutApiSupermeshChannelidConfigurationPath {
 }
 export interface DeleteApiSupermeshChannelidCredentialPath {
   id: string;
+}
+export interface DeleteApiSupermeshChannelDsBotRolebotIdPath {
+  botId: string;
 }
 export interface PostApiSupermeshChannelidAuthenticationPath {
   id: string;

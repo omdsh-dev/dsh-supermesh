@@ -289,6 +289,16 @@ export async function deleteApiSupermeshChannelIdCredential(paths: Types.DeleteA
   return response.json() as Promise<Types.DeleteApiSupermeshChannelidCredentialResponse>;
 }
 
+/** @method delete */
+export async function deleteApiSupermeshChannelDsBotRoleBotId(paths: Types.DeleteApiSupermeshChannelDsBotRolebotIdPath, config?: RequestInit) {
+  const response = await fetch(`/api/supermesh/channel/ds-bot/role/${paths.botId}`, {
+    method: "DELETE",
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.DeleteApiSupermeshChannelDsBotRolebotIdResponse>;
+}
+
 /** @method post */
 export async function postApiSupermeshChannelIdAuthentication(paths: Types.PostApiSupermeshChannelidAuthenticationPath, body: Types.PostApiSupermeshChannelidAuthenticationBody, config?: RequestInit) {
   const response = await fetch(`/api/supermesh/channel/${paths.id}/authentication`, {

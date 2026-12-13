@@ -33,6 +33,8 @@ export interface DsBotHost {
     resolveAgent: (sessionId: string) => Promise<Pick<Agent, 'session' | 'followup' | 'whenIdle'>>
     withSessionLease: <T>(sessionId: string, fn: () => Promise<T>) => Promise<T>
     findBot: (name: string) => DsBot | undefined
+    isMain: (id: string) => boolean
+    deleteBot: (id: string) => Promise<void>
     createBot: (options: { name: string, role: string, instructions: string, model: string, createdBy: string, effort: null, agentPreset: null }) => Promise<DsBot>
     updateBot: (id: string, patch: Pick<DsBot, 'role' | 'instructions'>, actorId: string, fromSessionId: string) => Promise<DsBot>
     dropCatalog: () => void

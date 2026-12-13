@@ -1,13 +1,13 @@
 import type { ReactNode } from 'react'
-import { Button, Input, Modal, SegmentedTabs, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input, Modal, SegmentedTabs } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useAsync, useTimeoutPoll } from '@reause/core'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState } from 'react'
 import { deleteApiSupermeshChannelIdCredential, getApiSupermeshChannel, getApiSupermeshChannelIdAuthenticationAuthenticationId, postApiSupermeshChannelIdAuthentication, putApiSupermeshChannelIdConfiguration } from '@/client/apis'
-import { GitHubIcon } from '@/client/components/icons'
 import { keys } from '@/client/config/query-keys'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { AdmissionNotice } from '@/client/pages/channel/detail/components/admission'
+import { DeleteConfirmation } from '@/client/pages/channel/detail/components/delete-confirmation'
 import { Environment } from '@/client/pages/channel/detail/components/environment'
 import { DetailHeader } from '@/client/pages/channel/detail/components/header'
 import { Section } from '@/client/pages/channel/detail/components/section'
@@ -235,15 +235,11 @@ export function GithubDetail(): ReactNode {
   return (
     <>
       <DetailHeader
-        name={channel?.name ?? 'GitHub'}
-        icon={<GitHubIcon width={27} height={27} />}
-        actions={hasCredential && (
-          <>
-            <Tag>{t('channelConfigured')}</Tag>
-            <Button size="sm" variant="outline" className="border-(--dsw-alias-state-error-primary) text-(--dsw-alias-state-error-primary)" disabled={busy} onClick={openDelete}>{t('channelDelete')}</Button>
-            <Button size="sm" variant="primary" disabled={busy} onClick={() => void save(true)}>{t(channel?.enabled ? 'channelDisable' : 'channelEnable')}</Button>
-          </>
-        )}
+        kind="github"
+        channel={channel}
+        busy={busy}
+        onDelete={openDelete}
+        onToggle={() => void save(true)}
       />
       <p className="m-0 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-4 py-3 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelGithubAvailability')}</p>
       <AdmissionNotice channel={channel} />
@@ -328,18 +324,11 @@ export function GithubDetail(): ReactNode {
           </>
         )}
       />
-      <Modal
+      <DeleteConfirmation
         open={deletion !== null}
+        deleting={deletion === 'deleting'}
         onClose={closeDelete}
-        title={t('channelDeleteTitle')}
-        closeLabel={t('channelCancel')}
-        description={t('channelDeleteDescription')}
-        footer={(
-          <>
-            <Button variant="outline" disabled={deletion === 'deleting'} onClick={closeDelete}>{t('channelCancel')}</Button>
-            <Button variant="primary" className="border-(--dsw-alias-state-error-primary) text-(--dsw-alias-state-error-primary)" disabled={deletion === 'deleting'} onClick={() => void deleteCredentials()}>{t(deletion === 'deleting' ? 'channelDeleting' : 'channelDeleteConfirm')}</Button>
-          </>
-        )}
+        onConfirm={() => void deleteCredentials()}
       />
     </>
   )

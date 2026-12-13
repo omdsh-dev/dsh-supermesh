@@ -122,6 +122,17 @@ export async function createMeshBot(name = 'Mesh'): Promise<{ botId: string, bot
   return { botId: bot.id, botName: bot.name }
 }
 
+export async function deleteMeshBot(botId: string): Promise<void> {
+  const rt = host?.rt
+  if (!rt || rt.readOnly() !== undefined || typeof rt.deleteBot !== 'function' || typeof rt.isMain !== 'function')
+    throw new ChannelError('mesh_bot_unavailable')
+  if (availableBot(rt, botId)?.id !== botId)
+    throw new ChannelError('mesh_bot_changed')
+  if (rt.isMain(botId))
+    throw new ChannelError('mesh_bot_main')
+  await rt.deleteBot(botId)
+}
+
 export function listDsBots(): { botId: string, botName: string }[] {
   if (!host)
     return []
