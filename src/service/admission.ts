@@ -1,7 +1,7 @@
 import type { Selectable } from 'kysely'
 import type { DB } from '@/database/types'
 import type { InferredMode, TriggerStrength } from '@/types/admission'
-import type { ChatActorRole, ChatScope } from '@/types/chat'
+import type { ChatActorRole, ChatChannelId, ChatScope } from '@/types/chat'
 import { latestTrigger, triggerStrengthOf } from '@/channel/_shared/admission'
 import { placeholderThread } from '@/channel/_shared/thread-id'
 import {
@@ -12,6 +12,7 @@ import {
   normalizeChatConfig,
 } from '@/channel/chat'
 import { db } from '@/database'
+import { channel } from '@/service/channel'
 import { chat } from '@/service/chat'
 import { courier } from '@/service/courier'
 import { setting } from '@/service/setting'
@@ -43,6 +44,15 @@ async function ownAccount(trigger: Selectable<DB['trigger']>): Promise<boolean> 
   return name !== '' && (await db.channelAccount.findByChannel(trigger.channelId)).some(account => account.role === 'bot' && account.name.toLowerCase() === name)
 }
 
+export async function chatAdministratorsFor(channelId: ChatChannelId, senderId?: string): Promise<string[]> {
+  if (channelId === 'ds-bot' && senderId) {
+    const { appId } = await channel.meshBot()
+    if (appId && senderId === `ds-bot:${appId}:user`)
+      return [senderId]
+  }
+  return setting.load().then(settings => settings.administrators).catch(() => [])
+}
+
 export async function resolveChatTriggerAuthority(
   trigger: Selectable<DB['trigger']>,
   thread?: Selectable<DB['thread']>,
@@ -50,10 +60,9 @@ export async function resolveChatTriggerAuthority(
   if (!isChatChannelId(trigger.channelId))
     return null
   const resolvedThread = thread ?? await db.thread.findById(trigger.threadId)
-  const [meta, config, settings] = await Promise.all([
+  const [meta, config] = await Promise.all([
     courier.state<{ senderId?: string, chatId?: string, scope?: ChatScope }>(trigger.channelId, 'trigger_meta', trigger.id),
-    chat.loadConfig(trigger.channelId).catch(() => normalizeChatConfig(null)),
-    setting.load().catch(() => ({ administrators: [] as string[] })),
+    chat.loadConfig(trigger.channelId).catch(() => trigger.channelId === 'ds-bot' ? null : normalizeChatConfig(null)),
   ])
   const extracted = resolvedThread
     ? extractChatScopeAndId(trigger.channelId, resolvedThread.refId)
@@ -70,7 +79,9 @@ export async function resolveChatTriggerAuthority(
       senderId,
     }
   }
-  const decision = checkUserAccess(config, senderId, settings.administrators)
+  if (!config)
+    return { role: 'member', canDispatch: false, scope, chatId, senderId }
+  const decision = checkUserAccess(config, senderId, await chatAdministratorsFor(trigger.channelId, meta?.senderId))
   return {
     role: decision.isAdmin ? 'admin' : 'member',
     canDispatch: decision.isAdmin,

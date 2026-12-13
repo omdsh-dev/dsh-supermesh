@@ -36,7 +36,7 @@ description: 读写 QQ 群聊与私聊消息、引用上下文、图片附件和
 当群聊开启被动监听且策略为 `require_approval`（默认）时：
 - 核实后无需跟进时保持静默，不要发噪声回复。
 - 识别出明确可跟进任务时，`create_ticket` 在获得人工批准前会拒绝直接建单；此时应调 `ask_user` 并附带 `approval` 元数据（`{ title, projectId, summary }`）。
-- 宿主会同时向原 QQ 会话和 Supermesh Web 待办队列推送建单确认：QQ 侧优先发送 Markdown + `InlineKeyboard`（「允许建单」/「忽略」按钮），若机器人未开通 Markdown/按钮模板权限则自动降级为纯文本提示，用户直接引用回复「允许」/「忽略」（或发送 `answer [<askId>]: 允许`）同样生效；收到批准答复后再调 `create_ticket`。
+- 宿主会同时向原 QQ 会话和 Supermesh Web 待办队列推送建单确认：QQ 侧优先发送 Markdown + `InlineKeyboard`（「允许建单」/「忽略」按钮），若机器人未开通 Markdown/按钮模板权限则自动降级为纯文本提示，用户可以引用回复「允许」/「忽略」，只有一个待确认事项时也可直接 @ 机器人回复；收到批准答复后再调 `create_ticket`。
 - 主编排（`main`）可根据群聊讨论与工单进展，自主调用 `get_chat_observer`（支持直接传 `threadId`）与 `update_chat_observer`（支持 `add*`/`remove*`/`replace*` 与必填 `reason`）查看评估历史并调优渠道全局或单群的关注主题、忽略闲聊主题及补充指令；安全凭据、黑白名单、审批策略与启用开关仅由人类在设置页管理。
 
 QQ 平台对单条入站消息或互动事件有被动回复窗口（群聊 5 分钟、私聊 30 分钟）和次数上限（最多 4 次安全配额），超窗或超次后宿主会自动复用最新可用窗口或降级为主动消息。因此回复应合并成简明完整的结论，避免拆成多条碎片消息刷屏。

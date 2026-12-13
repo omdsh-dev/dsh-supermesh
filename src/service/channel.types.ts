@@ -62,6 +62,7 @@ export interface ChannelView {
   capabilities?: ChatCapability[]
   appId?: string
   dsBotAvailable?: boolean
+  meshRooms?: { chatId: string, name: string }[]
   chatConfig?: ChatChannelConfig
   connectionStatus?: ChatConnectionStatus
   connectionError?: string | null

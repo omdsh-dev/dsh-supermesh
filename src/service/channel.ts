@@ -10,7 +10,7 @@ import {
   listDriverCapabilities,
   normalizeChatConfig,
 } from '@/channel/chat'
-import { isDsBotAvailable, listDsBots } from '@/channel/ds-bot/driver'
+import { isDsBotAvailable, listDsBots, listMeshRooms } from '@/channel/ds-bot/driver'
 import { db } from '@/database'
 import { server } from '@/server'
 import { chat } from '@/service/chat'
@@ -78,6 +78,7 @@ export const channel = defineService({
           capabilities: driver ? listDriverCapabilities(driver) : [],
           appId: credSummary.appId,
           ...(mesh ? { dsBotAvailable: mesh.dsBotAvailable } : {}),
+          ...(mesh?.dsBotAvailable && mesh.appId ? { meshRooms: listMeshRooms(mesh.appId) } : {}),
           chatConfig,
           connectionStatus: mesh && !enabled ? 'disconnected' : driverStatus.status,
           connectionError: mesh && !enabled ? null : driverStatus.lastError ?? null,

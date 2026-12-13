@@ -1,5 +1,21 @@
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { ChatInboundMessage } from '@/channel/chat/types'
+import { createHash } from 'node:crypto'
+
+// DS Bot 0.4.12 的「回复」只插入 Markdown 引文，不带原消息标识。
+export function dsBotQuoteKey(chatId: string, text: string) {
+  return `quote:${chatId}:${createHash('sha256').update(text.replace(/\r\n/g, '\n').trim()).digest('hex')}`
+}
+
+function quotedReply(chatId: string, text: string) {
+  const lines = text.split(/\r?\n/)
+  const end = lines.findIndex(line => !/^>(?: |$)/.test(line))
+  if (end <= 0 || lines[end]!.trim())
+    return
+  const quote = lines.slice(0, end).map(line => line.slice(2)).join('\n')
+  const body = lines.slice(end).join('\n').trim()
+  return { replyToMessageId: dsBotQuoteKey(chatId, quote), text: body.startsWith('>') ? '' : body }
+}
 
 interface Room {
   id: string
@@ -82,6 +98,51 @@ function addressedText(text: string, refs: unknown, members: readonly string[], 
     return { text: text.slice(prefixEnd).trim() || text, mentionedBot: true, mentionedOthers }
 }
 
+function localUserLine(record: unknown) {
+  if (!isRecord(record) || record.who !== 'User' || record.kind !== undefined || record.event !== undefined
+    || record.schedule || record.route !== undefined || !localOrigin(record)) {
+    return
+  }
+  const { seq, messageId, rpcId, text, time, mentionRefs } = record
+  if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 1 || typeof text !== 'string' || !text.trim()
+    || typeof time !== 'number' || !Number.isFinite(new Date(time).getTime())) {
+    return
+  }
+  const msg = typeof messageId === 'string' ? messageId.trim() : ''
+  const rpc = typeof rpcId === 'string' ? rpcId.trim() : ''
+  const keys = [msg && `msg:${msg}`, rpc && `rpc:${rpc}`].filter(Boolean)
+  return { seq, text, time, mentionRefs, msg, rpc, keys }
+}
+
+export function observeDsBotLine(botId: string, room: Room, record: object): ChatInboundMessage | undefined {
+  const line = localUserLine(record)
+  if (!line?.rpc || !room.members.includes(botId) || !Array.isArray(line.mentionRefs) || line.mentionRefs.length)
+    return
+  const { seq, text, time, msg, rpc, keys } = line
+  const chatId = `room:${botId}:${room.id}`
+  if (quotedReply(chatId, text) || room.isCancelled?.(msg, rpc) || !room.records.includes(record))
+    return
+  for (const row of room.records) {
+    if (!isRecord(row))
+      continue
+    if (row.event === 'supersede' && row.targetSeq === seq)
+      return
+    if (typeof row.seq === 'number' && row.seq < seq && (row.rpcId === rpc || (msg && row.messageId === msg)) && localUserLine(row))
+      return
+  }
+  return {
+    senderId: `ds-bot:${botId}:user`,
+    senderName: 'DS Bot 用户',
+    scope: 'group',
+    chatId,
+    chatTitle: room.name,
+    messageId: `${chatId}:${keys[0]}`,
+    createdAt: new Date(time).toISOString(),
+    text,
+    mentionedBot: false,
+  }
+}
+
 export function normalizeDsBotInbound(botId: string, turn: ReturnType<typeof dsBotTurn>, room?: Room): ChatInboundMessage[] | undefined {
   const actor = { senderId: `ds-bot:${botId}:user`, senderName: 'DS Bot 用户' }
   const messages: ChatInboundMessage[] = []
@@ -92,7 +153,7 @@ export function normalizeDsBotInbound(botId: string, turn: ReturnType<typeof dsB
         || source.form !== undefined || source.role !== undefined || source.roomId !== undefined || !text) {
         continue
       }
-      messages.push({ ...actor, scope: 'direct', chatId, messageId: `${chatId}:${id}`, text, mentionedBot: false, createdAt: new Date().toISOString() })
+      messages.push({ ...actor, scope: 'direct', chatId, messageId: `${chatId}:${id}`, text, ...quotedReply(chatId, text), mentionedBot: false, createdAt: new Date().toISOString() })
     }
     return messages.length ? messages : undefined
   }
@@ -122,29 +183,36 @@ export function normalizeDsBotInbound(botId: string, turn: ReturnType<typeof dsB
   const chatId = `room:${botId}:${room.id}`
   const superseded = new Set(room.records.flatMap(row => isRecord(row) && row.event === 'supersede' ? [row.targetSeq] : []))
   const admitted = new Set<string>()
-  for (const record of room.records) {
-    if (!isRecord(record) || record.who !== 'User' || record.kind !== undefined || record.event !== undefined
-      || record.schedule || record.route !== undefined || !localOrigin(record)) {
+  for (const row of room.records) {
+    const record = localUserLine(row)
+    if (!record || superseded.has(record.seq))
       continue
-    }
-    const { seq, messageId, rpcId, text, time } = record
-    if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 1 || superseded.has(seq) || typeof text !== 'string' || !text.trim())
-      continue
-    const msg = typeof messageId === 'string' ? messageId.trim() : ''
-    const rpc = typeof rpcId === 'string' ? rpcId.trim() : ''
-    const keys = [msg && `msg:${msg}`, rpc && `rpc:${rpc}`].filter(Boolean)
+    const { seq, msg, rpc, keys, text, time } = record
     if ((!sequences.has(seq) && !keys.some(key => identities.has(key)))
       || keys.some(key => admitted.has(key)) || room.isCancelled?.(msg, rpc)) {
       continue
     }
     const addressed = addressedText(text, record.mentionRefs, room.members, botId)
-    if (!addressed || typeof time !== 'number' || !Number.isFinite(new Date(time).getTime()))
+    const reply = quotedReply(chatId, addressed?.text ?? text)
+    if (!addressed && !reply)
       continue
+    if (reply && Array.isArray(record.mentionRefs)) {
+      const offset = text.lastIndexOf(reply.text)
+      for (const ref of record.mentionRefs) {
+        if (isRecord(ref) && ref.start === offset && typeof ref.end === 'number' && ref.botId === botId)
+          reply.text = text.slice(ref.end).trim()
+      }
+      if (record.mentionRefs.some(ref => isRecord(ref) && ref.botId !== botId && typeof ref.start === 'number' && ref.start >= offset))
+        continue
+    }
     for (const key of keys)
       admitted.add(key)
     messages.push({
       ...actor,
+      text,
+      mentionedBot: false,
       ...addressed,
+      ...reply,
       scope: 'group',
       chatId,
       chatTitle: room.name,

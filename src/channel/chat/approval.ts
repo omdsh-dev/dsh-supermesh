@@ -10,8 +10,8 @@ import { now } from '@/channel/_shared/primitives'
 import { checkUserAccess, extractChatScopeAndId, isApprovalAllowed, resolveBoundAccount, resolveGroupPolicy } from '@/channel/chat/config'
 import { isChatChannelId, listChatChannelIds } from '@/channel/chat/registry'
 import { db } from '@/database'
+import { chatAdministratorsFor } from '@/service/admission'
 import { inbox } from '@/service/inbox'
-import { setting } from '@/service/setting'
 
 const APPROVAL_KEY_PREFIX = 'approval:'
 const GRANT_KEY_PREFIX = 'approval_grant:'
@@ -382,7 +382,7 @@ export async function decideTicketApproval(input: DecideTicketApprovalInput): Pr
 
     if (input.origin === 'channel' && input.config) {
       const actorId = input.actorId ?? ''
-      const administrators = (await setting.load().catch(() => ({ administrators: [] as string[] }))).administrators
+      const administrators = await chatAdministratorsFor(summary.channelId, actorId)
       if (!isApprovalAllowed(input.config, actorId, administrators)) {
         const check = checkUserAccess(input.config, actorId, administrators)
         await db.sourceState.set(

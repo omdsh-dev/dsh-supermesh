@@ -225,6 +225,7 @@ export type GetApiSupermeshChannelResponse = {
   capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "qr_bind" | "streaming" | "private_only")[];
   appId?: undefined | string;
   dsBotAvailable?: undefined | false | true;
+  meshRooms?: undefined | { chatId: string; name: string }[];
   chatConfig?:
     | undefined
     | {
@@ -266,6 +267,7 @@ export type PutApiSupermeshChannelidConfigurationResponse = {
     capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "qr_bind" | "streaming" | "private_only")[];
     appId?: undefined | string;
     dsBotAvailable?: undefined | false | true;
+    meshRooms?: undefined | { chatId: string; name: string }[];
     chatConfig?:
       | undefined
       | {
@@ -308,6 +310,7 @@ export type DeleteApiSupermeshChannelidCredentialResponse = {
     capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "qr_bind" | "streaming" | "private_only")[];
     appId?: undefined | string;
     dsBotAvailable?: undefined | false | true;
+    meshRooms?: undefined | { chatId: string; name: string }[];
     chatConfig?:
       | undefined
       | {
@@ -349,7 +352,7 @@ export type GetApiSupermeshChatRoomResponse = {
     lastMessagePreview?: undefined | string;
     lastSenderName?: undefined | string;
     live: {
-      phase: "idle" | "buffered" | "evaluating" | "disabled" | "cooldown";
+      phase: "idle" | "buffered" | "disabled" | "evaluating" | "cooldown";
       evaluating?: undefined | { startedAt: string; messageCount: number; triggerReason: "count" | "interval" | "force_count" | "force_wait" | "manual" };
       bufferedCount: number;
       firstBufferedAt?: undefined | string;
@@ -408,7 +411,7 @@ export type GetApiSupermeshChatRoomchannelIdchatIdResponse = {
     lastMessagePreview?: undefined | string;
     lastSenderName?: undefined | string;
     live: {
-      phase: "idle" | "buffered" | "evaluating" | "disabled" | "cooldown";
+      phase: "idle" | "buffered" | "disabled" | "evaluating" | "cooldown";
       evaluating?: undefined | { startedAt: string; messageCount: number; triggerReason: "count" | "interval" | "force_count" | "force_wait" | "manual" };
       bufferedCount: number;
       firstBufferedAt?: undefined | string;
@@ -549,7 +552,7 @@ export type PatchApiSupermeshChatObserverCriteriaResponse = {
     live?:
       | undefined
       | {
-          phase: "idle" | "buffered" | "evaluating" | "disabled" | "cooldown";
+          phase: "idle" | "buffered" | "disabled" | "evaluating" | "cooldown";
           evaluating?: undefined | { startedAt: string; messageCount: number; triggerReason: "count" | "interval" | "force_count" | "force_wait" | "manual" };
           bufferedCount: number;
           firstBufferedAt?: undefined | string;
@@ -602,7 +605,7 @@ export type PatchApiSupermeshChatObserverCriteriaResponse = {
         live?:
           | undefined
           | {
-              phase: "idle" | "buffered" | "evaluating" | "disabled" | "cooldown";
+              phase: "idle" | "buffered" | "disabled" | "evaluating" | "cooldown";
               evaluating?: undefined | { startedAt: string; messageCount: number; triggerReason: "count" | "interval" | "force_count" | "force_wait" | "manual" };
               bufferedCount: number;
               firstBufferedAt?: undefined | string;

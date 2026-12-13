@@ -48,7 +48,6 @@ function deliveryPort(channel: GitLabChannel): DeliveryPort<Resource> {
       resource.validateNote(row, target)
       return `${resource.url(target)}#note_${identity(row.id)}`
     },
-    askPrompt: row => `${row.message}\n\n问题编号：${row.id}\n请回复：answer ${row.id}: 你的回答`,
     skipReasons: ['project_unavailable'],
   }
 }
@@ -83,7 +82,6 @@ function answerPort(channel: GitLabChannel): AnswerPort {
         return false
       return (await setting.load()).administrators.some(name => name.toLowerCase() === login.toLowerCase())
     },
-    parse: async body => resource.answers(body),
     scope: async thread => resource.source(resource.parse(thread.url!, await channel.site())),
   }
 }

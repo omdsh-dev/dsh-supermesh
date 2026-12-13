@@ -225,7 +225,7 @@ export class GitLabChannel implements ChannelAdapter {
           advance: (cursor, rows, startedAt) => this.advance(cursor, rows, startedAt),
           accept: async (row) => {
             resource.validateNote(row, threadTarget)
-            await courier.answers(this.ports.answer, thread, row)
+            await courier.answers(this.ports.answer, thread, row, context.environment, 'note')
             await courier.ingest(this.ports.ingest, thread, row, 'comment', context.baseline, 'note')
           },
           signal,

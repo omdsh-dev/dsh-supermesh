@@ -6,8 +6,9 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { isAgentLoopRequest, LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
 import { ChannelError } from '@/channel/_shared/error'
 import { now } from '@/channel/_shared/primitives'
-import { dsBotTurn, normalizeDsBotInbound, parseDsBotChatId } from './inbound'
+import { dsBotTurn, normalizeDsBotInbound, observeDsBotLine, parseDsBotChatId } from './inbound'
 import { sendDirectNotice } from './notice'
+import { meshProfile, missingMeshProfile } from './profile'
 import { relayStream } from './relay'
 
 const owner = 'dsh-supermesh'
@@ -29,6 +30,7 @@ interface Binding {
   hooks: ChatDriverHooks
   claimed: Map<string, Set<string>>
   pending: Map<string, PendingTurn>
+  unlisten?: () => boolean
 }
 
 let host: DsBotHost | undefined
@@ -37,10 +39,11 @@ let creating: Promise<DsBot> | undefined
 
 function supportsBridge(candidate: DsBotHost): boolean {
   const rt = candidate?.rt
-  return !!rt?.state?.bots && [
+  return !!rt?.state?.bots && !!rt.state.rooms && [
     candidate.resolveSessionContext,
     rt.readOnly,
     rt.createBot,
+    rt.updateBot,
     rt.findBot,
     rt.dropCatalog,
     rt.resolveWork,
@@ -56,6 +59,7 @@ function supportsBridge(candidate: DsBotHost): boolean {
     rt.groupOwners?.get,
     rt.roomWaiters?.get,
     rt.roomOf,
+    rt.onRoomLine,
     rt.sessionOfRoom,
     rt.deletingRooms?.has,
     rt.ledger?.records,
@@ -102,7 +106,7 @@ export async function createMeshBot(name = 'Mesh'): Promise<{ botId: string, bot
   if (!bot || creating) {
     if (!creating && rt.findBot(name))
       throw new ChannelError('bot_name_taken')
-    creating ??= creation.run(current, () => rt.createBot({ name, createdBy: owner, model: modelRef, effort: null, agentPreset: null }))
+    creating ??= creation.run(current, () => rt.createBot({ name, ...meshProfile, createdBy: owner, model: modelRef, effort: null, agentPreset: null }))
       .finally(() => { creating = undefined })
     try {
       bot = await creating
@@ -177,9 +181,57 @@ function cancelPending(link: Binding) {
     cancelTurn(link, sessionId)
 }
 
-function memberRoom(rt: DsBotHost['rt'], roomId: string, botId: string) {
+function localRoom(rt: DsBotHost['rt'], roomId: string, botId: string) {
   const room = rt.roomOf(roomId)
   if (room?.id !== roomId || rt.deletingRooms.has(roomId) || !room.members.includes(botId) || rt.roomHasImOrigin(roomId) || linkedToIm(rt, 'roomId', roomId))
+    return
+  return room
+}
+
+export function listMeshRooms(botId: string): { chatId: string, name: string }[] {
+  const rt = host?.rt
+  if (!rt || !availableBot(rt, botId))
+    return []
+  return Object.keys(rt.state.rooms).flatMap((roomId) => {
+    const room = localRoom(rt, roomId, botId)
+    return room ? [{ chatId: `room:${botId}:${roomId}`, name: room.name }] : []
+  })
+}
+
+function listenToRooms({ rt }: DsBotHost, link: Binding) {
+  const { botId, hooks } = link
+  const unlisten = rt.onRoomLine((room, line) => {
+    if (line.who !== 'User' || !room.members.includes(botId))
+      return
+    const book = `group-${room.id}`
+    const record = rt.ledger.record(book, line.seq)
+    if (!record)
+      return
+    void rt.ledger.written(book).then(async () => {
+      if (link.unlisten !== unlisten || !rt.ledger.isPersisted(book, record)
+        || !availableBot(rt, botId) || localRoom(rt, room.id, botId) !== room) {
+        return
+      }
+      const message = observeDsBotLine(botId, {
+        id: room.id,
+        name: room.name,
+        members: room.members,
+        records: rt.ledger.records(book),
+        isCancelled: (inboxId, rpcId) => rt.isRoomIdentityCancelled(room.id, { inboxId, rpcId }),
+      }, record)
+      if (message)
+        await hooks.onMessage({ ...message, text: rt.redactGroupVault(rt.sessionOfRoom(room), message.text) })
+    }).catch(() => {
+      if (link.unlisten === unlisten)
+        hooks.onStatusChange({ ...status(botId), lastError: '接收 DS Bot 群消息失败。' })
+    })
+  })
+  link.unlisten = unlisten
+}
+
+function memberRoom(rt: DsBotHost['rt'], roomId: string, botId: string) {
+  const room = localRoom(rt, roomId, botId)
+  if (!room)
     return
   const sessionId = room.sessions?.[botId]
   if (!sessionId || rt.taskOwners.has(sessionId))
@@ -364,6 +416,8 @@ export function registerDsBot(ctx: Context): void {
       mounted = undefined
       host = undefined
       if (binding) {
+        binding.unlisten?.()
+        binding.unlisten = undefined
         cancelPending(binding)
         binding.hooks.onStatusChange(status(binding.botId))
       }
@@ -372,14 +426,26 @@ export function registerDsBot(ctx: Context): void {
       id: owner,
       name: 'Supermesh',
       supportsPerBot: false,
-      mount(next) {
+      async mount(next) {
         if (!active || !supportsBridge(next))
           return
+        const { rt } = next
+        for (const id of Object.keys(rt.state.bots)) {
+          const bot = availableBot(rt, id)
+          const patch = bot && missingMeshProfile(bot)
+          if (patch) {
+            await rt.updateBot(id, patch, id, rt.chatOf(id))
+            if (!active)
+              return
+          }
+        }
         mounted = next
         host = next
         restoreCatalog = exposeMeshRoute(next)
-        if (binding)
+        if (binding) {
+          listenToRooms(next, binding)
           binding.hooks.onStatusChange({ ...status(binding.botId), lastConnectedAt: now() })
+        }
         return { dispose: unmount }
       },
     })
@@ -465,9 +531,13 @@ export const dsBotDriver: ChatDriver = {
     if (host && !availableBot(host.rt, appId))
       throw new ChannelError('not_found')
     const link: Binding = { botId: appId, hooks, claimed: new Map(), pending: new Map() }
+    if (host)
+      listenToRooms(host, link)
     binding = link
     const disconnect = () => {
       signal?.removeEventListener('abort', disconnect)
+      link.unlisten?.()
+      link.unlisten = undefined
       if (binding === link)
         binding = undefined
       cancelPending(link)

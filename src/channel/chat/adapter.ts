@@ -31,6 +31,7 @@ import type {
 } from '@/channel/chat/types'
 import type { ChatActorRole, ChatObserverRunRecord, ChatObserverTriggerReason, ChatObserverUrgency, ChatScope } from '@/types/chat'
 import { randomUUID } from 'node:crypto'
+import { questionReplyHint, resolveQuestionReply } from '@/channel/_shared/answers'
 import { ChannelError } from '@/channel/_shared/error'
 import { now } from '@/channel/_shared/primitives'
 import { recordThread } from '@/channel/_shared/thread'
@@ -75,8 +76,10 @@ import {
 import { formatLandedImageLines, landChatImages } from '@/channel/chat/media'
 import { formatObserverProposalCard, HourlyBudgetTracker } from '@/channel/chat/observer'
 import { hasDriverCapability } from '@/channel/chat/registry'
+import { dsBotQuoteKey } from '@/channel/ds-bot/inbound'
 import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
+import { chatAdministratorsFor } from '@/service/admission'
 import { courier } from '@/service/courier'
 import { inbox } from '@/service/inbox'
 import { setting } from '@/service/setting'
@@ -420,131 +423,62 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
   async function tryResolveAnswerOrApproval(
     message: ChatInboundMessage,
     threadId: string,
-    quotedIds: readonly string[],
+    quotedRef: StoredAskMessageRef | undefined,
     effectiveMentioned: boolean,
     config: Awaited<ReturnType<ChatChannelDeps['loadConfig']>> | undefined,
     canDispatch: boolean,
   ): Promise<ChatInboundOutcome | null> {
-    const parsed = parseApprovalTextReply(message.text)
-
-    const quotedRef = await lookupAskMessageRef(quotedIds)
-    if (quotedRef) {
-      const approval = await lookupTicketApproval(quotedRef.askId, driver.id)
-      if (approval) {
-        if (parsed?.decision) {
-          const decided = await decideTicketApproval({
-            askId: approval.askId,
-            decision: parsed.decision,
-            origin: 'channel',
-            channelId: driver.id,
-            actorId: message.senderId,
-            actorName: message.senderName,
-            config,
-            wakeAnswers: wakeAnswerMailboxes,
-          })
-          if (!decided.ok && decided.status === 'denied')
-            return { action: 'dropped', reason: decided.reason ?? 'user_not_allowed', askId: approval.askId, threadId: approval.threadId }
-          return {
-            action: parsed.decision === 'approve' ? 'approved' : 'rejected',
-            askId: approval.askId,
-            threadId: approval.threadId,
-            triggerId: approval.triggerId,
-          }
-        }
-      }
-      else if (canDispatch) {
-        const ask = await db.inbox.findById(quotedRef.askId)
-        if (ask && ask.status === 'pending' && ask.kind === 'ask' && ask.type === 'user') {
-          const answerText = parsed?.isExplicitAnswerCommand ? parsed.answerText : message.text.trim()
-          if (answerText) {
-            await db.inbox.answerByUser(ask.id, answerText, now())
-            await wakeAnswerMailboxes()
-            return { action: 'answered', askId: ask.id, threadId: ask.threadId ?? threadId }
-          }
-        }
-      }
+    const text = (message.replyText ?? message.text).trim()
+    if (!text || message.mentionedOthers)
+      return null
+    const parsed = parseApprovalTextReply(text)
+    if (!effectiveMentioned && !parsed?.isExplicitAnswerCommand)
+      return null
+    if (quotedRef && (quotedRef.threadId !== threadId || (parsed?.askId && parsed.askId !== quotedRef.askId)))
+      return { action: 'ignored', reason: 'wrong_thread', threadId }
+    let askId = quotedRef?.askId ?? parsed?.askId
+    let answer = parsed?.isExplicitAnswerCommand ? parsed.answerText : text
+    if (!askId) {
+      if (message.replyToMessageId || message.parentId || /(?:^|\s)\/[a-z][\w-]*(?:\s|$)/i.test(text) || text.startsWith('>'))
+        return null
+      const pending = (await db.inbox.listPendingAsk()).filter(ask => ask.threadId === threadId)
+      const reply = resolveQuestionReply(answer, pending)
+      if (!reply)
+        return null
+      askId = reply.ask.id
+      answer = reply.answer
     }
-
-    if (parsed?.askId) {
-      const approval = await lookupTicketApproval(parsed.askId, driver.id)
-      if (driver.id === 'ds-bot' && approval && approval.threadId !== threadId)
-        return { action: 'ignored', reason: 'wrong_thread', threadId }
-      if (approval && parsed.decision) {
-        const decided = await decideTicketApproval({
-          askId: approval.askId,
-          decision: parsed.decision,
-          origin: 'channel',
-          channelId: driver.id,
-          actorId: message.senderId,
-          actorName: message.senderName,
-          config,
-          wakeAnswers: wakeAnswerMailboxes,
-        })
-        if (!decided.ok && decided.status === 'denied')
-          return { action: 'dropped', reason: decided.reason ?? 'user_not_allowed', askId: approval.askId, threadId: approval.threadId }
-        return {
-          action: parsed.decision === 'approve' ? 'approved' : 'rejected',
-          askId: approval.askId,
-          threadId: approval.threadId,
-          triggerId: approval.triggerId,
-        }
-      }
-
-      if (canDispatch) {
-        const ask = await db.inbox.findById(parsed.askId)
-        if (ask && ask.status === 'pending' && ask.kind === 'ask' && ask.type === 'user') {
-          const askThread = ask.threadId ? await db.thread.findById(ask.threadId) : undefined
-          const askTrigger = ask.triggerId ? await db.trigger.findById(ask.triggerId) : undefined
-          if (driver.id === 'ds-bot' && (ask.threadId ?? askTrigger?.threadId) !== threadId)
-            return { action: 'ignored', reason: 'wrong_thread', threadId }
-          if ((askThread?.channelId === driver.id || askTrigger?.channelId === driver.id) && parsed.answerText) {
-            await db.inbox.answerByUser(ask.id, parsed.answerText, now())
-            await wakeAnswerMailboxes()
-            return { action: 'answered', askId: ask.id, threadId: ask.threadId ?? threadId }
-          }
-        }
-      }
+    const ask = await db.inbox.findById(askId)
+    if (!ask || ask.type !== 'user' || ask.kind !== 'ask' || ask.status !== 'pending')
+      return null
+    const target = ask.threadId ?? (ask.triggerId && (await db.trigger.findById(ask.triggerId))?.threadId)
+    if (target !== threadId)
+      return { action: 'ignored', reason: 'wrong_thread', threadId }
+    const approval = await lookupTicketApproval(askId, driver.id)
+    if (approval) {
+      const decision = !/[\r\n]/.test(answer) && parseApprovalTextReply(answer)?.decision
+      if (!decision || approval.threadId !== threadId)
+        return null
+      const decided = await decideTicketApproval({
+        askId,
+        decision,
+        origin: 'channel',
+        channelId: driver.id,
+        actorId: message.senderId,
+        actorName: message.senderName,
+        config,
+        wakeAnswers: wakeAnswerMailboxes,
+      })
+      if (!decided.ok)
+        return { action: 'dropped', reason: decided.reason ?? 'user_not_allowed', askId, threadId }
+      return { action: decision === 'approve' ? 'approved' : 'rejected', askId, threadId, triggerId: approval.triggerId }
     }
-
-    if (effectiveMentioned || parsed?.isExplicitAnswerCommand) {
-      const pendingAsks = (await db.inbox.listPendingAsk()).filter(ask => ask.threadId === threadId)
-      if (pendingAsks.length === 1) {
-        const onlyAsk = pendingAsks[0]!
-        const approval = await lookupTicketApproval(onlyAsk.id, driver.id)
-        if (approval) {
-          if (parsed?.decision) {
-            const decided = await decideTicketApproval({
-              askId: approval.askId,
-              decision: parsed.decision,
-              origin: 'channel',
-              channelId: driver.id,
-              actorId: message.senderId,
-              actorName: message.senderName,
-              config,
-              wakeAnswers: wakeAnswerMailboxes,
-            })
-            if (!decided.ok && decided.status === 'denied')
-              return { action: 'dropped', reason: decided.reason ?? 'user_not_allowed', askId: approval.askId, threadId: approval.threadId }
-            return {
-              action: parsed.decision === 'approve' ? 'approved' : 'rejected',
-              askId: approval.askId,
-              threadId: approval.threadId,
-              triggerId: approval.triggerId,
-            }
-          }
-        }
-        else if (canDispatch && (parsed?.isExplicitAnswerCommand || message.scope === 'direct')) {
-          const answerText = parsed?.isExplicitAnswerCommand ? parsed.answerText : message.text.trim()
-          if (answerText) {
-            await db.inbox.answerByUser(onlyAsk.id, answerText, now())
-            await wakeAnswerMailboxes()
-            return { action: 'answered', askId: onlyAsk.id, threadId }
-          }
-        }
-      }
-    }
-
-    return null
+    if (!canDispatch || quotedRef?.kind === 'approval')
+      return null
+    if (!await db.inbox.answerByUser(askId, answer, now()))
+      return { action: 'ignored', reason: 'already_answered', threadId }
+    await wakeAnswerMailboxes()
+    return { action: 'answered', askId, threadId }
   }
 
   async function resolveEffectiveProjectId(
@@ -1508,12 +1442,9 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       }
     }
     const config = isPrivateOnly ? undefined : await deps.loadConfig()
-    const administrators = isPrivateOnly
-      ? []
-      : (await setting.load().catch(() => ({ administrators: [] as string[] }))).administrators
     if (action.senderId && action.chatId) {
       const access: ChatAccessDecision = config
-        ? checkUserAccess(config, action.senderId, administrators)
+        ? checkUserAccess(config, action.senderId, await chatAdministratorsFor(driver.id, action.senderId))
         : { allowed: true, denied: false, isAdmin: true }
       const extracted = action.threadId ? extractChatScopeAndId(driver.id, action.threadId) : undefined
       await recordChatKnownMember(driver.id, {
@@ -1576,12 +1507,11 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     // 引用 bot 不单独算点名：同时在 @ 别人时，这条消息是在找别人。
     const quotedBotAddressed = !message.mentionedOthers
     const effectiveMentioned = message.scope === 'direct' || message.mentionedBot || (quotedBotAddressed && (quotedBot || Boolean(quotedAskRef)))
+    if (driver.id === 'ds-bot' && !effectiveMentioned && !resolveGroupPolicy(config, message.chatId).passiveGroupEnabled)
+      return { action: 'ignored', reason: 'passive_disabled' }
 
     const resolvedRef = defaultThreadRef(message)
     const threadId = `${driver.id}:${resolvedRef.refId}`
-    const administrators = isPrivateOnly
-      ? []
-      : (await setting.load().catch(() => ({ administrators: [] as string[] }))).administrators
     const access: ChatInboundAccessDecision = isPrivateOnly
       ? { allowed: true, denied: false, role: 'admin', canDispatch: true }
       : evaluateChatAccess(config, {
@@ -1589,7 +1519,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
           userId: message.senderId,
           scope: message.scope,
           chatId: message.chatId,
-          administrators,
+          administrators: await chatAdministratorsFor(driver.id, message.senderId),
         })
     const actorLabel = access.account || message.senderName || message.senderId
     const seenAt = normalizeIsoTimestamp(message.createdAt)
@@ -1613,7 +1543,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       return { action: 'dropped', reason, threadId }
     }
 
-    const answered = await tryResolveAnswerOrApproval(message, threadId, quotedIds, effectiveMentioned, isPrivateOnly ? undefined : config, access.canDispatch)
+    const answered = await tryResolveAnswerOrApproval(message, threadId, quotedAskRef, effectiveMentioned, isPrivateOnly ? undefined : config, access.canDispatch)
     if (answered) {
       if (message.text.trim()) {
         const answeredAt = normalizeIsoTimestamp(message.createdAt)
@@ -1978,23 +1908,21 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
 
         let outboundKind: ChatOutboundRequest['kind'] = 'notice'
         let text = current.message
-        const dsBotAnswer = driver.id === 'ds-bot' && current.kind === 'ask'
-          ? `${scope === 'group' ? '请在原群 @ 我并' : '请在此会话'}发送：answer [${current.id}]: `
-          : undefined
+        const reply = driver.id === 'ds-bot' && scope === 'group'
+          ? `请点击「回复」引用这条消息，或直接 @${activeHandle?.status?.().botName || statusState.botName || 'Mesh'} `
+          : driver.id === 'ds-bot' || driver.id === 'qq' ? '请点击「回复」引用这条消息' : hasDriverCapability(driver.capabilities, 'quote') ? '请引用这条消息' : '请直接'
         if (approval) {
           outboundKind = 'approval'
           const titleLine = approval.title ? `【建单确认】${approval.title}` : '【建单确认】检测到可跟进事项'
           const bodyLine = approval.summary || current.message
-          text = dsBotAnswer
-            ? `${titleLine}\n${bodyLine}\n\n${dsBotAnswer}同意\n如需取消，将「同意」改成「忽略」。`
-            : `${titleLine}\n${bodyLine}\n\n请点击按钮确认，或直接引用回复「同意」允许建单 / 回复「忽略」取消（也可发送：answer ${current.id}: 同意）。`
+          text = `${titleLine}\n${bodyLine}\n\n${reply}回复「同意」确认建单，或回复「忽略」取消。`
         }
         else if (current.kind === 'ask') {
           outboundKind = 'ask'
-          text = dsBotAnswer
-            ? `${current.message}\n\n${dsBotAnswer}你的回答`
-            : `${current.message}\n\n请直接引用回复本消息，或发送：answer ${current.id}: 你的回答`
+          text = `${current.message}\n\n${reply}回答即可。`
         }
+        if (current.kind === 'ask' && (await db.inbox.listPendingAsk()).some(ask => ask.threadId === thread.id && ask.id !== current.id))
+          text += questionReplyHint
 
         const request: ChatOutboundRequest = {
           inboxId: current.id,
@@ -2018,8 +1946,9 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
           ? await activeHandle.send(request, signal)
           : await driver.send(request, credentials, signal)
 
-        if (sent.remoteId)
-          await ownMessageIds.add(sent.remoteId)
+        const remoteIds = [sent.remoteId, ...sent.remoteIdAliases ?? []].filter(Boolean)
+        for (const id of remoteIds)
+          await ownMessageIds.add(id)
 
         const sentAt = now()
         const botName = statusState.botName || driver.name
@@ -2054,7 +1983,13 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
             triggerId: trigger.id,
             createdAt: now(),
           }
-          await db.sourceState.set(driver.id, `${ASK_MSG_PREFIX}${sent.remoteId}`, JSON.stringify(askRef), now())
+          for (const id of remoteIds)
+            await db.sourceState.set(driver.id, `${ASK_MSG_PREFIX}${id}`, JSON.stringify(askRef), now())
+          if (driver.id === 'ds-bot') {
+            const key = `${ASK_MSG_PREFIX}${dsBotQuoteKey(chatId, text)}`
+            const previous = await db.sourceState.find(driver.id, key)
+            await db.sourceState.set(driver.id, key, previous ? '{}' : JSON.stringify(askRef), now())
+          }
           if (approval)
             await attachApprovalRemoteMessage(driver.id, current.id, sent.remoteId)
         }

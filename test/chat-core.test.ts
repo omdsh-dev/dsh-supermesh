@@ -1634,6 +1634,8 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
       approval: expect.objectContaining({ askId: askCard.id, title: '修复导出超时' }),
     })
     expect(harness.sent[1]!.text).not.toContain('<!--')
+    expect(harness.sent[1]!.text).not.toContain(askCard.id)
+    expect(harness.sent[1]!.text).not.toContain('answer')
 
     const flushedAgain = await channel.flush()
     expect(flushedAgain.find(item => item.id === askCard.id)).toMatchObject({ ok: true, remoteId: `remote-feishu-${suffix}-2` })
@@ -2212,7 +2214,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
         senderId: 'u_qq_admin',
         senderName: '群主',
         mentionedBot: true,
-        text: `answer [${pendingAsk.id}]: 可以合并`,
+        text: '可以合并',
         createdAt: '2026-12-04T14:00:25.000Z',
       })
       expect(adminAnswer).toEqual({

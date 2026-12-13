@@ -1,5 +1,5 @@
 import type { Selectable } from 'kysely'
-import type { ChannelId, ChannelRow, CollectOutcome, DeliveryResult } from '@/channel/_shared/types'
+import type { ChannelId, ChannelIdentity, ChannelRow, CollectOutcome, DeliveryResult } from '@/channel/_shared/types'
 import type { DB } from '@/database/types'
 import type {
   AnswerPort,
@@ -19,6 +19,7 @@ import type {
 import { channelTriggerRejection, channelTriggerStrength } from '@/channel/_shared/admission'
 import { ChannelError, sanitizePlatformText } from '@/channel/_shared/error'
 import { digest, identity, now, timestamp } from '@/channel/_shared/primitives'
+import { repositoryAnswers, repositoryQuestion, repositoryReplies } from '@/channel/_shared/repository-answers'
 import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
 import { setting } from '@/service/setting'
@@ -195,31 +196,37 @@ export const courier = defineService({
     for (const target of targets.values())
       await db.inbox.enqueue({ id: `${id}:inbox:${target.key}`, type: target.type, origin: 'channel', kind: 'trigger', message: body, title: thread.title, projectId: target.projectId, ticketId: target.ticketId, triggerId: id, threadId: thread.id })
   },
-  async answers(port: AnswerPort, thread: ThreadRow, row: ChannelRow): Promise<void> {
-    if (!(await port.admin(row)))
+  async answers(port: AnswerPort, thread: ThreadRow, row: ChannelRow, environment: ChannelIdentity, sourceKind: string): Promise<void> {
+    if (thread.channelId !== port.channel || typeof row.body !== 'string')
       return
-    const body = typeof row.body === 'string' ? row.body : ''
-    const { answers: found, conflicts } = await port.parse(body, thread)
+    const replies = repositoryReplies(row.body, environment.login)
+    if (!replies.length || !(await port.admin(row)))
+      return
+    // 游标回退时不能拿原来有歧义的同一条评论，回答后来仅剩的问题。
+    const previous = await db.trigger.findById(`${thread.id}:${sourceKind}:${identity(row.id)}`)
+    if (previous?.text === row.body)
+      return
+    const at = timestamp(row.created_at ?? row.submitted_at)
     const scope = await port.scope(thread)
-    for (const [id, answer] of found) {
-      if (conflicts.has(id))
-        continue
-      const ask = await db.inbox.findById(id)
-      if (!ask || ask.kind !== 'ask' || ask.type !== 'user' || ask.status !== 'pending' || timestamp(row.created_at ?? row.submitted_at) < ask.createdAt)
+    const pending: InboxRow[] = []
+    for (const ask of await db.inbox.listPendingAsk()) {
+      if (ask.createdAt > at || (ask.threadId && ask.threadId !== thread.id))
         continue
       const trigger = ask.triggerId && await db.trigger.findById(ask.triggerId)
-      if (!trigger || trigger.threadId !== thread.id || (ask.threadId && ask.threadId !== thread.id))
+      if (!trigger || trigger.threadId !== thread.id)
         continue
-      const receipt = await courier.state<Receipt>(port.channel, scope, `comment:${id}`)
-      if (!receipt)
+      const receipt = await courier.state<Receipt>(port.channel, scope, `comment:${ask.id}`)
+      if (receipt?.providerId !== environment.providerId)
         continue
       if (ask.ticketId) {
         const ticket = await db.ticket.findById(ask.ticketId)
         if (!ticket || ['done', 'completed', 'cancelled'].includes(ticket.status))
           continue
       }
-      await db.inbox.answerByUser(id, answer, now())
+      pending.push(ask)
     }
+    for (const [id, answer] of repositoryAnswers(replies, pending))
+      await db.inbox.answerByUser(id, answer, now())
   },
   async publish<Resource>(port: DeliveryPort<Resource>, inboxId: string, signal?: AbortSignal): Promise<DeliveryResult> {
     const destination = async (row: InboxRow): Promise<{ thread: ThreadRow, target: Resource, project: { id: string } }> => {
@@ -255,10 +262,11 @@ export const courier = defineService({
         const { thread, target, project } = await destination(row)
         const environment = await port.probe(project.id, signal)
         const scope = port.scope(target)
-        const marker = `<!-- supermesh:${row.id} -->`
+        const legacyMarker = `<!-- supermesh:${row.id} -->`
+        let marker = row.kind === 'ask' ? `<!-- supermesh:${digest(row.id)} -->` : legacyMarker
         const receipt = await courier.state<Receipt>(port.channel, scope, `comment:${row.id}`)
         if (receipt) {
-          if (receipt.providerId !== environment.providerId || receipt.marker !== marker)
+          if (receipt.providerId !== environment.providerId || (receipt.marker !== marker && receipt.marker !== legacyMarker))
             throw new ChannelError('managed_comment_mismatch')
           if (row.kind === 'notice')
             await db.inbox.markDone(row.id, now())
@@ -277,10 +285,12 @@ export const courier = defineService({
           }
         }
         const comments = await port.comments(target, signal)
-        const existing = comments.filter(comment => port.authorId(comment) === environment.providerId && port.body(comment).includes(marker))
+        const existing = comments.filter(comment => port.authorId(comment) === environment.providerId && (port.body(comment).includes(marker) || port.body(comment).includes(legacyMarker)))
         if (existing.length > 1)
           throw new ChannelError('ambiguous_delivery')
         let remote = existing[0]
+        if (remote && port.body(remote).includes(legacyMarker))
+          marker = legacyMarker
         if (!remote) {
           if (row.status === 'stalled' || row.deliveryError === 'publishing') {
             await db.inbox.markStalled(row.id, 'transport_unknown')
@@ -292,7 +302,7 @@ export const courier = defineService({
           await destination(current)
           await db.inbox.recordDeliveryFailure(row.id, 'publishing', now())
           posting = true
-          const body = row.kind === 'ask' ? port.askPrompt(row) : row.message
+          const body = row.kind === 'ask' ? repositoryQuestion(row.message, environment.login) : row.message
           remote = await port.post(target, `${body}\n\n${marker}`, signal)
         }
         if (port.authorId(remote) !== environment.providerId || !port.body(remote).includes(marker))

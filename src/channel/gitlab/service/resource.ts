@@ -1,6 +1,5 @@
 import type { ChannelItem, ChannelRow } from '@/channel/_shared/types'
 import type { Resource } from '@/channel/gitlab/service/resource.types'
-import { answerLines } from '@/channel/_shared/answers'
 import { identity, number, record, text, timestamp } from '@/channel/_shared/primitives'
 import { GitLabError, gitlabSite } from '@/channel/gitlab/runner'
 import { hosts } from '@/channel/gitlab/service/hosts'
@@ -93,26 +92,6 @@ export const resource = defineService({
     if (kind === 'comment')
       resource.validateNote(row, target)
     return { id: identity(row.id), kind, actor: text(record(row.author).username), body: typeof row.body === 'string' ? row.body : typeof row.description === 'string' ? row.description : typeof row.state === 'string' ? row.state : '', url: kind === 'comment' ? `${resource.url(target)}#note_${identity(row.id)}` : text(row.web_url), createdAt: timestamp(row.created_at), updatedAt: timestamp(row.updated_at ?? row.created_at) }
-  },
-  answers(body: string): { answers: Map<string, string>, conflicts: Set<string> } {
-    const answers = new Map<string, string>()
-    const conflicts = new Set<string>()
-    for (const line of answerLines(body)) {
-      if (!/^answer[ \t]/i.test(line))
-        continue
-      const content = line.slice(7).trim()
-      const separator = content.indexOf(': ')
-      if (separator < 1)
-        continue
-      const id = content.slice(0, separator).trim()
-      const answer = content.slice(separator + 2).trim()
-      if (!answer || /\s/.test(id))
-        continue
-      if (answers.has(id) && answers.get(id) !== answer)
-        conflicts.add(id)
-      answers.set(id, answer)
-    }
-    return { answers, conflicts }
   },
 })
 

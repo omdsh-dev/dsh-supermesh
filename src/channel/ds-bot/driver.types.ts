@@ -5,6 +5,8 @@ import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 export interface DsBot {
   id: string
   name: string
+  role?: string
+  instructions?: string
   createdBy?: string | null
   private?: boolean
   model?: string
@@ -26,12 +28,13 @@ interface ImConnection {
 export interface DsBotHost {
   resolveSessionContext: (sessionId: string) => { botId: string | null, roomId: string | null }
   rt: {
-    state: { bots: Record<string, DsBot>, im?: { connections: Record<string, ImConnection> } }
+    state: { bots: Record<string, DsBot>, rooms: Record<string, Room>, im?: { connections: Record<string, ImConnection> } }
     ctx: Pick<Context, 'sessions'>
     resolveAgent: (sessionId: string) => Promise<Pick<Agent, 'session'>>
     withSessionLease: <T>(sessionId: string, fn: () => Promise<T>) => Promise<T>
     findBot: (name: string) => DsBot | undefined
-    createBot: (options: { name: string, model: string, createdBy: string, effort: null, agentPreset: null }) => Promise<DsBot>
+    createBot: (options: { name: string, role: string, instructions: string, model: string, createdBy: string, effort: null, agentPreset: null }) => Promise<DsBot>
+    updateBot: (id: string, patch: Pick<DsBot, 'role' | 'instructions'>, actorId: string, fromSessionId: string) => Promise<DsBot>
     dropCatalog: () => void
     resolveWork: (id: string) => { work: {
       id: string
@@ -62,6 +65,7 @@ export interface DsBotHost {
     groupOwners: ReadonlyMap<string, { botId: string, roomId: string }>
     roomWaiters: ReadonlyMap<string, { sessionId: string, botId: string, roomId: string }>
     roomOf: (roomId: string) => Room | undefined
+    onRoomLine: (listener: (room: Room, line: { seq: number, who?: string }) => void) => () => boolean
     sessionOfRoom: (room: Room) => string
     deletingRooms: ReadonlySet<string>
     ledger: {
@@ -87,7 +91,7 @@ declare module '@deepseek-ai/cordis' {
         id: string
         name: string
         supportsPerBot: false
-        mount: (host: DsBotHost) => { dispose: () => void } | undefined
+        mount: (host: DsBotHost) => Promise<{ dispose: () => void } | undefined>
       }) => () => boolean
     }
   }
