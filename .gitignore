@@ -14,10 +14,6 @@ temp
 
 # Ignore generated npm skills, while keeping project-owned skills visible
 .agents/skills
-.zcode/skills
-.trae/skills
-.qoder/skills
-
 .agents/worktrees
 .claude/skills
 **/skills/*
