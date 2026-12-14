@@ -3,7 +3,7 @@
 先 `read_mailbox` 看为什么被拉起，再调 `list_ticket` 核对真实进度。
 开场通知读完就 `inbox_kill`。
 
-缺票就按项目和来源话题 `create_ticket`，不必上问。明确的前置依赖用 `link_dependency_ticket` 持久记录。
+缺票就按项目和来源话题 `create_ticket`，不必上问。将明确要求解决的目标项目 Issue 编号全部传入 `issueRefs`，不要混入其他项目的编号或 PR/MR。核对返回的关联集合和错误，已有票漏挂报主编排补齐。明确的前置依赖用 `link_dependency_ticket` 持久记录。
 
 两张票只是有关、谁都不等谁，用 `link_ticket` 记关联。
 分不清就不要建依赖，以免阻塞派工。

@@ -8,6 +8,19 @@ export class TicketThread {
     this.db = db
   }
 
+  async issueState(thread: Selectable<DB['thread']>): Promise<'open' | 'closed' | null> {
+    if (thread.kind !== 'issue')
+      return null
+    const [snapshot, event] = await Promise.all([
+      this.db.selectFrom('source_state').select(['value', 'updatedAt']).where('channelId', '=', thread.channelId).where('name', '=', `issue-state:${thread.id}`).executeTakeFirst(),
+      this.db.selectFrom('trigger').select(['kind', 'at']).where('threadId', '=', thread.id).where('kind', 'in', ['open', 'close']).orderBy('at', 'desc').orderBy('id', 'desc').executeTakeFirst(),
+    ])
+    if (event && (!snapshot || Date.parse(event.at) > Date.parse(snapshot.updatedAt)))
+      return event.kind === 'open' ? 'open' : 'closed'
+    const state: unknown = snapshot && JSON.parse(snapshot.value)
+    return state === 'open' || state === 'closed' ? state : null
+  }
+
   async listByTicket(ticketId: string): Promise<Selectable<DB['ticket_thread']>[]> {
     return this.db
       .selectFrom('ticket_thread')

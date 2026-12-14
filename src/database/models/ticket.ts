@@ -4,6 +4,9 @@ import { sql } from 'kysely'
 import { Model } from 'kysely-model'
 import { storedRole } from '@/database/inbox-roles'
 import { Inbox } from '@/database/models/inbox'
+import { Project } from '@/database/models/project'
+import { SourceState } from '@/database/models/source-state'
+import { Thread } from '@/database/models/thread'
 import { TicketThread } from '@/database/models/ticket-thread'
 import { formatChannelName } from '@/utils/display'
 
@@ -153,7 +156,7 @@ export class Ticket extends Model<DB, 'ticket'> {
    * 写 prUrl 与建订阅在同一笔事务里，不留「只挂上订阅、归属没落」的中间态。
    */
   async claimPullRequest(ticketId: string, threadId: string, prUrl: string, at: string): Promise<PullRequestClaim> {
-    return this.db.transaction().execute(async (trx) => {
+    const claim = async (trx: Kysely<DB>): Promise<PullRequestClaim> => {
       const ticket = await trx.selectFrom('ticket').selectAll().where('id', '=', ticketId).executeTakeFirst()
       if (!ticket || CLOSED_STATUS.includes(ticket.status))
         return { ok: false, reason: 'closed' }
@@ -172,7 +175,8 @@ export class Ticket extends Model<DB, 'ticket'> {
       if (!ticket.prUrl)
         await trx.updateTable('ticket').set({ prUrl }).where('id', '=', ticketId).execute()
       return { ok: true }
-    })
+    }
+    return this.db.isTransaction ? claim(this.db) : this.db.transaction().execute(claim)
   }
 
   async setPaused(id: string, paused: boolean, updatedAt: string): Promise<void> {
@@ -440,53 +444,65 @@ export class Ticket extends Model<DB, 'ticket'> {
     return query.orderBy('ticket.createdAt').orderBy('ticket.id').execute()
   }
 
+  async withThreads<T>(write: (models: { project: Project, ticket: Ticket, thread: Thread, links: TicketThread, inbox: Inbox, state: SourceState }) => Promise<T>): Promise<T> {
+    const operation = creation.then(() => this.db.transaction().execute(trx => write({
+      project: new Project(trx),
+      ticket: new Ticket(trx),
+      thread: new Thread(trx),
+      links: new TicketThread(trx),
+      inbox: new Inbox(trx),
+      state: new SourceState(trx),
+    })))
+    creation = operation.catch(() => undefined)
+    return operation
+  }
+
   async createWithThreads(projectId: string, title: string, threadIds: string[], description?: string): Promise<Selectable<DB['ticket']>> {
     if (!threadIds.length)
       throw new Error('至少需要一条来源话题')
-    const operation = creation.then(() => this.db.transaction().execute(async (trx) => {
-      const project = await trx.selectFrom('project').selectAll().where('id', '=', projectId).executeTakeFirst()
-      if (!project)
-        throw new Error('项目不存在')
-      const ids = [...new Set(threadIds)]
-      const threads = await trx.selectFrom('thread').selectAll().where('id', 'in', ids).execute()
-      if (threads.length !== ids.length)
-        throw new Error('来源话题不存在')
+    if (!this.db.isTransaction)
+      return this.withThreads(({ ticket }) => ticket.createWithThreads(projectId, title, threadIds, description))
+    const trx = this.db
+    const project = await trx.selectFrom('project').selectAll().where('id', '=', projectId).executeTakeFirst()
+    if (!project)
+      throw new Error('项目不存在')
+    const ids = [...new Set(threadIds)]
+    const threads = await trx.selectFrom('thread').selectAll().where('id', 'in', ids).execute()
+    if (threads.length !== ids.length)
+      throw new Error('来源话题不存在')
       // 去重限同一项目内的活票：同一话题在同一项目里重复建票是噪音，
       // 但跨项目共用同一话题是正常协调（flow.md：一条话题可以同时被两个项目的票跟着）。
       // 终态的票不占话题：人叫停的是那张票，做完的也是那张票 ——
       // 那里的新活（调研结论获批后开工实施就是这样）本来就该另开一张票。
-      const duplicate = await trx
-        .selectFrom('ticket_thread')
-        .innerJoin('ticket', 'ticket.id', 'ticket_thread.ticketId')
-        .select(['ticket_thread.ticketId', 'ticket.status'])
-        .where('ticket_thread.threadId', 'in', ids)
-        .where('ticket.projectId', '=', projectId)
-        .where('ticket.status', 'not in', [...CLOSED_STATUS])
-        .executeTakeFirst()
-      if (duplicate)
-        throw new Error(`来源话题已关联工单：${duplicate.ticketId}（${duplicate.status}）`)
-      const now = new Date().toISOString()
-      const previous = await trx.selectFrom('ticket').select('id').execute()
-      const highest = previous.reduce((max, row) => {
-        const match = /^T-(\d+)$/.exec(row.id)
-        return match ? Math.max(max, Number(match[1])) : max
-      }, 0)
-      let sequence = highest
-      let id = `T-${String(sequence + 1).padStart(3, '0')}`
-      while (await trx.selectFrom('ticket').select('id').where('id', '=', id).executeTakeFirst()) {
-        sequence++
-        id = `T-${String(sequence + 1).padStart(3, '0')}`
-      }
-      const row: Insertable<DB['ticket']> = { id, projectId, channelId: threads.find(row => row.id === ids[0])!.channelId, title, description: description ?? null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, prepareError: null }
-      await trx.insertInto('ticket').values(row).execute()
-      // 建票即确定归属：话题若还停在 pending，投递给项目编排时就绕过了主编排的 claim，
-      // 界面会一直显示"未分诊"。这里补上归属，与 flow.md 的 triage=claimed 对齐。
-      await trx.updateTable('thread').set({ projectId, triage: 'claimed', triagedAt: now }).where('id', 'in', ids).where('triage', '=', 'pending').execute()
-      for (const [index, threadId] of ids.entries()) await trx.insertInto('ticket_thread').values({ ticketId: id, threadId, createdAt: new Date(Date.parse(now) + index).toISOString() }).execute()
-      return (await new Ticket(trx).findById(id))!
-    }))
-    creation = operation.catch(() => undefined)
-    return operation
+    const duplicate = await trx
+      .selectFrom('ticket_thread')
+      .innerJoin('ticket', 'ticket.id', 'ticket_thread.ticketId')
+      .select(['ticket_thread.ticketId', 'ticket.status'])
+      .where('ticket_thread.threadId', 'in', ids)
+      .where('ticket.projectId', '=', projectId)
+      .where('ticket.status', 'not in', [...CLOSED_STATUS])
+      .executeTakeFirst()
+    if (duplicate)
+      throw new Error(`来源话题已关联工单：${duplicate.ticketId}（${duplicate.status}）`)
+    const now = new Date().toISOString()
+    const previous = await trx.selectFrom('ticket').select('id').execute()
+    const highest = previous.reduce((max, row) => {
+      const match = /^T-(\d+)$/.exec(row.id)
+      return match ? Math.max(max, Number(match[1])) : max
+    }, 0)
+    let sequence = highest
+    let id = `T-${String(sequence + 1).padStart(3, '0')}`
+    while (await trx.selectFrom('ticket').select('id').where('id', '=', id).executeTakeFirst()) {
+      sequence++
+      id = `T-${String(sequence + 1).padStart(3, '0')}`
+    }
+    const row: Insertable<DB['ticket']> = { id, projectId, channelId: threads.find(row => row.id === ids[0])!.channelId, title, description: description ?? null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, prepareError: null }
+    await trx.insertInto('ticket').values(row).execute()
+    // 建票即确定归属：话题若还停在 pending，投递给项目编排时就绕过了主编排的 claim，
+    // 界面会一直显示"未分诊"。这里补上归属，与 flow.md 的 triage=claimed 对齐。
+    await trx.updateTable('thread').set({ projectId, triage: 'claimed', triagedAt: now }).where('id', 'in', ids).where('triage', '=', 'pending').execute()
+    for (const [index, threadId] of ids.entries()) await trx.insertInto('ticket_thread').values({ ticketId: id, threadId, createdAt: new Date(Date.parse(now) + index).toISOString() }).execute()
+    return (await new Ticket(trx).findById(id))!
   }
 
   async requireOpen(id: string, projectId?: string): Promise<Selectable<DB['ticket']>> {

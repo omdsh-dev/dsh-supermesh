@@ -1,9 +1,11 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { issueRefs, issueWarning } from '@/ai/_shared/tools/issue-refs'
 import { requireMeshProject } from '@/ai/_shared/tools/mesh'
 import { resolveSources, shortJson } from '@/ai/_shared/tools/rows'
 import { db } from '@/database'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
+import { ticketIssues } from '@/service/ticket-issues'
 
 export const list_ticket = defineTool({
   name: 'list_ticket',
@@ -50,13 +52,14 @@ export const create_ticket = defineTool({
       required: true,
       description: '触发这张票的话题，至少一条。最早那条是「触发来源」。',
     },
+    issueRefs,
     description: {
       type: 'string',
       description: '需求正文，没有就省略。',
     },
   },
   output: {
-    schema: { type: 'string', description: '新票的 id 和状态。' },
+    schema: { type: 'string', description: '新票 id、状态和 Issue 关联明细；校验失败只返回明细，不建票。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -81,9 +84,11 @@ export const create_ticket = defineTool({
     if (!project.enabled)
       throw new Error('项目未启用')
     await requireMeshProject(threadIds, projectId)
-    const ticket = await db.ticket.createWithThreads(projectId, args.title, threadIds, args.description)
+    const ticket = await ticketIssues.create({ projectId, title: args.title, threadIds, description: args.description, issueRefs: args.issueRefs })
+    if (!('id' in ticket))
+      return shortJson(refs, ticket)
     await db.supervisorTicket.link(identity.supervisorId, ticket.id, new Date().toISOString())
-    return JSON.stringify({ id: ticket.id, status: ticket.status })
+    return shortJson(refs, { ...ticket, warning: issueWarning(ticket.issueRefs, args.title, args.description) })
   },
 })
 
