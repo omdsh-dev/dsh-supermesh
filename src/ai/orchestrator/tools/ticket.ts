@@ -1,5 +1,6 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { requireMeshProject, requireMeshSource } from '@/ai/_shared/tools/mesh'
+import { resolveSources, shortJson } from '@/ai/_shared/tools/rows'
 import { ticketAllowed, ticketAuthorizationRequired } from '@/channel/_shared/admission'
 import {
   consumeTicketApprovalGrant,
@@ -10,6 +11,7 @@ import {
 import { db } from '@/database'
 import { isConfiguredAdministrator, latestTriggerStrength, registerMissingThreads } from '@/service/admission'
 import { chat } from '@/service/chat'
+import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
 import { ticketReceipt } from '@/service/ticket-receipt'
@@ -58,11 +60,15 @@ export const create_ticket = defineTool({
     if (identity.role !== 'orchestrator')
       throw new Error('仅主编排可调用')
 
+    const refs = await references.load(identity)
+    const { projectId, threadIds, triggerId } = resolveSources(refs, args)
     const settings = await setting.load()
-    const admission = await latestTriggerStrength(args.threadIds, args.triggerId)
+    const admission = await latestTriggerStrength(threadIds, triggerId)
     const trigger = admission ? await db.trigger.findById(admission.triggerId) : undefined
-    requireMeshSource(args.threadIds, trigger?.threadId)
-    await requireMeshProject(args.threadIds, args.projectId)
+    if (triggerId !== undefined && (!trigger || trigger.id !== triggerId || !threadIds.includes(trigger.threadId)))
+      throw new Error('触发不存在或不属于指定来源话题')
+    requireMeshSource(threadIds, trigger?.threadId)
+    await requireMeshProject(threadIds, projectId)
     const needsAuthorization = Boolean(admission) && ticketAuthorizationRequired(admission!.strength, settings.inferred)
     const authorized = needsAuthorization && args.authorizedBy !== undefined
       ? await isConfiguredAdministrator(args.authorizedBy)
@@ -70,51 +76,52 @@ export const create_ticket = defineTool({
     if (needsAuthorization && args.authorizedBy !== undefined && !authorized)
       throw new Error(`authorizedBy "${args.authorizedBy}" 不是设置里配置的管理员，不能作为开工授权。请让人在 issue 上 @ bot 一次，或先把该人加入管理员名单。`)
     if (admission) {
+      const source = refs.short('tr', admission.triggerId)
       const thread = trigger
         ? await db.thread.findById(trigger.threadId)
-        : (args.threadIds[0] ? await db.thread.findById(args.threadIds[0]) : undefined)
+        : (threadIds[0] ? await db.thread.findById(threadIds[0]) : undefined)
 
       if (thread?.kind === 'chat' && isChatChannelId(thread.channelId)) {
         if (Boolean(trigger?.mentioned) && admission.strength !== 'self') {
           if (admission.strength !== 'explicit') {
-            throw new Error(`触发 ${admission.triggerId} 的发送者不是管理员，没有建单与派活权限：只能正常聊天或礼貌婉拒，不得建票，也不要发起建单审批卡片。如需干活，请提示由管理员亲自 @ 发起。`)
+            throw new Error(`触发 ${source} 的发送者不是管理员，没有建单与派活权限：只能正常聊天或礼貌婉拒，不得建票，也不要发起建单审批卡片。如需干活，请提示由管理员亲自 @ 发起。`)
           }
         }
         else if (admission.strength !== 'self') {
           const policy = await resolveEffectiveTicketPolicy(thread.channelId, thread.id, id => chat.loadConfig(id))
           if (policy === 'require_approval') {
             const granted = await hasTicketApprovalGrant(thread.channelId, {
-              projectId: args.projectId,
+              projectId,
               triggerId: admission.triggerId,
               threadId: thread.id,
-              threadIds: args.threadIds,
+              threadIds,
             })
             if (!granted) {
-              throw new Error(`触发 ${admission.triggerId} 来自群聊被动监听（inferred），当前建单策略为 require_approval，未经人工确认不能直接建票。请先调用 ask_user（带上 triggerId: "${admission.triggerId}" 与 approval: { title, projectId, summary }）发起建单确认，待收到批准回复后再调用 create_ticket。`)
+              throw new Error(`触发 ${source} 来自群聊被动监听（inferred），当前建单策略为 require_approval，未经人工确认不能直接建票。请先调用 ask_user（带上 triggerId: "${source}" 与 approval: { title, projectId, summary }）发起建单确认，待收到批准回复后再调用 create_ticket。`)
             }
           }
         }
-        await registerMissingThreads(args.threadIds, settings.inferred)
-        const created = await db.ticket.createWithThreads(args.projectId, args.title, args.threadIds, args.description)
+        await registerMissingThreads(threadIds, settings.inferred)
+        const created = await db.ticket.createWithThreads(projectId, args.title, threadIds, args.description)
         await consumeTicketApprovalGrant(thread.channelId, {
-          projectId: args.projectId,
+          projectId,
           triggerId: admission.triggerId,
           threadId: thread.id,
-          threadIds: args.threadIds,
+          threadIds,
         })
         if (thread.channelId === 'ds-bot') {
           const receiptQueued = await ticketReceipt.created(created.id, admission.triggerId)
-          return JSON.stringify({ ...created, receiptQueued })
+          return shortJson(refs, { ...created, receiptQueued })
         }
-        return JSON.stringify(created)
+        return shortJson(refs, created)
       }
 
       if (!ticketAllowed(admission.strength, settings.inferred, authorized))
-        throw new Error(`触发 ${admission.triggerId} 没有 @ bot，只是 inferred 候选，当前 inferred 模式不是 auto：只能做分诊记录，不能建票。要开工请让人 @ bot 一次，或由管理员在会话里明确要求开工并传入 authorizedBy；也可以在设置里把 inferred 改成 auto。你自己开的 issue 强度是 self，不走这条限制。`)
+        throw new Error(`触发 ${source} 没有 @ bot，只是 inferred 候选，当前 inferred 模式不是 auto：只能做分诊记录，不能建票。要开工请让人 @ bot 一次，或由管理员在会话里明确要求开工并传入 authorizedBy；也可以在设置里把 inferred 改成 auto。你自己开的 issue 强度是 self，不走这条限制。`)
     }
 
-    await registerMissingThreads(args.threadIds, settings.inferred)
-    return JSON.stringify(await db.ticket.createWithThreads(args.projectId, args.title, args.threadIds, args.description))
+    await registerMissingThreads(threadIds, settings.inferred)
+    return shortJson(refs, await db.ticket.createWithThreads(projectId, args.title, threadIds, args.description))
   },
 })
 
@@ -146,6 +153,8 @@ export const list_ticket = defineTool({
       throw new Error('当前会话没有 Supermesh 身份')
     if (identity.role !== 'orchestrator')
       throw new Error('仅主编排可调用')
-    return JSON.stringify(await db.ticket.listFiltered(args))
+    const refs = await references.load(identity)
+    const projectId = args.projectId && refs.resolve('p', args.projectId)
+    return shortJson(refs, await db.ticket.listFiltered({ ...args, projectId }))
   },
 })

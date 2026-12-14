@@ -7,6 +7,7 @@ import { evaluateChatAccess, extractChatScopeAndId, isApprovalAllowed } from '@/
 import { isChatChannelId, isPrivateChatChannel, listCollaborativeChatChannelIds } from '@/channel/chat/registry'
 import { formatWorkerSourceLines } from '@/service/worker.prompt'
 import { formatDeliveryTarget } from '@/utils/display'
+import { ShortIds } from '@/utils/short-ids'
 
 const root = resolve('.temp')
 const previousHome = process.env.DSH_HOME
@@ -56,7 +57,11 @@ describe('dS Bot 协作渠道', () => {
     expect(evaluateChatAccess({ ...config, access: { allowUsers: [userId], denyUsers: [userId] } }, direct)).toMatchObject({ allowed: false, denied: true, canDispatch: false })
     expect(evaluateChatAccess(config, { ...direct, channelId: 'feishu' })).toMatchObject({ allowed: false, canDispatch: false })
     expect(extractChatScopeAndId('ds-bot', 'ds-bot:c2c:dm:bot-one')).toEqual({ scope: 'direct', chatId: 'dm:bot-one' })
-    expect(formatWorkerSourceLines({ threadId: 'ds-bot:group:room:bot:team' })[0]).toBe('DS Bot群聊 room:bot:team')
+    const refs = new ShortIds()
+    const [title, source] = formatWorkerSourceLines([{ threadId: 'ds-bot:group:room:bot:team' }], refs)
+    expect(title).toBe('DS Bot群聊')
+    expect(source).toMatch(/^th:[a-f0-9]{8}$/)
+    expect(refs.resolve('th', source!)).toBe('ds-bot:group:room:bot:team')
     expect(formatDeliveryTarget({ channelId: 'ds-bot', kind: 'chat', refId: 'c2c:dm:bot-one' })).toBe('DS Bot 私聊 c2c:dm:bot-one')
   })
 

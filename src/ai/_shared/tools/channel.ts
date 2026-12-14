@@ -1,16 +1,17 @@
 import type { ThreadRow } from '@/channel/_shared/types'
 import type { ChatReadMode, ChatReadOptions } from '@/channel/chat'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { channelContext, channelMessages, channelThread, channelTrigger } from '@/ai/_shared/tools/channel.output'
 import {
   assertRoleCanReadThread,
+  channelResource,
   filterTicketThreadsForRole,
-  isThreadId,
   isThreadSubscribedForTrigger,
-  isTriggerId,
   markThread,
   replyKey,
   requireObserved,
 } from '@/ai/_shared/tools/channel.utils'
+import { shortJson } from '@/ai/_shared/tools/rows'
 import { addressedToBot } from '@/channel/_shared/admission'
 import { extractChatScopeAndId, isChatChannelId, isGroupListened, resolveGroupPolicy } from '@/channel/chat'
 import { meshRoomContext } from '@/channel/ds-bot/room'
@@ -18,6 +19,7 @@ import { github } from '@/channel/github/channel'
 import { gitlab } from '@/channel/gitlab/channel'
 import { db } from '@/database'
 import { chat } from '@/service/chat'
+import { references } from '@/service/references'
 import { session } from '@/service/session'
 
 type ReadChannelView = 'messages' | 'meta' | 'message' | 'parent' | 'root' | 'around'
@@ -38,10 +40,6 @@ function buildChatReadOptions(args: { includeDismissed?: boolean, pattern?: stri
     ...(args.pattern !== undefined ? { pattern: args.pattern } : {}),
     ...(args.latest !== undefined ? { latest: args.latest } : {}),
   }
-}
-
-function channelThread(thread: ThreadRow) {
-  return thread.id.startsWith('ds-bot:group:') ? { ...thread, title: null, projectId: null } : thread
 }
 
 export async function readChatContext(thread: ThreadRow, identity: { role: string, projectId?: string }) {
@@ -69,7 +67,7 @@ export const read_channel = defineTool({
     resource: {
       type: 'string',
       required: true,
-      description: '资源路径：thread/<threadId>（或裸 <threadId>，默认直出消息）、trigger/<triggerId>（或裸 <triggerId>，默认读触发元信息）、ticket/<ticketId>，或 GitHub/GitLab URL 与简写（github/...、github:...、gitlab/...、gitlab:...）。',
+      description: '话题 th:…（默认消息）、触发 tr:…（默认元信息），也可用完整 ID 或加 thread/、trigger/ 前缀；ticket/<工单号>；GitHub/GitLab URL 或 github/...、github:...、gitlab/...、gitlab:...。',
     },
     view: {
       type: 'string',
@@ -111,7 +109,8 @@ export const read_channel = defineTool({
     if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 100)
       throw new Error('offset 必须非负，limit 必须在 1–100')
 
-    const resource = args.resource.trim()
+    const refs = await references.load(identity)
+    const { triggerId, threadId, ticketId, resource } = await channelResource(refs, args.resource)
     const view = args.view as ReadChannelView | undefined
     const chatReadOptions = buildChatReadOptions(args)
     const links = identity.role === 'worker' && identity.ticketId
@@ -119,14 +118,8 @@ export const read_channel = defineTool({
       : []
     const allowedThreads = new Set(links.map(link => link.threadId))
 
-    const resolvedTriggerId = resource.startsWith('trigger/')
-      ? resource.slice('trigger/'.length).trim()
-      : await isTriggerId(resource)
-        ? resource
-        : null
-
-    if (resolvedTriggerId !== null) {
-      const trigger = await db.trigger.findById(resolvedTriggerId)
+    if (triggerId !== undefined) {
+      const trigger = await db.trigger.findById(triggerId)
       if (!trigger)
         throw new Error('触发不存在')
       const thread = await db.thread.findById(trigger.threadId)
@@ -134,13 +127,12 @@ export const read_channel = defineTool({
         throw new Error('触发来源不存在')
       assertRoleCanReadThread(identity.role, thread, allowedThreads)
       await markThread(exec, thread.id)
-      const metadata = thread.id.startsWith('ds-bot:group:') ? { ...trigger, text: undefined } : trigger
 
       const targetView = view ?? 'meta'
       if (targetView === 'meta') {
         assertNoChatOnlyOptions(args, 'trigger/<id> 的 meta 视图')
-        const items = [metadata].slice(offset, offset + limit)
-        const chatContext = items.length ? await readChatContext(thread, identity) : undefined
+        const items = [channelTrigger(refs, trigger, thread)].slice(offset, offset + limit)
+        const chatContext = items.length ? channelContext(refs, await readChatContext(thread, identity)) : undefined
         return JSON.stringify({ items, chatContext, next_offset: null, next_resource: null })
       }
 
@@ -150,7 +142,7 @@ export const read_channel = defineTool({
           throw new Error(`聊天渠道 ${thread.channelId} 不可用`)
         const mode: ChatReadMode = targetView === 'messages' ? 'thread' : targetView
         const result = await chatChannel.readTrigger(trigger.id, mode, offset, limit, exec.signal, chatReadOptions)
-        return JSON.stringify({ trigger: metadata, thread: channelThread(thread), ...result })
+        return JSON.stringify(channelMessages(refs, result, thread, trigger))
       }
 
       if ((thread.channelId === 'github' || thread.channelId === 'gitlab') && thread.url) {
@@ -160,20 +152,14 @@ export const read_channel = defineTool({
         const adapter = thread.channelId === 'gitlab' ? gitlab : github
         const normalized = await adapter.normalize(thread.url)
         const result = await adapter.read(normalized, offset, limit, exec.signal)
-        return JSON.stringify({ trigger, thread, ...result })
+        return JSON.stringify({ trigger: channelTrigger(refs, trigger, thread), thread: channelThread(refs, thread), ...result })
       }
 
       throw new Error(`当前触发不支持 view=${targetView}`)
     }
 
-    const resolvedThreadId = resource.startsWith('thread/')
-      ? resource.slice('thread/'.length).trim()
-      : await isThreadId(resource)
-        ? resource
-        : null
-
-    if (resolvedThreadId !== null) {
-      const thread = await db.thread.findById(resolvedThreadId)
+    if (threadId !== undefined) {
+      const thread = await db.thread.findById(threadId)
       if (!thread)
         throw new Error('话题不存在')
       assertRoleCanReadThread(identity.role, thread, allowedThreads)
@@ -185,11 +171,12 @@ export const read_channel = defineTool({
 
       if (targetView === 'meta' || thread.kind === 'ci') {
         assertNoChatOnlyOptions(args, thread.kind === 'ci' ? 'CI 话题' : 'thread/<id> 的 meta 视图')
-        const items = [channelThread(thread)].slice(offset, offset + limit)
-        const nextResource = thread.kind === 'issue' || thread.kind === 'pull' ? thread.url : null
+        const metadata = channelThread(refs, thread)
+        const items = [metadata].slice(offset, offset + limit)
+        const nextResource = thread.kind === 'issue' || thread.kind === 'pull' ? metadata.url : null
         if (thread.kind === 'ci' && targetView === 'messages')
-          return JSON.stringify({ thread, items, next_offset: null, next_resource: null })
-        const chatContext = items.length ? await readChatContext(thread, identity) : undefined
+          return JSON.stringify({ thread: metadata, items, next_offset: null, next_resource: null })
+        const chatContext = items.length ? channelContext(refs, await readChatContext(thread, identity)) : undefined
         return JSON.stringify({ items, chatContext, next_offset: null, next_resource: nextResource })
       }
 
@@ -198,7 +185,7 @@ export const read_channel = defineTool({
         if (!chatChannel)
           throw new Error(`聊天渠道 ${thread.channelId} 不可用`)
         const result = await chatChannel.readThread(thread.id, offset, limit, exec.signal, chatReadOptions)
-        return JSON.stringify({ thread: channelThread(thread), ...result })
+        return JSON.stringify(channelMessages(refs, result, thread))
       }
 
       if ((thread.channelId === 'github' || thread.channelId === 'gitlab') && thread.url) {
@@ -206,19 +193,19 @@ export const read_channel = defineTool({
         const adapter = thread.channelId === 'gitlab' ? gitlab : github
         const normalized = await adapter.normalize(thread.url)
         const result = await adapter.read(normalized, offset, limit, exec.signal)
-        return JSON.stringify({ thread, ...result })
+        return JSON.stringify({ thread: channelThread(refs, thread), ...result })
       }
 
-      const items = [thread].slice(offset, offset + limit)
-      return JSON.stringify({ thread, items, next_offset: null, next_resource: null })
+      const metadata = channelThread(refs, thread)
+      const items = [metadata].slice(offset, offset + limit)
+      return JSON.stringify({ thread: metadata, items, next_offset: null, next_resource: null })
     }
 
-    if (resource.startsWith('ticket/')) {
+    if (ticketId !== undefined) {
       if (view !== undefined && view !== 'meta')
         throw new Error('读取 ticket/<id> 不支持该 view，请省略或传 meta；读取正文请跟进返回的 thread/<id>')
       assertNoChatOnlyOptions(args, 'ticket/<id>')
 
-      const ticketId = resource.slice('ticket/'.length).trim()
       const ticket = await db.ticket.findById(ticketId)
       if (!ticket)
         throw new Error('工单不存在')
@@ -234,9 +221,12 @@ export const read_channel = defineTool({
       for (const link of accessibleLinks)
         await markThread(exec, link.threadId)
 
-      const items = [ticket, ...accessibleLinks.map(link => ({ resource: `thread/${link.threadId}` }))]
+      const items = [
+        ticket,
+        ...accessibleLinks.map(link => ({ resource: `thread/${refs.short('th', link.threadId)}` })),
+      ]
       const page = items.slice(offset, offset + limit)
-      return JSON.stringify({
+      return shortJson(refs, {
         items: page,
         next_offset: offset + page.length < items.length ? offset + page.length : null,
         next_resource: null,
@@ -281,7 +271,7 @@ export const reply_channel = defineTool({
     triggerId: {
       type: 'string',
       required: true,
-      description: '要回复的那条触发 id；回复发到这条触发所在的渠道地址。',
+      description: '目标触发的 tr:… 或完整 ID；回复发到该触发所在的渠道地址。',
     },
     text: {
       type: 'string',
@@ -300,7 +290,8 @@ export const reply_channel = defineTool({
     if (identity.role !== 'orchestrator' && identity.role !== 'manager')
       throw new Error('仅主编排或项目编排可调用')
 
-    const trigger = await db.trigger.findById(args.triggerId)
+    const refs = await references.load(identity)
+    const trigger = await db.trigger.findById(refs.resolve('tr', args.triggerId))
     if (!trigger)
       throw new Error('触发不存在')
     const thread = await db.thread.findById(trigger.threadId)
@@ -343,6 +334,6 @@ export const reply_channel = defineTool({
     if (thread.kind === 'chat' && isChatChannelId(thread.channelId))
       void chat.getChannel(thread.channelId)?.publish(row.id).catch(() => undefined)
 
-    return JSON.stringify({ id: row.id, status: 'queued' })
+    return JSON.stringify({ id: refs.short('i', row.id), status: 'queued' })
   },
 })

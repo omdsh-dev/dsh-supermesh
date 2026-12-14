@@ -264,7 +264,7 @@ export class Inbox extends Model<DB, 'inbox'> {
     return [...own, ...failed].map(inboxRow).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.seq - b.seq)
   }
 
-  owns(row: InboxRow, scope: InboxScope): boolean {
+  owns(row: Pick<InboxRow, 'type' | 'kind' | 'status' | 'projectId' | 'supervisorId'>, scope: InboxScope): boolean {
     if (!['orchestrator', 'manager', 'supervisor'].includes(scope.type))
       return false
     const scoped = scope.type === 'manager' ? row.projectId === scope.projectId : scope.type === 'supervisor' ? row.supervisorId === scope.supervisorId : true

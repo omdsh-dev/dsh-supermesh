@@ -19,50 +19,54 @@ async function runCase(name: string): Promise<string> {
   const directory = await mkdtemp(join(temporaryRoot, 'supermesh-runtime-'))
   if (!resolve(directory).startsWith(`${temporaryRoot}\\`) && !resolve(directory).startsWith(`${temporaryRoot}/`))
     throw new Error(`Refusing cleanup outside owned .temp directory: ${directory}`)
-  try {
-    return await new Promise<string>((resolve, reject) => {
-      const child = spawn(executable, [fixture, name], {
-        cwd: directory,
-        env: {
-          ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/KEY|PASSWORD|SECRET|TOKEN/i.test(key) && !key.toUpperCase().startsWith('GIT_') && key.toUpperCase() !== 'PATH')),
-          PATH: [process.env.SUPERMESH_TEST_GLAB_DIR, ...(process.env.PATH ?? '').split(delimiter).filter(path => !/[\\/]\.supermesh[\\/]cli[\\/]bin[\\/]?$/i.test(path) && !/[\\/]worker-bin[\\/]?$/i.test(path))].filter(Boolean).join(delimiter),
-          ELECTRON_RUN_AS_NODE: '1',
-          DSH_INSTALL_DIR: installation,
-          DSH_HOME: join(directory, 'home'),
-          HOME: join(directory, 'home'),
-          USERPROFILE: join(directory, 'home'),
-          XDG_CONFIG_HOME: join(directory, 'home', '.config'),
-          GH_CONFIG_DIR: join(directory, 'home', 'ambient-gh'),
-          GLAB_CONFIG_DIR: join(directory, 'home', 'ambient-glab'),
-          GH_TOKEN: '',
-          GITHUB_TOKEN: '',
-          GH_ENTERPRISE_TOKEN: '',
-          GITHUB_ENTERPRISE_TOKEN: '',
-          GITLAB_TOKEN: '',
-          GLAB_TOKEN: '',
-          GIT_CONFIG_GLOBAL: join(directory, 'home', 'ambient-gitconfig'),
-          GIT_CONFIG_NOSYSTEM: '1',
-          SUPERMESH_TEST_CWD: directory,
-        },
-        windowsHide: true,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: 60000,
-      })
-      let output = ''
-      child.stdout.setEncoding('utf8').on('data', (data: string) => {
-        output += data
-      })
-      child.stderr.setEncoding('utf8').on('data', (data: string) => {
-        output += data
-      })
-      child.on('error', reject)
-      child.on('close', (code, signal) => {
-        if (code !== 0)
-          reject(new Error(`Real runtime case ${name} failed (exit=${code}, signal=${signal}):\n${output}`))
-        else
-          resolve(output)
-      })
+  const run = (scenario: string) => new Promise<string>((resolve, reject) => {
+    const child = spawn(executable, [fixture, scenario], {
+      cwd: directory,
+      env: {
+        ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/KEY|PASSWORD|SECRET|TOKEN/i.test(key) && !key.toUpperCase().startsWith('GIT_') && key.toUpperCase() !== 'PATH')),
+        PATH: [process.env.SUPERMESH_TEST_GLAB_DIR, ...(process.env.PATH ?? '').split(delimiter).filter(path => !/[\\/]\.supermesh[\\/]cli[\\/]bin[\\/]?$/i.test(path) && !/[\\/]worker-bin[\\/]?$/i.test(path))].filter(Boolean).join(delimiter),
+        ELECTRON_RUN_AS_NODE: '1',
+        DSH_INSTALL_DIR: installation,
+        DSH_HOME: join(directory, 'home'),
+        HOME: join(directory, 'home'),
+        USERPROFILE: join(directory, 'home'),
+        XDG_CONFIG_HOME: join(directory, 'home', '.config'),
+        GH_CONFIG_DIR: join(directory, 'home', 'ambient-gh'),
+        GLAB_CONFIG_DIR: join(directory, 'home', 'ambient-glab'),
+        GH_TOKEN: '',
+        GITHUB_TOKEN: '',
+        GH_ENTERPRISE_TOKEN: '',
+        GITHUB_ENTERPRISE_TOKEN: '',
+        GITLAB_TOKEN: '',
+        GLAB_TOKEN: '',
+        GIT_CONFIG_GLOBAL: join(directory, 'home', 'ambient-gitconfig'),
+        GIT_CONFIG_NOSYSTEM: '1',
+        SUPERMESH_TEST_CWD: directory,
+      },
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 60000,
     })
+    let output = ''
+    child.stdout.setEncoding('utf8').on('data', (data: string) => {
+      output += data
+    })
+    child.stderr.setEncoding('utf8').on('data', (data: string) => {
+      output += data
+    })
+    child.on('error', reject)
+    child.on('close', (code, signal) => {
+      if (code !== 0)
+        reject(new Error(`Real runtime case ${scenario} failed (exit=${code}, signal=${signal}):\n${output}`))
+      else
+        resolve(output)
+    })
+  })
+  try {
+    const output = await run(name)
+    if (name === 'shortReferences')
+      expect(await run('restoredReferences')).toContain('SUPERMESH_RUNTIME_PASS restoredReferences DSH=')
+    return output
   }
   finally {
     await rm(directory, { recursive: true, force: true })
@@ -77,6 +81,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['workspace', 'non-worker sessions share and persist one official workspace and reuse role bindings'],
     ['createMail', 'internal mail creates and wakes the orchestrator, manager and supervisor with mail counts'],
     ['channelContext', 'chat mail stays lean while thread and trigger metadata expose context on demand'],
+    ['shortReferences', 'group triage, dispatch, follow-up and reply round-trip typed references without crossing authority boundaries'],
     ['resumeMail', 'internal mail resumes cold role sessions without replacing their bindings'],
     ['invalidMail', 'disabled projects are skipped and an invalid mail does not prevent valid delivery'],
     ['channelIsolation', 'a stalled channel mail does not block internal mail for the same recipient'],

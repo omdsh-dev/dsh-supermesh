@@ -1,17 +1,19 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Selectable } from 'kysely'
 import type { InboxRow as Message } from '@/database/inbox-roles'
-import type { InboxScope } from '@/database/models/inbox'
 import type { DB, ThreadKind, ThreadTriage } from '@/database/types'
 import type { TriggerStrength } from '@/types/admission'
 import type { ChatActorRole, ChatScope } from '@/types/chat'
 import type {} from '@/types/mailbox'
+import type { ShortIds } from '@/utils/short-ids'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
 import { resolveChatTriggerAuthority, triggerStrength } from '@/service/admission'
+import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
+import { isOpaqueIdentifier, sanitizeChatTitle } from '@/utils/display'
 import { repositoryOf } from '@/utils/repository'
 import { defineService } from '@/utils/service'
 
@@ -20,10 +22,21 @@ const MAX_HIGHLIGHTED_PASSIVE_PROPOSALS = 3
 const remindedExplicitChatTriggers = new Set<string>()
 let stopped = false
 
-function chatNotice(item: Message & { thread?: { title: string } }): string {
-  if (item.triggerId?.startsWith('ds-bot:'))
-    return `- [${item.thread?.title || 'DS Bot'}] triggerId=${item.triggerId}`
-  return `- [${item.thread?.title ?? item.threadId}] triggerId=${item.triggerId} threadId=${item.threadId}`
+function chatNotices(items: (Message & { thread?: { title: string } })[], refs: ShortIds, seen: Set<string>): string[] {
+  const lines: string[] = []
+  for (const [threadId, group] of Map.groupBy(items, item => item.threadId)) {
+    const title = sanitizeChatTitle(group[0]!.thread?.title ?? '', threadId?.startsWith('ds-bot:') ? 'DS Bot' : '')
+    const ids = new Set(group.map(item => refs.short('tr', item.triggerId!)))
+    const first = threadId && !seen.has(threadId)
+    if (first) {
+      seen.add(threadId)
+      if (!threadId.startsWith('ds-bot:'))
+        ids.add(refs.short('th', threadId))
+    }
+    const label = first && title && !isOpaqueIdentifier(title) ? `[${refs.text(title)}] ` : ''
+    lines.push(`- ${label}${[...ids].join(' ')}`)
+  }
+  return lines
 }
 
 function rememberBounded(set: Set<string>, id: string): void {
@@ -55,6 +68,9 @@ export const inbox = defineService({
         return
       const { events } = await session.history(agent.session.id)
       const queuedMessages = [...agent.inbox.nextTurn, ...agent.inbox.nextStep]
+      const pendingChat = mailbox.role === 'orchestrator'
+        ? mailbox.messages.filter(msg => msg.status === 'pending' && msg.kind === 'trigger' && msg.thread?.kind === 'chat' && msg.triggerId)
+        : []
       const hasNoticeRevision = (targetRevision: string): boolean => {
         if (queuedMessages.some(message => message.source.kind === 'supermesh-mailbox' && message.source.revision === targetRevision))
           return true
@@ -68,14 +84,7 @@ export const inbox = defineService({
         if (mailbox.role !== 'orchestrator' || queuedMessages.some(message => message.source.kind === 'supermesh-mailbox'))
           return
 
-        const candidates = mailbox.messages.filter(msg =>
-          msg.status === 'pending'
-          && msg.kind === 'trigger'
-          && msg.thread?.kind === 'chat'
-          && Boolean(msg.trigger?.mentioned)
-          && Boolean(msg.triggerId)
-          && !remindedExplicitChatTriggers.has(msg.triggerId!),
-        )
+        const candidates = pendingChat.filter(msg => msg.trigger?.mentioned && !remindedExplicitChatTriggers.has(msg.triggerId!))
         if (candidates.length === 0)
           return
 
@@ -97,6 +106,7 @@ export const inbox = defineService({
           return
 
         const reminderRevision = `unanswered:${unanswered.map(item => item.triggerId!).sort().join('|')}`
+        const refs = await references.load()
         for (const item of unanswered)
           rememberBounded(remindedExplicitChatTriggers, item.triggerId!)
         if (hasNoticeRevision(reminderRevision))
@@ -105,7 +115,7 @@ export const inbox = defineService({
         const summary = boundContextSummary(`提醒：${unanswered.length} 条点名/私聊消息尚未回复，请优先响应并完成邮件。`)
         const lines = [
           '提醒：以下明确点名/私聊消息仍处于待处理状态且尚未排队回复或提问（reply_channel / ask_user）：',
-          ...unanswered.map(item => `- [${item.thread?.title ?? item.threadId}] triggerId=${item.triggerId} threadId=${item.threadId}`),
+          ...chatNotices(unanswered, refs, new Set()),
           '请优先回复或询问对应会话，处理完成后调用 inbox_kill 收尾。',
         ]
         const reminderMessage = createUserMessage({
@@ -121,26 +131,16 @@ export const inbox = defineService({
       const headline = `你有${mailbox.pendingCount}个未处理邮件。用 read_mailbox 读取邮件和项目上下文，处理完成后显式完成邮件。`
       const textParts: string[] = [headline]
 
-      if (mailbox.role === 'orchestrator') {
-        const explicitChat = mailbox.messages.filter(msg =>
-          msg.status === 'pending'
-          && msg.kind === 'trigger'
-          && msg.thread?.kind === 'chat'
-          && Boolean(msg.trigger?.mentioned)
-          && Boolean(msg.triggerId),
-        )
-        const passiveChat = mailbox.messages.filter(msg =>
-          msg.status === 'pending'
-          && msg.kind === 'trigger'
-          && msg.thread?.kind === 'chat'
-          && !msg.trigger?.mentioned
-          && Boolean(msg.triggerId),
-        )
+      if (pendingChat.length) {
+        const refs = await references.load()
+        const seen = new Set<string>()
+        const explicitChat = pendingChat.filter(msg => msg.trigger?.mentioned)
+        const passiveChat = pendingChat.filter(msg => !msg.trigger?.mentioned)
 
         if (explicitChat.length > 0) {
           textParts.push(
             `优先待回点名/私聊（共 ${explicitChat.length} 条）：`,
-            ...explicitChat.map(chatNotice),
+            ...chatNotices(explicitChat, refs, seen),
           )
         }
 
@@ -151,7 +151,7 @@ export const inbox = defineService({
             : ''
           textParts.push(
             `待审群聊旁听提案（共 ${passiveChat.length} 条${overflowHint}）：`,
-            ...highlighted.map(chatNotice),
+            ...chatNotices(highlighted, refs, seen),
           )
         }
       }
@@ -170,7 +170,7 @@ export const inbox = defineService({
     const identity = await session.resolve(id)
     if (!identity)
       return null
-    const scope = scopeOf(identity)
+    const scope = references.scope(identity)
     if (!scope)
       return null
     const pending = await db.inbox.listScoped(scope)
@@ -241,7 +241,7 @@ export const inbox = defineService({
     const identity = await session.resolve(id)
     if (!identity)
       throw new Error('unknown_session')
-    const scope = scopeOf(identity)
+    const scope = references.scope(identity)
     if (!scope)
       throw new Error('unknown_session')
     return db.inbox.completeScoped(ids, scope, new Date().toISOString())
@@ -329,9 +329,10 @@ export const inbox = defineService({
           await db.inbox.relayAnswer(message.id, `${worker.id} 的会话已归档或日志缺失，答案没能送到它手里`, new Date().toISOString())
           continue
         }
+        const refs = await references.load()
         await resumeWorker(worker)
         await session.activate(worker.id)
-        await session.send(worker.id, `[Answer ${message.id}] ${message.answer}`, 'reply', `supermesh:answer:${message.id}`)
+        await session.send(worker.id, `[Answer ${refs.short('i', message.id)}] ${refs.text(message.answer)}`, 'reply', `supermesh:answer:${message.id}`)
         await db.inbox.finishAnswer(message.id, new Date().toISOString())
       }
       catch (error) {
@@ -392,14 +393,4 @@ function orchestratorMessagePriority(
     return 1
   }
   return message.message.includes('· 紧急 ·') ? 2 : 3
-}
-
-function scopeOf(identity: NonNullable<Awaited<ReturnType<typeof session.resolve>>>): InboxScope | null {
-  if (identity.role === 'orchestrator')
-    return { type: 'orchestrator' }
-  if (identity.role === 'manager' && identity.projectId)
-    return { type: 'manager', projectId: identity.projectId }
-  if (identity.role === 'supervisor' && identity.supervisorId)
-    return { type: 'supervisor', supervisorId: identity.supervisorId }
-  return null
 }

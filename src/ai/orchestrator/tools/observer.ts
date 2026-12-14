@@ -1,7 +1,37 @@
+import type { ChatObserverRulesQuery } from '@/service/chat.types'
+import type { ShortIds } from '@/utils/short-ids'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { isChatChannelId, listChatChannelIds } from '@/channel/chat'
+import { shortJson } from '@/ai/_shared/tools/rows'
+import { extractChatScopeAndId, isChatChannelId, listChatChannelIds } from '@/channel/chat'
+import { db } from '@/database'
 import { chat } from '@/service/chat'
+import { references } from '@/service/references'
 import { session } from '@/service/session'
+import { shortKind } from '@/utils/short-ids'
+
+async function observerTarget(refs: ShortIds, args: ChatObserverRulesQuery) {
+  const threadId = args.threadId && refs.resolve('th', args.threadId)
+  const target = { threadId, channelId: args.channelId }
+  if (!args.chatId || shortKind(args.chatId.trim()) !== 'r')
+    return { ...target, chatId: args.chatId && refs.resolve('r', args.chatId) }
+
+  const { channels } = await chat.getObserverRules({ includeRuns: false })
+  for (const channel of channels) {
+    for (const group of channel.groups)
+      refs.add('r', group.chatId)
+  }
+  const chatId = refs.resolve('r', args.chatId)
+  const thread = threadId && await db.thread.findById(threadId)
+  if (thread && isChatChannelId(thread.channelId)) {
+    const address = extractChatScopeAndId(thread.channelId, thread.refId)
+    if (address.scope !== 'group' || address.chatId !== chatId)
+      throw new Error('群聊 ID 与话题不匹配')
+  }
+  const channelId = args.channelId ?? (thread && thread.channelId)
+  if (!channels.some(channel => (!channelId || channel.channelId === channelId) && channel.groups.some(group => group.chatId === chatId)))
+    throw new Error('该渠道没有对应的群聊')
+  return { ...target, chatId }
+}
 
 export const get_chat_observer = defineTool({
   name: 'get_chat_observer',
@@ -43,14 +73,13 @@ export const get_chat_observer = defineTool({
     if (args.runLimit !== undefined && (!Number.isInteger(args.runLimit) || args.runLimit < 1 || args.runLimit > 50))
       throw new Error('runLimit 必须是 1–50 之间的整数')
 
+    const refs = await references.load(identity)
     const result = await chat.getObserverRules({
-      ...(args.threadId !== undefined ? { threadId: args.threadId } : {}),
-      ...(args.channelId !== undefined ? { channelId: args.channelId } : {}),
-      ...(args.chatId !== undefined ? { chatId: args.chatId } : {}),
+      ...await observerTarget(refs, { threadId: args.threadId, channelId: args.channelId, chatId: args.chatId }),
       ...(args.includeRuns !== undefined ? { includeRuns: args.includeRuns } : {}),
       ...(args.runLimit !== undefined ? { runLimit: args.runLimit } : {}),
     })
-    return JSON.stringify(result)
+    return shortJson(refs, result)
   },
 })
 
@@ -147,10 +176,9 @@ export const update_chat_observer = defineTool({
     if (!hasMutation)
       throw new Error('至少需要提供 instructions 或一项 focusTopics / ignoreTopics 修改参数')
 
+    const refs = await references.load(identity)
     const updated = await chat.updateObserverCriteria({
-      ...(args.threadId !== undefined ? { threadId: args.threadId } : {}),
-      ...(args.channelId !== undefined ? { channelId: args.channelId } : {}),
-      ...(args.chatId !== undefined ? { chatId: args.chatId } : {}),
+      ...await observerTarget(refs, { threadId: args.threadId, channelId: args.channelId, chatId: args.chatId }),
       ...(args.scope !== undefined ? { scope: args.scope } : {}),
       ...(args.instructions !== undefined ? { instructions: args.instructions } : {}),
       ...(args.addFocusTopics !== undefined ? { addFocusTopics: args.addFocusTopics } : {}),
@@ -162,6 +190,6 @@ export const update_chat_observer = defineTool({
       actor: 'orchestrator',
       reason,
     })
-    return JSON.stringify(updated)
+    return shortJson(refs, updated)
   },
 })

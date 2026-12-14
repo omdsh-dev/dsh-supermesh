@@ -1,5 +1,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { shortJson } from '@/ai/_shared/tools/rows'
 import { db } from '@/database'
+import { references } from '@/service/references'
 import { session } from '@/service/session'
 
 export const answer = defineTool({
@@ -27,12 +29,14 @@ export const answer = defineTool({
       throw new Error('当前会话没有 Supermesh 身份')
     if (identity.role === 'worker')
       throw new Error('Worker 没有收件箱')
-    const scope = identity.role === 'manager' && identity.projectId ? { type: 'manager' as const, projectId: identity.projectId } : identity.role === 'supervisor' && identity.supervisorId ? { type: 'supervisor' as const, supervisorId: identity.supervisorId } : identity.role === 'orchestrator' ? { type: 'orchestrator' as const } : null
+    const scope = references.scope(identity)
     if (!scope)
       throw new Error('会话身份不完整')
+    const refs = await references.load(identity)
+    const askId = refs.resolve('i', args.askId)
     // 答案先落库，投递交给 inbox.deliverAnswers 统一处理：Worker 这一轮结束了就把它重新
     // 拉起来，会话已归档才改投项目编排。这里直接拒绝或直接 send 都会让答案凭空消失。
-    await db.inbox.answerScoped(args.askId, args.text, scope, new Date().toISOString())
-    return JSON.stringify({ id: args.askId, status: 'done', delivery: 'queued' })
+    await db.inbox.answerScoped(askId, args.text, scope, new Date().toISOString())
+    return shortJson(refs, { id: askId, status: 'done', delivery: 'queued' }, 'i')
   },
 })

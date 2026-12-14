@@ -1,5 +1,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { shortJson } from '@/ai/_shared/tools/rows'
 import { db } from '@/database'
+import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { worker as workerService } from '@/service/worker'
 import { PROJECT_CHECKOUT } from '@/utils/branch'
@@ -36,6 +38,7 @@ export const create_worker = defineTool({
       throw new Error('使用独立工作树时必须指定 branch')
     if (!isolated && args.branch !== undefined)
       throw new Error('worktree 为 false 时使用项目当前分支，不要指定 branch')
+    const refs = await references.load(identity)
     const worker = await db.worker.queue(args.ticketId, identity.projectId, isolated ? `dsh/${branch}` : PROJECT_CHECKOUT)
     await workerService.reconcile()
     // 轮换会换掉 worker 记录：按 createdAt+id 确定性地取最新一条，同毫秒也不会漂。
@@ -43,7 +46,7 @@ export const create_worker = defineTool({
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
       .at(-1)
     const result = latest ?? await db.worker.findById(worker.id)
-    return JSON.stringify(result?.branch === PROJECT_CHECKOUT ? { ...result, branch: null } : result)
+    return shortJson(refs, result?.branch === PROJECT_CHECKOUT ? { ...result, branch: null } : result, 's')
   },
 })
 
@@ -76,7 +79,8 @@ export const send = defineTool({
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (identity?.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
-    const worker = await db.worker.findById(args.workerId)
+    const refs = await references.load(identity)
+    const worker = await db.worker.findById(refs.resolve('s', args.workerId))
     if (!worker)
       throw new Error('Worker 不存在')
     const ticket = await db.ticket.findById(worker.ticketId)
@@ -89,7 +93,7 @@ export const send = defineTool({
       if (asks.length !== 1 || !db.inbox.owns(asks[0]!, { type: 'manager', projectId: identity.projectId }))
         throw new Error('reply 必须唯一对应当前项目编排待答的 ask')
       await db.inbox.answerScoped(asks[0]!.id, args.text, { type: 'manager', projectId: identity.projectId }, new Date().toISOString())
-      return JSON.stringify({ askId: asks[0]!.id, delivery: 'queued' })
+      return shortJson(refs, { askId: asks[0]!.id, delivery: 'queued' })
     }
     if (worker.status === 'queued')
       throw new Error('Worker 还在排队，派工完成后再发送')
@@ -101,11 +105,11 @@ export const send = defineTool({
       throw new Error('Worker 会话已有人工交互，不能直接发送，请用 create_worker 重新派工')
     await session.activate(worker.id)
     await db.worker.resume(worker.id, new Date().toISOString())
-    const messageId = await session.send(worker.id, args.text, args.mode === 'interrupt' ? 'interrupt' : 'wake')
+    const messageId = await session.send(worker.id, refs.text(args.text), args.mode === 'interrupt' ? 'interrupt' : 'wake')
     // send 与回合结束并发时，finish 可能刚好把记录写成 ended：再拉一次，
     // 别让续发的消息没有收尾方。
     await db.worker.resume(worker.id, new Date().toISOString())
-    return JSON.stringify({ messageId })
+    return shortJson(refs, { messageId })
   },
 })
 
@@ -131,12 +135,13 @@ export const view = defineTool({
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (identity?.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
-    const worker = await db.worker.findById(args.workerId)
+    const refs = await references.load(identity)
+    const worker = await db.worker.findById(refs.resolve('s', args.workerId))
     if (!worker || (await db.ticket.findById(worker.ticketId))?.projectId !== identity.projectId)
       throw new Error('Worker 不属于当前项目')
     if (args.offset !== undefined && (!Number.isInteger(args.offset) || args.offset < 0))
       throw new Error('offset 必须是非负整数')
-    return JSON.stringify(await session.view(worker.id, args.offset))
+    return shortJson(refs, await session.view(worker.id, args.offset))
   },
 })
 
@@ -162,7 +167,8 @@ export const cancel = defineTool({
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (identity?.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
-    const worker = await db.worker.findById(args.workerId)
+    const refs = await references.load(identity)
+    const worker = await db.worker.findById(refs.resolve('s', args.workerId))
     if (!worker)
       throw new Error('Worker 不存在')
     const ticket = await db.ticket.findById(worker.ticketId)
@@ -199,6 +205,6 @@ export const list_worker = defineTool({
         rows.push({ id: worker.id, ticketId: ticket.id, title: ticket.title, status: agent?.status === 'running' ? 'running' : 'inactive' })
       }
     }
-    return JSON.stringify(rows)
+    return shortJson(await references.load(identity), rows, 's')
   },
 })

@@ -1,11 +1,13 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { currentRoom, requireMeshProject } from '@/ai/_shared/tools/mesh'
+import { shortJson } from '@/ai/_shared/tools/rows'
 import { questionParameters } from '@/channel/_shared/question'
 import { isChatChannelId, normalizeAndValidateTicketApproval, registerTicketApproval } from '@/channel/chat'
 import { enqueueQuestion } from '@/channel/chat/question'
 import { db } from '@/database'
 import { resolveChatTriggerAuthority } from '@/service/admission'
 import { chat } from '@/service/chat'
+import { references } from '@/service/references'
 import { session } from '@/service/session'
 
 export const ask_user = defineTool({
@@ -48,22 +50,26 @@ export const ask_user = defineTool({
       throw new Error('当前会话没有 Supermesh 身份')
     if (identity.role !== 'orchestrator')
       throw new Error('仅主编排可调用')
-    const trigger = args.triggerId ? await db.trigger.findById(args.triggerId) : null
-    if (args.triggerId && !trigger)
+    const refs = await references.load(identity)
+    const triggerId = args.triggerId && refs.resolve('tr', args.triggerId)
+    const approvalProject = args.approval?.projectId?.trim()
+    const request = approvalProject ? { ...args.approval!, projectId: refs.resolve('p', approvalProject) } : args.approval
+    const trigger = triggerId ? await db.trigger.findById(triggerId) : null
+    if (triggerId && !trigger)
       throw new Error('触发不存在')
     const thread = trigger ? await db.thread.findById(trigger.threadId) : null
     if (trigger && (!thread || thread.kind === 'ci' || (thread.kind !== 'chat' && !thread.url)))
       throw new Error('该触发没有可回复地址')
 
-    if (args.approval && trigger && thread?.kind === 'chat' && isChatChannelId(thread.channelId) && Boolean(trigger.mentioned)) {
+    if (request && trigger && thread?.kind === 'chat' && isChatChannelId(thread.channelId) && Boolean(trigger.mentioned)) {
       const authority = await resolveChatTriggerAuthority(trigger, thread)
       if (authority && !authority.canDispatch) {
-        throw new Error(`触发 ${trigger.id} 的发送者不是管理员，不得发起建单审批卡片：请直接用 reply_channel 自然婉拒，提示由管理员亲自 @ 发起任务。`)
+        throw new Error(`触发 ${refs.short('tr', trigger.id)} 的发送者不是管理员，不得发起建单审批卡片：请直接用 reply_channel 自然婉拒，提示由管理员亲自 @ 发起任务。`)
       }
     }
 
-    const approval = args.approval
-      ? await normalizeAndValidateTicketApproval({ approval: args.approval, trigger, thread })
+    const approval = request
+      ? await normalizeAndValidateTicketApproval({ approval: request, trigger, thread })
       : undefined
     const meshGroup = thread?.id.startsWith('ds-bot:group:') ? thread.refId.slice('group:'.length) : undefined
     if (meshGroup && approval && !approval.projectId)
@@ -90,6 +96,6 @@ export const ask_user = defineTool({
       void chat.getChannel(thread.channelId)?.publish(row.id).catch(() => undefined)
     }
 
-    return JSON.stringify({ id: row.id, status: 'pending', delivery: row.triggerId ? 'queued' : 'panel' })
+    return shortJson(refs, { id: row.id, status: 'pending', delivery: row.triggerId ? 'queued' : 'panel' }, 'i')
   },
 })

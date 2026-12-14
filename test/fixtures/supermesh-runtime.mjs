@@ -37,6 +37,7 @@ const { server } = await import('@/server/index.ts')
 const { session } = await import('@/service/session.ts')
 const { legacyWorkerPreset } = await import('@/ai/worker/legacy.ts')
 const { inbox } = await import('@/service/inbox.ts')
+const { references } = await import('@/service/references.ts')
 const { db } = await import('@/database/index.ts')
 const { storage } = await import('@/storage/index.ts')
 const { handleAgentCreated } = await import('@/events/agent-created.ts')
@@ -255,6 +256,100 @@ async function expectWake(id, count) {
 }
 
 const cases = {
+  async shortReferences() {
+    const { setting } = await import('@/service/setting.ts')
+    await setting.save({ administrators: ['alice'], inferred: 'observe', inboxPush: false })
+    const p = await project('group-project-3c0c72c9')
+    const other = await project('different-project')
+    const orchestrator = await session.activate(await session.create('orchestrator', {}))
+    const manager = await session.activate(await session.create('manager', { projectId: p.id }))
+    const outsider = await session.activate(await session.create('manager', { projectId: other.id }))
+    let sequence = 0
+    async function call(agent, name, args, denied) {
+      const outcome = await runtime.ctx.tools.execute({
+        calls: [{ type: 'tool-call', id: `ref-${++sequence}`, name, arguments: JSON.stringify(args) }],
+        signal: AbortSignal.timeout(15000),
+        agent,
+      })
+      const result = outcome.results[0].result
+      if (denied) {
+        assert.equal(result.isError, true, name)
+        assert.match(result.error.message, denied)
+        return
+      }
+      assert.equal(result.isError, false, JSON.stringify(result.error))
+      return JSON.parse(result.value)
+    }
+    await db.channel.create({ id: 'qq', name: 'QQ', enabled: 0, host: null, createdAt: now })
+    async function source(refId, mentioned = 1) {
+      const threadId = `qq:${refId}`
+      const triggerId = `${threadId}:message:100001`
+      await db.thread.record({ id: threadId, channelId: 'qq', refId, kind: 'chat', title: '群', url: `thread/${threadId}`, createdAt: now, updatedAt: now })
+      await db.trigger.ingest({ id: triggerId, threadId, channelId: 'qq', kind: 'comment', actorName: 'alice', human: 1, mentioned, text: '处理这个问题', at: now })
+      return db.inbox.enqueue({ type: 'orchestrator', origin: 'channel', kind: 'trigger', message: '处理这个问题', threadId, triggerId })
+    }
+    const row = await source('group:short-test-46165')
+    const first = await call(orchestrator, 'read_mailbox', {})
+    const [old] = first.messages
+    assert.equal(old.threadId, 'th:f8e4cb49')
+    assert.equal(JSON.stringify(first).includes(row.threadId), false)
+    assert.ok(JSON.stringify(first).length < JSON.stringify(await inbox.peek(orchestrator.id)).length)
+    const second = await source('group:short-test-125538', 0)
+    const projectId = first.projects.find(project => project.name === p.name).id
+    for (const threadId of [old.threadId, old.triggerId, 'th:f8e4', 'th:00000000'])
+      await call(orchestrator, 'triage_thread', { threadId, action: 'claim', projectId }, /短 ID/)
+    assert.equal((await db.thread.findById(row.threadId)).triage, 'pending')
+    const [mail] = (await call(orchestrator, 'read_mailbox', { ids: [old.id] })).messages
+    assert.equal(mail.threadId, 'th:f8e4cb49b')
+    const otherMail = (await call(orchestrator, 'read_mailbox', { ids: [second.id] })).messages[0]
+    const issue = { title: '修复问题', projectId, threadIds: [otherMail.threadId], triggerId: mail.triggerId }
+    await call(orchestrator, 'create_ticket', issue, /来源话题/)
+    await call(orchestrator, 'create_ticket', { ...issue, triggerId: otherMail.triggerId }, /require_approval/)
+    assert.equal((await db.ticket.listRecent()).length, 0)
+    const claimed = await call(orchestrator, 'triage_thread', { threadId: mail.threadId, action: 'claim', projectId })
+    const ticket = await call(orchestrator, 'create_ticket', { ...issue, threadIds: [claimed.id] })
+    assert.equal((await db.ticketThread.listByTicket(ticket.id))[0].threadId, row.threadId)
+    const dispatch = await call(orchestrator, 'dispatch_ticket', { ticketId: ticket.id })
+    await call(outsider, 'inbox_kill', { ids: [dispatch.id] }, /无权/)
+    const assigned = await call(manager, 'read_mailbox', { ids: [dispatch.id] })
+    assert.equal(assigned.messages[0].projectId, projectId)
+    const sourceLink = (await call(manager, 'read_channel', { resource: `ticket/${ticket.id}` })).items[1]
+    assert.equal(sourceLink.resource, `thread/${claimed.id}`)
+    const followup = await call(orchestrator, 'note_ticket', { ticketId: ticket.id, text: '补充：覆盖跨群校验' })
+    assert.equal((await call(manager, 'read_mailbox', { ids: [followup.id] })).messages[0].message, '补充：覆盖跨群校验')
+    const meta = await call(manager, 'read_channel', { resource: mail.triggerId })
+    assert.equal(meta.items[0].threadId, claimed.id)
+    const reply = await call(manager, 'reply_channel', { triggerId: meta.items[0].id, text: '已追加' })
+    const sent = await db.inbox.findById((await references.load()).resolve('i', reply.id))
+    assert.equal(sent.triggerId, row.triggerId)
+    assert.equal(sent.threadId, row.threadId)
+    assert.equal(sent.projectId, p.id)
+    assert.equal(await call(manager, 'inbox_kill', { ids: [dispatch.id, followup.id] }), 2)
+    const privateRow = await source('dm:unrelated-private')
+    const privateMail = (await call(orchestrator, 'read_mailbox', { ids: [privateRow.id] })).messages[0]
+    const worker = await db.worker.queue(ticket.id, p.id)
+    const agent = await session.activate(await session.create('worker', { sessionId: worker.id, ticketId: ticket.id, projectId: p.id, directory: p.directory }))
+    await call(agent, 'read_channel', { resource: privateMail.triggerId }, /无权/)
+    await call(agent, 'read_channel', { resource: `thread/${privateRow.threadId}`, view: 'meta' }, /私聊/)
+    assert.equal((await call(agent, 'read_channel', { resource: sourceLink.resource, view: 'meta' })).items[0].id, claimed.id)
+    const workerId = (await references.load()).short('s', worker.id)
+    await call(outsider, 'view', { workerId }, /无权/)
+    await call(outsider, 'view', { workerId: worker.id }, /不属于/)
+    const supervisor = await call(orchestrator, 'create_supervisor', { title: '协调', reason: '联调', ticketIds: [ticket.id] })
+    assert.match(supervisor.id, /^sv:[a-f0-9]{8}$/)
+    assert.equal((await call(orchestrator, 'supervisor_list', {}))[0].id, supervisor.id)
+    const closed = await call(orchestrator, 'close_supervisor', { supervisorId: supervisor.id, reason: '联调结束' })
+    assert.deepEqual(closed.notified, [projectId])
+    await writeFile('refs.json', JSON.stringify({ mail, row, reply, sent }))
+  },
+  async restoredReferences() {
+    const { mail, row, reply, sent } = JSON.parse(await readFile('refs.json', 'utf8'))
+    const refs = await references.load()
+    assert.equal(refs.resolve('th', mail.threadId), row.threadId)
+    assert.equal(refs.resolve('tr', mail.triggerId), row.triggerId)
+    assert.equal(refs.resolve('i', reply.id), sent.id)
+    assert.throws(() => refs.resolve('th', 'th:f8e4cb49'), /歧义/)
+  },
   async channelContext() {
     const orchestrator = await session.activate(await session.create('orchestrator', {}))
     const p = await project('mail-scope')
@@ -284,7 +379,8 @@ const cases = {
     const selected = await call('read_mailbox', { ids: [rows[0].id, 'missing'] })
     assert.equal(selected.pendingCount, 4)
     assert.deepEqual(selected.missing, ['missing'])
-    assert.ok(selected.projects.some(item => item.id === p.id))
+    const refs = await references.load()
+    assert.ok(selected.projects.some(item => item.id === refs.short('p', p.id)))
     assert.equal((await db.inbox.findById(rows[1].id)).readAt, null)
     const mailbox = await call('read_mailbox', {})
     assert.equal(mailbox.messages.length, 4)
@@ -305,7 +401,7 @@ const cases = {
     }
     for (const resource of [`thread/${rows[0].threadId}`, `trigger/${rows[0].triggerId}`]) {
       const meta = await call('read_channel', { resource, view: 'meta' })
-      assert.deepEqual(meta.chatContext, { channel: 'qq', scope: 'direct', chatId: 'reader', persona: '用短句回答' })
+      assert.deepEqual(meta.chatContext, { channel: 'qq', scope: 'direct', chatId: refs.short('r', 'reader'), persona: '用短句回答' })
       assert.equal(meta.items.length, 1)
     }
   },
@@ -1042,7 +1138,9 @@ const cases = {
       if (result.isError)
         throw new Error(result.error.message)
       await settle()
-      return JSON.parse(result.value)
+      const created = JSON.parse(result.value)
+      assert.match(created.id, /^s:[a-f0-9]{8,}$/)
+      return { ...created, id: (await references.load()).resolve('s', created.id) }
     }
     await assert.rejects(create({}), /branch/)
     await assert.rejects(create({ worktree: false, branch: 'main' }), /branch/)
@@ -1184,7 +1282,8 @@ const cases = {
       ? [event.data]
       : event.type === 'agent/inbox/spliced' ? event.data.inserted : [])
       .flatMap(message => message.content.flatMap(part => part.type === 'text' ? [part.text] : []))
-    assert.equal(texts.some(text => text.includes(`[Answer ${ask.id}] 按 A 方案`)), true, 'the answer must reach the ended but live worker session')
+    const askRef = (await references.load()).short('i', ask.id)
+    assert.equal(texts.some(text => text.includes(`[Answer ${askRef}] 按 A 方案`)), true, 'the answer must reach the ended but live worker session')
     assert.equal(await db.inbox.findById(`supermesh:answer-relay:${ask.id}`), undefined, 'a live worker session must not fall back to relaying')
     assert.notEqual((await db.inbox.findById(ask.id)).answerRelayedAt, null, 'a delivered answer must be marked so it is never replayed')
     await inbox.deliverAnswers()
@@ -1216,11 +1315,12 @@ const cases = {
     })
     assert.equal(listed.results[0].result.isError, false, `list_worker must succeed: ${JSON.stringify(listed.results[0].result)}`)
     const listedText = listed.results[0].result.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
-    assert.deepEqual(JSON.parse(listedText).map(row => [row.id, row.status]), [[worker.id, 'inactive']], 'an ended but live worker stays listed so send can resume it')
+    const workerRef = JSON.parse(listedText)[0].id
+    assert.deepEqual(JSON.parse(listedText).map(row => [row.id, row.status]), [[(await references.load()).short('s', worker.id), 'inactive']], 'an ended but live worker stays listed so send can resume it')
 
     const held = runtime.holdPreStep()
     const outcome = await runtime.ctx.tools.execute({
-      calls: [{ type: 'tool-call', id: 'call-send-ended', name: 'send', arguments: JSON.stringify({ workerId: worker.id, text: '继续：把 review 意见改掉', mode: 'queue' }) }],
+      calls: [{ type: 'tool-call', id: 'call-send-ended', name: 'send', arguments: JSON.stringify({ workerId: workerRef, text: '继续：把 review 意见改掉', mode: 'queue' }) }],
       signal: AbortSignal.timeout(15000),
       agent: manager,
     })
@@ -1367,7 +1467,7 @@ const cases = {
     assert.equal(retried.failed, false, `reply_channel must accept a retry after a failed delivery: ${retried.text}`)
     const queued = JSON.parse(retried.text)
     assert.equal(queued.status, 'queued', 'a stalled reply must not keep suppressing another role')
-    const row = await db.inbox.findById(queued.id)
+    const row = await db.inbox.findById((await references.load()).resolve('i', queued.id))
     assert.equal(row?.status, 'pending')
     assert.equal(row?.origin, 'orchestrator')
 
