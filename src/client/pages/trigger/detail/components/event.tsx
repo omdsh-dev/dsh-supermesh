@@ -32,7 +32,7 @@ export function Event({ event, focused = false }: { event: EventRecord, focused?
   const actorLabel = formatActorDisplay(event.actor)
   const bodyText = event.text ? sanitizeChatText(event.text) : ''
   const refDisplay = event.ref ? formatTriggerEventRef(event.ref, t) : null
-  const targets = { main: 'graphOrchestrator', project: 'triggerProjectAgent', supervisor: 'graphSupervisor', worker: 'triggerWorkerAgent', user: 'triggerUser' } as const
+  const targets = { orchestrator: 'graphOrchestrator', manager: 'triggerManagerAgent', supervisor: 'graphSupervisor', worker: 'triggerWorkerAgent', user: 'triggerUser' } as const
   return (
     <li ref={ref} className="relative min-w-0 border-l border-(--dsw-alias-border-l3) pb-6 pl-5 last:pb-0">
       <article className="min-w-0 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-4">

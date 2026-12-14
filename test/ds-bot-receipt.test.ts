@@ -70,7 +70,7 @@ describe('本机 DS Bot 建票回执', () => {
     const asks: string[] = []
     try {
       for (const original of [first, second]) {
-        const ask = await db.inbox.enqueueAsk({ ...original, projectId, type: 'user', origin: 'main', message: '确认？' })
+        const ask = await db.inbox.enqueueAsk({ ...original, projectId, type: 'user', origin: 'orchestrator', message: '确认？' })
         asks.push(ask.id)
         await registerTicketApproval({ ...original, channelId: 'ds-bot', askId: ask.id, question: ask.message, payload: { title: '群任务', projectId } })
         await decideTicketApproval({ askId: ask.id, channelId: 'ds-bot', decision: 'approve', origin: 'web', wakeAnswers: async () => {} })
@@ -91,7 +91,7 @@ describe('本机 DS Bot 建票回执', () => {
 
   it('同群同意只对原触发与确认的项目生效', async () => {
     const original = await source(`room:${bot}:one`, 'ds-bot', true)
-    const ask = await db.inbox.enqueueAsk({ ...original, projectId, type: 'user', origin: 'main', message: '确认？' })
+    const ask = await db.inbox.enqueueAsk({ ...original, projectId, type: 'user', origin: 'orchestrator', message: '确认？' })
     await registerTicketApproval({ ...original, channelId: 'ds-bot', askId: ask.id, question: ask.message, payload: { title: '群任务', projectId } })
     try {
       await decideTicketApproval({ askId: ask.id, channelId: 'ds-bot', decision: 'approve', origin: 'web', wakeAnswers: async () => {} })
@@ -126,9 +126,9 @@ describe('本机 DS Bot 建票回执', () => {
     await db.inbox.markDone(receipt.id, at)
     await ticketReceipt.created(ticket.id, original.triggerId)
     expect(await db.inbox.listByTicket(ticket.id)).toMatchObject([{ id: receipt.id, status: 'done' }])
-    expect(await db.inbox.repliedByOther(original.threadId, original.triggerId, 'project')).toBe(false)
-    await db.inbox.enqueue({ ...original, projectId, type: 'user', origin: 'main', kind: 'notice', message: '已答复' })
-    expect(await db.inbox.repliedByOther(original.threadId, original.triggerId, 'project')).toBe(true)
+    expect(await db.inbox.repliedByOther(original.threadId, original.triggerId, 'manager')).toBe(false)
+    await db.inbox.enqueue({ ...original, projectId, type: 'user', origin: 'orchestrator', kind: 'notice', message: '已答复' })
+    expect(await db.inbox.repliedByOther(original.threadId, original.triggerId, 'manager')).toBe(true)
   }, 30_000)
 
   it('排除委派、其他渠道、未关联触发和跨会话元数据', async () => {

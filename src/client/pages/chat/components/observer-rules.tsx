@@ -390,8 +390,8 @@ export function ObserverRules({
                   <li key={change.id} className="flex flex-col gap-1 px-3 py-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <Tag tone={change.actor === 'main' ? 'info' : 'neutral'}>
-                          {t(change.actor === 'main' ? 'chatRulesActorMain' : 'chatRulesActorHuman')}
+                        <Tag tone={change.actor === 'orchestrator' ? 'info' : 'neutral'}>
+                          {t(change.actor === 'orchestrator' ? 'chatRulesActorOrchestrator' : 'chatRulesActorHuman')}
                         </Tag>
                         <Tag tone="quiet">
                           {t(change.scope === 'group' ? 'chatRulesScopeGroup' : 'chatRulesScopeChannel')}

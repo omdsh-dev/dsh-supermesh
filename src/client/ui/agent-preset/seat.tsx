@@ -37,9 +37,9 @@ function presetText(preset: AgentPresetRow, t: (key: PresetCopyKey) => string): 
 }
 
 function RoleGlyph({ role }: { role: SessionRole }) {
-  if (role === 'main')
+  if (role === 'orchestrator')
     return <GitForkIcon width={14} height={14} className="shrink-0" />
-  if (role === 'project')
+  if (role === 'manager')
     return <Layers2Icon width={14} height={14} className="shrink-0" />
   if (role === 'supervisor')
     return <UsersRoundIcon width={14} height={14} className="shrink-0" />

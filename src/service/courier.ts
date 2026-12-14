@@ -29,6 +29,9 @@ import { defineService } from '@/utils/service'
 /** 没有活票的话题，最后一次活动超过这个时长就不再轮询（官方 POLL_HORIZON_MS）。 */
 const POLL_HORIZON_MS = 14 * 24 * 3600_000
 
+// 触发邮件 ID 使用历史收件人键，角色改名后重放仍命中同一封邮件。
+const orchestratorDeliveryKey = 'main'
+
 /** 做完的票：人再 @ 可以唤醒它，但它已经不占着这条话题。 */
 const FINISHED_TICKET_STATUS: readonly TicketRow['status'][] = ['done', 'completed']
 
@@ -97,9 +100,9 @@ export const courier = defineService({
    */
   route(thread: ThreadRow, ticket: Pick<TicketRow, 'id' | 'projectId'> | null): TriggerTarget {
     if (ticket)
-      return { key: ticket.projectId, type: 'project', projectId: ticket.projectId, ticketId: ticket.id }
+      return { key: ticket.projectId, type: 'manager', projectId: ticket.projectId, ticketId: ticket.id }
     const claimed = thread.triage === 'claimed' ? thread.projectId : null
-    return { key: claimed ?? 'main', type: claimed ? 'project' : 'main', projectId: thread.projectId, ticketId: null }
+    return { key: claimed ?? orchestratorDeliveryKey, type: claimed ? 'manager' : 'orchestrator', projectId: thread.projectId, ticketId: null }
   },
   /**
    * 一条触发在订阅里该投给谁。
@@ -131,7 +134,7 @@ export const courier = defineService({
       return { revive, follow, fallback: null }
     // 判过 ignore 的话题不再打扰主编排，除非有人又 @ 了我们 —— 与未订阅话题的准入规则一致。
     const ignored = input.thread.triage === 'ignored' && !input.mentioned
-    return { revive, follow, fallback: input.fresh && input.human && !ignored ? { key: 'main', type: 'main', projectId: input.thread.projectId, ticketId: null } : null }
+    return { revive, follow, fallback: input.fresh && input.human && !ignored ? { key: orchestratorDeliveryKey, type: 'orchestrator', projectId: input.thread.projectId, ticketId: null } : null }
   },
   async ingest(port: IngestPort, thread: ThreadRow, row: ChannelRow, kind: 'open' | 'comment' | 'close', baseline: string, sourceKind: string): Promise<void> {
     const bots = await port.bots()
@@ -189,7 +192,7 @@ export const courier = defineService({
     else {
       // self 是主编排自己开的活，收件人只能是主编排：话题已被采集侧写上 projectId 也不改投项目。
       const target: TriggerTarget = strength === 'self'
-        ? { key: 'main', type: 'main', projectId: thread.projectId, ticketId: null }
+        ? { key: orchestratorDeliveryKey, type: 'orchestrator', projectId: thread.projectId, ticketId: null }
         : courier.route(thread, null)
       targets.set(target.key, target)
     }
@@ -389,7 +392,7 @@ export const courier = defineService({
     const target = await deliveryTargetSuffix(row)
     await db.inbox.enqueue({
       id: `supermesh:reply-failed:${row.id}`,
-      type: row.projectId ? 'project' : 'main',
+      type: row.projectId ? 'manager' : 'orchestrator',
       projectId: row.projectId,
       supervisorId: row.supervisorId,
       origin: 'system',

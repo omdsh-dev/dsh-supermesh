@@ -11,6 +11,7 @@ import {
   isPrivateChatChannel,
   normalizeChatConfig,
 } from '@/channel/chat'
+import { isMeshBotSender } from '@/channel/chat/config'
 import { db } from '@/database'
 import { channel } from '@/service/channel'
 import { chat } from '@/service/chat'
@@ -46,6 +47,8 @@ async function ownAccount(trigger: Selectable<DB['trigger']>): Promise<boolean> 
 
 export async function chatAdministratorsFor(channelId: ChatChannelId, senderId?: string): Promise<string[]> {
   if (channelId === 'ds-bot' && senderId) {
+    if (isMeshBotSender(channelId, senderId))
+      return []
     const { appId } = await channel.meshBot()
     if (appId && senderId === `ds-bot:${appId}:user`)
       return [senderId]
@@ -79,9 +82,9 @@ export async function resolveChatTriggerAuthority(
       senderId,
     }
   }
-  if (!config)
+  if (!config || (trigger.channelId === 'ds-bot' && !trigger.human))
     return { role: 'member', canDispatch: false, scope, chatId, senderId }
-  const decision = checkUserAccess(config, senderId, await chatAdministratorsFor(trigger.channelId, meta?.senderId))
+  const decision = checkUserAccess(config, senderId, await chatAdministratorsFor(trigger.channelId, meta?.senderId), trigger.channelId)
   return {
     role: decision.isAdmin ? 'admin' : 'member',
     canDispatch: decision.isAdmin,
@@ -143,10 +146,16 @@ export async function registerMissingThreads(threadIds: string[], inferred: Infe
   }
 }
 
-/** 建票闸用：指定 triggerId 时按那条触发判，否则取这些话题里最新的一条人类触发。带上判的是哪条，拒绝时才能指出实际触发。 */
 export async function latestTriggerStrength(threadIds: string[], triggerId?: string): Promise<{ strength: TriggerStrength, triggerId: string } | undefined> {
-  const trigger = triggerId
-    ? await db.trigger.findById(triggerId)
-    : latestTrigger((await Promise.all(threadIds.map(id => db.trigger.listByThread(id, 20)))).flat())
+  let trigger = triggerId ? await db.trigger.findById(triggerId) : undefined
+  if (!triggerId) {
+    const rows = (await Promise.all(threadIds.map(id => db.trigger.listByThread(id, 20)))).flat()
+    trigger = latestTrigger(rows)
+    // 不让同一话题里的新委派借用先前人类消息的授权。
+    for (const row of rows) {
+      if (row.channelId === 'ds-bot' && !row.human && (!trigger || row.at >= trigger.at))
+        trigger = row
+    }
+  }
   return trigger ? { strength: await triggerStrength(trigger), triggerId: trigger.id } : undefined
 }

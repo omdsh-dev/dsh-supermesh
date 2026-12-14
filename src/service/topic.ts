@@ -1,5 +1,6 @@
 import type { Selectable } from 'kysely'
-import type { DB, InboxStatus, InboxTarget, ThreadKind, ThreadTriage, TriggerKind } from '@/database/types'
+import type { InboxTarget } from '@/database/inbox-roles'
+import type { DB, InboxStatus, ThreadKind, ThreadTriage, TriggerKind } from '@/database/types'
 import { db } from '@/database'
 import { defineService } from '@/utils/service'
 

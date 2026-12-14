@@ -445,13 +445,13 @@ export async function patchApiSupermeshAgentPreset(body: Types.PatchApiSupermesh
 }
 
 /** @method put */
-export async function putApiSupermeshSessionMain(config?: RequestInit) {
-  const response = await fetch("/api/supermesh/session/main", {
+export async function putApiSupermeshSessionOrchestrator(config?: RequestInit) {
+  const response = await fetch("/api/supermesh/session/orchestrator", {
     method: "PUT",
     ...config,
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
-  return response.json() as Promise<Types.PutApiSupermeshSessionMainResponse>;
+  return response.json() as Promise<Types.PutApiSupermeshSessionOrchestratorResponse>;
 }
 
 /** @method get */

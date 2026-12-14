@@ -7,7 +7,7 @@ import type {
 } from '@/types/chat'
 import { answerLines } from '@/channel/_shared/answers'
 import { now } from '@/channel/_shared/primitives'
-import { checkUserAccess, extractChatScopeAndId, isApprovalAllowed, resolveBoundAccount, resolveGroupPolicy } from '@/channel/chat/config'
+import { checkUserAccess, extractChatScopeAndId, isMeshBotSender, resolveBoundAccount, resolveGroupPolicy } from '@/channel/chat/config'
 import { isChatChannelId, listChatChannelIds } from '@/channel/chat/registry'
 import { db } from '@/database'
 import { chatAdministratorsFor } from '@/service/admission'
@@ -201,7 +201,7 @@ export async function normalizeAndValidateTicketApproval(params: {
   if (!title)
     throw new Error('approval.title 不能为空，请写清拟创建的工单标题')
   if (projectId && !(await db.project.findById(projectId)))
-    throw new Error(`approval.projectId "${projectId}" 不存在，请先通过 read_mailbox 核对可用项目 ID`)
+    throw new Error(`approval.projectId "${projectId}" 不存在，请通过 ${params.thread.channelId === 'ds-bot' && params.thread.id.startsWith('ds-bot:group:') ? 'read_channel 的 meta 视图' : 'read_mailbox'} 核对可用项目 ID`)
 
   return {
     title,
@@ -399,11 +399,13 @@ export async function decideTicketApproval(input: DecideTicketApprovalInput): Pr
     if (!summary)
       return { ok: false, status: 'not_found', reason: 'approval_not_found' }
 
+    if (input.origin === 'channel' && isMeshBotSender(summary.channelId, input.actorId ?? ''))
+      return { ok: false, status: 'denied', summary, reason: 'user_not_allowed' }
     if (input.origin === 'channel' && input.config) {
       const actorId = input.actorId ?? ''
       const administrators = await chatAdministratorsFor(summary.channelId, actorId)
-      if (!isApprovalAllowed(input.config, actorId, administrators)) {
-        const check = checkUserAccess(input.config, actorId, administrators)
+      const check = checkUserAccess(input.config, actorId, administrators, summary.channelId)
+      if (!check.isAdmin) {
         await db.sourceState.set(
           summary.channelId,
           'admission:last_drop',

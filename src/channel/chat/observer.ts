@@ -327,10 +327,10 @@ async function resolveObserverRoute(
         ...(models.observer.reasoningEffort ? { explicitObserverEffort: models.observer.reasoningEffort } : {}),
       }
     }
-    if (models.main?.provider && models.main.model) {
+    if (models.orchestrator?.provider && models.orchestrator.model) {
       return {
-        provider: models.main.provider,
-        model: models.main.model,
+        provider: models.orchestrator.provider,
+        model: models.orchestrator.model,
       }
     }
   }

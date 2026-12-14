@@ -23,7 +23,7 @@ export default defineHandler(async () => {
     sessionId: supervisor.sessionId,
     nodeIds: [...new Set(scopes.filter(scope => scope.supervisorId === supervisor.id).flatMap((scope) => {
       const ticket = current.find(item => item.id === scope.ticketId)
-      return ticket ? [`project:${ticket.projectId}`] : []
+      return ticket ? [`manager:${ticket.projectId}`] : []
     }))],
   })).filter(group => group.nodeIds.length)
 })

@@ -71,14 +71,14 @@ import {
   evaluateChatAccess,
   extractChatScopeAndId,
   isGroupListened,
+  isMeshBotSender,
   resolveGroupPolicy,
 } from '@/channel/chat/config'
 import { formatLandedImageLines, landChatImages } from '@/channel/chat/media'
 import { formatObserverProposalCard, HourlyBudgetTracker } from '@/channel/chat/observer'
 import { loadQuestion } from '@/channel/chat/question'
 import { hasDriverCapability } from '@/channel/chat/registry'
-import { dsBotQuoteKey } from '@/channel/ds-bot/inbound'
-import { meshRoomContext } from '@/channel/ds-bot/room'
+import { dsBotQuoteKey, parseDsBotChatId } from '@/channel/ds-bot/inbound'
 import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
 import { chatAdministratorsFor } from '@/service/admission'
@@ -543,14 +543,14 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     )
   }
 
-  async function coalesceUnreadPassiveMainInbox(
+  async function coalesceUnreadPassiveOrchestratorInbox(
     threadId: string,
     chatId: string,
     newInboxId: string,
     doneAt: string,
   ): Promise<void> {
-    const pendingMain = await db.inbox.listPending('main')
-    for (const prior of pendingMain) {
+    const pending = await db.inbox.listPending('orchestrator')
+    for (const prior of pending) {
       if (prior.id === newInboxId || prior.kind !== 'trigger' || prior.readAt !== null)
         continue
       const sameThread = prior.threadId === threadId
@@ -584,21 +584,18 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     mentioned: boolean,
     isPassiveBatch: boolean,
     chatId?: string,
-    defaultProjectId?: string,
   ): Promise<void> {
     if (!isPassiveBatch && thread.triage === 'ignored' && !mentioned)
       return
 
     const inboxId = `${triggerId}:inbox:main`
     if (isPassiveBatch)
-      await coalesceUnreadPassiveMainInbox(thread.id, chatId ?? '', inboxId, createdAt)
+      await coalesceUnreadPassiveOrchestratorInbox(thread.id, chatId ?? '', inboxId, createdAt)
 
-    const projectId = driver.id === 'ds-bot' && chatId?.startsWith('room:')
-      ? (await meshRoomContext(chatId, defaultProjectId))?.defaultProjectId ?? null
-      : thread.projectId
+    const projectId = driver.id === 'ds-bot' && chatId?.startsWith('room:') ? null : thread.projectId
     await db.inbox.enqueue({
       id: inboxId,
-      type: 'main',
+      type: 'orchestrator',
       origin: 'channel',
       kind: 'trigger',
       message: body,
@@ -674,7 +671,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       ...(decision ? { observerDecision: decision } : {}),
     }
     await courier.record(driver.id, 'trigger_meta', triggerId, meta)
-    await dispatchTriggerToInbox(thread, triggerId, bodyText, createdAt, false, true, state.chatId, policy.defaultProjectId)
+    await dispatchTriggerToInbox(thread, triggerId, bodyText, createdAt, false, true, state.chatId)
 
     return { triggerId, threadId: thread.id }
   }
@@ -1138,7 +1135,8 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
 
   async function collectAndRenderChatHistory(
     params: {
-      mode: 'thread' | 'around'
+      mode: ChatReadMode
+      limit?: number
       scope: ChatScope
       chatId: string
       thread: ThreadRow
@@ -1152,6 +1150,26 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
   ): Promise<ChannelItem[]> {
     if (params.options?.pattern !== undefined)
       compileSafeSearchRegex(params.options.pattern)
+
+    // 原生群记录是公开消息的唯一依据，不能再把已撤回的旧归档或旁听摘要合并回来。
+    if (driver.id === 'ds-bot' && params.scope === 'group') {
+      if (!driver.fetchHistory || !(await isEnabled()) || !isGroupListened(await deps.loadConfig(), params.chatId))
+        throw new ChannelError('scope_denied')
+      const credentials = await deps.loadCredentials()
+      if (!credentials)
+        throw new ChannelError('not_logged_in')
+      const ranges = params.mode === 'thread' || params.mode === 'around' ? await readDismissedRanges(driver.id, params.chatId) : []
+      const messages = await driver.fetchHistory({
+        mode: params.mode,
+        scope: params.scope,
+        chatId: params.chatId,
+        threadId: params.thread.id,
+        refId: params.thread.refId,
+        messageId: params.messageId,
+        limit: params.limit,
+      }, credentials, params.signal)
+      return renderChatHistoryItems(messages, ranges.map(range => ({ ...range, reason: '' })), { ...params.options, fallbackUrl: params.fallbackUrl })
+    }
 
     const [archived, localTriggers, dismissedRanges] = await Promise.all([
       readChatArchive(driver.id, params.chatId),
@@ -1323,6 +1341,16 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     const rootId = meta?.rootId ?? (driver.id === 'feishu' && scope === 'group' && thread.refId.includes(':') ? thread.refId.slice(thread.refId.indexOf(':') + 1) : undefined)
     const parentId = meta?.parentId ?? meta?.replyToMessageId
 
+    if (driver.id === 'ds-bot' && thread.refId.startsWith('group:')) {
+      if (scope !== 'group' || thread.refId !== `group:${chatId}`)
+        throw new ChannelError('scope_denied')
+      const target = mode === 'parent' ? parentId : mode === 'root' ? rootId ?? messageId : messageId
+      if (!target && mode !== 'thread' && mode !== 'around')
+        return { items: [], next_offset: null, next_resource: null }
+      const items = await collectAndRenderChatHistory({ mode, scope, chatId, thread, fallbackUrl, messageId: target, limit, signal, options })
+      return { ...pageHistoryItems(items, offset, limit, options?.latest), next_resource: null }
+    }
+
     if (mode === 'message') {
       if (options?.pattern !== undefined)
         compileSafeSearchRegex(options.pattern)
@@ -1459,6 +1487,8 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
   async function handleInteraction(action: ChatInteractionAction): Promise<ChatInteractionResult> {
     if (!(await isEnabled()))
       return { ok: false, status: 'denied', reason: 'channel_disabled' }
+    if (isMeshBotSender(driver.id, action.senderId))
+      return { ok: false, status: 'denied', reason: 'user_not_allowed' }
     if (action.actionId) {
       const added = await seenInboundIds.add(`act:${action.actionId}`)
       if (!added) {
@@ -1505,6 +1535,28 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       return { action: 'ignored', reason: 'self_message' }
     }
 
+    if (driver.id === 'ds-bot') {
+      const address = parseDsBotChatId(message.chatId)
+      if (!address || address.scope !== message.scope || address.botId !== (await deps.loadCredentials())?.appId)
+        return { action: 'ignored', reason: 'wrong_thread' }
+      const sender = `ds-bot:${address.botId}`
+      const workPrefix = `${message.chatId}:work:`
+      if (message.isBot || address.workId || message.messageId.startsWith(workPrefix) || isMeshBotSender(driver.id, message.senderId)) {
+        const prefix = `${sender}:bot:`
+        const caller = message.senderId.startsWith(prefix) ? message.senderId.slice(prefix.length) : ''
+        const delegated = address.scope === 'direct'
+          ? address.workId && message.messageId === message.chatId
+          : message.isBot && message.mentionedBot && message.messageId.startsWith(workPrefix) && /^[^:\s]+$/.test(message.messageId.slice(workPrefix.length))
+        if (!delegated || caller === address.botId || !/^[^:\s]+$/.test(caller) || message.nativeAnswer || message.refId)
+          return { action: 'ignored', reason: 'bot_message' }
+        if (!message.isBot)
+          message = { ...message, isBot: true }
+      }
+      else if (message.senderId !== `${sender}:user`) {
+        return { action: 'ignored', reason: 'user_not_allowed' }
+      }
+    }
+
     if (message.eventId) {
       const freshEvent = await seenInboundIds.add(`evt:${message.eventId}`)
       if (!freshEvent)
@@ -1516,7 +1568,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         return { action: 'deduped', reason: 'duplicate_message' }
     }
 
-    if (message.isBot)
+    if (message.isBot && driver.id !== 'ds-bot')
       return { action: 'ignored', reason: 'bot_message' }
 
     if (isPrivateOnly && message.scope !== 'direct')
@@ -1568,7 +1620,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       return { action: 'dropped', reason, threadId }
     }
 
-    const answered = await tryResolveAnswerOrApproval(message, threadId, quotedAskRef, effectiveMentioned, isPrivateOnly ? undefined : config, access.canDispatch)
+    const answered = !message.isBot && await tryResolveAnswerOrApproval(message, threadId, quotedAskRef, effectiveMentioned, isPrivateOnly ? undefined : config, access.canDispatch)
     if (answered) {
       if (message.text.trim()) {
         const answeredAt = normalizeIsoTimestamp(message.createdAt)
@@ -1624,6 +1676,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         scope: message.scope,
         mentionedBot: effectiveMentioned,
         triggerId: directTriggerId,
+        ...(message.isBot ? { isBot: true } : {}),
         ...(driver.id === 'ds-bot' ? { threadId } : {}),
         text: message.text,
         createdAt,
@@ -1642,7 +1695,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         lastSenderName: actorLabel,
       })
 
-      if (message.scope === 'group') {
+      if (message.scope === 'group' && !message.isBot) {
         directTriggerEpoch.set(message.chatId, (directTriggerEpoch.get(message.chatId) ?? 0) + 1)
         await serializeChatFlush(message.chatId, async () => {
           const pendingBuf = await readPassiveBuffer(driver.id, message.chatId)
@@ -1689,7 +1742,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         threadId: thread.id,
         kind: existingThread ? 'comment' : 'open',
         actorName: actorLabel,
-        human: 1,
+        human: message.isBot ? 0 : 1,
         mentioned: Number(effectiveMentioned),
         text: fullText,
         url: thread.url ?? url,
@@ -1708,7 +1761,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         senderRole: access.role,
       }
       await courier.record(driver.id, 'trigger_meta', triggerId, meta)
-      await dispatchTriggerToInbox(thread, triggerId, fullText, createdAt, effectiveMentioned, false, message.chatId, groupPolicy?.defaultProjectId)
+      await dispatchTriggerToInbox(thread, triggerId, fullText, createdAt, effectiveMentioned, false, message.chatId)
 
       return { action: 'triggered', triggerId, threadId: thread.id }
     }

@@ -35,8 +35,8 @@ const ROLES: readonly {
   description: DshSupermeshKey
   icon: typeof GitForkIcon
 }[] = [
-  { role: 'main', label: 'settingAgentsMain', description: 'settingAgentsMainDesc', icon: GitForkIcon },
-  { role: 'project', label: 'settingAgentsProject', description: 'settingAgentsProjectDesc', icon: Layers2Icon },
+  { role: 'orchestrator', label: 'settingAgentsOrchestrator', description: 'settingAgentsOrchestratorDesc', icon: GitForkIcon },
+  { role: 'manager', label: 'settingAgentsManager', description: 'settingAgentsManagerDesc', icon: Layers2Icon },
   { role: 'supervisor', label: 'settingAgentsSupervisor', description: 'settingAgentsSupervisorDesc', icon: UsersRoundIcon },
   { role: 'worker', label: 'settingAgentsWorker', description: 'settingAgentsWorkerDesc', icon: AgentIcon },
   { role: 'observer', label: 'settingAgentsObserver', description: 'settingAgentsObserverDesc', icon: ObserverIcon },
@@ -88,9 +88,9 @@ export function Agents({ onNotice }: { onNotice: () => void }): ReactNode {
       return
     setFailed(null)
     setPresetFailed(false)
-    let currentRole: RoleName = 'main'
+    let currentRole: RoleName = 'orchestrator'
     try {
-      for (const role of ['main', 'project', 'supervisor', 'worker', 'observer'] as const) {
+      for (const { role } of ROLES) {
         currentRole = role
         if (sameRoleModel(draft.models[role], baseline.models[role]))
           continue

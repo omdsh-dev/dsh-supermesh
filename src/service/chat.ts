@@ -1020,7 +1020,7 @@ export const chat = defineService({
       throw new TypeError('invalid_observer_criteria')
     if (input.instructions !== undefined && typeof input.instructions !== 'string')
       throw new TypeError('invalid_observer_criteria')
-    if (input.actor !== undefined && input.actor !== 'human' && input.actor !== 'main')
+    if (input.actor !== undefined && input.actor !== 'human' && input.actor !== 'orchestrator')
       throw new TypeError('invalid_observer_criteria')
     if (input.reason !== undefined && typeof input.reason !== 'string')
       throw new TypeError('invalid_observer_criteria')
@@ -1181,7 +1181,7 @@ export const chat = defineService({
       ...(targetChatId ? { chatId: targetChatId } : {}),
       scope: targetChatId ? 'group' : 'channel',
       actor: input.actor ?? 'human',
-      reason: (input.reason?.trim() || (input.actor === 'main' ? '主编排自主调优旁听规则' : '人工更新旁听规则')).slice(0, 300),
+      reason: (input.reason?.trim() || (input.actor === 'orchestrator' ? '主编排自主调优旁听规则' : '人工更新旁听规则')).slice(0, 300),
       at: now(),
       before: beforeSnapshot,
       after: afterSnapshot,

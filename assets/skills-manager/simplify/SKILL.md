@@ -8,7 +8,7 @@ metadata:
 
 # Simplify changes
 
-The project orchestrator inspects read-only. Use the configured bot for `gh pr diff <n> --repo <owner>/<repo>`, or compare the ticket worktree with `git -C <worktree> merge-base HEAD origin/<default>`. Read the full diff and surrounding files. State the goal in one sentence.
+The manager inspects read-only. Use the configured bot for `gh pr diff <n> --repo <owner>/<repo>`, or compare the ticket worktree with `git -C <worktree> merge-base HEAD origin/<default>`. Read the full diff and surrounding files. State the goal in one sentence.
 
 Limit changes to the diff and code that must change to remove it. Preserve behavior, public APIs, local style, naming and comment density. No features or unrelated fixes. Escalate uncertain scope or API decisions via the query protocol (`ask` / `escalate`).
 

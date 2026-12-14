@@ -61,7 +61,7 @@ export const supermeshRequest: BrowserCommand<[string, string, unknown?], { stat
   }, { path, method, body })
 }
 
-export const openSupermeshMainSession: BrowserCommand<[], { sessionId: string, panelSessionId: unknown, errors: string[] }> = async (context) => {
+export const openSupermeshOrchestratorSession: BrowserCommand<[], { sessionId: string, panelSessionId: unknown, errors: string[] }> = async (context) => {
   const session = sessions.get(context.sessionId)
   const page = session?.page
   if (!session || !page)
@@ -73,25 +73,25 @@ export const openSupermeshMainSession: BrowserCommand<[], { sessionId: string, p
     session.previewDismissed = true
   }
   await page.getByRole('button', { name: 'Supermesh', exact: true }).click()
-  const openMain = page.getByRole('button', { name: /^(?:打开主会话|Open main session)$/u })
-  await openMain.waitFor({ state: 'visible' })
-  const created = page.waitForResponse(response => new URL(response.url()).pathname === '/api/supermesh/session/main' && response.request().method() === 'PUT')
-  await openMain.click()
+  const openOrchestrator = page.getByRole('button', { name: /^(?:打开主会话|Open orchestrator session)$/u })
+  await openOrchestrator.waitFor({ state: 'visible' })
+  const created = page.waitForResponse(response => new URL(response.url()).pathname === '/api/supermesh/session/orchestrator' && response.request().method() === 'PUT')
+  await openOrchestrator.click()
   const response = await created
   if (response.status() !== 200)
-    throw new Error(`main session creation failed: ${await response.text()}`)
+    throw new Error(`orchestrator session creation failed: ${await response.text()}`)
   const result = await response.json() as { sessionId: string }
   const panel = await page.evaluate(async () => {
     const response = await fetch('/api/supermesh/session/role')
     if (!response.ok)
       throw new Error('session role lookup failed')
     const value = await response.json() as { sessions: { sessionId: string, role: string }[] }
-    return { mainSessionId: value.sessions.find(session => session.role === 'main')?.sessionId ?? null }
+    return { orchestratorSessionId: value.sessions.find(session => session.role === 'orchestrator')?.sessionId ?? null }
   })
-  return { sessionId: result.sessionId, panelSessionId: panel.mainSessionId, errors: session.errors() }
+  return { sessionId: result.sessionId, panelSessionId: panel.orchestratorSessionId, errors: session.errors() }
 }
 
-export const openSupermeshProjectSessionEmptyMenu: BrowserCommand<[], { emptyText: string, errors: string[] }> = async (context) => {
+export const openSupermeshManagerSessionEmptyMenu: BrowserCommand<[], { emptyText: string, errors: string[] }> = async (context) => {
   const session = sessions.get(context.sessionId)
   const page = session?.page
   if (!session || !page)
@@ -103,7 +103,7 @@ export const openSupermeshProjectSessionEmptyMenu: BrowserCommand<[], { emptyTex
     session.previewDismissed = true
   }
   await page.getByRole('button', { name: 'Supermesh', exact: true }).click()
-  const trigger = page.getByRole('button', { name: /^(?:打开项目会话|Open project session)$/u })
+  const trigger = page.getByRole('button', { name: /^(?:打开项目会话|Open manager session)$/u })
   await trigger.waitFor({ state: 'visible' })
   await trigger.click()
   const menu = page.getByRole('menu')

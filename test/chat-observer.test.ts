@@ -793,7 +793,7 @@ describe('createChatChannel end-to-end observer concurrency, chitchat folding, c
     expect(await readPassiveBuffer('feishu', chatId)).toBeUndefined()
   })
 
-  it('silently ignores pure chitchat without cooldown or main inbox rows, advances watermark, folds chitchat on read, and supports regex search', async () => {
+  it('silently ignores pure chitchat without cooldown or orchestrator inbox rows, advances watermark, folds chitchat on read, and supports regex search', async () => {
     const harness = createPlainDriver('qq', ['text', 'mention', 'quote'])
     const chatId = `grp_chit_${suffix}`
     const threadId = `qq:group:${chatId}`
@@ -860,8 +860,8 @@ describe('createChatChannel end-to-end observer concurrency, chitchat folding, c
     expect(receivedInputs[0]!.messages).toHaveLength(3)
     expect(wakeCalls).toBe(0)
 
-    const pendingMainAfterIgnore = (await db.inbox.listPending('main')).filter(row => row.threadId === threadId)
-    expect(pendingMainAfterIgnore).toEqual([])
+    const pendingOrchestratorAfterIgnore = (await db.inbox.listPending('orchestrator')).filter(row => row.threadId === threadId)
+    expect(pendingOrchestratorAfterIgnore).toEqual([])
     expect(await db.sourceState.find('qq', `observer_last_speak:${chatId}`)).toBeUndefined()
 
     const wmAfterBatch1 = await readObserverWatermark('qq', chatId)
@@ -980,7 +980,7 @@ describe('createChatChannel end-to-end observer concurrency, chitchat folding, c
     await expect(channel.read(`qq/thread/${threadId}`)).rejects.toMatchObject({ code: 'invalid_resource' })
   })
 
-  it('delivers compact proposal cards, enforces normal cooldown, allows urgent penetration, coalesces unread main passive items, and suppresses duplicate pending approvals', async () => {
+  it('delivers compact proposal cards, enforces normal cooldown, allows urgent penetration, coalesces unread orchestrator passive items, and suppresses duplicate pending approvals', async () => {
     const harness = createPlainDriver('feishu')
     const chatId = `oc_notify_${suffix}`
     const threadId = `feishu:${chatId}`
@@ -1076,7 +1076,7 @@ describe('createChatChannel end-to-end observer concurrency, chitchat folding, c
     const firstInboxId = `${firstProposal.triggerId}:inbox:main`
     const firstInbox = await db.inbox.findById(firstInboxId)
     expect(firstInbox).toMatchObject({
-      type: 'main',
+      type: 'orchestrator',
       kind: 'trigger',
       status: 'pending',
       projectId,
@@ -1160,7 +1160,7 @@ describe('createChatChannel end-to-end observer concurrency, chitchat folding, c
 
     expect(await db.inbox.findById(firstInboxId)).toMatchObject({ status: 'done' })
     const secondInboxId = `${urgentPenetrated.triggerId}:inbox:main`
-    const pendingForThread = (await db.inbox.listPending('main')).filter(row => row.threadId === threadId)
+    const pendingForThread = (await db.inbox.listPending('orchestrator')).filter(row => row.threadId === threadId)
     expect(pendingForThread.map(row => row.id)).toEqual([secondInboxId])
     expect(pendingForThread[0]?.message).toContain('[旁听提案 · 紧急 · 支付值班群]')
     expect(pendingForThread[0]?.message).not.toContain(chatId)
@@ -1168,7 +1168,7 @@ describe('createChatChannel end-to-end observer concurrency, chitchat folding, c
     const approvalAsk = await db.inbox.enqueue({
       id: `ask-dup-appr-${suffix}`,
       type: 'user',
-      origin: 'main',
+      origin: 'orchestrator',
       kind: 'ask',
       threadId,
       triggerId: urgentPenetrated.triggerId!,
@@ -1541,7 +1541,7 @@ try {
 
   const loadedLegacy = await setting.load()
   assert.equal(loadedLegacy.models.observer, null)
-  assert.deepEqual(loadedLegacy.models.main, { provider: 'deepseek-official', model: 'deepseek-chat' })
+  assert.deepEqual(loadedLegacy.models.orchestrator, { provider: 'deepseek-official', model: 'deepseek-chat' })
   assert.equal(loadedLegacy.maxWorkers, 6)
 
   const savedWithObserver = await setting.save({
@@ -1683,12 +1683,12 @@ try {
     addFocusTopics: ['慢查询', 'OOM'],
     removeFocusTopics: ['502'],
     addIgnoreTopics: ['打卡'],
-    actor: 'main',
+    actor: 'orchestrator',
     reason: '群内近期频繁反馈慢查询，同时忽略日常打卡',
   })
   assert.deepEqual(threadInc.targetGroup?.observerCriteria?.focusTopics, ['OOM', '慢查询'])
   assert.deepEqual(threadInc.targetGroup?.observerCriteria?.ignoreTopics, ['回滚', '打卡'])
-  assert.equal(threadInc.change.actor, 'main')
+  assert.equal(threadInc.change.actor, 'orchestrator')
   assert.equal(threadInc.change.scope, 'group')
   assert.equal(threadInc.change.chatId, 'oc_sec_grp')
   assert.equal(threadInc.change.reason, '群内近期频繁反馈慢查询，同时忽略日常打卡')
@@ -1697,7 +1697,7 @@ try {
   const inheritedNoteUpdate = await chat.updateObserverCriteria({
     threadId: 'feishu:oc_sec_grp:om_root_1',
     removeFocusTopics: ['死锁'],
-    actor: 'main',
+    actor: 'orchestrator',
     reason: '尝试在群级移除继承自全局的主题',
   })
   assert.equal(inheritedNoteUpdate.notes?.some(note => note.includes('死锁')), true)
@@ -1707,7 +1707,7 @@ try {
     scope: 'channel',
     addFocusTopics: ['超时'],
     removeIgnoreTopics: ['摸鱼'],
-    actor: 'main',
+    actor: 'orchestrator',
     reason: '通过 threadId 指定 scope=channel 调整全局主题',
   })
   assert.deepEqual(channelScopeFromThread.criteria.focusTopics, ['死锁', '雪崩', '超时'])
@@ -1733,7 +1733,7 @@ try {
   assert.deepEqual(detail.rules.ownFocusTopics, ['OOM', '慢查询'])
   assert.deepEqual(detail.rules.inheritedFocusTopics, ['死锁', '雪崩', '超时'])
   assert.equal(detail.rules.changes.length >= 3, true)
-  assert.equal(detail.rules.changes[0].actor, 'main')
+  assert.equal(detail.rules.changes[0].actor, 'orchestrator')
 
   const rulesViaThread = await chat.getObserverRules({ threadId: 'feishu:oc_sec_grp:om_root_1', includeRuns: true, runLimit: 5 })
   assert.deepEqual(rulesViaThread.resolvedTarget, { channelId: 'feishu', chatId: 'oc_sec_grp' })
@@ -2178,8 +2178,8 @@ finally {
     expect(() => assertRoleCanReadThread('worker', gitlabThread, workerAllowed)).not.toThrow()
     expect(() => assertRoleCanReadThread('worker', otherDmThread, workerAllowed)).toThrow(/私聊/)
     expect(() => assertRoleCanReadThread('worker', feishuDmThread, workerAllowed)).toThrow(/私聊/)
-    expect(() => assertRoleCanReadThread('main', otherDmThread, new Set())).not.toThrow()
-    expect(() => assertRoleCanReadThread('project', feishuDmThread, new Set())).not.toThrow()
+    expect(() => assertRoleCanReadThread('orchestrator', otherDmThread, new Set())).not.toThrow()
+    expect(() => assertRoleCanReadThread('manager', feishuDmThread, new Set())).not.toThrow()
 
     const otherTicketId = `T-other-${localSuffix}`
     await db.ticket.create({
@@ -2203,14 +2203,14 @@ finally {
     )
     expect(filteredForWorker.map(row => row.threadId)).toEqual([otherGroupThread.id])
 
-    const filteredForMain = await filterTicketThreadsForRole(
-      'main',
+    const filteredForOrchestrator = await filterTicketThreadsForRole(
+      'orchestrator',
       undefined,
       otherTicketId,
       await db.ticketThread.listByTicket(otherTicketId),
       new Set(),
     )
-    expect(filteredForMain.map(row => row.threadId)).toEqual([otherGroupThread.id, otherDmThread.id])
+    expect(filteredForOrchestrator.map(row => row.threadId)).toEqual([otherGroupThread.id, otherDmThread.id])
 
     const completedTicketId = `T-completed-${localSuffix}`
     await db.ticket.create({

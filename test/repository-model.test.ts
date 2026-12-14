@@ -29,7 +29,7 @@ function workspace(id: string, remoteUrl: string | null = 'https://github.com/or
 describe('workspace synchronization persistence', () => {
   it('removing an origin disables an existing project without losing its identity or session history binding', async () => {
     const original = await project.upsertWorkspace(workspace('first'), now)
-    await project.setOrchestrator(original.id, 'historical-session', now)
+    await project.setManager(original.id, 'historical-session', now)
     const updated = await project.upsertWorkspace(workspace('first', null), '2026-11-18T00:00:00.000Z')
     expect(updated).toMatchObject({ id: original.id, enabled: 0, remoteUrl: null, orchestratorSessionId: 'historical-session', createdAt: now })
     expect(await project.listAll()).toHaveLength(1)
@@ -58,7 +58,7 @@ describe('workspace synchronization persistence', () => {
   it('missing workspace identities are disabled while same-name active workspaces and every history row survive', async () => {
     await project.upsertWorkspace(workspace('removed'), now)
     await project.upsertWorkspace(workspace('present'), now)
-    await project.setOrchestrator('removed', 'old-session', now)
+    await project.setManager('removed', 'old-session', now)
     await project.disableUnavailable(['workspace-present'], now)
     expect(await project.findById('removed')).toMatchObject({ enabled: 0, orchestratorSessionId: 'old-session' })
     expect(await project.findById('present')).toMatchObject({ enabled: 1 })

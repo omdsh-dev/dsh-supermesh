@@ -36,7 +36,7 @@ import scopeGet from '@/server/routes/scope.get'
 import sessionContextGet from '@/server/routes/session.[id].context.get'
 import sessionMailboxPatch from '@/server/routes/session.[id].mailbox.[messageId].patch'
 import sessionMailboxGet from '@/server/routes/session.[id].mailbox.get'
-import sessionMainPut from '@/server/routes/session.open.post'
+import sessionOrchestratorPut from '@/server/routes/session.orchestrator.put'
 import sessionRoleGet from '@/server/routes/session.role.get'
 import settingGet from '@/server/routes/setting.get'
 import settingPatch from '@/server/routes/setting.patch'
@@ -124,7 +124,7 @@ export const server = defineWebServer<ServerOptions>((app) => {
   app.get('/api/supermesh/agent/preset', agentPresetGet)
   app.patch('/api/supermesh/agent/preset', agentPresetPatch)
 
-  app.put('/api/supermesh/session/main', sessionMainPut)
+  app.put('/api/supermesh/session/orchestrator', sessionOrchestratorPut)
   app.get('/api/supermesh/session/role', sessionRoleGet)
   app.get('/api/supermesh/session/:id/context', sessionContextGet)
   app.get('/api/supermesh/session/:id/mailbox', sessionMailboxGet)

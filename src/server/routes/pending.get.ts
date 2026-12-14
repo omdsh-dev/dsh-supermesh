@@ -1,11 +1,10 @@
-import type { Selectable } from 'kysely'
-import type { DB } from '@/database/types'
+import type { InboxRow } from '@/database/inbox-roles'
 import type { ChatApprovalSummary } from '@/types/chat'
 import { defineHandler } from 'h3'
 import { lookupTicketApproval } from '@/channel/chat'
 import { db } from '@/database'
 
-export interface PendingInboxItem extends Selectable<DB['inbox']> {
+export interface PendingInboxItem extends InboxRow {
   approval?: ChatApprovalSummary
 }
 

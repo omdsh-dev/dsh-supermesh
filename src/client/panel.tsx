@@ -7,7 +7,7 @@ import { useAsyncFn } from '@reause/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { Case, Switch } from 'react-if-lite'
-import { getApiSupermeshProject, getApiSupermeshSetting, patchApiSupermeshSetting, putApiSupermeshProjectIdSession, putApiSupermeshSessionMain } from '@/client/apis'
+import { getApiSupermeshProject, getApiSupermeshSetting, patchApiSupermeshSetting, putApiSupermeshProjectIdSession, putApiSupermeshSessionOrchestrator } from '@/client/apis'
 import { keys } from '@/client/config/query-keys'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useActions, useStore } from '@/client/hooks/use-store'
@@ -39,22 +39,22 @@ export function Panel(): ReactNode {
   const { t } = useTranslation()
   const ctx = useDshContext()
   const client = useQueryClient()
-  const [opening, openMain] = useAsyncFn(async () => {
+  const [opening, openOrchestrator] = useAsyncFn(async () => {
     const navigation = ctx.layout.beginNavigation()
-    const result = await putApiSupermeshSessionMain()
+    const result = await putApiSupermeshSessionOrchestrator()
     if (!result || typeof result.sessionId !== 'string' || !result.sessionId.trim())
-      throw new Error(result && 'message' in result && typeof result.message === 'string' ? result.message : '打开主会话失败')
+      throw new Error(result && 'message' in result && typeof result.message === 'string' ? result.message : t('openOrchestratorSessionFailed'))
     void client.invalidateQueries({ queryKey: keys.sessionRole })
     if (!navigation.aborted)
       ctx.uiWorkspace.openSession(result.sessionId as SessionId)
   })
   const [projectMenuOpen, setProjectMenuOpen] = useState(false)
   const projects = useQuery({ queryKey: keys.project, queryFn: () => getApiSupermeshProject() })
-  const [openingProject, openProject] = useAsyncFn(async (projectId: string) => {
+  const [openingManager, openManager] = useAsyncFn(async (projectId: string) => {
     const navigation = ctx.layout.beginNavigation()
     const result = await putApiSupermeshProjectIdSession({ id: encodeURIComponent(projectId) })
     if (!result || typeof result.sessionId !== 'string' || !result.sessionId.trim())
-      throw new Error(result && 'message' in result && typeof result.message === 'string' ? result.message : t('openProjectSessionFailed'))
+      throw new Error(result && 'message' in result && typeof result.message === 'string' ? result.message : t('openManagerSessionFailed'))
     void client.invalidateQueries({ queryKey: keys.project })
     void client.invalidateQueries({ queryKey: keys.sessionRole })
     if (!navigation.aborted)
@@ -92,7 +92,7 @@ export function Panel(): ReactNode {
             <div className="flex items-center gap-2">
               <span className="text-[13px] leading-5 text-(--dsw-alias-label-secondary)">{t('inboxPush')}</span>
               <SwitchControl checked={settings.data?.inboxPush ?? true} disabled={!settings.data || togglePush.isPending} label={t('inboxPush')} onChange={inboxPush => togglePush.mutate(inboxPush)} />
-              <Button variant="outline" size="sm" disabled={opening.loading} onClick={() => void openMain()}>{t('openMainSession')}</Button>
+              <Button variant="outline" size="sm" disabled={opening.loading} onClick={() => void openOrchestrator()}>{t('openOrchestratorSession')}</Button>
               <Menu
                 open={projectMenuOpen}
                 align="end"
@@ -101,28 +101,28 @@ export function Panel(): ReactNode {
                 onClose={() => setProjectMenuOpen(false)}
                 onSelect={(projectId) => {
                   setProjectMenuOpen(false)
-                  void openProject(projectId)
+                  void openManager(projectId)
                 }}
                 anchor={(
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={openingProject.loading}
+                    disabled={openingManager.loading}
                     aria-haspopup="menu"
                     aria-expanded={projectMenuOpen}
                     onClick={() => setProjectMenuOpen(open => !open)}
                   >
-                    <span>{t('openProjectSession')}</span>
+                    <span>{t('openManagerSession')}</span>
                     <IconChevronDownOutlineRegular size={14} className={`flex-none text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${projectMenuOpen ? 'rotate-180' : ''}`} />
                   </Button>
                 )}
               >
                 {projects.isLoading
-                  ? <p role="status" className="m-0 px-3 py-2 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('openProjectSessionLoading')}</p>
+                  ? <p role="status" className="m-0 px-3 py-2 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('openManagerSessionLoading')}</p>
                   : projects.error
                     ? <p role="alert" className="m-0 px-3 py-2 text-xs leading-5 text-(--dsw-alias-state-error-primary)">{projects.error.message}</p>
                     : availableProjects.length === 0
-                      ? <p className="m-0 px-3 py-2 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('openProjectSessionEmpty')}</p>
+                      ? <p className="m-0 px-3 py-2 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('openManagerSessionEmpty')}</p>
                       : null}
               </Menu>
             </div>
@@ -131,7 +131,7 @@ export function Panel(): ReactNode {
         </header>
         <div id={`${tabsId}-${tab}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${tab}`} className="mt-6 flex w-full min-w-0 max-w-270 flex-none flex-col gap-6">
           {opening.error && <p role="alert">{opening.error.message}</p>}
-          {openingProject.error && <p role="alert">{openingProject.error.message}</p>}
+          {openingManager.error && <p role="alert">{openingManager.error.message}</p>}
           {settings.error && <p role="alert">{settings.error.message}</p>}
           {togglePush.error && <p role="alert">{t('inboxPushFailed')}</p>}
           <Switch value={page}>

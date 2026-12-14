@@ -576,7 +576,7 @@ async function notifyDispatchable(ticket: Selectable<DB['ticket']>): Promise<voi
     return
   await db.inbox.enqueue({
     id: `supermesh:dispatch:${ticket.id}`,
-    type: 'project',
+    type: 'manager',
     projectId: project.id,
     origin: 'system',
     kind: 'ticket',
@@ -593,7 +593,7 @@ async function notifyDispatchFailure(ticketId: string, reason: string, at: strin
     return
   await db.inbox.enqueue({
     id: `supermesh:dispatch-failed:${ticket.id}:${at}`,
-    type: 'project',
+    type: 'manager',
     projectId: ticket.projectId,
     origin: 'system',
     kind: 'notice',
@@ -665,7 +665,7 @@ async function notifyRouter(current: Selectable<DB['worker']>, reason?: 'failed'
     const settledAt = (await db.worker.findById(current.id))?.endedAt ?? new Date().toISOString()
     await db.inbox.enqueue({
       id: `supermesh:settlement:${current.id}:${settledAt}`,
-      type: 'project',
+      type: 'manager',
       projectId: project.id,
       origin: 'worker',
       kind: 'notice',
@@ -677,7 +677,7 @@ async function notifyRouter(current: Selectable<DB['worker']>, reason?: 'failed'
     const existing = project.orchestratorSessionId
     const id = existing && await session.resolve(existing).then(Boolean, () => false)
       ? existing
-      : await session.create('project', { projectId: project.id })
+      : await session.create('manager', { projectId: project.id })
     await inbox.notify(await session.activate(id))
   }
   catch (error) {

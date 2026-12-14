@@ -44,7 +44,7 @@ export const orchestrator = definePreset({
     threadTools.triage_thread,
     threadTools.attach_thread_to_ticket,
     threadTools.unlink_thread,
-    threadTools.route_to_project,
+    threadTools.delegate_manager,
   ],
   plugins: [
     plugins.agentInstructions,

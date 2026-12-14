@@ -27,9 +27,9 @@ type MailboxNoticeEvent = Extract<SessionEvent, { type: 'user/message' }>
 function SessionRoleIcon({ sessionId }: { sessionId: string }) {
   const { data } = useQuery({ queryKey: keys.sessionRole, queryFn: () => getApiSupermeshSessionRole() })
   const role = data?.sessions.find(session => session.sessionId === sessionId)?.role
-  if (role === 'main')
+  if (role === 'orchestrator')
     return <GitForkIcon />
-  if (role === 'project')
+  if (role === 'manager')
     return <Layers2Icon />
   if (role === 'supervisor')
     return <UsersRoundIcon />

@@ -86,7 +86,7 @@ dsh plugin --profile <name> add dsh-supermesh
 ## 📚 文档
 
 - [跨代理流程](docs/flow.md)：分诊、任务生命周期、汇报升级、PR 与 CI。
-- [代理与工具矩阵](docs/agents/README.md)：职责边界与工具分配。
+- [代理与协作](docs/agents.md)：职责边界、派工与汇报。
 - [数据模型](prisma/README.md)：表结构与收件箱语义。
 - [开发规范](docs/specs/devlopment.md)：目录归属与副作用约束。
 

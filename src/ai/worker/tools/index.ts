@@ -77,6 +77,6 @@ export const ask = defineTool({
     const worker = await db.worker.findById(identity.workerId)
     if (!worker || worker.status === 'ended')
       throw new Error('Worker 已结束')
-    return JSON.stringify(await db.inbox.enqueueAsk({ type: 'project', projectId: ticket.projectId, origin: 'worker', kind: 'ask', ticketId: ticket.id, workerId: worker.id, message: args.question }))
+    return JSON.stringify(await db.inbox.enqueueAsk({ type: 'manager', projectId: ticket.projectId, origin: 'worker', kind: 'ask', ticketId: ticket.id, workerId: worker.id, message: args.question }))
   },
 })

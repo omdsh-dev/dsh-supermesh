@@ -90,11 +90,11 @@ export const roleModel = defineService({
 async function roleSessionIds(role: RoleName): Promise<string[]> {
   if (role === 'observer')
     return []
-  if (role === 'main') {
+  if (role === 'orchestrator') {
     const id = await orchestratorId(() => storage.getItem<string>('orchestrator.id'))
     return id ? [id] : []
   }
-  if (role === 'project')
+  if (role === 'manager')
     return (await db.project.listAll()).flatMap(project => project.orchestratorSessionId ? [project.orchestratorSessionId] : [])
   if (role === 'supervisor')
     return (await db.supervisor.listActive()).flatMap(supervisor => supervisor.sessionId ? [supervisor.sessionId] : [])

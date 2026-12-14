@@ -4,15 +4,15 @@ import { session } from '@/service/session'
 import { formatDeliveryTarget } from '@/utils/display'
 
 export default defineHandler(async () => {
-  const [projects, runningWorkers, queuedWorkers, messages, mainSessionId] = await Promise.all([
+  const [projects, runningWorkers, queuedWorkers, messages, orchestratorSessionId] = await Promise.all([
     db.project.listAll(),
     db.worker.listRunning(),
     db.worker.listQueued(),
     db.inbox.listRecent(),
-    session.findMain(),
+    session.findOrchestrator(),
   ])
   const bindings = [
-    ...(mainSessionId ? [{ sessionId: mainSessionId }] : []),
+    ...(orchestratorSessionId ? [{ sessionId: orchestratorSessionId }] : []),
     ...projects.flatMap(item => item.orchestratorSessionId ? [{ sessionId: item.orchestratorSessionId }] : []),
   ]
   const activities = await Promise.all(bindings.map(async binding => await session.resolve(binding.sessionId) ? await session.activity(binding.sessionId) : { running: false, background: false, queued: false }))

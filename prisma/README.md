@@ -39,8 +39,8 @@ SQLite + Prisma。这份映射参考官方的 dsh-superagent（`prisma_ref_to_pr
 ## 三层架构
 
 ```
-主编排（main）            全局唯一，不直接改代码，只做分诊与派活
-  └─ 项目编排（project）   每个工作区一个，管本项目的任务
+主编排（orchestrator）            全局唯一，不直接改代码，只做分诊与派活
+  └─ 项目编排（manager）   每个工作区一个，管本项目的任务
        └─ Worker（执行会话）    真正干活的地方；一个任务可以先后换好几个
 ```
 
@@ -63,13 +63,13 @@ SQLite + Prisma。这份映射参考官方的 dsh-superagent（`prisma_ref_to_pr
 
 ## 收件箱是双向的，人类也是收件人
 
-`Inbox.type` 记「此刻轮到谁」，取 `user` / `main` / `project` / `supervisor`。
+运行时用 `orchestrator` 和 `manager` 表示主编排和项目编排。收件箱模型把这两个角色映射到原有的 `main` 和 `project`，兼容历史记录。`Inbox.type` 记「此刻轮到谁」，另外也能取 `user` 或 `supervisor`。
 把人类也算成一个收件人，是为了让「问人类」和「问上级」变成同一件事的不同取值，
 而不是两套流程：
 
 ```
-Worker ask(askTo='user')      ─▶ Inbox(type=user)       锚定一条触发，往渠道发问题
-Worker ask(askTo='project')   ─▶ Inbox(type=project)    只在代理之间流转，渠道无感
+编排 ask_user()               ─▶ Inbox(type=user)       锚定一条触发，往渠道发问题
+Worker ask()                  ─▶ Inbox(type=project)    只在代理之间流转，渠道无感
 超时 +「代理选择」开启         ─▶ Inbox(type=main)       就地改 type，escalations += 1
 ```
 

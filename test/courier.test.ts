@@ -28,23 +28,23 @@ describe('渠道分页切片', () => {
 
 describe('触发邮件的收件人', () => {
   it('没票跟随时仍投给主编排，但带上话题已匹配的项目', () => {
-    expect(courier.route(thread('p1', 'pending'), null)).toEqual({ key: 'main', type: 'main', projectId: 'p1', ticketId: null })
+    expect(courier.route(thread('p1', 'pending'), null)).toEqual({ key: 'main', type: 'orchestrator', projectId: 'p1', ticketId: null })
   })
   it('已分诊的话题直接投给项目', () => {
-    expect(courier.route(thread('p1', 'claimed'), null)).toEqual({ key: 'p1', type: 'project', projectId: 'p1', ticketId: null })
+    expect(courier.route(thread('p1', 'claimed'), null)).toEqual({ key: 'p1', type: 'manager', projectId: 'p1', ticketId: null })
   })
   it('没有匹配项目时归属为空，主编排看到的是事实而不是猜测', () => {
-    expect(courier.route(thread(null, 'pending'), null)).toEqual({ key: 'main', type: 'main', projectId: null, ticketId: null })
+    expect(courier.route(thread(null, 'pending'), null)).toEqual({ key: 'main', type: 'orchestrator', projectId: null, ticketId: null })
   })
   it('有票跟随时投给票所在项目', () => {
-    expect(courier.route(thread('p1', 'pending'), { id: 'T-1', projectId: 'p2' })).toEqual({ key: 'p2', type: 'project', projectId: 'p2', ticketId: 'T-1' })
+    expect(courier.route(thread('p1', 'pending'), { id: 'T-1', projectId: 'p2' })).toEqual({ key: 'p2', type: 'manager', projectId: 'p2', ticketId: 'T-1' })
   })
 })
 
 describe('订阅里谁收到触发', () => {
   it('活票跟着时投给它所在项目', () => {
     const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets: [ticket('T-1', 'p2', 'running')], human: true, mentioned: false, fresh: true })
-    expect(plan.follow.map(item => item.target)).toEqual([{ key: 'p2', type: 'project', projectId: 'p2', ticketId: 'T-1' }])
+    expect(plan.follow.map(item => item.target)).toEqual([{ key: 'p2', type: 'manager', projectId: 'p2', ticketId: 'T-1' }])
     expect(plan.revive).toEqual([])
     expect(plan.fallback).toBeNull()
   })
@@ -52,7 +52,7 @@ describe('订阅里谁收到触发', () => {
     const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets: [ticket('T-1', 'p1', 'cancelled')], human: true, mentioned: false, fresh: true })
     expect(plan.follow).toEqual([])
     expect(plan.revive).toEqual([])
-    expect(plan.fallback).toEqual({ key: 'main', type: 'main', projectId: 'p1', ticketId: null })
+    expect(plan.fallback).toEqual({ key: 'main', type: 'orchestrator', projectId: 'p1', ticketId: null })
   })
   it('只剩已取消的票时机器人不叫醒任何人', () => {
     const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets: [ticket('T-1', 'p1', 'cancelled')], human: false, mentioned: true, fresh: true })
@@ -80,7 +80,7 @@ describe('订阅里谁收到触发', () => {
     const ignored = courier.recipients({ thread: thread('p1', 'ignored'), tickets, human: true, mentioned: false, fresh: true })
     expect(ignored.fallback).toBeNull()
     const mentioned = courier.recipients({ thread: thread('p1', 'ignored'), tickets, human: true, mentioned: true, fresh: true })
-    expect(mentioned.fallback).toEqual({ key: 'main', type: 'main', projectId: 'p1', ticketId: null })
+    expect(mentioned.fallback).toEqual({ key: 'main', type: 'orchestrator', projectId: 'p1', ticketId: null })
   })
   it('做完的票没被点名时保持结束，也不改投主编排', () => {
     const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets: [ticket('T-1', 'p1', 'done')], human: true, mentioned: false, fresh: true })

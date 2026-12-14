@@ -52,7 +52,7 @@ describe('仓库评论回答', () => {
     await db.thread.record(thread)
     const triggerId = randomUUID()
     await db.trigger.ingest({ id: triggerId, channelId: channel, threadId: thread.id, kind: 'open', actorName: 'admin', human: 1, mentioned: 0, text: 'issue', url: 'https://example.org', at, ref: null })
-    const ask = await db.inbox.enqueueAsk({ type: 'user', origin: 'main', triggerId, threadId: thread.id, message: deployment.message })
+    const ask = await db.inbox.enqueueAsk({ type: 'user', origin: 'orchestrator', triggerId, threadId: thread.id, message: deployment.message })
     const row = { id: 5, admin: true, body: '@mesh.bot 测试', created_at: new Date().toISOString() }
     await courier.answers(port, thread, row, environment, 'comment')
     expect((await db.inbox.findById(ask.id))?.status).toBe('pending')

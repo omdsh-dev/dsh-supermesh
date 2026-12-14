@@ -26,10 +26,10 @@ export interface GraphLayoutResult {
 }
 
 const ROOT_X = 36
-const PROJECT_X = 288
+const MANAGER_X = 288
 const TASK_X = 560
 const ROW_STEP = AGENT_GRAPH.nodeHeight + 24
-const PROJECT_GAP = 40
+const MANAGER_GAP = 40
 const TOP_PAD = 44
 
 const CONTAINER_PAD_X = 16
@@ -70,8 +70,8 @@ function toGraphNode(
 ): GraphNode {
   return {
     id: node.id,
-    kind: node.kind === 'project' ? 'route' : node.kind === 'ticket' ? 'task' : node.kind === 'worker' ? 'session' : node.kind === 'channel' ? 'channel' : 'orchestrator',
-    label: node.kind === 'project' ? 'graphRoute' : node.kind === 'ticket' ? 'graphTask' : node.kind === 'worker' ? 'graphSession' : node.kind === 'channel' ? 'graphChannel' : 'graphOrchestrator',
+    kind: node.kind === 'manager' ? 'route' : node.kind === 'ticket' ? 'task' : node.kind === 'worker' ? 'session' : node.kind === 'channel' ? 'channel' : 'orchestrator',
+    label: node.kind === 'manager' ? 'graphRoute' : node.kind === 'ticket' ? 'graphTask' : node.kind === 'worker' ? 'graphSession' : node.kind === 'channel' ? 'graphChannel' : 'graphOrchestrator',
     subtitle: node.kind === 'ticket' ? node.ticketId ?? node.label ?? undefined : node.kind === 'orchestrator' ? undefined : node.label ?? undefined,
     taskId: node.ticketId ?? undefined,
     sessionId: node.sessionId,
@@ -110,7 +110,7 @@ export function layoutGraph(
       }))
 
   const membership = (id: string) => groups.filter(group => group.nodeIds.includes(id)).map(group => group.id).sort().join('|')
-  const projects = nodes.filter(node => node.kind === 'project').sort((a, b) => membership(a.id).localeCompare(membership(b.id)))
+  const managers = nodes.filter(node => node.kind === 'manager').sort((a, b) => membership(a.id).localeCompare(membership(b.id)))
   const tickets = nodes.filter(node => node.kind === 'ticket')
 
   let currentY = TOP_PAD
@@ -124,12 +124,12 @@ export function layoutGraph(
       return ticketRank(a.status) - ticketRank(b.status)
     })
 
-  for (const project of projects) {
-    const projectTickets = sortTickets(tickets.filter(node => node.projectId === project.projectId))
+  for (const manager of managers) {
+    const projectTickets = sortTickets(tickets.filter(node => node.projectId === manager.projectId))
     const blockTop = currentY
     let blockHeight: number = AGENT_GRAPH.nodeHeight
 
-    if (projectTickets.length > TASK_COLLAPSE_THRESHOLD && expanded.has(project.id)) {
+    if (projectTickets.length > TASK_COLLAPSE_THRESHOLD && expanded.has(manager.id)) {
       const cols = Math.min(3, Math.max(2, Math.ceil(Math.sqrt(projectTickets.length))))
       const innerStartX = TASK_X + CONTAINER_PAD_X
       const innerStartY = blockTop + CONTAINER_HEADER
@@ -151,11 +151,11 @@ export function layoutGraph(
       const rows = Math.ceil(projectTickets.length / cols)
       const boxW = CONTAINER_PAD_X * 2 + usedCols * AGENT_GRAPH.nodeWidth + (usedCols - 1) * GRID_GAP_X
       const boxH = CONTAINER_HEADER + rows * AGENT_GRAPH.nodeHeight + (rows - 1) * GRID_GAP_Y + CONTAINER_PAD_BOTTOM
-      const containerId = `container:${project.id}`
+      const containerId = `container:${manager.id}`
       containers.push({
         id: containerId,
-        sourceId: project.id,
-        stackKey: project.id,
+        sourceId: manager.id,
+        stackKey: manager.id,
         kind: 'task',
         count: projectTickets.length,
         x: TASK_X,
@@ -163,7 +163,7 @@ export function layoutGraph(
         width: boxW,
         height: boxH,
       })
-      layoutEdges.push({ source: project.id, target: containerId, kind: 'flow' })
+      layoutEdges.push({ source: manager.id, target: containerId, kind: 'flow' })
       blockHeight = boxH
     }
     else if (projectTickets.length > TASK_COLLAPSE_THRESHOLD) {
@@ -172,46 +172,46 @@ export function layoutGraph(
       let y = blockTop
       for (const ticket of visible) {
         addNode(toGraphNode(ticket, { x: TASK_X, y }, sessionsOf(ticket.ticketId)))
-        layoutEdges.push({ source: project.id, target: ticket.id, kind: 'flow' })
+        layoutEdges.push({ source: manager.id, target: ticket.id, kind: 'flow' })
         y += ROW_STEP
       }
-      const stackId = `stack:${project.id}`
+      const stackId = `stack:${manager.id}`
       addNode({
         id: stackId,
         kind: 'stack',
         label: 'graphStackTasks',
         status: 'idle',
         sessionId: null,
-        stackKey: project.id,
+        stackKey: manager.id,
         stackTarget: 'task',
         stackCount: hiddenCount,
         x: TASK_X,
         y,
       })
-      layoutEdges.push({ source: project.id, target: stackId, kind: 'flow' })
+      layoutEdges.push({ source: manager.id, target: stackId, kind: 'flow' })
       blockHeight = y + AGENT_GRAPH.nodeHeight - blockTop
     }
     else if (projectTickets.length > 0) {
       let y = blockTop
       for (const ticket of projectTickets) {
         addNode(toGraphNode(ticket, { x: TASK_X, y }, sessionsOf(ticket.ticketId)))
-        layoutEdges.push({ source: project.id, target: ticket.id, kind: 'flow' })
+        layoutEdges.push({ source: manager.id, target: ticket.id, kind: 'flow' })
         y += ROW_STEP
       }
       blockHeight = y - (ROW_STEP - AGENT_GRAPH.nodeHeight) - blockTop
     }
 
-    addNode(toGraphNode(project, {
-      x: PROJECT_X,
+    addNode(toGraphNode(manager, {
+      x: MANAGER_X,
       y: blockTop + (blockHeight - AGENT_GRAPH.nodeHeight) / 2,
     }))
-    currentY = blockTop + blockHeight + PROJECT_GAP
+    currentY = blockTop + blockHeight + MANAGER_GAP
   }
 
   for (const ticket of tickets) {
     if (placedIds.has(ticket.id))
       continue
-    if (projects.some(p => p.projectId === ticket.projectId))
+    if (managers.some(manager => manager.projectId === ticket.projectId))
       continue
     addNode(toGraphNode(ticket, { x: TASK_X, y: currentY }, sessionsOf(ticket.ticketId)))
     currentY += ROW_STEP
@@ -286,8 +286,8 @@ export function layoutGraph(
     addNode(toGraphNode(orchestratorNode, { x: ROOT_X, y: orchestratorY }))
     if (channelSourceId)
       layoutEdges.push({ source: channelSourceId, target: orchestratorNode.id, kind: 'flow', bidirectional: true })
-    for (const project of projects)
-      layoutEdges.push({ source: orchestratorNode.id, target: project.id, kind: 'flow' })
+    for (const manager of managers)
+      layoutEdges.push({ source: orchestratorNode.id, target: manager.id, kind: 'flow' })
   }
 
   for (const edge of edges) {

@@ -28,7 +28,7 @@ export const create_worker = defineTool({
   },
   execute: async (args, exec) => {
     const identity = await session.resolve(exec.agent?.session.id ?? '')
-    if (identity?.role !== 'project' || !identity.projectId)
+    if (identity?.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
     const isolated = args.worktree ?? true
     const branch = args.branch?.trim()
@@ -74,7 +74,7 @@ export const send = defineTool({
   },
   execute: async (args, exec) => {
     const identity = await session.resolve(exec.agent?.session.id ?? '')
-    if (identity?.role !== 'project' || !identity.projectId)
+    if (identity?.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
     const worker = await db.worker.findById(args.workerId)
     if (!worker)
@@ -86,9 +86,9 @@ export const send = defineTool({
     // 在这里判「已结束」就等于把答案丢掉。会话已归档时由投递侧改投项目编排。
     if (args.mode === 'reply') {
       const asks = (await db.inbox.listByTicket(ticket.id)).filter(row => row.workerId === worker.id && row.kind === 'ask' && row.status === 'pending')
-      if (asks.length !== 1 || !db.inbox.owns(asks[0]!, { type: 'project', projectId: identity.projectId }))
+      if (asks.length !== 1 || !db.inbox.owns(asks[0]!, { type: 'manager', projectId: identity.projectId }))
         throw new Error('reply 必须唯一对应当前项目编排待答的 ask')
-      await db.inbox.answerScoped(asks[0]!.id, args.text, { type: 'project', projectId: identity.projectId }, new Date().toISOString())
+      await db.inbox.answerScoped(asks[0]!.id, args.text, { type: 'manager', projectId: identity.projectId }, new Date().toISOString())
       return JSON.stringify({ askId: asks[0]!.id, delivery: 'queued' })
     }
     if (worker.status === 'queued')
@@ -129,7 +129,7 @@ export const view = defineTool({
   },
   execute: async (args, exec) => {
     const identity = await session.resolve(exec.agent?.session.id ?? '')
-    if (identity?.role !== 'project' || !identity.projectId)
+    if (identity?.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
     const worker = await db.worker.findById(args.workerId)
     if (!worker || (await db.ticket.findById(worker.ticketId))?.projectId !== identity.projectId)
@@ -160,7 +160,7 @@ export const cancel = defineTool({
   },
   execute: async (args, exec) => {
     const identity = await session.resolve(exec.agent?.session.id ?? '')
-    if (identity?.role !== 'project' || !identity.projectId)
+    if (identity?.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
     const worker = await db.worker.findById(args.workerId)
     if (!worker)
@@ -185,7 +185,7 @@ export const list_worker = defineTool({
   },
   execute: async (_args, exec) => {
     const identity = await session.resolve(exec.agent?.session.id ?? '')
-    if (identity?.role !== 'project' || !identity.projectId)
+    if (identity?.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
     const rows = []
     for (const ticket of await db.ticket.listByProject(identity.projectId)) {

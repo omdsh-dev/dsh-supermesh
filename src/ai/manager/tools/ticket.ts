@@ -25,7 +25,7 @@ export const list_ticket = defineTool({
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (!identity)
       throw new Error('当前会话没有 Supermesh 身份')
-    if (identity.role !== 'project' || !identity.projectId)
+    if (identity.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
     return JSON.stringify(await db.ticket.listFiltered({ ...args, projectId: identity.projectId }))
   },
@@ -58,7 +58,7 @@ export const link_ticket = defineTool({
   },
   execute: async (args, exec) => {
     const identity = await session.resolve(exec.agent?.session.id ?? '')
-    if (identity?.role !== 'project' || !identity.projectId)
+    if (identity?.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
     const ticket = await db.ticket.requireOpen(args.ticketId, identity.projectId)
     const related = await db.ticket.findById(args.relatedId)
@@ -98,7 +98,7 @@ export const stop_ticket = defineTool({
   },
   execute: async (args, exec) => {
     const identity = await session.resolve(exec.agent?.session.id ?? '')
-    if (identity?.role !== 'project' || !identity.projectId)
+    if (identity?.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
     const ticket = await db.ticket.requireOpen(args.ticketId, identity.projectId)
     const trigger = await db.trigger.findById(args.triggerId)
@@ -120,7 +120,7 @@ export const stop_ticket = defineTool({
     }
     await workerService.archiveSessions(ticket.id)
     await db.inbox.returnPendingTicket(ticket.id, args.reason ?? '人类要求停止', now)
-    for (const link of await db.supervisorTicket.listByTicket(ticket.id)) await db.inbox.enqueue({ type: 'supervisor', supervisorId: link.supervisorId, projectId: ticket.projectId, origin: 'project', kind: 'ticket', ticketId: ticket.id, title: 'dropped', message: args.reason ?? '人类要求停止' })
+    for (const link of await db.supervisorTicket.listByTicket(ticket.id)) await db.inbox.enqueue({ type: 'supervisor', supervisorId: link.supervisorId, projectId: ticket.projectId, origin: 'manager', kind: 'ticket', ticketId: ticket.id, title: 'dropped', message: args.reason ?? '人类要求停止' })
     return JSON.stringify({ id: ticket.id, status: 'cancelled' })
   },
 })
@@ -141,7 +141,7 @@ export const retry_ticket = defineTool({
   },
   execute: async (args, exec) => {
     const identity = await session.resolve(exec.agent?.session.id ?? '')
-    if (identity?.role !== 'project' || !identity.projectId)
+    if (identity?.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
     const ticket = await db.ticket.requireOpen(args.ticketId, identity.projectId)
     const workers = await db.worker.listByTicket(ticket.id)

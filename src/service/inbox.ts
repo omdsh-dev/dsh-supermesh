@@ -1,26 +1,22 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Selectable } from 'kysely'
+import type { InboxRow as Message } from '@/database/inbox-roles'
 import type { InboxScope } from '@/database/models/inbox'
 import type { DB, ThreadKind, ThreadTriage } from '@/database/types'
 import type { TriggerStrength } from '@/types/admission'
-import type { ChatActorRole, ChatChannelConfig, ChatChannelId, ChatScope } from '@/types/chat'
+import type { ChatActorRole, ChatScope } from '@/types/chat'
 import type {} from '@/types/mailbox'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { isChatChannelId, normalizeChatConfig, readChatArchive } from '@/channel/chat'
 import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
 import { resolveChatTriggerAuthority, triggerStrength } from '@/service/admission'
-import { chat } from '@/service/chat'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
 import { repositoryOf } from '@/utils/repository'
 import { defineService } from '@/utils/service'
 
-type Message = Selectable<DB['inbox']>
 const MAX_TRACKED_EXPLICIT_TRIGGERS = 256
 const MAX_HIGHLIGHTED_PASSIVE_PROPOSALS = 3
-const MAX_CHAT_CONTEXT_MESSAGES = 8
-const MAX_CHAT_CONTEXT_TEXT_LENGTH = 300
 const remindedExplicitChatTriggers = new Set<string>()
 let stopped = false
 
@@ -69,7 +65,7 @@ export const inbox = defineService({
       }
 
       if (hasNoticeRevision(revision)) {
-        if (mailbox.role !== 'main' || queuedMessages.some(message => message.source.kind === 'supermesh-mailbox'))
+        if (mailbox.role !== 'orchestrator' || queuedMessages.some(message => message.source.kind === 'supermesh-mailbox'))
           return
 
         const candidates = mailbox.messages.filter(msg =>
@@ -125,7 +121,7 @@ export const inbox = defineService({
       const headline = `你有${mailbox.pendingCount}个未处理邮件。用 read_mailbox 读取邮件和项目上下文，处理完成后显式完成邮件。`
       const textParts: string[] = [headline]
 
-      if (mailbox.role === 'main') {
+      if (mailbox.role === 'orchestrator') {
         const explicitChat = mailbox.messages.filter(msg =>
           msg.status === 'pending'
           && msg.kind === 'trigger'
@@ -170,14 +166,15 @@ export const inbox = defineService({
       agent.followup(message)
     },
   ),
-  async peek(id: string) {
+  async peek(id: string, ids?: string[]) {
     const identity = await session.resolve(id)
     if (!identity)
       return null
     const scope = scopeOf(identity)
     if (!scope)
       return null
-    const rows = await db.inbox.listScoped(scope)
+    const pending = await db.inbox.listScoped(scope)
+    const rows = ids?.length ? pending.filter(row => ids.includes(row.id)) : pending
     const triggers = new Map<string, {
       kind: string
       actorName: string | null
@@ -188,101 +185,57 @@ export const inbox = defineService({
       canDispatch?: boolean
       scope?: ChatScope
     }>()
-    const chatContexts = new Map<string, {
-      channel: ChatChannelId
-      scope: ChatScope
-      chatId: string
-      recentMessages: { senderName: string, isBot: boolean, text: string, createdAt: string }[]
-      persona?: string
-      replyBudgetHint?: string
-    }>()
-    const chatConfigCache = new Map<ChatChannelId, ChatChannelConfig>()
-    const chatArchiveCache = new Map<string, Awaited<ReturnType<typeof readChatArchive>>>()
     const passiveTriggerIds = new Set<string>()
     for (const triggerId of new Set(rows.map(message => message.triggerId).filter(Boolean) as string[])) {
       const trigger = await db.trigger.findById(triggerId)
       if (trigger) {
-        const strength = await triggerStrength(trigger)
-        if (isChatChannelId(trigger.channelId)) {
-          const authority = await resolveChatTriggerAuthority(trigger)
-          triggers.set(triggerId, {
-            kind: trigger.kind,
-            actorName: trigger.actorName,
-            human: Boolean(trigger.human),
-            mentioned: Boolean(trigger.mentioned),
-            strength,
-            ...(authority ? { senderRole: authority.role, canDispatch: authority.canDispatch, scope: authority.scope } : {}),
-          })
-          if (authority) {
-            let channelConfig = chatConfigCache.get(trigger.channelId)
-            if (!channelConfig) {
-              channelConfig = await chat.loadConfig(trigger.channelId).catch(() => normalizeChatConfig(null))
-              chatConfigCache.set(trigger.channelId, channelConfig)
-            }
-            const archiveKey = `${trigger.channelId}:${authority.chatId}`
-            let archive = chatArchiveCache.get(archiveKey)
-            if (!archive) {
-              archive = await readChatArchive(trigger.channelId, authority.chatId).catch(() => [])
-              chatArchiveCache.set(archiveKey, archive)
-            }
-            const recentMessages = archive
-              .filter(item => item.triggerId !== trigger.id && item.messageId !== trigger.ref && item.text.trim().length > 0)
-              .slice(-MAX_CHAT_CONTEXT_MESSAGES)
-              .map(item => ({
-                senderName: item.senderName || item.senderId || (item.isBot ? 'bot' : 'user'),
-                isBot: Boolean(item.isBot),
-                text: item.text.replace(/\s+/g, ' ').trim().slice(0, MAX_CHAT_CONTEXT_TEXT_LENGTH),
-                createdAt: item.createdAt,
-              }))
-            chatContexts.set(triggerId, {
-              channel: trigger.channelId,
-              scope: authority.scope,
-              chatId: authority.chatId,
-              recentMessages,
-              ...(channelConfig.chatPersona ? { persona: channelConfig.chatPersona } : {}),
-              ...(trigger.channelId === 'qq' ? { replyBudgetHint: 'QQ 官方单条消息 5 分钟内最多回复 4 条，请发纯文本短句，避免刷屏与 Markdown' } : {}),
-            })
-          }
-        }
-        else {
-          triggers.set(triggerId, { kind: trigger.kind, actorName: trigger.actorName, human: Boolean(trigger.human), mentioned: Boolean(trigger.mentioned), strength })
-        }
+        const authority = await resolveChatTriggerAuthority(trigger)
+        triggers.set(triggerId, {
+          kind: trigger.kind,
+          actorName: trigger.actorName,
+          human: Boolean(trigger.human),
+          mentioned: Boolean(trigger.mentioned),
+          strength: await triggerStrength(trigger),
+          ...(authority ? { senderRole: authority.role, canDispatch: authority.canDispatch, scope: authority.scope } : {}),
+        })
         if (trigger.ref === 'passive_batch')
           passiveTriggerIds.add(triggerId)
       }
     }
     // 话题归属和仓库名是服务端事实：主编排据此决定归哪个项目，不必拿显示名或远程地址猜。
-    const threads = new Map<string, { id: string, kind: ThreadKind, refId: string, title: string, url: string | null, triage: ThreadTriage, projectId: string | null, repository: string | null, project: { id: string, name: string, enabled: boolean } | null }>()
+    const threads = new Map<string, { id: string, channelId: string, kind: ThreadKind, refId: string, title: string, url: string | null, triage: ThreadTriage, projectId: string | null, repository: string | null, project: { id: string, name: string, enabled: boolean } | null }>()
     for (const threadId of new Set(rows.map(message => message.threadId).filter(Boolean) as string[])) {
       const thread = await db.thread.findById(threadId)
       if (!thread)
         continue
-      const owner = thread.projectId ? await db.project.findById(thread.projectId) : undefined
-      threads.set(thread.id, { id: thread.id, kind: thread.kind, refId: thread.refId, title: thread.title, url: thread.url, triage: thread.triage, projectId: thread.projectId, repository: thread.channelId === 'github' || thread.channelId === 'gitlab' ? repositoryOf(thread.url) : null, project: owner ? { id: owner.id, name: owner.name, enabled: Boolean(owner.enabled) } : null })
+      const projectId = isMeshGroup(thread.id) ? null : thread.projectId
+      const owner = projectId ? await db.project.findById(projectId) : undefined
+      threads.set(thread.id, { id: thread.id, channelId: thread.channelId, kind: thread.kind, refId: thread.refId, title: thread.title, url: thread.url, triage: thread.triage, projectId, repository: thread.channelId === 'github' || thread.channelId === 'gitlab' ? repositoryOf(thread.url) : null, project: owner ? { id: owner.id, name: owner.name, enabled: Boolean(owner.enabled) } : null })
     }
     const enriched = rows.map(message => ({
       ...message,
       ...(message.triggerId && triggers.has(message.triggerId) ? { trigger: triggers.get(message.triggerId)! } : {}),
       ...(message.threadId && threads.has(message.threadId) ? { thread: threads.get(message.threadId)! } : {}),
-      ...(message.triggerId && chatContexts.has(message.triggerId) ? { chatContext: chatContexts.get(message.triggerId)! } : {}),
+      ...(scope.type === 'orchestrator' && message.kind === 'trigger' && isMeshGroup(message.threadId) ? { projectId: null } : {}),
     }))
-    const messages = scope.type === 'main'
-      ? [...enriched].sort((a, b) => mainMessagePriority(a, passiveTriggerIds) - mainMessagePriority(b, passiveTriggerIds) || a.createdAt.localeCompare(b.createdAt) || a.seq - b.seq)
+    const messages = scope.type === 'orchestrator'
+      ? [...enriched].sort((a, b) => orchestratorMessagePriority(a, passiveTriggerIds) - orchestratorMessagePriority(b, passiveTriggerIds) || a.createdAt.localeCompare(b.createdAt) || a.seq - b.seq)
       : enriched
-    const projects = (await db.project.listAll()).filter(project => project.enabled && (identity.role === 'main' || project.id === identity.projectId)).map(({ id, name, directory, remoteUrl }) => ({ id, name, directory, remoteUrl, repository: repositoryOf(remoteUrl) }))
-    return { sessionId: id, role: scope.type, projects, pendingCount: messages.length, messages }
+    const projects = scope.type === 'orchestrator' && rows.some(row => isMeshGroup(row.threadId))
+      ? []
+      : (await db.project.listAll()).filter(project => project.enabled && (identity.role === 'orchestrator' || project.id === identity.projectId)).map(({ id, name, directory, remoteUrl }) => ({ id, name, directory, remoteUrl, repository: repositoryOf(remoteUrl) }))
+    return { sessionId: id, role: scope.type, projects, pendingCount: pending.length, messages }
   },
   async read(id: string, ids?: string[]) {
-    const mailbox = await inbox.peek(id)
+    const mailbox = await inbox.peek(id, ids)
     if (!mailbox)
       throw new Error('unknown_session')
     const now = new Date().toISOString()
-    const selected = ids?.length ? mailbox.messages.filter(message => ids.includes(message.id)) : mailbox.messages
-    await db.inbox.markRead(selected.filter(message => !message.readAt).map(message => message.id), now)
+    await db.inbox.markRead(mailbox.messages.filter(message => !message.readAt).map(message => message.id), now)
     if (!ids?.length)
       return mailbox
     const missing = ids.filter(id => !mailbox.messages.some(message => message.id === id))
-    return { ...mailbox, messages: selected, missing }
+    return { ...mailbox, missing }
   },
   async complete(id: string, ids: string[]): Promise<number> {
     const identity = await session.resolve(id)
@@ -312,7 +265,7 @@ export const inbox = defineService({
       const key = [message.type, message.projectId, message.supervisorId, message.ticketId].join(':')
       if (message.ticketId && (await db.ticket.findById(message.ticketId))?.paused)
         continue
-      if (message.type === 'project' && message.projectId && !(await db.project.findById(message.projectId))?.enabled)
+      if (message.type === 'manager' && message.projectId && !(await db.project.findById(message.projectId))?.enabled)
         continue
       if (message.type === 'supervisor' && message.supervisorId && (await db.supervisor.findById(message.supervisorId))?.status !== 'active')
         continue
@@ -409,17 +362,21 @@ async function resumeWorker(worker: Selectable<DB['worker']>): Promise<void> {
   await db.worker.resume(worker.id, new Date().toISOString())
 }
 
+function isMeshGroup(threadId: string | null): boolean {
+  return threadId?.startsWith('ds-bot:group:') ?? false
+}
+
 async function recipient(message: Message): Promise<string> {
-  if (message.type === 'main')
-    return session.create('main', {})
-  if (message.type === 'project' && message.projectId)
-    return session.create('project', { projectId: message.projectId })
+  if (message.type === 'orchestrator')
+    return session.create('orchestrator', {})
+  if (message.type === 'manager' && message.projectId)
+    return session.create('manager', { projectId: message.projectId })
   if (message.type === 'supervisor' && message.supervisorId)
     return session.create('supervisor', { supervisorId: message.supervisorId })
   throw new Error('invalid_inbox_recipient')
 }
 
-function mainMessagePriority(
+function orchestratorMessagePriority(
   message: Message & { trigger?: { mentioned: boolean, strength: TriggerStrength } },
   passiveTriggerIds: ReadonlySet<string>,
 ): number {
@@ -438,10 +395,10 @@ function mainMessagePriority(
 }
 
 function scopeOf(identity: NonNullable<Awaited<ReturnType<typeof session.resolve>>>): InboxScope | null {
-  if (identity.role === 'main')
-    return { type: 'main' }
-  if (identity.role === 'project' && identity.projectId)
-    return { type: 'project', projectId: identity.projectId }
+  if (identity.role === 'orchestrator')
+    return { type: 'orchestrator' }
+  if (identity.role === 'manager' && identity.projectId)
+    return { type: 'manager', projectId: identity.projectId }
   if (identity.role === 'supervisor' && identity.supervisorId)
     return { type: 'supervisor', supervisorId: identity.supervisorId }
   return null

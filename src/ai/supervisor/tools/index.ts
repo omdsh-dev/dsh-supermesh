@@ -192,7 +192,7 @@ export const report = defineTool({
       throw new Error('当前会话没有 Supermesh 身份')
     if (identity.role !== 'supervisor' || !identity.supervisorId)
       throw new Error('仅 Supervisor 可调用')
-    return JSON.stringify(await db.inbox.enqueue({ type: 'main', supervisorId: identity.supervisorId, origin: 'supervisor', kind: 'notice', title: args.state, message: args.summary }))
+    return JSON.stringify(await db.inbox.enqueue({ type: 'orchestrator', supervisorId: identity.supervisorId, origin: 'supervisor', kind: 'notice', title: args.state, message: args.summary }))
   },
 })
 
@@ -216,6 +216,6 @@ export const ask = defineTool({
       throw new Error('当前会话没有 Supermesh 身份')
     if (identity.role !== 'supervisor' || !identity.supervisorId)
       throw new Error('仅 Supervisor 可调用')
-    return JSON.stringify(await db.inbox.enqueueAsk({ type: 'main', supervisorId: identity.supervisorId, origin: 'supervisor', kind: 'ask', message: args.question }))
+    return JSON.stringify(await db.inbox.enqueueAsk({ type: 'orchestrator', supervisorId: identity.supervisorId, origin: 'supervisor', kind: 'ask', message: args.question }))
   },
 })

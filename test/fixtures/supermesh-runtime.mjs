@@ -255,6 +255,60 @@ async function expectWake(id, count) {
 }
 
 const cases = {
+  async channelContext() {
+    const orchestrator = await session.activate(await session.create('orchestrator', {}))
+    const p = await project('mail-scope')
+    let number = 0
+    const call = async (name, args) => {
+      const outcome = await runtime.ctx.tools.execute({
+        calls: [{ type: 'tool-call', id: `call-context-${++number}`, name, arguments: JSON.stringify(args) }],
+        signal: AbortSignal.timeout(15000),
+        agent: orchestrator,
+      })
+      const result = outcome.results[0].result
+      const text = result.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
+      assert.equal(result.isError, false, text)
+      return JSON.parse(text)
+    }
+    const rows = []
+    for (const channelId of ['qq', 'feishu', 'wechat', 'ds-bot']) {
+      await db.insertInto('channel').values({ id: channelId, name: channelId, enabled: 0, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+      const refId = channelId === 'ds-bot' ? 'group:room:mesh:research' : 'dm:reader'
+      const threadId = `${channelId}:${refId}`
+      const triggerId = `${threadId}:msg:1`
+      await db.thread.record({ id: threadId, channelId, refId, kind: 'chat', title: 'test', createdAt: now, updatedAt: now, projectId: p.id })
+      await db.trigger.ingest({ id: triggerId, threadId, channelId, kind: 'open', actorName: 'reader', human: 1, mentioned: 1, text: '有谁在群里？', at: now })
+      rows.push(await db.inbox.enqueue({ type: 'orchestrator', origin: 'channel', kind: 'trigger', message: '有谁在群里？', projectId: p.id, triggerId, threadId }))
+    }
+    await storage.setItem('chat-config:qq.json', { chatPersona: '用短句回答' })
+    const selected = await call('read_mailbox', { ids: [rows[0].id, 'missing'] })
+    assert.equal(selected.pendingCount, 4)
+    assert.deepEqual(selected.missing, ['missing'])
+    assert.ok(selected.projects.some(item => item.id === p.id))
+    assert.equal((await db.inbox.findById(rows[1].id)).readAt, null)
+    const mailbox = await call('read_mailbox', {})
+    assert.equal(mailbox.messages.length, 4)
+    assert.deepEqual(mailbox.projects, [])
+    const hidden = await call('read_channel', { resource: `trigger/${rows[3].triggerId}`, view: 'meta' })
+    assert.equal(hidden.chatContext.room, null)
+    assert.equal('text' in hidden.items[0], false)
+    const group = await call('read_channel', { resource: `thread/${rows[3].threadId}`, view: 'meta' })
+    assert.equal(group.items[0].projectId, null)
+    for (const mail of mailbox.messages) {
+      assert.equal('chatContext' in mail, false)
+      assert.equal(typeof mail.trigger.canDispatch, 'boolean')
+      assert.equal(mail.message, '有谁在群里？')
+      if (mail.thread.channelId === 'ds-bot') {
+        assert.equal(mail.projectId, null)
+        assert.equal(mail.thread.projectId, null)
+      }
+    }
+    for (const resource of [`thread/${rows[0].threadId}`, `trigger/${rows[0].triggerId}`]) {
+      const meta = await call('read_channel', { resource, view: 'meta' })
+      assert.deepEqual(meta.chatContext, { channel: 'qq', scope: 'direct', chatId: 'reader', persona: '用短句回答' })
+      assert.equal(meta.items.length, 1)
+    }
+  },
   async shell() {
     const { credentialRef } = await import('@deepseek-ai/dsh-credentials')
     const { shell } = await import('@/service/shell.ts')
@@ -310,7 +364,7 @@ const cases = {
       assert.equal(process.env.GIT_AUTHOR_NAME, original.GIT_AUTHOR_NAME, 'start must not delete ambient git identity variables')
       assert.equal(process.env.PATH, shellPath, 'the host must never resolve a role shim')
       assert.deepEqual(await readFile(localConfig), initial)
-      const role = await session.activate(await session.create('project', { projectId: (await db.project.findByWorkspace(workspace.id)).id }))
+      const role = await session.activate(await session.create('manager', { projectId: (await db.project.findByWorkspace(workspace.id)).id }))
       const plain = await runtime.ctx.sessionController.create({ cwd: directory, agentPreset: 'standard' })
       const plainAgent = runtime.ctx.agents.get(SessionId(plain.sessionId))
       assert.ok(plainAgent)
@@ -548,15 +602,15 @@ const cases = {
     assert.equal(existsSync(join(agentDirectory, 'setting.json')), false, 'plugin settings must never land inside the agent workspace')
     assert.equal(existsSync(join(agentDirectory, 'jobs.json')), false, 'the scheduler journal must never land inside the agent workspace')
     const manual = await runtime.ctx.sessionController.create({ cwd: agentDirectory, agentPreset: 'orchestrator' })
-    assert.equal(await session.findMain(), manual.sessionId, 'manual main attach must retain its identity as the canonical main')
-    assert.deepEqual(workspace.sessionIds, [manual.sessionId], 'manual main attach must bind its existing official workspace')
+    assert.equal(await session.findOrchestrator(), manual.sessionId, 'manual orchestrator attach must retain its identity as the canonical orchestrator')
+    assert.deepEqual(workspace.sessionIds, [manual.sessionId], 'manual orchestrator attach must bind its existing official workspace')
     await runtime.ctx.sessionController.rename({ sessionId: manual.sessionId, title: '[路由] 主编排' })
     const ids = await Promise.all([
-      session.create('main', { directory: p.directory, title: 'Ignored main title' }),
-      session.create('project', { projectId: p.id, directory: p.directory, title: 'Ignored project title' }),
+      session.create('orchestrator', { directory: p.directory, title: 'Ignored orchestrator title' }),
+      session.create('manager', { projectId: p.id, directory: p.directory, title: 'Ignored manager title' }),
       session.create('supervisor', { supervisorId: 'workspace-supervisor', directory: p.directory }),
     ])
-    assert.equal(ids[0], manual.sessionId, 'create must reuse the manually attached main instead of duplicating it')
+    assert.equal(ids[0], manual.sessionId, 'create must reuse the manually attached orchestrator instead of duplicating it')
     assert.deepEqual(new Set(workspace.sessionIds), new Set(ids))
     assert.deepEqual(runtime.ctx.workspaceRegistry.get(p.workspaceId).sessionIds, [])
     for (const [index, id] of ids.entries()) {
@@ -573,8 +627,8 @@ const cases = {
     assert.equal(restored.id, workspace.id)
     assert.deepEqual(restored.sessionIds, [], 'unassignment must persist before the role binding is reused')
     const histories = await Promise.all(ids.map(id => session.history(id)))
-    assert.equal(await session.create('main', {}), ids[0])
-    assert.equal(await session.create('project', { projectId: p.id }), ids[1])
+    assert.equal(await session.create('orchestrator', {}), ids[0])
+    assert.equal(await session.create('manager', { projectId: p.id }), ids[1])
     assert.equal(await session.create('supervisor', { supervisorId: 'workspace-supervisor' }), ids[2])
     assert.deepEqual(new Set(restored.sessionIds), new Set(ids), 'reusing every non-worker binding restores official workspace membership')
     for (const [index, id] of ids.entries())
@@ -584,58 +638,58 @@ const cases = {
     assert.equal((await session.activate(ids[2])).id, ids[2])
     assert.equal(runtime.ctx.agents.list().length, 1)
     await restored.detachSession(SessionId(ids[0]))
-    const main = await runtime.ctx.sessionController.resolveAgent(SessionId(ids[0]))
-    assert.equal('agent' in main, true)
-    assert.equal(main.agent.id, ids[0])
-    assert.equal(restored.sessionIds.includes(SessionId(ids[0])), true, 'resuming an ungrouped main must restore membership through attach')
-    assert.equal(await session.attach(main.agent), 'main')
+    const orchestrator = await runtime.ctx.sessionController.resolveAgent(SessionId(ids[0]))
+    assert.equal('agent' in orchestrator, true)
+    assert.equal(orchestrator.agent.id, ids[0])
+    assert.equal(restored.sessionIds.includes(SessionId(ids[0])), true, 'resuming an ungrouped orchestrator must restore membership through attach')
+    assert.equal(await session.attach(orchestrator.agent), 'orchestrator')
     assert.equal(restored.sessionIds.filter(id => id === ids[0]).length, 1, 'repeated attach must remain idempotent')
     await runtime.close()
     runtime = await start()
     assert.deepEqual(new Set((await session.workspace()).sessionIds), new Set(ids), 'repaired membership must survive another restart')
     await storage.removeItem('orchestrator.id')
     const legacy = await runtime.ctx.sessionController.create({ cwd: p.directory, agentPreset: 'orchestrator' })
-    assert.equal(await session.findMain(), legacy.sessionId, 'an existing main in a different immutable cwd must retain its identity')
+    assert.equal(await session.findOrchestrator(), legacy.sessionId, 'an existing orchestrator in a different immutable cwd must retain its identity')
     const legacyHistory = await session.history(legacy.sessionId)
-    assert.equal(await session.create('main', {}), legacy.sessionId, 'unsupported cross-directory migration must not create a duplicate main')
+    assert.equal(await session.create('orchestrator', {}), legacy.sessionId, 'unsupported cross-directory migration must not create a duplicate orchestrator')
     assert.deepEqual(await session.history(legacy.sessionId), legacyHistory, 'legacy headers and history must remain untouched')
     assert.equal((await session.workspace()).sessionIds.includes(legacy.sessionId), false, 'official attach cannot move a Session with a different immutable cwd')
   },
   async createMail() {
     const p = await project('mail-project')
     await supervisor('mail-supervisor')
-    await enqueue('main-mail-1', 'main')
-    await enqueue('main-mail-2', 'main')
-    await enqueue('project-mail', 'project', { projectId: p.id })
+    await enqueue('orchestrator-mail-1', 'orchestrator')
+    await enqueue('orchestrator-mail-2', 'orchestrator')
+    await enqueue('manager-mail', 'manager', { projectId: p.id })
     await enqueue('supervisor-mail', 'supervisor', { supervisorId: 'mail-supervisor' })
     await inbox.deliver()
-    const main = await session.findMain()
+    const orchestrator = await session.findOrchestrator()
     const manager = (await db.project.findById(p.id)).orchestratorSessionId
     const coordinator = (await db.supervisor.findById('mail-supervisor')).sessionId
-    assert.equal(typeof main, 'string')
+    assert.equal(typeof orchestrator, 'string')
     assert.equal(typeof manager, 'string')
     assert.equal(typeof coordinator, 'string')
-    await expectWake(main, 2)
+    await expectWake(orchestrator, 2)
     await expectWake(manager, 1)
     await expectWake(coordinator, 1)
-    assert.equal((await inbox.peek(main)).pendingCount, 2)
-    assert.equal((await db.inbox.findById('main-mail-1')).readAt, null)
-    assert.equal((await db.inbox.findById('main-mail-1')).status, 'pending')
+    assert.equal((await inbox.peek(orchestrator)).pendingCount, 2)
+    assert.equal((await db.inbox.findById('orchestrator-mail-1')).readAt, null)
+    assert.equal((await db.inbox.findById('orchestrator-mail-1')).status, 'pending')
   },
   async resumeMail() {
     const p = await project('resume-project')
     await supervisor('resume-supervisor')
     const ids = [
-      await session.create('main', {}),
-      await session.create('project', { projectId: p.id }),
+      await session.create('orchestrator', {}),
+      await session.create('manager', { projectId: p.id }),
       await session.create('supervisor', { supervisorId: 'resume-supervisor' }),
     ]
     await runtime.close()
     runtime = await start()
     assert.equal(runtime.ctx.agents.list().length, 0)
     assert.equal(await session.lookup(ids[0]), null)
-    await enqueue('resume-main', 'main')
-    await enqueue('resume-project', 'project', { projectId: p.id })
+    await enqueue('resume-orchestrator', 'orchestrator')
+    await enqueue('resume-manager', 'manager', { projectId: p.id })
     await enqueue('resume-supervisor', 'supervisor', { supervisorId: 'resume-supervisor' })
     await inbox.deliver()
     assert.deepEqual(new Set(runtime.ctx.agents.list().map(agent => agent.id)), new Set(ids))
@@ -646,9 +700,9 @@ const cases = {
   async invalidMail() {
     const disabled = await project('disabled-project', false)
     const valid = await project('valid-project')
-    await enqueue('invalid-recipient', 'project')
-    await enqueue('disabled-recipient', 'project', { projectId: disabled.id })
-    await enqueue('valid-recipient', 'project', { projectId: valid.id })
+    await enqueue('invalid-recipient', 'manager')
+    await enqueue('disabled-recipient', 'manager', { projectId: disabled.id })
+    await enqueue('valid-recipient', 'manager', { projectId: valid.id })
     await inbox.deliver()
     const bad = await db.inbox.findById('invalid-recipient')
     assert.equal(bad.deliveryAttempts, 1)
@@ -661,8 +715,8 @@ const cases = {
   },
   async channelIsolation() {
     const p = await project('channel-project')
-    await enqueue('stalled-channel', 'project', { projectId: p.id }, { origin: 'channel', status: 'stalled' })
-    await enqueue('internal-after-channel', 'project', { projectId: p.id })
+    await enqueue('stalled-channel', 'manager', { projectId: p.id }, { origin: 'channel', status: 'stalled' })
+    await enqueue('internal-after-channel', 'manager', { projectId: p.id })
     await inbox.deliver()
     const id = (await db.project.findById(p.id)).orchestratorSessionId
     assert.equal(typeof id, 'string')
@@ -679,7 +733,7 @@ const cases = {
     const stopShell = await shell.start()
     try {
       const p = await project('marker-project')
-      const roleId = await session.create('project', { projectId: p.id })
+      const roleId = await session.create('manager', { projectId: p.id })
       const role = await session.activate(roleId)
       const plain = await runtime.ctx.sessionController.create({ cwd: agentDirectory, agentPreset: 'plain' })
       const plainAgent = runtime.ctx.agents.get(SessionId(plain.sessionId)) ?? null
@@ -697,7 +751,7 @@ const cases = {
       assert.equal(workerPrompt.sections.some(section => section.name === 'supermesh:worker' && section.text.length > 0), true, 'worker session must receive injected supermesh:worker prompt section')
       assert.equal(workerPrompt.tools.some(tool => tool.name === 'report'), true, 'worker session must receive injected worker tools')
       assert.equal(runtime.ctx.shellEnv.list().some(item => item.key === 'DSH_SUPERMESH_ROLE' && item.contributor === 'supermesh-role'), true, 'the role marker must be declared by the plugin')
-      assert.equal(runtime.ctx.shellEnv.collect({ agent: role }).DSH_SUPERMESH_ROLE, 'project', 'role sessions must receive the bot marker')
+      assert.equal(runtime.ctx.shellEnv.collect({ agent: role }).DSH_SUPERMESH_ROLE, 'manager', 'role sessions must receive the bot marker')
       assert.equal(runtime.ctx.shellEnv.collect({ agent: workerAgent }).DSH_SUPERMESH_ROLE, 'worker', 'worker sessions on inherited presets must receive the worker role marker')
       assert.equal(runtime.ctx.shellEnv.collect({ agent: plainAgent }).DSH_SUPERMESH_ROLE, undefined, 'sessions outside the four roles must not receive the bot marker')
       assert.equal(runtime.ctx.shellEnv.collect({}).DSH_SUPERMESH_ROLE, undefined, 'executions without an agent must not receive the bot marker')
@@ -708,7 +762,7 @@ const cases = {
   },
   async sendDelivery() {
     const p = await project('send-delivery-project')
-    const id = await session.create('project', { projectId: p.id })
+    const id = await session.create('manager', { projectId: p.id })
     const agent = await session.activate(id)
     const textOf = message => message.content.flatMap(part => part.type === 'text' ? [part.text] : [])
     assert.equal(agent.status, 'idle')
@@ -977,7 +1031,7 @@ const cases = {
     await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
     const ticketId = 'checkout-mode-ticket'
     await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: '发布版本', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
-    const manager = await session.activate(await session.create('project', { projectId: p.id }))
+    const manager = await session.activate(await session.create('manager', { projectId: p.id }))
     const create = async (options) => {
       const outcome = await runtime.ctx.tools.execute({
         calls: [{ type: 'tool-call', id: 'checkout-mode', name: 'create_worker', arguments: JSON.stringify({ ticketId, ...options }) }],
@@ -1026,7 +1080,7 @@ const cases = {
     await workers.reconcile()
     const mails = (await db.inbox.listByTicket(ticketId)).filter(row => row.id === `supermesh:dispatch:${ticketId}`)
     assert.equal(mails.length, 1, '可派工的票只能通知编排一次')
-    assert.equal(mails[0].type, 'project')
+    assert.equal(mails[0].type, 'manager')
     assert.equal(mails[0].projectId, p.id)
     assert.equal(mails[0].kind, 'ticket')
     assert.equal((await db.worker.listByTicket(ticketId)).length, 0, '内部调度不得自己排队建 Worker')
@@ -1064,7 +1118,7 @@ const cases = {
     assert.equal(typeof ticket.prepareError === 'string' && ticket.prepareError.length > 0, true, '失败原因必须留在票面上')
     assert.equal((await dispatchPrompts(queued.id, ticketId)).length, 0, '没有工作树就绝不能把派工 prompt 投出去')
     const notice = (await db.inbox.listByTicket(ticketId)).find(row => row.id.startsWith(`supermesh:dispatch-failed:${ticketId}:`))
-    assert.equal(notice?.type, 'project', '派工失败必须通知项目编排')
+    assert.equal(notice?.type, 'manager', '派工失败必须通知项目编排')
     assert.equal(notice.message.includes(ticket.prepareError), true, '通知里必须带上失败原因')
     assert.equal(runtime.ctx.workspaceRegistry.archivedSessionIds.includes(queued.id), true, '建树失败且未起跑的 worker 会话必须被立即归档，不留在会话列表')
     assert.equal(await session.resolve(queued.id), null, '已归档的失败 worker 会话不得再被解析为可用会话')
@@ -1089,11 +1143,11 @@ const cases = {
     await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: '答案改投编排', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
     const worker = await db.worker.queue(ticketId, p.id)
     await db.worker.end(worker.id, 'stopped', now)
-    const ask = await db.inbox.enqueueAsk({ type: 'main', origin: 'worker', projectId: p.id, ticketId, workerId: worker.id, message: '需要你确认方案' })
-    await db.inbox.answerScoped(ask.id, '按 A 方案做', { type: 'main' }, now)
+    const ask = await db.inbox.enqueueAsk({ type: 'orchestrator', origin: 'worker', projectId: p.id, ticketId, workerId: worker.id, message: '需要你确认方案' })
+    await db.inbox.answerScoped(ask.id, '按 A 方案做', { type: 'orchestrator' }, now)
     await inbox.deliverAnswers()
     const relay = await db.inbox.findById(`supermesh:answer-relay:${ask.id}`)
-    assert.equal(relay?.type, 'project', 'an answer that cannot reach the archived worker must be relayed to the project orchestrator')
+    assert.equal(relay?.type, 'manager', 'an answer that cannot reach the archived worker must be relayed to the manager')
     assert.equal(relay?.projectId, p.id)
     assert.equal(relay?.ticketId, ticketId)
     assert.match(relay.message, /按 A 方案做/)
@@ -1119,10 +1173,10 @@ const cases = {
     await session.send(worker.id, `${ticketId}: 执行这张票`, 'queue', 'answer-resume:prompt')
     await settle()
     // Worker 提问后这一轮结束：记录 ended，票退回 idle，会话仍在。
-    const ask = await db.inbox.enqueueAsk({ type: 'project', origin: 'worker', projectId: p.id, ticketId, workerId: worker.id, message: '按哪个方案做？' })
+    const ask = await db.inbox.enqueueAsk({ type: 'manager', origin: 'worker', projectId: p.id, ticketId, workerId: worker.id, message: '按哪个方案做？' })
     await db.worker.end(worker.id, 'completed', now)
     await db.ticket.update(ticketId, { status: 'idle', updatedAt: now })
-    await db.inbox.answerScoped(ask.id, '按 A 方案', { type: 'project', projectId: p.id }, now)
+    await db.inbox.answerScoped(ask.id, '按 A 方案', { type: 'manager', projectId: p.id }, now)
     await inbox.deliverAnswers()
     await settle()
     const history = await session.history(worker.id)
@@ -1154,7 +1208,7 @@ const cases = {
     assert.equal((await db.worker.findById(worker.id)).status, 'ended', 'the first turn must finish and end the worker record')
     assert.equal((await db.ticket.findById(ticketId)).status, 'idle', 'the ticket returns to idle between turns')
 
-    const manager = await session.activate(await session.create('project', { projectId: p.id }))
+    const manager = await session.activate(await session.create('manager', { projectId: p.id }))
     const listed = await runtime.ctx.tools.execute({
       calls: [{ type: 'tool-call', id: 'call-list-ended', name: 'list_worker', arguments: '{}' }],
       signal: AbortSignal.timeout(15000),
@@ -1195,7 +1249,7 @@ const cases = {
     await db.thread.record({ id: threadId, channelId: 'github', refId: 'reply-failure:1', kind: 'issue', title: 'Reply failure', url: 'https://github.com/example/reply-failure/issues/1', createdAt: now, updatedAt: now, projectId: p.id, triage: 'claimed', triagedAt: now })
     const triggerId = `${threadId}:comment:1`
     await db.trigger.ingest({ id: triggerId, channelId: 'github', threadId, kind: 'comment', actorName: 'hairyf', human: 1, mentioned: 1, text: '改一下设置页', url: 'https://github.com/example/reply-failure/issues/1#issuecomment-1', at: now, ref: null })
-    const row = await db.inbox.enqueue({ id: 'reply:1', type: 'user', origin: 'project', kind: 'notice', projectId: p.id, threadId, triggerId, message: '收到，正在把设置页的保存按钮改名' })
+    const row = await db.inbox.enqueue({ id: 'reply:1', type: 'user', origin: 'manager', kind: 'notice', projectId: p.id, threadId, triggerId, message: '收到，正在把设置页的保存按钮改名' })
     const port = {
       channel: 'github',
       detail: false,
@@ -1218,7 +1272,7 @@ const cases = {
     assert.equal(result.ok, false)
     assert.equal((await db.inbox.findById(row.id)).status, 'stalled', 'a reply that cannot be delivered must end up stalled')
     const notice = await db.inbox.findById(`supermesh:reply-failed:${row.id}`)
-    assert.equal(notice?.type, 'project', 'a reply that never reaches the channel must tell the orchestrator')
+    assert.equal(notice?.type, 'manager', 'a reply that never reaches the channel must tell the manager')
     assert.equal(notice?.projectId, p.id)
     assert.equal(notice?.kind, 'notice')
     assert.match(notice.message, /收到，正在把设置页的保存按钮改名/, 'the notice must carry the reply that was lost')
@@ -1238,7 +1292,7 @@ const cases = {
     await db.thread.record({ id: threadId, channelId: 'github', refId: 'reply-queue:1', kind: 'issue', title: 'Reply queue', url: 'https://github.com/example/reply-queue/issues/1', createdAt: now, updatedAt: now, projectId: p.id, triage: 'claimed', triagedAt: now })
     const triggerId = `${threadId}:comment:1`
     await db.trigger.ingest({ id: triggerId, channelId: 'github', threadId, kind: 'comment', actorName: 'hairyf', human: 1, mentioned: 1, text: 'ping', url: 'https://github.com/example/reply-queue/issues/1#issuecomment-1', at: now, ref: null })
-    const reply = (id, message) => db.inbox.enqueue({ id, type: 'user', origin: 'project', kind: 'notice', projectId: p.id, threadId, triggerId, message })
+    const reply = (id, message) => db.inbox.enqueue({ id, type: 'user', origin: 'manager', kind: 'notice', projectId: p.id, threadId, triggerId, message })
     const posted = []
     const port = {
       channel: 'github',
@@ -1276,7 +1330,7 @@ const cases = {
     assert.equal(posted.length, 1, 'a reply held behind an in-flight one must not be posted out of order')
     assert.equal((await db.inbox.findById(behind.id)).status, 'stalled', 'a reply held behind an in-flight one must not stay silently pending')
     const notice = await db.inbox.findById(`supermesh:reply-failed:${behind.id}`)
-    assert.equal(notice?.type, 'project', 'a reply held behind an in-flight one must tell the orchestrator')
+    assert.equal(notice?.type, 'manager', 'a reply held behind an in-flight one must tell the manager')
     assert.match(notice.message, /排在在途回复后面的回复/)
     assert.match(notice.message, /earlier_delivery_pending/)
   },
@@ -1292,12 +1346,12 @@ const cases = {
     const triggerId = `${threadId}:comment:1`
     await db.trigger.ingest({ id: triggerId, channelId: 'github', threadId, kind: 'comment', actorName: 'hairyf', human: 1, mentioned: 1, text: '改一下设置页', url: 'https://github.com/example/reply-slot/issues/1#issuecomment-1', at: now, ref: null })
 
-    const main = await session.activate(await session.create('main', {}))
+    const orchestrator = await session.activate(await session.create('orchestrator', {}))
     const call = async (name, args) => {
       const outcome = await runtime.ctx.tools.execute({
         calls: [{ type: 'tool-call', id: `call-${name}`, name, arguments: JSON.stringify(args) }],
         signal: AbortSignal.timeout(15000),
-        agent: main,
+        agent: orchestrator,
       })
       return {
         failed: outcome.results[0].result.isError,
@@ -1307,7 +1361,7 @@ const cases = {
     const observed = await call('read_channel', { resource: `thread/${threadId}`, view: 'meta' })
     assert.equal(observed.failed, false, `read_channel must mark the thread as observed: ${observed.text}`)
 
-    const failed = await db.inbox.enqueue({ id: 'reply:slot:failed', type: 'user', origin: 'project', kind: 'notice', projectId: p.id, threadId, triggerId, message: '项目编排的结果' })
+    const failed = await db.inbox.enqueue({ id: 'reply:slot:failed', type: 'user', origin: 'manager', kind: 'notice', projectId: p.id, threadId, triggerId, message: '项目编排的结果' })
     await db.inbox.markStalled(failed.id, 'transport_unknown')
     const retried = await call('reply_channel', { triggerId, text: '把没送达的结果补发给你' })
     assert.equal(retried.failed, false, `reply_channel must accept a retry after a failed delivery: ${retried.text}`)
@@ -1315,9 +1369,9 @@ const cases = {
     assert.equal(queued.status, 'queued', 'a stalled reply must not keep suppressing another role')
     const row = await db.inbox.findById(queued.id)
     assert.equal(row?.status, 'pending')
-    assert.equal(row?.origin, 'main')
+    assert.equal(row?.origin, 'orchestrator')
 
-    const delivered = await db.inbox.enqueue({ id: 'reply:slot:delivered', type: 'user', origin: 'project', kind: 'notice', projectId: p.id, threadId, triggerId, message: '已经送达的结果' })
+    const delivered = await db.inbox.enqueue({ id: 'reply:slot:delivered', type: 'user', origin: 'manager', kind: 'notice', projectId: p.id, threadId, triggerId, message: '已经送达的结果' })
     await db.inbox.markDone(delivered.id, now)
     const suppressed = await call('reply_channel', { triggerId, text: '再来一条' })
     assert.equal(suppressed.failed, false, `a delivered reply must still hold the trigger: ${suppressed.text}`)
@@ -1328,7 +1382,7 @@ const cases = {
     await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
     const ticketId = 'settlement-ticket'
     await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: '结算通知', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
-    const managerId = await session.create('project', { projectId: p.id })
+    const managerId = await session.create('manager', { projectId: p.id })
     const queued = await db.worker.queue(ticketId, p.id)
     await session.create('worker', { sessionId: queued.id, ticketId, projectId: p.id, directory: p.directory })
     await db.worker.start(queued.id, now)
@@ -1343,9 +1397,9 @@ const cases = {
     const durable = history.events.some(event => (event.type === 'user/message' ? [event.data] : event.type === 'agent/inbox/spliced' ? event.data.inserted : []).some(message => message.source.kind === 'supermesh-mailbox'))
     assert.equal(durable, true, 'the settlement notice must be durable')
     assert.equal(notice.content[0].text, '你有1个未处理邮件。用 read_mailbox 读取邮件和项目上下文，处理完成后显式完成邮件。')
-    assert.equal(history.events.some(event => (event.type === 'user/message' ? [event.data] : []).some(message => message.content.some(part => part.type === 'text' && part.text.includes('Worker settlement-ticket finished')))), false, 'the closing text must not be pasted into the orchestrator conversation')
+    assert.equal(history.events.some(event => (event.type === 'user/message' ? [event.data] : []).some(message => message.content.some(part => part.type === 'text' && part.text.includes('Worker settlement-ticket finished')))), false, 'the closing text must not be pasted into the manager conversation')
     const mail = (await db.inbox.listByTicket(ticketId)).find(row => row.id.startsWith(`supermesh:settlement:${queued.id}:`))
-    assert.equal(mail?.type, 'project')
+    assert.equal(mail?.type, 'manager')
     assert.equal(mail?.projectId, p.id)
     assert.equal(mail?.ticketId, ticketId)
     assert.equal(mail?.workerId, queued.id)
@@ -1395,9 +1449,9 @@ const cases = {
   },
   async answerNotice() {
     const p = await project('answer-notice-project')
-    const managerId = await session.create('project', { projectId: p.id })
-    const ask = await db.inbox.enqueueAsk({ type: 'main', origin: 'project', projectId: p.id, message: '可以合并吗？' })
-    await db.inbox.answerScoped(ask.id, '可以', { type: 'main' }, now)
+    const managerId = await session.create('manager', { projectId: p.id })
+    const ask = await db.inbox.enqueueAsk({ type: 'orchestrator', origin: 'manager', projectId: p.id, message: '可以合并吗？' })
+    await db.inbox.answerScoped(ask.id, '可以', { type: 'orchestrator' }, now)
     await inbox.deliverAnswers()
     await inbox.deliver()
     const notice = await waitFor(() => runtime.proposals
@@ -1407,12 +1461,12 @@ const cases = {
     await settle()
     assert.equal(notice.content[0].text, '你有1个未处理邮件。用 read_mailbox 读取邮件和项目上下文，处理完成后显式完成邮件。')
     const mail = await db.inbox.findById(`supermesh:answer:${ask.id}`)
-    assert.equal(mail?.type, 'project')
+    assert.equal(mail?.type, 'manager')
     assert.equal(mail?.kind, 'notice')
     assert.equal(mail?.message, '可以')
     assert.equal((await db.inbox.findById(ask.id)).status, 'done')
     const history = await session.history(managerId)
-    assert.equal(history.events.some(event => event.type === 'user/message' && event.data.content.some(part => part.type === 'text' && part.text.includes('[Answer'))), false, 'the answer must not be pasted into the orchestrator conversation')
+    assert.equal(history.events.some(event => event.type === 'user/message' && event.data.content.some(part => part.type === 'text' && part.text.includes('[Answer'))), false, 'the answer must not be pasted into the manager conversation')
   },
   async channelNotice() {
     const { setting } = await import('@/service/setting.ts')
@@ -1423,13 +1477,13 @@ const cases = {
     const triggerId = `${threadId}:comment:1`
     await db.thread.record({ id: threadId, channelId: 'github', refId: 'channel-notice:1', kind: 'issue', title: 'Channel notice', url: 'https://github.com/example/channel-notice/issues/1', createdAt: now, updatedAt: now, projectId: p.id, triage: 'claimed', triagedAt: now })
     await db.trigger.ingest({ id: triggerId, channelId: 'github', threadId, kind: 'comment', actorName: 'hairyf', human: 1, mentioned: 1, text: 'Private channel body', url: 'https://github.com/example/channel-notice/issues/1#issuecomment-1', at: now, ref: null })
-    await db.inbox.enqueue({ id: 'channel-notice-mail', type: 'project', projectId: p.id, origin: 'channel', kind: 'trigger', triggerId, threadId, title: 'Channel notice', message: 'Private channel body' })
+    await db.inbox.enqueue({ id: 'channel-notice-mail', type: 'manager', projectId: p.id, origin: 'channel', kind: 'trigger', triggerId, threadId, title: 'Channel notice', message: 'Private channel body' })
     await inbox.deliver()
     const id = (await db.project.findById(p.id)).orchestratorSessionId
     assert.equal(typeof id, 'string')
     await expectWake(id, 1)
     const history = await session.history(id)
-    assert.equal(history.events.some(event => event.type === 'user/message' && event.data.content.some(part => part.type === 'text' && part.text.includes('Private channel body'))), false, 'the channel body must not be pasted into the orchestrator conversation')
+    assert.equal(history.events.some(event => event.type === 'user/message' && event.data.content.some(part => part.type === 'text' && part.text.includes('Private channel body'))), false, 'the channel body must not be pasted into the manager conversation')
     const mailbox = await inbox.read(id)
     const mail = mailbox.messages.find(message => message.id === 'channel-notice-mail')
     assert.equal(mail?.message, 'Private channel body')
@@ -1450,10 +1504,10 @@ const cases = {
     const baseline = '1970-01-01T00:00:00.000Z'
     const thread = await recordThread({ channel: 'github', refId: 'example/attribution:5', kind: 'issue', title: 'Attribution', url: 'https://github.com/example/attribution/issues/5', createdAt: now, updatedAt: now, projectId: p.id })
     await courier.ingest(binding.of(github).ingestor, thread, issue(5, 'example/attribution'), 'open', baseline, 'open')
-    const main = await session.create('main', {})
-    const mailbox = await inbox.read(main)
+    const orchestrator = await session.create('orchestrator', {})
+    const mailbox = await inbox.read(orchestrator)
     const mail = mailbox.messages.find(message => message.threadId === thread.id)
-    assert.equal(mail?.type, 'main', 'an unclaimed thread still goes to main for triage')
+    assert.equal(mail?.type, 'orchestrator', 'an unclaimed thread still goes to the orchestrator for triage')
     assert.equal(mail?.projectId, p.id, 'the trigger mail must carry the project its repository maps to')
     assert.equal(mail?.thread?.projectId, p.id)
     assert.equal(mail?.thread?.project?.name, p.name)
@@ -1462,7 +1516,7 @@ const cases = {
     // 仓库没有对应项目时邮件里就是空归属：主编排看到的是服务端事实，不需要凭记忆判断。
     const orphan = await recordThread({ channel: 'github', refId: 'example/orphan:6', kind: 'issue', title: 'Orphan', url: 'https://github.com/example/orphan/issues/6', createdAt: now, updatedAt: now })
     await courier.ingest(binding.of(github).ingestor, orphan, issue(6, 'example/orphan'), 'open', baseline, 'open')
-    const orphanMail = (await inbox.read(main)).messages.find(message => message.threadId === orphan.id)
+    const orphanMail = (await inbox.read(orchestrator)).messages.find(message => message.threadId === orphan.id)
     assert.equal(orphanMail?.projectId, null)
     assert.equal(orphanMail?.thread?.project, null)
     assert.equal(orphanMail?.thread?.repository, 'example/orphan')
@@ -1488,18 +1542,18 @@ const cases = {
     assert.equal(trigger?.human, 0)
     assert.equal(await triggerStrength(trigger), 'self')
     const mail = await db.inbox.findById(`${triggerId}:inbox:main`)
-    assert.equal(mail?.type, 'main', 'a self opened issue must reach main even when the thread is already claimed')
+    assert.equal(mail?.type, 'orchestrator', 'a self opened issue must reach the orchestrator even when the thread is already claimed')
     assert.equal(mail?.projectId, p.id, 'the mail still carries the project matched by its repository')
     await inbox.deliver()
-    const mainId = await session.findMain()
-    await expectWake(mainId, 1)
-    const mailbox = await inbox.read(mainId)
+    const orchestratorId = await session.findOrchestrator()
+    await expectWake(orchestratorId, 1)
+    const mailbox = await inbox.read(orchestratorId)
     assert.equal(mailbox.messages.find(message => message.id === `${triggerId}:inbox:main`)?.trigger?.strength, 'self')
-    const main = await session.activate(mainId)
+    const orchestrator = await session.activate(orchestratorId)
     const outcome = await runtime.ctx.tools.execute({
       calls: [{ type: 'tool-call', id: 'call-self-ticket', name: 'create_ticket', arguments: JSON.stringify({ title: '自己开的 issue 直接建票', projectId: p.id, threadIds: [thread.id] }) }],
       signal: AbortSignal.timeout(15000),
-      agent: main,
+      agent: orchestrator,
     })
     assert.equal(outcome.results[0].result.isError, false, 'self strength must pass the create_ticket gate')
     const ticket = (await db.ticket.listAll()).find(row => row.projectId === p.id)
@@ -1511,8 +1565,8 @@ const cases = {
     const commentTriggerId = `${comment.id}:comment:9102`
     assert.equal(await db.trigger.exists(commentTriggerId), true)
     assert.equal(await triggerStrength(await db.trigger.findById(commentTriggerId)), 'inferred')
-    assert.equal(await db.inbox.findById(`${commentTriggerId}:inbox:main`), undefined, 'a bot comment must not wake main')
-    assert.equal(await db.inbox.findById(`${commentTriggerId}:inbox:project`), undefined)
+    assert.equal(await db.inbox.findById(`${commentTriggerId}:inbox:main`), undefined, 'a bot comment must not wake the orchestrator')
+    assert.equal(await db.inbox.findById(`${commentTriggerId}:inbox:${p.id}`), undefined)
     await courier.ingest(binding.of(github).ingestor, thread, { ...issue(1), id: 9201, body: '票建好之后再评论' }, 'comment', baseline, 'comment')
     assert.equal(await db.inbox.findById(`${thread.id}:comment:9201:inbox:main`), undefined, 'an already subscribed thread must not let a self comment through')
   },
@@ -1537,34 +1591,34 @@ const cases = {
     // 人叫停的票保留订阅，但那条线已经停了：票收不到东西，人的话要回到主编排重新分诊。
     await courier.ingest(ingestor, thread, comment(7001, 'hairyf', '这个再开一下'), 'comment', baseline, 'comment')
     const humanTrigger = `${thread.id}:comment:7001`
-    assert.notEqual(await db.inbox.findById(`${humanTrigger}:inbox:main`), undefined, 'a human comment on a cancelled thread must reach main for triage')
+    assert.notEqual(await db.inbox.findById(`${humanTrigger}:inbox:main`), undefined, 'a human comment on a cancelled thread must reach the orchestrator for triage')
     assert.equal(await db.inbox.findById(`${humanTrigger}:inbox:${p.id}`), undefined, 'a cancelled ticket must not receive the trigger')
     assert.deepEqual(await db.inbox.listByTicket(cancelledId), [], 'a cancelled ticket must stay silent')
     assert.equal((await db.ticketThread.listFollowers(thread.id)).some(row => row.ticketId === cancelledId), true, 'a cancelled ticket keeps its subscription')
     // 机器人说话只作上下文：已取消的票收不到，也不叫醒主编排。
     await courier.ingest(ingestor, thread, comment(7002, 'ci-bot', '构建完成', 'Bot'), 'comment', baseline, 'comment')
-    assert.equal(await db.inbox.findById(`${thread.id}:comment:7002:inbox:main`), undefined, 'a bot comment must not wake main')
+    assert.equal(await db.inbox.findById(`${thread.id}:comment:7002:inbox:main`), undefined, 'a bot comment must not wake the orchestrator')
     assert.equal(await db.inbox.findById(`${thread.id}:comment:7002:inbox:${p.id}`), undefined)
     // 主编排重新接受这条话题：分诊和建票都不再被已取消的票挡住。
-    const main = await session.activate(await session.create('main', {}))
+    const orchestrator = await session.activate(await session.create('orchestrator', {}))
     const triage = await runtime.ctx.tools.execute({
       calls: [{ type: 'tool-call', id: 'call-cancelled-triage', name: 'triage_thread', arguments: JSON.stringify({ threadId: thread.id, action: 'claim', projectId: p.id }) }],
       signal: AbortSignal.timeout(15000),
-      agent: main,
+      agent: orchestrator,
     })
     assert.equal(triage.results[0].result.isError, false, `triage_thread must accept a thread whose only ticket was cancelled: ${JSON.stringify(triage.results[0].result)}`)
     // 触发来源那条仍然摘不掉，但要说清原因和出路，而不是一个互不相干的错。
     const unlink = await runtime.ctx.tools.execute({
       calls: [{ type: 'tool-call', id: 'call-cancelled-unlink', name: 'unlink_thread', arguments: JSON.stringify({ ticketId: cancelledId, threadId: thread.id, reason: '想挂到新票上' }) }],
       signal: AbortSignal.timeout(15000),
-      agent: main,
+      agent: orchestrator,
     })
     assert.equal(unlink.results[0].result.isError, true, 'the trigger source stays attached to the ticket it came from')
     assert.match(JSON.stringify(unlink.results[0].result), /另开一张票/)
     const created = await runtime.ctx.tools.execute({
       calls: [{ type: 'tool-call', id: 'call-cancelled-ticket', name: 'create_ticket', arguments: JSON.stringify({ title: '重新开工', projectId: p.id, threadIds: [thread.id] }) }],
       signal: AbortSignal.timeout(15000),
-      agent: main,
+      agent: orchestrator,
     })
     assert.equal(created.results[0].result.isError, false, `create_ticket must accept a thread whose only ticket was cancelled: ${JSON.stringify(created.results[0].result)}`)
     const reopened = (await db.ticketThread.listFollowers(thread.id)).filter(row => row.status !== 'cancelled')
@@ -1578,14 +1632,14 @@ const cases = {
     const duplicate = await runtime.ctx.tools.execute({
       calls: [{ type: 'tool-call', id: 'call-cancelled-duplicate', name: 'create_ticket', arguments: JSON.stringify({ title: '再来一张', projectId: p.id, threadIds: [thread.id] }) }],
       signal: AbortSignal.timeout(15000),
-      agent: main,
+      agent: orchestrator,
     })
     assert.equal(duplicate.results[0].result.isError, true, 'a live ticket must still block a duplicate ticket')
     assert.match(JSON.stringify(duplicate.results[0].result), new RegExp(reopenedId))
     const retriage = await runtime.ctx.tools.execute({
       calls: [{ type: 'tool-call', id: 'call-cancelled-retriage', name: 'triage_thread', arguments: JSON.stringify({ threadId: thread.id, action: 'claim', projectId: p.id }) }],
       signal: AbortSignal.timeout(15000),
-      agent: main,
+      agent: orchestrator,
     })
     assert.equal(retriage.results[0].result.isError, true, 'a live ticket must still block re-triage')
     assert.match(JSON.stringify(retriage.results[0].result), new RegExp(reopenedId))
@@ -1615,11 +1669,11 @@ const cases = {
     assert.equal(await db.inbox.findById(`${approvalTrigger}:inbox:main`), undefined, 'a completed ticket still holds the thread against re-triage')
     assert.equal((await db.ticket.findById(researchId))?.status, 'completed', 'the completed ticket must not be revived without a mention')
     // 做完的票不占话题：调研结论获批后，主编排可以在同一条话题上开实施票。
-    const main = await session.activate(await session.create('main', {}))
+    const orchestrator = await session.activate(await session.create('orchestrator', {}))
     const created = await runtime.ctx.tools.execute({
       calls: [{ type: 'tool-call', id: 'call-completed-ticket', name: 'create_ticket', arguments: JSON.stringify({ title: '按调研结论做兼容构建', projectId: p.id, threadIds: [thread.id] }) }],
       signal: AbortSignal.timeout(15000),
-      agent: main,
+      agent: orchestrator,
     })
     assert.equal(created.results[0].result.isError, false, `create_ticket must accept a thread whose only ticket completed: ${JSON.stringify(created.results[0].result)}`)
     const followers = await db.ticketThread.listFollowers(thread.id)
@@ -1640,7 +1694,7 @@ const cases = {
     const duplicate = await runtime.ctx.tools.execute({
       calls: [{ type: 'tool-call', id: 'call-completed-duplicate', name: 'create_ticket', arguments: JSON.stringify({ title: '再来一张', projectId: p.id, threadIds: [thread.id] }) }],
       signal: AbortSignal.timeout(15000),
-      agent: main,
+      agent: orchestrator,
     })
     assert.equal(duplicate.results[0].result.isError, true, 'the live ticket must still block a duplicate ticket')
     assert.match(JSON.stringify(duplicate.results[0].result), new RegExp(implementationId))
@@ -1650,12 +1704,12 @@ const cases = {
     await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
     const ticketId = 'supervisor-open-ticket'
     await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: '跨项目协调', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
-    const mainId = await session.create('main', {})
-    const main = await session.activate(mainId)
+    const orchestratorId = await session.create('orchestrator', {})
+    const orchestrator = await session.activate(orchestratorId)
     await runtime.ctx.tools.execute({
       calls: [{ type: 'tool-call', id: 'call-supervisor', name: 'create_supervisor', arguments: JSON.stringify({ title: '跨项目协调', reason: '两个仓库互相等', ticketIds: [ticketId] }) }],
       signal: AbortSignal.timeout(15000),
-      agent: main,
+      agent: orchestrator,
     })
     const supervisor = (await db.supervisor.listActive()).find(row => row.title === '跨项目协调')
     assert.equal(typeof supervisor?.sessionId, 'string')
@@ -1678,22 +1732,22 @@ const cases = {
     const notices = () => runtime.proposals.flatMap(item => item.messages).filter(message => message.source.kind === 'supermesh-mailbox')
     assert.equal((await setting.load()).inboxPush, true, 'Inbox 推送必须默认开启')
     await setting.save({ inboxPush: false })
-    await enqueue('push-main', 'main')
-    await enqueue('push-project', 'project', { projectId: p.id })
+    await enqueue('push-orchestrator', 'orchestrator')
+    await enqueue('push-manager', 'manager', { projectId: p.id })
     await inbox.deliver()
     await settle()
-    const main = await session.findMain()
+    const orchestrator = await session.findOrchestrator()
     const manager = (await db.project.findById(p.id)).orchestratorSessionId
-    assert.equal(typeof main, 'string', '关闭推送后邮件仍要投进主编排会话')
+    assert.equal(typeof orchestrator, 'string', '关闭推送后邮件仍要投进主编排会话')
     assert.equal(typeof manager, 'string', '关闭推送后邮件仍要投进项目编排会话')
     assert.equal(notices().length, 0, '关闭后不得推送任何 Inbox 通知')
     // 只停推送不停接收：邮箱照常可读，邮件仍待处理。
-    assert.equal((await inbox.peek(main)).pendingCount, 1)
+    assert.equal((await inbox.peek(orchestrator)).pendingCount, 1)
     assert.equal((await inbox.peek(manager)).pendingCount, 1)
-    assert.equal((await inbox.read(manager)).messages[0].message, 'Private payload push-project')
+    assert.equal((await inbox.read(manager)).messages[0].message, 'Private payload push-manager')
     await setting.save({ inboxPush: true })
     await inbox.deliver()
-    await expectWake(main, 1)
+    await expectWake(orchestrator, 1)
     await expectWake(manager, 1)
     await inbox.deliver()
     await settle()
@@ -1749,9 +1803,9 @@ const cases = {
     const { scopeOf } = await import('@deepseek-ai/dsh-scope')
     await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', false, { commitName: 'Supermesh bot', commitEmail: 'bot@example.invalid' }, { name: 'hairyfbot', avatar: null })
     const p = await project('skills-project')
-    const mainId = await session.create('main', {})
-    const managerId = await session.create('project', { projectId: p.id })
-    const main = await session.activate(mainId)
+    const orchestratorId = await session.create('orchestrator', {})
+    const managerId = await session.create('manager', { projectId: p.id })
+    const orchestrator = await session.activate(orchestratorId)
     const manager = await session.activate(managerId)
 
     await db.ticket.create({ id: 'T-SK-1', projectId: p.id, channelId: 'github', title: 'Skill check', status: 'queued', createdAt: now, updatedAt: now })
@@ -1759,8 +1813,8 @@ const cases = {
     await session.create('worker', { sessionId: workerRow.id, ticketId: 'T-SK-1', projectId: p.id, directory: p.directory })
     const worker = await session.activate(workerRow.id)
 
-    const [mainSkills, managerSkills, workerSkills] = await Promise.all([
-      runtime.ctx.skills.list({ scope: scopeOf(main.ctx), cwd: p.directory }),
+    const [orchestratorSkills, managerSkills, workerSkills] = await Promise.all([
+      runtime.ctx.skills.list({ scope: scopeOf(orchestrator.ctx), cwd: p.directory }),
       runtime.ctx.skills.list({ scope: scopeOf(manager.ctx), cwd: p.directory }),
       runtime.ctx.skills.list({ scope: scopeOf(worker.ctx), cwd: p.directory }),
     ])
@@ -1768,7 +1822,7 @@ const cases = {
 
     for (const required of ['triage', 'review', 'simplify']) {
       assert.ok(names(managerSkills).includes(required), `manager must load ${required}`)
-      assert.ok(!names(mainSkills).includes(required), `orchestrator must not load ${required}`)
+      assert.ok(!names(orchestratorSkills).includes(required), `orchestrator must not load ${required}`)
       assert.ok(!names(workerSkills).includes(required), `worker must not load ${required}`)
       const loaded = await runtime.ctx.skills.get(required, { scope: scopeOf(manager.ctx), cwd: p.directory })
       assert.equal(loaded?.name, required)
@@ -1777,7 +1831,7 @@ const cases = {
     }
 
     assert.ok(names(workerSkills).includes('create-pr'), 'worker must load create-pr')
-    assert.ok(!names(mainSkills).includes('create-pr'), 'orchestrator must not load create-pr')
+    assert.ok(!names(orchestratorSkills).includes('create-pr'), 'orchestrator must not load create-pr')
     assert.ok(!names(managerSkills).includes('create-pr'), 'manager must not load create-pr')
     const createPr = await runtime.ctx.skills.get('create-pr', { scope: scopeOf(worker.ctx), cwd: p.directory })
     assert.equal(createPr?.name, 'create-pr')
@@ -1787,15 +1841,15 @@ const cases = {
     assert.equal(existsSync(join(createPr.resourceBase.path, 'references', 'pr-body.md')), true)
     assert.equal(existsSync(join(createPr.resourceBase.path, 'references', 'visual-evidence.md')), true)
   },
-  async routeToProjectWorkflow() {
+  async delegateManagerWorkflow() {
     const { setting } = await import('@/service/setting.ts')
     await setting.save({ administrators: ['alice'], inferred: 'observe' })
     await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', false, { commitName: 'Supermesh bot', commitEmail: 'bot@example.invalid' }, { name: 'hairyfbot', avatar: null })
     const enabled = await project('route-enabled', true)
     const disabled = await project('route-disabled', false)
-    const mainId = await session.create('main', {})
-    const main = await session.activate(mainId)
-    const managerId = await session.create('project', { projectId: enabled.id })
+    const orchestratorId = await session.create('orchestrator', {})
+    const orchestrator = await session.activate(orchestratorId)
+    const managerId = await session.create('manager', { projectId: enabled.id })
     const manager = await session.activate(managerId)
 
     await db.thread.record({
@@ -1824,16 +1878,16 @@ const cases = {
       ref: null,
     })
     const inferredDenied = await runtime.ctx.tools.execute({
-      calls: [{ type: 'tool-call', id: 'call-route-inferred', name: 'route_to_project', arguments: JSON.stringify({ projectId: enabled.id, workflow: 'triage', message: '整理 issue', threadId: 'github:org/route:10', triggerId: 'github:org/route:10:comment:1' }) }],
+      calls: [{ type: 'tool-call', id: 'call-delegate-inferred', name: 'delegate_manager', arguments: JSON.stringify({ projectId: enabled.id, workflow: 'triage', message: '整理 issue', threadId: 'github:org/route:10', triggerId: 'github:org/route:10:comment:1' }) }],
       signal: AbortSignal.timeout(15000),
-      agent: main,
+      agent: orchestrator,
     })
     assert.equal(inferredDenied.results[0].result.isError, true, 'inferred trigger must be rejected when inferred != auto')
 
     const disabledDenied = await runtime.ctx.tools.execute({
-      calls: [{ type: 'tool-call', id: 'call-route-disabled', name: 'route_to_project', arguments: JSON.stringify({ projectId: disabled.id, workflow: 'review', message: '审 PR' }) }],
+      calls: [{ type: 'tool-call', id: 'call-delegate-disabled', name: 'delegate_manager', arguments: JSON.stringify({ projectId: disabled.id, workflow: 'review', message: '审 PR' }) }],
       signal: AbortSignal.timeout(15000),
-      agent: main,
+      agent: orchestrator,
     })
     assert.equal(disabledDenied.results[0].result.isError, true, 'disabled project must be rejected')
 
@@ -1850,35 +1904,35 @@ const cases = {
       at: new Date(Date.now() + 1000).toISOString(),
       ref: null,
     })
-    const routed = await runtime.ctx.tools.execute({
-      calls: [{ type: 'tool-call', id: 'call-route-ok', name: 'route_to_project', arguments: JSON.stringify({ projectId: enabled.id, workflow: 'triage', message: '分诊结论：仓库级整理，请走 triage 工作流', threadId: 'github:org/route:10', triggerId: 'github:org/route:10:comment:2' }) }],
+    const delegated = await runtime.ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: 'call-delegate-ok', name: 'delegate_manager', arguments: JSON.stringify({ projectId: enabled.id, workflow: 'triage', message: '分诊结论：仓库级整理，请走 triage 工作流', threadId: 'github:org/route:10', triggerId: 'github:org/route:10:comment:2' }) }],
       signal: AbortSignal.timeout(15000),
-      agent: main,
+      agent: orchestrator,
     })
-    assert.equal(routed.results[0].result.isError, false, `route_to_project must succeed: ${JSON.stringify(routed.results[0].result)}`)
-    assert.equal((await db.ticket.listFiltered({ projectId: enabled.id })).length, 0, 'routing a project workflow must not create a ticket')
+    assert.equal(delegated.results[0].result.isError, false, `delegate_manager must succeed: ${JSON.stringify(delegated.results[0].result)}`)
+    assert.equal((await db.ticket.listFiltered({ projectId: enabled.id })).length, 0, 'delegating a workflow to a manager must not create a ticket')
 
     const mailbox = await inbox.read(managerId)
     assert.equal(mailbox.messages.length, 1)
     assert.match(mailbox.messages[0].title, /\[workflow:triage\]/)
     assert.equal(mailbox.messages[0].triggerId, 'github:org/route:10:comment:2')
 
-    // 项目编排即使话题尚未写 projectId，也能回复主编排显式路由过来的 triggerId。
+    // 项目编排即使话题尚未写 projectId，也能回复主编排显式委派的 triggerId。
     await runtime.ctx.tools.execute({
-      calls: [{ type: 'tool-call', id: 'call-read-routed', name: 'read_channel', arguments: JSON.stringify({ resource: 'thread/github:org/route:10', view: 'meta' }) }],
+      calls: [{ type: 'tool-call', id: 'call-read-delegated', name: 'read_channel', arguments: JSON.stringify({ resource: 'thread/github:org/route:10', view: 'meta' }) }],
       signal: AbortSignal.timeout(15000),
       agent: manager,
     })
     const replied = await runtime.ctx.tools.execute({
-      calls: [{ type: 'tool-call', id: 'call-reply-routed', name: 'reply_channel', arguments: JSON.stringify({ triggerId: 'github:org/route:10:comment:2', text: '收到，开始按 triage 流程整理仓库 open issues。' }) }],
+      calls: [{ type: 'tool-call', id: 'call-reply-delegated', name: 'reply_channel', arguments: JSON.stringify({ triggerId: 'github:org/route:10:comment:2', text: '收到，开始按 triage 流程整理仓库 open issues。' }) }],
       signal: AbortSignal.timeout(15000),
       agent: manager,
     })
-    assert.equal(replied.results[0].result.isError, false, `project orchestrator must be able to reply on routed trigger: ${JSON.stringify(replied.results[0].result)}`)
+    assert.equal(replied.results[0].result.isError, false, `manager must be able to reply on delegated trigger: ${JSON.stringify(replied.results[0].result)}`)
 
-    // 复用项目会话：再次调用 session.create('project', { projectId }) 返回同一个会话 ID。
-    const reopened = await session.create('project', { projectId: enabled.id })
-    assert.equal(reopened, managerId, 'opening an existing project orchestrator session must reuse it')
+    // 复用项目编排会话：再次调用 session.create('manager', { projectId }) 返回同一个会话 ID。
+    const reopened = await session.create('manager', { projectId: enabled.id })
+    assert.equal(reopened, managerId, 'opening an existing manager session must reuse it')
   },
   /**
    * 建树遇到瞬时 ref lock / 残留目录时，自动清理本次失败的 lock 与 worktree 残留并短退避重试，
@@ -2009,7 +2063,7 @@ const cases = {
     assert.equal(await session.isDedicatedWorker(initial.id), false, '含有人类消息的 worker 会话必须被判定为非专用会话')
 
     // 编排的 send 工具也不能直接向被人工接管的会话发消息。
-    const manager = await session.activate(await session.create('project', { projectId: p.id }))
+    const manager = await session.activate(await session.create('manager', { projectId: p.id }))
     await db.worker.end(initial.id, 'stopped', now)
     const sent = await runtime.ctx.tools.execute({
       calls: [{ type: 'tool-call', id: 'call-send-human', name: 'send', arguments: JSON.stringify({ workerId: initial.id, text: '继续做', mode: 'queue' }) }],

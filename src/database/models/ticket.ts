@@ -2,6 +2,7 @@ import type { Insertable, Kysely, Selectable, SelectQueryBuilder, Updateable } f
 import type { CiState, DB, PullRequestState, TicketStatus } from '@/database/types'
 import { sql } from 'kysely'
 import { Model } from 'kysely-model'
+import { storedRole } from '@/database/inbox-roles'
 import { Inbox } from '@/database/models/inbox'
 import { TicketThread } from '@/database/models/ticket-thread'
 import { formatChannelName } from '@/utils/display'
@@ -553,8 +554,8 @@ export class Ticket extends Model<DB, 'ticket'> {
   private async end(ticket: Selectable<DB['ticket']>, outcome: 'merged' | 'closed', at: string): Promise<void> {
     await this.finish(ticket.id, 'done', at, new Date().toISOString())
     const message = `${ticket.id} 的变更请求已${outcome === 'merged' ? '合并' : '关闭'}：${ticket.prUrl ?? ticket.id}`
-    for (const type of ['project', 'main'] as const)
-      await new Inbox(this.db).enqueue({ id: `supermesh:${outcome}:${ticket.id}:${type}`, type, origin: 'system', kind: 'notice', projectId: ticket.projectId, ticketId: ticket.id, title: outcome === 'merged' ? 'PR merged' : 'PR closed', message })
+    for (const type of ['manager', 'orchestrator'] as const)
+      await new Inbox(this.db).enqueue({ id: `supermesh:${outcome}:${ticket.id}:${storedRole[type]}`, type, origin: 'system', kind: 'notice', projectId: ticket.projectId, ticketId: ticket.id, title: outcome === 'merged' ? 'PR merged' : 'PR closed', message })
   }
 
   private async threadClosed(thread: Selectable<DB['thread']>, outcome: 'merged' | 'closed', at: string): Promise<void> {

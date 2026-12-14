@@ -21,7 +21,7 @@ interface BlockedGroup {
   targets: Delivery[]
 }
 
-const TARGET_LABELS = { main: 'graphOrchestrator', project: 'triggerProjectAgent', supervisor: 'graphSupervisor', user: 'triggerUser' } as const
+const TARGET_LABELS = { orchestrator: 'graphOrchestrator', manager: 'triggerManagerAgent', supervisor: 'graphSupervisor', user: 'triggerUser' } as const
 
 function isBlocked(row: Delivery): boolean {
   return row.status === 'stalled' || (row.status === 'pending' && Boolean(row.deliveryError))

@@ -108,7 +108,7 @@ describe('未入库话题的占位登记', () => {
     expect(thread).toMatchObject({ projectId, triage: 'claimed' })
     expect(await db.ticketThread.listFollowers(id)).toEqual([{ ticketId: ticket.id, status: 'queued' }])
     expect(courier.recipients({ thread, tickets: [ticket], human: true, mentioned: true, fresh: true })).toMatchObject({
-      follow: [{ ticket, target: { key: projectId, type: 'project', projectId, ticketId: ticket.id } }],
+      follow: [{ ticket, target: { key: projectId, type: 'manager', projectId, ticketId: ticket.id } }],
       revive: [],
       fallback: null,
     })

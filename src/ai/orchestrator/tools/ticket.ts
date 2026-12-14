@@ -55,7 +55,7 @@ export const create_ticket = defineTool({
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (!identity)
       throw new Error('当前会话没有 Supermesh 身份')
-    if (identity.role !== 'main')
+    if (identity.role !== 'orchestrator')
       throw new Error('仅主编排可调用')
 
     const settings = await setting.load()
@@ -144,7 +144,7 @@ export const list_ticket = defineTool({
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (!identity)
       throw new Error('当前会话没有 Supermesh 身份')
-    if (identity.role !== 'main')
+    if (identity.role !== 'orchestrator')
       throw new Error('仅主编排可调用')
     return JSON.stringify(await db.ticket.listFiltered(args))
   },

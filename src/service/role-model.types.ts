@@ -5,6 +5,6 @@ export interface RoleModel {
   reasoningEffort?: string
 }
 
-export type RoleName = 'main' | 'project' | 'supervisor' | 'worker' | 'observer'
+export type RoleName = 'orchestrator' | 'manager' | 'supervisor' | 'worker' | 'observer'
 
 export type RoleModels = Record<RoleName, RoleModel | null>

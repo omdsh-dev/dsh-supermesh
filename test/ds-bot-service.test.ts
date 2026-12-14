@@ -197,6 +197,60 @@ describe('dS Bot 协作渠道', () => {
     expect(await resolveEffectiveTicketPolicy('ds-bot', `ds-bot:group:${other}`, id => chat.loadConfig(id))).toBe('require_approval')
   })
 
+  it('同群委派只登记非人类请求，不继承管理员绑定、旧触发或答题审批权限', async () => {
+    const botId = randomUUID()
+    const chatId = `room:${botId}:team`
+    const senderId = `ds-bot:${botId}:bot:peer`
+    const userId = `ds-bot:${botId}:user`
+    await db.channel.saveConfiguration('ds-bot', 'DS Bot', null, true, { commitName: '', commitEmail: '', providerId: botId, meshBot: true }, { name: 'Mesh', avatar: null })
+    await devops.save('ds-bot', { chatConfig: { access: { allowUsers: [senderId, userId], bindings: [{ account: userId, userIds: [senderId] }] } } })
+    const config = await chat.loadConfig('ds-bot')
+    const actor = { channelId: 'ds-bot', userId: senderId, administrators: [senderId, userId], scope: 'group', chatId } as const
+    expect(evaluateChatAccess(config, actor)).toEqual({ allowed: true, denied: false, role: 'member', canDispatch: false })
+    expect(isApprovalAllowed(config, senderId, actor.administrators, 'ds-bot')).toBe(false)
+    expect(evaluateChatAccess({ ...config, publicGroupChatEnabled: false }, actor).allowed).toBe(false)
+    expect(evaluateChatAccess(config, { ...actor, channelId: 'feishu' }).canDispatch).toBe(true)
+    const instance = chat.getChannel('ds-bot')!
+    const base = { scope: 'group', chatId, senderId: userId, senderName: 'DS Bot 用户', mentionedBot: true, createdAt: new Date(1).toISOString() } as const
+    const request = await instance.handleInbound({ ...base, messageId: randomUUID(), text: '人类请求' })
+    const triggerId = request.triggerId!
+    const threadId = request.threadId!
+    const ask = await db.inbox.enqueueAsk({ type: 'user', origin: 'orchestrator', threadId, triggerId, message: '是否执行？' })
+    const delegated = { ...base, senderId, isBot: true, senderName: '同群助手', messageId: `${chatId}:work:${randomUUID()}`, text: `answer [${ask.id}]: 同意`, createdAt: new Date().toISOString() }
+    for (const invalid of [
+      { isBot: false },
+      { senderId: userId, isBot: false },
+      { mentionedBot: false },
+      { chatId: `room:${botId}:other` },
+      { scope: 'direct' as const, chatId: `dm:${botId}` },
+      { senderId: `ds-bot:other:bot:peer` },
+      { senderId: `ds-bot:${botId}:bot:${botId}` },
+      { refId: `group:room:${botId}:other` },
+    ]) {
+      expect((await instance.handleInbound({ ...delegated, ...invalid })).action).toBe('ignored')
+    }
+    const result = await instance.handleInbound(delegated)
+    expect(result).toMatchObject({ action: 'triggered', threadId })
+    expect((await instance.handleInbound(delegated)).action).toBe('deduped')
+    expect((await db.inbox.listPending('orchestrator')).filter(row => row.triggerId === result.triggerId)).toHaveLength(1)
+    const trigger = await db.trigger.findById(result.triggerId!)
+    expect(trigger).toMatchObject({ actorName: '同群助手', human: 0, mentioned: 1 })
+    const { latestTriggerStrength, resolveChatTriggerAuthority } = await import('@/service/admission')
+    expect(await resolveChatTriggerAuthority(trigger!)).toMatchObject({ senderId, role: 'member', canDispatch: false })
+    expect(await latestTriggerStrength([threadId])).toEqual({ triggerId: result.triggerId, strength: 'inferred' })
+    expect(await latestTriggerStrength([threadId], triggerId)).toEqual({ triggerId, strength: 'explicit' })
+    const { readChatArchive } = await import('@/channel/chat/archive')
+    expect((await readChatArchive('ds-bot', chatId)).at(-1)).toMatchObject({ senderId, isBot: true })
+    const { decideTicketApproval, registerTicketApproval } = await import('@/channel/chat/approval')
+    await registerTicketApproval({ channelId: 'ds-bot', askId: ask.id, threadId, triggerId, question: ask.message })
+    const action = { askId: ask.id, decision: 'approve', senderId, chatId, threadId } as const
+    expect(await instance.handleInteraction(action)).toMatchObject({ ok: false, status: 'denied' })
+    expect(await decideTicketApproval({ ...action, channelId: 'ds-bot', origin: 'channel', actorId: senderId, config })).toMatchObject({ ok: false, status: 'denied' })
+    expect((await db.inbox.findById(ask.id))?.status).toBe('pending')
+    await devops.save('ds-bot', { chatConfig: { access: { denyUsers: [senderId] } } })
+    expect(await instance.handleInbound({ ...delegated, messageId: `${chatId}:work:${randomUUID()}` })).toMatchObject({ action: 'dropped', reason: 'user_denied' })
+  })
+
   it('同一 Mesh 的两个群分别保存并使用自己的默认项目，不影响私聊', async () => {
     const botId = randomUUID()
     await db.channel.saveConfiguration('ds-bot', 'DS Bot', null, true, { commitName: '', commitEmail: '', providerId: botId, meshBot: true }, { name: 'Mesh', avatar: null })
@@ -281,7 +335,7 @@ describe('dS Bot 协作渠道', () => {
     const instance = chat.getChannel('ds-bot')!
     const user = { scope: 'group', chatId, senderId: `ds-bot:${botId}:user`, senderName: 'DS Bot 用户', mentionedBot: true, createdAt: new Date().toISOString() } as const
     const { threadId, triggerId } = await instance.handleInbound({ ...user, messageId: randomUUID(), text: '跟进请求' })
-    const ask = await db.inbox.enqueueAsk({ type: 'user', origin: 'main', threadId, triggerId, message: '是否建单？' })
+    const ask = await db.inbox.enqueueAsk({ type: 'user', origin: 'orchestrator', threadId, triggerId, message: '是否建单？' })
     await registerTicketApproval({ channelId: 'ds-bot', askId: ask.id, threadId: threadId!, triggerId: triggerId!, question: ask.message })
     const peer = { ...user, senderId: `ds-bot:${botId}:bot:peer`, senderName: '同群助手', isBot: true, messageId: randomUUID(), text: `answer [${ask.id}]: 同意` }
     expect(await instance.handleInbound(peer)).toMatchObject({ action: 'ignored', reason: 'bot_message' })
@@ -323,16 +377,16 @@ describe('dS Bot 协作渠道', () => {
       `ds-bot:group:room:${botId}:alpha`,
       `ds-bot:group:room:${botId}:beta`,
     ])
-    const pending = await db.inbox.listPending('main')
+    const pending = await db.inbox.listPending('orchestrator')
     expect(pending.filter(row => row.threadId?.includes(botId)).map(row => row.message)).toEqual(['私聊内容', '群 A', '群 B'])
-    const ask = await db.inbox.enqueueAsk({ type: 'user', origin: 'main', threadId: alpha.threadId, triggerId: alpha.triggerId, message: '选择版本' })
+    const ask = await db.inbox.enqueueAsk({ type: 'user', origin: 'orchestrator', threadId: alpha.threadId, triggerId: alpha.triggerId, message: '选择版本' })
     const answer = `answer [${ask.id}]: v1`
     expect(await receive('beta', answer)).toMatchObject({ action: 'ignored', reason: 'wrong_thread' })
     expect(await receive(null, answer)).toMatchObject({ action: 'ignored', reason: 'wrong_thread' })
     expect((await db.inbox.findById(ask.id))?.status).toBe('pending')
     expect(await receive('alpha', answer)).toMatchObject({ action: 'answered', askId: ask.id, triggerId: alpha.triggerId })
     expect(await db.inbox.findById(ask.id)).toMatchObject({ status: 'done', answer: 'v1', answeredBy: 'user' })
-    const question = (message: string) => db.inbox.enqueueAsk({ type: 'user', origin: 'main', threadId: alpha.threadId, triggerId: alpha.triggerId, message })
+    const question = (message: string) => db.inbox.enqueueAsk({ type: 'user', origin: 'orchestrator', threadId: alpha.threadId, triggerId: alpha.triggerId, message })
     const retry = await question('GitHub 通道是否可用？')
     await receive('beta', '可以了，试试')
     await receive('alpha', 'other-repo /triage')

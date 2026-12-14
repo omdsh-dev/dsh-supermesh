@@ -1,12 +1,14 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { GenerateOptions, StreamChunk, ToolCallBlock } from '@deepseek-ai/dsh-llm'
-import type { DsBot, DsBotHost } from './driver.types'
+import type { DsBot, DsBotHost, Room } from './driver.types'
 import type { UserQuestion } from '@/channel/_shared/question'
 import type { ChatDriver, ChatDriverHooks, ChatDriverStatus, ChatInboundMessage, ChatOutboundRequest } from '@/channel/chat/types'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { isAgentLoopRequest, LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
+import { createHash, randomUUID } from 'node:crypto'
+import { isAgentLoopRequest, LlmAdapter, LlmError, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { ChannelError } from '@/channel/_shared/error'
 import { now } from '@/channel/_shared/primitives'
+import { groupHistory, selectHistory } from './history'
 import { dsBotTurn, normalizeDsBotInbound, observeDsBotLine, parseDsBotChatId } from './inbound'
 import { registerDirectNotices, sendDirectNotice } from './notice'
 import { meshProfile, meshProfilePatch } from './profile'
@@ -24,6 +26,8 @@ interface PendingTurn {
   routing?: PromiseWithResolvers<void>
   ready: PromiseWithResolvers<void>
   exchangeId?: string
+  roomWork?: { id: string, caller: string }
+  roomTools?: readonly { name: string }[]
   workId?: string
   rejection?: string
   reply?: {
@@ -31,6 +35,7 @@ interface PendingTurn {
     receipt: PromiseWithResolvers<string | undefined>
     question?: UserQuestion
     call?: ToolCallBlock
+    delegate?: string
     index?: number
   }
 }
@@ -98,7 +103,7 @@ function linkedToIm(rt: DsBotHost['rt'], target: 'botId' | 'roomId', id: string)
 
 function availableBot(rt: DsBotHost['rt'], botId: string): DsBot | undefined {
   const bot = rt.botOf(botId)
-  if (rt.readOnly() !== undefined || bot?.createdBy !== owner || bot.model !== modelRef || bot.private || rt.localAgentOf(bot) || linkedToIm(rt, 'botId', botId))
+  if (rt.readOnly() !== undefined || bot?.createdBy !== owner || bot.model !== modelRef || bot.private || bot.privacy || rt.localAgentOf(bot) || linkedToIm(rt, 'botId', botId))
     return
   return bot
 }
@@ -189,6 +194,70 @@ function delegatedMessage(rt: DsBotHost['rt'], botId: string, sessionId: string,
   }
 }
 
+function roomRequest(rt: DsBotHost['rt'], room: Room, botId: string, sessionId: string, source: Record<string, unknown>) {
+  const { work: id, askedBy: caller, exchangeId } = source
+  if (source.kind !== 'bot' || source.form !== 'relay' || source.role !== 'room' || source.roomId !== room.id
+    || source.imOrigin || source.principal || source.resultRef || source.resumedUpstream || source.silent
+    || typeof caller !== 'string' || caller === botId || !room.members.includes(caller)
+    || typeof id !== 'string' || !id || typeof exchangeId !== 'string') {
+    return
+  }
+  const waiter = rt.roomWaiters.get(exchangeId)
+  const slot = waiter?.slot
+  if (waiter?.sessionId !== sessionId || waiter.roomId !== room.id || waiter.botId !== botId
+    || slot?.workId !== id || slot.by !== caller || !slot.activityGoal?.trim()) {
+    return
+  }
+  const work = rt.resolveWork(id)?.work
+  const sender = rt.botOf(caller)
+  if (!sender || sender.private || sender.privacy || linkedToIm(rt, 'botId', caller)
+    || !work || work.id !== id || work.kind !== 'room_work' || work.meta?.kind !== 'room_call' || work.status !== 'running'
+    || work.visibility !== 'room' || work.privacyScoped || work.imOrigin || work.apiRunId || work.originKind !== 'group'
+    || work.room !== room.id || work.toSession !== sessionId || work.to !== botId || work.from !== caller
+    || !work.activeDeliveryKey || work.activeDeliveryKey !== source.idempotencyKey) {
+    return
+  }
+  const chatId = `room:${botId}:${room.id}`
+  const goal = slot.activityGoal.trim()
+  const prefix = `@${rt.botOf(botId)?.name} `
+  const message: ChatInboundMessage = {
+    scope: 'group',
+    chatId,
+    chatTitle: room.name,
+    messageId: `${chatId}:work:${id}`,
+    isBot: true,
+    senderId: `ds-bot:${botId}:bot:${caller}`,
+    senderName: `DS Bot · ${sender.name}`,
+    text: goal.startsWith(prefix) ? goal.slice(prefix.length).trim() : goal,
+    mentionedBot: true,
+    createdAt: now(),
+  }
+  return { message, id, caller }
+}
+
+function delegateCall(rt: DsBotHost['rt'], room: Room, botId: string, request: ChatOutboundRequest, tools: readonly { name: string }[]) {
+  if (request.kind !== 'notice' || !request.text.startsWith('@'))
+    return
+  const targets = room.members.map(id => rt.botOf(id)).filter((bot): bot is DsBot => !!bot && request.text.startsWith(`@${bot.name} `))
+  const target = targets[0]
+  if (targets.length !== 1 || !target || target.id === botId || target.private || target.privacy || linkedToIm(rt, 'botId', target.id))
+    return
+  const goal = request.text.slice(target.name.length + 2).trim()
+  if (!goal)
+    return
+  const direct = tools.some(tool => tool.name === 'delegate_work')
+  if (!direct && !tools.some(tool => tool.name === 'run_code'))
+    throw new ChannelError('scope_denied')
+  const args = JSON.stringify({ to: target.name, goal, request_id: `mesh-${createHash('sha256').update(request.inboxId).digest('hex').slice(0, 24)}` })
+  const call: ToolCallBlock = {
+    type: 'tool-call',
+    id: ToolCallId(`toolu_mesh_${randomUUID().replaceAll('-', '')}`),
+    name: direct ? 'delegate_work' : 'run_code',
+    arguments: direct ? args : JSON.stringify({ description: '请同群成员回复', code: `await tools.delegate_work(${args})` }),
+  }
+  return { call, delegate: target.id }
+}
+
 function cancelTurn(link: Binding, sessionId: string) {
   const pending = link.pending.get(sessionId)
   link.pending.delete(sessionId)
@@ -222,7 +291,7 @@ export function readMeshRoom(chatId: string) {
   const clean = (text: string, limit: number) => rt.redactGroupVault(sessionId, rt.redactSecrets(text)).slice(0, limit)
   const members = room.members.flatMap((id) => {
     const bot = rt.botOf(id)
-    if (!bot || bot.private)
+    if (!bot || bot.private || bot.privacy)
       return []
     return [{ name: clean(bot.name, 100), ...(bot.role && { role: clean(bot.role, 160) }), admin: id === room.admin, self: id === address.botId }]
   })
@@ -295,14 +364,14 @@ function directSession(rt: DsBotHost['rt'], sessionId: string, botId: string) {
   return rt.chatOf(botId) === sessionId && rt.chatOwners.get(sessionId) === botId && !rt.taskOwners.has(sessionId) && rt.captureImOrigin(sessionId) === undefined
 }
 
-async function sendDirectReply(link: Binding, sessionId: string, turn: PendingTurn, request: ChatOutboundRequest, signal?: AbortSignal) {
+async function sendTurnReply(link: Binding, sessionId: string, turn: PendingTurn, request: ChatOutboundRequest, signal?: AbortSignal, delegation?: { call: ToolCallBlock, delegate: string }) {
   if (request.inboxId === `drop:${request.replyToMessageId}`) {
     turn.rejection = request.text
     return { remoteId: request.inboxId }
   }
   const receipt = Promise.withResolvers<string | undefined>()
   const question = request.kind === 'ask' && !request.approval && request.chatId === `dm:${link.botId}` && !turn.workId ? request.question : undefined
-  turn.reply = { text: request.text, receipt, question }
+  turn.reply = { text: request.text, receipt, question, ...delegation }
   turn.ready.resolve()
   const timeout = AbortSignal.timeout(60_000)
   const stop = signal ? AbortSignal.any([signal, timeout]) : timeout
@@ -356,13 +425,16 @@ class MeshAdapter extends LlmAdapter {
     link.claimed.delete(sessionId)
     const turn = dsBotTurn(options.messages, claimed)
     const delegated = !room && turn.inputs.length === 1 ? delegatedMessage(rt, botId, sessionId, turn.inputs[0].source) : undefined
-    const inbound = delegated
-      ? [delegated]
-      : normalizeDsBotInbound(botId, turn, room && {
-          ...room,
-          records: rt.ledger.records(`group-${room.id}`),
-          isCancelled: (inboxId, rpcId) => rt.isRoomIdentityCancelled(room.id, { inboxId, rpcId }),
-        })
+    const request = room && turn.inputs.length === 1 ? roomRequest(rt, room, botId, sessionId, turn.inputs[0].source) : undefined
+    const inbound = request
+      ? [request.message]
+      : delegated
+        ? [delegated]
+        : normalizeDsBotInbound(botId, turn, room && {
+            ...room,
+            records: rt.ledger.records(`group-${room.id}`),
+            isCancelled: (inboxId, rpcId) => rt.isRoomIdentityCancelled(room.id, { inboxId, rpcId }),
+          })
     if (!inbound?.length)
       return yield* replyStream([])
 
@@ -370,6 +442,10 @@ class MeshAdapter extends LlmAdapter {
     if (delegated)
       pending.workId = parseDsBotChatId(delegated.chatId)?.workId
     if (room) {
+      if (request)
+        pending.roomWork = { id: request.id, caller: request.caller }
+      else if (turn.inputs.every(({ source }) => source.userOriginated === true && !source.askedBy && !source.resultRef && !source.resumedUpstream))
+        pending.roomTools = options.tools ?? []
       for (const { source } of turn.inputs) {
         if (source.roomId !== room.id || typeof source.exchangeId !== 'string')
           continue
@@ -415,8 +491,19 @@ class MeshAdapter extends LlmAdapter {
         timeout.removeEventListener('abort', expire)
       }
       options.signal?.throwIfAborted()
-      if (room || link.pending.get(sessionId) !== pending || binding !== link || host !== current || !availableBot(rt, botId))
+      if (link.pending.get(sessionId) !== pending || binding !== link || host !== current || !availableBot(rt, botId))
         return yield* replyStream([])
+      if (room) {
+        if (!pending.reply || !pending.exchangeId || rt.roomWaiters.get(pending.exchangeId)?.sessionId !== sessionId || !memberRoom(rt, room.id, botId))
+          return yield* replyStream([])
+        if (pending.reply.call)
+          return yield* questionStream(pending.reply.call)
+        if (pending.roomWork) {
+          pending.reply.index = 0
+          return yield* replyStream([pending.reply.text])
+        }
+        return yield* replyStream([])
+      }
       if (!directSession(rt, sessionId, botId))
         return yield* replyStream([])
       if (pending.workId && !pending.reply && !pending.rejection)
@@ -568,6 +655,11 @@ export function registerDsBot(ctx: Context): void {
     if (event.type === 'tool/result') {
       if (!reply?.call || event.data.message.toolCallId !== reply.call.id)
         return
+      if (reply.delegate) {
+        binding.pending.delete(session.id)
+        reply.receipt.resolve(event.data.message.isError ? undefined : event.data.message.id)
+        return
+      }
       if (!host || !availableBot(host.rt, binding.botId) || !directSession(host.rt, session.id, binding.botId))
         return cancelTurn(binding, session.id)
       const card = host.rt.state.questions?.[session.id]
@@ -595,7 +687,22 @@ export function registerDsBot(ctx: Context): void {
 export const dsBotDriver: ChatDriver = {
   id: 'ds-bot',
   name: 'DS Bot',
-  capabilities: ['text', 'mention'],
+  capabilities: ['text', 'mention', 'history'],
+  async fetchHistory(query, { appId }, signal) {
+    signal?.throwIfAborted()
+    if (query.scope === 'direct')
+      return []
+    const rt = host?.rt
+    const target = parseDsBotChatId(query.chatId)
+    if (!rt || binding?.botId !== appId || !availableBot(rt, appId) || target?.scope !== 'group' || target.botId !== appId
+      || query.refId !== `group:${query.chatId}` || query.threadId !== `ds-bot:${query.refId}`) {
+      throw new ChannelError('gone')
+    }
+    const room = localRoom(rt, target.roomId, appId)
+    if (!room || !rt.ledger.hasAnchor(`group-${room.id}`) || typeof rt.filterGroupLines !== 'function' || typeof rt.projectRoomLine !== 'function')
+      throw new ChannelError('gone')
+    return selectHistory(groupHistory(rt, room, appId), query)
+  },
   async probe({ appId }, signal) {
     signal?.throwIfAborted()
     if (!host)
@@ -657,14 +764,14 @@ export const dsBotDriver: ChatDriver = {
       const work = rt.resolveWork(target.workId)?.work
       if (!pending || pending.workId !== target.workId || pending.reply || work?.status !== 'running' || work.toSession !== sessionId || work.to !== appId)
         throw new ChannelError('gone')
-      const sent = await sendDirectReply(link, sessionId, pending, request, signal)
+      const sent = await sendTurnReply(link, sessionId, pending, request, signal)
       if (!sent)
         throw new ChannelError('transport_unknown')
       return sent
     }
     if (!room) {
       if (pending && !pending.workId && !pending.reply) {
-        const sent = await sendDirectReply(link, sessionId, pending, request, signal)
+        const sent = await sendTurnReply(link, sessionId, pending, request, signal)
         if (sent)
           return sent
       }
@@ -673,12 +780,52 @@ export const dsBotDriver: ChatDriver = {
     }
     const book = `group-${room.id}`
     const before = room.seq
+    const work = pending?.roomWork
+    if (request.replyToMessageId?.startsWith(`${request.chatId}:work:`) && !work)
+      throw new ChannelError('delivery_superseded')
     if (pending?.exchangeId) {
       const { exchangeId } = pending
       const waiter = rt.roomWaiters.get(exchangeId)
+      if (pending.reply)
+        throw new ChannelError('delivery_superseded')
       try {
         if (waiter?.sessionId !== sessionId || waiter.botId !== appId || waiter.roomId !== room.id)
           throw new ChannelError('delivery_superseded')
+        if (work && (waiter.slot?.workId !== work.id || waiter.slot.by !== work.caller || !room.members.includes(work.caller)
+          || rt.resolveWork(work.id)?.work.status !== 'running' || request.kind !== 'notice')) {
+          throw new ChannelError('delivery_superseded')
+        }
+        const delegation = pending.roomTools && delegateCall(rt, room, appId, request, pending.roomTools)
+        if (work || delegation) {
+          const line = Promise.withResolvers<number>()
+          const off = rt.onRoomLine((current, item) => {
+            if (current !== room || item.seq <= before)
+              return
+            const row = rt.ledger.record(book, item.seq)
+            const route = row?.route
+            if (row?.botId !== appId || !route || !route.to?.includes(work?.caller ?? delegation!.delegate))
+              return
+            if (work ? route.kind === 'result' && route.callId === work.id : route.kind === 'request' && row.text === request.text)
+              line.resolve(item.seq)
+          })
+          const deadline = AbortSignal.timeout(60_000)
+          const stop = signal ? AbortSignal.any([signal, deadline]) : deadline
+          const expired = Promise.withResolvers<undefined>()
+          const abort = () => expired.resolve(undefined)
+          stop.addEventListener('abort', abort, { once: true })
+          try {
+            const sent = await sendTurnReply(link, sessionId, pending, request, stop, delegation)
+            const seq = sent && await Promise.race([line.promise, expired.promise])
+            if (!seq)
+              throw new ChannelError('transport_unknown')
+            await rt.ledger.written(book)
+            return { remoteId: `${request.chatId}:${seq}` }
+          }
+          finally {
+            off()
+            stop.removeEventListener('abort', abort)
+          }
+        }
         const posted = rt.postRoomStep(sessionId, { role: 'room', exchangeId, roomId: room.id }, request.text)
         const record = room.seq === before + 1 ? rt.ledger.record(book, room.seq) : undefined
         await Promise.all([posted, rt.ledger.written(book)])

@@ -109,7 +109,7 @@ describe('新会话预设展示模式（resolveSeatPresentation）', () => {
       sessionRole: null,
       options: [],
       current: '',
-    })).toEqual({ kind: 'readonly', role: 'project' })
+    })).toEqual({ kind: 'readonly', role: 'manager' })
 
     expect(resolveSeatPresentation({
       sessionPreset: 'supervisor',
@@ -140,10 +140,10 @@ describe('新会话预设展示模式（resolveSeatPresentation）', () => {
     expect(resolveSeatPresentation({
       sessionPreset: 'orchestrator',
       lockedPreset: null,
-      sessionRole: 'main',
+      sessionRole: 'orchestrator',
       options,
       current: 'orchestrator',
-    })).toEqual({ kind: 'readonly', role: 'main' })
+    })).toEqual({ kind: 'readonly', role: 'orchestrator' })
   })
 
   it('普通空白会话在加载完预设后显示可选选择器，未加载时隐藏', () => {

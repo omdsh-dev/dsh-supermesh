@@ -24,8 +24,8 @@ Parts of the design follow the domain model of the official [Superagent prototyp
 
 | Dimension | Official prototype | Supermesh |
 | --- | --- | --- |
-| Orchestration layers | Main session → executor | Main orchestrator → project orchestrator → execution session, plus a separate coordinator for cross-project work |
-| Scope | A single GitHub repository | Multiple workspaces, one orchestrator per project, cross-project dependencies recorded |
+| Orchestration layers | Main session → executor | Orchestrator → Manager → Worker, plus a separate coordinator for cross-project work |
+| Scope | A single GitHub repository | Multiple workspaces, one Manager per project, cross-project dependencies recorded |
 | Authorization model | Policy / Eval / Gate / Decision / Mandate | The bot account is the authorization identity; rulings are not persisted |
 | Message delivery | Four cooperating tables | A single `Inbox` |
 | Human intervention | Standalone Attention | Derived from a pending `ask`, without overriding the ticket state |
@@ -43,12 +43,12 @@ Requires DSH `0.2.3-alpha.4`. For local development run `pnpm run dev:dsh`; it d
 
 ## ✨ Features
 
-* 🧭 **Four-layer agent collaboration**: the main orchestrator decides ownership, project orchestrators manage execution, a cross-project coordinator resolves dependencies, and workers write the code — each playing its part like a real engineering team.
+* 🧭 **Four-layer agent collaboration**: the Orchestrator decides ownership, Managers oversee execution, a cross-project coordinator resolves dependencies, and workers write the code — each playing its part like a real engineering team.
 * 🔁 **Fully automated ticket loop**: from triage and dispatch triggered on any channel, to workers coding and opening PRs, to synced CI results, and finally acceptance and wrap-up by the supervising agent.
 * 🌿 **One ticket, one worktree**: each ticket gets its own branch and Git worktree, so parallel tickets never interfere; pushing code and opening a PR/MR links back to the ticket automatically.
 * 📥 **Unified inbox**: messages queue up in the inbox and are consumed by agents one at a time, avoiding the lost deliveries that concurrent pushes cause; even with a backlog, the AI keeps making steady progress.
 * 🔗 **Multi-platform access**: supports GitHub, GitLab and more channels in the future, syncing events and CI status on a timer and delivering precisely by repository.
-* 🖥️ **Visual panel**: five built-in sections — Overview, Tickets, Triggers, Channels and Settings — show global status at a glance, with one-click access to the main orchestrator.
+* 🖥️ **Visual panel**: five built-in sections — Overview, Tickets, Triggers, Channels and Settings — show global status at a glance, with one-click access to the Orchestrator.
 * 🗄️ **Lightweight local storage**: SQLite persistence out of the box, with no external database to deploy.
 
 ## 🖼️ UI preview
@@ -78,7 +78,7 @@ Requires DSH `0.2.3-alpha.4`. For local development run `pnpm run dev:dsh`; it d
 ## 📚 Documentation
 
 - [Cross-agent flow](docs/flow.md): triage, ticket lifecycle, reporting and escalation, PRs and CI.
-- [Agents and tool matrix](docs/agents/README.md): responsibility boundaries and tool allocation.
+- [Agents and collaboration](docs/agents.md): responsibilities, delegation and reporting.
 - [Data model](prisma/README.md): table structures and inbox semantics.
 - [Development conventions](docs/specs/devlopment.md): directory ownership and side-effect constraints.
 
