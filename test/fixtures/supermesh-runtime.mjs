@@ -61,6 +61,9 @@ const worktreeCases = new Set([
   'workerDispatchFailure',
   'workerRedispatch',
   'workerRestart',
+  'workerCrashAfterSend',
+  'workerCrashOnRecovery',
+  'workerRepeatedCrash',
   'workerLegacyRecovery',
   'workerLegacyGuards',
   'workerRestartBeforeDispatch',
@@ -93,7 +96,12 @@ async function start({ pluginStartup = caseName === 'pluginStartup', hold = fals
       },
     }
   }
-  ctx.on('agent/pre-step', async ({ agent, messages, signal }) => {
+  ctx.on('agent/pre-step', async ({ agent, messages, signal }, next) => {
+    if (['workerCrashOnRecovery', 'workerRepeatedCrash'].includes(caseName)) {
+      const step = await next()
+      assert.equal(step.kind, 'enter')
+      messages = step.messages
+    }
     proposals.push({ id: agent.id, messages: structuredClone(messages) })
     const gate = preStepGate
     if (gate) {
@@ -149,6 +157,7 @@ async function start({ pluginStartup = caseName === 'pluginStartup', hold = fals
         ]
       : [],
     ['dsh-skill', {}],
+    ...['workerCrashAfterSend', 'workerCrashOnRecovery', 'workerRepeatedCrash'].includes(caseName) ? [['dsh-goal', {}], ['dsh-goal-round-driver', {}]] : [],
     ...pluginStartup
       ? [
           ['dsh-skill-filesystem', { includeDefaultRoots: false }],
@@ -1264,6 +1273,72 @@ const cases = {
       resumed.release()
     }
     await settle()
+  },
+  async workerCrashAfterSend() {
+    const p = await project('repeat-project')
+    await initRepository(p.directory)
+    await git('git', ['remote', 'add', 'origin', 'https://github.com/example/repeat-project.git'], { cwd: p.directory })
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    const ticketId = 'repeat-ticket'
+    const manager = await session.activate(await session.create('manager', { projectId: p.id }))
+    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: ticketId, status: 'queued', createdAt: now, updatedAt: now })
+    const { id } = await db.worker.queue(ticketId, p.id, 'dsh/repeated')
+    await workers.reconcile()
+    await waitFor(async () => (await db.worker.findById(id)).status === 'ended')
+    await settle()
+    const held = runtime.holdPreStep()
+    const sent = await runtime.ctx.tools.execute({ agent: manager, signal: AbortSignal.timeout(15000), calls: [{ type: 'tool-call', id: 'resume-repeated', name: 'send', arguments: JSON.stringify({ workerId: id, text: '继续原工单', mode: 'queue' }) }] })
+    assert.equal(sent.results[0].result.isError, false, JSON.stringify(sent.results[0].result))
+    await waitFor(() => runtime.proposals.some(item => item.id === id && item.messages.some(message => message.content.some(part => part.text === '继续原工单'))))
+    const agent = runtime.ctx.agents.get(SessionId(id))
+    runtime.ctx.goals.create(agent, { objective: '继续原工单并核对执行身份' })
+    await db.worker.reportProgress(id, 'progress', '核对中')
+    const original = await db.worker.findById(id)
+    assert.equal(original.status, 'running')
+    assert.equal(original.endedReason, null)
+    await writeFile('repeat-original.json', JSON.stringify({ original, p, ids: [...workspaceIds()] }))
+    held.release()
+    runtime.holdPreStep()
+    await waitFor(() => runtime.proposals.some(item => item.id === id && item.messages.some(message => message.source.kind === 'goal')))
+    await runtime.ctx.sessionPersistence.flush()
+    assert.equal((await db.worker.findById(id)).status, 'running', '目标驱动器已进入下一轮，不能提前结算 Worker')
+    process.exit(0)
+  },
+  workerCrashOnRecovery: () => cases.workerRepeatedCrash(true),
+  async workerRepeatedCrash(crash = false) {
+    const { original, p, ids } = JSON.parse(await readFile('repeat-original.json', 'utf8'))
+    const { id, ticketId } = original
+    const before = await db.worker.findById(id)
+    assert.equal(before.status, 'running', JSON.stringify(before))
+    await waitFor(() => runtime.proposals.some(item => item.id === id))
+    await workers.recover()
+    await workers.reconcileBackground()
+    await workers.reconcile()
+    assert.deepEqual((await db.worker.listByTicket(ticketId)).map(item => item.id), [id])
+    const proposals = runtime.proposals.filter(item => item.id === id)
+    assert.equal(proposals.length, 1)
+    const messages = proposals[0].messages
+    assert.equal(messages.filter(message => message.content.some(part => part.text?.startsWith('运行已恢复。'))).length, 1, JSON.stringify(messages))
+    assert.ok(!messages.some(message => message.source.kind === 'goal' && message.source.round > 0))
+    const agent = runtime.ctx.agents.get(SessionId(id))
+    assert.equal(agent.status, 'running')
+    assert.equal(runtime.ctx.goals.get(agent).activation, 'disarmed')
+    const history = await session.history(id)
+    assert.equal(history.events.filter(event => event.type === 'turn/end' && event.data.reason.kind === 'interrupted').length, crash ? 1 : 2)
+    await checkWorkerLocation(p, original, new Set(ids))
+    const calls = [['report', { state: 'progress', summary: '已恢复' }]]
+    if (!crash)
+      calls.push(['ask', { question: '核对结果？' }])
+    for (const [name, args] of calls) {
+      const result = await runtime.ctx.tools.execute({ agent, signal: AbortSignal.timeout(15000), calls: [{ type: 'tool-call', id: `repeat-${name}`, name, arguments: JSON.stringify(args) }] })
+      assert.equal(result.results[0].result.isError, false, JSON.stringify(result.results[0].result))
+    }
+    await runtime.ctx.sessionPersistence.flush()
+    if (crash)
+      process.exit(0)
+    runtime.wake.release()
+    await settle()
+    assert.equal(runtime.proposals.filter(item => item.id === id).length, 1)
   },
   async workerCrashDuringDispatch() {
     const p = await project('crash-project')
@@ -2773,7 +2848,7 @@ try {
   assert.equal(process.cwd(), process.env.SUPERMESH_TEST_CWD)
   assert.equal(process.env.DSH_HOME, join(process.cwd(), 'home'))
   assert.equal(Object.hasOwn(cases, process.argv[2]), true, 'unknown integration case')
-  runtime = await start()
+  runtime = await start(['workerCrashOnRecovery', 'workerRepeatedCrash'].includes(caseName) ? { pluginStartup: true, hold: true } : {})
   await cases[process.argv[2]]()
   process.stdout.write(`SUPERMESH_RUNTIME_PASS ${process.argv[2]} DSH=${manifest.version}\n`)
 }

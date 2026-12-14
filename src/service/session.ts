@@ -24,6 +24,14 @@ import { storage } from '@/storage'
 import { orchestratorId } from '@/storage/orchestrator'
 import { defineService } from '@/utils/service'
 
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    goals: {
+      get: (agent: Agent) => { id: string, revision: number, phase: 'active' | 'paused' | 'blocked' | 'complete', activation: 'armed' | 'disarmed', roundsStarted: number, maxGoalRounds: number } | undefined
+    }
+  }
+}
+
 const presets = ['orchestrator', 'manager', 'supervisor'] as const
 const presetIds = new Set<string>(presets)
 type Role = typeof presets[number] | 'worker'
@@ -293,6 +301,20 @@ export const session = defineService({
         await session.cancel(id, true)
       // 与官方 sendWaking 一致：运行中 steer 到下一步，空闲时 queue 开新回合。
       const live = ctx.agents.get(SessionId(id))
+      if (mode === 'recover' && live) {
+        if (live.status === 'running')
+          return requestId
+        const goal = ctx.get('goals')?.get(live)
+        // 崩溃后尚未进入 step 的输入会回到队首。旧进程的目标轮预约已失效，
+        // 旧恢复通知也不能与本轮通知一起再次进入模型；普通输入原样保留。
+        for (const message of [...live.inbox.nextTurn, ...live.inbox.nextStep]) {
+          const source: { kind: string, rpcId?: unknown, goalId?: unknown, revision?: unknown, round?: unknown } = message.source
+          if (source.kind === 'user' && typeof source.rpcId === 'string' && source.rpcId.startsWith(`supermesh:recovery:${id}:`) && source.rpcId !== requestId)
+            live.inbox.remove(message.id)
+          if (goal?.phase === 'active' && goal.activation === 'disarmed' && source.kind === 'goal' && source.goalId === goal.id && source.revision === goal.revision && typeof source.round === 'number' && source.round > 0)
+            live.inbox.remove(message.id)
+        }
+      }
       const target = mode === 'interrupt' || (mode === 'recover' && live?.inbox.nextTurn.length)
         ? 'steer'
         : mode === 'queue' || live?.status !== 'running'
@@ -442,7 +464,11 @@ export const session = defineService({
     const ctx = getServerContext<Context>(server)
     const activities = await ctx.waterfall('workspace/session-activity', { sessionId: SessionId(id) }, () => Promise.resolve([]))
     const state = await ctx.sessionController.state({ sessionId: SessionId(id) }, controller.signal)
-    return { running: state.running, background: activities.some(item => String(item.kind) !== 'turn'), queued: Boolean(state.queue?.length) }
+    const agent = ctx.agents.get(SessionId(id))
+    const goal = agent && activeWorkers.has(agent.id) ? ctx.get('goals')?.get(agent) : undefined
+    // 目标驱动器在回合之间要先刷盘，临时 idle 并不表示 Worker 执行结束。
+    const continuing = goal?.phase === 'active' && goal.activation === 'armed' && goal.roundsStarted < goal.maxGoalRounds
+    return { running: state.running || continuing, background: activities.some(item => String(item.kind) !== 'turn'), queued: Boolean(state.queue?.length) }
   },
   async stop(id: string): Promise<void> {
     const ctx = getServerContext<Context>(server)

@@ -66,6 +66,10 @@ async function runCase(name: string): Promise<string> {
   try {
     if (name === 'workerCrashRecovery')
       await run('workerCrashDuringDispatch')
+    if (name === 'workerRepeatedCrash') {
+      await run('workerCrashAfterSend')
+      await run('workerCrashOnRecovery')
+    }
     const output = await run(name)
     if (name === 'shortReferences')
       expect(await run('restoredReferences')).toContain('SUPERMESH_RUNTIME_PASS restoredReferences DSH=')
@@ -109,6 +113,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['workerLegacyGuards', 'failed restore repair excludes superseded, closed, archived, stopped, paused, manual and unrelated failures'],
     ['workerRestartGuards', 'restart leaves cancelled, ended, paused, archived, stopped and waiting workers cold'],
     ['workerCrashRecovery', 'after a process exit an interrupted inbox claim and the recovery note enter one turn together'],
+    ['workerRepeatedCrash', 'manager send followed by two process exits keeps the original worker and wakes it once per restart'],
     ['legacyWorkerResume', 'a worker session recorded under the removed worker preset still resumes with its injected report tool'],
     ['workerRestartWithoutWorktree', 'a restart resumes a persisted worker in the project directory without sending another dispatch prompt'],
     ['workerRestartBeforeDispatch', 'a restart before the first prompt re-queues the worker so the full instructions are delivered exactly once'],

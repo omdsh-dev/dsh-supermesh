@@ -512,7 +512,7 @@ export const worker = defineService({
                 await db.worker.setBackgroundUntil(current.id, new Date(Date.now() + Math.min(30, settings.backgroundLimitMinutes) * 60000).toISOString())
               return
             }
-            if (activity.queued)
+            if (activity.running || activity.queued)
               return
             await finish(current, event.data.reason.kind === 'error' ? 'failed' : event.data.reason.kind === 'aborted' ? 'stopped' : undefined)
           })()
