@@ -1352,7 +1352,7 @@ export const chat = defineService({
         dismissedCount += 1
 
       const resolvedTriggerId = msg.triggerId ?? notifyRun?.triggerId
-      const resolvedThreadId = notifyRun?.threadId ?? (resolvedTriggerId ? resolvedTriggerId.split(':msg:')[0]?.split(':batch:')[0] : undefined)
+      const resolvedThreadId = msg.threadId ?? notifyRun?.threadId ?? (resolvedTriggerId ? resolvedTriggerId.split(':msg:')[0]?.split(':batch:')[0] : undefined)
 
       return {
         messageId: msg.messageId,

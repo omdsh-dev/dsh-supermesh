@@ -11,8 +11,9 @@ import { pathToFileURL } from 'node:url'
 const root = resolve(import.meta.dirname, '../..')
 const cli = resolve(root, '.temp/dsh-cli/package.json')
 const installation = createRequire(cli)
+const slowReply = process.argv.includes('--slow-reply')
 
-if (!process.argv[2]) {
+if (!process.argv[2] || process.argv[2] === '--slow-reply') {
   let dir
   for (const phase of ['create', 'restart', 'custom', 'ptc', 'ptc-restart']) {
     if (!phase.endsWith('restart'))
@@ -21,7 +22,7 @@ if (!process.argv[2]) {
     const isolatedProfile = join(isolatedHome, 'profiles/check')
     mkdirSync(isolatedProfile, { recursive: true })
     const { SystemRoot, PATH, ComSpec } = process.env
-    const run = spawnSync(process.execPath, [import.meta.filename, phase], {
+    const run = spawnSync(process.execPath, [import.meta.filename, phase, ...process.argv.slice(2)], {
       cwd: dir,
       env: {
         SystemRoot,
@@ -41,7 +42,7 @@ if (!process.argv[2]) {
         TSX_TSCONFIG_PATH: join(root, 'tsconfig.json'),
       },
       stdio: 'inherit',
-      timeout: 120000,
+      timeout: slowReply ? 300000 : 120000,
     })
     if (run.error)
       throw run.error
@@ -85,13 +86,14 @@ async function mount(plugin, options = {}) {
 }
 
 async function until(read) {
-  const signal = AbortSignal.timeout(30000)
-  for (;;) {
+  const deadline = Date.now() + 30000
+  while (Date.now() < deadline) {
     const value = await read()
     if (value)
       return value
-    await delay(25, undefined, { signal })
+    await delay(25)
   }
+  assert.fail(`Timed out waiting for ${read}`)
 }
 
 try {
@@ -141,6 +143,7 @@ try {
   await mesh.await()
   await rt.reconcilePlugins()
   const { db } = await import('../../src/database/index.ts')
+  const { enqueueQuestion } = await import('../../src/channel/chat/question.ts')
   const { chat } = await import('../../src/service/chat.ts')
   const { devops } = await import('../../src/service/devops.ts')
   const { channel } = await import('../../src/service/channel.ts')
@@ -155,7 +158,13 @@ try {
   })
   const create = meshBotName => devops.save('ds-bot', { createMeshBot: true, enabled: true, meshBotName })
   const send = (sessionId, text) => rt.sendUser({ sessionId, ownerComposer: true, requestId: randomUUID(), content: [{ type: 'text', text }] })
-  const receive = text => until(async () => (await db.inbox.listPending('main')).find(row => row.origin === 'channel' && row.message === text))
+  const triggers = () => db.trigger.listByChannelSince('ds-bot', '')
+  const receive = text => until(async () => {
+    const rows = (await db.inbox.listPending('main')).filter(row => row.origin === 'channel' && row.message === text)
+    if (rows.length)
+      assert.equal(rows.length, 1, text)
+    return rows[0]
+  })
   async function publish(inbound, message) {
     const { threadId, triggerId } = inbound
     const row = await db.inbox.enqueue({ type: 'user', origin: 'main', kind: 'notice', message, threadId, triggerId })
@@ -167,6 +176,8 @@ try {
   }
   function checkTurns(id, start, count, attempts = count) {
     const actual = events.slice(start).filter(event => event.id === id)
+    const errors = actual.filter(e => e.type === 'tool/result' && e.data.message.isError)
+    assert.deepEqual(errors.map(e => e.data.message.content), [])
     assert.equal(actual.filter(e => e.type === 'turn/start').length, count)
     assert.equal(actual.filter(e => e.type === 'attempt').length, attempts)
     assert.equal(actual.filter(e => e.type === 'turn/end').length, count)
@@ -192,6 +203,7 @@ try {
       assert.deepEqual(state.meshRooms, [])
     const id = state.appId
     await rt.catalog({ fresh: true })
+    assert.equal(rt.botOf(id).model, 'supermesh/mesh')
     assert.equal(rt.cachedCatalog().filter(entry => entry.ref === rt.botOf(id).model).length, 1)
     assert.equal((await rt.catalog()).some(entry => entry.ref === 'supermesh/mesh'), false)
     assert.notEqual(rt.cachedDefault(), 'supermesh/mesh')
@@ -201,7 +213,7 @@ try {
       await until(() => events.some(e => e.id === sid && e.type === 'turn/end'))
     await agent.whenIdle()
     assert.equal(rt.botOf(id).name, custom ? '我的助手' : fresh ? 'Mesh' : 'Mesh Atlas')
-    assert.equal(rt.botOf(id).role, fresh || ptc ? 'Workspaces·GitHub/GitLab' : 'Supermesh 任务协调')
+    assert.equal(rt.botOf(id).role, fresh || ptc ? '项目交付' : 'Supermesh 任务协调')
     assert.match(rt.botOf(id).instructions, /Supermesh/)
     if (!fresh)
       assert.equal(rt.botOf(id).instructions, '自定义 Supermesh 描述')
@@ -214,6 +226,7 @@ try {
       assert.equal((await devops.save('ds-bot', { enabled: true })).appId, id)
     }
     await rt.syncModels()
+    const before = await triggers()
     const question = `hello ${process.argv[2]}`
     const start = events.length
     await send(sid, question)
@@ -221,36 +234,77 @@ try {
     await publish(dm, 'hello back')
     await agent.whenIdle()
     checkTurns(sid, start, 1)
-    assert.equal((await db.trigger.listByChannelSince('ds-bot', '')).some(row => row.text === 'while disabled'), false)
-    const lines = (await rt.chatPage(id)).items.filter(item => item.text === question || item.text === 'hello back')
-    assert.equal(lines.at(-2).turn, lines.at(-1).turn)
-    assert.equal(lines.at(-1).kind, 'bot')
+    assert.equal((await triggers()).length, before.length + 1)
+    assert.equal((await triggers()).some(row => row.text === 'while disabled'), false)
+    const exchange = (await rt.chatPage(id)).items.filter(item => item.text === question || item.text === 'hello back')
+    assert.equal(exchange.at(-2).turn, exchange.at(-1).turn)
+    assert.equal(exchange.at(-1).kind, 'bot')
     const notified = events.length
-    await publish(dm, fresh ? 'first notification' : 'second notification')
+    const notification = fresh ? 'first notification' : 'second notification'
+    await publish(dm, notification)
     await agent.whenIdle()
     checkTurns(sid, notified, 1, 0)
+    const lines = (await rt.chatPage(id)).items.filter(item => item.text === notification)
+    assert.equal(lines.length, 1)
+    assert.equal(lines[0].kind, 'post')
     const delivery = events.slice(notified).filter(e => e.id === sid)
     const posts = delivery.filter(e => e.type === 'user/message' && e.data.source.role === 'post')
     assert.equal(posts.length, 1)
+    assert.equal(posts[0].data.source.senderSessionId, id)
+    assert.equal(posts[0].data.source.senderName, rt.botOf(id).name)
     assert.equal(posts[0].data.source.silent, undefined)
     assert.ok(delivery.findIndex(e => e.type === 'turn/start') < delivery.indexOf(posts[0]))
     assert.ok(delivery.indexOf(posts[0]) < delivery.findIndex(e => e.type === 'turn/end'))
     if (fresh) {
-      const ask = await db.inbox.enqueueAsk({ type: 'user', origin: 'main', message: '选择一个项目？', threadId: dm.threadId, triggerId: dm.triggerId })
+      await send(sid, '帮我选一个项目')
+      const project = await receive('帮我选一个项目')
+      const ask = await db.inbox.enqueueAsk({ type: 'user', origin: 'main', message: '选择一个项目？\n1. Atlas\n2. Supermesh', threadId: project.threadId, triggerId: project.triggerId })
       assert.equal((await instance.publish(ask.id)).ok, true)
+      await agent.whenIdle()
       const prompt = (await rt.chatPage(id)).items.find(item => item.text?.startsWith(ask.message))
+      assert.equal(prompt.kind, 'bot')
+      assert.equal(rt.state.questions[sid], undefined)
+      const answered = events.length
       await send(sid, `${prompt.text.split('\n').map(line => `> ${line}`).join('\n')}\n\n1`)
       await until(async () => (await db.inbox.findById(ask.id)).answer === '1')
-      const answered = events.length
-      await publish(dm, '已选择第一个项目。')
+      await publish(project, '已选择第一个项目。')
       await agent.whenIdle()
+      checkTurns(sid, answered, 1)
       const replies = events.slice(answered).filter(e => e.id === sid && e.type === 'assistant/message')
       assert.equal(replies.length, 1)
       assert.equal(replies[0].data.message.content[0].text, '已选择第一个项目。')
+      const colorStart = events.length
+      await send(sid, '帮我选一个颜色')
+      const color = await receive('帮我选一个颜色')
+      const count = (await triggers()).length
+      const choice = await enqueueQuestion(
+        { threadId: color.threadId, triggerId: color.triggerId, projectId: null },
+        { question: '请选择颜色？', options: [{ label: '红色' }, { label: '蓝色' }] },
+      )
+      const sent = await instance.publish(choice.id, AbortSignal.timeout(15000))
+      assert.equal(sent.ok, true, JSON.stringify(sent))
+      await agent.whenIdle()
+      const card = rt.state.questions[sid]
+      const turn = events.slice(colorStart).filter(event => event.id === sid)
+      assert.equal(turn.filter(event => event.type === 'turn/start').length, 1)
+      const result = turn.find(event => event.type === 'tool/result')
+      assert.equal(card?.question, '请选择颜色？', JSON.stringify({ sent, result: result?.data.message }))
+      assert.deepEqual(card.options.map(option => option.label), ['红色', '蓝色'])
+      assert.equal(sent.remoteId, `question:dm:${id}:${card.callId}:${card.id}`)
+      await rt.answerQuestion(sid, card.id, { selected: ['蓝色'] })
+      await until(async () => (await db.inbox.findById(choice.id)).answer === '蓝色')
+      await publish(color, '已选择蓝色。')
+      await agent.whenIdle()
+      assert.equal(rt.state.questions[sid], undefined)
+      assert.equal((await db.inbox.findById(ask.id)).answer, '1')
+      assert.equal((await triggers()).length, count)
+      const confirmations = (await rt.chatPage(id)).items.filter(item => item.text === '已选择蓝色。')
+      assert.equal(confirmations.length, 1)
+      assert.equal(confirmations[0].kind, 'bot')
     }
     if (fresh && !custom) {
       await rt.updateBot(id, { name: 'Mesh Atlas', role: ptc ? '' : 'Supermesh 任务协调', instructions: '自定义 Supermesh 描述' })
-      const other = await rt.createBot({ name: 'Other', pickModel: true })
+      const other = await rt.createBot({ name: 'Chief', pickModel: true })
       const threads = new Set([dm.threadId])
       for (const [text, reply] of [['report current progress', 'Ready for review'], ['identify blockers', 'No blockers']]) {
         const workId = randomUUID()
@@ -277,16 +331,76 @@ try {
       assert.deepEqual(rooms.map(room => room.name), ['A', 'B'])
       const [view] = await channel.list('ds-bot')
       assert.deepEqual(view.meshRooms.sort((a, b) => a.name.localeCompare(b.name)), rooms.map(room => ({ chatId: `room:${id}:${room.id}`, name: room.name })))
+      const directory = join(process.cwd(), 'atlas')
+      mkdirSync(directory, { recursive: true })
+      const workspace = await ctx.workspaceRegistry.create(directory, 'Atlas')
+      if (fresh) {
+        await db.project.upsertWorkspace({ id: randomUUID(), workspaceId: workspace.id, name: workspace.title, directory: workspace.path, remoteUrl: 'https://example.invalid/atlas.git' }, new Date().toISOString())
+        await rt.updateRoom(rooms[0].id, { workDir: workspace.path, notice: '部署前请先审核。' })
+        const done = await rt.addRoomTodo(rooms[0].id, '归档旧版本')
+        await rt.setRoomTodoDone(rooms[0].id, done.id, true)
+        await rt.addRoomTodo(rooms[0].id, '检查 CI')
+      }
+      const project = await db.project.findByWorkspace(workspace.id)
+      const [adminRoom, memberRoom] = rooms
+      const records = room => rt.ledger.records(`group-${room.id}`)
+      const running = async room => (await rt.mobileEndpoint('room-chat', { roomId: room.id })).running
+      const idle = room => until(async () => !(await running(room)))
       const before = events.length
+      const offsets = rooms.map(room => records(room).length)
       const prompts = fresh ? ['你好', 'inspect B'] : ['再问一次', 'inspect B again']
       await Promise.all(rooms.map((room, i) => send(room.id, `@Mesh Atlas ${prompts[i]}`)))
       const messages = await Promise.all(prompts.map(receive))
       assert.notEqual(messages[0].threadId, messages[1].threadId)
+      assert.notEqual(messages[0].triggerId, messages[1].triggerId)
+      for (const row of messages) {
+        assert.match(row.triggerId, /^ds-bot:[\w-]{16}$/)
+        assert.equal(row.id, `${row.triggerId}:inbox:main`)
+      }
+      assert.deepEqual(messages.map(row => row.projectId), [project.id, null])
+      assert.equal((await db.thread.findById(messages[0].threadId)).projectId, null)
+      const { meshRoomContext } = await import('../../src/channel/ds-bot/room.ts')
+      const [atlas, unrelated] = await Promise.all(rooms.map(room => meshRoomContext(`room:${id}:${room.id}`)))
+      assert.equal(atlas.name, 'A')
+      assert.equal(atlas.mode, 'admin')
+      assert.equal(atlas.notice, '部署前请先审核。')
+      assert.equal(atlas.openTodoCount, 1)
+      assert.deepEqual(atlas.openTodos, ['检查 CI'])
+      assert.equal(atlas.rosterComplete, true)
+      assert.equal('directories' in atlas, false)
+      assert.deepEqual(atlas.members.map(({ name, admin, self }) => ({ name, admin, self })), [
+        { name: 'Mesh Atlas', admin: true, self: true },
+        { name: 'Chief', admin: false, self: false },
+      ])
+      assert.equal(atlas.projectSource, 'workspace')
+      assert.deepEqual(atlas.projects, [{ id: project.id, name: 'Atlas' }])
+      assert.equal(atlas.defaultProjectId, project.id)
+      assert.equal(unrelated.projectSource, 'none')
+      assert.deepEqual(unrelated.projects, [])
+      assert.equal(unrelated.notice, undefined)
+      const { meshMailbox, requireMeshProject } = await import('../../src/ai/_shared/tools/mesh.ts')
+      const { resolveChatTriggerAuthority } = await import('../../src/service/admission.ts')
+      const groupMail = await Promise.all(messages.map(async (row) => {
+        const trigger = await db.trigger.findById(row.triggerId)
+        const { scope, chatId } = await resolveChatTriggerAuthority(trigger)
+        assert.equal(scope, 'group')
+        return { ...row, thread: await db.thread.findById(row.threadId), chatContext: { channel: trigger.channelId, scope, chatId } }
+      }))
+      const mainMail = await meshMailbox({ role: 'main', messages: groupMail, projects: await db.project.listAll() })
+      assert.deepEqual(mainMail.projects, atlas.projects)
+      assert.deepEqual(mainMail.messages[0].chatContext.room, atlas)
+      assert.equal(mainMail.messages[1].chatContext.room.name, unrelated.name)
+      assert.deepEqual(mainMail.messages[1].chatContext.room.projects, [])
+      const restricted = (await meshMailbox({ role: 'project', messages: groupMail, projects: [] })).messages[0].chatContext.room
+      assert.deepEqual(restricted.projects, [])
+      assert.equal(restricted.defaultProjectId, undefined)
+      await requireMeshProject([messages[0].threadId], project.id)
+      await assert.rejects(requireMeshProject(messages.map(row => row.threadId), project.id), /项目不在当前 DS Bot 群的交付范围/)
       const replies = fresh ? ['收到，我现在检查。', 'B only'] : ['重新收到了。', 'B again']
       const receipts = await Promise.all(messages.map((message, i) => publish(message, replies[i])))
       for (const [i, room] of rooms.entries()) {
         await (await rt.resolveAgent(room.sessions[id])).whenIdle()
-        await until(async () => !(await rt.mobileEndpoint('room-chat', { roomId: room.id })).running)
+        await idle(room)
         checkTurns(room.sessions[id], before, 1)
         const book = `group-${room.id}`
         const rows = rt.ledger.records(book)
@@ -294,7 +408,11 @@ try {
         assert.equal(answers.length, 1)
         assert.ok(rt.ledger.isPersisted(book, answers[0]))
         assert.equal(receipts[i], `room:${id}:${room.id}:${answers[0].seq}`)
-        assert.equal(rows.some(row => row.reason === 'admin-passed' || row.text === replies[1 - i]), false)
+        const detail = await chat.getRoomDetail('ds-bot', `room:${id}:${room.id}`)
+        const pair = detail.messages.filter(item => item.triggerId === messages[i].triggerId)
+        assert.equal(pair.length, 2)
+        assert.ok(pair.every(item => item.threadId === messages[i].threadId))
+        assert.equal(rows.slice(offsets[i]).some(row => row.reason === 'admin-passed' || row.text === replies[1 - i]), false)
       }
       const noticeStart = events.length
       const notice = `group notification ${process.argv[2]}`
@@ -302,23 +420,95 @@ try {
       await (await rt.resolveAgent(rooms[0].sessions[id])).whenIdle()
       checkTurns(rooms[0].sessions[id], noticeStart, 0)
       assert.equal(rt.ledger.records(`group-${rooms[0].id}`).filter(row => row.text === notice).length, 1)
+      if (!fresh) {
+        const { ticketReceipt } = await import('../../src/service/ticket-receipt.ts')
+        const ticket = await db.ticket.createWithThreads(project.id, '排查构建', [messages[0].threadId])
+        assert.equal((await db.thread.findById(messages[0].threadId)).projectId, project.id)
+        assert.equal(await ticketReceipt.created(ticket.id, messages[0].triggerId), true)
+        await until(() => rt.ledger.records(`group-${rooms[0].id}`).some(row => row.text?.includes(ticket.id)))
+        assert.equal(await ticketReceipt.created(ticket.id, messages[0].triggerId), true)
+        assert.equal(rt.ledger.records(`group-${rooms[0].id}`).filter(row => row.text?.includes(ticket.id)).length, 1)
+        assert.equal(rt.ledger.records(`group-${rooms[1].id}`).some(row => row.text?.includes(ticket.id)), false)
+      }
+      const waiting = async (room, since) => {
+        assert.equal(records(room).some(row => row.seq > since && row.reason === 'admin-passed'), false, room.name)
+        assert.equal(await running(room), true, room.name)
+      }
+      const finish = async (room, inbound, text, since) => {
+        await waiting(room, since)
+        const receipt = await publish(inbound, text)
+        await idle(room)
+        const rows = records(room).filter(row => row.seq > since)
+        const answers = rows.filter(row => row.botId === id && row.text === text)
+        assert.equal(answers.length, 1)
+        assert.equal(receipt, `room:${id}:${room.id}:${answers[0].seq}`)
+        assert.equal(rows.some(row => row.reason === 'admin-passed'), false)
+      }
+      if (fresh) {
+        const triageStart = events.length
+        const since = adminRoom.seq
+        await send(adminRoom.id, '@Mesh Atlas /triage')
+        const triage = await receive('/triage')
+        await waiting(adminRoom, since)
+        if (slowReply && !ptc) {
+          await delay(125000)
+          await waiting(adminRoom, since)
+          assert.equal(events.slice(triageStart).some(event => event.id === adminRoom.sessions[id] && event.type === 'turn/end'), false)
+          process.stdout.write('Mesh group still running after 125s without a reply\n')
+        }
+        const question = await db.inbox.enqueueAsk({ type: 'user', origin: 'main', message: '要整理哪个项目？', threadId: triage.threadId, triggerId: triage.triggerId })
+        const sent = (await chat.flushAll()).find(outcome => outcome.id === question.id)
+        assert.equal(sent?.ok, true, JSON.stringify(sent))
+        await idle(adminRoom)
+        const questions = records(adminRoom).filter(row => row.seq > since && row.botId === id && row.text?.startsWith(question.message))
+        assert.equal(questions.length, 1)
+        assert.equal(records(adminRoom).some(row => row.seq > since && row.reason === 'admin-passed'), false)
+        await send(adminRoom.id, `${questions[0].text.split('\n').map(line => `> ${line}`).join('\n')}\n\nSupermesh`)
+        await until(async () => (await db.inbox.findById(question.id)).answer === 'Supermesh')
+        await finish(adminRoom, triage, '开始整理 Supermesh。', questions[0].seq)
+        checkTurns(adminRoom.sessions[id], triageStart, 2)
+      }
       const { threadId, triggerId } = messages[1]
       const ask = await db.inbox.enqueueAsk({ type: 'user', origin: 'main', message: '通道准备好了吗？', threadId, triggerId })
       assert.equal((await instance.publish(ask.id)).ok, true)
-      const prompt = rt.ledger.records(`group-${rooms[1].id}`).find(row => row.botId === id && row.text?.startsWith(ask.message))
+      const prompt = records(memberRoom).findLast(row => row.botId === id && row.text?.startsWith(ask.message))
       assert.match(prompt.text, /引用这条消息.*@Mesh Atlas /)
       assert.ok(!prompt.text.includes(ask.id) && !prompt.text.includes('answer'))
-      await send(rooms[1].id, '@Mesh Atlas 可以了，试试')
+      const answer = events.length
+      await send(memberRoom.id, '@Mesh Atlas 可以了，试试')
       await until(async () => (await db.inbox.findById(ask.id)).answer === '可以了，试试')
-      await (await rt.resolveAgent(rooms[1].sessions[id])).whenIdle()
-      await until(async () => !(await rt.mobileEndpoint('room-chat', { roomId: rooms[1].id })).running)
+      await finish(memberRoom, messages[1], '现在试一下。', prompt.seq)
+      checkTurns(memberRoom.sessions[id], answer, 1)
       const followup = await db.inbox.enqueueAsk({ type: 'user', origin: 'main', message: `选择部署环境？${process.argv[2]}`, threadId, triggerId })
       assert.equal((await instance.publish(followup.id)).ok, true)
-      const sent = rt.ledger.records(`group-${rooms[1].id}`).find(row => row.botId === id && row.text?.startsWith(followup.message))
-      await send(rooms[1].id, `${sent.text.split('\n').map(line => `> ${line}`).join('\n')}\n\n测试环境`)
+      const sent = records(memberRoom).find(row => row.botId === id && row.text?.startsWith(followup.message))
+      await send(memberRoom.id, `${sent.text.split('\n').map(line => `> ${line}`).join('\n')}\n\n测试环境`)
       await until(async () => (await db.inbox.findById(followup.id)).answer === '测试环境')
-      await (await rt.resolveAgent(rooms[1].sessions[id])).whenIdle()
-      await until(async () => !(await rt.mobileEndpoint('room-chat', { roomId: rooms[1].id })).running)
+      await finish(memberRoom, messages[1], '已选择测试环境。', sent.seq)
+      if (fresh) {
+        const addressed = '请单独回复这条消息'
+        const otherStart = events.length
+        await send(adminRoom.id, `@Chief ${addressed}`)
+        await until(() => events.slice(otherStart).some(event => event.id === adminRoom.sessions[memberRoom.admin] && event.type === 'turn/end'))
+        await idle(adminRoom)
+        checkTurns(adminRoom.sessions[id], otherStart, 0)
+        assert.equal((await db.inbox.listPending('main')).some(row => row.message.includes(addressed)), false)
+        const broadcastStart = memberRoom.seq
+        await send(memberRoom.id, '@all 请报告进度')
+        await finish(memberRoom, await receive('@all 请报告进度'), '进度正常。', broadcastStart)
+        await rt.updateRoom(memberRoom.id, { mode: 'everyone' })
+        for (const [i, room] of rooms.entries()) {
+          const text = `普通群消息 ${room.name}`
+          const seq = room.seq
+          const turnStart = events.length
+          await send(room.id, text)
+          const inbound = await receive(text)
+          assert.equal(inbound.threadId, messages[i].threadId)
+          await finish(room, inbound, `已收到 ${room.name}`, seq)
+          checkTurns(room.sessions[id], turnStart, 1)
+        }
+        await rt.updateRoom(memberRoom.id, { mode: 'admin' })
+      }
       const chatId = `room:${id}:${rooms[1].id}`
       await devops.save('ds-bot', { chatConfig: {
         observer: { enabled: false, quietSeconds: 0 },
@@ -326,13 +516,14 @@ try {
       } })
       const plain = `请跟进构建失败 ${process.argv[2]}`
       const passiveStart = events.length
-      await send(rooms[1].id, plain)
-      const batches = async () => (await db.trigger.listByChannelSince('ds-bot', '')).filter(row => row.ref === 'passive_batch')
+      await send(memberRoom.id, plain)
+      const batches = async () => (await triggers()).filter(row => row.ref === 'passive_batch')
       const batch = await until(async () => (await batches()).find(row => row.text.includes(plain)))
       assert.equal(batch.mentioned, 0)
-      await until(async () => !(await rt.mobileEndpoint('room-chat', { roomId: rooms[1].id })).running)
+      assert.match(batch.id, /^ds-bot:[\w-]{16}$/)
+      await idle(memberRoom)
       assert.equal((await batches()).length, fresh ? 1 : 2)
-      checkTurns(rooms[1].sessions[id], passiveStart, 0)
+      checkTurns(memberRoom.sessions[id], passiveStart, 0)
       if (!fresh) {
         const otherId = rooms[1].admin
         await assert.rejects(chat.deleteMeshBot(otherId), /mesh_bot_changed/)
@@ -344,7 +535,7 @@ try {
         assert.equal(deleted.providerId, '')
         assert.equal(await db.channelAccount.findById('ds-bot:bot'), undefined)
         assert.equal(rt.botOf(id), undefined)
-        assert.equal(rt.botOf(otherId).name, 'Other')
+        assert.equal(rt.botOf(otherId).name, 'Chief')
         for (const room of rooms)
           assert.deepEqual(rt.roomOf(room.id).members, [otherId])
         assert.equal(rt.roomOf(rooms[0].id).admin, null)

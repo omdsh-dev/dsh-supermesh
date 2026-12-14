@@ -30,7 +30,7 @@ import type {
   ChatReadOptions,
 } from '@/channel/chat/types'
 import type { ChatActorRole, ChatObserverRunRecord, ChatObserverTriggerReason, ChatObserverUrgency, ChatScope } from '@/types/chat'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { questionReplyHint, resolveQuestionReply } from '@/channel/_shared/answers'
 import { ChannelError } from '@/channel/_shared/error'
 import { now } from '@/channel/_shared/primitives'
@@ -75,8 +75,10 @@ import {
 } from '@/channel/chat/config'
 import { formatLandedImageLines, landChatImages } from '@/channel/chat/media'
 import { formatObserverProposalCard, HourlyBudgetTracker } from '@/channel/chat/observer'
+import { loadQuestion } from '@/channel/chat/question'
 import { hasDriverCapability } from '@/channel/chat/registry'
 import { dsBotQuoteKey } from '@/channel/ds-bot/inbound'
+import { meshRoomContext } from '@/channel/ds-bot/room'
 import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
 import { chatAdministratorsFor } from '@/service/admission'
@@ -431,7 +433,11 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     const text = (message.replyText ?? message.text).trim()
     if (!text || message.mentionedOthers)
       return null
-    const parsed = parseApprovalTextReply(text)
+    if (message.nativeAnswer && (driver.id !== 'ds-bot' || message.scope !== 'direct' || !canDispatch
+      || !message.replyToMessageId?.startsWith(`question:${message.chatId}:`) || quotedRef?.kind !== 'ask')) {
+      return null
+    }
+    const parsed = message.nativeAnswer ? undefined : parseApprovalTextReply(text)
     if (!effectiveMentioned && !parsed?.isExplicitAnswerCommand)
       return null
     if (quotedRef && (quotedRef.threadId !== threadId || (parsed?.askId && parsed.askId !== quotedRef.askId)))
@@ -445,6 +451,11 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       const reply = resolveQuestionReply(answer, pending)
       if (!reply)
         return null
+      if (driver.id === 'ds-bot' && message.scope === 'direct' && message.chatId.startsWith('dm:') && reply.answer === answer) {
+        const receipt = await courier.state<ChatDeliveryReceipt>(driver.id, defaultThreadRef(message).refId, `receipt:${reply.ask.id}`)
+        if (receipt?.remoteId.startsWith('question:') || reply.ask.deliveryError === 'publishing')
+          return null
+      }
       askId = reply.ask.id
       answer = reply.answer
     }
@@ -456,6 +467,8 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       return { action: 'ignored', reason: 'wrong_thread', threadId }
     const approval = await lookupTicketApproval(askId, driver.id)
     if (approval) {
+      if (message.nativeAnswer)
+        return null
       const decision = !/[\r\n]/.test(answer) && parseApprovalTextReply(answer)?.decision
       if (!decision || approval.threadId !== threadId)
         return null
@@ -478,7 +491,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     if (!await db.inbox.answerByUser(askId, answer, now()))
       return { action: 'ignored', reason: 'already_answered', threadId }
     await wakeAnswerMailboxes()
-    return { action: 'answered', askId, threadId, ...(driver.id === 'ds-bot' && message.scope === 'direct' && ask.triggerId ? { triggerId: ask.triggerId } : {}) }
+    return { action: 'answered', askId, threadId, ...(driver.id === 'ds-bot' && ask.triggerId ? { triggerId: ask.triggerId } : {}) }
   }
 
   async function resolveEffectiveProjectId(
@@ -555,6 +568,14 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     }
   }
 
+  async function chatTriggerId(threadId: string, kind: 'msg' | 'batch', messageId: string): Promise<string> {
+    const legacy = `${threadId}:${kind}:${messageId}`
+    if (driver.id !== 'ds-bot' || await db.trigger.exists(legacy))
+      return legacy
+    const digest = createHash('sha256').update(JSON.stringify([threadId, kind, messageId])).digest('base64url')
+    return `ds-bot:${digest.slice(0, 16)}`
+  }
+
   async function dispatchTriggerToInbox(
     thread: ThreadRow,
     triggerId: string,
@@ -563,6 +584,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     mentioned: boolean,
     isPassiveBatch: boolean,
     chatId?: string,
+    defaultProjectId?: string,
   ): Promise<void> {
     if (!isPassiveBatch && thread.triage === 'ignored' && !mentioned)
       return
@@ -571,6 +593,9 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     if (isPassiveBatch)
       await coalesceUnreadPassiveMainInbox(thread.id, chatId ?? '', inboxId, createdAt)
 
+    const projectId = driver.id === 'ds-bot' && chatId?.startsWith('room:')
+      ? (await meshRoomContext(chatId, defaultProjectId))?.defaultProjectId ?? null
+      : thread.projectId
     await db.inbox.enqueue({
       id: inboxId,
       type: 'main',
@@ -578,7 +603,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       kind: 'trigger',
       message: body,
       title: thread.title,
-      projectId: thread.projectId,
+      projectId,
       ticketId: null,
       triggerId,
       threadId: thread.id,
@@ -619,7 +644,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       projectId,
     })
 
-    const triggerId = `${thread.id}:batch:${lastMsg.messageId}`
+    const triggerId = await chatTriggerId(thread.id, 'batch', lastMsg.messageId)
     const bodyText = decision
       ? formatObserverProposalCard(state, decision)
       : formatPassiveBatchText(state)
@@ -649,7 +674,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       ...(decision ? { observerDecision: decision } : {}),
     }
     await courier.record(driver.id, 'trigger_meta', triggerId, meta)
-    await dispatchTriggerToInbox(thread, triggerId, bodyText, createdAt, false, true, state.chatId)
+    await dispatchTriggerToInbox(thread, triggerId, bodyText, createdAt, false, true, state.chatId, policy.defaultProjectId)
 
     return { triggerId, threadId: thread.id }
   }
@@ -1571,6 +1596,8 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       }
       return answered
     }
+    if (message.nativeAnswer)
+      return { action: 'ignored', reason: 'unmatched_answer', threadId }
 
     if (effectiveMentioned) {
       const groupPolicy = message.scope === 'group' ? resolveGroupPolicy(config, message.chatId) : undefined
@@ -1589,7 +1616,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         return { action: 'ignored', reason: 'empty_message', threadId }
 
       const createdAt = normalizeIsoTimestamp(message.createdAt)
-      const directTriggerId = `${threadId}:msg:${message.messageId}`
+      const directTriggerId = await chatTriggerId(threadId, 'msg', message.messageId)
       await recordChatArchiveMessage(driver.id, message.chatId, {
         messageId: message.messageId,
         senderId: message.senderId,
@@ -1597,6 +1624,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         scope: message.scope,
         mentionedBot: effectiveMentioned,
         triggerId: directTriggerId,
+        ...(driver.id === 'ds-bot' ? { threadId } : {}),
         text: message.text,
         createdAt,
         ...(message.replyToMessageId ? { replyToMessageId: message.replyToMessageId } : {}),
@@ -1654,8 +1682,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         projectId,
       })
 
-      const triggerId = `${thread.id}:msg:${message.messageId}`
-
+      const triggerId = thread.id === threadId ? directTriggerId : await chatTriggerId(thread.id, 'msg', message.messageId)
       await db.trigger.ingest({
         id: triggerId,
         channelId: driver.id,
@@ -1681,7 +1708,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         senderRole: access.role,
       }
       await courier.record(driver.id, 'trigger_meta', triggerId, meta)
-      await dispatchTriggerToInbox(thread, triggerId, fullText, createdAt, effectiveMentioned, false, message.chatId)
+      await dispatchTriggerToInbox(thread, triggerId, fullText, createdAt, effectiveMentioned, false, message.chatId, groupPolicy?.defaultProjectId)
 
       return { action: 'triggered', triggerId, threadId: thread.id }
     }
@@ -1937,6 +1964,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
           ...(replyToMessageId ? { replyToMessageId } : {}),
           ...(rootId ? { rootId } : {}),
           ...(approval ? { approval } : {}),
+          ...(driver.id === 'ds-bot' && scope === 'direct' && outboundKind === 'ask' ? { question: await loadQuestion(current.id) } : {}),
         }
 
         await db.inbox.recordDeliveryFailure(current.id, 'publishing', now())
@@ -1947,6 +1975,29 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
           : await driver.send(request, credentials, signal)
 
         const remoteIds = [sent.remoteId, ...sent.remoteIdAliases ?? []].filter(Boolean)
+        const nativeQuestion = driver.id === 'ds-bot' && sent.remoteId?.startsWith('question:')
+        const rememberAsk = async () => {
+          if (current.kind !== 'ask' || !sent.remoteId)
+            return
+          const askRef: StoredAskMessageRef = {
+            askId: current.id,
+            kind: outboundKind === 'approval' ? 'approval' : 'ask',
+            threadId: thread.id,
+            triggerId: trigger.id,
+            createdAt: now(),
+          }
+          for (const id of remoteIds)
+            await db.sourceState.set(driver.id, `${ASK_MSG_PREFIX}${id}`, JSON.stringify(askRef), now())
+          if (driver.id === 'ds-bot' && !nativeQuestion) {
+            const key = `${ASK_MSG_PREFIX}${dsBotQuoteKey(chatId, text)}`
+            const previous = await db.sourceState.find(driver.id, key)
+            await db.sourceState.set(driver.id, key, previous ? '{}' : JSON.stringify(askRef), now())
+          }
+          if (approval)
+            await attachApprovalRemoteMessage(driver.id, current.id, sent.remoteId)
+        }
+        if (nativeQuestion)
+          await rememberAsk()
         for (const id of remoteIds)
           await ownMessageIds.add(id)
 
@@ -1960,6 +2011,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
           scope,
           kind: outboundKind,
           triggerId: trigger.id,
+          ...(driver.id === 'ds-bot' ? { threadId: thread.id } : {}),
           text: current.message,
           createdAt: sentAt,
           ...(replyToMessageId ? { replyToMessageId } : {}),
@@ -1975,24 +2027,8 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
           lastSenderName: botName,
         })
 
-        if (current.kind === 'ask' && sent.remoteId) {
-          const askRef: StoredAskMessageRef = {
-            askId: current.id,
-            kind: outboundKind === 'approval' ? 'approval' : 'ask',
-            threadId: thread.id,
-            triggerId: trigger.id,
-            createdAt: now(),
-          }
-          for (const id of remoteIds)
-            await db.sourceState.set(driver.id, `${ASK_MSG_PREFIX}${id}`, JSON.stringify(askRef), now())
-          if (driver.id === 'ds-bot') {
-            const key = `${ASK_MSG_PREFIX}${dsBotQuoteKey(chatId, text)}`
-            const previous = await db.sourceState.find(driver.id, key)
-            await db.sourceState.set(driver.id, key, previous ? '{}' : JSON.stringify(askRef), now())
-          }
-          if (approval)
-            await attachApprovalRemoteMessage(driver.id, current.id, sent.remoteId)
-        }
+        if (!nativeQuestion)
+          await rememberAsk()
 
         const savedReceipt: ChatDeliveryReceipt = {
           remoteId: sent.remoteId,

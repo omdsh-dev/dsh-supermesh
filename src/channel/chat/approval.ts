@@ -71,6 +71,7 @@ export interface DecideTicketApprovalResult {
 export type ApprovalGrantTarget
   = | string
     | {
+      projectId?: string
       triggerId?: string | null
       threadId?: string | null
       threadIds?: readonly string[]
@@ -321,13 +322,23 @@ function parseGrant(raw: string): TicketApprovalGrant | undefined {
   }
 }
 
+async function matchesGrant(channelId: ChatChannelId, target: ApprovalGrantTarget, value: string) {
+  if (channelId !== 'ds-bot' || typeof target === 'string' || !target.threadId?.startsWith('ds-bot:group:') || !target.projectId)
+    return true
+  const grant = parseGrant(value)
+  if (!grant || grant.triggerId !== target.triggerId || grant.threadId !== target.threadId)
+    return false
+  const approval = await lookupTicketApproval(grant.askId, channelId)
+  return approval?.status === 'approved' && approval.projectId === target.projectId && approval.triggerId === grant.triggerId && approval.threadId === grant.threadId
+}
+
 export async function hasTicketApprovalGrant(
   channelId: ChatChannelId,
   target: ApprovalGrantTarget,
 ): Promise<boolean> {
   for (const key of grantCandidateKeys(target)) {
     const row = await db.sourceState.find(channelId, key)
-    if (row)
+    if (row && await matchesGrant(channelId, target, row.value))
       return true
   }
   return false
@@ -341,14 +352,22 @@ export async function consumeTicketApprovalGrant(
   let consumed = false
   for (const key of keys) {
     const row = await db.sourceState.find(channelId, key)
-    if (!row)
+    if (!row || !await matchesGrant(channelId, target, row.value))
       continue
     consumed = true
     const grant = parseGrant(row.value)
     await db.sourceState.remove(channelId, key)
-    if (grant) {
-      await db.sourceState.remove(channelId, `${GRANT_KEY_PREFIX}${grant.triggerId}`)
-      await db.sourceState.remove(channelId, `${GRANT_KEY_PREFIX}${grant.threadId}`)
+    if (!grant)
+      continue
+    for (const alias of grantCandidateKeys(grant)) {
+      if (alias === key)
+        continue
+      if (channelId === 'ds-bot' && grant.threadId.startsWith('ds-bot:group:')) {
+        const peer = await db.sourceState.find(channelId, alias)
+        if (peer?.value !== row.value)
+          continue
+      }
+      await db.sourceState.remove(channelId, alias)
     }
   }
   return consumed

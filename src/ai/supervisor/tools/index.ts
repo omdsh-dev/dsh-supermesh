@@ -1,4 +1,5 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { requireMeshProject } from '@/ai/_shared/tools/mesh'
 import { db } from '@/database'
 import { session } from '@/service/session'
 
@@ -74,6 +75,7 @@ export const create_ticket = defineTool({
       throw new Error('项目不存在')
     if (!project.enabled)
       throw new Error('项目未启用')
+    await requireMeshProject(args.threadIds, args.projectId)
     const ticket = await db.ticket.createWithThreads(args.projectId, args.title, args.threadIds, args.description)
     await db.supervisorTicket.link(identity.supervisorId, ticket.id, new Date().toISOString())
     return JSON.stringify({ id: ticket.id, status: ticket.status })

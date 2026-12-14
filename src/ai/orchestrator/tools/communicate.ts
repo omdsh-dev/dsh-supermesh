@@ -1,5 +1,8 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { currentRoom, requireMeshProject } from '@/ai/_shared/tools/mesh'
+import { questionParameters } from '@/channel/_shared/question'
 import { isChatChannelId, normalizeAndValidateTicketApproval, registerTicketApproval } from '@/channel/chat'
+import { enqueueQuestion } from '@/channel/chat/question'
 import { db } from '@/database'
 import { resolveChatTriggerAuthority } from '@/service/admission'
 import { chat } from '@/service/chat'
@@ -7,13 +10,9 @@ import { session } from '@/service/session'
 
 export const ask_user = defineTool({
   name: 'ask_user',
-  description: '问人。只有主编排能问 —— 它是唯一能触达人类的一层。',
+  description: '由主编排向用户提问。不支持选项卡片时显示文字，答案稍后送回。',
   parameters: {
-    question: {
-      type: 'string',
-      required: true,
-      description: '要人回答的问题。涉及范围、验收或取舍时，按提问协议整理成「2-4 个选项 + (Recommended) 推荐项」一次问完，写成人类听得懂的话，不要带技术黑话。',
-    },
+    ...questionParameters,
     triggerId: {
       type: 'string',
       description: '问题发到哪个渠道；给了就锚在这条触发上，省略则只留在面板里。',
@@ -66,17 +65,18 @@ export const ask_user = defineTool({
     const approval = args.approval
       ? await normalizeAndValidateTicketApproval({ approval: args.approval, trigger, thread })
       : undefined
+    const meshGroup = thread?.id.startsWith('ds-bot:group:') ? thread.refId.slice('group:'.length) : undefined
+    if (meshGroup && approval && !approval.projectId)
+      throw new Error('群聊建单确认必须指定本群的项目 ID')
+    if (thread && approval?.projectId)
+      await requireMeshProject([thread.id], approval.projectId)
 
-    const existing = (await db.inbox.listPendingAsk()).find(row => row.origin === 'main' && row.message === args.question && row.triggerId === (args.triggerId ?? null))
-    const row = existing ?? await db.inbox.enqueueAsk({
-      type: 'user',
-      origin: 'main',
-      kind: 'ask',
+    const projectId = approval?.projectId ?? (meshGroup ? (await currentRoom(meshGroup))?.defaultProjectId : thread?.projectId) ?? null
+    const row = await enqueueQuestion({
       triggerId: trigger?.id ?? null,
       threadId: thread?.id ?? null,
-      projectId: approval?.projectId ?? thread?.projectId ?? null,
-      message: args.question,
-    })
+      projectId,
+    }, approval ? { question: args.question } : args)
 
     if (approval && trigger && thread?.kind === 'chat' && isChatChannelId(thread.channelId)) {
       await registerTicketApproval({

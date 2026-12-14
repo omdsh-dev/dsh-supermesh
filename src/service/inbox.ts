@@ -24,6 +24,12 @@ const MAX_CHAT_CONTEXT_TEXT_LENGTH = 300
 const remindedExplicitChatTriggers = new Set<string>()
 let stopped = false
 
+function chatNotice(item: Message & { thread?: { title: string } }): string {
+  if (item.triggerId?.startsWith('ds-bot:'))
+    return `- [${item.thread?.title || 'DS Bot'}] triggerId=${item.triggerId}`
+  return `- [${item.thread?.title ?? item.threadId}] triggerId=${item.triggerId} threadId=${item.threadId}`
+}
+
 function rememberBounded(set: Set<string>, id: string): void {
   if (!id || set.has(id))
     return
@@ -138,7 +144,7 @@ export const inbox = defineService({
         if (explicitChat.length > 0) {
           textParts.push(
             `优先待回点名/私聊（共 ${explicitChat.length} 条）：`,
-            ...explicitChat.map(item => `- [${item.thread?.title ?? item.threadId}] triggerId=${item.triggerId} threadId=${item.threadId}`),
+            ...explicitChat.map(chatNotice),
           )
         }
 
@@ -149,7 +155,7 @@ export const inbox = defineService({
             : ''
           textParts.push(
             `待审群聊旁听提案（共 ${passiveChat.length} 条${overflowHint}）：`,
-            ...highlighted.map(item => `- [${item.thread?.title ?? item.threadId}] triggerId=${item.triggerId} threadId=${item.threadId}`),
+            ...highlighted.map(chatNotice),
           )
         }
       }

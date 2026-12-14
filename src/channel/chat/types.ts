@@ -1,3 +1,4 @@
+import type { UserQuestion } from '@/channel/_shared/question'
 import type { ChannelAdapter, ResourceReaded } from '@/channel/_shared/types'
 import type { BufferedChatMessage } from '@/channel/chat/buffer'
 import type {
@@ -46,6 +47,7 @@ export interface ChatInboundMessage {
   mentionedOthers?: boolean
   text: string
   replyText?: string
+  nativeAnswer?: boolean
   attachments?: ChatAttachment[]
   replyToMessageId?: string
   rootId?: string
@@ -86,6 +88,7 @@ export interface ChatOutboundRequest {
   triggerId: string
   text: string
   rawMessage: string
+  question?: UserQuestion
   replyToMessageId?: string
   rootId?: string
   approval?: ChatApprovalSummary
