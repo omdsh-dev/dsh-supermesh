@@ -4,6 +4,7 @@ import type { Selectable } from 'kysely'
 import type { DB } from '@/database/types'
 import { randomUUID } from 'node:crypto'
 import { joinAssistantStreamText } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { getServerContext } from 'dsh-h3/utils'
 import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
@@ -19,6 +20,7 @@ import { PROJECT_CHECKOUT, worktreeBranch } from '@/utils/branch'
 import { defineService } from '@/utils/service'
 
 const eventQueues = new Map<string, Promise<void>>()
+let recoveryId = randomUUID()
 let stopped = false
 let observing = false
 
@@ -94,7 +96,7 @@ const finish = singlet(
     // 投递侧可能在结算读取之后把这一轮重新续上（send 与回合结束并发）：
     // 还有回合在跑或排队时不能结束记录，否则续发的消息没有收尾方，票会卡住。
     const activity = await session.activity(worker.id).catch(() => null)
-    if (activity && (activity.running || activity.queued))
+    if (stopped || !activity || activity.running || activity.queued)
       return
     const now = new Date().toISOString()
     await db.worker.setBackgroundUntil(worker.id, null)
@@ -125,6 +127,7 @@ export const worker = defineService({
       throw new Error('worker_busy')
     stopped = false
     observing = true
+    recoveryId = randomUUID()
     return async () => {
       stopped = true
       observing = false
@@ -157,8 +160,10 @@ export const worker = defineService({
         await finishTicket(ticket.id, 'done', now, now)
         continue
       }
+      if (ticket.paused || ticket.prepareError)
+        continue
       const activity = await session.activity(worker.id).catch(() => null)
-      if (activity && (activity.running || activity.background || activity.queued))
+      if (!activity || activity.running || activity.background || activity.queued)
         continue
       // 本轮刚启动时，会话里可能还只有上一轮的事件，最后活动时间远早于 startedAt。
       // 只按会话历史判活会让新一轮在若干毫秒内被判死，所以 startedAt 也给一段宽限。
@@ -218,29 +223,23 @@ export const worker = defineService({
         await db.ticket.setPrepareError(ticket.id, 'project_not_found', new Date().toISOString())
         continue
       }
-      if (!project.enabled)
-        continue
       const direct = worker.branch === PROJECT_CHECKOUT
       if (direct && await db.worker.projectCheckoutBusy(project.id, worker.id))
         continue
       let started = false
       let createdSession = false
       try {
-        const recorded = worker.worktree && worker.branch ? { path: worker.worktree, branch: worker.branch } : null
-        let directory = direct ? project.directory : recorded?.path ?? null
-        // 记录下来的工作树可能已经被回收：核对不过先尝试在旧 checkout 上切到记录的分支，
-        // 复用旧树而不是再建一棵；确实拿不回来才当作不存在。
-        if (recorded && !(await worktree.verify(project.directory, recorded.path, recorded.branch).then(() => true, () => false))
-          && !(await worktree.adopt(project.directory, recorded.path, recorded.branch))) {
-          directory = null
-        }
-        // 复用判据必须与 activate 一致：归档后的会话仍有 history，但 resolve 返回 null，
-        // 复用它只会在激活时 unknown_session，票就永远卡在 queued。
-        const existing = await session.resolve(worker.id).then(Boolean).catch(() => false)
+        const workspace = await session.workerWorkspace(project)
+        if (!project.enabled)
+          continue
+        const existing = await session.resolve(worker.id)
         if (!existing) {
-          if (session.isArchived(worker.id))
+          if (session.isArchived(worker.id)) {
+            if (worker.worktree)
+              await worktree.waitForCleanup(SessionId(worker.id))
             throw new Error('session_identity_conflict')
-          await session.create('worker', { sessionId: worker.id, ticketId: ticket.id, projectId: project.id, directory: directory ?? project.directory })
+          }
+          await session.create('worker', { sessionId: worker.id, ticketId: ticket.id, projectId: project.id })
           createdSession = true
           if (stopped)
             throw new Error('worker_stopped')
@@ -248,11 +247,15 @@ export const worker = defineService({
         // 复用同一 worker 时上一轮会话已 end-seed；prompt 的契约是「先显式恢复会话再投递」，
         // 不在这里恢复，后面的 send 只会进空气，Worker 永远收不到这一轮的 prompt。
         const agent = await session.activate(worker.id)
-        if (!direct && !directory) {
+        if (!workspace.sessionIds.includes(agent.session.id))
+          throw new Error('worker_workspace_conflict')
+        if (!direct && worker.worktree && worker.branch) {
+          await worktree.resume(agent, project.directory, worker.worktree, worker.branch, true)
+        }
+        else if (!direct) {
           // 没有工作树就补建：绝不退回项目主 clone，一票一树的隔离不能靠降级实现。
           const created = await worktree.create(agent, worker.branch ?? worktreeBranch(ticket.title, ticket.id))
-          directory = created.worktree
-          await db.worker.update(worker.id, { branch: created.branch, worktree: directory })
+          await db.worker.update(worker.id, { branch: created.branch, worktree: created.worktree })
         }
         if (stopped)
           throw new Error('worker_stopped')
@@ -267,7 +270,7 @@ export const worker = defineService({
         // 完整派工指令只在会话里还没有派工记录时发一次。重派（create_worker / retry_ticket /
         // 渠道新事实 / 重启恢复）复用同一个会话，Worker 已经读过票号、标题、执行配置和来源，
         // 再铺一遍只会让它重读范围，甚至把已经做过的外部动作再做一次。
-        const dispatched = existing && await session.dispatched(worker.id)
+        const dispatched = Boolean(existing) && await session.dispatched(worker.id)
         const prompt = formatWorkerDispatchPrompt({
           ticket,
           worktree: !direct,
@@ -335,6 +338,9 @@ export const worker = defineService({
         break
       if (!worker.backgroundUntil)
         continue
+      const ticket = await db.ticket.findById(worker.ticketId)
+      if (!ticket || closed(ticket) || ticket.paused || ticket.prepareError || session.isArchived(worker.id))
+        continue
       const activity = await session.activity(worker.id)
       const expired = worker.backgroundUntil <= now
       if (!expired && (activity.running || activity.background || activity.queued))
@@ -369,6 +375,16 @@ export const worker = defineService({
     }
   }),
   recover: singlet('worker:recovery', async () => {
+    for (const previous of await db.worker.listFailedRestores()) {
+      if (stopped)
+        break
+      try {
+        await restoreInterruptedWorker(previous)
+      }
+      catch (error) {
+        getServerContext<Context>(server).logger.warn('supermesh: cannot verify interrupted worker %s: %s', previous.id, error instanceof Error ? error.message : String(error))
+      }
+    }
     for (const worker of await db.worker.listRunning()) {
       if (stopped)
         break
@@ -386,41 +402,61 @@ export const worker = defineService({
         continue
       try {
         const project = await db.project.findById(ticket.projectId)
-        if (project && !project.enabled)
-          continue
-        if (ticket.prState === 'merged') {
+        if (ticket.prState === 'merged' || ticket.prState === 'closed') {
           await db.worker.end(worker.id, 'stopped', new Date().toISOString())
           await finishTicket(ticket.id, 'done', new Date().toISOString(), new Date().toISOString())
           continue
         }
-        if (!project) {
-          await db.worker.requeue(worker.id)
+        if (session.isArchived(worker.id)) {
+          await db.worker.end(worker.id, 'stopped', new Date().toISOString())
           continue
         }
-        if (worker.worktree && worker.branch)
-          await worktree.verify(project.directory, worker.worktree, worker.branch)
-        if (!(await session.resolve(worker.id))) {
-          await db.worker.requeue(worker.id)
+        if (!project)
+          throw new Error('project_not_found')
+        const workspace = await session.workerWorkspace(project)
+        if (!project.enabled)
           continue
-        }
+        if (!(await session.resolve(worker.id)))
+          throw new Error('worker_session_unavailable')
         // 会话里还没有派工记录：上次在投递前就中断了。退回 queued 让派工补发完整指令，
         // 只发恢复提示会让它连票号都不知道。
         if (!(await session.dispatched(worker.id))) {
           await db.worker.requeue(worker.id)
           continue
         }
+        const last = (await session.history(worker.id)).events.findLast(event => event.type === 'turn/end' || event.type === 'turn/start')
+        if (last?.type === 'turn/end' && last.data.reason.kind === 'aborted' && last.data.reason.reason.kind !== 'disposed') {
+          await db.worker.end(worker.id, 'stopped', new Date().toISOString())
+          await db.ticket.setOpenStatus(ticket.id, 'idle', new Date().toISOString())
+          continue
+        }
+        const asks = await db.inbox.listByTicket(ticket.id)
+        if (asks.some(message => message.kind === 'ask' && message.status === 'pending' && message.workerId === worker.id))
+          continue
+        if (!workspace.sessionIds.includes(SessionId(worker.id)))
+          throw new Error('worker_workspace_conflict')
+        const agent = await session.activate(worker.id)
+        if (worker.worktree && worker.branch)
+          await worktree.resume(agent, project.directory, worker.worktree, worker.branch)
         const activity = await session.activity(worker.id)
         if (activity.background && !worker.backgroundUntil) {
           const settings = await setting.load()
           await db.worker.setBackgroundUntil(worker.id, new Date(Date.now() + Math.min(30, settings.backgroundLimitMinutes) * 60000).toISOString())
         }
-        if (activity.running || activity.background || activity.queued)
+        if (activity.background)
+          continue
+        if (worker.backgroundUntil)
+          await db.worker.setBackgroundUntil(worker.id, null)
+        if (activity.running || stopped)
+          continue
+        const latest = await db.ticket.findById(ticket.id)
+        if (!latest || latest.paused || closed(latest) || latest.prState === 'closed' || latest.prState === 'merged' || (await db.worker.findById(worker.id))?.status !== 'running' || session.isArchived(worker.id))
           continue
         const note = '运行已恢复。先检查目录、git 历史与渠道的当前事实，再决定是否重做外部动作；不要重复开 PR 或发布评论。'
+        await session.send(worker.id, note, 'recover', `supermesh:recovery:${worker.id}:${recoveryId}`)
+        if (latest.prepareError)
+          await db.ticket.setPrepareError(ticket.id, null, new Date().toISOString())
         await db.worker.setRecoveryNote(worker.id, note)
-        const asks = await db.inbox.listByTicket(ticket.id)
-        if (!asks.some(message => message.kind === 'ask' && message.status === 'pending' && message.workerId === worker.id))
-          await session.send(worker.id, note, 'queue', `supermesh:recovery:${randomUUID()}`)
       }
       catch (error) {
         if (stopped)
@@ -434,8 +470,6 @@ export const worker = defineService({
           continue
         }
         await db.ticket.setPrepareError(ticket.id, error instanceof Error ? error.message : String(error), now)
-        await db.ticket.setOpenStatus(ticket.id, 'idle', now)
-        await db.worker.end(worker.id, 'failed', now)
       }
     }
     // 历史结单票的遗留工作树：启动补一次回收，规则与结单一致（已合并、已结单、已取消）。
@@ -454,6 +488,9 @@ export const worker = defineService({
     source => `worker:event:${source.id}`,
     async (source: Session, event: SessionEvent): Promise<void> => {
       if (!observing || stopped || event.type !== 'turn/end')
+        return
+      // 宿主卸载和崩溃补写的回合边界不是工单的终态。
+      if (event.data.reason.kind === 'interrupted' || (event.data.reason.kind === 'aborted' && event.data.reason.reason.kind === 'disposed'))
         return
       const previous = eventQueues.get(source.id) ?? Promise.resolve()
       const action = (): Promise<void> => stopped
@@ -498,6 +535,32 @@ async function settleReady(ticket: Selectable<DB['ticket']>, now: string): Promi
     await db.ticket.setOpenStatus(ticket.id, 'review', now)
   else
     await finishTicket(ticket.id, 'completed', now, now)
+}
+
+async function restoreInterruptedWorker(previous: Selectable<DB['worker']>): Promise<void> {
+  const { id, ticketId, branch, worktree: target, endedAt } = previous
+  if (!branch || !target || !endedAt || session.isArchived(id) || await blockedByDependency(ticketId))
+    return
+  const identity = await session.resolve(id)
+  if (identity?.role !== 'worker' || identity.workerId !== id || identity.ticketId !== ticketId || !identity.projectId)
+    return
+  const project = await db.project.findById(identity.projectId)
+  if (!project?.enabled || !(await session.workerWorkspace(project)).sessionIds.includes(SessionId(id)))
+    return
+  if (!await session.dispatched(id))
+    return
+  await worktree.verify(project.directory, target, branch)
+  const { events } = await session.history(id)
+  const last = events.findLast(event => event.type === 'turn/end' || event.type === 'turn/start')
+  if (last?.type !== 'turn/end' || !(last.time <= Date.parse(endedAt)))
+    return
+  const reason = last.data.reason
+  if (reason.kind !== 'interrupted' && !(reason.kind === 'aborted' && reason.reason.kind === 'disposed'))
+    return
+  const activity = await session.activity(id)
+  if (activity.running || activity.background || activity.queued || stopped || session.isArchived(id))
+    return
+  await db.worker.claimFailedRestore(previous, project.id)
 }
 
 async function blockedByDependency(ticketId: string): Promise<boolean> {

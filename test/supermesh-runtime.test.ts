@@ -42,6 +42,7 @@ async function runCase(name: string): Promise<string> {
         GIT_CONFIG_GLOBAL: join(directory, 'home', 'ambient-gitconfig'),
         GIT_CONFIG_NOSYSTEM: '1',
         SUPERMESH_TEST_CWD: directory,
+        SUPERMESH_TEST_NODE: process.execPath,
       },
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -63,6 +64,8 @@ async function runCase(name: string): Promise<string> {
     })
   })
   try {
+    if (name === 'workerCrashRecovery')
+      await run('workerCrashDuringDispatch')
     const output = await run(name)
     if (name === 'shortReferences')
       expect(await run('restoredReferences')).toContain('SUPERMESH_RUNTIME_PASS restoredReferences DSH=')
@@ -101,7 +104,11 @@ describe('supermesh services composed with the installed official runtime', () =
     ['supervisorOpen', 'creating a supervisor puts its opening context in the mailbox instead of the conversation'],
     ['ticketArchive', 'a ticket that reached a terminal state archives its ended worker sessions and skips them when archiving is off'],
     ['workerRedispatch', 'a requeued worker receives the dispatch prompt again instead of being deduplicated by request id'],
-    ['workerRestart', 'a restart reuses the persisted worker session instead of recreating the worker and re-running the ticket'],
+    ['workerRestart', 'plugin startup wakes the interrupted worker once in its original worktree with report and ask available'],
+    ['workerLegacyRecovery', 'plugin startup repairs a persisted workingDirectory recovery failure on the original execution exactly once'],
+    ['workerLegacyGuards', 'failed restore repair excludes superseded, closed, archived, stopped, paused, manual and unrelated failures'],
+    ['workerRestartGuards', 'restart leaves cancelled, ended, paused, archived, stopped and waiting workers cold'],
+    ['workerCrashRecovery', 'after a process exit an interrupted inbox claim and the recovery note enter one turn together'],
     ['legacyWorkerResume', 'a worker session recorded under the removed worker preset still resumes with its injected report tool'],
     ['workerRestartWithoutWorktree', 'a restart resumes a persisted worker in the project directory without sending another dispatch prompt'],
     ['workerRestartBeforeDispatch', 'a restart before the first prompt re-queues the worker so the full instructions are delivered exactly once'],
@@ -113,6 +120,8 @@ describe('supermesh services composed with the installed official runtime', () =
     ['worktreeSerializeAndFailureDetails', 'concurrent worktree creations serialize per repository and exhausted lock retries preserve full argv and stderr'],
     ['workerHumanContaminatedSession', 'a worker session touched by human prompts keeps its identity and report/ask ability across restart and repeated recovery, and explicit cancellation still ends it'],
     ['workerRotationReusesWorktree', 'a rotated worker reuses its existing checkout and switches its branch instead of stacking another worktree'],
+    ['workerRotationRestoresWorktree', 'an archived worker whose checkout was reclaimed resumes its branch under the original project workspace'],
+    ['workerWorkspaceMissing', 'a missing project workspace blocks dispatch without registering another workspace'],
     ['workerCompletionReclaims', 'a finished ticket reclaims its worker sessions and managed worktrees, while an open ticket keeps them'],
     ['workerInjectedContextStaysDedicated', 'injected user-role context without an rpc id does not mark a clean worker session as human-used'],
     ['answerRelay', 'an answer for an archived worker is relayed to the manager with the reason and never replayed'],
@@ -122,6 +131,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['sendDelivery', 'running sessions steer at the next step while idle sessions and explicit queues open a new turn'],
     ['inboxPushToggle', 'turning Inbox push off stops only the notice while mail stays readable, and turning it back on pushes exactly one notice'],
     ['trustedHostOrigin', 'authorize delegates Host/Origin trust and owner authentication to connection.admit so configured trustedHosts succeed'],
+    ['pluginStartup', 'the full plugin activates with an existing filesystem skill provider and serves status with GitHub skills loaded'],
     ['roleSkills', 'manager loads only triage/review/simplify, worker loads create-pr with references, and orchestrator loads none of them'],
     ['delegateManagerWorkflow', 'the orchestrator delegates repo-level workflows directly to the manager without creating a ticket while keeping admission boundaries and session reuse'],
   ])('%s: %s', async (name) => {

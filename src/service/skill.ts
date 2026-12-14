@@ -20,7 +20,12 @@ export const skill = defineService({
     const roots = skill.roots()
     if (!roots.length)
       return () => undefined
-    const fiber = ctx.plugin(await import('@deepseek-ai/dsh-skill-filesystem'), { customSkillDirs: roots })
+    const fiber = ctx.plugin(await import('@deepseek-ai/dsh-skill-filesystem'), {
+      providerName: 'supermesh',
+      includeDefaultRoots: false,
+      customSkillDirs: roots,
+    })
+    await fiber.await()
     return () => void fiber.dispose()
   },
   async installRole(ctx: Context, role: SkillRole): Promise<() => void> {
@@ -32,6 +37,7 @@ export const skill = defineService({
       includeDefaultRoots: false,
       customSkillDirs: roots,
     })
+    await fiber.await()
     return () => void fiber.dispose()
   },
 })

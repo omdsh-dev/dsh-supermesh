@@ -40,6 +40,8 @@ export const create_worker = defineTool({
       throw new Error('worktree 为 false 时使用项目当前分支，不要指定 branch')
     const refs = await references.load(identity)
     const worker = await db.worker.queue(args.ticketId, identity.projectId, isolated ? `dsh/${branch}` : PROJECT_CHECKOUT)
+    if (worker.status === 'running' && session.isArchived(worker.id))
+      await db.worker.requeue(worker.id)
     await workerService.reconcile()
     // 轮换会换掉 worker 记录：按 createdAt+id 确定性地取最新一条，同毫秒也不会漂。
     const latest = (await db.worker.listByTicket(args.ticketId))

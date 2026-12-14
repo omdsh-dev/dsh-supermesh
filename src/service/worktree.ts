@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { execFile } from 'node:child_process'
 import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -13,9 +14,12 @@ import { defineService } from '@/utils/service'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
+    workingDirectory: { get: (session: Session) => string }
     worktrees: {
       create: (agent: Agent, request?: { name?: string, from?: string }, signal?: AbortSignal) => Promise<{ path: string, branch: string, baseCommit: string, repositoryRoot: string }>
       restore: (agent: Agent, request: { path: string, branch: string, baseCommit: string, repositoryRoot: string }, signal?: AbortSignal) => Promise<{ path: string, branchRecreated: boolean }>
+      enter: (agent: Agent, request: { name: string }, signal?: AbortSignal) => Promise<{ path: string, branch?: string, repositoryRoot: string }>
+      cleanupOf: (sessionId: SessionId, revision: number | null) => Promise<{ revision: number, status: 'scheduled' | 'retained' | 'removed' | 'failed' } | null>
     }
   }
 }
@@ -174,6 +178,38 @@ export const worktree = defineService({
       throw createFailure(branch, conflict ?? new Error('worktree_branch_conflict'), 1, context.repoRoot)
     })
   },
+  async waitForCleanup(id: SessionId): Promise<void> {
+    const { worktrees } = getServerContext<Context>(server)
+    const cleanup = await worktrees.cleanupOf(id, null)
+    if (cleanup?.status === 'scheduled')
+      await worktrees.cleanupOf(id, cleanup.revision)
+  },
+  async resume(agent: Agent, directory: string, target: string, branch: string, switchBranch = false): Promise<void> {
+    const ctx = getServerContext<Context>(server)
+    const root = await realpath(directory)
+    const pool = join(root, '.agents', 'worktrees')
+    if (!isInside(pool, target))
+      throw new Error('worktree_path_conflict')
+    await serializeCreate(await repositoryKey(agent), async () => {
+      if (!(await pathExists(target))) {
+        const baseCommit = await git(root, ['rev-parse', '--verify', '--end-of-options', `refs/heads/${branch}^{commit}`])
+        await ctx.worktrees.restore(agent, { path: target, branch, baseCommit, repositoryRoot: root }, controller.signal)
+      }
+      await worktree.verify(root, target, branch).catch(async (error) => {
+        if (!switchBranch || error.message !== 'worktree_branch_conflict' || !(await worktree.adopt(root, target, branch)))
+          throw error
+        await worktree.verify(root, target, branch)
+      })
+      const current = ctx.workingDirectory.get(agent.session)
+      if (samePath(current, target))
+        return
+      if (!samePath(current, root))
+        throw new Error('worker_directory_conflict')
+      const entered = await ctx.worktrees.enter(agent, { name: relative(pool, target).replaceAll('\\', '/') }, controller.signal)
+      if (!samePath(entered.path, target) || entered.branch !== branch)
+        throw new Error('worktree_entry_conflict')
+    })
+  },
   verify: singlet(
     (_directory, target) => `worktree:verify:${resolve(target)}`,
     async (directory: string, target: string, branch: string): Promise<void> => {
@@ -186,7 +222,9 @@ export const worktree = defineService({
         throw new Error('worktree_registration_conflict')
       const rootCommon = resolve(root, await git(root, ['rev-parse', '--git-common-dir']))
       const actualCommon = resolve(actual, await git(actual, ['rev-parse', '--git-common-dir']))
-      if (!samePath(rootCommon, actualCommon) || await git(actual, ['branch', '--show-current']) !== branch)
+      if (!samePath(rootCommon, actualCommon))
+        throw new Error('worktree_registration_conflict')
+      if (await git(actual, ['branch', '--show-current']) !== branch)
         throw new Error('worktree_branch_conflict')
     },
   ),

@@ -11,7 +11,7 @@ import { basename } from 'node:path'
 import { checkSessionLog, SessionId } from '@deepseek-ai/dsh-session'
 import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
 import { Session } from '@deepseek-ai/dsh-session-store'
-import { realpathNormalize } from '@deepseek-ai/dsh-workspace'
+import { realpathNormalize, WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { getServerContext } from 'dsh-h3/utils'
 import { DSH_PLUGIN_HOME, DSH_WORKSPACE_HOME } from '@/config/paths'
 import { db } from '@/database'
@@ -74,7 +74,6 @@ export const session = defineService({
       agent.ctx.effect(() => () => {
         activeWorkers.delete(agent.session.id)
       }, 'supermesh:worker-role')
-      await bindWorkspace(agent.session.id, agent.session.header.cwd)
       return 'worker'
     }
     const preset = ctx.agentPresets.composedPreset(agent.ctx)
@@ -182,9 +181,18 @@ export const session = defineService({
     const id = await orchestratorId(() => storage.getItem<string>('orchestrator.id'))
     return id && (await session.resolve(id))?.role === 'orchestrator' ? id : null
   },
+  async workerWorkspace(project: { workspaceId: string, directory: string }) {
+    const registry = getServerContext<Context>(server).workspaceRegistry
+    const workspace = registry.get(WorkspaceId(project.workspaceId))
+    if (!workspace || await workspace.status() !== 'ok')
+      throw new Error('project_workspace_missing')
+    if (workspace.path !== await realpathNormalize(project.directory))
+      throw new Error('project_workspace_mismatch')
+    return workspace
+  },
   create: singlet(
     (role, options) => `session:create:${role}:${role === 'worker' ? options.sessionId : role === 'manager' ? options.projectId : role === 'supervisor' ? options.supervisorId : 'orchestrator'}`,
-    async (role: Role, options: { sessionId?: string, projectId?: string, supervisorId?: string, ticketId?: string, directory?: string, title?: string, prompt?: string }): Promise<string> => {
+    async (role: Role, options: { sessionId?: string, projectId?: string, supervisorId?: string, ticketId?: string, title?: string, prompt?: string }): Promise<string> => {
       if (stopped)
         throw new Error('runtime_stopping')
 
@@ -222,23 +230,23 @@ export const session = defineService({
           throw new Error('session_binding_conflict')
       }
       const requestedId = options.sessionId ?? randomUUID()
+      let workspaceId: WorkspaceId
       if (role === 'worker') {
         const worker = await db.worker.findById(requestedId)
-        if (!worker || worker.ticketId !== options.ticketId || worker.status === 'ended')
+        if (!worker || worker.ticketId !== options.ticketId || worker.status === 'ended' || !project || (await db.ticket.findById(worker.ticketId))?.projectId !== project.id)
           throw new Error('worker_binding_required')
-        if (!options.directory)
-          throw new Error('worker_directory_required')
+        workspaceId = (await session.workerWorkspace(project)).id
       }
-      const location = role === 'worker'
-        ? { cwd: options.directory! }
-        : { workspaceId: (await session.workspace()).id }
+      else {
+        workspaceId = (await session.workspace()).id
+      }
       const rawWorkerPreset = role === 'worker' ? (await setting.load()).workerPreset : undefined
       const workerPreset = rawWorkerPreset && session.isWorkerPresetAllowed(rawWorkerPreset) ? rawWorkerPreset : undefined
       if (options.sessionId && ctx.workspaceRegistry.archivedSessionIds.includes(SessionId(requestedId)))
         throw new Error('session_identity_conflict')
       const created = await ctx.sessionController.create({
         sessionId: SessionId(requestedId),
-        ...location,
+        workspaceId,
         ...(role === 'worker'
           ? (workerPreset ? { agentPreset: workerPreset } : {})
           : { agentPreset: role }),
@@ -270,7 +278,7 @@ export const session = defineService({
     // key 必须带上正文摘要：worker 派工传的是固定 requestId，只按 id+requestId 去重会把
     // 第二轮及以后的所有 prompt 都判成重复投递，Worker 永远只收到第一条。
     (id, text, _mode, requestId = '') => `session:send:${id}:${requestId}:${text.length}:${text.slice(0, 64)}`,
-    async (id: string, text: string, mode: 'queue' | 'interrupt' | 'reply' | 'wake' = 'queue', requestId: string = `supermesh:send:${randomUUID()}`): Promise<string> => {
+    async (id: string, text: string, mode: 'queue' | 'interrupt' | 'reply' | 'wake' | 'recover' = 'queue', requestId: string = `supermesh:send:${randomUUID()}`): Promise<string> => {
       if (!text.trim())
         throw new Error('empty_message')
       if (stopped)
@@ -285,7 +293,7 @@ export const session = defineService({
         await session.cancel(id, true)
       // 与官方 sendWaking 一致：运行中 steer 到下一步，空闲时 queue 开新回合。
       const live = ctx.agents.get(SessionId(id))
-      const target = mode === 'interrupt'
+      const target = mode === 'interrupt' || (mode === 'recover' && live?.inbox.nextTurn.length)
         ? 'steer'
         : mode === 'queue' || live?.status !== 'running'
           ? 'queue'
@@ -439,10 +447,10 @@ export const session = defineService({
   async stop(id: string): Promise<void> {
     const ctx = getServerContext<Context>(server)
     await ctx.parallel('workspace/session-stop', { sessionId: SessionId(id) })
-    const result = await ctx.sessionController.resolveAgent(SessionId(id))
-    if ('agent' in result) {
-      result.agent.cancel({ kind: 'hook', reason: 'supermesh_stop' }, { keepInbox: true })
-      await result.agent.whenIdle()
+    const agent = ctx.agents.get(SessionId(id))
+    if (agent) {
+      agent.cancel({ kind: 'hook', reason: 'supermesh_stop' }, { keepInbox: true })
+      await agent.whenIdle()
     }
     if ((await session.activity(id)).background)
       throw new Error('background_stop_pending')

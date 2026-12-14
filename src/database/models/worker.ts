@@ -5,6 +5,35 @@ import { Model } from 'kysely-model'
 import { Ticket } from '@/database/models/ticket'
 import { PROJECT_CHECKOUT } from '@/utils/branch'
 
+const missingWorkingDirectory = 'cannot get property "workingDirectory" without inject'
+
+// 旧版恢复异常会同时写 idle、failed 和同一时间戳；派工失败则写 queued。
+function failedRestores(db: Kysely<DB>) {
+  return db.selectFrom('worker')
+    .innerJoin('ticket', 'ticket.id', 'worker.ticketId')
+    .innerJoin('project', 'project.id', 'ticket.projectId')
+    .selectAll('worker')
+    .where('ticket.prepareError', '=', missingWorkingDirectory)
+    .where('ticket.status', '=', 'idle')
+    .where('ticket.endedAt', 'is', null)
+    .where('ticket.paused', '=', 0)
+    .where(eb => eb.or([eb('ticket.prState', 'is', null), eb('ticket.prState', 'not in', ['merged', 'closed'])]))
+    .where('project.enabled', '=', 1)
+    .where('worker.status', '=', 'ended')
+    .where('worker.endedReason', '=', 'failed')
+    .whereRef('worker.endedAt', '=', 'ticket.updatedAt')
+    .whereRef('worker.startedAt', '<=', 'worker.endedAt')
+    .where('worker.worktree', 'is not', null)
+    .where('worker.branch', '!=', PROJECT_CHECKOUT)
+    .where(eb => eb.or([eb('worker.reportState', 'is', null), eb('worker.reportState', '=', 'progress')]))
+    .where('worker.id', '=', eb => eb.selectFrom('worker as latest').select('latest.id').whereRef('latest.ticketId', '=', 'ticket.id').orderBy('latest.createdAt', 'desc').orderBy('latest.id', 'desc').limit(1))
+    .where(eb => eb.not(eb.exists(eb.selectFrom('worker as active').select('active.id')
+      .where('active.status', '!=', 'ended')
+      .where(inner => inner.or([inner('active.ticketId', '=', inner.ref('ticket.id')), inner('active.worktree', '=', inner.ref('worker.worktree'))])))))
+    .where(eb => eb.not(eb.exists(eb.selectFrom('inbox').select('inbox.id')
+      .whereRef('inbox.workerId', '=', 'worker.id').where('inbox.kind', '=', 'ask').where('inbox.status', 'in', ['pending', 'stalled']))))
+}
+
 export class Worker extends Model<DB, 'worker'> {
   constructor(db: Kysely<DB>) {
     super(db, 'worker', 'id')
@@ -26,6 +55,21 @@ export class Worker extends Model<DB, 'worker'> {
       .where('status', '=', 'running')
       .orderBy('startedAt')
       .execute()
+  }
+
+  async listFailedRestores() {
+    return failedRestores(this.db).execute()
+  }
+
+  async claimFailedRestore(previous: Selectable<DB['worker']>, projectId: string): Promise<boolean> {
+    return this.db.transaction().execute(async (trx) => {
+      const row = await failedRestores(trx).where('worker.id', '=', previous.id).where('ticket.projectId', '=', projectId).executeTakeFirst()
+      if (!row || row.ticketId !== previous.ticketId || row.endedAt !== previous.endedAt || row.worktree !== previous.worktree || row.branch !== previous.branch)
+        return false
+      await trx.updateTable('worker').set({ status: 'running', endedAt: null, endedReason: null, backgroundUntil: null }).where('id', '=', row.id).execute()
+      await trx.updateTable('ticket').set({ status: 'running', prepareError: null, updatedAt: new Date().toISOString() }).where('id', '=', row.ticketId).execute()
+      return true
+    })
   }
 
   async findRunningByBranch(branch: string): Promise<Selectable<DB['worker']> | undefined> {
@@ -80,8 +124,11 @@ export class Worker extends Model<DB, 'worker'> {
         .where('id', '=', id)
         .where('status', '=', 'ended')
         .execute()
-      if (ticket && !['done', 'completed', 'cancelled'].includes(ticket.status))
+      if (ticket && !['done', 'completed', 'cancelled'].includes(ticket.status)) {
         await new Ticket(trx).start(ticket.id, at, at)
+        if (ticket.prepareError === missingWorkingDirectory && ticket.updatedAt === worker.endedAt && worker.endedReason === 'failed')
+          await new Ticket(trx).setPrepareError(ticket.id, null, at)
+      }
       return true
     })
   }

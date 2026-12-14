@@ -55,32 +55,56 @@ const dialect = process.platform === 'win32' ? 'pwsh' : 'bash'
 // 只有需要真实工作树的用例才挂官方 worktree 服务：其余用例保持最小装配，
 // 免得沙箱策略等新服务改变它们正在验证的行为。
 const worktreeCases = new Set([
+  'pluginStartup',
   'workerDispatchWorktree',
   'workerCheckoutMode',
   'workerDispatchFailure',
   'workerRedispatch',
+  'workerRestart',
+  'workerLegacyRecovery',
+  'workerLegacyGuards',
   'workerRestartBeforeDispatch',
   'worktreeTransientLockRetry',
   'worktreeSerializeAndFailureDetails',
   'workerHumanContaminatedSession',
   'workerRotationReusesWorktree',
+  'workerRotationRestoresWorktree',
+  'workerWorkspaceMissing',
   'workerCompletionReclaims',
 ])
-const skillCases = new Set(['roleSkills'])
+const skillCases = new Set(['roleSkills', 'pluginStartup'])
 let runtime
 
-async function start() {
+async function start({ pluginStartup = caseName === 'pluginStartup', hold = false, legacyInjection = false } = {}) {
   const ctx = new Context()
   const loader = new Loader(ctx, { baseUrl: pathToFileURL(`${process.env.DSH_INSTALL_DIR}/`).href })
   const webServer = new WebServer(ctx, { host: '127.0.0.1', port: 0 })
   const proposals = []
   let preStepGate = null
-  ctx.on('agent/pre-step', async ({ agent, messages }) => {
+  function holdPreStep() {
+    const entered = Promise.withResolvers()
+    const released = Promise.withResolvers()
+    preStepGate = { entered, released }
+    return {
+      entered: entered.promise,
+      release() {
+        preStepGate = null
+        released.resolve()
+      },
+    }
+  }
+  ctx.on('agent/pre-step', async ({ agent, messages, signal }) => {
     proposals.push({ id: agent.id, messages: structuredClone(messages) })
     const gate = preStepGate
     if (gate) {
       gate.entered.resolve()
-      await gate.released.promise
+      signal.addEventListener('abort', gate.released.resolve, { once: true })
+      try {
+        await gate.released.promise
+      }
+      finally {
+        signal.removeEventListener('abort', gate.released.resolve)
+      }
     }
     return { kind: 'reject' }
   })
@@ -121,12 +145,15 @@ async function start() {
           ['dsh-working-directory', {}],
           ['dsh-sandbox-local', {}],
           ['dsh-sandbox-policy', { mode: 'danger-full-access', workspaceRoot: process.cwd() }],
-          ['dsh-experimental-worktree', {}],
+          ['dsh-experimental-worktree', { nodeCommand: process.env.SUPERMESH_TEST_NODE }],
         ]
       : [],
-    ...skillCases.has(caseName)
+    ['dsh-skill', {}],
+    ...pluginStartup
       ? [
-          ['dsh-skill', {}],
+          ['dsh-skill-filesystem', { includeDefaultRoots: false }],
+          ['dsh-experimental-forge', {}],
+          ['dsh-experimental-forge-session', {}],
         ]
       : [],
   ]
@@ -141,6 +168,27 @@ async function start() {
       assert.equal(fiber.state, 2, `${name} must activate using real official services`)
     }
     const { default: AgentPreset } = await import('@deepseek-ai/dsh-agent-preset')
+    if (pluginStartup) {
+      await ctx.plugin(AgentPreset, { id: 'standard', plugins: [] }).await()
+      await loader.await()
+      const wake = hold ? holdPreStep() : null
+      const entry = await import('@/index.ts')
+      const plugin = ctx.plugin(legacyInjection ? { apply: entry.apply, inject: entry.inject.filter(name => name !== 'workingDirectory') } : entry)
+      await plugin.await()
+      assert.equal(plugin.state, 2, 'Supermesh must activate alongside the host filesystem provider')
+      return {
+        ctx,
+        proposals,
+        wake,
+        async close() {
+          wake?.release()
+          await plugin.dispose()
+          await ctx.sessionPersistence.flush()
+          assert.equal(webServer.port, undefined)
+          await ctx.fiber.dispose()
+        },
+      }
+    }
     const { skill } = await import('@/service/skill.ts')
     for (const id of ['standard', 'ptc', ...roles]) {
       const plugins = skillCases.has(caseName) && id === 'manager'
@@ -158,22 +206,21 @@ async function start() {
     const stopProjects = projects.start()
     const stopWorker = workers.start()
     ctx.on('agent/created', ({ agent }) => handleAgentCreated(ctx, agent))
-    ctx.on('session/event', handleSessionEvent)
+    const pendingEvents = new Set()
+    ctx.on('session/event', (source, event) => {
+      const pending = handleSessionEvent(source, event).finally(() => pendingEvents.delete(pending))
+      pendingEvents.add(pending)
+      return pending
+    })
     return {
       ctx,
       proposals,
-      holdPreStep() {
-        const entered = Promise.withResolvers()
-        const released = Promise.withResolvers()
-        preStepGate = { entered, released }
-        return {
-          entered: entered.promise,
-          release() {
-            preStepGate = null
-            released.resolve()
-          },
-        }
+      async disposeLoop() {
+        await fibers.find(([name]) => name === 'dsh-agent-loop')[1].dispose()
+        await Promise.all(pendingEvents)
+        await ctx.sessionPersistence.flush()
       },
+      holdPreStep,
       async close() {
         await stopInbox()
         await stopSession()
@@ -208,6 +255,36 @@ async function project(id, enabled = true) {
 async function initRepository(directory) {
   await git('git', ['init'], { cwd: directory })
   await git('git', ['-c', 'user.name=Initial author', '-c', 'user.email=initial@example.invalid', '-c', 'core.hooksPath=', '-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '-m', 'Initialize isolated test repository'], { cwd: directory })
+}
+
+function workspaceIds() {
+  return new Set(runtime.ctx.workspaceRegistry.list().map(workspace => workspace.id))
+}
+
+function watchWorkspaceIds(expected = workspaceIds()) {
+  const unexpected = new Set()
+  runtime.ctx.on('domain/changed', (change) => {
+    if (change.domain === 'workspace' && change.table === 'workspaces' && !expected.has(change.key))
+      unexpected.add(change.key)
+  })
+  return () => {
+    assert.deepEqual(unexpected, new Set())
+    assert.deepEqual(workspaceIds(), expected)
+  }
+}
+
+async function checkWorkerLocation(p, worker, expectedIds) {
+  const agent = await session.activate(worker.id)
+  assert.equal(agent.session.id, worker.id)
+  assert.equal(agent.session.header.cwd, p.directory)
+  assert.deepEqual(workspaceIds(), expectedIds)
+  assert.deepEqual(runtime.ctx.workspaceRegistry.list().filter(item => item.sessionIds.includes(worker.id)).map(item => item.id), [p.workspaceId])
+  assert.equal(session.isArchived(worker.id), false)
+  assert.notEqual(worker.worktree, p.directory)
+  assert.equal(runtime.ctx.workingDirectory.get(agent.session), worker.worktree)
+  const current = await git('git', ['branch', '--show-current'], { cwd: worker.worktree })
+  assert.equal(current.stdout.trim(), worker.branch)
+  return agent
 }
 
 /** 会话里所有以「票号:」开头的派工正文，用来判断这一轮到底有没有把 prompt 投出去。 */
@@ -1003,8 +1080,9 @@ const cases = {
     assert.match(redispatched[1], /恢复继续/, 'a re-dispatch must send a continuation note')
     assert.doesNotMatch(redispatched[1], /执行配置：/, 'a re-dispatch must not paste the full dispatch prompt into the same session again')
   },
-  async workerRestart(withWorktree = true) {
+  async workerRestart(withWorktree = true, legacy = false) {
     const p = await project('restart-project')
+    await session.workspace()
     await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
     const ticketId = 'restart-ticket'
     await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: '重启复用执行会话', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
@@ -1012,39 +1090,86 @@ const cases = {
     if (withWorktree) {
       // recover 会核对真实 worktree 注册，这里按派工之后的真实形态准备仓库与分支。
       const branch = 'dsh/restart-ticket'
-      const linked = join(p.directory, 'worktree')
-      await git('git', ['init'], { cwd: p.directory })
-      await git('git', ['-c', 'user.name=Initial author', '-c', 'user.email=initial@example.invalid', '-c', 'core.hooksPath=', '-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '-m', 'Initialize isolated test repository'], { cwd: p.directory })
+      const linked = join(p.directory, '.agents', 'worktrees', branch)
+      await initRepository(p.directory)
+      await git('git', ['remote', 'add', 'origin', 'https://github.com/example/restart-project.git'], { cwd: p.directory })
       await git('git', ['worktree', 'add', '-b', branch, linked], { cwd: p.directory })
       await db.worker.update(queued.id, { branch, worktree: linked })
     }
     await session.create('worker', { sessionId: queued.id, ticketId, projectId: p.id, directory: p.directory })
     await db.worker.start(queued.id, now)
     await db.ticket.start(ticketId, now, now)
-    await session.send(queued.id, `${ticketId}: 执行这张票`, 'queue', `supermesh:worker:${queued.id}:restart:prompt`)
-    await settle()
+    const expectedIds = workspaceIds()
+    const before = await db.worker.findById(queued.id)
+    if (withWorktree)
+      await worktree.resume(await session.activate(queued.id), p.directory, before.worktree, before.branch)
+    const active = runtime.holdPreStep()
+    try {
+      await session.send(queued.id, `${ticketId}: 执行这张票`, 'queue', `supermesh:worker:${queued.id}:restart:prompt`)
+      await active.entered
+      await db.worker.reportProgress(queued.id, 'progress', '正在核对现场')
+      await runtime.disposeLoop()
+    }
+    finally {
+      active.release()
+    }
     const dispatched = await session.history(queued.id)
     assert.equal(dispatched.events.some(event => event.type === 'turn/start'), true, 'the worker session must have run a turn before the restart')
+    assert.deepEqual(dispatched.events.findLast(event => event.type === 'turn/end').data.reason, { kind: 'aborted', reason: { kind: 'disposed' } })
+    assert.equal((await db.worker.findById(queued.id)).status, 'running', '宿主卸载不能结算进行中的 Worker')
+    assert.equal((await db.ticket.findById(ticketId)).status, 'running')
 
     // 应用退出：会话日志与 worker 记录留在盘上，Agent 随进程消失。
     await runtime.close()
-    runtime = await start()
-    assert.equal(runtime.ctx.agents.list().length, 0, 'a restart must leave every Agent cold')
-    await db.worker.start(queued.id, now)
-    await db.ticket.start(ticketId, now, now)
-    assert.notEqual(await session.resolve(queued.id), null, 'a persisted worker session must resolve before its Agent is resumed')
-
-    await workers.recover()
-    const recovered = await db.worker.findById(queued.id)
-    assert.equal(recovered.status, 'running', '恢复时仍在运行的 Worker 不能被 requeue')
-    assert.equal(recovered.startedAt, now, '恢复不得清空派工时间')
-    assert.equal((await db.worker.listByTicket(ticketId)).length, 1, '重启不得为同一张票新建 worker 记录')
-
-    // 重启后的派工循环同样要复用这个会话，不能另起一条 worker 记录把整张票重跑一遍。
-    await workers.reconcile()
-    assert.equal((await db.worker.listByTicket(ticketId)).length, 1, '派工循环不得为同一张票新建 worker 记录')
-
+    if (legacy) {
+      runtime = await start({ pluginStartup: true, legacyInjection: true })
+      const failed = await db.ticket.findById(ticketId)
+      assert.equal(failed.prepareError, 'cannot get property "workingDirectory" without inject')
+      assert.equal(runtime.proposals.length, 0)
+      assert.equal((await db.worker.findById(queued.id)).status, 'running', '新异常处理不得误结束执行')
+      // 旧版 catch 在同一时间戳下额外落盘这两笔，随后再冷启正常插件。
+      await db.ticket.setOpenStatus(ticketId, 'idle', failed.updatedAt)
+      await db.worker.end(queued.id, 'failed', failed.updatedAt)
+      await runtime.close()
+    }
+    runtime = await start({ pluginStartup: withWorktree, hold: withWorktree })
+    const wake = runtime.wake ?? runtime.holdPreStep()
+    try {
+      if (!withWorktree)
+        await workers.recover()
+      assert.equal((await db.ticket.findById(ticketId)).prepareError, null)
+      await waitFor(() => runtime.proposals.some(item => item.id === queued.id))
+      const recovered = await db.worker.findById(queued.id)
+      assert.equal(recovered.status, 'running', '恢复时仍在运行的 Worker 不能被 requeue')
+      assert.equal(recovered.endedAt, null)
+      assert.equal(recovered.endedReason, null)
+      assert.equal(recovered.report, '正在核对现场')
+      assert.equal((await db.ticket.findById(ticketId)).status, 'running')
+      assert.equal(recovered.startedAt, now, '恢复不得清空派工时间')
+      assert.equal(recovered.worktree, before.worktree)
+      assert.equal(recovered.branch, before.branch)
+      assert.equal((await db.worker.listByTicket(ticketId)).length, 1)
+      await workers.recover()
+      await workers.reconcile()
+      assert.equal(runtime.proposals.filter(item => item.id === queued.id).length, 1)
+      const agent = runtime.ctx.agents.get(SessionId(queued.id))
+      assert.equal(agent.status, 'running')
+      assert.equal(session.roleOf(agent), 'worker')
+      assert.deepEqual(workspaceIds(), expectedIds)
+      if (withWorktree)
+        await checkWorkerLocation(p, before, expectedIds)
+      for (const [name, args] of [['report', { state: 'progress', summary: '重启后续跑' }], ['ask', { question: '确认下一步？' }]]) {
+        const result = await runtime.ctx.tools.execute({ agent, signal: AbortSignal.timeout(15000), calls: [{ type: 'tool-call', id: `restart-${name}`, name, arguments: JSON.stringify(args) }] })
+        assert.equal(result.results[0].result.isError, false, JSON.stringify(result.results[0].result))
+      }
+      assert.equal((await db.worker.findById(queued.id)).report, '重启后续跑')
+      assert.ok((await db.inbox.listByTicket(ticketId)).some(row => row.kind === 'ask' && row.workerId === queued.id))
+    }
+    finally {
+      wake.release()
+    }
     await settle()
+    assert.equal(runtime.proposals.filter(item => item.id === queued.id).length, 1)
     const resumed = await session.history(queued.id)
     const delivered = resumed.events.flatMap(event => event.type === 'user/message'
       ? [event.data]
@@ -1056,6 +1181,176 @@ const cases = {
     assert.equal(resumed.session.id, dispatched.session.id, '恢复必须续在同一个会话 id 上')
   },
   workerRestartWithoutWorktree: () => cases.workerRestart(false),
+  workerLegacyRecovery: () => cases.workerRestart(true, true),
+  async workerLegacyGuards() {
+    const p = await project('legacy-guards')
+    await initRepository(p.directory)
+    await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', false, {}, null)
+    const branch = 'dsh/legacy'
+    const target = join(p.directory, '.agents', 'worktrees', branch)
+    await git('git', ['worktree', 'add', '-b', branch, target], { cwd: p.directory })
+    const rows = new Map()
+    for (const ticketId of ['failed', 'replaced', 'completed', 'cancelled', 'paused', 'archived', 'stopped', 'unrelated', 'mismatch', 'manual']) {
+      await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: ticketId, status: 'queued', createdAt: now, updatedAt: now })
+      const { id } = await db.worker.queue(ticketId, p.id, branch)
+      rows.set(ticketId, id)
+      if (!['completed', 'cancelled'].includes(ticketId))
+        await db.worker.update(id, { worktree: target })
+      await session.create('worker', { sessionId: id, ticketId, projectId: p.id })
+      await db.worker.start(id, now)
+      await db.ticket.start(ticketId, now, now)
+      const held = runtime.holdPreStep()
+      await session.send(id, ticketId, 'queue', `supermesh:worker:${id}:initial`)
+      await held.entered
+      if (ticketId === 'failed')
+        await db.worker.reportProgress(id, 'failed', '真实执行失败')
+      if (ticketId === 'stopped') {
+        await session.cancel(id)
+        await runtime.ctx.agents.get(SessionId(id)).whenIdle()
+        held.release()
+      }
+    }
+    await runtime.disposeLoop()
+    const failedAt = new Date().toISOString()
+    for (const [ticketId, id] of rows) {
+      await db.worker.end(id, 'failed', failedAt)
+      if (ticketId === 'replaced') {
+        const newer = await db.worker.queue(ticketId, p.id, branch, true)
+        await db.worker.end(newer.id, 'completed', failedAt)
+      }
+      await db.ticket.setPrepareError(ticketId, ticketId === 'unrelated' ? 'worktree_missing' : 'cannot get property "workingDirectory" without inject', failedAt)
+      await db.ticket.setOpenStatus(ticketId, 'idle', ticketId === 'mismatch' ? now : failedAt)
+    }
+    await db.ticket.setPaused('paused', true, failedAt)
+    for (const status of ['completed', 'cancelled'])
+      await db.ticket.finish(status, status, failedAt, failedAt)
+    await runtime.ctx.workspaceRegistry.archiveSession(SessionId(rows.get('archived')), { stopActivity: true })
+    await runtime.close()
+    runtime = await start()
+    const id = rows.get('manual')
+    const held = runtime.holdPreStep()
+    try {
+      await session.send(id, '继续', 'queue', 'client:manual')
+      await held.entered
+      const agent = runtime.ctx.agents.get(SessionId(id))
+      const result = await runtime.ctx.tools.execute({ agent, signal: AbortSignal.timeout(15000), calls: [{ type: 'tool-call', id: 'report-ended', name: 'report', arguments: JSON.stringify({ state: 'progress', summary: '未授权的继续' }) }] })
+      assert.equal(result.results[0].result.isError, true)
+      assert.match(JSON.stringify(result.results[0].result), /Worker 已结束/)
+      agent.cancel({ kind: 'user' })
+      await agent.whenIdle()
+    }
+    finally {
+      held.release()
+    }
+    await runtime.close()
+    runtime = await start()
+    await workers.recover()
+    assert.deepEqual(runtime.proposals, [])
+    for (const [ticketId, workerId] of rows)
+      assert.equal((await db.worker.findById(workerId)).status, 'ended', ticketId)
+    const manager = await session.activate(await session.create('manager', { projectId: p.id }))
+    const resumed = runtime.holdPreStep()
+    try {
+      const result = await runtime.ctx.tools.execute({ agent: manager, signal: AbortSignal.timeout(15000), calls: [{ type: 'tool-call', id: 'send-original', name: 'send', arguments: JSON.stringify({ workerId: id, text: '继续', mode: 'queue' }) }] })
+      assert.equal(result.results[0].result.isError, false, JSON.stringify(result.results[0].result))
+      await waitFor(() => runtime.proposals.some(item => item.id === id))
+      await workers.recover()
+      assert.equal((await db.ticket.findById('manual')).prepareError, null)
+      assert.equal((await db.worker.findById(id)).status, 'running')
+      assert.equal(runtime.proposals.filter(item => item.id === id).length, 1)
+      assert.deepEqual((await db.worker.listByTicket('manual')).map(row => row.id), [id])
+    }
+    finally {
+      resumed.release()
+    }
+    await settle()
+  },
+  async workerCrashDuringDispatch() {
+    const p = await project('crash-project')
+    await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', false, {}, null)
+    const ticketId = 'crash-ticket'
+    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: ticketId, status: 'queued', createdAt: now, updatedAt: now })
+    const { id } = await db.worker.queue(ticketId, p.id)
+    await session.create('worker', { sessionId: id, ticketId, projectId: p.id })
+    await db.worker.start(id, now)
+    await db.ticket.start(ticketId, now, now)
+    const held = runtime.holdPreStep()
+    await session.send(id, '中断前的原始派工', 'queue', `supermesh:worker:${id}:initial`)
+    await held.entered
+    await runtime.ctx.sessionPersistence.flush()
+    // 独立子进程在第一步认领输入后退出，不走 dispose，保留真实的未闭合日志。
+    process.exit(0)
+  },
+  async workerCrashRecovery() {
+    const [original] = await db.worker.listByTicket('crash-ticket')
+    assert.equal(original.status, 'running')
+    const held = runtime.holdPreStep()
+    try {
+      await workers.recover()
+      await waitFor(() => runtime.proposals.some(item => item.id === original.id))
+      await workers.recover()
+      assert.equal((await db.worker.findById(original.id)).status, 'running')
+      const history = await session.history(original.id)
+      assert.ok(history.events.some(event => event.type === 'turn/end' && event.data.reason.kind === 'interrupted'))
+      const texts = runtime.proposals[0].messages.flatMap(message => message.content.map(part => part.text))
+      assert.equal(texts.filter(text => text === '中断前的原始派工').length, 1)
+      assert.equal(texts.filter(text => text.startsWith('运行已恢复。')).length, 1)
+    }
+    finally {
+      held.release()
+    }
+    await settle()
+    assert.deepEqual(runtime.proposals.map(item => item.id), [original.id])
+  },
+  async workerRestartGuards() {
+    const p = await project('restart-guards')
+    await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', false, {}, null)
+    const ids = new Map()
+    for (const ticketId of ['cancelled', 'ended', 'paused', 'archived', 'user-stop', 'manager-stop', 'asking']) {
+      await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: ticketId, status: 'queued', createdAt: now, updatedAt: now })
+      const { id } = await db.worker.queue(ticketId, p.id)
+      ids.set(ticketId, id)
+      await session.create('worker', { sessionId: id, ticketId, projectId: p.id })
+      await db.worker.start(id, now)
+      await db.ticket.start(ticketId, now, now)
+      const held = runtime.holdPreStep()
+      await session.send(id, ticketId, 'queue', `supermesh:worker:${id}:initial`)
+      await held.entered
+      if (ticketId === 'ended') {
+        held.release()
+        await waitFor(async () => (await db.worker.findById(id)).status === 'ended')
+      }
+      if (ticketId === 'user-stop' || ticketId === 'manager-stop') {
+        const agent = runtime.ctx.agents.get(SessionId(id))
+        if (ticketId === 'user-stop')
+          agent.cancel({ kind: 'user' })
+        else
+          await session.cancel(id)
+        await agent.whenIdle()
+        held.release()
+      }
+    }
+    await db.ticket.finish('cancelled', 'cancelled', now, now)
+    await db.ticket.setPaused('paused', true, now)
+    await db.worker.setBackgroundUntil(ids.get('paused'), now)
+    await db.inbox.enqueueAsk({ type: 'manager', projectId: p.id, origin: 'worker', kind: 'ask', ticketId: 'asking', workerId: ids.get('asking'), message: '等答复' })
+    await runtime.disposeLoop()
+    await runtime.ctx.workspaceRegistry.archiveSession(SessionId(ids.get('archived')), { stopActivity: true })
+    await runtime.close()
+    runtime = await start()
+    for (let i = 0; i < 2; i++) {
+      await workers.recover()
+      await workers.reconcileBackground()
+      await workers.reconcile()
+    }
+    assert.deepEqual(runtime.proposals, [])
+    for (const [ticketId, id] of ids) {
+      assert.equal(Boolean(runtime.ctx.agents.get(SessionId(id))), false, ticketId)
+      assert.deepEqual((await db.worker.listByTicket(ticketId)).map(row => row.id), [id])
+      assert.equal((await db.worker.findById(id)).status, ['paused', 'asking'].includes(ticketId) ? 'running' : 'ended', ticketId)
+    }
+    assert.equal(session.isArchived(ids.get('archived')), true)
+  },
   /**
    * 0.0.25 的 Worker 会话把 `worker` 记在会话头上；升级后必须还能恢复，
    * 且仍由 agent/created 注入 report 与 Worker 提示词。新 Worker 不选这个预设。
@@ -1922,6 +2217,19 @@ const cases = {
 
     await disposeAuthentication()
   },
+  async pluginStartup() {
+    const { getServerContext } = await import('dsh-h3/utils')
+    const { scopeOf } = await import('@deepseek-ai/dsh-scope')
+    const { default: status } = await import('@/server/routes/status.get.ts')
+    const ctx = getServerContext(server)
+    assert.equal(ctx.webServer.port, undefined)
+    const response = await status.fetch(new Request('http://127.0.0.1/api/supermesh/status'))
+    assert.equal(response.status, 200)
+    assert.equal((await response.json()).state, 'idle')
+    const name = 'supermesh-channel-github'
+    const loaded = await runtime.ctx.skills.get(name, { scope: scopeOf(runtime.ctx), cwd: process.cwd() })
+    assert.equal(loaded?.name, name)
+  },
   async roleSkills() {
     const { scopeOf } = await import('@deepseek-ai/dsh-scope')
     await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', false, { commitName: 'Supermesh bot', commitEmail: 'bot@example.invalid' }, { name: 'hairyfbot', avatar: null })
@@ -1963,6 +2271,28 @@ const cases = {
     assert.equal(createPr?.resourceBase?.kind, 'directory')
     assert.equal(existsSync(join(createPr.resourceBase.path, 'references', 'pr-body.md')), true)
     assert.equal(existsSync(join(createPr.resourceBase.path, 'references', 'visual-evidence.md')), true)
+
+    // 渠道技能属于全局技能，编排、项目编排和 Worker 都必须能实际读取。
+    const channelSkills = [
+      'supermesh',
+      'supermesh-channel-github',
+      'supermesh-channel-gitlab',
+      'supermesh-channel-feishu',
+      'supermesh-channel-qq',
+      'supermesh-channel-wechat',
+      'supermesh-channel-ds-bot',
+    ]
+    for (const name of channelSkills) {
+      for (const [label, agent, skills] of [
+        ['orchestrator', orchestrator, orchestratorSkills],
+        ['manager', manager, managerSkills],
+        ['worker', worker, workerSkills],
+      ]) {
+        assert.ok(names(skills).includes(name), `${label} must load ${name}`)
+        const loaded = await runtime.ctx.skills.get(name, { scope: scopeOf(agent.ctx), cwd: p.directory })
+        assert.equal(loaded?.name, name, `${label} must get ${name}`)
+      }
+    }
   },
   async delegateManagerWorkflow() {
     const { setting } = await import('@/service/setting.ts')
@@ -2250,16 +2580,19 @@ const cases = {
    */
   async workerRotationReusesWorktree() {
     const p = await project('rotation-project')
+    await session.create('manager', { projectId: p.id })
+    const expectedIds = workspaceIds()
+    const checkIds = watchWorkspaceIds(expectedIds)
     await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
     await initRepository(p.directory)
     const ticketId = 'rotation-ticket'
     await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: '轮换复用工作树', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
     const queued = await db.worker.queue(ticketId, p.id, 'dsh/rotation-first')
-    await session.create('worker', { sessionId: queued.id, ticketId, projectId: p.id, directory: p.directory })
     await workers.reconcile()
     await settle()
     const first = await db.worker.findById(queued.id)
     assert.equal(typeof first.worktree, 'string', '首轮派工必须建出工作树')
+    await checkWorkerLocation(p, first, expectedIds)
     const managedPrefix = join(p.directory, '.agents', 'worktrees').replace(/\\/g, '/')
     const managed = async () => (await git('git', ['worktree', 'list', '--porcelain'], { cwd: p.directory })).stdout.replace(/\\/g, '/').split('\n').filter(line => line.startsWith('worktree ') && line.slice(9).startsWith(managedPrefix))
     assert.equal((await managed()).length, 1, '首轮只应有一个派工工作树')
@@ -2278,16 +2611,108 @@ const cases = {
     assert.equal((await managed()).length, 1, '分支改写不得再建一棵工作树')
 
     // 会话归档导致轮换：新记录沿用旧分支与旧工作树，仍然只有一棵树。
+    const local = join(adopted.worktree, 'uncommitted.txt')
+    await writeFile(local, 'keep')
     await runtime.ctx.workspaceRegistry.archiveSession(SessionId(adopted.id), { stopActivity: true })
+    assert.deepEqual(workspaceIds(), expectedIds)
     await db.worker.requeue(adopted.id)
     await workers.reconcile()
     await settle()
     const all = await db.worker.listByTicket(ticketId)
     assert.equal(all.length, 2, '会话不可复用时应换新 worker 记录')
     const replacement = all[1]
+    assert.notEqual(replacement.id, adopted.id)
+    assert.equal(session.isArchived(adopted.id), true)
+    assert.equal(await readFile(local, 'utf8'), 'keep')
+    await checkWorkerLocation(p, replacement, expectedIds)
     assert.equal(replacement.worktree, adopted.worktree, '轮换后的新记录必须复用旧工作树')
     assert.equal(replacement.branch, adopted.branch, '轮换不得把 branch 与 worktree 拆到两轮')
     assert.equal((await managed()).length, 1, '轮换不得累积孤儿工作树')
+    checkIds()
+  },
+  async workerRotationRestoresWorktree() {
+    const p = await project('restore-project')
+    await initRepository(p.directory)
+    await project('unrelated-project')
+    const manager = await session.activate(await session.create('manager', { projectId: p.id }))
+    const expectedIds = workspaceIds()
+    const checkIds = watchWorkspaceIds(expectedIds)
+    const ticketId = 'restore-ticket'
+    await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', false, {}, null)
+    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: '归档后从原分支恢复', status: 'queued', createdAt: now, updatedAt: now })
+    const queued = await db.worker.queue(ticketId, p.id, 'dsh/restore-original')
+    await workers.reconcile()
+    await settle()
+    const first = await db.worker.findById(queued.id)
+    await checkWorkerLocation(p, first, expectedIds)
+    await git('git', ['-c', 'user.name=Worker', '-c', 'user.email=worker@example.invalid', '-c', 'core.hooksPath=', '-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '-m', 'Worker only commit'], { cwd: first.worktree })
+    const head = async () => (await git('git', ['rev-parse', 'HEAD'], { cwd: first.worktree })).stdout.trim()
+    const commit = await head()
+    await runtime.ctx.workspaceRegistry.archiveSession(SessionId(first.id), { stopActivity: true })
+    await waitFor(() => !existsSync(first.worktree))
+    assert.deepEqual(workspaceIds(), expectedIds)
+    await db.worker.start(first.id, now)
+    const result = await runtime.ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: 'restore-worker', name: 'create_worker', arguments: JSON.stringify({ ticketId, branch: 'restore-original' }) }],
+      signal: AbortSignal.timeout(30000),
+      agent: manager,
+    })
+    assert.equal(result.results[0].result.isError, false)
+    await settle()
+    const rows = await db.worker.listByTicket(ticketId)
+    assert.equal(rows.length, 2)
+    const next = rows[1]
+    assert.notEqual(next.id, first.id)
+    assert.equal(session.isArchived(first.id), true)
+    assert.equal((await db.ticket.findById(ticketId)).prepareError, null)
+    assert.equal(next.branch, first.branch)
+    assert.equal(next.worktree, first.worktree)
+    assert.equal(await head(), commit)
+    await checkWorkerLocation(p, next, expectedIds)
+    assert.equal((await dispatchPrompts(next.id, ticketId)).length, 1)
+    checkIds()
+    await runtime.close()
+    runtime = await start()
+    const checkRestartIds = watchWorkspaceIds(expectedIds)
+    assert.equal(runtime.ctx.agents.list().length, 0)
+    assert.deepEqual(workspaceIds(), expectedIds)
+    await db.worker.start(next.id, now)
+    await db.ticket.start(ticketId, now, now)
+    for (let i = 0; i < 2; i++) {
+      await workers.recover()
+      await settle()
+      assert.deepEqual((await db.worker.listByTicket(ticketId)).map(item => item.id), [first.id, next.id])
+      assert.equal(session.isArchived(first.id), true)
+      const agent = await checkWorkerLocation(p, next, expectedIds)
+      assert.equal(session.roleOf(agent), 'worker')
+      const { assembleContextFor } = await import('@deepseek-ai/dsh-agent')
+      const prompt = await agent.ctx.systemPrompt.assemble(assembleContextFor(agent))
+      for (const name of ['report', 'ask'])
+        assert.ok(prompt.tools.some(tool => tool.name === name))
+      assert.equal((await dispatchPrompts(next.id, ticketId)).length, 1)
+      checkRestartIds()
+    }
+  },
+  async workerWorkspaceMissing() {
+    const p = await project('missing-project')
+    await initRepository(p.directory)
+    await session.create('manager', { projectId: p.id })
+    await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', false, {}, null)
+    const ticketId = 'missing-ticket'
+    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: '缺失工作区阻塞', status: 'queued', createdAt: now, updatedAt: now })
+    const queued = await db.worker.queue(ticketId, p.id, 'dsh/missing')
+    const registry = runtime.ctx.workspaceRegistry
+    await registry.delete(p.workspaceId)
+    const other = await registry.create(p.directory, 'Another workspace')
+    assert.notEqual(other.id, p.workspaceId)
+    const expectedIds = workspaceIds()
+    const checkIds = watchWorkspaceIds(expectedIds)
+    await workers.reconcile()
+    assert.equal((await db.ticket.findById(ticketId)).prepareError, 'project_workspace_missing')
+    assert.equal(await session.resolve(queued.id), null)
+    assert.deepEqual(other.sessionIds, [])
+    checkIds()
+    assert.equal(existsSync(join(p.directory, '.agents', 'worktrees')), false)
   },
   /**
    * 结单即视为任务完成：会话与 .agents/worktrees 下的工作树必须回收，未结单的票不清理；

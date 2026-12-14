@@ -17,7 +17,7 @@ import { runtime } from '@/service/runtime'
 import { session } from '@/service/session'
 import { skill } from '@/service/skill'
 
-export const inject = ['agents', 'agentPresets', 'sessionController', 'workspaceRegistry', 'sessionQuery', 'sessionData', 'credentials', 'connection', 'connection.authentication', 'webServer', 'worktrees', 'forgeSession', 'shellEnv', 'tools']
+export const inject = ['agents', 'agentPresets', 'sessionController', 'workspaceRegistry', 'sessionQuery', 'sessionData', 'credentials', 'connection', 'connection.authentication', 'webServer', 'workingDirectory', 'worktrees', 'forgeSession', 'shellEnv', 'tools']
 
 export async function apply(ctx: Context): Promise<void> {
   await ctx.effect(async function* () {
@@ -36,6 +36,6 @@ export async function apply(ctx: Context): Promise<void> {
     admit: event => ctx.connection.admit({ headers: event.req.headers }),
   }), 'supermesh:routes')
 
-  await ctx.effect(() => runtime.start(), 'supermesh:runtime')
   await ctx.effect(() => skill.install(ctx), 'supermesh:skills')
+  await ctx.effect(() => runtime.start(), 'supermesh:runtime')
 }
