@@ -5,6 +5,8 @@ import { Model } from 'kysely-model'
 
 export type InboxScope = { type: 'main' } | { type: 'project', projectId: string } | { type: 'supervisor', supervisorId: string }
 
+export const DS_BOT_TICKET_RECEIPT_PREFIX = 'ds-bot:ticket-created:'
+
 export class Inbox extends Model<DB, 'inbox'> {
   constructor(db: Kysely<DB>) {
     super(db, 'inbox', 'id')
@@ -168,6 +170,10 @@ export class Inbox extends Model<DB, 'inbox'> {
       .where('kind', '=', 'notice')
       .where('status', '!=', 'stalled')
       .where('origin', '!=', role)
+      .$if(threadId.startsWith('ds-bot:'), query => query.where(eb => eb.or([
+        eb('origin', '!=', 'system'),
+        eb('id', 'not like', `${DS_BOT_TICKET_RECEIPT_PREFIX}%`),
+      ])))
       .executeTakeFirst()
     return row !== undefined
   }
@@ -354,7 +360,7 @@ export class Inbox extends Model<DB, 'inbox'> {
   }
 
   async enqueueAsk(value: Pick<Insertable<DB['inbox']>, 'type' | 'origin' | 'message'> & Partial<Insertable<DB['inbox']>>): Promise<Selectable<DB['inbox']>> {
-    return this.db.transaction().execute(async (trx) => {
+    const insert = async (trx: Kysely<DB>) => {
       let query = trx.selectFrom('inbox').selectAll().where('kind', '=', 'ask').where('status', '=', 'pending').where('origin', '=', value.origin)
       if (value.workerId)
         query = query.where('workerId', '=', value.workerId)
@@ -368,6 +374,7 @@ export class Inbox extends Model<DB, 'inbox'> {
         return pending
       }
       return new Inbox(trx).enqueue({ ...value, kind: 'ask' })
-    })
+    }
+    return this.db.isTransaction ? insert(this.db) : this.db.transaction().execute(insert)
   }
 }

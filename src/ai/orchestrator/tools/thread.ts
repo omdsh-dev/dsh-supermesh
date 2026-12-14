@@ -1,4 +1,5 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { requireMeshProject } from '@/ai/_shared/tools/mesh'
 import { ticketAllowed } from '@/channel/_shared/admission'
 import { consumeTicketApprovalGrant, hasTicketApprovalGrant, isChatChannelId, resolveEffectiveTicketPolicy } from '@/channel/chat'
 import { db } from '@/database'
@@ -50,6 +51,7 @@ export const triage_thread = defineTool({
     if (args.action === 'claim') {
       if (!args.projectId || !(await db.project.findById(args.projectId)))
         throw new Error('claim 必须指定存在的 projectId')
+      await requireMeshProject([thread.id], args.projectId)
       await db.thread.claim(thread.id, args.projectId, new Date().toISOString())
     }
     else {
@@ -100,6 +102,7 @@ export const attach_thread_to_ticket = defineTool({
         const trigger = await db.trigger.findById(admission.triggerId)
         if (Boolean(trigger?.mentioned) && admission.strength !== 'explicit' && admission.strength !== 'self') {
           const granted = await hasTicketApprovalGrant(thread.channelId, {
+            projectId: ticket.projectId,
             triggerId: admission.triggerId,
             threadId: thread.id,
           })
@@ -112,6 +115,7 @@ export const attach_thread_to_ticket = defineTool({
     const links = await db.ticketThread.listByTicket(ticket.id)
     if (links.some(row => row.threadId === thread.id))
       return JSON.stringify({ linked: true, existing: true })
+    await requireMeshProject([thread.id], ticket.projectId)
     if (thread.kind === 'pull' && thread.url) {
       // 一条 PR 只归一张票：别人已经认领的 PR 不能再挂到这张票上，
       // 否则那条 PR 合并时两张票都会被结单，没做的那张成了静默的成功假象。
@@ -235,6 +239,8 @@ export const route_to_project = defineTool({
       throw new Error('话题不存在')
     if (trigger && args.threadId && trigger.threadId !== args.threadId)
       throw new Error('触发不属于指定话题')
+    if (thread)
+      await requireMeshProject([thread.id], project.id)
 
     let consumeChatApproval: { channelId: Parameters<typeof consumeTicketApprovalGrant>[0], triggerId: string, threadId: string } | null = null
     if (trigger || thread) {
@@ -254,6 +260,7 @@ export const route_to_project = defineTool({
             const policy = await resolveEffectiveTicketPolicy(admittedThread.channelId, admittedThread.id, id => chat.loadConfig(id))
             if (policy === 'require_approval') {
               const granted = await hasTicketApprovalGrant(admittedThread.channelId, {
+                projectId: project.id,
                 triggerId: admission.triggerId,
                 threadId: admittedThread.id,
               })
@@ -287,6 +294,7 @@ export const route_to_project = defineTool({
 
     if (consumeChatApproval) {
       await consumeTicketApprovalGrant(consumeChatApproval.channelId, {
+        projectId: project.id,
         triggerId: consumeChatApproval.triggerId,
         threadId: consumeChatApproval.threadId,
       })

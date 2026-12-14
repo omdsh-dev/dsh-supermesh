@@ -12,11 +12,18 @@ export interface DsBot {
   model?: string
 }
 
-interface Room {
+export interface Room {
   id: string
   seq: number
   name: string
+  admin?: string | null
+  mode: 'admin' | 'everyone'
   members: readonly string[]
+  notice?: string
+  workDir?: string
+  extraDirs?: readonly string[]
+  goal?: { title?: string, status: string }
+  todos?: readonly { text: string, done: boolean }[]
   sessions?: Record<string, string>
 }
 
@@ -28,7 +35,12 @@ interface ImConnection {
 export interface DsBotHost {
   resolveSessionContext: (sessionId: string) => { botId: string | null, roomId: string | null }
   rt: {
-    state: { bots: Record<string, DsBot>, rooms: Record<string, Room>, im?: { connections: Record<string, ImConnection> } }
+    state: {
+      bots: Record<string, DsBot>
+      rooms: Record<string, Room>
+      im?: { connections: Record<string, ImConnection> }
+      questions?: Record<string, { id: string, callId?: string }>
+    }
     ctx: Pick<Context, 'sessions'>
     resolveAgent: (sessionId: string) => Promise<Pick<Agent, 'session' | 'followup' | 'whenIdle'>>
     withSessionLease: <T>(sessionId: string, fn: () => Promise<T>) => Promise<T>

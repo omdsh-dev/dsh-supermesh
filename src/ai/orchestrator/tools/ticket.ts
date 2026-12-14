@@ -1,4 +1,5 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { requireMeshProject, requireMeshSource } from '@/ai/_shared/tools/mesh'
 import { ticketAllowed, ticketAuthorizationRequired } from '@/channel/_shared/admission'
 import {
   consumeTicketApprovalGrant,
@@ -11,6 +12,7 @@ import { isConfiguredAdministrator, latestTriggerStrength, registerMissingThread
 import { chat } from '@/service/chat'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
+import { ticketReceipt } from '@/service/ticket-receipt'
 
 export const create_ticket = defineTool({
   name: 'create_ticket',
@@ -58,6 +60,9 @@ export const create_ticket = defineTool({
 
     const settings = await setting.load()
     const admission = await latestTriggerStrength(args.threadIds, args.triggerId)
+    const trigger = admission ? await db.trigger.findById(admission.triggerId) : undefined
+    requireMeshSource(args.threadIds, trigger?.threadId)
+    await requireMeshProject(args.threadIds, args.projectId)
     const needsAuthorization = Boolean(admission) && ticketAuthorizationRequired(admission!.strength, settings.inferred)
     const authorized = needsAuthorization && args.authorizedBy !== undefined
       ? await isConfiguredAdministrator(args.authorizedBy)
@@ -65,7 +70,6 @@ export const create_ticket = defineTool({
     if (needsAuthorization && args.authorizedBy !== undefined && !authorized)
       throw new Error(`authorizedBy "${args.authorizedBy}" 不是设置里配置的管理员，不能作为开工授权。请让人在 issue 上 @ bot 一次，或先把该人加入管理员名单。`)
     if (admission) {
-      const trigger = await db.trigger.findById(admission.triggerId)
       const thread = trigger
         ? await db.thread.findById(trigger.threadId)
         : (args.threadIds[0] ? await db.thread.findById(args.threadIds[0]) : undefined)
@@ -80,6 +84,7 @@ export const create_ticket = defineTool({
           const policy = await resolveEffectiveTicketPolicy(thread.channelId, thread.id, id => chat.loadConfig(id))
           if (policy === 'require_approval') {
             const granted = await hasTicketApprovalGrant(thread.channelId, {
+              projectId: args.projectId,
               triggerId: admission.triggerId,
               threadId: thread.id,
               threadIds: args.threadIds,
@@ -92,10 +97,15 @@ export const create_ticket = defineTool({
         await registerMissingThreads(args.threadIds, settings.inferred)
         const created = await db.ticket.createWithThreads(args.projectId, args.title, args.threadIds, args.description)
         await consumeTicketApprovalGrant(thread.channelId, {
+          projectId: args.projectId,
           triggerId: admission.triggerId,
           threadId: thread.id,
           threadIds: args.threadIds,
         })
+        if (thread.channelId === 'ds-bot') {
+          const receiptQueued = await ticketReceipt.created(created.id, admission.triggerId)
+          return JSON.stringify({ ...created, receiptQueued })
+        }
         return JSON.stringify(created)
       }
 

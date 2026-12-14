@@ -1,34 +1,16 @@
----
-name: visual-evidence
-description: Capture before/after screenshots of user-visible UI changes from the merge base and the PR head, then attach them to the PR with gh --attach without committing images to the repo.
----
-
-# Visual Evidence
-
-Every PR that changes what a user sees ships a before/after pair per affected state. Screenshots live in GitHub's user-attachments storage, never in the repository.
+# Visual evidence
 
 ## Capture
 
-1. List every affected surface: page, route, dialog, component, responsive breakpoint, theme, locale. A shared primitive or global style change needs several consumers, not one representative page.
-2. Give each state a stable id and readable title, for example `settings-connection` / `Settings / Connection`.
-3. Check out the merge base in a detached temporary worktree so the working branch is untouched:
-
-   ```bash
-   base=$(git merge-base origin/main HEAD)
-   git worktree add --detach /tmp/pr-base "$base"
-   ```
-
-4. Capture the same states from both revisions with whatever the repo already has: Playwright, Storybook / Histoire stories, Vishot, `agent-browser screenshot`, or the app's own dev server plus a browser. Prefer an existing story or e2e scenario over an ad hoc route.
-5. Use identical viewport, theme, locale, fixture data, and readiness condition for both revisions. Use demo or sanitized data only, never real user content or private channel data. Write outputs to an ignored directory such as `.pr-shots/base/<id>.png` and `.pr-shots/head/<id>.png`.
-6. Look at every image. Agents can confidently capture the wrong page. Reject blank, loading, error, or unstable captures unless that state is the subject of the change. A failed capture blocks reporting a UI PR ready; record the reason instead of dropping the state.
-7. Record `before: absent` for a newly added state and `after: removed` for a deleted one.
-8. Run the exact same capture command for both revisions. When the setup is not obvious from the images, add the command and a short manifest (`id`, `title`, `viewport`, `before` / `after` revisions) under the `## Visual changes` table so a reviewer can reproduce it.
-
-Remove the temporary worktree after capture: `git worktree remove /tmp/pr-base`.
+1. List affected pages, routes, dialogs, components, breakpoints, themes and locales. Cover multiple consumers for shared primitives or global styles. Give each state a stable ID and readable title.
+2. Compare the PR head with the actual target merge base in a temporary detached worktree (`git worktree add --detach <temporary-path> <base-sha>`). Leave the working branch untouched. Remove only that worktree after capture.
+3. Prefer an existing story or e2e scenario. Run the same capture command on both revisions with identical viewport, theme, locale, sanitized fixtures and readiness condition. Never use real user or private channel data. Save pairs under ignored paths such as `.pr-shots/base/<id>.png` and `.pr-shots/head/<id>.png`.
+4. Inspect every image. Reject wrong pages, blank, loading, error or unstable captures unless intentional. Mark a new state `Before: Absent`, a deleted one `After: Removed`. A failed capture is a blocker, not an absent state.
+5. Identify both revisions. For non-obvious setups, include the command and a manifest of ID, title, viewport and revisions below the table.
 
 ## Attach
 
-Newer GitHub CLI (2.99+) can attach files directly from the command line: it uploads local images and videos with `--attach` ([docs](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli)) and rewrites matching local paths in the body to the uploaded URL. Write the body with ordinary local paths, then pass each file:
+With push access and [GitHub CLI 2.99+](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli), pass `--attach <path>` for each image or media file on `gh pr create` or `gh pr edit`. Match body paths exactly so the CLI replaces them with uploaded URLs rather than appending files.
 
 ```markdown
 ## Visual changes
@@ -39,33 +21,12 @@ Newer GitHub CLI (2.99+) can attach files directly from the command line: it upl
 | Settings / Connection, 1440x900, dark | Settings / Connection, 1440x900, dark |
 ```
 
-```bash
-gh pr create \
-  --repo <owner>/<repo> \
-  --title "fix(settings): keep connection form visible on narrow widths" \
-  --body-file /tmp/pr-body.md \
-  --attach .pr-shots/base/settings-connection.png \
-  --attach .pr-shots/head/settings-connection.png
-```
+Place a video alone in its paragraph (`![](path.mp4)`) for playback. Verify rendering and labels inside GitHub, not by GET/HEAD probes of asset URLs, which may return anonymous 404s.
 
-- Paths in `--attach` must match the paths in the body exactly; unmatched files are appended to the end of the body.
-- `gh pr edit --attach` and `gh pr comment --attach` work the same way for follow-ups.
-- A video reference (`![](path.mp4)`) alone in its paragraph renders as a player.
-- Attaching requires push access to the repo. Only image and media types are accepted.
-
-After creating the PR, verify every image renders and matches its label. Do not probe the asset URLs with GET/HEAD; anonymous requests can return 404 while the image still renders inside GitHub.
-
-## When attachment upload is unavailable
-
-If the environment's `gh` version does not support `--attach` or attachment upload is rejected:
-
-- Do **not** commit screenshots to the repository.
-- Do **not** extract, read, or print `gh auth token` / `GH_TOKEN` / `GITHUB_TOKEN`.
-- Keep the PR as `--draft`, record the local capture paths and exact limitation in `## Visual changes` and in your `report`, and do not report a UI PR `ready` without verified Before/After evidence.
+If capture or upload fails or `--attach` is unavailable, keep the PR in draft. Record local capture paths and the exact limitation in Visual changes and `report`. Never commit screenshots, extract or print tokens, or report `ready` without verified Before/After evidence.
 
 <!--
 Source references:
-- https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli
 - https://github.com/moeru-ai/airi/blob/main/.agents/skills/create-pr/SKILL.md
 - https://github.com/antfu/pulls.review/pull/76
 - https://hugorcd.com/writing/what-my-pull-requests-look-like-now (Hugo Richard)

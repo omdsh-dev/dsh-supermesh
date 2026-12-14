@@ -1,9 +1,9 @@
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { describe, expect, it } from 'vitest'
-import { dsBotTurn, normalizeDsBotInbound, parseDsBotChatId } from '@/channel/ds-bot/inbound'
+import { dsBotTurn, normalizeDsBotInbound, observeDsBotLine, parseDsBotChatId } from '@/channel/ds-bot/inbound'
 
 const botId = 'mesh'
-const room = { id: 'alpha', name: '研发', members: [botId, 'other'] }
+const room = { id: 'alpha', name: '研发', members: [botId, 'other'], mode: 'admin' as const, admin: 'other' }
 const delivery = {
   kind: 'bot',
   form: 'relay',
@@ -104,7 +104,36 @@ describe('dS Bot 人类消息入站', () => {
     }
   })
 
-  it('拒绝冒名、外部入口、普通群聊、引用标签、无效或缺失的点名', () => {
+  it('管理员和全员模式下只接管本轮分配的普通发言，不与旁听争抢同一条消息', () => {
+    const line = { ...question, text: '现在有哪些项目', rpcId: 'local', mentionRefs: [] }
+    const records = [line, { ...line, seq: 8, rpcId: 'different', messageId: 'different' }]
+    const member = { ...room, records }
+    for (const target of [{ ...member, admin: botId }, { ...member, mode: 'everyone' as const }, { ...member, admin: null }]) {
+      expect(observeDsBotLine(botId, target, line)).toBeUndefined()
+      expect(normalizeDsBotInbound(botId, groupTurn(delivery), target)).toMatchObject([{ mentionedBot: true, text: line.text }])
+      const other = { ...question, mentionRefs: [{ botId: 'other', start: 0, end: 4 }] }
+      expect(normalizeDsBotInbound(botId, groupTurn(delivery), { ...target, records: [other] })).toEqual([])
+    }
+    expect(observeDsBotLine(botId, member, line)).toMatchObject({ mentionedBot: false, text: line.text })
+    expect(normalizeDsBotInbound(botId, groupTurn(delivery), member)).toEqual([])
+  })
+
+  it('区分全员点名与邮箱、路径和更长的名字', () => {
+    for (const text of ['@all 进度如何', '@Everyone，检查一下', '请@所有人核对', '@全体']) {
+      const line = { ...question, text, rpcId: 'local', mentionRefs: [] }
+      const member = { ...room, records: [line] }
+      expect(observeDsBotLine(botId, member, line)).toBeUndefined()
+      expect(normalizeDsBotInbound(botId, groupTurn(delivery), member)).toMatchObject([{ mentionedBot: true, text }])
+    }
+    for (const text of ['team@all.example', '@all/docs', '@allison', '@all.txt']) {
+      const line = { ...question, text, rpcId: 'local', mentionRefs: [] }
+      const member = { ...room, records: [line] }
+      expect(observeDsBotLine(botId, member, line)).toMatchObject({ mentionedBot: false, text })
+      expect(normalizeDsBotInbound(botId, groupTurn(delivery), member)).toEqual([])
+    }
+  })
+
+  it('作为普通成员拒绝冒名、外部入口、普通群聊、引用标签、无效或缺失的点名', () => {
     const rejected = [
       { botId: 'other' },
       { who: 'Bot' },

@@ -1,6 +1,8 @@
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
+import type { Room as DsBotRoom } from './driver.types'
 import type { ChatInboundMessage } from '@/channel/chat/types'
 import { createHash } from 'node:crypto'
+import { questionAnswer } from './questions'
 
 // DS Bot 0.4.12 的「回复」只插入 Markdown 引文，不带原消息标识。
 export function dsBotQuoteKey(chatId: string, text: string) {
@@ -17,10 +19,7 @@ function quotedReply(chatId: string, text: string) {
   return { replyToMessageId: dsBotQuoteKey(chatId, quote), text: body.startsWith('>') ? '' : body }
 }
 
-interface Room {
-  id: string
-  name: string
-  members: readonly string[]
+interface Room extends Pick<DsBotRoom, 'id' | 'name' | 'admin' | 'mode' | 'members'> {
   records: readonly unknown[]
   isCancelled?: (inboxId?: string, rpcId?: string) => boolean
 }
@@ -52,7 +51,7 @@ export function dsBotTurn(messages: GenerateOptions['messages'], claimed: Readon
     if (message.role !== 'user' || !message.id || !claimed.has(message.id) || !isRecord(message.source))
       continue
     const source: Record<string, unknown> = message.source
-    if (source.kind === 'user') {
+    if (source.kind === 'user' || source.kind === 'user-question-reply') {
       const text = message.content.filter(block => block.type === 'text').map(block => block.text).join('\n').trim()
       inputs.push({ source, id: message.id, text })
     }
@@ -114,13 +113,22 @@ function localUserLine(record: unknown) {
   return { seq, text, time, mentionRefs, msg, rpc, keys }
 }
 
+function invitedByDefault(botId: string, room: Room) {
+  return room.mode === 'everyone' || (room.mode === 'admin' && (!room.admin || !room.members.includes(room.admin) || room.admin === botId))
+}
+
+// DS Bot 的 mentionRefs 只记录成员，不记录全员点名。最终仍须由宿主投递给本成员。
+const everyoneMention = /(?:^|[^\w./])@(?:all|everyone|所有人|全体)(?![\w/\\-]|\.[\w-])/i
+
 export function observeDsBotLine(botId: string, room: Room, record: object): ChatInboundMessage | undefined {
+  if (invitedByDefault(botId, room))
+    return
   const line = localUserLine(record)
   if (!line?.rpc || !room.members.includes(botId) || !Array.isArray(line.mentionRefs) || line.mentionRefs.length)
     return
   const { seq, text, time, msg, rpc, keys } = line
   const chatId = `room:${botId}:${room.id}`
-  if (quotedReply(chatId, text) || room.isCancelled?.(msg, rpc) || !room.records.includes(record))
+  if (everyoneMention.test(text) || quotedReply(chatId, text) || room.isCancelled?.(msg, rpc) || !room.records.includes(record))
     return
   for (const row of room.records) {
     if (!isRecord(row))
@@ -149,11 +157,17 @@ export function normalizeDsBotInbound(botId: string, turn: ReturnType<typeof dsB
   if (!room) {
     const chatId = `dm:${botId}`
     for (const { source, id, text } of turn.inputs) {
-      if (source.kind !== 'user' || !localOrigin(source) || typeof source.rpcId !== 'string' || !source.rpcId.trim()
-        || source.form !== undefined || source.role !== undefined || source.roomId !== undefined || !text) {
+      if (!localOrigin(source) || source.form !== undefined || source.role !== undefined || source.roomId !== undefined || !text)
         continue
+      const base = { ...actor, chatId, messageId: `${chatId}:${id}`, mentionedBot: false, createdAt: new Date().toISOString() }
+      if (source.kind === 'user-question-reply') {
+        const answer = questionAnswer(chatId, source, text)
+        if (answer)
+          messages.push({ ...base, scope: 'direct', ...answer })
       }
-      messages.push({ ...actor, scope: 'direct', chatId, messageId: `${chatId}:${id}`, text, ...quotedReply(chatId, text), mentionedBot: false, createdAt: new Date().toISOString() })
+      else if (source.kind === 'user' && typeof source.rpcId === 'string' && source.rpcId.trim()) {
+        messages.push({ ...base, scope: 'direct', text, ...quotedReply(chatId, text) })
+      }
     }
     return messages.length ? messages : undefined
   }
@@ -194,7 +208,8 @@ export function normalizeDsBotInbound(botId: string, turn: ReturnType<typeof dsB
     }
     const addressed = addressedText(text, record.mentionRefs, room.members, botId)
     const reply = quotedReply(chatId, addressed?.text ?? text)
-    if (!addressed && !reply)
+    const invited = Array.isArray(record.mentionRefs) && (everyoneMention.test(text) || (!record.mentionRefs.length && invitedByDefault(botId, room)))
+    if (!addressed && !reply && !invited)
       continue
     if (reply && Array.isArray(record.mentionRefs)) {
       const offset = text.lastIndexOf(reply.text)
@@ -210,7 +225,7 @@ export function normalizeDsBotInbound(botId: string, turn: ReturnType<typeof dsB
     messages.push({
       ...actor,
       text,
-      mentionedBot: false,
+      mentionedBot: invited,
       ...addressed,
       ...reply,
       scope: 'group',

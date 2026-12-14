@@ -1,6 +1,7 @@
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { basename, delimiter, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import process from "node:process";
+import { validateArgs } from "@deepseek-ai/dsh-tools";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { NodeSqliteDialect } from "@fileshed/kysely-node-sqlite";
@@ -8,7 +9,7 @@ import { Kysely, sql } from "kysely";
 import { Migrator } from "kysely/migration";
 import { homedir } from "node:os";
 import { Model } from "kysely-model";
-import { LlmAdapter, LlmError, ReasoningEffortId, boundContextSummary, createUserMessage, isAgentLoopRequest, joinAssistantStreamText } from "@deepseek-ai/dsh-llm";
+import { LlmAdapter, LlmError, ReasoningEffortId, ToolCallId, boundContextSummary, createUserMessage, isAgentLoopRequest, joinAssistantStreamText } from "@deepseek-ai/dsh-llm";
 import { getServerContext, getServerOptions } from "dsh-h3/utils";
 import { defineWebServer } from "dsh-h3";
 import { HTTPError, defineHandler, getQuery, getRouterParam, readBody } from "h3";
@@ -111,7 +112,7 @@ var ChannelError = class extends Error {
 	}
 };
 // src/channel/_shared/primitives.ts
-function record(value) {
+function record$1(value) {
 	if (!value || typeof value !== "object" || Array.isArray(value)) throw new ChannelError("invalid_response");
 	return value;
 }
@@ -661,6 +662,7 @@ var CiWatch = class CiWatch extends Model {
 	}
 };
 // src/database/models/inbox.ts
+const DS_BOT_TICKET_RECEIPT_PREFIX = "ds-bot:ticket-created:";
 var Inbox = class Inbox extends Model {
 	constructor(db) {
 		super(db, "inbox", "id");
@@ -768,7 +770,7 @@ var Inbox = class Inbox extends Model {
 	* 继续占位会让另一个角色再也补不上这条结果。
 	*/
 	async repliedByOther(threadId, triggerId, role) {
-		return await this.db.selectFrom("inbox").select("id").where("threadId", "=", threadId).where("triggerId", "=", triggerId).where("type", "=", "user").where("kind", "=", "notice").where("status", "!=", "stalled").where("origin", "!=", role).executeTakeFirst() !== void 0;
+		return await this.db.selectFrom("inbox").select("id").where("threadId", "=", threadId).where("triggerId", "=", triggerId).where("type", "=", "user").where("kind", "=", "notice").where("status", "!=", "stalled").where("origin", "!=", role).$if(threadId.startsWith("ds-bot:"), (query) => query.where((eb) => eb.or([eb("origin", "!=", "system"), eb("id", "not like", `${DS_BOT_TICKET_RECEIPT_PREFIX}%`)]))).executeTakeFirst() !== void 0;
 	}
 	async isRoutedToProject(projectId, triggerId) {
 		return await this.db.selectFrom("inbox").select("id").where("type", "=", "project").where("origin", "=", "main").where("projectId", "=", projectId).where("triggerId", "=", triggerId).executeTakeFirst() !== void 0;
@@ -951,7 +953,7 @@ var Inbox = class Inbox extends Model {
 		return this.db.selectFrom("inbox").selectAll().where("type", "=", "user").where("triggerId", "is not", null).where("kind", "in", ["notice", "ask"]).where("status", "in", ["pending", "stalled"]).orderBy("seq").execute();
 	}
 	async enqueueAsk(value) {
-		return this.db.transaction().execute(async (trx) => {
+		const insert = async (trx) => {
 			let query = trx.selectFrom("inbox").selectAll().where("kind", "=", "ask").where("status", "=", "pending").where("origin", "=", value.origin);
 			if (value.workerId) query = query.where("workerId", "=", value.workerId);
 			else if (value.origin === "project" && value.ticketId) query = query.where("projectId", value.projectId ? "=" : "is", value.projectId ?? null).where("ticketId", "=", value.ticketId);
@@ -965,7 +967,8 @@ var Inbox = class Inbox extends Model {
 				...value,
 				kind: "ask"
 			});
-		});
+		};
+		return this.db.isTransaction ? insert(this.db) : this.db.transaction().execute(insert);
 	}
 };
 // src/database/models/project.ts
@@ -2809,6 +2812,85 @@ function placeholderThread(id, at) {
 	}
 	return null;
 }
+// src/channel/ds-bot/questions.ts
+function questionCall({ question, detail, options, multiSelect, allowCustom }, tools) {
+	const direct = tools.some((tool) => tool.name === "ask_user");
+	if (!direct && !tools.some((tool) => tool.name === "run_code")) return;
+	if (!options?.length || options.length > 6 || !question.trim()) return;
+	const labels = new Set(options.map((option) => option.label.trim()));
+	if (labels.has("") || labels.size !== options.length) return;
+	const args = JSON.stringify({
+		question,
+		detail,
+		options,
+		multiSelect,
+		allowCustom
+	});
+	return {
+		type: "tool-call",
+		id: ToolCallId(`toolu_mesh_${randomUUID().replaceAll("-", "")}`),
+		name: direct ? "ask_user" : "run_code",
+		arguments: direct ? args : JSON.stringify({
+			description: "向用户提问",
+			code: `await tools.ask_user(${args})`
+		})
+	};
+}
+function* questionStream(block) {
+	yield {
+		type: "block-start",
+		index: 0,
+		blockType: "tool-call"
+	};
+	yield {
+		type: "tool-call-delta",
+		index: 0,
+		id: block.id,
+		name: block.name,
+		argumentsDelta: block.arguments
+	};
+	yield {
+		type: "block-end",
+		index: 0,
+		block
+	};
+	yield {
+		type: "finish",
+		reason: { kind: "tool-calls" }
+	};
+}
+function questionId(chatId, callId, id) {
+	if (/^toolu_mesh_[\da-f]{32}(?::ptc:1)?$/.test(callId) && typeof id === "string" && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(id)) return `question:${chatId}:${callId}:${id}`;
+}
+function questionReceipt(chatId, block, card) {
+	const callId = block.name === "run_code" ? `${block.id}:ptc:1` : block.id;
+	if (card?.callId === callId) return questionId(chatId, callId, card.id);
+}
+function record(value) {
+	return !!value && typeof value === "object" && !Array.isArray(value);
+}
+function questionAnswer(chatId, source, text) {
+	if (source.kind !== "user-question-reply" || source.outcome !== "answered" || typeof source.callId !== "string" || source.rpcId !== void 0 && (typeof source.rpcId !== "string" || !source.rpcId.trim() || /^(?:im|api):/.test(source.rpcId.trim())) || source.coordDirectContinuation || source.coordDiscardContinuation) return;
+	let body;
+	try {
+		body = JSON.parse(text);
+	} catch {
+		return;
+	}
+	if (!record(body) || body.kind !== "answer_to_pending_question" || body.tool !== "ask_user" || body.callId !== source.callId || !Array.isArray(body.questions) || body.questions.length !== 1 || !Array.isArray(body.answers) || body.answers.length !== 1) return;
+	const question = body.questions[0];
+	const answer = body.answers[0];
+	if (!record(question) || !record(answer) || question.id !== answer.id || !Array.isArray(question.options) || !Array.isArray(answer.selected) || answer.custom !== void 0 && typeof answer.custom !== "string") return;
+	const replyToMessageId = questionId(chatId, source.callId, question.id);
+	const labels = new Set(question.options.map((option) => record(option) && option.label));
+	if (!replyToMessageId || !answer.selected.every((label) => typeof label === "string" && labels.has(label)) || answer.selected.length > 1 && question.multiSelect !== true) return;
+	const value = [...answer.selected, answer.custom].filter(Boolean).join("\n").trim();
+	if (value) return {
+		replyToMessageId,
+		text: value,
+		nativeAnswer: true
+	};
+}
 // src/channel/ds-bot/inbound.ts
 function dsBotQuoteKey(chatId, text) {
 	return `quote:${chatId}:${createHash("sha256").update(text.replace(/\r\n/g, "\n").trim()).digest("hex")}`;
@@ -2852,7 +2934,7 @@ function dsBotTurn(messages, claimed) {
 		if (message.role === "assistant" || message.role === "tool") break;
 		if (message.role !== "user" || !message.id || !claimed.has(message.id) || !isRecord$2(message.source)) continue;
 		const source = message.source;
-		if (source.kind === "user") {
+		if (source.kind === "user" || source.kind === "user-question-reply") {
 			const text = message.content.filter((block) => block.type === "text").map((block) => block.text).join("\n").trim();
 			inputs.push({
 				source,
@@ -2906,12 +2988,17 @@ function localUserLine(record) {
 		keys: [msg && `msg:${msg}`, rpc && `rpc:${rpc}`].filter(Boolean)
 	};
 }
+function invitedByDefault(botId, room) {
+	return room.mode === "everyone" || room.mode === "admin" && (!room.admin || !room.members.includes(room.admin) || room.admin === botId);
+}
+const everyoneMention = /(?:^|[^\w./])@(?:all|everyone|所有人|全体)(?![\w/\\-]|\.[\w-])/i;
 function observeDsBotLine(botId, room, record) {
+	if (invitedByDefault(botId, room)) return;
 	const line = localUserLine(record);
 	if (!line?.rpc || !room.members.includes(botId) || !Array.isArray(line.mentionRefs) || line.mentionRefs.length) return;
 	const { seq, text, time, msg, rpc, keys } = line;
 	const chatId = `room:${botId}:${room.id}`;
-	if (quotedReply(chatId, text) || room.isCancelled?.(msg, rpc) || !room.records.includes(record)) return;
+	if (everyoneMention.test(text) || quotedReply(chatId, text) || room.isCancelled?.(msg, rpc) || !room.records.includes(record)) return;
 	for (const row of room.records) {
 		if (!isRecord$2(row)) continue;
 		if (row.event === "supersede" && row.targetSeq === seq) return;
@@ -2938,16 +3025,26 @@ function normalizeDsBotInbound(botId, turn, room) {
 	if (!room) {
 		const chatId = `dm:${botId}`;
 		for (const { source, id, text } of turn.inputs) {
-			if (source.kind !== "user" || !localOrigin(source) || typeof source.rpcId !== "string" || !source.rpcId.trim() || source.form !== void 0 || source.role !== void 0 || source.roomId !== void 0 || !text) continue;
-			messages.push({
+			if (!localOrigin(source) || source.form !== void 0 || source.role !== void 0 || source.roomId !== void 0 || !text) continue;
+			const base = {
 				...actor,
-				scope: "direct",
 				chatId,
 				messageId: `${chatId}:${id}`,
-				text,
-				...quotedReply(chatId, text),
 				mentionedBot: false,
 				createdAt: (/* @__PURE__ */ new Date()).toISOString()
+			};
+			if (source.kind === "user-question-reply") {
+				const answer = questionAnswer(chatId, source, text);
+				if (answer) messages.push({
+					...base,
+					scope: "direct",
+					...answer
+				});
+			} else if (source.kind === "user" && typeof source.rpcId === "string" && source.rpcId.trim()) messages.push({
+				...base,
+				scope: "direct",
+				text,
+				...quotedReply(chatId, text)
 			});
 		}
 		return messages.length ? messages : void 0;
@@ -2972,7 +3069,8 @@ function normalizeDsBotInbound(botId, turn, room) {
 		if (!sequences.has(seq) && !keys.some((key) => identities.has(key)) || keys.some((key) => admitted.has(key)) || room.isCancelled?.(msg, rpc)) continue;
 		const addressed = addressedText(text, record.mentionRefs, room.members, botId);
 		const reply = quotedReply(chatId, addressed?.text ?? text);
-		if (!addressed && !reply) continue;
+		const invited = Array.isArray(record.mentionRefs) && (everyoneMention.test(text) || !record.mentionRefs.length && invitedByDefault(botId, room));
+		if (!addressed && !reply && !invited) continue;
 		if (reply && Array.isArray(record.mentionRefs)) {
 			const offset = text.lastIndexOf(reply.text);
 			for (const ref of record.mentionRefs) if (isRecord$2(ref) && ref.start === offset && typeof ref.end === "number" && ref.botId === botId) reply.text = text.slice(ref.end).trim();
@@ -2982,7 +3080,7 @@ function normalizeDsBotInbound(botId, turn, room) {
 		messages.push({
 			...actor,
 			text,
-			mentionedBot: false,
+			mentionedBot: invited,
 			...addressed,
 			...reply,
 			scope: "group",
@@ -3054,12 +3152,16 @@ async function sendDirectNotice(rt, botId, text, signal, inboxId, revalidate) {
 }
 // src/channel/ds-bot/profile.ts
 const meshProfile = {
+	role: "项目交付",
+	instructions: "我通过 Supermesh 接手工程事项，协调问题排查和代码修改。我会跟进 GitHub PR、GitLab MR 和 CI 结果，在原对话中汇报进度。"
+};
+const previousProfile = {
 	role: "Workspaces·GitHub/GitLab",
 	instructions: "受 DSH Superagent 启发，管理所有 DSH 工作区，打通 DS Bot、GitHub、GitLab 等渠道。查项目进度、跨工作区分派任务、跟进 Issue、PR 或 MR，通过 Supermesh 协调各工作区的智能体，在原会话或对应的讨论中追问细节、汇报进度和结果。"
 };
 function meshProfilePatch(bot) {
-	const role = !bot.role?.trim();
-	const instructions = !bot.instructions?.trim();
+	const role = !bot.role?.trim() || bot.role === previousProfile.role;
+	const instructions = !bot.instructions?.trim() || bot.instructions === previousProfile.instructions;
 	if (!role && !instructions) return;
 	return {
 		...role && { role: meshProfile.role },
@@ -3261,6 +3363,40 @@ function localRoom(rt, roomId, botId) {
 	if (room?.id !== roomId || rt.deletingRooms.has(roomId) || !room.members.includes(botId) || rt.roomHasImOrigin(roomId) || linkedToIm(rt, "roomId", roomId)) return;
 	return room;
 }
+function readMeshRoom(chatId) {
+	const address = parseDsBotChatId(chatId);
+	const rt = host?.rt;
+	if (!rt || address?.scope !== "group" || binding?.botId !== address.botId || !availableBot(rt, address.botId)) return;
+	const room = localRoom(rt, address.roomId, address.botId);
+	if (!room) return;
+	const sessionId = rt.sessionOfRoom(room);
+	const clean = (text, limit) => rt.redactGroupVault(sessionId, rt.redactSecrets(text)).slice(0, limit);
+	const members = room.members.flatMap((id) => {
+		const bot = rt.botOf(id);
+		if (!bot || bot.private) return [];
+		return [{
+			name: clean(bot.name, 100),
+			...bot.role && { role: clean(bot.role, 160) },
+			admin: id === room.admin,
+			self: id === address.botId
+		}];
+	});
+	const todos = room.todos?.filter((item) => !item.done) ?? [];
+	return {
+		directories: [room.workDir, ...room.extraDirs ?? []].filter((dir) => !!dir),
+		name: clean(room.name, 160),
+		mode: room.mode,
+		members,
+		rosterComplete: members.length === room.members.length,
+		...room.notice && { notice: clean(room.notice, 600) },
+		...room.goal && { goal: {
+			title: clean(room.goal.title ?? "", 240),
+			status: room.goal.status
+		} },
+		openTodoCount: todos.length,
+		openTodos: todos.slice(0, 8).map((item) => clean(item.text, 160))
+	};
+}
 function listMeshRooms(botId) {
 	const rt = host?.rt;
 	if (!rt || !availableBot(rt, botId)) return [];
@@ -3282,9 +3418,7 @@ function listenToRooms({ rt }, link) {
 		rt.ledger.written(book).then(async () => {
 			if (link.unlisten !== unlisten || !rt.ledger.isPersisted(book, record) || !availableBot(rt, botId) || localRoom(rt, room.id, botId) !== room) return;
 			const message = observeDsBotLine(botId, {
-				id: room.id,
-				name: room.name,
-				members: room.members,
+				...room,
 				records: rt.ledger.records(book),
 				isCancelled: (inboxId, rpcId) => rt.isRoomIdentityCancelled(room.id, {
 					inboxId,
@@ -3321,9 +3455,11 @@ async function sendDirectReply(link, sessionId, turn, request, signal) {
 		return { remoteId: request.inboxId };
 	}
 	const receipt = Promise.withResolvers();
+	const question = request.kind === "ask" && !request.approval && request.chatId === `dm:${link.botId}` && !turn.workId ? request.question : void 0;
 	turn.reply = {
 		text: request.text,
-		receipt
+		receipt,
+		question
 	};
 	turn.ready.resolve();
 	const timeout = AbortSignal.timeout(6e4);
@@ -3333,7 +3469,8 @@ async function sendDirectReply(link, sessionId, turn, request, signal) {
 	};
 	stop.addEventListener("abort", abort, { once: true });
 	try {
-		return { remoteId: await receipt.promise };
+		const remoteId = await receipt.promise;
+		if (remoteId) return { remoteId };
 	} finally {
 		stop.removeEventListener("abort", abort);
 	}
@@ -3368,9 +3505,7 @@ var MeshAdapter = class extends LlmAdapter {
 		const turn = dsBotTurn(options.messages, claimed);
 		const delegated = !room && turn.inputs.length === 1 ? delegatedMessage(rt, botId, sessionId, turn.inputs[0].source) : void 0;
 		const inbound = delegated ? [delegated] : normalizeDsBotInbound(botId, turn, room && {
-			id: room.id,
-			name: room.name,
-			members: room.members,
+			...room,
 			records: rt.ledger.records(`group-${room.id}`),
 			isCancelled: (inboxId, rpcId) => rt.isRoomIdentityCancelled(room.id, {
 				inboxId,
@@ -3392,7 +3527,7 @@ var MeshAdapter = class extends LlmAdapter {
 			}
 		}
 		cancelTurn(link, sessionId);
-		if (!room && !pending.workId) pending.routing = Promise.withResolvers();
+		if (!pending.workId) pending.routing = Promise.withResolvers();
 		link.pending.set(sessionId, pending);
 		const abort = () => {
 			if (link.pending.get(sessionId) === pending) cancelTurn(link, sessionId);
@@ -3408,14 +3543,14 @@ var MeshAdapter = class extends LlmAdapter {
 					...message,
 					text
 				});
-				if (pending.routing && outcome?.action === "answered" && outcome.triggerId) {
-					pending.answerTriggers ??= /* @__PURE__ */ new Set();
-					pending.answerTriggers.add(outcome.triggerId);
+				if (pending.routing && (outcome?.action === "answered" || outcome?.action === "triggered") && outcome.triggerId) {
+					pending.triggers ??= /* @__PURE__ */ new Set();
+					pending.triggers.add(outcome.triggerId);
 				} else if (outcome?.action !== "triggered") pending.messages.delete(message.messageId);
 			}
 			pending.routing?.resolve();
 			if (pending.messages.size && (!room || pending.exchangeId)) {
-				const timeout = AbortSignal.timeout(12e4);
+				const timeout = AbortSignal.timeout(room ? 24e4 : 12e4);
 				const expire = pending.workId ? () => pending.ready.resolve() : abort;
 				timeout.addEventListener("abort", expire, { once: true });
 				await pending.ready.promise;
@@ -3427,13 +3562,17 @@ var MeshAdapter = class extends LlmAdapter {
 			if (pending.workId && !pending.reply && !pending.rejection) return yield* replyStream(["Mesh 未收到主编排的回复，请检查渠道权限和收件箱推送。"]);
 			const texts = pending.rejection ? [pending.rejection] : [];
 			if (pending.reply) {
+				if (pending.reply.question && !pending.rejection && rt.state.questions && !rt.state.questions[sessionId]) {
+					pending.reply.call = questionCall(pending.reply.question, options.tools ?? []);
+					if (pending.reply.call) return yield* questionStream(pending.reply.call);
+				}
 				pending.reply.index = texts.length;
 				texts.push(pending.reply.text);
 			}
 			yield* replyStream(texts);
 		} finally {
 			options.signal?.removeEventListener("abort", abort);
-			if (pending.reply?.index === void 0) abort();
+			if (pending.reply?.index === void 0 && !pending.reply?.call) abort();
 		}
 	}
 };
@@ -3565,9 +3704,20 @@ function registerDsBot(ctx) {
 		return adapter.stream(options);
 	}, { prepend: true });
 	ctx.on("session/event", (session, event) => {
-		if (!binding || event.type !== "assistant/message" && event.type !== "turn/end") return;
+		if (!binding || event.type !== "assistant/message" && event.type !== "turn/end" && event.type !== "tool/result") return;
 		if (event.type === "turn/end") binding.claimed.delete(session.id);
 		const reply = binding.pending.get(session.id)?.reply;
+		if (event.type === "tool/result") {
+			if (!reply?.call || event.data.message.toolCallId !== reply.call.id) return;
+			if (!host || !availableBot(host.rt, binding.botId) || !directSession(host.rt, session.id, binding.botId)) return cancelTurn(binding, session.id);
+			const card = host.rt.state.questions?.[session.id];
+			const remoteId = questionReceipt(`dm:${binding.botId}`, reply.call, card);
+			if (card && (!remoteId || event.data.message.isError)) return cancelTurn(binding, session.id);
+			binding.pending.delete(session.id);
+			reply.receipt.resolve(remoteId);
+			return;
+		}
+		if (reply?.call && event.type === "assistant/message" && !event.data.interrupted) return;
 		if (reply?.index !== void 0 && event.type === "assistant/message" && !event.data.interrupted) {
 			const block = event.data.message.content[reply.index];
 			if (block?.type === "text" && block.text === reply.text) {
@@ -3637,14 +3787,19 @@ const dsBotDriver = {
 			await turn.routing.promise;
 			signal?.throwIfAborted();
 		}
-		const pending = turn && link.pending.get(sessionId) === turn && (matchesMessage || turn.answerTriggers?.has(request.triggerId)) ? turn : void 0;
+		const pending = turn && link.pending.get(sessionId) === turn && (matchesMessage || turn.triggers?.has(request.triggerId)) ? turn : void 0;
 		if (target.workId) {
 			const work = rt.resolveWork(target.workId)?.work;
 			if (!pending || pending.workId !== target.workId || pending.reply || work?.status !== "running" || work.toSession !== sessionId || work.to !== appId) throw new ChannelError("gone");
-			return sendDirectReply(link, sessionId, pending, request, signal);
+			const sent = await sendDirectReply(link, sessionId, pending, request, signal);
+			if (!sent) throw new ChannelError("transport_unknown");
+			return sent;
 		}
 		if (!room) {
-			if (pending && !pending.workId && !pending.reply) return sendDirectReply(link, sessionId, pending, request, signal);
+			if (pending && !pending.workId && !pending.reply) {
+				const sent = await sendDirectReply(link, sessionId, pending, request, signal);
+				if (sent) return sent;
+			}
 			const valid = () => binding === link && host?.rt === rt && !!availableBot(rt, appId) && directSession(rt, sessionId, appId);
 			return sendDirectNotice(rt, appId, request.text, signal, request.inboxId, valid);
 		}
@@ -8056,7 +8211,7 @@ const chat = defineService({
 			else status = "archived";
 			if (status === "dismissed") dismissedCount += 1;
 			const resolvedTriggerId = msg.triggerId ?? notifyRun?.triggerId;
-			const resolvedThreadId = notifyRun?.threadId ?? (resolvedTriggerId ? resolvedTriggerId.split(":msg:")[0]?.split(":batch:")[0] : void 0);
+			const resolvedThreadId = msg.threadId ?? notifyRun?.threadId ?? (resolvedTriggerId ? resolvedTriggerId.split(":msg:")[0]?.split(":batch:")[0] : void 0);
 			return {
 				messageId: msg.messageId,
 				senderId: msg.senderId,
@@ -9631,6 +9786,10 @@ const MAX_HIGHLIGHTED_PASSIVE_PROPOSALS = 3;
 const MAX_CHAT_CONTEXT_TEXT_LENGTH = 300;
 const remindedExplicitChatTriggers = /* @__PURE__ */ new Set();
 let stopped$3 = false;
+function chatNotice(item) {
+	if (item.triggerId?.startsWith("ds-bot:")) return `- [${item.thread?.title || "DS Bot"}] triggerId=${item.triggerId}`;
+	return `- [${item.thread?.title ?? item.threadId}] triggerId=${item.triggerId} threadId=${item.threadId}`;
+}
 function rememberBounded(set, id) {
 	if (!id || set.has(id)) return;
 	while (set.size >= MAX_TRACKED_EXPLICIT_TRIGGERS) {
@@ -9695,11 +9854,11 @@ const inbox = defineService({
 		if (mailbox.role === "main") {
 			const explicitChat = mailbox.messages.filter((msg) => msg.status === "pending" && msg.kind === "trigger" && msg.thread?.kind === "chat" && Boolean(msg.trigger?.mentioned) && Boolean(msg.triggerId));
 			const passiveChat = mailbox.messages.filter((msg) => msg.status === "pending" && msg.kind === "trigger" && msg.thread?.kind === "chat" && !msg.trigger?.mentioned && Boolean(msg.triggerId));
-			if (explicitChat.length > 0) textParts.push(`优先待回点名/私聊（共 ${explicitChat.length} 条）：`, ...explicitChat.map((item) => `- [${item.thread?.title ?? item.threadId}] triggerId=${item.triggerId} threadId=${item.threadId}`));
+			if (explicitChat.length > 0) textParts.push(`优先待回点名/私聊（共 ${explicitChat.length} 条）：`, ...explicitChat.map(chatNotice));
 			if (passiveChat.length > 0) {
 				const highlighted = passiveChat.slice(0, MAX_HIGHLIGHTED_PASSIVE_PROPOSALS);
 				const overflowHint = passiveChat.length > highlighted.length ? `，仅列出前 ${highlighted.length} 条` : "";
-				textParts.push(`待审群聊旁听提案（共 ${passiveChat.length} 条${overflowHint}）：`, ...highlighted.map((item) => `- [${item.thread?.title ?? item.threadId}] triggerId=${item.triggerId} threadId=${item.threadId}`));
+				textParts.push(`待审群聊旁听提案（共 ${passiveChat.length} 条${overflowHint}）：`, ...highlighted.map(chatNotice));
 			}
 		}
 		const text = textParts.join("\n");
@@ -10945,7 +11104,7 @@ const devops = defineService({
 	save(kind, patch) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.saveConfig(kind, patch));
 		return channel.serialize(() => save(kind, patch)).then(async (view) => {
-			const { shell } = await import("./shell-Cx1lzJON.js");
+			const { shell } = await import("./shell-l4DhH1tX.js");
 			await shell.refresh();
 			return view;
 		});
@@ -10953,7 +11112,7 @@ const devops = defineService({
 	removeCredentials(kind) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.removeCredentials(kind));
 		return channel.serialize(() => removeCredentials(kind)).then(async (view) => {
-			const { shell } = await import("./shell-Cx1lzJON.js");
+			const { shell } = await import("./shell-l4DhH1tX.js");
 			await shell.refresh();
 			return view;
 		});
@@ -14292,8 +14451,18 @@ function parseGrant(raw) {
 		return;
 	}
 }
+async function matchesGrant(channelId, target, value) {
+	if (channelId !== "ds-bot" || typeof target === "string" || !target.threadId?.startsWith("ds-bot:group:") || !target.projectId) return true;
+	const grant = parseGrant(value);
+	if (!grant || grant.triggerId !== target.triggerId || grant.threadId !== target.threadId) return false;
+	const approval = await lookupTicketApproval(grant.askId, channelId);
+	return approval?.status === "approved" && approval.projectId === target.projectId && approval.triggerId === grant.triggerId && approval.threadId === grant.threadId;
+}
 async function hasTicketApprovalGrant(channelId, target) {
-	for (const key of grantCandidateKeys(target)) if (await db.sourceState.find(channelId, key)) return true;
+	for (const key of grantCandidateKeys(target)) {
+		const row = await db.sourceState.find(channelId, key);
+		if (row && await matchesGrant(channelId, target, row.value)) return true;
+	}
 	return false;
 }
 async function consumeTicketApprovalGrant(channelId, target) {
@@ -14301,13 +14470,17 @@ async function consumeTicketApprovalGrant(channelId, target) {
 	let consumed = false;
 	for (const key of keys) {
 		const row = await db.sourceState.find(channelId, key);
-		if (!row) continue;
+		if (!row || !await matchesGrant(channelId, target, row.value)) continue;
 		consumed = true;
 		const grant = parseGrant(row.value);
 		await db.sourceState.remove(channelId, key);
-		if (grant) {
-			await db.sourceState.remove(channelId, `${GRANT_KEY_PREFIX}${grant.triggerId}`);
-			await db.sourceState.remove(channelId, `${GRANT_KEY_PREFIX}${grant.threadId}`);
+		if (!grant) continue;
+		for (const alias of grantCandidateKeys(grant)) {
+			if (alias === key) continue;
+			if (channelId === "ds-bot" && grant.threadId.startsWith("ds-bot:group:")) {
+				if ((await db.sourceState.find(channelId, alias))?.value !== row.value) continue;
+			}
+			await db.sourceState.remove(channelId, alias);
 		}
 	}
 	return consumed;
@@ -14473,6 +14646,7 @@ function parseArchiveArray(raw) {
 				...obj.scope === "group" || obj.scope === "direct" ? { scope: obj.scope } : {},
 				...typeof obj.mentionedBot === "boolean" ? { mentionedBot: obj.mentionedBot } : {},
 				...typeof obj.triggerId === "string" && obj.triggerId ? { triggerId: obj.triggerId } : {},
+				...typeof obj.threadId === "string" && obj.threadId ? { threadId: obj.threadId } : {},
 				...obj.kind === "notice" || obj.kind === "ask" || obj.kind === "approval" ? { kind: obj.kind } : {},
 				text: typeof obj.text === "string" ? obj.text : "",
 				createdAt: obj.createdAt,
@@ -15517,6 +15691,114 @@ function createDshLlmObserverEvaluator(resolveModel) {
 		};
 	};
 }
+// src/channel/_shared/question.ts
+const questionParameters = {
+	question: {
+		type: "string",
+		required: true,
+		description: "用一句话提问，选项放在 options，不在问题中编号。"
+	},
+	options: {
+		type: "array",
+		description: "涉及范围、验收或取舍时给出 2–4 个选项，推荐项的标签加 (Recommended)。开放问题省略。",
+		items: {
+			type: "object",
+			additionalProperties: false,
+			properties: {
+				label: {
+					type: "string",
+					required: true,
+					description: "简短、互不重复的选项名称。"
+				},
+				description: {
+					type: "string",
+					description: "一句话说明取舍。"
+				}
+			}
+		}
+	},
+	detail: {
+		type: "string",
+		description: "问题的补充背景。"
+	},
+	multiSelect: {
+		type: "boolean",
+		description: "允许多选，默认单选。"
+	},
+	allowCustom: {
+		type: "boolean",
+		description: "允许在选项之外自行填写答案。"
+	}
+};
+function formatQuestion({ question, detail, options, multiSelect, allowCustom }) {
+	const lines = [question, detail];
+	if (options?.length) {
+		lines.push(`${multiSelect ? "可多选" : "单选"}${allowCustom ? "，也可自填" : ""}：`);
+		for (const [index, { label, description }] of options.entries()) lines.push(`${index + 1}. ${label}${description ? `：${description}` : ""}`);
+	}
+	return lines.filter(Boolean).join("\n");
+}
+// src/channel/chat/question.ts
+const prefix = "ask_question:";
+async function enqueueQuestion(target, { question, detail, options, multiSelect, allowCustom }) {
+	const prompt = {
+		question,
+		detail,
+		options,
+		multiSelect,
+		allowCustom
+	};
+	const message = formatQuestion(prompt);
+	return db.transaction().execute(async (trx) => {
+		const inbox = new Inbox(trx);
+		const group = target.threadId?.startsWith("ds-bot:group:");
+		const existing = (await inbox.listPendingAsk()).find((row) => row.origin === "main" && row.message === message && row.triggerId === target.triggerId && (!group || row.projectId === target.projectId));
+		if (existing) return existing;
+		const row = await inbox.enqueueAsk({
+			...target,
+			type: "user",
+			origin: "main",
+			message
+		});
+		if (options?.length && target.threadId?.startsWith("ds-bot:") && !group) await new SourceState(trx).set("ds-bot", `${prefix}${row.id}`, JSON.stringify(prompt), row.createdAt);
+		return row;
+	});
+}
+function isQuestion(value) {
+	return validateArgs(questionParameters, value).length === 0;
+}
+async function loadQuestion(askId) {
+	const row = await db.sourceState.find("ds-bot", `${prefix}${askId}`);
+	if (!row) return;
+	try {
+		const value = JSON.parse(row.value);
+		if (isQuestion(value)) return value;
+	} catch {
+		return;
+	}
+}
+// src/channel/ds-bot/room.ts
+function meshProjectScope(projects, directories, override) {
+	const matches = projects.filter((project) => project.enabled && (override ? project.id === override : isAbsolute(project.directory) && directories.some((dir) => isAbsolute(dir) && relative(dir, project.directory) === "")));
+	return {
+		projectSource: override ? "override" : directories.length ? "workspace" : "none",
+		projects: matches.map(({ id, name }) => ({
+			id,
+			name
+		})),
+		...matches.length === 1 && { defaultProjectId: matches[0].id }
+	};
+}
+async function meshRoomContext(chatId, defaultProjectId) {
+	const projects = await db.project.listAll();
+	const room = readMeshRoom(chatId);
+	if (!room) return;
+	const { directories, ...facts } = room;
+	return {
+		...facts,
+		...meshProjectScope(projects, directories, defaultProjectId)
+	};
+}
 // src/channel/chat/adapter.ts
 const FIFO_LIMIT = 256;
 const OWN_MESSAGES_STATE_KEY = "own_messages";
@@ -15749,7 +16031,8 @@ function createChatChannel(driver, deps) {
 	async function tryResolveAnswerOrApproval(message, threadId, quotedRef, effectiveMentioned, config, canDispatch) {
 		const text = (message.replyText ?? message.text).trim();
 		if (!text || message.mentionedOthers) return null;
-		const parsed = parseApprovalTextReply(text);
+		if (message.nativeAnswer && (driver.id !== "ds-bot" || message.scope !== "direct" || !canDispatch || !message.replyToMessageId?.startsWith(`question:${message.chatId}:`) || quotedRef?.kind !== "ask")) return null;
+		const parsed = message.nativeAnswer ? void 0 : parseApprovalTextReply(text);
 		if (!effectiveMentioned && !parsed?.isExplicitAnswerCommand) return null;
 		if (quotedRef && (quotedRef.threadId !== threadId || parsed?.askId && parsed.askId !== quotedRef.askId)) return {
 			action: "ignored",
@@ -15763,6 +16046,9 @@ function createChatChannel(driver, deps) {
 			const pending = (await db.inbox.listPendingAsk()).filter((ask) => ask.threadId === threadId);
 			const reply = resolveQuestionReply(answer, pending);
 			if (!reply) return null;
+			if (driver.id === "ds-bot" && message.scope === "direct" && message.chatId.startsWith("dm:") && reply.answer === answer) {
+				if ((await courier.state(driver.id, defaultThreadRef(message).refId, `receipt:${reply.ask.id}`))?.remoteId.startsWith("question:") || reply.ask.deliveryError === "publishing") return null;
+			}
 			askId = reply.ask.id;
 			answer = reply.answer;
 		}
@@ -15775,6 +16061,7 @@ function createChatChannel(driver, deps) {
 		};
 		const approval = await lookupTicketApproval(askId, driver.id);
 		if (approval) {
+			if (message.nativeAnswer) return null;
 			const decision = !/[\r\n]/.test(answer) && parseApprovalTextReply(answer)?.decision;
 			if (!decision || approval.threadId !== threadId) return null;
 			const decided = await decideTicketApproval({
@@ -15811,7 +16098,7 @@ function createChatChannel(driver, deps) {
 			action: "answered",
 			askId,
 			threadId,
-			...driver.id === "ds-bot" && message.scope === "direct" && ask.triggerId ? { triggerId: ask.triggerId } : {}
+			...driver.id === "ds-bot" && ask.triggerId ? { triggerId: ask.triggerId } : {}
 		};
 	}
 	async function resolveEffectiveProjectId(existingProjectId, defaultProjectId) {
@@ -15863,10 +16150,20 @@ function createChatChannel(driver, deps) {
 			if (priorTrigger && priorTrigger.channelId === driver.id && priorTrigger.mentioned === 0 && priorTrigger.ref === "passive_batch") await db.inbox.markDone(prior.id, doneAt);
 		}
 	}
-	async function dispatchTriggerToInbox(thread, triggerId, body, createdAt, mentioned, isPassiveBatch, chatId) {
+	async function chatTriggerId(threadId, kind, messageId) {
+		const legacy = `${threadId}:${kind}:${messageId}`;
+		if (driver.id !== "ds-bot" || await db.trigger.exists(legacy)) return legacy;
+		return `ds-bot:${createHash("sha256").update(JSON.stringify([
+			threadId,
+			kind,
+			messageId
+		])).digest("base64url").slice(0, 16)}`;
+	}
+	async function dispatchTriggerToInbox(thread, triggerId, body, createdAt, mentioned, isPassiveBatch, chatId, defaultProjectId) {
 		if (!isPassiveBatch && thread.triage === "ignored" && !mentioned) return;
 		const inboxId = `${triggerId}:inbox:main`;
 		if (isPassiveBatch) await coalesceUnreadPassiveMainInbox(thread.id, chatId ?? "", inboxId, createdAt);
+		const projectId = driver.id === "ds-bot" && chatId?.startsWith("room:") ? (await meshRoomContext(chatId, defaultProjectId))?.defaultProjectId ?? null : thread.projectId;
 		await db.inbox.enqueue({
 			id: inboxId,
 			type: "main",
@@ -15874,7 +16171,7 @@ function createChatChannel(driver, deps) {
 			kind: "trigger",
 			message: body,
 			title: thread.title,
-			projectId: thread.projectId,
+			projectId,
 			ticketId: null,
 			triggerId,
 			threadId: thread.id
@@ -15903,7 +16200,7 @@ function createChatChannel(driver, deps) {
 			updatedAt: createdAt,
 			projectId
 		});
-		const triggerId = `${thread.id}:batch:${lastMsg.messageId}`;
+		const triggerId = await chatTriggerId(thread.id, "batch", lastMsg.messageId);
 		const bodyText = decision ? formatObserverProposalCard(state, decision) : formatPassiveBatchText(state);
 		await db.trigger.ingest({
 			id: triggerId,
@@ -15929,7 +16226,7 @@ function createChatChannel(driver, deps) {
 			...decision ? { observerDecision: decision } : {}
 		};
 		await courier.record(driver.id, "trigger_meta", triggerId, meta);
-		await dispatchTriggerToInbox(thread, triggerId, bodyText, createdAt, false, true, state.chatId);
+		await dispatchTriggerToInbox(thread, triggerId, bodyText, createdAt, false, true, state.chatId, policy.defaultProjectId);
 		return {
 			triggerId,
 			threadId: thread.id
@@ -16770,6 +17067,11 @@ function createChatChannel(driver, deps) {
 			}
 			return answered;
 		}
+		if (message.nativeAnswer) return {
+			action: "ignored",
+			reason: "unmatched_answer",
+			threadId
+		};
 		if (effectiveMentioned) {
 			const groupPolicy = message.scope === "group" ? resolveGroupPolicy(config, message.chatId) : void 0;
 			if (!(isPrivateOnly ? true : message.scope === "direct" ? config.directEnabled : groupPolicy.directEnabled)) return {
@@ -16785,7 +17087,7 @@ function createChatChannel(driver, deps) {
 				threadId
 			};
 			const createdAt = normalizeIsoTimestamp(message.createdAt);
-			const directTriggerId = `${threadId}:msg:${message.messageId}`;
+			const directTriggerId = await chatTriggerId(threadId, "msg", message.messageId);
 			await recordChatArchiveMessage(driver.id, message.chatId, {
 				messageId: message.messageId,
 				senderId: message.senderId,
@@ -16793,6 +17095,7 @@ function createChatChannel(driver, deps) {
 				scope: message.scope,
 				mentionedBot: effectiveMentioned,
 				triggerId: directTriggerId,
+				...driver.id === "ds-bot" ? { threadId } : {},
 				text: message.text,
 				createdAt,
 				...message.replyToMessageId ? { replyToMessageId: message.replyToMessageId } : {},
@@ -16841,7 +17144,7 @@ function createChatChannel(driver, deps) {
 				updatedAt: createdAt,
 				projectId
 			});
-			const triggerId = `${thread.id}:msg:${message.messageId}`;
+			const triggerId = thread.id === threadId ? directTriggerId : await chatTriggerId(thread.id, "msg", message.messageId);
 			await db.trigger.ingest({
 				id: triggerId,
 				channelId: driver.id,
@@ -16866,7 +17169,7 @@ function createChatChannel(driver, deps) {
 				senderRole: access.role
 			};
 			await courier.record(driver.id, "trigger_meta", triggerId, meta);
-			await dispatchTriggerToInbox(thread, triggerId, fullText, createdAt, effectiveMentioned, false, message.chatId);
+			await dispatchTriggerToInbox(thread, triggerId, fullText, createdAt, effectiveMentioned, false, message.chatId, groupPolicy?.defaultProjectId);
 			return {
 				action: "triggered",
 				triggerId,
@@ -17142,12 +17445,32 @@ function createChatChannel(driver, deps) {
 					rawMessage: current.message,
 					...replyToMessageId ? { replyToMessageId } : {},
 					...rootId ? { rootId } : {},
-					...approval ? { approval } : {}
+					...approval ? { approval } : {},
+					...driver.id === "ds-bot" && scope === "direct" && outboundKind === "ask" ? { question: await loadQuestion(current.id) } : {}
 				};
 				await db.inbox.recordDeliveryFailure(current.id, "publishing", now());
 				posting = true;
 				const sent = activeHandle?.send ? await activeHandle.send(request, signal) : await driver.send(request, credentials, signal);
 				const remoteIds = [sent.remoteId, ...sent.remoteIdAliases ?? []].filter(Boolean);
+				const nativeQuestion = driver.id === "ds-bot" && sent.remoteId?.startsWith("question:");
+				const rememberAsk = async () => {
+					if (current.kind !== "ask" || !sent.remoteId) return;
+					const askRef = {
+						askId: current.id,
+						kind: outboundKind === "approval" ? "approval" : "ask",
+						threadId: thread.id,
+						triggerId: trigger.id,
+						createdAt: now()
+					};
+					for (const id of remoteIds) await db.sourceState.set(driver.id, `${ASK_MSG_PREFIX}${id}`, JSON.stringify(askRef), now());
+					if (driver.id === "ds-bot" && !nativeQuestion) {
+						const key = `${ASK_MSG_PREFIX}${dsBotQuoteKey(chatId, text)}`;
+						const previous = await db.sourceState.find(driver.id, key);
+						await db.sourceState.set(driver.id, key, previous ? "{}" : JSON.stringify(askRef), now());
+					}
+					if (approval) await attachApprovalRemoteMessage(driver.id, current.id, sent.remoteId);
+				};
+				if (nativeQuestion) await rememberAsk();
 				for (const id of remoteIds) await ownMessageIds.add(id);
 				const sentAt = now();
 				const botName = statusState.botName || driver.name;
@@ -17159,6 +17482,7 @@ function createChatChannel(driver, deps) {
 					scope,
 					kind: outboundKind,
 					triggerId: trigger.id,
+					...driver.id === "ds-bot" ? { threadId: thread.id } : {},
 					text: current.message,
 					createdAt: sentAt,
 					...replyToMessageId ? { replyToMessageId } : {},
@@ -17173,22 +17497,7 @@ function createChatChannel(driver, deps) {
 					lastMessagePreview: current.message,
 					lastSenderName: botName
 				});
-				if (current.kind === "ask" && sent.remoteId) {
-					const askRef = {
-						askId: current.id,
-						kind: outboundKind === "approval" ? "approval" : "ask",
-						threadId: thread.id,
-						triggerId: trigger.id,
-						createdAt: now()
-					};
-					for (const id of remoteIds) await db.sourceState.set(driver.id, `${ASK_MSG_PREFIX}${id}`, JSON.stringify(askRef), now());
-					if (driver.id === "ds-bot") {
-						const key = `${ASK_MSG_PREFIX}${dsBotQuoteKey(chatId, text)}`;
-						const previous = await db.sourceState.find(driver.id, key);
-						await db.sourceState.set(driver.id, key, previous ? "{}" : JSON.stringify(askRef), now());
-					}
-					if (approval) await attachApprovalRemoteMessage(driver.id, current.id, sent.remoteId);
-				}
+				if (!nativeQuestion) await rememberAsk();
 				const savedReceipt = {
 					remoteId: sent.remoteId,
 					url: sent.url ?? thread.url,
@@ -17461,4 +17770,4 @@ function createChatChannel(driver, deps) {
 		}
 	};
 }
-export { addressedToBot as A, cursorAt as B, latestTriggerStrength as C, channel as D, courier as E, defineService as F, number as G, escapeRegex$1 as H, singlet as I, timestamp as J, record as K, db as L, ticketAuthorizationRequired as M, roleModel as N, chat as O, setting as P, DSH_PLUGIN_HOME as R, isConfiguredAdministrator as S, resolveChatTriggerAuthority as T, identity as U, digest as V, now as W, ChannelError as Y, devops as _, resolveEffectiveTicketPolicy as a, session as b, extractChatScopeAndId as c, recordThread as d, worker as f, worktree as g, project as h, registerTicketApproval as i, ticketAllowed as j, registerDsBot as k, bindThreads as l, server as m, hasTicketApprovalGrant as n, isChatChannelId as o, archive as p, text as q, normalizeAndValidateTicketApproval as r, listChatChannelIds as s, consumeTicketApprovalGrant as t, closeThread as u, shell as v, registerMissingThreads as w, inbox as x, channelProxyEnvironment as y, array as z };
+export { text as $, courier as A, defineService as B, channelProxyEnvironment as C, latestTriggerStrength as D, isConfiguredAdministrator as E, addressedToBot as F, array as G, db as H, ticketAllowed as I, escapeRegex$1 as J, cursorAt as K, ticketAuthorizationRequired as L, chat as M, registerDsBot as N, registerMissingThreads as O, parseDsBotChatId as P, record$1 as Q, roleModel as R, shell as S, inbox as T, DS_BOT_TICKET_RECEIPT_PREFIX as U, singlet as V, DSH_PLUGIN_HOME as W, now as X, identity as Y, number as Z, archive as _, hasTicketApprovalGrant as a, worktree as b, resolveEffectiveTicketPolicy as c, extractChatScopeAndId as d, timestamp as et, resolveGroupPolicy as f, worker as g, recordThread as h, consumeTicketApprovalGrant as i, channel as j, resolveChatTriggerAuthority as k, isChatChannelId as l, closeThread as m, enqueueQuestion as n, normalizeAndValidateTicketApproval as o, bindThreads as p, digest as q, questionParameters as r, registerTicketApproval as s, meshRoomContext as t, ChannelError as tt, listChatChannelIds as u, server as v, session as w, devops as x, project as y, setting as z };

@@ -44,6 +44,7 @@ export interface ArchivedChatMessage {
   scope?: ChatScope
   mentionedBot?: boolean
   triggerId?: string
+  threadId?: string
   kind?: 'notice' | 'ask' | 'approval'
   text: string
   createdAt: string
@@ -108,6 +109,7 @@ function parseArchiveArray(raw: string): ArchivedChatMessage[] {
         ...(obj.scope === 'group' || obj.scope === 'direct' ? { scope: obj.scope } : {}),
         ...(typeof obj.mentionedBot === 'boolean' ? { mentionedBot: obj.mentionedBot } : {}),
         ...(typeof obj.triggerId === 'string' && obj.triggerId ? { triggerId: obj.triggerId } : {}),
+        ...(typeof obj.threadId === 'string' && obj.threadId ? { threadId: obj.threadId } : {}),
         ...(obj.kind === 'notice' || obj.kind === 'ask' || obj.kind === 'approval' ? { kind: obj.kind } : {}),
         text: typeof obj.text === 'string' ? obj.text : '',
         createdAt: obj.createdAt,
