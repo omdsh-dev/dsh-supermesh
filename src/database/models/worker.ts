@@ -7,31 +7,45 @@ import { PROJECT_CHECKOUT } from '@/utils/branch'
 
 const missingWorkingDirectory = 'cannot get property "workingDirectory" without inject'
 
-// 旧版恢复异常会同时写 idle、failed 和同一时间戳；派工失败则写 queued。
-function failedRestores(db: Kysely<DB>) {
+function idleExecutions(db: Kysely<DB>) {
   return db.selectFrom('worker')
     .innerJoin('ticket', 'ticket.id', 'worker.ticketId')
     .innerJoin('project', 'project.id', 'ticket.projectId')
     .selectAll('worker')
-    .where('ticket.prepareError', '=', missingWorkingDirectory)
     .where('ticket.status', '=', 'idle')
     .where('ticket.endedAt', 'is', null)
     .where('ticket.paused', '=', 0)
     .where(eb => eb.or([eb('ticket.prState', 'is', null), eb('ticket.prState', 'not in', ['merged', 'closed'])]))
     .where('project.enabled', '=', 1)
     .where('worker.status', '=', 'ended')
-    .where('worker.endedReason', '=', 'failed')
-    .whereRef('worker.endedAt', '=', 'ticket.updatedAt')
     .whereRef('worker.startedAt', '<=', 'worker.endedAt')
-    .where('worker.worktree', 'is not', null)
-    .where('worker.branch', '!=', PROJECT_CHECKOUT)
     .where(eb => eb.or([eb('worker.reportState', 'is', null), eb('worker.reportState', '=', 'progress')]))
     .where('worker.id', '=', eb => eb.selectFrom('worker as latest').select('latest.id').whereRef('latest.ticketId', '=', 'ticket.id').orderBy('latest.createdAt', 'desc').orderBy('latest.id', 'desc').limit(1))
     .where(eb => eb.not(eb.exists(eb.selectFrom('worker as active').select('active.id')
       .where('active.status', '!=', 'ended')
       .where(inner => inner.or([inner('active.ticketId', '=', inner.ref('ticket.id')), inner('active.worktree', '=', inner.ref('worker.worktree'))])))))
+}
+
+// 旧版恢复异常会同时写 idle、failed 和同一时间戳；派工失败则写 queued。
+function failedRestores(db: Kysely<DB>) {
+  return idleExecutions(db)
+    .where('ticket.prepareError', '=', missingWorkingDirectory)
+    .where('worker.endedReason', '=', 'failed')
+    .whereRef('worker.endedAt', '=', 'ticket.updatedAt')
+    .where('worker.worktree', 'is not', null)
+    .where('worker.branch', '!=', PROJECT_CHECKOUT)
     .where(eb => eb.not(eb.exists(eb.selectFrom('inbox').select('inbox.id')
       .whereRef('inbox.workerId', '=', 'worker.id').where('inbox.kind', '=', 'ask').where('inbox.status', 'in', ['pending', 'stalled']))))
+}
+
+function directExecution(db: Kysely<DB>, id: string) {
+  return idleExecutions(db)
+    .where('worker.id', '=', id)
+    .where('worker.endedReason', '=', 'completed')
+    .where('ticket.prepareError', 'is', null)
+    .where(eb => eb.not(eb.exists(eb.selectFrom('ticket_link').innerJoin('ticket as upstream', 'upstream.id', 'ticket_link.relatedId')
+      .select('upstream.id').whereRef('ticket_link.ticketId', '=', 'ticket.id').where('ticket_link.kind', '=', 'depends')
+      .where('upstream.status', 'not in', ['done', 'completed', 'cancelled']))))
 }
 
 export class Worker extends Model<DB, 'worker'> {
@@ -59,6 +73,10 @@ export class Worker extends Model<DB, 'worker'> {
 
   async listFailedRestores() {
     return failedRestores(this.db).execute()
+  }
+
+  async findDirectExecution(id: string) {
+    return directExecution(this.db, id).executeTakeFirst()
   }
 
   async claimFailedRestore(previous: Selectable<DB['worker']>, projectId: string): Promise<boolean> {
@@ -110,11 +128,22 @@ export class Worker extends Model<DB, 'worker'> {
    * 已结束但会话还在：把记录拉回 running，让续发的一轮有人收尾。
    * 票还在等答案或 review 意见时同样回到 running；票已终态就不再拉起。
    */
-  async resume(id: string, at: string): Promise<boolean> {
+  async resume(id: string, at: string, direct?: { current: Selectable<DB['worker']>, project: Selectable<DB['project']> }): Promise<boolean> {
     return this.db.transaction().execute(async (trx) => {
-      const worker = await trx.selectFrom('worker').selectAll().where('id', '=', id).executeTakeFirst()
+      const worker = direct
+        ? await directExecution(trx, id)
+            .where('project.id', '=', direct.project.id)
+            .where('project.workspaceId', '=', direct.project.workspaceId)
+            .where('project.directory', '=', direct.project.directory)
+            .executeTakeFirst()
+        : await new Worker(trx).findById(id)
       if (!worker || worker.status !== 'ended')
         return false
+      if (direct) {
+        const { current } = direct
+        if (worker.ticketId !== current.ticketId || worker.endedAt !== current.endedAt || worker.branch !== current.branch || worker.worktree !== current.worktree)
+          return false
+      }
       const ticket = await trx.selectFrom('ticket').selectAll().where('id', '=', worker.ticketId).executeTakeFirst()
       if (worker.branch === PROJECT_CHECKOUT && ticket && await new Worker(trx).projectCheckoutBusy(ticket.projectId, id))
         throw new Error('项目目录已有 Worker 在执行，请稍后再试')

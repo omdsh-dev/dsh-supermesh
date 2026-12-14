@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Selectable } from 'kysely'
 import type { DB } from '@/database/types'
@@ -134,6 +135,27 @@ export const worker = defineService({
       while (singlet.keys().some(key => key.startsWith('worker:')) || eventQueues.size)
         await Promise.allSettled([singlet.drain(), ...[...eventQueues.values()]])
     }
+  },
+  async resumeOnInput(agent: Agent, signal: AbortSignal): Promise<void> {
+    const id = agent.session.id
+    await eventQueues.get(id)
+    const current = await db.worker.findDirectExecution(id)
+    if (!current)
+      return
+    const identity = await session.resolve(id)
+    if (identity?.role !== 'worker' || identity.workerId !== id || identity.ticketId !== current.ticketId || !identity.projectId)
+      return
+    const project = await db.project.findById(identity.projectId)
+    if (!project?.enabled || !(await session.workerWorkspace(project)).sessionIds.includes(id))
+      return
+    const ctx = getServerContext<Context>(server)
+    if (current.worktree && current.branch)
+      await worktree.verify(project.directory, current.worktree, current.branch)
+    else if (current.branch !== PROJECT_CHECKOUT || current.worktree)
+      return
+    if (stopped || signal.aborted || session.isArchived(id) || ctx.agents.get(id) !== agent || ctx.workingDirectory.get(agent.session) !== (current.worktree ?? project.directory))
+      return
+    await db.worker.resume(id, new Date().toISOString(), { current, project })
   },
   reconcile: singlet('worker:slots', async () => {
     const settings = await setting.load()

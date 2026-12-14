@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { packageRoot } from '@/utils/package-root'
 import { defineService } from '@/utils/service'
@@ -17,7 +17,7 @@ export const skill = defineService({
     return [join(packageRoot(), 'assets', directory)].filter(path => existsSync(path))
   },
   async install(ctx: Context): Promise<() => void> {
-    const roots = skill.roots()
+    const roots = skill.roots().map(root => join(root, 'supermesh'))
     if (!roots.length)
       return () => undefined
     const fiber = ctx.plugin(await import('@deepseek-ai/dsh-skill-filesystem'), {
@@ -26,7 +26,34 @@ export const skill = defineService({
       customSkillDirs: roots,
     })
     await fiber.await()
-    return () => void fiber.dispose()
+    return () => fiber.dispose()
+  },
+  async installChannels(ctx: Context, authorized: () => Promise<boolean>): Promise<() => void> {
+    const roots = skill.roots().flatMap(root => readdirSync(root, { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && entry.name.startsWith('supermesh-channel-'))
+      .map(entry => join(root, entry.name)))
+    const { FileSystemSkillProvider } = await import('@deepseek-ai/dsh-skill-filesystem')
+    const fiber = ctx.plugin({
+      name: 'supermesh-channel-skills',
+      inject: ['skills'],
+      apply(scope: Context) {
+        scope.skills.registerProvider((control) => {
+          const files = new FileSystemSkillProvider(scope, control, {
+            providerName: 'supermesh-channels',
+            includeDefaultRoots: false,
+            customSkillDirs: roots,
+            watch: false,
+          })
+          return {
+            name: files.name,
+            list: async options => await authorized() ? files.list(options) : [],
+            get: async (candidate, options) => await authorized() ? files.get(candidate, options) : undefined,
+          }
+        })
+      },
+    })
+    await fiber.await()
+    return () => fiber.dispose()
   },
   async installRole(ctx: Context, role: SkillRole): Promise<() => void> {
     const roots = skill.roots(role)
@@ -38,6 +65,6 @@ export const skill = defineService({
       customSkillDirs: roots,
     })
     await fiber.await()
-    return () => void fiber.dispose()
+    return () => fiber.dispose()
   },
 })

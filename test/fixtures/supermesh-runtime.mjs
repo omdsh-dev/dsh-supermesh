@@ -47,6 +47,7 @@ const { worker: workers } = await import('@/service/worker.ts')
 const { worktree } = await import('@/service/worktree.ts')
 const git = promisify(execFile)
 const roles = ['orchestrator', 'manager', 'supervisor']
+const channels = ['github', 'gitlab', 'feishu', 'qq', 'wechat', 'ds-bot'].map(name => `supermesh-channel-${name}`)
 const pluginHome = join(process.env.DSH_HOME, '.supermesh')
 const agentDirectory = join(pluginHome, 'workspace')
 const now = new Date().toISOString()
@@ -56,6 +57,7 @@ const dialect = process.platform === 'win32' ? 'pwsh' : 'bash'
 // 免得沙箱策略等新服务改变它们正在验证的行为。
 const worktreeCases = new Set([
   'pluginStartup',
+  'workerSkillAccess',
   'workerDispatchWorktree',
   'workerCheckoutMode',
   'workerDispatchFailure',
@@ -70,6 +72,8 @@ const worktreeCases = new Set([
   'worktreeTransientLockRetry',
   'worktreeSerializeAndFailureDetails',
   'workerHumanContaminatedSession',
+  'workerDirectInput',
+  'workerDirectGuards',
   'workerRotationReusesWorktree',
   'workerRotationRestoresWorktree',
   'workerWorkspaceMissing',
@@ -78,7 +82,7 @@ const worktreeCases = new Set([
 const skillCases = new Set(['roleSkills', 'pluginStartup'])
 let runtime
 
-async function start({ pluginStartup = caseName === 'pluginStartup', hold = false, legacyInjection = false } = {}) {
+async function start({ pluginStartup = caseName === 'pluginStartup' || caseName === 'workerSkillAccess', hold = false, legacyInjection = false, resumeBeforePlugin } = {}) {
   const ctx = new Context()
   const loader = new Loader(ctx, { baseUrl: pathToFileURL(`${process.env.DSH_INSTALL_DIR}/`).href })
   const webServer = new WebServer(ctx, { host: '127.0.0.1', port: 0 })
@@ -97,8 +101,12 @@ async function start({ pluginStartup = caseName === 'pluginStartup', hold = fals
     }
   }
   ctx.on('agent/pre-step', async ({ agent, messages, signal }, next) => {
-    if (['workerCrashOnRecovery', 'workerRepeatedCrash'].includes(caseName)) {
+    if (['pluginStartup', 'workerSkillAccess', 'workerCrashOnRecovery', 'workerRepeatedCrash', 'workerDirectInput', 'workerDirectGuards'].includes(caseName)) {
       const step = await next()
+      if (caseName === 'workerDirectGuards' && messages.some(message => message.source.rpcId === 'client-archived')) {
+        assert.equal(step.kind, 'reject')
+        return step
+      }
       assert.equal(step.kind, 'enter')
       messages = step.messages
     }
@@ -178,8 +186,13 @@ async function start({ pluginStartup = caseName === 'pluginStartup', hold = fals
     }
     const { default: AgentPreset } = await import('@deepseek-ai/dsh-agent-preset')
     if (pluginStartup) {
-      await ctx.plugin(AgentPreset, { id: 'standard', plugins: [] }).await()
+      const plugins = ['pluginStartup', 'workerSkillAccess'].includes(caseName) ? [{ id: 'tool-skill', name: '@deepseek-ai/dsh-tool-skill' }] : []
+      await ctx.plugin(AgentPreset, { id: 'standard', plugins }).await()
       await loader.await()
+      if (resumeBeforePlugin) {
+        const resumed = await ctx.sessionController.resolveAgent(SessionId(resumeBeforePlugin))
+        assert.ok('agent' in resumed)
+      }
       const wake = hold ? holdPreStep() : null
       const entry = await import('@/index.ts')
       const plugin = ctx.plugin(legacyInjection ? { apply: entry.apply, inject: entry.inject.filter(name => name !== 'workingDirectory') } : entry)
@@ -1729,6 +1742,133 @@ const cases = {
     assert.equal(texts.filter(text => text.includes(`${ticketId}: 执行这张票`)).length, 1, 'send must not re-dispatch the worker prompt')
     assert.equal(texts.filter(text => text.includes('执行配置：')).length, 1, 'send must not paste the full dispatch prompt again')
   },
+  async workerDirectInput() {
+    const p = await project('direct-input')
+    await initRepository(p.directory)
+    await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', false, {}, null)
+    const ticketId = 'direct-input-ticket'
+    await session.create('manager', { projectId: p.id })
+    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: ticketId, status: 'queued', createdAt: now, updatedAt: now })
+    const { id } = await db.worker.queue(ticketId, p.id, 'dsh/direct-input')
+    await workers.reconcile()
+    await waitFor(async () => (await db.ticket.findById(ticketId)).status === 'idle')
+    await settle()
+    const original = await db.worker.findById(id)
+    assert.equal(original.endedReason, 'completed')
+    await db.ticket.setPullRequest(ticketId, 'https://github.com/example/direct-input/pull/1', 'open', 'failing')
+    const ids = workspaceIds()
+    await runtime.close()
+    runtime = await start()
+    const checkIds = watchWorkspaceIds(ids)
+    await workers.recover()
+    assert.equal(runtime.ctx.agents.get(SessionId(id)), undefined)
+    assert.equal((await db.worker.findById(id)).status, 'ended')
+    const request = { sessionId: SessionId(id), requestId: 'client-owner-direct', mode: 'queue', content: [{ type: 'text', text: '请在这个执行会话继续核实' }] }
+    const held = runtime.holdPreStep()
+    try {
+      await runtime.ctx.sessionController.prompt(request, AbortSignal.timeout(15000))
+      await waitFor(() => runtime.proposals.some(item => item.id === id))
+      const agent = runtime.ctx.agents.get(SessionId(id))
+      assert.ok(agent)
+      for (const [name, args] of [['report', { state: 'progress', summary: '已直接继续' }], ['ask', { question: '还需验证什么？' }]]) {
+        const outcome = await runtime.ctx.tools.execute({ agent, signal: AbortSignal.timeout(15000), calls: [{ type: 'tool-call', id: `direct-${name}`, name, arguments: JSON.stringify(args) }] })
+        assert.equal(outcome.results[0].result.isError, false, JSON.stringify(outcome.results[0].result))
+      }
+      const current = await db.worker.findById(id)
+      assert.equal(current.status, 'running')
+      assert.equal(current.endedReason, null)
+      assert.equal(current.endedAt, null)
+      assert.equal(current.report, '已直接继续')
+      assert.equal((await db.ticket.findById(ticketId)).status, 'running')
+      assert.equal((await db.ticket.findById(ticketId)).ciState, 'failing')
+      assert.equal((await db.inbox.listByTicket(ticketId)).filter(item => item.kind === 'ask' && item.workerId === id && item.status === 'pending').length, 1)
+      assert.equal(await checkWorkerLocation(p, original, ids), agent)
+      await runtime.ctx.sessionController.prompt(request, AbortSignal.timeout(15000))
+    }
+    finally {
+      held.release()
+    }
+    await settle()
+    await waitFor(async () => (await db.ticket.findById(ticketId)).status === 'idle')
+    assert.deepEqual((await db.worker.listByTicket(ticketId)).map(row => [row.id, row.status]), [[id, 'ended']])
+    assert.equal((await dispatchPrompts(id, ticketId)).length, 1)
+    assert.equal(runtime.proposals.filter(item => item.id === id).length, 1)
+    checkIds()
+  },
+  async workerDirectGuards() {
+    const p = await project('direct-guards')
+    await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', false, {}, null)
+    await session.create('manager', { projectId: p.id })
+    const checkIds = watchWorkspaceIds()
+    const create = async (ticketId) => {
+      await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: ticketId, status: 'queued', createdAt: now, updatedAt: now })
+      const { id } = await db.worker.queue(ticketId, p.id, '')
+      await session.create('worker', { sessionId: id, ticketId, projectId: p.id })
+      await db.worker.start(id, now)
+      await db.ticket.start(ticketId, now, now)
+      await session.send(id, ticketId, 'queue', `supermesh:worker:${id}:initial`)
+      await waitFor(async () => (await db.ticket.findById(ticketId)).status === 'idle')
+      return id
+    }
+    const id = await create('owner')
+    const other = await create('other')
+    await settle()
+    const check = async (label, allowed = false, requestId = `client-${label}`) => {
+      const held = runtime.holdPreStep()
+      try {
+        await runtime.ctx.sessionController.prompt({ sessionId: SessionId(id), requestId, mode: 'queue', content: [{ type: 'text', text: label }] }, AbortSignal.timeout(15000))
+        await waitFor(() => runtime.proposals.some(item => item.id === id && item.messages.some(message => message.source.rpcId === requestId)))
+        assert.equal((await db.worker.findById(id)).status, allowed ? 'running' : 'ended', label)
+        assert.equal((await db.worker.findById(other)).status, 'ended', label)
+        if (!allowed) {
+          const result = await runtime.ctx.tools.execute({ agent: runtime.ctx.agents.get(SessionId(id)), signal: AbortSignal.timeout(15000), calls: [{ type: 'tool-call', id: `denied-${label}`, name: 'report', arguments: JSON.stringify({ state: 'progress', summary: label }) }] })
+          assert.equal(result.results[0].result.isError, true, label)
+          assert.match(JSON.stringify(result.results[0].result), /Worker 已结束/)
+        }
+      }
+      finally {
+        held.release()
+      }
+      await settle()
+      await waitFor(async () => (await db.worker.findById(id)).status === 'ended')
+    }
+    for (const prefix of ['supermesh', 'api', 'im'])
+      await check(prefix, false, `${prefix}:internal`)
+    await db.ticket.setPaused('owner', true, now)
+    await check('paused')
+    await db.ticket.setPaused('owner', false, now)
+    await db.project.setEnabled(p.id, false, now)
+    await check('disabled')
+    await db.project.setEnabled(p.id, true, now)
+    await db.ticketLink.link('owner', 'other', 'depends', now)
+    await check('dependency')
+    await db.ticketLink.unlink('owner', 'other', 'depends')
+    for (const state of ['closed', 'merged']) {
+      await db.ticket.setPullRequest('owner', 'https://github.com/example/direct/pull/1', state, 'passing')
+      await check(state)
+    }
+    await db.ticket.setPullRequest('owner', null, null, null)
+    await check('owner-input', true)
+    await waitFor(async () => (await db.ticket.findById('owner')).status === 'idle')
+    const newer = await db.worker.queue('owner', p.id, '', true)
+    await db.worker.end(newer.id, 'completed', now)
+    await db.ticket.setOpenStatus('owner', 'idle', now)
+    await check('replaced')
+    await db.ticket.finish('other', 'cancelled', now, now)
+    await runtime.ctx.sessionController.prompt({ sessionId: SessionId(other), requestId: 'client-cancelled', mode: 'queue', content: [{ type: 'text', text: '取消后尝试' }] }, AbortSignal.timeout(15000))
+    await settle()
+    assert.equal((await db.ticket.findById('other')).status, 'cancelled')
+    assert.equal((await db.worker.findById(other)).status, 'ended')
+    const archived = await create('archived')
+    await runtime.ctx.workspaceRegistry.archiveSession(SessionId(archived), { stopActivity: true })
+    await runtime.ctx.sessionController.prompt({ sessionId: SessionId(archived), requestId: 'client-archived', mode: 'queue', content: [{ type: 'text', text: '已归档' }] }, AbortSignal.timeout(15000))
+    await settle()
+    const last = (await session.history(archived)).events.findLast(event => event.type === 'turn/end')
+    assert.equal(last.data.reason.kind, 'blocked')
+    assert.equal((await db.worker.findById(archived)).status, 'ended')
+    assert.equal(session.isArchived(archived), true)
+    checkIds()
+  },
   /** 对外回复彻底送不出去时，必须让编排知道「这条没送到」，而不是只在行上留个错误码。 */
   async replyFailure() {
     const { setting } = await import('@/service/setting.ts')
@@ -2294,21 +2434,133 @@ const cases = {
   },
   async pluginStartup() {
     const { getServerContext } = await import('dsh-h3/utils')
-    const { scopeOf } = await import('@deepseek-ai/dsh-scope')
     const { default: status } = await import('@/server/routes/status.get.ts')
     const ctx = getServerContext(server)
     assert.equal(ctx.webServer.port, undefined)
     const response = await status.fetch(new Request('http://127.0.0.1/api/supermesh/status'))
     assert.equal(response.status, 200)
     assert.equal((await response.json()).state, 'idle')
-    const name = 'supermesh-channel-github'
-    const loaded = await runtime.ctx.skills.get(name, { scope: scopeOf(runtime.ctx), cwd: process.cwd() })
-    assert.equal(loaded?.name, name)
+    const p = await project('channel-skills')
+    const ordinary = await ctx.sessionController.create({ workspaceId: p.workspaceId, agentPreset: 'standard' })
+    const check = async (agent, allowed) => {
+      const lookup = { scope: agent, cwd: p.directory }
+      const skills = await runtime.ctx.skills.list(lookup)
+      assert.equal((await runtime.ctx.skills.get('supermesh', lookup))?.invocation.modelInvocable, false)
+      for (const name of channels) {
+        assert.equal(skills.filter(item => item.name === name).length, allowed ? 1 : 0, name)
+        const loaded = await runtime.ctx.skills.get(name, lookup)
+        assert.equal(loaded?.name, allowed ? name : undefined, name)
+      }
+      if (!agent)
+        return
+      const catalog = await runtime.ctx.sessionSkillCatalog.list({ sessionId: agent.id }, AbortSignal.timeout(15000))
+      for (const name of channels)
+        assert.equal(catalog.skills.some(item => item.name === name), allowed, name)
+    }
+    const checkInvocation = async (agent, allowed, stage) => {
+      const name = channels[0]
+      const prompt = async (text) => {
+        await runtime.ctx.sessionController.prompt({ sessionId: agent.id, content: [{ type: 'text', text }], mode: 'queue', requestId: `${stage}:${text}` }, AbortSignal.timeout(15000))
+        await agent.whenIdle()
+        return runtime.proposals.findLast(item => item.id === agent.id).messages
+      }
+      const messages = await prompt('检查渠道技能可见性')
+      for (const key of channels)
+        assert.equal(messages.some(message => message.source.kind === 'skill-catalog' && message.source.entries.some(entry => entry.name === key)), allowed, key)
+      assert.ok(!messages.some(message => message.source.kind === 'skill-invocation'))
+      for (const key of channels) {
+        const result = await runtime.ctx.tools.execute({ agent, signal: AbortSignal.timeout(15000), calls: [{ type: 'tool-call', id: `${stage}-${key}`, name: 'skill', arguments: JSON.stringify({ name: key }) }] })
+        assert.equal(result.results[0].result.isError, !allowed, key)
+      }
+      const slash = await prompt(`/${name}`)
+      assert.equal(slash.some(message => message.source.kind === 'skill-invocation' && message.source.name === name), allowed)
+    }
+    await check(undefined, false)
+    const agent = ctx.agents.get(ordinary.sessionId)
+    assert.ok(agent)
+    await check(agent, false)
+    await checkInvocation(agent, false, 'ordinary')
+    await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', false, { commitName: '', commitEmail: '' }, null)
+    await db.ticket.create({ id: 'skills', projectId: p.id, channelId: 'github', title: 'skills', status: 'queued', createdAt: now, updatedAt: now })
+    const { id } = await db.worker.queue('skills', p.id, '')
+    await db.ticket.setPaused('skills', true, now)
+    await session.create('worker', { sessionId: id, ticketId: 'skills', projectId: p.id })
+    const worker = await session.activate(id)
+    await check(worker, true)
+    await checkInvocation(worker, true, 'internal')
+    await check(agent, false)
+    await check(undefined, false)
+    await runtime.close()
+    runtime = undefined
+    runtime = await start()
+    await check(await session.activate(id), true)
+    const resumed = await runtime.ctx.sessionController.resolveAgent(ordinary.sessionId)
+    assert.ok('agent' in resumed)
+    await check(resumed.agent, false)
+    await checkInvocation(resumed.agent, false, 'resumed')
+  },
+  async workerSkillAccess() {
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    const p = await project('worker-skills')
+    await initRepository(p.directory)
+    await git('git', ['remote', 'add', 'origin', 'https://github.com/example/worker-skills.git'], { cwd: p.directory })
+    const ticketId = 'worker-skills-ticket'
+    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: ticketId, status: 'queued', createdAt: now, updatedAt: now })
+    const { id } = await db.worker.queue(ticketId, p.id, 'dsh/worker-skills')
+    await db.ticket.setPaused(ticketId, true, now)
+    await session.create('worker', { sessionId: id, ticketId, projectId: p.id })
+    const check = async (stage) => {
+      const agent = runtime.ctx.agents.get(SessionId(id))
+      assert.ok(agent, stage)
+      const catalog = await runtime.ctx.sessionSkillCatalog.list({ sessionId: agent.id }, AbortSignal.timeout(15000))
+      assert.equal(catalog.skills.filter(item => item.name === 'create-pr' && item.modelInvocable).length, 1, `${stage} skills/list`)
+      for (const name of channels)
+        assert.equal(catalog.skills.filter(item => item.name === name).length, 1, `${stage} ${name}`)
+      await session.send(id, '检查技能列表', 'queue', `check:${stage}`)
+      await agent.whenIdle()
+      const plain = runtime.proposals.at(-1).messages
+      assert.ok(plain.some(message => message.source.kind === 'skill-catalog' && message.source.entries.some(entry => entry.name === 'create-pr')))
+      assert.ok(!plain.some(message => message.source.kind === 'skill-invocation'))
+      const result = await runtime.ctx.tools.execute({ agent, signal: AbortSignal.timeout(15000), calls: [{ type: 'tool-call', id: `load-${stage}`, name: 'skill', arguments: JSON.stringify({ name: 'create-pr' }) }] })
+      const response = result.results[0].result
+      assert.equal(response.isError, false, JSON.stringify(response.content))
+      const definition = await runtime.ctx.skills.get('create-pr', { scope: agent, cwd: runtime.ctx.workingDirectory.get(agent.session) })
+      assert.equal(definition.provider, 'supermesh-worker')
+      assert.ok(response.content.some(part => part.type === 'text' && part.text.includes(definition.content.trim())))
+      await session.send(id, '/create-pr', 'queue', `slash:${stage}`)
+      await agent.whenIdle()
+      const invoked = runtime.proposals.at(-1).messages.filter(message => message.source.kind === 'skill-invocation' && message.source.name === 'create-pr')
+      assert.equal(invoked.length, 1)
+      assert.ok(invoked[0].content.some(part => part.type === 'text' && part.text.includes(definition.content.trim())))
+      for (const file of ['pr-body.md', 'visual-evidence.md']) {
+        assert.ok(definition.content.includes(file))
+        assert.ok((await readFile(join(definition.resourceBase.path, 'references', file), 'utf8')).trim())
+      }
+    }
+    await check('new')
+    const ordinary = await runtime.ctx.sessionController.create({ workspaceId: p.workspaceId, agentPreset: 'standard' })
+    const catalog = await runtime.ctx.sessionSkillCatalog.list({ sessionId: ordinary.sessionId }, AbortSignal.timeout(15000))
+    assert.ok(!catalog.skills.some(item => item.name === 'create-pr'))
+    await runtime.close()
+    runtime = undefined
+    runtime = await start()
+    await session.activate(id)
+    await check('resumed')
+    await runtime.close()
+    runtime = undefined
+    runtime = await start({ resumeBeforePlugin: id })
+    await check('already-live')
   },
   async roleSkills() {
     const { scopeOf } = await import('@deepseek-ai/dsh-scope')
     await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', false, { commitName: 'Supermesh bot', commitEmail: 'bot@example.invalid' }, { name: 'hairyfbot', avatar: null })
     const p = await project('skills-project')
+    const unbound = await runtime.ctx.sessionController.create({ workspaceId: p.workspaceId, agentPreset: 'manager' })
+    assert.equal(await session.resolve(unbound.sessionId), null)
+    const agent = runtime.ctx.agents.get(unbound.sessionId)
+    assert.ok(agent)
+    const unboundSkills = await runtime.ctx.skills.list({ scope: agent, cwd: p.directory })
+    assert.ok(!unboundSkills.some(item => channels.includes(item.name)))
     const orchestratorId = await session.create('orchestrator', {})
     const managerId = await session.create('manager', { projectId: p.id })
     const orchestrator = await session.activate(orchestratorId)
@@ -2347,18 +2599,12 @@ const cases = {
     assert.equal(existsSync(join(createPr.resourceBase.path, 'references', 'pr-body.md')), true)
     assert.equal(existsSync(join(createPr.resourceBase.path, 'references', 'visual-evidence.md')), true)
 
-    // 渠道技能属于全局技能，编排、项目编排和 Worker 都必须能实际读取。
-    const channelSkills = [
-      'supermesh',
-      'supermesh-channel-github',
-      'supermesh-channel-gitlab',
-      'supermesh-channel-feishu',
-      'supermesh-channel-qq',
-      'supermesh-channel-wechat',
-      'supermesh-channel-ds-bot',
-    ]
-    for (const name of channelSkills) {
+    await supervisor('skills-supervisor')
+    const coordinator = await session.activate(await session.create('supervisor', { supervisorId: 'skills-supervisor' }))
+    const coordinatorSkills = await runtime.ctx.skills.list({ scope: scopeOf(coordinator.ctx), cwd: p.directory })
+    for (const name of ['supermesh', ...channels]) {
       for (const [label, agent, skills] of [
+        ['supervisor', coordinator, coordinatorSkills],
         ['orchestrator', orchestrator, orchestratorSkills],
         ['manager', manager, managerSkills],
         ['worker', worker, workerSkills],
