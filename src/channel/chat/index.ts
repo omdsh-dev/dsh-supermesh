@@ -86,6 +86,7 @@ export {
   normalizeChatConfig,
   resolveBoundAccount,
   resolveGroupPolicy,
+  sanitizeDsBotConfig,
 } from '@/channel/chat/config'
 export type {
   ChatAccessDecision,

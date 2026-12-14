@@ -75,6 +75,7 @@ import {
   registerChatDriver,
   resolveBoundAccount,
   resolveGroupPolicy,
+  sanitizeDsBotConfig,
 } from '@/channel/chat'
 import { createMeshBot, deleteMeshBot, dsBotDriver } from '@/channel/ds-bot/driver'
 import { feishuDriver } from '@/channel/feishu'
@@ -533,13 +534,15 @@ async function buildChannelOverviewAndRooms(
     name: row?.name ?? driver?.name ?? formatChannelName(id),
     enabled: channelEnabled,
     connectionStatus,
-    observerEnabled: config.observer.enabled,
-    budget: runtimeState.budget,
-    criteria: {
-      instructions: config.observer.criteria.instructions,
-      focusTopics: [...config.observer.criteria.focusTopics],
-      ignoreTopics: [...config.observer.criteria.ignoreTopics],
-    },
+    observerEnabled: id !== 'ds-bot' && config.observer.enabled,
+    budget: id === 'ds-bot' ? { used: 0, limit: 0, remaining: null, windowResetAt: null } : runtimeState.budget,
+    criteria: id === 'ds-bot'
+      ? { instructions: '', focusTopics: [], ignoreTopics: [] }
+      : {
+          instructions: config.observer.criteria.instructions,
+          focusTopics: [...config.observer.criteria.focusTopics],
+          ignoreTopics: [...config.observer.criteria.ignoreTopics],
+        },
   }
 
   const groupMap = new Map<string, ChatGroupOverride>()
@@ -744,7 +747,8 @@ async function buildChannelObserverSummary(
 
 async function loadStoredConfig(id: ChatChannelId, key?: string): Promise<ChatChannelConfig> {
   const value: unknown = await storage.getItem(key ?? await configStorageKey(id))
-  return normalizeChatConfig(value)
+  const config = normalizeChatConfig(value)
+  return id === 'ds-bot' ? sanitizeDsBotConfig(config) : config
 }
 
 function mergeChatConfigPatch(
@@ -1049,6 +1053,8 @@ export const chat = defineService({
       scope: input.scope,
     })
     if (!resolved.channelId || isPrivateChatChannel(resolved.channelId))
+      throw new TypeError('channel_unsupported')
+    if (resolved.channelId === 'ds-bot')
       throw new TypeError('channel_unsupported')
 
     const targetChannelId = resolved.channelId
@@ -1452,6 +1458,8 @@ export const chat = defineService({
     ensureBooted()
     if (!isChatChannelId(channelId) || isPrivateChatChannel(channelId))
       throw new TypeError('channel_unsupported')
+    if (channelId === 'ds-bot')
+      throw new TypeError('channel_unsupported')
     const instance = instances.get(channelId)
     if (!instance)
       throw new TypeError('channel_unsupported')
@@ -1594,7 +1602,9 @@ export const chat = defineService({
         await serializeConfigWrite(id, async () => {
           const key = await configStorageKey(id)
           const latestConfig = await loadStoredConfig(id, key)
-          const mergedConfig = mergeChatConfigPatch(latestConfig, chatConfigPatch)
+          const mergedConfig = native
+            ? sanitizeDsBotConfig(mergeChatConfigPatch(latestConfig, chatConfigPatch))
+            : mergeChatConfigPatch(latestConfig, chatConfigPatch)
           await storage.setItem(key, mergedConfig)
 
           const changeTime = now()

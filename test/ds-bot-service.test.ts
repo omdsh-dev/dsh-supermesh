@@ -121,6 +121,16 @@ describe('dS Bot 协作渠道', () => {
     expect(isApprovalAllowed(config, userId, await chatAdministratorsFor('feishu', userId))).toBe(false)
   })
 
+  it('群成员明确点名不受全员开关限制，未授权 Bot 不得发起群协作', async () => {
+    const config = { ...await chat.loadConfig('ds-bot'), publicGroupChatEnabled: false, access: { allowUsers: [], denyUsers: [] } }
+    const human = { channelId: 'ds-bot', scope: 'group', userId: 'ds-bot:mesh:user', administrators: [] } as const
+    expect(evaluateChatAccess(config, human)).toMatchObject({ allowed: true, role: 'member', canDispatch: false })
+    const bot = 'ds-bot:mesh:bot:chief'
+    expect(evaluateChatAccess(config, { ...human, userId: bot })).toMatchObject({ allowed: false, denied: false, canDispatch: false })
+    expect(evaluateChatAccess({ ...config, access: { ...config.access, allowUsers: [bot] } }, { ...human, userId: bot })).toMatchObject({ allowed: true, role: 'member', canDispatch: false })
+    expect(evaluateChatAccess({ ...config, access: { ...config.access, allowUsers: [bot], denyUsers: [bot] } }, { ...human, userId: bot })).toMatchObject({ allowed: false, denied: true })
+  })
+
   it('重启和停用后复用专属身份，换号后不继承旧授权', async () => {
     const providerId = 'bot-one'
     const metadata = { commitName: '', commitEmail: '', providerId, meshBot: true } as const
@@ -168,37 +178,47 @@ describe('dS Bot 协作渠道', () => {
     await db.sourceState.remove('ds-bot', 'admission:last_drop')
   })
 
-  it('普通群消息默认不旁听，单群开启后按旁听批次入箱，自动建单不影响其他群', async () => {
+  it('旧旁听、自动建单和旁听覆盖配置不再触发，普通群消息只在明确点名时入箱', async () => {
     const botId = randomUUID()
     await db.channel.saveConfiguration('ds-bot', 'DS Bot', null, true, { commitName: '', commitEmail: '', providerId: botId, meshBot: true }, { name: 'Mesh', avatar: null })
     const instance = chat.getChannel('ds-bot')!
     const chatId = `room:${botId}:one`
     const other = `room:${botId}:two`
-    const receive = (room: string) => instance.handleInbound({
+    const receive = (room: string, mentionedBot = false) => instance.handleInbound({
       scope: 'group',
       chatId: room,
       senderId: `ds-bot:${botId}:user`,
       senderName: 'DS Bot 用户',
-      mentionedBot: false,
+      mentionedBot,
       text: '构建失败，请跟进',
       messageId: randomUUID(),
       createdAt: new Date().toISOString(),
     })
     expect(await receive(chatId)).toMatchObject({ action: 'ignored', reason: 'passive_disabled' })
     await devops.save('ds-bot', { chatConfig: {
-      observer: { enabled: false, quietSeconds: 0 },
+      observer: { enabled: true, quietSeconds: 0 },
+      chatPersona: '  群聊短句风格  ',
       groups: [{ chatId, passiveGroupEnabled: true, passiveMessageCount: 1, passiveTicketPolicy: 'auto_create' }],
     } })
+    const saved = await chat.loadConfig('ds-bot')
+    expect(saved).toMatchObject({ chatPersona: '群聊短句风格', passiveGroupEnabled: false, groupListenMode: 'all', observer: { enabled: false } })
+    expect(saved.groups[0]).not.toHaveProperty('passiveGroupEnabled')
+    expect(saved.groups[0]).not.toHaveProperty('passiveTicketPolicy')
+    const overview = (await chat.listRooms({ channelId: 'ds-bot' })).channels[0]
+    expect(overview).toMatchObject({ observerEnabled: false, budget: { used: 0, limit: 0, remaining: null }, criteria: { instructions: '' } })
+    await expect(chat.triggerRoomObserver('ds-bot', chatId)).rejects.toThrow('channel_unsupported')
     expect(await receive(other)).toMatchObject({ action: 'ignored', reason: 'passive_disabled' })
-    const result = await receive(chatId)
+    expect(await receive(chatId)).toMatchObject({ action: 'ignored', reason: 'passive_disabled' })
+    const result = await receive(chatId, true)
     expect(result.action).toBe('triggered')
     expect(result.triggerId).toMatch(/^ds-bot:[\w-]{16}$/)
     const trigger = await db.trigger.findById(result.triggerId!)
-    expect(trigger).toMatchObject({ ref: 'passive_batch', mentioned: 0 })
+    expect(trigger).toMatchObject({ mentioned: 1 })
+    expect(trigger?.ref).not.toBe('passive_batch')
     const { triggerStrength } = await import('@/service/admission')
-    expect(await triggerStrength(trigger!)).toBe('inferred')
+    expect(await triggerStrength(trigger!)).toBe('explicit')
     const { resolveEffectiveTicketPolicy } = await import('@/channel/chat/approval')
-    expect(await resolveEffectiveTicketPolicy('ds-bot', result.threadId!, id => chat.loadConfig(id))).toBe('auto_create')
+    expect(await resolveEffectiveTicketPolicy('ds-bot', result.threadId!, id => chat.loadConfig(id))).toBe('require_approval')
     expect(await resolveEffectiveTicketPolicy('ds-bot', `ds-bot:group:${other}`, id => chat.loadConfig(id))).toBe('require_approval')
   })
 
@@ -213,7 +233,8 @@ describe('dS Bot 协作渠道', () => {
     const actor = { channelId: 'ds-bot', userId: senderId, administrators: [senderId, userId], scope: 'group', chatId } as const
     expect(evaluateChatAccess(config, actor)).toEqual({ allowed: true, denied: false, role: 'member', canDispatch: false })
     expect(isApprovalAllowed(config, senderId, actor.administrators, 'ds-bot')).toBe(false)
-    expect(evaluateChatAccess({ ...config, publicGroupChatEnabled: false }, actor).allowed).toBe(false)
+    expect(evaluateChatAccess({ ...config, publicGroupChatEnabled: false }, actor).allowed).toBe(true)
+    expect(evaluateChatAccess({ ...config, publicGroupChatEnabled: false, access: { ...config.access, allowUsers: [] } }, actor).allowed).toBe(false)
     expect(evaluateChatAccess(config, { ...actor, channelId: 'feishu' }).canDispatch).toBe(true)
     const instance = chat.getChannel('ds-bot')!
     const base = { scope: 'group', chatId, senderId: userId, senderName: 'DS Bot 用户', mentionedBot: true, createdAt: new Date(1).toISOString() } as const

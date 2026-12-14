@@ -14,7 +14,6 @@ import { chat } from '@/service/chat'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
-import { ticketReceipt } from '@/service/ticket-receipt'
 
 export const create_ticket = defineTool({
   name: 'create_ticket',
@@ -109,10 +108,6 @@ export const create_ticket = defineTool({
           threadId: thread.id,
           threadIds,
         })
-        if (thread.channelId === 'ds-bot') {
-          const receiptQueued = await ticketReceipt.created(created.id, admission.triggerId)
-          return shortJson(refs, { ...created, receiptQueued })
-        }
         return shortJson(refs, created)
       }
 

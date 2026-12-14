@@ -1,3 +1,4 @@
+import type { ChannelMeshProjectStatus, ChannelMeshRoom } from '@/service/channel.types'
 import { isAbsolute, relative } from 'node:path'
 import { db } from '@/database'
 import { readMeshRoom } from './driver'
@@ -9,7 +10,13 @@ interface Project {
   directory: string
 }
 
-export function meshProjectScope(projects: readonly Project[], directories: readonly string[], override?: string) {
+export interface MeshProjectScope {
+  projectSource: 'override' | 'workspace' | 'none'
+  projects: { id: string, name: string }[]
+  defaultProjectId?: string
+}
+
+export function meshProjectScope(projects: readonly Project[], directories: readonly string[], override?: string): MeshProjectScope {
   const matches = projects.filter(project => project.enabled && (override
     ? project.id === override
     : isAbsolute(project.directory) && directories.some(dir => isAbsolute(dir) && relative(dir, project.directory) === '')))
@@ -27,4 +34,52 @@ export async function meshRoomContext(chatId: string, defaultProjectId?: string)
     return
   const { directories, ...facts } = room
   return { ...facts, ...meshProjectScope(projects, directories, defaultProjectId) }
+}
+
+export function meshProjectStatus(
+  projects: readonly Project[],
+  directories: readonly string[],
+  workspaceDirectories: readonly string[],
+): ChannelMeshProjectStatus {
+  if (!directories.length)
+    return 'none'
+  const matching = projects.filter(project => isAbsolute(project.directory)
+    && directories.some(dir => isAbsolute(dir) && relative(dir, project.directory) === ''))
+  const enabled = matching.filter(project => project.enabled)
+  if (enabled.length > 1)
+    return 'ambiguous'
+  if (enabled.length === 1)
+    return 'matched'
+  if (matching.length)
+    return 'disabled'
+  const registered = directories.some(dir => workspaceDirectories.some(workspace => isAbsolute(workspace) && relative(dir, workspace) === ''))
+  return registered ? 'unmatched' : 'unregistered'
+}
+
+export function meshProjectOverrideStatus(projects: readonly Project[], override: string): ChannelMeshProjectStatus {
+  const selected = projects.find(project => project.id === override)
+  if (!selected)
+    return 'unmatched'
+  return selected.enabled ? 'matched' : 'disabled'
+}
+
+export async function meshRoomProject(
+  chatId: string,
+  defaultProjectId: string | undefined,
+  workspaceDirectories: readonly string[],
+): Promise<ChannelMeshRoom | undefined> {
+  const room = readMeshRoom(chatId)
+  if (!room)
+    return
+  const projects = await db.project.listAll()
+  const scope = meshProjectScope(projects, room.directories, defaultProjectId)
+  return {
+    chatId,
+    name: room.name,
+    directories: room.directories,
+    ...scope,
+    projectStatus: defaultProjectId
+      ? meshProjectOverrideStatus(projects, defaultProjectId)
+      : meshProjectStatus(projects, room.directories, workspaceDirectories),
+  }
 }

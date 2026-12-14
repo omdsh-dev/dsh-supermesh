@@ -9,8 +9,10 @@ import {
   isChatChannelId,
   listDriverCapabilities,
   normalizeChatConfig,
+  resolveGroupPolicy,
 } from '@/channel/chat'
 import { isDsBotAvailable, listDsBots, listMeshRooms } from '@/channel/ds-bot/driver'
+import { meshRoomProject } from '@/channel/ds-bot/room'
 import { db } from '@/database'
 import { server } from '@/server'
 import { chat } from '@/service/chat'
@@ -57,6 +59,17 @@ export const channel = defineService({
         const chatAccounts = mesh
           ? members.filter(member => mesh.hasCredential && member.role === 'bot').map(member => ({ ...member, name: mesh.botName ?? member.name }))
           : members
+        const meshRoomList = mesh?.dsBotAvailable && mesh.appId ? listMeshRooms(mesh.appId) : undefined
+        const workspaceDirectories = meshRoomList?.length
+          ? getServerContext<Context>(server).workspaceRegistry.list().map(item => item.path)
+          : []
+        const meshRooms = meshRoomList
+          ? (await Promise.all(meshRoomList.map(async room => meshRoomProject(
+              room.chatId,
+              resolveGroupPolicy(chatConfig, room.chatId).defaultProjectId,
+              workspaceDirectories,
+            )))).flatMap(room => room ? [room] : [])
+          : undefined
         return {
           id: preset.id,
           kind: preset.id,
@@ -78,7 +91,7 @@ export const channel = defineService({
           capabilities: driver ? listDriverCapabilities(driver) : [],
           appId: credSummary.appId,
           ...(mesh ? { dsBotAvailable: mesh.dsBotAvailable } : {}),
-          ...(mesh?.dsBotAvailable && mesh.appId ? { meshRooms: listMeshRooms(mesh.appId) } : {}),
+          ...(meshRooms ? { meshRooms } : {}),
           chatConfig,
           connectionStatus: mesh && !enabled ? 'disconnected' : driverStatus.status,
           connectionError: mesh && !enabled ? null : driverStatus.lastError ?? null,

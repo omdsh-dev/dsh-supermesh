@@ -1,16 +1,18 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { createRequire, registerHooks } from 'node:module'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 
 const root = resolve(import.meta.dirname, '../..')
-const cli = resolve(root, '.temp/dsh-cli/package.json')
+const cli = resolve(process.env.MESH_BOT_CLI ?? join(root, '.temp/dsh-cli/package.json'))
+const dsBotCli = resolve(process.env.MESH_BOT_DS_BOT ?? cli)
 const installation = createRequire(cli)
+const dsBotInstallation = createRequire(dsBotCli)
 const slowReply = process.argv.includes('--slow-reply')
 
 if (!process.argv[2] || process.argv[2] === '--slow-reply') {
@@ -40,6 +42,9 @@ if (!process.argv[2] || process.argv[2] === '--slow-reply') {
         DSH_PERMISSION_MODE: process.env.DSH_PERMISSION_MODE,
         DSH_TELEMETRY_DISABLED: '1',
         TSX_TSCONFIG_PATH: join(root, 'tsconfig.json'),
+        MESH_BOT_CLI: process.env.MESH_BOT_CLI,
+        MESH_BOT_DS_BOT: process.env.MESH_BOT_DS_BOT,
+        ELECTRON_RUN_AS_NODE: process.env.ELECTRON_RUN_AS_NODE,
       },
       stdio: 'inherit',
       timeout: slowReply ? 300000 : 120000,
@@ -76,12 +81,28 @@ const config = {
   'storage-domain': { backend: 'json' },
   'attachment-local': { dshHome: home },
   'session-query-sqlite': { path: ':memory:', openAt: 'never' },
+  'host-webserver': { host: '127.0.0.1', port: 0 },
 }
 const fibers = []
+let stopProjects
+let releaseServer
 async function mount(plugin, options = {}) {
   const fiber = ctx.plugin(plugin, options)
   fibers.unshift(fiber)
   await fiber.await()
+}
+
+function initRepository(directory, remote) {
+  mkdirSync(directory, { recursive: true })
+  if (existsSync(join(directory, '.git')))
+    return directory
+  const run = (...args) => {
+    const result = spawnSync('git', args, { cwd: directory, encoding: 'utf8', windowsHide: true })
+    assert.equal(result.status, 0, `git ${args.join(' ')}: ${result.stderr || result.error?.message || ''}`)
+  }
+  run('init')
+  run('remote', 'add', 'origin', remote)
+  return directory
 }
 
 async function until(read) {
@@ -118,6 +139,7 @@ try {
     'workspace',
     'commands',
     'attachment-local',
+    'host-webserver',
     'client-connection',
     'client-file-upload',
     'typert-registry',
@@ -131,7 +153,7 @@ try {
   const { ChiefModel } = await import('./mesh-chief.mjs')
   const model = new ChiefModel()
   ctx.llm.registerAdapter(['offline'], model)
-  const bot = await import(pathToFileURL(join(installation.resolve('ds-bot/package.json'), '../index.js')))
+  const bot = await import(pathToFileURL(join(dsBotInstallation.resolve('ds-bot/package.json'), '../index.js')))
   let rt
   await mount({ name: bot.name, inject: bot.inject, apply(context) {
     rt = bot.createRuntime(context, { updateCheck: false, telemetry: false, memoryReview: false })
@@ -144,7 +166,7 @@ try {
     return next()
   })
   await import('tsx')
-  const { registerDsBot } = await import('../../src/channel/ds-bot/driver.ts')
+  const { registerDsBot, meshWorkspaceDirectories } = await import('../../src/channel/ds-bot/driver.ts')
   const mesh = ctx.inject(['dsBotPlugins', 'llm'], registerDsBot)
   fibers.unshift(mesh)
   await mesh.await()
@@ -154,6 +176,10 @@ try {
   const { chat } = await import('../../src/service/chat.ts')
   const { devops } = await import('../../src/service/devops.ts')
   const { channel } = await import('../../src/service/channel.ts')
+  const { project: projects } = await import('../../src/service/project.ts')
+  const { server } = await import('../../src/server/index.ts')
+  releaseServer = server(ctx, { admit: event => ctx.connection.admit({ headers: event.req.headers }) })
+  stopProjects = projects.start()
   const instance = chat.getChannel('ds-bot')
   const events = []
   ctx.on('session/event', (session, event) => {
@@ -194,12 +220,13 @@ try {
   try {
     const custom = process.argv[2] === 'custom'
     const fresh = !process.argv[2].endsWith('restart')
+    let unrelatedRoom
     if (custom) {
       const ordinary = await rt.createBot({ name: 'Mesh', pickModel: true })
       await assert.rejects(create(), /bot_name_taken/)
       assert.equal(rt.botOf(ordinary.id).model, undefined)
       const peer = await rt.createBot({ name: 'Other', pickModel: true })
-      await rt.createRoom({ name: 'Unrelated', members: [ordinary.id, peer.id], admin: ordinary.id })
+      unrelatedRoom = await rt.createRoom({ name: 'Unrelated', members: [ordinary.id, peer.id], admin: ordinary.id })
       assert.equal((await channel.list('ds-bot'))[0].meshRooms, undefined)
     }
     if (!fresh)
@@ -209,6 +236,14 @@ try {
     if (fresh)
       assert.deepEqual(state.meshRooms, [])
     const id = state.appId
+    if (custom && unrelatedRoom) {
+      const directory = initRepository(join(process.cwd(), 'unrelated'), 'https://example.invalid/example/unrelated.git')
+      await rt.updateRoom(unrelatedRoom.id, { workDir: directory })
+      assert.equal(meshWorkspaceDirectories().has(directory), false, 'Mesh 不在的群目录不得进入宿主工作区同步')
+      await projects.sync()
+      assert.equal(ctx.workspaceRegistry.list().some(item => relative(directory, item.path) === ''), false, 'Mesh 不在的群目录不得自动登记')
+      assert.equal((await db.project.listAll()).some(row => relative(directory, row.directory) === ''), false, 'Mesh 不在的群目录不得生成项目')
+    }
     await rt.catalog({ fresh: true })
     assert.equal(rt.botOf(id).model, 'supermesh/mesh')
     assert.equal(rt.cachedCatalog().filter(entry => entry.ref === rt.botOf(id).model).length, 1)
@@ -341,18 +376,34 @@ try {
       const rooms = Object.values(rt.state.rooms).sort((a, b) => a.name.localeCompare(b.name))
       assert.deepEqual(rooms.map(room => room.name), ['A', 'B'])
       const [view] = await channel.list('ds-bot')
-      assert.deepEqual(view.meshRooms.sort((a, b) => a.name.localeCompare(b.name)), rooms.map(room => ({ chatId: `room:${id}:${room.id}`, name: room.name })))
-      const directory = join(process.cwd(), 'atlas')
-      mkdirSync(directory, { recursive: true })
-      const workspace = await ctx.workspaceRegistry.create(directory, 'Atlas')
+      assert.deepEqual(view.meshRooms.map(({ chatId, name }) => ({ chatId, name })).sort((a, b) => a.name.localeCompare(b.name)), rooms.map(room => ({ chatId: `room:${id}:${room.id}`, name: room.name })))
+      const directory = initRepository(join(process.cwd(), 'Atlas'), 'https://example.invalid/example/atlas.git')
       if (fresh) {
-        await db.project.upsertWorkspace({ id: randomUUID(), workspaceId: workspace.id, name: workspace.title, directory: workspace.path, remoteUrl: 'https://example.invalid/atlas.git' }, new Date().toISOString())
-        await rt.updateRoom(rooms[0].id, { workDir: workspace.path, notice: '部署前请先审核。' })
+        await rt.updateRoom(rooms[0].id, { workDir: directory, notice: '部署前请先审核。' })
+        assert.deepEqual([...meshWorkspaceDirectories()], [directory], '只同步 Mesh 所在群的目录')
+        assert.equal(ctx.workspaceRegistry.list().some(item => relative(directory, item.path) === ''), false, '同步前群目录不得已是宿主工作区')
+        assert.equal((await db.project.listAll()).some(row => relative(directory, row.directory) === ''), false, '同步前群目录不得已有项目')
+      }
+      await projects.sync()
+      const registered = ctx.workspaceRegistry.list().filter(item => relative(directory, item.path) === '')
+      assert.equal(registered.length, 1, '从未登记的群目录必须自动登记为宿主工作区')
+      const workspace = registered[0]
+      const project = await db.project.findByWorkspace(workspace.id)
+      assert.ok(project, '自动登记的工作区必须生成项目')
+      assert.equal(project.enabled, 1)
+      assert.equal(project.remoteUrl, 'https://example.invalid/example/atlas')
+      const atlasRoom = (await channel.list('ds-bot'))[0].meshRooms.find(room => room.chatId === `room:${id}:${rooms[0].id}`)
+      assert.equal(atlasRoom.projectStatus, 'matched')
+      assert.deepEqual(atlasRoom.projects, [{ id: project.id, name: 'Atlas' }])
+      await db.project.setEnabled(project.id, false, new Date().toISOString())
+      await projects.sync()
+      assert.equal((await db.project.findById(project.id)).enabled, 0, '手动停用的项目不得在群目录同步时被重新启用')
+      await db.project.setEnabled(project.id, true, new Date().toISOString())
+      if (fresh) {
         const done = await rt.addRoomTodo(rooms[0].id, '归档旧版本')
         await rt.setRoomTodoDone(rooms[0].id, done.id, true)
         await rt.addRoomTodo(rooms[0].id, '检查 CI')
       }
-      const project = await db.project.findByWorkspace(workspace.id)
       const [adminRoom, memberRoom] = rooms
       const records = room => rt.ledger.records(`group-${room.id}`)
       const running = async room => (await rt.mobileEndpoint('room-chat', { roomId: room.id })).running
@@ -443,14 +494,12 @@ try {
         assert.deepEqual(await readChatArchive('ds-bot', contexts[i].chatId), archive)
       }
       if (!fresh) {
-        const { ticketReceipt } = await import('../../src/service/ticket-receipt.ts')
         const ticket = await db.ticket.createWithThreads(project.id, '排查构建', [messages[0].threadId])
         assert.equal((await db.thread.findById(messages[0].threadId)).projectId, project.id)
-        assert.equal(await ticketReceipt.created(ticket.id, messages[0].triggerId), true)
-        await until(() => rt.ledger.records(`group-${rooms[0].id}`).some(row => row.text?.includes(ticket.id)))
-        assert.equal(await ticketReceipt.created(ticket.id, messages[0].triggerId), true)
-        assert.equal(rt.ledger.records(`group-${rooms[0].id}`).filter(row => row.text?.includes(ticket.id)).length, 1)
-        assert.equal(rt.ledger.records(`group-${rooms[1].id}`).some(row => row.text?.includes(ticket.id)), false)
+        await delay(1_000)
+        assert.equal((await db.inbox.listByTicket(ticket.id)).filter(row => row.origin === 'system').length, 0, '建票不得自动入队系统回执')
+        assert.equal(rt.ledger.records(`group-${rooms[0].id}`).some(row => row.text?.includes(ticket.id)), false, '群聊建票不得自动发通知')
+        assert.equal(rt.ledger.records(`group-${rooms[1].id}`).some(row => row.text?.includes(ticket.id)), false, '其他群不得收到建票通知')
       }
       const waiting = async (room, since) => {
         assert.equal(records(room).some(row => row.seq > since && row.reason === 'admin-passed'), false, room.name)
@@ -627,6 +676,8 @@ try {
     process.stdout.write(`Mesh ${process.argv[2]} passed\n`)
   }
   finally {
+    await stopProjects?.()
+    releaseServer?.()
     await chat.stop()
     await rt.ledger.flush()
     await db.destroy()

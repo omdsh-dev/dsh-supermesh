@@ -127,73 +127,75 @@ export function ChatTriggerSettings(): ReactNode {
               </Button>
             </div>
 
-            <div className="grid gap-2.5 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) p-3.5">
-              <div className="flex items-center justify-between gap-4">
-                <div className="min-w-0">
-                  <span className="block text-xs font-medium text-(--dsw-alias-label-primary)">{t('channelChatDirectEnabled')}</span>
-                  <span className="block text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t(channel.kind === 'ds-bot' ? 'channelDsBotDirectHelp' : 'channelChatDirectEnabledHelp')}</span>
-                </div>
-                <Switch
-                  checked={directEnabled}
-                  disabled={isSavingThis || (channel.kind === 'ds-bot' && !channel.hasCredential)}
-                  label={`${channel.name} · ${t('channelChatDirectEnabled')}`}
-                  onChange={next => updateConfig.mutate({ id: channel.kind, patch: { directEnabled: next } })}
-                />
-              </div>
-
-              {channel.kind !== 'ds-bot' && (
-                <>
-                  <div className="flex items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) pt-2.5">
-                    <div className="min-w-0">
-                      <span className="block text-xs font-medium text-(--dsw-alias-label-primary)">{t('channelChatPassiveEnabled')}</span>
-                      <span className="block text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatPassiveEnabledHelp')}</span>
+            {channel.kind === 'ds-bot'
+              ? (
+                  <p className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('settingChatDsBotManageHint')}</p>
+                )
+              : (
+                  <div className="grid gap-2.5 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) p-3.5">
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <span className="block text-xs font-medium text-(--dsw-alias-label-primary)">{t('channelChatDirectEnabled')}</span>
+                        <span className="block text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatDirectEnabledHelp')}</span>
+                      </div>
+                      <Switch
+                        checked={directEnabled}
+                        disabled={isSavingThis}
+                        label={`${channel.name} · ${t('channelChatDirectEnabled')}`}
+                        onChange={next => updateConfig.mutate({ id: channel.kind, patch: { directEnabled: next } })}
+                      />
                     </div>
-                    <Switch
-                      checked={passiveGroupEnabled}
-                      disabled={isSavingThis}
-                      label={`${channel.name} · ${t('channelChatPassiveEnabled')}`}
-                      onChange={next => updateConfig.mutate({ id: channel.kind, patch: { passiveGroupEnabled: next } })}
-                    />
-                  </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-(--dsw-alias-border-l3) pt-2.5">
-                    <div className="min-w-0 flex-1 basis-48">
-                      <span className="block text-xs font-medium text-(--dsw-alias-label-primary)">{t('channelChatTicketPolicy')}</span>
-                      <span className="block text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatTicketPolicyHelp')}</span>
+                    <div className="flex items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) pt-2.5">
+                      <div className="min-w-0">
+                        <span className="block text-xs font-medium text-(--dsw-alias-label-primary)">{t('channelChatPassiveEnabled')}</span>
+                        <span className="block text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatPassiveEnabledHelp')}</span>
+                      </div>
+                      <Switch
+                        checked={passiveGroupEnabled}
+                        disabled={isSavingThis}
+                        label={`${channel.name} · ${t('channelChatPassiveEnabled')}`}
+                        onChange={next => updateConfig.mutate({ id: channel.kind, patch: { passiveGroupEnabled: next } })}
+                      />
                     </div>
-                    <Menu
-                      open={openMenuFor === channel.kind}
-                      onClose={() => setOpenMenuFor(null)}
-                      items={policyItems}
-                      selectedId={passiveTicketPolicy}
-                      onSelect={(mode) => {
-                        setOpenMenuFor(null)
-                        updateConfig.mutate({ id: channel.kind, patch: { passiveTicketPolicy: mode as PassiveTicketPolicy } })
-                      }}
-                      align="end"
-                      side="bottom"
-                      portal
-                      anchor={(
-                        <button
-                          type="button"
-                          disabled={isSavingThis}
-                          aria-haspopup="menu"
-                          aria-expanded={openMenuFor === channel.kind}
-                          aria-label={`${channel.name} · ${t('channelChatTicketPolicy')}`}
-                          onClick={() => setOpenMenuFor(current => current === channel.kind ? null : channel.kind)}
-                          className="inline-flex h-8 min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) pr-2 pl-2.5 text-xs leading-4 font-normal text-(--dsw-alias-label-primary) outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) aria-[expanded=true]:bg-(--dsw-alias-interactive-bg-hover) focus-visible:ring-2 focus-visible:ring-(--dsw-alias-state-business-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)"
-                        >
-                          <span className="truncate">
-                            {t(passiveTicketPolicy === 'auto_create' ? 'channelChatPolicyAutoCreate' : 'channelChatPolicyRequireApproval')}
-                          </span>
-                          <IconChevronDownOutlineRegular size={15} className={`flex-none translate-y-[0.5px] text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${openMenuFor === channel.kind ? 'rotate-180' : ''}`} />
-                        </button>
-                      )}
-                    />
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-(--dsw-alias-border-l3) pt-2.5">
+                      <div className="min-w-0 flex-1 basis-48">
+                        <span className="block text-xs font-medium text-(--dsw-alias-label-primary)">{t('channelChatTicketPolicy')}</span>
+                        <span className="block text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatTicketPolicyHelp')}</span>
+                      </div>
+                      <Menu
+                        open={openMenuFor === channel.kind}
+                        onClose={() => setOpenMenuFor(null)}
+                        items={policyItems}
+                        selectedId={passiveTicketPolicy}
+                        onSelect={(mode) => {
+                          setOpenMenuFor(null)
+                          updateConfig.mutate({ id: channel.kind, patch: { passiveTicketPolicy: mode as PassiveTicketPolicy } })
+                        }}
+                        align="end"
+                        side="bottom"
+                        portal
+                        anchor={(
+                          <button
+                            type="button"
+                            disabled={isSavingThis}
+                            aria-haspopup="menu"
+                            aria-expanded={openMenuFor === channel.kind}
+                            aria-label={`${channel.name} · ${t('channelChatTicketPolicy')}`}
+                            onClick={() => setOpenMenuFor(current => current === channel.kind ? null : channel.kind)}
+                            className="inline-flex h-8 min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) pr-2 pl-2.5 text-xs leading-4 font-normal text-(--dsw-alias-label-primary) outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) aria-[expanded=true]:bg-(--dsw-alias-interactive-bg-hover) focus-visible:ring-2 focus-visible:ring-(--dsw-alias-state-business-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)"
+                          >
+                            <span className="truncate">
+                              {t(passiveTicketPolicy === 'auto_create' ? 'channelChatPolicyAutoCreate' : 'channelChatPolicyRequireApproval')}
+                            </span>
+                            <IconChevronDownOutlineRegular size={15} className={`flex-none translate-y-[0.5px] text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${openMenuFor === channel.kind ? 'rotate-180' : ''}`} />
+                          </button>
+                        )}
+                      />
+                    </div>
                   </div>
-                </>
-              )}
-            </div>
+                )}
           </div>
         )
       })}

@@ -298,7 +298,7 @@ export function ObserverTopicList({
   )
 }
 
-function InlineChoiceMenu<V extends string>({
+export function InlineChoiceMenu<V extends string>({
   label,
   placeholder,
   value,

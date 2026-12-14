@@ -33,6 +33,486 @@ import { StringDecoder } from "node:string_decoder";
 import { promisify, stripVTControlCharacters } from "node:util";
 import { createRouteDispatcher, proxyEnvironmentForChild } from "@deepseek-ai/dsh-http-proxy";
 import { fetch as fetch$1 } from "undici";
+// src/channel/chat/config.ts
+const DEFAULT_OBSERVER_CRITERIA = {
+	instructions: "",
+	focusTopics: [],
+	ignoreTopics: []
+};
+const DEFAULT_OBSERVER_CONFIG = {
+	enabled: true,
+	quietSeconds: 15,
+	forceMessageCount: 30,
+	forceWaitSeconds: 60,
+	cooldownSeconds: 300,
+	hourlyBudget: 120,
+	criteria: {
+		instructions: "",
+		focusTopics: [],
+		ignoreTopics: []
+	}
+};
+const DEFAULT_CHAT_CONFIG = {
+	directEnabled: true,
+	publicGroupChatEnabled: true,
+	passiveGroupEnabled: false,
+	passiveIntervalSeconds: 300,
+	passiveMessageCount: 20,
+	passiveTicketPolicy: "require_approval",
+	groupListenMode: "all",
+	groups: [],
+	access: {
+		allowUsers: [],
+		denyUsers: []
+	},
+	observer: {
+		...DEFAULT_OBSERVER_CONFIG,
+		criteria: {
+			...DEFAULT_OBSERVER_CRITERIA,
+			focusTopics: [],
+			ignoreTopics: []
+		}
+	}
+};
+const MAX_PASSIVE_INTERVAL_SECONDS = 86400;
+const MAX_PASSIVE_MESSAGE_COUNT = 1e3;
+const MAX_OBSERVER_QUIET_SECONDS = 3600;
+const MAX_OBSERVER_FORCE_MESSAGE_COUNT = 1e3;
+const MAX_OBSERVER_FORCE_WAIT_SECONDS = 86400;
+const MAX_OBSERVER_COOLDOWN_SECONDS = 86400;
+const MAX_OBSERVER_HOURLY_BUDGET = 1e3;
+const MAX_OBSERVER_INSTRUCTIONS_LENGTH = 2e3;
+const MAX_OBSERVER_TOPICS = 50;
+const MAX_OBSERVER_TOPIC_LENGTH = 100;
+const MAX_USER_BINDINGS = 200;
+const MAX_USER_BINDING_IDS = 200;
+const MAX_ACCOUNT_NAME_LENGTH = 128;
+const MAX_USER_ID_LENGTH = 256;
+function normalizeNonNegativeInt(value, fallback, max) {
+	if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+	const rounded = Math.trunc(value);
+	if (rounded < 0) return 0;
+	return Math.min(rounded, max);
+}
+function normalizeTicketPolicy(value, fallback) {
+	if (value === "auto_create" || value === "require_approval") return value;
+	return fallback;
+}
+function normalizeListenMode(value) {
+	return value === "allowlist" ? "allowlist" : "all";
+}
+function normalizeUserList(value) {
+	if (!Array.isArray(value)) return [];
+	const seen = /* @__PURE__ */ new Map();
+	for (const item of value) {
+		if (typeof item !== "string") continue;
+		const trimmed = item.trim();
+		if (!trimmed) continue;
+		const key = trimmed.toLowerCase();
+		if (!seen.has(key)) seen.set(key, trimmed);
+	}
+	return [...seen.values()];
+}
+function normalizeUserBindings(value) {
+	if (!Array.isArray(value)) return [];
+	const byAccount = /* @__PURE__ */ new Map();
+	const claimedIds = /* @__PURE__ */ new Set();
+	for (const raw of value) {
+		if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+		const src = raw;
+		const account = typeof src.account === "string" ? src.account.trim() : "";
+		if (!account || account.length > MAX_ACCOUNT_NAME_LENGTH || /[\s,]/.test(account)) continue;
+		if (!Array.isArray(src.userIds)) continue;
+		const accountKey = account.toLowerCase();
+		let entry = byAccount.get(accountKey);
+		if (!entry) {
+			if (byAccount.size >= MAX_USER_BINDINGS) continue;
+			entry = {
+				account,
+				userIds: [],
+				idKeys: /* @__PURE__ */ new Set()
+			};
+			byAccount.set(accountKey, entry);
+		}
+		for (const rawId of src.userIds) {
+			if (typeof rawId !== "string") continue;
+			const trimmed = rawId.trim();
+			if (!trimmed || trimmed.length > MAX_USER_ID_LENGTH || /[\s,]/.test(trimmed)) continue;
+			const idKey = trimmed.toLowerCase();
+			if (claimedIds.has(idKey) || entry.idKeys.has(idKey)) continue;
+			if (entry.userIds.length >= MAX_USER_BINDING_IDS) break;
+			claimedIds.add(idKey);
+			entry.idKeys.add(idKey);
+			entry.userIds.push(trimmed);
+		}
+	}
+	const result = [];
+	for (const entry of byAccount.values()) if (entry.userIds.length > 0) result.push({
+		account: entry.account,
+		userIds: entry.userIds
+	});
+	return result;
+}
+function normalizeTopicList(value) {
+	if (!Array.isArray(value)) return [];
+	const seen = /* @__PURE__ */ new Map();
+	for (const item of value) {
+		if (typeof item !== "string") continue;
+		const trimmed = item.trim().slice(0, MAX_OBSERVER_TOPIC_LENGTH);
+		if (!trimmed) continue;
+		const key = trimmed.toLowerCase();
+		if (!seen.has(key)) {
+			seen.set(key, trimmed);
+			if (seen.size >= MAX_OBSERVER_TOPICS) break;
+		}
+	}
+	return [...seen.values()];
+}
+function normalizeInstructions(value) {
+	if (typeof value !== "string") return "";
+	return value.trim().slice(0, MAX_OBSERVER_INSTRUCTIONS_LENGTH);
+}
+function normalizeChatPersona(value) {
+	if (typeof value !== "string") return void 0;
+	return value.trim().slice(0, 2e3) || void 0;
+}
+function normalizeObserverCriteria(value) {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return {
+		instructions: "",
+		focusTopics: [],
+		ignoreTopics: []
+	};
+	const src = value;
+	return {
+		instructions: normalizeInstructions(src.instructions),
+		focusTopics: normalizeTopicList(src.focusTopics),
+		ignoreTopics: normalizeTopicList(src.ignoreTopics)
+	};
+}
+function normalizePartialObserverCriteria(value) {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return void 0;
+	const src = value;
+	const result = {};
+	if (typeof src.instructions === "string") result.instructions = normalizeInstructions(src.instructions);
+	if (Array.isArray(src.focusTopics)) result.focusTopics = normalizeTopicList(src.focusTopics);
+	if (Array.isArray(src.ignoreTopics)) result.ignoreTopics = normalizeTopicList(src.ignoreTopics);
+	return Object.keys(result).length > 0 ? result : void 0;
+}
+function normalizeObserverConfig(value) {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return {
+		...DEFAULT_OBSERVER_CONFIG,
+		criteria: {
+			...DEFAULT_OBSERVER_CRITERIA,
+			focusTopics: [],
+			ignoreTopics: []
+		}
+	};
+	const src = value;
+	return {
+		enabled: typeof src.enabled === "boolean" ? src.enabled : DEFAULT_OBSERVER_CONFIG.enabled,
+		quietSeconds: normalizeNonNegativeInt(src.quietSeconds, DEFAULT_OBSERVER_CONFIG.quietSeconds, MAX_OBSERVER_QUIET_SECONDS),
+		forceMessageCount: normalizeNonNegativeInt(src.forceMessageCount, DEFAULT_OBSERVER_CONFIG.forceMessageCount, MAX_OBSERVER_FORCE_MESSAGE_COUNT),
+		forceWaitSeconds: normalizeNonNegativeInt(src.forceWaitSeconds, DEFAULT_OBSERVER_CONFIG.forceWaitSeconds, MAX_OBSERVER_FORCE_WAIT_SECONDS),
+		cooldownSeconds: normalizeNonNegativeInt(src.cooldownSeconds, DEFAULT_OBSERVER_CONFIG.cooldownSeconds, MAX_OBSERVER_COOLDOWN_SECONDS),
+		hourlyBudget: normalizeNonNegativeInt(src.hourlyBudget, DEFAULT_OBSERVER_CONFIG.hourlyBudget, MAX_OBSERVER_HOURLY_BUDGET),
+		criteria: normalizeObserverCriteria(src.criteria)
+	};
+}
+function normalizeGroups(value) {
+	if (!Array.isArray(value)) return [];
+	const byId = /* @__PURE__ */ new Map();
+	for (const raw of value) {
+		if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+		const item = raw;
+		const chatId = typeof item.chatId === "string" ? item.chatId.trim() : "";
+		if (!chatId) continue;
+		const override = { chatId };
+		if (typeof item.name === "string" && item.name.trim()) override.name = item.name.trim();
+		if (typeof item.enabled === "boolean") override.enabled = item.enabled;
+		if (typeof item.directEnabled === "boolean") override.directEnabled = item.directEnabled;
+		if (typeof item.publicGroupChatEnabled === "boolean") override.publicGroupChatEnabled = item.publicGroupChatEnabled;
+		if (typeof item.passiveGroupEnabled === "boolean") override.passiveGroupEnabled = item.passiveGroupEnabled;
+		if (typeof item.passiveIntervalSeconds === "number" && Number.isFinite(item.passiveIntervalSeconds)) override.passiveIntervalSeconds = normalizeNonNegativeInt(item.passiveIntervalSeconds, DEFAULT_CHAT_CONFIG.passiveIntervalSeconds, MAX_PASSIVE_INTERVAL_SECONDS);
+		if (typeof item.passiveMessageCount === "number" && Number.isFinite(item.passiveMessageCount)) override.passiveMessageCount = normalizeNonNegativeInt(item.passiveMessageCount, DEFAULT_CHAT_CONFIG.passiveMessageCount, MAX_PASSIVE_MESSAGE_COUNT);
+		if (item.passiveTicketPolicy === "auto_create" || item.passiveTicketPolicy === "require_approval") override.passiveTicketPolicy = item.passiveTicketPolicy;
+		if (typeof item.defaultProjectId === "string" && item.defaultProjectId.trim()) override.defaultProjectId = item.defaultProjectId.trim();
+		const observerCriteria = normalizePartialObserverCriteria(item.observerCriteria);
+		if (observerCriteria) override.observerCriteria = observerCriteria;
+		byId.set(chatId, override);
+	}
+	return [...byId.values()];
+}
+function mergeObserverCriteria(base, override) {
+	const baseInstructions = normalizeInstructions(base.instructions);
+	const overrideInstructions = override?.instructions !== void 0 ? normalizeInstructions(override.instructions) : "";
+	let instructions = baseInstructions;
+	if (overrideInstructions) instructions = baseInstructions && baseInstructions !== overrideInstructions ? `${baseInstructions}\n${overrideInstructions}` : overrideInstructions;
+	const groupFocus = normalizeTopicList(override?.focusTopics ?? []);
+	const groupIgnore = normalizeTopicList(override?.ignoreTopics ?? []);
+	const groupFocusKeys = new Set(groupFocus.map((item) => item.toLowerCase()));
+	const groupIgnoreKeys = new Set(groupIgnore.map((item) => item.toLowerCase()));
+	const mergedFocus = normalizeTopicList([...base.focusTopics.filter((item) => !groupIgnoreKeys.has(item.toLowerCase())), ...groupFocus]);
+	const mergedIgnore = normalizeTopicList([...base.ignoreTopics.filter((item) => !groupFocusKeys.has(item.toLowerCase())), ...groupIgnore]);
+	return {
+		instructions,
+		focusTopics: mergedFocus,
+		ignoreTopics: mergedIgnore
+	};
+}
+function normalizeChatConfig(raw) {
+	if (raw === null || raw === void 0) return {
+		...DEFAULT_CHAT_CONFIG,
+		groups: [],
+		access: {
+			allowUsers: [],
+			denyUsers: []
+		},
+		observer: {
+			...DEFAULT_OBSERVER_CONFIG,
+			criteria: {
+				...DEFAULT_OBSERVER_CRITERIA,
+				focusTopics: [],
+				ignoreTopics: []
+			}
+		}
+	};
+	if (typeof raw !== "object" || Array.isArray(raw)) throw new TypeError("invalid_chat_config");
+	const src = raw;
+	const accessRaw = src.access && typeof src.access === "object" && !Array.isArray(src.access) ? src.access : {};
+	const bindings = normalizeUserBindings(accessRaw.bindings);
+	const chatPersona = normalizeChatPersona(src.chatPersona);
+	return {
+		directEnabled: typeof src.directEnabled === "boolean" ? src.directEnabled : DEFAULT_CHAT_CONFIG.directEnabled,
+		publicGroupChatEnabled: typeof src.publicGroupChatEnabled === "boolean" ? src.publicGroupChatEnabled : DEFAULT_CHAT_CONFIG.publicGroupChatEnabled,
+		passiveGroupEnabled: typeof src.passiveGroupEnabled === "boolean" ? src.passiveGroupEnabled : DEFAULT_CHAT_CONFIG.passiveGroupEnabled,
+		passiveIntervalSeconds: normalizeNonNegativeInt(src.passiveIntervalSeconds, DEFAULT_CHAT_CONFIG.passiveIntervalSeconds, MAX_PASSIVE_INTERVAL_SECONDS),
+		passiveMessageCount: normalizeNonNegativeInt(src.passiveMessageCount, DEFAULT_CHAT_CONFIG.passiveMessageCount, MAX_PASSIVE_MESSAGE_COUNT),
+		passiveTicketPolicy: normalizeTicketPolicy(src.passiveTicketPolicy, DEFAULT_CHAT_CONFIG.passiveTicketPolicy),
+		groupListenMode: normalizeListenMode(src.groupListenMode),
+		groups: normalizeGroups(src.groups),
+		access: {
+			allowUsers: normalizeUserList(accessRaw.allowUsers),
+			denyUsers: normalizeUserList(accessRaw.denyUsers),
+			...bindings.length > 0 ? { bindings } : {}
+		},
+		observer: normalizeObserverConfig(src.observer),
+		...chatPersona ? { chatPersona } : {},
+		...typeof src.updatedAt === "string" && src.updatedAt ? { updatedAt: src.updatedAt } : {}
+	};
+}
+function sanitizeDsBotConfig(config) {
+	return {
+		directEnabled: config.directEnabled,
+		publicGroupChatEnabled: config.publicGroupChatEnabled,
+		passiveGroupEnabled: false,
+		passiveIntervalSeconds: 0,
+		passiveMessageCount: 0,
+		passiveTicketPolicy: "require_approval",
+		groupListenMode: "all",
+		groups: config.groups.map((group) => ({
+			chatId: group.chatId,
+			...group.name ? { name: group.name } : {},
+			...group.enabled !== void 0 ? { enabled: group.enabled } : {},
+			...group.defaultProjectId ? { defaultProjectId: group.defaultProjectId } : {}
+		})),
+		access: {
+			allowUsers: [...config.access.allowUsers],
+			denyUsers: [...config.access.denyUsers],
+			...config.access.bindings?.length ? { bindings: config.access.bindings.map((binding) => ({
+				account: binding.account,
+				userIds: [...binding.userIds]
+			})) } : {}
+		},
+		observer: {
+			...DEFAULT_OBSERVER_CONFIG,
+			enabled: false,
+			criteria: {
+				instructions: "",
+				focusTopics: [],
+				ignoreTopics: []
+			}
+		},
+		...config.chatPersona ? { chatPersona: config.chatPersona } : {},
+		...config.updatedAt ? { updatedAt: config.updatedAt } : {}
+	};
+}
+function resolveGroupPolicy(config, chatId) {
+	const normalizedId = chatId.trim();
+	const override = config.groups.find((group) => group.chatId === normalizedId);
+	const baseObserver = config.observer ?? DEFAULT_OBSERVER_CONFIG;
+	return {
+		directEnabled: override?.directEnabled ?? config.directEnabled,
+		publicGroupChatEnabled: override?.publicGroupChatEnabled ?? config.publicGroupChatEnabled,
+		passiveGroupEnabled: override?.passiveGroupEnabled ?? config.passiveGroupEnabled,
+		passiveIntervalSeconds: override?.passiveIntervalSeconds ?? config.passiveIntervalSeconds,
+		passiveMessageCount: override?.passiveMessageCount ?? config.passiveMessageCount,
+		passiveTicketPolicy: override?.passiveTicketPolicy ?? config.passiveTicketPolicy,
+		...override?.defaultProjectId ? { defaultProjectId: override.defaultProjectId } : {},
+		observer: {
+			...baseObserver,
+			criteria: mergeObserverCriteria(baseObserver.criteria ?? DEFAULT_OBSERVER_CRITERIA, override?.observerCriteria)
+		}
+	};
+}
+function resolveBoundAccount(config, userId) {
+	const normalized = userId.trim().toLowerCase();
+	if (!normalized || !config.access.bindings?.length) return void 0;
+	for (const binding of config.access.bindings) if (binding.userIds.some((entry) => entry.trim().toLowerCase() === normalized)) return binding.account.trim() || void 0;
+}
+function isMeshBotSender(channelId, userId) {
+	return channelId === "ds-bot" && /^ds-bot:[^:\s]+:bot:/i.test(userId.trim());
+}
+function checkUserAccess(config, userId, administrators = [], channelId) {
+	const normalized = userId.trim().toLowerCase();
+	if (!normalized) return {
+		allowed: false,
+		denied: false,
+		isAdmin: false,
+		reason: "user_not_allowed"
+	};
+	const account = resolveBoundAccount(config, userId);
+	const candidates = account ? [normalized, account.toLowerCase()] : [normalized];
+	if (config.access.denyUsers.some((entry) => candidates.includes(entry.trim().toLowerCase()))) return {
+		allowed: false,
+		denied: true,
+		isAdmin: false,
+		reason: "user_denied",
+		...account ? { account } : {}
+	};
+	if (isMeshBotSender(channelId, userId)) return {
+		allowed: false,
+		denied: false,
+		isAdmin: false,
+		reason: "user_not_allowed"
+	};
+	const inAllowList = config.access.allowUsers.some((entry) => candidates.includes(entry.trim().toLowerCase()));
+	const inGlobalAdmins = administrators.some((entry) => candidates.includes(entry.trim().toLowerCase()));
+	if (!inAllowList && !inGlobalAdmins) return {
+		allowed: false,
+		denied: false,
+		isAdmin: false,
+		reason: "user_not_allowed",
+		...account ? { account } : {}
+	};
+	return {
+		allowed: true,
+		denied: false,
+		isAdmin: true,
+		...account ? { account } : {}
+	};
+}
+function evaluateChatAccess(config, input) {
+	const base = checkUserAccess(config, input.userId, input.administrators, input.channelId);
+	if (base.denied) return {
+		allowed: false,
+		denied: true,
+		role: "member",
+		canDispatch: false,
+		reason: "user_denied",
+		...base.account ? { account: base.account } : {}
+	};
+	if (base.isAdmin) return {
+		allowed: true,
+		denied: false,
+		role: "admin",
+		canDispatch: true,
+		...base.account ? { account: base.account } : {}
+	};
+	const meshBot = input.channelId === "ds-bot" && isMeshBotSender(input.channelId, input.userId);
+	if (input.scope === "direct" ? input.channelId === "ds-bot" : input.channelId === "ds-bot" ? meshBot ? config.access.allowUsers.some((entry) => entry.trim().toLowerCase() === input.userId.trim().toLowerCase()) || (input.chatId ? resolveGroupPolicy(config, input.chatId) : config).publicGroupChatEnabled : true : (input.chatId ? resolveGroupPolicy(config, input.chatId) : config).publicGroupChatEnabled) return {
+		allowed: true,
+		denied: false,
+		role: "member",
+		canDispatch: false,
+		...base.account ? { account: base.account } : {}
+	};
+	return {
+		allowed: false,
+		denied: false,
+		role: "member",
+		canDispatch: false,
+		reason: "user_not_allowed",
+		...base.account ? { account: base.account } : {}
+	};
+}
+function isGroupListened(config, chatId) {
+	const normalizedId = chatId.trim();
+	if (!normalizedId) return false;
+	const override = config.groups.find((group) => group.chatId === normalizedId);
+	if (config.groupListenMode === "allowlist") return Boolean(override && override.enabled !== false);
+	return override ? override.enabled !== false : true;
+}
+function extractChatScopeAndId(channelId, threadIdOrRefId) {
+	const prefix = `${channelId}:`;
+	const refId = threadIdOrRefId.startsWith(prefix) ? threadIdOrRefId.slice(prefix.length) : threadIdOrRefId;
+	if (channelId === "feishu") {
+		if (refId.startsWith("dm:")) return {
+			scope: "direct",
+			chatId: refId.slice(3)
+		};
+		const sep = refId.indexOf(":");
+		return {
+			scope: "group",
+			chatId: sep >= 0 ? refId.slice(0, sep) : refId
+		};
+	}
+	if (refId.startsWith("c2c:")) return {
+		scope: "direct",
+		chatId: refId.slice(4)
+	};
+	if (refId.startsWith("dm:")) return {
+		scope: "direct",
+		chatId: refId.slice(3)
+	};
+	if (refId.startsWith("group:")) return {
+		scope: "group",
+		chatId: refId.slice(6)
+	};
+	return {
+		scope: "group",
+		chatId: refId
+	};
+}
+// src/channel/chat/registry.ts
+const drivers = /* @__PURE__ */ new Map();
+const builtinIds = [
+	"feishu",
+	"qq",
+	"wechat",
+	"ds-bot"
+];
+const builtinNames = new Set(builtinIds);
+function registerChatDriver(driver) {
+	drivers.set(driver.id, driver);
+}
+function getChatDriver(id) {
+	return drivers.get(id);
+}
+function listChatDrivers() {
+	return [...drivers.values()];
+}
+function listChatChannelIds() {
+	if (drivers.size > 0) return listChatDrivers().map((driver) => driver.id);
+	return [...builtinIds];
+}
+function isChatChannelId(value) {
+	return drivers.has(value) || builtinNames.has(value);
+}
+function isPrivateChatChannel(id) {
+	const driver = drivers.get(id);
+	if (driver) return hasDriverCapability(driver.capabilities, "private_only");
+	return id === "wechat";
+}
+function listCollaborativeChatChannelIds() {
+	return listChatChannelIds().filter((id) => !isPrivateChatChannel(id));
+}
+function hasDriverCapability(capabilities, capability) {
+	if (capabilities instanceof Set) return capabilities.has(capability);
+	return capabilities.includes(capability);
+}
+function listDriverCapabilities(driver) {
+	return [...driver.capabilities];
+}
 // src/channel/_shared/answers.ts
 const questionReplyHint = "有多个问题时，请用「关于“问题关键词”：你的回答」。";
 function resolveQuestionReply(text, pending) {
@@ -689,7 +1169,6 @@ function inboxRow(row) {
 	};
 }
 // src/database/models/inbox.ts
-const DS_BOT_TICKET_RECEIPT_PREFIX = "ds-bot:ticket-created:";
 var Inbox = class Inbox extends Model {
 	constructor(db) {
 		super(db, "inbox", "id");
@@ -798,7 +1277,7 @@ var Inbox = class Inbox extends Model {
 	* 继续占位会让另一个角色再也补不上这条结果。
 	*/
 	async repliedByOther(threadId, triggerId, role) {
-		return await this.db.selectFrom("inbox").select("id").where("threadId", "=", threadId).where("triggerId", "=", triggerId).where("type", "=", "user").where("kind", "=", "notice").where("status", "!=", "stalled").where("origin", "!=", storedRole[role]).$if(threadId.startsWith("ds-bot:"), (query) => query.where((eb) => eb.or([eb("origin", "!=", "system"), eb("id", "not like", `${DS_BOT_TICKET_RECEIPT_PREFIX}%`)]))).executeTakeFirst() !== void 0;
+		return await this.db.selectFrom("inbox").select("id").where("threadId", "=", threadId).where("triggerId", "=", triggerId).where("type", "=", "user").where("kind", "=", "notice").where("status", "!=", "stalled").where("origin", "!=", storedRole[role]).executeTakeFirst() !== void 0;
 	}
 	async isRoutedToManager(projectId, triggerId) {
 		return await this.db.selectFrom("inbox").select("id").where("type", "=", storedRole.manager).where("origin", "=", storedRole.orchestrator).where("projectId", "=", projectId).where("triggerId", "=", triggerId).executeTakeFirst() !== void 0;
@@ -1091,6 +1570,52 @@ var Project = class extends Model {
 			...!hasRemote ? { enabled: 0 } : {},
 			updatedAt
 		})).returningAll().executeTakeFirstOrThrow();
+	}
+};
+// src/database/models/reference.ts
+var Reference = class extends Model {
+	constructor(db) {
+		super(db, "trigger", "id");
+	}
+	async listCandidates(afterTrigger, afterMail) {
+		const cursor = sql`rowid`;
+		const [threads, triggers, projects, workers, supervisors, assignments, mail, pending] = await Promise.all([
+			this.db.selectFrom("thread").select([
+				"id",
+				"kind",
+				"channelId",
+				"refId"
+			]).execute(),
+			this.db.selectFrom("trigger").select([
+				"id",
+				"threadId",
+				"ref",
+				cursor.as("cursor")
+			]).where(cursor, ">", afterTrigger).execute(),
+			this.db.selectFrom("project").select(["id", "orchestratorSessionId"]).execute(),
+			this.db.selectFrom("worker").innerJoin("ticket", "ticket.id", "worker.ticketId").select(["worker.id", "ticket.projectId"]).execute(),
+			this.db.selectFrom("supervisor").select(["id", "sessionId"]).execute(),
+			this.db.selectFrom("supervisor_ticket").innerJoin("ticket", "ticket.id", "supervisor_ticket.ticketId").select(["supervisorId", "projectId"]).execute(),
+			this.db.selectFrom("inbox").select(["id", cursor.as("cursor")]).where(cursor, ">", afterMail).execute(),
+			this.db.selectFrom("inbox").select([
+				"id",
+				"type",
+				"kind",
+				"status",
+				"projectId",
+				"supervisorId"
+			]).where("status", "in", ["pending", "stalled"]).execute()
+		]);
+		return {
+			threads,
+			triggers,
+			projects,
+			workers,
+			supervisors,
+			assignments,
+			mail,
+			pending
+		};
 	}
 };
 // src/database/models/source-state.ts
@@ -2312,6 +2837,7 @@ const db = Object.assign(connection, {
 	ciWatch: new CiWatch(connection),
 	inbox: new Inbox(connection),
 	project: new Project(connection),
+	reference: new Reference(connection),
 	sourceState: new SourceState(connection),
 	supervisor: new Supervisor(connection),
 	supervisorTicket: new SupervisorTicket(connection),
@@ -2839,409 +3365,6 @@ function placeholderThread(id, at) {
 		};
 	}
 	return null;
-}
-// src/channel/chat/config.ts
-const DEFAULT_OBSERVER_CRITERIA = {
-	instructions: "",
-	focusTopics: [],
-	ignoreTopics: []
-};
-const DEFAULT_OBSERVER_CONFIG = {
-	enabled: true,
-	quietSeconds: 15,
-	forceMessageCount: 30,
-	forceWaitSeconds: 60,
-	cooldownSeconds: 300,
-	hourlyBudget: 120,
-	criteria: {
-		instructions: "",
-		focusTopics: [],
-		ignoreTopics: []
-	}
-};
-const DEFAULT_CHAT_CONFIG = {
-	directEnabled: true,
-	publicGroupChatEnabled: true,
-	passiveGroupEnabled: false,
-	passiveIntervalSeconds: 300,
-	passiveMessageCount: 20,
-	passiveTicketPolicy: "require_approval",
-	groupListenMode: "all",
-	groups: [],
-	access: {
-		allowUsers: [],
-		denyUsers: []
-	},
-	observer: {
-		...DEFAULT_OBSERVER_CONFIG,
-		criteria: {
-			...DEFAULT_OBSERVER_CRITERIA,
-			focusTopics: [],
-			ignoreTopics: []
-		}
-	}
-};
-const MAX_PASSIVE_INTERVAL_SECONDS = 86400;
-const MAX_PASSIVE_MESSAGE_COUNT = 1e3;
-const MAX_OBSERVER_QUIET_SECONDS = 3600;
-const MAX_OBSERVER_FORCE_MESSAGE_COUNT = 1e3;
-const MAX_OBSERVER_FORCE_WAIT_SECONDS = 86400;
-const MAX_OBSERVER_COOLDOWN_SECONDS = 86400;
-const MAX_OBSERVER_HOURLY_BUDGET = 1e3;
-const MAX_OBSERVER_INSTRUCTIONS_LENGTH = 2e3;
-const MAX_OBSERVER_TOPICS = 50;
-const MAX_OBSERVER_TOPIC_LENGTH = 100;
-const MAX_USER_BINDINGS = 200;
-const MAX_USER_BINDING_IDS = 200;
-const MAX_ACCOUNT_NAME_LENGTH = 128;
-const MAX_USER_ID_LENGTH = 256;
-function normalizeNonNegativeInt(value, fallback, max) {
-	if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
-	const rounded = Math.trunc(value);
-	if (rounded < 0) return 0;
-	return Math.min(rounded, max);
-}
-function normalizeTicketPolicy(value, fallback) {
-	if (value === "auto_create" || value === "require_approval") return value;
-	return fallback;
-}
-function normalizeListenMode(value) {
-	return value === "allowlist" ? "allowlist" : "all";
-}
-function normalizeUserList(value) {
-	if (!Array.isArray(value)) return [];
-	const seen = /* @__PURE__ */ new Map();
-	for (const item of value) {
-		if (typeof item !== "string") continue;
-		const trimmed = item.trim();
-		if (!trimmed) continue;
-		const key = trimmed.toLowerCase();
-		if (!seen.has(key)) seen.set(key, trimmed);
-	}
-	return [...seen.values()];
-}
-function normalizeUserBindings(value) {
-	if (!Array.isArray(value)) return [];
-	const byAccount = /* @__PURE__ */ new Map();
-	const claimedIds = /* @__PURE__ */ new Set();
-	for (const raw of value) {
-		if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
-		const src = raw;
-		const account = typeof src.account === "string" ? src.account.trim() : "";
-		if (!account || account.length > MAX_ACCOUNT_NAME_LENGTH || /[\s,]/.test(account)) continue;
-		if (!Array.isArray(src.userIds)) continue;
-		const accountKey = account.toLowerCase();
-		let entry = byAccount.get(accountKey);
-		if (!entry) {
-			if (byAccount.size >= MAX_USER_BINDINGS) continue;
-			entry = {
-				account,
-				userIds: [],
-				idKeys: /* @__PURE__ */ new Set()
-			};
-			byAccount.set(accountKey, entry);
-		}
-		for (const rawId of src.userIds) {
-			if (typeof rawId !== "string") continue;
-			const trimmed = rawId.trim();
-			if (!trimmed || trimmed.length > MAX_USER_ID_LENGTH || /[\s,]/.test(trimmed)) continue;
-			const idKey = trimmed.toLowerCase();
-			if (claimedIds.has(idKey) || entry.idKeys.has(idKey)) continue;
-			if (entry.userIds.length >= MAX_USER_BINDING_IDS) break;
-			claimedIds.add(idKey);
-			entry.idKeys.add(idKey);
-			entry.userIds.push(trimmed);
-		}
-	}
-	const result = [];
-	for (const entry of byAccount.values()) if (entry.userIds.length > 0) result.push({
-		account: entry.account,
-		userIds: entry.userIds
-	});
-	return result;
-}
-function normalizeTopicList(value) {
-	if (!Array.isArray(value)) return [];
-	const seen = /* @__PURE__ */ new Map();
-	for (const item of value) {
-		if (typeof item !== "string") continue;
-		const trimmed = item.trim().slice(0, MAX_OBSERVER_TOPIC_LENGTH);
-		if (!trimmed) continue;
-		const key = trimmed.toLowerCase();
-		if (!seen.has(key)) {
-			seen.set(key, trimmed);
-			if (seen.size >= MAX_OBSERVER_TOPICS) break;
-		}
-	}
-	return [...seen.values()];
-}
-function normalizeInstructions(value) {
-	if (typeof value !== "string") return "";
-	return value.trim().slice(0, MAX_OBSERVER_INSTRUCTIONS_LENGTH);
-}
-function normalizeChatPersona(value) {
-	if (typeof value !== "string") return void 0;
-	return value.trim().slice(0, 2e3) || void 0;
-}
-function normalizeObserverCriteria(value) {
-	if (!value || typeof value !== "object" || Array.isArray(value)) return {
-		instructions: "",
-		focusTopics: [],
-		ignoreTopics: []
-	};
-	const src = value;
-	return {
-		instructions: normalizeInstructions(src.instructions),
-		focusTopics: normalizeTopicList(src.focusTopics),
-		ignoreTopics: normalizeTopicList(src.ignoreTopics)
-	};
-}
-function normalizePartialObserverCriteria(value) {
-	if (!value || typeof value !== "object" || Array.isArray(value)) return void 0;
-	const src = value;
-	const result = {};
-	if (typeof src.instructions === "string") result.instructions = normalizeInstructions(src.instructions);
-	if (Array.isArray(src.focusTopics)) result.focusTopics = normalizeTopicList(src.focusTopics);
-	if (Array.isArray(src.ignoreTopics)) result.ignoreTopics = normalizeTopicList(src.ignoreTopics);
-	return Object.keys(result).length > 0 ? result : void 0;
-}
-function normalizeObserverConfig(value) {
-	if (!value || typeof value !== "object" || Array.isArray(value)) return {
-		...DEFAULT_OBSERVER_CONFIG,
-		criteria: {
-			...DEFAULT_OBSERVER_CRITERIA,
-			focusTopics: [],
-			ignoreTopics: []
-		}
-	};
-	const src = value;
-	return {
-		enabled: typeof src.enabled === "boolean" ? src.enabled : DEFAULT_OBSERVER_CONFIG.enabled,
-		quietSeconds: normalizeNonNegativeInt(src.quietSeconds, DEFAULT_OBSERVER_CONFIG.quietSeconds, MAX_OBSERVER_QUIET_SECONDS),
-		forceMessageCount: normalizeNonNegativeInt(src.forceMessageCount, DEFAULT_OBSERVER_CONFIG.forceMessageCount, MAX_OBSERVER_FORCE_MESSAGE_COUNT),
-		forceWaitSeconds: normalizeNonNegativeInt(src.forceWaitSeconds, DEFAULT_OBSERVER_CONFIG.forceWaitSeconds, MAX_OBSERVER_FORCE_WAIT_SECONDS),
-		cooldownSeconds: normalizeNonNegativeInt(src.cooldownSeconds, DEFAULT_OBSERVER_CONFIG.cooldownSeconds, MAX_OBSERVER_COOLDOWN_SECONDS),
-		hourlyBudget: normalizeNonNegativeInt(src.hourlyBudget, DEFAULT_OBSERVER_CONFIG.hourlyBudget, MAX_OBSERVER_HOURLY_BUDGET),
-		criteria: normalizeObserverCriteria(src.criteria)
-	};
-}
-function normalizeGroups(value) {
-	if (!Array.isArray(value)) return [];
-	const byId = /* @__PURE__ */ new Map();
-	for (const raw of value) {
-		if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
-		const item = raw;
-		const chatId = typeof item.chatId === "string" ? item.chatId.trim() : "";
-		if (!chatId) continue;
-		const override = { chatId };
-		if (typeof item.name === "string" && item.name.trim()) override.name = item.name.trim();
-		if (typeof item.enabled === "boolean") override.enabled = item.enabled;
-		if (typeof item.directEnabled === "boolean") override.directEnabled = item.directEnabled;
-		if (typeof item.publicGroupChatEnabled === "boolean") override.publicGroupChatEnabled = item.publicGroupChatEnabled;
-		if (typeof item.passiveGroupEnabled === "boolean") override.passiveGroupEnabled = item.passiveGroupEnabled;
-		if (typeof item.passiveIntervalSeconds === "number" && Number.isFinite(item.passiveIntervalSeconds)) override.passiveIntervalSeconds = normalizeNonNegativeInt(item.passiveIntervalSeconds, DEFAULT_CHAT_CONFIG.passiveIntervalSeconds, MAX_PASSIVE_INTERVAL_SECONDS);
-		if (typeof item.passiveMessageCount === "number" && Number.isFinite(item.passiveMessageCount)) override.passiveMessageCount = normalizeNonNegativeInt(item.passiveMessageCount, DEFAULT_CHAT_CONFIG.passiveMessageCount, MAX_PASSIVE_MESSAGE_COUNT);
-		if (item.passiveTicketPolicy === "auto_create" || item.passiveTicketPolicy === "require_approval") override.passiveTicketPolicy = item.passiveTicketPolicy;
-		if (typeof item.defaultProjectId === "string" && item.defaultProjectId.trim()) override.defaultProjectId = item.defaultProjectId.trim();
-		const observerCriteria = normalizePartialObserverCriteria(item.observerCriteria);
-		if (observerCriteria) override.observerCriteria = observerCriteria;
-		byId.set(chatId, override);
-	}
-	return [...byId.values()];
-}
-function mergeObserverCriteria(base, override) {
-	const baseInstructions = normalizeInstructions(base.instructions);
-	const overrideInstructions = override?.instructions !== void 0 ? normalizeInstructions(override.instructions) : "";
-	let instructions = baseInstructions;
-	if (overrideInstructions) instructions = baseInstructions && baseInstructions !== overrideInstructions ? `${baseInstructions}\n${overrideInstructions}` : overrideInstructions;
-	const groupFocus = normalizeTopicList(override?.focusTopics ?? []);
-	const groupIgnore = normalizeTopicList(override?.ignoreTopics ?? []);
-	const groupFocusKeys = new Set(groupFocus.map((item) => item.toLowerCase()));
-	const groupIgnoreKeys = new Set(groupIgnore.map((item) => item.toLowerCase()));
-	const mergedFocus = normalizeTopicList([...base.focusTopics.filter((item) => !groupIgnoreKeys.has(item.toLowerCase())), ...groupFocus]);
-	const mergedIgnore = normalizeTopicList([...base.ignoreTopics.filter((item) => !groupFocusKeys.has(item.toLowerCase())), ...groupIgnore]);
-	return {
-		instructions,
-		focusTopics: mergedFocus,
-		ignoreTopics: mergedIgnore
-	};
-}
-function normalizeChatConfig(raw) {
-	if (raw === null || raw === void 0) return {
-		...DEFAULT_CHAT_CONFIG,
-		groups: [],
-		access: {
-			allowUsers: [],
-			denyUsers: []
-		},
-		observer: {
-			...DEFAULT_OBSERVER_CONFIG,
-			criteria: {
-				...DEFAULT_OBSERVER_CRITERIA,
-				focusTopics: [],
-				ignoreTopics: []
-			}
-		}
-	};
-	if (typeof raw !== "object" || Array.isArray(raw)) throw new TypeError("invalid_chat_config");
-	const src = raw;
-	const accessRaw = src.access && typeof src.access === "object" && !Array.isArray(src.access) ? src.access : {};
-	const bindings = normalizeUserBindings(accessRaw.bindings);
-	const chatPersona = normalizeChatPersona(src.chatPersona);
-	return {
-		directEnabled: typeof src.directEnabled === "boolean" ? src.directEnabled : DEFAULT_CHAT_CONFIG.directEnabled,
-		publicGroupChatEnabled: typeof src.publicGroupChatEnabled === "boolean" ? src.publicGroupChatEnabled : DEFAULT_CHAT_CONFIG.publicGroupChatEnabled,
-		passiveGroupEnabled: typeof src.passiveGroupEnabled === "boolean" ? src.passiveGroupEnabled : DEFAULT_CHAT_CONFIG.passiveGroupEnabled,
-		passiveIntervalSeconds: normalizeNonNegativeInt(src.passiveIntervalSeconds, DEFAULT_CHAT_CONFIG.passiveIntervalSeconds, MAX_PASSIVE_INTERVAL_SECONDS),
-		passiveMessageCount: normalizeNonNegativeInt(src.passiveMessageCount, DEFAULT_CHAT_CONFIG.passiveMessageCount, MAX_PASSIVE_MESSAGE_COUNT),
-		passiveTicketPolicy: normalizeTicketPolicy(src.passiveTicketPolicy, DEFAULT_CHAT_CONFIG.passiveTicketPolicy),
-		groupListenMode: normalizeListenMode(src.groupListenMode),
-		groups: normalizeGroups(src.groups),
-		access: {
-			allowUsers: normalizeUserList(accessRaw.allowUsers),
-			denyUsers: normalizeUserList(accessRaw.denyUsers),
-			...bindings.length > 0 ? { bindings } : {}
-		},
-		observer: normalizeObserverConfig(src.observer),
-		...chatPersona ? { chatPersona } : {},
-		...typeof src.updatedAt === "string" && src.updatedAt ? { updatedAt: src.updatedAt } : {}
-	};
-}
-function resolveGroupPolicy(config, chatId) {
-	const normalizedId = chatId.trim();
-	const override = config.groups.find((group) => group.chatId === normalizedId);
-	const baseObserver = config.observer ?? DEFAULT_OBSERVER_CONFIG;
-	return {
-		directEnabled: override?.directEnabled ?? config.directEnabled,
-		publicGroupChatEnabled: override?.publicGroupChatEnabled ?? config.publicGroupChatEnabled,
-		passiveGroupEnabled: override?.passiveGroupEnabled ?? config.passiveGroupEnabled,
-		passiveIntervalSeconds: override?.passiveIntervalSeconds ?? config.passiveIntervalSeconds,
-		passiveMessageCount: override?.passiveMessageCount ?? config.passiveMessageCount,
-		passiveTicketPolicy: override?.passiveTicketPolicy ?? config.passiveTicketPolicy,
-		...override?.defaultProjectId ? { defaultProjectId: override.defaultProjectId } : {},
-		observer: {
-			...baseObserver,
-			criteria: mergeObserverCriteria(baseObserver.criteria ?? DEFAULT_OBSERVER_CRITERIA, override?.observerCriteria)
-		}
-	};
-}
-function resolveBoundAccount(config, userId) {
-	const normalized = userId.trim().toLowerCase();
-	if (!normalized || !config.access.bindings?.length) return void 0;
-	for (const binding of config.access.bindings) if (binding.userIds.some((entry) => entry.trim().toLowerCase() === normalized)) return binding.account.trim() || void 0;
-}
-function isMeshBotSender(channelId, userId) {
-	return channelId === "ds-bot" && /^ds-bot:[^:\s]+:bot:/i.test(userId.trim());
-}
-function checkUserAccess(config, userId, administrators = [], channelId) {
-	const normalized = userId.trim().toLowerCase();
-	if (!normalized) return {
-		allowed: false,
-		denied: false,
-		isAdmin: false,
-		reason: "user_not_allowed"
-	};
-	const account = resolveBoundAccount(config, userId);
-	const candidates = account ? [normalized, account.toLowerCase()] : [normalized];
-	if (config.access.denyUsers.some((entry) => candidates.includes(entry.trim().toLowerCase()))) return {
-		allowed: false,
-		denied: true,
-		isAdmin: false,
-		reason: "user_denied",
-		...account ? { account } : {}
-	};
-	if (isMeshBotSender(channelId, userId)) return {
-		allowed: false,
-		denied: false,
-		isAdmin: false,
-		reason: "user_not_allowed"
-	};
-	const inAllowList = config.access.allowUsers.some((entry) => candidates.includes(entry.trim().toLowerCase()));
-	const inGlobalAdmins = administrators.some((entry) => candidates.includes(entry.trim().toLowerCase()));
-	if (!inAllowList && !inGlobalAdmins) return {
-		allowed: false,
-		denied: false,
-		isAdmin: false,
-		reason: "user_not_allowed",
-		...account ? { account } : {}
-	};
-	return {
-		allowed: true,
-		denied: false,
-		isAdmin: true,
-		...account ? { account } : {}
-	};
-}
-function evaluateChatAccess(config, input) {
-	const base = checkUserAccess(config, input.userId, input.administrators, input.channelId);
-	if (base.denied) return {
-		allowed: false,
-		denied: true,
-		role: "member",
-		canDispatch: false,
-		reason: "user_denied",
-		...base.account ? { account: base.account } : {}
-	};
-	if (base.isAdmin) return {
-		allowed: true,
-		denied: false,
-		role: "admin",
-		canDispatch: true,
-		...base.account ? { account: base.account } : {}
-	};
-	if (input.scope === "direct" ? input.channelId === "ds-bot" : (input.chatId ? resolveGroupPolicy(config, input.chatId) : config).publicGroupChatEnabled) return {
-		allowed: true,
-		denied: false,
-		role: "member",
-		canDispatch: false,
-		...base.account ? { account: base.account } : {}
-	};
-	return {
-		allowed: false,
-		denied: false,
-		role: "member",
-		canDispatch: false,
-		reason: "user_not_allowed",
-		...base.account ? { account: base.account } : {}
-	};
-}
-function isGroupListened(config, chatId) {
-	const normalizedId = chatId.trim();
-	if (!normalizedId) return false;
-	const override = config.groups.find((group) => group.chatId === normalizedId);
-	if (config.groupListenMode === "allowlist") return Boolean(override && override.enabled !== false);
-	return override ? override.enabled !== false : true;
-}
-function extractChatScopeAndId(channelId, threadIdOrRefId) {
-	const prefix = `${channelId}:`;
-	const refId = threadIdOrRefId.startsWith(prefix) ? threadIdOrRefId.slice(prefix.length) : threadIdOrRefId;
-	if (channelId === "feishu") {
-		if (refId.startsWith("dm:")) return {
-			scope: "direct",
-			chatId: refId.slice(3)
-		};
-		const sep = refId.indexOf(":");
-		return {
-			scope: "group",
-			chatId: sep >= 0 ? refId.slice(0, sep) : refId
-		};
-	}
-	if (refId.startsWith("c2c:")) return {
-		scope: "direct",
-		chatId: refId.slice(4)
-	};
-	if (refId.startsWith("dm:")) return {
-		scope: "direct",
-		chatId: refId.slice(3)
-	};
-	if (refId.startsWith("group:")) return {
-		scope: "group",
-		chatId: refId.slice(6)
-	};
-	return {
-		scope: "group",
-		chatId: refId
-	};
 }
 // src/channel/ds-bot/questions.ts
 function questionCall({ question, detail, options, multiSelect, allowCustom }, tools) {
@@ -3928,6 +4051,18 @@ function localRoom(rt, roomId, botId) {
 	if (room?.id !== roomId || rt.deletingRooms.has(roomId) || !room.members.includes(botId) || rt.roomHasImOrigin(roomId) || linkedToIm(rt, "roomId", roomId)) return;
 	return room;
 }
+function roomDirectories(room) {
+	return [room.workDir, ...room.extraDirs ?? []].filter((dir) => !!dir);
+}
+function meshWorkspaceDirectories() {
+	const rt = host?.rt;
+	const botId = binding?.botId;
+	if (!rt || !botId || !availableBot(rt, botId)) return /* @__PURE__ */ new Set();
+	return new Set(Object.keys(rt.state.rooms).flatMap((id) => {
+		const room = localRoom(rt, id, botId);
+		return room ? roomDirectories(room) : [];
+	}));
+}
 function readMeshRoom(chatId) {
 	const address = parseDsBotChatId(chatId);
 	const rt = host?.rt;
@@ -3948,7 +4083,7 @@ function readMeshRoom(chatId) {
 	});
 	const todos = room.todos?.filter((item) => !item.done) ?? [];
 	return {
-		directories: [room.workDir, ...room.extraDirs ?? []].filter((dir) => !!dir),
+		directories: roomDirectories(room),
 		name: clean(room.name, 160),
 		mode: room.mode,
 		members,
@@ -4465,6 +4600,55 @@ const dsBotDriver = {
 		throw new ChannelError("transport_unknown");
 	}
 };
+// src/channel/ds-bot/room.ts
+function meshProjectScope(projects, directories, override) {
+	const matches = projects.filter((project) => project.enabled && (override ? project.id === override : isAbsolute(project.directory) && directories.some((dir) => isAbsolute(dir) && relative(dir, project.directory) === "")));
+	return {
+		projectSource: override ? "override" : directories.length ? "workspace" : "none",
+		projects: matches.map(({ id, name }) => ({
+			id,
+			name
+		})),
+		...matches.length === 1 && { defaultProjectId: matches[0].id }
+	};
+}
+async function meshRoomContext(chatId, defaultProjectId) {
+	const projects = await db.project.listAll();
+	const room = readMeshRoom(chatId);
+	if (!room) return;
+	const { directories, ...facts } = room;
+	return {
+		...facts,
+		...meshProjectScope(projects, directories, defaultProjectId)
+	};
+}
+function meshProjectStatus(projects, directories, workspaceDirectories) {
+	if (!directories.length) return "none";
+	const matching = projects.filter((project) => isAbsolute(project.directory) && directories.some((dir) => isAbsolute(dir) && relative(dir, project.directory) === ""));
+	const enabled = matching.filter((project) => project.enabled);
+	if (enabled.length > 1) return "ambiguous";
+	if (enabled.length === 1) return "matched";
+	if (matching.length) return "disabled";
+	return directories.some((dir) => workspaceDirectories.some((workspace) => isAbsolute(workspace) && relative(dir, workspace) === "")) ? "unmatched" : "unregistered";
+}
+function meshProjectOverrideStatus(projects, override) {
+	const selected = projects.find((project) => project.id === override);
+	if (!selected) return "unmatched";
+	return selected.enabled ? "matched" : "disabled";
+}
+async function meshRoomProject(chatId, defaultProjectId, workspaceDirectories) {
+	const room = readMeshRoom(chatId);
+	if (!room) return;
+	const projects = await db.project.listAll();
+	const scope = meshProjectScope(projects, room.directories, defaultProjectId);
+	return {
+		chatId,
+		name: room.name,
+		directories: room.directories,
+		...scope,
+		projectStatus: defaultProjectId ? meshProjectOverrideStatus(projects, defaultProjectId) : meshProjectStatus(projects, room.directories, workspaceDirectories)
+	};
+}
 // src/channel/chat/media.ts
 const CHAT_IMAGE_MAX_BYTES = 10485760;
 const CHAT_IMAGE_TIMEOUT_MS = 15e3;
@@ -8223,9 +8407,18 @@ async function buildChannelOverviewAndRooms(id, nowMs) {
 		name: row?.name ?? driver?.name ?? formatChannelName(id),
 		enabled: channelEnabled,
 		connectionStatus,
-		observerEnabled: config.observer.enabled,
-		budget: runtimeState.budget,
-		criteria: {
+		observerEnabled: id !== "ds-bot" && config.observer.enabled,
+		budget: id === "ds-bot" ? {
+			used: 0,
+			limit: 0,
+			remaining: null,
+			windowResetAt: null
+		} : runtimeState.budget,
+		criteria: id === "ds-bot" ? {
+			instructions: "",
+			focusTopics: [],
+			ignoreTopics: []
+		} : {
 			instructions: config.observer.criteria.instructions,
 			focusTopics: [...config.observer.criteria.focusTopics],
 			ignoreTopics: [...config.observer.criteria.ignoreTopics]
@@ -8382,7 +8575,8 @@ async function buildChannelObserverSummary(channelId, options) {
 	};
 }
 async function loadStoredConfig(id, key) {
-	return normalizeChatConfig(await storage.getItem(key ?? await configStorageKey(id)));
+	const config = normalizeChatConfig(await storage.getItem(key ?? await configStorageKey(id)));
+	return id === "ds-bot" ? sanitizeDsBotConfig(config) : config;
 }
 function mergeChatConfigPatch(currentConfig, chatPatch) {
 	return normalizeChatConfig({
@@ -8618,6 +8812,7 @@ const chat = defineService({
 			scope: input.scope
 		});
 		if (!resolved.channelId || isPrivateChatChannel(resolved.channelId)) throw new TypeError("channel_unsupported");
+		if (resolved.channelId === "ds-bot") throw new TypeError("channel_unsupported");
 		const targetChannelId = resolved.channelId;
 		const targetChatId = resolved.chatId;
 		const notes = [];
@@ -8930,6 +9125,7 @@ const chat = defineService({
 	async triggerRoomObserver(channelId, chatId, signal) {
 		ensureBooted();
 		if (!isChatChannelId(channelId) || isPrivateChatChannel(channelId)) throw new TypeError("channel_unsupported");
+		if (channelId === "ds-bot") throw new TypeError("channel_unsupported");
 		const instance = instances.get(channelId);
 		if (!instance) throw new TypeError("channel_unsupported");
 		return instance.triggerManualObserver(chatId, signal);
@@ -9060,7 +9256,7 @@ const chat = defineService({
 				await serializeConfigWrite(id, async () => {
 					const key = await configStorageKey(id);
 					const latestConfig = await loadStoredConfig(id, key);
-					const mergedConfig = mergeChatConfigPatch(latestConfig, chatConfigPatch);
+					const mergedConfig = native ? sanitizeDsBotConfig(mergeChatConfigPatch(latestConfig, chatConfigPatch)) : mergeChatConfigPatch(latestConfig, chatConfigPatch);
 					await storage.setItem(key, mergedConfig);
 					const changeTime = now();
 					if (!criteriaEqual(latestConfig.observer.criteria, mergedConfig.observer.criteria)) recordedChanges.push({
@@ -9432,6 +9628,9 @@ const channel = defineService({
 					...member,
 					name: mesh.botName ?? member.name
 				})) : members;
+				const meshRoomList = mesh?.dsBotAvailable && mesh.appId ? listMeshRooms(mesh.appId) : void 0;
+				const workspaceDirectories = meshRoomList?.length ? getServerContext(server).workspaceRegistry.list().map((item) => item.path) : [];
+				const meshRooms = meshRoomList ? (await Promise.all(meshRoomList.map(async (room) => meshRoomProject(room.chatId, resolveGroupPolicy(chatConfig, room.chatId).defaultProjectId, workspaceDirectories)))).flatMap((room) => room ? [room] : []) : void 0;
 				return {
 					id: preset.id,
 					kind: preset.id,
@@ -9453,7 +9652,7 @@ const channel = defineService({
 					capabilities: driver ? listDriverCapabilities(driver) : [],
 					appId: credSummary.appId,
 					...mesh ? { dsBotAvailable: mesh.dsBotAvailable } : {},
-					...mesh?.dsBotAvailable && mesh.appId ? { meshRooms: listMeshRooms(mesh.appId) } : {},
+					...meshRooms ? { meshRooms } : {},
 					chatConfig,
 					connectionStatus: mesh && !enabled ? "disconnected" : driverStatus.status,
 					connectionError: mesh && !enabled ? null : driverStatus.lastError ?? null
@@ -10342,6 +10541,170 @@ async function latestTriggerStrength(threadIds, triggerId) {
 		triggerId: trigger.id
 	} : void 0;
 }
+// src/utils/short-ids.ts
+const kinds = [
+	"th",
+	"tr",
+	"r",
+	"m",
+	"p",
+	"s",
+	"sv",
+	"i"
+];
+const minLength = 8;
+function shortKind(value) {
+	return kinds.find((kind) => value.startsWith(`${kind}:`));
+}
+var ShortIds = class {
+	history;
+	canRead;
+	buckets = /* @__PURE__ */ new Map();
+	tokens = /* @__PURE__ */ new Map();
+	constructor(history, canRead) {
+		this.history = history;
+		this.canRead = canRead;
+	}
+	bucket(kind, hash) {
+		const key = `${kind}:${hash.slice(0, minLength)}`;
+		return this.buckets.get(key) ?? this.history?.buckets.get(key);
+	}
+	register(kind, id, visible) {
+		const hash = createHash("sha256").update(id).digest("hex");
+		const key = `${kind}:${hash.slice(0, minLength)}`;
+		let bucket = this.bucket(kind, hash);
+		if (bucket && this.history && !this.buckets.has(key)) {
+			if (bucket.some((row) => row.id === id)) return {
+				hash,
+				bucket
+			};
+			bucket = [...bucket];
+			this.buckets.set(key, bucket);
+		}
+		if (!bucket) {
+			bucket = [];
+			this.buckets.set(key, bucket);
+		}
+		const existing = bucket.find((candidate) => candidate.id === id);
+		if (!existing) bucket.push({
+			hash,
+			id,
+			visible: visible ?? true
+		});
+		else if (visible) existing.visible = true;
+		if ((existing?.visible ?? visible ?? true) && id.length > 10) this.tokens.set(id, kind);
+		return {
+			hash,
+			bucket
+		};
+	}
+	add(kind, id, visible = true) {
+		this.register(kind, id, visible);
+	}
+	short(kind, id) {
+		const { hash, bucket } = this.register(kind, id);
+		let length = minLength;
+		while (bucket.some((other) => other.id !== id && other.hash.startsWith(hash.slice(0, length)))) if (++length > hash.length) throw new Error("ID 哈希冲突，请使用完整 ID");
+		return `${kind}:${hash.slice(0, length)}`;
+	}
+	resolve(kind, value) {
+		const ref = value.trim();
+		const type = shortKind(ref);
+		if (!type && /^[a-z]{1,3}:[\da-f]+$/i.test(ref)) {
+			const hash = createHash("sha256").update(ref).digest("hex");
+			if (!this.bucket(kind, hash)?.some((row) => row.id === ref && row.visible && this.canRead?.(kind, row.id) !== false)) throw new Error("未知短 ID 类型");
+		}
+		if (!type) return value;
+		if (type !== kind) throw new Error(`短 ID 类型不符，需要 ${kind}:`);
+		const prefix = ref.slice(kind.length + 1).toLowerCase();
+		if (!/^[a-f0-9]{8,64}$/.test(prefix)) throw new Error("短 ID 格式错误，需 8–64 位十六进制");
+		const matches = this.bucket(kind, prefix)?.filter((candidate) => candidate.hash.startsWith(prefix));
+		if (!matches?.some((candidate) => candidate.visible && this.canRead?.(kind, candidate.id) !== false)) throw new Error("短 ID 不存在或无权访问");
+		if (matches.length !== 1) throw new Error("短 ID 有歧义，请重新读取或使用完整 ID");
+		return matches[0].id;
+	}
+	text(text) {
+		return text.replace(/(thread\/|trigger\/)?([\w:./!-]{11,})/g, (token, path, value) => {
+			const id = this.tokens.has(value) || this.history?.tokens.has(value) ? value : value.replace(/[.:!]+$/, "");
+			const kind = this.tokens.get(id) ?? this.history?.tokens.get(id);
+			return kind && this.canRead?.(kind, id) !== false ? `${path ?? ""}${this.short(kind, id)}${value.slice(id.length)}` : token;
+		});
+	}
+};
+// src/service/references.ts
+const history = new ShortIds();
+const sources = {
+	tr: /* @__PURE__ */ new Map(),
+	m: /* @__PURE__ */ new Map()
+};
+let triggerCursor = 0;
+let mailCursor = 0;
+const references = defineService({
+	scope(identity) {
+		if (identity.role === "orchestrator") return { type: "orchestrator" };
+		if (identity.role === "manager" && identity.projectId) return {
+			type: "manager",
+			projectId: identity.projectId
+		};
+		if (identity.role === "supervisor" && identity.supervisorId) return {
+			type: "supervisor",
+			supervisorId: identity.supervisorId
+		};
+		return null;
+	},
+	async load(identity) {
+		const { threads, triggers, projects, workers, supervisors, assignments, mail, pending } = await db.reference.listCandidates(triggerCursor, mailCursor);
+		const linked = identity?.role === "worker" && identity.ticketId ? new Set((await db.ticketThread.listByTicket(identity.ticketId)).map((link) => link.threadId)) : /* @__PURE__ */ new Set();
+		const hidden = /* @__PURE__ */ new Set();
+		const chats = /* @__PURE__ */ new Set();
+		const scope = identity && references.scope(identity);
+		const owned = new Set(pending.filter((row) => scope && db.inbox.owns({
+			...row,
+			type: roles$2[row.type]
+		}, scope)).map((row) => row.id));
+		const refs = new ShortIds(history, (kind, id) => {
+			if (kind === "i") return !identity || owned.has(id);
+			if (kind === "tr" || kind === "m") return !hidden.has(sources[kind].get(id) ?? "");
+			return true;
+		});
+		for (const thread of threads) {
+			if (thread.kind === "chat" && isChatChannelId(thread.channelId)) {
+				chats.add(thread.id);
+				const { scope, chatId } = extractChatScopeAndId(thread.channelId, thread.refId);
+				if (identity?.role === "worker" && scope === "direct" && !linked.has(thread.id)) hidden.add(thread.id);
+				refs.add("r", chatId, !hidden.has(thread.id));
+			}
+			refs.add("th", thread.id, !hidden.has(thread.id));
+		}
+		for (const trigger of triggers) {
+			history.add("tr", trigger.id);
+			sources.tr.set(trigger.id, trigger.threadId);
+			if (trigger.ref && trigger.ref !== "passive_batch" && chats.has(trigger.threadId)) {
+				history.add("m", trigger.ref);
+				sources.m.set(trigger.ref, trigger.threadId);
+			}
+			triggerCursor = Math.max(triggerCursor, trigger.cursor);
+		}
+		const global = !identity || identity.role === "orchestrator";
+		for (const project of projects) {
+			const own = global || project.id === identity?.projectId;
+			refs.add("p", project.id, own || identity?.role === "supervisor");
+			if (project.orchestratorSessionId) refs.add("s", project.orchestratorSessionId, own);
+		}
+		for (const worker of workers) refs.add("s", worker.id, !identity || worker.id === identity.workerId || identity.role === "manager" && worker.projectId === identity.projectId);
+		const related = new Set(assignments.filter((link) => link.projectId === identity?.projectId).map((link) => link.supervisorId));
+		for (const supervisor of supervisors) {
+			const visible = global || supervisor.id === identity?.supervisorId || identity?.role === "manager" && related.has(supervisor.id);
+			refs.add("sv", supervisor.id, visible);
+			if (supervisor.sessionId) refs.add("s", supervisor.sessionId, visible);
+		}
+		for (const row of mail) {
+			history.add("i", row.id);
+			mailCursor = Math.max(mailCursor, row.cursor);
+		}
+		return refs;
+	}
+});
 // src/utils/repository.ts
 function parseGitRemote(value, site) {
 	const invalid = () => /* @__PURE__ */ new Error("invalid_repository_remote");
@@ -10422,9 +10785,20 @@ const MAX_TRACKED_EXPLICIT_TRIGGERS = 256;
 const MAX_HIGHLIGHTED_PASSIVE_PROPOSALS = 3;
 const remindedExplicitChatTriggers = /* @__PURE__ */ new Set();
 let stopped$3 = false;
-function chatNotice(item) {
-	if (item.triggerId?.startsWith("ds-bot:")) return `- [${item.thread?.title || "DS Bot"}] triggerId=${item.triggerId}`;
-	return `- [${item.thread?.title ?? item.threadId}] triggerId=${item.triggerId} threadId=${item.threadId}`;
+function chatNotices(items, refs, seen) {
+	const lines = [];
+	for (const [threadId, group] of Map.groupBy(items, (item) => item.threadId)) {
+		const title = sanitizeChatTitle(group[0].thread?.title ?? "", threadId?.startsWith("ds-bot:") ? "DS Bot" : "");
+		const ids = new Set(group.map((item) => refs.short("tr", item.triggerId)));
+		const first = threadId && !seen.has(threadId);
+		if (first) {
+			seen.add(threadId);
+			if (!threadId.startsWith("ds-bot:")) ids.add(refs.short("th", threadId));
+		}
+		const label = first && title && !isOpaqueIdentifier(title) ? `[${refs.text(title)}] ` : "";
+		lines.push(`- ${label}${[...ids].join(" ")}`);
+	}
+	return lines;
 }
 function rememberBounded(set, id) {
 	if (!id || set.has(id)) return;
@@ -10445,13 +10819,14 @@ const inbox = defineService({
 		if (!revision) return;
 		const { events } = await session.history(agent.session.id);
 		const queuedMessages = [...agent.inbox.nextTurn, ...agent.inbox.nextStep];
+		const pendingChat = mailbox.role === "orchestrator" ? mailbox.messages.filter((msg) => msg.status === "pending" && msg.kind === "trigger" && msg.thread?.kind === "chat" && msg.triggerId) : [];
 		const hasNoticeRevision = (targetRevision) => {
 			if (queuedMessages.some((message) => message.source.kind === "supermesh-mailbox" && message.source.revision === targetRevision)) return true;
 			return events.some((event) => (event.type === "user/message" ? [event.data] : event.type === "agent/inbox/spliced" ? event.data.inserted : []).some((message) => message.source.kind === "supermesh-mailbox" && message.source.revision === targetRevision));
 		};
 		if (hasNoticeRevision(revision)) {
 			if (mailbox.role !== "orchestrator" || queuedMessages.some((message) => message.source.kind === "supermesh-mailbox")) return;
-			const candidates = mailbox.messages.filter((msg) => msg.status === "pending" && msg.kind === "trigger" && msg.thread?.kind === "chat" && Boolean(msg.trigger?.mentioned) && Boolean(msg.triggerId) && !remindedExplicitChatTriggers.has(msg.triggerId));
+			const candidates = pendingChat.filter((msg) => msg.trigger?.mentioned && !remindedExplicitChatTriggers.has(msg.triggerId));
 			if (candidates.length === 0) return;
 			const recentRows = await db.inbox.listRecent(200);
 			const unanswered = candidates.filter((msg) => {
@@ -10461,12 +10836,13 @@ const inbox = defineService({
 			});
 			if (unanswered.length === 0) return;
 			const reminderRevision = `unanswered:${unanswered.map((item) => item.triggerId).sort().join("|")}`;
+			const refs = await references.load();
 			for (const item of unanswered) rememberBounded(remindedExplicitChatTriggers, item.triggerId);
 			if (hasNoticeRevision(reminderRevision)) return;
 			const summary = boundContextSummary(`提醒：${unanswered.length} 条点名/私聊消息尚未回复，请优先响应并完成邮件。`);
 			const lines = [
 				"提醒：以下明确点名/私聊消息仍处于待处理状态且尚未排队回复或提问（reply_channel / ask_user）：",
-				...unanswered.map((item) => `- [${item.thread?.title ?? item.threadId}] triggerId=${item.triggerId} threadId=${item.threadId}`),
+				...chatNotices(unanswered, refs, /* @__PURE__ */ new Set()),
 				"请优先回复或询问对应会话，处理完成后调用 inbox_kill 收尾。"
 			];
 			const reminderMessage = createUserMessage({
@@ -10487,14 +10863,16 @@ const inbox = defineService({
 		}
 		const headline = `你有${mailbox.pendingCount}个未处理邮件。用 read_mailbox 读取邮件和项目上下文，处理完成后显式完成邮件。`;
 		const textParts = [headline];
-		if (mailbox.role === "orchestrator") {
-			const explicitChat = mailbox.messages.filter((msg) => msg.status === "pending" && msg.kind === "trigger" && msg.thread?.kind === "chat" && Boolean(msg.trigger?.mentioned) && Boolean(msg.triggerId));
-			const passiveChat = mailbox.messages.filter((msg) => msg.status === "pending" && msg.kind === "trigger" && msg.thread?.kind === "chat" && !msg.trigger?.mentioned && Boolean(msg.triggerId));
-			if (explicitChat.length > 0) textParts.push(`优先待回点名/私聊（共 ${explicitChat.length} 条）：`, ...explicitChat.map(chatNotice));
+		if (pendingChat.length) {
+			const refs = await references.load();
+			const seen = /* @__PURE__ */ new Set();
+			const explicitChat = pendingChat.filter((msg) => msg.trigger?.mentioned);
+			const passiveChat = pendingChat.filter((msg) => !msg.trigger?.mentioned);
+			if (explicitChat.length > 0) textParts.push(`优先待回点名/私聊（共 ${explicitChat.length} 条）：`, ...chatNotices(explicitChat, refs, seen));
 			if (passiveChat.length > 0) {
 				const highlighted = passiveChat.slice(0, MAX_HIGHLIGHTED_PASSIVE_PROPOSALS);
 				const overflowHint = passiveChat.length > highlighted.length ? `，仅列出前 ${highlighted.length} 条` : "";
-				textParts.push(`待审群聊旁听提案（共 ${passiveChat.length} 条${overflowHint}）：`, ...highlighted.map(chatNotice));
+				textParts.push(`待审群聊旁听提案（共 ${passiveChat.length} 条${overflowHint}）：`, ...chatNotices(highlighted, refs, seen));
 			}
 		}
 		const text = textParts.join("\n");
@@ -10516,7 +10894,7 @@ const inbox = defineService({
 	async peek(id, ids) {
 		const identity = await session.resolve(id);
 		if (!identity) return null;
-		const scope = scopeOf(identity);
+		const scope = references.scope(identity);
 		if (!scope) return null;
 		const pending = await db.inbox.listScoped(scope);
 		const rows = ids?.length ? pending.filter((row) => ids.includes(row.id)) : pending;
@@ -10601,7 +10979,7 @@ const inbox = defineService({
 	async complete(id, ids) {
 		const identity = await session.resolve(id);
 		if (!identity) throw new Error("unknown_session");
-		const scope = scopeOf(identity);
+		const scope = references.scope(identity);
 		if (!scope) throw new Error("unknown_session");
 		return db.inbox.completeScoped(ids, scope, (/* @__PURE__ */ new Date()).toISOString());
 	},
@@ -10672,9 +11050,10 @@ const inbox = defineService({
 					await db.inbox.relayAnswer(message.id, `${worker.id} 的会话已归档或日志缺失，答案没能送到它手里`, (/* @__PURE__ */ new Date()).toISOString());
 					continue;
 				}
+				const refs = await references.load();
 				await resumeWorker(worker);
 				await session.activate(worker.id);
-				await session.send(worker.id, `[Answer ${message.id}] ${message.answer}`, "reply", `supermesh:answer:${message.id}`);
+				await session.send(worker.id, `[Answer ${refs.short("i", message.id)}] ${refs.text(message.answer)}`, "reply", `supermesh:answer:${message.id}`);
 				await db.inbox.finishAnswer(message.id, (/* @__PURE__ */ new Date()).toISOString());
 			} catch (error) {
 				if (stopped$3) break;
@@ -10713,18 +11092,6 @@ function orchestratorMessagePriority(message, passiveTriggerIds) {
 		return 1;
 	}
 	return message.message.includes("· 紧急 ·") ? 2 : 3;
-}
-function scopeOf(identity) {
-	if (identity.role === "orchestrator") return { type: "orchestrator" };
-	if (identity.role === "manager" && identity.projectId) return {
-		type: "manager",
-		projectId: identity.projectId
-	};
-	if (identity.role === "supervisor" && identity.supervisorId) return {
-		type: "supervisor",
-		supervisorId: identity.supervisorId
-	};
-	return null;
 }
 // src/service/session.ts
 const presets = [
@@ -10937,7 +11304,7 @@ const session = defineService({
 		});
 		if (role === "orchestrator") await ctx.workspaceRegistry.pinSession(SessionId(id)).catch(() => void 0);
 		if (role !== "worker") await inbox.notify(await resolveAgent(id));
-		if (options.prompt) await session.send(id, options.prompt);
+		if (options.prompt) await session.send(id, (await references.load()).text(options.prompt));
 		return id;
 	}),
 	send: singlet((id, text, _mode, requestId = "") => `session:send:${id}:${requestId}:${text.length}:${text.slice(0, 64)}`, async (id, text, mode = "queue", requestId = `supermesh:send:${randomUUID()}`) => {
@@ -11706,7 +12073,7 @@ const devops = defineService({
 	save(kind, patch) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.saveConfig(kind, patch));
 		return channel.serialize(() => save(kind, patch)).then(async (view) => {
-			const { shell } = await import("./shell-B9NHPXwv.js");
+			const { shell } = await import("./shell-BOyZkoA5.js");
 			await shell.refresh();
 			return view;
 		});
@@ -11714,7 +12081,7 @@ const devops = defineService({
 	removeCredentials(kind) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.removeCredentials(kind));
 		return channel.serialize(() => removeCredentials(kind)).then(async (view) => {
-			const { shell } = await import("./shell-B9NHPXwv.js");
+			const { shell } = await import("./shell-BOyZkoA5.js");
 			await shell.refresh();
 			return view;
 		});
@@ -13146,6 +13513,7 @@ async function synchronize() {
 	factsCache.clear();
 	const registry = getServerContext(server).workspaceRegistry;
 	const gitlabHost = await gitlabChannelHost();
+	await registerMeshWorkspaces(meshWorkspaceDirectories(), registry, gitlabHost);
 	const previouslyEnabled = (await db.project.listAll()).filter((row) => row.enabled).map((row) => row.id);
 	const available = [];
 	const now = (/* @__PURE__ */ new Date()).toISOString();
@@ -13167,6 +13535,18 @@ async function synchronize() {
 	await db.project.disableUnavailable(available, now);
 	await db.project.keepSingleEnabledPerRemote(previouslyEnabled, now);
 	return db.project.listAll();
+}
+async function registerMeshWorkspaces(directories, registry, gitlabHost) {
+	const registered = registry.list();
+	for (const directory of directories) {
+		if (!isAbsolute(directory) || registered.some((item) => samePath(item.path, directory))) continue;
+		try {
+			const facts = await repositoryFacts(directory, gitlabHost);
+			if (facts?.remoteUrl && samePath(facts.directory, directory) && !stopped$1) await registry.create(facts.directory, basename(facts.directory));
+		} catch (error) {
+			console.warn("[supermesh:ds-bot] 群工作区同步失败", error instanceof Error && "code" in error ? error.code : "workspace_unavailable");
+		}
+	}
 }
 async function repositoryFacts(directory, gitlabHost) {
 	const key = `${resolve(directory)}\0${gitlabHost ?? ""}`;
@@ -13832,6 +14212,7 @@ const archive = defineService({ async session(id, options) {
 } });
 // src/service/worker.prompt.ts
 const REVISION_SUFFIX_RE = /:revision:(\d+)$/;
+const SOURCE_ID_RE = /\b(?:th|tr):[a-f0-9]+\b/g;
 const TRIGGER_KIND_LABELS = {
 	comment: "评论",
 	open: "新建",
@@ -13851,7 +14232,7 @@ function triggerDetailLabel(latest) {
 	if (latest.ref === "passive_batch") return "群聊旁听";
 	return TRIGGER_KIND_LABELS[latest.kind] ?? latest.kind;
 }
-function formatWorkerSourceLines(source) {
+function sourceHeadline(source) {
 	const target = parseThreadTarget({
 		channelId: source.thread?.channelId,
 		kind: source.thread?.kind,
@@ -13871,34 +14252,47 @@ function formatWorkerSourceLines(source) {
 	} else if (target.type === "chat") {
 		const channelName = formatChannelName(source.thread?.channelId ?? source.threadId.split(":")[0] ?? "");
 		const scopeName = target.scope === "direct" ? "私聊" : "群聊";
-		const base = (source.thread?.title ? sanitizeChatTitle(source.thread.title) : "") || `${channelName}${scopeName} ${middleEllipsis(target.chatId, {
-			head: 8,
-			tail: 6
-		})}`;
+		const cleanTitle = source.thread?.title ? sanitizeChatTitle(source.thread.title) : "";
+		const base = !cleanTitle || cleanTitle === target.chatId || isOpaqueIdentifier(cleanTitle) ? `${channelName}${scopeName}` : cleanTitle;
 		headline = detail ? `${base}（${detail}）` : base;
 	} else {
-		const base = (source.thread?.title ? sanitizeChatTitle(source.thread.title) : "") || middleEllipsis(target.value || source.threadId, 32);
+		const cleanTitle = source.thread?.title ? sanitizeChatTitle(source.thread.title) : "";
+		const base = !cleanTitle || isOpaqueIdentifier(cleanTitle) ? formatChannelName(source.thread?.channelId ?? "话题") : cleanTitle;
 		headline = detail ? `${base}（${detail}）` : base;
 	}
-	const idsLine = source.latest ? `threadId=${source.threadId} triggerId=${source.latest.id}` : `threadId=${source.threadId}`;
-	return [headline, idsLine];
+	return headline;
 }
-function formatWorkerDispatchPrompt(input) {
-	const sourceLines = input.sources.flatMap(formatWorkerSourceLines);
+function formatWorkerSourceLines(sources, refs, context = "") {
+	const lines = [];
+	const mentioned = new Set(context.match(SOURCE_ID_RE));
+	for (const [threadId, group] of Map.groupBy(sources, (source) => source.threadId)) {
+		const ids = /* @__PURE__ */ new Set([refs.short("th", threadId)]);
+		for (const { latest } of group) if (latest) ids.add(refs.short("tr", latest.id));
+		const missing = [...ids].filter((id) => !mentioned.has(id));
+		if (!missing.length) continue;
+		const headline = refs.text(sourceHeadline(group[0]));
+		lines.push(headline);
+		const inTitle = headline.match(SOURCE_ID_RE);
+		const labels = missing.filter((id) => !inTitle?.includes(id));
+		if (labels.length) lines.push(labels.join(" "));
+	}
+	return lines;
+}
+function formatWorkerDispatchPrompt(input, refs) {
 	const checkout = input.worktree === false ? "工作目录：项目原目录（worktree: false）。先核对当前分支和已有改动，不切分支、不覆盖或提交他人改动；仅按明确授权直推或发布，不默认开 PR。" : "";
-	if (input.dispatched) return [
+	const context = refs.text([
 		`${input.ticket.id}: ${input.ticket.title}`,
+		!input.dispatched && input.ticket.description,
+		!input.dispatched && formatWorkerExecutionConfig(input.settings),
 		checkout,
-		input.recoveryNote ?? input.resumeNote,
-		...sourceLines.length ? ["来源话题：", ...sourceLines] : []
-	].filter(Boolean).join("\n");
+		input.dispatched && (input.recoveryNote ?? input.resumeNote)
+	].filter(Boolean).join("\n"));
+	const note = !input.dispatched && input.recoveryNote ? refs.text(input.recoveryNote) : "";
+	const sourceLines = formatWorkerSourceLines(input.sources, refs, `${context}\n${note}`);
 	return [
-		`${input.ticket.id}: ${input.ticket.title}`,
-		input.ticket.description ?? "",
-		formatWorkerExecutionConfig(input.settings),
-		checkout,
+		context,
 		...sourceLines.length ? ["来源话题：", ...sourceLines] : [],
-		input.recoveryNote ?? ""
+		note
 	].filter(Boolean).join("\n");
 }
 // src/service/worker.ts
@@ -14097,7 +14491,7 @@ const worker = defineService({
 					dispatched,
 					recoveryNote: worker.recoveryNote,
 					resumeNote: RESUME_NOTE
-				});
+				}, await references.load());
 				const now = (/* @__PURE__ */ new Date()).toISOString();
 				if (!await db.worker.start(worker.id, now)) continue;
 				await db.ticket.start(ticket.id, now, now);
@@ -14441,46 +14835,6 @@ async function closeThread(input) {
 		if (!(await db.ticketThread.listTicketIds(source.id)).some((id) => ended.includes(id))) continue;
 		await input.closeIssue(source.url).catch(() => void 0);
 	}
-}
-// src/channel/chat/registry.ts
-const drivers = /* @__PURE__ */ new Map();
-const builtinIds = [
-	"feishu",
-	"qq",
-	"wechat",
-	"ds-bot"
-];
-const builtinNames = new Set(builtinIds);
-function registerChatDriver(driver) {
-	drivers.set(driver.id, driver);
-}
-function getChatDriver(id) {
-	return drivers.get(id);
-}
-function listChatDrivers() {
-	return [...drivers.values()];
-}
-function listChatChannelIds() {
-	if (drivers.size > 0) return listChatDrivers().map((driver) => driver.id);
-	return [...builtinIds];
-}
-function isChatChannelId(value) {
-	return drivers.has(value) || builtinNames.has(value);
-}
-function isPrivateChatChannel(id) {
-	const driver = drivers.get(id);
-	if (driver) return hasDriverCapability(driver.capabilities, "private_only");
-	return id === "wechat";
-}
-function listCollaborativeChatChannelIds() {
-	return listChatChannelIds().filter((id) => !isPrivateChatChannel(id));
-}
-function hasDriverCapability(capabilities, capability) {
-	if (capabilities instanceof Set) return capabilities.has(capability);
-	return capabilities.includes(capability);
-}
-function listDriverCapabilities(driver) {
-	return [...driver.capabilities];
 }
 // src/channel/chat/approval.ts
 const APPROVAL_KEY_PREFIX = "approval:";
@@ -18033,4 +18387,4 @@ function createChatChannel(driver, deps) {
 		}
 	};
 }
-export { record$2 as $, readMeshRoom as A, setting as B, isConfiguredAdministrator as C, courier as D, resolveChatTriggerAuthority as E, resolveGroupPolicy as F, DSH_PLUGIN_HOME as G, singlet as H, addressedToBot as I, digest as J, array as K, ticketAllowed as L, parseDsBotChatId as M, extractChatScopeAndId as N, channel as O, isGroupListened as P, number as Q, ticketAuthorizationRequired as R, inbox as S, registerMissingThreads as T, db as U, defineService as V, DS_BOT_TICKET_RECEIPT_PREFIX as W, identity as X, escapeRegex$1 as Y, now as Z, worktree as _, normalizeAndValidateTicketApproval as a, channelProxyEnvironment as b, isChatChannelId as c, closeThread as d, text as et, recordThread as f, project as g, server as h, hasTicketApprovalGrant as i, registerDsBot as j, chat as k, listChatChannelIds as l, archive as m, questionParameters as n, ChannelError as nt, registerTicketApproval as o, worker as p, cursorAt as q, consumeTicketApprovalGrant as r, resolveEffectiveTicketPolicy as s, enqueueQuestion as t, timestamp as tt, bindThreads as u, devops as v, latestTriggerStrength as w, session as x, shell as y, roleModel as z };
+export { listChatChannelIds as $, meshRoomContext as A, DSH_PLUGIN_HOME as B, isConfiguredAdministrator as C, courier as D, resolveChatTriggerAuthority as E, roleModel as F, identity as G, cursorAt as H, setting as I, record$2 as J, now as K, defineService as L, addressedToBot as M, ticketAllowed as N, channel as O, ticketAuthorizationRequired as P, isChatChannelId as Q, singlet as R, shortKind as S, registerMissingThreads as T, digest as U, array as V, escapeRegex$1 as W, timestamp as X, text as Y, ChannelError as Z, shell as _, normalizeAndValidateTicketApproval as a, inbox as b, bindThreads as c, worker as d, extractChatScopeAndId as et, archive as f, devops as g, worktree as h, hasTicketApprovalGrant as i, registerDsBot as j, chat as k, closeThread as l, project as m, questionParameters as n, resolveGroupPolicy as nt, registerTicketApproval as o, server as p, number as q, consumeTicketApprovalGrant as r, resolveEffectiveTicketPolicy as s, enqueueQuestion as t, isGroupListened as tt, recordThread as u, channelProxyEnvironment as v, latestTriggerStrength as w, references as x, session as y, db as z };

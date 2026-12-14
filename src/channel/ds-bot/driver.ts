@@ -279,6 +279,21 @@ function localRoom(rt: DsBotHost['rt'], roomId: string, botId: string) {
   return room
 }
 
+function roomDirectories(room: Room) {
+  return [room.workDir, ...room.extraDirs ?? []].filter((dir): dir is string => !!dir)
+}
+
+export function meshWorkspaceDirectories() {
+  const rt = host?.rt
+  const botId = binding?.botId
+  if (!rt || !botId || !availableBot(rt, botId))
+    return new Set<string>()
+  return new Set(Object.keys(rt.state.rooms).flatMap((id) => {
+    const room = localRoom(rt, id, botId)
+    return room ? roomDirectories(room) : []
+  }))
+}
+
 export function readMeshRoom(chatId: string) {
   const address = parseDsBotChatId(chatId)
   const rt = host?.rt
@@ -297,7 +312,7 @@ export function readMeshRoom(chatId: string) {
   })
   const todos = room.todos?.filter(item => !item.done) ?? []
   return {
-    directories: [room.workDir, ...room.extraDirs ?? []].filter((dir): dir is string => !!dir),
+    directories: roomDirectories(room),
     name: clean(room.name, 160),
     mode: room.mode,
     members,

@@ -32,7 +32,7 @@ export function DetailHeader({ kind, channel, busy, onDelete, onToggle }: {
   kind: OverviewChannelKind
   channel?: Channel
   busy: boolean
-  onDelete: () => void
+  onDelete?: () => void
   onToggle: (enabled: boolean) => void
 }): ReactNode {
   const { t } = useTranslation()
@@ -57,15 +57,17 @@ export function DetailHeader({ kind, channel, busy, onDelete, onToggle }: {
           </Tag>
           {channel.hasCredential && (
             <>
-              <Button
-                size="sm"
-                variant="outline"
-                className="[--dsh-button-outline-color:var(--dsw-alias-state-error-primary)] text-(--dsw-alias-state-error-primary)!"
-                disabled={busy || !canDelete}
-                onClick={onDelete}
-              >
-                {t(kind === 'ds-bot' ? 'channelDsBotDelete' : 'channelChatClearCredentials')}
-              </Button>
+              {onDelete && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="[--dsh-button-outline-color:var(--dsw-alias-state-error-primary)] text-(--dsw-alias-state-error-primary)!"
+                  disabled={busy || !canDelete}
+                  onClick={onDelete}
+                >
+                  {t(kind === 'ds-bot' ? 'channelDsBotDelete' : 'channelChatClearCredentials')}
+                </Button>
+              )}
               <Switch checked={channel.enabled} disabled={busy} label={t('channelChatEnableSwitch')} onChange={onToggle} />
             </>
           )}

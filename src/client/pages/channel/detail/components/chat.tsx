@@ -50,6 +50,7 @@ import {
 } from '@/client/pages/channel/detail/components/chat-user-bindings'
 import { ChatUserList } from '@/client/pages/channel/detail/components/chat-user-list'
 import { DeleteConfirmation } from '@/client/pages/channel/detail/components/delete-confirmation'
+import { DsBotDetail } from '@/client/pages/channel/detail/components/ds-bot'
 import { Environment } from '@/client/pages/channel/detail/components/environment'
 import { channelStatus, DetailHeader } from '@/client/pages/channel/detail/components/header'
 import { MeshBotCreate } from '@/client/pages/channel/detail/components/mesh-bot-create'
@@ -212,9 +213,11 @@ export function ChatDetail({ kind }: { kind: ChatChannelId }): ReactNode {
   })
 
   const channel = channels.data?.find(item => item.id === kind)
+  if (kind === 'ds-bot')
+    return <DsBotDetail channel={channel} loading={channels.isLoading} loadError={channels.error} />
   return (
     <ChatDetailForm
-      key={kind === 'ds-bot' ? channel?.appId : kind}
+      key={kind}
       kind={kind}
       channel={channel}
       loading={channels.isLoading}

@@ -9,8 +9,6 @@ type NewMessage = Pick<InboxRow, 'type' | 'origin' | 'message'> & Partial<InboxR
 
 export type InboxScope = { type: 'orchestrator' } | { type: 'manager', projectId: string } | { type: 'supervisor', supervisorId: string }
 
-export const DS_BOT_TICKET_RECEIPT_PREFIX = 'ds-bot:ticket-created:'
-
 export class Inbox extends Model<DB, 'inbox'> {
   constructor(db: Kysely<DB>) {
     super(db, 'inbox', 'id')
@@ -178,10 +176,6 @@ export class Inbox extends Model<DB, 'inbox'> {
       .where('kind', '=', 'notice')
       .where('status', '!=', 'stalled')
       .where('origin', '!=', storedRole[role])
-      .$if(threadId.startsWith('ds-bot:'), query => query.where(eb => eb.or([
-        eb('origin', '!=', 'system'),
-        eb('id', 'not like', `${DS_BOT_TICKET_RECEIPT_PREFIX}%`),
-      ])))
       .executeTakeFirst()
     return row !== undefined
   }

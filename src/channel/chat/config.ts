@@ -352,6 +352,36 @@ export function normalizeChatConfig(raw: unknown): ChatChannelConfig {
   }
 }
 
+export function sanitizeDsBotConfig(config: ChatChannelConfig): ChatChannelConfig {
+  return {
+    directEnabled: config.directEnabled,
+    publicGroupChatEnabled: config.publicGroupChatEnabled,
+    passiveGroupEnabled: false,
+    passiveIntervalSeconds: 0,
+    passiveMessageCount: 0,
+    passiveTicketPolicy: 'require_approval',
+    groupListenMode: 'all',
+    groups: config.groups.map(group => ({
+      chatId: group.chatId,
+      ...(group.name ? { name: group.name } : {}),
+      ...(group.enabled !== undefined ? { enabled: group.enabled } : {}),
+      ...(group.defaultProjectId ? { defaultProjectId: group.defaultProjectId } : {}),
+    })),
+    access: {
+      allowUsers: [...config.access.allowUsers],
+      denyUsers: [...config.access.denyUsers],
+      ...(config.access.bindings?.length ? { bindings: config.access.bindings.map(binding => ({ account: binding.account, userIds: [...binding.userIds] })) } : {}),
+    },
+    observer: {
+      ...DEFAULT_OBSERVER_CONFIG,
+      enabled: false,
+      criteria: { instructions: '', focusTopics: [], ignoreTopics: [] },
+    },
+    ...(config.chatPersona ? { chatPersona: config.chatPersona } : {}),
+    ...(config.updatedAt ? { updatedAt: config.updatedAt } : {}),
+  }
+}
+
 export function resolveGroupPolicy(config: ChatChannelConfig, chatId: string): ResolvedChatGroupPolicy {
   const normalizedId = chatId.trim()
   const override = config.groups.find(group => group.chatId === normalizedId)
@@ -458,9 +488,15 @@ export function evaluateChatAccess(
       ...(base.account ? { account: base.account } : {}),
     }
   }
+  const meshBot = input.channelId === 'ds-bot' && isMeshBotSender(input.channelId, input.userId)
   const memberAllowed = input.scope === 'direct'
     ? input.channelId === 'ds-bot'
-    : (input.chatId ? resolveGroupPolicy(config, input.chatId) : config).publicGroupChatEnabled
+    : input.channelId === 'ds-bot'
+      ? meshBot
+        ? config.access.allowUsers.some(entry => entry.trim().toLowerCase() === input.userId.trim().toLowerCase())
+        || (input.chatId ? resolveGroupPolicy(config, input.chatId) : config).publicGroupChatEnabled
+        : true
+      : (input.chatId ? resolveGroupPolicy(config, input.chatId) : config).publicGroupChatEnabled
   if (memberAllowed) {
     return {
       allowed: true,

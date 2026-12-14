@@ -55,6 +55,7 @@ import {
   normalizeChatConfig,
   resolveBoundAccount,
   resolveGroupPolicy,
+  sanitizeDsBotConfig,
 } from '@/channel/chat/config'
 import { landChatImages, sniffImageMagicBytes } from '@/channel/chat/media'
 import {
@@ -379,6 +380,48 @@ describe('chat channel config and access policy', () => {
       observer: DEFAULT_CHAT_CONFIG.observer,
       updatedAt: '2026-12-04T12:00:00.000Z',
     })
+  })
+
+  it('strips DS Bot passive, observer and auto-ticket settings while keeping persona and access', () => {
+    const sanitized = sanitizeDsBotConfig(normalizeChatConfig({
+      directEnabled: true,
+      publicGroupChatEnabled: false,
+      chatPersona: '  群聊短句风格  ',
+      passiveGroupEnabled: true,
+      passiveIntervalSeconds: 120,
+      passiveMessageCount: 5,
+      passiveTicketPolicy: 'auto_create',
+      groupListenMode: 'allowlist',
+      groups: [{
+        chatId: 'room:bot:one',
+        name: '研发群',
+        enabled: false,
+        directEnabled: false,
+        publicGroupChatEnabled: false,
+        passiveGroupEnabled: true,
+        passiveIntervalSeconds: 60,
+        passiveMessageCount: 2,
+        passiveTicketPolicy: 'auto_create',
+        observerCriteria: { instructions: '旁听', focusTopics: ['构建'] },
+        defaultProjectId: 'p1',
+      }],
+      access: { allowUsers: ['ds-bot:bot:bot:chief'], denyUsers: ['ds-bot:bot:user:blocked'] },
+    }))
+    expect(sanitized).toMatchObject({
+      directEnabled: true,
+      publicGroupChatEnabled: false,
+      chatPersona: '群聊短句风格',
+      passiveGroupEnabled: false,
+      passiveTicketPolicy: 'require_approval',
+      groupListenMode: 'all',
+      groups: [{ chatId: 'room:bot:one', name: '研发群', enabled: false, defaultProjectId: 'p1' }],
+      access: { allowUsers: ['ds-bot:bot:bot:chief'], denyUsers: ['ds-bot:bot:user:blocked'] },
+    })
+    expect(sanitized.groups[0]).not.toHaveProperty('passiveGroupEnabled')
+    expect(sanitized.groups[0]).not.toHaveProperty('observerCriteria')
+    expect(sanitized.groups[0]).not.toHaveProperty('directEnabled')
+    expect(sanitized.groups[0]).not.toHaveProperty('publicGroupChatEnabled')
+    expect(sanitized.observer).toMatchObject({ enabled: false, criteria: { instructions: '', focusTopics: [], ignoreTopics: [] } })
   })
 
   it('merges per-group trigger overrides onto channel defaults and checks listen mode', () => {

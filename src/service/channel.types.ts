@@ -41,6 +41,18 @@ export interface ChannelDrop {
   at: string
 }
 
+export type ChannelMeshProjectStatus = 'matched' | 'ambiguous' | 'disabled' | 'unregistered' | 'unmatched' | 'none'
+
+export interface ChannelMeshRoom {
+  chatId: string
+  name: string
+  directories: string[]
+  projectSource: 'override' | 'workspace' | 'none'
+  projects: { id: string, name: string }[]
+  defaultProjectId?: string
+  projectStatus: ChannelMeshProjectStatus
+}
+
 export interface ChannelView {
   id: string
   kind: ChannelKind
@@ -62,7 +74,7 @@ export interface ChannelView {
   capabilities?: ChatCapability[]
   appId?: string
   dsBotAvailable?: boolean
-  meshRooms?: { chatId: string, name: string }[]
+  meshRooms?: ChannelMeshRoom[]
   chatConfig?: ChatChannelConfig
   connectionStatus?: ChatConnectionStatus
   connectionError?: string | null

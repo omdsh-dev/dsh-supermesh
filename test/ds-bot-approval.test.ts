@@ -4,7 +4,6 @@ import { consumeTicketApprovalGrant, decideTicketApproval, hasTicketApprovalGran
 import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
 import { courier } from '@/service/courier'
-import { ticketReceipt } from '@/service/ticket-receipt'
 
 const at = new Date().toISOString()
 let projectId: string
@@ -14,7 +13,7 @@ const triggers: string[] = []
 const channels: string[] = []
 
 beforeAll(async () => {
-  for (const id of ['ds-bot', 'qq']) {
+  for (const id of ['ds-bot']) {
     if (await db.channel.findById(id))
       continue
     await db.channel.create({ id, name: id, enabled: 0, createdAt: at })
@@ -63,7 +62,7 @@ async function source(chatId: string, channelId = 'ds-bot', passive = false) {
   return { threadId, triggerId }
 }
 
-describe('本机 DS Bot 建票回执', () => {
+describe('本机 DS Bot 审批授权与回复抑制', () => {
   it('按触发消费旧批准不清掉同群后续批准，按群消费也清掉对应触发', async () => {
     const first = await source(`room:${bot}:grants`, 'ds-bot', true)
     const second = await source(`room:${bot}:grants`, 'ds-bot', true)
@@ -108,51 +107,18 @@ describe('本机 DS Bot 建票回执', () => {
     }
   })
 
-  it.each(['私聊', '群聊', '群聊旁听建票后'])('%s 只向原触发排队一次，不抢占项目的进度回复', async (kind) => {
-    const original = await source(kind === '私聊' ? `dm:${bot}` : `room:${bot}:one`, 'ds-bot', kind === '群聊旁听建票后')
-    const other = await source(`room:${bot}:two`)
-    const ticket = await db.ticket.createWithThreads(projectId, '其他来源的机密', [original.threadId, other.threadId])
-    expect(await ticketReceipt.created(ticket.id, other.triggerId)).toBe(false)
-    expect(await Promise.all([
-      ticketReceipt.created(ticket.id, original.triggerId),
-      ticketReceipt.created(ticket.id, original.triggerId),
-    ])).toEqual([true, true])
-    const rows = (await db.inbox.listOutgoing()).filter(row => row.ticketId === ticket.id)
-    expect(rows).toMatchObject([{ ...original, projectId, type: 'user', kind: 'notice', status: 'pending' }])
-    const receipt = rows[0]!
-    expect(receipt.message).toContain(ticket.id)
-    expect(receipt.message).toMatch(/排队.*派工/)
-    expect(receipt.message).not.toContain('机密')
-    await db.inbox.markDone(receipt.id, at)
-    await ticketReceipt.created(ticket.id, original.triggerId)
-    expect(await db.inbox.listByTicket(ticket.id)).toMatchObject([{ id: receipt.id, status: 'done' }])
+  it('建票不再自动入队系统回执，跨角色回复仍按其他角色消息抑制', async () => {
+    const original = await source(`dm:${bot}`)
+    const ticket = await db.ticket.createWithThreads(projectId, '不自动回执', [original.threadId])
+    expect(await db.inbox.listByTicket(ticket.id)).toEqual([])
     expect(await db.inbox.repliedByOther(original.threadId, original.triggerId, 'manager')).toBe(false)
     await db.inbox.enqueue({ ...original, projectId, type: 'user', origin: 'orchestrator', kind: 'notice', message: '已答复' })
     expect(await db.inbox.repliedByOther(original.threadId, original.triggerId, 'manager')).toBe(true)
-  }, 30_000)
-
-  it('排除委派、其他渠道、未关联触发和跨会话元数据', async () => {
-    const work = await source(`work:${bot}:job`)
-    const qq = await source(`dm:${bot}`, 'qq')
-    const dm = await source(`dm:${bot}`)
-    const room = await source(`room:${bot}:one`)
-    for (const origin of [work, qq]) {
-      const ticket = await db.ticket.createWithThreads(projectId, '其他来源', [origin.threadId])
-      expect(await ticketReceipt.created(ticket.id, origin.triggerId)).toBe(false)
-      expect(await db.inbox.listByTicket(ticket.id)).toEqual([])
-    }
-    const ticket = await db.ticket.createWithThreads(projectId, '群任务', [room.threadId])
-    expect(await ticketReceipt.created(ticket.id, dm.triggerId)).toBe(false)
-    await courier.record('ds-bot', 'trigger_meta', room.triggerId, { chatId: `room:${bot}:two`, scope: 'group', senderId: `ds-bot:${bot}:user` })
-    expect(await ticketReceipt.created(ticket.id, room.triggerId)).toBe(false)
-    expect(await db.inbox.listByTicket(ticket.id)).toEqual([])
   })
 
-  it('已开工时不补发过期的排队状态', async () => {
-    const dm = await source(`dm:${bot}`)
-    const ticket = await db.ticket.createWithThreads(projectId, '已开工', [dm.threadId])
-    await db.ticket.setOpenStatus(ticket.id, 'running', at)
-    expect(await ticketReceipt.created(ticket.id, dm.triggerId)).toBe(false)
-    expect(await db.inbox.listByTicket(ticket.id)).toEqual([])
+  it('系统消息不再作为回复抑制的例外', async () => {
+    const original = await source(`room:${bot}:system`)
+    await db.inbox.enqueue({ ...original, projectId, type: 'user', origin: 'system', kind: 'notice', message: '系统通知' })
+    expect(await db.inbox.repliedByOther(original.threadId, original.triggerId, 'manager')).toBe(true)
   })
 })

@@ -2,7 +2,7 @@ import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { describe, expect, it } from 'vitest'
 import { requireMeshProject, requireMeshSource } from '@/ai/_shared/tools/mesh'
-import { meshProjectScope } from '@/channel/ds-bot/room'
+import { meshProjectOverrideStatus, meshProjectScope, meshProjectStatus } from '@/channel/ds-bot/room'
 
 const directory = resolve('.temp/rooms/Atlas')
 const projects = [
@@ -45,5 +45,20 @@ describe('dS Bot 群可交付项目', () => {
 
   it('不向私聊、其他渠道或代码仓库套用 DS Bot 群范围', async () => {
     await expect(requireMeshProject(['ds-bot:c2c:dm:bot', 'qq:group:room:bot:group', 'feishu:group:room:bot:group', 'github:issue:1'], 'outside')).resolves.toBeUndefined()
+  })
+
+  it('把群目录的项目匹配结果区分为已匹配、多候选、已停用、未登记和未匹配', () => {
+    const enabled = { id: 'a', name: 'Atlas', enabled: 1, directory }
+    const disabled = { id: 'b', name: 'Atlas', enabled: 0, directory }
+    expect(meshProjectStatus([enabled], [directory], [])).toBe('matched')
+    expect(meshProjectStatus([enabled, { ...enabled, id: 'c' }], [directory], [])).toBe('ambiguous')
+    expect(meshProjectStatus([disabled], [directory], [])).toBe('disabled')
+    expect(meshProjectStatus([], [directory], [])).toBe('unregistered')
+    expect(meshProjectStatus([], [directory], [directory])).toBe('unmatched')
+    expect(meshProjectStatus([], [], [])).toBe('none')
+    expect(meshProjectStatus([enabled], [join(directory, 'api')], [])).toBe('unregistered')
+    expect(meshProjectOverrideStatus([enabled, disabled], 'a')).toBe('matched')
+    expect(meshProjectOverrideStatus([enabled, disabled], 'b')).toBe('disabled')
+    expect(meshProjectOverrideStatus([enabled], 'missing')).toBe('unmatched')
   })
 })

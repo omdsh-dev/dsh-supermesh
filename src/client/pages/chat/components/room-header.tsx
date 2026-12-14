@@ -37,11 +37,14 @@ export function RoomHeader({
   const roomTitle = formatChatRoomTitle(room, t)
   const canObserve = room.scope === 'group' && room.live.bufferedCount > 0 && !observing && room.live.phase !== 'evaluating'
 
-  const subTabs: [SegmentedTab<ChatDetailSubTab>, ...SegmentedTab<ChatDetailSubTab>[]] = [
-    { value: 'messages', label: `${t('chatSubTabMessages')} (${detail.totalMessages})`, id: `${baseId}-messages`, panelId: `${baseId}-panel` },
-    { value: 'observer', label: `${t('chatSubTabObserver')} (${detail.runs.length})`, id: `${baseId}-observer`, panelId: `${baseId}-panel` },
-    { value: 'rules', label: t('chatSubTabRules'), id: `${baseId}-rules`, panelId: `${baseId}-panel` },
-  ]
+  const messagesTab: SegmentedTab<ChatDetailSubTab> = { value: 'messages', label: `${t('chatSubTabMessages')} (${detail.totalMessages})`, id: `${baseId}-messages`, panelId: `${baseId}-panel` }
+  const subTabs: [SegmentedTab<ChatDetailSubTab>, ...SegmentedTab<ChatDetailSubTab>[]] = supportsObserver
+    ? [
+        messagesTab,
+        { value: 'observer', label: `${t('chatSubTabObserver')} (${detail.runs.length})`, id: `${baseId}-observer`, panelId: `${baseId}-panel` },
+        { value: 'rules', label: t('chatSubTabRules'), id: `${baseId}-rules`, panelId: `${baseId}-panel` },
+      ]
+    : [messagesTab]
 
   return (
     <header className="flex flex-col gap-3 border-b border-(--dsw-alias-border-l3) px-4 py-3.5">

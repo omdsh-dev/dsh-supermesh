@@ -78,6 +78,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['shell', 'native CLI shims use isolated bot credentials and git identities, reject other hosts and restore the process environment'],
     ['shellGitRevision', 'git revision syntax reaches the real git through the official resolver and a native shell instead of a cmd shim'],
     ['projectSync', 'official workspace changes discover and disable repositories while preserving history and explicit choices'],
+    ['meshWorkspaceRegistration', 'a previously unregistered group directory becomes a workspace and project while a plain directory is skipped'],
     ['workspace', 'non-worker sessions share and persist one official workspace and reuse role bindings'],
     ['createMail', 'internal mail creates and wakes the orchestrator, manager and supervisor with mail counts'],
     ['channelContext', 'chat mail stays lean while thread and trigger metadata expose context on demand'],

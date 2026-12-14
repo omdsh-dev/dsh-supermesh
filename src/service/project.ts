@@ -1,9 +1,10 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Selectable } from 'kysely'
 import type { DB } from '@/database/types'
-import { join, resolve } from 'node:path'
+import { basename, isAbsolute, join, resolve } from 'node:path'
 import process from 'node:process'
 import { getServerContext } from 'dsh-h3/utils'
+import { meshWorkspaceDirectories } from '@/channel/ds-bot/driver'
 import { DSH_PLUGIN_HOME } from '@/config/paths'
 import { db } from '@/database'
 import { server } from '@/server'
@@ -128,6 +129,7 @@ async function synchronize(): Promise<Selectable<DB['project']>[]> {
   factsCache.clear()
   const registry = getServerContext<Context>(server).workspaceRegistry
   const gitlabHost = await gitlabChannelHost()
+  await registerMeshWorkspaces(meshWorkspaceDirectories(), registry, gitlabHost)
   // 同步会给每个宿主工作区（含派工 worktree）upsert 一行项目；保留谁必须先看同步前的启用状态，之后才不会被新行盖掉。
   const previouslyEnabled = (await db.project.listAll()).filter(row => row.enabled).map(row => row.id)
   const available: string[] = []
@@ -154,6 +156,26 @@ async function synchronize(): Promise<Selectable<DB['project']>[]> {
   await db.project.disableUnavailable(available, now)
   await db.project.keepSingleEnabledPerRemote(previouslyEnabled, now)
   return db.project.listAll()
+}
+
+export async function registerMeshWorkspaces(
+  directories: Iterable<string>,
+  registry: Context['workspaceRegistry'],
+  gitlabHost?: string,
+) {
+  const registered = registry.list()
+  for (const directory of directories) {
+    if (!isAbsolute(directory) || registered.some(item => samePath(item.path, directory)))
+      continue
+    try {
+      const facts = await repositoryFacts(directory, gitlabHost)
+      if (facts?.remoteUrl && samePath(facts.directory, directory) && !stopped)
+        await registry.create(facts.directory, basename(facts.directory))
+    }
+    catch (error) {
+      console.warn('[supermesh:ds-bot] 群工作区同步失败', error instanceof Error && 'code' in error ? error.code : 'workspace_unavailable')
+    }
+  }
 }
 
 async function repositoryFacts(directory: string, gitlabHost?: string): Promise<{ directory: string, remoteUrl: string | null } | null> {

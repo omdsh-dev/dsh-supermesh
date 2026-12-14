@@ -123,7 +123,7 @@ export type GetApiSupermeshChannelResponse = {
   configured: false | true;
   supported: false | true;
   hasCredential: false | true;
-  status: "online" | "offline" | "unsupported" | "unconfigured" | "disabled";
+  status: "online" | "offline" | "disabled" | "unsupported" | "unconfigured";
   commitName: string;
   commitEmail: string;
   commitEmailSuggestion: string;
@@ -133,7 +133,7 @@ export type GetApiSupermeshChannelResponse = {
   capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "qr_bind" | "streaming" | "private_only")[];
   appId?: undefined | string;
   dsBotAvailable?: undefined | false | true;
-  meshRooms?: undefined | { chatId: string; name: string }[];
+  meshRooms?: undefined | { chatId: string; name: string; directories: string[]; projectSource: "workspace" | "none" | "override"; projects: { id: string; name: string }[]; defaultProjectId?: undefined | string; projectStatus: "matched" | "ambiguous" | "disabled" | "unregistered" | "unmatched" | "none" }[];
   chatConfig?:
     | undefined
     | {
@@ -165,7 +165,7 @@ export type PutApiSupermeshChannelidConfigurationResponse = {
     configured: false | true;
     supported: false | true;
     hasCredential: false | true;
-    status: "online" | "offline" | "unsupported" | "unconfigured" | "disabled";
+    status: "online" | "offline" | "disabled" | "unsupported" | "unconfigured";
     commitName: string;
     commitEmail: string;
     commitEmailSuggestion: string;
@@ -175,7 +175,7 @@ export type PutApiSupermeshChannelidConfigurationResponse = {
     capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "qr_bind" | "streaming" | "private_only")[];
     appId?: undefined | string;
     dsBotAvailable?: undefined | false | true;
-    meshRooms?: undefined | { chatId: string; name: string }[];
+    meshRooms?: undefined | { chatId: string; name: string; directories: string[]; projectSource: "workspace" | "none" | "override"; projects: { id: string; name: string }[]; defaultProjectId?: undefined | string; projectStatus: "matched" | "ambiguous" | "disabled" | "unregistered" | "unmatched" | "none" }[];
     chatConfig?:
       | undefined
       | {
@@ -208,7 +208,7 @@ export type DeleteApiSupermeshChannelidCredentialResponse = {
     configured: false | true;
     supported: false | true;
     hasCredential: false | true;
-    status: "online" | "offline" | "unsupported" | "unconfigured" | "disabled";
+    status: "online" | "offline" | "disabled" | "unsupported" | "unconfigured";
     commitName: string;
     commitEmail: string;
     commitEmailSuggestion: string;
@@ -218,7 +218,7 @@ export type DeleteApiSupermeshChannelidCredentialResponse = {
     capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "qr_bind" | "streaming" | "private_only")[];
     appId?: undefined | string;
     dsBotAvailable?: undefined | false | true;
-    meshRooms?: undefined | { chatId: string; name: string }[];
+    meshRooms?: undefined | { chatId: string; name: string; directories: string[]; projectSource: "workspace" | "none" | "override"; projects: { id: string; name: string }[]; defaultProjectId?: undefined | string; projectStatus: "matched" | "ambiguous" | "disabled" | "unregistered" | "unmatched" | "none" }[];
     chatConfig?:
       | undefined
       | {
@@ -251,7 +251,7 @@ export type DeleteApiSupermeshChannelDsBotRolebotIdResponse = {
     configured: false | true;
     supported: false | true;
     hasCredential: false | true;
-    status: "online" | "offline" | "unsupported" | "unconfigured" | "disabled";
+    status: "online" | "offline" | "disabled" | "unsupported" | "unconfigured";
     commitName: string;
     commitEmail: string;
     commitEmailSuggestion: string;
@@ -261,7 +261,7 @@ export type DeleteApiSupermeshChannelDsBotRolebotIdResponse = {
     capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "qr_bind" | "streaming" | "private_only")[];
     appId?: undefined | string;
     dsBotAvailable?: undefined | false | true;
-    meshRooms?: undefined | { chatId: string; name: string }[];
+    meshRooms?: undefined | { chatId: string; name: string; directories: string[]; projectSource: "workspace" | "none" | "override"; projects: { id: string; name: string }[]; defaultProjectId?: undefined | string; projectStatus: "matched" | "ambiguous" | "disabled" | "unregistered" | "unmatched" | "none" }[];
     chatConfig?:
       | undefined
       | {
