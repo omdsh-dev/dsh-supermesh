@@ -16,7 +16,8 @@ export default defineHandler(async (event) => {
     db.ticketThread.listByTicket(id),
     db.inbox.listByTicket(id),
   ])
-  const topics = (await Promise.all(subscriptions.map(link => db.thread.findById(link.threadId)))).filter(topic => topic !== undefined)
+  const threads = (await Promise.all(subscriptions.map(link => db.thread.findById(link.threadId)))).filter(topic => topic !== undefined)
+  const topics = await Promise.all(threads.map(async thread => ({ ...thread, issueState: await db.ticketThread.issueState(thread) })))
   const triggers = (await Promise.all(topics.map(topic => db.trigger.listByThread(topic.id)))).flat()
   const dependencies = [...outgoing, ...incoming.filter(link => !outgoing.some(other => other.ticketId === link.ticketId && other.relatedId === link.relatedId && other.kind === link.kind))]
   return { ticket, project: project ?? null, executions, dependencies, subscriptions, topics, triggers, inbox }

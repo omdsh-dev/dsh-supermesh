@@ -133,16 +133,16 @@ export async function triggerStrength(trigger: Selectable<DB['trigger']>): Promi
  * 建票前的来源话题登记：auto 模式下把本地还没有记录、但形式合法的来源话题补成占位，
  * 主编排不必等人到那条话题上补一句话。非 auto 保持原样，仍由建票侧拒绝未入库话题。
  */
-export async function registerMissingThreads(threadIds: string[], inferred: InferredMode): Promise<void> {
+export async function registerMissingThreads(threadIds: string[], inferred: InferredMode, threads = db.thread): Promise<void> {
   if (inferred !== 'auto')
     return
   const at = new Date().toISOString()
   for (const id of new Set(threadIds)) {
-    if (await db.thread.findById(id))
+    if (await threads.findById(id))
       continue
     const row = placeholderThread(id, at)
     if (row)
-      await db.thread.recordPlaceholder(row)
+      await threads.recordPlaceholder(row)
   }
 }
 

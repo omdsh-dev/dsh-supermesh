@@ -1,4 +1,5 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { issueRefs } from '@/ai/_shared/tools/issue-refs'
 import { requireMeshProject } from '@/ai/_shared/tools/mesh'
 import { shortJson } from '@/ai/_shared/tools/rows'
 import { ticketAllowed } from '@/channel/_shared/admission'
@@ -9,6 +10,7 @@ import { chat } from '@/service/chat'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
+import { ticketIssues } from '@/service/ticket-issues'
 
 export const triage_thread = defineTool({
   name: 'triage_thread',
@@ -67,7 +69,7 @@ export const triage_thread = defineTool({
 
 export const attach_thread_to_ticket = defineTool({
   name: 'attach_thread_to_ticket',
-  description: '让一张已有的票接管一条新话题：建订阅并投递。跨项目也走它。只有消息明确指向那张票才挂。',
+  description: '为已有工单追加明确指向它的话题或 Issue，重复关联不重复投递。',
   parameters: {
     ticketId: {
       type: 'string',
@@ -76,16 +78,16 @@ export const attach_thread_to_ticket = defineTool({
     },
     threadId: {
       type: 'string',
-      required: true,
-      description: '要挂上去的话题 id。',
+      description: '要挂上去的话题 id，与 issueRefs 至少提供一项。',
     },
+    issueRefs,
     note: {
       type: 'string',
       description: '一句话路由背景或人给的约束，不要写实现建议，也不要复述原文。',
     },
   },
   output: {
-    schema: { type: 'string', description: '挂载结果。' },
+    schema: { type: 'string', description: '挂载结果、实际关联的 Issue、变更及错误明细。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -97,11 +99,13 @@ export const attach_thread_to_ticket = defineTool({
     const ticket = await db.ticket.findById(args.ticketId)
     if (!ticket || ticket.status === 'cancelled')
       throw new Error('工单不存在或已 cancelled')
+    if (args.threadId === undefined && !args.issueRefs?.length)
+      throw new Error('请提供 threadId 或非空 issueRefs')
     const refs = await references.load(identity)
-    const thread = await db.thread.findById(refs.resolve('th', args.threadId))
-    if (!thread)
+    const thread = args.threadId === undefined ? undefined : await db.thread.findById(refs.resolve('th', args.threadId))
+    if (args.threadId !== undefined && !thread)
       throw new Error('话题不存在')
-    if (thread.kind === 'chat' && isChatChannelId(thread.channelId)) {
+    if (thread?.kind === 'chat' && isChatChannelId(thread.channelId)) {
       const admission = await latestTriggerStrength([thread.id])
       if (admission) {
         const trigger = await db.trigger.findById(admission.triggerId)
@@ -117,33 +121,15 @@ export const attach_thread_to_ticket = defineTool({
         }
       }
     }
-    const links = await db.ticketThread.listByTicket(ticket.id)
-    if (links.some(row => row.threadId === thread.id))
-      return JSON.stringify({ linked: true, existing: true })
-    await requireMeshProject([thread.id], ticket.projectId)
-    if (thread.kind === 'pull' && thread.url) {
-      // 一条 PR 只归一张票：别人已经认领的 PR 不能再挂到这张票上，
-      // 否则那条 PR 合并时两张票都会被结单，没做的那张成了静默的成功假象。
-      const claim = await db.ticket.claimPullRequest(ticket.id, thread.id, thread.url, new Date().toISOString())
-      if (!claim.ok) {
-        if (claim.reason === 'owned')
-          throw new Error(`这条变更请求已经绑定在 ${claim.owner} 上：一个 PR 只能属于一张票，不能同时挂到两张。`)
-        if (claim.reason === 'bound')
-          throw new Error(`这张票已经绑定了另一个变更请求（${(await db.ticket.findById(ticket.id))?.prUrl}），不能再挂第二个。`)
-        throw new Error('工单已结束')
-      }
-    }
-    else if (!await db.ticketThread.link(ticket.id, thread.id, new Date().toISOString())) {
-      return JSON.stringify({ linked: true, existing: true })
-    }
-    await db.inbox.enqueue({ type: 'manager', projectId: ticket.projectId, origin: 'orchestrator', kind: 'ticket', ticketId: ticket.id, threadId: thread.id, message: args.note ?? thread.title })
-    return JSON.stringify({ linked: true })
+    if (thread)
+      await requireMeshProject([thread.id], ticket.projectId)
+    return shortJson(refs, await ticketIssues.change(ticket.id, 'attach', args.issueRefs, thread?.id, args.note))
   },
 })
 
 export const unlink_thread = defineTool({
   name: 'unlink_thread',
-  description: '摘掉挂错的话题，和 attach 严格对称：只删订阅一行，不动话题归属。',
+  description: '解除工单与话题或 Issue 的关联，不删除或关闭 Issue，不能解除触发来源。',
   parameters: {
     ticketId: {
       type: 'string',
@@ -152,17 +138,16 @@ export const unlink_thread = defineTool({
     },
     threadId: {
       type: 'string',
-      required: true,
-      description: '要摘掉的话题 id。这张票的触发来源那条不许摘。',
+      description: '要摘掉的话题 id，与 issueRefs 至少提供一项。',
     },
+    issueRefs,
     reason: {
       type: 'string',
-      required: true,
-      description: '一句话说明为什么不相关，写进记录供回溯。',
+      description: '一句话说明为什么不相关。传 threadId 时必填。',
     },
   },
   output: {
-    schema: { type: 'string', description: '摘除结果。' },
+    schema: { type: 'string', description: '摘除结果、实际关联的 Issue、变更及错误明细。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -171,19 +156,13 @@ export const unlink_thread = defineTool({
       throw new Error('当前会话没有 Supermesh 身份')
     if (identity.role !== 'orchestrator')
       throw new Error('仅主编排可调用')
-    if (!(await db.ticket.findById(args.ticketId)))
-      throw new Error('工单不存在')
+    if (args.threadId === undefined && !args.issueRefs?.length)
+      throw new Error('请提供 threadId 或非空 issueRefs')
+    if (args.threadId !== undefined && !args.reason?.trim())
+      throw new Error('解除话题关联须提供 reason')
     const refs = await references.load(identity)
-    const threadId = refs.resolve('th', args.threadId)
-    const links = await db.ticketThread.listByTicket(args.ticketId)
-    if (links[0]?.threadId === threadId)
-      throw new Error('不能摘掉触发来源话题：那是这张票从哪来的唯一记录。要在同一话题上重新开工，另开一张票即可。')
-    if (!links.some(row => row.threadId === threadId))
-      throw new Error('订阅不存在')
-    await db.ticketThread.unlink(args.ticketId, threadId)
-    const ticket = (await db.ticket.findById(args.ticketId))!
-    await db.inbox.enqueue({ type: 'manager', projectId: ticket.projectId, origin: 'orchestrator', kind: 'notice', ticketId: ticket.id, threadId, message: args.reason })
-    return JSON.stringify({ unlinked: true })
+    const threadId = args.threadId === undefined ? undefined : refs.resolve('th', args.threadId)
+    return shortJson(refs, await ticketIssues.change(args.ticketId, 'unlink', args.issueRefs, threadId, args.reason))
   },
 })
 

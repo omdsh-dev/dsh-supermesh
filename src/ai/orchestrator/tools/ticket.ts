@@ -1,4 +1,5 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { issueRefs, issueWarning } from '@/ai/_shared/tools/issue-refs'
 import { requireMeshProject, requireMeshSource } from '@/ai/_shared/tools/mesh'
 import { resolveSources, shortJson } from '@/ai/_shared/tools/rows'
 import { ticketAllowed, ticketAuthorizationRequired } from '@/channel/_shared/admission'
@@ -9,11 +10,12 @@ import {
   resolveEffectiveTicketPolicy,
 } from '@/channel/chat'
 import { db } from '@/database'
-import { isConfiguredAdministrator, latestTriggerStrength, registerMissingThreads } from '@/service/admission'
+import { isConfiguredAdministrator, latestTriggerStrength } from '@/service/admission'
 import { chat } from '@/service/chat'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
+import { ticketIssues } from '@/service/ticket-issues'
 
 export const create_ticket = defineTool({
   name: 'create_ticket',
@@ -35,6 +37,7 @@ export const create_ticket = defineTool({
       required: true,
       description: '触发这张票的话题，至少一条。最早那条是「触发来源」。',
     },
+    issueRefs,
     description: {
       type: 'string',
       description: '只写目标与约束，并把分诊结论、已确认的取舍和相关上下文随票带走，让项目编排不用重新猜；不写实现方案。没有可省略。',
@@ -49,7 +52,7 @@ export const create_ticket = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '新票的 id 和状态。' },
+    schema: { type: 'string', description: '新票 id、状态和 Issue 关联明细；校验失败只返回明细，不建票。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -74,6 +77,7 @@ export const create_ticket = defineTool({
       : false
     if (needsAuthorization && args.authorizedBy !== undefined && !authorized)
       throw new Error(`authorizedBy "${args.authorizedBy}" 不是设置里配置的管理员，不能作为开工授权。请让人在 issue 上 @ bot 一次，或先把该人加入管理员名单。`)
+    let approvalChannel: Parameters<typeof consumeTicketApprovalGrant>[0] | undefined
     if (admission) {
       const source = refs.short('tr', admission.triggerId)
       const thread = trigger
@@ -100,23 +104,19 @@ export const create_ticket = defineTool({
             }
           }
         }
-        await registerMissingThreads(threadIds, settings.inferred)
-        const created = await db.ticket.createWithThreads(projectId, args.title, threadIds, args.description)
-        await consumeTicketApprovalGrant(thread.channelId, {
-          projectId,
-          triggerId: admission.triggerId,
-          threadId: thread.id,
-          threadIds,
-        })
-        return shortJson(refs, created)
+        approvalChannel = thread.channelId
       }
-
-      if (!ticketAllowed(admission.strength, settings.inferred, authorized))
+      else if (!ticketAllowed(admission.strength, settings.inferred, authorized)) {
         throw new Error(`触发 ${source} 没有 @ bot，只是 inferred 候选，当前 inferred 模式不是 auto：只能做分诊记录，不能建票。要开工请让人 @ bot 一次，或由管理员在会话里明确要求开工并传入 authorizedBy；也可以在设置里把 inferred 改成 auto。你自己开的 issue 强度是 self，不走这条限制。`)
+      }
     }
 
-    await registerMissingThreads(threadIds, settings.inferred)
-    return shortJson(refs, await db.ticket.createWithThreads(projectId, args.title, threadIds, args.description))
+    const result = await ticketIssues.create({ projectId, title: args.title, threadIds, description: args.description, issueRefs: args.issueRefs, inferred: settings.inferred })
+    if (!('id' in result))
+      return shortJson(refs, result)
+    if (approvalChannel && trigger)
+      await consumeTicketApprovalGrant(approvalChannel, { projectId, triggerId: trigger.id, threadId: trigger.threadId, threadIds })
+    return shortJson(refs, { ...result, warning: issueWarning(result.issueRefs, args.title, args.description, trigger?.text) })
   },
 })
 

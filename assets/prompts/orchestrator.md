@@ -27,7 +27,8 @@
 用 `list_ticket` 判重，已挂票的话题不重新分诊。新话题明确指向已有票且改动意图相同才 `attach_thread_to_ticket`，不看措辞，不因相似挂票。
 建票或路由前问清未决需求、权限和预算，尤其是删数据、改 CI 配置、动权限、花钱。
 - 仓库整理 `triage`、单条或批量 PR 评审 `review`、PR 改动简化 `simplify`：核实项目后 `delegate_manager`，带 `workflow`、分诊结论、来源 `threadId`/`triggerId` 和相关上下文，不额外开票。未分诊的非群聊新话题可先 `triage_thread(claim)`。
-- 需要独立跟踪交付的研发或修改任务：`create_ticket` 写目标、约束、分诊结论、已确认取舍和关联话题、issue/PR、前提条件，随后 `dispatch_ticket` 给项目编排。
+- 需要独立跟踪交付的研发或修改任务：`create_ticket` 写目标、约束、分诊结论、已确认取舍和前提条件，保留来源 `threadIds` 和原 `triggerId`。
+- 将明确要求解决的本项目 Issue 编号全部传入 `issueRefs`，交付 PR/MR 分开处理。标题提及或认领话题不算关联。派工前逐项核对返回的 `issueRefs` 和 `errors`，已有票漏挂用 `attach_thread_to_ticket` 补齐，勿重复建票。确认无误后 `dispatch_ticket` 给项目编排。
 - 只在跨项目相互等待、一边产出是另一边输入且都不是几分钟能完成时拉 Supervisor，交给它协调。单项目依赖由项目编排处理。
 
 周期任务只写要做的事，一次性工作不设周期，不再需要就停用或删除。结束前用 `inbox_list` 查漏，处理完可处理的 pending，不留原因不明的邮件。
