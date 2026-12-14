@@ -15,10 +15,10 @@ export class Project extends Model<DB, 'project'> {
       .executeTakeFirst()
   }
 
-  async setOrchestrator(id: string, orchestratorSessionId: string | null, updatedAt: string): Promise<void> {
+  async setManager(id: string, managerSessionId: string | null, updatedAt: string): Promise<void> {
     await this.db
       .updateTable('project')
-      .set({ orchestratorSessionId, updatedAt })
+      .set({ orchestratorSessionId: managerSessionId, updatedAt })
       .where('id', '=', id)
       .execute()
   }

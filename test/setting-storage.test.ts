@@ -8,8 +8,8 @@ import { describe, expect, it } from 'vitest'
 const root = fileURLToPath(new URL('../', import.meta.url))
 const fixture = fileURLToPath(new URL('./fixtures/setting-storage.mjs', import.meta.url))
 
-describe('全局管理员设置的真实文件存储', () => {
-  it('兼容旧设置、独立持久化归一名单并保持空名单与订阅准入边界', async () => {
+describe('全局设置的真实文件存储', () => {
+  it('兼容旧角色模型并优先使用新设置，持久化管理员名单并保持订阅准入边界', async () => {
     const temporaryRoot = resolve(root, '.temp')
     await mkdir(temporaryRoot, { recursive: true })
     const directory = await mkdtemp(join(temporaryRoot, 'setting-storage-'))

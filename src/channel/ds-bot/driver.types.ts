@@ -9,6 +9,7 @@ export interface DsBot {
   instructions?: string
   createdBy?: string | null
   private?: boolean
+  privacy?: boolean
   model?: string
 }
 
@@ -65,6 +66,7 @@ export interface DsBotHost {
       apiRunId?: string | null
       activeDeliveryKey?: string
       goal?: string
+      meta?: { kind?: string, callerBotId?: string }
     } } | undefined
     cachedCatalog: () => { ref: string, provider: string, providerName: string, id: string, name: string }[]
     captureImOrigin: (sessionId: string) => unknown
@@ -77,14 +79,16 @@ export interface DsBotHost {
     chatOwners: ReadonlyMap<string, string>
     taskOwners: ReadonlyMap<string, unknown>
     groupOwners: ReadonlyMap<string, { botId: string, roomId: string }>
-    roomWaiters: ReadonlyMap<string, { sessionId: string, botId: string, roomId: string }>
+    roomWaiters: ReadonlyMap<string, { sessionId: string, botId: string, roomId: string, slot?: { workId?: string, by?: string, activityGoal?: string } }>
     roomOf: (roomId: string) => Room | undefined
+    filterGroupLines: (roomId: string, lines: readonly unknown[]) => Record<string, unknown>[]
+    projectRoomLine: (room: Room, line: Record<string, unknown>) => { text?: string }
     onRoomLine: (listener: (room: Room, line: { seq: number, who?: string }) => void) => () => boolean
     sessionOfRoom: (room: Room) => string
     deletingRooms: ReadonlySet<string>
     ledger: {
       records: (book: string) => readonly unknown[]
-      record: (book: string, seq: number) => { botId?: string, text?: string } | undefined
+      record: (book: string, seq: number) => { botId?: string, text?: string, route?: { kind?: string, to?: string[], callId?: string } } | undefined
       isPersisted: (book: string, record: object) => boolean
       written: (book: string) => Promise<void>
       hasAnchor: (book: string) => boolean

@@ -581,7 +581,7 @@ describe('chat channel config and access policy', () => {
     })
   })
 
-  it('strips host shell, filesystem, PTC, and jobs plugins from the main orchestrator preset', () => {
+  it('strips host shell, filesystem, PTC, and jobs plugins from the orchestrator preset', () => {
     const pluginIds = orchestrator.preset.plugins.map(plugin => plugin.id)
     expect(pluginIds).not.toContain('tool-bash')
     expect(pluginIds).not.toContain('tool-pwsh')
@@ -865,7 +865,7 @@ describe('ticket approval text parser, grant lifecycle, and effective policy', (
     const ask = await db.inbox.enqueue({
       id: `ask-appr-1-${suffix}`,
       type: 'user',
-      origin: 'main',
+      origin: 'orchestrator',
       kind: 'ask',
       threadId,
       triggerId,
@@ -965,7 +965,7 @@ describe('ticket approval text parser, grant lifecycle, and effective policy', (
     const rejectAsk = await db.inbox.enqueue({
       id: `ask-appr-2-${suffix}`,
       type: 'user',
-      origin: 'main',
+      origin: 'orchestrator',
       kind: 'ask',
       threadId,
       triggerId,
@@ -1012,7 +1012,7 @@ describe('ticket approval text parser, grant lifecycle, and effective policy', (
 })
 
 describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
-  it('routes admin DM and @bot group messages as explicit triggers to main inbox and deduplicates replays', async () => {
+  it('routes admin DM and @bot group messages as explicit triggers to orchestrator inbox and deduplicates replays', async () => {
     const harness = createMemoryDriver('feishu')
     let config = normalizeChatConfig({
       access: {
@@ -1058,7 +1058,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
         triggerId: dmOutcome.triggerId,
       })
       expect(await db.inbox.findById(`${dmOutcome.triggerId}:inbox:main`)).toMatchObject({
-        type: 'main',
+        type: 'orchestrator',
         origin: 'channel',
         kind: 'trigger',
         threadId: `feishu:dm:${dmChatId}`,
@@ -1221,7 +1221,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
     )
   })
 
-  it('blocks unlisted users even with an active ticket and always routes allowed chat triggers to main orchestrator (issues #127 & #126)', async () => {
+  it('blocks unlisted users even with an active ticket and always routes allowed chat triggers to orchestrator (issues #127 & #126)', async () => {
     const harness = createMemoryDriver('qq')
     const grpA = `grp_127_a_${suffix}`
     const grpB = `grp_127_b_${suffix}`
@@ -1358,7 +1358,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
       triggerId: `${threadIdA}:msg:qq_127_owner_a_${suffix}`,
     })
     expect(await db.inbox.findById(`${ownerAtGrpA.triggerId}:inbox:main`)).toMatchObject({
-      type: 'main',
+      type: 'orchestrator',
       projectId,
       ticketId: null,
       threadId: threadIdA,
@@ -1398,7 +1398,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
       triggerId: `qq:group:${grpB}:msg:qq_127_owner_b_${suffix}`,
     })
     expect(await db.inbox.findById(`${ownerAtGrpB.triggerId}:inbox:main`)).toMatchObject({
-      type: 'main',
+      type: 'orchestrator',
       ticketId: null,
       threadId: `qq:group:${grpB}`,
     })
@@ -1406,7 +1406,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
     const approvalAsk = await db.inbox.enqueue({
       id: `ask-bound-126-${suffix}`,
       type: 'user',
-      origin: 'main',
+      origin: 'orchestrator',
       kind: 'ask',
       threadId: `qq:group:${grpB}`,
       triggerId: ownerAtGrpB.triggerId!,
@@ -1515,7 +1515,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
     expect(batchTrigger!.text).toContain('第二条：复现步骤是点个人中心')
     expect(await triggerStrength(batchTrigger!)).toBe('inferred')
     expect(await db.inbox.findById(`${second.triggerId}:inbox:main`)).toMatchObject({
-      type: 'main',
+      type: 'orchestrator',
       kind: 'trigger',
       threadId: `qq:group:${countGrp}`,
     })
@@ -1585,7 +1585,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
     const notice = await db.inbox.enqueue({
       id: `notice-1-${suffix}`,
       type: 'user',
-      origin: 'main',
+      origin: 'orchestrator',
       kind: 'notice',
       threadId,
       triggerId,
@@ -1610,7 +1610,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
     const askCard = await db.inbox.enqueue({
       id: `ask-card-${suffix}`,
       type: 'user',
-      origin: 'main',
+      origin: 'orchestrator',
       kind: 'ask',
       threadId,
       triggerId,
@@ -1667,7 +1667,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
     const askQuote = await db.inbox.enqueue({
       id: `ask-quote-${suffix}`,
       type: 'user',
-      origin: 'main',
+      origin: 'orchestrator',
       kind: 'ask',
       threadId,
       triggerId,
@@ -1708,7 +1708,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
     const goneApprovalAsk = await db.inbox.enqueue({
       id: `ask-gone-${suffix}`,
       type: 'user',
-      origin: 'main',
+      origin: 'orchestrator',
       kind: 'ask',
       threadId,
       triggerId,
@@ -1729,7 +1729,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
     const goneNotice = await db.inbox.enqueue({
       id: `notice-gone-${suffix}`,
       type: 'user',
-      origin: 'main',
+      origin: 'orchestrator',
       kind: 'notice',
       threadId,
       triggerId,
@@ -1786,7 +1786,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
     await expect(channel.read(`feishu/thread/${threadId}`)).rejects.toMatchObject({ code: 'invalid_resource' })
   })
 
-  it('buffers passive QQ group messages to main and keeps inferred strength after prior completed or cancelled tickets on a claimed thread', async () => {
+  it('buffers passive QQ group messages to the orchestrator and keeps inferred strength after prior completed or cancelled tickets on a claimed thread', async () => {
     const harness = createMemoryDriver('qq')
     const grpId = `grp_closed_${suffix}`
     const threadId = `qq:group:${grpId}`
@@ -1908,7 +1908,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
       })
 
       expect(await db.inbox.findById(`${msg2.triggerId}:inbox:main`)).toMatchObject({
-        type: 'main',
+        type: 'orchestrator',
         projectId,
         ticketId: null,
         threadId,
@@ -1938,7 +1938,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
       expect(explicitMention.action).toBe('triggered')
       expect(await db.ticket.findById(completedTicketId)).toMatchObject({ status: 'completed' })
       expect(await db.inbox.findById(`${explicitMention.triggerId}:inbox:main`)).toMatchObject({
-        type: 'main',
+        type: 'orchestrator',
         projectId,
         ticketId: null,
         threadId,
@@ -2057,7 +2057,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
     const reply = (id: string, message: string) => db.inbox.enqueue({
       id: `${id}-${suffix}`,
       type: 'user',
-      origin: 'main',
+      origin: 'orchestrator',
       kind: 'notice',
       threadId,
       triggerId,
@@ -2089,7 +2089,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
     expect(harness.sent.map(item => item.inboxId)).toEqual([later.id])
     expect(await db.inbox.findById(behind.id)).toMatchObject({ status: 'stalled', deliveryError: 'earlier_delivery_pending' })
     const failed = await db.inbox.findById(`supermesh:reply-failed:${behind.id}`)
-    expect(failed).toMatchObject({ type: 'main', kind: 'notice', status: 'pending' })
+    expect(failed).toMatchObject({ type: 'orchestrator', kind: 'notice', status: 'pending' })
     expect(failed!.message).toContain('排在在途回复后面的回复')
     expect(failed!.message).toContain('earlier_delivery_pending')
   })
@@ -2187,7 +2187,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
       const pendingAsk = await db.inbox.enqueueAsk({
         id: `ask-admin-only-${suffix}`,
         type: 'user',
-        origin: 'main',
+        origin: 'orchestrator',
         kind: 'ask',
         threadId: `qq:group:${grpId}`,
         triggerId: adminGroup.triggerId!,

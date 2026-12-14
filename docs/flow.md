@@ -1,6 +1,6 @@
 # 流程图
 
-Supermesh 的完整流转。状态名、字段名取自 `prisma/schema/`，代理的工具与提示词见 [agents/](agents/README.md)。
+Supermesh 的完整流转。状态名、字段名取自 `prisma/schema/`，代理的工具与提示词见 [代理与协作](agents.md)。
 **这里只讲跨代理的机制**，单个角色怎么用工具不在本文重复。
 
 1. [全景](#1-全景) · 2. [触发与分诊](#2-触发与分诊) · 3. [任务生命周期](#3-任务生命周期)
@@ -16,8 +16,8 @@ flowchart TB
     CH["渠道<br/>GitHub / GitLab / 飞书"]
 
     subgraph 编排层
-        MAIN["主编排 main<br/>全局唯一"]
-        PROJ["项目编排 project<br/>每项目一个"]
+        MAIN["主编排 orchestrator<br/>全局唯一"]
+        PROJ["项目编排 manager<br/>每项目一个"]
         SUP["Supervisor<br/>临时"]
     end
 
@@ -37,7 +37,7 @@ flowchart TB
     W -->|"reply_channel"| CH
 ```
 
-`main` / `project` / `worker` / `supervisor` 既是 `Inbox.type` 的取值，也是四个代理在库里互相指代的名字。
+图中使用运行时角色名。`worker` 没有独立收件箱，持久化映射见[数据模型](../prisma/README.md)。
 
 ---
 
@@ -166,11 +166,11 @@ Worker 报 `ready` 且没有变更请求时票直接 `completed`，不再需要�
 
 | kind | 影响 | 谁写 |
 | --- | --- | --- |
-| `depends` | `relatedId` 没做完，`ticketId` 停在 `queued` | 同项目 `project` 的 `link_ticket`；跨项目 `supervisor` 的 `link_dependency_ticket` |
+| `depends` | `relatedId` 没做完，`ticketId` 停在 `queued` | 同项目 `manager` 的 `link_ticket`；跨项目 `supervisor` 的 `link_dependency_ticket` |
 | `relates` | 无 | 同上 |
 
 `depends` 的第二个作用：`relatedId` 到终态时**系统自动通知 Supervisor**（见第 7 章）。
-同项目内没有 Supervisor，通知静默 —— 但**依赖约束照常生效**，由 `project` 自己看 `list_ticket`。
+同项目内没有 Supervisor，通知静默 —— 但**依赖约束照常生效**，由 `manager` 自己看 `list_ticket`。
 
 ---
 
@@ -236,13 +236,13 @@ flowchart LR
 **人类也是一个收件人。** 把 `type=user` 放进 `InboxTarget` 之后，「问人」和「问上级」是同一件事的两种取值。
 
 ```
-worker     → project
-project    → main          （给 supervisorId 则 → supervisor）
-supervisor → main
-main       → user（ask_user）
+worker     → manager
+manager    → orchestrator          （给 supervisorId 则 → supervisor）
+supervisor → orchestrator
+orchestrator       → user（ask_user）
 ```
 
-各角色工具的参数差异见 [agents/README.md](agents/README.md#汇报与求助)，不在这里重复。
+各角色工具的参数差异见 [汇报与求助](agents.md#汇报与求助)，不在这里重复。
 
 ### 升级：就地改 `type`，不新建记录
 
@@ -250,18 +250,18 @@ main       → user（ask_user）
 stateDiagram-v2
     direction LR
     [*] --> user : ask_user
-    user --> project : 超时 + 代理选择开
+    user --> manager : 超时 + 代理选择开
     user --> answered : 人抢答
-    project --> main : 超时 或 escalate
-    project --> answered : 项目编排答了
-    main --> answered : 主编排答了
-    main --> user : 答不了，改问人（新的一条）
+    manager --> orchestrator : 超时 或 escalate
+    manager --> answered : 项目编排答了
+    orchestrator --> answered : 主编排答了
+    orchestrator --> user : 答不了，改问人（新的一条）
     answered --> [*]
 ```
 
 一个问题只有一条记录、一个身份，任何时候只有一个处理者。
 每次升级更新：`type` 改上一级、`escalations+1`、`lastEscalatedAt=now`、
-`deadline` 重置（升到 main 则置空）、`status` 保持 `pending`。
+`deadline` 重置（升到 orchestrator 则置空）、`status` 保持 `pending`。
 
 **只有从 `user` 升级出去的那一次要回渠道补一句话** —— 因为只有 `type=user`
 意味着问题已经问出口了。
@@ -273,10 +273,10 @@ stateDiagram-v2
 ```mermaid
 flowchart LR
     subgraph 来源
-        CH["channel"]; SY["system"]; MA["main"]; PR["project"]; SU["supervisor"]; WK["worker"]
+        CH["channel"]; SY["system"]; MA["orchestrator"]; PR["manager"]; SU["supervisor"]; WK["worker"]
     end
     subgraph 目标
-        TMA["type=main"]; TPR["type=project"]; TSU["type=supervisor"]; TU["type=user"]
+        TMA["type=orchestrator"]; TPR["type=manager"]; TSU["type=supervisor"]; TU["type=user"]
     end
 
     CH -->|trigger| TMA
@@ -285,6 +285,7 @@ flowchart LR
     SY --> TPR
     MA -->|ticket / notice| TPR
     MA -->|ask_user| TU
+    PR -->|ask_user| TU
     MA -->|attach / detach| TSU
     PR -->|report / ask| TMA
     PR -->|"带 supervisorId"| TSU
@@ -293,7 +294,7 @@ flowchart LR
     WK -->|ask| TPR
 ```
 
-三条边界：`type=user` 只有 main 能写；`type=supervisor` 只有 main 和 project 能写；
+`type=user` 可由主编排或项目编排写入；`type=supervisor` 只有 orchestrator 和 manager 能写；
 **Worker 没有收件箱**，上级的话直接 prompt 进会话。
 **Worker 的 `report` 也不走 Inbox**：跑完的收尾文本作为一条 notice 进项目编排的收件箱。
 
@@ -352,8 +353,8 @@ stateDiagram-v2
 ```
 
 **两条收口语义都不需要会话动手** —— 全部 done 是插件推导的，强关是主编排的决定。
-有票 `cancelled` 不走自动关，只通知主编排。完整规则见
-[supervisor.md](agents/supervisor.md#收工)，这里只讲唤醒与兜底。
+有票 `cancelled` 不走自动关，只通知主编排。协调职责见
+[代理与协作](agents.md)，这里只讲唤醒与兜底。
 
 ### 唤醒：四个来源
 
@@ -573,11 +574,11 @@ sequenceDiagram
 | `WorkerStatus` | `queued` · `running` · `ended` |
 | `WorkerEndReason` | `completed` · `stopped` · `failed` · `restarted` |
 | `ReportState` | `progress` · `ready` · `failed` · `dropped` |
-| `InboxTarget` | `user` · `main` · `project` · `supervisor` |
-| `InboxOrigin` | `channel` · `main` · `project` · `worker` · `supervisor` · `system` |
+| `InboxTarget` | `user` · `orchestrator` · `manager` · `supervisor` |
+| `InboxOrigin` | `channel` · `orchestrator` · `manager` · `worker` · `supervisor` · `system` |
 | `InboxStatus` | `pending` · `done` · `stalled` |
 | `InboxKind` | `trigger` · `ticket` · `ask` · `notice` |
-| `InboxAnsweredBy` | `user` · `main` · `project` · `supervisor` · `worker` |
+| `InboxAnsweredBy` | `user` · `orchestrator` · `manager` · `supervisor` · `worker` |
 | `SupervisorStatus` | `active` · `closed` |
 
 ### 派生状态

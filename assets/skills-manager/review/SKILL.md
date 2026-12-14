@@ -8,7 +8,7 @@ metadata:
 
 # Review pull requests
 
-Use the current project from `read_mailbox` and the configured bot's `gh` with `--repo <owner>/<repo>` or a full API path. Never use human credentials or expose tokens. The project orchestrator reads repository files only. Delegate code changes, conflict resolution, commits and pushes to Workers. Never merge the PR or change `autoMerge`.
+Use the current project from `read_mailbox` and the configured bot's `gh` with `--repo <owner>/<repo>` or a full API path. Never use human credentials or expose tokens. The manager reads repository files only. Delegate code changes, conflict resolution, commits and pushes to Workers. Never merge the PR or change `autoMerge`.
 
 For channel requests, read the thread first and use `reply_channel` without repeating unchanged status. Every GitHub comment starts with `This is by an automated agent, not a human.` on its own line, then a blank line. Use short plain language and plain hyphens, not em or en dashes.
 
@@ -43,7 +43,7 @@ Only after passing inspection, and only if neither `.github/workflows/**` nor co
 
 Read linked issues, previous discussion and surrounding code in `Project.directory`. Respect prior maintainer decisions. Check for a real bug or justified need, a clean userland alternative, architectural fit, subtle behavior changes, breaking changes and platform/type regressions. Require strong justification and generality for new config, APIs, exports, flags, hooks or runtime dependencies.
 
-Never post open doubts or rejection on GitHub or close a good-faith PR autonomously. For unnecessary or over-scoped work, public API or option changes, unclear design or conflicts, or fixes on unpushable branches, ask before acting. Use the query protocol: summarize, offer 2-4 options (accept, trim or close), put `(Recommended)` first, use `ask` / `escalate` to main or reply directly in the invoking project session. Remove a previous `bot:reviewed` if new commits raise concerns.
+Never post open doubts or rejection on GitHub or close a good-faith PR autonomously. For unnecessary or over-scoped work, public API or option changes, unclear design or conflicts, or fixes on unpushable branches, ask before acting. Use the query protocol: summarize, offer 2-4 options (accept, trim or close), put `(Recommended)` first, use `ask` / `escalate` to reach the orchestrator or reply directly in the invoking manager session. Remove a previous `bot:reviewed` if new commits raise concerns.
 
 Check `mergeable` / `mergeStateStatus` and review correctness, edge cases, tests, types and conventions across the diff. Apply `simplify` to spot unnecessary complexity. Never push if `maintainerCanModify` is false, the org fork lacks write access or the branch is protected.
 

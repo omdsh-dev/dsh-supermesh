@@ -1,21 +1,18 @@
+import type { GetApiSupermeshSessionRoleResponse } from '@/client/apis/index.type'
 import type { DshSupermeshKey } from '@/client/locale'
 
-export type SessionRole = 'main' | 'project' | 'supervisor' | 'worker'
-
-export interface SessionRoleEntry {
-  readonly sessionId: string
-  readonly role: SessionRole
-}
+export type SessionRoleEntry = GetApiSupermeshSessionRoleResponse['sessions'][number]
+export type SessionRole = SessionRoleEntry['role']
 
 export interface SessionRoleCopy {
-  readonly labelKey: Extract<DshSupermeshKey, 'sessionRoleMain' | 'sessionRoleProject' | 'sessionRoleSupervisor' | 'sessionRoleWorker'>
-  readonly hintKey: Extract<DshSupermeshKey, 'sessionRoleMainHint' | 'sessionRoleProjectHint' | 'sessionRoleSupervisorHint' | 'sessionRoleWorkerHint'>
+  readonly labelKey: Extract<DshSupermeshKey, `sessionRole${Capitalize<SessionRole>}`>
+  readonly hintKey: Extract<DshSupermeshKey, `sessionRole${Capitalize<SessionRole>}Hint`>
   readonly tone: 'info' | 'warning'
 }
 
 const ROLE_COPY: Record<SessionRole, SessionRoleCopy> = {
-  main: { labelKey: 'sessionRoleMain', hintKey: 'sessionRoleMainHint', tone: 'info' },
-  project: { labelKey: 'sessionRoleProject', hintKey: 'sessionRoleProjectHint', tone: 'info' },
+  orchestrator: { labelKey: 'sessionRoleOrchestrator', hintKey: 'sessionRoleOrchestratorHint', tone: 'info' },
+  manager: { labelKey: 'sessionRoleManager', hintKey: 'sessionRoleManagerHint', tone: 'info' },
   supervisor: { labelKey: 'sessionRoleSupervisor', hintKey: 'sessionRoleSupervisorHint', tone: 'info' },
   worker: { labelKey: 'sessionRoleWorker', hintKey: 'sessionRoleWorkerHint', tone: 'warning' },
 }
@@ -35,11 +32,5 @@ export function resolveSessionRole(
     if (matched)
       return matched.role
   }
-  if (sessionPreset === 'manager')
-    return 'project'
-  if (sessionPreset === 'supervisor')
-    return 'supervisor'
-  if (sessionPreset === 'worker')
-    return 'worker'
-  return null
+  return sessionPreset === 'manager' || sessionPreset === 'supervisor' || sessionPreset === 'worker' ? sessionPreset : null
 }

@@ -16,6 +16,6 @@ export async function notifyBranchCi(input: { channel: ChannelId, projectId: str
     const ticket = await db.ticket.findById(ticketId)
     if (!ticket || ['done', 'completed', 'cancelled'].includes(ticket.status))
       continue
-    await db.inbox.enqueue({ id: `${triggerId}:ticket:${ticketId}`, type: 'project', origin: 'system', kind: 'notice', projectId: ticket.projectId, ticketId, triggerId, threadId, title: input.message, message: input.message })
+    await db.inbox.enqueue({ id: `${triggerId}:ticket:${ticketId}`, type: 'manager', origin: 'system', kind: 'notice', projectId: ticket.projectId, ticketId, triggerId, threadId, title: input.message, message: input.message })
   }
 }

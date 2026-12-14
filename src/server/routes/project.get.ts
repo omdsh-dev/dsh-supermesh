@@ -10,7 +10,7 @@ export default defineHandler(async () => {
     let sessionId: string | null = null
     if (id) {
       const identity = await session.resolve(id)
-      if (identity?.role === 'project' && identity.projectId === item.id) {
+      if (identity?.role === 'manager' && identity.projectId === item.id) {
         const activity = await session.activity(id)
         status = activity.running ? 'running' : activity.background ? 'background' : activity.queued ? 'queued' : 'idle'
         sessionId = id

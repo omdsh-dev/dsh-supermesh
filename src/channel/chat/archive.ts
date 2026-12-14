@@ -412,7 +412,7 @@ function parseCriteriaChangeArray(raw: string): ChatObserverCriteriaChangeRecord
         channelId: obj.channelId as ChatChannelId,
         ...(typeof obj.chatId === 'string' && obj.chatId ? { chatId: obj.chatId } : {}),
         scope: obj.scope === 'group' ? 'group' : 'channel',
-        actor: obj.actor === 'main' ? 'main' : 'human',
+        actor: obj.actor === 'orchestrator' || obj.actor === 'main' ? 'orchestrator' : 'human',
         reason: typeof obj.reason === 'string' ? obj.reason : '',
         at: obj.at,
         before: parsePartialCriteria(obj.before),

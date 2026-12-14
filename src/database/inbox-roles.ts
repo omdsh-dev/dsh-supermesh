@@ -1,0 +1,37 @@
+import type { Selectable } from 'kysely'
+import type { DB } from '@/database/types'
+
+type StoredInbox = Selectable<DB['inbox']>
+
+const roles = {
+  main: 'orchestrator',
+  project: 'manager',
+  supervisor: 'supervisor',
+  worker: 'worker',
+  user: 'user',
+  channel: 'channel',
+  system: 'system',
+} as const
+
+export type InboxTarget = typeof roles[StoredInbox['type']]
+export type InboxOrigin = typeof roles[StoredInbox['origin']]
+export type InboxAnsweredBy = typeof roles[NonNullable<StoredInbox['answeredBy']>]
+export type InboxRow = Omit<StoredInbox, 'type' | 'origin' | 'answeredBy'> & {
+  type: InboxTarget
+  origin: InboxOrigin
+  answeredBy: InboxAnsweredBy | null
+}
+
+export const storedRole = {
+  orchestrator: 'main',
+  manager: 'project',
+  supervisor: 'supervisor',
+  worker: 'worker',
+  user: 'user',
+  channel: 'channel',
+  system: 'system',
+} as const satisfies { [K in keyof typeof roles as typeof roles[K]]: K }
+
+export function inboxRow(row: StoredInbox): InboxRow {
+  return { ...row, type: roles[row.type], origin: roles[row.origin], answeredBy: row.answeredBy && roles[row.answeredBy] }
+}

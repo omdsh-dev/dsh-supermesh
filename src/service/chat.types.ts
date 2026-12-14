@@ -217,7 +217,7 @@ export interface UpdateChatObserverCriteriaInput {
   addIgnoreTopics?: string[]
   removeIgnoreTopics?: string[]
   replaceIgnoreTopics?: string[]
-  actor?: 'human' | 'main'
+  actor?: 'human' | 'orchestrator'
   reason?: string
 }
 

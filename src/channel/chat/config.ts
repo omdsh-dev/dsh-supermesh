@@ -402,10 +402,15 @@ export function resolveBoundAccount(config: ChatChannelConfig, userId: string): 
   return undefined
 }
 
+export function isMeshBotSender(channelId: ChatChannelId | undefined, userId: string): boolean {
+  return channelId === 'ds-bot' && /^ds-bot:[^:\s]+:bot:/i.test(userId.trim())
+}
+
 export function checkUserAccess(
   config: ChatChannelConfig,
   userId: string,
   administrators: readonly string[] = [],
+  channelId?: ChatChannelId,
 ): ChatAccessDecision {
   const normalized = userId.trim().toLowerCase()
   if (!normalized)
@@ -414,6 +419,8 @@ export function checkUserAccess(
   const candidates = account ? [normalized, account.toLowerCase()] : [normalized]
   if (config.access.denyUsers.some(entry => candidates.includes(entry.trim().toLowerCase())))
     return { allowed: false, denied: true, isAdmin: false, reason: 'user_denied', ...(account ? { account } : {}) }
+  if (isMeshBotSender(channelId, userId))
+    return { allowed: false, denied: false, isAdmin: false, reason: 'user_not_allowed' }
   const inAllowList = config.access.allowUsers.some(entry => candidates.includes(entry.trim().toLowerCase()))
   const inGlobalAdmins = administrators.some(entry => candidates.includes(entry.trim().toLowerCase()))
   if (!inAllowList && !inGlobalAdmins)
@@ -431,7 +438,7 @@ export function evaluateChatAccess(
     administrators?: readonly string[]
   },
 ): ChatInboundAccessDecision {
-  const base = checkUserAccess(config, input.userId, input.administrators)
+  const base = checkUserAccess(config, input.userId, input.administrators, input.channelId)
   if (base.denied) {
     return {
       allowed: false,
@@ -487,8 +494,9 @@ export function isApprovalAllowed(
   config: ChatChannelConfig,
   userId: string,
   administrators: readonly string[] = [],
+  channelId?: ChatChannelId,
 ): boolean {
-  return checkUserAccess(config, userId, administrators).isAdmin
+  return checkUserAccess(config, userId, administrators, channelId).isAdmin
 }
 
 export function extractChatScopeAndId(channelId: ChatChannelId, threadIdOrRefId: string): { scope: ChatScope, chatId: string } {

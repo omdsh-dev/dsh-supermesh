@@ -40,11 +40,11 @@ describe('默认加载的 skill 目录', () => {
 
 describe('两层编排提示词与工具装配', () => {
   it('主编排与项目编排共用提问协议，项目编排包含 triage 流程与 PR 运维策略', () => {
-    const mainPrompt = composePrompt('orchestrator')
+    const orchestratorPrompt = composePrompt('orchestrator')
     const managerPrompt = composePrompt('manager')
     const workerPrompt = composePrompt('worker')
 
-    for (const prompt of [mainPrompt, managerPrompt]) {
+    for (const prompt of [orchestratorPrompt, managerPrompt]) {
       expect(prompt).toContain('提问协议（query）')
       expect(prompt).toContain('2-4 个')
       expect(prompt).toContain('(Recommended)')
@@ -52,8 +52,8 @@ describe('两层编排提示词与工具装配', () => {
       expect(prompt).toContain('ask_user')
     }
 
-    expect(mainPrompt).toContain('route_to_project')
-    expect(orchestrator.tools.some(tool => tool.name === 'route_to_project')).toBe(true)
+    expect(orchestratorPrompt).toContain('delegate_manager')
+    expect(orchestrator.tools.some(tool => tool.name === 'delegate_manager')).toBe(true)
 
     expect(managerPrompt).toContain('Triage 流程')
     expect(managerPrompt).toContain('在途 PR 运维策略')

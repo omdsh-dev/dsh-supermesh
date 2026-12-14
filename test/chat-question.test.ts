@@ -54,7 +54,7 @@ describe('主编排提问', () => {
     const args = { ...input, triggerId: target.triggerId, privateField: '不应发送' }
     const [first, again] = await Promise.all([enqueueQuestion(target, args), enqueueQuestion(target, args)])
     expect(first.id).toBe(again.id)
-    expect(first).toMatchObject({ ...target, type: 'user', origin: 'main', kind: 'ask', status: 'pending' })
+    expect(first).toMatchObject({ ...target, type: 'user', origin: 'orchestrator', kind: 'ask', status: 'pending' })
     expect(first.message).toBe('选择发布时间\n下周生效\n单选，也可自填：\n1. 早上：上午九点\n2. 晚上')
     const other = await enqueueQuestion(target, { ...input, options: [{ label: '中午' }, { label: '下午' }] })
     expect(other.id).not.toBe(first.id)

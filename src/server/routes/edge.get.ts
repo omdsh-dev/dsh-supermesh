@@ -17,8 +17,8 @@ export default defineHandler(async () => {
   }
   const currentProjects = [...new Set([...ticketMap.values()].map(ticket => ticket.projectId))]
   return [
-    ...currentProjects.map(projectId => ({ source: 'orchestrator', target: `project:${projectId}`, kind: 'flow' })),
-    ...[...ticketMap.values()].map(ticket => ({ source: `project:${ticket.projectId}`, target: `ticket:${ticket.id}`, kind: 'flow' })),
+    ...currentProjects.map(projectId => ({ source: 'orchestrator', target: `manager:${projectId}`, kind: 'flow' })),
+    ...[...ticketMap.values()].map(ticket => ({ source: `manager:${ticket.projectId}`, target: `ticket:${ticket.id}`, kind: 'flow' })),
     ...activeWorkers.filter(worker => runningTicketIds.has(worker.ticketId) || ticketMap.has(worker.ticketId)).map(worker => ({ source: `ticket:${worker.ticketId}`, target: `worker:${worker.id}`, kind: 'flow' })),
     ...links.map(link => ({ source: `ticket:${link.ticketId}`, target: `ticket:${link.relatedId}`, kind: link.kind === 'depends' ? 'dependency' : 'association' })),
   ]

@@ -34,7 +34,7 @@ export const report = defineTool({
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (!identity)
       throw new Error('当前会话没有 Supermesh 身份')
-    if (identity.role !== 'project' || !identity.projectId)
+    if (identity.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
     if (args.ticketId) {
       const ticket = await db.ticket.findById(args.ticketId)
@@ -43,7 +43,7 @@ export const report = defineTool({
     }
     if (args.supervisorId && !(await db.supervisor.findById(args.supervisorId)))
       throw new Error('Supervisor 不存在')
-    return JSON.stringify(await db.inbox.enqueue({ type: args.supervisorId ? 'supervisor' : 'main', projectId: identity.projectId, supervisorId: args.supervisorId ?? null, origin: 'project', kind: 'ticket', ticketId: args.ticketId ?? null, title: args.state, message: args.summary }))
+    return JSON.stringify(await db.inbox.enqueue({ type: args.supervisorId ? 'supervisor' : 'orchestrator', projectId: identity.projectId, supervisorId: args.supervisorId ?? null, origin: 'manager', kind: 'ticket', ticketId: args.ticketId ?? null, title: args.state, message: args.summary }))
   },
 })
 
@@ -73,13 +73,13 @@ export const ask = defineTool({
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (!identity)
       throw new Error('当前会话没有 Supermesh 身份')
-    if (identity.role !== 'project' || !identity.projectId)
+    if (identity.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
     if (args.ticketId)
       await db.ticket.requireOpen(args.ticketId, identity.projectId)
     if (args.supervisorId && (await db.supervisor.findById(args.supervisorId))?.status !== 'active')
       throw new Error('Supervisor 不存在或已关闭')
-    return JSON.stringify(await db.inbox.enqueueAsk({ type: args.supervisorId ? 'supervisor' : 'main', projectId: identity.projectId, supervisorId: args.supervisorId ?? null, origin: 'project', kind: 'ask', ticketId: args.ticketId ?? null, message: args.question }))
+    return JSON.stringify(await db.inbox.enqueueAsk({ type: args.supervisorId ? 'supervisor' : 'orchestrator', projectId: identity.projectId, supervisorId: args.supervisorId ?? null, origin: 'manager', kind: 'ask', ticketId: args.ticketId ?? null, message: args.question }))
   },
 })
 
@@ -101,8 +101,8 @@ export const escalate = defineTool({
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (!identity)
       throw new Error('当前会话没有 Supermesh 身份')
-    if (identity.role !== 'project' || !identity.projectId)
+    if (identity.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
-    return JSON.stringify(await db.inbox.escalateScoped(args.askId, { type: 'project', projectId: identity.projectId }, new Date().toISOString()))
+    return JSON.stringify(await db.inbox.escalateScoped(args.askId, { type: 'manager', projectId: identity.projectId }, new Date().toISOString()))
   },
 })

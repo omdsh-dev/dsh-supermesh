@@ -239,8 +239,8 @@ const extraTickets = Array.from({ length: 18 }, (_, index) => {
 
 const graphNodes = [
   { id: 'channel', kind: 'channel', label: 'GitHub · GitLab', status: 'configured', projectId: null, ticketId: null, sessionId: null },
-  { id: 'orchestrator', kind: 'orchestrator', label: 'sess-main', status: 'running', projectId: null, ticketId: null, sessionId: 'sess-main' },
-  ...projects.map(p => ({ id: 'project:' + p.id, kind: 'project', label: p.name.split('/')[1] ?? p.name, status: p.session.status, projectId: p.id, ticketId: null, sessionId: p.session.sessionId })),
+  { id: 'orchestrator', kind: 'orchestrator', label: 'sess-orchestrator', status: 'running', projectId: null, ticketId: null, sessionId: 'sess-orchestrator' },
+  ...projects.map(p => ({ id: 'manager:' + p.id, kind: 'manager', label: p.name.split('/')[1] ?? p.name, status: p.session.status, projectId: p.id, ticketId: null, sessionId: p.session.sessionId })),
   ...tickets.filter(tk => tk.status !== 'done').map(tk => ({ id: 'ticket:' + tk.id, kind: 'ticket', label: tk.title, status: tk.paused ? 'paused' : tk.status, projectId: tk.projectId, ticketId: tk.id, sessionId: null })),
   ...extraTickets,
   { id: 'worker:w-101-a', kind: 'worker', label: 'worker-101-layout', status: 'running', projectId: 'p1', ticketId: 'T-101', sessionId: 'w-101-a' },
@@ -250,7 +250,7 @@ const graphNodes = [
 ]
 
 const graphGroups = [
-  { id: 'supervisor:s1', label: 'Release', sessionId: 'sess-sup-1', nodeIds: ['project:p1', 'project:p2'] },
+  { id: 'supervisor:s1', label: 'Release', sessionId: 'sess-sup-1', nodeIds: ['manager:p1', 'manager:p2'] },
 ]
 
 const channels = [
@@ -260,16 +260,16 @@ const channels = [
 ]
 
 const topicItems = [
-  { id: 'ev-1', channel: 'github', kind: 'comment', actor: 'hairyf', human: true, mentioned: true, text: '@hairyfbot 请优化概览页代理编排层级：支持滚轮缩放、任务折叠堆叠、全屏视图和树形执行会话面板。', at: minutesAgo(4), ref: '#107', url: 'https://github.com/omdsh-dev/dsh-supermesh/pull/107', thread: { id: 'th-1', kind: 'pull', ref: '#107', title: 'feat(overview): 优化概览页代理编排层级体验', triage: 'claimed', project: 'github/dsh-supermesh', url: 'https://github.com/omdsh-dev/dsh-supermesh/pull/107' }, tickets: ['T-101'], deliveries: [{ target: 'project', project: 'github/dsh-supermesh', status: 'done', read: true }] },
-  { id: 'ev-2', channel: 'gitlab', kind: 'open', actor: 'lin', human: true, mentioned: true, text: '@supermesh-bot 修复自建 GitLab MR 评审评论重复入队的问题。', at: minutesAgo(16), ref: '!42', url: 'https://gitlab.example.com/omdsh/dsh-ui/-/merge_requests/42', thread: { id: 'th-2', kind: 'pull', ref: '!42', title: 'fix(gitlab): MR review comment deduplication', triage: 'claimed', project: 'gitlab/dsh-ui', url: 'https://gitlab.example.com/omdsh/dsh-ui/-/merge_requests/42' }, tickets: ['T-102'], deliveries: [{ target: 'project', project: 'gitlab/dsh-ui', status: 'done', read: true }] },
-  { id: 'ev-3', channel: 'github', kind: 'ci', actor: 'github-actions', human: false, mentioned: false, text: 'Workflow test (windows-latest, 24) failed on branch dsh/fix-pr-evidence', at: minutesAgo(28), ref: '#88', url: 'https://github.com/omdsh-dev/dsh-core/pull/88', thread: { id: 'th-3', kind: 'ci', ref: '#88', title: 'CI: windows-latest unit test failure', triage: 'claimed', project: 'github/dsh-core', url: 'https://github.com/omdsh-dev/dsh-core/pull/88' }, tickets: ['T-104'], deliveries: [{ target: 'project', project: 'github/dsh-core', status: 'pending', read: false }] },
+  { id: 'ev-1', channel: 'github', kind: 'comment', actor: 'hairyf', human: true, mentioned: true, text: '@hairyfbot 请优化概览页代理编排层级：支持滚轮缩放、任务折叠堆叠、全屏视图和树形执行会话面板。', at: minutesAgo(4), ref: '#107', url: 'https://github.com/omdsh-dev/dsh-supermesh/pull/107', thread: { id: 'th-1', kind: 'pull', ref: '#107', title: 'feat(overview): 优化概览页代理编排层级体验', triage: 'claimed', project: 'github/dsh-supermesh', url: 'https://github.com/omdsh-dev/dsh-supermesh/pull/107' }, tickets: ['T-101'], deliveries: [{ target: 'manager', project: 'github/dsh-supermesh', status: 'done', read: true }] },
+  { id: 'ev-2', channel: 'gitlab', kind: 'open', actor: 'lin', human: true, mentioned: true, text: '@supermesh-bot 修复自建 GitLab MR 评审评论重复入队的问题。', at: minutesAgo(16), ref: '!42', url: 'https://gitlab.example.com/omdsh/dsh-ui/-/merge_requests/42', thread: { id: 'th-2', kind: 'pull', ref: '!42', title: 'fix(gitlab): MR review comment deduplication', triage: 'claimed', project: 'gitlab/dsh-ui', url: 'https://gitlab.example.com/omdsh/dsh-ui/-/merge_requests/42' }, tickets: ['T-102'], deliveries: [{ target: 'manager', project: 'gitlab/dsh-ui', status: 'done', read: true }] },
+  { id: 'ev-3', channel: 'github', kind: 'ci', actor: 'github-actions', human: false, mentioned: false, text: 'Workflow test (windows-latest, 24) failed on branch dsh/fix-pr-evidence', at: minutesAgo(28), ref: '#88', url: 'https://github.com/omdsh-dev/dsh-core/pull/88', thread: { id: 'th-3', kind: 'ci', ref: '#88', title: 'CI: windows-latest unit test failure', triage: 'claimed', project: 'github/dsh-core', url: 'https://github.com/omdsh-dev/dsh-core/pull/88' }, tickets: ['T-104'], deliveries: [{ target: 'manager', project: 'github/dsh-core', status: 'pending', read: false }] },
 ]
 const topics = topicItems.map(item => ({ latest: item, events: [item] }))
 
 const settingData = {
   models: {
-    main: { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'high' },
-    project: { provider: 'deepseek', model: 'deepseek-chat' },
+    orchestrator: { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'high' },
+    manager: { provider: 'deepseek', model: 'deepseek-chat' },
     supervisor: { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'medium' },
     worker: { provider: 'deepseek', model: 'deepseek-chat' },
   },
@@ -310,7 +310,7 @@ const presetCatalog = {
 }
 
 const pendingMessages = [
-  { id: 'ask-1', seq: 12, kind: 'ask', type: 'user', origin: 'project', status: 'pending', title: '确认是否需要兼容旧版 GitLab Webhook 格式', message: '检测到 gitlab/dsh-ui 仓库仍配置了旧版事件字段，是否保留兼容分支？', projectId: 'p3', supervisorId: null, ticketId: 'T-102', workerId: null, threadId: 'th-2', triggerId: null, createdAt: minutesAgo(11), doneAt: null, deliveryAttempts: 1, deliveryError: null, nextRetryAt: null, readAt: null, escalations: 0, lastEscalatedAt: null, answer: null, answeredBy: null, answeredAt: null, answerRelayedAt: null },
+  { id: 'ask-1', seq: 12, kind: 'ask', type: 'user', origin: 'manager', status: 'pending', title: '确认是否需要兼容旧版 GitLab Webhook 格式', message: '检测到 gitlab/dsh-ui 仓库仍配置了旧版事件字段，是否保留兼容分支？', projectId: 'p3', supervisorId: null, ticketId: 'T-102', workerId: null, threadId: 'th-2', triggerId: null, createdAt: minutesAgo(11), doneAt: null, deliveryAttempts: 1, deliveryError: null, nextRetryAt: null, readAt: null, escalations: 0, lastEscalatedAt: null, answer: null, answeredBy: null, answeredAt: null, answerRelayedAt: null },
 ]
 
 const hourlyCounts = [3, 2, 1, 1, 2, 1, 2, 3, 5, 4, 2, 1, 2, 4, 6, 5, 3, 2, 1, 0, 1, 0, 0, 1]

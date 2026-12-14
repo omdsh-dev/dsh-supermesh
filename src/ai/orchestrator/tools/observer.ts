@@ -36,7 +36,7 @@ export const get_chat_observer = defineTool({
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (!identity)
       throw new Error('当前会话没有 Supermesh 身份')
-    if (identity.role !== 'main')
+    if (identity.role !== 'orchestrator')
       throw new Error('仅主编排可调用')
     if (args.channelId !== undefined && !isChatChannelId(args.channelId))
       throw new Error(`不支持的聊天渠道，可用聊天渠道：${listChatChannelIds().join('、')}`)
@@ -123,7 +123,7 @@ export const update_chat_observer = defineTool({
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (!identity)
       throw new Error('当前会话没有 Supermesh 身份')
-    if (identity.role !== 'main')
+    if (identity.role !== 'orchestrator')
       throw new Error('仅主编排可调用')
     if (!args.threadId?.trim() && !args.channelId?.trim())
       throw new Error('必须提供 threadId 或 channelId 之一')
@@ -159,7 +159,7 @@ export const update_chat_observer = defineTool({
       ...(args.addIgnoreTopics !== undefined ? { addIgnoreTopics: args.addIgnoreTopics } : {}),
       ...(args.removeIgnoreTopics !== undefined ? { removeIgnoreTopics: args.removeIgnoreTopics } : {}),
       ...(args.replaceIgnoreTopics !== undefined ? { replaceIgnoreTopics: args.replaceIgnoreTopics } : {}),
-      actor: 'main',
+      actor: 'orchestrator',
       reason,
     })
     return JSON.stringify(updated)

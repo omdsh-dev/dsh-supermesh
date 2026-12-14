@@ -5,12 +5,12 @@ declare module 'vitest/browser' {
   interface BrowserCommands {
     restartDsh: () => Promise<void>
     reenableWithForge: () => Promise<void>
-    openSupermeshMainSession: () => Promise<{ sessionId: string, panelSessionId: unknown, errors: string[] }>
-    openSupermeshProjectSessionEmptyMenu: () => Promise<{ emptyText: string, errors: string[] }>
+    openSupermeshOrchestratorSession: () => Promise<{ sessionId: string, panelSessionId: unknown, errors: string[] }>
+    openSupermeshManagerSessionEmptyMenu: () => Promise<{ emptyText: string, errors: string[] }>
   }
 }
 
-describe('supermesh main session in an isolated official DSH instance', () => {
+describe('supermesh orchestrator session in an isolated official DSH instance', () => {
   beforeAll(async () => {
     await commands.launchDsh()
     await commands.openDshPage()
@@ -19,13 +19,13 @@ describe('supermesh main session in an isolated official DSH instance', () => {
     await commands.closeDsh()
   })
 
-  it('reuses the main session live and restores its role after a host restart', async () => {
-    const first = await commands.openSupermeshMainSession()
+  it('reuses the orchestrator session live and restores its role after a host restart', async () => {
+    const first = await commands.openSupermeshOrchestratorSession()
     expect(first.sessionId).toEqual(expect.any(String))
     expect(first.sessionId.length).toBeGreaterThan(0)
     expect(first.panelSessionId).toBe(first.sessionId)
     expect(first.errors).toEqual([])
-    const second = await commands.openSupermeshMainSession()
+    const second = await commands.openSupermeshOrchestratorSession()
     expect(second.sessionId).toBe(first.sessionId)
     expect(second.panelSessionId).toBe(first.sessionId)
     expect(second.errors).toEqual([])
@@ -34,14 +34,14 @@ describe('supermesh main session in an isolated official DSH instance', () => {
     await commands.openDshPage()
     const roles = await commands.supermeshRequest('/api/supermesh/session/role', 'GET')
     expect(roles.status).toBe(200)
-    expect(roles.body).toMatchObject({ sessions: [{ sessionId: first.sessionId, role: 'main' }] })
-    const restored = await commands.supermeshRequest('/api/supermesh/session/main', 'PUT')
+    expect(roles.body).toMatchObject({ sessions: [{ sessionId: first.sessionId, role: 'orchestrator' }] })
+    const restored = await commands.supermeshRequest('/api/supermesh/session/orchestrator', 'PUT')
     expect(restored.status).toBe(200)
     expect(restored.body).toMatchObject({ sessionId: first.sessionId })
   })
 
-  it('shows an empty state menu for open project session when no projects exist', async () => {
-    const result = await commands.openSupermeshProjectSessionEmptyMenu()
+  it('shows an empty manager session menu when no projects exist', async () => {
+    const result = await commands.openSupermeshManagerSessionEmptyMenu()
     expect(result.emptyText).toMatch(/^(?:暂无项目|No projects yet)$/u)
     expect(result.errors).toEqual([])
   })

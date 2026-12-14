@@ -6,18 +6,8 @@ export type InternalRolePreset = 'manager' | 'supervisor' | 'worker'
 const INTERNAL = new Set<string>(['manager', 'supervisor', 'worker'])
 const CODING_TOOLS = new Set(['ptc', 'minimal'])
 
-const INTERNAL_PRESET_ROLE: Record<InternalRolePreset, Exclude<SessionRole, 'main'>> = {
-  manager: 'project',
-  supervisor: 'supervisor',
-  worker: 'worker',
-}
-
 export function isInternalPreset(id: string | undefined): id is InternalRolePreset {
   return id !== undefined && INTERNAL.has(id)
-}
-
-export function roleForInternalPreset(id: InternalRolePreset): Exclude<SessionRole, 'main'> {
-  return INTERNAL_PRESET_ROLE[id]
 }
 
 export function selectablePresets(presets: readonly AgentPresetRow[], codingTools: boolean): AgentPresetRow[] {
@@ -72,9 +62,9 @@ export function resolveSeatPresentation(input: {
   readonly current: string
 }): PresetSeatPresentation {
   if (isInternalPreset(input.sessionPreset))
-    return { kind: 'readonly', role: roleForInternalPreset(input.sessionPreset) }
+    return { kind: 'readonly', role: input.sessionPreset }
   if (input.lockedPreset !== null)
-    return { kind: 'readonly', role: roleForInternalPreset(input.lockedPreset) }
+    return { kind: 'readonly', role: input.lockedPreset }
   if (input.sessionRole !== null)
     return { kind: 'readonly', role: input.sessionRole }
   if (input.options.length === 0)

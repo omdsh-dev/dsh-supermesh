@@ -36,7 +36,7 @@ export const triage_thread = defineTool({
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (!identity)
       throw new Error('当前会话没有 Supermesh 身份')
-    if (identity.role !== 'main')
+    if (identity.role !== 'orchestrator')
       throw new Error('仅主编排可调用')
     const thread = await db.thread.findById(args.threadId)
     if (!thread)
@@ -88,7 +88,7 @@ export const attach_thread_to_ticket = defineTool({
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (!identity)
       throw new Error('当前会话没有 Supermesh 身份')
-    if (identity.role !== 'main')
+    if (identity.role !== 'orchestrator')
       throw new Error('仅主编排可调用')
     const ticket = await db.ticket.findById(args.ticketId)
     if (!ticket || ticket.status === 'cancelled')
@@ -131,7 +131,7 @@ export const attach_thread_to_ticket = defineTool({
     else if (!await db.ticketThread.link(ticket.id, thread.id, new Date().toISOString())) {
       return JSON.stringify({ linked: true, existing: true })
     }
-    await db.inbox.enqueue({ type: 'project', projectId: ticket.projectId, origin: 'main', kind: 'ticket', ticketId: ticket.id, threadId: thread.id, message: args.note ?? thread.title })
+    await db.inbox.enqueue({ type: 'manager', projectId: ticket.projectId, origin: 'orchestrator', kind: 'ticket', ticketId: ticket.id, threadId: thread.id, message: args.note ?? thread.title })
     return JSON.stringify({ linked: true })
   },
 })
@@ -164,7 +164,7 @@ export const unlink_thread = defineTool({
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (!identity)
       throw new Error('当前会话没有 Supermesh 身份')
-    if (identity.role !== 'main')
+    if (identity.role !== 'orchestrator')
       throw new Error('仅主编排可调用')
     if (!(await db.ticket.findById(args.ticketId)))
       throw new Error('工单不存在')
@@ -175,13 +175,13 @@ export const unlink_thread = defineTool({
       throw new Error('订阅不存在')
     await db.ticketThread.unlink(args.ticketId, args.threadId)
     const ticket = (await db.ticket.findById(args.ticketId))!
-    await db.inbox.enqueue({ type: 'project', projectId: ticket.projectId, origin: 'main', kind: 'notice', ticketId: ticket.id, threadId: args.threadId, message: args.reason })
+    await db.inbox.enqueue({ type: 'manager', projectId: ticket.projectId, origin: 'orchestrator', kind: 'notice', ticketId: ticket.id, threadId: args.threadId, message: args.reason })
     return JSON.stringify({ unlinked: true })
   },
 })
 
-export const route_to_project = defineTool({
-  name: 'route_to_project',
+export const delegate_manager = defineTool({
+  name: 'delegate_manager',
   description: '把仓库级整理（triage）、PR 评审（review）、改动简化（simplify）等既有工作流请求直接路由给目标项目编排，不额外建票。须核实项目已启用并遵守与建票相同的准入与权限边界。',
   parameters: {
     projectId: {
@@ -220,7 +220,7 @@ export const route_to_project = defineTool({
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (!identity)
       throw new Error('当前会话没有 Supermesh 身份')
-    if (identity.role !== 'main')
+    if (identity.role !== 'orchestrator')
       throw new Error('仅主编排可调用')
 
     const project = await db.project.findById(args.projectId)
@@ -282,9 +282,9 @@ export const route_to_project = defineTool({
 
     const prefix = args.workflow ? `[workflow:${args.workflow}] ` : ''
     const row = await db.inbox.enqueue({
-      type: 'project',
+      type: 'manager',
       projectId: project.id,
-      origin: 'main',
+      origin: 'orchestrator',
       kind: 'notice',
       title: `${prefix}${args.title?.trim() || thread?.title || '项目工作流'}`,
       message: args.message,

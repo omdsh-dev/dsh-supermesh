@@ -82,7 +82,7 @@ export const pull = defineService({
       for (const ticketId of subscriptions) {
         const ticket = await db.ticket.findById(ticketId)
         if (ticket?.projectId === projectId && !['done', 'completed', 'cancelled'].includes(ticket.status))
-          await db.inbox.enqueue({ id: `${triggerId}:ticket:${ticketId}`, type: 'project', origin: 'system', kind: 'notice', projectId, ticketId, triggerId, threadId, title: message, message })
+          await db.inbox.enqueue({ id: `${triggerId}:ticket:${ticketId}`, type: 'manager', origin: 'system', kind: 'notice', projectId, ticketId, triggerId, threadId, title: message, message })
       }
       return { ok: !ciError, ...(ciError ? { reason: ciError, location: ciLocation } : {}) }
     })

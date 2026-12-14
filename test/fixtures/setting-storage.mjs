@@ -66,10 +66,21 @@ try {
   for (const workerPreset of ['', '   ', 123, {}]) {
     await assert.rejects(setting.save({ workerPreset }), { message: 'invalid_config' })
   }
-  await storage.setItem('setting.json', { models: { manager: { provider: 'deepseek-official', model: 'deepseek-chat' } } })
+  const orchestrator = { provider: 'deepseek-official', model: 'deepseek-chat' }
+  const manager = { provider: 'deepseek-official', model: 'deepseek-reasoner' }
+  await storage.setItem('setting.json', { models: { main: orchestrator, project: manager } })
   const migrated = await setting.load()
-  assert.deepEqual(migrated.models.project, { provider: 'deepseek-official', model: 'deepseek-chat' })
-  assert.equal('manager' in migrated.models, false)
+  assert.deepEqual(migrated.models.orchestrator, orchestrator)
+  assert.deepEqual(migrated.models.manager, manager)
+  assert.equal('main' in migrated.models, false)
+  assert.equal('project' in migrated.models, false)
+  await setting.save({ maxWorkers: 4 })
+  const persisted = JSON.parse(await readFile(join(process.env.DSH_HOME, '.supermesh', 'setting.json'), 'utf8'))
+  assert.deepEqual(persisted.models, migrated.models)
+  await storage.setItem('setting.json', { models: { main: manager, project: orchestrator, orchestrator: null, manager } })
+  const current = await setting.load()
+  assert.equal(current.models.orchestrator, null)
+  assert.deepEqual(current.models.manager, manager)
   await storage.setItem('setting.json', { autoMerge: 'yes' })
   await assert.rejects(setting.load(), { message: 'invalid_stored_settings' })
   await storage.setItem('setting.json', { administrators: ['@invalid'] })

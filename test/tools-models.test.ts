@@ -122,7 +122,7 @@ describe('ticket and worker transactions', () => {
     expect(new Set(sessionIds)).toEqual(new Set(workers.map(worker => worker.id)))
   })
 
-  it('worker report records facts without writing the project inbox', async () => {
+  it('worker report records facts without writing the manager inbox', async () => {
     const worker = await models.worker.queue(ticketId, 'p1')
     await models.worker.reportProgress(worker.id, 'failed', 'Compiler failed')
     expect(await models.worker.findById(worker.id)).toMatchObject({ reportState: 'failed', report: 'Compiler failed' })
@@ -134,11 +134,11 @@ describe('ticket and worker transactions', () => {
 
 describe('inbox ownership and ask lifecycle', () => {
   it('batch completion refuses mixed ownership without partially completing own messages', async () => {
-    const own = await models.inbox.enqueue({ type: 'project', projectId: 'p1', origin: 'main', kind: 'notice', message: 'Own' })
-    const other = await models.inbox.enqueue({ type: 'project', projectId: 'p2', origin: 'main', kind: 'notice', message: 'Other' })
-    await expect(models.inbox.completeScoped([own.id, other.id], { type: 'project', projectId: 'p1' }, now)).rejects.toThrow('不属于当前身份')
+    const own = await models.inbox.enqueue({ type: 'manager', projectId: 'p1', origin: 'orchestrator', kind: 'notice', message: 'Own' })
+    const other = await models.inbox.enqueue({ type: 'manager', projectId: 'p2', origin: 'orchestrator', kind: 'notice', message: 'Other' })
+    await expect(models.inbox.completeScoped([own.id, other.id], { type: 'manager', projectId: 'p1' }, now)).rejects.toThrow('不属于当前身份')
     expect(await models.inbox.findById(own.id)).toMatchObject({ status: 'pending', doneAt: null })
-    expect(await models.inbox.completeScoped([own.id, own.id], { type: 'project', projectId: 'p1' }, now)).toBe(1)
+    expect(await models.inbox.completeScoped([own.id, own.id], { type: 'manager', projectId: 'p1' }, now)).toBe(1)
     expect(await models.inbox.findById(other.id)).toMatchObject({ status: 'pending' })
   })
 
@@ -146,31 +146,31 @@ describe('inbox ownership and ask lifecycle', () => {
     await models.supervisor.create({ id: 's1', sessionId: 's-session', title: 'Coordinate', reason: 'Across repos', createdAt: now, closedAt: null })
     await models.supervisorTicket.link('s1', ticketId, now)
     const worker = await models.worker.queue(ticketId, 'p1')
-    const ask = await models.inbox.enqueue({ type: 'project', projectId: 'p1', origin: 'worker', workerId: worker.id, ticketId, kind: 'ask', message: 'Which API?' })
-    expect(await models.inbox.escalateScoped(ask.id, { type: 'project', projectId: 'p1' }, now)).toMatchObject({ id: ask.id, type: 'supervisor', supervisorId: 's1', escalations: 1, message: 'Which API?', status: 'pending' })
-    await expect(models.inbox.answerScoped(ask.id, 'Wrong role', { type: 'project', projectId: 'p1' }, now)).rejects.toThrow('只能回答')
-    expect(await models.inbox.escalateScoped(ask.id, { type: 'supervisor', supervisorId: 's1' }, now)).toMatchObject({ id: ask.id, type: 'main', escalations: 2, workerId: worker.id, origin: 'worker' })
-    await models.inbox.answerScoped(ask.id, 'Use v2', { type: 'main' }, now)
-    expect(await models.inbox.findById(ask.id)).toMatchObject({ status: 'done', answer: 'Use v2', answeredBy: 'main', doneAt: now })
+    const ask = await models.inbox.enqueue({ type: 'manager', projectId: 'p1', origin: 'worker', workerId: worker.id, ticketId, kind: 'ask', message: 'Which API?' })
+    expect(await models.inbox.escalateScoped(ask.id, { type: 'manager', projectId: 'p1' }, now)).toMatchObject({ id: ask.id, type: 'supervisor', supervisorId: 's1', escalations: 1, message: 'Which API?', status: 'pending' })
+    await expect(models.inbox.answerScoped(ask.id, 'Wrong role', { type: 'manager', projectId: 'p1' }, now)).rejects.toThrow('只能回答')
+    expect(await models.inbox.escalateScoped(ask.id, { type: 'supervisor', supervisorId: 's1' }, now)).toMatchObject({ id: ask.id, type: 'orchestrator', escalations: 2, workerId: worker.id, origin: 'worker' })
+    await models.inbox.answerScoped(ask.id, 'Use v2', { type: 'orchestrator' }, now)
+    expect(await models.inbox.findById(ask.id)).toMatchObject({ status: 'done', answer: 'Use v2', answeredBy: 'orchestrator', doneAt: now })
     expect(await models.inbox.listByTicket(ticketId)).toHaveLength(1)
   })
 
-  it('concurrent answers settle a pending ask once and human answers cannot claim project asks', async () => {
-    const ask = await models.inbox.enqueue({ type: 'project', projectId: 'p1', origin: 'worker', kind: 'ask', message: 'Need approval' })
+  it('concurrent answers settle a pending ask once and human answers cannot claim manager asks', async () => {
+    const ask = await models.inbox.enqueue({ type: 'manager', projectId: 'p1', origin: 'worker', kind: 'ask', message: 'Need approval' })
     expect(await models.inbox.answerByUser(ask.id, 'Unauthorized', now)).toBeUndefined()
-    const answers = await Promise.allSettled([models.inbox.answerScoped(ask.id, 'A', { type: 'project', projectId: 'p1' }, now), models.inbox.answerScoped(ask.id, 'B', { type: 'project', projectId: 'p1' }, now)])
+    const answers = await Promise.allSettled([models.inbox.answerScoped(ask.id, 'A', { type: 'manager', projectId: 'p1' }, now), models.inbox.answerScoped(ask.id, 'B', { type: 'manager', projectId: 'p1' }, now)])
     expect(answers.filter(result => result.status === 'fulfilled')).toHaveLength(1)
     expect(answers.filter(result => result.status === 'rejected')).toHaveLength(1)
-    const userAsk = await models.inbox.enqueue({ type: 'user', origin: 'main', kind: 'ask', message: 'Proceed?' })
+    const userAsk = await models.inbox.enqueue({ type: 'user', origin: 'orchestrator', kind: 'ask', message: 'Proceed?' })
     expect(await models.inbox.answerByUser(userAsk.id, 'Yes', now)).toMatchObject({ status: 'done', answer: 'Yes', answeredBy: 'user' })
     expect(await models.inbox.answerByUser(userAsk.id, 'No', now)).toBeUndefined()
   })
 
   it('stable inbox identifiers preserve original contents and allocate ordered unique sequences', async () => {
-    const [first, second] = await Promise.all([models.inbox.enqueue({ id: 'stable', type: 'main', origin: 'system', kind: 'notice', message: 'Original' }), models.inbox.enqueue({ id: 'stable', type: 'main', origin: 'system', kind: 'notice', message: 'Replacement' })])
+    const [first, second] = await Promise.all([models.inbox.enqueue({ id: 'stable', type: 'orchestrator', origin: 'system', kind: 'notice', message: 'Original' }), models.inbox.enqueue({ id: 'stable', type: 'orchestrator', origin: 'system', kind: 'notice', message: 'Replacement' })])
     expect(first).toEqual(second)
     expect(first.message).toBe('Original')
-    const next = await models.inbox.enqueue({ type: 'main', origin: 'system', kind: 'notice', message: 'Next' })
+    const next = await models.inbox.enqueue({ type: 'orchestrator', origin: 'system', kind: 'notice', message: 'Next' })
     expect(next.seq).toBe(first.seq + 1)
   })
 })
@@ -178,42 +178,42 @@ describe('inbox ownership and ask lifecycle', () => {
 describe('reply dedupe across roles', () => {
   it('escalated questions leave the trigger open while a posted result still occupies it', async () => {
     await models.trigger.ingest({ id: 'trigger-1', channelId: 'github', threadId: 'thread-1', kind: 'comment', actorName: 'hairyf', text: '修一下', url: 'https://github.com/org/p1/issues/1#issuecomment-1', at: now })
-    await models.inbox.enqueueAsk({ type: 'user', origin: 'main', kind: 'ask', triggerId: 'trigger-1', threadId: 'thread-1', message: '要合并吗？' })
-    expect(await models.inbox.repliedByOther('thread-1', 'trigger-1', 'project')).toBe(false)
-    await models.inbox.enqueue({ type: 'user', origin: 'project', kind: 'notice', triggerId: 'trigger-1', threadId: 'thread-1', message: '已提交 PR' })
-    expect(await models.inbox.repliedByOther('thread-1', 'trigger-1', 'main')).toBe(true)
-    expect(await models.inbox.repliedByOther('thread-1', 'trigger-1', 'project')).toBe(false)
+    await models.inbox.enqueueAsk({ type: 'user', origin: 'orchestrator', kind: 'ask', triggerId: 'trigger-1', threadId: 'thread-1', message: '要合并吗？' })
+    expect(await models.inbox.repliedByOther('thread-1', 'trigger-1', 'manager')).toBe(false)
+    await models.inbox.enqueue({ type: 'user', origin: 'manager', kind: 'notice', triggerId: 'trigger-1', threadId: 'thread-1', message: '已提交 PR' })
+    expect(await models.inbox.repliedByOther('thread-1', 'trigger-1', 'orchestrator')).toBe(true)
+    expect(await models.inbox.repliedByOther('thread-1', 'trigger-1', 'manager')).toBe(false)
   })
 
   it('a reply that never reached the channel releases the trigger to another role', async () => {
     await models.trigger.ingest({ id: 'trigger-1', channelId: 'github', threadId: 'thread-1', kind: 'comment', actorName: 'hairyf', text: '修一下', url: 'https://github.com/org/p1/issues/1#issuecomment-1', at: now })
-    const failed = await models.inbox.enqueue({ type: 'user', origin: 'project', kind: 'notice', triggerId: 'trigger-1', threadId: 'thread-1', message: '已提交 PR' })
+    const failed = await models.inbox.enqueue({ type: 'user', origin: 'manager', kind: 'notice', triggerId: 'trigger-1', threadId: 'thread-1', message: '已提交 PR' })
     await models.inbox.markStalled(failed.id, 'transport_unknown')
-    expect(await models.inbox.repliedByOther('thread-1', 'trigger-1', 'main')).toBe(false)
-    const retried = await models.inbox.enqueue({ type: 'user', origin: 'main', kind: 'notice', triggerId: 'trigger-1', threadId: 'thread-1', message: '已提交 PR，补发一次' })
-    expect(retried).toMatchObject({ status: 'pending', origin: 'main' })
+    expect(await models.inbox.repliedByOther('thread-1', 'trigger-1', 'orchestrator')).toBe(false)
+    const retried = await models.inbox.enqueue({ type: 'user', origin: 'orchestrator', kind: 'notice', triggerId: 'trigger-1', threadId: 'thread-1', message: '已提交 PR，补发一次' })
+    expect(retried).toMatchObject({ status: 'pending', origin: 'orchestrator' })
   })
 })
 
 describe('queue and project boundary regressions', () => {
   it('concurrent identical work line questions create one pending ask and reject a different question', async () => {
     const worker = await models.worker.queue(ticketId, 'p1')
-    const value = { type: 'project' as const, projectId: 'p1', origin: 'worker' as const, workerId: worker.id, ticketId, message: 'Which API?' }
+    const value = { type: 'manager' as const, projectId: 'p1', origin: 'worker' as const, workerId: worker.id, ticketId, message: 'Which API?' }
     const [first, second] = await Promise.all([models.inbox.enqueueAsk(value), models.inbox.enqueueAsk(value)])
     expect(first.id).toBe(second.id)
     expect(await models.inbox.listByTicket(ticketId)).toHaveLength(1)
     await expect(models.inbox.enqueueAsk({ ...value, message: 'Different question' })).rejects.toThrow('已有 pending ask')
-    const [mainFirst, mainSecond] = await Promise.all([models.inbox.enqueueAsk({ type: 'user', origin: 'main', message: 'Proceed?' }), models.inbox.enqueueAsk({ type: 'user', origin: 'main', message: 'Proceed?' })])
-    expect(mainFirst.id).toBe(mainSecond.id)
+    const [orchestratorFirst, orchestratorSecond] = await Promise.all([models.inbox.enqueueAsk({ type: 'user', origin: 'orchestrator', message: 'Proceed?' }), models.inbox.enqueueAsk({ type: 'user', origin: 'orchestrator', message: 'Proceed?' })])
+    expect(orchestratorFirst.id).toBe(orchestratorSecond.id)
   })
 
   it('attention filtering derives pending questions independently of ticket status and project', async () => {
     const other = await models.ticket.createWithThreads('p2', 'Other', ['thread-2'])
-    const ask = await models.inbox.enqueueAsk({ type: 'main', origin: 'project', projectId: 'p1', ticketId, message: 'Approve?' })
-    await models.inbox.enqueue({ type: 'main', origin: 'project', projectId: 'p2', ticketId: other.id, kind: 'notice', message: 'Notice' })
+    const ask = await models.inbox.enqueueAsk({ type: 'orchestrator', origin: 'manager', projectId: 'p1', ticketId, message: 'Approve?' })
+    await models.inbox.enqueue({ type: 'orchestrator', origin: 'manager', projectId: 'p2', ticketId: other.id, kind: 'notice', message: 'Notice' })
     expect((await models.ticket.listFiltered({ attentionOnly: true })).map(row => row.id)).toEqual([ticketId])
     expect(await models.ticket.listFiltered({ attentionOnly: true, projectId: 'p2' })).toEqual([])
-    await models.inbox.answerScoped(ask.id, 'Yes', { type: 'main' }, now)
+    await models.inbox.answerScoped(ask.id, 'Yes', { type: 'orchestrator' }, now)
     expect(await models.ticket.listFiltered({ attentionOnly: true })).toEqual([])
     expect(await models.ticket.findById(ticketId)).toMatchObject({ status: 'queued' })
   })
@@ -224,7 +224,7 @@ describe('queue and project boundary regressions', () => {
     expect(await models.project.findById('p1')).toMatchObject({ enabled: 0, remoteUrl: null })
     await models.project.update('p1', { remoteUrl: 'https://github.com/org/p1.git' })
     expect(await models.project.setEnabled('p1', true, now)).toMatchObject({ enabled: 1 })
-    await models.project.setOrchestrator('p2', 'manager-p1', now)
+    await models.project.setManager('p2', 'manager-p1', now)
     await expect(models.project.findBySession('manager-p1')).rejects.toThrow('session_binding_conflict')
   })
 })
@@ -298,7 +298,7 @@ describe('terminal ticket state', () => {
     expect(await models.ticket.findById(ticketId)).toMatchObject({ status: 'done', paused: 1 })
   })
 
-  it('isRoutedToProject matches only main-originated project routes for the exact project and trigger', async () => {
+  it('isRoutedToManager matches only delegations from the orchestrator for the exact project and trigger', async () => {
     await models.trigger.ingest({
       id: 'trig-route-1',
       channelId: 'github',
@@ -312,27 +312,27 @@ describe('terminal ticket state', () => {
       at: now,
       ref: null,
     })
-    expect(await models.inbox.isRoutedToProject('p1', 'trig-route-1')).toBe(false)
+    expect(await models.inbox.isRoutedToManager('p1', 'trig-route-1')).toBe(false)
     await models.inbox.enqueue({
       id: 'route-system-1',
-      type: 'project',
+      type: 'manager',
       projectId: 'p1',
       origin: 'system',
       kind: 'notice',
       message: 'system notice',
       triggerId: 'trig-route-1',
     })
-    expect(await models.inbox.isRoutedToProject('p1', 'trig-route-1')).toBe(false)
+    expect(await models.inbox.isRoutedToManager('p1', 'trig-route-1')).toBe(false)
     await models.inbox.enqueue({
-      id: 'route-main-1',
-      type: 'project',
+      id: 'route-orchestrator-1',
+      type: 'manager',
       projectId: 'p1',
-      origin: 'main',
+      origin: 'orchestrator',
       kind: 'notice',
       message: 'run triage',
       triggerId: 'trig-route-1',
     })
-    expect(await models.inbox.isRoutedToProject('p1', 'trig-route-1')).toBe(true)
-    expect(await models.inbox.isRoutedToProject('p2', 'trig-route-1')).toBe(false)
+    expect(await models.inbox.isRoutedToManager('p1', 'trig-route-1')).toBe(true)
+    expect(await models.inbox.isRoutedToManager('p2', 'trig-route-1')).toBe(false)
   })
 })

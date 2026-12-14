@@ -89,7 +89,7 @@ export interface ChatObserverCriteriaChangeRecord {
   channelId: ChatChannelId
   chatId?: string
   scope: 'channel' | 'group'
-  actor: 'human' | 'main'
+  actor: 'human' | 'orchestrator'
   reason: string
   at: string
   before: Partial<ChatObserverCriteria>

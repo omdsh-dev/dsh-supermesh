@@ -1,9 +1,13 @@
-import type { Insertable, Kysely, Selectable } from 'kysely'
-import type { DB, InboxAnsweredBy, InboxOrigin, InboxTarget } from '@/database/types'
+import type { Kysely } from 'kysely'
+import type { InboxAnsweredBy, InboxOrigin, InboxRow, InboxTarget } from '@/database/inbox-roles'
+import type { DB } from '@/database/types'
 import { randomUUID } from 'node:crypto'
 import { Model } from 'kysely-model'
+import { inboxRow, storedRole } from '@/database/inbox-roles'
 
-export type InboxScope = { type: 'main' } | { type: 'project', projectId: string } | { type: 'supervisor', supervisorId: string }
+type NewMessage = Pick<InboxRow, 'type' | 'origin' | 'message'> & Partial<InboxRow>
+
+export type InboxScope = { type: 'orchestrator' } | { type: 'manager', projectId: string } | { type: 'supervisor', supervisorId: string }
 
 export const DS_BOT_TICKET_RECEIPT_PREFIX = 'ds-bot:ticket-created:'
 
@@ -20,29 +24,29 @@ export class Inbox extends Model<DB, 'inbox'> {
     return Number(row?.max ?? 0) + 1
   }
 
-  async listPending(type: InboxTarget, projectId?: string | null): Promise<Selectable<DB['inbox']>[]> {
+  async listPending(type: InboxTarget, projectId?: string | null): Promise<InboxRow[]> {
     const query = this.db
       .selectFrom('inbox')
       .selectAll()
-      .where('type', '=', type)
+      .where('type', '=', storedRole[type])
       .where('status', '=', 'pending')
     const scoped = projectId === undefined ? query : query.where('projectId', '=', projectId)
-    return scoped.orderBy('seq').execute()
+    return (await scoped.orderBy('seq').execute()).map(inboxRow)
   }
 
   async countPending(type: InboxTarget, projectId?: string | null): Promise<number> {
     const query = this.db
       .selectFrom('inbox')
       .select(this.db.fn.countAll<number>().as('count'))
-      .where('type', '=', type)
+      .where('type', '=', storedRole[type])
       .where('status', '=', 'pending')
     const scoped = projectId === undefined ? query : query.where('projectId', '=', projectId)
     const row = await scoped.executeTakeFirst()
     return Number(row?.count ?? 0)
   }
 
-  async listPendingAsk(): Promise<Selectable<DB['inbox']>[]> {
-    return this.db
+  async listPendingAsk(): Promise<InboxRow[]> {
+    const rows = await this.db
       .selectFrom('inbox')
       .selectAll()
       .where('type', '=', 'user')
@@ -50,6 +54,7 @@ export class Inbox extends Model<DB, 'inbox'> {
       .where('status', '=', 'pending')
       .orderBy('createdAt')
       .execute()
+    return rows.map(inboxRow)
   }
 
   async markRead(ids: string[], readAt: string): Promise<void> {
@@ -73,7 +78,7 @@ export class Inbox extends Model<DB, 'inbox'> {
   async answer(id: string, answer: string, answeredBy: InboxAnsweredBy, answeredAt: string): Promise<void> {
     await this.db
       .updateTable('inbox')
-      .set({ answer, answeredBy, answeredAt, status: 'done', doneAt: answeredAt })
+      .set({ answer, answeredBy: storedRole[answeredBy], answeredAt, status: 'done', doneAt: answeredAt })
       .where('id', '=', id)
       .execute()
   }
@@ -118,8 +123,8 @@ export class Inbox extends Model<DB, 'inbox'> {
       .execute()
   }
 
-  async listRetryable(now: string): Promise<Selectable<DB['inbox']>[]> {
-    return this.db
+  async listRetryable(now: string): Promise<InboxRow[]> {
+    const rows = await this.db
       .selectFrom('inbox')
       .selectAll()
       .where('status', '=', 'pending')
@@ -127,6 +132,7 @@ export class Inbox extends Model<DB, 'inbox'> {
       .where('nextRetryAt', '<=', now)
       .orderBy('nextRetryAt')
       .execute()
+    return rows.map(inboxRow)
   }
 
   async escalate(id: string, lastEscalatedAt: string): Promise<void> {
@@ -140,17 +146,19 @@ export class Inbox extends Model<DB, 'inbox'> {
   async reassign(id: string, type: InboxTarget, refs: { projectId?: string | null, supervisorId?: string | null } = {}): Promise<void> {
     await this.db
       .updateTable('inbox')
-      .set({ type, ...refs })
+      .set({ type: storedRole[type], ...refs })
       .where('id', '=', id)
       .execute()
   }
 
-  async findById(id: string): Promise<Selectable<DB['inbox']> | undefined> {
-    return this.db.selectFrom('inbox').selectAll().where('id', '=', id).executeTakeFirst()
+  async findById(id: string): Promise<InboxRow | undefined> {
+    const row = await this.db.selectFrom('inbox').selectAll().where('id', '=', id).executeTakeFirst()
+    return row && inboxRow(row)
   }
 
-  async listRecent(limit = 100): Promise<Selectable<DB['inbox']>[]> {
-    return this.db.selectFrom('inbox').selectAll().orderBy('createdAt', 'desc').orderBy('id').limit(Math.max(1, Math.min(1000, limit))).execute()
+  async listRecent(limit = 100): Promise<InboxRow[]> {
+    const rows = await this.db.selectFrom('inbox').selectAll().orderBy('createdAt', 'desc').orderBy('id').limit(Math.max(1, Math.min(1000, limit))).execute()
+    return rows.map(inboxRow)
   }
 
   /**
@@ -169,7 +177,7 @@ export class Inbox extends Model<DB, 'inbox'> {
       .where('type', '=', 'user')
       .where('kind', '=', 'notice')
       .where('status', '!=', 'stalled')
-      .where('origin', '!=', role)
+      .where('origin', '!=', storedRole[role])
       .$if(threadId.startsWith('ds-bot:'), query => query.where(eb => eb.or([
         eb('origin', '!=', 'system'),
         eb('id', 'not like', `${DS_BOT_TICKET_RECEIPT_PREFIX}%`),
@@ -178,20 +186,20 @@ export class Inbox extends Model<DB, 'inbox'> {
     return row !== undefined
   }
 
-  async isRoutedToProject(projectId: string, triggerId: string): Promise<boolean> {
+  async isRoutedToManager(projectId: string, triggerId: string): Promise<boolean> {
     const row = await this.db
       .selectFrom('inbox')
       .select('id')
-      .where('type', '=', 'project')
-      .where('origin', '=', 'main')
+      .where('type', '=', storedRole.manager)
+      .where('origin', '=', storedRole.orchestrator)
       .where('projectId', '=', projectId)
       .where('triggerId', '=', triggerId)
       .executeTakeFirst()
     return row !== undefined
   }
 
-  async enqueue(value: Pick<Insertable<DB['inbox']>, 'type' | 'origin' | 'kind' | 'message'> & Partial<Insertable<DB['inbox']>>): Promise<Selectable<DB['inbox']>> {
-    if (!['user', 'main', 'project', 'supervisor'].includes(value.type))
+  async enqueue(value: NewMessage & Pick<InboxRow, 'kind'>): Promise<InboxRow> {
+    if (!['user', 'orchestrator', 'manager', 'supervisor'].includes(value.type))
       throw new Error('invalid_inbox_recipient')
     const insert = async (trx: Kysely<DB>) => {
       const model = new Inbox(trx)
@@ -215,51 +223,54 @@ export class Inbox extends Model<DB, 'inbox'> {
         readAt: null,
         lastEscalatedAt: null,
         answer: null,
-        answeredBy: null,
         answeredAt: null,
         triggerId: null,
         threadId: null,
         ticketId: null,
         workerId: null,
         ...value,
+        type: storedRole[value.type],
+        origin: storedRole[value.origin],
+        answeredBy: value.answeredBy ? storedRole[value.answeredBy] : null,
       })
       return (await model.findById(id))!
     }
     return this.db.isTransaction ? insert(this.db) : this.db.transaction().execute(insert)
   }
 
-  async listByTicket(ticketId: string): Promise<Selectable<DB['inbox']>[]> {
-    return this.db.selectFrom('inbox').selectAll().where('ticketId', '=', ticketId).orderBy('createdAt').orderBy('seq').execute()
+  async listByTicket(ticketId: string): Promise<InboxRow[]> {
+    const rows = await this.db.selectFrom('inbox').selectAll().where('ticketId', '=', ticketId).orderBy('createdAt').orderBy('seq').execute()
+    return rows.map(inboxRow)
   }
 
-  async listScoped(scope: InboxScope): Promise<Selectable<DB['inbox']>[]> {
-    if (!['main', 'project', 'supervisor'].includes(scope.type))
+  async listScoped(scope: InboxScope): Promise<InboxRow[]> {
+    if (!['orchestrator', 'manager', 'supervisor'].includes(scope.type))
       throw new Error('invalid_inbox_recipient')
     const base = () => this.db.selectFrom('inbox').selectAll().where('status', 'in', ['pending', 'stalled'])
-    const incoming = base().where('type', '=', scope.type)
+    const incoming = base().where('type', '=', storedRole[scope.type])
     const undelivered = base().where('type', '=', 'user').where('kind', '=', 'notice').where('status', '=', 'stalled')
     const [own, failed] = await Promise.all([
-      scope.type === 'project'
+      scope.type === 'manager'
         ? incoming.where('projectId', '=', scope.projectId).execute()
         : scope.type === 'supervisor'
           ? incoming.where('supervisorId', '=', scope.supervisorId).execute()
           : incoming.execute(),
-      scope.type === 'project'
+      scope.type === 'manager'
         ? undelivered.where('projectId', '=', scope.projectId).execute()
         : scope.type === 'supervisor'
           ? undelivered.where('supervisorId', '=', scope.supervisorId).execute()
           : undelivered.where('projectId', 'is', null).where('supervisorId', 'is', null).execute(),
     ])
-    return [...own, ...failed].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.seq - b.seq)
+    return [...own, ...failed].map(inboxRow).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.seq - b.seq)
   }
 
-  owns(row: Selectable<DB['inbox']>, scope: InboxScope): boolean {
-    if (!['main', 'project', 'supervisor'].includes(scope.type))
+  owns(row: InboxRow, scope: InboxScope): boolean {
+    if (!['orchestrator', 'manager', 'supervisor'].includes(scope.type))
       return false
-    const scoped = scope.type === 'project' ? row.projectId === scope.projectId : scope.type === 'supervisor' ? row.supervisorId === scope.supervisorId : true
+    const scoped = scope.type === 'manager' ? row.projectId === scope.projectId : scope.type === 'supervisor' ? row.supervisorId === scope.supervisorId : true
     if (row.type === scope.type)
       return scoped
-    return row.type === 'user' && row.kind === 'notice' && row.status === 'stalled' && scoped && (scope.type !== 'main' || (row.projectId === null && row.supervisorId === null))
+    return row.type === 'user' && row.kind === 'notice' && row.status === 'stalled' && scoped && (scope.type !== 'orchestrator' || (row.projectId === null && row.supervisorId === null))
   }
 
   async completeScoped(ids: string[], scope: InboxScope, now: string): Promise<number> {
@@ -268,7 +279,7 @@ export class Inbox extends Model<DB, 'inbox'> {
     return this.db.transaction().execute(async (trx) => {
       const model = new Inbox(trx)
       const rows = await trx.selectFrom('inbox').selectAll().where('id', 'in', [...new Set(ids)]).execute()
-      if (rows.length !== new Set(ids).size || rows.some(row => !model.owns(row, scope)))
+      if (rows.length !== new Set(ids).size || rows.some(row => !model.owns(inboxRow(row), scope)))
         throw new Error('收件箱不存在或不属于当前身份')
       if (rows.some(row => row.kind === 'ask' && !row.answer))
         throw new Error('answer_required')
@@ -277,7 +288,7 @@ export class Inbox extends Model<DB, 'inbox'> {
     })
   }
 
-  async answerScoped(id: string, text: string, scope: InboxScope, now: string): Promise<Selectable<DB['inbox']>> {
+  async answerScoped(id: string, text: string, scope: InboxScope, now: string): Promise<InboxRow> {
     return this.db.transaction().execute(async (trx) => {
       const model = new Inbox(trx)
       const row = await model.findById(id)
@@ -288,28 +299,29 @@ export class Inbox extends Model<DB, 'inbox'> {
     })
   }
 
-  async escalateScoped(id: string, scope: InboxScope, now: string): Promise<Selectable<DB['inbox']>> {
+  async escalateScoped(id: string, scope: InboxScope, now: string): Promise<InboxRow> {
     return this.db.transaction().execute(async (trx) => {
       const model = new Inbox(trx)
       const row = await model.findById(id)
       if (!row || !model.owns(row, scope) || row.kind !== 'ask' || row.status === 'done')
         throw new Error('只能升级指向当前身份的 pending ask')
-      if (scope.type === 'main')
+      if (scope.type === 'orchestrator')
         throw new Error('主编排应通过 ask_user 询问人，不能自动升级')
-      const supervisor = scope.type === 'project' && row.ticketId
+      const supervisor = scope.type === 'manager' && row.ticketId
         ? await trx.selectFrom('supervisor_ticket').innerJoin('supervisor', 'supervisor.id', 'supervisor_ticket.supervisorId').select('supervisor.id').where('ticketId', '=', row.ticketId).where('supervisor.status', '=', 'active').orderBy('supervisor.createdAt').executeTakeFirst()
         : undefined
-      await trx.updateTable('inbox').set(eb => ({ type: supervisor ? 'supervisor' : 'main', supervisorId: supervisor?.id ?? (row.origin === 'supervisor' ? row.supervisorId : null), escalations: eb('escalations', '+', 1), lastEscalatedAt: now, readAt: null })).where('id', '=', id).execute()
+      await trx.updateTable('inbox').set(eb => ({ type: supervisor ? 'supervisor' : storedRole.orchestrator, supervisorId: supervisor?.id ?? (row.origin === 'supervisor' ? row.supervisorId : null), escalations: eb('escalations', '+', 1), lastEscalatedAt: now, readAt: null })).where('id', '=', id).execute()
       return (await model.findById(id))!
     })
   }
 
-  async answerByUser(id: string, answer: string, answeredAt: string): Promise<Selectable<DB['inbox']> | undefined> {
-    return this.db.updateTable('inbox').set({ answer, answeredBy: 'user', answeredAt, status: 'done', doneAt: answeredAt }).where('id', '=', id).where('type', '=', 'user').where('kind', '=', 'ask').where('status', '=', 'pending').returningAll().executeTakeFirst()
+  async answerByUser(id: string, answer: string, answeredAt: string): Promise<InboxRow | undefined> {
+    const row = await this.db.updateTable('inbox').set({ answer, answeredBy: 'user', answeredAt, status: 'done', doneAt: answeredAt }).where('id', '=', id).where('type', '=', 'user').where('kind', '=', 'ask').where('status', '=', 'pending').returningAll().executeTakeFirst()
+    return row && inboxRow(row)
   }
 
-  async enqueueAnswer(row: Selectable<DB['inbox']>): Promise<void> {
-    if (!row.answer || !row.answeredBy || (row.origin !== 'main' && row.origin !== 'project' && row.origin !== 'supervisor'))
+  async enqueueAnswer(row: InboxRow): Promise<void> {
+    if (!row.answer || !row.answeredBy || (row.origin !== 'orchestrator' && row.origin !== 'manager' && row.origin !== 'supervisor'))
       return
     // 人回答的 ask 没有对应的 InboxOrigin：人只在渠道上说话，按 channel 记来源。
     const origin = row.answeredBy === 'user' ? 'channel' : row.answeredBy
@@ -322,8 +334,9 @@ export class Inbox extends Model<DB, 'inbox'> {
    * 判据是 `answerRelayedAt` 为空，不是「有没有 answer」：答案一写下就已经 done，
    * 按 answer 扫会把历史上所有答过的 ask 每一轮都捞出来重投一遍。
    */
-  async listAnswered(): Promise<Selectable<DB['inbox']>[]> {
-    return this.db.selectFrom('inbox').selectAll().where('kind', '=', 'ask').where('answer', 'is not', null).where('answerRelayedAt', 'is', null).where('status', 'in', ['done', 'stalled']).orderBy('seq').execute()
+  async listAnswered(): Promise<InboxRow[]> {
+    const rows = await this.db.selectFrom('inbox').selectAll().where('kind', '=', 'ask').where('answer', 'is not', null).where('answerRelayedAt', 'is', null).where('status', 'in', ['done', 'stalled']).orderBy('seq').execute()
+    return rows.map(inboxRow)
   }
 
   async relayAnswer(id: string, reason: string, doneAt: string): Promise<void> {
@@ -335,7 +348,7 @@ export class Inbox extends Model<DB, 'inbox'> {
         return
       await model.enqueue({
         id: `supermesh:answer-relay:${row.id}`,
-        type: row.projectId ? 'project' : 'main',
+        type: row.projectId ? 'manager' : 'orchestrator',
         projectId: row.projectId,
         origin: 'system',
         kind: 'notice',
@@ -351,27 +364,29 @@ export class Inbox extends Model<DB, 'inbox'> {
     await this.db.updateTable('inbox').set({ status: 'stalled', deliveryError: reason, nextRetryAt: null, doneAt: now }).where('ticketId', '=', ticketId).where('status', '=', 'pending').execute()
   }
 
-  async listDelivery(): Promise<Selectable<DB['inbox']>[]> {
-    return this.db.selectFrom('inbox').selectAll().where('type', 'in', ['main', 'project', 'supervisor']).where('status', 'in', ['pending', 'stalled']).orderBy('seq').execute()
+  async listDelivery(): Promise<InboxRow[]> {
+    const rows = await this.db.selectFrom('inbox').selectAll().where('type', 'in', [storedRole.orchestrator, storedRole.manager, 'supervisor']).where('status', 'in', ['pending', 'stalled']).orderBy('seq').execute()
+    return rows.map(inboxRow)
   }
 
-  async listOutgoing(): Promise<Selectable<DB['inbox']>[]> {
-    return this.db.selectFrom('inbox').selectAll().where('type', '=', 'user').where('triggerId', 'is not', null).where('kind', 'in', ['notice', 'ask']).where('status', 'in', ['pending', 'stalled']).orderBy('seq').execute()
+  async listOutgoing(): Promise<InboxRow[]> {
+    const rows = await this.db.selectFrom('inbox').selectAll().where('type', '=', 'user').where('triggerId', 'is not', null).where('kind', 'in', ['notice', 'ask']).where('status', 'in', ['pending', 'stalled']).orderBy('seq').execute()
+    return rows.map(inboxRow)
   }
 
-  async enqueueAsk(value: Pick<Insertable<DB['inbox']>, 'type' | 'origin' | 'message'> & Partial<Insertable<DB['inbox']>>): Promise<Selectable<DB['inbox']>> {
+  async enqueueAsk(value: NewMessage): Promise<InboxRow> {
     const insert = async (trx: Kysely<DB>) => {
-      let query = trx.selectFrom('inbox').selectAll().where('kind', '=', 'ask').where('status', '=', 'pending').where('origin', '=', value.origin)
+      let query = trx.selectFrom('inbox').selectAll().where('kind', '=', 'ask').where('status', '=', 'pending').where('origin', '=', storedRole[value.origin])
       if (value.workerId)
         query = query.where('workerId', '=', value.workerId)
-      else if (value.origin === 'project' && value.ticketId)
+      else if (value.origin === 'manager' && value.ticketId)
         query = query.where('projectId', value.projectId ? '=' : 'is', value.projectId ?? null).where('ticketId', '=', value.ticketId)
       else query = query.where('projectId', value.projectId ? '=' : 'is', value.projectId ?? null).where('supervisorId', value.supervisorId ? '=' : 'is', value.supervisorId ?? null).where('triggerId', value.triggerId ? '=' : 'is', value.triggerId ?? null).where('message', '=', value.message)
       const pending = await query.executeTakeFirst()
       if (pending) {
         if (pending.message !== value.message)
           throw new Error(`当前工作线已有 pending ask：${pending.id}`)
-        return pending
+        return inboxRow(pending)
       }
       return new Inbox(trx).enqueue({ ...value, kind: 'ask' })
     }

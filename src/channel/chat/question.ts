@@ -17,11 +17,11 @@ export async function enqueueQuestion(
   return db.transaction().execute(async (trx) => {
     const inbox = new Inbox(trx)
     const group = target.threadId?.startsWith('ds-bot:group:')
-    const existing = (await inbox.listPendingAsk()).find(row => row.origin === 'main' && row.message === message
+    const existing = (await inbox.listPendingAsk()).find(row => row.origin === 'orchestrator' && row.message === message
       && row.triggerId === target.triggerId && (!group || row.projectId === target.projectId))
     if (existing)
       return existing
-    const row = await inbox.enqueueAsk({ ...target, type: 'user', origin: 'main', message })
+    const row = await inbox.enqueueAsk({ ...target, type: 'user', origin: 'orchestrator', message })
     if (options?.length && target.threadId?.startsWith('ds-bot:') && !group)
       await new SourceState(trx).set('ds-bot', `${prefix}${row.id}`, JSON.stringify(prompt), row.createdAt)
     return row

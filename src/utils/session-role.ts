@@ -1,11 +1,11 @@
 export type SessionRoleCandidate
-  = | { readonly sessionId: string, readonly role: 'main' }
-    | { readonly sessionId: string, readonly role: 'project', readonly projectId: string }
+  = | { readonly sessionId: string, readonly role: 'orchestrator' }
+    | { readonly sessionId: string, readonly role: 'manager', readonly projectId: string }
     | { readonly sessionId: string, readonly role: 'supervisor', readonly supervisorId: string }
     | { readonly sessionId: string, readonly role: 'worker', readonly workerId: string }
 
 export interface ResolvedSessionIdentity {
-  readonly role: 'main' | 'project' | 'supervisor' | 'worker'
+  readonly role: SessionRoleCandidate['role']
   readonly projectId?: string
   readonly supervisorId?: string
   readonly ticketId?: string
@@ -13,15 +13,15 @@ export interface ResolvedSessionIdentity {
 }
 
 export type VerifiedSessionRole
-  = | { sessionId: string, role: 'main' }
-    | { sessionId: string, role: 'project' }
+  = | { sessionId: string, role: 'orchestrator' }
+    | { sessionId: string, role: 'manager' }
     | { sessionId: string, role: 'supervisor' }
     | { sessionId: string, role: 'worker' }
 
 function matchesSessionRole(candidate: SessionRoleCandidate, identity: ResolvedSessionIdentity | null): boolean {
   if (!identity || identity.role !== candidate.role)
     return false
-  if (candidate.role === 'project')
+  if (candidate.role === 'manager')
     return identity.projectId === candidate.projectId
   if (candidate.role === 'supervisor')
     return identity.supervisorId === candidate.supervisorId

@@ -46,7 +46,7 @@ export const ask_user = defineTool({
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (!identity)
       throw new Error('当前会话没有 Supermesh 身份')
-    if (identity.role !== 'main')
+    if (identity.role !== 'orchestrator')
       throw new Error('仅主编排可调用')
     const trigger = args.triggerId ? await db.trigger.findById(args.triggerId) : null
     if (args.triggerId && !trigger)

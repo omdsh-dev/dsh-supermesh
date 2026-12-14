@@ -2,9 +2,9 @@ import { promptFile } from '@/ai/_shared/prompt-file'
 
 export type AgentRole = 'orchestrator' | 'manager' | 'worker' | 'supervisor'
 
-/** 所有角色都读：职责划分 + 话题订阅 + 回复规则。 */
+/** 所有角色都读：职责划分 + 渠道技能索引 + 话题订阅 + 回复规则。 */
 function common(): string[] {
-  return [promptFile('shared'), promptFile('subscriptions'), promptFile('replies')]
+  return [promptFile('shared'), promptFile('channels'), promptFile('subscriptions'), promptFile('replies')]
 }
 
 /** 团队可改的三个段落：沟通、任务范围、交付要求（含合并与署名规则）。 */

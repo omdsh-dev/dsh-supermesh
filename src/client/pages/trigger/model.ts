@@ -1,7 +1,8 @@
 import type { GetApiSupermeshDeliveryResponse, GetApiSupermeshProjectResponse, GetApiSupermeshSubscriptionResponse, GetApiSupermeshThreadResponse, GetApiSupermeshTriggerResponse } from '@/client/apis/index.type'
 import type { DshSupermeshKey, T } from '@/client/locale'
 import type { OverviewChannelKind } from '@/client/types'
-import type { InboxStatus, InboxTarget, ThreadKind, ThreadTriage, TriggerKind } from '@/database/types'
+import type { InboxTarget } from '@/database/inbox-roles'
+import type { InboxStatus, ThreadKind, ThreadTriage, TriggerKind } from '@/database/types'
 import { CHANNELS, isChannelKind } from '@/client/config/channels'
 import { middleEllipsis, parseThreadTarget } from '@/utils/display'
 

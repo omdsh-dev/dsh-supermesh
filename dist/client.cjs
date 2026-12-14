@@ -4998,8 +4998,8 @@ async function patchApiSupermeshAgentPreset(body, config) {
 	return response.json();
 }
 /** @method put */
-async function putApiSupermeshSessionMain(config) {
-	const response = await fetch("/api/supermesh/session/main", {
+async function putApiSupermeshSessionOrchestrator(config) {
+	const response = await fetch("/api/supermesh/session/orchestrator", {
 		method: "PUT",
 		...config
 	});
@@ -6750,11 +6750,12 @@ const dicts = {
 		panel: "Supermesh",
 		title: "Supermesh",
 		desc: "多渠道协作与任务编排",
-		openMainSession: "打开主会话",
-		openProjectSession: "打开项目会话",
-		openProjectSessionLoading: "正在载入项目…",
-		openProjectSessionEmpty: "暂无项目",
-		openProjectSessionFailed: "打开项目会话失败",
+		openOrchestratorSession: "打开主会话",
+		openOrchestratorSessionFailed: "打开主会话失败",
+		openManagerSession: "打开项目会话",
+		openManagerSessionLoading: "正在载入项目…",
+		openManagerSessionEmpty: "暂无项目",
+		openManagerSessionFailed: "打开项目会话失败",
 		inboxPush: "Inbox 推送",
 		inboxPushFailed: "Inbox 推送开关保存失败，请重试。",
 		mailboxTitle: "邮箱",
@@ -6842,10 +6843,10 @@ const dicts = {
 		settingAgentsLoading: "正在加载模型目录…",
 		settingAgentsEmpty: "当前没有可用模型，请先在 DSH 设置 → 模型中配置提供商。",
 		settingAgentsFailed: "保存失败，请重试。",
-		settingAgentsMain: "主编排",
-		settingAgentsMainDesc: "统筹跨项目话题分诊与人工沟通",
-		settingAgentsProject: "项目编排",
-		settingAgentsProjectDesc: "按仓库管理任务、派工与进度跟进",
+		settingAgentsOrchestrator: "主编排",
+		settingAgentsOrchestratorDesc: "统筹跨项目话题分诊与人工沟通",
+		settingAgentsManager: "项目编排",
+		settingAgentsManagerDesc: "按仓库管理任务、派工与进度跟进",
 		settingAgentsSupervisor: "临时协调者",
 		settingAgentsSupervisorDesc: "跨项目多任务联合推进与依赖协调",
 		settingAgentsWorker: "执行会话",
@@ -7241,7 +7242,7 @@ const dicts = {
 		triggerTriageIgnored: "已忽略",
 		triggerNoProject: "尚未归属项目",
 		triggerDelivery: "消息投递",
-		triggerProjectAgent: "项目编排",
+		triggerManagerAgent: "项目编排",
 		triggerUser: "人工",
 		triggerReadPending: "已读，等待处理完成",
 		triggerQueued: "排队中，尚未读取",
@@ -7606,15 +7607,15 @@ const dicts = {
 		chatRulesSaveFailed: "保存旁听规则失败：{error}",
 		chatRulesChangesTitle: "规则变更记录",
 		chatRulesChangesEmpty: "暂无规则变更记录",
-		chatRulesActorMain: "主编排",
+		chatRulesActorOrchestrator: "主编排",
 		chatRulesActorHuman: "人工",
 		chatRulesScopeChannel: "渠道全局",
 		chatRulesScopeGroup: "本群",
 		chatRulesPolicyHint: "阈值：{count} 条 / {interval} 秒 · 静默 {quiet} 秒 · 强触 {forceCount} 条 / {forceWait} 秒 · 冷却 {cooldown} 秒",
-		sessionRoleMain: "主编排",
-		sessionRoleMainHint: "Supermesh 主编排会话，负责跨项目分诊与人工沟通。",
-		sessionRoleProject: "项目编排",
-		sessionRoleProjectHint: "Supermesh 项目编排会话，负责当前仓库的任务派工与进度跟进。",
+		sessionRoleOrchestrator: "主编排",
+		sessionRoleOrchestratorHint: "Supermesh 主编排会话，负责跨项目分诊与人工沟通。",
+		sessionRoleManager: "项目编排",
+		sessionRoleManagerHint: "Supermesh 项目编排会话，负责当前仓库的任务派工与进度跟进。",
 		sessionRoleSupervisor: "临时协调者",
 		sessionRoleSupervisorHint: "Supermesh 临时协调会话，负责跨项目多任务联合推进。",
 		sessionRoleWorker: "执行会话",
@@ -7624,11 +7625,12 @@ const dicts = {
 		panel: "Supermesh",
 		title: "Supermesh",
 		desc: "Multi-channel collaboration and task orchestration",
-		openMainSession: "Open main session",
-		openProjectSession: "Open project session",
-		openProjectSessionLoading: "Loading projects…",
-		openProjectSessionEmpty: "No projects yet",
-		openProjectSessionFailed: "Failed to open project session",
+		openOrchestratorSession: "Open orchestrator session",
+		openOrchestratorSessionFailed: "Failed to open orchestrator session",
+		openManagerSession: "Open manager session",
+		openManagerSessionLoading: "Loading projects…",
+		openManagerSessionEmpty: "No projects yet",
+		openManagerSessionFailed: "Failed to open manager session",
 		inboxPush: "Inbox push",
 		inboxPushFailed: "Could not save the Inbox push switch. Try again.",
 		mailboxTitle: "Mailbox",
@@ -7716,16 +7718,16 @@ const dicts = {
 		settingAgentsLoading: "Loading model catalog…",
 		settingAgentsEmpty: "No models available; configure a provider in DSH Settings → Models first.",
 		settingAgentsFailed: "Save failed. Try again.",
-		settingAgentsMain: "Main orchestrator",
-		settingAgentsMainDesc: "Triages cross-project topics and communicates with humans",
-		settingAgentsProject: "Project orchestrator",
-		settingAgentsProjectDesc: "Manages tickets, worker dispatch, and delivery per repo",
+		settingAgentsOrchestrator: "Orchestrator",
+		settingAgentsOrchestratorDesc: "Triages cross-project topics and communicates with humans",
+		settingAgentsManager: "Manager",
+		settingAgentsManagerDesc: "Manages tickets, worker dispatch, and delivery per repo",
 		settingAgentsSupervisor: "Supervisor",
 		settingAgentsSupervisorDesc: "Coordinates multi-ticket work and dependencies across repos",
 		settingAgentsWorker: "Worker",
 		settingAgentsWorkerDesc: "Writes code, runs checks, and opens PRs in an isolated worktree",
 		settingAgentsObserver: "Group observer",
-		settingAgentsObserverDesc: "Filters passive group chatter into proposals; falls back to main/default model at minimum reasoning effort",
+		settingAgentsObserverDesc: "Filters passive group chatter into proposals; falls back to the orchestrator or default model at minimum reasoning effort",
 		settingAgentsObserverInherited: "Fallback",
 		settingAgentsObserverReset: "Use fallback",
 		settingAgentsDefault: "DSH default: {model}",
@@ -7788,7 +7790,7 @@ const dicts = {
 		channelFeishuDescription: "Receive collaboration messages and tasks from Feishu.",
 		channelQqDescription: "Receive group and direct messages via QQ Bot to collaborate on tasks.",
 		channelWechatDescription: "Connect personal WeChat via ClawBot (iLink) QR login for private direct messaging.",
-		channelDsBotDescription: "Create a dedicated Mesh Bot in DS Bot to chat directly with the Supermesh main orchestrator.",
+		channelDsBotDescription: "Create a dedicated Mesh Bot in DS Bot to chat directly with the Supermesh orchestrator.",
 		channelLoading: "Loading channel configuration…",
 		channelLoadFailed: "Failed to load channels: {error}",
 		channelConnected: "Connected",
@@ -8003,7 +8005,7 @@ const dicts = {
 		ticketFilteredEmpty: "No matching tasks",
 		ticketFilteredEmptyDescription: "Try another search or clear the current filters.",
 		graphTitle: "Agent orchestration",
-		graphDescription: "Live orchestration across channels, the main orchestrator, project routes, tasks, and execution sessions.",
+		graphDescription: "Live orchestration across channels, the orchestrator, project routes, tasks, and execution sessions.",
 		overviewTasksEmpty: "No tasks yet",
 		overviewTasksEmptyDescription: "Tasks appear here when incoming channel messages are triaged.",
 		overviewChannelsEmpty: "No channels yet",
@@ -8041,7 +8043,7 @@ const dicts = {
 		graphExpandedChannels: "{count} channels",
 		graphHint: "Drag to pan · Scroll or use controls to zoom · Select a node for details",
 		graphParent: "Parent agent",
-		graphRoot: "Main session",
+		graphRoot: "Orchestrator session",
 		graphLive: "Live",
 		graphSessionId: "Session ID",
 		graphWorkspace: "Workspace",
@@ -8115,7 +8117,7 @@ const dicts = {
 		triggerTriageIgnored: "Ignored",
 		triggerNoProject: "No project assigned",
 		triggerDelivery: "Message delivery",
-		triggerProjectAgent: "Project orchestrator",
+		triggerManagerAgent: "Manager",
 		triggerUser: "Human",
 		triggerReadPending: "Read, awaiting completion",
 		triggerQueued: "Queued, not read yet",
@@ -8153,10 +8155,10 @@ const dicts = {
 		presetCordisDescription: "Customize DSH through conversation. Let the agent write plugins that add features or UI, or combine tools and prompts to create your own mode.",
 		channelFeishuAvailability: "Connects via official Feishu WebSocket long connection for DMs, group threads, interactive approval cards, and local image attachments without a public webhook URL.",
 		channelQqAvailability: "Connects via official QQ Bot WebSocket long connection with QR code binding, inline approval buttons, and quote-reply confirmation.",
-		channelDsBotAvailability: "Message the bot directly or @mention it in a group to reach the Supermesh main orchestrator. Without a mention, DS Bot invites the group admin in admin mode, or each member in turn in everyone mode or when there is no admin. Passive monitoring is not required.",
+		channelDsBotAvailability: "Message the bot directly or @mention it in a group to reach the Supermesh orchestrator. Without a mention, DS Bot invites the group admin in admin mode, or each member in turn in everyone mode or when there is no admin. Passive monitoring is not required.",
 		channelDsBotTitle: "Mesh Bot",
 		channelDsBotCreateHelp: "Your new bot starts automatically without changing existing bots. You can rename it in DS Bot.",
-		channelDsBotConnectedHelp: "The Supermesh main orchestrator replies directly. You can rename the bot in DS Bot.",
+		channelDsBotConnectedHelp: "The Supermesh orchestrator replies directly. You can rename the bot in DS Bot.",
 		channelDsBotMissing: "The original bot no longer exists. Set up permissions and group rules again after recreating it.",
 		channelDsBotName: "Bot name",
 		channelDsBotNameTaken: "A bot in DS Bot already uses this name. Choose another name.",
@@ -8285,7 +8287,7 @@ const dicts = {
 		channelChatObserverTitle: "Independent observer & anti-interruption",
 		channelChatObserverDescription: "Filter chitchat with stateless observer calls and combine trailing quiet debounce, speak cooldowns, and hourly budgets to avoid interrupting group conversations.",
 		channelChatObserverEnabled: "Enable independent observer filter",
-		channelChatObserverEnabledHelp: "Run a stateless semantic pre-filter before waking the main orchestrator; pure chitchat only advances the watermark without waking agents.",
+		channelChatObserverEnabledHelp: "Run a stateless semantic pre-filter before waking the orchestrator; pure chitchat only advances the watermark without waking agents.",
 		channelChatObserverQuietSeconds: "Trailing quiet debounce",
 		channelChatObserverQuietSecondsHelp: "Seconds of silence required after the latest message once passive thresholds are met so mid-sentence bursts are not split (0–3600s).",
 		channelChatObserverForceCount: "High-load force message count",
@@ -8299,7 +8301,7 @@ const dicts = {
 		channelChatObserverCallsUnit: "calls/hr",
 		channelChatObserverInstructions: "Observer instructions",
 		channelChatObserverInstructionsPlaceholder: "e.g. Report production errors, CI failures, and release blockers; ignore casual banter and lunch chatter",
-		channelChatObserverInstructionsHelp: "Custom guidance for identifying actionable items (up to 2000 chars). The main orchestrator can also refine semantic criteria dynamically, while credentials, access lists, switches, and approval rules stay strictly human-controlled.",
+		channelChatObserverInstructionsHelp: "Custom guidance for identifying actionable items (up to 2000 chars). The orchestrator can also refine semantic criteria dynamically, while credentials, access lists, switches, and approval rules stay strictly human-controlled.",
 		channelChatObserverFocusTopics: "Focus topics",
 		channelChatObserverFocusTopicsHelp: "Discussions matching these topics or phrases are prioritized as actionable (supports spaces; press Enter or comma to add, up to 50).",
 		channelChatObserverIgnoreTopics: "Ignore topics",
@@ -8357,7 +8359,7 @@ const dicts = {
 		channelChatGroupOverrideOn: "Enabled",
 		channelChatGroupOverrideOff: "Disabled",
 		channelChatGroupDefaultProject: "Default project",
-		channelChatGroupProjectUnbound: "Unbound (triaged by main orchestrator)",
+		channelChatGroupProjectUnbound: "Unbound (triaged by the orchestrator)",
 		channelChatGroupObserverTitle: "Group observer criteria",
 		channelChatGroupObserverInheritHint: "Empty inherits channel default",
 		channelChatGroupObserverCustomized: "Customized",
@@ -8408,7 +8410,7 @@ const dicts = {
 		chatSubTabRules: "Observer rules",
 		chatObserveNow: "Observe now",
 		chatObservingNow: "Observing…",
-		chatObserveTriggered: "New proposal extracted and queued for main orchestrator.",
+		chatObserveTriggered: "New proposal extracted and queued for the orchestrator.",
 		chatObserveIgnored: "Observer completed: dismissed as chitchat ({reason}).",
 		chatObserveSuppressed: "Observer completed but suppressed by anti-interruption policy: {reason}.",
 		chatObserveEmptyBuffer: "No buffered messages waiting for evaluation.",
@@ -8463,7 +8465,7 @@ const dicts = {
 		chatRunSuppressionBudget: "Hourly budget exhausted",
 		chatRunSuppressionSuperseded: "Superseded by direct @bot",
 		chatRulesEffectiveTitle: "Effective rules for this group",
-		chatRulesEffectiveDescription: "Merged from channel defaults and group overrides; the main orchestrator can also tune these autonomously.",
+		chatRulesEffectiveDescription: "Merged from channel defaults and group overrides; the orchestrator can also tune these autonomously.",
 		chatRulesInheritedTag: "Global",
 		chatRulesGroupOwnTag: "Group",
 		chatRulesEmptyList: "None",
@@ -8480,19 +8482,19 @@ const dicts = {
 		chatRulesSaveFailed: "Failed to save observer rules: {error}",
 		chatRulesChangesTitle: "Rule change log",
 		chatRulesChangesEmpty: "No rule changes recorded yet",
-		chatRulesActorMain: "Main orchestrator",
+		chatRulesActorOrchestrator: "Orchestrator",
 		chatRulesActorHuman: "Human",
 		chatRulesScopeChannel: "Channel global",
 		chatRulesScopeGroup: "Group",
 		chatRulesPolicyHint: "Thresholds: {count} msgs / {interval}s · Quiet {quiet}s · Force {forceCount} msgs / {forceWait}s · Cooldown {cooldown}s",
-		sessionRoleMain: "Main orchestrator",
-		sessionRoleMainHint: "Supermesh main orchestrator session for cross-project triage and communication.",
-		sessionRoleProject: "Project orchestrator",
-		sessionRoleProjectHint: "Supermesh project orchestrator session for repository task dispatch and tracking.",
+		sessionRoleOrchestrator: "Orchestrator",
+		sessionRoleOrchestratorHint: "Supermesh orchestrator session for cross-project triage and communication.",
+		sessionRoleManager: "Manager",
+		sessionRoleManagerHint: "Supermesh manager session for repository task dispatch and tracking.",
 		sessionRoleSupervisor: "Supervisor",
 		sessionRoleSupervisorHint: "Supermesh supervisor session for cross-project multi-ticket coordination.",
 		sessionRoleWorker: "Worker",
-		sessionRoleWorkerHint: "Auto-dispatched Supermesh worker session managed by project orchestration."
+		sessionRoleWorkerHint: "Supermesh worker session automatically dispatched by the manager."
 	}
 };
 // node_modules/.pnpm/react-if-lite@0.1.0_react@18.3.1/node_modules/react-if-lite/dist/index.mjs
@@ -16355,8 +16357,8 @@ function ObserverRules(t0) {
 						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 							className: "flex flex-wrap items-center gap-1.5",
 							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-								tone: change.actor === "main" ? "info" : "neutral",
-								children: t(change.actor === "main" ? "chatRulesActorMain" : "chatRulesActorHuman")
+								tone: change.actor === "orchestrator" ? "info" : "neutral",
+								children: t(change.actor === "orchestrator" ? "chatRulesActorOrchestrator" : "chatRulesActorHuman")
 							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
 								tone: "quiet",
 								children: t(change.scope === "group" ? "chatRulesScopeGroup" : "chatRulesScopeChannel")
@@ -68755,8 +68757,8 @@ function _temp$26() {
 }
 // src/client/pages/overview/components/blocked-card.tsx
 const TARGET_LABELS = {
-	main: "graphOrchestrator",
-	project: "triggerProjectAgent",
+	orchestrator: "graphOrchestrator",
+	manager: "triggerManagerAgent",
 	supervisor: "graphSupervisor",
 	user: "triggerUser"
 };
@@ -69495,10 +69497,10 @@ function GraphEdgePath({ edge, nodes, containers = [], selectedId }) {
 }
 // src/client/pages/overview/components/graph-layout.ts
 const ROOT_X = 36;
-const PROJECT_X = 288;
+const MANAGER_X = 288;
 const TASK_X = 560;
 const ROW_STEP = AGENT_GRAPH.nodeHeight + 24;
-const PROJECT_GAP = 40;
+const MANAGER_GAP = 40;
 const TOP_PAD = 44;
 const CONTAINER_HEADER = 36;
 const CONTAINER_PAD_BOTTOM = 16;
@@ -69522,8 +69524,8 @@ function workerRank(status) {
 function toGraphNode(node, pos, sessions) {
 	return {
 		id: node.id,
-		kind: node.kind === "project" ? "route" : node.kind === "ticket" ? "task" : node.kind === "worker" ? "session" : node.kind === "channel" ? "channel" : "orchestrator",
-		label: node.kind === "project" ? "graphRoute" : node.kind === "ticket" ? "graphTask" : node.kind === "worker" ? "graphSession" : node.kind === "channel" ? "graphChannel" : "graphOrchestrator",
+		kind: node.kind === "manager" ? "route" : node.kind === "ticket" ? "task" : node.kind === "worker" ? "session" : node.kind === "channel" ? "channel" : "orchestrator",
+		label: node.kind === "manager" ? "graphRoute" : node.kind === "ticket" ? "graphTask" : node.kind === "worker" ? "graphSession" : node.kind === "channel" ? "graphChannel" : "graphOrchestrator",
 		subtitle: node.kind === "ticket" ? node.ticketId ?? node.label ?? void 0 : node.kind === "orchestrator" ? void 0 : node.label ?? void 0,
 		taskId: node.ticketId ?? void 0,
 		sessionId: node.sessionId,
@@ -69551,7 +69553,7 @@ function layoutGraph({ nodes, edges, groups }, expanded = /* @__PURE__ */ new Se
 		waiting: worker.status === "queued"
 	}));
 	const membership = (id) => groups.filter((group) => group.nodeIds.includes(id)).map((group) => group.id).sort().join("|");
-	const projects = nodes.filter((node) => node.kind === "project").sort((a, b) => membership(a.id).localeCompare(membership(b.id)));
+	const managers = nodes.filter((node) => node.kind === "manager").sort((a, b) => membership(a.id).localeCompare(membership(b.id)));
 	const tickets = nodes.filter((node) => node.kind === "ticket");
 	let currentY = TOP_PAD;
 	const sortTickets = (list) => [...list].sort((a, b) => {
@@ -69560,11 +69562,11 @@ function layoutGraph({ nodes, edges, groups }, expanded = /* @__PURE__ */ new Se
 		if (aw !== bw) return aw - bw;
 		return ticketRank(a.status) - ticketRank(b.status);
 	});
-	for (const project of projects) {
-		const projectTickets = sortTickets(tickets.filter((node) => node.projectId === project.projectId));
+	for (const manager of managers) {
+		const projectTickets = sortTickets(tickets.filter((node) => node.projectId === manager.projectId));
 		const blockTop = currentY;
 		let blockHeight = AGENT_GRAPH.nodeHeight;
-		if (projectTickets.length > TASK_COLLAPSE_THRESHOLD && expanded.has(project.id)) {
+		if (projectTickets.length > TASK_COLLAPSE_THRESHOLD && expanded.has(manager.id)) {
 			const cols = Math.min(3, Math.max(2, Math.ceil(Math.sqrt(projectTickets.length))));
 			const innerStartX = 576;
 			const innerStartY = blockTop + CONTAINER_HEADER;
@@ -69580,11 +69582,11 @@ function layoutGraph({ nodes, edges, groups }, expanded = /* @__PURE__ */ new Se
 			const rows = Math.ceil(projectTickets.length / cols);
 			const boxW = 32 + usedCols * AGENT_GRAPH.nodeWidth + (usedCols - 1) * GRID_GAP_X;
 			const boxH = CONTAINER_HEADER + rows * AGENT_GRAPH.nodeHeight + (rows - 1) * GRID_GAP_Y + CONTAINER_PAD_BOTTOM;
-			const containerId = `container:${project.id}`;
+			const containerId = `container:${manager.id}`;
 			containers.push({
 				id: containerId,
-				sourceId: project.id,
-				stackKey: project.id,
+				sourceId: manager.id,
+				stackKey: manager.id,
 				kind: "task",
 				count: projectTickets.length,
 				x: TASK_X,
@@ -69593,7 +69595,7 @@ function layoutGraph({ nodes, edges, groups }, expanded = /* @__PURE__ */ new Se
 				height: boxH
 			});
 			layoutEdges.push({
-				source: project.id,
+				source: manager.id,
 				target: containerId,
 				kind: "flow"
 			});
@@ -69608,27 +69610,27 @@ function layoutGraph({ nodes, edges, groups }, expanded = /* @__PURE__ */ new Se
 					y
 				}, sessionsOf(ticket.ticketId)));
 				layoutEdges.push({
-					source: project.id,
+					source: manager.id,
 					target: ticket.id,
 					kind: "flow"
 				});
 				y += ROW_STEP;
 			}
-			const stackId = `stack:${project.id}`;
+			const stackId = `stack:${manager.id}`;
 			addNode({
 				id: stackId,
 				kind: "stack",
 				label: "graphStackTasks",
 				status: "idle",
 				sessionId: null,
-				stackKey: project.id,
+				stackKey: manager.id,
 				stackTarget: "task",
 				stackCount: hiddenCount,
 				x: TASK_X,
 				y
 			});
 			layoutEdges.push({
-				source: project.id,
+				source: manager.id,
 				target: stackId,
 				kind: "flow"
 			});
@@ -69641,7 +69643,7 @@ function layoutGraph({ nodes, edges, groups }, expanded = /* @__PURE__ */ new Se
 					y
 				}, sessionsOf(ticket.ticketId)));
 				layoutEdges.push({
-					source: project.id,
+					source: manager.id,
 					target: ticket.id,
 					kind: "flow"
 				});
@@ -69649,15 +69651,15 @@ function layoutGraph({ nodes, edges, groups }, expanded = /* @__PURE__ */ new Se
 			}
 			blockHeight = y - (ROW_STEP - AGENT_GRAPH.nodeHeight) - blockTop;
 		}
-		addNode(toGraphNode(project, {
-			x: PROJECT_X,
+		addNode(toGraphNode(manager, {
+			x: MANAGER_X,
 			y: blockTop + (blockHeight - AGENT_GRAPH.nodeHeight) / 2
 		}));
-		currentY = blockTop + blockHeight + PROJECT_GAP;
+		currentY = blockTop + blockHeight + MANAGER_GAP;
 	}
 	for (const ticket of tickets) {
 		if (placedIds.has(ticket.id)) continue;
-		if (projects.some((p) => p.projectId === ticket.projectId)) continue;
+		if (managers.some((manager) => manager.projectId === ticket.projectId)) continue;
 		addNode(toGraphNode(ticket, {
 			x: TASK_X,
 			y: currentY
@@ -69739,9 +69741,9 @@ function layoutGraph({ nodes, edges, groups }, expanded = /* @__PURE__ */ new Se
 			kind: "flow",
 			bidirectional: true
 		});
-		for (const project of projects) layoutEdges.push({
+		for (const manager of managers) layoutEdges.push({
 			source: orchestratorNode.id,
-			target: project.id,
+			target: manager.id,
 			kind: "flow"
 		});
 	}
@@ -71567,15 +71569,15 @@ function ObserverIcon(props) {
 }
 const ROLES = [
 	{
-		role: "main",
-		label: "settingAgentsMain",
-		description: "settingAgentsMainDesc",
+		role: "orchestrator",
+		label: "settingAgentsOrchestrator",
+		description: "settingAgentsOrchestratorDesc",
 		icon: GitForkIcon
 	},
 	{
-		role: "project",
-		label: "settingAgentsProject",
-		description: "settingAgentsProjectDesc",
+		role: "manager",
+		label: "settingAgentsManager",
+		description: "settingAgentsManagerDesc",
 		icon: Layers2Icon
 	},
 	{
@@ -71653,15 +71655,9 @@ function Agents({ onNotice }) {
 		if (!draft || !baseline) return;
 		setFailed(null);
 		setPresetFailed(false);
-		let currentRole = "main";
+		let currentRole = "orchestrator";
 		try {
-			for (const role_0 of [
-				"main",
-				"project",
-				"supervisor",
-				"worker",
-				"observer"
-			]) {
+			for (const { role: role_0 } of ROLES) {
 				currentRole = role_0;
 				if (sameRoleModel(draft.models[role_0], baseline.models[role_0])) continue;
 				const model = draft.models[role_0];
@@ -77045,8 +77041,8 @@ function Event$1({ event, focused = false }) {
 	const bodyText = event.text ? sanitizeChatText(event.text) : "";
 	const refDisplay = event.ref ? formatTriggerEventRef(event.ref, t) : null;
 	const targets = {
-		main: "graphOrchestrator",
-		project: "triggerProjectAgent",
+		orchestrator: "graphOrchestrator",
+		manager: "triggerManagerAgent",
 		supervisor: "graphSupervisor",
 		worker: "triggerWorkerAgent",
 		user: "triggerUser"
@@ -79014,83 +79010,84 @@ function tabOf(page) {
 	return page.split("/")[0];
 }
 function Panel$1() {
-	const $ = (0, import_dist.c)(134);
+	const $ = (0, import_dist.c)(135);
 	const { t } = useTranslation();
 	const ctx = useDshContext();
 	const client = useQueryClient();
 	let t0;
-	if ($[0] !== client || $[1] !== ctx.layout || $[2] !== ctx.uiWorkspace) {
+	if ($[0] !== client || $[1] !== ctx.layout || $[2] !== ctx.uiWorkspace || $[3] !== t) {
 		t0 = async () => {
 			const navigation = ctx.layout.beginNavigation();
-			const result = await putApiSupermeshSessionMain();
-			if (!result || typeof result.sessionId !== "string" || !result.sessionId.trim()) throw new Error(result && "message" in result && typeof result.message === "string" ? result.message : "打开主会话失败");
+			const result = await putApiSupermeshSessionOrchestrator();
+			if (!result || typeof result.sessionId !== "string" || !result.sessionId.trim()) throw new Error(result && "message" in result && typeof result.message === "string" ? result.message : t("openOrchestratorSessionFailed"));
 			client.invalidateQueries({ queryKey: keys.sessionRole });
 			if (!navigation.aborted) ctx.uiWorkspace.openSession(result.sessionId);
 		};
 		$[0] = client;
 		$[1] = ctx.layout;
 		$[2] = ctx.uiWorkspace;
-		$[3] = t0;
-	} else t0 = $[3];
-	const [opening, openMain] = useAsyncFn(t0);
+		$[3] = t;
+		$[4] = t0;
+	} else t0 = $[4];
+	const [opening, openOrchestrator] = useAsyncFn(t0);
 	const [projectMenuOpen, setProjectMenuOpen] = (0, react.useState)(false);
 	let t1;
-	if ($[4] === Symbol.for("react.memo_cache_sentinel")) {
+	if ($[5] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.project,
 			queryFn: _temp$2
 		};
-		$[4] = t1;
-	} else t1 = $[4];
+		$[5] = t1;
+	} else t1 = $[5];
 	const projects = useQuery(t1);
 	let t2;
-	if ($[5] !== client || $[6] !== ctx.layout || $[7] !== ctx.uiWorkspace || $[8] !== t) {
+	if ($[6] !== client || $[7] !== ctx.layout || $[8] !== ctx.uiWorkspace || $[9] !== t) {
 		t2 = async (projectId) => {
 			const navigation_0 = ctx.layout.beginNavigation();
 			const result_0 = await putApiSupermeshProjectIdSession({ id: encodeURIComponent(projectId) });
-			if (!result_0 || typeof result_0.sessionId !== "string" || !result_0.sessionId.trim()) throw new Error(result_0 && "message" in result_0 && typeof result_0.message === "string" ? result_0.message : t("openProjectSessionFailed"));
+			if (!result_0 || typeof result_0.sessionId !== "string" || !result_0.sessionId.trim()) throw new Error(result_0 && "message" in result_0 && typeof result_0.message === "string" ? result_0.message : t("openManagerSessionFailed"));
 			client.invalidateQueries({ queryKey: keys.project });
 			client.invalidateQueries({ queryKey: keys.sessionRole });
 			if (!navigation_0.aborted) ctx.uiWorkspace.openSession(result_0.sessionId);
 		};
-		$[5] = client;
-		$[6] = ctx.layout;
-		$[7] = ctx.uiWorkspace;
-		$[8] = t;
-		$[9] = t2;
-	} else t2 = $[9];
-	const [openingProject, openProject] = useAsyncFn(t2);
+		$[6] = client;
+		$[7] = ctx.layout;
+		$[8] = ctx.uiWorkspace;
+		$[9] = t;
+		$[10] = t2;
+	} else t2 = $[10];
+	const [openingManager, openManager] = useAsyncFn(t2);
 	let availableProjects;
 	let t3;
-	if ($[10] !== projects.data) {
+	if ($[11] !== projects.data) {
 		availableProjects = [...projects.data ?? []].filter(_temp2$1).sort(_temp3);
 		t3 = availableProjects.map(_temp4);
-		$[10] = projects.data;
-		$[11] = availableProjects;
-		$[12] = t3;
+		$[11] = projects.data;
+		$[12] = availableProjects;
+		$[13] = t3;
 	} else {
-		availableProjects = $[11];
-		t3 = $[12];
+		availableProjects = $[12];
+		t3 = $[13];
 	}
 	const projectItems = t3;
 	let t4;
-	if ($[13] === Symbol.for("react.memo_cache_sentinel")) {
+	if ($[14] === Symbol.for("react.memo_cache_sentinel")) {
 		t4 = {
 			queryKey: keys.setting,
 			queryFn: _temp5
 		};
-		$[13] = t4;
-	} else t4 = $[13];
+		$[14] = t4;
+	} else t4 = $[14];
 	const settings = useQuery(t4);
 	let t5;
-	if ($[14] !== client) {
+	if ($[15] !== client) {
 		t5 = {
 			mutationFn: _temp6,
 			onSettled: () => client.invalidateQueries({ queryKey: keys.setting })
 		};
-		$[14] = client;
-		$[15] = t5;
-	} else t5 = $[15];
+		$[15] = client;
+		$[16] = t5;
+	} else t5 = $[16];
 	const togglePush = useMutation(t5);
 	const selectedTicketId = useStore(_temp7);
 	const page = useStore(_temp8);
@@ -79099,136 +79096,136 @@ function Panel$1() {
 	const { go: navigate } = useActions();
 	const t6 = (0, react.useId)();
 	let t7;
-	if ($[16] !== t6) {
+	if ($[17] !== t6) {
 		t7 = t6.replaceAll(":", "");
-		$[16] = t6;
-		$[17] = t7;
-	} else t7 = $[17];
+		$[17] = t6;
+		$[18] = t7;
+	} else t7 = $[18];
 	const tabsId = t7;
 	let t8;
-	if ($[18] !== t || $[19] !== tabsId) {
+	if ($[19] !== t || $[20] !== tabsId) {
 		t8 = TABS.map((tab) => ({
 			value: tab.kind,
 			label: t(tab.label),
 			id: `${tabsId}-${tab.kind}`,
 			panelId: `${tabsId}-${tab.kind}-panel`
 		}));
-		$[18] = t;
-		$[19] = tabsId;
-		$[20] = t8;
-	} else t8 = $[20];
+		$[19] = t;
+		$[20] = tabsId;
+		$[21] = t8;
+	} else t8 = $[21];
 	const items = t8;
 	let t9;
-	if ($[21] !== page) {
+	if ($[22] !== page) {
 		t9 = tabOf(page);
-		$[21] = page;
-		$[22] = t9;
-	} else t9 = $[22];
+		$[22] = page;
+		$[23] = t9;
+	} else t9 = $[23];
 	const tab_0 = t9;
 	const t10 = `box-border flex h-full min-h-0 w-full min-w-0 max-w-full flex-col items-center px-[clamp(20px,4vw,48px)] text-[13px] leading-5 text-(--dsw-alias-label-primary) [&_*]:box-border ${graphFullscreen ? "overflow-hidden" : "overflow-y-auto"}`;
 	let t11;
-	if ($[23] === Symbol.for("react.memo_cache_sentinel")) {
+	if ($[24] === Symbol.for("react.memo_cache_sentinel")) {
 		t11 = { fontFamily: "var(--dsw-font-family, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Microsoft YaHei\", sans-serif)" };
-		$[23] = t11;
-	} else t11 = $[23];
+		$[24] = t11;
+	} else t11 = $[24];
 	let t12;
-	if ($[24] !== t) {
+	if ($[25] !== t) {
 		t12 = t("title");
-		$[24] = t;
-		$[25] = t12;
-	} else t12 = $[25];
+		$[25] = t;
+		$[26] = t12;
+	} else t12 = $[26];
 	let t13;
-	if ($[26] !== t12) {
+	if ($[27] !== t12) {
 		t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h1", {
 			className: "text-xl leading-7 font-semibold",
 			children: t12
 		});
-		$[26] = t12;
-		$[27] = t13;
-	} else t13 = $[27];
+		$[27] = t12;
+		$[28] = t13;
+	} else t13 = $[28];
 	let t14;
-	if ($[28] !== t) {
+	if ($[29] !== t) {
 		t14 = t("desc");
-		$[28] = t;
-		$[29] = t14;
-	} else t14 = $[29];
+		$[29] = t;
+		$[30] = t14;
+	} else t14 = $[30];
 	let t15;
-	if ($[30] !== t14) {
+	if ($[31] !== t14) {
 		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			className: "mt-1 text-[13px] leading-5 text-(--dsw-alias-label-secondary)",
 			children: t14
 		});
-		$[30] = t14;
-		$[31] = t15;
-	} else t15 = $[31];
+		$[31] = t14;
+		$[32] = t15;
+	} else t15 = $[32];
 	let t16;
-	if ($[32] !== t13 || $[33] !== t15) {
+	if ($[33] !== t13 || $[34] !== t15) {
 		t16 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "min-w-0",
 			children: [t13, t15]
 		});
-		$[32] = t13;
-		$[33] = t15;
-		$[34] = t16;
-	} else t16 = $[34];
+		$[33] = t13;
+		$[34] = t15;
+		$[35] = t16;
+	} else t16 = $[35];
 	let t17;
-	if ($[35] !== t) {
+	if ($[36] !== t) {
 		t17 = t("inboxPush");
-		$[35] = t;
-		$[36] = t17;
-	} else t17 = $[36];
+		$[36] = t;
+		$[37] = t17;
+	} else t17 = $[37];
 	let t18;
-	if ($[37] !== t17) {
+	if ($[38] !== t17) {
 		t18 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 			className: "text-[13px] leading-5 text-(--dsw-alias-label-secondary)",
 			children: t17
 		});
-		$[37] = t17;
-		$[38] = t18;
-	} else t18 = $[38];
+		$[38] = t17;
+		$[39] = t18;
+	} else t18 = $[39];
 	const t19 = settings.data?.inboxPush ?? true;
 	const t20 = !settings.data || togglePush.isPending;
 	let t21;
-	if ($[39] !== t) {
+	if ($[40] !== t) {
 		t21 = t("inboxPush");
-		$[39] = t;
-		$[40] = t21;
-	} else t21 = $[40];
+		$[40] = t;
+		$[41] = t21;
+	} else t21 = $[41];
 	let t22;
-	if ($[41] !== togglePush) {
+	if ($[42] !== togglePush) {
 		t22 = (inboxPush_0) => togglePush.mutate(inboxPush_0);
-		$[41] = togglePush;
-		$[42] = t22;
-	} else t22 = $[42];
+		$[42] = togglePush;
+		$[43] = t22;
+	} else t22 = $[43];
 	let t23;
-	if ($[43] !== t19 || $[44] !== t20 || $[45] !== t21 || $[46] !== t22) {
+	if ($[44] !== t19 || $[45] !== t20 || $[46] !== t21 || $[47] !== t22) {
 		t23 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
 			checked: t19,
 			disabled: t20,
 			label: t21,
 			onChange: t22
 		});
-		$[43] = t19;
-		$[44] = t20;
-		$[45] = t21;
-		$[46] = t22;
-		$[47] = t23;
-	} else t23 = $[47];
+		$[44] = t19;
+		$[45] = t20;
+		$[46] = t21;
+		$[47] = t22;
+		$[48] = t23;
+	} else t23 = $[48];
 	const t24 = opening.loading;
 	let t25;
-	if ($[48] !== openMain) {
-		t25 = () => void openMain();
-		$[48] = openMain;
-		$[49] = t25;
-	} else t25 = $[49];
+	if ($[49] !== openOrchestrator) {
+		t25 = () => void openOrchestrator();
+		$[49] = openOrchestrator;
+		$[50] = t25;
+	} else t25 = $[50];
 	let t26;
-	if ($[50] !== t) {
-		t26 = t("openMainSession");
-		$[50] = t;
-		$[51] = t26;
-	} else t26 = $[51];
+	if ($[51] !== t) {
+		t26 = t("openOrchestratorSession");
+		$[51] = t;
+		$[52] = t26;
+	} else t26 = $[52];
 	let t27;
-	if ($[52] !== opening.loading || $[53] !== t25 || $[54] !== t26) {
+	if ($[53] !== opening.loading || $[54] !== t25 || $[55] !== t26) {
 		t27 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 			variant: "outline",
 			size: "sm",
@@ -79236,55 +79233,55 @@ function Panel$1() {
 			onClick: t25,
 			children: t26
 		});
-		$[52] = opening.loading;
-		$[53] = t25;
-		$[54] = t26;
-		$[55] = t27;
-	} else t27 = $[55];
+		$[53] = opening.loading;
+		$[54] = t25;
+		$[55] = t26;
+		$[56] = t27;
+	} else t27 = $[56];
 	let t28;
-	if ($[56] === Symbol.for("react.memo_cache_sentinel")) {
+	if ($[57] === Symbol.for("react.memo_cache_sentinel")) {
 		t28 = () => setProjectMenuOpen(false);
-		$[56] = t28;
-	} else t28 = $[56];
+		$[57] = t28;
+	} else t28 = $[57];
 	let t29;
-	if ($[57] !== openProject) {
+	if ($[58] !== openManager) {
 		t29 = (projectId_0) => {
 			setProjectMenuOpen(false);
-			openProject(projectId_0);
+			openManager(projectId_0);
 		};
-		$[57] = openProject;
-		$[58] = t29;
-	} else t29 = $[58];
-	const t30 = openingProject.loading;
+		$[58] = openManager;
+		$[59] = t29;
+	} else t29 = $[59];
+	const t30 = openingManager.loading;
 	let t31;
-	if ($[59] === Symbol.for("react.memo_cache_sentinel")) {
+	if ($[60] === Symbol.for("react.memo_cache_sentinel")) {
 		t31 = () => setProjectMenuOpen(_temp1);
-		$[59] = t31;
-	} else t31 = $[59];
+		$[60] = t31;
+	} else t31 = $[60];
 	let t32;
-	if ($[60] !== t) {
-		t32 = t("openProjectSession");
-		$[60] = t;
-		$[61] = t32;
-	} else t32 = $[61];
-	let t33;
-	if ($[62] !== t32) {
-		t33 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t32 });
+	if ($[61] !== t) {
+		t32 = t("openManagerSession");
+		$[61] = t;
 		$[62] = t32;
-		$[63] = t33;
-	} else t33 = $[63];
+	} else t32 = $[62];
+	let t33;
+	if ($[63] !== t32) {
+		t33 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t32 });
+		$[63] = t32;
+		$[64] = t33;
+	} else t33 = $[64];
 	const t34 = `flex-none text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${projectMenuOpen ? "rotate-180" : ""}`;
 	let t35;
-	if ($[64] !== t34) {
+	if ($[65] !== t34) {
 		t35 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
 			size: 14,
 			className: t34
 		});
-		$[64] = t34;
-		$[65] = t35;
-	} else t35 = $[65];
+		$[65] = t34;
+		$[66] = t35;
+	} else t35 = $[66];
 	let t36;
-	if ($[66] !== openingProject.loading || $[67] !== projectMenuOpen || $[68] !== t33 || $[69] !== t35) {
+	if ($[67] !== openingManager.loading || $[68] !== projectMenuOpen || $[69] !== t33 || $[70] !== t35) {
 		t36 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 			variant: "outline",
 			size: "sm",
@@ -79294,34 +79291,34 @@ function Panel$1() {
 			onClick: t31,
 			children: [t33, t35]
 		});
-		$[66] = openingProject.loading;
-		$[67] = projectMenuOpen;
-		$[68] = t33;
-		$[69] = t35;
-		$[70] = t36;
-	} else t36 = $[70];
+		$[67] = openingManager.loading;
+		$[68] = projectMenuOpen;
+		$[69] = t33;
+		$[70] = t35;
+		$[71] = t36;
+	} else t36 = $[71];
 	let t37;
-	if ($[71] !== availableProjects || $[72] !== projects.error || $[73] !== projects.isLoading || $[74] !== t) {
+	if ($[72] !== availableProjects || $[73] !== projects.error || $[74] !== projects.isLoading || $[75] !== t) {
 		t37 = projects.isLoading ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "status",
 			className: "m-0 px-3 py-2 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-			children: t("openProjectSessionLoading")
+			children: t("openManagerSessionLoading")
 		}) : projects.error ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
 			className: "m-0 px-3 py-2 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
 			children: projects.error.message
 		}) : availableProjects.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			className: "m-0 px-3 py-2 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-			children: t("openProjectSessionEmpty")
+			children: t("openManagerSessionEmpty")
 		}) : null;
-		$[71] = availableProjects;
-		$[72] = projects.error;
-		$[73] = projects.isLoading;
-		$[74] = t;
-		$[75] = t37;
-	} else t37 = $[75];
+		$[72] = availableProjects;
+		$[73] = projects.error;
+		$[74] = projects.isLoading;
+		$[75] = t;
+		$[76] = t37;
+	} else t37 = $[76];
 	let t38;
-	if ($[76] !== projectItems || $[77] !== projectMenuOpen || $[78] !== t29 || $[79] !== t36 || $[80] !== t37) {
+	if ($[77] !== projectItems || $[78] !== projectMenuOpen || $[79] !== t29 || $[80] !== t36 || $[81] !== t37) {
 		t38 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
 			open: projectMenuOpen,
 			align: "end",
@@ -79332,15 +79329,15 @@ function Panel$1() {
 			anchor: t36,
 			children: t37
 		});
-		$[76] = projectItems;
-		$[77] = projectMenuOpen;
-		$[78] = t29;
-		$[79] = t36;
-		$[80] = t37;
-		$[81] = t38;
-	} else t38 = $[81];
+		$[77] = projectItems;
+		$[78] = projectMenuOpen;
+		$[79] = t29;
+		$[80] = t36;
+		$[81] = t37;
+		$[82] = t38;
+	} else t38 = $[82];
 	let t39;
-	if ($[82] !== t18 || $[83] !== t23 || $[84] !== t27 || $[85] !== t38) {
+	if ($[83] !== t18 || $[84] !== t23 || $[85] !== t27 || $[86] !== t38) {
 		t39 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex items-center gap-2",
 			children: [
@@ -79350,30 +79347,30 @@ function Panel$1() {
 				t38
 			]
 		});
-		$[82] = t18;
-		$[83] = t23;
-		$[84] = t27;
-		$[85] = t38;
-		$[86] = t39;
-	} else t39 = $[86];
+		$[83] = t18;
+		$[84] = t23;
+		$[85] = t27;
+		$[86] = t38;
+		$[87] = t39;
+	} else t39 = $[87];
 	let t40;
-	if ($[87] !== t16 || $[88] !== t39) {
+	if ($[88] !== t16 || $[89] !== t39) {
 		t40 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex flex-wrap items-start justify-between gap-4",
 			children: [t16, t39]
 		});
-		$[87] = t16;
-		$[88] = t39;
-		$[89] = t40;
-	} else t40 = $[89];
+		$[88] = t16;
+		$[89] = t39;
+		$[90] = t40;
+	} else t40 = $[90];
 	let t41;
-	if ($[90] !== t) {
+	if ($[91] !== t) {
 		t41 = t("tabsLabel");
-		$[90] = t;
-		$[91] = t41;
-	} else t41 = $[91];
+		$[91] = t;
+		$[92] = t41;
+	} else t41 = $[92];
 	let t42;
-	if ($[92] !== items || $[93] !== navigate || $[94] !== t41 || $[95] !== tab_0) {
+	if ($[93] !== items || $[94] !== navigate || $[95] !== t41 || $[96] !== tab_0) {
 		t42 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "w-full min-w-0 overflow-x-auto",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.SegmentedTabs, {
@@ -79385,137 +79382,137 @@ function Panel$1() {
 				className: "w-fit"
 			})
 		});
-		$[92] = items;
-		$[93] = navigate;
-		$[94] = t41;
-		$[95] = tab_0;
-		$[96] = t42;
-	} else t42 = $[96];
+		$[93] = items;
+		$[94] = navigate;
+		$[95] = t41;
+		$[96] = tab_0;
+		$[97] = t42;
+	} else t42 = $[97];
 	let t43;
-	if ($[97] !== t40 || $[98] !== t42) {
+	if ($[98] !== t40 || $[99] !== t42) {
 		t43 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
 			className: "flex w-full min-w-0 max-w-270 flex-none flex-col gap-5 pt-7",
 			children: [t40, t42]
 		});
-		$[97] = t40;
-		$[98] = t42;
-		$[99] = t43;
-	} else t43 = $[99];
+		$[98] = t40;
+		$[99] = t42;
+		$[100] = t43;
+	} else t43 = $[100];
 	const t44 = `${tabsId}-${tab_0}-panel`;
 	const t45 = `${tabsId}-${tab_0}`;
 	let t46;
-	if ($[100] !== opening.error) {
+	if ($[101] !== opening.error) {
 		t46 = opening.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
 			children: opening.error.message
 		});
-		$[100] = opening.error;
-		$[101] = t46;
-	} else t46 = $[101];
+		$[101] = opening.error;
+		$[102] = t46;
+	} else t46 = $[102];
 	let t47;
-	if ($[102] !== openingProject.error) {
-		t47 = openingProject.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+	if ($[103] !== openingManager.error) {
+		t47 = openingManager.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
-			children: openingProject.error.message
+			children: openingManager.error.message
 		});
-		$[102] = openingProject.error;
-		$[103] = t47;
-	} else t47 = $[103];
+		$[103] = openingManager.error;
+		$[104] = t47;
+	} else t47 = $[104];
 	let t48;
-	if ($[104] !== settings.error) {
+	if ($[105] !== settings.error) {
 		t48 = settings.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
 			children: settings.error.message
 		});
-		$[104] = settings.error;
-		$[105] = t48;
-	} else t48 = $[105];
+		$[105] = settings.error;
+		$[106] = t48;
+	} else t48 = $[106];
 	let t49;
-	if ($[106] !== t || $[107] !== togglePush.error) {
+	if ($[107] !== t || $[108] !== togglePush.error) {
 		t49 = togglePush.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
 			children: t("inboxPushFailed")
 		});
-		$[106] = t;
-		$[107] = togglePush.error;
-		$[108] = t49;
-	} else t49 = $[108];
+		$[107] = t;
+		$[108] = togglePush.error;
+		$[109] = t49;
+	} else t49 = $[109];
 	let t50;
-	if ($[109] === Symbol.for("react.memo_cache_sentinel")) {
+	if ($[110] === Symbol.for("react.memo_cache_sentinel")) {
 		t50 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
 			cond: "overview",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Overview, {})
 		});
-		$[109] = t50;
-	} else t50 = $[109];
+		$[110] = t50;
+	} else t50 = $[110];
 	let t51;
-	if ($[110] === Symbol.for("react.memo_cache_sentinel")) {
+	if ($[111] === Symbol.for("react.memo_cache_sentinel")) {
 		t51 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
 			cond: "ticket",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Ticket, {})
 		});
-		$[110] = t51;
-	} else t51 = $[110];
+		$[111] = t51;
+	} else t51 = $[111];
 	const t52 = selectedTicketId ?? "none";
 	let t53;
-	if ($[111] !== t52) {
+	if ($[112] !== t52) {
 		t53 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
 			cond: "ticket/detail",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TicketDetail, {}, t52)
 		});
-		$[111] = t52;
-		$[112] = t53;
-	} else t53 = $[112];
+		$[112] = t52;
+		$[113] = t53;
+	} else t53 = $[113];
 	let t54;
-	if ($[113] === Symbol.for("react.memo_cache_sentinel")) {
+	if ($[114] === Symbol.for("react.memo_cache_sentinel")) {
 		t54 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
 			cond: "trigger",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Trigger, {})
 		});
-		$[113] = t54;
-	} else t54 = $[113];
+		$[114] = t54;
+	} else t54 = $[114];
 	let t55;
-	if ($[114] === Symbol.for("react.memo_cache_sentinel")) {
+	if ($[115] === Symbol.for("react.memo_cache_sentinel")) {
 		t55 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
 			cond: "trigger/detail",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TriggerDetail, {})
 		});
-		$[114] = t55;
-	} else t55 = $[114];
+		$[115] = t55;
+	} else t55 = $[115];
 	let t56;
-	if ($[115] === Symbol.for("react.memo_cache_sentinel")) {
+	if ($[116] === Symbol.for("react.memo_cache_sentinel")) {
 		t56 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
 			cond: "chat",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Chat, {})
 		});
-		$[115] = t56;
-	} else t56 = $[115];
+		$[116] = t56;
+	} else t56 = $[116];
 	let t57;
-	if ($[116] === Symbol.for("react.memo_cache_sentinel")) {
+	if ($[117] === Symbol.for("react.memo_cache_sentinel")) {
 		t57 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
 			cond: "channel",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Channel, {})
 		});
-		$[116] = t57;
-	} else t57 = $[116];
+		$[117] = t57;
+	} else t57 = $[117];
 	let t58;
-	if ($[117] === Symbol.for("react.memo_cache_sentinel")) {
+	if ($[118] === Symbol.for("react.memo_cache_sentinel")) {
 		t58 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
 			cond: "channel/detail",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChannelDetail, {})
 		});
-		$[117] = t58;
-	} else t58 = $[117];
+		$[118] = t58;
+	} else t58 = $[118];
 	let t59;
-	if ($[118] === Symbol.for("react.memo_cache_sentinel")) {
+	if ($[119] === Symbol.for("react.memo_cache_sentinel")) {
 		t59 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
 			cond: "setting",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Setting, {})
 		});
-		$[118] = t59;
-	} else t59 = $[118];
+		$[119] = t59;
+	} else t59 = $[119];
 	let t60;
-	if ($[119] !== page || $[120] !== t53) {
+	if ($[120] !== page || $[121] !== t53) {
 		t60 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Switch$8, {
 			value: page,
 			children: [
@@ -79530,12 +79527,12 @@ function Panel$1() {
 				t59
 			]
 		});
-		$[119] = page;
-		$[120] = t53;
-		$[121] = t60;
-	} else t60 = $[121];
+		$[120] = page;
+		$[121] = t53;
+		$[122] = t60;
+	} else t60 = $[122];
 	let t61;
-	if ($[122] !== t44 || $[123] !== t45 || $[124] !== t46 || $[125] !== t47 || $[126] !== t48 || $[127] !== t49 || $[128] !== t60) {
+	if ($[123] !== t44 || $[124] !== t45 || $[125] !== t46 || $[126] !== t47 || $[127] !== t48 || $[128] !== t49 || $[129] !== t60) {
 		t61 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			id: t44,
 			role: "tabpanel",
@@ -79549,17 +79546,17 @@ function Panel$1() {
 				t60
 			]
 		});
-		$[122] = t44;
-		$[123] = t45;
-		$[124] = t46;
-		$[125] = t47;
-		$[126] = t48;
-		$[127] = t49;
-		$[128] = t60;
-		$[129] = t61;
-	} else t61 = $[129];
+		$[123] = t44;
+		$[124] = t45;
+		$[125] = t46;
+		$[126] = t47;
+		$[127] = t48;
+		$[128] = t49;
+		$[129] = t60;
+		$[130] = t61;
+	} else t61 = $[130];
 	let t62;
-	if ($[130] !== t10 || $[131] !== t43 || $[132] !== t61) {
+	if ($[131] !== t10 || $[132] !== t43 || $[133] !== t61) {
 		t62 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "relative flex h-full min-h-0 w-full min-w-0 flex-col",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
@@ -79568,11 +79565,11 @@ function Panel$1() {
 				children: [t43, t61]
 			})
 		});
-		$[130] = t10;
-		$[131] = t43;
-		$[132] = t61;
-		$[133] = t62;
-	} else t62 = $[133];
+		$[131] = t10;
+		$[132] = t43;
+		$[133] = t61;
+		$[134] = t62;
+	} else t62 = $[134];
 	return t62;
 }
 function _temp1(open) {
@@ -79832,16 +79829,8 @@ const INTERNAL = /* @__PURE__ */ new Set([
 	"worker"
 ]);
 const CODING_TOOLS = /* @__PURE__ */ new Set(["ptc", "minimal"]);
-const INTERNAL_PRESET_ROLE = {
-	manager: "project",
-	supervisor: "supervisor",
-	worker: "worker"
-};
 function isInternalPreset(id) {
 	return id !== void 0 && INTERNAL.has(id);
-}
-function roleForInternalPreset(id) {
-	return INTERNAL_PRESET_ROLE[id];
 }
 function selectablePresets(presets, codingTools) {
 	return presets.filter((preset) => preset.broken === void 0 && !INTERNAL.has(preset.id) && (codingTools || !CODING_TOOLS.has(preset.id)));
@@ -79872,11 +79861,11 @@ function reconcileBlankSessionPreset(input) {
 function resolveSeatPresentation(input) {
 	if (isInternalPreset(input.sessionPreset)) return {
 		kind: "readonly",
-		role: roleForInternalPreset(input.sessionPreset)
+		role: input.sessionPreset
 	};
 	if (input.lockedPreset !== null) return {
 		kind: "readonly",
-		role: roleForInternalPreset(input.lockedPreset)
+		role: input.lockedPreset
 	};
 	if (input.sessionRole !== null) return {
 		kind: "readonly",
@@ -79890,14 +79879,14 @@ function resolveSeatPresentation(input) {
 }
 // src/client/ui/session-role/role.ts
 const ROLE_COPY = {
-	main: {
-		labelKey: "sessionRoleMain",
-		hintKey: "sessionRoleMainHint",
+	orchestrator: {
+		labelKey: "sessionRoleOrchestrator",
+		hintKey: "sessionRoleOrchestratorHint",
 		tone: "info"
 	},
-	project: {
-		labelKey: "sessionRoleProject",
-		hintKey: "sessionRoleProjectHint",
+	manager: {
+		labelKey: "sessionRoleManager",
+		hintKey: "sessionRoleManagerHint",
 		tone: "info"
 	},
 	supervisor: {
@@ -79920,10 +79909,7 @@ function resolveSessionRole(sessionId, sessions, sessionPreset) {
 		const matched = sessions?.find((item) => item.sessionId === sessionId);
 		if (matched) return matched.role;
 	}
-	if (sessionPreset === "manager") return "project";
-	if (sessionPreset === "supervisor") return "supervisor";
-	if (sessionPreset === "worker") return "worker";
-	return null;
+	return sessionPreset === "manager" || sessionPreset === "supervisor" || sessionPreset === "worker" ? sessionPreset : null;
 }
 // src/client/ui/agent-preset/seat.tsx
 const REFUSAL_HOLD_MS = 8e3;
@@ -79959,7 +79945,7 @@ function presetText(preset, t) {
 function RoleGlyph(t0) {
 	const $ = (0, import_dist.c)(4);
 	const { role } = t0;
-	if (role === "main") {
+	if (role === "orchestrator") {
 		let t1;
 		if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 			t1 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(GitForkIcon, {
@@ -79971,7 +79957,7 @@ function RoleGlyph(t0) {
 		} else t1 = $[0];
 		return t1;
 	}
-	if (role === "project") {
+	if (role === "manager") {
 		let t1;
 		if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
 			t1 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Layers2Icon, {
@@ -80613,7 +80599,7 @@ function SessionRoleIcon(t0) {
 	} else t1 = $[0];
 	const { data } = useQuery(t1);
 	const role = data?.sessions.find((session) => session.sessionId === sessionId)?.role;
-	if (role === "main") {
+	if (role === "orchestrator") {
 		let t2;
 		if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
 			t2 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(GitForkIcon, {});
@@ -80621,7 +80607,7 @@ function SessionRoleIcon(t0) {
 		} else t2 = $[1];
 		return t2;
 	}
-	if (role === "project") {
+	if (role === "manager") {
 		let t2;
 		if ($[2] === Symbol.for("react.memo_cache_sentinel")) {
 			t2 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Layers2Icon, {});

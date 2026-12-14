@@ -4,7 +4,7 @@ import { session } from '@/service/session'
 
 export const dispatch_ticket = defineTool({
   name: 'dispatch_ticket',
-  description: '把票派给它的项目编排：写一条 Inbox(type=project, kind=ticket)。',
+  description: '把票派给它的项目编排：写一条 Inbox(type=manager, kind=ticket)。',
   parameters: {
     ticketId: {
       type: 'string',
@@ -24,12 +24,12 @@ export const dispatch_ticket = defineTool({
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (!identity)
       throw new Error('当前会话没有 Supermesh 身份')
-    if (identity.role !== 'main' && identity.role !== 'supervisor')
+    if (identity.role !== 'orchestrator' && identity.role !== 'supervisor')
       throw new Error('仅主编排或 Supervisor 可派票')
     const ticket = await db.ticket.requireOpen(args.ticketId)
     if (identity.role === 'supervisor' && !(await db.supervisorTicket.listBySupervisor(identity.supervisorId!)).some(row => row.ticketId === ticket.id))
       throw new Error('工单不属于当前 Supervisor')
-    return JSON.stringify(await db.inbox.enqueue({ type: 'project', projectId: ticket.projectId, supervisorId: identity.supervisorId ?? null, origin: identity.role, kind: 'ticket', ticketId: ticket.id, message: args.message ?? ticket.title }))
+    return JSON.stringify(await db.inbox.enqueue({ type: 'manager', projectId: ticket.projectId, supervisorId: identity.supervisorId ?? null, origin: identity.role, kind: 'ticket', ticketId: ticket.id, message: args.message ?? ticket.title }))
   },
 })
 
@@ -56,13 +56,13 @@ export const note_ticket = defineTool({
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (!identity)
       throw new Error('当前会话没有 Supermesh 身份')
-    if (identity.role !== 'main' && identity.role !== 'supervisor')
+    if (identity.role !== 'orchestrator' && identity.role !== 'supervisor')
       throw new Error('仅主编排或 Supervisor 可通知项目')
     const ticket = await db.ticket.findById(args.ticketId)
     if (!ticket)
       throw new Error('工单不存在')
     if (identity.role === 'supervisor' && !(await db.supervisorTicket.listBySupervisor(identity.supervisorId!)).some(row => row.ticketId === ticket.id))
       throw new Error('工单不属于当前 Supervisor')
-    return JSON.stringify(await db.inbox.enqueue({ type: 'project', projectId: ticket.projectId, supervisorId: identity.supervisorId ?? null, origin: identity.role, kind: 'notice', ticketId: ticket.id, message: args.text }))
+    return JSON.stringify(await db.inbox.enqueue({ type: 'manager', projectId: ticket.projectId, supervisorId: identity.supervisorId ?? null, origin: identity.role, kind: 'notice', ticketId: ticket.id, message: args.text }))
   },
 })

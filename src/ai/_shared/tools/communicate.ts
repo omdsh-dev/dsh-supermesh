@@ -27,7 +27,7 @@ export const answer = defineTool({
       throw new Error('当前会话没有 Supermesh 身份')
     if (identity.role === 'worker')
       throw new Error('Worker 没有收件箱')
-    const scope = identity.role === 'project' && identity.projectId ? { type: 'project' as const, projectId: identity.projectId } : identity.role === 'supervisor' && identity.supervisorId ? { type: 'supervisor' as const, supervisorId: identity.supervisorId } : identity.role === 'main' ? { type: 'main' as const } : null
+    const scope = identity.role === 'manager' && identity.projectId ? { type: 'manager' as const, projectId: identity.projectId } : identity.role === 'supervisor' && identity.supervisorId ? { type: 'supervisor' as const, supervisorId: identity.supervisorId } : identity.role === 'orchestrator' ? { type: 'orchestrator' as const } : null
     if (!scope)
       throw new Error('会话身份不完整')
     // 答案先落库，投递交给 inbox.deliverAnswers 统一处理：Worker 这一轮结束了就把它重新
