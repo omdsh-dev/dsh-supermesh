@@ -1,5 +1,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { shortJson } from '@/ai/_shared/tools/rows'
 import { db } from '@/database'
+import { references } from '@/service/references'
 import { session } from '@/service/session'
 
 export const report = defineTool({
@@ -41,9 +43,12 @@ export const report = defineTool({
       if (!ticket || ticket.projectId !== identity.projectId)
         throw new Error('工单不属于当前项目')
     }
-    if (args.supervisorId && !(await db.supervisor.findById(args.supervisorId)))
+    const refs = await references.load(identity)
+    const supervisorId = args.supervisorId && refs.resolve('sv', args.supervisorId)
+    if (supervisorId && !(await db.supervisor.findById(supervisorId)))
       throw new Error('Supervisor 不存在')
-    return JSON.stringify(await db.inbox.enqueue({ type: args.supervisorId ? 'supervisor' : 'orchestrator', projectId: identity.projectId, supervisorId: args.supervisorId ?? null, origin: 'manager', kind: 'ticket', ticketId: args.ticketId ?? null, title: args.state, message: args.summary }))
+    const row = await db.inbox.enqueue({ type: supervisorId ? 'supervisor' : 'orchestrator', projectId: identity.projectId, supervisorId: supervisorId ?? null, origin: 'manager', kind: 'ticket', ticketId: args.ticketId ?? null, title: args.state, message: args.summary })
+    return shortJson(refs, row, 'i')
   },
 })
 
@@ -77,9 +82,12 @@ export const ask = defineTool({
       throw new Error('仅项目编排可调用')
     if (args.ticketId)
       await db.ticket.requireOpen(args.ticketId, identity.projectId)
-    if (args.supervisorId && (await db.supervisor.findById(args.supervisorId))?.status !== 'active')
+    const refs = await references.load(identity)
+    const supervisorId = args.supervisorId && refs.resolve('sv', args.supervisorId)
+    if (supervisorId && (await db.supervisor.findById(supervisorId))?.status !== 'active')
       throw new Error('Supervisor 不存在或已关闭')
-    return JSON.stringify(await db.inbox.enqueueAsk({ type: args.supervisorId ? 'supervisor' : 'orchestrator', projectId: identity.projectId, supervisorId: args.supervisorId ?? null, origin: 'manager', kind: 'ask', ticketId: args.ticketId ?? null, message: args.question }))
+    const row = await db.inbox.enqueueAsk({ type: supervisorId ? 'supervisor' : 'orchestrator', projectId: identity.projectId, supervisorId: supervisorId ?? null, origin: 'manager', kind: 'ask', ticketId: args.ticketId ?? null, message: args.question })
+    return shortJson(refs, row, 'i')
   },
 })
 
@@ -103,6 +111,8 @@ export const escalate = defineTool({
       throw new Error('当前会话没有 Supermesh 身份')
     if (identity.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
-    return JSON.stringify(await db.inbox.escalateScoped(args.askId, { type: 'manager', projectId: identity.projectId }, new Date().toISOString()))
+    const refs = await references.load(identity)
+    const row = await db.inbox.escalateScoped(refs.resolve('i', args.askId), { type: 'manager', projectId: identity.projectId }, new Date().toISOString())
+    return shortJson(refs, row, 'i')
   },
 })

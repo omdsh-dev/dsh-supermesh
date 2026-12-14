@@ -1,6 +1,8 @@
+import type { ShortIds } from '@/utils/short-ids'
 import { createHash } from 'node:crypto'
 import { extractChatScopeAndId, isChatChannelId } from '@/channel/chat'
 import { db } from '@/database'
+import { shortKind } from '@/utils/short-ids'
 
 /**
  * 渠道观测策略：回复前必须先读过那条话题。
@@ -44,6 +46,32 @@ export async function isTriggerId(value: string): Promise<boolean> {
   if (!isBareChannelKey(value))
     return false
   return Boolean(await db.trigger.findById(value.trim()))
+}
+
+export async function channelResource(refs: ShortIds, value: string) {
+  const resource = value.trim()
+  const kind = shortKind(resource)
+  if (kind === 'tr')
+    return { triggerId: refs.resolve('tr', resource) }
+  if (kind === 'th')
+    return { threadId: refs.resolve('th', resource) }
+  if (kind)
+    throw new Error('读取渠道需要话题 th: 或触发 tr: 短 ID')
+  if (resource.startsWith('trigger/'))
+    return { triggerId: refs.resolve('tr', resource.slice('trigger/'.length).trim()) }
+  if (resource.startsWith('thread/'))
+    return { threadId: refs.resolve('th', resource.slice('thread/'.length).trim()) }
+  if (resource.startsWith('ticket/')) {
+    const ticketId = resource.slice('ticket/'.length).trim()
+    if (shortKind(ticketId))
+      throw new Error('ticket/ 需要工单编号')
+    return { ticketId }
+  }
+  if (await isTriggerId(resource))
+    return { triggerId: resource }
+  if (await isThreadId(resource))
+    return { threadId: resource }
+  return { resource }
 }
 
 export function isPrivateChatThread(thread: { kind: string, channelId: string, refId: string }): boolean {

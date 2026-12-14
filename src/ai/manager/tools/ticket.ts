@@ -1,5 +1,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { shortJson } from '@/ai/_shared/tools/rows'
 import { db } from '@/database'
+import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { worker as workerService } from '@/service/worker'
 
@@ -27,7 +29,7 @@ export const list_ticket = defineTool({
       throw new Error('当前会话没有 Supermesh 身份')
     if (identity.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
-    return JSON.stringify(await db.ticket.listFiltered({ ...args, projectId: identity.projectId }))
+    return shortJson(await references.load(identity), await db.ticket.listFiltered({ ...args, projectId: identity.projectId }))
   },
 })
 
@@ -101,7 +103,8 @@ export const stop_ticket = defineTool({
     if (identity?.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
     const ticket = await db.ticket.requireOpen(args.ticketId, identity.projectId)
-    const trigger = await db.trigger.findById(args.triggerId)
+    const refs = await references.load(identity)
+    const trigger = await db.trigger.findById(refs.resolve('tr', args.triggerId))
     if (!trigger || trigger.human !== 1)
       throw new Error('停止工单必须绑定 human=true 的触发')
     if (!(await db.ticketThread.listByTicket(ticket.id)).some(row => row.threadId === trigger.threadId))
@@ -148,6 +151,7 @@ export const retry_ticket = defineTool({
     const old = workers.at(-1)
     if (!old || old.reportState !== 'failed')
       throw new Error('只允许重试 failed Worker')
+    const refs = await references.load(identity)
     if (old.status === 'running')
       await session.cancel(old.id)
     await db.worker.end(old.id, 'restarted', new Date().toISOString())
@@ -155,6 +159,6 @@ export const retry_ticket = defineTool({
     if (old.branch && old.worktree)
       await db.worker.update(worker.id, { branch: old.branch, worktree: old.worktree })
     await workerService.reconcile()
-    return JSON.stringify(await db.worker.findById(worker.id))
+    return shortJson(refs, await db.worker.findById(worker.id), 's')
   },
 })

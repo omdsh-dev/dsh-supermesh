@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { shortJson } from '@/ai/_shared/tools/rows'
 import { db } from '@/database'
 import { archive } from '@/service/archive'
 import { inbox } from '@/service/inbox'
+import { references } from '@/service/references'
 import { session } from '@/service/session'
 
 export const supervisor_list = defineTool({
@@ -26,7 +28,8 @@ export const supervisor_list = defineTool({
     if (identity.role !== 'orchestrator')
       throw new Error('仅主编排可调用')
     const rows = await db.supervisor.listByStatus(args.status ?? 'active')
-    return JSON.stringify(await Promise.all(rows.map(async row => ({ ...row, tickets: await Promise.all((await db.supervisorTicket.listBySupervisor(row.id)).map(link => db.ticket.findById(link.ticketId))) }))))
+    const result = await Promise.all(rows.map(async row => ({ ...row, tickets: await Promise.all((await db.supervisorTicket.listBySupervisor(row.id)).map(link => db.ticket.findById(link.ticketId))) })))
+    return shortJson(await references.load(identity), result, 'sv')
   },
 })
 
@@ -65,6 +68,7 @@ export const create_supervisor = defineTool({
     if (!ticketIds.length)
       throw new Error('至少需要一张工单')
     const tickets = await Promise.all(ticketIds.map(id => db.ticket.requireOpen(id)))
+    const refs = await references.load(identity)
     const id = randomUUID()
     const now = new Date().toISOString()
     await db.supervisor.create({ id, title: args.title, reason: args.reason, status: 'active', sessionId: null, createdAt: now, closedAt: null })
@@ -73,7 +77,7 @@ export const create_supervisor = defineTool({
     await db.supervisor.attachSession(id, sessionId)
     await db.inbox.enqueue({ type: 'supervisor', supervisorId: id, origin: 'orchestrator', kind: 'notice', title: args.title, message: JSON.stringify({ title: args.title, reason: args.reason, tickets }) })
     await inbox.notify(await session.activate(sessionId))
-    return JSON.stringify({ id, sessionId, ticketIds })
+    return shortJson(refs, { id, sessionId, ticketIds }, 'sv')
   },
 })
 
@@ -102,18 +106,19 @@ export const close_supervisor = defineTool({
       throw new Error('当前会话没有 Supermesh 身份')
     if (identity.role !== 'orchestrator')
       throw new Error('仅主编排可调用')
-    const row = await db.supervisor.findById(args.supervisorId)
+    const refs = await references.load(identity)
+    const row = await db.supervisor.findById(refs.resolve('sv', args.supervisorId))
     if (!row)
       throw new Error('Supervisor 不存在')
     if (row.status === 'closed')
-      return JSON.stringify({ id: row.id, status: 'closed', notified: [] })
+      return shortJson(refs, { id: row.id, status: 'closed', notified: [] }, 'sv')
     const tickets = await Promise.all((await db.supervisorTicket.listBySupervisor(row.id)).map(link => db.ticket.findById(link.ticketId)))
     const projects = [...new Set(tickets.flatMap(ticket => ticket ? [ticket.projectId] : []))]
     for (const projectId of projects) await db.inbox.enqueue({ id: `supervisor-close:${row.id}:${projectId}`, type: 'manager', projectId, supervisorId: row.id, origin: 'orchestrator', kind: 'notice', title: row.title, message: `${args.reason}\n${tickets.filter(ticket => ticket?.projectId === projectId).map(ticket => ticket!.id).join(', ')}` })
     await db.supervisor.close(row.id, new Date().toISOString())
     if (row.sessionId)
       await archive.session(row.sessionId)
-    return JSON.stringify({ id: row.id, status: 'closed', notified: projects })
+    return shortJson(refs, { id: row.id, status: 'closed', notified: projects }, 'sv')
   },
 })
 
@@ -143,7 +148,8 @@ export const attach_tickets_to_supervisor = defineTool({
       throw new Error('当前会话没有 Supermesh 身份')
     if (identity.role !== 'orchestrator')
       throw new Error('仅主编排可调用')
-    const row = await db.supervisor.findById(args.supervisorId)
+    const refs = await references.load(identity)
+    const row = await db.supervisor.findById(refs.resolve('sv', args.supervisorId))
     if (!row || row.status !== 'active')
       throw new Error('Supervisor 不存在或已关闭')
     const tickets = await Promise.all([...new Set(args.ticketIds)].map(id => db.ticket.requireOpen(id)))
@@ -186,7 +192,8 @@ export const detach_tickets_from_supervisor = defineTool({
       throw new Error('当前会话没有 Supermesh 身份')
     if (identity.role !== 'orchestrator')
       throw new Error('仅主编排可调用')
-    const row = await db.supervisor.findById(args.supervisorId)
+    const refs = await references.load(identity)
+    const row = await db.supervisor.findById(refs.resolve('sv', args.supervisorId))
     if (!row)
       throw new Error('Supervisor 不存在')
     const existing = await db.supervisorTicket.listBySupervisor(row.id)

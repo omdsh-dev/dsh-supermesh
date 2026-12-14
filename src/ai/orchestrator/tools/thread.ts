@@ -1,10 +1,12 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { requireMeshProject } from '@/ai/_shared/tools/mesh'
+import { shortJson } from '@/ai/_shared/tools/rows'
 import { ticketAllowed } from '@/channel/_shared/admission'
 import { consumeTicketApprovalGrant, hasTicketApprovalGrant, isChatChannelId, resolveEffectiveTicketPolicy } from '@/channel/chat'
 import { db } from '@/database'
 import { latestTriggerStrength } from '@/service/admission'
 import { chat } from '@/service/chat'
+import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
 
@@ -15,7 +17,7 @@ export const triage_thread = defineTool({
     threadId: {
       type: 'string',
       required: true,
-      description: '话题 id，形如 github:owner/repo:42、qq:group:<groupOpenid> 或 feishu:<chat>:<root>。',
+      description: '话题 id，优先使用工具返回的 th: 短 ID，也可传历史完整 ID。',
     },
     action: {
       type: 'string',
@@ -38,7 +40,9 @@ export const triage_thread = defineTool({
       throw new Error('当前会话没有 Supermesh 身份')
     if (identity.role !== 'orchestrator')
       throw new Error('仅主编排可调用')
-    const thread = await db.thread.findById(args.threadId)
+    const refs = await references.load(identity)
+    const projectId = args.projectId && refs.resolve('p', args.projectId)
+    const thread = await db.thread.findById(refs.resolve('th', args.threadId))
     if (!thread)
       throw new Error('话题不存在')
     const followers = await db.ticketThread.listFollowers(thread.id)
@@ -49,15 +53,15 @@ export const triage_thread = defineTool({
     if (!followers.length && thread.triage !== 'pending')
       throw new Error('话题已分诊')
     if (args.action === 'claim') {
-      if (!args.projectId || !(await db.project.findById(args.projectId)))
+      if (!projectId || !(await db.project.findById(projectId)))
         throw new Error('claim 必须指定存在的 projectId')
-      await requireMeshProject([thread.id], args.projectId)
-      await db.thread.claim(thread.id, args.projectId, new Date().toISOString())
+      await requireMeshProject([thread.id], projectId)
+      await db.thread.claim(thread.id, projectId, new Date().toISOString())
     }
     else {
       await db.thread.ignore(thread.id, new Date().toISOString())
     }
-    return JSON.stringify(await db.thread.findById(thread.id))
+    return shortJson(refs, await db.thread.findById(thread.id), 'th')
   },
 })
 
@@ -93,7 +97,8 @@ export const attach_thread_to_ticket = defineTool({
     const ticket = await db.ticket.findById(args.ticketId)
     if (!ticket || ticket.status === 'cancelled')
       throw new Error('工单不存在或已 cancelled')
-    const thread = await db.thread.findById(args.threadId)
+    const refs = await references.load(identity)
+    const thread = await db.thread.findById(refs.resolve('th', args.threadId))
     if (!thread)
       throw new Error('话题不存在')
     if (thread.kind === 'chat' && isChatChannelId(thread.channelId)) {
@@ -107,7 +112,7 @@ export const attach_thread_to_ticket = defineTool({
             threadId: thread.id,
           })
           if (!granted) {
-            throw new Error(`触发 ${admission.triggerId} 的发送者不是管理员，不能将群聊话题挂载到工单或驱动既有任务。`)
+            throw new Error(`触发 ${refs.short('tr', admission.triggerId)} 的发送者不是管理员，不能将群聊话题挂载到工单或驱动既有任务。`)
           }
         }
       }
@@ -168,14 +173,16 @@ export const unlink_thread = defineTool({
       throw new Error('仅主编排可调用')
     if (!(await db.ticket.findById(args.ticketId)))
       throw new Error('工单不存在')
+    const refs = await references.load(identity)
+    const threadId = refs.resolve('th', args.threadId)
     const links = await db.ticketThread.listByTicket(args.ticketId)
-    if (links[0]?.threadId === args.threadId)
+    if (links[0]?.threadId === threadId)
       throw new Error('不能摘掉触发来源话题：那是这张票从哪来的唯一记录。要在同一话题上重新开工，另开一张票即可。')
-    if (!links.some(row => row.threadId === args.threadId))
+    if (!links.some(row => row.threadId === threadId))
       throw new Error('订阅不存在')
-    await db.ticketThread.unlink(args.ticketId, args.threadId)
+    await db.ticketThread.unlink(args.ticketId, threadId)
     const ticket = (await db.ticket.findById(args.ticketId))!
-    await db.inbox.enqueue({ type: 'manager', projectId: ticket.projectId, origin: 'orchestrator', kind: 'notice', ticketId: ticket.id, threadId: args.threadId, message: args.reason })
+    await db.inbox.enqueue({ type: 'manager', projectId: ticket.projectId, origin: 'orchestrator', kind: 'notice', ticketId: ticket.id, threadId, message: args.reason })
     return JSON.stringify({ unlinked: true })
   },
 })
@@ -223,21 +230,24 @@ export const delegate_manager = defineTool({
     if (identity.role !== 'orchestrator')
       throw new Error('仅主编排可调用')
 
-    const project = await db.project.findById(args.projectId)
+    const refs = await references.load(identity)
+    const threadId = args.threadId && refs.resolve('th', args.threadId)
+    const triggerId = args.triggerId && refs.resolve('tr', args.triggerId)
+    const project = await db.project.findById(refs.resolve('p', args.projectId))
     if (!project)
       throw new Error('项目不存在')
     if (!project.enabled)
       throw new Error('项目未启用，不能路由工作流')
 
-    const trigger = args.triggerId ? await db.trigger.findById(args.triggerId) : undefined
-    if (args.triggerId && !trigger)
+    const trigger = triggerId ? await db.trigger.findById(triggerId) : undefined
+    if (triggerId && !trigger)
       throw new Error('触发不存在')
 
-    const resolvedThreadId = args.threadId ?? trigger?.threadId
+    const resolvedThreadId = threadId ?? trigger?.threadId
     const thread = resolvedThreadId ? await db.thread.findById(resolvedThreadId) : undefined
-    if (args.threadId && !thread)
+    if (threadId && !thread)
       throw new Error('话题不存在')
-    if (trigger && args.threadId && trigger.threadId !== args.threadId)
+    if (trigger && threadId && trigger.threadId !== threadId)
       throw new Error('触发不属于指定话题')
     if (thread)
       await requireMeshProject([thread.id], project.id)
@@ -246,6 +256,7 @@ export const delegate_manager = defineTool({
     if (trigger || thread) {
       const admission = await latestTriggerStrength(thread ? [thread.id] : [], trigger?.id)
       if (admission) {
+        const source = refs.short('tr', admission.triggerId)
         const admittedTrigger = await db.trigger.findById(admission.triggerId)
         const admittedThread = admittedTrigger
           ? await db.thread.findById(admittedTrigger.threadId)
@@ -254,7 +265,7 @@ export const delegate_manager = defineTool({
         if (admittedThread?.kind === 'chat' && isChatChannelId(admittedThread.channelId)) {
           if (Boolean(admittedTrigger?.mentioned) && admission.strength !== 'self') {
             if (admission.strength !== 'explicit')
-              throw new Error(`触发 ${admission.triggerId} 的发送者不是管理员，没有派活与路由工作流权限：只能正常聊天或礼貌婉拒。`)
+              throw new Error(`触发 ${source} 的发送者不是管理员，没有派活与路由工作流权限：只能正常聊天或礼貌婉拒。`)
           }
           else if (admission.strength !== 'self') {
             const policy = await resolveEffectiveTicketPolicy(admittedThread.channelId, admittedThread.id, id => chat.loadConfig(id))
@@ -265,7 +276,7 @@ export const delegate_manager = defineTool({
                 threadId: admittedThread.id,
               })
               if (!granted)
-                throw new Error(`触发 ${admission.triggerId} 来自群聊被动监听（inferred），当前策略为 require_approval，未经人工确认不能直接路由给项目编排。`)
+                throw new Error(`触发 ${source} 来自群聊被动监听（inferred），当前策略为 require_approval，未经人工确认不能直接路由给项目编排。`)
               consumeChatApproval = {
                 channelId: admittedThread.channelId,
                 triggerId: admission.triggerId,
@@ -275,7 +286,7 @@ export const delegate_manager = defineTool({
           }
         }
         else if (!ticketAllowed(admission.strength, (await setting.load()).inferred)) {
-          throw new Error(`触发 ${admission.triggerId} 没有 @ bot，只是 inferred 候选，当前 inferred 模式不是 auto：只能做分诊记录，不能路由给项目编排执行。`)
+          throw new Error(`触发 ${source} 没有 @ bot，只是 inferred 候选，当前 inferred 模式不是 auto：只能做分诊记录，不能路由给项目编排执行。`)
         }
       }
     }
@@ -300,6 +311,6 @@ export const delegate_manager = defineTool({
       })
     }
 
-    return JSON.stringify(row)
+    return shortJson(refs, row, 'i')
   },
 })

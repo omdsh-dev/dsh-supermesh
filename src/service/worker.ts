@@ -10,6 +10,7 @@ import { singlet } from '@/runtime/singlet'
 import { server } from '@/server'
 import { archive } from '@/service/archive'
 import { inbox } from '@/service/inbox'
+import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
 import { formatWorkerDispatchPrompt } from '@/service/worker.prompt'
@@ -280,7 +281,7 @@ export const worker = defineService({
           dispatched,
           recoveryNote: worker.recoveryNote,
           resumeNote: RESUME_NOTE,
-        })
+        }, await references.load())
         const now = new Date().toISOString()
         if (!(await db.worker.start(worker.id, now)))
           continue

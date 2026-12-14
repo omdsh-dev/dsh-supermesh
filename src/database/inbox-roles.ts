@@ -3,7 +3,7 @@ import type { DB } from '@/database/types'
 
 type StoredInbox = Selectable<DB['inbox']>
 
-const roles = {
+export const roles = {
   main: 'orchestrator',
   project: 'manager',
   supervisor: 'supervisor',

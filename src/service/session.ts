@@ -18,6 +18,7 @@ import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
 import { server } from '@/server'
 import { inbox } from '@/service/inbox'
+import { references } from '@/service/references'
 import { setting } from '@/service/setting'
 import { storage } from '@/storage'
 import { orchestratorId } from '@/storage/orchestrator'
@@ -261,7 +262,7 @@ export const session = defineService({
       if (role !== 'worker')
         await inbox.notify(await resolveAgent(id))
       if (options.prompt)
-        await session.send(id, options.prompt)
+        await session.send(id, (await references.load()).text(options.prompt))
       return id
     },
   ),

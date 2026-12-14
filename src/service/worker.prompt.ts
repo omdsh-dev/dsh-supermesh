@@ -1,8 +1,10 @@
 import type { Selectable } from 'kysely'
 import type { DB } from '@/database/types'
-import { formatChannelName, middleEllipsis, parseThreadTarget, sanitizeChatTitle } from '@/utils/display'
+import type { ShortIds } from '@/utils/short-ids'
+import { formatChannelName, isOpaqueIdentifier, middleEllipsis, parseThreadTarget, sanitizeChatTitle } from '@/utils/display'
 
 const REVISION_SUFFIX_RE = /:revision:(\d+)$/
+const SOURCE_ID_RE = /\b(?:th|tr):[a-f0-9]+\b/g
 const TRIGGER_KIND_LABELS: Record<string, string> = {
   comment: '评论',
   open: '新建',
@@ -48,7 +50,7 @@ function triggerDetailLabel(latest: WorkerPromptSource['latest']): string | null
   return TRIGGER_KIND_LABELS[latest.kind] ?? latest.kind
 }
 
-export function formatWorkerSourceLines(source: WorkerPromptSource): string[] {
+function sourceHeadline(source: WorkerPromptSource): string {
   const target = parseThreadTarget({
     channelId: source.thread?.channelId,
     kind: source.thread?.kind,
@@ -76,39 +78,50 @@ export function formatWorkerSourceLines(source: WorkerPromptSource): string[] {
     const channelName = formatChannelName(channelId)
     const scopeName = target.scope === 'direct' ? '私聊' : '群聊'
     const cleanTitle = source.thread?.title ? sanitizeChatTitle(source.thread.title) : ''
-    const base = cleanTitle || `${channelName}${scopeName} ${middleEllipsis(target.chatId, { head: 8, tail: 6 })}`
+    const base = !cleanTitle || cleanTitle === target.chatId || isOpaqueIdentifier(cleanTitle) ? `${channelName}${scopeName}` : cleanTitle
     headline = detail ? `${base}（${detail}）` : base
   }
   else {
     const cleanTitle = source.thread?.title ? sanitizeChatTitle(source.thread.title) : ''
-    const base = cleanTitle || middleEllipsis(target.value || source.threadId, 32)
+    const base = !cleanTitle || isOpaqueIdentifier(cleanTitle) ? formatChannelName(source.thread?.channelId ?? '话题') : cleanTitle
     headline = detail ? `${base}（${detail}）` : base
   }
 
-  const idsLine = source.latest
-    ? `threadId=${source.threadId} triggerId=${source.latest.id}`
-    : `threadId=${source.threadId}`
-
-  return [headline, idsLine]
+  return headline
 }
 
-export function formatWorkerDispatchPrompt(input: WorkerDispatchPromptInput): string {
-  const sourceLines = input.sources.flatMap(formatWorkerSourceLines)
-  const checkout = input.worktree === false ? '工作目录：项目原目录（worktree: false）。先核对当前分支和已有改动，不切分支、不覆盖或提交他人改动；仅按明确授权直推或发布，不默认开 PR。' : ''
-  if (input.dispatched) {
-    return [
-      `${input.ticket.id}: ${input.ticket.title}`,
-      checkout,
-      input.recoveryNote ?? input.resumeNote,
-      ...(sourceLines.length ? ['来源话题：', ...sourceLines] : []),
-    ].filter(Boolean).join('\n')
+export function formatWorkerSourceLines(sources: readonly WorkerPromptSource[], refs: ShortIds, context = ''): string[] {
+  const lines: string[] = []
+  const mentioned = new Set(context.match(SOURCE_ID_RE))
+  for (const [threadId, group] of Map.groupBy(sources, source => source.threadId)) {
+    const ids = new Set([refs.short('th', threadId)])
+    for (const { latest } of group) {
+      if (latest)
+        ids.add(refs.short('tr', latest.id))
+    }
+    const missing = [...ids].filter(id => !mentioned.has(id))
+    if (!missing.length)
+      continue
+    const headline = refs.text(sourceHeadline(group[0]!))
+    lines.push(headline)
+    const inTitle = headline.match(SOURCE_ID_RE)
+    const labels = missing.filter(id => !inTitle?.includes(id))
+    if (labels.length)
+      lines.push(labels.join(' '))
   }
-  return [
+  return lines
+}
+
+export function formatWorkerDispatchPrompt(input: WorkerDispatchPromptInput, refs: ShortIds): string {
+  const checkout = input.worktree === false ? '工作目录：项目原目录（worktree: false）。先核对当前分支和已有改动，不切分支、不覆盖或提交他人改动；仅按明确授权直推或发布，不默认开 PR。' : ''
+  const context = refs.text([
     `${input.ticket.id}: ${input.ticket.title}`,
-    input.ticket.description ?? '',
-    formatWorkerExecutionConfig(input.settings),
+    !input.dispatched && input.ticket.description,
+    !input.dispatched && formatWorkerExecutionConfig(input.settings),
     checkout,
-    ...(sourceLines.length ? ['来源话题：', ...sourceLines] : []),
-    input.recoveryNote ?? '',
-  ].filter(Boolean).join('\n')
+    input.dispatched && (input.recoveryNote ?? input.resumeNote),
+  ].filter(Boolean).join('\n'))
+  const note = !input.dispatched && input.recoveryNote ? refs.text(input.recoveryNote) : ''
+  const sourceLines = formatWorkerSourceLines(input.sources, refs, `${context}\n${note}`)
+  return [context, ...(sourceLines.length ? ['来源话题：', ...sourceLines] : []), note].filter(Boolean).join('\n')
 }

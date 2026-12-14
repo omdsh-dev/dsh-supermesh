@@ -6,6 +6,7 @@ import { formatTicketTriggerSource } from '@/client/pages/ticket/model'
 import { formatTriggerEventRef, formatTriggerThreadLabel } from '@/client/pages/trigger/model'
 import { formatWorkerDispatchPrompt, formatWorkerExecutionConfig, formatWorkerSourceLines } from '@/service/worker.prompt'
 import { formatActorDisplay, formatThreadShortRef, isOpaqueIdentifier, middleEllipsis, parseThreadTarget, sanitizeChatText, sanitizeChatTitle, stripQqMentions } from '@/utils/display'
+import { ShortIds } from '@/utils/short-ids'
 
 const tZh: T = (key: DshSupermeshKey, params?: Record<string, unknown>) => {
   let text: string = dicts.zh[key]
@@ -250,8 +251,9 @@ describe('worker dispatch prompt formatting', () => {
     expect(on).toBe('执行配置：\nAuto Merge：开启\nAuto Merge Max Lines：200')
   })
 
-  it('formats readable source thread labels and puts exact IDs on a separate line without thread/ prefix', () => {
-    const prLines = formatWorkerSourceLines({
+  it('formats readable source thread labels and puts typed short IDs on a separate line without thread/ prefix', () => {
+    const refs = new ShortIds()
+    const prLines = formatWorkerSourceLines([{
       threadId: 'github:omdsh-dev/dsh-better-sidebar:1327',
       thread: {
         id: 'github:omdsh-dev/dsh-better-sidebar:1327',
@@ -267,13 +269,13 @@ describe('worker dispatch prompt formatting', () => {
         ref: 'a1b2c3d4e5f6789012345678901234567890abcd',
         actorName: null,
       },
-    })
+    }], refs)
     expect(prLines).toEqual([
       'omdsh-dev/dsh-better-sidebar#1327（PR · 第 2 次修订）',
-      'threadId=github:omdsh-dev/dsh-better-sidebar:1327 triggerId=github:pull:omdsh-dev/dsh-better-sidebar:1327:revision:2',
+      'th:d3732b2d tr:4f633303',
     ])
 
-    const qqLines = formatWorkerSourceLines({
+    const qqLines = formatWorkerSourceLines([{
       threadId: 'qq:group:0AA47ACF54FCEF133435869D422E5214',
       thread: {
         id: 'qq:group:0AA47ACF54FCEF133435869D422E5214',
@@ -289,10 +291,10 @@ describe('worker dispatch prompt formatting', () => {
         ref: 'ROBOT1.0_xyz',
         actorName: 'Hairyf',
       },
-    })
+    }], refs)
     expect(qqLines[0]).toBe('QQ 群聊：查下线上告警（评论）')
     expect(qqLines[0]).not.toContain('<@')
-    expect(qqLines[1]).toBe('threadId=qq:group:0AA47ACF54FCEF133435869D422E5214 triggerId=qq:group:0AA47ACF54FCEF133435869D422E5214:msg:ROBOT1.0_xyz')
+    expect(qqLines[1]).toBe('th:22405791 tr:cbbed783')
   })
 
   it('builds initial dispatch and redispatch prompts without JSON, thread/ wrappers, or redundant closing line', () => {
@@ -314,6 +316,7 @@ describe('worker dispatch prompt formatting', () => {
       },
     }]
 
+    const refs = new ShortIds()
     const initial = formatWorkerDispatchPrompt({
       ticket: { id: 'T-146', title: '清理原始标识', description: '约束：不改数据库 schema' },
       settings: { autoMerge: false, autoMergeMaxLines: 200 },
@@ -321,7 +324,7 @@ describe('worker dispatch prompt formatting', () => {
       dispatched: false,
       recoveryNote: null,
       resumeNote: '恢复继续',
-    })
+    }, refs)
     expect(initial).toBe([
       'T-146: 清理原始标识',
       '约束：不改数据库 schema',
@@ -329,7 +332,7 @@ describe('worker dispatch prompt formatting', () => {
       'Auto Merge：关闭',
       '来源话题：',
       'omdsh-dev/dsh-better-sidebar#1327（PR · 第 2 次修订）',
-      'threadId=github:omdsh-dev/dsh-better-sidebar:1327 triggerId=github:pull:omdsh-dev/dsh-better-sidebar:1327:revision:2',
+      'th:d3732b2d tr:4f633303',
     ].join('\n'))
     expect(initial).not.toContain('你的最后一条消息会原样转给项目编排。')
     expect(initial).not.toContain('thread/')
@@ -342,13 +345,13 @@ describe('worker dispatch prompt formatting', () => {
       dispatched: true,
       recoveryNote: null,
       resumeNote: '恢复继续',
-    })
+    }, refs)
     expect(redispatch).toBe([
       'T-146: 清理原始标识',
       '恢复继续',
       '来源话题：',
       'omdsh-dev/dsh-better-sidebar#1327（PR · 第 2 次修订）',
-      'threadId=github:omdsh-dev/dsh-better-sidebar:1327 triggerId=github:pull:omdsh-dev/dsh-better-sidebar:1327:revision:2',
+      'th:d3732b2d tr:4f633303',
     ].join('\n'))
     expect(redispatch).not.toContain('thread/')
     expect(redispatch).not.toContain('你的最后一条消息会原样转给项目编排。')

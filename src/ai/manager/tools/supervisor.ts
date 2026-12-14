@@ -1,5 +1,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { shortJson } from '@/ai/_shared/tools/rows'
 import { db } from '@/database'
+import { references } from '@/service/references'
 import { session } from '@/service/session'
 
 export const supervisor_list = defineTool({
@@ -31,6 +33,6 @@ export const supervisor_list = defineTool({
         result.push({ ...row, tickets })
       else others++
     }
-    return JSON.stringify({ supervisors: result, others })
+    return shortJson(await references.load(identity), { supervisors: result, others })
   },
 })

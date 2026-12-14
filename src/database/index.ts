@@ -13,6 +13,7 @@ import { ChannelAccount } from '@/database/models/channel-account'
 import { CiWatch } from '@/database/models/ci-watch'
 import { Inbox } from '@/database/models/inbox'
 import { Project } from '@/database/models/project'
+import { Reference } from '@/database/models/reference'
 import { SourceState } from '@/database/models/source-state'
 import { Supervisor } from '@/database/models/supervisor'
 import { SupervisorTicket } from '@/database/models/supervisor-ticket'
@@ -48,6 +49,7 @@ export const db = Object.assign(connection, {
   ciWatch: new CiWatch(connection),
   inbox: new Inbox(connection),
   project: new Project(connection),
+  reference: new Reference(connection),
   sourceState: new SourceState(connection),
   supervisor: new Supervisor(connection),
   supervisorTicket: new SupervisorTicket(connection),

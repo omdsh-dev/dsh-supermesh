@@ -1,6 +1,8 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { requireMeshProject } from '@/ai/_shared/tools/mesh'
+import { resolveSources, shortJson } from '@/ai/_shared/tools/rows'
 import { db } from '@/database'
+import { references } from '@/service/references'
 import { session } from '@/service/session'
 
 export const list_ticket = defineTool({
@@ -18,12 +20,13 @@ export const list_ticket = defineTool({
     if (identity.role !== 'supervisor' || !identity.supervisorId)
       throw new Error('仅 Supervisor 可调用')
     const links = await db.supervisorTicket.listBySupervisor(identity.supervisorId)
-    return JSON.stringify(await Promise.all(links.map(async (link) => {
+    const tickets = await Promise.all(links.map(async (link) => {
       const ticket = await db.ticket.findById(link.ticketId)
       if (!ticket)
         throw new Error('关联工单不存在')
       return { ...ticket, attention: (await db.inbox.listByTicket(ticket.id)).some(row => row.kind === 'ask' && row.status === 'pending') }
-    })))
+    }))
+    return shortJson(await references.load(identity), tickets)
   },
 })
 
@@ -62,21 +65,23 @@ export const create_ticket = defineTool({
       throw new Error('当前会话没有 Supermesh 身份')
     if (identity.role !== 'supervisor' || !identity.supervisorId)
       throw new Error('仅 Supervisor 可调用')
-    if (!args.threadIds.length)
+    const refs = await references.load(identity)
+    const { projectId, threadIds } = resolveSources(refs, args)
+    if (!threadIds.length)
       throw new Error('建票至少要有一条来源话题')
-    for (const threadId of args.threadIds) {
+    for (const threadId of threadIds) {
       if (!(await db.thread.findById(threadId)))
         throw new Error('来源话题不存在')
     }
     // 话题归属的是分诊关系，不是 Git 身份：一条话题可以同时被两个项目的票跟着。
     // 上游仓库没有自己的 issue 时，跨项目协调正是靠「拿已有话题去建别的项目的票」。
-    const project = await db.project.findById(args.projectId)
+    const project = await db.project.findById(projectId)
     if (!project)
       throw new Error('项目不存在')
     if (!project.enabled)
       throw new Error('项目未启用')
-    await requireMeshProject(args.threadIds, args.projectId)
-    const ticket = await db.ticket.createWithThreads(args.projectId, args.title, args.threadIds, args.description)
+    await requireMeshProject(threadIds, projectId)
+    const ticket = await db.ticket.createWithThreads(projectId, args.title, threadIds, args.description)
     await db.supervisorTicket.link(identity.supervisorId, ticket.id, new Date().toISOString())
     return JSON.stringify({ id: ticket.id, status: ticket.status })
   },
@@ -192,7 +197,9 @@ export const report = defineTool({
       throw new Error('当前会话没有 Supermesh 身份')
     if (identity.role !== 'supervisor' || !identity.supervisorId)
       throw new Error('仅 Supervisor 可调用')
-    return JSON.stringify(await db.inbox.enqueue({ type: 'orchestrator', supervisorId: identity.supervisorId, origin: 'supervisor', kind: 'notice', title: args.state, message: args.summary }))
+    const refs = await references.load(identity)
+    const row = await db.inbox.enqueue({ type: 'orchestrator', supervisorId: identity.supervisorId, origin: 'supervisor', kind: 'notice', title: args.state, message: args.summary })
+    return shortJson(refs, row, 'i')
   },
 })
 
@@ -216,6 +223,8 @@ export const ask = defineTool({
       throw new Error('当前会话没有 Supermesh 身份')
     if (identity.role !== 'supervisor' || !identity.supervisorId)
       throw new Error('仅 Supervisor 可调用')
-    return JSON.stringify(await db.inbox.enqueueAsk({ type: 'orchestrator', supervisorId: identity.supervisorId, origin: 'supervisor', kind: 'ask', message: args.question }))
+    const refs = await references.load(identity)
+    const row = await db.inbox.enqueueAsk({ type: 'orchestrator', supervisorId: identity.supervisorId, origin: 'supervisor', kind: 'ask', message: args.question })
+    return shortJson(refs, row, 'i')
   },
 })

@@ -1,6 +1,8 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { shortJson } from '@/ai/_shared/tools/rows'
 import { db } from '@/database'
 import { forge } from '@/service/forge'
+import { references } from '@/service/references'
 import { session } from '@/service/session'
 
 export const report = defineTool({
@@ -77,6 +79,8 @@ export const ask = defineTool({
     const worker = await db.worker.findById(identity.workerId)
     if (!worker || worker.status === 'ended')
       throw new Error('Worker 已结束')
-    return JSON.stringify(await db.inbox.enqueueAsk({ type: 'manager', projectId: ticket.projectId, origin: 'worker', kind: 'ask', ticketId: ticket.id, workerId: worker.id, message: args.question }))
+    const refs = await references.load(identity)
+    const row = await db.inbox.enqueueAsk({ type: 'manager', projectId: ticket.projectId, origin: 'worker', kind: 'ask', ticketId: ticket.id, workerId: worker.id, message: args.question })
+    return shortJson(refs, row, 'i')
   },
 })

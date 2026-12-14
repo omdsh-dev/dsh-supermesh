@@ -1,6 +1,16 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { markThread } from '@/ai/_shared/tools/channel.utils'
+import { shortJson } from '@/ai/_shared/tools/rows'
 import { inbox } from '@/service/inbox'
+import { references } from '@/service/references'
+import { session } from '@/service/session'
+
+async function mailRefs(sessionId: string) {
+  const identity = await session.resolve(sessionId)
+  if (!identity || identity.role === 'worker')
+    throw new Error('当前会话没有收件箱')
+  return references.load(identity)
+}
 
 export const inbox_list = defineTool({
   name: 'inbox_list',
@@ -8,8 +18,16 @@ export const inbox_list = defineTool({
   parameters: { detail: { type: 'boolean', description: 'true 返回邮件详情；默认返回摘要。' } },
   output: { schema: { type: 'string', description: '当前角色未处理邮件。' }, render: (_args, value) => [{ type: 'text', text: value }] },
   execute: async (args, exec) => {
-    const mailbox = await inbox.read(exec.agent?.session.id ?? '')
-    return JSON.stringify(args.detail ? mailbox.messages : mailbox.messages.map(row => ({ id: row.id, kind: row.kind, summary: row.title ?? row.message.split('\n')[0].slice(0, 120) })))
+    const id = exec.agent?.session.id ?? ''
+    const refs = await mailRefs(id)
+    const mailbox = await inbox.read(id)
+    const rows = args.detail
+      ? mailbox.messages
+      : mailbox.messages.map((row) => {
+          const summary = row.title ?? row.message.split('\n')[0]
+          return { id: row.id, kind: row.kind, summary: (row.origin === 'channel' ? summary : refs.text(summary)).slice(0, 120) }
+        })
+    return shortJson(refs, rows, 'i')
   },
 })
 
@@ -25,7 +43,10 @@ export const read_mailbox = defineTool({
   },
   output: { schema: { type: 'string', description: '完整角色邮箱，或所选邮件。' }, render: (_args, value) => [{ type: 'text', text: value }] },
   execute: async (args, exec) => {
-    const mailbox = await inbox.read(exec.agent?.session.id ?? '', args.ids)
+    const id = exec.agent?.session.id ?? ''
+    const refs = await mailRefs(id)
+    const ids = args.ids?.map(value => refs.resolve('i', value))
+    const mailbox = await inbox.read(id, ids)
     const chatThreadIds = new Set(
       mailbox.messages
         .filter(message => message.thread?.kind === 'chat' && message.threadId)
@@ -33,7 +54,11 @@ export const read_mailbox = defineTool({
     )
     for (const threadId of chatThreadIds)
       await markThread(exec, threadId)
-    return JSON.stringify(mailbox)
+    if ('missing' in mailbox && args.ids) {
+      const missing = new Set(mailbox.missing)
+      mailbox.missing = args.ids.filter(value => missing.has(refs.resolve('i', value)))
+    }
+    return shortJson(refs, mailbox)
   },
 })
 
@@ -42,5 +67,9 @@ export const inbox_kill = defineTool({
   description: '将自己角色的邮件显式标为 done；未回答的 ask 不能跳过。',
   parameters: { ids: { type: 'array', items: { type: 'string' }, required: true, description: '已处理邮件的 id。' } },
   output: { schema: { type: 'string', description: '完成数量。' }, render: (_args, value) => [{ type: 'text', text: value }] },
-  execute: async (args, exec) => String(await inbox.complete(exec.agent?.session.id ?? '', args.ids)),
+  execute: async (args, exec) => {
+    const id = exec.agent?.session.id ?? ''
+    const refs = await mailRefs(id)
+    return String(await inbox.complete(id, args.ids.map(value => refs.resolve('i', value))))
+  },
 })
