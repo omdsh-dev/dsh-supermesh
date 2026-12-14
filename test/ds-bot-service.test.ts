@@ -316,7 +316,7 @@ describe('dS Bot 协作渠道', () => {
     }
   })
 
-  it('私聊卡片发送中或已送达时，普通消息不会代答，只有原卡片的有效回复能作答', async () => {
+  it('私聊卡片投递中普通消息不代答；已投递后自由文本结束唯一待答问题，原生卡片仍按结构化回复', async () => {
     const { enqueueQuestion } = await import('@/channel/chat/question')
     const { courier } = await import('@/service/courier')
     const botId = randomUUID()
@@ -335,22 +335,30 @@ describe('dS Bot 协作渠道', () => {
     await db.inbox.recordDeliveryFailure(ask.id, 'publishing', createdAt)
     expect((await receive('另一个任务')).action).toBe('triggered')
     const remoteId = `question:${chatId}:${randomUUID()}`
-    const card = { ...user, nativeAnswer: true, messageId: randomUUID(), replyToMessageId: remoteId, text: '选择一' }
     const reference = { askId: ask.id, kind: 'ask', threadId, triggerId, createdAt }
     await db.sourceState.set('ds-bot', `ask_msg:${remoteId}`, JSON.stringify(reference), createdAt)
     await courier.record('ds-bot', `c2c:${chatId}`, `receipt:${ask.id}`, { remoteId, at: createdAt })
     await db.inbox.resetDelivery(ask.id)
-    expect((await receive('新消息')).action).toBe('triggered')
+    expect(await receive('我已经合并了')).toMatchObject({ action: 'answered', askId: ask.id, triggerId })
+    expect(await db.inbox.findById(ask.id)).toMatchObject({ status: 'done', answer: '我已经合并了' })
+    expect((await receive('我已经合并了')).action).not.toBe('answered')
+
+    const second = await enqueueQuestion({ threadId: threadId!, triggerId: triggerId!, projectId: null }, {
+      question: '请选择颜色',
+      options: [{ label: '选择一' }, { label: '选择二' }],
+    })
+    const secondRemoteId = `question:${chatId}:${randomUUID()}`
+    const card = { ...user, nativeAnswer: true, messageId: randomUUID(), replyToMessageId: secondRemoteId, text: '选择一' }
+    await db.sourceState.set('ds-bot', `ask_msg:${secondRemoteId}`, JSON.stringify({ askId: second.id, kind: 'ask', threadId, triggerId, createdAt }), createdAt)
+    await courier.record('ds-bot', `c2c:${chatId}`, `receipt:${second.id}`, { remoteId: secondRemoteId, at: createdAt })
     expect(await instance.handleInbound({ ...card, messageId: randomUUID(), replyToMessageId: `question:${chatId}:unknown` })).toMatchObject({ action: 'ignored', reason: 'unmatched_answer' })
     await devops.save('ds-bot', { chatConfig: { access: { denyUsers: [senderId] } } })
     expect((await instance.handleInbound({ ...card, messageId: randomUUID() })).action).toBe('dropped')
-    expect((await db.inbox.findById(ask.id))?.status).toBe('pending')
-    expect((await chat.getRoomDetail('ds-bot', chatId)).messages.map(row => row.text).sort()).toEqual(['新请求', '另一个任务', '新消息'].sort())
+    expect((await db.inbox.findById(second.id))?.status).toBe('pending')
     await devops.save('ds-bot', { chatConfig: { access: { denyUsers: [] } } })
-    expect(await instance.handleInbound(card)).toMatchObject({ action: 'answered', askId: ask.id, triggerId })
+    expect(await instance.handleInbound(card)).toMatchObject({ action: 'answered', askId: second.id, triggerId })
     expect((await instance.handleInbound(card)).action).toBe('deduped')
-    expect((await db.inbox.findById(ask.id))?.answer).toBe('选择一')
-    expect((await db.trigger.listByThread(threadId!))).toHaveLength(3)
+    expect((await db.inbox.findById(second.id))?.answer).toBe('选择一')
   })
 
   it('群里的机器人不能代答或审批，管理员可通过普通回复确认建单', async () => {
@@ -369,6 +377,30 @@ describe('dS Bot 协作渠道', () => {
     expect(await instance.handleInbound({ ...user, messageId: randomUUID(), text: '同意' })).toMatchObject({ action: 'approved', askId: ask.id, triggerId })
     expect((await lookupTicketApproval(ask.id, 'ds-bot'))?.status).toBe('approved')
     expect(await db.trigger.listByThread(threadId!)).toHaveLength(1)
+  })
+
+  it('多个待答问题不靠普通文字猜，审批卡文字也不当授权', async () => {
+    const { enqueueQuestion } = await import('@/channel/chat/question')
+    const { registerTicketApproval, lookupTicketApproval } = await import('@/channel/chat/approval')
+    const botId = randomUUID()
+    const chatId = `dm:${botId}`
+    const senderId = `ds-bot:${botId}:user`
+    const createdAt = new Date().toISOString()
+    await db.channel.saveConfiguration('ds-bot', 'DS Bot', null, true, { commitName: '', commitEmail: '', providerId: botId, meshBot: true }, { name: 'Mesh', avatar: null })
+    const instance = chat.getChannel('ds-bot')!
+    const user = { scope: 'direct', chatId, senderId, senderName: 'DS Bot 用户', mentionedBot: false, createdAt } as const
+    const receive = (text: string) => instance.handleInbound({ ...user, text, messageId: randomUUID() })
+    const { threadId, triggerId } = await receive('新请求')
+    const first = await enqueueQuestion({ threadId: threadId!, triggerId: triggerId!, projectId: null }, { question: '问题一', options: [{ label: '一' }] })
+    const second = await enqueueQuestion({ threadId: threadId!, triggerId: triggerId!, projectId: null }, { question: '问题二', options: [{ label: '二' }] })
+    expect((await receive('我已经合并了')).action).not.toBe('answered')
+    expect((await db.inbox.findById(first.id))?.status).toBe('pending')
+    expect((await db.inbox.findById(second.id))?.status).toBe('pending')
+
+    const approval = await db.inbox.enqueueAsk({ type: 'user', origin: 'orchestrator', threadId, triggerId, message: '确认建单？' })
+    await registerTicketApproval({ channelId: 'ds-bot', askId: approval.id, threadId: threadId!, triggerId: triggerId!, question: approval.message })
+    expect((await receive('我已经合并了')).action).not.toBe('approved')
+    expect((await lookupTicketApproval(approval.id, 'ds-bot'))?.status).toBe('pending')
   })
 
   it('私聊默认放行、两个群分别入箱，重放不重复派工，跨会话不能代答', async () => {

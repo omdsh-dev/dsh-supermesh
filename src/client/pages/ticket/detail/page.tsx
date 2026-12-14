@@ -16,6 +16,7 @@ import { Metric } from '@/client/pages/ticket/detail/components/metric'
 import { PrStatus } from '@/client/pages/ticket/detail/components/pr-status'
 import { Relations } from '@/client/pages/ticket/detail/components/relations'
 import { Section } from '@/client/pages/ticket/detail/components/section'
+import { executionFailure, latestExecution } from '@/client/pages/ticket/model'
 
 export function TicketDetail(): ReactNode {
   const { t } = useTranslation()
@@ -54,7 +55,9 @@ export function TicketDetail(): ReactNode {
   const detail = stored?.ticket?.id === ticketId ? stored : null
   const task = detail?.ticket
   const unavailable = stored !== undefined && !detail
-  const latest = detail?.executions.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1)
+  const latest = latestExecution(detail?.executions ?? [])
+  const failure = executionFailure(latest)
+  const closed = Boolean(task && ['done', 'completed', 'cancelled'].includes(task.status))
   const channel = channelList?.find(channel => channel.id === task?.channelId)
   const seconds = task?.status !== 'queued' && task?.startedAt ? Math.max(0, Math.floor((new Date(task.endedAt ?? new Date()).getTime() - new Date(task.startedAt).getTime()) / 1000)) : null
   const supervisors = [...new Set(detail?.inbox.map(message => message.supervisorId).filter((id): id is string => Boolean(id)))].map(id => ({ id, group: groupList?.find(group => group.id === `supervisor:${id}`) }))
@@ -72,7 +75,9 @@ export function TicketDetail(): ReactNode {
             <div className="min-w-0">
               <div className="mb-2 flex flex-wrap items-center gap-3">
                 <span className="text-xs text-(--dsw-alias-label-tertiary)">{task.id}</span>
-                <Tag tone={attention ? 'danger' : ['done', 'completed'].includes(task.status) ? 'success' : task.status === 'running' ? 'info' : task.status === 'review' ? 'warning' : 'quiet'}>{attention ? t(task.paused ? 'ticketStatusPaused' : 'overviewStatusIntervention') : t(statusLabels[task.status])}</Tag>
+                <Tag tone={failure && !closed ? 'danger' : attention ? 'danger' : ['done', 'completed'].includes(task.status) ? 'success' : task.status === 'running' ? 'info' : task.status === 'review' ? 'warning' : 'quiet'}>
+                  {failure && !closed ? t('ticketExecutionFailedBadge') : attention ? t(task.paused ? 'ticketStatusPaused' : 'overviewStatusIntervention') : t(statusLabels[task.status])}
+                </Tag>
               </div>
               <h2 className="m-0 text-lg leading-7 font-medium [overflow-wrap:anywhere]">{task.title}</h2>
             </div>
@@ -106,6 +111,13 @@ export function TicketDetail(): ReactNode {
             </div>
           </header>
           {task.prepareError && <p role="alert">{task.prepareError}</p>}
+          {failure && !closed && (
+            <div role="alert" className="flex flex-col gap-1 rounded-xl border border-(--dsw-alias-state-error-primary) px-4 py-3 text-xs leading-5 text-(--dsw-alias-state-error-primary)">
+              <span className="font-medium">{t('ticketExecutionFailedTitle')}</span>
+              <span className="break-all">{failure.report || t('ticketExecutionFailedNoReport')}</span>
+              <span className="text-(--dsw-alias-label-secondary)">{t('ticketExecutionFailedHelp')}</span>
+            </div>
+          )}
           <dl className="m-0 grid min-w-0 gap-3 @min-[460px]:grid-cols-2 @min-[820px]:grid-cols-4">
             <Metric label={t('ticketProject')} icon={<SupermeshIcon width={17} height={17} />}>
               {detail.project

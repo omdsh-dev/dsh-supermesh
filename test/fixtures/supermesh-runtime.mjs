@@ -2162,18 +2162,20 @@ const cases = {
     assert.equal(await session.dispatched(worker.id), true, '派工记录仍然可识别')
   },
   /**
-   * 已有 worker 会话一旦发生人工交互（发消息或人工停止），重派绝不能往里灌派工 prompt，
-   * 必须保留原会话不动并分配全新 worker 会话；结单归档也不能误归档被人用过的会话。
+   * 人工交互只影响会话内容，不改变执行者。重启恢复和重派必须复用原 Worker 记录与会话，
+   * 保留 Worker ID、Session ID、角色和 report/ask 能力；只有真正结束或显式取消才停止。
    */
   async workerHumanContaminatedSession() {
-    const { setting } = await import('@/service/setting.ts')
     const p = await project('human-contaminated-project')
     await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
     await initRepository(p.directory)
     const ticketId = 'human-contaminated-ticket'
-    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: '不劫持人工使用的会话', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: '人工交互后原 Worker 原地恢复', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
     const initial = await db.worker.queue(ticketId, p.id, 'dsh/human-guard')
     await session.create('worker', { sessionId: initial.id, ticketId, projectId: p.id, directory: p.directory })
+    await workers.reconcile()
+    await settle()
+    assert.equal((await dispatchPrompts(initial.id, ticketId)).length, 1, '首次派工必须投递完整 prompt')
 
     // 模拟人在这个 worker 会话里直接发调试消息（客户端非 supermesh 前缀的 requestId）。
     await runtime.ctx.sessionController.prompt({
@@ -2185,57 +2187,62 @@ const cases = {
     await settle()
     assert.equal(await session.isDedicatedWorker(initial.id), false, '含有人类消息的 worker 会话必须被判定为非专用会话')
 
-    // 编排的 send 工具也不能直接向被人工接管的会话发消息。
+    // 人工交互后编排仍直接复用这个 Worker，不创建替代会话。
     const manager = await session.activate(await session.create('manager', { projectId: p.id }))
-    await db.worker.end(initial.id, 'stopped', now)
     const sent = await runtime.ctx.tools.execute({
       calls: [{ type: 'tool-call', id: 'call-send-human', name: 'send', arguments: JSON.stringify({ workerId: initial.id, text: '继续做', mode: 'queue' }) }],
       signal: AbortSignal.timeout(15000),
       agent: manager,
     })
-    assert.equal(sent.results[0].result.isError, true, 'send 必须拒绝向已有人工交互的会话投递')
+    assert.equal(sent.results[0].result.isError, false, 'send 必须复用已有人工交互的原 Worker')
+    assert.equal((await db.worker.listByTicket(ticketId)).length, 1)
 
-    // 重派：原会话保持未归档且不收到派工 prompt；系统必须新开 worker 记录与全新会话完成派工。
-    await db.worker.requeue(initial.id)
-    await workers.reconcile()
+    // 原会话仍具备 report 和 ask 能力；先恢复运行状态，避免上一轮已结束的记录挡住工具。
     await settle()
-    const allWorkers = await db.worker.listByTicket(ticketId)
-    assert.equal(allWorkers.length, 2, '重派遇到被人工使用的会话时必须新建一条 worker 记录')
-    const [oldWorker, freshWorker] = allWorkers
-    assert.equal(oldWorker.id, initial.id)
-    assert.equal(oldWorker.status, 'ended')
-    assert.equal(runtime.ctx.workspaceRegistry.archivedSessionIds.includes(oldWorker.id), false, '原人类会话不得被归档')
-    assert.equal((await dispatchPrompts(oldWorker.id, ticketId)).length, 0, '绝不能把派工 prompt 灌进人用过的会话')
-    assert.notEqual(freshWorker.id, oldWorker.id)
-    assert.equal(typeof freshWorker.worktree, 'string')
-    assert.equal((await dispatchPrompts(freshWorker.id, ticketId)).length, 1, '新分配的 worker 会话必须收到完整派工 prompt')
-    assert.equal(await session.isDedicatedWorker(freshWorker.id), true, '全新 worker 会话仍是干净的专用会话')
-
-    // 场景 2：正常派工过的会话后来被用户点击「停止」（aborted(user)），再重派时同样不能复用，且结单归档不误伤原会话。
-    const held = runtime.holdPreStep()
-    await session.send(freshWorker.id, '继续排查', 'queue')
-    await held.entered
-    runtime.ctx.sessionController.cancel({ sessionId: SessionId(freshWorker.id) })
-    held.release()
+    if ((await db.worker.findById(initial.id))?.status !== 'running')
+      await db.worker.start(initial.id, now)
+    const worker = await session.activate(initial.id)
+    const reported = await runtime.ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: 'call-report-human', name: 'report', arguments: JSON.stringify({ state: 'progress', summary: '人工交互后仍在执行' }) }],
+      signal: AbortSignal.timeout(15000),
+      agent: worker,
+    })
+    assert.equal(reported.results[0].result.isError, false, '原 Worker 必须保留 report 能力')
     await settle()
-    assert.equal(await session.isDedicatedWorker(freshWorker.id), false, '被用户主动停止的会话必须视为已有人工介入')
+    if ((await db.worker.findById(initial.id))?.status !== 'running')
+      await db.worker.start(initial.id, now)
+    const asked = await runtime.ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: 'call-ask-human', name: 'ask', arguments: JSON.stringify({ question: '继续吗？' }) }],
+      signal: AbortSignal.timeout(15000),
+      agent: await session.activate(initial.id),
+    })
+    assert.equal(asked.results[0].result.isError, false, `原 Worker 必须保留 ask 能力: ${JSON.stringify(asked.results[0].result)}`)
 
-    await db.worker.queue(ticketId, p.id)
-    await workers.reconcile()
+    // 重启恢复：原 Worker 仍有效，原地恢复，不新增记录或同名会话。
+    // 已有 pending ask 时恢复只保留会话，不主动发恢复提示，状态保持 running。
+    if ((await db.worker.findById(initial.id))?.status !== 'running')
+      await db.worker.start(initial.id, now)
+    await workers.recover()
+    const recovered = await db.worker.listByTicket(ticketId)
+    assert.equal(recovered.length, 1, '重启恢复不得新增 Worker')
+    assert.equal(recovered[0].id, initial.id, '必须保留原 Worker ID')
+    assert.equal(recovered[0].status, 'running', `endedReason=${recovered[0].endedReason} prepareError=${(await db.ticket.findById(ticketId))?.prepareError}`)
+    assert.equal(runtime.ctx.workspaceRegistry.archivedSessionIds.includes(initial.id), false, '原 Worker 会话不得被归档')
+
+    // 重复恢复不得重复创建或归档。
+    await workers.recover()
+    await workers.recover()
+    assert.equal((await db.worker.listByTicket(ticketId)).length, 1, '重复恢复必须幂等')
+    assert.equal((await db.worker.findById(initial.id))?.status, 'running')
+
+    // 显式取消是真实终止：不再复活已结束记录。
+    await db.ticket.finish(ticketId, 'cancelled', now, now)
+    await workers.recover()
     await settle()
-    const afterAbort = await db.worker.listByTicket(ticketId)
-    assert.equal(afterAbort.length, 3, '被用户中断的会话重派时也必须换新 worker 会话')
-    const thirdWorker = afterAbort[2]
-    assert.equal((await dispatchPrompts(freshWorker.id, ticketId)).length, 1, '被用户停止的旧会话不得再被灌入新派工 prompt')
-    assert.equal((await dispatchPrompts(thirdWorker.id, ticketId)).length, 1, '第三个全新 worker 会话必须收到完整派工 prompt')
-
-    // 开启自动归档并结单：干净的 thirdWorker 被归档，被人介入过的 oldWorker / freshWorker 保持不被归档。
-    await setting.save({ autoArchiveWorkers: true })
-    await db.worker.end(thirdWorker.id, 'completed', now)
-    await workers.archiveSessions(ticketId)
-    assert.equal(runtime.ctx.workspaceRegistry.archivedSessionIds.includes(thirdWorker.id), true, '干净的 worker 会话结单时照常归档')
-    assert.equal(runtime.ctx.workspaceRegistry.archivedSessionIds.includes(oldWorker.id), false, '人类聊过的会话结单时不得被误归档')
-    assert.equal(runtime.ctx.workspaceRegistry.archivedSessionIds.includes(freshWorker.id), false, '用户介入中断过的会话结单时不得被误归档')
+    assert.equal((await db.worker.findById(initial.id))?.status, 'ended', '取消后 Worker 必须结束')
+    await workers.recover()
+    await settle()
+    assert.equal((await db.worker.listByTicket(ticketId)).length, 1, '取消后恢复不得复活已结束 Worker')
   },
   /**
    * 轮换只换会话、不换工作树：续派沿用原 checkout，记录的分支被重派参数改写时先在旧 checkout

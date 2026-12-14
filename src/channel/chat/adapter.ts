@@ -451,11 +451,8 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       const reply = resolveQuestionReply(answer, pending)
       if (!reply)
         return null
-      if (driver.id === 'ds-bot' && message.scope === 'direct' && message.chatId.startsWith('dm:') && reply.answer === answer) {
-        const receipt = await courier.state<ChatDeliveryReceipt>(driver.id, defaultThreadRef(message).refId, `receipt:${reply.ask.id}`)
-        if (receipt?.remoteId.startsWith('question:') || reply.ask.deliveryError === 'publishing')
-          return null
-      }
+      if (driver.id === 'ds-bot' && message.scope === 'direct' && message.chatId.startsWith('dm:') && reply.answer === answer && reply.ask.deliveryError === 'publishing')
+        return null
       askId = reply.ask.id
       answer = reply.answer
     }

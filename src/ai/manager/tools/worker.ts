@@ -101,8 +101,6 @@ export const send = defineTool({
     // 只有会话已归档（resolve 不到）才是真的发不出去。
     if (!(await session.resolve(worker.id)))
       throw new Error('Worker 会话已归档或日志缺失，不能直接发送')
-    if (!(await session.isDedicatedWorker(worker.id)))
-      throw new Error('Worker 会话已有人工交互，不能直接发送，请用 create_worker 重新派工')
     await session.activate(worker.id)
     await db.worker.resume(worker.id, new Date().toISOString())
     const messageId = await session.send(worker.id, refs.text(args.text), args.mode === 'interrupt' ? 'interrupt' : 'wake')

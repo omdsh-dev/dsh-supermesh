@@ -46,6 +46,33 @@ export const TICKET_STATUS_OPTIONS = [
   { id: 'cancelled', label: 'ticketStatusCancelled' },
 ] as const satisfies readonly { id: TicketStatusFilter, label: DshSupermeshKey }[]
 
+export interface TicketExecutionFailure {
+  report: string
+  at: string | null
+}
+
+interface ExecutionLike {
+  createdAt: string
+  reportState?: 'failed' | 'progress' | 'ready' | 'dropped' | null
+  report?: string | null
+  reportAt?: string | null
+  endedReason?: 'completed' | 'stopped' | 'failed' | 'restarted' | null
+  endedAt?: string | null
+}
+
+export function latestExecution<T extends { createdAt: string }>(executions: readonly T[]): T | undefined {
+  return [...executions].sort((left, right) => left.createdAt.localeCompare(right.createdAt)).at(-1)
+}
+
+export function executionFailure(execution?: ExecutionLike | null): TicketExecutionFailure | null {
+  if (!execution || (execution.reportState !== 'failed' && execution.endedReason !== 'failed'))
+    return null
+  return {
+    report: execution.report?.trim() ?? '',
+    at: execution.reportAt ?? execution.endedAt ?? null,
+  }
+}
+
 type TicketRowItem = GetApiSupermeshTicketResponse['data'][number]
 
 export function formatTicketTriggerSource(

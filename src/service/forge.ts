@@ -53,7 +53,7 @@ export const forge = defineService({
         return
       reconciled.add(ticket.id)
       // 回合结束才回读日志：工具结果阶段只读已经折好的绑定，别把整份日志翻一遍。
-      const bound = await attach(ticket, await evidenceOf(source, project, ticket, worker.branch ?? null, event.type === 'turn/end', true))
+      const bound = await attach(ticket, project, await evidenceOf(source, project, worker.branch ?? null, event.type === 'turn/end', true))
       if (!bound.ok && bound.reason === 'owned')
         getServerContext<Context>(server).logger.warn('supermesh: forge binding for %s refused: change request already owned by %s', ticket.id, bound.owner)
     }
@@ -77,7 +77,7 @@ export const forge = defineService({
       if (!source)
         continue
       try {
-        await attach(ticket, await evidenceOf(source, project, ticket, worker.branch ?? null, true, false))
+        await attach(ticket, project, await evidenceOf(source, project, worker.branch ?? null, true, false))
       }
       catch (error) {
         getServerContext<Context>(server).logger.warn('supermesh: forge backfill failed for %s: %s', ticket.id, error instanceof Error ? error.message : String(error))
@@ -98,9 +98,9 @@ export const forge = defineService({
     if (ticket.prUrl === target)
       return { ok: true }
     const project = await db.project.findById(ticket.projectId)
-    if (!project?.enabled || !(await changeRequestOf(ticket, project, target)))
+    if (!project?.enabled || !(await changeRequestOf(project, target)))
       return { ok: false, reason: 'repository' }
-    return attach(ticket, [target])
+    return attach(ticket, project, [target])
   },
 })
 
@@ -117,10 +117,11 @@ export function ownedChangeRequestUrls(entries: readonly { url: string, origin: 
 }
 
 /** 回合结束才回读整份会话日志；只有活着的会话才值得让官方按分支反查。 */
-async function evidenceOf(source: Session, project: Project, ticket: Ticket, branch: string | null, settled: boolean, live: boolean): Promise<string[]> {
-  if (ticket.channelId === 'github')
+async function evidenceOf(source: Session, project: Project, branch: string | null, settled: boolean, live: boolean): Promise<string[]> {
+  if (githubResource.of(project.remoteUrl))
     return githubUrls(source, project, branch, settled, live)
-  if (ticket.channelId === 'gitlab' && settled)
+  const site = await gitlab.site()
+  if (settled && project.remoteUrl && gitlabResource.remote(project.remoteUrl, site))
     return gitlabUrls(source, project, branch)
   return []
 }
@@ -217,9 +218,10 @@ function githubRepositoryOf(url: string): string | null {
  */
 async function gitlabUrls(source: Session, project: Project, branch: string | null): Promise<string[]> {
   const site = await gitlab.site()
-  const scope = await gitlab.scopeOf(project).catch(() => null)
-  if (!scope)
+  const remote = project.remoteUrl ? gitlabResource.remote(project.remoteUrl, site) : null
+  if (!remote)
     return []
+  const scope = gitlabResource.source(remote)
   const { events } = await session.history(source.id)
   const evidence = shellEvidence(events)
   const urls = evidence.urls.filter(url => gitlabScopeOf(url, site) === scope)
@@ -262,20 +264,17 @@ async function openMergeRequests(site: string, scope: string, branch: string): P
 }
 
 /** report 兜底来的地址同样要过两道校验：属于这张票的项目仓库，且还没被别的票认领。 */
-async function changeRequestOf(ticket: Ticket, project: Project, url: string): Promise<boolean> {
-  if (ticket.channelId === 'github') {
-    const repository = project.remoteUrl ? githubResource.of(project.remoteUrl) : null
-    return repository !== null && githubRepositoryOf(url) === repository
-  }
-  if (ticket.channelId === 'gitlab') {
-    const scope = await gitlab.scopeOf(project).catch(() => null)
-    return scope !== null && gitlabScopeOf(url, await gitlab.site()) === scope
-  }
-  return false
+async function changeRequestOf(project: Project, url: string): Promise<boolean> {
+  const repository = githubResource.of(project.remoteUrl)
+  if (repository)
+    return githubRepositoryOf(url) === repository
+  const site = await gitlab.site()
+  const remote = project.remoteUrl ? gitlabResource.remote(project.remoteUrl, site) : null
+  return remote !== null && gitlabScopeOf(url, site) === gitlabResource.source(remote)
 }
 
 /** 挂票并订阅 PR 话题：采集只轮询有票订阅的 PR，不建这条链接就永远等不到状态与结单。 */
-async function attach(ticket: Ticket, urls: readonly string[]): Promise<BindResult> {
+async function attach(ticket: Ticket, project: Project, urls: readonly string[]): Promise<BindResult> {
   let refusal: BindResult = { ok: false, reason: 'repository' }
   for (const url of urls) {
     const current = await db.ticket.findById(ticket.id)
@@ -283,7 +282,11 @@ async function attach(ticket: Ticket, urls: readonly string[]): Promise<BindResu
       return { ok: false, reason: 'closed' }
     if (current.prUrl)
       return current.prUrl === url ? { ok: true } : { ok: false, reason: 'bound' }
-    const threadId = await ensureThread(current, url)
+    if (!(await changeRequestOf(project, url))) {
+      refusal = { ok: false, reason: 'repository' }
+      continue
+    }
+    const threadId = await ensureThread(current, project, url)
     if (!threadId)
       continue
     // 一条 PR 只归一张票：别人已经认领的地址既不写 prUrl，也不替它建订阅。
@@ -295,9 +298,12 @@ async function attach(ticket: Ticket, urls: readonly string[]): Promise<BindResu
   return refusal
 }
 
-async function ensureThread(ticket: Ticket, url: string): Promise<string | null> {
-  if (ticket.channelId === 'github') {
+async function ensureThread(ticket: Ticket, project: Project, url: string): Promise<string | null> {
+  const repository = githubResource.of(project.remoteUrl)
+  if (repository) {
     const target = githubResource.parse(url)
+    if (target.kind !== 'pull' || target.repository !== repository)
+      return null
     const refId = `${target.repository}:${target.number}`
     const existing = await db.thread.findByRef('github', refId)
     if (existing)
@@ -317,8 +323,13 @@ async function ensureThread(ticket: Ticket, url: string): Promise<string | null>
       triagedAt: at,
     })).id
   }
-  if (ticket.channelId === 'gitlab') {
-    const target = gitlabResource.parse(url, await gitlab.site())
+  const site = await gitlab.site()
+  const remote = project.remoteUrl ? gitlabResource.remote(project.remoteUrl, site) : null
+  if (remote) {
+    const scope = gitlabResource.source(remote)
+    const target = gitlabResource.parse(url, site)
+    if (target.kind !== 'pull' || gitlabResource.source(target) !== scope)
+      return null
     const refId = `${gitlabResource.source(target)}:${target.kind}:${target.number}`
     const existing = await db.thread.findByRef('gitlab', refId)
     if (existing)

@@ -127,7 +127,6 @@ export function DsBotDetail({ channel, loading, loadError }: {
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
-  const [dangerOpen, setDangerOpen] = useState(false)
 
   const projects = useQuery({
     queryKey: keys.project,
@@ -260,6 +259,7 @@ export function DsBotDetail({ channel, loading, loadError }: {
         kind="ds-bot"
         channel={channel}
         busy={busy}
+        onDelete={() => setConfirmingDelete(true)}
         onToggle={toggleEnabled}
       />
 
@@ -281,269 +281,251 @@ export function DsBotDetail({ channel, loading, loadError }: {
 
       <AdmissionNotice channel={channel} />
 
-      <Section title={t('channelDsBotTitle')} description={t('channelDsBotStatusHelp')}>
-        {hasCredential && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-3.5 py-2.5">
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="inline-flex flex-wrap items-center gap-2 text-xs font-medium text-(--dsw-alias-label-primary)">
-                <StateDot state={status.dot} size={status.dot === 'ongoing' ? 12 : 8} />
-                <span>{t(status.label)}</span>
-                {botAccount && (
-                  <span className="font-normal break-all text-(--dsw-alias-label-secondary)">
-                    {`· ${t('channelChatBotIdentity', { name: botAccount })}`}
+      <div className="grid min-w-0 items-start gap-4 @min-[780px]:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+        <div className="flex min-w-0 flex-col gap-4">
+          <Section title={t('channelDsBotTitle')} description={t('channelDsBotStatusHelp')}>
+            {hasCredential && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-3.5 py-2.5">
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <span className="inline-flex flex-wrap items-center gap-2 text-xs font-medium text-(--dsw-alias-label-primary)">
+                    <StateDot state={status.dot} size={status.dot === 'ongoing' ? 12 : 8} />
+                    <span>{t(status.label)}</span>
+                    {botAccount && (
+                      <span className="font-normal break-all text-(--dsw-alias-label-secondary)">
+                        {`· ${t('channelChatBotIdentity', { name: botAccount })}`}
+                      </span>
+                    )}
                   </span>
-                )}
-              </span>
-              <span className="text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">{t('channelDsBotEnableHelp')}</span>
-            </div>
-          </div>
-        )}
-
-        {!hasCredential && channel && !loadError && (
-          <MeshBotCreate
-            available={channel.dsBotAvailable === true}
-            recreate={channel.configured}
-            busy={busy}
-            error={save.error}
-            onClearError={save.reset}
-            onCreate={createBot}
-          />
-        )}
-        {hasCredential && <p className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelDsBotConnectedHelp')}</p>}
-      </Section>
-
-      {hasCredential && (
-        <>
-          <Section title={t('channelDsBotCollaborationTitle')} description={t('channelDsBotCollaborationHelp')}>
-            <div className="flex items-center justify-between gap-4">
-              <div className="min-w-0">
-                <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('channelDsBotBotCollab')}</h4>
-                <p className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelDsBotBotCollabHelp')}</p>
+                  <span className="text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">{t('channelDsBotEnableHelp')}</span>
+                </div>
               </div>
-              <Switch
-                checked={draft.publicGroupChatEnabled}
-                disabled={busy}
-                label={t('channelDsBotBotCollab')}
-                onChange={publicGroupChatEnabled => edit({ publicGroupChatEnabled })}
-              />
-            </div>
+            )}
 
-            <div className="flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-4">
-              <div>
-                <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('channelDsBotAllowBots')}</h4>
-                <p id={`${id}-allow-bots-help`} className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelDsBotAllowBotsHelp')}</p>
-              </div>
-              <ChatUserList
-                id={`${id}-allow-bots`}
-                value={draft.allowUsers}
-                disabled={busy}
-                describedBy={`${id}-allow-bots-help`}
-                members={botMembers}
-                pickMode="member_id"
-                placeholder={t('channelDsBotAllowBotsPlaceholder')}
-                onChange={allowUsers => edit({ allowUsers })}
+            {!hasCredential && channel && !loadError && (
+              <MeshBotCreate
+                available={channel.dsBotAvailable === true}
+                recreate={channel.configured}
+                busy={busy}
+                error={save.error}
+                onClearError={save.reset}
+                onCreate={createBot}
               />
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-(--dsw-alias-border-l3) pt-4">
-              <p className="m-0 min-w-0 flex-1 basis-64 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelDsBotDispatchNote')}</p>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  setSettingSection('general')
-                  go('setting')
-                }}
-              >
-                {t('channelDsBotManageAdmins')}
-              </Button>
-            </div>
+            )}
+            {hasCredential && <p className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelDsBotConnectedHelp')}</p>}
           </Section>
 
-          <Section title={t('channelDsBotRoomsTitle')} description={t('channelDsBotRoomsHelp')}>
-            <p className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{statusLabel}</p>
-            <ul className="m-0 flex list-none flex-col gap-3 p-0">
-              {draft.rooms.map((room) => {
-                const selected = room.defaultProjectId.trim()
-                const options = [
-                  { id: '', label: t('channelDsBotProjectAuto') },
-                  ...projectOptions,
-                  ...(selected && !projectOptions.some(option => option.id === selected)
-                    ? [{ id: selected, label: t('channelDsBotProjectUnavailable') }]
-                    : []),
-                ]
-                const statusText = {
-                  matched: t('channelDsBotProjectMatched'),
-                  ambiguous: t('channelDsBotProjectAmbiguous'),
-                  disabled: t('channelDsBotProjectDisabled'),
-                  unregistered: t('channelDsBotProjectUnregistered'),
-                  unmatched: t('channelDsBotProjectUnmatched'),
-                  none: t('channelDsBotProjectNoDirectory'),
-                }[room.projectStatus]
-                return (
-                  <li key={room.chatId} className="flex flex-col gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) p-3.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex min-w-0 flex-col gap-0.5">
-                        <span className="truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{room.name}</span>
-                        <span className="truncate font-mono text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">{middleEllipsis(room.chatId, { head: 16, tail: 8 })}</span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {!room.joined && <Tag tone="quiet">{t('channelDsBotGroupUnavailable')}</Tag>}
-                        <Tag tone={room.enabled ? statusTone[room.projectStatus] : 'quiet'}>
-                          {room.enabled ? statusText : t('channelDsBotGroupDisabled')}
-                        </Tag>
-                        <Switch
-                          checked={room.enabled}
-                          disabled={busy || !room.joined}
-                          label={`${room.name} · ${t('channelChatGroupEnabled')}`}
-                          onChange={enabled => editRoom(room.chatId, { enabled })}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid gap-2.5 border-t border-(--dsw-alias-border-l3) pt-3 @min-[620px]:grid-cols-2">
-                      <div className="flex flex-col gap-1">
-                        <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelDsBotRoomProject')}</span>
-                        <InlineChoiceMenu
-                          label={t('channelDsBotRoomProject')}
-                          value={selected}
-                          placeholder={t('channelDsBotProjectAuto')}
-                          options={options}
-                          disabled={busy || !room.joined}
-                          onChange={defaultProjectId => editRoom(room.chatId, { defaultProjectId })}
-                        />
-                        {room.projectSource === 'override' && selected && (
-                          <span className="text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">{t('channelDsBotProjectManual')}</span>
-                        )}
-                      </div>
-                      <div className="flex flex-col gap-1">
-                        <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelDsBotRoomWorkspace')}</span>
-                        <span title={room.directories[0]} className="truncate text-xs leading-5 text-(--dsw-alias-label-primary)">
-                          {room.directories[0] ?? t('channelDsBotProjectNoDirectory')}
-                        </span>
-                        <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{statusText}</span>
-                      </div>
-                    </div>
-                  </li>
-                )
-              })}
-            </ul>
-          </Section>
-
-          <section className="flex flex-col gap-3 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-5">
-            <button
-              type="button"
-              aria-expanded={advancedOpen}
-              onClick={() => setAdvancedOpen(open => !open)}
-              className="flex cursor-pointer items-center justify-between gap-2 border-0 bg-transparent p-0 text-left text-sm font-medium text-(--dsw-alias-label-primary) outline-none"
-            >
-              <span>{t('channelDsBotAdvanced')}</span>
-              <span className="text-xs font-normal text-(--dsw-alias-label-tertiary)">{t(advancedOpen ? 'channelChatHide' : 'channelChatShow')}</span>
-            </button>
-            {advancedOpen && (
-              <div className="flex flex-col gap-4 border-t border-(--dsw-alias-border-l3) pt-4">
+          {hasCredential && (
+            <>
+              <Section title={t('channelDsBotCollaborationTitle')} description={t('channelDsBotCollaborationHelp')}>
                 <div className="flex items-center justify-between gap-4">
                   <div className="min-w-0">
-                    <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('channelChatDirectEnabled')}</h4>
-                    <p className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelDsBotDirectHelp')}</p>
+                    <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('channelDsBotBotCollab')}</h4>
+                    <p className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelDsBotBotCollabHelp')}</p>
                   </div>
                   <Switch
-                    checked={draft.directEnabled}
+                    checked={draft.publicGroupChatEnabled}
                     disabled={busy}
-                    label={t('channelChatDirectEnabled')}
-                    onChange={directEnabled => edit({ directEnabled })}
+                    label={t('channelDsBotBotCollab')}
+                    onChange={publicGroupChatEnabled => edit({ publicGroupChatEnabled })}
                   />
-                </div>
-
-                <div className="flex flex-col gap-1.5 border-t border-(--dsw-alias-border-l3) pt-4">
-                  <label htmlFor={`${id}-persona`} className="text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">
-                    {t('channelChatPersona')}
-                  </label>
-                  <textarea
-                    id={`${id}-persona`}
-                    rows={3}
-                    maxLength={MAX_CHAT_PERSONA_LENGTH}
-                    disabled={busy}
-                    aria-invalid={!personaValid}
-                    aria-describedby={`${id}-persona-help`}
-                    placeholder={t('channelChatPersonaPlaceholder')}
-                    value={draft.chatPersona}
-                    onChange={event => edit({ chatPersona: event.target.value })}
-                    className="min-h-[68px] w-full resize-y rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 py-2 font-[inherit] text-xs leading-5 text-(--dsw-alias-label-primary) outline-none transition-colors placeholder:text-(--dsw-alias-label-dimmed) focus:border-(--dsw-alias-state-business-primary) aria-[invalid=true]:border-(--dsw-alias-state-error-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)"
-                  />
-                  <p id={`${id}-persona-help`} className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">
-                    {t('channelChatPersonaHelp')}
-                  </p>
                 </div>
 
                 <div className="flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-4">
                   <div>
-                    <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('channelChatDenyUsers')}</h4>
-                    <p id={`${id}-deny-help`} className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelChatDenyUsersHelp')}</p>
+                    <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('channelDsBotAllowBots')}</h4>
+                    <p id={`${id}-allow-bots-help`} className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelDsBotAllowBotsHelp')}</p>
                   </div>
                   <ChatUserList
-                    id={`${id}-deny-users`}
-                    value={draft.denyUsers}
+                    id={`${id}-allow-bots`}
+                    value={draft.allowUsers}
                     disabled={busy}
-                    describedBy={`${id}-deny-help`}
-                    members={knownMembers}
+                    describedBy={`${id}-allow-bots-help`}
+                    members={botMembers}
                     pickMode="member_id"
-                    onChange={denyUsers => edit({ denyUsers })}
+                    placeholder={t('channelDsBotAllowBotsPlaceholder')}
+                    onChange={allowUsers => edit({ allowUsers })}
                   />
                 </div>
-              </div>
-            )}
-          </section>
 
-          <section className="flex flex-col gap-3 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-5">
-            <button
-              type="button"
-              aria-expanded={dangerOpen}
-              onClick={() => setDangerOpen(open => !open)}
-              className="flex cursor-pointer items-center justify-between gap-2 border-0 bg-transparent p-0 text-left text-sm font-medium text-(--dsw-alias-label-primary) outline-none"
-            >
-              <span>{t('channelDsBotDanger')}</span>
-              <span className="text-xs font-normal text-(--dsw-alias-label-tertiary)">{t(dangerOpen ? 'channelChatHide' : 'channelChatShow')}</span>
-            </button>
-            {dangerOpen && (
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-(--dsw-alias-border-l3) pt-4">
-                <p className="m-0 min-w-0 flex-1 basis-64 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelDsBotDeleteDescription')}</p>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="[--dsh-button-outline-color:var(--dsw-alias-state-error-primary)] text-(--dsw-alias-state-error-primary)!"
-                  disabled={busy || !channel?.dsBotAvailable || !channel.providerId}
-                  onClick={() => setConfirmingDelete(true)}
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-(--dsw-alias-border-l3) pt-4">
+                  <p className="m-0 min-w-0 flex-1 basis-64 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelDsBotDispatchNote')}</p>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setSettingSection('general')
+                      go('setting')
+                    }}
+                  >
+                    {t('channelDsBotManageAdmins')}
+                  </Button>
+                </div>
+              </Section>
+
+              <Section title={t('channelDsBotRoomsTitle')} description={t('channelDsBotRoomsHelp')}>
+                <p className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{statusLabel}</p>
+                <ul className="m-0 flex list-none flex-col gap-3 p-0">
+                  {draft.rooms.map((room) => {
+                    const selected = room.defaultProjectId.trim()
+                    const options = [
+                      { id: '', label: t('channelDsBotProjectAuto') },
+                      ...projectOptions,
+                      ...(selected && !projectOptions.some(option => option.id === selected)
+                        ? [{ id: selected, label: t('channelDsBotProjectUnavailable') }]
+                        : []),
+                    ]
+                    const statusText = {
+                      matched: t('channelDsBotProjectMatched'),
+                      ambiguous: t('channelDsBotProjectAmbiguous'),
+                      disabled: t('channelDsBotProjectDisabled'),
+                      unregistered: t('channelDsBotProjectUnregistered'),
+                      unmatched: t('channelDsBotProjectUnmatched'),
+                      none: t('channelDsBotProjectNoDirectory'),
+                    }[room.projectStatus]
+                    return (
+                      <li key={room.chatId} className="flex flex-col gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex min-w-0 flex-col gap-0.5">
+                            <span className="truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{room.name}</span>
+                            <span className="truncate font-mono text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">{middleEllipsis(room.chatId, { head: 16, tail: 8 })}</span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {!room.joined && <Tag tone="quiet">{t('channelDsBotGroupUnavailable')}</Tag>}
+                            <Tag tone={room.enabled ? statusTone[room.projectStatus] : 'quiet'}>
+                              {room.enabled ? statusText : t('channelDsBotGroupDisabled')}
+                            </Tag>
+                            <Switch
+                              checked={room.enabled}
+                              disabled={busy || !room.joined}
+                              label={`${room.name} · ${t('channelChatGroupEnabled')}`}
+                              onChange={enabled => editRoom(room.chatId, { enabled })}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid gap-2.5 border-t border-(--dsw-alias-border-l3) pt-3 @min-[620px]:grid-cols-2">
+                          <div className="flex flex-col gap-1">
+                            <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelDsBotRoomProject')}</span>
+                            <InlineChoiceMenu
+                              label={t('channelDsBotRoomProject')}
+                              value={selected}
+                              placeholder={t('channelDsBotProjectAuto')}
+                              options={options}
+                              disabled={busy || !room.joined}
+                              onChange={defaultProjectId => editRoom(room.chatId, { defaultProjectId })}
+                            />
+                            {room.projectSource === 'override' && selected && (
+                              <span className="text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">{t('channelDsBotProjectManual')}</span>
+                            )}
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelDsBotRoomWorkspace')}</span>
+                            <span title={room.directories[0]} className="truncate text-xs leading-5 text-(--dsw-alias-label-primary)">
+                              {room.directories[0] ?? t('channelDsBotProjectNoDirectory')}
+                            </span>
+                            <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{statusText}</span>
+                          </div>
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </Section>
+
+              <section className="flex flex-col gap-3 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-5">
+                <button
+                  type="button"
+                  aria-expanded={advancedOpen}
+                  onClick={() => setAdvancedOpen(open => !open)}
+                  className="flex cursor-pointer items-center justify-between gap-2 border-0 bg-transparent p-0 text-left text-sm font-medium text-(--dsw-alias-label-primary) outline-none"
                 >
-                  {t('channelDsBotDelete')}
+                  <span>{t('channelDsBotAdvanced')}</span>
+                  <span className="text-xs font-normal text-(--dsw-alias-label-tertiary)">{t(advancedOpen ? 'channelChatHide' : 'channelChatShow')}</span>
+                </button>
+                {advancedOpen && (
+                  <div className="flex flex-col gap-4 border-t border-(--dsw-alias-border-l3) pt-4">
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('channelChatDirectEnabled')}</h4>
+                        <p className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelDsBotDirectHelp')}</p>
+                      </div>
+                      <Switch
+                        checked={draft.directEnabled}
+                        disabled={busy}
+                        label={t('channelChatDirectEnabled')}
+                        onChange={directEnabled => edit({ directEnabled })}
+                      />
+                    </div>
+
+                    <div className="flex flex-col gap-1.5 border-t border-(--dsw-alias-border-l3) pt-4">
+                      <label htmlFor={`${id}-persona`} className="text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">
+                        {t('channelChatPersona')}
+                      </label>
+                      <textarea
+                        id={`${id}-persona`}
+                        rows={3}
+                        maxLength={MAX_CHAT_PERSONA_LENGTH}
+                        disabled={busy}
+                        aria-invalid={!personaValid}
+                        aria-describedby={`${id}-persona-help`}
+                        placeholder={t('channelChatPersonaPlaceholder')}
+                        value={draft.chatPersona}
+                        onChange={event => edit({ chatPersona: event.target.value })}
+                        className="min-h-[68px] w-full resize-y rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 py-2 font-[inherit] text-xs leading-5 text-(--dsw-alias-label-primary) outline-none transition-colors placeholder:text-(--dsw-alias-label-dimmed) focus:border-(--dsw-alias-state-business-primary) aria-[invalid=true]:border-(--dsw-alias-state-error-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)"
+                      />
+                      <p id={`${id}-persona-help`} className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">
+                        {t('channelChatPersonaHelp')}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-4">
+                      <div>
+                        <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('channelChatDenyUsers')}</h4>
+                        <p id={`${id}-deny-help`} className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelChatDenyUsersHelp')}</p>
+                      </div>
+                      <ChatUserList
+                        id={`${id}-deny-users`}
+                        value={draft.denyUsers}
+                        disabled={busy}
+                        describedBy={`${id}-deny-help`}
+                        members={knownMembers}
+                        pickMode="member_id"
+                        onChange={denyUsers => edit({ denyUsers })}
+                      />
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-5 py-3.5">
+                {notice && <p role="status" className="m-0 mr-auto text-xs leading-5 text-(--dsw-alias-label-secondary)">{notice}</p>}
+                {errorMessage && <p role="alert" className="m-0 mr-auto text-xs leading-5 text-(--dsw-alias-state-error-primary)">{errorMessage}</p>}
+                {!errorMessage && !personaValid && <p role="alert" className="m-0 mr-auto text-xs leading-5 text-(--dsw-alias-state-error-primary)">{t('channelChatPersonaInvalid')}</p>}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy || !dirty}
+                  onClick={() => {
+                    setSaved(null)
+                    setNotice(null)
+                    setErrorMessage(null)
+                  }}
+                >
+                  {t('settingDiscard')}
+                </Button>
+                <Button type="button" size="sm" variant="primary" disabled={!canSave} onClick={saveDraft}>
+                  {t(save.isPending ? 'channelSaving' : 'channelSaveConfiguration')}
                 </Button>
               </div>
-            )}
-          </section>
+            </>
+          )}
+        </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-2 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-5 py-3.5">
-            {notice && <p role="status" className="m-0 mr-auto text-xs leading-5 text-(--dsw-alias-label-secondary)">{notice}</p>}
-            {errorMessage && <p role="alert" className="m-0 mr-auto text-xs leading-5 text-(--dsw-alias-state-error-primary)">{errorMessage}</p>}
-            {!errorMessage && !personaValid && <p role="alert" className="m-0 mr-auto text-xs leading-5 text-(--dsw-alias-state-error-primary)">{t('channelChatPersonaInvalid')}</p>}
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={busy || !dirty}
-              onClick={() => {
-                setSaved(null)
-                setNotice(null)
-                setErrorMessage(null)
-              }}
-            >
-              {t('settingDiscard')}
-            </Button>
-            <Button type="button" size="sm" variant="primary" disabled={!canSave} onClick={saveDraft}>
-              {t(save.isPending ? 'channelSaving' : 'channelSaveConfiguration')}
-            </Button>
-          </div>
-        </>
-      )}
+        <Section title={t('channelDsBotIdentity')} description={t('channelDsBotIdentityHelp')}>
+          <p className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelDsBotAccessHelp')}</p>
+        </Section>
+      </div>
 
       <DeleteConfirmation
         open={confirmingDelete}

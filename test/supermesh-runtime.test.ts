@@ -111,7 +111,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['workerDispatchFailure', 'a dispatch that cannot create a worktree fails loudly, archives its orphaned session, and recovers on redispatch'],
     ['worktreeTransientLockRetry', 'a transient ref lock cleans up stale lock and worktree leftovers and succeeds on retry with the original branch'],
     ['worktreeSerializeAndFailureDetails', 'concurrent worktree creations serialize per repository and exhausted lock retries preserve full argv and stderr'],
-    ['workerHumanContaminatedSession', 'a worker session touched by human prompts or cancellation is never hijacked on redispatch and rotates to a fresh worker session'],
+    ['workerHumanContaminatedSession', 'a worker session touched by human prompts keeps its identity and report/ask ability across restart and repeated recovery, and explicit cancellation still ends it'],
     ['workerRotationReusesWorktree', 'a rotated worker reuses its existing checkout and switches its branch instead of stacking another worktree'],
     ['workerCompletionReclaims', 'a finished ticket reclaims its worker sessions and managed worktrees, while an open ticket keeps them'],
     ['workerInjectedContextStaysDedicated', 'injected user-role context without an rpc id does not mark a clean worker session as human-used'],

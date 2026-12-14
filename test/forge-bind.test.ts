@@ -10,9 +10,10 @@ const url = 'https://github.com/omdsh-dev/dsh-supermesh/pull/4242'
 const at = '2026-12-03T00:00:00.000Z'
 
 async function cleanup(): Promise<void> {
+  const linked = [...await db.ticketThread.listByTicket(ticketId), ...await db.ticketThread.listByTicket(ownerId)]
   await db.deleteFrom('ticket_thread').where('ticketId', '=', ticketId).execute()
   await db.deleteFrom('ticket_thread').where('ticketId', '=', ownerId).execute()
-  await db.deleteFrom('thread').where('id', '=', threadId).execute()
+  await db.deleteFrom('thread').where('id', 'in', [...new Set([threadId, ...linked.map(row => row.threadId)])]).execute()
   await db.deleteFrom('ticket').where('id', 'in', [ticketId, ownerId]).execute()
   await db.deleteFrom('project').where('id', '=', projectId).execute()
 }
@@ -20,6 +21,7 @@ async function cleanup(): Promise<void> {
 beforeEach(async () => {
   await cleanup()
   await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
+  await db.insertInto('channel').values({ id: 'gitlab', name: 'GitLab', enabled: 1, host: null, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
   await db.insertInto('project').values({ id: projectId, name: projectId, workspaceId: 'w-forge-bind', directory: '/repo/forge-bind', remoteUrl: 'https://github.com/omdsh-dev/dsh-supermesh', enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
   await db.insertInto('ticket').values({ id: ticketId, projectId, channelId: 'github', title: 'report 兜底挂票', description: null, status: 'running', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null }).execute()
 })
@@ -32,6 +34,26 @@ describe('report 带上的变更请求地址', () => {
     expect((await db.ticket.findById(ticketId))?.prUrl).toBe(url)
     expect((await db.ticketThread.listByTicket(ticketId)).map(link => link.threadId)).toEqual([threadId])
     expect((await db.thread.findById(threadId))?.url).toBe(url)
+  })
+
+  it('dS Bot 来源的票也能挂项目仓库的 GitHub PR', async () => {
+    await db.updateTable('ticket').set({ channelId: 'ds-bot' }).where('id', '=', ticketId).execute()
+    expect(await forge.bind(ticketId, url)).toEqual({ ok: true })
+    expect((await db.ticket.findById(ticketId))?.prUrl).toBe(url)
+    expect((await db.ticketThread.listByTicket(ticketId)).map(link => link.threadId)).toEqual([threadId])
+  })
+
+  it('dS Bot 来源的票也能挂项目仓库的 GitLab MR', async () => {
+    const { gitlab } = await import('@/channel/gitlab/channel')
+    const site = await gitlab.site()
+    const mrUrl = `${site}/omdsh-dev/dsh-supermesh/-/merge_requests/4242`
+    await db.updateTable('project').set({ remoteUrl: `${site}/omdsh-dev/dsh-supermesh.git` }).where('id', '=', projectId).execute()
+    await db.updateTable('ticket').set({ channelId: 'ds-bot' }).where('id', '=', ticketId).execute()
+    expect(await forge.bind(ticketId, mrUrl)).toEqual({ ok: true })
+    const links = await db.ticketThread.listByTicket(ticketId)
+    expect(links).toHaveLength(1)
+    expect(await db.thread.findById(links[0]!.threadId)).toMatchObject({ channelId: 'gitlab', kind: 'pull', projectId })
+    expect((await db.ticket.findById(ticketId))?.prUrl).toBe(mrUrl)
   })
 
   it('拒绝别的仓库的 PR，票保持未绑定', async () => {

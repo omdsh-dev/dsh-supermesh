@@ -237,12 +237,7 @@ export const worker = defineService({
         // 复用判据必须与 activate 一致：归档后的会话仍有 history，但 resolve 返回 null，
         // 复用它只会在激活时 unknown_session，票就永远卡在 queued。
         const existing = await session.resolve(worker.id).then(Boolean).catch(() => false)
-        if (existing) {
-          // 已有会话被人当普通会话使用过时，保留原会话不动，改建全新 worker 记录与会话。
-          if (!(await session.isDedicatedWorker(worker.id)))
-            throw new Error('worker_session_contaminated')
-        }
-        else {
+        if (!existing) {
           if (session.isArchived(worker.id))
             throw new Error('session_identity_conflict')
           await session.create('worker', { sessionId: worker.id, ticketId: ticket.id, projectId: project.id, directory: directory ?? project.directory })
@@ -295,9 +290,9 @@ export const worker = defineService({
       catch (error) {
         const reason = error instanceof Error ? error.message : String(error)
         const now = new Date().toISOString()
-        // 会话相关的失败（已归档 / id 被占 / 已有人工交互）只有换新 worker 记录才能恢复：
-        // 老 id 的会话归档后既激活不了、也建不了同 id；被人用过的会话必须原样保留，绝不灌入派工指令。
-        if (reason === 'unknown_session' || reason === 'session_identity_conflict' || reason === 'worker_session_contaminated') {
+        // 会话相关的失败（已归档 / id 被占）只有换新 worker 记录才能恢复：
+        // 老 id 的会话归档后既激活不了、也建不了同 id。
+        if (reason === 'unknown_session' || reason === 'session_identity_conflict') {
           await db.worker.end(worker.id, 'stopped', now)
           const replacement = await db.worker.queue(ticket.id, ticket.projectId, worker.branch ?? undefined, true).catch(() => undefined)
           if (replacement && !rotated.has(ticket.id)) {
@@ -406,11 +401,6 @@ export const worker = defineService({
           await worktree.verify(project.directory, worker.worktree, worker.branch)
         if (!(await session.resolve(worker.id))) {
           await db.worker.requeue(worker.id)
-          continue
-        }
-        if (!(await session.isDedicatedWorker(worker.id))) {
-          await db.worker.end(worker.id, 'stopped', new Date().toISOString())
-          await db.worker.queue(ticket.id, ticket.projectId, worker.branch ?? undefined, true).catch(() => undefined)
           continue
         }
         // 会话里还没有派工记录：上次在投递前就中断了。退回 queued 让派工补发完整指令，
