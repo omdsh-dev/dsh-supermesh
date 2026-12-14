@@ -220,9 +220,10 @@ try {
       await until(() => events.some(e => e.id === sid && e.type === 'turn/end'))
     await agent.whenIdle()
     assert.equal(rt.botOf(id).name, custom ? '我的助手' : fresh ? 'Mesh' : 'Mesh Atlas')
-    assert.equal(rt.botOf(id).role, fresh || ptc ? '项目交付' : 'Supermesh 任务协调')
-    assert.match(rt.botOf(id).instructions, /Supermesh/)
-    if (!fresh)
+    assert.equal(rt.botOf(id).role, fresh || ptc ? 'Engineering delivery' : 'Supermesh 任务协调')
+    if (fresh)
+      assert.equal(rt.botOf(id).instructions, '管理所有工作区的工程任务，协调跨项目开发与交付。持续跟进 GitHub / GitLab 上的 Issue、PR、MR 和 CI，分派开发任务、追踪进度、处理阻塞，直到交付完成。')
+    else
       assert.equal(rt.botOf(id).instructions, '自定义 Supermesh 描述')
     assert.equal((await create()).appId, id)
     if (!fresh) {

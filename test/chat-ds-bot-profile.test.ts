@@ -7,15 +7,20 @@ const previousProfile = {
 }
 
 describe('mesh 专属机器人资料', () => {
-  it('项目交付资料说明接手工程事项和跟进 PR、CI 的职责', () => {
-    expect(meshProfile.role).toBe('项目交付')
-    expect(meshProfile.instructions).toMatch(/接手.*工程事项.*跟进.*PR.*CI/)
-    expect(meshProfile.instructions).toContain('Supermesh')
+  it('默认资料说明跨工作区交付范围，不展示底层产品名', () => {
+    expect(meshProfile.role).toBe('Engineering delivery')
+    expect(meshProfile.instructions).toContain('管理所有工作区的工程任务，协调跨项目开发与交付。')
+    expect(meshProfile.instructions).toContain('GitHub / GitLab 上的 Issue、PR、MR 和 CI')
+    expect(meshProfile.instructions).not.toContain('Supermesh')
   })
 
   it('空资料和上一版默认资料只更新一次', () => {
     expect(meshProfilePatch({ role: '', instructions: '  ' })).toEqual(meshProfile)
     expect(meshProfilePatch(previousProfile)).toEqual(meshProfile)
+    expect(meshProfilePatch({
+      role: '项目交付',
+      instructions: '我通过 Supermesh 接手工程事项，协调问题排查和代码修改。我会跟进 GitHub PR、GitLab MR 和 CI 结果，在原对话中汇报进度。',
+    })).toEqual(meshProfile)
     expect(meshProfilePatch(meshProfile)).toBeUndefined()
   })
 
