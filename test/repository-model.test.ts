@@ -4,7 +4,11 @@ import { NodeSqliteDialect } from '@fileshed/kysely-node-sqlite'
 import { Kysely } from 'kysely'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { migrations } from '@/database/migrations'
+import { Inbox } from '@/database/models/inbox'
 import { Project } from '@/database/models/project'
+import { Thread } from '@/database/models/thread'
+import { TicketThread } from '@/database/models/ticket-thread'
+import { Trigger } from '@/database/models/trigger'
 
 const now = '2026-11-17T00:00:00.000Z'
 let connection: Kysely<DB>
@@ -65,6 +69,76 @@ describe('workspace synchronization persistence', () => {
     expect(await project.listAll()).toHaveLength(2)
     await project.disableUnavailable([], now)
     expect((await project.listAll()).map(row => row.enabled)).toEqual([0, 0])
+  })
+})
+
+describe('工作区迁移后的渠道归属', () => {
+  const available = ['workspace-new']
+  const repo = 'https://github.com/org/repo_name'
+
+  beforeEach(async () => {
+    await connection.insertInto('channel').values(['github', 'gitlab'].map(id => ({ id, name: id, enabled: 1, host: null, createdAt: now }))).onConflict(oc => oc.column('id').doNothing()).execute()
+    await project.upsertWorkspace(workspace('old', 'git@github.com:Org/Repo_Name.git'), now)
+    await project.upsertWorkspace(workspace('new', repo), now)
+    await project.disableUnavailable(available, now)
+  })
+
+  async function record(id: string, refId = `org/repo_name:${id}`, channelId = 'github') {
+    return new Thread(connection).record({ id, channelId, projectId: 'old', refId, kind: 'issue', title: id, triage: 'claimed', triagedAt: now, createdAt: now, updatedAt: now })
+  }
+
+  it('启动同步原地转交未读触发，保留分诊与历史，重复同步和评论重放不重复投递', async () => {
+    const thread = await record('1')
+    const inbox = new Inbox(connection)
+    const enqueue = async (triggerId: string, projectId: string) => {
+      await new Trigger(connection).ingest({ id: triggerId, channelId: 'github', threadId: thread.id, kind: 'comment', text: '跟进', mentioned: 1, at: now })
+      return inbox.enqueue({ id: `${triggerId}:inbox:${projectId}`, type: 'manager', projectId, origin: 'channel', kind: 'trigger', threadId: thread.id, triggerId, message: '跟进' })
+    }
+    const pending = await enqueue('pending', 'old')
+    const done = await enqueue('done', 'old')
+    const read = await enqueue('read', 'old')
+    await inbox.markDone(done.id, now)
+    await inbox.markRead([read.id], now)
+    await project.rebindMovedThreads(available)
+    await project.rebindMovedThreads(available)
+    expect(await new Thread(connection).findById(thread.id)).toEqual({ ...thread, projectId: 'new' })
+    expect(await inbox.listPending('manager', 'new')).toEqual([{ ...pending, projectId: 'new' }])
+    expect(await enqueue('pending', 'new')).toEqual({ ...pending, projectId: 'new' })
+    expect(await enqueue('done', 'new')).toMatchObject({ id: done.id, status: 'done', projectId: 'old' })
+    expect(await inbox.findById(read.id)).toMatchObject({ projectId: 'old', readAt: now })
+    expect(await inbox.listRecent()).toHaveLength(3)
+  })
+
+  it('不抢占仍可用但手动停用的项目，不猜测多个候选，不转移其他仓库或工单订阅', async () => {
+    const thread = await record('1')
+    const foreign = await record('2', 'org/repoXname:2')
+    const subscribed = await record('3')
+    await connection.insertInto('ticket').values({ id: 'ticket', projectId: 'old', channelId: 'github', title: '已分派', status: 'running', createdAt: now, updatedAt: now }).execute()
+    await new TicketThread(connection).link('ticket', subscribed.id, now)
+    const threads = new Thread(connection)
+    await project.rebindMovedThreads([...available, 'workspace-old'])
+    expect(await threads.findById(thread.id)).toEqual(thread)
+    await project.upsertWorkspace(workspace('second', repo), now)
+    await project.rebindMovedThreads([...available, 'workspace-second'])
+    expect(await threads.findById(thread.id)).toEqual(thread)
+    await project.disableUnavailable(available, now)
+    await project.rebindMovedThreads(available)
+    expect(await threads.findById(thread.id)).toMatchObject({ projectId: 'new' })
+    expect(await threads.findById(foreign.id)).toEqual(foreign)
+    expect(await threads.findById(subscribed.id)).toEqual(subscribed)
+  })
+
+  it('自建 GitLab 按完整站点和仓库路径匹配', async () => {
+    const site = 'https://forge.example:8443'
+    const remote = `${site}/group/sub/repo`
+    await project.setRemoteUrl('old', remote, now)
+    await project.setRemoteUrl('new', remote, now)
+    const thread = await record('1', `${remote}:issue:1`, 'gitlab')
+    const foreign = await record('2', 'https://elsewhere.example/group/sub/repo:issue:2', 'gitlab')
+    await project.rebindMovedThreads(available, site)
+    const threads = new Thread(connection)
+    expect(await threads.findById(thread.id)).toMatchObject({ projectId: 'new' })
+    expect(await threads.findById(foreign.id)).toEqual(foreign)
   })
 })
 

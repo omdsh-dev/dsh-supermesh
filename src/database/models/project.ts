@@ -1,6 +1,8 @@
 import type { Kysely, Selectable } from 'kysely'
 import type { DB } from '@/database/types'
 import { Model } from 'kysely-model'
+import { storedRole } from '@/database/inbox-roles'
+import { parseRepositoryRemote } from '@/utils/repository'
 
 export class Project extends Model<DB, 'project'> {
   constructor(db: Kysely<DB>) {
@@ -62,6 +64,37 @@ export class Project extends Model<DB, 'project'> {
     if (workspaceIds.length)
       query = query.where('workspaceId', 'not in', workspaceIds)
     await query.execute()
+  }
+
+  async rebindMovedThreads(workspaceIds: readonly string[], gitlabHost?: string): Promise<void> {
+    const available = new Set(workspaceIds)
+    await this.db.transaction().execute(async (trx) => {
+      const groups = new Map<string, { channel: 'github' | 'gitlab', owners: string[], displaced: string[] }>()
+      for (const row of await new Project(trx).listAll()) {
+        if (!row.remoteUrl)
+          continue
+        let remote
+        try {
+          remote = parseRepositoryRemote(row.remoteUrl, gitlabHost)
+        }
+        catch { continue }
+        const scope = remote.platform === 'github' ? `${remote.owner}/${remote.name}`.toLowerCase() : remote.webUrl
+        const group = groups.get(scope) ?? { channel: remote.platform, owners: [], displaced: [] }
+        if (row.enabled && available.has(row.workspaceId))
+          group.owners.push(row.id)
+        else if (!row.enabled && !available.has(row.workspaceId))
+          group.displaced.push(row.id)
+        groups.set(scope, group)
+      }
+      for (const [scope, { channel, owners, displaced }] of groups) {
+        if (owners.length !== 1 || !displaced.length)
+          continue
+        const projectId = owners[0]!
+        const threads = trx.selectFrom('thread').select('thread.id').where('channelId', '=', channel).where('kind', 'in', ['issue', 'pull']).where('projectId', 'in', displaced).where(eb => eb(eb.fn<number>('instr', ['refId', eb.val(`${scope}:`)]), '=', 1)).where(eb => eb.not(eb.exists(eb.selectFrom('ticket_thread').select('threadId').whereRef('threadId', '=', 'thread.id'))))
+        await trx.updateTable('inbox').set({ projectId }).where('threadId', 'in', threads).where('projectId', 'in', displaced).where('type', 'in', [storedRole.manager, storedRole.orchestrator]).where('origin', '=', 'channel').where('kind', '=', 'trigger').where('ticketId', 'is', null).where('status', '=', 'pending').where('readAt', 'is', null).execute()
+        await trx.updateTable('thread').set({ projectId }).where('id', 'in', threads).execute()
+      }
+    })
   }
 
   /**

@@ -155,6 +155,7 @@ async function synchronize(): Promise<Selectable<DB['project']>[]> {
   }
   await db.project.disableUnavailable(available, now)
   await db.project.keepSingleEnabledPerRemote(previouslyEnabled, now)
+  await db.project.rebindMovedThreads(available, gitlabHost)
   return db.project.listAll()
 }
 

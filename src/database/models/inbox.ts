@@ -201,6 +201,12 @@ export class Inbox extends Model<DB, 'inbox'> {
         const existing = await model.findById(value.id)
         if (existing)
           return existing
+        // 迁移保留原邮件 ID；重读评论时不能因收件项目换了 ID 再派一次。
+        if (value.origin === 'channel' && value.type === 'manager' && value.kind === 'trigger' && !value.ticketId && value.triggerId) {
+          const prior = await trx.selectFrom('inbox').selectAll().where('triggerId', '=', value.triggerId).where('ticketId', 'is', null).where('origin', '=', 'channel').where('type', '=', storedRole.manager).where('kind', '=', 'trigger').executeTakeFirst()
+          if (prior)
+            return inboxRow(prior)
+        }
       }
       const id = value.id ?? randomUUID()
       await model.create({
