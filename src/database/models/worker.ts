@@ -2,6 +2,7 @@ import type { Kysely, Selectable } from 'kysely'
 import type { DB, ReportState, WorkerEndReason } from '@/database/types'
 import { randomUUID } from 'node:crypto'
 import { Model } from 'kysely-model'
+import { Inbox } from '@/database/models/inbox'
 import { Ticket } from '@/database/models/ticket'
 import { PROJECT_CHECKOUT } from '@/utils/branch'
 
@@ -315,6 +316,18 @@ export class Worker extends Model<DB, 'worker'> {
         throw new Error('工单已结束或不存在')
       const now = new Date().toISOString()
       await new Worker(trx).setReport(id, reportState, report, now)
+      if (reportState === 'progress' && worker.status === 'running') {
+        await new Inbox(trx).enqueue({
+          type: 'manager',
+          projectId: ticket.projectId,
+          origin: 'worker',
+          kind: 'notice',
+          ticketId: ticket.id,
+          workerId: id,
+          title: `${ticket.id} 执行中：${report.split('\n', 1)[0]}`,
+          message: ticket.prUrl && !report.includes(ticket.prUrl) ? `${report}\n${ticket.prUrl}` : report,
+        })
+      }
       if (reportState === 'ready')
         await new Ticket(trx).endOnReport(ticket.id, now)
     })

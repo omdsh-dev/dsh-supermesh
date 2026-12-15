@@ -2009,6 +2009,72 @@ const cases = {
     assert.equal(suppressed.failed, false, `a delivered reply must still hold the trigger: ${suppressed.text}`)
     assert.equal(JSON.parse(suppressed.text).reason, 'another_role_already_replied')
   },
+  async workerProgress() {
+    const { setting } = await import('@/service/setting.ts')
+    const p = await project('progress-project')
+    const manager = await session.activate(await session.create('manager', { projectId: p.id }))
+    const other = await session.create('manager', { projectId: (await project('other-project')).id })
+    await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', false, { commitName: '', commitEmail: '' }, null)
+    const ticketId = 'T-006'
+    const prUrl = 'https://github.com/example/progress-project/pull/1769'
+    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: '执行中汇报', status: 'queued', createdAt: now, updatedAt: now, prUrl, prState: 'open' })
+    const { id } = await db.worker.queue(ticketId, p.id, '')
+    await session.create('worker', { sessionId: id, ticketId, projectId: p.id })
+    await db.worker.start(id, now)
+    await db.ticket.start(ticketId, now, now)
+    const agent = await session.activate(id)
+    let sequence = 0
+    const call = async (target, name, args) => {
+      const outcome = await runtime.ctx.tools.execute({ agent: target, signal: AbortSignal.timeout(15000), calls: [{ type: 'tool-call', id: `progress-${++sequence}`, name, arguments: JSON.stringify(args) }] })
+      const result = outcome.results[0].result
+      assert.equal(result.isError, false, JSON.stringify(result.error))
+      return JSON.parse(result.value)
+    }
+    const notices = () => runtime.proposals.filter(item => item.id === manager.id).flatMap(item => item.messages).filter(message => message.source.kind === 'supermesh-mailbox')
+    const held = runtime.holdPreStep()
+    try {
+      await session.send(id, '执行中汇报', 'queue', `supermesh:worker:${id}:initial`)
+      await held.entered
+      const first = '正在核对改动，等待构建完成'
+      const second = '构建已通过，继续核对截图'
+      await setting.save({ inboxPush: false })
+      assert.deepEqual(await call(agent, 'report', { state: 'progress', summary: first, changeRequest: prUrl }), { recorded: true, state: 'progress' })
+      const pending = await db.inbox.listPending('manager', p.id)
+      assert.equal(pending.length, 1, 'report must reach the manager inbox before the worker ends')
+      assert.equal(pending[0].origin, 'worker')
+      assert.equal(pending[0].workerId, id)
+      assert.equal(pending[0].ticketId, ticketId)
+      assert.ok(pending[0].message.includes(first) && pending[0].message.includes(prUrl))
+      await inbox.deliver()
+      assert.equal(notices().length, 0)
+      await setting.save({ inboxPush: true })
+      await call(agent, 'report', { state: 'progress', summary: second })
+      await inbox.deliver()
+      await waitFor(() => notices().length > 0)
+      await inbox.deliver()
+      assert.equal(notices().length, 1)
+      assert.match(notices()[0].content[0].text, /2个未处理邮件/)
+      assert.ok(!notices()[0].content[0].text.includes(first))
+      const mailbox = await call(manager, 'read_mailbox', {})
+      assert.equal(mailbox.messages.length, 2)
+      assert.ok(mailbox.messages[0].message.includes(first))
+      assert.ok(mailbox.messages[1].message.includes(second))
+      assert.equal((await inbox.peek(other)).pendingCount, 0)
+      assert.equal((await db.inbox.listOutgoing()).length, 0)
+      assert.equal(agent.status, 'running')
+      assert.equal((await db.worker.findById(id)).report, second)
+      assert.equal((await db.ticket.findById(ticketId)).status, 'running')
+      assert.equal(await inbox.complete(manager.id, (await db.inbox.listByTicket(ticketId)).map(row => row.id)), 2)
+    }
+    finally {
+      held.release()
+    }
+    await settle()
+    await waitFor(async () => (await db.inbox.listByTicket(ticketId)).some(row => row.id.startsWith('supermesh:settlement:')))
+    const remaining = await db.inbox.listPending('manager', p.id)
+    assert.equal(remaining.length, 1)
+    assert.ok(remaining[0].id.startsWith(`supermesh:settlement:${id}:`))
+  },
   async workerSettlement() {
     const p = await project('settlement-project')
     await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()

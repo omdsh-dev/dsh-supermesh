@@ -18,3 +18,4 @@
       name: dsh-unified-model
     - id: dsh-taiwind
       name: dsh-taiwind
+      disabled: !!js "ctx[Symbol.for('cordis.entry')].parent.data.some(row => row.id !== 'dsh-taiwind' && row.name === 'dsh-taiwind')"

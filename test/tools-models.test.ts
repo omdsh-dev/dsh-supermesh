@@ -122,13 +122,14 @@ describe('ticket and worker transactions', () => {
     expect(new Set(sessionIds)).toEqual(new Set(workers.map(worker => worker.id)))
   })
 
-  it('worker report records facts without writing the manager inbox', async () => {
+  it('a failure report leaves notification to settlement and a closed ticket rejects progress', async () => {
     const worker = await models.worker.queue(ticketId, 'p1')
     await models.worker.reportProgress(worker.id, 'failed', 'Compiler failed')
     expect(await models.worker.findById(worker.id)).toMatchObject({ reportState: 'failed', report: 'Compiler failed' })
     expect(await models.inbox.listByTicket(ticketId)).toEqual([])
     await models.ticket.finish(ticketId, 'done', now, now)
     await expect(models.worker.reportProgress(worker.id, 'progress', 'Too late')).rejects.toThrow('工单已结束')
+    expect(await models.inbox.listByTicket(ticketId)).toEqual([])
   })
 })
 

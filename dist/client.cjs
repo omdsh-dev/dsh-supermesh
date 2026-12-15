@@ -6088,6 +6088,35 @@ function IssueOpenIcon(props) {
 	} else t2 = $[3];
 	return t2;
 }
+function IssueClosedIcon(props) {
+	const $ = (0, import_dist.c)(4);
+	let t0;
+	let t1;
+	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
+		t0 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M11.28 6.78a.75.75 0 0 0-1.06-1.06L7.25 8.69 5.78 7.22a.75.75 0 0 0-1.06 1.06l2 2a.75.75 0 0 0 1.06 0l3.5-3.5Z" });
+		t1 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M16 8A8 8 0 1 1 0 8a8 8 0 0 1 16 0Zm-1.5 0a6.5 6.5 0 1 0-13 0 6.5 6.5 0 0 0 13 0Z" });
+		$[0] = t0;
+		$[1] = t1;
+	} else {
+		t0 = $[0];
+		t1 = $[1];
+	}
+	let t2;
+	if ($[2] !== props) {
+		t2 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("svg", {
+			width: 16,
+			height: 16,
+			viewBox: "0 0 16 16",
+			fill: "currentColor",
+			"aria-hidden": "true",
+			...props,
+			children: [t0, t1]
+		});
+		$[2] = props;
+		$[3] = t2;
+	} else t2 = $[3];
+	return t2;
+}
 function GitBranchIcon(props) {
 	const $ = (0, import_dist.c)(5);
 	let t0;
@@ -7085,9 +7114,14 @@ const dicts = {
 		ticketBranchPending: "待创建",
 		ticketArrivedAgo: "{count} 小时前",
 		ticketIssues: "关联 Issue",
+		ticketExecutionFailedBadge: "执行失败",
+		ticketExecutionFailedTitle: "最近一次执行失败",
+		ticketExecutionFailedNoReport: "Worker 已回报失败，但没有留下摘要。",
+		ticketExecutionFailedHelp: "工单保持打开，等待项目编排接手、重试或取消；新的执行会接管这条状态。",
 		ticketIssueCount: "共 {total} 条，{open} 条未关闭",
 		ticketIssueOpen: "未关闭",
 		ticketIssueClosed: "已关闭",
+		ticketIssueUnknown: "状态未知",
 		ticketIssuesEmpty: "暂无关联 Issue",
 		ticketIssueToken: "认证模块在并发请求下 Token 校验偶发 401",
 		ticketIssueArchived: "设置页缺少「已归档会话」分区，导致无法删除会话",
@@ -7992,9 +8026,14 @@ const dicts = {
 		ticketBranchPending: "Not created yet",
 		ticketArrivedAgo: "{count}h ago",
 		ticketIssues: "Linked issues",
+		ticketExecutionFailedBadge: "Execution failed",
+		ticketExecutionFailedTitle: "Latest execution failed",
+		ticketExecutionFailedNoReport: "The worker reported failure without a summary.",
+		ticketExecutionFailedHelp: "The ticket stays open for the project manager to retry or cancel; a new execution replaces this status.",
 		ticketIssueCount: "{total} total, {open} open",
 		ticketIssueOpen: "Open",
 		ticketIssueClosed: "Closed",
+		ticketIssueUnknown: "Status unknown",
 		ticketIssuesEmpty: "No linked issues",
 		ticketIssueToken: "Token validation intermittently returns 401 on concurrent requests",
 		ticketIssueArchived: "Missing archived sessions section prevents deleting sessions",
@@ -10958,7 +10997,7 @@ const statusTone = {
 	none: "quiet"
 };
 function DsBotDetail(t0) {
-	const $ = (0, import_dist.c)(112);
+	const $ = (0, import_dist.c)(133);
 	const { channel, loading, loadError } = t0;
 	const { t } = useTranslation();
 	const id = (0, react.useId)();
@@ -10969,7 +11008,6 @@ function DsBotDetail(t0) {
 	const [errorMessage, setErrorMessage] = (0, react.useState)(null);
 	const [confirmingDelete, setConfirmingDelete] = (0, react.useState)(false);
 	const [advancedOpen, setAdvancedOpen] = (0, react.useState)(false);
-	const [dangerOpen, setDangerOpen] = (0, react.useState)(false);
 	const t1 = Boolean(channel?.hasCredential);
 	let t2;
 	if ($[0] !== t1) {
@@ -11039,29 +11077,31 @@ function DsBotDetail(t0) {
 	let t14;
 	let t15;
 	let t16;
+	let t17;
+	let t18;
 	let t9;
-	if ($[14] !== advancedOpen || $[15] !== channel || $[16] !== dangerOpen || $[17] !== errorMessage || $[18] !== go || $[19] !== id || $[20] !== loadError || $[21] !== loading || $[22] !== members.data?.members || $[23] !== notice || $[24] !== projects.data || $[25] !== remove || $[26] !== save || $[27] !== saved || $[28] !== setSettingSection || $[29] !== t) {
+	if ($[14] !== advancedOpen || $[15] !== channel || $[16] !== errorMessage || $[17] !== go || $[18] !== id || $[19] !== loadError || $[20] !== loading || $[21] !== members.data?.members || $[22] !== notice || $[23] !== projects.data || $[24] !== remove || $[25] !== save || $[26] !== saved || $[27] !== setSettingSection || $[28] !== t) {
 		const baseline = draftOf(channel);
 		const draft = saved ?? baseline;
 		const dirty = saved !== null && signature(saved) !== signature(baseline);
 		const busy = save.isPending || remove.isPending;
 		botAccount = channel?.accounts.find(_temp5$7)?.name;
 		const status = channelStatus(channel);
-		let t17;
-		if ($[40] !== members.data?.members) {
-			t17 = members.data?.members ?? [];
-			$[40] = members.data?.members;
-			$[41] = t17;
-		} else t17 = $[41];
-		const knownMembers = t17;
-		let t18;
-		if ($[42] !== knownMembers) {
-			t18 = knownMembers.filter(_temp6$5);
-			$[42] = knownMembers;
-			$[43] = t18;
-		} else t18 = $[43];
-		const botMembers = t18;
-		const projectOptions = (projects.data ?? []).filter(_temp7$5).map(_temp8$3);
+		let t19;
+		if ($[41] !== members.data?.members) {
+			t19 = members.data?.members ?? [];
+			$[41] = members.data?.members;
+			$[42] = t19;
+		} else t19 = $[42];
+		const knownMembers = t19;
+		let t20;
+		if ($[43] !== knownMembers) {
+			t20 = knownMembers.filter(_temp6$5);
+			$[43] = knownMembers;
+			$[44] = t20;
+		} else t20 = $[44];
+		const botMembers = t20;
+		const projectOptions = (projects.data ?? []).filter(_temp7$4).map(_temp8$3);
 		const personaValid = draft.chatPersona.trim().length <= MAX_CHAT_PERSONA_LENGTH;
 		const roomsValid = new Set(draft.rooms.map(_temp9$2)).size === draft.rooms.length;
 		const canSave = dirty && personaValid && roomsValid && !busy;
@@ -11110,38 +11150,38 @@ function DsBotDetail(t0) {
 				onError: () => setErrorMessage(t("channelDsBotSaveFailed"))
 			});
 		};
-		let t19;
-		if ($[44] !== busy || $[45] !== hasCredential || $[46] !== save || $[47] !== t) {
-			t19 = (enabled) => {
+		let t21;
+		if ($[45] !== busy || $[46] !== hasCredential || $[47] !== save || $[48] !== t) {
+			t21 = (enabled) => {
 				if (!hasCredential || busy) return;
 				setNotice(null);
 				setErrorMessage(null);
 				save.mutate({ enabled }, { onError: () => setErrorMessage(t("channelDsBotSaveFailed")) });
 			};
-			$[44] = busy;
-			$[45] = hasCredential;
-			$[46] = save;
-			$[47] = t;
-			$[48] = t19;
-		} else t19 = $[48];
-		const toggleEnabled = t19;
-		let t20;
-		if ($[49] !== save || $[50] !== t) {
-			t20 = (meshBotName) => {
+			$[45] = busy;
+			$[46] = hasCredential;
+			$[47] = save;
+			$[48] = t;
+			$[49] = t21;
+		} else t21 = $[49];
+		const toggleEnabled = t21;
+		let t22;
+		if ($[50] !== save || $[51] !== t) {
+			t22 = (meshBotName) => {
 				save.mutate({
 					createMeshBot: true,
 					meshBotName,
 					enabled: true
 				}, { onError: () => setErrorMessage(t("channelDsBotCreateFailed")) });
 			};
-			$[49] = save;
-			$[50] = t;
-			$[51] = t20;
-		} else t20 = $[51];
-		const createBot = t20;
-		let t21;
-		if ($[52] !== channel || $[53] !== remove || $[54] !== t) {
-			t21 = () => {
+			$[50] = save;
+			$[51] = t;
+			$[52] = t22;
+		} else t22 = $[52];
+		const createBot = t22;
+		let t23;
+		if ($[53] !== channel || $[54] !== remove || $[55] !== t) {
+			t23 = () => {
 				if (!channel?.providerId) return;
 				setErrorMessage(null);
 				remove.mutate(channel.providerId, {
@@ -11154,87 +11194,95 @@ function DsBotDetail(t0) {
 					}
 				});
 			};
-			$[52] = channel;
-			$[53] = remove;
-			$[54] = t;
-			$[55] = t21;
-		} else t21 = $[55];
-		deleteBot = t21;
+			$[53] = channel;
+			$[54] = remove;
+			$[55] = t;
+			$[56] = t23;
+		} else t23 = $[56];
+		deleteBot = t23;
 		const statusLabel = draft.rooms.length === 0 ? t("channelDsBotNoJoinedRooms") : t("channelDsBotRoomCount", { count: draft.rooms.length });
-		if ($[56] !== busy || $[57] !== channel || $[58] !== toggleEnabled) {
-			t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(DetailHeader, {
+		let t24;
+		if ($[57] === Symbol.for("react.memo_cache_sentinel")) {
+			t24 = () => setConfirmingDelete(true);
+			$[57] = t24;
+		} else t24 = $[57];
+		if ($[58] !== busy || $[59] !== channel || $[60] !== toggleEnabled) {
+			t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(DetailHeader, {
 				kind: "ds-bot",
 				channel,
 				busy,
+				onDelete: t24,
 				onToggle: toggleEnabled
 			});
-			$[56] = busy;
-			$[57] = channel;
-			$[58] = toggleEnabled;
-			$[59] = t9;
-		} else t9 = $[59];
-		let t22;
-		if ($[60] !== t) {
-			t22 = t("channelDsBotAvailability");
-			$[60] = t;
-			$[61] = t22;
-		} else t22 = $[61];
-		if ($[62] !== t22) {
-			t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			$[58] = busy;
+			$[59] = channel;
+			$[60] = toggleEnabled;
+			$[61] = t13;
+		} else t13 = $[61];
+		let t25;
+		if ($[62] !== t) {
+			t25 = t("channelDsBotAvailability");
+			$[62] = t;
+			$[63] = t25;
+		} else t25 = $[63];
+		if ($[64] !== t25) {
+			t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 				className: "m-0 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-4 py-3 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-				children: t22
+				children: t25
 			});
-			$[62] = t22;
-			$[63] = t10;
-		} else t10 = $[63];
-		if ($[64] !== loading || $[65] !== t) {
-			t11 = loading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			$[64] = t25;
+			$[65] = t14;
+		} else t14 = $[65];
+		if ($[66] !== loading || $[67] !== t) {
+			t15 = loading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 				role: "status",
 				className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 				children: t("channelLoading")
 			});
-			$[64] = loading;
-			$[65] = t;
-			$[66] = t11;
-		} else t11 = $[66];
-		if ($[67] !== loadError || $[68] !== t) {
-			t12 = loadError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			$[66] = loading;
+			$[67] = t;
+			$[68] = t15;
+		} else t15 = $[68];
+		if ($[69] !== loadError || $[70] !== t) {
+			t16 = loadError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 				role: "alert",
 				className: "m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
 				children: t("channelLoadFailed", { error: loadError.message })
 			});
-			$[67] = loadError;
-			$[68] = t;
-			$[69] = t12;
-		} else t12 = $[69];
-		if ($[70] !== channel || $[71] !== t) {
-			t13 = channel?.connectionError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			$[69] = loadError;
+			$[70] = t;
+			$[71] = t16;
+		} else t16 = $[71];
+		if ($[72] !== channel || $[73] !== t) {
+			t17 = channel?.connectionError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 				role: "alert",
 				className: "m-0 rounded-xl border border-(--dsw-alias-state-error-primary) px-4 py-3 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
 				children: t("channelChatConnectionErrorDetail", { error: channel.connectionError })
 			});
-			$[70] = channel;
-			$[71] = t;
-			$[72] = t13;
-		} else t13 = $[72];
-		if ($[73] !== channel) {
-			t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(AdmissionNotice, { channel });
-			$[73] = channel;
-			$[74] = t14;
-		} else t14 = $[74];
-		let t23;
-		if ($[75] !== t) {
-			t23 = t("channelDsBotTitle");
-			$[75] = t;
-			$[76] = t23;
-		} else t23 = $[76];
-		let t24;
+			$[72] = channel;
+			$[73] = t;
+			$[74] = t17;
+		} else t17 = $[74];
+		if ($[75] !== channel) {
+			t18 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(AdmissionNotice, { channel });
+			$[75] = channel;
+			$[76] = t18;
+		} else t18 = $[76];
+		t12 = "grid min-w-0 items-start gap-4 @min-[780px]:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]";
+		t9 = "flex min-w-0 flex-col gap-4";
+		let t26;
 		if ($[77] !== t) {
-			t24 = t("channelDsBotStatusHelp");
+			t26 = t("channelDsBotTitle");
 			$[77] = t;
-			$[78] = t24;
-		} else t24 = $[78];
-		const t25 = hasCredential && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			$[78] = t26;
+		} else t26 = $[78];
+		let t27;
+		if ($[79] !== t) {
+			t27 = t("channelDsBotStatusHelp");
+			$[79] = t;
+			$[80] = t27;
+		} else t27 = $[80];
+		const t28 = hasCredential && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "flex flex-wrap items-center justify-between gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-3.5 py-2.5",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: "flex min-w-0 flex-col gap-0.5",
@@ -11257,9 +11305,9 @@ function DsBotDetail(t0) {
 				})]
 			})
 		});
-		let t26;
-		if ($[79] !== busy || $[80] !== channel || $[81] !== createBot || $[82] !== hasCredential || $[83] !== loadError || $[84] !== save.error || $[85] !== save.reset) {
-			t26 = !hasCredential && channel && !loadError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(MeshBotCreate, {
+		let t29;
+		if ($[81] !== busy || $[82] !== channel || $[83] !== createBot || $[84] !== hasCredential || $[85] !== loadError || $[86] !== save.error || $[87] !== save.reset) {
+			t29 = !hasCredential && channel && !loadError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(MeshBotCreate, {
 				available: channel.dsBotAvailable === true,
 				recreate: channel.configured,
 				busy,
@@ -11267,43 +11315,43 @@ function DsBotDetail(t0) {
 				onClearError: save.reset,
 				onCreate: createBot
 			});
-			$[79] = busy;
-			$[80] = channel;
-			$[81] = createBot;
-			$[82] = hasCredential;
-			$[83] = loadError;
-			$[84] = save.error;
-			$[85] = save.reset;
-			$[86] = t26;
-		} else t26 = $[86];
-		let t27;
-		if ($[87] !== hasCredential || $[88] !== t) {
-			t27 = hasCredential && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			$[81] = busy;
+			$[82] = channel;
+			$[83] = createBot;
+			$[84] = hasCredential;
+			$[85] = loadError;
+			$[86] = save.error;
+			$[87] = save.reset;
+			$[88] = t29;
+		} else t29 = $[88];
+		let t30;
+		if ($[89] !== hasCredential || $[90] !== t) {
+			t30 = hasCredential && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 				className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 				children: t("channelDsBotConnectedHelp")
 			});
-			$[87] = hasCredential;
-			$[88] = t;
-			$[89] = t27;
-		} else t27 = $[89];
-		if ($[90] !== t23 || $[91] !== t24 || $[92] !== t25 || $[93] !== t26 || $[94] !== t27) {
-			t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Section$1, {
-				title: t23,
-				description: t24,
+			$[89] = hasCredential;
+			$[90] = t;
+			$[91] = t30;
+		} else t30 = $[91];
+		if ($[92] !== t26 || $[93] !== t27 || $[94] !== t28 || $[95] !== t29 || $[96] !== t30) {
+			t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Section$1, {
+				title: t26,
+				description: t27,
 				children: [
-					t25,
-					t26,
-					t27
+					t28,
+					t29,
+					t30
 				]
 			});
-			$[90] = t23;
-			$[91] = t24;
-			$[92] = t25;
-			$[93] = t26;
-			$[94] = t27;
-			$[95] = t15;
-		} else t15 = $[95];
-		t16 = hasCredential && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+			$[92] = t26;
+			$[93] = t27;
+			$[94] = t28;
+			$[95] = t29;
+			$[96] = t30;
+			$[97] = t10;
+		} else t10 = $[97];
+		t11 = hasCredential && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Section$1, {
 				title: t("channelDsBotCollaborationTitle"),
 				description: t("channelDsBotCollaborationHelp"),
@@ -11553,32 +11601,6 @@ function DsBotDetail(t0) {
 					]
 				})]
 			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-				className: "flex flex-col gap-3 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-5",
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
-					type: "button",
-					"aria-expanded": dangerOpen,
-					onClick: () => setDangerOpen(_temp12),
-					className: "flex cursor-pointer items-center justify-between gap-2 border-0 bg-transparent p-0 text-left text-sm font-medium text-(--dsw-alias-label-primary) outline-none",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("channelDsBotDanger") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						className: "text-xs font-normal text-(--dsw-alias-label-tertiary)",
-						children: t(dangerOpen ? "channelChatHide" : "channelChatShow")
-					})]
-				}), dangerOpen && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: "flex flex-wrap items-center justify-between gap-3 border-t border-(--dsw-alias-border-l3) pt-4",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-						className: "m-0 min-w-0 flex-1 basis-64 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-						children: t("channelDsBotDeleteDescription")
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-						size: "sm",
-						variant: "outline",
-						className: "[--dsh-button-outline-color:var(--dsw-alias-state-error-primary)] text-(--dsw-alias-state-error-primary)!",
-						disabled: busy || !channel?.dsBotAvailable || !channel.providerId,
-						onClick: () => setConfirmingDelete(true),
-						children: t("channelDsBotDelete")
-					})]
-				})]
-			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: "flex flex-wrap items-center justify-end gap-2 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-5 py-3.5",
 				children: [
@@ -11622,91 +11644,150 @@ function DsBotDetail(t0) {
 		] });
 		$[14] = advancedOpen;
 		$[15] = channel;
-		$[16] = dangerOpen;
-		$[17] = errorMessage;
-		$[18] = go;
-		$[19] = id;
-		$[20] = loadError;
-		$[21] = loading;
-		$[22] = members.data?.members;
-		$[23] = notice;
-		$[24] = projects.data;
-		$[25] = remove;
-		$[26] = save;
-		$[27] = saved;
-		$[28] = setSettingSection;
-		$[29] = t;
-		$[30] = botAccount;
-		$[31] = deleteBot;
-		$[32] = t10;
-		$[33] = t11;
-		$[34] = t12;
-		$[35] = t13;
-		$[36] = t14;
-		$[37] = t15;
-		$[38] = t16;
-		$[39] = t9;
+		$[16] = errorMessage;
+		$[17] = go;
+		$[18] = id;
+		$[19] = loadError;
+		$[20] = loading;
+		$[21] = members.data?.members;
+		$[22] = notice;
+		$[23] = projects.data;
+		$[24] = remove;
+		$[25] = save;
+		$[26] = saved;
+		$[27] = setSettingSection;
+		$[28] = t;
+		$[29] = botAccount;
+		$[30] = deleteBot;
+		$[31] = t10;
+		$[32] = t11;
+		$[33] = t12;
+		$[34] = t13;
+		$[35] = t14;
+		$[36] = t15;
+		$[37] = t16;
+		$[38] = t17;
+		$[39] = t18;
+		$[40] = t9;
 	} else {
-		botAccount = $[30];
-		deleteBot = $[31];
-		t10 = $[32];
-		t11 = $[33];
-		t12 = $[34];
-		t13 = $[35];
-		t14 = $[36];
-		t15 = $[37];
-		t16 = $[38];
-		t9 = $[39];
+		botAccount = $[29];
+		deleteBot = $[30];
+		t10 = $[31];
+		t11 = $[32];
+		t12 = $[33];
+		t13 = $[34];
+		t14 = $[35];
+		t15 = $[36];
+		t16 = $[37];
+		t17 = $[38];
+		t18 = $[39];
+		t9 = $[40];
 	}
-	const t17 = botAccount || channel?.providerId;
-	let t18;
-	if ($[96] === Symbol.for("react.memo_cache_sentinel")) {
-		t18 = () => setConfirmingDelete(false);
-		$[96] = t18;
-	} else t18 = $[96];
 	let t19;
-	if ($[97] !== confirmingDelete || $[98] !== deleteBot || $[99] !== remove.isPending || $[100] !== t17) {
-		t19 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(DeleteConfirmation, {
-			open: confirmingDelete,
-			deleting: remove.isPending,
-			botName: t17,
-			onClose: t18,
-			onConfirm: deleteBot
+	if ($[98] !== t10 || $[99] !== t11 || $[100] !== t9) {
+		t19 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: t9,
+			children: [t10, t11]
 		});
-		$[97] = confirmingDelete;
-		$[98] = deleteBot;
-		$[99] = remove.isPending;
-		$[100] = t17;
+		$[98] = t10;
+		$[99] = t11;
+		$[100] = t9;
 		$[101] = t19;
 	} else t19 = $[101];
 	let t20;
-	if ($[102] !== t10 || $[103] !== t11 || $[104] !== t12 || $[105] !== t13 || $[106] !== t14 || $[107] !== t15 || $[108] !== t16 || $[109] !== t19 || $[110] !== t9) {
-		t20 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-			t9,
-			t10,
-			t11,
-			t12,
+	if ($[102] !== t) {
+		t20 = t("channelDsBotIdentity");
+		$[102] = t;
+		$[103] = t20;
+	} else t20 = $[103];
+	let t21;
+	if ($[104] !== t) {
+		t21 = t("channelDsBotIdentityHelp");
+		$[104] = t;
+		$[105] = t21;
+	} else t21 = $[105];
+	let t22;
+	if ($[106] !== t) {
+		t22 = t("channelDsBotAccessHelp");
+		$[106] = t;
+		$[107] = t22;
+	} else t22 = $[107];
+	let t23;
+	if ($[108] !== t22) {
+		t23 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			children: t22
+		});
+		$[108] = t22;
+		$[109] = t23;
+	} else t23 = $[109];
+	let t24;
+	if ($[110] !== t20 || $[111] !== t21 || $[112] !== t23) {
+		t24 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section$1, {
+			title: t20,
+			description: t21,
+			children: t23
+		});
+		$[110] = t20;
+		$[111] = t21;
+		$[112] = t23;
+		$[113] = t24;
+	} else t24 = $[113];
+	let t25;
+	if ($[114] !== t12 || $[115] !== t19 || $[116] !== t24) {
+		t25 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: t12,
+			children: [t19, t24]
+		});
+		$[114] = t12;
+		$[115] = t19;
+		$[116] = t24;
+		$[117] = t25;
+	} else t25 = $[117];
+	const t26 = botAccount || channel?.providerId;
+	let t27;
+	if ($[118] === Symbol.for("react.memo_cache_sentinel")) {
+		t27 = () => setConfirmingDelete(false);
+		$[118] = t27;
+	} else t27 = $[118];
+	let t28;
+	if ($[119] !== confirmingDelete || $[120] !== deleteBot || $[121] !== remove.isPending || $[122] !== t26) {
+		t28 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(DeleteConfirmation, {
+			open: confirmingDelete,
+			deleting: remove.isPending,
+			botName: t26,
+			onClose: t27,
+			onConfirm: deleteBot
+		});
+		$[119] = confirmingDelete;
+		$[120] = deleteBot;
+		$[121] = remove.isPending;
+		$[122] = t26;
+		$[123] = t28;
+	} else t28 = $[123];
+	let t29;
+	if ($[124] !== t13 || $[125] !== t14 || $[126] !== t15 || $[127] !== t16 || $[128] !== t17 || $[129] !== t18 || $[130] !== t25 || $[131] !== t28) {
+		t29 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 			t13,
 			t14,
 			t15,
 			t16,
-			t19
+			t17,
+			t18,
+			t25,
+			t28
 		] });
-		$[102] = t10;
-		$[103] = t11;
-		$[104] = t12;
-		$[105] = t13;
-		$[106] = t14;
-		$[107] = t15;
-		$[108] = t16;
-		$[109] = t19;
-		$[110] = t9;
-		$[111] = t20;
-	} else t20 = $[111];
-	return t20;
-}
-function _temp12(open_0) {
-	return !open_0;
+		$[124] = t13;
+		$[125] = t14;
+		$[126] = t15;
+		$[127] = t16;
+		$[128] = t17;
+		$[129] = t18;
+		$[130] = t25;
+		$[131] = t28;
+		$[132] = t29;
+	} else t29 = $[132];
+	return t29;
 }
 function _temp11(open) {
 	return !open;
@@ -11734,7 +11815,7 @@ function _temp8$3(project_0) {
 		label: project_0.name
 	};
 }
-function _temp7$5(project) {
+function _temp7$4(project) {
 	return project.available !== false;
 }
 function _temp6$5(member) {
@@ -12363,7 +12444,7 @@ function ChatDetailForm(t0) {
 					hourlyBudget: effectiveForm.observer.hourlyBudget,
 					criteria: {
 						instructions: effectiveForm.observer.criteria.instructions.trim(),
-						focusTopics: effectiveForm.observer.criteria.focusTopics.map(_temp7$4).filter(Boolean),
+						focusTopics: effectiveForm.observer.criteria.focusTopics.map(_temp7$3).filter(Boolean),
 						ignoreTopics: effectiveForm.observer.criteria.ignoreTopics.map(_temp8$2).filter(Boolean)
 					}
 				}
@@ -13835,7 +13916,7 @@ function _temp9$1(account) {
 function _temp8$2(item_2) {
 	return item_2.trim();
 }
-function _temp7$4(item_1) {
+function _temp7$3(item_1) {
 	return item_1.trim();
 }
 function _temp6$4(item_0) {
@@ -15152,7 +15233,7 @@ function WechatDetail() {
 			size: "sm",
 			variant: "outline",
 			disabled: busy,
-			onClick: () => setShowRelogin(_temp7$3),
+			onClick: () => setShowRelogin(_temp7$2),
 			children: t(showRelogin ? "channelChatHideCredentials" : "channelWechatQrRelogin")
 		})]
 	});
@@ -15315,7 +15396,7 @@ function WechatDetail() {
 		t31
 	] });
 }
-function _temp7$3(open) {
+function _temp7$2(open) {
 	return !open;
 }
 function _temp6$3(account) {
@@ -71768,6 +71849,16 @@ const TICKET_STATUS_OPTIONS = [
 		label: "ticketStatusCancelled"
 	}
 ];
+function latestExecution(executions) {
+	return [...executions].sort((left, right) => left.createdAt.localeCompare(right.createdAt)).at(-1);
+}
+function executionFailure(execution) {
+	if (!execution || execution.reportState !== "failed" && execution.endedReason !== "failed") return null;
+	return {
+		report: execution.report?.trim() ?? "",
+		at: execution.reportAt ?? execution.endedAt ?? null
+	};
+}
 function formatTicketTriggerSource(task, t) {
 	const prUrl = task.prUrl && /^https?:\/\//i.test(task.prUrl) ? task.prUrl : null;
 	const prNumber = prUrl?.match(/\/(?:pull|merge_requests)\/(\d+)(?:[/?#]|$)/)?.[1];
@@ -75633,6 +75724,150 @@ function Section(t0) {
 	} else t3 = $[6];
 	return t3;
 }
+// src/client/pages/trigger/model.ts
+const KINDS = {
+	comment: "triggerKindComment",
+	open: "triggerKindOpen",
+	close: "triggerKindClose",
+	ci: "triggerKindCi",
+	push: "triggerKindPush"
+};
+const STATUSES = {
+	"pending": {
+		label: "triggerPending",
+		tone: "info"
+	},
+	"done": {
+		label: "triggerDone",
+		tone: "success"
+	},
+	"stalled": {
+		label: "triggerStalled",
+		tone: "danger"
+	},
+	"not-delivered": {
+		label: "triggerNotDelivered",
+		tone: "quiet"
+	}
+};
+function sourceHref(channel, url) {
+	if (channel === "feishu" || channel === "qq" || channel === "wechat" || channel === "ds-bot" || !url || !URL.canParse(url)) return void 0;
+	const parsed = new URL(url);
+	return ["http:", "https:"].includes(parsed.protocol) && !parsed.username && !parsed.password ? parsed.href : void 0;
+}
+function formatTriggerThreadLabel(thread, channel, t) {
+	const target = parseThreadTarget({
+		channelId: channel,
+		kind: thread.kind,
+		refId: thread.ref,
+		threadId: thread.id,
+		url: thread.url
+	});
+	if (target.type === "forge") return {
+		text: `${target.repo}${target.symbol}${target.number}`,
+		title: thread.url ?? thread.id
+	};
+	if (target.type === "branch_ci") return {
+		text: middleEllipsis(`${target.repo}:${target.branch}`, 32),
+		title: thread.id
+	};
+	if (target.type === "chat") return {
+		text: `${isChannelKind(channel) ? t(CHANNELS[channel].label) : channel} ${target.scope === "direct" ? t("chatRoomScopeDirect") : t("chatRoomScopeGroup")} · ${middleEllipsis(target.chatId, {
+			head: 8,
+			tail: 7
+		})}`,
+		title: thread.id
+	};
+	return {
+		text: middleEllipsis(target.value || thread.id, 28),
+		title: thread.id
+	};
+}
+function formatTriggerEventRef(ref, t) {
+	if (ref === "passive_batch") return {
+		text: t("triggerKindPassiveBatch"),
+		title: ref,
+		isEllipsized: false
+	};
+	const text = middleEllipsis(ref, {
+		head: 12,
+		tail: 6
+	});
+	return {
+		text,
+		title: ref,
+		isEllipsized: text !== ref
+	};
+}
+function deliveryStatus(record) {
+	if (record.deliveries.some((delivery) => delivery.status === "stalled")) return "stalled";
+	if (record.deliveries.some((delivery) => delivery.status === "pending")) return "pending";
+	return record.deliveries.length ? "done" : "not-delivered";
+}
+function groupTopics(records) {
+	const grouped = /* @__PURE__ */ new Map();
+	for (const record of records) {
+		const events = grouped.get(record.thread.id) ?? [];
+		events.push(record);
+		grouped.set(record.thread.id, events);
+	}
+	return [...grouped.values()].map((events) => {
+		events.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.id.localeCompare(a.id));
+		return {
+			latest: events[0],
+			events
+		};
+	}).sort((a, b) => Date.parse(b.latest.at) - Date.parse(a.latest.at) || b.latest.id.localeCompare(a.latest.id));
+}
+const TRIAGE = {
+	pending: "triggerTriagePending",
+	claimed: "triggerTriageClaimed",
+	ignored: "triggerTriageIgnored"
+};
+const THREAD_KINDS = {
+	issue: "triggerTopicIssue",
+	pull: "triggerTopicPull",
+	chat: "triggerTopicChat",
+	ci: "triggerTopicCi"
+};
+function recordsOf(source) {
+	const { project, trigger, thread, subscription, delivery } = source;
+	if (!project || !trigger || !thread || !subscription || !delivery) return [];
+	return trigger.flatMap((item) => {
+		const topic = thread.find((row) => row.id === item.threadId);
+		if (!topic) return [];
+		return [{
+			id: item.id,
+			channel: item.channelId,
+			kind: item.kind,
+			actor: item.actorName ?? "",
+			human: Boolean(item.human),
+			mentioned: Boolean(item.mentioned),
+			text: item.text,
+			at: item.at,
+			ref: item.ref ?? void 0,
+			url: item.url ?? void 0,
+			thread: {
+				id: topic.id,
+				kind: topic.kind,
+				ref: topic.refId,
+				title: topic.title,
+				triage: topic.triage,
+				project: project.find((row) => row.id === topic.projectId)?.name,
+				url: topic.url ?? void 0
+			},
+			tickets: subscription.filter((link) => link.threadId === topic.id).map((link) => link.ticketId),
+			deliveries: delivery.filter((message) => message.triggerId === item.id).map((message) => ({
+				target: message.type,
+				project: project.find((row) => row.id === message.projectId)?.name,
+				status: message.status,
+				read: Boolean(message.readAt),
+				attempts: message.deliveryAttempts,
+				error: message.deliveryError ?? void 0
+			}))
+		}];
+	});
+}
 // src/client/pages/ticket/detail/components/issues.tsx
 function Issues(t0) {
 	const $ = (0, import_dist.c)(12);
@@ -75658,26 +75893,40 @@ function Issues(t0) {
 	if ($[4] !== issues || $[5] !== openThread || $[6] !== t) {
 		t3 = issues.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
 			className: "m-0 flex list-none flex-col gap-2.5 p-0",
-			children: issues.map((issue) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("li", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
-				type: "button",
-				className: "group/issue flex w-full cursor-pointer items-start gap-2 rounded-md border-0 bg-transparent p-0 text-left text-[13px] leading-5 font-[inherit] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--dsw-alias-state-business-primary)",
-				onClick: () => openThread(issue.id),
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-					"aria-hidden": "true",
-					title: "Issue 状态未提供",
-					className: "mt-0.5 shrink-0 text-(--dsw-alias-label-tertiary)",
-					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IssueOpenIcon, {
-						width: 14,
-						height: 14
-					})
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-					className: "min-w-0 text-(--dsw-alias-label-secondary) [overflow-wrap:anywhere]",
-					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						className: "underline-offset-4 group-hover/issue:underline group-focus-visible/issue:underline",
-						children: sanitizeChatTitle(issue.title, issue.title)
-					})
-				})]
-			}) }, issue.id))
+			children: issues.map((issue) => {
+				const target = parseThreadTarget(issue);
+				const ref = target.type === "forge" ? `#${target.number}` : issue.refId;
+				const href = sourceHref(issue.channelId, issue.url ?? void 0);
+				const Icon = issue.issueState === "closed" ? IssueClosedIcon : IssueOpenIcon;
+				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+					className: "flex items-start gap-2 text-[13px] leading-5 text-(--dsw-alias-label-secondary)",
+					children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Icon, {
+							"aria-hidden": "true",
+							width: 14,
+							height: 14,
+							className: "mt-0.5 shrink-0"
+						}),
+						href ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("a", {
+							href,
+							target: "_blank",
+							rel: "noreferrer",
+							className: "shrink-0 text-(--dsw-alias-state-business-primary) underline-offset-4 hover:underline",
+							children: ref
+						}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: ref }),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+							type: "button",
+							className: "min-w-0 flex-1 cursor-pointer rounded-md border-0 bg-transparent p-0 text-left font-[inherit] text-inherit underline-offset-4 outline-none [overflow-wrap:anywhere] hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--dsw-alias-state-business-primary)",
+							onClick: () => openThread(issue.id),
+							children: issue.title
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: "shrink-0 text-xs leading-5",
+							children: t(issue.issueState === "closed" ? "ticketIssueClosed" : issue.issueState === "open" ? "ticketIssueOpen" : "ticketIssueUnknown")
+						})
+					]
+				}, issue.id);
+			})
 		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
 			inline: true,
 			title: t("ticketIssuesEmpty")
@@ -75751,7 +76000,7 @@ function PrStatus(t0) {
 	const $ = (0, import_dist.c)(11);
 	const { ticket } = t0;
 	const { t } = useTranslation();
-	if (!ticket.prUrl || !/^https?:\/\//i.test(ticket.prUrl)) return null;
+	if (!ticket.prUrl || !/^https?:\/\//i.test(ticket.prUrl) || !URL.canParse(ticket.prUrl)) return null;
 	const blocked = ticket.prState === "open" && ticket.ciState === "failing";
 	let t1;
 	if ($[0] !== blocked || $[1] !== t || $[2] !== ticket.prState || $[3] !== ticket.prUrl) {
@@ -75784,12 +76033,13 @@ function PrStatus(t0) {
 		}[blocked ? "blocked" : ticket.prState ?? "unknown"];
 		let t2;
 		if ($[5] !== ticket.prUrl) {
-			t2 = ticket.prUrl.match(/\/pull\/(\d+)/)?.[1];
+			t2 = parseThreadTarget({ url: ticket.prUrl });
 			$[5] = ticket.prUrl;
 			$[6] = t2;
 		} else t2 = $[6];
-		const number = t2;
-		const description = [number ? `PR #${number}` : "PR", label ? t(label) : ""].filter(Boolean).join(" · ");
+		const target = t2;
+		const ref = target.type === "forge" && target.kind === "pull" ? `${target.symbol === "!" ? "MR" : "PR"} ${target.symbol}${target.number}` : "PR";
+		const description = [ref, label ? t(label) : ""].filter(Boolean).join(" · ");
 		const t3 = ticket.prUrl;
 		let t4;
 		if ($[7] !== t) {
@@ -75797,16 +76047,15 @@ function PrStatus(t0) {
 			$[7] = t;
 			$[8] = t4;
 		} else t4 = $[8];
-		const t5 = number ? `PR #${number}` : "PR";
-		let t6;
-		if ($[9] !== t5) {
-			t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+		let t5;
+		if ($[9] !== ref) {
+			t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 				className: "tabular-nums",
-				children: t5
+				children: ref
 			});
-			$[9] = t5;
-			$[10] = t6;
-		} else t6 = $[10];
+			$[9] = ref;
+			$[10] = t5;
+		} else t5 = $[10];
 		t1 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
 			href: t3,
 			target: "_blank",
@@ -75820,7 +76069,7 @@ function PrStatus(t0) {
 					height: 12,
 					style: { color }
 				}),
-				t6,
+				t5,
 				label && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 					className: "text-[11px] font-normal text-(--dsw-alias-label-secondary)",
 					children: t(label)
@@ -75942,7 +76191,7 @@ function _temp$13() {
 }
 // src/client/pages/ticket/detail/page.tsx
 function TicketDetail() {
-	const $ = (0, import_dist.c)(122);
+	const $ = (0, import_dist.c)(127);
 	const { t } = useTranslation();
 	const ctx = useDshContext();
 	const { go } = useActions();
@@ -76052,59 +76301,76 @@ function TicketDetail() {
 	const detail = stored?.ticket?.id === ticketId ? stored : null;
 	const task = detail?.ticket;
 	const unavailable = stored !== void 0 && !detail;
+	let latest;
 	let t12;
 	if ($[24] !== detail?.executions) {
-		t12 = detail?.executions.toSorted(_temp2$9).at(-1);
+		latest = latestExecution(detail?.executions ?? []);
+		t12 = executionFailure(latest);
 		$[24] = detail?.executions;
-		$[25] = t12;
-	} else t12 = $[25];
-	const latest = t12;
+		$[25] = latest;
+		$[26] = t12;
+	} else {
+		latest = $[25];
+		t12 = $[26];
+	}
+	const failure = t12;
 	let t13;
-	if ($[26] !== channelList || $[27] !== task?.channelId) {
-		t13 = channelList?.find((channel) => channel.id === task?.channelId);
-		$[26] = channelList;
-		$[27] = task?.channelId;
+	if ($[27] !== task) {
+		t13 = task && [
+			"done",
+			"completed",
+			"cancelled"
+		].includes(task.status);
+		$[27] = task;
 		$[28] = t13;
 	} else t13 = $[28];
-	const channel_0 = t13;
+	const closed = Boolean(t13);
 	let t14;
-	if ($[29] !== task) {
-		t14 = task?.status !== "queued" && task?.startedAt ? Math.max(0, Math.floor((new Date(task.endedAt ?? /* @__PURE__ */ new Date()).getTime() - new Date(task.startedAt).getTime()) / 1e3)) : null;
-		$[29] = task;
-		$[30] = t14;
-	} else t14 = $[30];
-	const seconds = t14;
+	if ($[29] !== channelList || $[30] !== task?.channelId) {
+		t14 = channelList?.find((channel) => channel.id === task?.channelId);
+		$[29] = channelList;
+		$[30] = task?.channelId;
+		$[31] = t14;
+	} else t14 = $[31];
+	const channel_0 = t14;
 	let t15;
-	if ($[31] !== detail?.inbox) {
-		t15 = new Set(detail?.inbox.map(_temp3$4).filter(_temp4$3));
-		$[31] = detail?.inbox;
-		$[32] = t15;
-	} else t15 = $[32];
-	let t16;
-	if ($[33] !== t15) {
-		t16 = [...t15];
+	if ($[32] !== task) {
+		t15 = task?.status !== "queued" && task?.startedAt ? Math.max(0, Math.floor((new Date(task.endedAt ?? /* @__PURE__ */ new Date()).getTime() - new Date(task.startedAt).getTime()) / 1e3)) : null;
+		$[32] = task;
 		$[33] = t15;
-		$[34] = t16;
-	} else t16 = $[34];
+	} else t15 = $[33];
+	const seconds = t15;
+	let t16;
+	if ($[34] !== detail?.inbox) {
+		t16 = new Set(detail?.inbox.map(_temp2$9).filter(_temp3$4));
+		$[34] = detail?.inbox;
+		$[35] = t16;
+	} else t16 = $[35];
 	let t17;
-	if ($[35] !== groupList || $[36] !== t16) {
-		t17 = t16.map((id_0) => ({
-			id: id_0,
-			group: groupList?.find((group) => group.id === `supervisor:${id_0}`)
-		}));
-		$[35] = groupList;
+	if ($[36] !== t16) {
+		t17 = [...t16];
 		$[36] = t16;
 		$[37] = t17;
 	} else t17 = $[37];
-	const supervisors = t17;
 	let t18;
+	if ($[38] !== groupList || $[39] !== t17) {
+		t18 = t17.map((id_0) => ({
+			id: id_0,
+			group: groupList?.find((group) => group.id === `supervisor:${id_0}`)
+		}));
+		$[38] = groupList;
+		$[39] = t17;
+		$[40] = t18;
+	} else t18 = $[40];
+	const supervisors = t18;
 	let t19;
 	let t20;
 	let t21;
 	let t22;
 	let t23;
 	let t24;
-	if ($[38] !== cancel.isPending || $[39] !== channel_0 || $[40] !== ctx || $[41] !== detail || $[42] !== error || $[43] !== go || $[44] !== isLoading || $[45] !== latest || $[46] !== pause || $[47] !== returnTo || $[48] !== seconds || $[49] !== supervisors || $[50] !== t || $[51] !== task || $[52] !== unavailable) {
+	let t25;
+	if ($[41] !== cancel.isPending || $[42] !== channel_0 || $[43] !== closed || $[44] !== ctx || $[45] !== detail || $[46] !== error || $[47] !== failure || $[48] !== go || $[49] !== isLoading || $[50] !== latest || $[51] !== pause || $[52] !== returnTo || $[53] !== seconds || $[54] !== supervisors || $[55] !== t || $[56] !== task || $[57] !== unavailable) {
 		const statusLabels = {
 			queued: "ticketStatusQueued",
 			running: "overviewStatusRunning",
@@ -76119,64 +76385,64 @@ function TicketDetail() {
 			"completed",
 			"cancelled"
 		].includes(task.status));
-		t18 = "@container flex min-w-0 flex-col gap-5 pb-10";
-		if ($[60] !== t) {
-			t19 = t("ticketDetail");
-			$[60] = t;
-			$[61] = t19;
-		} else t19 = $[61];
-		let t25;
-		if ($[62] === Symbol.for("react.memo_cache_sentinel")) {
-			t25 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ArrowLeftIcon, {
+		t19 = "@container flex min-w-0 flex-col gap-5 pb-10";
+		if ($[65] !== t) {
+			t20 = t("ticketDetail");
+			$[65] = t;
+			$[66] = t20;
+		} else t20 = $[66];
+		let t26;
+		if ($[67] === Symbol.for("react.memo_cache_sentinel")) {
+			t26 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ArrowLeftIcon, {
 				width: 16,
 				height: 16
 			});
-			$[62] = t25;
-		} else t25 = $[62];
-		let t26;
-		if ($[63] !== go || $[64] !== returnTo) {
-			t26 = () => go(returnTo);
-			$[63] = go;
-			$[64] = returnTo;
-			$[65] = t26;
-		} else t26 = $[65];
+			$[67] = t26;
+		} else t26 = $[67];
 		let t27;
-		if ($[66] !== t) {
-			t27 = t("ticketBack");
-			$[66] = t;
-			$[67] = t27;
-		} else t27 = $[67];
-		if ($[68] !== t26 || $[69] !== t27) {
-			t20 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+		if ($[68] !== go || $[69] !== returnTo) {
+			t27 = () => go(returnTo);
+			$[68] = go;
+			$[69] = returnTo;
+			$[70] = t27;
+		} else t27 = $[70];
+		let t28;
+		if ($[71] !== t) {
+			t28 = t("ticketBack");
+			$[71] = t;
+			$[72] = t28;
+		} else t28 = $[72];
+		if ($[73] !== t27 || $[74] !== t28) {
+			t21 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 				variant: "ghost",
 				size: "sm",
-				icon: t25,
-				onClick: t26,
-				children: t27
+				icon: t26,
+				onClick: t27,
+				children: t28
 			}) });
-			$[68] = t26;
-			$[69] = t27;
-			$[70] = t20;
-		} else t20 = $[70];
-		if ($[71] !== isLoading) {
-			t21 = isLoading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			$[73] = t27;
+			$[74] = t28;
+			$[75] = t21;
+		} else t21 = $[75];
+		if ($[76] !== isLoading) {
+			t22 = isLoading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 				role: "status",
 				children: "加载中…"
 			});
-			$[71] = isLoading;
-			$[72] = t21;
-		} else t21 = $[72];
-		if ($[73] !== error || $[74] !== unavailable) {
-			t22 = (error || unavailable) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			$[76] = isLoading;
+			$[77] = t22;
+		} else t22 = $[77];
+		if ($[78] !== error || $[79] !== unavailable) {
+			t23 = (error || unavailable) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 				role: "alert",
 				children: error instanceof Error ? error.message : "任务不存在或无法读取"
 			});
-			$[73] = error;
-			$[74] = unavailable;
-			$[75] = t22;
-		} else t22 = $[75];
-		if ($[76] !== error || $[77] !== isLoading || $[78] !== t || $[79] !== task || $[80] !== unavailable) {
-			t23 = !task && !isLoading && !error && !unavailable && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
+			$[78] = error;
+			$[79] = unavailable;
+			$[80] = t23;
+		} else t23 = $[80];
+		if ($[81] !== error || $[82] !== isLoading || $[83] !== t || $[84] !== task || $[85] !== unavailable) {
+			t24 = !task && !isLoading && !error && !unavailable && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
 				title: t("ticketNotFound"),
 				description: t("ticketNotFoundDescription"),
 				icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SupermeshIcon, {
@@ -76184,14 +76450,14 @@ function TicketDetail() {
 					height: 28
 				})
 			});
-			$[76] = error;
-			$[77] = isLoading;
-			$[78] = t;
-			$[79] = task;
-			$[80] = unavailable;
-			$[81] = t23;
-		} else t23 = $[81];
-		t24 = task && detail && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+			$[81] = error;
+			$[82] = isLoading;
+			$[83] = t;
+			$[84] = task;
+			$[85] = unavailable;
+			$[86] = t24;
+		} else t24 = $[86];
+		t25 = task && detail && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
 				className: "flex flex-wrap items-start justify-between gap-x-5 gap-y-3",
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
@@ -76202,8 +76468,8 @@ function TicketDetail() {
 							className: "text-xs text-(--dsw-alias-label-tertiary)",
 							children: task.id
 						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-							tone: attention ? "danger" : ["done", "completed"].includes(task.status) ? "success" : task.status === "running" ? "info" : task.status === "review" ? "warning" : "quiet",
-							children: attention ? t(task.paused ? "ticketStatusPaused" : "overviewStatusIntervention") : t(statusLabels[task.status])
+							tone: failure && !closed ? "danger" : attention ? "danger" : ["done", "completed"].includes(task.status) ? "success" : task.status === "running" ? "info" : task.status === "review" ? "warning" : "quiet",
+							children: failure && !closed ? t("ticketExecutionFailedBadge") : attention ? t(task.paused ? "ticketStatusPaused" : "overviewStatusIntervention") : t(statusLabels[task.status])
 						})]
 					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
 						className: "m-0 text-lg leading-7 font-medium [overflow-wrap:anywhere]",
@@ -76246,6 +76512,24 @@ function TicketDetail() {
 			task.prepareError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 				role: "alert",
 				children: task.prepareError
+			}),
+			failure && !closed && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				role: "alert",
+				className: "flex flex-col gap-1 rounded-xl border border-(--dsw-alias-state-error-primary) px-4 py-3 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
+				children: [
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: "font-medium",
+						children: t("ticketExecutionFailedTitle")
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: "break-all",
+						children: failure.report || t("ticketExecutionFailedNoReport")
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: "text-(--dsw-alias-label-secondary)",
+						children: t("ticketExecutionFailedHelp")
+					})
+				]
 			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("dl", {
 				className: "m-0 grid min-w-0 gap-3 @min-[460px]:grid-cols-2 @min-[820px]:grid-cols-4",
@@ -76325,11 +76609,11 @@ function TicketDetail() {
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 					className: "flex min-w-0 flex-col gap-4",
 					children: [
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Issues, { issues: detail.topics.filter(_temp5$2) }),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Issues, { issues: detail.topics.filter(_temp4$3) }),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
 							title: t("ticketDependencies"),
 							children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Relations, {
-								links: detail.dependencies.filter(_temp6$2),
+								links: detail.dependencies.filter(_temp5$2),
 								ticketId: task.id,
 								empty: t("ticketDependenciesEmpty"),
 								clear: true
@@ -76338,7 +76622,7 @@ function TicketDetail() {
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
 							title: t("ticketRelatedTasks"),
 							children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Relations, {
-								links: detail.dependencies.filter(_temp7$2),
+								links: detail.dependencies.filter(_temp6$2),
 								ticketId: task.id,
 								empty: t("ticketRelatedTasksEmpty")
 							})
@@ -76350,8 +76634,8 @@ function TicketDetail() {
 						title: t("graphSupervisor"),
 						children: supervisors.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
 							className: "m-0 flex list-none flex-col gap-2 p-0",
-							children: supervisors.map((t28) => {
-								const { id: id_1, group: group_0 } = t28;
+							children: supervisors.map((t29) => {
+								const { id: id_1, group: group_0 } = t29;
 								return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
 									className: "flex flex-wrap items-center justify-between gap-2",
 									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
@@ -76379,180 +76663,179 @@ function TicketDetail() {
 				})]
 			})
 		] });
-		$[38] = cancel.isPending;
-		$[39] = channel_0;
-		$[40] = ctx;
-		$[41] = detail;
-		$[42] = error;
-		$[43] = go;
-		$[44] = isLoading;
-		$[45] = latest;
-		$[46] = pause;
-		$[47] = returnTo;
-		$[48] = seconds;
-		$[49] = supervisors;
-		$[50] = t;
-		$[51] = task;
-		$[52] = unavailable;
-		$[53] = t18;
-		$[54] = t19;
-		$[55] = t20;
-		$[56] = t21;
-		$[57] = t22;
-		$[58] = t23;
-		$[59] = t24;
+		$[41] = cancel.isPending;
+		$[42] = channel_0;
+		$[43] = closed;
+		$[44] = ctx;
+		$[45] = detail;
+		$[46] = error;
+		$[47] = failure;
+		$[48] = go;
+		$[49] = isLoading;
+		$[50] = latest;
+		$[51] = pause;
+		$[52] = returnTo;
+		$[53] = seconds;
+		$[54] = supervisors;
+		$[55] = t;
+		$[56] = task;
+		$[57] = unavailable;
+		$[58] = t19;
+		$[59] = t20;
+		$[60] = t21;
+		$[61] = t22;
+		$[62] = t23;
+		$[63] = t24;
+		$[64] = t25;
 	} else {
-		t18 = $[53];
-		t19 = $[54];
-		t20 = $[55];
-		t21 = $[56];
-		t22 = $[57];
-		t23 = $[58];
-		t24 = $[59];
+		t19 = $[58];
+		t20 = $[59];
+		t21 = $[60];
+		t22 = $[61];
+		t23 = $[62];
+		t24 = $[63];
+		t25 = $[64];
 	}
-	let t25;
-	if ($[82] === Symbol.for("react.memo_cache_sentinel")) {
-		t25 = () => setConfirming(false);
-		$[82] = t25;
-	} else t25 = $[82];
 	let t26;
-	if ($[83] !== t) {
-		t26 = t("ticketCancelTitle");
-		$[83] = t;
-		$[84] = t26;
-	} else t26 = $[84];
+	if ($[87] === Symbol.for("react.memo_cache_sentinel")) {
+		t26 = () => setConfirming(false);
+		$[87] = t26;
+	} else t26 = $[87];
 	let t27;
-	if ($[85] !== t) {
-		t27 = t("ticketCancelDismiss");
-		$[85] = t;
-		$[86] = t27;
-	} else t27 = $[86];
+	if ($[88] !== t) {
+		t27 = t("ticketCancelTitle");
+		$[88] = t;
+		$[89] = t27;
+	} else t27 = $[89];
 	let t28;
-	if ($[87] !== t) {
-		t28 = t("ticketCancelDescription");
-		$[87] = t;
-		$[88] = t28;
-	} else t28 = $[88];
-	const t29 = cancel.isPending;
-	let t30;
-	if ($[89] === Symbol.for("react.memo_cache_sentinel")) {
-		t30 = () => setConfirming(false);
-		$[89] = t30;
-	} else t30 = $[89];
-	let t31;
 	if ($[90] !== t) {
-		t31 = t("ticketCancelDismiss");
+		t28 = t("ticketCancelDismiss");
 		$[90] = t;
-		$[91] = t31;
-	} else t31 = $[91];
+		$[91] = t28;
+	} else t28 = $[91];
+	let t29;
+	if ($[92] !== t) {
+		t29 = t("ticketCancelDescription");
+		$[92] = t;
+		$[93] = t29;
+	} else t29 = $[93];
+	const t30 = cancel.isPending;
+	let t31;
+	if ($[94] === Symbol.for("react.memo_cache_sentinel")) {
+		t31 = () => setConfirming(false);
+		$[94] = t31;
+	} else t31 = $[94];
 	let t32;
-	if ($[92] !== cancel.isPending || $[93] !== t31) {
-		t32 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+	if ($[95] !== t) {
+		t32 = t("ticketCancelDismiss");
+		$[95] = t;
+		$[96] = t32;
+	} else t32 = $[96];
+	let t33;
+	if ($[97] !== cancel.isPending || $[98] !== t32) {
+		t33 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 			variant: "outline",
-			disabled: t29,
-			onClick: t30,
-			children: t31
+			disabled: t30,
+			onClick: t31,
+			children: t32
 		});
-		$[92] = cancel.isPending;
-		$[93] = t31;
-		$[94] = t32;
-	} else t32 = $[94];
-	const t33 = cancel.isPending;
-	let t34;
-	if ($[95] !== cancel) {
-		t34 = () => cancel.mutate(void 0, { onSuccess: () => setConfirming(false) });
-		$[95] = cancel;
-		$[96] = t34;
-	} else t34 = $[96];
-	const t35 = cancel.isPending ? "ticketCancelling" : "ticketCancelConfirm";
-	let t36;
-	if ($[97] !== t || $[98] !== t35) {
-		t36 = t(t35);
-		$[97] = t;
-		$[98] = t35;
-		$[99] = t36;
-	} else t36 = $[99];
+		$[97] = cancel.isPending;
+		$[98] = t32;
+		$[99] = t33;
+	} else t33 = $[99];
+	const t34 = cancel.isPending;
+	let t35;
+	if ($[100] !== cancel) {
+		t35 = () => cancel.mutate(void 0, { onSuccess: () => setConfirming(false) });
+		$[100] = cancel;
+		$[101] = t35;
+	} else t35 = $[101];
+	const t36 = cancel.isPending ? "ticketCancelling" : "ticketCancelConfirm";
 	let t37;
-	if ($[100] !== cancel.isPending || $[101] !== t34 || $[102] !== t36) {
-		t37 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+	if ($[102] !== t || $[103] !== t36) {
+		t37 = t(t36);
+		$[102] = t;
+		$[103] = t36;
+		$[104] = t37;
+	} else t37 = $[104];
+	let t38;
+	if ($[105] !== cancel.isPending || $[106] !== t35 || $[107] !== t37) {
+		t38 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 			variant: "primary",
 			className: "border-(--dsw-alias-state-error-primary) text-(--dsw-alias-state-error-primary)",
-			disabled: t33,
-			onClick: t34,
-			children: t36
+			disabled: t34,
+			onClick: t35,
+			children: t37
 		});
-		$[100] = cancel.isPending;
-		$[101] = t34;
-		$[102] = t36;
-		$[103] = t37;
-	} else t37 = $[103];
-	let t38;
-	if ($[104] !== t32 || $[105] !== t37) {
-		t38 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [t32, t37] });
-		$[104] = t32;
-		$[105] = t37;
-		$[106] = t38;
-	} else t38 = $[106];
+		$[105] = cancel.isPending;
+		$[106] = t35;
+		$[107] = t37;
+		$[108] = t38;
+	} else t38 = $[108];
 	let t39;
-	if ($[107] !== confirming || $[108] !== t26 || $[109] !== t27 || $[110] !== t28 || $[111] !== t38) {
-		t39 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Modal, {
-			open: confirming,
-			onClose: t25,
-			title: t26,
-			closeLabel: t27,
-			description: t28,
-			footer: t38
-		});
-		$[107] = confirming;
-		$[108] = t26;
-		$[109] = t27;
-		$[110] = t28;
-		$[111] = t38;
-		$[112] = t39;
-	} else t39 = $[112];
+	if ($[109] !== t33 || $[110] !== t38) {
+		t39 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [t33, t38] });
+		$[109] = t33;
+		$[110] = t38;
+		$[111] = t39;
+	} else t39 = $[111];
 	let t40;
-	if ($[113] !== t18 || $[114] !== t19 || $[115] !== t20 || $[116] !== t21 || $[117] !== t22 || $[118] !== t23 || $[119] !== t24 || $[120] !== t39) {
-		t40 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-			className: t18,
-			"aria-label": t19,
+	if ($[112] !== confirming || $[113] !== t27 || $[114] !== t28 || $[115] !== t29 || $[116] !== t39) {
+		t40 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Modal, {
+			open: confirming,
+			onClose: t26,
+			title: t27,
+			closeLabel: t28,
+			description: t29,
+			footer: t39
+		});
+		$[112] = confirming;
+		$[113] = t27;
+		$[114] = t28;
+		$[115] = t29;
+		$[116] = t39;
+		$[117] = t40;
+	} else t40 = $[117];
+	let t41;
+	if ($[118] !== t19 || $[119] !== t20 || $[120] !== t21 || $[121] !== t22 || $[122] !== t23 || $[123] !== t24 || $[124] !== t25 || $[125] !== t40) {
+		t41 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+			className: t19,
+			"aria-label": t20,
 			children: [
-				t20,
 				t21,
 				t22,
 				t23,
 				t24,
-				t39
+				t25,
+				t40
 			]
 		});
-		$[113] = t18;
-		$[114] = t19;
-		$[115] = t20;
-		$[116] = t21;
-		$[117] = t22;
-		$[118] = t23;
-		$[119] = t24;
-		$[120] = t39;
-		$[121] = t40;
-	} else t40 = $[121];
-	return t40;
+		$[118] = t19;
+		$[119] = t20;
+		$[120] = t21;
+		$[121] = t22;
+		$[122] = t23;
+		$[123] = t24;
+		$[124] = t25;
+		$[125] = t40;
+		$[126] = t41;
+	} else t41 = $[126];
+	return t41;
 }
-function _temp7$2(link_0) {
+function _temp6$2(link_0) {
 	return link_0.kind === "relates";
 }
-function _temp6$2(link) {
+function _temp5$2(link) {
 	return link.kind === "depends";
 }
-function _temp5$2(topic) {
+function _temp4$3(topic) {
 	return topic.kind === "issue";
 }
-function _temp4$3(id) {
+function _temp3$4(id) {
 	return Boolean(id);
 }
-function _temp3$4(message) {
+function _temp2$9(message) {
 	return message.supervisorId;
-}
-function _temp2$9(a, b) {
-	return a.createdAt.localeCompare(b.createdAt);
 }
 function _temp$12(state) {
 	return state.navigation;
@@ -77783,150 +78066,6 @@ function _temp2$5(input) {
 }
 function _temp$8() {
 	return getApiSupermeshPending();
-}
-// src/client/pages/trigger/model.ts
-const KINDS = {
-	comment: "triggerKindComment",
-	open: "triggerKindOpen",
-	close: "triggerKindClose",
-	ci: "triggerKindCi",
-	push: "triggerKindPush"
-};
-const STATUSES = {
-	"pending": {
-		label: "triggerPending",
-		tone: "info"
-	},
-	"done": {
-		label: "triggerDone",
-		tone: "success"
-	},
-	"stalled": {
-		label: "triggerStalled",
-		tone: "danger"
-	},
-	"not-delivered": {
-		label: "triggerNotDelivered",
-		tone: "quiet"
-	}
-};
-function sourceHref(channel, url) {
-	if (channel === "feishu" || channel === "qq" || channel === "wechat" || channel === "ds-bot" || !url || !URL.canParse(url)) return void 0;
-	const parsed = new URL(url);
-	return ["http:", "https:"].includes(parsed.protocol) && !parsed.username && !parsed.password ? parsed.href : void 0;
-}
-function formatTriggerThreadLabel(thread, channel, t) {
-	const target = parseThreadTarget({
-		channelId: channel,
-		kind: thread.kind,
-		refId: thread.ref,
-		threadId: thread.id,
-		url: thread.url
-	});
-	if (target.type === "forge") return {
-		text: `${target.repo}${target.symbol}${target.number}`,
-		title: thread.url ?? thread.id
-	};
-	if (target.type === "branch_ci") return {
-		text: middleEllipsis(`${target.repo}:${target.branch}`, 32),
-		title: thread.id
-	};
-	if (target.type === "chat") return {
-		text: `${isChannelKind(channel) ? t(CHANNELS[channel].label) : channel} ${target.scope === "direct" ? t("chatRoomScopeDirect") : t("chatRoomScopeGroup")} · ${middleEllipsis(target.chatId, {
-			head: 8,
-			tail: 7
-		})}`,
-		title: thread.id
-	};
-	return {
-		text: middleEllipsis(target.value || thread.id, 28),
-		title: thread.id
-	};
-}
-function formatTriggerEventRef(ref, t) {
-	if (ref === "passive_batch") return {
-		text: t("triggerKindPassiveBatch"),
-		title: ref,
-		isEllipsized: false
-	};
-	const text = middleEllipsis(ref, {
-		head: 12,
-		tail: 6
-	});
-	return {
-		text,
-		title: ref,
-		isEllipsized: text !== ref
-	};
-}
-function deliveryStatus(record) {
-	if (record.deliveries.some((delivery) => delivery.status === "stalled")) return "stalled";
-	if (record.deliveries.some((delivery) => delivery.status === "pending")) return "pending";
-	return record.deliveries.length ? "done" : "not-delivered";
-}
-function groupTopics(records) {
-	const grouped = /* @__PURE__ */ new Map();
-	for (const record of records) {
-		const events = grouped.get(record.thread.id) ?? [];
-		events.push(record);
-		grouped.set(record.thread.id, events);
-	}
-	return [...grouped.values()].map((events) => {
-		events.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.id.localeCompare(a.id));
-		return {
-			latest: events[0],
-			events
-		};
-	}).sort((a, b) => Date.parse(b.latest.at) - Date.parse(a.latest.at) || b.latest.id.localeCompare(a.latest.id));
-}
-const TRIAGE = {
-	pending: "triggerTriagePending",
-	claimed: "triggerTriageClaimed",
-	ignored: "triggerTriageIgnored"
-};
-const THREAD_KINDS = {
-	issue: "triggerTopicIssue",
-	pull: "triggerTopicPull",
-	chat: "triggerTopicChat",
-	ci: "triggerTopicCi"
-};
-function recordsOf(source) {
-	const { project, trigger, thread, subscription, delivery } = source;
-	if (!project || !trigger || !thread || !subscription || !delivery) return [];
-	return trigger.flatMap((item) => {
-		const topic = thread.find((row) => row.id === item.threadId);
-		if (!topic) return [];
-		return [{
-			id: item.id,
-			channel: item.channelId,
-			kind: item.kind,
-			actor: item.actorName ?? "",
-			human: Boolean(item.human),
-			mentioned: Boolean(item.mentioned),
-			text: item.text,
-			at: item.at,
-			ref: item.ref ?? void 0,
-			url: item.url ?? void 0,
-			thread: {
-				id: topic.id,
-				kind: topic.kind,
-				ref: topic.refId,
-				title: topic.title,
-				triage: topic.triage,
-				project: project.find((row) => row.id === topic.projectId)?.name,
-				url: topic.url ?? void 0
-			},
-			tickets: subscription.filter((link) => link.threadId === topic.id).map((link) => link.ticketId),
-			deliveries: delivery.filter((message) => message.triggerId === item.id).map((message) => ({
-				target: message.type,
-				project: project.find((row) => row.id === message.projectId)?.name,
-				status: message.status,
-				read: Boolean(message.readAt),
-				attempts: message.deliveryAttempts,
-				error: message.deliveryError ?? void 0
-			}))
-		}];
-	});
 }
 // src/client/pages/trigger/detail/components/event.tsx
 function Event$1({ event, focused = false }) {

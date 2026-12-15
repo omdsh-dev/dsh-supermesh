@@ -97,6 +97,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['replyFailure', 'a reply that never reaches the channel stalls and tells the orchestrator instead of failing silently'],
     ['replyQueueGuard', 'a permanently stalled earlier reply no longer blocks later replies, and a reply held behind an in-flight one stalls and tells the orchestrator'],
     ['replySlotRelease', 'a reply that never reached the channel releases its trigger so another role can retry, while a delivered reply still holds it'],
+    ['workerProgress', 'a running worker delivers each progress report to its project manager before settlement'],
     ['workerSettlement', 'a finished worker wakes the manager with a compact mail notice instead of pasting its closing text'],
     ['workerReadySettlement', 'a ready report completes a ticket without a pull request and leaves one with a pull request in review'],
     ['answerNotice', 'an answer for the manager lands in its mailbox and wakes it with a compact notice'],
