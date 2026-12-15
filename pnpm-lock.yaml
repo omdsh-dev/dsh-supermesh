@@ -264,8 +264,8 @@ catalogs:
       specifier: ^0.3.0
       version: 0.3.0
     dsh-taiwind:
-      specifier: ^0.4.0
-      version: 0.4.0
+      specifier: ^0.4.1
+      version: 0.4.1
     dsh-unified-model:
       specifier: ^0.7.1
       version: 0.7.1
@@ -313,7 +313,7 @@ importers:
         version: 0.3.0(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-host-webserver@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0))(@genapi/shared@4.1.4)(typescript@6.0.3)
       dsh-taiwind:
         specifier: catalog:utils
-        version: 0.4.0
+        version: 0.4.1
       dsh-unified-model:
         specifier: catalog:utils
         version: 0.7.1(@earendil-works/pi-ai@1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.11.2)(ws@8.21.3)(zod@4.6.6))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
@@ -3369,8 +3369,8 @@ packages:
       typescript:
         optional: true
 
-  dsh-taiwind@0.4.0:
-    resolution: {integrity: sha512-cDbOGyAo4IRsJNAcWDbIVcjjucGAMaBQKUidmos/gcDBQyvpJCzh3VU8OZVhC7ZPcoUV801buE2XWLNC7sG0ag==}
+  dsh-taiwind@0.4.1:
+    resolution: {integrity: sha512-CgKnUY2SWPQltOYxdunOaIPERx8362NOqMdRVhQoGEpFS9dHYVGseuZxDCVXpbdHNxQk0ddflYDfBcal12gzjA==}
     engines: {dsh: '>=0.3.0-alpha.1 <0.4.0', node: '>=22.18.0'}
 
   dsh-unified-model@0.7.1:
@@ -8515,7 +8515,7 @@ snapshots:
       - crossws
       - ocache
 
-  dsh-taiwind@0.4.0:
+  dsh-taiwind@0.4.1:
     dependencies:
       '@tailwindcss/oxide': 4.3.3
       postcss: 8.5.20
@@ -8523,7 +8523,7 @@ snapshots:
 
   dsh-unified-model@0.7.1(@earendil-works/pi-ai@1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.11.2)(ws@8.21.3)(zod@4.6.6))(react-dom@18.3.1(react@18.3.1))(react@18.3.1):
     dependencies:
-      dsh-taiwind: 0.4.0
+      dsh-taiwind: 0.4.1
     optionalDependencies:
       '@earendil-works/pi-ai': 1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.11.2)(ws@8.21.3)(zod@4.6.6)
       react: 18.3.1
