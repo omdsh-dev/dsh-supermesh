@@ -17,7 +17,7 @@ import { runtime } from '@/service/runtime'
 import { session } from '@/service/session'
 import { skill } from '@/service/skill'
 
-export const inject = ['agents', 'agentPresets', 'sessionController', 'workspaceRegistry', 'sessionQuery', 'sessionData', 'credentials', 'connection', 'connection.authentication', 'webServer', 'workingDirectory', 'worktrees', 'forgeSession', 'shellEnv', 'tools']
+export const inject = ['agents', 'agentPresets', 'sessionController', 'workspaceRegistry', 'sessionQuery', 'sessionData', 'sessions', 'credentials', 'connection', 'connection.authentication', 'webServer', 'workingDirectory', 'worktrees', 'forgeSession', 'shellEnv', 'tools']
 
 export async function apply(ctx: Context): Promise<void> {
   await ctx.effect(async function* () {

@@ -1,6 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import type { SessionLogSnapshot } from '@deepseek-ai/dsh-session-query'
@@ -8,6 +7,7 @@ import type {} from '@deepseek-ai/dsh-workspace'
 import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { basename } from 'node:path'
+import { agentPresetProjectionDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
 import { checkSessionLog, SessionId } from '@deepseek-ai/dsh-session'
 import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
 import { Session } from '@deepseek-ai/dsh-session-store'
@@ -46,7 +46,8 @@ let controller = new AbortController()
 let stopped = false
 
 function detached(ctx: Context, sid: SessionId, snapshot: SessionLogSnapshot): Session {
-  return Session.fromData(new ArraySessionData(checkSessionLog(sid, snapshot.session, snapshot.events, snapshot.inheritedEventCount, 'snapshot'), ctx.sessionData), { mode: 'restore' })
+  const log = checkSessionLog(sid, snapshot.session, snapshot.events, snapshot.inheritedEventCount, 'snapshot')
+  return Session.fromData(new ArraySessionData(log, ctx.sessionData), { mode: 'restore', projections: ctx.sessions.messageProjections })
 }
 
 export const session = defineService({
@@ -135,7 +136,7 @@ export const session = defineService({
         try {
           const snapshot = await ctx.sessionQuery.readSession(sid)
           header = snapshot.session
-          preset = ctx.agentPresets.presetForSession(detached(ctx, sid, snapshot))
+          preset = snapshot.events.reduce(agentPresetProjectionDefinition.apply, agentPresetProjectionDefinition.init(header))
           persistedMetaCache.set(id, { header, preset, expiresAt: Date.now() + PERSISTED_META_TTL_MS })
         }
         catch (error) {

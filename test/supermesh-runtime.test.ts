@@ -87,6 +87,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['projectSync', 'official workspace changes discover and disable repositories while preserving history and explicit choices'],
     ['meshWorkspaceRegistration', 'a previously unregistered group directory becomes a workspace and project while a plain directory is skipped'],
     ['workspace', 'non-worker sessions share and persist one official workspace and reuse role bindings'],
+    ['roleImageOffload', 'cold sessions with offloaded images preserve their own role and the other sidebar roles'],
     ['createMail', 'internal mail creates and wakes the orchestrator, manager and supervisor with mail counts'],
     ['channelContext', 'chat mail stays lean while thread and trigger metadata expose context on demand'],
     ['shortReferences', 'group triage, dispatch, follow-up and reply round-trip typed references without crossing authority boundaries'],

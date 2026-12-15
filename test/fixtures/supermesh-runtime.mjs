@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
@@ -131,6 +132,7 @@ async function start({ pluginStartup = caseName === 'pluginStartup' || caseName 
     ['dsh-session-data-persisted', {}],
     ['dsh-session-projection', {}],
     ['dsh-agent', {}],
+    ...caseName === 'roleImageOffload' ? [['dsh-compaction-image-offload', {}]] : [],
     ['dsh-tools', {}],
     ['dsh-tool-registry-native', {}],
     ['dsh-system-prompt', {}],
@@ -799,6 +801,31 @@ const cases = {
     await mkdir(plain)
     await registerMeshWorkspaces([plain], runtime.ctx.workspaceRegistry)
     assert.equal(runtime.ctx.workspaceRegistry.list().some(item => item.path === plain), false, '非 Git 群目录不得登记为工作区')
+  },
+  async roleImageOffload() {
+    const { createUserMessage } = await import('@deepseek-ai/dsh-llm')
+    const { default: role } = await import('@/server/routes/session.role.get.ts')
+    const p = await project('image-project')
+    const main = await session.create('orchestrator', {})
+    const manager = await session.create('manager', { projectId: p.id })
+    const agent = await session.activate(manager)
+    const attachment = await runtime.ctx.attachments.saveImage({
+      data: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
+      mediaType: 'image/png',
+    })
+    const { seq } = agent.session.append('user/message', createUserMessage({
+      content: [{ type: 'image', attachment }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    agent.session.append('image/offload', { targets: [{ seq, imageIndexes: [0] }] })
+    await runtime.close()
+    runtime = await start()
+    assert.deepEqual((await role()).sessions, [
+      { sessionId: main, role: 'orchestrator' },
+      { sessionId: manager, role: 'manager' },
+    ])
+    assert.equal((await session.instance(manager))?.id, manager)
+    assert.equal(runtime.ctx.agents.list().length, 0)
   },
   async workspace() {
     const p = await project('workspace-project')
