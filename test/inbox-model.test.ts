@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { migrations } from '@/database/migrations'
 import { Inbox } from '@/database/models/inbox'
 import { Project } from '@/database/models/project'
+import { isBlockedDelivery } from '@/utils/display'
 
 let native: DatabaseSync
 let connection: Kysely<DB>
@@ -19,6 +20,8 @@ beforeEach(async () => {
   const project = new Project(connection)
   await project.upsertWorkspace({ id: 'p1', workspaceId: 'w1', name: 'Repo', directory: '/repo', remoteUrl: 'https://github.com/owner/repo' }, '2025-01-01T00:00:00.000Z')
   await project.upsertWorkspace({ id: 'p2', workspaceId: 'w2', name: 'Other', directory: '/other', remoteUrl: 'https://github.com/owner/other' }, '2025-01-01T00:00:00.000Z')
+  await connection.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: '2025-01-01T00:00:00.000Z' }).execute()
+  await connection.insertInto('ticket').values(['T-1', 'T-2'].map(id => ({ id, projectId: 'p1', channelId: 'github', title: id, description: null, status: 'queued' as const, createdAt: '2025-01-01T00:00:00.000Z', updatedAt: '2025-01-01T00:00:00.000Z', startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null }))).execute()
 })
 afterEach(async () => connection.destroy())
 
@@ -116,5 +119,35 @@ describe('投递失败的对外回复', () => {
   it('还没投递出去的回复不占邮箱', async () => {
     await inbox.enqueue({ id: 'reply:1', type: 'user', origin: 'manager', kind: 'notice', projectId: 'p1', message: '已提交 PR' })
     expect(await inbox.listScoped({ type: 'manager', projectId: 'p1' })).toEqual([])
+  })
+})
+
+describe('停票收尾与受阻投递判定', () => {
+  const now = '2025-01-01T00:00:03.000Z'
+
+  it('停票把尚未投递的邮件收尾为 done，清掉投递失败并停止投递', async () => {
+    await inbox.enqueue({ id: 'stopped', type: 'manager', projectId: 'p1', origin: 'worker', kind: 'notice', ticketId: 'T-1', message: '进度' })
+    await inbox.recordDeliveryFailure('stopped', 'network', '2025-01-01T00:00:10.000Z')
+    const other = await inbox.enqueue({ id: 'other', type: 'manager', projectId: 'p1', origin: 'worker', kind: 'notice', ticketId: 'T-2', message: '别的任务' })
+
+    await inbox.returnPendingTicket('T-1', '管理员要求停止', now)
+
+    expect(await inbox.findById('stopped')).toMatchObject({ status: 'done', doneAt: now, deliveryError: null, nextRetryAt: null })
+    expect((await inbox.listDelivery()).map(row => row.id)).toEqual([other.id])
+    expect(await inbox.findById('other')).toMatchObject({ status: 'pending', deliveryError: null })
+  })
+
+  it('旧版本停票留下的 stalled 记录不再显示为受阻投递，真实失败与重试中仍显示', async () => {
+    await inbox.enqueue({ id: 'legacy-stopped', type: 'manager', projectId: 'p1', origin: 'worker', kind: 'notice', ticketId: 'T-1', message: '进度' })
+    await connection.updateTable('inbox').set({ status: 'stalled', deliveryError: '管理员要求停止', doneAt: now, deliveryAttempts: 0, nextRetryAt: null }).where('id', '=', 'legacy-stopped').execute()
+    await inbox.enqueue({ id: 'delivery-failed', type: 'manager', projectId: 'p1', origin: 'worker', kind: 'notice', ticketId: 'T-2', message: '结果' })
+    await inbox.recordDeliveryFailure('delivery-failed', 'worker_ended', '2025-01-01T00:00:10.000Z')
+    await inbox.markStalled('delivery-failed', 'worker_ended')
+    await inbox.enqueue({ id: 'delivery-retrying', type: 'manager', projectId: 'p1', origin: 'worker', kind: 'notice', ticketId: 'T-2', message: '重试' })
+    await inbox.recordDeliveryFailure('delivery-retrying', 'network', '2025-01-01T00:00:10.000Z')
+
+    expect(isBlockedDelivery((await inbox.findById('legacy-stopped'))!)).toBe(false)
+    expect(isBlockedDelivery((await inbox.findById('delivery-failed'))!)).toBe(true)
+    expect(isBlockedDelivery((await inbox.findById('delivery-retrying'))!)).toBe(true)
   })
 })

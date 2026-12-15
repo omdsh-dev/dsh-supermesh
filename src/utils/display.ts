@@ -1,3 +1,5 @@
+import type { InboxRow } from '@/database/inbox-roles'
+
 export interface MiddleEllipsisOptions {
   maxLength?: number
   head?: number
@@ -270,4 +272,9 @@ export function formatDeliveryTarget(input: { channelId: string, kind: string, r
     ? (/^(?:c2c|dm):/i.test(input.refId) ? '私聊' : '群聊')
     : (input.kind === 'pull' ? 'PR' : input.kind)
   return `${channel} ${scope} ${input.refId}`
+}
+
+export function isBlockedDelivery(row: Pick<InboxRow, 'status' | 'deliveryError' | 'doneAt'>): boolean {
+  return row.doneAt === null
+    && (row.status === 'stalled' || (row.status === 'pending' && Boolean(row.deliveryError)))
 }

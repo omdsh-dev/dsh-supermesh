@@ -7,7 +7,7 @@ import { getApiSupermeshDelivery, getApiSupermeshThread } from '@/client/apis'
 import { keys } from '@/client/config/query-keys'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
-import { formatDeliveryTarget } from '@/utils/display'
+import { formatDeliveryTarget, isBlockedDelivery } from '@/utils/display'
 
 type Delivery = GetApiSupermeshDeliveryResponse[number]
 type Thread = GetApiSupermeshThreadResponse[number]
@@ -23,15 +23,11 @@ interface BlockedGroup {
 
 const TARGET_LABELS = { orchestrator: 'graphOrchestrator', manager: 'triggerManagerAgent', supervisor: 'graphSupervisor', user: 'triggerUser' } as const
 
-function isBlocked(row: Delivery): boolean {
-  return row.status === 'stalled' || (row.status === 'pending' && Boolean(row.deliveryError))
-}
-
 /** 同一条触发上多个目标受阻只占一条；按最近失败时间排序，人先看刚坏的。 */
 function groupBlocked(rows: readonly Delivery[], threads: ReadonlyMap<string, Thread>, fallbackTitle: string): BlockedGroup[] {
   const groups = new Map<string, Delivery[]>()
   for (const row of rows) {
-    if (!isBlocked(row))
+    if (!isBlockedDelivery(row))
       continue
     const key = row.triggerId ?? row.threadId ?? row.id
     const current = groups.get(key)
@@ -82,15 +78,22 @@ export function BlockedCard(): ReactNode {
           return (
             <li key={group.key} className="rounded-xl border border-(--dsw-alias-border-l3) px-3.5 py-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <button
-                  type="button"
-                  disabled={!open}
-                  onClick={() => open && openTriggerDelivery(group.threadId!, group.triggerId!)}
-                  className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary) disabled:cursor-default"
-                  title={target ?? group.title}
-                >
-                  {group.title}
-                </button>
+                {open
+                  ? (
+                      <button
+                        type="button"
+                        onClick={() => openTriggerDelivery(group.threadId!, group.triggerId!)}
+                        className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)"
+                        title={target ?? group.title}
+                      >
+                        {group.title}
+                      </button>
+                    )
+                  : (
+                      <span className="min-w-0 truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)" title={target ?? group.title}>
+                        {group.title}
+                      </span>
+                    )}
                 <div className="flex shrink-0 items-center gap-2">
                   {group.targets.length > 1 && <Tag tone="danger">{t('overviewDeliveryTargetCount', { count: group.targets.length })}</Tag>}
                   {group.targets.length > 1 && (

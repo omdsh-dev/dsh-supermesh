@@ -360,8 +360,8 @@ export class Inbox extends Model<DB, 'inbox'> {
     })
   }
 
-  async returnPendingTicket(ticketId: string, reason: string, now: string): Promise<void> {
-    await this.db.updateTable('inbox').set({ status: 'stalled', deliveryError: reason, nextRetryAt: null, doneAt: now }).where('ticketId', '=', ticketId).where('status', '=', 'pending').execute()
+  async returnPendingTicket(ticketId: string, _reason: string, now: string): Promise<void> {
+    await this.db.updateTable('inbox').set({ status: 'done', deliveryError: null, nextRetryAt: null, doneAt: now }).where('ticketId', '=', ticketId).where('status', '=', 'pending').execute()
   }
 
   async listDelivery(): Promise<InboxRow[]> {
