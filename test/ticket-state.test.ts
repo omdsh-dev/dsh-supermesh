@@ -5,12 +5,14 @@ import { Kysely } from 'kysely'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { migrations } from '@/database/migrations'
 import { Ticket } from '@/database/models/ticket'
+import { TicketThread } from '@/database/models/ticket-thread'
 import { Worker } from '@/database/models/worker'
 import { PROJECT_CHECKOUT } from '@/utils/branch'
 
 let native: DatabaseSync
 let connection: Kysely<DB>
 let ticket: Ticket
+let ticketThread: TicketThread
 let worker: Worker
 const at = '2026-01-01T00:00:00.000Z'
 const later = '2026-01-01T00:00:01.000Z'
@@ -21,6 +23,7 @@ beforeEach(async () => {
     native.exec(sql)
   connection = new Kysely<DB>({ dialect: new NodeSqliteDialect({ database: native }) })
   ticket = new Ticket(connection)
+  ticketThread = new TicketThread(connection)
   worker = new Worker(connection)
   await connection.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: at }).execute()
   await connection.insertInto('project').values({ id: 'p1', name: 'p1', workspaceId: 'w-p1', directory: '/repo/p1', remoteUrl: 'https://github.com/owner/repo', enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
@@ -70,7 +73,7 @@ describe('人新的 @ 唤醒票', () => {
   })
 })
 
-describe('话题上的重复建票', () => {
+describe('同一话题上的多张工单', () => {
   it('人叫停的票不占话题，同一话题可以另开一张', async () => {
     await connection.insertInto('ticket_thread').values({ ticketId: 'T-001', threadId: 'github:1', createdAt: at }).execute()
     const created = await ticket.createWithThreads('p1', '重新开工', ['github:1'])
@@ -78,10 +81,14 @@ describe('话题上的重复建票', () => {
     expect(await connection.selectFrom('ticket_thread').select('ticketId').where('threadId', '=', 'github:1').orderBy('createdAt').execute()).toEqual([{ ticketId: 'T-001' }, { ticketId: created.id }])
   })
 
-  it('还活着的票挡住重复建票，并说明是哪一张', async () => {
+  it('同一话题可以同时挂多张活票', async () => {
     await connection.insertInto('ticket_thread').values({ ticketId: 'T-003', threadId: 'github:2', createdAt: at }).execute()
-    await expect(ticket.createWithThreads('p1', '重复', ['github:2'])).rejects.toThrow('来源话题已关联工单：T-003（queued）')
-    expect(await connection.selectFrom('ticket').select('id').where('title', '=', '重复').execute()).toEqual([])
+    const created = await ticket.createWithThreads('p1', '并行任务', ['github:2'])
+    expect(created).toMatchObject({ projectId: 'p1', status: 'queued', title: '并行任务' })
+    expect(await ticketThread.listFollowers('github:2')).toEqual(expect.arrayContaining([
+      { ticketId: 'T-003', status: 'queued' },
+      { ticketId: created.id, status: 'queued' },
+    ]))
   })
 
   it('做完的票不占话题，同一话题上的新活另开一张', async () => {

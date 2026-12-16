@@ -93,16 +93,21 @@ it('非法编号、PR、仓库不符与渠道禁用均返回具体原因，不�
   }
 })
 
-it('旧参数保留来源 Issue，标题不自动关联，冲突时整批回滚', async () => {
+it('旧参数保留来源 Issue，标题不自动关联，同一 Issue 可被同项目多票关联', async () => {
   const result = await ticketIssues.create({ ...source, title: '处理 #1760 #1762', threadIds: [id(1760)] })
   expect(result.issueRefs).toEqual([1760])
   if (!('ticketId' in result))
     throw new Error(JSON.stringify(result.errors))
   const { ticketId } = result
-  const conflict = await ticketIssues.create({ ...source, issueRefs: [1762, 1760] })
-  expect(conflict.errors).toContainEqual(expect.objectContaining({ reason: expect.stringContaining(ticketId) }))
-  expect(await db.ticketThread.listByThread(id(1762))).toEqual([])
-  expect(await db.ticketThread.listByThread(chat)).toEqual([])
+  const parallel = await ticketIssues.create({ ...source, issueRefs: [1762, 1760] })
+  expect(parallel.errors).toEqual([])
+  if (!('ticketId' in parallel))
+    throw new Error(JSON.stringify(parallel.errors))
+  expect(parallel.issueRefs).toEqual([1760, 1762])
+  expect(parallel.ticketId).not.toBe(ticketId)
+  expect((await db.ticketThread.listByThread(id(1762))).map(row => row.ticketId)).toEqual([parallel.ticketId])
+  expect((await db.ticketThread.listByThread(id(1760))).map(row => row.ticketId)).toEqual(expect.arrayContaining([ticketId, parallel.ticketId]))
+  expect((await db.ticketThread.listByThread(chat)).map(row => row.ticketId)).toEqual([parallel.ticketId])
   expect(await ticketIssues.change(ticketId, 'attach', undefined, id(1762))).toMatchObject({ linked: true, issueRefs: [1760, 1762] })
   expect(await ticketIssues.change(ticketId, 'unlink', undefined, id(1762))).toMatchObject({ unlinked: true, issueRefs: [1760] })
   await expect(ticketIssues.change(ticketId, 'unlink', undefined, id(1760))).rejects.toThrow('来源')

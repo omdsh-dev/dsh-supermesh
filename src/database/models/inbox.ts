@@ -202,8 +202,10 @@ export class Inbox extends Model<DB, 'inbox'> {
         if (existing)
           return existing
         // 迁移保留原邮件 ID；重读评论时不能因收件项目换了 ID 再派一次。
-        if (value.origin === 'channel' && value.type === 'manager' && value.kind === 'trigger' && !value.ticketId && value.triggerId) {
-          const prior = await trx.selectFrom('inbox').selectAll().where('triggerId', '=', value.triggerId).where('ticketId', 'is', null).where('origin', '=', 'channel').where('type', '=', storedRole.manager).where('kind', '=', 'trigger').executeTakeFirst()
+        if (value.origin === 'channel' && value.type === 'manager' && value.kind === 'trigger' && value.triggerId) {
+          const prior = value.ticketId
+            ? await trx.selectFrom('inbox').selectAll().where('triggerId', '=', value.triggerId).where('ticketId', '=', value.ticketId).where('origin', '=', 'channel').where('type', '=', storedRole.manager).where('kind', '=', 'trigger').executeTakeFirst()
+            : await trx.selectFrom('inbox').selectAll().where('triggerId', '=', value.triggerId).where('ticketId', 'is', null).where('origin', '=', 'channel').where('type', '=', storedRole.manager).where('kind', '=', 'trigger').executeTakeFirst()
           if (prior)
             return inboxRow(prior)
         }
@@ -241,6 +243,17 @@ export class Inbox extends Model<DB, 'inbox'> {
   async listByTicket(ticketId: string): Promise<InboxRow[]> {
     const rows = await this.db.selectFrom('inbox').selectAll().where('ticketId', '=', ticketId).orderBy('createdAt').orderBy('seq').execute()
     return rows.map(inboxRow)
+  }
+
+  async reopenTrigger(triggerId: string, ticketId: string, message: string, title: string | null): Promise<InboxRow | undefined> {
+    return this.db.transaction().execute(async (trx) => {
+      const rows = await trx.selectFrom('inbox').selectAll().where('triggerId', '=', triggerId).where('ticketId', '=', ticketId).where('kind', '=', 'trigger').where('type', '=', storedRole.manager).orderBy('seq').execute()
+      const target = rows.at(-1)
+      if (!target)
+        return undefined
+      await trx.updateTable('inbox').set({ status: 'pending', doneAt: null, readAt: null, deliveryError: null, nextRetryAt: null, message, title }).where('id', '=', target.id).execute()
+      return new Inbox(trx).findById(target.id)
+    })
   }
 
   async listScoped(scope: InboxScope): Promise<InboxRow[]> {

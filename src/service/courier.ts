@@ -23,6 +23,7 @@ import { repositoryAnswers, repositoryQuestion, repositoryReplies } from '@/chan
 import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
 import { setting } from '@/service/setting'
+import { ticketTarget, triggerRouting } from '@/service/trigger-routing'
 import { formatDeliveryTarget } from '@/utils/display'
 import { defineService } from '@/utils/service'
 
@@ -100,7 +101,7 @@ export const courier = defineService({
    */
   route(thread: ThreadRow, ticket: Pick<TicketRow, 'id' | 'projectId'> | null): TriggerTarget {
     if (ticket)
-      return { key: ticket.projectId, type: 'manager', projectId: ticket.projectId, ticketId: ticket.id }
+      return ticketTarget(ticket)
     const claimed = thread.triage === 'claimed' ? thread.projectId : null
     return { key: claimed ?? orchestratorDeliveryKey, type: claimed ? 'manager' : 'orchestrator', projectId: thread.projectId, ticketId: null }
   },
@@ -172,14 +173,27 @@ export const courier = defineService({
       const tickets = (await Promise.all(subscriptions.map(ticketId => db.ticket.findById(ticketId))))
         .filter((ticket): ticket is TicketRow => ticket !== undefined)
       const plan = courier.recipients({ thread, tickets, human, mentioned, fresh })
-      for (const { ticket, target } of plan.revive) {
+      const current = await triggerRouting.state(id)
+      const state = current?.state
+      if (!state) {
+        const fanout = [...new Set([...plan.revive, ...plan.follow].map(item => item.ticket.id))]
+        if (fanout.length)
+          await triggerRouting.recordFanout(id, fanout)
+      }
+      const returned = new Set(state?.handbacks?.map(item => item.ticketId))
+      const allowed = (ticketId: string): boolean => {
+        if (state?.requeued)
+          return false
+        return !state || (state.fanout.includes(ticketId) && !returned.has(ticketId))
+      }
+      for (const { ticket, target } of plan.revive.filter(item => allowed(item.ticket.id))) {
         // 只有做完的票会被人新的 @ 唤醒（含编辑补上的 @）；人叫停的票保持结束，那里的新活要重新分诊。
         if (!(await db.ticket.revive(ticket.id, at)))
           continue
         await db.worker.queue(ticket.id, ticket.projectId)
         targets.set(target.key, target)
       }
-      for (const { ticket, target } of plan.follow) {
+      for (const { ticket, target } of plan.follow.filter(item => allowed(item.ticket.id))) {
         // 机器人消息只作上下文：重新开工必须是人说的，不能让 bot / CI 借订阅把票从 review 拉回队列。
         // 重读同一条消息同样不算新意见：只有第一次读到、或编辑后补上 @ 的评论才重新派工。
         if (fresh && human && kind === 'comment')

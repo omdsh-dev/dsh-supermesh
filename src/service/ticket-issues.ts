@@ -29,7 +29,7 @@ function changes(before: number[], after: number[], requested: number[], errors:
   return { issueRefs: after, added, removed, unchanged, errors }
 }
 
-async function validate(models: Models, projectId: string, batch: Prepared, ticketId?: string, unlink = false) {
+async function validate(models: Models, projectId: string, batch: Prepared, unlink = false) {
   if (!batch.issues.length)
     return
   const project = await models.project.findById(projectId)
@@ -41,11 +41,6 @@ async function validate(models: Models, projectId: string, batch: Prepared, tick
       throw new Error(`#${number} 话题类型或项目归属不符`)
     if (unlink)
       continue
-    const followers = await models.links.listFollowers(thread.id)
-    for (const follower of followers) {
-      if (follower.ticketId !== ticketId && !['done', 'completed', 'cancelled'].includes(follower.status) && (await models.ticket.findById(follower.ticketId))?.projectId === projectId)
-        throw new Error(`#${number} 已关联工单：${follower.ticketId}`)
-    }
     if (!current || state)
       await models.thread.record(thread)
     await models.thread.bindProject(thread.id, projectId)
@@ -102,7 +97,7 @@ export const ticketIssues = defineService({
         if (!target || (!unlink && target.status === 'cancelled'))
           throw new Error('工单不存在或已 cancelled')
         const before = await linked(models, ticketId)
-        await validate(models, target.projectId, batch, ticketId, unlink)
+        await validate(models, target.projectId, batch, unlink)
         const ids = new Set(batch.issues.map(issue => issue.thread.id))
         if (threadId)
           ids.add(threadId)

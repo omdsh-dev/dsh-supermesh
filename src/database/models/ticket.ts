@@ -470,20 +470,6 @@ export class Ticket extends Model<DB, 'ticket'> {
     const threads = await trx.selectFrom('thread').selectAll().where('id', 'in', ids).execute()
     if (threads.length !== ids.length)
       throw new Error('来源话题不存在')
-      // 去重限同一项目内的活票：同一话题在同一项目里重复建票是噪音，
-      // 但跨项目共用同一话题是正常协调（flow.md：一条话题可以同时被两个项目的票跟着）。
-      // 终态的票不占话题：人叫停的是那张票，做完的也是那张票 ——
-      // 那里的新活（调研结论获批后开工实施就是这样）本来就该另开一张票。
-    const duplicate = await trx
-      .selectFrom('ticket_thread')
-      .innerJoin('ticket', 'ticket.id', 'ticket_thread.ticketId')
-      .select(['ticket_thread.ticketId', 'ticket.status'])
-      .where('ticket_thread.threadId', 'in', ids)
-      .where('ticket.projectId', '=', projectId)
-      .where('ticket.status', 'not in', [...CLOSED_STATUS])
-      .executeTakeFirst()
-    if (duplicate)
-      throw new Error(`来源话题已关联工单：${duplicate.ticketId}（${duplicate.status}）`)
     const now = new Date().toISOString()
     const previous = await trx.selectFrom('ticket').select('id').execute()
     const highest = previous.reduce((max, row) => {

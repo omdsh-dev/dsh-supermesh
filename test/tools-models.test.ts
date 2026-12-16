@@ -44,12 +44,12 @@ afterEach(async () => {
 })
 
 describe('ticket and worker transactions', () => {
-  it('ticket creation rejects a concurrent duplicate source without creating another ticket', async () => {
+  it('ticket creation allows concurrent tickets on the same source thread', async () => {
     const attempts = await Promise.allSettled([models.ticket.createWithThreads('p1', 'First', ['thread-3']), models.ticket.createWithThreads('p1', 'Second', ['thread-3'])])
-    expect(attempts.filter(result => result.status === 'fulfilled')).toHaveLength(1)
-    expect(attempts.filter(result => result.status === 'rejected')).toHaveLength(1)
-    expect(await models.ticketThread.listByThread('thread-3')).toHaveLength(1)
-    expect(await models.ticket.listRecent()).toHaveLength(2)
+    expect(attempts.filter(result => result.status === 'fulfilled')).toHaveLength(2)
+    expect(attempts.filter(result => result.status === 'rejected')).toHaveLength(0)
+    expect(await models.ticketThread.listByThread('thread-3')).toHaveLength(2)
+    expect(await models.ticket.listRecent()).toHaveLength(3)
   })
 
   it('ticket creation with an unknown source rolls back all ticket and subscription writes', async () => {

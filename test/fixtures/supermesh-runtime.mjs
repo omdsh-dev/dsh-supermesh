@@ -2318,13 +2318,13 @@ const cases = {
     await courier.ingest(ingestor, thread, comment(7001, 'hairyf', '这个再开一下'), 'comment', baseline, 'comment')
     const humanTrigger = `${thread.id}:comment:7001`
     assert.notEqual(await db.inbox.findById(`${humanTrigger}:inbox:main`), undefined, 'a human comment on a cancelled thread must reach the orchestrator for triage')
-    assert.equal(await db.inbox.findById(`${humanTrigger}:inbox:${p.id}`), undefined, 'a cancelled ticket must not receive the trigger')
+    assert.equal(await db.inbox.findById(`${humanTrigger}:inbox:${p.id}:ticket:${cancelledId}`), undefined, 'a cancelled ticket must not receive the trigger')
     assert.deepEqual(await db.inbox.listByTicket(cancelledId), [], 'a cancelled ticket must stay silent')
     assert.equal((await db.ticketThread.listFollowers(thread.id)).some(row => row.ticketId === cancelledId), true, 'a cancelled ticket keeps its subscription')
     // 机器人说话只作上下文：已取消的票收不到，也不叫醒主编排。
     await courier.ingest(ingestor, thread, comment(7002, 'ci-bot', '构建完成', 'Bot'), 'comment', baseline, 'comment')
     assert.equal(await db.inbox.findById(`${thread.id}:comment:7002:inbox:main`), undefined, 'a bot comment must not wake the orchestrator')
-    assert.equal(await db.inbox.findById(`${thread.id}:comment:7002:inbox:${p.id}`), undefined)
+    assert.equal(await db.inbox.findById(`${thread.id}:comment:7002:inbox:${p.id}:ticket:${cancelledId}`), undefined)
     // 主编排重新接受这条话题：分诊和建票都不再被已取消的票挡住。
     const orchestrator = await session.activate(await session.create('orchestrator', {}))
     const triage = await runtime.ctx.tools.execute({
@@ -2351,17 +2351,17 @@ const cases = {
     assert.equal(reopened.length, 1, 'the new ticket must be the only live subscription')
     const reopenedId = reopened[0].ticketId
     assert.notEqual(reopenedId, cancelledId)
-    // 新票跟着之后，同一条话题上的话回到项目编排；重复建票和重新分诊都被这张活票挡住。
+    // 新票跟着之后，同一条话题上的话回到项目编排；同一话题还能继续建新票，但已有活票时不能重复分诊。
     await courier.ingest(ingestor, thread, comment(7003, 'hairyf', '按刚才说的改'), 'comment', baseline, 'comment')
-    const followMail = await db.inbox.findById(`${thread.id}:comment:7003:inbox:${p.id}`)
+    const followMail = await db.inbox.findById(`${thread.id}:comment:7003:inbox:${p.id}:ticket:${reopenedId}`)
     assert.equal(followMail?.ticketId, reopenedId, 'a live ticket must take the thread back')
-    const duplicate = await runtime.ctx.tools.execute({
+    const parallel = await runtime.ctx.tools.execute({
       calls: [{ type: 'tool-call', id: 'call-cancelled-duplicate', name: 'create_ticket', arguments: JSON.stringify({ title: '再来一张', projectId: p.id, threadIds: [thread.id] }) }],
       signal: AbortSignal.timeout(15000),
       agent: orchestrator,
     })
-    assert.equal(duplicate.results[0].result.isError, true, 'a live ticket must still block a duplicate ticket')
-    assert.match(JSON.stringify(duplicate.results[0].result), new RegExp(reopenedId))
+    assert.equal(parallel.results[0].result.isError, false, `a thread with a live ticket must allow another ticket: ${JSON.stringify(parallel.results[0].result)}`)
+    assert.equal((await db.ticketThread.listFollowers(thread.id)).length, 3, 'the same thread must keep all three tickets')
     const retriage = await runtime.ctx.tools.execute({
       calls: [{ type: 'tool-call', id: 'call-cancelled-retriage', name: 'triage_thread', arguments: JSON.stringify({ threadId: thread.id, action: 'claim', projectId: p.id }) }],
       signal: AbortSignal.timeout(15000),
@@ -2391,7 +2391,7 @@ const cases = {
     // 做完的票保留订阅：人没 @ bot 时那条线保持结束，也不改投主编排。
     await courier.ingest(ingestor, thread, comment(8001, 'hairyf', '就按你这个方向做'), 'comment', baseline, 'comment')
     const approvalTrigger = `${thread.id}:comment:8001`
-    assert.equal(await db.inbox.findById(`${approvalTrigger}:inbox:${p.id}`), undefined, 'a completed ticket must not receive the approval')
+    assert.equal(await db.inbox.findById(`${approvalTrigger}:inbox:${p.id}:ticket:${researchId}`), undefined, 'a completed ticket must not receive the approval')
     assert.equal(await db.inbox.findById(`${approvalTrigger}:inbox:main`), undefined, 'a completed ticket still holds the thread against re-triage')
     assert.equal((await db.ticket.findById(researchId))?.status, 'completed', 'the completed ticket must not be revived without a mention')
     // 做完的票不占话题：调研结论获批后，主编排可以在同一条话题上开实施票。
@@ -2410,20 +2410,61 @@ const cases = {
     assert.equal(followers.filter(row => row.ticketId === implementationId).length, 1, 'the new ticket must be the current line on the thread')
     // 新票跟着之后，同一条话题上的话回到项目编排，并挂在这张票上。
     await courier.ingest(ingestor, thread, comment(8002, 'hairyf', '开始吧'), 'comment', baseline, 'comment')
-    assert.equal((await db.inbox.findById(`${thread.id}:comment:8002:inbox:${p.id}`))?.ticketId, implementationId, 'the live ticket must take the thread')
+    assert.equal((await db.inbox.findById(`${thread.id}:comment:8002:inbox:${p.id}:ticket:${implementationId}`))?.ticketId, implementationId, 'the live ticket must take the thread')
     // 人 @ bot 时只唤醒当前那张票：更早的调研票保持结束，不会被一起拉起来。
     await courier.ingest(ingestor, thread, comment(8003, 'hairyf', '@hairyfbot 继续'), 'comment', baseline, 'comment')
     assert.equal((await db.ticket.findById(researchId))?.status, 'completed', 'an older completed ticket must stay finished')
     assert.deepEqual(await db.worker.listByTicket(researchId), [], 'an older completed ticket must not queue a worker')
-    assert.equal((await db.inbox.findById(`${thread.id}:comment:8003:inbox:${p.id}`))?.ticketId, implementationId)
-    // 活票仍然挡住重复建票。
-    const duplicate = await runtime.ctx.tools.execute({
+    assert.equal((await db.inbox.findById(`${thread.id}:comment:8003:inbox:${p.id}:ticket:${implementationId}`))?.ticketId, implementationId)
+    // 同一话题允许继续新建独立工单。
+    const parallel = await runtime.ctx.tools.execute({
       calls: [{ type: 'tool-call', id: 'call-completed-duplicate', name: 'create_ticket', arguments: JSON.stringify({ title: '再来一张', projectId: p.id, threadIds: [thread.id] }) }],
       signal: AbortSignal.timeout(15000),
       agent: orchestrator,
     })
-    assert.equal(duplicate.results[0].result.isError, true, 'the live ticket must still block a duplicate ticket')
-    assert.match(JSON.stringify(duplicate.results[0].result), new RegExp(implementationId))
+    assert.equal(parallel.results[0].result.isError, false, `a thread with a live ticket must allow another ticket: ${JSON.stringify(parallel.results[0].result)}`)
+    assert.equal((await db.ticketThread.listFollowers(thread.id)).length, 3, 'the completed and live tickets must keep the new ticket alongside them')
+  },
+  async ticketOwnership() {
+    const { triggerRouting } = await import('@/service/trigger-routing.ts')
+    const p = await project('ownership-project')
+    await db.insertInto('channel').values({ id: 'ds-bot', name: 'DS Bot', enabled: 1, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    const threadId = 'ds-bot:group:room:session-owner-1:session-owner-2'
+    const thread = await db.thread.record({ id: threadId, channelId: 'ds-bot', projectId: p.id, refId: 'group:room:session-owner-1:session-owner-2', kind: 'chat', title: 'Parallel tasks', url: `thread/${threadId}`, createdAt: now, updatedAt: now, triage: 'claimed', triagedAt: now })
+    const first = await db.ticket.createWithThreads(p.id, 'First parallel task', [threadId])
+    const second = await db.ticket.createWithThreads(p.id, 'Second parallel task', [threadId])
+    const triggerId = `${threadId}:msg:ownership-1`
+    await db.trigger.ingest({ id: triggerId, channelId: 'ds-bot', threadId, kind: 'comment', actorName: 'alice', human: 1, mentioned: 1, text: 'Handle this as a new task', url: `thread/${threadId}`, at: now, ref: 'ownership-1' })
+    const trigger = await db.trigger.findById(triggerId)
+    assert.equal(await triggerRouting.dispatchToSubscribedTickets(triggerId, thread, [first, second], thread.title, trigger.text), true)
+    assert.equal((await db.inbox.listByTicket(first.id)).filter(row => row.triggerId === triggerId).length, 1)
+    assert.equal((await db.inbox.listByTicket(second.id)).filter(row => row.triggerId === triggerId).length, 1)
+
+    const manager = await session.activate(await session.create('manager', { projectId: p.id }))
+    const firstWorker = await db.worker.queue(first.id, p.id)
+    const secondWorker = await db.worker.queue(second.id, p.id)
+    const secondAgent = await session.activate(await session.create('worker', { sessionId: secondWorker.id, ticketId: second.id, projectId: p.id, directory: p.directory }))
+    let sequence = 0
+    async function invoke(agent, name, args) {
+      const outcome = await runtime.ctx.tools.execute({
+        calls: [{ type: 'tool-call', id: `ownership-${++sequence}`, name, arguments: JSON.stringify(args) }],
+        signal: AbortSignal.timeout(15000),
+        agent,
+      })
+      return outcome.results[0].result
+    }
+    const firstHandback = await invoke(manager, 'hand_back_trigger', { ticketId: first.id, triggerId, reason: 'Not part of the first task' })
+    assert.equal(firstHandback.isError, false, `manager handback must succeed: ${JSON.stringify(firstHandback)}`)
+    assert.equal(await triggerRouting.owners(triggerId).then(owners => owners.length), 1)
+    assert.equal(await db.inbox.findById(`${triggerId}:inbox:main:reassess`), undefined)
+    const wrongTicket = await invoke(secondAgent, 'hand_back_trigger', { ticketId: first.id, triggerId, reason: 'Wrong ticket' })
+    assert.equal(wrongTicket.isError, true, 'a worker must only hand back its own ticket')
+    const secondHandback = await invoke(secondAgent, 'hand_back_trigger', { triggerId, reason: 'Not part of the second task' })
+    assert.equal(secondHandback.isError, false, `worker handback must succeed: ${JSON.stringify(secondHandback)}`)
+    assert.equal((await db.inbox.findById(`${triggerId}:inbox:main:reassess`))?.ticketId, null)
+    assert.equal((await db.triggerRoute.find('ds-bot', triggerId))?.requeued, true)
+    assert.notEqual(await db.inbox.findById(`supermesh:handback:${triggerId}:${second.id}`), undefined)
+    assert.notEqual(firstWorker.id, secondWorker.id)
   },
   async supervisorOpen() {
     const p = await project('supervisor-open-project')

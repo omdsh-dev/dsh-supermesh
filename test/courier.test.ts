@@ -37,15 +37,23 @@ describe('触发邮件的收件人', () => {
     expect(courier.route(thread(null, 'pending'), null)).toEqual({ key: 'main', type: 'orchestrator', projectId: null, ticketId: null })
   })
   it('有票跟随时投给票所在项目', () => {
-    expect(courier.route(thread('p1', 'pending'), { id: 'T-1', projectId: 'p2' })).toEqual({ key: 'p2', type: 'manager', projectId: 'p2', ticketId: 'T-1' })
+    expect(courier.route(thread('p1', 'pending'), { id: 'T-1', projectId: 'p2' })).toEqual({ key: 'p2:ticket:T-1', type: 'manager', projectId: 'p2', ticketId: 'T-1' })
   })
 })
 
 describe('订阅里谁收到触发', () => {
   it('活票跟着时投给它所在项目', () => {
     const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets: [ticket('T-1', 'p2', 'running')], human: true, mentioned: false, fresh: true })
-    expect(plan.follow.map(item => item.target)).toEqual([{ key: 'p2', type: 'manager', projectId: 'p2', ticketId: 'T-1' }])
+    expect(plan.follow.map(item => item.target)).toEqual([{ key: 'p2:ticket:T-1', type: 'manager', projectId: 'p2', ticketId: 'T-1' }])
     expect(plan.revive).toEqual([])
+    expect(plan.fallback).toBeNull()
+  })
+  it('同一话题的多张活票都收到触发，同项目也各自独立收件', () => {
+    const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets: [ticket('T-1', 'p1', 'queued'), ticket('T-2', 'p1', 'review')], human: true, mentioned: false, fresh: true })
+    expect(plan.follow.map(item => item.target)).toEqual([
+      { key: 'p1:ticket:T-1', type: 'manager', projectId: 'p1', ticketId: 'T-1' },
+      { key: 'p1:ticket:T-2', type: 'manager', projectId: 'p1', ticketId: 'T-2' },
+    ])
     expect(plan.fallback).toBeNull()
   })
   it('人叫停的票收不到东西，也不占话题：人的话回主编排重新分诊', () => {

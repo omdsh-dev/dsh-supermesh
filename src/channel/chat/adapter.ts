@@ -85,6 +85,7 @@ import { chatAdministratorsFor } from '@/service/admission'
 import { courier } from '@/service/courier'
 import { inbox } from '@/service/inbox'
 import { setting } from '@/service/setting'
+import { triggerRouting } from '@/service/trigger-routing'
 import { formatActorDisplay, sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
 
 const FIFO_LIMIT = 256
@@ -584,6 +585,15 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
   ): Promise<void> {
     if (!isPassiveBatch && thread.triage === 'ignored' && !mentioned)
       return
+
+    if (!isPassiveBatch) {
+      const tickets = (await Promise.all((await db.ticketThread.listTicketIds(thread.id)).map(ticketId => db.ticket.findById(ticketId))))
+        .filter((ticket): ticket is NonNullable<typeof ticket> => ticket !== undefined)
+      if (await triggerRouting.dispatchToSubscribedTickets(triggerId, thread, tickets, thread.title, body)) {
+        await wakeMailboxes()
+        return
+      }
+    }
 
     const inboxId = `${triggerId}:inbox:main`
     if (isPassiveBatch)

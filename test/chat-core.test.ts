@@ -1264,7 +1264,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
     )
   })
 
-  it('blocks unlisted users even with an active ticket and always routes allowed chat triggers to orchestrator (issues #127 & #126)', async () => {
+  it('blocks unlisted users even with an active ticket and fans allowed chat triggers out to live tickets before fallback (issues #127 & #126)', async () => {
     const harness = createMemoryDriver('qq')
     const grpA = `grp_127_a_${suffix}`
     const grpB = `grp_127_b_${suffix}`
@@ -1400,12 +1400,15 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
       threadId: threadIdA,
       triggerId: `${threadIdA}:msg:qq_127_owner_a_${suffix}`,
     })
-    expect(await db.inbox.findById(`${ownerAtGrpA.triggerId}:inbox:main`)).toMatchObject({
-      type: 'orchestrator',
+    expect(await db.inbox.findById(`${ownerAtGrpA.triggerId}:inbox:${projectId}:ticket:${activeTicketId}`)).toMatchObject({
+      type: 'manager',
       projectId,
-      ticketId: null,
+      ticketId: activeTicketId,
+      origin: 'channel',
+      kind: 'trigger',
       threadId: threadIdA,
     })
+    expect(await db.inbox.findById(`${ownerAtGrpA.triggerId}:inbox:main`)).toBeUndefined()
     expect(await db.inbox.findById(`${ownerAtGrpA.triggerId}:inbox:${projectId}`)).toBeUndefined()
     const ownerTriggerA = await db.trigger.findById(ownerAtGrpA.triggerId!)
     expect(ownerTriggerA?.actorName).toBe('Hairyf')

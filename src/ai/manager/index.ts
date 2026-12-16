@@ -2,6 +2,7 @@ import { composePrompt } from '@/ai/_shared/compose-prompt'
 import * as plugins from '@/ai/_shared/plugins'
 import * as channel from '@/ai/_shared/tools/channel'
 import * as inbox from '@/ai/_shared/tools/inbox'
+import * as routingTools from '@/ai/_shared/tools/routing'
 import * as communicateTools from '@/ai/manager/tools/communicate'
 import * as supervisorTools from '@/ai/manager/tools/supervisor'
 import * as ticketTools from '@/ai/manager/tools/ticket'
@@ -26,6 +27,7 @@ export const manager = definePreset({
     communicateTools.report,
     communicateTools.ask,
     communicateTools.escalate,
+    routingTools.hand_back_trigger,
 
     supervisorTools.supervisor_list,
 

@@ -11,6 +11,7 @@ import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
 import { ticketIssues } from '@/service/ticket-issues'
+import { triggerRouting } from '@/service/trigger-routing'
 
 export const triage_thread = defineTool({
   name: 'triage_thread',
@@ -69,7 +70,7 @@ export const triage_thread = defineTool({
 
 export const attach_thread_to_ticket = defineTool({
   name: 'attach_thread_to_ticket',
-  description: '为已有工单追加明确指向它的话题或 Issue，重复关联不重复投递。',
+  description: '为已有工单追加明确指向它的话题或 Issue；提供 triggerId 时把该触发重新交给这张票判断。重复关联不重复订阅。',
   parameters: {
     ticketId: {
       type: 'string',
@@ -79,6 +80,10 @@ export const attach_thread_to_ticket = defineTool({
     threadId: {
       type: 'string',
       description: '要挂上去的话题 id，与 issueRefs 至少提供一项。',
+    },
+    triggerId: {
+      type: 'string',
+      description: '可选：把一条已经收到但需要重新归属的触发同步交给这张票处理，使用 tr: 短 ID。提供时会校验触发属于该话题。',
     },
     issueRefs,
     note: {
@@ -99,12 +104,22 @@ export const attach_thread_to_ticket = defineTool({
     const ticket = await db.ticket.findById(args.ticketId)
     if (!ticket || ticket.status === 'cancelled')
       throw new Error('工单不存在或已 cancelled')
-    if (args.threadId === undefined && !args.issueRefs?.length)
-      throw new Error('请提供 threadId 或非空 issueRefs')
+    if (args.threadId === undefined && !args.issueRefs?.length && args.triggerId === undefined)
+      throw new Error('请提供 threadId、issueRefs 或 triggerId')
     const refs = await references.load(identity)
-    const thread = args.threadId === undefined ? undefined : await db.thread.findById(refs.resolve('th', args.threadId))
+    let thread = args.threadId === undefined ? undefined : await db.thread.findById(refs.resolve('th', args.threadId))
     if (args.threadId !== undefined && !thread)
       throw new Error('话题不存在')
+    const trigger = args.triggerId === undefined ? undefined : await db.trigger.findById(refs.resolve('tr', args.triggerId))
+    if (args.triggerId !== undefined && !trigger)
+      throw new Error('触发不存在')
+    if (trigger) {
+      if (thread && trigger.threadId !== thread.id)
+        throw new Error('触发不属于指定话题')
+      thread = await db.thread.findById(trigger.threadId)
+      if (!thread)
+        throw new Error('话题不存在')
+    }
     if (thread?.kind === 'chat' && isChatChannelId(thread.channelId)) {
       const admission = await latestTriggerStrength([thread.id])
       if (admission) {
@@ -123,7 +138,12 @@ export const attach_thread_to_ticket = defineTool({
     }
     if (thread)
       await requireMeshProject([thread.id], ticket.projectId)
-    return shortJson(refs, await ticketIssues.change(ticket.id, 'attach', args.issueRefs, thread?.id, args.note))
+    const result = await ticketIssues.change(ticket.id, 'attach', args.issueRefs, thread?.id, args.note)
+    if (trigger && 'linked' in result) {
+      const attached = await triggerRouting.attach(ticket.id, trigger.id, args.note)
+      return shortJson(refs, { ...result, triggerId: trigger.id, reopened: attached.reopened })
+    }
+    return shortJson(refs, result)
   },
 })
 
