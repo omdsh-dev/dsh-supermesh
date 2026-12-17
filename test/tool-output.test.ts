@@ -2,7 +2,7 @@ import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { ChannelItem, ThreadRow } from '@/channel/_shared/types'
 import { encode } from '@toon-format/toon'
 import { describe, expect, it } from 'vitest'
-import { channelContext, channelMessages, channelThread, channelTrigger, renderChatTimeline, renderDiscussion, renderThreadMeta, renderTicketDetail, renderTriggerMeta, shortenChannelItems } from '@/ai/_shared/tools/channel.output'
+import { channelContext, channelMessages, channelThread, channelTrigger, renderChatTimeline, renderDiscussion, renderTargetMeta, renderThreadMeta, renderTicketDetail, renderTriggerMeta, shortenChannelItems } from '@/ai/_shared/tools/channel.output'
 import { defineTool, ToolError } from '@/ai/_shared/tools/define'
 import { formatMailbox } from '@/ai/_shared/tools/mailbox.output'
 import { responseFormat, wantsDetailed } from '@/ai/_shared/tools/output'
@@ -300,6 +300,27 @@ describe('read_channel 按内容类型输出', () => {
     const meta = renderThreadMeta(channelThread(refs, rawThread), undefined, rawThread.url)
     expect(meta).toContain(`thread=${refs.short('th', threadId)} · thread.kind=issue · triage=claimed · channel=github · thread.project=${refs.short('p', projectId)}`)
     expect(meta).toContain(`next_resource=${rawThread.url}`)
+  })
+
+  it('触发 meta 保留本轮上下文与目标句柄', () => {
+    const refs = new ShortIds()
+    const rawThread = thread()
+    const view = channelTrigger(refs, trigger(), rawThread, {
+      round: {
+        mode: 'ordered',
+        startSeq: 3,
+        seat: { index: 1, total: 2 },
+        order: [{ id: 'u1', name: 'Lin', self: true }],
+        messages: [{ seq: 4, speaker: 'Lin', self: false, text: '先修菜单' }],
+      },
+    })
+    const meta = renderTriggerMeta({ ...view, strength: 'explicit' }, channelThread(refs, rawThread), undefined)
+    expect(meta).toContain('[本轮上下文]')
+    expect(meta).toContain('本轮起点：seq 3')
+    expect(meta).toContain('应答顺序：Lin（你）')
+    expect(meta).toContain('1. [seq 4] Lin：先修菜单')
+    expect(renderTargetMeta({ target: 'tgt_group_abc', channelId: 'qq', targetType: 'group', targetId: 'group-1', name: '项目群', unavailable: true }))
+      .toBe('target=tgt_group_abc · channel=qq · type=group · id=group-1 · name=项目群 · unavailable=true')
   })
 })
 
