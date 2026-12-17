@@ -76,6 +76,7 @@ const worktreeCases = new Set([
   'workerHumanContaminatedSession',
   'workerDirectInput',
   'workerDirectGuards',
+  'workerReviewInput',
   'workerRotationReusesWorktree',
   'workerRotationRestoresWorktree',
   'workerWorkspaceMissing',
@@ -103,12 +104,10 @@ async function start({ pluginStartup = caseName === 'pluginStartup' || caseName 
     }
   }
   ctx.on('agent/pre-step', async ({ agent, messages, signal }, next) => {
-    if (['pluginStartup', 'workerSkillAccess', 'workerCrashOnRecovery', 'workerRepeatedCrash', 'workerDirectInput', 'workerDirectGuards'].includes(caseName)) {
+    if (['pluginStartup', 'workerSkillAccess', 'workerCrashOnRecovery', 'workerRepeatedCrash', 'workerDirectInput', 'workerDirectGuards', 'workerReviewInput'].includes(caseName)) {
       const step = await next()
-      if (caseName === 'workerDirectGuards' && messages.some(message => message.source.rpcId === 'client-archived')) {
-        assert.equal(step.kind, 'reject')
+      if (step.kind === 'reject')
         return step
-      }
       assert.equal(step.kind, 'enter')
       messages = step.messages
     }
@@ -1948,6 +1947,61 @@ const cases = {
     assert.equal(runtime.proposals.filter(item => item.id === id).length, 1)
     checkIds()
   },
+  async workerReviewInput() {
+    const p = await project('review-input')
+    await initRepository(p.directory)
+    await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', false, {}, null)
+    const ticketId = 'review-input-ticket'
+    await session.create('manager', { projectId: p.id })
+    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: ticketId, status: 'queued', createdAt: now, updatedAt: now })
+    const prUrl = 'https://github.com/example/review-input/pull/1'
+    await db.ticket.setPullRequest(ticketId, prUrl, 'open', 'failing')
+    const { id } = await db.worker.queue(ticketId, p.id, 'dsh/review-input')
+    await workers.reconcile()
+    await waitFor(async () => (await db.ticket.findById(ticketId)).status === 'idle')
+    await settle()
+    const original = await db.worker.findById(id)
+    assert.equal(original.endedReason, 'completed')
+    await db.worker.setReport(id, 'ready', '上一轮已完成', now)
+    await db.ticket.setOpenStatus(ticketId, 'review', now)
+    assert.equal((await db.ticket.findById(ticketId)).status, 'review')
+    const ids = workspaceIds()
+    const request = { sessionId: SessionId(id), requestId: 'client-owner-review', mode: 'queue', content: [{ type: 'text', text: '截图失效了，继续处理' }] }
+    const held = runtime.holdPreStep()
+    try {
+      await runtime.ctx.sessionController.prompt(request, AbortSignal.timeout(15000))
+      await waitFor(() => runtime.proposals.some(item => item.id === id && item.messages.some(message => message.source.rpcId === request.requestId)))
+      const resumed = await db.worker.findById(id)
+      assert.equal(resumed.status, 'running')
+      assert.equal(resumed.endedReason, null)
+      assert.equal(resumed.endedAt, null)
+      assert.equal(resumed.branch, original.branch)
+      assert.equal(resumed.worktree, original.worktree)
+      const ticket = await db.ticket.findById(ticketId)
+      assert.equal(ticket.status, 'running')
+      assert.equal(ticket.ciState, 'failing')
+      const agent = await checkWorkerLocation(p, original, ids)
+      const outcome = await runtime.ctx.tools.execute({ agent, signal: AbortSignal.timeout(15000), calls: [{ type: 'tool-call', id: 'review-report', name: 'report', arguments: JSON.stringify({ state: 'ready', summary: 'review 意见已修复' }) }] })
+      assert.equal(outcome.results[0].result.isError, false, JSON.stringify(outcome.results[0].result))
+      assert.equal((await db.worker.findById(id)).report, 'review 意见已修复')
+    }
+    finally {
+      held.release()
+    }
+    await settle()
+    await waitFor(async () => (await db.worker.findById(id)).status === 'ended')
+    const finished = await db.worker.findById(id)
+    assert.equal(finished.endedReason, 'completed')
+    assert.equal(finished.reportState, 'ready')
+    assert.equal(finished.report, 'review 意见已修复')
+    const ticket = await db.ticket.findById(ticketId)
+    assert.equal(ticket.status, 'review')
+    assert.equal(ticket.ciState, 'failing')
+    assert.deepEqual((await db.worker.listByTicket(ticketId)).map(row => row.id), [id])
+    assert.equal((await dispatchPrompts(id, ticketId)).length, 1)
+    assert.equal(runtime.proposals.filter(item => item.id === id && item.messages.some(message => message.source.rpcId === request.requestId)).length, 1)
+    await checkWorkerLocation(p, finished, ids)
+  },
   async workerDirectGuards() {
     const p = await project('direct-guards')
     await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', false, {}, null)
@@ -1961,23 +2015,47 @@ const cases = {
       await db.ticket.start(ticketId, now, now)
       await session.send(id, ticketId, 'queue', `supermesh:worker:${id}:initial`)
       await waitFor(async () => (await db.ticket.findById(ticketId)).status === 'idle')
+      await settle()
       return id
     }
-    const id = await create('owner')
-    const other = await create('other')
-    await settle()
-    const check = async (label, allowed = false, requestId = `client-${label}`) => {
+    const prompt = (id, requestId, text = requestId) => runtime.ctx.sessionController.prompt({ sessionId: SessionId(id), requestId, mode: 'queue', content: [{ type: 'text', text }] }, AbortSignal.timeout(15000))
+    const rejected = async (id, ticketId, requestId, pattern) => {
+      const workerBefore = await db.worker.findById(id)
+      const ticketBefore = await db.ticket.findById(ticketId)
+      const before = await session.history(id)
+      const endCount = before.events.filter(event => event.type === 'turn/end').length
+      const modelCount = before.events.filter(event => event.type === 'assistant/message' || event.type === 'assistant/attempt').length
+      const proposalCount = runtime.proposals.filter(item => item.id === id).length
+      await prompt(id, requestId, `拒绝 ${requestId}`)
+      await waitFor(async () => (await session.history(id)).events.filter(event => event.type === 'turn/end').length > endCount)
+      await settle()
+      const { events } = await session.history(id)
+      const ends = events.filter(event => event.type === 'turn/end')
+      assert.equal(ends.at(-1).data.reason.kind, 'blocked', requestId)
+      assert.equal(events.filter(event => event.type === 'assistant/message' || event.type === 'assistant/attempt').length, modelCount, `${requestId} must not request a model`)
+      assert.equal(runtime.proposals.filter(item => item.id === id).length, proposalCount, `${requestId} must not enter the model step`)
+      assert.deepEqual(await db.worker.findById(id), workerBefore, `${requestId} must not change the worker`)
+      assert.deepEqual(await db.ticket.findById(ticketId), ticketBefore, `${requestId} must not change the ticket`)
+      if (pattern) {
+        const notice = events.filter(event => event.type === 'user/message' && event.data.source.kind === 'supermesh-worker').at(-1)
+        assert.ok(notice, `${requestId} must leave a worker notice`)
+        const text = notice.data.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
+        assert.match(text, pattern)
+      }
+    }
+    const allowed = async (id, ticketId, requestId) => {
       const held = runtime.holdPreStep()
       try {
-        await runtime.ctx.sessionController.prompt({ sessionId: SessionId(id), requestId, mode: 'queue', content: [{ type: 'text', text: label }] }, AbortSignal.timeout(15000))
+        await prompt(id, requestId)
         await waitFor(() => runtime.proposals.some(item => item.id === id && item.messages.some(message => message.source.rpcId === requestId)))
-        assert.equal((await db.worker.findById(id)).status, allowed ? 'running' : 'ended', label)
-        assert.equal((await db.worker.findById(other)).status, 'ended', label)
-        if (!allowed) {
-          const result = await runtime.ctx.tools.execute({ agent: runtime.ctx.agents.get(SessionId(id)), signal: AbortSignal.timeout(15000), calls: [{ type: 'tool-call', id: `denied-${label}`, name: 'report', arguments: JSON.stringify({ state: 'progress', summary: label }) }] })
-          assert.equal(result.results[0].result.isError, true, label)
-          assert.match(JSON.stringify(result.results[0].result), /Worker 已结束/)
-        }
+        const current = await db.worker.findById(id)
+        assert.equal(current.status, 'running')
+        assert.equal(current.endedAt, null)
+        assert.equal(current.endedReason, null)
+        assert.equal((await db.ticket.findById(ticketId)).status, 'running')
+        const result = await runtime.ctx.tools.execute({ agent: runtime.ctx.agents.get(SessionId(id)), signal: AbortSignal.timeout(15000), calls: [{ type: 'tool-call', id: `${requestId}-report`, name: 'report', arguments: JSON.stringify({ state: 'progress', summary: requestId }) }] })
+        assert.equal(result.results[0].result.isError, false, JSON.stringify(result.results[0].result))
+        assert.equal((await db.worker.findById(id)).report, requestId)
       }
       finally {
         held.release()
@@ -1985,40 +2063,41 @@ const cases = {
       await settle()
       await waitFor(async () => (await db.worker.findById(id)).status === 'ended')
     }
+    const id = await create('owner')
+    const other = await create('other')
     for (const prefix of ['supermesh', 'api', 'im'])
-      await check(prefix, false, `${prefix}:internal`)
+      await rejected(id, 'owner', `${prefix}:internal`)
     await db.ticket.setPaused('owner', true, now)
-    await check('paused')
+    await rejected(id, 'owner', 'client-paused', /已暂停/)
     await db.ticket.setPaused('owner', false, now)
     await db.project.setEnabled(p.id, false, now)
-    await check('disabled')
+    await rejected(id, 'owner', 'client-disabled', /项目未启用/)
     await db.project.setEnabled(p.id, true, now)
     await db.ticketLink.link('owner', 'other', 'depends', now)
-    await check('dependency')
+    await rejected(id, 'owner', 'client-dependency', /前置依赖/)
     await db.ticketLink.unlink('owner', 'other', 'depends')
     for (const state of ['closed', 'merged']) {
       await db.ticket.setPullRequest('owner', 'https://github.com/example/direct/pull/1', state, 'passing')
-      await check(state)
+      await rejected(id, 'owner', `client-${state}`, state === 'merged' ? /合并/ : /关闭/)
     }
     await db.ticket.setPullRequest('owner', null, null, null)
-    await check('owner-input', true)
+    await allowed(id, 'owner', 'client-owner-input')
     await waitFor(async () => (await db.ticket.findById('owner')).status === 'idle')
     const newer = await db.worker.queue('owner', p.id, '', true)
     await db.worker.end(newer.id, 'completed', now)
     await db.ticket.setOpenStatus('owner', 'idle', now)
-    await check('replaced')
+    await rejected(id, 'owner', 'client-replaced', /取代/)
     await db.ticket.finish('other', 'cancelled', now, now)
-    await runtime.ctx.sessionController.prompt({ sessionId: SessionId(other), requestId: 'client-cancelled', mode: 'queue', content: [{ type: 'text', text: '取消后尝试' }] }, AbortSignal.timeout(15000))
-    await settle()
-    assert.equal((await db.ticket.findById('other')).status, 'cancelled')
-    assert.equal((await db.worker.findById(other)).status, 'ended')
+    await rejected(other, 'other', 'client-cancelled', /已取消/)
+    for (const status of ['done', 'completed']) {
+      const ticketId = `${status}-direct`
+      const workerId = await create(ticketId)
+      await db.ticket.finish(ticketId, status, now, now)
+      await rejected(workerId, ticketId, `client-${status}`, /已结束/)
+    }
     const archived = await create('archived')
     await runtime.ctx.workspaceRegistry.archiveSession(SessionId(archived), { stopActivity: true })
-    await runtime.ctx.sessionController.prompt({ sessionId: SessionId(archived), requestId: 'client-archived', mode: 'queue', content: [{ type: 'text', text: '已归档' }] }, AbortSignal.timeout(15000))
-    await settle()
-    const last = (await session.history(archived)).events.findLast(event => event.type === 'turn/end')
-    assert.equal(last.data.reason.kind, 'blocked')
-    assert.equal((await db.worker.findById(archived)).status, 'ended')
+    await rejected(archived, 'archived', 'client-archived')
     assert.equal(session.isArchived(archived), true)
     checkIds()
   },
