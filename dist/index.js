@@ -1,4 +1,4 @@
-import { $ as record, A as triggerRouting, B as roleModel, C as chatEnvironment, D as registerMissingThreads, E as latestTriggerStrength, F as registerDsBot, G as DSH_PLUGIN_HOME, H as defineService, I as parseDsBotChatId, J as digest, K as array, L as addressedToBot, M as chat, N as meshRoomContext, O as resolveChatTriggerAuthority, P as readDsBotGroupHistory, Q as number, R as ticketAllowed, S as shortKind, T as isConfiguredAdministrator, U as singlet, V as setting, W as db, X as identity, Y as escapeRegex, Z as now, _ as shell, a as normalizeAndValidateTicketApproval, at as extractChatScopeAndId, b as inbox, c as bindThreads, d as worker$1, et as text, f as archive, g as devops, h as worktree, i as hasTicketApprovalGrant, it as listChatChannelIds, j as channel, k as courier, l as closeThread, m as project, n as questionParameters, nt as ChannelError, o as registerTicketApproval, ot as isGroupListened, p as server, q as cursorAt, r as consumeTicketApprovalGrant, rt as isChatChannelId, s as resolveEffectiveTicketPolicy, st as resolveGroupPolicy, t as enqueueQuestion, tt as timestamp, u as recordThread, v as channelProxyEnvironment, w as readChatArchive, x as references, y as session, z as ticketAuthorizationRequired } from "./adapter-CLAm7rfz.js";
+import { $ as record, A as triggerRouting, B as roleModel, C as chatEnvironment, D as registerMissingThreads, E as latestTriggerStrength, F as registerDsBot, G as DSH_PLUGIN_HOME, H as defineService, I as parseDsBotChatId, J as digest, K as array, L as addressedToBot, M as chat, N as meshRoomContext, O as resolveChatTriggerAuthority, P as readDsBotGroupHistory, Q as number, R as ticketAllowed, S as shortKind, T as isConfiguredAdministrator, U as singlet, V as setting, W as db, X as identity, Y as escapeRegex, Z as now, _ as shell, a as normalizeAndValidateTicketApproval, at as extractChatScopeAndId, b as inbox, c as bindThreads, d as worker$1, et as text, f as archive, g as devops, h as worktree, i as hasTicketApprovalGrant, it as listChatChannelIds, j as channel, k as courier, l as closeThread, m as project, n as questionParameters, nt as ChannelError, o as registerTicketApproval, ot as isGroupListened, p as server, q as cursorAt, r as consumeTicketApprovalGrant, rt as isChatChannelId, s as resolveEffectiveTicketPolicy, st as resolveGroupPolicy, t as enqueueQuestion, tt as timestamp, u as recordThread, v as channelProxyEnvironment, w as readChatArchive, x as references, y as session, z as ticketAuthorizationRequired } from "./adapter-CYaOt0CW.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -3448,14 +3448,10 @@ const dispatch_ticket = defineTool({
 		if (identity.role !== "orchestrator" && identity.role !== "supervisor") throw new Error("仅主编排或 Supervisor 可派票");
 		const ticket = await db.ticket.requireOpen(args.ticketId);
 		if (identity.role === "supervisor" && !(await db.supervisorTicket.listBySupervisor(identity.supervisorId)).some((row) => row.ticketId === ticket.id)) throw new Error("工单不属于当前 Supervisor");
-		return shortJson(await references.load(identity), await db.inbox.enqueue({
-			type: "manager",
-			projectId: ticket.projectId,
-			supervisorId: identity.supervisorId ?? null,
+		return shortJson(await references.load(identity), await worker$1.notifyDispatch(ticket.id, {
 			origin: identity.role,
-			kind: "ticket",
-			ticketId: ticket.id,
-			message: args.message ?? ticket.title
+			supervisorId: identity.supervisorId ?? null,
+			message: args.message
 		}), "i");
 	}
 });

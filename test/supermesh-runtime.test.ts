@@ -121,7 +121,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['legacyWorkerResume', 'a worker session recorded under the removed worker preset still resumes with its injected report tool'],
     ['workerRestartWithoutWorktree', 'a restart resumes a persisted worker in the project directory without sending another dispatch prompt'],
     ['workerRestartBeforeDispatch', 'a restart before the first prompt re-queues the worker so the full instructions are delivered exactly once'],
-    ['workerDispatchNotice', 'a dispatchable ticket only notifies the manager once instead of creating a worker itself'],
+    ['workerDispatchNotice', 'a ticket keeps one effective dispatch notice across dispatch, fallback reminder, dedupe, dependency release and supervisor dispatch'],
     ['workerDispatchWorktree', 'a dispatch without a worktree creates one instead of running in the project clone'],
     ['workerCheckoutMode', 'create_worker defaults to an isolated checkout and only explicit false uses the project directory'],
     ['workerDispatchFailure', 'a dispatch that cannot create a worktree fails loudly, archives its orphaned session, and recovers on redispatch'],

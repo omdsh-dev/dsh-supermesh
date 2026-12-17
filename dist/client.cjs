@@ -81553,6 +81553,48 @@ function _temp2(block_0) {
 function _temp$1(block) {
 	return block.type === "text";
 }
+// src/client/ui/mailbox/refresh-scheduler.ts
+function createRefreshScheduler(refresh, delayMs) {
+	let timer;
+	let running = false;
+	let queued = false;
+	let disposed = false;
+	function run() {
+		if (disposed) return;
+		if (running) {
+			queued = true;
+			return;
+		}
+		running = true;
+		refresh().catch(() => void 0).finally(() => {
+			running = false;
+			if (queued && !disposed) {
+				queued = false;
+				schedule();
+			}
+		});
+	}
+	function schedule() {
+		if (disposed) return;
+		timer ??= setTimeout(() => {
+			timer = void 0;
+			run();
+		}, delayMs);
+	}
+	function dispose() {
+		disposed = true;
+		queued = false;
+		if (timer !== void 0) {
+			clearTimeout(timer);
+			timer = void 0;
+		}
+	}
+	return {
+		refresh: run,
+		schedule,
+		dispose
+	};
+}
 // src/client/ui/mailbox/panel.tsx
 /** 事件只是「可能变了」的信号：合并成一次请求，避免流式输出时把 mailbox 打成刷屏。 */
 const REFRESH_DELAY_MS = 250;
@@ -81582,34 +81624,15 @@ function Panel({ sessionId }) {
 		const reference = ctx.sessions.retain(sessionId, { source: "supermeshMailbox" });
 		const events = reference.binding.eventSource;
 		const controller = new AbortController();
-		let timer;
-		let running = false;
-		let queued = false;
-		const refresh = () => {
-			if (running) {
-				queued = true;
-				return;
-			}
-			running = true;
-			execute(0, controller.signal).catch(() => void 0).finally(() => {
-				running = false;
-				if (queued && !controller.signal.aborted) {
-					queued = false;
-					timer = setTimeout(refresh, REFRESH_DELAY_MS);
-				}
-			});
-		};
-		const schedule = () => {
-			timer ??= setTimeout(refresh, REFRESH_DELAY_MS);
-		};
+		const scheduler = createRefreshScheduler(() => execute(0, controller.signal), REFRESH_DELAY_MS);
 		const unsubscribe = events.subscribe(() => {
 			const { change } = events.getSnapshot();
-			if (change.kind === "settle-assistant" || change.entries.some((entry) => entry.type === "event")) schedule();
+			if (change.kind === "settle-assistant" || change.entries.some((entry) => entry.type === "event")) scheduler.schedule();
 		});
-		refresh();
+		scheduler.refresh();
 		return () => {
 			unsubscribe();
-			if (timer) clearTimeout(timer);
+			scheduler.dispose();
 			controller.abort();
 			reference.release();
 		};

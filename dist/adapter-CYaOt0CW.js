@@ -1455,6 +1455,26 @@ var Inbox = class Inbox extends Model {
 	async listTriggerTicketIds(triggerId) {
 		return (await this.db.selectFrom("inbox").select("ticketId").distinct().where("triggerId", "=", triggerId).where("ticketId", "is not", null).execute()).flatMap((row) => row.ticketId ? [row.ticketId] : []);
 	}
+	async rewriteTicketNotice(id, value) {
+		await this.db.updateTable("inbox").set({
+			type: storedRole.manager,
+			origin: storedRole[value.origin],
+			kind: "ticket",
+			projectId: value.projectId,
+			supervisorId: value.supervisorId,
+			ticketId: value.ticketId,
+			title: value.title,
+			message: value.message,
+			status: "pending",
+			doneAt: null,
+			readAt: null,
+			deliveryAttempts: 0,
+			deliveryError: null,
+			nextRetryAt: null
+		}).where("id", "=", id).execute();
+		await new DeliveryAck(this.db).clear(id);
+		return this.findById(id);
+	}
 	async reopenTrigger(triggerId, ticketId, message, title) {
 		return this.db.transaction().execute(async (trx) => {
 			const target = (await trx.selectFrom("inbox").selectAll().where("triggerId", "=", triggerId).where("ticketId", "=", ticketId).where("kind", "=", "trigger").where("type", "=", storedRole.manager).orderBy("seq").execute()).at(-1);
@@ -14295,7 +14315,7 @@ const devops = defineService({
 	save(kind, patch) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.saveConfig(kind, patch));
 		return channel.serialize(() => save(kind, patch)).then(async (view) => {
-			const { shell } = await import("./shell-BwhZqW21.js");
+			const { shell } = await import("./shell-CJ3MELrB.js");
 			await shell.refresh();
 			return view;
 		});
@@ -14303,7 +14323,7 @@ const devops = defineService({
 	removeCredentials(kind) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.removeCredentials(kind));
 		return channel.serialize(() => removeCredentials(kind)).then(async (view) => {
-			const { shell } = await import("./shell-BwhZqW21.js");
+			const { shell } = await import("./shell-CJ3MELrB.js");
 			await shell.refresh();
 			return view;
 		});
@@ -16616,6 +16636,8 @@ let observing = false;
 const closed = (ticket) => ticket.status === "done" || ticket.status === "completed" || ticket.status === "cancelled";
 /** 重派复用同一个会话时只发这句：完整派工指令已经在会话里，不要再铺一遍。 */
 const RESUME_NOTE = "恢复继续：会话里已有完整派工指令，不要重做已经做过的步骤。先核对目录、git 历史与渠道的当前事实，再决定下一步；不要重复开 PR 或发布评论。";
+const DISPATCH_REMINDER_DELAY_MS = 6e4;
+const dispatchNoticeId = (ticketId) => `supermesh:dispatch:${ticketId}`;
 /**
 * 票进终态后回收它名下所有已结束的 Worker：会话归档、.agents/worktrees 下的工作树删除，并留下审计日志。
 * 结单即视为任务完成，删除工作树不再以有没有未提交改动为前提；未结单的票只归档干净的专用会话。
@@ -16706,6 +16728,9 @@ const worker = defineService({
 			project
 		});
 	},
+	async notifyDispatch(ticketId, input) {
+		return queueDispatchNotice(await db.ticket.requireOpen(ticketId), input);
+	},
 	reconcile: singlet("worker:slots", async () => {
 		const settings = await setting.load();
 		for (const worker of await db.worker.listRunning()) {
@@ -16741,7 +16766,7 @@ const worker = defineService({
 		}
 		for (const queued of await db.ticket.listFiltered({ status: "queued" })) {
 			if (stopped) break;
-			await notifyDispatchable(queued);
+			await remindMissedDispatch(queued);
 		}
 		let running = (await db.worker.listRunning()).length;
 		const queueable = /* @__PURE__ */ new Map();
@@ -17060,21 +17085,51 @@ async function notifySupervisor(ticketId) {
 		}).catch(() => void 0);
 	}
 }
-/**
-* 票可以派工时通知项目编排一次。派工不由内部调度发起：分支和工作树由编排的 create_worker 决定，
-* 插件只负责告诉它「这张票现在能开工了」。通知 id 固定，重复扫描不会重复投递；
-* 被依赖卡住的票不发，依赖满足的那一刻才发。
-*/
-async function notifyDispatchable(ticket) {
-	if (ticket.paused || ticket.prepareError) return;
-	if (ticket.prState === "merged" || ticket.prState === "closed") return;
-	if (await db.inbox.findById(`supermesh:dispatch:${ticket.id}`)) return;
+function isDispatchNotice(row) {
+	return row.type === "manager" && row.kind === "ticket" && row.ticketId !== null && row.threadId === null && row.workerId === null && (row.origin === "orchestrator" || row.origin === "supervisor" || row.origin === "system");
+}
+async function findDispatchNotice(ticketId) {
+	const rows = (await db.inbox.listByTicket(ticketId)).filter(isDispatchNotice);
+	return rows.find((row) => row.status !== "done") ?? rows[0];
+}
+async function queueDispatchNotice(ticket, input) {
+	const payload = {
+		origin: input.origin,
+		projectId: ticket.projectId,
+		supervisorId: input.supervisorId ?? null,
+		ticketId: ticket.id,
+		title: ticket.title,
+		message: input.message ?? ticket.title
+	};
+	const existing = await findDispatchNotice(ticket.id);
+	if (!existing) return db.inbox.enqueue({
+		id: dispatchNoticeId(ticket.id),
+		type: "manager",
+		kind: "ticket",
+		...payload
+	});
+	if (existing.status !== "done") {
+		const updated = await db.inbox.rewriteTicketNotice(existing.id, payload);
+		if (!updated) throw new Error("dispatch_notice_missing");
+		return updated;
+	}
+	return db.inbox.enqueue({
+		type: "manager",
+		kind: "ticket",
+		...payload
+	});
+}
+async function remindMissedDispatch(ticket) {
+	if (ticket.paused || ticket.prepareError || ticket.prState === "merged" || ticket.prState === "closed") return;
+	const queuedAt = Math.min(Date.parse(ticket.createdAt), Date.parse(ticket.updatedAt));
+	if (!Number.isFinite(queuedAt) || Date.now() - queuedAt < DISPATCH_REMINDER_DELAY_MS) return;
+	if (await findDispatchNotice(ticket.id)) return;
 	if (await blockedByDependency(ticket.id)) return;
 	if ((await db.worker.listByTicket(ticket.id)).length) return;
 	const project = await db.project.findById(ticket.projectId);
 	if (!project?.enabled) return;
 	await db.inbox.enqueue({
-		id: `supermesh:dispatch:${ticket.id}`,
+		id: dispatchNoticeId(ticket.id),
 		type: "manager",
 		projectId: project.id,
 		origin: "system",
@@ -17082,7 +17137,7 @@ async function notifyDispatchable(ticket) {
 		ticketId: ticket.id,
 		title: ticket.title,
 		message: `${ticket.id} 可以派工：没有未完成的前置依赖。用 create_worker 开工。`
-	}).catch(() => void 0);
+	});
 }
 /** 派工失败必须让编排看见原因：票退回 queued 后不会自动重试，只能由它显式重派。 */
 async function notifyDispatchFailure(ticketId, reason, at) {

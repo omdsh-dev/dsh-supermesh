@@ -1646,28 +1646,111 @@ const cases = {
   async workerDispatchNotice() {
     const p = await project('dispatch-notice-project')
     await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
-    const ticketId = 'dispatch-notice-ticket'
-    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: '可派工只通知编排', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+    const orchestratorId = await session.create('orchestrator', {})
+    const orchestrator = await session.activate(orchestratorId)
+    let sequence = 0
+    async function call(agent, name, args) {
+      const outcome = await runtime.ctx.tools.execute({
+        calls: [{ type: 'tool-call', id: `dispatch-notice-${++sequence}`, name, arguments: JSON.stringify(args) }],
+        signal: AbortSignal.timeout(15000),
+        agent,
+      })
+      const result = outcome.results[0].result
+      if (result.isError)
+        throw new Error(result.error.message)
+      return JSON.parse(result.value)
+    }
+    const createTicket = async (id, extra = {}) => db.ticket.create({ id, projectId: p.id, channelId: 'github', title: id, description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null, ...extra })
+
+    const freshId = 'dispatch-notice-fresh'
+    await createTicket(freshId, { title: '新票不抢跑' })
     await workers.reconcile()
     await workers.reconcile()
-    const mails = (await db.inbox.listByTicket(ticketId)).filter(row => row.id === `supermesh:dispatch:${ticketId}`)
-    assert.equal(mails.length, 1, '可派工的票只能通知编排一次')
+    assert.deepEqual(await db.inbox.listByTicket(freshId), [], '新票不得由调度器抢在 dispatch_ticket 之前发提醒')
+
+    const dispatchedId = 'dispatch-notice-dispatched'
+    await createTicket(dispatchedId, { title: '建票后立即派票' })
+    const dispatched = await call(orchestrator, 'dispatch_ticket', { ticketId: dispatchedId })
+    assert.equal((await references.load()).resolve('i', dispatched.id), `supermesh:dispatch:${dispatchedId}`)
+    await workers.reconcile()
+    await workers.reconcile()
+    let mails = (await db.inbox.listByTicket(dispatchedId)).filter(row => row.kind === 'ticket')
+    assert.equal(mails.length, 1, '每张新票只保留一条有效派工通知')
+    assert.equal(mails[0].id, `supermesh:dispatch:${dispatchedId}`)
     assert.equal(mails[0].type, 'manager')
     assert.equal(mails[0].projectId, p.id)
+    assert.equal(mails[0].origin, 'orchestrator')
+    assert.equal(mails[0].title, '建票后立即派票')
+    assert.equal(mails[0].message, '建票后立即派票')
+    assert.equal(mails[0].status, 'pending')
+    assert.equal((await db.worker.listByTicket(dispatchedId)).length, 0, '内部调度不得自己排队建 Worker')
+    assert.equal((await db.ticket.findById(dispatchedId)).status, 'queued', '通知不等于派工，票还留在 queued')
+    await call(orchestrator, 'dispatch_ticket', { ticketId: dispatchedId, message: '补充派工要求' })
+    mails = (await db.inbox.listByTicket(dispatchedId)).filter(row => row.kind === 'ticket')
+    assert.equal(mails.length, 1, '同一票的待处理派工通知必须合并')
+    assert.equal(mails[0].message, '补充派工要求')
+    assert.equal(mails[0].status, 'pending')
+
+    const stale = new Date(Date.now() - 5 * 60_000).toISOString()
+    const missedId = 'dispatch-notice-missed'
+    await createTicket(missedId, { title: '遗漏派工的票', createdAt: stale, updatedAt: stale })
+    await workers.reconcile()
+    await workers.reconcile()
+    mails = await db.inbox.listByTicket(missedId)
+    assert.equal(mails.length, 1, '真正遗漏派工只兜底提醒一次')
+    assert.equal(mails[0].id, `supermesh:dispatch:${missedId}`)
+    assert.equal(mails[0].origin, 'system')
     assert.equal(mails[0].kind, 'ticket')
-    assert.equal((await db.worker.listByTicket(ticketId)).length, 0, '内部调度不得自己排队建 Worker')
-    assert.equal((await db.ticket.findById(ticketId)).status, 'queued', '通知不等于派工，票还留在 queued')
+    assert.match(mails[0].message, /可以派工/)
+    assert.equal((await db.worker.listByTicket(missedId)).length, 0, '内部调度不得自己排队建 Worker')
+    assert.equal((await db.ticket.findById(missedId)).status, 'queued', '通知不等于派工，票还留在 queued')
+    const lateDispatch = await call(orchestrator, 'dispatch_ticket', { ticketId: missedId })
+    await workers.reconcile()
+    mails = await db.inbox.listByTicket(missedId)
+    assert.equal(mails.length, 1, '提醒先到随后正式派票必须合并为一条有效通知')
+    assert.equal((await references.load()).resolve('i', lateDispatch.id), mails[0].id)
+    assert.equal(mails[0].origin, 'orchestrator')
+    assert.equal(mails[0].title, '遗漏派工的票')
+    assert.equal(mails[0].message, '遗漏派工的票')
+    assert.equal(mails[0].status, 'pending')
+
+    const legacyId = 'dispatch-notice-legacy'
+    await createTicket(legacyId, { title: '已有旧派工通知', createdAt: stale, updatedAt: stale })
+    await db.inbox.enqueue({ type: 'manager', projectId: p.id, origin: 'orchestrator', kind: 'ticket', ticketId: legacyId, title: '已有旧派工通知', message: '已有旧派工通知' })
+    await workers.reconcile()
+    assert.equal((await db.inbox.listByTicket(legacyId)).filter(row => row.kind === 'ticket').length, 1, '已有派工通知的票不得再补系统提醒')
 
     const blockedId = 'dispatch-notice-blocked'
     const dependencyId = 'dispatch-notice-dependency'
-    for (const id of [blockedId, dependencyId])
-      await db.ticket.create({ id, projectId: p.id, channelId: 'github', title: id, description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+    await createTicket(blockedId, { title: '依赖未完成不提醒', createdAt: stale, updatedAt: stale })
+    await createTicket(dependencyId, { title: '前置票' })
     await db.ticketLink.link(blockedId, dependencyId, 'depends', now)
     await workers.reconcile()
     assert.equal(await db.inbox.findById(`supermesh:dispatch:${blockedId}`), undefined, '依赖没做完的票不得被通知派工')
     await db.ticket.finish(dependencyId, 'done', now, now)
     await workers.reconcile()
-    assert.notEqual(await db.inbox.findById(`supermesh:dispatch:${blockedId}`), undefined, '依赖完成后必须通知一次派工')
+    const blockedNotice = await db.inbox.findById(`supermesh:dispatch:${blockedId}`)
+    assert.notEqual(blockedNotice, undefined, '依赖完成后遗漏派工的票必须被兜底提醒一次')
+    await workers.reconcile()
+    assert.equal((await db.inbox.listByTicket(blockedId)).filter(row => row.id === `supermesh:dispatch:${blockedId}`).length, 1)
+
+    const supervisorTicketId = 'dispatch-notice-supervisor'
+    await createTicket(supervisorTicketId, { title: 'Supervisor 派票' })
+    const supervisorId = 'dispatch-notice-supervisor-record'
+    await supervisor(supervisorId)
+    const supervisorSessionId = await session.create('supervisor', { supervisorId, title: '协调派票' })
+    await db.supervisorTicket.link(supervisorId, supervisorTicketId, now)
+    const supervisorAgent = await session.activate(supervisorSessionId)
+    const supervisorDispatch = await call(supervisorAgent, 'dispatch_ticket', { ticketId: supervisorTicketId })
+    mails = (await db.inbox.listByTicket(supervisorTicketId)).filter(row => row.kind === 'ticket')
+    assert.equal(mails.length, 1, 'Supervisor 派票只产生一条有效通知')
+    assert.equal((await references.load()).resolve('i', supervisorDispatch.id), mails[0].id)
+    assert.equal(mails[0].origin, 'supervisor')
+    assert.equal(mails[0].supervisorId, supervisorId)
+    assert.equal(mails[0].title, 'Supervisor 派票')
+    assert.equal(mails[0].message, 'Supervisor 派票')
+    await workers.reconcile()
+    assert.equal((await db.inbox.listByTicket(supervisorTicketId)).filter(row => row.kind === 'ticket').length, 1)
   },
   /** 建不出工作树就明确失败：不降级到项目目录，票退回 queued 并让编排看见原因。 */
   async workerDispatchFailure() {

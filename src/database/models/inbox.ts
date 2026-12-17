@@ -1,5 +1,5 @@
 import type { Kysely } from 'kysely'
-import type { InboxAnsweredBy, InboxRow, InboxTarget } from '@/database/inbox-roles'
+import type { InboxAnsweredBy, InboxOrigin, InboxRow, InboxTarget } from '@/database/inbox-roles'
 import type { DB, InboxReplyPurpose } from '@/database/types'
 import { randomUUID } from 'node:crypto'
 import { Model } from 'kysely-model'
@@ -299,6 +299,31 @@ export class Inbox extends Model<DB, 'inbox'> {
       .where('ticketId', 'is not', null)
       .execute()
     return rows.flatMap(row => row.ticketId ? [row.ticketId] : [])
+  }
+
+  async rewriteTicketNotice(id: string, value: { origin: InboxOrigin, projectId: string, supervisorId: string | null, ticketId: string, title: string | null, message: string }): Promise<InboxRow | undefined> {
+    await this.db
+      .updateTable('inbox')
+      .set({
+        type: storedRole.manager,
+        origin: storedRole[value.origin],
+        kind: 'ticket',
+        projectId: value.projectId,
+        supervisorId: value.supervisorId,
+        ticketId: value.ticketId,
+        title: value.title,
+        message: value.message,
+        status: 'pending',
+        doneAt: null,
+        readAt: null,
+        deliveryAttempts: 0,
+        deliveryError: null,
+        nextRetryAt: null,
+      })
+      .where('id', '=', id)
+      .execute()
+    await new DeliveryAck(this.db).clear(id)
+    return this.findById(id)
   }
 
   async reopenTrigger(triggerId: string, ticketId: string, message: string, title: string | null): Promise<InboxRow | undefined> {

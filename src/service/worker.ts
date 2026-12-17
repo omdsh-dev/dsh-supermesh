@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Selectable } from 'kysely'
+import type { InboxRow } from '@/database/inbox-roles'
 import type { DB } from '@/database/types'
 import { randomUUID } from 'node:crypto'
 import { joinAssistantStreamText } from '@deepseek-ai/dsh-llm'
@@ -30,6 +31,8 @@ const closed = (ticket: Selectable<DB['ticket']>): boolean => ticket.status === 
 
 /** 重派复用同一个会话时只发这句：完整派工指令已经在会话里，不要再铺一遍。 */
 const RESUME_NOTE = '恢复继续：会话里已有完整派工指令，不要重做已经做过的步骤。先核对目录、git 历史与渠道的当前事实，再决定下一步；不要重复开 PR 或发布评论。'
+const DISPATCH_REMINDER_DELAY_MS = 60_000
+const dispatchNoticeId = (ticketId: string): string => `supermesh:dispatch:${ticketId}`
 
 /**
  * 票进终态后回收它名下所有已结束的 Worker：会话归档、.agents/worktrees 下的工作树删除，并留下审计日志。
@@ -157,6 +160,10 @@ export const worker = defineService({
       return
     await db.worker.resume(id, new Date().toISOString(), { current, project })
   },
+  async notifyDispatch(ticketId: string, input: { origin: 'orchestrator' | 'supervisor', supervisorId?: string | null, message?: string }): Promise<InboxRow> {
+    const ticket = await db.ticket.requireOpen(ticketId)
+    return queueDispatchNotice(ticket, input)
+  },
   reconcile: singlet('worker:slots', async () => {
     const settings = await setting.load()
     for (const worker of await db.worker.listRunning()) {
@@ -202,12 +209,11 @@ export const worker = defineService({
       else
         await db.ticket.setOpenStatus(ticket.id, 'idle', now)
     }
-    // 内部调度不建会话：可派工的 queued 票只通知项目编排一次，派工由它的 create_worker 发起。
-    // 被依赖卡住的票留在 queued 不发通知，依赖满足的那一刻才发。
+    // 新票的派工通知由编排 dispatch_ticket 发出；超过等待窗口仍没有派工通知的才兜底提醒一次。
     for (const queued of await db.ticket.listFiltered({ status: 'queued' })) {
       if (stopped)
         break
-      await notifyDispatchable(queued)
+      await remindMissedDispatch(queued)
     }
     let running = (await db.worker.listRunning()).length
     // 只有显式排队的 Worker 会被派工：create_worker / retry_ticket / 渠道上的新事实。
@@ -630,28 +636,58 @@ async function notifySupervisor(ticketId: string): Promise<void> {
   }
 }
 
-/**
- * 票可以派工时通知项目编排一次。派工不由内部调度发起：分支和工作树由编排的 create_worker 决定，
- * 插件只负责告诉它「这张票现在能开工了」。通知 id 固定，重复扫描不会重复投递；
- * 被依赖卡住的票不发，依赖满足的那一刻才发。
- */
-async function notifyDispatchable(ticket: Selectable<DB['ticket']>): Promise<void> {
-  if (ticket.paused || ticket.prepareError)
+function isDispatchNotice(row: InboxRow): boolean {
+  return row.type === 'manager'
+    && row.kind === 'ticket'
+    && row.ticketId !== null
+    && row.threadId === null
+    && row.workerId === null
+    && (row.origin === 'orchestrator' || row.origin === 'supervisor' || row.origin === 'system')
+}
+
+async function findDispatchNotice(ticketId: string): Promise<InboxRow | undefined> {
+  const rows = (await db.inbox.listByTicket(ticketId)).filter(isDispatchNotice)
+  return rows.find(row => row.status !== 'done') ?? rows[0]
+}
+
+async function queueDispatchNotice(ticket: Selectable<DB['ticket']>, input: { origin: 'orchestrator' | 'supervisor', supervisorId?: string | null, message?: string }): Promise<InboxRow> {
+  const payload = {
+    origin: input.origin,
+    projectId: ticket.projectId,
+    supervisorId: input.supervisorId ?? null,
+    ticketId: ticket.id,
+    title: ticket.title,
+    message: input.message ?? ticket.title,
+  }
+  const existing = await findDispatchNotice(ticket.id)
+  if (!existing)
+    return db.inbox.enqueue({ id: dispatchNoticeId(ticket.id), type: 'manager', kind: 'ticket', ...payload })
+  if (existing.status !== 'done') {
+    const updated = await db.inbox.rewriteTicketNotice(existing.id, payload)
+    if (!updated)
+      throw new Error('dispatch_notice_missing')
+    return updated
+  }
+  return db.inbox.enqueue({ type: 'manager', kind: 'ticket', ...payload })
+}
+
+async function remindMissedDispatch(ticket: Selectable<DB['ticket']>): Promise<void> {
+  if (ticket.paused || ticket.prepareError || ticket.prState === 'merged' || ticket.prState === 'closed')
     return
-  if (ticket.prState === 'merged' || ticket.prState === 'closed')
+  const queuedAt = Math.min(Date.parse(ticket.createdAt), Date.parse(ticket.updatedAt))
+  if (!Number.isFinite(queuedAt) || Date.now() - queuedAt < DISPATCH_REMINDER_DELAY_MS)
     return
-  if (await db.inbox.findById(`supermesh:dispatch:${ticket.id}`))
+  if (await findDispatchNotice(ticket.id))
     return
   if (await blockedByDependency(ticket.id))
     return
-  // 派过工的票不自动重开：worker 结束后回 idle 是等新事实（评论、retry_ticket、编排 send）。
   if ((await db.worker.listByTicket(ticket.id)).length)
     return
   const project = await db.project.findById(ticket.projectId)
   if (!project?.enabled)
     return
   await db.inbox.enqueue({
-    id: `supermesh:dispatch:${ticket.id}`,
+    id: dispatchNoticeId(ticket.id),
     type: 'manager',
     projectId: project.id,
     origin: 'system',
@@ -659,7 +695,7 @@ async function notifyDispatchable(ticket: Selectable<DB['ticket']>): Promise<voi
     ticketId: ticket.id,
     title: ticket.title,
     message: `${ticket.id} 可以派工：没有未完成的前置依赖。用 create_worker 开工。`,
-  }).catch(() => undefined)
+  })
 }
 
 /** 派工失败必须让编排看见原因：票退回 queued 后不会自动重试，只能由它显式重派。 */
