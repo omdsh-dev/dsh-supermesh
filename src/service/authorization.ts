@@ -32,7 +32,7 @@ export function authorizationReasonLabel(reason: AuthorizationReason | string | 
 }
 
 export function authorizationDenialMessage(ticketId: string, reason: AuthorizationReason | string | null | undefined): string {
-  return `工单 ${ticketId} 授权复核未通过：${authorizationReasonLabel(reason)}。请在工单详情页点击「重新确认授权」，或由对应渠道管理员重新确认后再继续。`
+  return `工单 ${ticketId} 授权复核未通过：${authorizationReasonLabel(reason)}。请在工单详情页点击「重新确认授权」，或由管理员重新确认后再继续。`
 }
 
 function canonical(value: unknown): string {
@@ -71,14 +71,15 @@ async function isMeshBotSender(channelId: ChatChannelId, userId: string): Promis
 }
 
 async function chatAdminsFor(channelId: ChatChannelId, senderId?: string): Promise<string[]> {
+  const identities = await administrator.identities(channelId)
   if (channelId === 'ds-bot' && senderId) {
     if (await isMeshBotSender(channelId, senderId))
       return []
     const { appId } = await channel.meshBot()
     if (appId && senderId === `ds-bot:${appId}:user`)
-      return [senderId]
+      return [...identities, senderId]
   }
-  return administrator.identities(channelId)
+  return identities
 }
 
 async function effectiveTicketPolicy(channelId: ChatChannelId, threadId: string) {

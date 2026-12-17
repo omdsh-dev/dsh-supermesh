@@ -131,18 +131,6 @@ export async function getApiSupermeshAdministrator(config?: RequestInit) {
 }
 
 /** @method post */
-export async function postApiSupermeshAdministratorMigrate(body: Types.PostApiSupermeshAdministratorMigrateBody, config?: RequestInit) {
-  const response = await fetch("/api/supermesh/administrator/migrate", {
-    headers: { "Content-Type": "application/json" },
-    method: "POST",
-    body: JSON.stringify(body),
-    ...config,
-  });
-  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
-  return response.json() as Promise<Types.PostApiSupermeshAdministratorMigrateResponse>;
-}
-
-/** @method post */
 export async function postApiSupermeshAskIdAnswer(paths: Types.PostApiSupermeshAskidAnswerPath, body: Types.PostApiSupermeshAskidAnswerBody, config?: RequestInit) {
   const response = await fetch(`/api/supermesh/ask/${paths.id}/answer`, {
     headers: { "Content-Type": "application/json" },

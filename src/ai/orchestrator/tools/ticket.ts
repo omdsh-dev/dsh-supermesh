@@ -86,7 +86,7 @@ export const create_ticket = defineTool({
       ? await isChannelAdministrator(trigger?.channelId ?? thread?.channelId ?? '', args.authorizedBy)
       : false
     if (needsAuthorization && args.authorizedBy !== undefined && !authorized)
-      throw new Error(`authorizedBy "${args.authorizedBy}" 不是来源渠道的管理员，不能作为开工授权。请让人在 issue 上 @ bot 一次，或先把该身份加入对应渠道的管理员。`)
+      throw new Error(`authorizedBy "${args.authorizedBy}" 不是管理员，不能作为开工授权。请让人在 issue 上 @ bot 一次，或先把该身份加入管理员名单。`)
     let approvalChannel: Parameters<typeof consumeTicketApprovalGrant>[0] | undefined
     let approvalGrant: TicketApprovalGrant | undefined
     if (admission) {

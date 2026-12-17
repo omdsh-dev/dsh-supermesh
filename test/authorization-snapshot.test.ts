@@ -190,14 +190,12 @@ beforeAll(async () => {
   const confirmAuthorization = (await import('@/server/routes/ticket.[id].authorization.post')).default
   const patchTicket = (await import('@/server/routes/ticket.[id].patch')).default
   const administratorList = (await import('@/server/routes/administrator.get')).default
-  const administratorMigrate = (await import('@/server/routes/administrator.migrate.post')).default
   const channelAdministrators = (await import('@/server/routes/channel.[id].administrators.put')).default
   app = new H3()
     .get('/ticket/:id', detail)
     .post('/ticket/:id/authorization', confirmAuthorization)
     .patch('/ticket/:id', patchTicket)
     .get('/administrator', administratorList)
-    .post('/administrator/migrate', administratorMigrate)
     .put('/channel/:id/administrators', channelAdministrators)
 })
 
@@ -244,8 +242,7 @@ afterAll(async () => {
 
 describe('授权快照与复核', () => {
   it('建票记录最小授权快照；管理员移除后复核拒绝且历史不覆盖，重新确认后可恢复', async () => {
-    await administrator.setForChannel('github', ['alice'])
-    await setting.save({ inferred: 'observe' })
+    await setting.save({ administrators: ['alice'], inferred: 'observe' })
     const source = await setupForge('admin-removal')
     const ticket = await createTicket({ ...source, channelId: 'github', basis: 'admin_mention', actorName: 'alice' })
 
@@ -277,7 +274,7 @@ describe('授权快照与复核', () => {
     expect(paused.status).toBe(200)
     expect((await db.ticket.findById(ticket.id))?.paused).toBe(1)
 
-    await administrator.setForChannel('github', [])
+    await setting.save({ administrators: [], inferred: 'observe' })
     const denied = await authorization.recheck(ticket.id)
     expect(denied).toMatchObject({ allowed: false, reason: 'administrator_removed' })
     rows = await authorization.list(ticket.id)
@@ -344,10 +341,16 @@ describe('授权快照与复核', () => {
     expect(await authorization.recheck(web.id)).toMatchObject({ allowed: true })
   })
 
-  it('跨渠道同名不获得权限；聊天管理员只按该渠道身份生效', async () => {
+  it('全局管理员跨渠道同名生效，渠道专属同名不影响其它渠道；聊天管理员只按该渠道身份生效', async () => {
+    await setting.save({ administrators: ['shared-global'] })
+    expect(await administrator.isAdministrator('github', 'shared-global')).toBe(true)
+    expect(await administrator.isAdministrator('feishu', 'shared-global')).toBe(true)
+    expect(await administrator.isAdministrator('qq', 'shared-global')).toBe(true)
+    await setting.save({ administrators: [] })
     await administrator.setForChannel('github', ['same-name'])
     expect(await administrator.isAdministrator('github', 'same-name')).toBe(true)
     expect(await administrator.isAdministrator('feishu', 'same-name')).toBe(false)
+    expect(await administrator.isAdministrator('qq', 'same-name')).toBe(false)
     await writeFeishuConfig({
       directEnabled: true,
       publicGroupChatEnabled: true,
@@ -378,24 +381,73 @@ describe('授权快照与复核', () => {
     expect(await authorization.recheck(result.id)).toMatchObject({ allowed: true })
   })
 
-  it('渠道管理员接口按渠道保存；旧名单迁移需要显式确认且只写入指定渠道', async () => {
-    await setting.save({ administrators: ['legacy-owner'] })
-    const denied = await app.fetch(jsonRequest('/administrator/migrate', 'POST', { channelId: 'github', confirm: false }))
-    expect(denied.status).toBe(400)
-    expect((await app.fetch(new Request('http://localhost/administrator'))).status).toBe(200)
-    expect(await administrator.list()).toEqual([])
+  it('规则摘要反映全局与当前渠道专属合并后的有效管理员名单', async () => {
+    await setting.save({ administrators: ['global-admin'], inferred: 'observe' })
+    const source = await setupForge('digest', 'global-admin')
+    const prepared = await authorization.prepareGrant({
+      channelId: 'github',
+      basis: 'admin_mention',
+      projectId: source.projectId,
+      threadIds: [source.threadId],
+      triggerId: source.triggerId,
+      threadId: source.threadId,
+      actorName: 'global-admin',
+    })
 
-    const migrated = await app.fetch(jsonRequest('/administrator/migrate', 'POST', { channelId: 'github', confirm: true }))
-    expect(migrated.status).toBe(200)
-    expect(await migrated.json()).toMatchObject({ channelId: 'github', imported: ['legacy-owner'], skipped: [], legacyCount: 1 })
-    const listed = await (await app.fetch(new Request('http://localhost/administrator'))).json() as { channelId: string, identity: string }[]
-    expect(listed).toEqual([expect.objectContaining({ channelId: 'github', identity: 'legacy-owner' })])
+    await administrator.setForChannel('github', ['github-only'])
+    const withChannelAdmin = await authorization.prepareGrant({
+      channelId: 'github',
+      basis: 'admin_mention',
+      projectId: source.projectId,
+      threadIds: [source.threadId],
+      triggerId: source.triggerId,
+      threadId: source.threadId,
+      actorName: 'global-admin',
+    })
+    expect(withChannelAdmin.policyDigest).not.toBe(prepared.policyDigest)
+
+    await administrator.setForChannel('gitlab', ['gitlab-only'])
+    const withOtherChannelAdmin = await authorization.prepareGrant({
+      channelId: 'github',
+      basis: 'admin_mention',
+      projectId: source.projectId,
+      threadIds: [source.threadId],
+      triggerId: source.triggerId,
+      threadId: source.threadId,
+      actorName: 'global-admin',
+    })
+    expect(withOtherChannelAdmin.policyDigest).toBe(withChannelAdmin.policyDigest)
+
+    await administrator.setForChannel('github', [])
+    const backToGlobal = await authorization.prepareGrant({
+      channelId: 'github',
+      basis: 'admin_mention',
+      projectId: source.projectId,
+      threadIds: [source.threadId],
+      triggerId: source.triggerId,
+      threadId: source.threadId,
+      actorName: 'global-admin',
+    })
+    expect(backToGlobal.policyDigest).toBe(prepared.policyDigest)
+  })
+
+  it('渠道专属管理员接口按渠道追加保存，不提供旧名单迁移入口', async () => {
+    await setting.save({ administrators: ['global-owner'] })
+    const migrate = await app.fetch(jsonRequest('/administrator/migrate', 'POST', { channelId: 'github', confirm: true }))
+    expect(migrate.status).toBe(404)
+    expect(await administrator.isAdministrator('github', 'global-owner')).toBe(true)
+    expect(await administrator.isAdministrator('feishu', 'global-owner')).toBe(true)
+    expect(await administrator.list()).toEqual([])
 
     const saved = await app.fetch(jsonRequest('/channel/feishu/administrators', 'PUT', { administrators: [' ou_user ', 'OU_USER'] }))
     expect(saved.status).toBe(200)
     expect(await saved.json()).toMatchObject({ channelId: 'feishu', administrators: [expect.objectContaining({ channelId: 'feishu', identity: 'ou_user', enabled: true })] })
     expect(await administrator.isAdministrator('github', 'ou_user')).toBe(false)
     expect(await administrator.isAdministrator('feishu', 'ou_user')).toBe(true)
+    expect(await administrator.isAdministrator('github', 'global-owner')).toBe(true)
+
+    const listed = await (await app.fetch(new Request('http://localhost/administrator'))).json() as { channelId: string, identity: string }[]
+    expect(listed).toEqual([expect.objectContaining({ channelId: 'feishu', identity: 'ou_user' })])
 
     const invalid = await app.fetch(jsonRequest('/channel/unknown/administrators', 'PUT', { administrators: ['x'] }))
     expect(invalid.status).toBe(400)

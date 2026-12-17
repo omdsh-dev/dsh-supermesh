@@ -5,7 +5,6 @@ import { defineWebServer } from 'dsh-h3'
 import { getServerOptions } from 'dsh-h3/utils'
 import { defineHandler, HTTPError } from 'h3'
 import administratorGet from '@/server/routes/administrator.get'
-import administratorMigratePost from '@/server/routes/administrator.migrate.post'
 import agentModelCatalogGet from '@/server/routes/agent.model.catalog.get'
 import agentModelGet from '@/server/routes/agent.model.get'
 import agentModelPatch from '@/server/routes/agent.model.patch'
@@ -93,7 +92,6 @@ export const server = defineWebServer<ServerOptions>((app) => {
   app.post('/api/supermesh/ticket/:id/authorization', ticketAuthorizationPost)
   app.patch('/api/supermesh/ticket/:id', ticketPatch)
   app.get('/api/supermesh/administrator', administratorGet)
-  app.post('/api/supermesh/administrator/migrate', administratorMigratePost)
   app.post('/api/supermesh/ask/:id/answer', askAnswerPost)
 
   app.get('/api/supermesh/worker', workerGet)

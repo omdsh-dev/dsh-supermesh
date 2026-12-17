@@ -6,7 +6,8 @@ import type { InferredMode } from '@/types/admission'
 import { Button, IconChevronDownOutlineRegular, Menu, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useId, useState } from 'react'
 import { useTranslation } from '@/client/hooks/use-translation'
-import { AdministratorsInput, isValidAdministrator } from '@/client/pages/setting/components/administrators-input'
+import { isValidAdministrator } from '@/client/pages/setting/components/administrators-input'
+import { AdministratorsSetting } from '@/client/pages/setting/components/administrators-setting'
 import { administratorSignature, INFERRED_MODES } from '@/client/store/setting'
 
 const INFERRED_COPY = {
@@ -62,15 +63,13 @@ export function General({ value, baseline, pending, failed, onChange, onDiscard,
           <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('settingAdministrators')}</h4>
           <p id={`${id}-help`} className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('settingAdministratorsHelp')}</p>
         </div>
-        <AdministratorsInput
-          id={`${id}-administrators`}
+        <AdministratorsSetting
           value={value.administrators}
           disabled={pending}
           invalid={!valid}
           describedBy={`${id}-help`}
           onChange={administrators => onChange({ administrators })}
         />
-        <p className="m-0 text-xs leading-5 text-(--dsw-alias-label-tertiary)">{t('settingLegacyAdministratorsHelp')}</p>
         {failed && <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{t('settingGeneralSaveFailed')}</p>}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) px-5 py-4">

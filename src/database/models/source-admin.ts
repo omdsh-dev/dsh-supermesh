@@ -37,15 +37,6 @@ export class SourceAdmin {
     return rows.map(row => row.identity)
   }
 
-  async find(channelId: string, identity: string): Promise<Selectable<DB['source_admin']> | undefined> {
-    return this.db
-      .selectFrom('source_admin')
-      .selectAll()
-      .where('channelId', '=', channelId)
-      .where('identity', '=', identity)
-      .executeTakeFirst()
-  }
-
   async replaceChannel(channelId: string, entries: { identity: string, name: string }[], at: string): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
       const existing = await trx.selectFrom('source_admin').selectAll().where('channelId', '=', channelId).execute()
@@ -65,28 +56,6 @@ export class SourceAdmin {
         await trx.insertInto('source_admin').values({ id: `${channelId}:${entry.identity}`, channelId, identity: entry.identity, name: entry.name, enabled: 1, createdAt: at }).execute()
       }
     })
-  }
-
-  async importLegacy(channelId: string, names: string[], at: string): Promise<{ imported: string[], skipped: string[] }> {
-    const imported: string[] = []
-    const skipped: string[] = []
-    await this.db.transaction().execute(async (trx) => {
-      const existing = await trx.selectFrom('source_admin').select('identity').where('channelId', '=', channelId).execute()
-      const seen = new Set(existing.map(row => row.identity))
-      for (const raw of names) {
-        const name = raw.trim()
-        const identity = normalizeIdentity(name)
-        if (!name || !identity || seen.has(identity)) {
-          if (name)
-            skipped.push(name)
-          continue
-        }
-        seen.add(identity)
-        await trx.insertInto('source_admin').values({ id: `${channelId}:${identity}`, channelId, identity, name, enabled: 1, createdAt: at }).execute()
-        imported.push(name)
-      }
-    })
-    return { imported, skipped }
   }
 }
 

@@ -36,8 +36,9 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  await administrator.setForChannel('github', [])
-  await administrator.setForChannel('gitlab', [])
+  for (const channel of ['github', 'gitlab', 'qq', 'ds-bot'])
+    await administrator?.setForChannel(channel, [])
+  await setting?.save({ administrators: [] })
   await storage?.dispose()
   if (previousDshHome === undefined)
     delete process.env.DSH_HOME
@@ -47,7 +48,7 @@ afterAll(async () => {
     await rm(isolatedDir, { recursive: true, force: true })
 })
 
-describe('按来源渠道隔离的管理员身份', () => {
+describe('管理员名单（全部渠道 + 渠道专属追加）', () => {
   it('管理员身份去空白、大小写不敏感匹配，陌生人与空值不通过', async () => {
     await administrator.setForChannel('github', ['HairyF', ' admin-two '])
     expect(await admission.isChannelAdministrator('github', 'hairyf')).toBe(true)
@@ -63,42 +64,45 @@ describe('按来源渠道隔离的管理员身份', () => {
     expect(await admission.isChannelAdministrator('github', 'hairyf')).toBe(false)
   })
 
-  it('同一个显示名只属于配置了它的渠道，不会跨渠道生效', async () => {
-    await administrator.setForChannel('github', ['hairyf'])
-    expect(await admission.isChannelAdministrator('github', 'hairyf')).toBe(true)
-    expect(await admission.isChannelAdministrator('gitlab', 'hairyf')).toBe(false)
-    expect(await admission.isChannelAdministrator('feishu', 'hairyf')).toBe(false)
+  it('全局管理员在 GitHub、QQ、飞书、DS Bot 等渠道都生效，渠道专属管理员只在该渠道追加', async () => {
+    await setting.save({ administrators: ['global-owner'] })
+    await administrator.setForChannel('github', ['github-only'])
+    await administrator.setForChannel('feishu', ['feishu-only'])
+    expect(await admission.isChannelAdministrator('github', 'global-owner')).toBe(true)
+    expect(await admission.isChannelAdministrator('qq', 'global-owner')).toBe(true)
+    expect(await admission.isChannelAdministrator('feishu', 'global-owner')).toBe(true)
+    expect(await admission.isChannelAdministrator('ds-bot', 'global-owner')).toBe(true)
+    expect(await admission.isChannelAdministrator('github', 'github-only')).toBe(true)
+    expect(await admission.isChannelAdministrator('qq', 'github-only')).toBe(false)
+    expect(await admission.isChannelAdministrator('feishu', 'github-only')).toBe(false)
+    const feishu = await admission.chatAdministratorsFor('feishu')
+    expect(feishu).toEqual(expect.arrayContaining(['global-owner', 'feishu-only']))
+    expect(feishu).not.toContain('github-only')
+    expect(await admission.chatAdministratorsFor('qq', 'qq-user')).toEqual(['global-owner'])
+    expect(await admission.chatAdministratorsFor('ds-bot', 'ds-bot:someone:user')).toEqual(expect.arrayContaining(['global-owner']))
+    expect(await admission.chatAdministratorsFor('ds-bot', 'ds-bot:mesh:bot:chief')).toEqual([])
 
-    await administrator.setForChannel('gitlab', ['HairyF'])
-    expect(await admission.isChannelAdministrator('gitlab', 'hairyf')).toBe(true)
     await administrator.setForChannel('github', [])
-    expect(await admission.isChannelAdministrator('github', 'hairyf')).toBe(false)
-    expect(await admission.isChannelAdministrator('gitlab', 'hairyf')).toBe(true)
-    await administrator.setForChannel('gitlab', [])
+    await administrator.setForChannel('feishu', [])
+    await administrator.setForChannel('ds-bot', [])
+    await setting.save({ administrators: [] })
   })
 
-  it('旧版全局名单不会自动生效，必须显式确认迁移到指定渠道', async () => {
+  it('全局名单无需迁移直接生效，修改后各渠道准入立即使用新名单', async () => {
     await setting.save({ administrators: ['legacy-owner'] })
-    expect(await admission.isChannelAdministrator('github', 'legacy-owner')).toBe(false)
-    expect(await admission.isChannelAdministrator('feishu', 'legacy-owner')).toBe(false)
-
-    await expect(administrator.migrateLegacy('github', false)).rejects.toThrow('confirmation_required')
-    expect(await admission.isChannelAdministrator('github', 'legacy-owner')).toBe(false)
-
-    const migrated = await administrator.migrateLegacy('github', true)
-    expect(migrated).toMatchObject({ channelId: 'github', imported: ['legacy-owner'], skipped: [], legacyCount: 1 })
     expect(await admission.isChannelAdministrator('github', 'legacy-owner')).toBe(true)
-    expect(await admission.isChannelAdministrator('gitlab', 'legacy-owner')).toBe(false)
+    expect(await admission.isChannelAdministrator('qq', 'legacy-owner')).toBe(true)
+    expect(await admission.isChannelAdministrator('ds-bot', 'legacy-owner')).toBe(true)
+    expect('migrateLegacy' in administrator).toBe(false)
 
-    const repeated = await administrator.migrateLegacy('github', true)
-    expect(repeated).toMatchObject({ imported: [], skipped: ['legacy-owner'] })
     await setting.save({ administrators: [] })
-    await administrator.setForChannel('github', [])
+    expect(await admission.isChannelAdministrator('github', 'legacy-owner')).toBe(false)
+    expect(await admission.isChannelAdministrator('qq', 'legacy-owner')).toBe(false)
+    expect(await admission.isChannelAdministrator('ds-bot', 'legacy-owner')).toBe(false)
   })
 
   it('管理员 authorizedBy 在 inferred=observe 下放行建票闸，非管理员或空值仍拒绝', async () => {
-    await administrator.setForChannel('github', ['hairyf'])
-    await setting.save({ administrators: [], inferred: 'observe' })
+    await setting.save({ administrators: ['hairyf'], inferred: 'observe' })
 
     const admin = await admission.isChannelAdministrator('github', 'HairyF')
     const stranger = await admission.isChannelAdministrator('github', 'stranger')

@@ -30,6 +30,21 @@ function normalizeEntries(identities: readonly string[]): { identity: string, na
   return [...unique.entries()].map(([identity, name]) => ({ identity, name }))
 }
 
+async function effectiveIdentities(channelId: string): Promise<string[]> {
+  const [settings, channelIdentities] = await Promise.all([
+    setting.load(),
+    db.sourceAdmin.listEnabledIdentities(channelId),
+  ])
+  const merged = new Map<string, string>()
+  for (const raw of [...settings.administrators, ...channelIdentities]) {
+    const name = raw.trim()
+    const identity = normalizeIdentity(name)
+    if (name && identity && !merged.has(identity))
+      merged.set(identity, name)
+  }
+  return [...merged.values()]
+}
+
 export const administrator = defineService({
   async list(channelId?: string) {
     const rows = channelId ? await db.sourceAdmin.listByChannel(channelId) : await db.sourceAdmin.listAll()
@@ -42,22 +57,13 @@ export const administrator = defineService({
     await db.sourceAdmin.replaceChannel(channelId, entries, new Date().toISOString())
     return (await db.sourceAdmin.listByChannel(channelId)).map(row => ({ ...row, enabled: Boolean(row.enabled) }))
   },
-  async migrateLegacy(channelId: string, confirm: boolean) {
-    if (!validChannelId(channelId))
-      throw new TypeError('invalid_channel')
-    if (confirm !== true)
-      throw new Error('confirmation_required')
-    const legacy = (await setting.load()).administrators
-    const result = await db.sourceAdmin.importLegacy(channelId, legacy, new Date().toISOString())
-    return { channelId, legacyCount: legacy.length, ...result }
-  },
   async identities(channelId: string): Promise<string[]> {
-    return db.sourceAdmin.listEnabledIdentities(channelId)
+    return effectiveIdentities(channelId)
   },
   async isAdministrator(channelId: string, actor: string | null | undefined): Promise<boolean> {
     const normalized = normalizeIdentity(actor ?? '')
     if (!normalized)
       return false
-    return (await db.sourceAdmin.listEnabledIdentities(channelId)).includes(normalized)
+    return (await effectiveIdentities(channelId)).some(identity => normalizeIdentity(identity) === normalized)
   },
 })

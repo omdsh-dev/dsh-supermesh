@@ -28,7 +28,7 @@ export interface ChatTriggerAuthority {
   account?: string
 }
 
-/** 管理员身份按来源渠道隔离：同名登录名不会跨渠道生效。 */
+/** 有效管理员名单：全局管理员对所有渠道生效，渠道专属管理员只在该渠道追加。 */
 export async function isChannelAdministrator(channelId: string, name: string | null | undefined): Promise<boolean> {
   return administrator.isAdministrator(channelId, name)
 }
@@ -40,14 +40,15 @@ async function ownAccount(trigger: TriggerRow): Promise<boolean> {
 }
 
 export async function chatAdministratorsFor(channelId: ChatChannelId, senderId?: string): Promise<string[]> {
+  const identities = await administrator.identities(channelId)
   if (channelId === 'ds-bot' && senderId) {
     if (isMeshBotSender(channelId, senderId))
       return []
     const { appId } = await channel.meshBot()
     if (appId && senderId === `ds-bot:${appId}:user`)
-      return [senderId]
+      return [...identities, senderId]
   }
-  return administrator.identities(channelId)
+  return identities
 }
 
 export async function resolveChatTriggerAuthority(
