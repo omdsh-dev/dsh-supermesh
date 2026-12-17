@@ -40,7 +40,8 @@ afterEach(async () => {
   await db.deleteFrom('inbox').where('ticketId', 'in', tickets).execute()
   await db.deleteFrom('ticket_thread').where('ticketId', 'in', tickets).execute()
   await db.deleteFrom('ticket').where('projectId', '=', projectId).execute()
-  await db.deleteFrom('trigger').where('threadId', 'in', db.selectFrom('thread').select('id').where('projectId', '=', projectId)).execute()
+  const threadIds = db.selectFrom('thread').select('id').where('projectId', '=', projectId)
+  await db.deleteFrom('trigger').where('id', 'in', db.selectFrom('trigger_thread').select('triggerId').where('threadId', 'in', threadIds)).execute()
   await db.deleteFrom('thread').where('projectId', '=', projectId).execute()
   await db.deleteFrom('project').where('id', '=', projectId).execute()
   for (const channel of channels) {

@@ -5,6 +5,7 @@ import type { ChatChannelId } from '@/types/chat'
 export type ChannelId = 'github' | 'gitlab' | ChatChannelId
 
 export type ThreadRow = Selectable<DB['thread']>
+export type TriggerRow = Selectable<DB['trigger']> & { threadId: string }
 export type { InboxRow } from '@/database/inbox-roles'
 export type TicketRow = Selectable<DB['ticket']>
 export type ProjectRow = Selectable<DB['project']>

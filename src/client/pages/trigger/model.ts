@@ -2,7 +2,7 @@ import type { GetApiSupermeshDeliveryResponse, GetApiSupermeshProjectResponse, G
 import type { DshSupermeshKey, T } from '@/client/locale'
 import type { OverviewChannelKind } from '@/client/types'
 import type { InboxTarget } from '@/database/inbox-roles'
-import type { ThreadKind, ThreadTriage, TriggerKind } from '@/database/types'
+import type { ThreadKind, ThreadTriage, TriggerKind, TriggerThreadRelation } from '@/database/types'
 import type { InboxDisplayStatus } from '@/utils/display'
 import { CHANNELS, isChannelKind } from '@/client/config/channels'
 import { formatDeliveryError, inboxDisplayStatus, middleEllipsis, parseThreadTarget } from '@/utils/display'
@@ -23,6 +23,12 @@ export interface RouteRecord {
   handbacks: readonly { ticketId: string, reason: string, at: string }[]
 }
 
+export interface EventContextRecord {
+  relation: TriggerThreadRelation
+  createdAt: string
+  thread: { id: string, channel: string, kind: ThreadKind, ref: string, title: string, triage: ThreadTriage, project?: string, url?: string }
+}
+
 export interface EventRecord {
   id: string
   channel: string
@@ -39,6 +45,7 @@ export interface EventRecord {
   deliveries: readonly { target: InboxTarget, project?: string, ticketId?: string, status: InboxDisplayStatus, read: boolean, attempts?: number, error?: string }[]
   dispositions: readonly DispositionRecord[]
   route: RouteRecord
+  contexts?: readonly EventContextRecord[]
   skipped?: 'not-mentioned' | 'ignored'
 }
 
@@ -231,6 +238,20 @@ export function recordsOf(source: RecordSource): EventRecord[] {
         const found = trace?.find(row => row.triggerId === item.id)
         return { requeued: found?.requeued ?? false, requeuedAt: found?.requeuedAt ?? null, fanout: found?.fanout ?? [], handbacks: found?.handbacks ?? [] }
       })(),
+      contexts: (item.contexts ?? []).map(context => ({
+        relation: context.relation,
+        createdAt: context.createdAt,
+        thread: {
+          id: context.thread.id,
+          channel: context.thread.channelId,
+          kind: context.thread.kind,
+          ref: context.thread.refId,
+          title: context.thread.title,
+          triage: context.thread.triage,
+          project: project.find(row => row.id === context.thread.projectId)?.name,
+          url: context.thread.url ?? undefined,
+        },
+      })),
     }]
   })
 }

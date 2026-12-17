@@ -98,10 +98,13 @@ export class TriggerDisposition {
     const row = await this.db
       .selectFrom('trigger_disposition')
       .innerJoin('trigger', 'trigger.id', 'trigger_disposition.triggerId')
+      .innerJoin('trigger_thread', join => join
+        .onRef('trigger_thread.triggerId', '=', 'trigger.id')
+        .on('trigger_thread.relation', '=', 'primary'))
       .select([
         'trigger_disposition.triggerId',
         'trigger.channelId',
-        'trigger.threadId',
+        'trigger_thread.threadId as threadId',
         'trigger.actorName',
         'trigger_disposition.stage',
         'trigger_disposition.outcome',

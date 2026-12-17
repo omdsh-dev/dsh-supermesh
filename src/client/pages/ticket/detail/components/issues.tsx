@@ -12,7 +12,18 @@ export function Issues({ issues }: { issues: GetApiSupermeshTicketidResponse['to
   const { t } = useTranslation()
   const { openThread } = useActions()
   return (
-    <Section title={t('ticketIssues')} meta={issues.length > 0 && <span className="text-xs font-normal text-(--dsw-alias-label-tertiary)">{issues.length}</span>}>
+    <Section
+      title={t('ticketIssues')}
+      meta={issues.length > 0 && (
+        <span className="text-xs font-normal text-(--dsw-alias-label-tertiary)">
+          {t('ticketSourceSubscription')}
+          {' '}
+          ·
+          {' '}
+          {issues.length}
+        </span>
+      )}
+    >
       {issues.length
         ? (
             <ul className="m-0 flex list-none flex-col gap-2.5 p-0">

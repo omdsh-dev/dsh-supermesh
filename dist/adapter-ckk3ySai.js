@@ -1415,6 +1415,68 @@ const migrations = {
       AND "inbox"."ticketId" IS NOT NULL
       AND "inbox"."triggerId" IS NOT NULL
     GROUP BY "inbox"."triggerId", "inbox"."ticketId";
+  `,
+	"20261217100000_trigger_thread_links": `
+    -- 多话题关联只作上下文：触发来源与附带关系拆到 trigger_thread，工单上下文单存。
+    -- 既有 setting 表是历史遗留，不属于本次关联变更，不删除。
+
+    -- CreateTable
+    CREATE TABLE "trigger_thread" (
+        "triggerId" TEXT NOT NULL,
+        "threadId" TEXT NOT NULL,
+        "relation" TEXT NOT NULL,
+        "createdAt" TEXT NOT NULL,
+
+        PRIMARY KEY ("triggerId", "threadId"),
+        CONSTRAINT "trigger_thread_triggerId_fkey" FOREIGN KEY ("triggerId") REFERENCES "trigger" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+        CONSTRAINT "trigger_thread_threadId_fkey" FOREIGN KEY ("threadId") REFERENCES "thread" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+    );
+
+    -- CreateTable
+    CREATE TABLE "ticket_context_thread" (
+        "ticketId" TEXT NOT NULL,
+        "threadId" TEXT NOT NULL,
+        "createdAt" TEXT NOT NULL,
+
+        PRIMARY KEY ("ticketId", "threadId"),
+        CONSTRAINT "ticket_context_thread_ticketId_fkey" FOREIGN KEY ("ticketId") REFERENCES "ticket" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+        CONSTRAINT "ticket_context_thread_threadId_fkey" FOREIGN KEY ("threadId") REFERENCES "thread" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+    );
+
+    -- Backfill：现有 Trigger.threadId 就是唯一来源，全部回填为 primary。
+    INSERT INTO "trigger_thread" ("triggerId", "threadId", "relation", "createdAt")
+    SELECT "id", "threadId", 'primary', "at" FROM "trigger";
+
+    -- RedefineTables
+    PRAGMA defer_foreign_keys=ON;
+    PRAGMA foreign_keys=OFF;
+    CREATE TABLE "new_trigger" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "channelId" TEXT NOT NULL,
+        "kind" TEXT NOT NULL,
+        "actorName" TEXT,
+        "human" BOOLEAN NOT NULL DEFAULT true,
+        "mentioned" BOOLEAN NOT NULL DEFAULT false,
+        "text" TEXT NOT NULL,
+        "url" TEXT,
+        "at" TEXT NOT NULL,
+        "ref" TEXT,
+        CONSTRAINT "trigger_channelId_fkey" FOREIGN KEY ("channelId") REFERENCES "channel" ("id") ON DELETE RESTRICT ON UPDATE CASCADE
+    );
+    INSERT INTO "new_trigger" ("actorName", "at", "channelId", "human", "id", "kind", "mentioned", "ref", "text", "url") SELECT "actorName", "at", "channelId", "human", "id", "kind", "mentioned", "ref", "text", "url" FROM "trigger";
+    DROP TABLE "trigger";
+    ALTER TABLE "new_trigger" RENAME TO "trigger";
+    CREATE INDEX "trigger_channelId_at_idx" ON "trigger"("channelId", "at");
+    CREATE INDEX "trigger_at_idx" ON "trigger"("at");
+    CREATE INDEX "trigger_ref_idx" ON "trigger"("ref");
+    PRAGMA foreign_keys=ON;
+    PRAGMA defer_foreign_keys=OFF;
+
+    -- CreateIndex
+    CREATE INDEX "trigger_thread_threadId_idx" ON "trigger_thread"("threadId");
+
+    -- CreateIndex
+    CREATE INDEX "ticket_context_thread_threadId_idx" ON "ticket_context_thread"("threadId");
   `
 };
 // src/database/models/channel.ts
@@ -2327,12 +2389,12 @@ var Reference = class extends Model {
 				"channelId",
 				"refId"
 			]).execute(),
-			this.db.selectFrom("trigger").select([
-				"id",
-				"threadId",
-				"ref",
-				cursor.as("cursor")
-			]).where(cursor, ">", afterTrigger).execute(),
+			this.db.selectFrom("trigger").innerJoin("trigger_thread", (join) => join.onRef("trigger_thread.triggerId", "=", "trigger.id").on("trigger_thread.relation", "=", "primary")).select([
+				"trigger.id as id",
+				"trigger_thread.threadId as threadId",
+				"trigger.ref as ref",
+				sql`trigger.rowid`.as("cursor")
+			]).where(sql`trigger.rowid`, ">", afterTrigger).execute(),
 			this.db.selectFrom("project").select(["id", "orchestratorSessionId"]).execute(),
 			this.db.selectFrom("worker").innerJoin("ticket", "ticket.id", "worker.ticketId").select(["worker.id", "ticket.projectId"]).execute(),
 			this.db.selectFrom("supervisor").select(["id", "sessionId"]).execute(),
@@ -2559,6 +2621,10 @@ var Thread = class extends Model {
 	async listRecent(limit = 50) {
 		return this.db.selectFrom("thread").selectAll().orderBy("updatedAt", "desc").limit(limit).execute();
 	}
+	async listByIds(ids) {
+		if (!ids.length) return [];
+		return this.db.selectFrom("thread").selectAll().where("id", "in", [...ids]).orderBy("id").execute();
+	}
 	async touch(id, updatedAt) {
 		await this.db.updateTable("thread").set({ updatedAt }).where("id", "=", id).execute();
 	}
@@ -2637,7 +2703,7 @@ var TicketThread = class {
 	}
 	async issueState(thread) {
 		if (thread.kind !== "issue") return null;
-		const [snapshot, event] = await Promise.all([this.db.selectFrom("source_state").select(["value", "updatedAt"]).where("channelId", "=", thread.channelId).where("name", "=", `issue-state:${thread.id}`).executeTakeFirst(), this.db.selectFrom("trigger").select(["kind", "at"]).where("threadId", "=", thread.id).where("kind", "in", ["open", "close"]).orderBy("at", "desc").orderBy("id", "desc").executeTakeFirst()]);
+		const [snapshot, event] = await Promise.all([this.db.selectFrom("source_state").select(["value", "updatedAt"]).where("channelId", "=", thread.channelId).where("name", "=", `issue-state:${thread.id}`).executeTakeFirst(), this.db.selectFrom("trigger").innerJoin("trigger_thread", (join) => join.onRef("trigger_thread.triggerId", "=", "trigger.id").on("trigger_thread.relation", "=", "primary")).select(["trigger.kind as kind", "trigger.at as at"]).where("trigger_thread.threadId", "=", thread.id).where("trigger.kind", "in", ["open", "close"]).orderBy("trigger.at", "desc").orderBy("trigger.id", "desc").executeTakeFirst()]);
 		if (event && (!snapshot || Date.parse(event.at) > Date.parse(snapshot.updatedAt))) return event.kind === "open" ? "open" : "closed";
 		const state = snapshot && JSON.parse(snapshot.value);
 		return state === "open" || state === "closed" ? state : null;
@@ -2750,11 +2816,11 @@ var TriggerRoute = class TriggerRoute {
 		return this.db.selectFrom("trigger_handback").selectAll().where("triggerId", "=", triggerId).where("ticketId", "=", ticketId).executeTakeFirst();
 	}
 	async relationOf(triggerId, ticketId) {
-		const row = await this.db.selectFrom("trigger").leftJoin("trigger_fanout", (join) => join.onRef("trigger_fanout.triggerId", "=", "trigger.id").on("trigger_fanout.ticketId", "=", ticketId)).leftJoin("ticket_thread", (join) => join.onRef("ticket_thread.threadId", "=", "trigger.threadId").on("ticket_thread.ticketId", "=", ticketId)).select(["trigger_fanout.relation as fanoutRelation", "ticket_thread.relation as threadRelation"]).where("trigger.id", "=", triggerId).executeTakeFirst();
+		const row = await this.db.selectFrom("trigger").leftJoin("trigger_thread", (join) => join.onRef("trigger_thread.triggerId", "=", "trigger.id").on("trigger_thread.relation", "=", "primary")).leftJoin("trigger_fanout", (join) => join.onRef("trigger_fanout.triggerId", "=", "trigger.id").on("trigger_fanout.ticketId", "=", ticketId)).leftJoin("ticket_thread", (join) => join.onRef("ticket_thread.threadId", "=", "trigger_thread.threadId").on("ticket_thread.ticketId", "=", ticketId)).select(["trigger_fanout.relation as fanoutRelation", "ticket_thread.relation as threadRelation"]).where("trigger.id", "=", triggerId).executeTakeFirst();
 		return row?.fanoutRelation ?? row?.threadRelation ?? void 0;
 	}
 	async relationFor(trx, triggerId, ticketId) {
-		return (await trx.selectFrom("trigger").leftJoin("ticket_thread", (join) => join.onRef("ticket_thread.threadId", "=", "trigger.threadId").on("ticket_thread.ticketId", "=", ticketId)).select("ticket_thread.relation as relation").where("trigger.id", "=", triggerId).executeTakeFirst())?.relation ?? "followed";
+		return (await trx.selectFrom("trigger").leftJoin("trigger_thread", (join) => join.onRef("trigger_thread.triggerId", "=", "trigger.id").on("trigger_thread.relation", "=", "primary")).leftJoin("ticket_thread", (join) => join.onRef("ticket_thread.threadId", "=", "trigger_thread.threadId").on("ticket_thread.ticketId", "=", ticketId)).select("ticket_thread.relation as relation").where("trigger.id", "=", triggerId).executeTakeFirst())?.relation ?? "followed";
 	}
 	async load(trx, triggerId) {
 		const route = await trx.selectFrom("trigger_route").selectAll().where("triggerId", "=", triggerId).executeTakeFirst();
@@ -2864,7 +2930,7 @@ var TriggerRoute = class TriggerRoute {
 		return new Map(routes.map((route) => [route.triggerId, stateOf(route, fanoutsByTrigger.get(route.triggerId) ?? [], handbacksByTrigger.get(route.triggerId) ?? [])]));
 	}
 	async owners(triggerId) {
-		return uniqueOwners((await this.db.selectFrom("inbox").innerJoin("trigger", "trigger.id", "inbox.triggerId").leftJoin("trigger_fanout", (join) => join.onRef("trigger_fanout.triggerId", "=", "inbox.triggerId").onRef("trigger_fanout.ticketId", "=", "inbox.ticketId")).leftJoin("ticket_thread", (join) => join.onRef("ticket_thread.ticketId", "=", "inbox.ticketId").onRef("ticket_thread.threadId", "=", "trigger.threadId")).innerJoin("ticket", "ticket.id", "inbox.ticketId").select([
+		return uniqueOwners((await this.db.selectFrom("inbox").innerJoin("trigger", "trigger.id", "inbox.triggerId").leftJoin("trigger_thread", (join) => join.onRef("trigger_thread.triggerId", "=", "inbox.triggerId").on("trigger_thread.relation", "=", "primary")).leftJoin("trigger_fanout", (join) => join.onRef("trigger_fanout.triggerId", "=", "inbox.triggerId").onRef("trigger_fanout.ticketId", "=", "inbox.ticketId")).leftJoin("ticket_thread", (join) => join.onRef("ticket_thread.ticketId", "=", "inbox.ticketId").onRef("ticket_thread.threadId", "=", "trigger_thread.threadId")).innerJoin("ticket", "ticket.id", "inbox.ticketId").select([
 			"inbox.ticketId",
 			"inbox.readAt",
 			"inbox.claimedAt"
@@ -2992,7 +3058,7 @@ var TriggerRoute = class TriggerRoute {
 		});
 	}
 	async rowsForTicketRelease(trx, ticketId) {
-		return trx.selectFrom("inbox").leftJoin("trigger", "trigger.id", "inbox.triggerId").leftJoin("trigger_fanout", (join) => join.onRef("trigger_fanout.triggerId", "=", "inbox.triggerId").onRef("trigger_fanout.ticketId", "=", "inbox.ticketId")).leftJoin("ticket_thread", (join) => join.onRef("ticket_thread.ticketId", "=", "inbox.ticketId").onRef("ticket_thread.threadId", "=", "trigger.threadId")).select([
+		return trx.selectFrom("inbox").leftJoin("trigger", "trigger.id", "inbox.triggerId").leftJoin("trigger_thread", (join) => join.onRef("trigger_thread.triggerId", "=", "inbox.triggerId").on("trigger_thread.relation", "=", "primary")).leftJoin("trigger_fanout", (join) => join.onRef("trigger_fanout.triggerId", "=", "inbox.triggerId").onRef("trigger_fanout.ticketId", "=", "inbox.ticketId")).leftJoin("ticket_thread", (join) => join.onRef("ticket_thread.ticketId", "=", "inbox.ticketId").onRef("ticket_thread.threadId", "=", "trigger_thread.threadId")).select([
 			"inbox.id",
 			"inbox.triggerId",
 			"inbox.ticketId",
@@ -3085,7 +3151,8 @@ var TriggerRoute = class TriggerRoute {
 			if ((await model.route(triggerId))?.requeuedAt) return false;
 			const trigger = await trx.selectFrom("trigger").selectAll().where("id", "=", triggerId).executeTakeFirst();
 			if (!trigger) return false;
-			const thread = await trx.selectFrom("thread").selectAll().where("id", "=", trigger.threadId).executeTakeFirst();
+			const primary = await trx.selectFrom("trigger_thread").select("threadId").where("triggerId", "=", triggerId).where("relation", "=", "primary").executeTakeFirst();
+			const thread = primary ? await trx.selectFrom("thread").selectAll().where("id", "=", primary.threadId).executeTakeFirst() : void 0;
 			const reasons = (await model.listHandbacks(triggerId)).map((item) => `${item.ticketId}：${item.reason}`).join("\n");
 			await new Inbox(trx).enqueue({
 				id: `${triggerId}:inbox:main:reassess`,
@@ -3097,7 +3164,7 @@ var TriggerRoute = class TriggerRoute {
 				projectId: thread?.projectId ?? null,
 				ticketId: null,
 				triggerId,
-				threadId: trigger.threadId
+				threadId: primary?.threadId ?? null
 			});
 			await model.markRequeued(triggerId, at);
 			return true;
@@ -3681,7 +3748,7 @@ var Ticket = class Ticket extends Model {
 		const [projects, channels, directTriggers, linkedTriggers] = await Promise.all([
 			this.db.selectFrom("project").select(["id", "name"]).where("id", "in", projectIds).execute(),
 			this.db.selectFrom("channel").select(["id", "name"]).where("id", "in", channelIds).execute(),
-			this.db.selectFrom("inbox").innerJoin("trigger", "trigger.id", "inbox.triggerId").innerJoin("thread", "thread.id", "trigger.threadId").select([
+			this.db.selectFrom("inbox").innerJoin("trigger", "trigger.id", "inbox.triggerId").innerJoin("trigger_thread", (join) => join.onRef("trigger_thread.triggerId", "=", "trigger.id").on("trigger_thread.relation", "=", "primary")).innerJoin("thread", "thread.id", "trigger_thread.threadId").select([
 				"inbox.ticketId",
 				"trigger.ref",
 				"trigger.kind",
@@ -3693,7 +3760,7 @@ var Ticket = class Ticket extends Model {
 				"thread.kind as threadKind",
 				"thread.url as threadUrl"
 			]).where("inbox.ticketId", "in", ticketIds).where("inbox.triggerId", "is not", null).orderBy("trigger.at", "desc").orderBy("trigger.id", "desc").execute(),
-			this.db.selectFrom("ticket_thread").innerJoin("trigger", "trigger.threadId", "ticket_thread.threadId").innerJoin("thread", "thread.id", "ticket_thread.threadId").select([
+			this.db.selectFrom("ticket_thread").innerJoin("trigger_thread", (join) => join.onRef("trigger_thread.threadId", "=", "ticket_thread.threadId").on("trigger_thread.relation", "=", "primary")).innerJoin("trigger", "trigger.id", "trigger_thread.triggerId").innerJoin("thread", "thread.id", "ticket_thread.threadId").select([
 				"ticket_thread.ticketId",
 				"ticket_thread.createdAt as linkedAt",
 				"trigger.ref",
@@ -4011,6 +4078,92 @@ var Ticket = class Ticket extends Model {
 		}).where("id", "=", id).where("status", "not in", [...CLOSED_STATUS$2]).returningAll().executeTakeFirst();
 	}
 };
+// src/database/models/ticket-context-thread.ts
+var TicketContextThread = class {
+	db;
+	constructor(db) {
+		this.db = db;
+	}
+	async listByTicket(ticketId) {
+		return this.db.selectFrom("ticket_context_thread").selectAll().where("ticketId", "=", ticketId).orderBy("createdAt").orderBy("threadId").execute();
+	}
+	async listByThread(threadId) {
+		return this.db.selectFrom("ticket_context_thread").selectAll().where("threadId", "=", threadId).orderBy("createdAt").orderBy("ticketId").execute();
+	}
+	async find(ticketId, threadId) {
+		return this.db.selectFrom("ticket_context_thread").selectAll().where("ticketId", "=", ticketId).where("threadId", "=", threadId).executeTakeFirst();
+	}
+	async listEntries(ticketId) {
+		return (await this.entryBase().where("ticket_context_thread.ticketId", "=", ticketId).orderBy("ticket_context_thread.createdAt").orderBy("ticket_context_thread.threadId").execute()).map((row) => ({
+			ticketId: row.ticketId,
+			threadId: row.threadId,
+			createdAt: row.linkCreatedAt,
+			thread: {
+				id: row.threadId,
+				channelId: row.channelId,
+				projectId: row.projectId,
+				refId: row.refId,
+				kind: row.kind,
+				title: row.title,
+				url: row.url,
+				createdAt: row.threadCreatedAt,
+				updatedAt: row.threadUpdatedAt,
+				triage: row.triage,
+				triagedAt: row.triagedAt
+			}
+		}));
+	}
+	async listEntriesFor(ticketIds) {
+		if (!ticketIds.length) return [];
+		return (await this.entryBase().where("ticket_context_thread.ticketId", "in", [...ticketIds]).orderBy("ticket_context_thread.createdAt").orderBy("ticket_context_thread.threadId").execute()).map((row) => ({
+			ticketId: row.ticketId,
+			threadId: row.threadId,
+			createdAt: row.linkCreatedAt,
+			thread: {
+				id: row.threadId,
+				channelId: row.channelId,
+				projectId: row.projectId,
+				refId: row.refId,
+				kind: row.kind,
+				title: row.title,
+				url: row.url,
+				createdAt: row.threadCreatedAt,
+				updatedAt: row.threadUpdatedAt,
+				triage: row.triage,
+				triagedAt: row.triagedAt
+			}
+		}));
+	}
+	entryBase() {
+		return this.db.selectFrom("ticket_context_thread").innerJoin("thread", "thread.id", "ticket_context_thread.threadId").select([
+			"ticket_context_thread.ticketId as ticketId",
+			"ticket_context_thread.threadId as threadId",
+			"ticket_context_thread.createdAt as linkCreatedAt",
+			"thread.channelId as channelId",
+			"thread.projectId as projectId",
+			"thread.refId as refId",
+			"thread.kind as kind",
+			"thread.title as title",
+			"thread.url as url",
+			"thread.createdAt as threadCreatedAt",
+			"thread.updatedAt as threadUpdatedAt",
+			"thread.triage as triage",
+			"thread.triagedAt as triagedAt"
+		]);
+	}
+	async link(ticketId, threadId, createdAt) {
+		const result = await this.db.insertInto("ticket_context_thread").values({
+			ticketId,
+			threadId,
+			createdAt
+		}).onConflict((oc) => oc.columns(["ticketId", "threadId"]).doNothing()).executeTakeFirst();
+		return Number(result.numInsertedOrUpdatedRows) > 0;
+	}
+	async unlink(ticketId, threadId) {
+		const result = await this.db.deleteFrom("ticket_context_thread").where("ticketId", "=", ticketId).where("threadId", "=", threadId).executeTakeFirst();
+		return Number(result.numDeletedRows) > 0;
+	}
+};
 // src/database/models/ticket-link.ts
 var TicketLink = class {
 	db;
@@ -4046,33 +4199,36 @@ var TicketLink = class {
 	}
 };
 // src/database/models/trigger.ts
-var Trigger = class extends Model {
+var Trigger = class Trigger extends Model {
 	constructor(db) {
 		super(db, "trigger", "id");
 	}
+	withPrimary(db = this.db) {
+		return db.selectFrom("trigger").innerJoin("trigger_thread", (join) => join.onRef("trigger_thread.triggerId", "=", "trigger.id").on("trigger_thread.relation", "=", "primary")).selectAll("trigger").select("trigger_thread.threadId as threadId");
+	}
 	async listByThread(threadId, limit = 50) {
-		return this.db.selectFrom("trigger").selectAll().where("threadId", "=", threadId).orderBy("at", "desc").orderBy("id", "desc").limit(limit).execute();
+		return this.withPrimary().where("trigger_thread.threadId", "=", threadId).orderBy("trigger.at", "desc").orderBy("trigger.id", "desc").limit(limit).execute();
 	}
 	async lastByThread(threadId) {
-		return this.db.selectFrom("trigger").selectAll().where("threadId", "=", threadId).orderBy("at", "desc").orderBy("id", "desc").executeTakeFirst();
+		return this.withPrimary().where("trigger_thread.threadId", "=", threadId).orderBy("trigger.at", "desc").orderBy("trigger.id", "desc").executeTakeFirst();
 	}
 	async listByChannelSince(channelId, since) {
-		return this.db.selectFrom("trigger").selectAll().where("channelId", "=", channelId).where("at", ">", since).orderBy("at").execute();
+		return this.withPrimary().where("trigger.channelId", "=", channelId).where("trigger.at", ">", since).orderBy("trigger.at").execute();
 	}
 	async listByRef(channelId, ref) {
-		return this.db.selectFrom("trigger").selectAll().where("channelId", "=", channelId).where("ref", "=", ref).orderBy("at", "desc").execute();
+		return this.withPrimary().where("trigger.channelId", "=", channelId).where("trigger.ref", "=", ref).orderBy("trigger.at", "desc").execute();
 	}
 	async exists(id) {
 		return await this.db.selectFrom("trigger").select("id").where("id", "=", id).executeTakeFirst() !== void 0;
 	}
 	async findById(id) {
-		return this.db.selectFrom("trigger").selectAll().where("id", "=", id).executeTakeFirst();
+		return this.withPrimary().where("trigger.id", "=", id).executeTakeFirst();
 	}
 	async findLatestByThread(threadId) {
-		return this.db.selectFrom("trigger").selectAll().where("threadId", "=", threadId).orderBy("at", "desc").orderBy("id", "desc").executeTakeFirst();
+		return this.withPrimary().where("trigger_thread.threadId", "=", threadId).orderBy("trigger.at", "desc").orderBy("trigger.id", "desc").executeTakeFirst();
 	}
 	async listRecent(limit = 100) {
-		return this.db.selectFrom("trigger").selectAll().orderBy("at", "desc").orderBy("id").limit(Math.max(1, Math.min(1e3, limit))).execute();
+		return this.withPrimary().orderBy("trigger.at", "desc").orderBy("trigger.id").limit(Math.max(1, Math.min(1e3, limit))).execute();
 	}
 	/**
 	* 同一条消息会被编辑：id 不变，正文、点名和时间都会变。
@@ -4080,16 +4236,25 @@ var Trigger = class extends Model {
 	* 建票和回复两道闸都读这一行，会一起把人挡在外面。
 	*/
 	async ingest(value) {
-		await this.db.insertInto("trigger").values(value).onConflict((oc) => oc.column("id").doUpdateSet({
-			actorName: value.actorName ?? null,
-			human: value.human ?? 1,
-			mentioned: value.mentioned ?? 0,
-			text: value.text,
-			url: value.url ?? null,
-			at: value.at,
-			ref: value.ref ?? null
-		})).execute();
-		return await this.findById(value.id);
+		const { threadId, ...trigger } = value;
+		return this.db.transaction().execute(async (trx) => {
+			await trx.insertInto("trigger").values(trigger).onConflict((oc) => oc.column("id").doUpdateSet({
+				actorName: trigger.actorName ?? null,
+				human: trigger.human ?? 1,
+				mentioned: trigger.mentioned ?? 0,
+				text: trigger.text,
+				url: trigger.url ?? null,
+				at: trigger.at,
+				ref: trigger.ref ?? null
+			})).execute();
+			if (!await trx.selectFrom("trigger_thread").select("threadId").where("triggerId", "=", value.id).where("relation", "=", "primary").executeTakeFirst()) await trx.insertInto("trigger_thread").values({
+				triggerId: value.id,
+				threadId,
+				relation: "primary",
+				createdAt: value.at
+			}).execute();
+			return await new Trigger(trx).findById(value.id);
+		});
 	}
 };
 // src/database/models/trigger-disposition.ts
@@ -4134,10 +4299,10 @@ var TriggerDisposition = class {
 		return rows;
 	}
 	async latestRejected(channelId) {
-		return await this.db.selectFrom("trigger_disposition").innerJoin("trigger", "trigger.id", "trigger_disposition.triggerId").select([
+		return await this.db.selectFrom("trigger_disposition").innerJoin("trigger", "trigger.id", "trigger_disposition.triggerId").innerJoin("trigger_thread", (join) => join.onRef("trigger_thread.triggerId", "=", "trigger.id").on("trigger_thread.relation", "=", "primary")).select([
 			"trigger_disposition.triggerId",
 			"trigger.channelId",
-			"trigger.threadId",
+			"trigger_thread.threadId as threadId",
 			"trigger.actorName",
 			"trigger_disposition.stage",
 			"trigger_disposition.outcome",
@@ -4151,6 +4316,84 @@ function chunks(ids) {
 	const result = [];
 	for (let index = 0; index < unique.length; index += 400) result.push(unique.slice(index, index + 400));
 	return result;
+}
+// src/database/models/trigger-thread.ts
+var TriggerThread = class {
+	db;
+	constructor(db) {
+		this.db = db;
+	}
+	async primaryThreadId(triggerId) {
+		return (await this.db.selectFrom("trigger_thread").select("threadId").where("triggerId", "=", triggerId).where("relation", "=", "primary").executeTakeFirst())?.threadId;
+	}
+	async find(triggerId, threadId) {
+		return this.db.selectFrom("trigger_thread").selectAll().where("triggerId", "=", triggerId).where("threadId", "=", threadId).executeTakeFirst();
+	}
+	async listByTrigger(triggerId) {
+		return this.db.selectFrom("trigger_thread").selectAll().where("triggerId", "=", triggerId).orderBy("relation", "desc").orderBy("createdAt").orderBy("threadId").execute();
+	}
+	async listContextThreads(triggerId) {
+		return (await this.contextBase().where("trigger_thread.triggerId", "=", triggerId).orderBy("trigger_thread.createdAt").orderBy("trigger_thread.threadId").execute()).map(toContextThread);
+	}
+	async listContextThreadsFor(triggerIds) {
+		if (!triggerIds.length) return [];
+		return (await this.contextBase().where("trigger_thread.triggerId", "in", [...triggerIds]).orderBy("trigger_thread.createdAt").orderBy("trigger_thread.threadId").execute()).map(toContextThread);
+	}
+	contextBase() {
+		return this.db.selectFrom("trigger_thread").innerJoin("thread", "thread.id", "trigger_thread.threadId").select([
+			"trigger_thread.triggerId as triggerId",
+			"trigger_thread.relation as relation",
+			"trigger_thread.createdAt as linkCreatedAt",
+			"thread.id as id",
+			"thread.channelId as channelId",
+			"thread.projectId as projectId",
+			"thread.refId as refId",
+			"thread.kind as kind",
+			"thread.title as title",
+			"thread.url as url",
+			"thread.createdAt as threadCreatedAt",
+			"thread.updatedAt as threadUpdatedAt",
+			"thread.triage as triage",
+			"thread.triagedAt as triagedAt"
+		]).where("trigger_thread.relation", "!=", "primary");
+	}
+	async addContext(triggerId, threadId, relation, createdAt) {
+		const result = await this.db.insertInto("trigger_thread").values({
+			triggerId,
+			threadId,
+			relation,
+			createdAt
+		}).onConflict((oc) => oc.columns(["triggerId", "threadId"]).doNothing()).executeTakeFirst();
+		return Number(result.numInsertedOrUpdatedRows) > 0;
+	}
+	async removeContext(triggerId, threadId) {
+		const result = await this.db.deleteFrom("trigger_thread").where("triggerId", "=", triggerId).where("threadId", "=", threadId).where("relation", "!=", "primary").executeTakeFirst();
+		return Number(result.numDeletedRows) > 0;
+	}
+	async relationsOf(triggerId) {
+		return (await this.db.selectFrom("trigger_thread").select("relation").where("triggerId", "=", triggerId).orderBy("relation").execute()).map((row) => row.relation);
+	}
+};
+function toContextThread(row) {
+	return {
+		triggerId: row.triggerId,
+		threadId: row.id,
+		relation: row.relation,
+		createdAt: row.linkCreatedAt,
+		thread: {
+			id: row.id,
+			channelId: row.channelId,
+			projectId: row.projectId,
+			refId: row.refId,
+			kind: row.kind,
+			title: row.title,
+			url: row.url,
+			createdAt: row.threadCreatedAt,
+			updatedAt: row.threadUpdatedAt,
+			triage: row.triage,
+			triagedAt: row.triagedAt
+		}
+	};
 }
 // src/utils/branch.ts
 /**
@@ -4492,12 +4735,14 @@ const db = Object.assign(connection, {
 	supervisorTicket: new SupervisorTicket(connection),
 	thread: new Thread(connection),
 	ticket: new Ticket(connection),
+	ticketContextThread: new TicketContextThread(connection),
 	ticketAuthorization: new TicketAuthorization(connection),
 	ticketLink: new TicketLink(connection),
 	ticketThread: new TicketThread(connection),
 	trigger: new Trigger(connection),
 	triggerDisposition: new TriggerDisposition(connection),
 	triggerRoute: new TriggerRoute(connection),
+	triggerThread: new TriggerThread(connection),
 	worker: new Worker(connection)
 });
 const { error } = await new Migrator({
@@ -15484,12 +15729,10 @@ const inbox = defineService({
 			}
 		}
 		const threads = /* @__PURE__ */ new Map();
-		for (const threadId of new Set(rows.map((message) => message.threadId).filter(Boolean))) {
-			const thread = await db.thread.findById(threadId);
-			if (!thread) continue;
+		const threadInfo = async (thread) => {
 			const projectId = isMeshGroup(thread.id) ? null : thread.projectId;
 			const owner = projectId ? await db.project.findById(projectId) : void 0;
-			threads.set(thread.id, {
+			return {
 				id: thread.id,
 				channelId: thread.channelId,
 				kind: thread.kind,
@@ -15504,7 +15747,32 @@ const inbox = defineService({
 					name: owner.name,
 					enabled: Boolean(owner.enabled)
 				} : null
+			};
+		};
+		for (const threadId of new Set(rows.map((message) => message.threadId).filter(Boolean))) {
+			const thread = await db.thread.findById(threadId);
+			if (!thread) continue;
+			threads.set(thread.id, await threadInfo(thread));
+		}
+		const triggerContexts = /* @__PURE__ */ new Map();
+		for (const link of await db.triggerThread.listContextThreadsFor([...new Set(rows.map((message) => message.triggerId).filter(Boolean))])) {
+			const list = triggerContexts.get(link.triggerId) ?? [];
+			list.push({
+				relation: link.relation,
+				via: "trigger",
+				thread: await threadInfo(link.thread)
 			});
+			triggerContexts.set(link.triggerId, list);
+		}
+		const ticketContexts = /* @__PURE__ */ new Map();
+		for (const link of await db.ticketContextThread.listEntriesFor([...new Set(rows.map((message) => message.ticketId).filter(Boolean))])) {
+			const list = ticketContexts.get(link.ticketId) ?? [];
+			list.push({
+				relation: "context",
+				via: "ticket",
+				thread: await threadInfo(link.thread)
+			});
+			ticketContexts.set(link.ticketId, list);
 		}
 		const authorizationByTicket = /* @__PURE__ */ new Map();
 		for (const ticketId of new Set(rows.map((message) => message.ticketId).filter((id) => Boolean(id)))) {
@@ -15520,11 +15788,19 @@ const inbox = defineService({
 		}
 		const enriched = await Promise.all(rows.map(async (message) => {
 			const followup = message.triggerId ? await triggerRouting.followup(message, scope.type) : void 0;
+			const seen = /* @__PURE__ */ new Set();
+			const contexts = [];
+			for (const item of [...message.triggerId ? triggerContexts.get(message.triggerId) ?? [] : [], ...message.ticketId ? ticketContexts.get(message.ticketId) ?? [] : []]) {
+				if (seen.has(item.thread.id)) continue;
+				seen.add(item.thread.id);
+				contexts.push(item);
+			}
 			return {
 				...message,
 				...message.ticketId && authorizationByTicket.has(message.ticketId) ? { authorization: authorizationByTicket.get(message.ticketId) } : {},
 				...message.triggerId && triggers.has(message.triggerId) ? { trigger: triggers.get(message.triggerId) } : {},
 				...message.threadId && threads.has(message.threadId) ? { thread: threads.get(message.threadId) } : {},
+				...contexts.length ? { contexts } : {},
 				...scope.type === "orchestrator" && message.kind === "trigger" && isMeshGroup(message.threadId) ? { projectId: null } : {},
 				...followup ? { followup } : {}
 			};
@@ -16714,7 +16990,7 @@ const devops = defineService({
 	save(kind, patch) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.saveConfig(kind, patch));
 		return channel.serialize(() => save(kind, patch)).then(async (view) => {
-			const { shell } = await import("./shell-BsPPCkDt.js");
+			const { shell } = await import("./shell-uF9iQhnK.js");
 			await shell.refresh();
 			return view;
 		});
@@ -16722,7 +16998,7 @@ const devops = defineService({
 	removeCredentials(kind) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.removeCredentials(kind));
 		return channel.serialize(() => removeCredentials(kind)).then(async (view) => {
-			const { shell } = await import("./shell-BsPPCkDt.js");
+			const { shell } = await import("./shell-uF9iQhnK.js");
 			await shell.refresh();
 			return view;
 		});
@@ -18602,12 +18878,13 @@ var ticket__id__get_default = defineHandler(async (event) => {
 		status: 404,
 		message: "not_found"
 	});
-	const [project, executions, outgoing, incoming, subscriptions, inbox, authorizations, followups] = await Promise.all([
+	const [project, executions, outgoing, incoming, subscriptions, contextLinks, inbox, authorizations, followups] = await Promise.all([
 		db.project.findById(ticket.projectId),
 		db.worker.listByTicket(id),
 		db.ticketLink.listByTicket(id),
 		db.ticketLink.listByRelated(id),
 		db.ticketThread.listByTicket(id),
+		db.ticketContextThread.listEntries(id),
 		db.inbox.listByTicket(id),
 		db.ticketAuthorization.listByTicket(id),
 		triggerRouting.ticketFollowups(id)
@@ -18618,6 +18895,17 @@ var ticket__id__get_default = defineHandler(async (event) => {
 		issueState: await db.ticketThread.issueState(thread)
 	})));
 	const triggers = (await Promise.all(topics.map((topic) => db.trigger.listByThread(topic.id)))).flat();
+	const contexts = await Promise.all(contextLinks.map(async (context) => {
+		const topic = await db.thread.findById(context.threadId) ?? context.thread;
+		return {
+			...context,
+			thread: {
+				...topic,
+				issueState: await db.ticketThread.issueState(topic)
+			},
+			triggers: await db.trigger.listByThread(context.threadId, 20)
+		};
+	}));
 	const dependencies = [...outgoing, ...incoming.filter((link) => !outgoing.some((other) => other.ticketId === link.ticketId && other.relatedId === link.relatedId && other.kind === link.kind))];
 	const state = deriveTicketState({
 		ticket,
@@ -18635,6 +18923,7 @@ var ticket__id__get_default = defineHandler(async (event) => {
 		dependencies,
 		subscriptions,
 		topics,
+		contexts,
 		triggers,
 		inbox,
 		authorizations,
@@ -18934,7 +19223,20 @@ var topic_get_default = defineHandler(async (event) => {
 // src/server/routes/trigger.disposition.get.ts
 var trigger_disposition_get_default = defineHandler(async () => triggerRouting.traces());
 // src/server/routes/trigger.get.ts
-var trigger_get_default = defineHandler(async () => db.trigger.listRecent());
+var trigger_get_default = defineHandler(async () => {
+	const triggers = await db.trigger.listRecent();
+	const contexts = await db.triggerThread.listContextThreadsFor(triggers.map((trigger) => trigger.id));
+	const byTrigger = /* @__PURE__ */ new Map();
+	for (const context of contexts) {
+		const list = byTrigger.get(context.triggerId) ?? [];
+		list.push(context);
+		byTrigger.set(context.triggerId, list);
+	}
+	return triggers.map((trigger) => ({
+		...trigger,
+		contexts: byTrigger.get(trigger.id) ?? []
+	}));
+});
 // src/server/routes/worker.get.ts
 var worker_get_default = defineHandler(async () => {
 	const [running, queued] = await Promise.all([db.worker.listRunning(), db.worker.listQueued()]);

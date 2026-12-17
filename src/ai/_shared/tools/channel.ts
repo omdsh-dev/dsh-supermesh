@@ -11,6 +11,7 @@ import { channelContext, channelMessages, channelThread, channelTrigger } from '
 import {
   assertRoleCanReadThread,
   channelResource,
+  filterContextThreadsForRole,
   filterTicketThreadsForRole,
   isThreadSubscribedForTrigger,
   markThread,
@@ -250,8 +251,9 @@ export const read_channel = defineTool({
       const targetView = view ?? 'meta'
       if (targetView === 'meta') {
         assertNoChatOnlyOptions(args, 'trigger/<id> 的 meta 视图')
+        const contexts = await filterContextThreadsForRole(identity.role, await db.triggerThread.listContextThreads(trigger.id), allowedThreads)
         const round = await triggerRound(trigger)
-        const items = [channelTrigger(refs, trigger, thread, { round })].slice(offset, offset + limit)
+        const items = [channelTrigger(refs, trigger, thread, { round, contexts })].slice(offset, offset + limit)
         const chatContext = items.length ? channelContext(refs, await readChatContext(thread, identity)) : undefined
         return JSON.stringify({ items, chatContext, next_offset: null, next_resource: null })
       }
@@ -340,12 +342,18 @@ export const read_channel = defineTool({
         ticketLinks,
         allowedThreads,
       )
+      const accessibleContexts = await filterContextThreadsForRole(
+        identity.role,
+        await db.ticketContextThread.listByTicket(ticket.id),
+        allowedThreads,
+      )
       for (const link of accessibleLinks)
         await markThread(exec, link.threadId)
 
       const items = [
         ticket,
-        ...accessibleLinks.map(link => ({ resource: `thread/${refs.short('th', link.threadId)}` })),
+        ...accessibleLinks.map(link => ({ relation: link.relation === 'context' ? 'context' : 'source', resource: `thread/${refs.short('th', link.threadId)}` })),
+        ...accessibleContexts.map(link => ({ relation: 'context', resource: `thread/${refs.short('th', link.threadId)}` })),
       ]
       const page = items.slice(offset, offset + limit)
       const followups = await triggerRouting.ticketFollowups(ticket.id)

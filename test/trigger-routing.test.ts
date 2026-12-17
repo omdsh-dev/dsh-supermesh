@@ -28,7 +28,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await db.deleteFrom('inbox').where('threadId', '=', threadId).execute()
-  await db.deleteFrom('trigger').where('threadId', '=', threadId).execute()
+  await db.deleteFrom('trigger').where('id', 'in', triggerIds.length ? triggerIds : ['__none__']).execute()
   await db.deleteFrom('ticket_thread').where('threadId', '=', threadId).execute()
   await db.deleteFrom('ticket').where('projectId', '=', projectId).execute()
   await db.deleteFrom('thread').where('id', '=', threadId).execute()

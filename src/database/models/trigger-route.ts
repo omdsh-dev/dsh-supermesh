@@ -121,8 +121,9 @@ export class TriggerRoute {
   async relationOf(triggerId: string, ticketId: string): Promise<TicketThreadRelation | undefined> {
     const row = await this.db
       .selectFrom('trigger')
+      .leftJoin('trigger_thread', join => join.onRef('trigger_thread.triggerId', '=', 'trigger.id').on('trigger_thread.relation', '=', 'primary'))
       .leftJoin('trigger_fanout', join => join.onRef('trigger_fanout.triggerId', '=', 'trigger.id').on('trigger_fanout.ticketId', '=', ticketId))
-      .leftJoin('ticket_thread', join => join.onRef('ticket_thread.threadId', '=', 'trigger.threadId').on('ticket_thread.ticketId', '=', ticketId))
+      .leftJoin('ticket_thread', join => join.onRef('ticket_thread.threadId', '=', 'trigger_thread.threadId').on('ticket_thread.ticketId', '=', ticketId))
       .select(['trigger_fanout.relation as fanoutRelation', 'ticket_thread.relation as threadRelation'])
       .where('trigger.id', '=', triggerId)
       .executeTakeFirst()
@@ -132,7 +133,8 @@ export class TriggerRoute {
   private async relationFor(trx: Kysely<DB>, triggerId: string, ticketId: string): Promise<TicketThreadRelation> {
     const row = await trx
       .selectFrom('trigger')
-      .leftJoin('ticket_thread', join => join.onRef('ticket_thread.threadId', '=', 'trigger.threadId').on('ticket_thread.ticketId', '=', ticketId))
+      .leftJoin('trigger_thread', join => join.onRef('trigger_thread.triggerId', '=', 'trigger.id').on('trigger_thread.relation', '=', 'primary'))
+      .leftJoin('ticket_thread', join => join.onRef('ticket_thread.threadId', '=', 'trigger_thread.threadId').on('ticket_thread.ticketId', '=', ticketId))
       .select('ticket_thread.relation as relation')
       .where('trigger.id', '=', triggerId)
       .executeTakeFirst()
@@ -267,8 +269,9 @@ export class TriggerRoute {
     const rows = await this.db
       .selectFrom('inbox')
       .innerJoin('trigger', 'trigger.id', 'inbox.triggerId')
+      .leftJoin('trigger_thread', join => join.onRef('trigger_thread.triggerId', '=', 'inbox.triggerId').on('trigger_thread.relation', '=', 'primary'))
       .leftJoin('trigger_fanout', join => join.onRef('trigger_fanout.triggerId', '=', 'inbox.triggerId').onRef('trigger_fanout.ticketId', '=', 'inbox.ticketId'))
-      .leftJoin('ticket_thread', join => join.onRef('ticket_thread.ticketId', '=', 'inbox.ticketId').onRef('ticket_thread.threadId', '=', 'trigger.threadId'))
+      .leftJoin('ticket_thread', join => join.onRef('ticket_thread.ticketId', '=', 'inbox.ticketId').onRef('ticket_thread.threadId', '=', 'trigger_thread.threadId'))
       .innerJoin('ticket', 'ticket.id', 'inbox.ticketId')
       .select(['inbox.ticketId', 'inbox.readAt', 'inbox.claimedAt'])
       .where('inbox.triggerId', '=', triggerId)
@@ -432,8 +435,9 @@ export class TriggerRoute {
     return trx
       .selectFrom('inbox')
       .leftJoin('trigger', 'trigger.id', 'inbox.triggerId')
+      .leftJoin('trigger_thread', join => join.onRef('trigger_thread.triggerId', '=', 'inbox.triggerId').on('trigger_thread.relation', '=', 'primary'))
       .leftJoin('trigger_fanout', join => join.onRef('trigger_fanout.triggerId', '=', 'inbox.triggerId').onRef('trigger_fanout.ticketId', '=', 'inbox.ticketId'))
-      .leftJoin('ticket_thread', join => join.onRef('ticket_thread.ticketId', '=', 'inbox.ticketId').onRef('ticket_thread.threadId', '=', 'trigger.threadId'))
+      .leftJoin('ticket_thread', join => join.onRef('ticket_thread.ticketId', '=', 'inbox.ticketId').onRef('ticket_thread.threadId', '=', 'trigger_thread.threadId'))
       .select([
         'inbox.id',
         'inbox.triggerId',
@@ -535,7 +539,8 @@ export class TriggerRoute {
       const trigger = await trx.selectFrom('trigger').selectAll().where('id', '=', triggerId).executeTakeFirst()
       if (!trigger)
         return false
-      const thread = await trx.selectFrom('thread').selectAll().where('id', '=', trigger.threadId).executeTakeFirst()
+      const primary = await trx.selectFrom('trigger_thread').select('threadId').where('triggerId', '=', triggerId).where('relation', '=', 'primary').executeTakeFirst()
+      const thread = primary ? await trx.selectFrom('thread').selectAll().where('id', '=', primary.threadId).executeTakeFirst() : undefined
       const handbacks = await model.listHandbacks(triggerId)
       const reasons = handbacks.map(item => `${item.ticketId}：${item.reason}`).join('\n')
       await new Inbox(trx).enqueue({
@@ -548,7 +553,7 @@ export class TriggerRoute {
         projectId: thread?.projectId ?? null,
         ticketId: null,
         triggerId,
-        threadId: trigger.threadId,
+        threadId: primary?.threadId ?? null,
       })
       await model.markRequeued(triggerId, at)
       return true

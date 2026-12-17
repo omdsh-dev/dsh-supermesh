@@ -6852,6 +6852,7 @@ const dicts = {
 		mailboxPending: "待处理 {count}",
 		mailboxPendingStatus: "待处理",
 		mailboxStalled: "投递失败",
+		mailboxContexts: "关联上下文（{count}）",
 		mailboxFollowupOwner: "归属",
 		mailboxFollowupNone: "暂无归属",
 		mailboxFollowupPendingOwner: "待认领",
@@ -7263,6 +7264,12 @@ const dicts = {
 		ticketBranchPending: "待创建",
 		ticketArrivedAgo: "{count} 小时前",
 		ticketIssues: "关联 Issue",
+		ticketSourceSubscription: "来源订阅",
+		ticketContexts: "关联上下文",
+		ticketContextsEmpty: "暂无关联上下文",
+		ticketContextsHint: "仅作上下文参考，不改变订阅、路由或授权。",
+		ticketOpenTopic: "打开话题",
+		ticketContextMessages: "最近消息（{count}）",
 		ticketExecutionFailedBadge: "执行失败",
 		ticketExecutionFailedTitle: "最近一次执行失败",
 		ticketExecutionFailedNoReport: "Worker 已回报失败，但没有留下摘要。",
@@ -7439,6 +7446,10 @@ const dicts = {
 		triggerCollapse: "收起",
 		triggerSourceText: "来源正文",
 		triggerExternalText: "外部渠道内容，按原始文本展示。",
+		triggerRelatedContexts: "关联上下文（{count}）",
+		contextOnlyHint: "仅作上下文参考，不改变订阅、路由或授权。",
+		contextOpenSource: "打开原来源",
+		contextNoMessages: "暂无消息",
 		triggerEventId: "事件 ID",
 		triggerRef: "来源引用",
 		triggerThread: "话题归属",
@@ -7877,6 +7888,7 @@ const dicts = {
 		mailboxPending: "{count} pending",
 		mailboxPendingStatus: "Pending",
 		mailboxStalled: "Delivery failed",
+		mailboxContexts: "Related context ({count})",
 		mailboxFollowupOwner: "Owner",
 		mailboxFollowupNone: "Unassigned",
 		mailboxFollowupPendingOwner: "Pending claim",
@@ -8288,6 +8300,12 @@ const dicts = {
 		ticketBranchPending: "Not created yet",
 		ticketArrivedAgo: "{count}h ago",
 		ticketIssues: "Linked issues",
+		ticketSourceSubscription: "Source subscription",
+		ticketContexts: "Related context",
+		ticketContextsEmpty: "No related context",
+		ticketContextsHint: "Context only; does not change subscriptions, routing, or permissions.",
+		ticketOpenTopic: "Open topic",
+		ticketContextMessages: "Recent messages ({count})",
 		ticketExecutionFailedBadge: "Execution failed",
 		ticketExecutionFailedTitle: "Latest execution failed",
 		ticketExecutionFailedNoReport: "The worker reported failure without a summary.",
@@ -8464,6 +8482,10 @@ const dicts = {
 		triggerCollapse: "Collapse",
 		triggerSourceText: "Source text",
 		triggerExternalText: "External channel content, displayed as plain text.",
+		triggerRelatedContexts: "Related context ({count})",
+		contextOnlyHint: "Context only; does not change subscriptions, routing, or permissions.",
+		contextOpenSource: "Open original source",
+		contextNoMessages: "No messages yet",
 		triggerEventId: "Event ID",
 		triggerRef: "Source reference",
 		triggerThread: "Topic ownership",
@@ -77001,6 +77023,326 @@ function Authorization(t0) {
 	} else t11 = $[20];
 	return t11;
 }
+// src/client/pages/trigger/model.ts
+const KINDS = {
+	comment: "triggerKindComment",
+	open: "triggerKindOpen",
+	close: "triggerKindClose",
+	ci: "triggerKindCi",
+	push: "triggerKindPush"
+};
+const STATUSES = {
+	"pending": {
+		label: "triggerPending",
+		tone: "info"
+	},
+	"done": {
+		label: "triggerDone",
+		tone: "success"
+	},
+	"stalled": {
+		label: "triggerStalled",
+		tone: "danger"
+	},
+	"not-delivered": {
+		label: "triggerNotDelivered",
+		tone: "quiet"
+	},
+	"filtered": {
+		label: "triggerFiltered",
+		tone: "quiet"
+	}
+};
+function sourceHref(channel, url) {
+	if (channel === "feishu" || channel === "qq" || channel === "wechat" || channel === "ds-bot" || !url || !URL.canParse(url)) return void 0;
+	const parsed = new URL(url);
+	return ["http:", "https:"].includes(parsed.protocol) && !parsed.username && !parsed.password ? parsed.href : void 0;
+}
+function formatTriggerThreadLabel(thread, channel, t) {
+	const target = parseThreadTarget({
+		channelId: channel,
+		kind: thread.kind,
+		refId: thread.ref,
+		threadId: thread.id,
+		url: thread.url
+	});
+	if (target.type === "forge") return {
+		text: `${target.repo}${target.symbol}${target.number}`,
+		title: thread.url ?? thread.id
+	};
+	if (target.type === "branch_ci") return {
+		text: middleEllipsis(`${target.repo}:${target.branch}`, 32),
+		title: thread.id
+	};
+	if (target.type === "chat") return {
+		text: `${isChannelKind(channel) ? t(CHANNELS[channel].label) : channel} ${target.scope === "direct" ? t("chatRoomScopeDirect") : t("chatRoomScopeGroup")} · ${middleEllipsis(target.chatId, {
+			head: 8,
+			tail: 7
+		})}`,
+		title: thread.id
+	};
+	return {
+		text: middleEllipsis(target.value || thread.id, 28),
+		title: thread.id
+	};
+}
+function formatTriggerEventRef(ref, t) {
+	if (ref === "passive_batch") return {
+		text: t("triggerKindPassiveBatch"),
+		title: ref,
+		isEllipsized: false
+	};
+	const text = middleEllipsis(ref, {
+		head: 12,
+		tail: 6
+	});
+	return {
+		text,
+		title: ref,
+		isEllipsized: text !== ref
+	};
+}
+function deliveryStatus(record) {
+	const admission = (record.dispositions ?? []).filter((item) => item.stage === "admission").at(-1);
+	if (admission && admission.outcome !== "admitted") return "filtered";
+	if (record.deliveries.some((delivery) => delivery.status === "stalled")) return "stalled";
+	if (record.deliveries.some((delivery) => delivery.status === "pending")) return "pending";
+	return record.deliveries.length ? "done" : "not-delivered";
+}
+function groupTopics(records) {
+	const grouped = /* @__PURE__ */ new Map();
+	for (const record of records) {
+		const events = grouped.get(record.thread.id) ?? [];
+		events.push(record);
+		grouped.set(record.thread.id, events);
+	}
+	return [...grouped.values()].map((events) => {
+		events.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.id.localeCompare(a.id));
+		return {
+			latest: events[0],
+			events
+		};
+	}).sort((a, b) => Date.parse(b.latest.at) - Date.parse(a.latest.at) || b.latest.id.localeCompare(a.latest.id));
+}
+const TRIAGE = {
+	pending: "triggerTriagePending",
+	claimed: "triggerTriageClaimed",
+	ignored: "triggerTriageIgnored"
+};
+const THREAD_KINDS = {
+	issue: "triggerTopicIssue",
+	pull: "triggerTopicPull",
+	chat: "triggerTopicChat",
+	ci: "triggerTopicCi"
+};
+const STAGES = {
+	admission: "triggerStageAdmission",
+	evaluation: "triggerStageEvaluation",
+	delivery: "triggerStageDelivery",
+	handback: "triggerStageHandback",
+	reassess: "triggerStageReassess",
+	attach: "triggerStageAttach",
+	ticket: "triggerStageTicket",
+	approval: "triggerStageApproval"
+};
+const OUTCOMES = {
+	admitted: "triggerOutcomePassed",
+	handed_back: "triggerOutcomeHandedBack",
+	queued: "triggerOutcomeQueued",
+	waiting: "triggerOutcomeWaiting",
+	entered: "triggerOutcomeEntered",
+	skipped: "triggerOutcomeSkipped",
+	reattached: "triggerOutcomeReattached",
+	created: "triggerOutcomeCreated"
+};
+function recordsOf(source) {
+	const { project, trigger, thread, subscription, delivery, trace } = source;
+	if (!project || !trigger || !thread || !subscription || !delivery) return [];
+	return trigger.flatMap((item) => {
+		const topic = thread.find((row) => row.id === item.threadId);
+		if (!topic) return [];
+		return [{
+			id: item.id,
+			channel: item.channelId,
+			kind: item.kind,
+			actor: item.actorName ?? "",
+			human: Boolean(item.human),
+			mentioned: Boolean(item.mentioned),
+			text: item.text,
+			at: item.at,
+			ref: item.ref ?? void 0,
+			url: item.url ?? void 0,
+			thread: {
+				id: topic.id,
+				kind: topic.kind,
+				ref: topic.refId,
+				title: topic.title,
+				triage: topic.triage,
+				project: project.find((row) => row.id === topic.projectId)?.name,
+				url: topic.url ?? void 0
+			},
+			tickets: subscription.filter((link) => link.threadId === topic.id).map((link) => link.ticketId),
+			deliveries: delivery.filter((message) => message.triggerId === item.id).map((message) => ({
+				target: message.type,
+				project: project.find((row) => row.id === message.projectId)?.name,
+				ticketId: message.ticketId ?? void 0,
+				status: inboxDisplayStatus(message),
+				read: Boolean(message.readAt),
+				attempts: message.deliveryAttempts,
+				error: formatDeliveryError(message.deliveryError) ?? void 0
+			})),
+			dispositions: trace?.find((row) => row.triggerId === item.id)?.dispositions ?? [],
+			route: (() => {
+				const found = trace?.find((row) => row.triggerId === item.id);
+				return {
+					requeued: found?.requeued ?? false,
+					requeuedAt: found?.requeuedAt ?? null,
+					fanout: found?.fanout ?? [],
+					handbacks: found?.handbacks ?? []
+				};
+			})(),
+			contexts: (item.contexts ?? []).map((context) => ({
+				relation: context.relation,
+				createdAt: context.createdAt,
+				thread: {
+					id: context.thread.id,
+					channel: context.thread.channelId,
+					kind: context.thread.kind,
+					ref: context.thread.refId,
+					title: context.thread.title,
+					triage: context.thread.triage,
+					project: project.find((row) => row.id === context.thread.projectId)?.name,
+					url: context.thread.url ?? void 0
+				}
+			}))
+		}];
+	});
+}
+// src/client/pages/ticket/detail/components/contexts.tsx
+function Contexts(t0) {
+	const $ = (0, import_dist.c)(12);
+	const { contexts } = t0;
+	const { t } = useTranslation();
+	const { openThread } = useActions();
+	let t1;
+	if ($[0] !== t) {
+		t1 = t("ticketContexts");
+		$[0] = t;
+		$[1] = t1;
+	} else t1 = $[1];
+	let t2;
+	if ($[2] !== contexts.length) {
+		t2 = contexts.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "text-xs font-normal text-(--dsw-alias-label-tertiary)",
+			children: contexts.length
+		});
+		$[2] = contexts.length;
+		$[3] = t2;
+	} else t2 = $[3];
+	let t3;
+	if ($[4] !== contexts || $[5] !== openThread || $[6] !== t) {
+		t3 = contexts.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: "m-0 text-[11px] leading-5 text-(--dsw-alias-label-tertiary)",
+			children: t("ticketContextsHint")
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+			className: "m-0 flex list-none flex-col gap-2.5 p-0",
+			children: contexts.map((context) => {
+				const label = formatTriggerThreadLabel({
+					id: context.thread.id,
+					kind: context.thread.kind,
+					ref: context.thread.refId,
+					url: context.thread.url ?? void 0
+				}, context.thread.channelId, t);
+				const href = sourceHref(context.thread.channelId, context.thread.url ?? void 0);
+				const title = sanitizeChatTitle(context.thread.title, label.text);
+				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+					className: "min-w-0 rounded-lg border border-(--dsw-alias-border-l3) p-2.5 text-[13px] leading-5",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "flex min-w-0 flex-wrap items-center gap-2",
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+								tone: "outline",
+								children: t(THREAD_KINDS[context.thread.kind])
+							}),
+							href ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("a", {
+								href,
+								target: "_blank",
+								rel: "noopener noreferrer",
+								title: label.title,
+								className: "min-w-0 flex-1 cursor-pointer rounded-md border-0 bg-transparent p-0 text-left font-[inherit] text-[13px] leading-5 text-(--dsw-alias-label-primary) no-underline underline-offset-4 outline-none [overflow-wrap:anywhere] hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--dsw-alias-state-business-primary)",
+								children: title
+							}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+								type: "button",
+								title: label.title,
+								className: "min-w-0 flex-1 cursor-pointer rounded-md border-0 bg-transparent p-0 text-left font-[inherit] text-[13px] leading-5 text-(--dsw-alias-label-primary) no-underline underline-offset-4 outline-none [overflow-wrap:anywhere] hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--dsw-alias-state-business-primary)",
+								onClick: () => openThread(context.thread.id),
+								children: title
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+								size: "sm",
+								variant: "outline",
+								onClick: () => openThread(context.thread.id),
+								children: t("ticketOpenTopic")
+							})
+						]
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", {
+						className: "group mt-2 text-xs",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("summary", {
+							className: "flex cursor-pointer list-none items-center gap-2 text-(--dsw-alias-label-secondary) [&::-webkit-details-marker]:hidden",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("ticketContextMessages", { count: context.triggers.length }) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
+								size: 12,
+								className: "shrink-0 text-(--dsw-alias-label-tertiary) transition-transform group-open:rotate-180"
+							})]
+						}), context.triggers.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+							className: "m-0 mt-2 flex max-h-60 list-none flex-col gap-2 overflow-auto p-0",
+							children: context.triggers.map((trigger) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+								className: "min-w-0 border-l border-(--dsw-alias-border-l3) pl-2.5 text-[13px] leading-5",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									className: "flex flex-wrap items-center gap-2 text-[11px] text-(--dsw-alias-label-tertiary)",
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: trigger.actorName || t("triggerAutomated") }), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("time", {
+										dateTime: trigger.at,
+										className: "tabular-nums",
+										children: [
+											trigger.at.slice(0, 10),
+											" ",
+											trigger.at.slice(11, 16)
+										]
+									})]
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+									className: "m-0 mt-0.5 whitespace-pre-wrap text-(--dsw-alias-label-secondary) [overflow-wrap:anywhere]",
+									children: sanitizeChatText(trigger.text)
+								})]
+							}, trigger.id))
+						}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							className: "m-0 mt-2 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
+							children: t("contextNoMessages")
+						})]
+					})]
+				}, context.threadId);
+			})
+		})] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
+			inline: true,
+			title: t("ticketContextsEmpty")
+		});
+		$[4] = contexts;
+		$[5] = openThread;
+		$[6] = t;
+		$[7] = t3;
+	} else t3 = $[7];
+	let t4;
+	if ($[8] !== t1 || $[9] !== t2 || $[10] !== t3) {
+		t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
+			title: t1,
+			meta: t2,
+			children: t3
+		});
+		$[8] = t1;
+		$[9] = t2;
+		$[10] = t3;
+		$[11] = t4;
+	} else t4 = $[11];
+	return t4;
+}
 // src/client/components/followup.tsx
 const STATE_KEYS = {
 	"delivered": "mailboxFollowupStateDelivered",
@@ -77234,190 +77576,9 @@ function _temp$14(item) {
 		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(FollowupSummary, { followup: item.followup })]
 	}, item.id);
 }
-// src/client/pages/trigger/model.ts
-const KINDS = {
-	comment: "triggerKindComment",
-	open: "triggerKindOpen",
-	close: "triggerKindClose",
-	ci: "triggerKindCi",
-	push: "triggerKindPush"
-};
-const STATUSES = {
-	"pending": {
-		label: "triggerPending",
-		tone: "info"
-	},
-	"done": {
-		label: "triggerDone",
-		tone: "success"
-	},
-	"stalled": {
-		label: "triggerStalled",
-		tone: "danger"
-	},
-	"not-delivered": {
-		label: "triggerNotDelivered",
-		tone: "quiet"
-	},
-	"filtered": {
-		label: "triggerFiltered",
-		tone: "quiet"
-	}
-};
-function sourceHref(channel, url) {
-	if (channel === "feishu" || channel === "qq" || channel === "wechat" || channel === "ds-bot" || !url || !URL.canParse(url)) return void 0;
-	const parsed = new URL(url);
-	return ["http:", "https:"].includes(parsed.protocol) && !parsed.username && !parsed.password ? parsed.href : void 0;
-}
-function formatTriggerThreadLabel(thread, channel, t) {
-	const target = parseThreadTarget({
-		channelId: channel,
-		kind: thread.kind,
-		refId: thread.ref,
-		threadId: thread.id,
-		url: thread.url
-	});
-	if (target.type === "forge") return {
-		text: `${target.repo}${target.symbol}${target.number}`,
-		title: thread.url ?? thread.id
-	};
-	if (target.type === "branch_ci") return {
-		text: middleEllipsis(`${target.repo}:${target.branch}`, 32),
-		title: thread.id
-	};
-	if (target.type === "chat") return {
-		text: `${isChannelKind(channel) ? t(CHANNELS[channel].label) : channel} ${target.scope === "direct" ? t("chatRoomScopeDirect") : t("chatRoomScopeGroup")} · ${middleEllipsis(target.chatId, {
-			head: 8,
-			tail: 7
-		})}`,
-		title: thread.id
-	};
-	return {
-		text: middleEllipsis(target.value || thread.id, 28),
-		title: thread.id
-	};
-}
-function formatTriggerEventRef(ref, t) {
-	if (ref === "passive_batch") return {
-		text: t("triggerKindPassiveBatch"),
-		title: ref,
-		isEllipsized: false
-	};
-	const text = middleEllipsis(ref, {
-		head: 12,
-		tail: 6
-	});
-	return {
-		text,
-		title: ref,
-		isEllipsized: text !== ref
-	};
-}
-function deliveryStatus(record) {
-	const admission = (record.dispositions ?? []).filter((item) => item.stage === "admission").at(-1);
-	if (admission && admission.outcome !== "admitted") return "filtered";
-	if (record.deliveries.some((delivery) => delivery.status === "stalled")) return "stalled";
-	if (record.deliveries.some((delivery) => delivery.status === "pending")) return "pending";
-	return record.deliveries.length ? "done" : "not-delivered";
-}
-function groupTopics(records) {
-	const grouped = /* @__PURE__ */ new Map();
-	for (const record of records) {
-		const events = grouped.get(record.thread.id) ?? [];
-		events.push(record);
-		grouped.set(record.thread.id, events);
-	}
-	return [...grouped.values()].map((events) => {
-		events.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.id.localeCompare(a.id));
-		return {
-			latest: events[0],
-			events
-		};
-	}).sort((a, b) => Date.parse(b.latest.at) - Date.parse(a.latest.at) || b.latest.id.localeCompare(a.latest.id));
-}
-const TRIAGE = {
-	pending: "triggerTriagePending",
-	claimed: "triggerTriageClaimed",
-	ignored: "triggerTriageIgnored"
-};
-const THREAD_KINDS = {
-	issue: "triggerTopicIssue",
-	pull: "triggerTopicPull",
-	chat: "triggerTopicChat",
-	ci: "triggerTopicCi"
-};
-const STAGES = {
-	admission: "triggerStageAdmission",
-	evaluation: "triggerStageEvaluation",
-	delivery: "triggerStageDelivery",
-	handback: "triggerStageHandback",
-	reassess: "triggerStageReassess",
-	attach: "triggerStageAttach",
-	ticket: "triggerStageTicket",
-	approval: "triggerStageApproval"
-};
-const OUTCOMES = {
-	admitted: "triggerOutcomePassed",
-	handed_back: "triggerOutcomeHandedBack",
-	queued: "triggerOutcomeQueued",
-	waiting: "triggerOutcomeWaiting",
-	entered: "triggerOutcomeEntered",
-	skipped: "triggerOutcomeSkipped",
-	reattached: "triggerOutcomeReattached",
-	created: "triggerOutcomeCreated"
-};
-function recordsOf(source) {
-	const { project, trigger, thread, subscription, delivery, trace } = source;
-	if (!project || !trigger || !thread || !subscription || !delivery) return [];
-	return trigger.flatMap((item) => {
-		const topic = thread.find((row) => row.id === item.threadId);
-		if (!topic) return [];
-		return [{
-			id: item.id,
-			channel: item.channelId,
-			kind: item.kind,
-			actor: item.actorName ?? "",
-			human: Boolean(item.human),
-			mentioned: Boolean(item.mentioned),
-			text: item.text,
-			at: item.at,
-			ref: item.ref ?? void 0,
-			url: item.url ?? void 0,
-			thread: {
-				id: topic.id,
-				kind: topic.kind,
-				ref: topic.refId,
-				title: topic.title,
-				triage: topic.triage,
-				project: project.find((row) => row.id === topic.projectId)?.name,
-				url: topic.url ?? void 0
-			},
-			tickets: subscription.filter((link) => link.threadId === topic.id).map((link) => link.ticketId),
-			deliveries: delivery.filter((message) => message.triggerId === item.id).map((message) => ({
-				target: message.type,
-				project: project.find((row) => row.id === message.projectId)?.name,
-				ticketId: message.ticketId ?? void 0,
-				status: inboxDisplayStatus(message),
-				read: Boolean(message.readAt),
-				attempts: message.deliveryAttempts,
-				error: formatDeliveryError(message.deliveryError) ?? void 0
-			})),
-			dispositions: trace?.find((row) => row.triggerId === item.id)?.dispositions ?? [],
-			route: (() => {
-				const found = trace?.find((row) => row.triggerId === item.id);
-				return {
-					requeued: found?.requeued ?? false,
-					requeuedAt: found?.requeuedAt ?? null,
-					fanout: found?.fanout ?? [],
-					handbacks: found?.handbacks ?? []
-				};
-			})()
-		}];
-	});
-}
 // src/client/pages/ticket/detail/components/issues.tsx
 function Issues(t0) {
-	const $ = (0, import_dist.c)(12);
+	const $ = (0, import_dist.c)(13);
 	const { issues } = t0;
 	const { t } = useTranslation();
 	const { openThread } = useActions();
@@ -77428,16 +77589,23 @@ function Issues(t0) {
 		$[1] = t1;
 	} else t1 = $[1];
 	let t2;
-	if ($[2] !== issues.length) {
-		t2 = issues.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+	if ($[2] !== issues.length || $[3] !== t) {
+		t2 = issues.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 			className: "text-xs font-normal text-(--dsw-alias-label-tertiary)",
-			children: issues.length
+			children: [
+				t("ticketSourceSubscription"),
+				" ",
+				"·",
+				" ",
+				issues.length
+			]
 		});
 		$[2] = issues.length;
-		$[3] = t2;
-	} else t2 = $[3];
+		$[3] = t;
+		$[4] = t2;
+	} else t2 = $[4];
 	let t3;
-	if ($[4] !== issues || $[5] !== openThread || $[6] !== t) {
+	if ($[5] !== issues || $[6] !== openThread || $[7] !== t) {
 		t3 = issues.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
 			className: "m-0 flex list-none flex-col gap-2.5 p-0",
 			children: issues.map((issue) => {
@@ -77478,23 +77646,23 @@ function Issues(t0) {
 			inline: true,
 			title: t("ticketIssuesEmpty")
 		});
-		$[4] = issues;
-		$[5] = openThread;
-		$[6] = t;
-		$[7] = t3;
-	} else t3 = $[7];
+		$[5] = issues;
+		$[6] = openThread;
+		$[7] = t;
+		$[8] = t3;
+	} else t3 = $[8];
 	let t4;
-	if ($[8] !== t1 || $[9] !== t2 || $[10] !== t3) {
+	if ($[9] !== t1 || $[10] !== t2 || $[11] !== t3) {
 		t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
 			title: t1,
 			meta: t2,
 			children: t3
 		});
-		$[8] = t1;
-		$[9] = t2;
-		$[10] = t3;
-		$[11] = t4;
-	} else t4 = $[11];
+		$[9] = t1;
+		$[10] = t2;
+		$[11] = t3;
+		$[12] = t4;
+	} else t4 = $[12];
 	return t4;
 }
 // src/client/pages/ticket/detail/components/metric.tsx
@@ -78150,6 +78318,7 @@ function TicketDetail() {
 							closed
 						}, task.id),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Issues, { issues: detail.topics.filter(_temp5$2) }),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Contexts, { contexts: detail.contexts }),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
 							title: t("ticketDependencies"),
 							children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Relations, {
@@ -79610,7 +79779,7 @@ function _temp$8() {
 function Event$1({ event, focused = false }) {
 	const ctx = useDshContext();
 	const { t } = useTranslation();
-	const { openTicket } = useActions();
+	const { openThread, openTicket } = useActions();
 	const [expanded, setExpanded] = (0, react.useState)(false);
 	const bodyId = (0, react.useId)();
 	const ref = (0, react.useRef)(null);
@@ -79738,6 +79907,64 @@ function Event$1({ event, focused = false }) {
 						labels
 					})
 				}),
+				event.contexts?.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", {
+					className: "group mt-3 min-w-0 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 px-3 py-2",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("summary", {
+						className: "flex cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 text-xs text-(--dsw-alias-label-secondary) [&::-webkit-details-marker]:hidden",
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "font-medium",
+								children: t("triggerRelatedContexts", { count: event.contexts.length })
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "text-[11px] text-(--dsw-alias-label-tertiary)",
+								children: t("contextOnlyHint")
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
+								size: 12,
+								className: "ml-auto shrink-0 text-(--dsw-alias-label-tertiary) transition-transform group-open:rotate-180"
+							})
+						]
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+						className: "m-0 mt-2 flex list-none flex-col gap-2 p-0",
+						children: event.contexts.map((context) => {
+							const href_0 = sourceHref(context.thread.channel, context.thread.url);
+							const label = formatTriggerThreadLabel(context.thread, context.thread.channel, t);
+							const title = sanitizeChatTitle(context.thread.title, label.text);
+							return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+								className: "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5",
+								children: [
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+										tone: "outline",
+										children: t(THREAD_KINDS[context.thread.kind])
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+										type: "button",
+										className: "min-w-0 cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-(--dsw-alias-label-primary) underline-offset-4 outline-none [overflow-wrap:anywhere] hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary)",
+										title: context.thread.title || label.title,
+										onClick: () => openThread(context.thread.id),
+										children: title
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+										className: "text-[11px] text-(--dsw-alias-label-tertiary)",
+										children: label.text
+									}),
+									href_0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
+										href: href_0,
+										target: "_blank",
+										rel: "noopener noreferrer",
+										className: "ml-auto whitespace-nowrap text-[11px] text-(--dsw-alias-state-business-primary) underline-offset-4 hover:underline focus-visible:underline",
+										children: [
+											t("contextOpenSource"),
+											" ",
+											"↗"
+										]
+									})
+								]
+							}, context.thread.id);
+						})
+					})]
+				}) : null,
 				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 					className: "mt-3 flex flex-wrap items-center gap-2 border-t border-(--dsw-alias-border-l3) pt-3 text-xs text-(--dsw-alias-label-secondary)",
 					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("triggerDelivery") })
@@ -83300,7 +83527,47 @@ function Panel({ sessionId }) {
 							message.followup && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 								className: "pl-6",
 								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(FollowupSummary, { followup: message.followup })
-							})
+							}),
+							message.contexts?.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", {
+								className: "group ml-6 min-w-0 text-xs",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("summary", {
+									className: "flex cursor-pointer list-none items-center gap-1.5 text-[11px] text-(--dsw-alias-label-tertiary) [&::-webkit-details-marker]:hidden",
+									children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("mailboxContexts", { count: message.contexts.length }) })
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+									className: "m-0 mt-1 flex list-none flex-col gap-1 p-0",
+									children: message.contexts.map((context) => {
+										const label_0 = formatTriggerThreadLabel({
+											id: context.thread.id,
+											kind: context.thread.kind,
+											ref: context.thread.refId,
+											url: context.thread.url ?? void 0
+										}, context.thread.channelId, t);
+										const href = sourceHref(context.thread.channelId, context.thread.url ?? void 0);
+										const title = sanitizeChatTitle(context.thread.title, label_0.text);
+										return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+											className: "flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-5",
+											children: [
+												/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+													className: "shrink-0 text-(--dsw-alias-label-tertiary)",
+													children: t(THREAD_KINDS[context.thread.kind])
+												}),
+												/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+													className: "min-w-0 truncate",
+													title: context.thread.title || label_0.title,
+													children: title
+												}),
+												href && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("a", {
+													href,
+													target: "_blank",
+													rel: "noopener noreferrer",
+													className: "shrink-0 text-(--dsw-alias-state-business-primary) underline-offset-4 hover:underline focus-visible:underline",
+													children: "↗"
+												})
+											]
+										}, context.thread.id);
+									})
+								})]
+							}) : null
 						]
 					}, message.id);
 				})
