@@ -9,6 +9,7 @@ export type ChatCapability
     | 'interactive_card'
     | 'inline_keyboard'
     | 'image_attachment'
+    | 'file_attachment'
     | 'qr_bind'
     | 'streaming'
     | 'private_only'

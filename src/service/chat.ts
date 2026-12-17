@@ -1370,6 +1370,7 @@ export const chat = defineService({
         status,
         ...(msg.kind ? { kind: msg.kind } : {}),
         ...(msg.imagePaths?.length ? { imagePaths: msg.imagePaths } : {}),
+        ...(msg.attachments?.length ? { attachments: msg.attachments } : {}),
         ...(msg.replyToMessageId ? { replyToMessageId: msg.replyToMessageId } : {}),
         ...(msg.rootId ? { rootId: msg.rootId } : {}),
         ...(dismissed ? { dismissedReason: dismissed.reason } : {}),
@@ -1390,8 +1391,9 @@ export const chat = defineService({
       if (needle) {
         const hitText = msg.text.toLowerCase().includes(needle)
         const hitSender = msg.senderName.toLowerCase().includes(needle) || msg.senderId.toLowerCase().includes(needle)
+        const hitAttachment = msg.attachments?.some(item => item.fileName?.toLowerCase().includes(needle)) ?? false
         const hitReason = (msg.dismissedReason?.toLowerCase().includes(needle) ?? false) || (msg.runTitle?.toLowerCase().includes(needle) ?? false)
-        if (!hitText && !hitSender && !hitReason)
+        if (!hitText && !hitSender && !hitAttachment && !hitReason)
           return false
       }
       return true

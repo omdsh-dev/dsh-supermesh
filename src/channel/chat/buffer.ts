@@ -1,5 +1,7 @@
+import type { ChatAttachmentRecord } from '@/channel/chat/types'
 import type { ChatChannelId, ChatObserverConfig, ChatTriggerPolicy } from '@/types/chat'
 import { now } from '@/channel/_shared/primitives'
+import { formatAttachmentLines } from '@/channel/chat/media'
 import { db } from '@/database'
 import { formatActorDisplay, middleEllipsis, sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
 
@@ -15,6 +17,7 @@ export interface BufferedChatMessage {
   rootId?: string
   replyToMessageId?: string
   imagePaths?: string[]
+  attachments?: ChatAttachmentRecord[]
 }
 
 export interface PassiveGroupBufferState {
@@ -207,6 +210,11 @@ export function formatPassiveBatchText(state: PassiveGroupBufferState): string {
     if (item.imagePaths?.length) {
       for (const path of item.imagePaths)
         parts.push(`[图片附件: ${path}]`)
+    }
+    if (item.attachments?.length) {
+      const lines = formatAttachmentLines(item.attachments)
+      if (lines)
+        parts.push(lines)
     }
     return parts.join('\n')
   })

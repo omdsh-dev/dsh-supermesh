@@ -31,6 +31,7 @@ import {
   resolveEffectiveTicketPolicy,
 } from '@/channel/chat/approval'
 import {
+  readChatArchive,
   readChatKnownMembers,
   recordChatArchiveMessage,
   recordChatRoomMeta,
@@ -57,7 +58,7 @@ import {
   resolveGroupPolicy,
   sanitizeDsBotConfig,
 } from '@/channel/chat/config'
-import { landChatImages, sniffImageMagicBytes } from '@/channel/chat/media'
+import { formatAttachmentLines, landChatAttachments, landChatImages, sniffImageMagicBytes } from '@/channel/chat/media'
 import {
   getChatDriver,
   hasDriverCapability,
@@ -192,6 +193,29 @@ beforeAll(async () => {
     if (url === '/html-disguised.png') {
       res.writeHead(200, { 'content-type': 'image/png' })
       res.end('<!DOCTYPE html><html><body>Expired CDN link</body></html>')
+      return
+    }
+    if (url === '/file.md') {
+      const body = Buffer.from('# Third Kernel\n\nmarkdown attachment\n')
+      res.writeHead(200, {
+        'content-type': 'text/markdown',
+        'content-length': String(body.byteLength),
+      })
+      res.end(body)
+      return
+    }
+    if (url === '/declared-oversize.md') {
+      res.writeHead(200, {
+        'content-type': 'text/markdown',
+        'content-length': '2048',
+      })
+      res.end('# oversize\n')
+      return
+    }
+    if (url === '/stream-oversize.md') {
+      res.writeHead(200, { 'content-type': 'text/markdown' })
+      res.write('# oversize\n')
+      res.end(Buffer.alloc(512, 0x61))
       return
     }
     res.writeHead(404)
@@ -825,6 +849,83 @@ describe('chat image magic byte sniffing and local content-addressed landing', (
       sha256Prefix: expectedJpegHash,
     })
     expect(new Uint8Array(await readFile(landedFromCallback[0]!.localPath))).toEqual(JPEG_SAMPLE)
+  })
+})
+
+describe('chat non-image attachment landing and formatting', () => {
+  it('lands file/audio/video attachments with bounded downloads, visible failure reasons, and path traversal protection', async () => {
+    const uploadDir = join(tempDir, 'uploads-attachments')
+    const expectedFileBytes = new Uint8Array(Buffer.from('# Third Kernel\n\nmarkdown attachment\n'))
+    const landed = await landChatAttachments({
+      channelId: 'qq',
+      uploadDir,
+      maxImageBytes: 256,
+      maxFileBytes: 128,
+      attachments: [
+        { kind: 'image', url: `${mediaBaseUrl}/valid.png` },
+        { kind: 'file', url: `${mediaBaseUrl}/file.md`, fileName: 'dsh-third-kernel-0.1.md', mimeType: 'text/markdown', size: expectedFileBytes.byteLength, messageId: 'm_file_1' },
+        { kind: 'audio', url: `${mediaBaseUrl}/file.md`, fileName: 'voice.silk', mimeType: 'audio/silk', messageId: 'm_file_1' },
+        { kind: 'video', url: `${mediaBaseUrl}/file.md`, fileName: 'demo.mp4', mimeType: 'video/mp4', messageId: 'm_file_1' },
+        { kind: 'file', url: `${mediaBaseUrl}/declared-oversize.md`, fileName: 'big.md' },
+        { kind: 'file', url: `${mediaBaseUrl}/stream-oversize.md`, fileName: 'stream.md' },
+        { kind: 'file', url: `${mediaBaseUrl}/missing.md`, fileName: 'missing.md' },
+        { kind: 'file', url: `${mediaBaseUrl}/file.md`, fileName: '../escaped.md' },
+        { kind: 'file', fileName: 'orphan.md' },
+      ],
+    })
+
+    expect(landed.images).toHaveLength(1)
+    const [fileRecord, audioRecord, videoRecord, bigRecord, streamRecord, missingRecord, escapedRecord, orphanRecord] = landed.files
+    expect(fileRecord).toMatchObject({
+      kind: 'file',
+      fileName: 'dsh-third-kernel-0.1.md',
+      mimeType: 'text/markdown',
+      size: expectedFileBytes.byteLength,
+    })
+    expect(fileRecord!.localPath).toContain('dsh-third-kernel-0.1.md')
+    expect(new Uint8Array(await readFile(fileRecord!.localPath!))).toEqual(expectedFileBytes)
+    expect(audioRecord).toMatchObject({ kind: 'audio', fileName: 'voice.silk', mimeType: 'audio/silk' })
+    expect(audioRecord!.localPath).toContain('voice.silk')
+    expect(videoRecord).toMatchObject({ kind: 'video', fileName: 'demo.mp4', mimeType: 'video/mp4' })
+    expect(videoRecord!.localPath).toContain('demo.mp4')
+    expect(bigRecord).toMatchObject({ kind: 'file', fileName: 'big.md', error: 'attachment_too_large' })
+    expect(streamRecord).toMatchObject({ kind: 'file', fileName: 'stream.md', error: 'attachment_too_large' })
+    expect(missingRecord).toMatchObject({ kind: 'file', fileName: 'missing.md', error: 'attachment_http_404' })
+    expect(escapedRecord).toMatchObject({ kind: 'file', fileName: '../escaped.md', error: 'invalid_attachment_filename' })
+    expect(escapedRecord!.localPath).toBeUndefined()
+    expect(orphanRecord).toMatchObject({ kind: 'file', fileName: 'orphan.md', error: 'attachment_missing_source' })
+    expect(existsSync(resolve(uploadDir, '..', 'escaped.md'))).toBe(false)
+
+    const lines = formatAttachmentLines(landed.files)
+    expect(lines).toContain(`[文件附件: ${fileRecord!.localPath}]`)
+    expect(lines).toContain(`[语音附件: ${audioRecord!.localPath}]`)
+    expect(lines).toContain(`[视频附件: ${videoRecord!.localPath}]`)
+    expect(lines).toContain('[文件: big.md（下载失败：超过大小上限）]')
+    expect(lines).toContain('[文件: stream.md（下载失败：超过大小上限）]')
+    expect(lines).toContain('[文件: missing.md（下载失败：HTTP 404）]')
+    expect(lines).toContain('[文件: ../escaped.md（文件名非法）]')
+    expect(lines).toContain('[文件: orphan.md（下载失败：缺少下载地址）]')
+
+    const callbackBytes = new Uint8Array(Buffer.from('feishu file body'))
+    const viaCallback = await landChatAttachments({
+      channelId: 'feishu',
+      uploadDir,
+      attachments: [{ kind: 'file', fileKey: 'file_v3_1', messageId: 'om_file_1', fileName: 'spec.md' }],
+      downloadAttachment: async () => callbackBytes,
+    })
+    expect(viaCallback.files).toHaveLength(1)
+    expect(viaCallback.files[0]).toMatchObject({ kind: 'file', fileName: 'spec.md', size: callbackBytes.byteLength })
+    expect(new Uint8Array(await readFile(viaCallback.files[0]!.localPath!))).toEqual(callbackBytes)
+
+    const timedOut = await landChatAttachments({
+      channelId: 'wechat',
+      uploadDir,
+      timeoutMs: 20,
+      attachments: [{ kind: 'file', fileKey: 'slow-key', fileName: 'slow.md' }],
+      downloadAttachment: () => new Promise<Uint8Array>(() => {}),
+    })
+    expect(timedOut.files).toEqual([expect.objectContaining({ kind: 'file', fileName: 'slow.md', error: 'attachment_timeout' })])
+    expect(formatAttachmentLines(timedOut.files)).toContain('[文件: slow.md（下载失败：下载超时）]')
   })
 })
 
@@ -2305,5 +2406,175 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
       else
         await storage.setItem('chat-config:qq.json', prevQqConfig)
     }
+  })
+
+  it('keeps file-only QQ messages in direct triggers, passive buffers, archives, and later history reads', async () => {
+    const harness = createMemoryDriver('qq')
+    const uploadDir = join(tempDir, 'adapter-file-uploads')
+    const config = normalizeChatConfig({
+      directEnabled: true,
+      passiveGroupEnabled: true,
+      passiveIntervalSeconds: 300,
+      passiveMessageCount: 2,
+      observer: { quietSeconds: 0 },
+      access: {
+        allowUsers: ['u_file', 'u_fail'],
+        denyUsers: [],
+      },
+    })
+    const channel = createChatChannel(harness.driver, {
+      loadCredentials: async () => ({ appId: 'qq_file_app', appSecret: 'qq_file_sec' }),
+      loadConfig: async () => config,
+      isEnabled: async () => true,
+      uploadDir,
+      wakeInbox: async () => {},
+    })
+
+    const grpId = `grp_files_${suffix}`
+    const directUrl = `${mediaBaseUrl}/file.md`
+    const directBytes = new Uint8Array(Buffer.from('# Third Kernel\n\nmarkdown attachment\n'))
+    const directMessageId = `m_file_direct_${suffix}`
+    harness.historyItems.push({
+      messageId: directMessageId,
+      senderId: 'u_file',
+      senderName: 'FileUser',
+      text: '',
+      createdAt: '2026-12-04T12:30:00.000Z',
+    })
+
+    const directOutcome = await channel.handleInbound({
+      messageId: directMessageId,
+      scope: 'group',
+      chatId: grpId,
+      chatTitle: '文件附件群',
+      senderId: 'u_file',
+      senderName: 'FileUser',
+      mentionedBot: true,
+      text: '',
+      attachments: [{
+        kind: 'file',
+        url: directUrl,
+        fileName: 'dsh-third-kernel-0.1.md',
+        mimeType: 'text/markdown',
+        size: directBytes.byteLength,
+        messageId: directMessageId,
+      }],
+      createdAt: '2026-12-04T12:30:00.000Z',
+    })
+    expect(directOutcome.action).toBe('triggered')
+    const directTrigger = await db.trigger.findById(directOutcome.triggerId!)
+    expect(directTrigger?.text).toMatch(/^\[文件附件: .*[/\\]dsh-third-kernel-0\.1\.md\]$/)
+    const directLocalPath = /^\[文件附件: ([^\]]+)\]$/.exec(directTrigger!.text)![1]!
+    expect(new Uint8Array(await readFile(directLocalPath))).toEqual(directBytes)
+
+    const archivedDirect = (await readChatArchive('qq', grpId)).find(item => item.messageId === directMessageId)
+    expect(archivedDirect?.text).toBe('')
+    expect(archivedDirect?.attachments).toEqual([expect.objectContaining({
+      kind: 'file',
+      fileName: 'dsh-third-kernel-0.1.md',
+      mimeType: 'text/markdown',
+      size: directBytes.byteLength,
+      localPath: directLocalPath,
+    })])
+
+    const directHistory = await channel.readThread(directOutcome.threadId!, 0, 50)
+    expect(directHistory.items.find(item => item.id === directMessageId)?.body).toBe(`[文件附件: ${directLocalPath}]`)
+    const directMessageView = await channel.readTrigger(directOutcome.triggerId!, 'message')
+    expect(directMessageView.items[0]?.body).toBe(`[文件附件: ${directLocalPath}]`)
+
+    const failedMessageId = `m_file_failed_${suffix}`
+    const failedOutcome = await channel.handleInbound({
+      messageId: failedMessageId,
+      scope: 'group',
+      chatId: grpId,
+      senderId: 'u_fail',
+      senderName: 'FailUser',
+      mentionedBot: true,
+      text: '',
+      attachments: [{
+        kind: 'file',
+        url: `${mediaBaseUrl}/missing.md`,
+        fileName: 'bad.md',
+        mimeType: 'text/markdown',
+        messageId: failedMessageId,
+      }],
+      createdAt: '2026-12-04T12:30:05.000Z',
+    })
+    expect(failedOutcome.action).toBe('triggered')
+    const failedTrigger = await db.trigger.findById(failedOutcome.triggerId!)
+    expect(failedTrigger?.text).toBe('[文件: bad.md（下载失败：HTTP 404）]')
+    const archivedFailed = (await readChatArchive('qq', grpId)).find(item => item.messageId === failedMessageId)
+    expect(archivedFailed?.attachments).toEqual([expect.objectContaining({
+      kind: 'file',
+      fileName: 'bad.md',
+      error: 'attachment_http_404',
+    })])
+
+    const passiveUrl = `${mediaBaseUrl}/file.md`
+    const passiveBytes = directBytes
+    const passiveMessageId = `m_file_passive_${suffix}`
+    const firstPassive = await channel.handleInbound({
+      messageId: passiveMessageId,
+      scope: 'group',
+      chatId: grpId,
+      senderId: 'u_file',
+      senderName: 'FileUser',
+      mentionedBot: false,
+      text: '',
+      attachments: [{
+        kind: 'file',
+        url: passiveUrl,
+        fileName: 'meeting-notes.md',
+        mimeType: 'text/markdown',
+        size: passiveBytes.byteLength,
+        messageId: passiveMessageId,
+      }],
+      createdAt: '2026-12-04T12:31:00.000Z',
+    })
+    expect(firstPassive).toEqual({ action: 'buffered', threadId: `qq:group:${grpId}` })
+    const buffered = await readPassiveBuffer('qq', grpId)
+    expect(buffered?.messages[0]?.attachments).toEqual([expect.objectContaining({
+      kind: 'file',
+      fileName: 'meeting-notes.md',
+      mimeType: 'text/markdown',
+      size: passiveBytes.byteLength,
+    })])
+    const passiveLocalPath = buffered!.messages[0]!.attachments![0]!.localPath!
+    expect(passiveLocalPath).toContain('meeting-notes.md')
+    expect(new Uint8Array(await readFile(passiveLocalPath))).toEqual(passiveBytes)
+    expect(formatPassiveBatchText(buffered!)).toContain(`[文件附件: ${passiveLocalPath}]`)
+
+    const secondPassiveId = `m_file_passive_fail_${suffix}`
+    const secondPassive = await channel.handleInbound({
+      messageId: secondPassiveId,
+      scope: 'group',
+      chatId: grpId,
+      senderId: 'u_fail',
+      senderName: 'FailUser',
+      mentionedBot: false,
+      text: '',
+      attachments: [{
+        kind: 'file',
+        fileName: 'missing-in-passive.md',
+        url: `${mediaBaseUrl}/missing.md`,
+        messageId: secondPassiveId,
+      }],
+      createdAt: '2026-12-04T12:31:05.000Z',
+    })
+    expect(secondPassive.action).toBe('triggered')
+    expect(await readPassiveBuffer('qq', grpId)).toBeUndefined()
+    const batchTrigger = await db.trigger.findById(secondPassive.triggerId!)
+    expect(batchTrigger?.text).toContain(`[文件附件: ${passiveLocalPath}]`)
+    expect(batchTrigger?.text).toContain('[文件: missing-in-passive.md（下载失败：HTTP 404）]')
+
+    const passiveHistory = await channel.readThread(secondPassive.threadId!, 0, 50)
+    expect(passiveHistory.items.find(item => item.id === passiveMessageId)?.body).toContain(`[文件附件: ${passiveLocalPath}]`)
+    expect(passiveHistory.items.find(item => item.id === secondPassiveId)?.body).toContain('[文件: missing-in-passive.md（下载失败：HTTP 404）]')
+    const archivedPassiveFail = (await readChatArchive('qq', grpId)).find(item => item.messageId === secondPassiveId)
+    expect(archivedPassiveFail?.attachments).toEqual([expect.objectContaining({
+      kind: 'file',
+      fileName: 'missing-in-passive.md',
+      error: 'attachment_http_404',
+    })])
   })
 })

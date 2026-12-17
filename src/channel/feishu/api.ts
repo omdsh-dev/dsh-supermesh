@@ -1,7 +1,7 @@
 import type { ChatBotProfile, ChatCredentials } from '@/channel/chat/types'
 import { createHash } from 'node:crypto'
 import { ChannelError } from '@/channel/_shared/error'
-import { CHAT_IMAGE_MAX_BYTES, CHAT_IMAGE_TIMEOUT_MS } from '@/channel/chat/media'
+import { CHAT_FILE_MAX_BYTES, CHAT_FILE_TIMEOUT_MS, CHAT_IMAGE_MAX_BYTES, CHAT_IMAGE_TIMEOUT_MS } from '@/channel/chat/media'
 
 const DEFAULT_FEISHU_DOMAIN = 'https://open.feishu.cn'
 const DEFAULT_LARK_DOMAIN = 'https://open.larksuite.com'
@@ -718,14 +718,17 @@ async function readBoundedBytes(response: Response, maxBytes: number): Promise<U
   return out
 }
 
-export async function downloadFeishuImage(
+export async function downloadFeishuAttachment(
   credentials: ChatCredentials,
   messageId: string,
   fileKey: string,
   signal?: AbortSignal,
+  resourceType: 'image' | 'file' = 'image',
 ): Promise<Uint8Array> {
   const baseUrl = resolveFeishuBaseUrl(credentials.domain)
-  const path = `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/resources/${encodeURIComponent(fileKey)}?type=image`
+  const path = `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/resources/${encodeURIComponent(fileKey)}?type=${resourceType}`
+  const maxBytes = resourceType === 'image' ? CHAT_IMAGE_MAX_BYTES : CHAT_FILE_MAX_BYTES
+  const timeoutMs = resourceType === 'image' ? CHAT_IMAGE_TIMEOUT_MS : CHAT_FILE_TIMEOUT_MS
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const token = await getTenantAccessToken(credentials, signal)
@@ -737,7 +740,7 @@ export async function downloadFeishuImage(
         headers: { authorization: `Bearer ${token}` },
         redirect: 'manual',
       },
-      CHAT_IMAGE_TIMEOUT_MS,
+      timeoutMs,
       signal,
     )
 
@@ -749,7 +752,7 @@ export async function downloadFeishuImage(
       if ((targetUrl.protocol !== 'https:' && targetUrl.protocol !== 'http:') || targetUrl.username || targetUrl.password)
         throw new FeishuApiError(path, 0, 400, 'invalid redirect target', 'remote_rejected')
 
-      const { signal: redirectSignal, cleanup } = composeSignal(CHAT_IMAGE_TIMEOUT_MS, signal)
+      const { signal: redirectSignal, cleanup } = composeSignal(timeoutMs, signal)
       try {
         response = await fetch(targetUrl, { method: 'GET', redirect: 'follow', signal: redirectSignal })
       }
@@ -770,10 +773,10 @@ export async function downloadFeishuImage(
         }
         throw error
       }
-      throw new FeishuApiError(path, 0, response.status, 'unexpected json response for image download', 'remote_rejected')
+      throw new FeishuApiError(path, 0, response.status, 'unexpected json response for attachment download', 'remote_rejected')
     }
 
-    return readBoundedBytes(response, CHAT_IMAGE_MAX_BYTES)
+    return readBoundedBytes(response, maxBytes)
   }
 
   throw new FeishuApiError(path, -1, 401, 'token_refresh_exhausted', 'not_logged_in')

@@ -10,6 +10,7 @@ import type { ArchivedChatMessage } from '@/channel/chat/archive'
 import type { BufferedChatMessage, PassiveGroupBufferState } from '@/channel/chat/buffer'
 import type { ChatAccessDecision, ChatInboundAccessDecision, ResolvedChatGroupPolicy } from '@/channel/chat/config'
 import type {
+  ChatAttachmentRecord,
   ChatChannelDeps,
   ChatChannelInstance,
   ChatChannelObserverRuntimeState,
@@ -17,6 +18,7 @@ import type {
   ChatDriver,
   ChatDriverHandle,
   ChatDriverStatus,
+  ChatHistoryItem,
   ChatInboundMessage,
   ChatInboundOutcome,
   ChatInteractionAction,
@@ -46,6 +48,7 @@ import {
 import {
   advanceObserverWatermark,
   compileSafeSearchRegex,
+  formatChatMessageBody,
   readChatArchive,
   readDismissedRanges,
   readObserverWatermark,
@@ -75,7 +78,7 @@ import {
   isMeshBotSender,
   resolveGroupPolicy,
 } from '@/channel/chat/config'
-import { formatLandedImageLines, landChatImages } from '@/channel/chat/media'
+import { formatAttachmentLines, formatAttachmentPreview, formatLandedImageLines, landChatAttachments } from '@/channel/chat/media'
 import { formatObserverProposalCard, HourlyBudgetTracker } from '@/channel/chat/observer'
 import { loadQuestion } from '@/channel/chat/question'
 import { hasDriverCapability } from '@/channel/chat/registry'
@@ -135,6 +138,11 @@ interface ChatDeliveryReceipt {
   url?: string | null
   gone?: boolean
   at: string
+}
+
+interface LandedInboundAttachments {
+  imagePaths: string[]
+  files: ChatAttachmentRecord[]
 }
 
 interface StoredAskMessageRef {
@@ -737,6 +745,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         ...(item.rootId ? { rootId: item.rootId } : {}),
         ...(item.replyToMessageId ? { replyToMessageId: item.replyToMessageId } : {}),
         ...(item.imagePaths?.length ? { imagePaths: item.imagePaths } : {}),
+        ...(item.attachments?.length ? { attachments: item.attachments } : {}),
       })),
     )
     const latest = await readPassiveBuffer(driver.id, state.chatId)
@@ -880,6 +889,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
               ...(item.rootId ? { rootId: item.rootId } : {}),
               ...(item.replyToMessageId ? { replyToMessageId: item.replyToMessageId } : {}),
               ...(item.imagePaths?.length ? { imagePaths: item.imagePaths } : {}),
+              ...(item.attachments?.length ? { attachments: item.attachments } : {}),
             })),
           )
           return {
@@ -1114,11 +1124,11 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     return task
   }
 
-  async function landAttachments(message: ChatInboundMessage, signal?: AbortSignal): Promise<string[]> {
+  async function landAttachments(message: ChatInboundMessage, signal?: AbortSignal): Promise<LandedInboundAttachments> {
     if (!message.attachments?.length)
-      return []
+      return { imagePaths: [], files: [] }
     const credentials = await deps.loadCredentials()
-    const landed = await landChatImages({
+    const landed = await landChatAttachments({
       channelId: driver.id,
       attachments: message.attachments,
       uploadDir: deps.uploadDir,
@@ -1127,7 +1137,17 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         : undefined,
       signal,
     })
-    return landed.map(item => item.localPath)
+    return {
+      imagePaths: landed.images.map(item => item.localPath),
+      files: landed.files,
+    }
+  }
+
+  function formatInboundAttachmentLines(landed: LandedInboundAttachments): string {
+    return [
+      formatLandedImageLines(landed.imagePaths),
+      formatAttachmentLines(landed.files),
+    ].filter(Boolean).join('\n')
   }
 
   function parseResource(value: string): ParsedChatResource {
@@ -1147,17 +1167,32 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     throw new ChannelError('invalid_resource')
   }
 
-  function historyItemToChannelItem(item: ArchivedChatMessage, fallbackUrl: string): ChannelItem {
+  function historyItemToChannelItem(item: ChatHistoryItem | ArchivedChatMessage, fallbackUrl: string): ChannelItem {
     const ts = normalizeIsoTimestamp(item.createdAt)
     return {
       id: item.messageId,
       kind: 'message',
       actor: item.senderName || item.senderId,
-      body: item.text,
+      body: formatChatMessageBody(item),
       url: item.url ?? fallbackUrl,
       createdAt: ts,
       updatedAt: ts,
     }
+  }
+
+  async function mapFetchedHistoryItems(
+    fetched: ChatHistoryItem[],
+    chatId: string,
+    fallbackUrl: string,
+  ): Promise<ChannelItem[]> {
+    if (fetched.length === 0)
+      return []
+    const archived = await readChatArchive(driver.id, chatId)
+    const byId = new Map(archived.map(item => [item.messageId, item]))
+    return fetched.map((item) => {
+      const prior = byId.get(item.messageId)
+      return historyItemToChannelItem(prior ? { ...prior, ...item } : item, fallbackUrl)
+    })
   }
 
   function triggerToChannelItem(
@@ -1239,6 +1274,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
                 ...(msg.rootId ? { rootId: msg.rootId } : {}),
                 ...(msg.replyToMessageId ? { replyToMessageId: msg.replyToMessageId } : {}),
                 ...(msg.imagePaths?.length ? { imagePaths: msg.imagePaths } : {}),
+                ...(msg.attachments?.length ? { attachments: msg.attachments } : {}),
                 url: trig.url ?? params.fallbackUrl,
               })
             }
@@ -1409,7 +1445,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         signal,
       )
       const items = fetched.length > 0
-        ? fetched.map(item => historyItemToChannelItem(item, fallbackUrl))
+        ? await mapFetchedHistoryItems(fetched, chatId, fallbackUrl)
         : [triggerToChannelItem(trigger, fallbackUrl)]
       return { ...courier.page(items, offset, limit), next_resource: null }
     }
@@ -1428,7 +1464,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
             signal,
           )
           if (fetched.length > 0)
-            return { ...courier.page(fetched.map(item => historyItemToChannelItem(item, fallbackUrl)), offset, limit), next_resource: null }
+            return { ...courier.page(await mapFetchedHistoryItems(fetched, chatId, fallbackUrl), offset, limit), next_resource: null }
         }
       }
       const localTriggers = await db.trigger.listByRef(driver.id, parentId)
@@ -1455,7 +1491,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
             signal,
           )
           if (fetched.length > 0)
-            return { ...courier.page(fetched.map(item => historyItemToChannelItem(item, fallbackUrl)), offset, limit), next_resource: null }
+            return { ...courier.page(await mapFetchedHistoryItems(fetched, chatId, fallbackUrl), offset, limit), next_resource: null }
         }
       }
       if (targetId) {
@@ -1705,8 +1741,8 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         return { action: 'ignored', reason: 'direct_disabled', threadId }
       }
 
-      const imagePaths = await landAttachments(message, signal)
-      const parts = [message.text.trim(), formatLandedImageLines(imagePaths)].filter(Boolean)
+      const landed = await landAttachments(message, signal)
+      const parts = [message.text.trim(), formatInboundAttachmentLines(landed)].filter(Boolean)
       const fullText = parts.join('\n')
       if (!fullText)
         return { action: 'ignored', reason: 'empty_message', threadId }
@@ -1728,7 +1764,8 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         ...(message.rootId ? { rootId: message.rootId } : {}),
         ...(message.parentId ? { parentId: message.parentId } : {}),
         ...(message.url ? { url: message.url } : {}),
-        ...(imagePaths.length > 0 ? { imagePaths } : {}),
+        ...(landed.imagePaths.length > 0 ? { imagePaths: landed.imagePaths } : {}),
+        ...(landed.files.length > 0 ? { attachments: landed.files } : {}),
       })
       await recordChatRoomMeta(driver.id, {
         chatId: message.chatId,
@@ -1751,7 +1788,8 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
             createdAt,
             ...(message.rootId ? { rootId: message.rootId } : {}),
             ...(message.replyToMessageId ? { replyToMessageId: message.replyToMessageId } : {}),
-            ...(imagePaths.length > 0 ? { imagePaths } : {}),
+            ...(landed.imagePaths.length > 0 ? { imagePaths: landed.imagePaths } : {}),
+            ...(landed.files.length > 0 ? { attachments: landed.files } : {}),
           }
           await advanceObserverWatermark(driver.id, message.chatId, [
             ...(pendingBuf?.messages ?? []),
@@ -1841,7 +1879,8 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
 
     const policy = resolveGroupPolicy(config, message.chatId)
     if (!policy.passiveGroupEnabled) {
-      if (message.text.trim()) {
+      const landed = await landAttachments(message, signal)
+      if (message.text.trim() || landed.imagePaths.length > 0 || landed.files.length > 0) {
         const groupAt = normalizeIsoTimestamp(message.createdAt)
         await recordChatArchiveMessage(driver.id, message.chatId, {
           messageId: message.messageId,
@@ -1854,21 +1893,25 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
           ...(message.rootId ? { rootId: message.rootId } : {}),
           ...(message.parentId ? { parentId: message.parentId } : {}),
           ...(message.url ? { url: message.url } : {}),
+          ...(landed.imagePaths.length > 0 ? { imagePaths: landed.imagePaths } : {}),
+          ...(landed.files.length > 0 ? { attachments: landed.files } : {}),
         })
         await recordChatRoomMeta(driver.id, {
           chatId: message.chatId,
           scope: 'group',
           ...(message.chatTitle ? { title: message.chatTitle } : {}),
           lastMessageAt: groupAt,
-          lastMessagePreview: message.text,
+          lastMessagePreview: message.text.trim()
+            ? message.text
+            : formatAttachmentPreview(landed.files, landed.imagePaths.length) || formatInboundAttachmentLines(landed),
           lastSenderName: actorLabel,
         })
       }
       return { action: 'ignored', reason: 'passive_disabled' }
     }
 
-    const imagePaths = await landAttachments(message, signal)
-    if (!message.text.trim() && imagePaths.length === 0)
+    const landed = await landAttachments(message, signal)
+    if (!message.text.trim() && landed.imagePaths.length === 0 && landed.files.length === 0)
       return { action: 'ignored', reason: 'empty_message' }
 
     const createdAt = normalizeIsoTimestamp(message.createdAt)
@@ -1883,14 +1926,17 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       ...(message.rootId ? { rootId: message.rootId } : {}),
       ...(message.parentId ? { parentId: message.parentId } : {}),
       ...(message.url ? { url: message.url } : {}),
-      ...(imagePaths.length > 0 ? { imagePaths } : {}),
+      ...(landed.imagePaths.length > 0 ? { imagePaths: landed.imagePaths } : {}),
+      ...(landed.files.length > 0 ? { attachments: landed.files } : {}),
     })
     await recordChatRoomMeta(driver.id, {
       chatId: message.chatId,
       scope: 'group',
       ...(message.chatTitle ? { title: message.chatTitle } : {}),
       lastMessageAt: createdAt,
-      lastMessagePreview: message.text.trim() || `[图片x${imagePaths.length}]`,
+      lastMessagePreview: message.text.trim()
+        ? message.text
+        : formatAttachmentPreview(landed.files, landed.imagePaths.length) || formatInboundAttachmentLines(landed),
       lastSenderName: actorLabel,
     })
 
@@ -1907,7 +1953,8 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
           createdAt,
           rootId: message.rootId,
           replyToMessageId: message.replyToMessageId,
-          ...(imagePaths.length > 0 ? { imagePaths } : {}),
+          ...(landed.imagePaths.length > 0 ? { imagePaths: landed.imagePaths } : {}),
+          ...(landed.files.length > 0 ? { attachments: landed.files } : {}),
         },
         { chatTitle: message.chatTitle },
       )

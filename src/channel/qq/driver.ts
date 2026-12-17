@@ -43,6 +43,7 @@ const QQ_CAPABILITIES: readonly ChatCapability[] = [
   'quote',
   'inline_keyboard',
   'image_attachment',
+  'file_attachment',
   'qr_bind',
 ]
 

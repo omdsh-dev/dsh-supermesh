@@ -96,11 +96,17 @@ function normalizeAttachmentUrl(url: string | undefined): string | undefined {
   return trimmed.startsWith('//') ? `https:${trimmed}` : trimmed
 }
 
-function isImageMime(contentType: string | undefined): boolean {
-  if (!contentType)
-    return false
-  const lower = contentType.trim().toLowerCase()
-  return lower === 'image' || lower.startsWith('image/')
+function classifyAttachmentKind(contentType: string | undefined): ChatAttachment['kind'] {
+  const lower = contentType?.trim().toLowerCase() ?? ''
+  if (!lower)
+    return 'file'
+  if (lower === 'image' || lower.startsWith('image/'))
+    return 'image'
+  if (lower === 'audio' || lower.startsWith('audio/') || lower === 'voice' || lower.startsWith('voice/'))
+    return 'audio'
+  if (lower === 'video' || lower.startsWith('video/'))
+    return 'video'
+  return 'file'
 }
 
 function hasBotMentionInText(content: string | undefined, botAppId: string | undefined): boolean {
@@ -193,7 +199,7 @@ function extractQuoteInfo(
   }
 }
 
-function extractImageAttachments(
+function extractAttachments(
   msg: QqInboundMessageLike,
   rawRecord: Record<string, unknown> | undefined,
   messageId: string,
@@ -204,20 +210,22 @@ function extractImageAttachments(
 
   const attachments: ChatAttachment[] = []
   for (const item of rawList) {
-    if (!item || !isImageMime(item.content_type))
+    if (!item || typeof item !== 'object')
       continue
+    const kind = classifyAttachmentKind(item.content_type)
     const url = normalizeAttachmentUrl(item.url)
-    if (!url)
-      continue
     const fileName = nonEmpty(item.filename)
     const mimeType = nonEmpty(item.content_type)
+    const size = typeof item.size === 'number' && Number.isFinite(item.size) && item.size >= 0 ? item.size : undefined
+    if (!url && !fileName && !mimeType && size === undefined)
+      continue
     attachments.push({
-      kind: 'image',
-      url,
+      kind,
+      ...(url ? { url } : {}),
       messageId,
       ...(fileName ? { fileName } : {}),
       ...(mimeType && mimeType.includes('/') ? { mimeType } : {}),
-      ...(typeof item.size === 'number' && Number.isFinite(item.size) && item.size >= 0 ? { size: item.size } : {}),
+      ...(size !== undefined ? { size } : {}),
     })
   }
   return attachments
@@ -309,7 +317,7 @@ export function normalizeQqMessage(
     ? `${quoteBlock}\n${cleanedText}`
     : (cleanedText || quoteBlock)
 
-  const attachments = extractImageAttachments(msg, rawRecord, messageId)
+  const attachments = extractAttachments(msg, rawRecord, messageId)
   const refId = scope === 'direct' ? `c2c:${senderId}` : `group:${groupOpenid!}`
   const createdAt = nonEmpty(msg.timestamp) ?? nonEmpty(rawRecord?.timestamp) ?? new Date().toISOString()
 
