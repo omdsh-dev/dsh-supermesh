@@ -265,16 +265,86 @@ export function formatChannelName(channelId: string): string {
   return CHANNEL_LABELS[channelId] ?? channelId
 }
 
+const DELIVERY_CODE_NAMES = new Set(['interrupted', 'forbidden', 'remote_rejected', 'rate_limited', 'not_found', 'not_logged_in', 'transport_unknown', 'unknown_repository', 'gone'])
+const QQ_GROUP_ACTIVE_MESSAGE = '请群主在 QQ 群机器人资料卡中打开「机器人主动在群聊内发言」开关'
+
+function shortenOpaqueIdentifiers(text: string): string {
+  return text
+    .replace(/\b(?:group|c2c|dm|openid):([\w-]{16,})\b/gi, (_, id: string) => middleEllipsis(id, { head: 8, tail: 7 }))
+    .replace(/\b[A-F0-9]{24,64}\b/gi, id => middleEllipsis(id, { head: 8, tail: 7 }))
+    .replace(/\bROBOT\d+\.\d+_[\w-]+\b/g, id => middleEllipsis(id, { head: 12, tail: 6 }))
+}
+
+function deliveryChatName(title: string | null | undefined, chatId: string): string {
+  const cleaned = sanitizeChatTitle(title ?? '')
+  const name = cleaned
+    .replace(/^(?:QQ|飞书|微信|DS Bot|钉钉|企业微信)\s*(?:群聊|私聊)\s*[：:]\s*/i, '')
+    .replace(/^(?:QQ|飞书|微信|DS Bot|钉钉|企业微信)\s*(?:群聊|私聊)$/i, '')
+    .trim()
+  const shortened = shortenOpaqueIdentifiers(name)
+  if (!shortened || shortened === chatId || isOpaqueIdentifier(shortened))
+    return ''
+  return shortened
+}
+
+function parseDeliveryPrefix(raw: string): { prefix: string, rest: string, platformCode?: string } {
+  const match = /^([a-z]\w*)(?:\(([^)]*)\))?\s*(\[[^\]]+\])?\s*/i.exec(raw)
+  if (!match)
+    return { prefix: '', rest: raw }
+  const code = match[1]!
+  if (!code.includes('_') && !DELIVERY_CODE_NAMES.has(code.toLowerCase()))
+    return { prefix: '', rest: raw }
+  const hint = match[2]
+  const bracket = match[3]
+  return {
+    prefix: `${code}${hint !== undefined ? `(${hint})` : ''}${bracket ?? ''}`,
+    rest: raw.slice(match[0].length),
+    ...(bracket ? { platformCode: bracket.slice(1, -1) } : {}),
+  }
+}
+
+export function formatDeliveryError(value: string | null | undefined): string | undefined {
+  const raw = value?.trim()
+  if (!raw)
+    return undefined
+  if (/(?:^|\D)40034105(?:\D|$)/.test(raw) || raw.includes('机器人主动在群聊内发言') || raw.includes('群聊主动消息需要群主')) {
+    const { prefix, platformCode } = parseDeliveryPrefix(raw)
+    const platform = platformCode === '40034105' || /(?:^|\D)40034105(?:\D|$)/.test(raw) ? '40034105' : platformCode
+    let head = prefix
+    if (platform && !head.includes(platform))
+      head = head ? `${head}[${platform}]` : `[${platform}]`
+    return `${head || '[40034105]'} ${QQ_GROUP_ACTIVE_MESSAGE}`
+  }
+  const cleaned = shortenOpaqueIdentifiers(raw
+    .replace(/\bAPI Error\b\s*(?:\[[^\]]*\])?\s*[:：]?/gi, ' ')
+    .replace(/\[\s*\/v\d+\/[^\]]*\]\s*[:：]?/gi, ' ')
+    .replace(/\/v\d+\/[^\s\]，。；;）)]*/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s:：·,，;；-]+/, '')
+    .trim())
+  return cleaned || undefined
+}
+
 /** 投递目标的会话描述：失败回报、概览和收件箱都用同一句，别让人再从内部 id 反推是哪个群。 */
-export function formatDeliveryTarget(input: { channelId: string, kind: string, refId: string }): string {
+export function formatDeliveryTarget(input: { channelId: string, kind: string, refId: string, title?: string | null }): string {
   const channel = formatChannelName(input.channelId)
+  if (input.kind === 'chat') {
+    const target = parseThreadTarget(input)
+    if (target.type === 'chat') {
+      const scope = target.scope === 'direct' ? '私聊' : '群聊'
+      const name = deliveryChatName(input.title, target.chatId)
+      return `${channel} ${scope} · ${name || middleEllipsis(target.chatId, { head: 8, tail: 7 })}`
+    }
+    return `${channel} 聊天 · ${shortenOpaqueIdentifiers(input.refId)}`
+  }
   const scope = input.kind === 'chat'
     ? (/^(?:c2c|dm):/i.test(input.refId) ? '私聊' : '群聊')
     : (input.kind === 'pull' ? 'PR' : input.kind)
   return `${channel} ${scope} ${input.refId}`
 }
 
-export function isBlockedDelivery(row: Pick<InboxRow, 'status' | 'deliveryError' | 'doneAt'>): boolean {
-  return row.doneAt === null
+export function isBlockedDelivery(row: Pick<InboxRow, 'status' | 'deliveryError' | 'doneAt'> & { deliveryAcknowledged?: boolean }): boolean {
+  return !row.deliveryAcknowledged
+    && row.doneAt === null
     && (row.status === 'stalled' || (row.status === 'pending' && Boolean(row.deliveryError)))
 }

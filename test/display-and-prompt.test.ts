@@ -5,7 +5,7 @@ import { formatChatMessageSender, formatChatRoomPreview, formatChatRoomTitle } f
 import { formatTicketTriggerSource } from '@/client/pages/ticket/model'
 import { formatTriggerEventRef, formatTriggerThreadLabel } from '@/client/pages/trigger/model'
 import { formatWorkerDispatchPrompt, formatWorkerExecutionConfig, formatWorkerSourceLines } from '@/service/worker.prompt'
-import { formatActorDisplay, formatThreadShortRef, isOpaqueIdentifier, middleEllipsis, parseThreadTarget, sanitizeChatText, sanitizeChatTitle, stripQqMentions } from '@/utils/display'
+import { formatActorDisplay, formatDeliveryError, formatDeliveryTarget, formatThreadShortRef, isOpaqueIdentifier, middleEllipsis, parseThreadTarget, sanitizeChatText, sanitizeChatTitle, stripQqMentions } from '@/utils/display'
 import { ShortIds } from '@/utils/short-ids'
 
 const tZh: T = (key: DshSupermeshKey, params?: Record<string, unknown>) => {
@@ -18,6 +18,25 @@ const tZh: T = (key: DshSupermeshKey, params?: Record<string, unknown>) => {
 }
 
 describe('shared middleEllipsis and chat text/title sanitization utilities', () => {
+  it('formats delivery targets and failures without raw QQ identifiers or API wrappers', () => {
+    const groupId = '0AA47ACF54FCEF133435869D422E5214'
+    expect(formatDeliveryTarget({ channelId: 'qq', kind: 'chat', refId: `group:${groupId}`, title: 'QQ群聊：DSH 最新版更新后页面长时间卡住' })).toBe('QQ 群聊 · DSH 最新版更新后页面长时间卡住')
+    expect(formatDeliveryTarget({ channelId: 'qq', kind: 'chat', refId: `group:${groupId}` })).toBe('QQ 群聊 · 0AA47ACF…22E5214')
+    expect(formatDeliveryTarget({ channelId: 'qq', kind: 'chat', refId: `c2c:${groupId}` })).toBe('QQ 私聊 · 0AA47ACF…22E5214')
+    expect(formatDeliveryTarget({ channelId: 'github', kind: 'issue', refId: 'owner/repo:12' })).toBe('GitHub issue owner/repo:12')
+
+    const raw = `remote_rejected[40034105] API Error [/v2/groups/${groupId}/messages]: 消息发送失败，群聊主动消息需要群主在群机器人资料卡中打开“机器人主动在群聊内发言”开关`
+    expect(formatDeliveryError(raw)).toBe('remote_rejected[40034105] 请群主在 QQ 群机器人资料卡中打开「机器人主动在群聊内发言」开关')
+    expect(formatDeliveryError(raw)).not.toContain(groupId)
+    expect(formatDeliveryError(raw)).not.toContain('/v2/groups')
+    expect(formatDeliveryError(raw)).not.toContain('API Error')
+    expect(formatDeliveryError('remote_rejected[40034105] 消息发送失败，群聊主动消息需要群主在群机器人资料卡中打开“机器人主动在群聊内发言”开关')).toContain('40034105')
+    expect(formatDeliveryError(`remote_rejected[304045] API Error [/v2/groups/${groupId}/messages]: 频率限制：单条消息 5 分钟内最多回复 4 条`)).toBe('remote_rejected[304045] 频率限制：单条消息 5 分钟内最多回复 4 条')
+    expect(formatDeliveryError('unknown_repository(话题仓库 owner/renamed 与项目远端地址 https://github.com/owner/old 不一致)')).toBe('unknown_repository(话题仓库 owner/renamed 与项目远端地址 https://github.com/owner/old 不一致)')
+    expect(formatDeliveryError('gone')).toBe('gone')
+    expect(formatDeliveryError(null)).toBeUndefined()
+  })
+
   it('preserves distinguishing prefix and suffix for long opaque IDs and leaves short text untouched', () => {
     expect(middleEllipsis('main')).toBe('main')
     expect(middleEllipsis('dsh/T-105')).toBe('dsh/T-105')

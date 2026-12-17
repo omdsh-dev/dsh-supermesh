@@ -4,6 +4,7 @@ import type { DB } from '@/database/types'
 import { randomUUID } from 'node:crypto'
 import { Model } from 'kysely-model'
 import { inboxRow, storedRole } from '@/database/inbox-roles'
+import { DeliveryAck } from '@/database/models/delivery-ack'
 
 type NewMessage = Pick<InboxRow, 'type' | 'origin' | 'message'> & Partial<InboxRow>
 
@@ -87,6 +88,7 @@ export class Inbox extends Model<DB, 'inbox'> {
       .set(eb => ({ deliveryAttempts: eb('deliveryAttempts', '+', 1), deliveryError, nextRetryAt }))
       .where('id', '=', id)
       .execute()
+    await new DeliveryAck(this.db).clear(id)
   }
 
   async resetDelivery(id: string): Promise<void> {
@@ -95,6 +97,7 @@ export class Inbox extends Model<DB, 'inbox'> {
       .set({ deliveryAttempts: 0, deliveryError: null, nextRetryAt: null })
       .where('id', '=', id)
       .execute()
+    await new DeliveryAck(this.db).clear(id)
   }
 
   async markStalled(id: string, deliveryError: string): Promise<void> {
@@ -103,6 +106,7 @@ export class Inbox extends Model<DB, 'inbox'> {
       .set({ status: 'stalled', deliveryError, nextRetryAt: null })
       .where('id', '=', id)
       .execute()
+    await new DeliveryAck(this.db).clear(id)
   }
 
   async finishAnswer(id: string, doneAt: string): Promise<void> {

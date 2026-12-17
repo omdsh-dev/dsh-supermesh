@@ -2,6 +2,7 @@ import type { Selectable } from 'kysely'
 import type { InboxTarget } from '@/database/inbox-roles'
 import type { DB, InboxStatus, ThreadKind, ThreadTriage, TriggerKind } from '@/database/types'
 import { db } from '@/database'
+import { formatDeliveryError } from '@/utils/display'
 import { defineService } from '@/utils/service'
 
 export type DeliveryStatus = InboxStatus | 'not-delivered'
@@ -132,7 +133,7 @@ async function collect(filters: TopicFilters): Promise<TopicRow[]> {
       status: message.status,
       read: Boolean(message.readAt),
       attempts: message.deliveryAttempts,
-      error: message.deliveryError ?? undefined,
+      error: formatDeliveryError(message.deliveryError) ?? undefined,
     }
     const list = deliveriesByTrigger.get(message.triggerId)
     if (list)

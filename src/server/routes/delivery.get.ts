@@ -1,4 +1,5 @@
+import type { DeliveryRow } from '@/service/delivery'
 import { defineHandler } from 'h3'
-import { db } from '@/database'
+import { delivery } from '@/service/delivery'
 
-export default defineHandler(async () => db.inbox.listRecent())
+export default defineHandler(async (): Promise<DeliveryRow[]> => delivery.listRecent())

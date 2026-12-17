@@ -11,6 +11,7 @@ import { migrations } from '@/database/migrations'
 import { Channel } from '@/database/models/channel'
 import { ChannelAccount } from '@/database/models/channel-account'
 import { CiWatch } from '@/database/models/ci-watch'
+import { DeliveryAck } from '@/database/models/delivery-ack'
 import { Inbox } from '@/database/models/inbox'
 import { Project } from '@/database/models/project'
 import { Reference } from '@/database/models/reference'
@@ -48,6 +49,7 @@ export const db = Object.assign(connection, {
   channel: new Channel(connection),
   channelAccount: new ChannelAccount(connection),
   ciWatch: new CiWatch(connection),
+  deliveryAck: new DeliveryAck(connection),
   inbox: new Inbox(connection),
   project: new Project(connection),
   reference: new Reference(connection),

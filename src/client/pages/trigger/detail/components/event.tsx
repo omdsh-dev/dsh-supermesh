@@ -7,7 +7,7 @@ import { CompactId } from '@/client/components/compact-id'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { formatTriggerEventRef, KINDS, sourceHref, STATUSES } from '@/client/pages/trigger/model'
-import { formatActorDisplay, sanitizeChatText } from '@/utils/display'
+import { formatActorDisplay, formatDeliveryError, sanitizeChatText } from '@/utils/display'
 
 export function Event({ event, focused = false }: { event: EventRecord, focused?: boolean }): ReactNode {
   const ctx = useDshContext()
@@ -87,7 +87,7 @@ export function Event({ event, focused = false }: { event: EventRecord, focused?
                     {delivery.status === 'pending' && <span className="block text-[11px] text-(--dsw-alias-label-secondary)">{t(delivery.read ? 'triggerReadPending' : 'triggerQueued')}</span>}
                     {delivery.error && (
                       <p className="m-0 mt-1 text-[11px] text-(--dsw-alias-state-error-primary)">
-                        {delivery.error}
+                        {formatDeliveryError(delivery.error) ?? t('overviewDeliveryFailed')}
                         {' '}
                         ·
                         {' '}

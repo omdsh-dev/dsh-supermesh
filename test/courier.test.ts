@@ -143,6 +143,18 @@ describe('采集失败定位', () => {
 })
 
 describe('平台投递失败保真', () => {
+  it('qQ 群聊主动发言 bizCode 映射为可行动提示并保留分类与平台码', () => {
+    const error = new ChannelError('remote_rejected', undefined, undefined, undefined, {
+      code: '40034105',
+      text: 'API Error [/v2/groups/0AA47ACF54FCEF133435869D422E5214/messages]: 消息发送失败，群聊主动消息需要群主在群机器人资料卡中打开“机器人主动在群聊内发言”开关',
+    })
+    expect(courier.failureCode(error)).toBe('remote_rejected')
+    expect(courier.failure(error, true)).toBe('remote_rejected[40034105] 请群主在 QQ 群机器人资料卡中打开「机器人主动在群聊内发言」开关')
+  })
+  it('历史原始错误在展示前脱敏，仍保留其它失败原因', () => {
+    const reason = courier.failure(new Error('API Error [/v2/groups/0AA47ACF54FCEF133435869D422E5214/messages]: 网络超时'), true)
+    expect(reason).toBe('transport_unknown(网络超时)')
+  })
   it('保留平台码和脱敏原话，分类码单独用于重试判断', () => {
     const error = new ChannelError('rate_limited', 5, undefined, undefined, { code: '304045', text: '频率限制：单条消息 5 分钟内最多回复 4 条' })
     expect(courier.failureCode(error)).toBe('rate_limited')

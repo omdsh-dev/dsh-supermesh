@@ -211,6 +211,18 @@ export async function getApiSupermeshDelivery(config?: RequestInit) {
   return response.json() as Promise<Types.GetApiSupermeshDeliveryResponse>;
 }
 
+/** @method post */
+export async function postApiSupermeshDeliveryAck(body: Types.PostApiSupermeshDeliveryAckBody, config?: RequestInit) {
+  const response = await fetch("/api/supermesh/delivery/ack", {
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+    body: JSON.stringify(body),
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.PostApiSupermeshDeliveryAckResponse>;
+}
+
 /** @method get */
 export async function getApiSupermeshThread(config?: RequestInit) {
   const response = await fetch("/api/supermesh/thread", {

@@ -1,13 +1,13 @@
 import type { ReactNode } from 'react'
 import type { GetApiSupermeshDeliveryResponse, GetApiSupermeshThreadResponse } from '@/client/apis/index.type'
 import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { getApiSupermeshDelivery, getApiSupermeshThread } from '@/client/apis'
+import { getApiSupermeshDelivery, getApiSupermeshThread, postApiSupermeshDeliveryAck } from '@/client/apis'
 import { keys } from '@/client/config/query-keys'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
-import { formatDeliveryTarget, isBlockedDelivery } from '@/utils/display'
+import { formatDeliveryError, formatDeliveryTarget, isBlockedDelivery } from '@/utils/display'
 
 type Delivery = GetApiSupermeshDeliveryResponse[number]
 type Thread = GetApiSupermeshThreadResponse[number]
@@ -53,11 +53,32 @@ function groupBlocked(rows: readonly Delivery[], threads: ReadonlyMap<string, Th
 export function BlockedCard(): ReactNode {
   const { t } = useTranslation()
   const { openTriggerDelivery } = useActions()
+  const client = useQueryClient()
   const [expanded, setExpanded] = useState<string | null>(null)
   const delivery = useQuery({ queryKey: keys.delivery, queryFn: () => getApiSupermeshDelivery(), refetchInterval: 15_000 })
   const thread = useQuery({ queryKey: keys.thread, queryFn: () => getApiSupermeshThread(), refetchInterval: 30_000 })
   const threads = new Map((thread.data ?? []).map(row => [row.id, row]))
   const groups = groupBlocked(delivery.data ?? [], threads, t('overviewDeliveryFallback'))
+  const acknowledge = useMutation({
+    mutationFn: async (ids: string[]) => {
+      await postApiSupermeshDeliveryAck({ ids })
+      await Promise.all([
+        client.invalidateQueries({ queryKey: keys.delivery }),
+        client.invalidateQueries({ queryKey: keys.status }),
+      ])
+    },
+  })
+  const openDelivery = (group: BlockedGroup): void => {
+    if (!group.threadId || !group.triggerId)
+      return
+    const ids = group.targets.map(item => item.id)
+    const navigate = (): void => openTriggerDelivery(group.threadId!, group.triggerId!)
+    if (!ids.length) {
+      navigate()
+      return
+    }
+    void acknowledge.mutateAsync(ids).then(navigate, navigate)
+  }
   if (delivery.error) {
     return <p role="alert" className="m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)">{delivery.error.message || t('overviewDeliveryFailed')}</p>
   }
@@ -82,7 +103,7 @@ export function BlockedCard(): ReactNode {
                   ? (
                       <button
                         type="button"
-                        onClick={() => openTriggerDelivery(group.threadId!, group.triggerId!)}
+                        onClick={() => openDelivery(group)}
                         className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)"
                         title={target ?? group.title}
                       >
@@ -101,7 +122,7 @@ export function BlockedCard(): ReactNode {
                       {t(expanded === group.key ? 'triggerCollapseBody' : 'triggerExpandBody')}
                     </Button>
                   )}
-                  {open && <Button size="sm" variant="outline" onClick={() => openTriggerDelivery(group.threadId!, group.triggerId!)}>{t('overviewDeliveryOpen')}</Button>}
+                  {open && <Button size="sm" variant="outline" onClick={() => openDelivery(group)}>{t('overviewDeliveryOpen')}</Button>}
                 </div>
               </div>
               {target && <p className="m-0 mt-1 break-all text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">{target}</p>}
@@ -111,7 +132,7 @@ export function BlockedCard(): ReactNode {
                       {group.targets.map(item => (
                         <li key={item.id} className="flex flex-wrap items-baseline gap-2 text-[11px] leading-4">
                           <Tag tone="danger">{t(TARGET_LABELS[item.type])}</Tag>
-                          <span className="min-w-0 flex-1 break-all text-(--dsw-alias-state-error-primary)">{item.deliveryError ?? t('overviewDeliveryFailed')}</span>
+                          <span className="min-w-0 flex-1 break-all text-(--dsw-alias-state-error-primary)">{formatDeliveryError(item.deliveryError) ?? t('overviewDeliveryFailed')}</span>
                           <span className="tabular-nums text-(--dsw-alias-label-tertiary)">{t('triggerAttempts', { count: item.deliveryAttempts })}</span>
                         </li>
                       ))}
@@ -119,7 +140,7 @@ export function BlockedCard(): ReactNode {
                   )
                 : (
                     <p className="m-0 mt-1 break-all text-[11px] leading-4 text-(--dsw-alias-state-error-primary)">
-                      {first.deliveryError ?? t('overviewDeliveryFailed')}
+                      {formatDeliveryError(first.deliveryError) ?? t('overviewDeliveryFailed')}
                     </p>
                   )}
             </li>

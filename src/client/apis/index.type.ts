@@ -87,7 +87,8 @@ export type GetApiSupermeshDeliveryResponse = ({ id: string; createdAt: string; 
   type: "orchestrator" | "manager" | "supervisor" | "user";
   origin: "orchestrator" | "manager" | "supervisor" | "worker" | "channel" | "system";
   answeredBy: null | "orchestrator" | "manager" | "supervisor" | "worker" | "user";
-})[];
+} & { deliveryAcknowledged: false | true })[];
+export type PostApiSupermeshDeliveryAckResponse = { acknowledged: number };
 export type GetApiSupermeshThreadResponse = { id: string; updatedAt: string; createdAt: string; channelId: string; kind: "issue" | "pull" | "chat" | "ci"; projectId: null | string; title: string; url: null | string; refId: string; triage: "pending" | "claimed" | "ignored"; triagedAt: null | string }[];
 export type GetApiSupermeshTriggerResponse = { at: string; id: string; channelId: string; kind: "push" | "ci" | "comment" | "open" | "close"; ref: null | string; text: string; threadId: string; actorName: null | string; human: number; mentioned: number; url: null | string }[];
 export type GetApiSupermeshTopicResponse = {
@@ -114,7 +115,7 @@ export type GetApiSupermeshTopicCountQueryMentionedOnly = undefined | string;
 export type GetApiSupermeshSubscriptionResponse = { createdAt: string; threadId: string; ticketId: string }[];
 export type GetApiSupermeshChannelResponse = {
   id: string;
-  kind: "ds-bot" | "feishu" | "qq" | "wechat" | "github" | "gitlab";
+  kind: "ds-bot" | "github" | "gitlab" | "feishu" | "qq" | "wechat";
   category: "chat" | "forge";
   name: string;
   host: null | string;
@@ -156,7 +157,7 @@ export type GetApiSupermeshChannelResponse = {
 export type PutApiSupermeshChannelidConfigurationResponse = {
   channel: {
     id: string;
-    kind: "ds-bot" | "feishu" | "qq" | "wechat" | "github" | "gitlab";
+    kind: "ds-bot" | "github" | "gitlab" | "feishu" | "qq" | "wechat";
     category: "chat" | "forge";
     name: string;
     host: null | string;
@@ -199,7 +200,7 @@ export type PutApiSupermeshChannelidConfigurationResponse = {
 export type DeleteApiSupermeshChannelidCredentialResponse = {
   channel: {
     id: string;
-    kind: "ds-bot" | "feishu" | "qq" | "wechat" | "github" | "gitlab";
+    kind: "ds-bot" | "github" | "gitlab" | "feishu" | "qq" | "wechat";
     category: "chat" | "forge";
     name: string;
     host: null | string;
@@ -242,7 +243,7 @@ export type DeleteApiSupermeshChannelidCredentialResponse = {
 export type DeleteApiSupermeshChannelDsBotRolebotIdResponse = {
   channel: {
     id: string;
-    kind: "ds-bot" | "feishu" | "qq" | "wechat" | "github" | "gitlab";
+    kind: "ds-bot" | "github" | "gitlab" | "feishu" | "qq" | "wechat";
     category: "chat" | "forge";
     name: string;
     host: null | string;
@@ -660,7 +661,7 @@ export type PatchApiSupermeshSettingResponse = {
 };
 export type GetApiSupermeshAgentModelResponse = { orchestrator: null | { provider: string; model: string; reasoningEffort?: undefined | string }; manager: null | { provider: string; model: string; reasoningEffort?: undefined | string }; supervisor: null | { provider: string; model: string; reasoningEffort?: undefined | string }; worker: null | { provider: string; model: string; reasoningEffort?: undefined | string }; observer: null | { provider: string; model: string; reasoningEffort?: undefined | string } };
 export type PatchApiSupermeshAgentModelResponse = { orchestrator: null | { provider: string; model: string; reasoningEffort?: undefined | string }; manager: null | { provider: string; model: string; reasoningEffort?: undefined | string }; supervisor: null | { provider: string; model: string; reasoningEffort?: undefined | string }; worker: null | { provider: string; model: string; reasoningEffort?: undefined | string }; observer: null | { provider: string; model: string; reasoningEffort?: undefined | string } };
-export type GetApiSupermeshAgentModelCatalogResponse = { default: { provider: string; model: string; reasoningEffort?: undefined | (string & { "__@BRAND@881": "ReasoningEffortId" }) }; routableProviders: string[]; groups: { id: string; name: string; models: { id: string; name: string; description?: undefined | string; reasoning?: undefined | { efforts: { id: string; name: string; description?: undefined | string }[]; defaultEffort?: undefined | string }; badge?: undefined | { text: string | { en: string; [key: string]: string }; tone: "info" | "success" | "warning" | "neutral" } }[] }[]; failures: { id: string; name: string; message: string }[] };
+export type GetApiSupermeshAgentModelCatalogResponse = { default: { provider: string; model: string; reasoningEffort?: undefined | (string & { "__@BRAND@889": "ReasoningEffortId" }) }; routableProviders: string[]; groups: { id: string; name: string; models: { id: string; name: string; description?: undefined | string; reasoning?: undefined | { efforts: { id: string; name: string; description?: undefined | string }[]; defaultEffort?: undefined | string }; badge?: undefined | { text: string | { en: string; [key: string]: string }; tone: "info" | "success" | "warning" | "neutral" } }[] }[]; failures: { id: string; name: string; message: string }[] };
 export type GetApiSupermeshAgentPresetResponse = { selected: null | string; defaultId: null | string; presets: { id: string; isDefault: false | true; name?: undefined | string; description?: undefined | string; broken?: undefined | string }[] };
 export type PatchApiSupermeshAgentPresetResponse = { selected: null | string };
 export type PutApiSupermeshSessionOrchestratorResponse = { sessionId: string };
@@ -721,6 +722,9 @@ export interface PatchApiSupermeshTicketidBody {
 export interface PostApiSupermeshAskidAnswerBody {
   answer?: undefined | string;
   decision?: undefined | "approve" | "reject";
+}
+export interface PostApiSupermeshDeliveryAckBody {
+  ids?: unknown;
 }
 export interface PutApiSupermeshChannelidConfigurationBody {
   host?: undefined | string;

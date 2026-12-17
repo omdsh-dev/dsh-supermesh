@@ -4,7 +4,7 @@ import type { OverviewChannelKind } from '@/client/types'
 import type { InboxTarget } from '@/database/inbox-roles'
 import type { InboxStatus, ThreadKind, ThreadTriage, TriggerKind } from '@/database/types'
 import { CHANNELS, isChannelKind } from '@/client/config/channels'
-import { middleEllipsis, parseThreadTarget } from '@/utils/display'
+import { formatDeliveryError, middleEllipsis, parseThreadTarget } from '@/utils/display'
 
 export interface EventRecord {
   id: string
@@ -181,7 +181,7 @@ export function recordsOf(source: RecordSource): EventRecord[] {
       url: item.url ?? undefined,
       thread: { id: topic.id, kind: topic.kind, ref: topic.refId, title: topic.title, triage: topic.triage, project: project.find(row => row.id === topic.projectId)?.name, url: topic.url ?? undefined },
       tickets: subscription.filter(link => link.threadId === topic.id).map(link => link.ticketId),
-      deliveries: delivery.filter(message => message.triggerId === item.id).map(message => ({ target: message.type, project: project.find(row => row.id === message.projectId)?.name, status: message.status, read: Boolean(message.readAt), attempts: message.deliveryAttempts, error: message.deliveryError ?? undefined })),
+      deliveries: delivery.filter(message => message.triggerId === item.id).map(message => ({ target: message.type, project: project.find(row => row.id === message.projectId)?.name, status: message.status, read: Boolean(message.readAt), attempts: message.deliveryAttempts, error: formatDeliveryError(message.deliveryError) ?? undefined })),
     }]
   })
 }

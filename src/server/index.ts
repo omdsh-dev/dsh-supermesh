@@ -21,6 +21,7 @@ import chatObserverCriteriaPatch from '@/server/routes/chat.observer.criteria.pa
 import chatRoomDetailGet from '@/server/routes/chat.room.[channelId].[chatId].get'
 import chatRoomObservePost from '@/server/routes/chat.room.[channelId].[chatId].observe.post'
 import chatRoomGet from '@/server/routes/chat.room.get'
+import deliveryAckPost from '@/server/routes/delivery.ack.post'
 import deliveryGet from '@/server/routes/delivery.get'
 import edgeGet from '@/server/routes/edge.get'
 import groupGet from '@/server/routes/group.get'
@@ -97,6 +98,7 @@ export const server = defineWebServer<ServerOptions>((app) => {
   app.get('/api/supermesh/message', messageGet)
   app.get('/api/supermesh/pending', pendingGet)
   app.get('/api/supermesh/delivery', deliveryGet)
+  app.post('/api/supermesh/delivery/ack', deliveryAckPost)
   app.get('/api/supermesh/thread', threadGet)
   app.get('/api/supermesh/trigger', triggerGet)
   app.get('/api/supermesh/topic', topicGet)

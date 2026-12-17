@@ -24,7 +24,7 @@ import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
 import { setting } from '@/service/setting'
 import { ticketTarget, triggerRouting } from '@/service/trigger-routing'
-import { formatDeliveryTarget } from '@/utils/display'
+import { formatDeliveryError, formatDeliveryTarget } from '@/utils/display'
 import { defineService } from '@/utils/service'
 
 /** 没有活票的话题，最后一次活动超过这个时长就不再轮询（官方 POLL_HORIZON_MS）。 */
@@ -537,8 +537,12 @@ export const courier = defineService({
   failure(error: unknown, detail: boolean): string {
     if (error instanceof ChannelError)
       return formatChannelFailure(error)
-    if (error instanceof Error)
-      return error.name === 'AbortError' ? 'interrupted' : detail ? `transport_unknown(${sanitizePlatformText(error.message)})` : 'transport_unknown'
+    if (error instanceof Error) {
+      if (error.name === 'AbortError')
+        return 'interrupted'
+      const message = detail ? formatDeliveryError(sanitizePlatformText(error.message)) : undefined
+      return message ? `transport_unknown(${message})` : 'transport_unknown'
+    }
     return 'transport_unknown'
   },
   /** 采集失败要能定位到步骤或接口：错误自带位置优先，其次用调用方给的步骤名。 */
@@ -557,7 +561,8 @@ export const courier = defineService({
 function formatChannelFailure(error: ChannelError): string {
   const head = error.hint ? `${error.code}(${error.hint})` : error.code
   const codes = error.platform?.code ? `[${error.platform.code}]` : ''
-  return error.platform?.text ? `${head}${codes} ${error.platform.text}` : `${head}${codes}`
+  const raw = error.platform?.text ? `${head}${codes} ${error.platform.text}` : `${head}${codes}`
+  return formatDeliveryError(raw) ?? `${head}${codes}`
 }
 
 /** 失败回报里点名目标会话：人不用再翻宿主日志才知道是哪个群。 */
