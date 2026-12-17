@@ -12,6 +12,7 @@ import type { ChatChannelId, ChatObserverBudgetSnapshot } from '@/types/chat'
 import { LlmError, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { getServerContext } from 'dsh-h3/utils'
 import { now } from '@/channel/_shared/primitives'
+import { formatAttachmentLines } from '@/channel/chat/media'
 import { db } from '@/database'
 import { server } from '@/server'
 import { setting } from '@/service/setting'
@@ -134,8 +135,12 @@ function formatObserverMessageLine(item: BufferedChatMessage): string {
     ? `${item.senderName} (${item.senderId})`
     : item.senderId
   const text = item.text.replace(/\s+/g, ' ').trim()
-  const attachSuffix = item.imagePaths?.length ? ` [图片x${item.imagePaths.length}]` : ''
-  return `[${item.createdAt}] ${actor}: ${text}${attachSuffix}`.trim()
+  const attachmentText = [
+    item.imagePaths?.length ? `[图片x${item.imagePaths.length}]` : '',
+    formatAttachmentLines(item.attachments).replace(/\n/g, ' '),
+  ].filter(Boolean).join(' ')
+  const body = [text, attachmentText].filter(Boolean).join(' ')
+  return `[${item.createdAt}] ${actor}: ${body}`.trim()
 }
 
 export function buildObserverPrompt(input: ChatObserverInput): { system: string, user: string } {
@@ -279,7 +284,9 @@ export function formatObserverProposalCard(
     ? decision.keyQuotes.slice(0, MAX_KEY_QUOTES).map(q => sanitizeChatText(q)).filter(Boolean)
     : state.messages
         .map((item) => {
-          const snippet = sanitizeChatText(item.text).replace(/\s+/g, ' ').trim().slice(0, 80)
+          const text = sanitizeChatText(item.text).replace(/\s+/g, ' ').trim()
+          const attachmentText = formatAttachmentLines(item.attachments).replace(/\n/g, ' ').trim()
+          const snippet = (text || attachmentText).slice(0, 80)
           const actor = formatActorDisplay(item.senderName, item.senderId)
           return snippet ? `${actor}: ${snippet}` : ''
         })

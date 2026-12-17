@@ -32,6 +32,15 @@ export interface ChatAttachment {
   size?: number
 }
 
+export interface ChatAttachmentRecord {
+  kind: 'file' | 'audio' | 'video'
+  fileName?: string
+  mimeType?: string
+  size?: number
+  localPath?: string
+  error?: string
+}
+
 export interface ChatInboundMessage {
   eventId?: string
   messageId: string

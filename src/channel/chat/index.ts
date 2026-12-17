@@ -95,14 +95,23 @@ export type {
   ResolvedChatGroupPolicy,
 } from '@/channel/chat/config'
 export {
+  CHAT_FILE_MAX_BYTES,
+  CHAT_FILE_TIMEOUT_MS,
   CHAT_IMAGE_MAX_BYTES,
   CHAT_IMAGE_TIMEOUT_MS,
+  formatAttachmentFailureReason,
+  formatAttachmentLine,
+  formatAttachmentLines,
+  formatAttachmentPreview,
   formatLandedImageLines,
+  landChatAttachments,
   landChatImages,
   sniffImageMagicBytes,
 } from '@/channel/chat/media'
 export type {
+  LandChatAttachmentsOptions,
   LandChatImagesOptions,
+  LandedChatAttachments,
   LandedChatImage,
   SniffedImageFormat,
 } from '@/channel/chat/media'
@@ -130,6 +139,7 @@ export {
 } from '@/channel/chat/registry'
 export type {
   ChatAttachment,
+  ChatAttachmentRecord,
   ChatBotProfile,
   ChatChannelDeps,
   ChatChannelInstance,

@@ -379,7 +379,7 @@ export type GetApiSupermeshChannelResponse = {
   providerId: string;
   lastDrop: null | { reason: string; actor: string; senderId?: undefined | string; at: string };
   accounts: { id: string; channelId: string; role: "bot" | "admin"; name: string; avatar: null | string; status: "online" | "offline"; createdAt: string }[];
-  capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "qr_bind" | "streaming" | "private_only")[];
+  capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "file_attachment" | "qr_bind" | "streaming" | "private_only")[];
   appId?: undefined | string;
   dsBotAvailable?: undefined | false | true;
   meshRooms?: undefined | { chatId: string; name: string; directories: string[]; projectSource: "none" | "workspace" | "override"; projects: { id: string; name: string }[]; defaultProjectId?: undefined | string; projectStatus: "none" | "matched" | "ambiguous" | "disabled" | "unregistered" | "unmatched" }[];
@@ -421,7 +421,7 @@ export type PutApiSupermeshChannelidConfigurationResponse = {
     providerId: string;
     lastDrop: null | { reason: string; actor: string; senderId?: undefined | string; at: string };
     accounts: { id: string; channelId: string; role: "bot" | "admin"; name: string; avatar: null | string; status: "online" | "offline"; createdAt: string }[];
-    capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "qr_bind" | "streaming" | "private_only")[];
+    capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "file_attachment" | "qr_bind" | "streaming" | "private_only")[];
     appId?: undefined | string;
     dsBotAvailable?: undefined | false | true;
     meshRooms?: undefined | { chatId: string; name: string; directories: string[]; projectSource: "none" | "workspace" | "override"; projects: { id: string; name: string }[]; defaultProjectId?: undefined | string; projectStatus: "none" | "matched" | "ambiguous" | "disabled" | "unregistered" | "unmatched" }[];
@@ -465,7 +465,7 @@ export type DeleteApiSupermeshChannelidCredentialResponse = {
     providerId: string;
     lastDrop: null | { reason: string; actor: string; senderId?: undefined | string; at: string };
     accounts: { id: string; channelId: string; role: "bot" | "admin"; name: string; avatar: null | string; status: "online" | "offline"; createdAt: string }[];
-    capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "qr_bind" | "streaming" | "private_only")[];
+    capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "file_attachment" | "qr_bind" | "streaming" | "private_only")[];
     appId?: undefined | string;
     dsBotAvailable?: undefined | false | true;
     meshRooms?: undefined | { chatId: string; name: string; directories: string[]; projectSource: "none" | "workspace" | "override"; projects: { id: string; name: string }[]; defaultProjectId?: undefined | string; projectStatus: "none" | "matched" | "ambiguous" | "disabled" | "unregistered" | "unmatched" }[];
@@ -508,7 +508,7 @@ export type DeleteApiSupermeshChannelDsBotRolebotIdResponse = {
     providerId: string;
     lastDrop: null | { reason: string; actor: string; senderId?: undefined | string; at: string };
     accounts: { id: string; channelId: string; role: "bot" | "admin"; name: string; avatar: null | string; status: "online" | "offline"; createdAt: string }[];
-    capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "qr_bind" | "streaming" | "private_only")[];
+    capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "file_attachment" | "qr_bind" | "streaming" | "private_only")[];
     appId?: undefined | string;
     dsBotAvailable?: undefined | false | true;
     meshRooms?: undefined | { chatId: string; name: string; directories: string[]; projectSource: "none" | "workspace" | "override"; projects: { id: string; name: string }[]; defaultProjectId?: undefined | string; projectStatus: "none" | "matched" | "ambiguous" | "disabled" | "unregistered" | "unmatched" }[];
@@ -665,7 +665,7 @@ export type GetApiSupermeshChatRoomchannelIdchatIdResponse = {
   };
   totalMessages: number;
   dismissedCount: number;
-  messages: { messageId: string; senderId: string; senderName: string; isBot: false | true; text: string; createdAt: string; status: "bot" | "followed" | "direct" | "buffered" | "dismissed" | "notified" | "archived"; kind?: undefined | "approval" | "ask" | "notice"; imagePaths?: undefined | string[]; replyToMessageId?: undefined | string; rootId?: undefined | string; dismissedReason?: undefined | string; runId?: undefined | string; runTitle?: undefined | string; triggerId?: undefined | string; threadId?: undefined | string }[];
+  messages: { messageId: string; senderId: string; senderName: string; isBot: false | true; text: string; createdAt: string; status: "bot" | "followed" | "direct" | "buffered" | "dismissed" | "notified" | "archived"; kind?: undefined | "approval" | "ask" | "notice"; imagePaths?: undefined | string[]; attachments?: undefined | { kind: "file" | "audio" | "video"; fileName?: undefined | string; mimeType?: undefined | string; size?: undefined | number; localPath?: undefined | string; error?: undefined | string }[]; replyToMessageId?: undefined | string; rootId?: undefined | string; dismissedReason?: undefined | string; runId?: undefined | string; runTitle?: undefined | string; triggerId?: undefined | string; threadId?: undefined | string }[];
   runs: {
     id: string;
     channelId: "ds-bot" | "feishu" | "qq" | "wechat";

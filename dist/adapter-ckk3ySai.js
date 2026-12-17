@@ -1,5 +1,5 @@
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
-import { basename, delimiter, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, delimiter, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import { validateArgs } from "@deepseek-ai/dsh-tools";
 import { createHash, randomUUID } from "node:crypto";
@@ -6835,6 +6835,12 @@ async function meshRoomProject(chatId, defaultProjectId, workspaceDirectories) {
 // src/channel/chat/media.ts
 const CHAT_IMAGE_MAX_BYTES = 10485760;
 const CHAT_IMAGE_TIMEOUT_MS = 15e3;
+const CHAT_FILE_MAX_BYTES = 26214400;
+const CHAT_FILE_TIMEOUT_MS = 3e4;
+const INVALID_FILENAME_CHARS_RE = /[<>:"/\\|?*]/;
+const WINDOWS_RESERVED_NAME_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+const SAFE_EXTENSION_RE = /^\.[A-Z0-9]{1,16}$/i;
+const DISPLAY_FILENAME_MAX_LENGTH = 160;
 function sniffImageMagicBytes(bytes) {
 	if (bytes.length >= 8 && bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71 && bytes[4] === 13 && bytes[5] === 10 && bytes[6] === 26 && bytes[7] === 10) return {
 		mimeType: "image/png",
@@ -6859,8 +6865,27 @@ function toUint8Array(payload) {
 	if (payload instanceof ArrayBuffer) return new Uint8Array(payload);
 	return payload.data;
 }
-async function fetchImageFromUrl(url, maxBytes, signal) {
-	const parsed = new URL(url);
+function raceWithSignal$1(task, signal) {
+	if (signal.aborted) return Promise.reject(signal.reason instanceof Error ? signal.reason : /* @__PURE__ */ new Error("aborted"));
+	return new Promise((resolveTask, rejectTask) => {
+		const onAbort = () => rejectTask(signal.reason instanceof Error ? signal.reason : /* @__PURE__ */ new Error("aborted"));
+		signal.addEventListener("abort", onAbort, { once: true });
+		task.then((value) => {
+			signal.removeEventListener("abort", onAbort);
+			resolveTask(value);
+		}, (error) => {
+			signal.removeEventListener("abort", onAbort);
+			rejectTask(error);
+		});
+	});
+}
+async function fetchAttachmentFromUrl(url, maxBytes, signal) {
+	let parsed;
+	try {
+		parsed = new URL(url);
+	} catch {
+		throw new Error("invalid_attachment_url");
+	}
 	if (parsed.protocol !== "http:" && parsed.protocol !== "https:" || parsed.username || parsed.password) throw new Error("invalid_attachment_url");
 	const response = await fetch(parsed, {
 		signal,
@@ -6904,11 +6929,19 @@ async function fetchImageFromUrl(url, maxBytes, signal) {
 	}
 	return merged;
 }
-async function persistContentAddressed(dir, fileName, bytes) {
+async function downloadAttachmentBytes(attachment, context, signal) {
+	if (context.downloadAttachment && (attachment.fileKey || !attachment.url)) return toUint8Array(await raceWithSignal$1(Promise.resolve(context.downloadAttachment(attachment, signal)), signal));
+	if (attachment.url) return fetchAttachmentFromUrl(attachment.url, context.maxBytes, signal);
+	if (context.downloadAttachment) return toUint8Array(await raceWithSignal$1(Promise.resolve(context.downloadAttachment(attachment, signal)), signal));
+	throw new Error("attachment_missing_source");
+}
+async function persistAttachmentFile(dir, fileName, bytes) {
 	await mkdir(dir, { recursive: true });
-	const targetPath = join(dir, fileName);
+	const root = resolve(dir);
+	const targetPath = resolve(root, fileName);
+	if (targetPath === root || !targetPath.startsWith(`${root}${sep}`)) throw new Error("invalid_attachment_filename");
 	if (existsSync(targetPath)) return targetPath;
-	const tempPath = join(dir, `.tmp-${randomUUID()}-${fileName}`);
+	const tempPath = resolve(root, `.tmp-${randomUUID()}-${fileName}`);
 	try {
 		await writeFile(tempPath, bytes);
 		await rename(tempPath, targetPath);
@@ -6919,45 +6952,213 @@ async function persistContentAddressed(dir, fileName, bytes) {
 	}
 	return targetPath;
 }
-async function landChatImages(options) {
-	const images = options.attachments.filter((item) => item.kind === "image");
-	if (images.length === 0) return [];
-	const dir = options.uploadDir ?? join(DSH_PLUGIN_HOME, "uploads", options.channelId);
-	const maxBytes = options.maxBytes ?? 10485760;
-	const timeoutMs = options.timeoutMs ?? 15e3;
-	const landed = [];
-	for (const attachment of images) {
-		options.signal?.throwIfAborted();
-		if (attachment.size !== void 0 && attachment.size > maxBytes) continue;
-		const timeoutSignal = AbortSignal.timeout(timeoutMs);
-		const combinedSignal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
-		try {
-			let bytes;
-			if (options.downloadAttachment && (attachment.fileKey || !attachment.url)) bytes = toUint8Array(await options.downloadAttachment(attachment, combinedSignal));
-			else if (attachment.url) bytes = await fetchImageFromUrl(attachment.url, maxBytes, combinedSignal);
-			else if (options.downloadAttachment) bytes = toUint8Array(await options.downloadAttachment(attachment, combinedSignal));
-			else continue;
-			if (bytes.byteLength === 0 || bytes.byteLength > maxBytes) continue;
-			const sniffed = sniffImageMagicBytes(bytes);
-			if (!sniffed) continue;
-			const sha256Prefix = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
-			const fileName = `${sha256Prefix}${sniffed.ext}`;
-			const localPath = await persistContentAddressed(dir, fileName, bytes);
-			landed.push({
-				localPath,
-				fileName,
-				mimeType: sniffed.mimeType,
-				size: bytes.byteLength,
-				sha256Prefix
-			});
-		} catch (error) {
-			if (options.signal?.aborted) throw error;
-		}
+function hasControlChars(value) {
+	for (let i = 0; i < value.length; i++) {
+		const code = value.charCodeAt(i);
+		if (code < 32 || code === 127) return true;
 	}
-	return landed;
+	return false;
+}
+function stripControlChars(value) {
+	let result = "";
+	for (const char of value) {
+		const code = char.charCodeAt(0);
+		result += code < 32 || code === 127 ? " " : char;
+	}
+	return result;
+}
+function sanitizeDisplayName(value) {
+	if (!value) return "";
+	return stripControlChars(value).replace(/\s+/g, " ").trim().slice(0, DISPLAY_FILENAME_MAX_LENGTH);
+}
+function validateAttachmentFileName(raw) {
+	const trimmed = raw?.trim() ?? "";
+	if (!trimmed) return { ok: true };
+	const displayName = sanitizeDisplayName(trimmed);
+	if (hasControlChars(trimmed) || INVALID_FILENAME_CHARS_RE.test(trimmed) || trimmed === "." || trimmed === ".." || /[. ]$/.test(trimmed) || WINDOWS_RESERVED_NAME_RE.test(trimmed)) return {
+		ok: false,
+		displayName: displayName || "未命名文件"
+	};
+	return {
+		ok: true,
+		name: trimmed
+	};
+}
+function normalizeRecordKind(kind) {
+	return kind === "audio" || kind === "video" ? kind : "file";
+}
+function fallbackFileName(kind) {
+	if (kind === "audio") return "voice.silk";
+	if (kind === "video") return "video.mp4";
+	return "attachment.bin";
+}
+function buildLocalFileName(originalName, kind) {
+	if (!originalName) return fallbackFileName(kind);
+	const rawExt = extname(originalName);
+	const safeExt = SAFE_EXTENSION_RE.test(rawExt) ? rawExt : "";
+	return `${[...safeExt ? originalName.slice(0, -safeExt.length) : originalName].slice(0, 80).join("") || "attachment"}${safeExt}`;
+}
+function classifyDownloadFailure(error, timeoutSignal) {
+	if (timeoutSignal.aborted || error instanceof Error && error.name === "TimeoutError") return "attachment_timeout";
+	const message = error instanceof Error ? error.message : "";
+	if (message === "attachment_too_large" || message === "attachment_timeout" || message === "attachment_missing_source" || message === "attachment_empty" || message === "invalid_attachment_url" || /^attachment_http_\d+$/.test(message)) return message;
+	return "attachment_download_failed";
+}
+async function landImageAttachment(attachment, context) {
+	if (attachment.size !== void 0 && attachment.size > context.maxBytes) return null;
+	const timeoutSignal = AbortSignal.timeout(context.timeoutMs);
+	const combinedSignal = context.signal ? AbortSignal.any([context.signal, timeoutSignal]) : timeoutSignal;
+	try {
+		const bytes = await downloadAttachmentBytes(attachment, context, combinedSignal);
+		if (bytes.byteLength === 0 || bytes.byteLength > context.maxBytes) return null;
+		const sniffed = sniffImageMagicBytes(bytes);
+		if (!sniffed) return null;
+		const sha256Prefix = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+		const fileName = `${sha256Prefix}${sniffed.ext}`;
+		return {
+			localPath: await persistAttachmentFile(context.dir, fileName, bytes),
+			fileName,
+			mimeType: sniffed.mimeType,
+			size: bytes.byteLength,
+			sha256Prefix
+		};
+	} catch (error) {
+		if (context.signal?.aborted) throw error;
+		return null;
+	}
+}
+async function landFileAttachment(attachment, context) {
+	const kind = normalizeRecordKind(attachment.kind);
+	const mimeType = typeof attachment.mimeType === "string" && attachment.mimeType.trim() ? attachment.mimeType.trim() : void 0;
+	const declaredSize = typeof attachment.size === "number" && Number.isFinite(attachment.size) && attachment.size >= 0 ? attachment.size : void 0;
+	const baseFields = {
+		kind,
+		...mimeType ? { mimeType } : {},
+		...declaredSize !== void 0 ? { size: declaredSize } : {}
+	};
+	const validation = validateAttachmentFileName(attachment.fileName);
+	if (!validation.ok) return {
+		...baseFields,
+		fileName: validation.displayName,
+		error: "invalid_attachment_filename"
+	};
+	const displayName = validation.name ?? fallbackFileName(kind);
+	const baseRecord = {
+		...baseFields,
+		fileName: displayName
+	};
+	if (declaredSize !== void 0 && declaredSize > context.maxBytes) return {
+		...baseRecord,
+		error: "attachment_too_large"
+	};
+	const timeoutSignal = AbortSignal.timeout(context.timeoutMs);
+	const combinedSignal = context.signal ? AbortSignal.any([context.signal, timeoutSignal]) : timeoutSignal;
+	try {
+		const bytes = await downloadAttachmentBytes(attachment, context, combinedSignal);
+		if (bytes.byteLength === 0) return {
+			...baseRecord,
+			error: "attachment_empty"
+		};
+		if (bytes.byteLength > context.maxBytes) return {
+			...baseRecord,
+			error: "attachment_too_large"
+		};
+		const sha256Prefix = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+		const localFileName = buildLocalFileName(validation.name, kind);
+		let localPath;
+		try {
+			localPath = await persistAttachmentFile(join(context.dir, sha256Prefix), localFileName, bytes);
+		} catch {
+			return {
+				...baseRecord,
+				error: "attachment_persist_failed"
+			};
+		}
+		return {
+			...baseRecord,
+			size: bytes.byteLength,
+			localPath
+		};
+	} catch (error) {
+		if (context.signal?.aborted) throw error;
+		return {
+			...baseRecord,
+			error: classifyDownloadFailure(error, timeoutSignal)
+		};
+	}
+}
+async function landChatAttachments(options) {
+	const dir = options.uploadDir ?? join(DSH_PLUGIN_HOME, "uploads", options.channelId);
+	const maxImageBytes = options.maxImageBytes ?? 10485760;
+	const maxFileBytes = options.maxFileBytes ?? 26214400;
+	const images = [];
+	const files = [];
+	for (const attachment of options.attachments) {
+		options.signal?.throwIfAborted();
+		if (attachment.kind === "image") {
+			const landed = await landImageAttachment(attachment, {
+				dir,
+				maxBytes: maxImageBytes,
+				timeoutMs: options.timeoutMs ?? 15e3,
+				downloadAttachment: options.downloadAttachment,
+				signal: options.signal
+			});
+			if (landed) images.push(landed);
+			continue;
+		}
+		files.push(await landFileAttachment(attachment, {
+			dir,
+			maxBytes: maxFileBytes,
+			timeoutMs: options.timeoutMs ?? 3e4,
+			downloadAttachment: options.downloadAttachment,
+			signal: options.signal
+		}));
+	}
+	return {
+		images,
+		files
+	};
 }
 function formatLandedImageLines(paths) {
 	return paths.map((path) => `[图片附件: ${path}]`).join("\n");
+}
+function attachmentKindLabel(kind, landed) {
+	if (kind === "audio") return landed ? "语音附件" : "语音";
+	if (kind === "video") return landed ? "视频附件" : "视频";
+	return landed ? "文件附件" : "文件";
+}
+function formatAttachmentFailureReason(error) {
+	if (!error) return "";
+	switch (error) {
+		case "attachment_too_large": return "超过大小上限";
+		case "attachment_timeout": return "下载超时";
+		case "attachment_empty": return "空响应";
+		case "attachment_missing_source": return "缺少下载地址";
+		case "invalid_attachment_url": return "下载地址非法";
+		case "attachment_persist_failed": return "本地保存失败";
+		case "attachment_download_failed": return "网络请求失败";
+		default:
+			if (error.startsWith("attachment_http_")) return `HTTP ${error.slice(16)}`;
+			return "下载失败";
+	}
+}
+function formatAttachmentLine(record) {
+	if (record.localPath) return `[${attachmentKindLabel(record.kind, true)}: ${record.localPath}]`;
+	const name = sanitizeDisplayName(record.fileName) || "未命名文件";
+	const reason = formatAttachmentFailureReason(record.error);
+	if (record.error === "invalid_attachment_filename") return `[${attachmentKindLabel(record.kind, false)}: ${name}（文件名非法）]`;
+	return `[${attachmentKindLabel(record.kind, false)}: ${name}（下载失败${reason ? `：${reason}` : ""}）]`;
+}
+function formatAttachmentLines(records) {
+	if (!records?.length) return "";
+	return records.map(formatAttachmentLine).join("\n");
+}
+function formatAttachmentPreview(records, imageCount = 0) {
+	if (imageCount > 0) return `[图片x${imageCount}]`;
+	if (!records?.length) return "";
+	const first = records[0];
+	if (first.localPath) return `[${attachmentKindLabel(first.kind, true)}x${records.length}]`;
+	return sanitizeDisplayName(formatAttachmentLine(first)).slice(0, 140);
 }
 // src/channel/feishu/api.ts
 const DEFAULT_FEISHU_DOMAIN = "https://open.feishu.cn";
@@ -7364,21 +7565,23 @@ async function readBoundedBytes(response, maxBytes) {
 	}
 	return out;
 }
-async function downloadFeishuImage(credentials, messageId, fileKey, signal) {
+async function downloadFeishuAttachment(credentials, messageId, fileKey, signal, resourceType = "image") {
 	const baseUrl = resolveFeishuBaseUrl(credentials.domain);
-	const path = `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/resources/${encodeURIComponent(fileKey)}?type=image`;
+	const path = `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/resources/${encodeURIComponent(fileKey)}?type=${resourceType}`;
+	const maxBytes = resourceType === "image" ? CHAT_IMAGE_MAX_BYTES : CHAT_FILE_MAX_BYTES;
+	const timeoutMs = resourceType === "image" ? CHAT_IMAGE_TIMEOUT_MS : CHAT_FILE_TIMEOUT_MS;
 	for (let attempt = 0; attempt < 2; attempt++) {
 		let response = await rawFetch(baseUrl, path, {
 			method: "GET",
 			headers: { authorization: `Bearer ${await getTenantAccessToken(credentials, signal)}` },
 			redirect: "manual"
-		}, CHAT_IMAGE_TIMEOUT_MS, signal);
+		}, timeoutMs, signal);
 		if (response.status >= 300 && response.status < 400) {
 			const location = response.headers.get("location");
 			if (!location) throw new FeishuApiError(path, 0, response.status, "redirect without location", "remote_rejected");
 			const targetUrl = new URL(location, `${baseUrl}${path}`);
 			if (targetUrl.protocol !== "https:" && targetUrl.protocol !== "http:" || targetUrl.username || targetUrl.password) throw new FeishuApiError(path, 0, 400, "invalid redirect target", "remote_rejected");
-			const { signal: redirectSignal, cleanup } = composeSignal(CHAT_IMAGE_TIMEOUT_MS, signal);
+			const { signal: redirectSignal, cleanup } = composeSignal(timeoutMs, signal);
 			try {
 				response = await fetch(targetUrl, {
 					method: "GET",
@@ -7400,9 +7603,9 @@ async function downloadFeishuImage(credentials, messageId, fileKey, signal) {
 				}
 				throw error;
 			}
-			throw new FeishuApiError(path, 0, response.status, "unexpected json response for image download", "remote_rejected");
+			throw new FeishuApiError(path, 0, response.status, "unexpected json response for attachment download", "remote_rejected");
 		}
-		return readBoundedBytes(response, CHAT_IMAGE_MAX_BYTES);
+		return readBoundedBytes(response, maxBytes);
 	}
 	throw new FeishuApiError(path, -1, 401, "token_refresh_exhausted", "not_logged_in");
 }
@@ -8017,7 +8220,8 @@ const FEISHU_CAPABILITIES = [
 	"thread",
 	"history",
 	"interactive_card",
-	"image_attachment"
+	"image_attachment",
+	"file_attachment"
 ];
 const ownMessageIds$1 = /* @__PURE__ */ new Set();
 function rememberFeishuOwnMessage(messageId) {
@@ -8395,8 +8599,8 @@ const feishuDriver = {
 	async downloadAttachment(attachment, credentials, signal) {
 		const fileKey = attachment.fileKey?.trim() ?? "";
 		const messageId = attachment.messageId?.trim() ?? "";
-		if (!fileKey || !messageId) throw new FeishuApiError("im/v1/messages/resources", 0, 400, "missing messageId or fileKey for Feishu image attachment", "remote_rejected");
-		return downloadFeishuImage(credentials, messageId, fileKey, signal);
+		if (!fileKey || !messageId) throw new FeishuApiError("im/v1/messages/resources", 0, 400, "missing messageId or fileKey for Feishu attachment", "remote_rejected");
+		return downloadFeishuAttachment(credentials, messageId, fileKey, signal, attachment.kind === "image" ? "image" : "file");
 	},
 	async fetchHistory(query, credentials, signal) {
 		return fetchFeishuHistory(query, credentials, signal);
@@ -8522,10 +8726,13 @@ function normalizeAttachmentUrl(url) {
 	if (!trimmed) return void 0;
 	return trimmed.startsWith("//") ? `https:${trimmed}` : trimmed;
 }
-function isImageMime(contentType) {
-	if (!contentType) return false;
-	const lower = contentType.trim().toLowerCase();
-	return lower === "image" || lower.startsWith("image/");
+function classifyAttachmentKind(contentType) {
+	const lower = contentType?.trim().toLowerCase() ?? "";
+	if (!lower) return "file";
+	if (lower === "image" || lower.startsWith("image/")) return "image";
+	if (lower === "audio" || lower.startsWith("audio/") || lower === "voice" || lower.startsWith("voice/")) return "audio";
+	if (lower === "video" || lower.startsWith("video/")) return "video";
+	return "file";
 }
 function hasBotMentionInText(content, botAppId) {
 	if (!content || !botAppId) return false;
@@ -8580,22 +8787,24 @@ function extractQuoteInfo(mCtx, rawRecord, opts) {
 		quotedBotEntry
 	};
 }
-function extractImageAttachments(msg, rawRecord, messageId) {
+function extractAttachments(msg, rawRecord, messageId) {
 	const rawList = Array.isArray(msg.attachments) ? msg.attachments : Array.isArray(rawRecord?.attachments) ? rawRecord.attachments : [];
 	const attachments = [];
 	for (const item of rawList) {
-		if (!item || !isImageMime(item.content_type)) continue;
+		if (!item || typeof item !== "object") continue;
+		const kind = classifyAttachmentKind(item.content_type);
 		const url = normalizeAttachmentUrl(item.url);
-		if (!url) continue;
 		const fileName = nonEmpty$1(item.filename);
 		const mimeType = nonEmpty$1(item.content_type);
+		const size = typeof item.size === "number" && Number.isFinite(item.size) && item.size >= 0 ? item.size : void 0;
+		if (!url && !fileName && !mimeType && size === void 0) continue;
 		attachments.push({
-			kind: "image",
-			url,
+			kind,
+			...url ? { url } : {},
 			messageId,
 			...fileName ? { fileName } : {},
 			...mimeType && mimeType.includes("/") ? { mimeType } : {},
-			...typeof item.size === "number" && Number.isFinite(item.size) && item.size >= 0 ? { size: item.size } : {}
+			...size !== void 0 ? { size } : {}
 		});
 	}
 	return attachments;
@@ -8637,7 +8846,7 @@ function normalizeQqMessage(mCtx, opts) {
 	const cleanedQuote = quote.quoteText ? stripQqMentions(quote.quoteText, botMentionIds) : "";
 	const quoteBlock = cleanedQuote ? formatQuoteBlock$1(cleanedQuote) : "";
 	const text = quoteBlock && cleanedText ? `${quoteBlock}\n${cleanedText}` : cleanedText || quoteBlock;
-	const attachments = extractImageAttachments(msg, rawRecord, messageId);
+	const attachments = extractAttachments(msg, rawRecord, messageId);
 	const refId = scope === "direct" ? `c2c:${senderId}` : `group:${groupOpenid}`;
 	const createdAt = nonEmpty$1(msg.timestamp) ?? nonEmpty$1(rawRecord?.timestamp) ?? (/* @__PURE__ */ new Date()).toISOString();
 	return {
@@ -8876,6 +9085,7 @@ const QQ_CAPABILITIES = [
 	"quote",
 	"inline_keyboard",
 	"image_attachment",
+	"file_attachment",
 	"qr_bind"
 ];
 const QQ_GONE_CODES = /* @__PURE__ */ new Set([
@@ -9823,11 +10033,11 @@ var WechatStateStore = class {
 // src/channel/wechat/driver.ts
 const DEFAULT_ILINK_BASE_URL = "https://ilinkai.weixin.qq.com";
 const OWN_MESSAGE_ID_LIMIT = 256;
-const MAX_NON_IMAGE_ATTACHMENT_BYTES = 26214400;
 const WECHAT_CAPABILITIES = [
 	"text",
 	"quote",
 	"image_attachment",
+	"file_attachment",
 	"qr_bind",
 	"private_only"
 ];
@@ -9843,29 +10053,6 @@ function toSdkCredentials(credentials) {
 		userId: accountId,
 		savedAt: (/* @__PURE__ */ new Date()).toISOString()
 	};
-}
-function sanitizeFileName(raw, fallbackExt) {
-	const base = basename(raw?.trim() || "").replace(/[^\w.\-\u4E00-\u9FA5]+/g, "_");
-	if (base && base !== "." && base !== "..") return base.slice(0, 120);
-	return `attachment${fallbackExt}`;
-}
-async function persistAttachmentFile(dir, fileName, bytes) {
-	const shaPrefix = createHash("sha256").update(bytes).digest("hex").slice(0, 12);
-	const ext = extname(fileName);
-	const safeName = `${(ext ? fileName.slice(0, -ext.length) : fileName).slice(0, 64)}-${shaPrefix}${ext}`;
-	await mkdir(dir, { recursive: true });
-	const targetPath = join(dir, safeName);
-	if (existsSync(targetPath)) return targetPath;
-	const tempPath = join(dir, `.tmp-${randomUUID()}-${safeName}`);
-	try {
-		await writeFile(tempPath, bytes);
-		await rename(tempPath, targetPath);
-	} catch (error) {
-		await rm(tempPath, { force: true }).catch(() => void 0);
-		if (existsSync(targetPath)) return targetPath;
-		throw error;
-	}
-	return targetPath;
 }
 function formatOutboundText(request) {
 	if (request.kind === "approval" && request.approval) return `${request.approval.title ? `建单确认：${request.approval.title}` : "建单确认"}${request.approval.summary ? `\n${request.approval.summary}` : ""}\n${request.text}\n（直接回复「允许」或「忽略」）`;
@@ -9893,7 +10080,6 @@ function createWechatDriver(options) {
 		now: options?.now,
 		contextTokenTtlMs: options?.contextTokenTtlMs
 	});
-	const uploadDir = options?.uploadDir ?? join(DSH_PLUGIN_HOME, "uploads", "wechat");
 	const logger = createLogger({ level: "silent" });
 	const downloader = new MediaDownloader(void 0, logger, options?.fetch);
 	const ownMessageIds = /* @__PURE__ */ new Set();
@@ -9931,29 +10117,6 @@ function createWechatDriver(options) {
 		const bot = await createAuthenticatedBot(credentials, signal);
 		await bot.contextStore?.load();
 		return bot;
-	}
-	async function landNonImageAttachments(attachments, signal) {
-		if (!attachments?.length) return [];
-		const lines = [];
-		for (const attachment of attachments) {
-			if (attachment.kind === "image") continue;
-			signal?.throwIfAborted();
-			const descriptor = decodeWechatMediaKey(attachment.fileKey);
-			if (!descriptor) continue;
-			if (attachment.size !== void 0 && attachment.size > MAX_NON_IMAGE_ATTACHMENT_BYTES) continue;
-			try {
-				const bytes = await downloader.download(descriptor.media, descriptor.aeskey);
-				if (bytes.byteLength === 0 || bytes.byteLength > MAX_NON_IMAGE_ATTACHMENT_BYTES) continue;
-				const fallbackExt = attachment.kind === "audio" ? ".silk" : attachment.kind === "video" ? ".mp4" : ".bin";
-				const fileName = sanitizeFileName(attachment.fileName, fallbackExt);
-				const localPath = await persistAttachmentFile(uploadDir, fileName, bytes);
-				const label = attachment.kind === "audio" ? "语音附件" : attachment.kind === "video" ? "视频附件" : "文件附件";
-				lines.push(`[${label}: ${localPath}]`);
-			} catch (error) {
-				if (signal?.aborted) throw error;
-			}
-		}
-		return lines;
 	}
 	async function sendTextWithBot(bot, request, signal) {
 		signal?.throwIfAborted();
@@ -10047,12 +10210,7 @@ function createWechatDriver(options) {
 				if (!normalized) return;
 				if (stateStore.hasDelivered(normalized.messageId)) return;
 				bot.sendTyping(incoming.userId).catch(() => void 0);
-				const extraAttachmentLines = await landNonImageAttachments(normalized.attachments, lifecycleController.signal);
-				const enrichedMessage = extraAttachmentLines.length > 0 ? {
-					...normalized,
-					text: [normalized.text, ...extraAttachmentLines].filter(Boolean).join("\n")
-				} : normalized;
-				await hooks.onMessage(enrichedMessage);
+				await hooks.onMessage(normalized);
 				await stateStore.markDelivered(normalized.messageId);
 			});
 			let resolveStarted = null;
@@ -11231,6 +11389,7 @@ const chat = defineService({
 				status,
 				...msg.kind ? { kind: msg.kind } : {},
 				...msg.imagePaths?.length ? { imagePaths: msg.imagePaths } : {},
+				...msg.attachments?.length ? { attachments: msg.attachments } : {},
 				...msg.replyToMessageId ? { replyToMessageId: msg.replyToMessageId } : {},
 				...msg.rootId ? { rootId: msg.rootId } : {},
 				...dismissed ? { dismissedReason: dismissed.reason } : {},
@@ -11251,8 +11410,9 @@ const chat = defineService({
 			if (needle) {
 				const hitText = msg.text.toLowerCase().includes(needle);
 				const hitSender = msg.senderName.toLowerCase().includes(needle) || msg.senderId.toLowerCase().includes(needle);
+				const hitAttachment = msg.attachments?.some((item) => item.fileName?.toLowerCase().includes(needle)) ?? false;
 				const hitReason = (msg.dismissedReason?.toLowerCase().includes(needle) ?? false) || (msg.runTitle?.toLowerCase().includes(needle) ?? false);
-				if (!hitText && !hitSender && !hitReason) return false;
+				if (!hitText && !hitSender && !hitAttachment && !hitReason) return false;
 			}
 			return true;
 		});
@@ -13844,6 +14004,30 @@ function normalizeIso(value) {
 	const parsed = Date.parse(value);
 	return Number.isFinite(parsed) ? new Date(parsed).toISOString() : value;
 }
+function parseAttachmentRecords(value) {
+	if (!Array.isArray(value)) return void 0;
+	const records = [];
+	for (const entry of value) {
+		if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+		const obj = entry;
+		const kind = obj.kind === "audio" || obj.kind === "video" ? obj.kind : "file";
+		const fileName = typeof obj.fileName === "string" && obj.fileName.trim() ? obj.fileName.trim() : void 0;
+		const mimeType = typeof obj.mimeType === "string" && obj.mimeType.trim() ? obj.mimeType.trim() : void 0;
+		const size = typeof obj.size === "number" && Number.isFinite(obj.size) && obj.size >= 0 ? obj.size : void 0;
+		const localPath = typeof obj.localPath === "string" && obj.localPath.trim() ? obj.localPath.trim() : void 0;
+		const error = typeof obj.error === "string" && obj.error.trim() ? obj.error.trim() : void 0;
+		if (!fileName && !localPath && !error) continue;
+		records.push({
+			kind,
+			...fileName ? { fileName } : {},
+			...mimeType ? { mimeType } : {},
+			...size !== void 0 ? { size } : {},
+			...localPath ? { localPath } : {},
+			...error ? { error } : {}
+		});
+	}
+	return records.length > 0 ? records : void 0;
+}
 function parseArchiveArray(raw) {
 	try {
 		const parsed = JSON.parse(raw);
@@ -13853,6 +14037,7 @@ function parseArchiveArray(raw) {
 			if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
 			const obj = entry;
 			if (typeof obj.messageId !== "string" || !obj.messageId || typeof obj.createdAt !== "string") continue;
+			const attachments = parseAttachmentRecords(obj.attachments);
 			items.push({
 				messageId: obj.messageId,
 				senderId: typeof obj.senderId === "string" ? obj.senderId : "",
@@ -13869,7 +14054,8 @@ function parseArchiveArray(raw) {
 				...typeof obj.rootId === "string" && obj.rootId ? { rootId: obj.rootId } : {},
 				...typeof obj.parentId === "string" && obj.parentId ? { parentId: obj.parentId } : {},
 				...typeof obj.url === "string" && obj.url ? { url: obj.url } : {},
-				...Array.isArray(obj.imagePaths) ? { imagePaths: obj.imagePaths.filter((p) => typeof p === "string") } : {}
+				...Array.isArray(obj.imagePaths) ? { imagePaths: obj.imagePaths.filter((p) => typeof p === "string") } : {},
+				...attachments ? { attachments } : {}
 			});
 		}
 		return items;
@@ -14259,10 +14445,11 @@ function compileSafeSearchRegex(pattern) {
 		throw new ChannelError("invalid_regex", void 0, void 0, error instanceof Error ? error.message : "无效的正则表达式");
 	}
 }
-function formatMessageBody(message) {
+function formatChatMessageBody(message) {
 	const imagePaths = "imagePaths" in message ? message.imagePaths : void 0;
-	if (!imagePaths?.length) return message.text;
-	const lines = imagePaths.map((path) => `[图片附件: ${path}]`);
+	const attachments = "attachments" in message ? message.attachments : void 0;
+	const lines = [...imagePaths?.length ? imagePaths.map((path) => `[图片附件: ${path}]`) : [], formatAttachmentLines(attachments)].filter(Boolean);
+	if (lines.length === 0) return message.text;
 	return message.text.trim() ? `${message.text}\n${lines.join("\n")}` : lines.join("\n");
 }
 function toChannelItem(message, fallbackUrl) {
@@ -14271,7 +14458,7 @@ function toChannelItem(message, fallbackUrl) {
 		id: message.messageId,
 		kind: "message",
 		actor: message.senderName || message.senderId,
-		body: formatMessageBody(message),
+		body: formatChatMessageBody(message),
 		url: message.url ?? fallbackUrl,
 		createdAt: ts,
 		updatedAt: ts
@@ -14319,7 +14506,7 @@ function renderChatHistoryItems(messages, dismissedRanges, options) {
 		for (let i = 0; i < messages.length; i++) {
 			if (!includeDismissed && dismissedByIndex.has(i)) continue;
 			const msg = messages[i];
-			const body = formatMessageBody(msg);
+			const body = formatChatMessageBody(msg);
 			const actor = msg.senderName || msg.senderId;
 			if (regex.test(body) || regex.test(actor)) matched.push(toChannelItem(msg, fallbackUrl));
 		}
@@ -16803,7 +16990,7 @@ const devops = defineService({
 	save(kind, patch) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.saveConfig(kind, patch));
 		return channel.serialize(() => save(kind, patch)).then(async (view) => {
-			const { shell } = await import("./shell-DA5EeKKv.js");
+			const { shell } = await import("./shell-uF9iQhnK.js");
 			await shell.refresh();
 			return view;
 		});
@@ -16811,7 +16998,7 @@ const devops = defineService({
 	removeCredentials(kind) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.removeCredentials(kind));
 		return channel.serialize(() => removeCredentials(kind)).then(async (view) => {
-			const { shell } = await import("./shell-DA5EeKKv.js");
+			const { shell } = await import("./shell-uF9iQhnK.js");
 			await shell.refresh();
 			return view;
 		});
@@ -20421,6 +20608,10 @@ function formatPassiveBatchText(state) {
 		if (cleanText) parts.push(`[${item.createdAt}] ${actor}: ${cleanText}`);
 		else parts.push(`[${item.createdAt}] ${actor}:`);
 		if (item.imagePaths?.length) for (const path of item.imagePaths) parts.push(`[图片附件: ${path}]`);
+		if (item.attachments?.length) {
+			const lines = formatAttachmentLines(item.attachments);
+			if (lines) parts.push(lines);
+		}
 		return parts.join("\n");
 	})].join("\n");
 }
@@ -20556,9 +20747,8 @@ var HourlyBudgetTracker = class {
 };
 function formatObserverMessageLine(item) {
 	const actor = item.senderName && item.senderName !== item.senderId ? `${item.senderName} (${item.senderId})` : item.senderId;
-	const text = item.text.replace(/\s+/g, " ").trim();
-	const attachSuffix = item.imagePaths?.length ? ` [图片x${item.imagePaths.length}]` : "";
-	return `[${item.createdAt}] ${actor}: ${text}${attachSuffix}`.trim();
+	const body = [item.text.replace(/\s+/g, " ").trim(), [item.imagePaths?.length ? `[图片x${item.imagePaths.length}]` : "", formatAttachmentLines(item.attachments).replace(/\n/g, " ")].filter(Boolean).join(" ")].filter(Boolean).join(" ");
+	return `[${item.createdAt}] ${actor}: ${body}`.trim();
 }
 function buildObserverPrompt(input) {
 	const systemSections = [
@@ -20648,7 +20838,9 @@ function formatObserverProposalCard(state, decision) {
 	const header = `[旁听提案 · ${urgencyLabel} · ${state.chatTitle ? sanitizeChatTitle(state.chatTitle, fallbackGroup) : fallbackGroup}]${decision.title ? `：${decision.title}` : ""}`;
 	const summaryText = decision.summary || decision.reason;
 	const quotes = decision.keyQuotes && decision.keyQuotes.length > 0 ? decision.keyQuotes.slice(0, MAX_KEY_QUOTES).map((q) => sanitizeChatText(q)).filter(Boolean) : state.messages.map((item) => {
-		const snippet = sanitizeChatText(item.text).replace(/\s+/g, " ").trim().slice(0, 80);
+		const text = sanitizeChatText(item.text).replace(/\s+/g, " ").trim();
+		const attachmentText = formatAttachmentLines(item.attachments).replace(/\n/g, " ").trim();
+		const snippet = (text || attachmentText).slice(0, 80);
 		const actor = formatActorDisplay(item.senderName, item.senderId);
 		return snippet ? `${actor}: ${snippet}` : "";
 	}).filter(Boolean).slice(-2);
@@ -21325,7 +21517,8 @@ function createChatChannel(driver, deps) {
 			createdAt: item.createdAt,
 			...item.rootId ? { rootId: item.rootId } : {},
 			...item.replyToMessageId ? { replyToMessageId: item.replyToMessageId } : {},
-			...item.imagePaths?.length ? { imagePaths: item.imagePaths } : {}
+			...item.imagePaths?.length ? { imagePaths: item.imagePaths } : {},
+			...item.attachments?.length ? { attachments: item.attachments } : {}
 		})));
 		const latest = await readPassiveBuffer(driver.id, state.chatId);
 		if (latest) {
@@ -21441,7 +21634,8 @@ function createChatChannel(driver, deps) {
 						createdAt: item.createdAt,
 						...item.rootId ? { rootId: item.rootId } : {},
 						...item.replyToMessageId ? { replyToMessageId: item.replyToMessageId } : {},
-						...item.imagePaths?.length ? { imagePaths: item.imagePaths } : {}
+						...item.imagePaths?.length ? { imagePaths: item.imagePaths } : {},
+						...item.attachments?.length ? { attachments: item.attachments } : {}
 					})));
 					return {
 						budgetExceeded: false,
@@ -21674,15 +21868,25 @@ function createChatChannel(driver, deps) {
 		return task;
 	}
 	async function landAttachments(message, signal) {
-		if (!message.attachments?.length) return [];
+		if (!message.attachments?.length) return {
+			imagePaths: [],
+			files: []
+		};
 		const credentials = await deps.loadCredentials();
-		return (await landChatImages({
+		const landed = await landChatAttachments({
 			channelId: driver.id,
 			attachments: message.attachments,
 			uploadDir: deps.uploadDir,
 			downloadAttachment: driver.downloadAttachment && credentials ? (attachment, sig) => driver.downloadAttachment(attachment, credentials, sig) : void 0,
 			signal
-		})).map((item) => item.localPath);
+		});
+		return {
+			imagePaths: landed.images.map((item) => item.localPath),
+			files: landed.files
+		};
+	}
+	function formatInboundAttachmentLines(landed) {
+		return [formatLandedImageLines(landed.imagePaths), formatAttachmentLines(landed.files)].filter(Boolean).join("\n");
 	}
 	function parseResource(value) {
 		const trimmed = value.trim();
@@ -21710,11 +21914,23 @@ function createChatChannel(driver, deps) {
 			id: item.messageId,
 			kind: "message",
 			actor: item.senderName || item.senderId,
-			body: item.text,
+			body: formatChatMessageBody(item),
 			url: item.url ?? fallbackUrl,
 			createdAt: ts,
 			updatedAt: ts
 		};
+	}
+	async function mapFetchedHistoryItems(fetched, chatId, fallbackUrl) {
+		if (fetched.length === 0) return [];
+		const archived = await readChatArchive(driver.id, chatId);
+		const byId = new Map(archived.map((item) => [item.messageId, item]));
+		return fetched.map((item) => {
+			const prior = byId.get(item.messageId);
+			return historyItemToChannelItem(prior ? {
+				...prior,
+				...item
+			} : item, fallbackUrl);
+		});
 	}
 	function triggerToChannelItem(trigger, fallbackUrl) {
 		return {
@@ -21771,6 +21987,7 @@ function createChatChannel(driver, deps) {
 						...msg.rootId ? { rootId: msg.rootId } : {},
 						...msg.replyToMessageId ? { replyToMessageId: msg.replyToMessageId } : {},
 						...msg.imagePaths?.length ? { imagePaths: msg.imagePaths } : {},
+						...msg.attachments?.length ? { attachments: msg.attachments } : {},
 						url: trig.url ?? params.fallbackUrl
 					});
 				} else if (!(trigMeta?.batchMessageIds?.some((id) => byMessageId.has(id)) ?? false)) legacyBatchFallbackItems.push(triggerToChannelItem(trig, params.fallbackUrl));
@@ -21912,7 +22129,7 @@ function createChatChannel(driver, deps) {
 				parentId,
 				limit: 1
 			}, credentials, signal);
-			const items = fetched.length > 0 ? fetched.map((item) => historyItemToChannelItem(item, fallbackUrl)) : [triggerToChannelItem(trigger, fallbackUrl)];
+			const items = fetched.length > 0 ? await mapFetchedHistoryItems(fetched, chatId, fallbackUrl) : [triggerToChannelItem(trigger, fallbackUrl)];
 			return {
 				...courier.page(items, offset, limit),
 				next_resource: null
@@ -21940,7 +22157,7 @@ function createChatChannel(driver, deps) {
 						limit: 1
 					}, credentials, signal);
 					if (fetched.length > 0) return {
-						...courier.page(fetched.map((item) => historyItemToChannelItem(item, fallbackUrl)), offset, limit),
+						...courier.page(await mapFetchedHistoryItems(fetched, chatId, fallbackUrl), offset, limit),
 						next_resource: null
 					};
 				}
@@ -21978,7 +22195,7 @@ function createChatChannel(driver, deps) {
 						limit: 1
 					}, credentials, signal);
 					if (fetched.length > 0) return {
-						...courier.page(fetched.map((item) => historyItemToChannelItem(item, fallbackUrl)), offset, limit),
+						...courier.page(await mapFetchedHistoryItems(fetched, chatId, fallbackUrl), offset, limit),
 						next_resource: null
 					};
 				}
@@ -22238,8 +22455,8 @@ function createChatChannel(driver, deps) {
 					threadId
 				};
 			}
-			const imagePaths = await landAttachments(message, signal);
-			const fullText = [message.text.trim(), formatLandedImageLines(imagePaths)].filter(Boolean).join("\n");
+			const landed = await landAttachments(message, signal);
+			const fullText = [message.text.trim(), formatInboundAttachmentLines(landed)].filter(Boolean).join("\n");
 			if (!fullText) return {
 				action: "ignored",
 				reason: "empty_message",
@@ -22262,7 +22479,8 @@ function createChatChannel(driver, deps) {
 				...message.rootId ? { rootId: message.rootId } : {},
 				...message.parentId ? { parentId: message.parentId } : {},
 				...message.url ? { url: message.url } : {},
-				...imagePaths.length > 0 ? { imagePaths } : {}
+				...landed.imagePaths.length > 0 ? { imagePaths: landed.imagePaths } : {},
+				...landed.files.length > 0 ? { attachments: landed.files } : {}
 			});
 			await recordChatRoomMeta(driver.id, {
 				chatId: message.chatId,
@@ -22284,7 +22502,8 @@ function createChatChannel(driver, deps) {
 						createdAt,
 						...message.rootId ? { rootId: message.rootId } : {},
 						...message.replyToMessageId ? { replyToMessageId: message.replyToMessageId } : {},
-						...imagePaths.length > 0 ? { imagePaths } : {}
+						...landed.imagePaths.length > 0 ? { imagePaths: landed.imagePaths } : {},
+						...landed.files.length > 0 ? { attachments: landed.files } : {}
 					};
 					await advanceObserverWatermark(driver.id, message.chatId, [...pendingBuf?.messages ?? [], directBufferedItem]);
 					await clearPassiveBuffer(driver.id, message.chatId);
@@ -22368,7 +22587,8 @@ function createChatChannel(driver, deps) {
 		}
 		const policy = resolveGroupPolicy(config, message.chatId);
 		if (!policy.passiveGroupEnabled) {
-			if (message.text.trim()) {
+			const landed = await landAttachments(message, signal);
+			if (message.text.trim() || landed.imagePaths.length > 0 || landed.files.length > 0) {
 				const groupAt = normalizeIsoTimestamp(message.createdAt);
 				await recordChatArchiveMessage(driver.id, message.chatId, {
 					messageId: message.messageId,
@@ -22380,14 +22600,16 @@ function createChatChannel(driver, deps) {
 					...message.replyToMessageId ? { replyToMessageId: message.replyToMessageId } : {},
 					...message.rootId ? { rootId: message.rootId } : {},
 					...message.parentId ? { parentId: message.parentId } : {},
-					...message.url ? { url: message.url } : {}
+					...message.url ? { url: message.url } : {},
+					...landed.imagePaths.length > 0 ? { imagePaths: landed.imagePaths } : {},
+					...landed.files.length > 0 ? { attachments: landed.files } : {}
 				});
 				await recordChatRoomMeta(driver.id, {
 					chatId: message.chatId,
 					scope: "group",
 					...message.chatTitle ? { title: message.chatTitle } : {},
 					lastMessageAt: groupAt,
-					lastMessagePreview: message.text,
+					lastMessagePreview: message.text.trim() ? message.text : formatAttachmentPreview(landed.files, landed.imagePaths.length) || formatInboundAttachmentLines(landed),
 					lastSenderName: actorLabel
 				});
 			}
@@ -22396,8 +22618,8 @@ function createChatChannel(driver, deps) {
 				reason: "passive_disabled"
 			};
 		}
-		const imagePaths = await landAttachments(message, signal);
-		if (!message.text.trim() && imagePaths.length === 0) return {
+		const landed = await landAttachments(message, signal);
+		if (!message.text.trim() && landed.imagePaths.length === 0 && landed.files.length === 0) return {
 			action: "ignored",
 			reason: "empty_message"
 		};
@@ -22413,14 +22635,15 @@ function createChatChannel(driver, deps) {
 			...message.rootId ? { rootId: message.rootId } : {},
 			...message.parentId ? { parentId: message.parentId } : {},
 			...message.url ? { url: message.url } : {},
-			...imagePaths.length > 0 ? { imagePaths } : {}
+			...landed.imagePaths.length > 0 ? { imagePaths: landed.imagePaths } : {},
+			...landed.files.length > 0 ? { attachments: landed.files } : {}
 		});
 		await recordChatRoomMeta(driver.id, {
 			chatId: message.chatId,
 			scope: "group",
 			...message.chatTitle ? { title: message.chatTitle } : {},
 			lastMessageAt: createdAt,
-			lastMessagePreview: message.text.trim() || `[图片x${imagePaths.length}]`,
+			lastMessagePreview: message.text.trim() ? message.text : formatAttachmentPreview(landed.files, landed.imagePaths.length) || formatInboundAttachmentLines(landed),
 			lastSenderName: actorLabel
 		});
 		const defaultGroupThreadId = `${driver.id}:${driver.id === "feishu" ? message.chatId : `group:${message.chatId}`}`;
@@ -22443,7 +22666,8 @@ function createChatChannel(driver, deps) {
 				createdAt,
 				rootId: message.rootId,
 				replyToMessageId: message.replyToMessageId,
-				...imagePaths.length > 0 ? { imagePaths } : {}
+				...landed.imagePaths.length > 0 ? { imagePaths: landed.imagePaths } : {},
+				...landed.files.length > 0 ? { attachments: landed.files } : {}
 			}, { chatTitle: message.chatTitle });
 			await writePassiveBuffer(driver.id, message.chatId, next);
 			const effectiveNowMs = next.lastAtMs;

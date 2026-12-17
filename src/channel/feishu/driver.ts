@@ -17,7 +17,7 @@ import type { FeishuCardCallbackResponse } from '@/channel/feishu/card'
 import type { ChatApprovalSummary, ChatCapability } from '@/types/chat'
 import { ChannelError } from '@/channel/_shared/error'
 import {
-  downloadFeishuImage,
+  downloadFeishuAttachment,
   FeishuApiError,
   fetchBotInfo,
   fetchFeishuMessage,
@@ -54,6 +54,7 @@ const FEISHU_CAPABILITIES: readonly ChatCapability[] = [
   'history',
   'interactive_card',
   'image_attachment',
+  'file_attachment',
 ]
 
 const ownMessageIds = new Set<string>()
@@ -589,11 +590,11 @@ export const feishuDriver: ChatDriver = {
         'im/v1/messages/resources',
         0,
         400,
-        'missing messageId or fileKey for Feishu image attachment',
+        'missing messageId or fileKey for Feishu attachment',
         'remote_rejected',
       )
     }
-    return downloadFeishuImage(credentials, messageId, fileKey, signal)
+    return downloadFeishuAttachment(credentials, messageId, fileKey, signal, attachment.kind === 'image' ? 'image' : 'file')
   },
 
   async fetchHistory(

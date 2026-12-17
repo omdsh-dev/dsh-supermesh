@@ -1,6 +1,7 @@
 import type { DeliveryResult } from '@/channel/_shared/types'
 import type {
   BufferReadinessReason,
+  ChatAttachmentRecord,
   ChatManualObserverResult,
   ChatObserverEvaluatingState,
 } from '@/channel/chat'
@@ -114,6 +115,7 @@ export interface ChatRoomMessageItem {
   status: ChatMessageStatus
   kind?: 'notice' | 'ask' | 'approval'
   imagePaths?: string[]
+  attachments?: ChatAttachmentRecord[]
   replyToMessageId?: string
   rootId?: string
   dismissedReason?: string

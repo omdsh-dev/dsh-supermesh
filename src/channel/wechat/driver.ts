@@ -12,30 +12,25 @@ import type {
   ChatOutboundResult,
 } from '@/channel/chat/types'
 import type { ChatCapability } from '@/types/chat'
-import { createHash, randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
-import { basename, extname, join } from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { ApiError, createLogger, MediaDownloader, NoContextError, WeChatBot } from '@wechatbot/wechatbot'
-import { DSH_PLUGIN_HOME } from '@/config/paths'
 import { decodeWechatMediaKey, normalizeWechatMessage } from './normalize'
 import { WechatStateStore } from './state'
 
 const DEFAULT_ILINK_BASE_URL = 'https://ilinkai.weixin.qq.com'
 const OWN_MESSAGE_ID_LIMIT = 256
-const MAX_NON_IMAGE_ATTACHMENT_BYTES = 25 * 1024 * 1024
 
 export const WECHAT_CAPABILITIES: readonly ChatCapability[] = [
   'text',
   'quote',
   'image_attachment',
+  'file_attachment',
   'qr_bind',
   'private_only',
 ]
 
 export interface WechatDriverOptions {
   stateDir?: string
-  uploadDir?: string
   fetch?: FetchFunction
   now?: () => number
   contextTokenTtlMs?: number
@@ -71,37 +66,6 @@ function toSdkCredentials(credentials: ChatCredentials): Credentials {
     userId: accountId,
     savedAt: new Date().toISOString(),
   }
-}
-
-function sanitizeFileName(raw: string | undefined, fallbackExt: string): string {
-  const base = basename(raw?.trim() || '').replace(/[^\w.\-\u4E00-\u9FA5]+/g, '_')
-  if (base && base !== '.' && base !== '..')
-    return base.slice(0, 120)
-  return `attachment${fallbackExt}`
-}
-
-async function persistAttachmentFile(dir: string, fileName: string, bytes: Uint8Array): Promise<string> {
-  const shaPrefix = createHash('sha256').update(bytes).digest('hex').slice(0, 12)
-  const ext = extname(fileName)
-  const stem = ext ? fileName.slice(0, -ext.length) : fileName
-  const safeName = `${stem.slice(0, 64)}-${shaPrefix}${ext}`
-  await mkdir(dir, { recursive: true })
-  const targetPath = join(dir, safeName)
-  if (existsSync(targetPath))
-    return targetPath
-
-  const tempPath = join(dir, `.tmp-${randomUUID()}-${safeName}`)
-  try {
-    await writeFile(tempPath, bytes)
-    await rename(tempPath, targetPath)
-  }
-  catch (error) {
-    await rm(tempPath, { force: true }).catch(() => undefined)
-    if (existsSync(targetPath))
-      return targetPath
-    throw error
-  }
-  return targetPath
 }
 
 function formatOutboundText(request: ChatOutboundRequest): string {
@@ -142,7 +106,6 @@ export function createWechatDriver(options?: WechatDriverOptions): WechatDriver 
     now: options?.now,
     contextTokenTtlMs: options?.contextTokenTtlMs,
   })
-  const uploadDir = options?.uploadDir ?? join(DSH_PLUGIN_HOME, 'uploads', 'wechat')
   const logger = createLogger({ level: 'silent' })
   const downloader = new MediaDownloader(undefined, logger, options?.fetch)
   const ownMessageIds = new Set<string>()
@@ -201,40 +164,6 @@ export function createWechatDriver(options?: WechatDriverOptions): WechatDriver 
     const bot = await createAuthenticatedBot(credentials, signal)
     await (bot as unknown as { contextStore?: { load: () => Promise<void> } }).contextStore?.load()
     return bot
-  }
-
-  async function landNonImageAttachments(
-    attachments: readonly ChatAttachment[] | undefined,
-    signal?: AbortSignal,
-  ): Promise<string[]> {
-    if (!attachments?.length)
-      return []
-    const lines: string[] = []
-    for (const attachment of attachments) {
-      if (attachment.kind === 'image')
-        continue
-      signal?.throwIfAborted()
-      const descriptor = decodeWechatMediaKey(attachment.fileKey)
-      if (!descriptor)
-        continue
-      if (attachment.size !== undefined && attachment.size > MAX_NON_IMAGE_ATTACHMENT_BYTES)
-        continue
-      try {
-        const bytes = await downloader.download(descriptor.media, descriptor.aeskey)
-        if (bytes.byteLength === 0 || bytes.byteLength > MAX_NON_IMAGE_ATTACHMENT_BYTES)
-          continue
-        const fallbackExt = attachment.kind === 'audio' ? '.silk' : attachment.kind === 'video' ? '.mp4' : '.bin'
-        const fileName = sanitizeFileName(attachment.fileName, fallbackExt)
-        const localPath = await persistAttachmentFile(uploadDir, fileName, bytes)
-        const label = attachment.kind === 'audio' ? '语音附件' : attachment.kind === 'video' ? '视频附件' : '文件附件'
-        lines.push(`[${label}: ${localPath}]`)
-      }
-      catch (error) {
-        if (signal?.aborted)
-          throw error
-      }
-    }
-    return lines
   }
 
   async function sendTextWithBot(
@@ -364,15 +293,7 @@ export function createWechatDriver(options?: WechatDriverOptions): WechatDriver 
 
         void bot.sendTyping(incoming.userId).catch(() => undefined)
 
-        const extraAttachmentLines = await landNonImageAttachments(normalized.attachments, lifecycleController.signal)
-        const enrichedMessage: ChatInboundMessage = extraAttachmentLines.length > 0
-          ? {
-              ...normalized,
-              text: [normalized.text, ...extraAttachmentLines].filter(Boolean).join('\n'),
-            }
-          : normalized
-
-        await hooks.onMessage(enrichedMessage)
+        await hooks.onMessage(normalized)
         await stateStore.markDelivered(normalized.messageId)
       })
 

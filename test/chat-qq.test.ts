@@ -410,8 +410,121 @@ describe('qq inbound message normalization for C2C, group, quotes, and image att
           mimeType: 'image/jpeg',
           size: 4096,
         },
+        {
+          kind: 'file',
+          url: 'https://multimedia.nt.qq.com/spec.pdf',
+          messageId: 'qq_msg_quote_img',
+          fileName: 'spec.pdf',
+          mimeType: 'application/pdf',
+        },
       ],
     })
+  })
+
+  it('preserves non-image attachments and classifies file/audio/video kinds for file-only messages', () => {
+    const normalized = normalizeQqMessage(
+      {
+        message: {
+          messageId: 'qq_file_only_1',
+          kind: 'group',
+          rawEventType: 'GROUP_MSG_RECEIVE',
+          groupOpenid: 'grp_file_88',
+          author: { id: 'member_file_1', name: 'FileSender' },
+          content: '',
+          attachments: [
+            {
+              content_type: 'file',
+              url: 'https://multimedia.nt.qq.com/download?fileid=md',
+              filename: 'dsh-third-kernel-0.1.md',
+              size: 1234,
+            },
+            {
+              content_type: 'application/pdf',
+              url: 'https://multimedia.nt.qq.com/download?fileid=pdf',
+              filename: 'spec.pdf',
+            },
+            {
+              content_type: 'audio/silk',
+              url: '//multimedia.nt.qq.com/download?fileid=voice',
+              filename: 'voice.silk',
+            },
+            {
+              content_type: 'video/mp4',
+              url: 'https://multimedia.nt.qq.com/download?fileid=video',
+              filename: 'clip.mp4',
+              size: 9999,
+            },
+          ],
+          timestamp: '2026-12-04T12:06:00.000Z',
+        },
+      },
+      { botAppId: '10203040' },
+    )
+    expect(normalized).toMatchObject({
+      messageId: 'qq_file_only_1',
+      text: '',
+      attachments: [
+        {
+          kind: 'file',
+          url: 'https://multimedia.nt.qq.com/download?fileid=md',
+          fileName: 'dsh-third-kernel-0.1.md',
+          size: 1234,
+          messageId: 'qq_file_only_1',
+        },
+        {
+          kind: 'file',
+          url: 'https://multimedia.nt.qq.com/download?fileid=pdf',
+          fileName: 'spec.pdf',
+          mimeType: 'application/pdf',
+          messageId: 'qq_file_only_1',
+        },
+        {
+          kind: 'audio',
+          url: 'https://multimedia.nt.qq.com/download?fileid=voice',
+          fileName: 'voice.silk',
+          mimeType: 'audio/silk',
+          messageId: 'qq_file_only_1',
+        },
+        {
+          kind: 'video',
+          url: 'https://multimedia.nt.qq.com/download?fileid=video',
+          fileName: 'clip.mp4',
+          mimeType: 'video/mp4',
+          size: 9999,
+          messageId: 'qq_file_only_1',
+        },
+      ],
+    })
+
+    const rawFallback = normalizeQqMessage(
+      {
+        message: {
+          messageId: 'qq_file_raw_1',
+          kind: 'group',
+          rawEventType: 'GROUP_MSG_RECEIVE',
+          groupOpenid: 'grp_file_88',
+          senderId: 'member_file_2',
+          content: '',
+          raw: {
+            attachments: [
+              {
+                content_type: 'text/markdown',
+                filename: 'notes.md',
+                size: 12,
+              },
+            ],
+          },
+        },
+      },
+      { botAppId: '10203040' },
+    )
+    expect(rawFallback?.attachments).toEqual([{
+      kind: 'file',
+      fileName: 'notes.md',
+      mimeType: 'text/markdown',
+      size: 12,
+      messageId: 'qq_file_raw_1',
+    }])
   })
 
   it('separates a quoted question from the answer even without a cached QQ message', () => {
@@ -557,7 +670,7 @@ describe('qq approval keyboard, markdown/text formatting, interaction parser, go
     expect(isQqGoneError(new Error('connection reset'))).toBe(false)
 
     expect(qqDriver.id).toBe('qq')
-    expect([...qqDriver.capabilities]).toEqual(expect.arrayContaining(['inline_keyboard', 'qr_bind', 'image_attachment']))
+    expect([...qqDriver.capabilities]).toEqual(expect.arrayContaining(['inline_keyboard', 'qr_bind', 'image_attachment', 'file_attachment']))
     expect(qqDriver.resolveThreadRef?.({
       messageId: 'm1',
       scope: 'direct',
