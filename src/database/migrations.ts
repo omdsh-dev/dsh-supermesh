@@ -414,7 +414,6 @@ export const migrations: Record<string, string> = {
     -- CreateIndex
     CREATE INDEX "trigger_disposition_ticketId_idx" ON "trigger_disposition"("ticketId");
 
-    -- 旧路由 KV 拆入关系表：routing:* 的 fanout / handback / requeued 写入对应行。
     INSERT OR IGNORE INTO "trigger_route" ("triggerId", "requeuedAt", "createdAt")
     SELECT substr("name", 9),
            CASE WHEN json_extract("value", '$.requeued') IN (1, 'true') THEN COALESCE(CAST(json_extract("value", '$.at') AS TEXT), "updatedAt") ELSE NULL END,
@@ -446,8 +445,7 @@ export const migrations: Record<string, string> = {
       AND EXISTS (SELECT 1 FROM "trigger" t WHERE t."id" = substr(ss."name", 9))
       AND EXISTS (SELECT 1 FROM "ticket" tk WHERE tk."id" = CAST(json_extract(h."value", '$.ticketId') AS TEXT));
 
-    -- admission:last_drop 没有触发 ID：优先挂到同一话题、同一作者的已有触发；
-    -- 找不到时补一条历史过滤记录，保留最后一次被拦住的痕迹。
+    -- admission:last_drop 没有触发 ID：匹配已有触发，匹配不到时补历史过滤记录。
     INSERT OR IGNORE INTO "thread" ("id", "channelId", "projectId", "refId", "kind", "title", "url", "createdAt", "updatedAt", "triage", "triagedAt")
     SELECT CAST(json_extract(ss."value", '$.threadId') AS TEXT),
            ss."channelId",

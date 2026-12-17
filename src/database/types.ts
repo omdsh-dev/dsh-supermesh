@@ -77,6 +77,12 @@ export const TriggerKind = {
     push: "push"
 } as const;
 export type TriggerKind = (typeof TriggerKind)[keyof typeof TriggerKind];
+export const TriggerFanoutRole = {
+    follow: "follow",
+    revive: "revive",
+    attach: "attach"
+} as const;
+export type TriggerFanoutRole = (typeof TriggerFanoutRole)[keyof typeof TriggerFanoutRole];
 export const TicketLinkKind = {
     depends: "depends",
     relates: "relates"
@@ -500,7 +506,7 @@ export type TriggerDisposition = {
 export type TriggerFanout = {
     triggerId: string;
     ticketId: string;
-    role: string;
+    role: TriggerFanoutRole;
     createdAt: string;
 };
 export type TriggerHandback = {
@@ -511,9 +517,6 @@ export type TriggerHandback = {
 };
 export type TriggerRoute = {
     triggerId: string;
-    /**
-     * 最近一次因相关工单全部交回而重新交给主编排评估的时间
-     */
     requeuedAt: string | null;
     createdAt: string;
 };

@@ -59,7 +59,6 @@ function latestAdmission(event: TopicEvent): TriggerDispositionView | undefined 
   return event.dispositions.filter(item => item.stage === 'admission').at(-1)
 }
 
-/** 一条触发按准入与投递事实推出的状态：被准入拦住就是已过滤，有受阻就是受阻，有排队就是排队。 */
 function eventStatus(event: TopicEvent): 'filtered' | 'stalled' | 'pending' | 'done' | 'not-delivered' {
   const admission = latestAdmission(event)
   if (admission && admission.outcome !== 'admitted')

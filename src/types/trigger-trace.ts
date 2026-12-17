@@ -1,3 +1,5 @@
+import type { TriggerFanoutRole } from '@/database/types'
+
 export interface TriggerDispositionView {
   id: string
   triggerId: string
@@ -10,7 +12,7 @@ export interface TriggerDispositionView {
 
 export interface TriggerFanoutView {
   ticketId: string
-  role: string
+  role: TriggerFanoutRole
   createdAt: string
 }
 

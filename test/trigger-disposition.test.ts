@@ -226,7 +226,6 @@ describe('来源准入与评估去向', () => {
     createdTickets.push(ticketA.id, ticketB.id)
     const threadRow = (await db.thread.findById(thread.id))!
     const triggerId = await ingest(threadRow, comment(201, 'admin', '@meshbot 请并行判断这两个任务'), 'comment')
-    // 重读同一消息不会重复投递或追加处置记录
     const before = await db.triggerDisposition.listByTrigger(triggerId)
     await ingest(threadRow, comment(201, 'admin', '@meshbot 请并行判断这两个任务'), 'comment')
     expect(await db.triggerDisposition.listByTrigger(triggerId)).toHaveLength(before.length)

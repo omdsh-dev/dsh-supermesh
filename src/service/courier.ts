@@ -194,8 +194,8 @@ export const courier = defineService({
       requeued = Boolean(state?.requeued)
       if (!state) {
         const fanout = [
-          ...plan.revive.map(item => ({ ticketId: item.ticket.id, role: 'revive' })),
-          ...plan.follow.map(item => ({ ticketId: item.ticket.id, role: 'follow' })),
+          ...plan.revive.map(item => ({ ticketId: item.ticket.id, role: 'revive' as const })),
+          ...plan.follow.map(item => ({ ticketId: item.ticket.id, role: 'follow' as const })),
         ]
         if (fanout.length)
           await triggerRouting.recordFanout(id, fanout)

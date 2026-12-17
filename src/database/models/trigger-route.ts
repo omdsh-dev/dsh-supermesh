@@ -1,5 +1,5 @@
 import type { Kysely, Selectable } from 'kysely'
-import type { DB } from '@/database/types'
+import type { DB, TriggerFanoutRole } from '@/database/types'
 
 export interface TriggerHandback {
   ticketId: string
@@ -9,7 +9,7 @@ export interface TriggerHandback {
 
 export interface TriggerFanoutEntry {
   ticketId: string
-  role: string
+  role: TriggerFanoutRole
   createdAt: string
 }
 
@@ -26,7 +26,7 @@ export interface TriggerRouteState {
 
 export interface FanoutInput {
   ticketId: string
-  role?: string
+  role?: TriggerFanoutRole
 }
 
 export class TriggerRoute {
@@ -76,7 +76,7 @@ export class TriggerRoute {
       if (existing)
         return (await this.load(trx, triggerId))!
       await this.ensureRoute(trx, triggerId, at)
-      const unique = new Map<string, string>()
+      const unique = new Map<string, TriggerFanoutRole>()
       for (const entry of entries) {
         if (!unique.has(entry.ticketId))
           unique.set(entry.ticketId, entry.role ?? 'follow')
@@ -122,7 +122,7 @@ export class TriggerRoute {
     return this.db.isTransaction ? work(this.db) : this.db.transaction().execute(work)
   }
 
-  async reattach(triggerId: string, ticketId: string, role: string, at: string): Promise<TriggerRouteState> {
+  async reattach(triggerId: string, ticketId: string, role: TriggerFanoutRole, at: string): Promise<TriggerRouteState> {
     const work = async (trx: Kysely<DB>): Promise<TriggerRouteState> => {
       await this.ensureRoute(trx, triggerId, at)
       await trx

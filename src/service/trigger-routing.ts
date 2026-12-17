@@ -198,7 +198,7 @@ export const triggerRouting = defineService({
     const trigger = await db.trigger.findById(triggerId)
     if (!trigger)
       return undefined
-    const normalized = entries.map(entry => typeof entry === 'string' ? { ticketId: entry, role: 'follow' } : entry)
+    const normalized = entries.map((entry): FanoutInput => typeof entry === 'string' ? { ticketId: entry, role: 'follow' } : entry)
     return db.triggerRoute.ensureFanout(trigger.id, normalized, new Date().toISOString())
   },
   async deliver(triggerId: string, entries: TriggerDeliveryEntry[], evaluationReason?: string, at = new Date().toISOString()): Promise<{ created: number }> {
