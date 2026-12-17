@@ -4,6 +4,7 @@ import { db } from '@/database'
 import { authorization, authorizationDenialMessage } from '@/service/authorization'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
+import { worker } from '@/service/worker'
 
 export const dispatch_ticket = defineTool({
   name: 'dispatch_ticket',
@@ -36,7 +37,7 @@ export const dispatch_ticket = defineTool({
     if (!decision.allowed)
       throw new Error(authorizationDenialMessage(ticket.id, decision.reason))
     const refs = await references.load(identity)
-    const row = await db.inbox.enqueue({ type: 'manager', projectId: ticket.projectId, supervisorId: identity.supervisorId ?? null, origin: identity.role, kind: 'ticket', ticketId: ticket.id, message: args.message ?? ticket.title })
+    const row = await worker.notifyDispatch(ticket.id, { origin: identity.role, supervisorId: identity.supervisorId ?? null, message: args.message })
     return shortJson(refs, row, 'i')
   },
 })

@@ -8,23 +8,27 @@ import { PROJECT_CHECKOUT } from '@/utils/branch'
 
 const missingWorkingDirectory = 'cannot get property "workingDirectory" without inject'
 
-function idleExecutions(db: Kysely<DB>) {
+function endedExecutions(db: Kysely<DB>) {
   return db.selectFrom('worker')
     .innerJoin('ticket', 'ticket.id', 'worker.ticketId')
     .innerJoin('project', 'project.id', 'ticket.projectId')
     .selectAll('worker')
-    .where('ticket.status', '=', 'idle')
     .where('ticket.endedAt', 'is', null)
     .where('ticket.paused', '=', 0)
     .where(eb => eb.or([eb('ticket.prState', 'is', null), eb('ticket.prState', 'not in', ['merged', 'closed'])]))
     .where('project.enabled', '=', 1)
     .where('worker.status', '=', 'ended')
     .whereRef('worker.startedAt', '<=', 'worker.endedAt')
-    .where(eb => eb.or([eb('worker.reportState', 'is', null), eb('worker.reportState', '=', 'progress')]))
     .where('worker.id', '=', eb => eb.selectFrom('worker as latest').select('latest.id').whereRef('latest.ticketId', '=', 'ticket.id').orderBy('latest.createdAt', 'desc').orderBy('latest.id', 'desc').limit(1))
     .where(eb => eb.not(eb.exists(eb.selectFrom('worker as active').select('active.id')
       .where('active.status', '!=', 'ended')
       .where(inner => inner.or([inner('active.ticketId', '=', inner.ref('ticket.id')), inner('active.worktree', '=', inner.ref('worker.worktree'))])))))
+}
+
+function idleExecutions(db: Kysely<DB>) {
+  return endedExecutions(db)
+    .where('ticket.status', '=', 'idle')
+    .where(eb => eb.or([eb('worker.reportState', 'is', null), eb('worker.reportState', '=', 'progress')]))
 }
 
 // 旧版恢复异常会同时写 idle、failed 和同一时间戳；派工失败则写 queued。
@@ -36,13 +40,13 @@ function failedRestores(db: Kysely<DB>) {
     .where('worker.worktree', 'is not', null)
     .where('worker.branch', '!=', PROJECT_CHECKOUT)
     .where(eb => eb.not(eb.exists(eb.selectFrom('inbox').select('inbox.id')
-      .whereRef('inbox.workerId', '=', 'worker.id').where('inbox.kind', '=', 'ask').where('inbox.status', 'in', ['pending', 'stalled']))))
+      .whereRef('inbox.workerId', '=', 'worker.id').where('inbox.kind', '=', 'ask').where('inbox.status', '=', 'pending'))))
 }
 
 function directExecution(db: Kysely<DB>, id: string) {
-  return idleExecutions(db)
+  return endedExecutions(db)
     .where('worker.id', '=', id)
-    .where('worker.endedReason', '=', 'completed')
+    .where('ticket.status', 'in', ['idle', 'review'])
     .where('ticket.prepareError', 'is', null)
     .where(eb => eb.not(eb.exists(eb.selectFrom('ticket_link').innerJoin('ticket as upstream', 'upstream.id', 'ticket_link.relatedId')
       .select('upstream.id').whereRef('ticket_link.ticketId', '=', 'ticket.id').where('ticket_link.kind', '=', 'depends')
@@ -154,11 +158,8 @@ export class Worker extends Model<DB, 'worker'> {
         .where('id', '=', id)
         .where('status', '=', 'ended')
         .execute()
-      if (ticket && !['done', 'completed', 'cancelled'].includes(ticket.status)) {
+      if (ticket && !['done', 'completed', 'cancelled'].includes(ticket.status))
         await new Ticket(trx).start(ticket.id, at, at)
-        if (ticket.prepareError === missingWorkingDirectory && ticket.updatedAt === worker.endedAt && worker.endedReason === 'failed')
-          await new Ticket(trx).setPrepareError(ticket.id, null, at)
-      }
       return true
     })
   }

@@ -176,23 +176,59 @@ describe('inbox ownership and ask lifecycle', () => {
   })
 })
 
-describe('reply dedupe across roles', () => {
-  it('escalated questions leave the trigger open while a posted result still occupies it', async () => {
-    await models.trigger.ingest({ id: 'trigger-1', channelId: 'github', threadId: 'thread-1', kind: 'comment', actorName: 'hairyf', text: '修一下', url: 'https://github.com/org/p1/issues/1#issuecomment-1', at: now })
-    await models.inbox.enqueueAsk({ type: 'user', origin: 'orchestrator', kind: 'ask', triggerId: 'trigger-1', threadId: 'thread-1', message: '要合并吗？' })
-    expect(await models.inbox.repliedByOther('thread-1', 'trigger-1', 'manager')).toBe(false)
-    await models.inbox.enqueue({ type: 'user', origin: 'manager', kind: 'notice', triggerId: 'trigger-1', threadId: 'thread-1', message: '已提交 PR' })
-    expect(await models.inbox.repliedByOther('thread-1', 'trigger-1', 'orchestrator')).toBe(true)
-    expect(await models.inbox.repliedByOther('thread-1', 'trigger-1', 'manager')).toBe(false)
+describe('reply purposes and dedupe', () => {
+  it('ack and result reserve separate slots while same-purpose retries keep the first message', async () => {
+    await models.trigger.ingest({ id: 'trigger-1', channelId: 'github', threadId: 'thread-1', kind: 'comment', actorName: 'hairyf', human: 1, text: '修一下', url: 'https://github.com/org/p1/issues/1#issuecomment-1', at: now })
+    const ack = await models.inbox.enqueue({ id: 'reply:ack:trigger-1', type: 'user', origin: 'orchestrator', kind: 'notice', triggerId: 'trigger-1', threadId: 'thread-1', message: '收到', replyPurpose: 'ack', dedupeKey: 'ack:trigger-1' })
+    const result = await models.inbox.enqueue({ id: 'reply:result:trigger-1', type: 'user', origin: 'manager', kind: 'notice', triggerId: 'trigger-1', threadId: 'thread-1', message: '已提交 PR', replyPurpose: 'result', dedupeKey: 'result:trigger-1' })
+    expect(result.id).not.toBe(ack.id)
+    const duplicate = await models.inbox.enqueue({ id: 'reply:ack:trigger-1', type: 'user', origin: 'manager', kind: 'notice', triggerId: 'trigger-1', threadId: 'thread-1', message: '后到的确认', replyPurpose: 'ack', dedupeKey: 'ack:trigger-1' })
+    expect(duplicate).toMatchObject({ id: ack.id, origin: 'orchestrator', message: '收到', replyPurpose: 'ack' })
+    await expect(models.inbox.enqueue({ id: 'reply:ack:other', type: 'user', origin: 'manager', kind: 'notice', triggerId: 'trigger-1', threadId: 'thread-1', message: '重复', replyPurpose: 'ack', dedupeKey: 'ack:trigger-1:other' })).rejects.toThrow()
+    await expect(models.inbox.enqueue({ id: 'reply:result:other', type: 'user', origin: 'orchestrator', kind: 'notice', triggerId: 'trigger-1', threadId: 'thread-1', message: '重复', replyPurpose: 'result', dedupeKey: 'result:trigger-1:other' })).rejects.toThrow()
   })
 
-  it('a reply that never reached the channel releases the trigger to another role', async () => {
-    await models.trigger.ingest({ id: 'trigger-1', channelId: 'github', threadId: 'thread-1', kind: 'comment', actorName: 'hairyf', text: '修一下', url: 'https://github.com/org/p1/issues/1#issuecomment-1', at: now })
-    const failed = await models.inbox.enqueue({ type: 'user', origin: 'manager', kind: 'notice', triggerId: 'trigger-1', threadId: 'thread-1', message: '已提交 PR' })
+  it('ask_user questions leave replyPurpose empty and dedupe only pending rows', async () => {
+    await models.trigger.ingest({ id: 'trigger-1', channelId: 'github', threadId: 'thread-1', kind: 'comment', actorName: 'hairyf', human: 1, text: '修一下', url: 'https://github.com/org/p1/issues/1#issuecomment-1', at: now })
+    const value = { type: 'user' as const, origin: 'orchestrator' as const, kind: 'ask' as const, triggerId: 'trigger-1', threadId: 'thread-1', message: '要合并吗？', dedupeKey: 'ask:q1' }
+    const first = await models.inbox.enqueueAsk(value)
+    expect(first).toMatchObject({ status: 'pending', kind: 'ask', replyPurpose: null, dedupeKey: 'ask:q1' })
+    expect((await models.inbox.enqueueAsk(value)).id).toBe(first.id)
+    await expect(models.inbox.enqueue({ ...value, id: 'ask-2' })).rejects.toThrow()
+    expect(await models.inbox.answerByUser(first.id, '是', now)).toMatchObject({ status: 'done', answer: '是' })
+    const next = await models.inbox.enqueueAsk(value)
+    expect(next.id).not.toBe(first.id)
+    expect(next).toMatchObject({ status: 'pending', kind: 'ask', replyPurpose: null, dedupeKey: 'ask:q1' })
+    await connection.insertInto('inbox').values({ id: 'legacy-attention', seq: 9999, type: 'main', origin: 'main', kind: 'ask', status: 'pending', replyPurpose: 'attention' as never, message: '历史 attention 问题', createdAt: now }).execute()
+    expect((await models.inbox.findById('legacy-attention'))?.replyPurpose).toBe('attention')
+  })
+
+  it('a stalled reply keeps its purpose slot and a retry returns the existing row', async () => {
+    await models.trigger.ingest({ id: 'trigger-1', channelId: 'github', threadId: 'thread-1', kind: 'comment', actorName: 'hairyf', human: 1, text: '修一下', url: 'https://github.com/org/p1/issues/1#issuecomment-1', at: now })
+    const failed = await models.inbox.enqueue({ id: 'reply:result:trigger-1', type: 'user', origin: 'manager', kind: 'notice', triggerId: 'trigger-1', threadId: 'thread-1', message: '已提交 PR', replyPurpose: 'result', dedupeKey: 'result:trigger-1' })
     await models.inbox.markStalled(failed.id, 'transport_unknown')
-    expect(await models.inbox.repliedByOther('thread-1', 'trigger-1', 'orchestrator')).toBe(false)
-    const retried = await models.inbox.enqueue({ type: 'user', origin: 'orchestrator', kind: 'notice', triggerId: 'trigger-1', threadId: 'thread-1', message: '已提交 PR，补发一次' })
-    expect(retried).toMatchObject({ status: 'pending', origin: 'orchestrator' })
+    const retried = await models.inbox.enqueue({ id: 'reply:result:trigger-1', type: 'user', origin: 'orchestrator', kind: 'notice', triggerId: 'trigger-1', threadId: 'thread-1', message: '补发一次', replyPurpose: 'result', dedupeKey: 'result:trigger-1' })
+    expect(retried).toMatchObject({ id: failed.id, origin: 'manager', status: 'pending', deliveryState: 'failed', nextRetryAt: null, deliveryError: 'transport_unknown', message: '已提交 PR' })
+    await expect(models.inbox.enqueue({ id: 'reply:result:other', type: 'user', origin: 'orchestrator', kind: 'notice', triggerId: 'trigger-1', threadId: 'thread-1', message: '再发一条', replyPurpose: 'result', dedupeKey: 'result:trigger-1:other' })).rejects.toThrow()
+  })
+
+  it('enqueueReply reuses an existing purpose row even when it was seeded with another id', async () => {
+    await models.trigger.ingest({ id: 'trigger-1', channelId: 'github', threadId: 'thread-1', kind: 'comment', actorName: 'hairyf', human: 1, text: '修一下', url: 'https://github.com/org/p1/issues/1#issuecomment-1', at: now })
+    const seeded = await models.inbox.enqueue({ id: 'seeded-ack', type: 'user', origin: 'orchestrator', kind: 'notice', triggerId: 'trigger-1', threadId: 'thread-1', message: '先到', replyPurpose: 'ack', dedupeKey: 'ack:trigger-1' })
+    const reused = await models.inbox.enqueueReply({ id: 'reply:ack:trigger-1', type: 'user', origin: 'manager', kind: 'notice', triggerId: 'trigger-1', threadId: 'thread-1', message: '后到', replyPurpose: 'ack', dedupeKey: 'ack:trigger-1' })
+    expect(reused).toMatchObject({ id: seeded.id, origin: 'orchestrator', message: '先到', status: 'pending' })
+  })
+
+  it('enqueueReply settles concurrent same-purpose reservations on one row', async () => {
+    await models.trigger.ingest({ id: 'trigger-1', channelId: 'github', threadId: 'thread-1', kind: 'comment', actorName: 'hairyf', human: 1, text: '修一下', url: 'https://github.com/org/p1/issues/1#issuecomment-1', at: now })
+    const base = { type: 'user' as const, origin: 'orchestrator' as const, kind: 'notice' as const, triggerId: 'trigger-1', threadId: 'thread-1', replyPurpose: 'ack' as const, dedupeKey: 'ack:trigger-1' }
+    const [first, second] = await Promise.all([
+      models.inbox.enqueueReply({ ...base, id: 'reply:ack:trigger-1:a', message: '先到' }),
+      models.inbox.enqueueReply({ ...base, id: 'reply:ack:trigger-1:b', origin: 'manager', message: '后到' }),
+    ])
+    expect(second.id).toBe(first.id)
+    expect(first.message).toBe('先到')
+    expect((await models.inbox.listRecent(100)).filter(row => row.triggerId === 'trigger-1' && row.replyPurpose === 'ack')).toHaveLength(1)
   })
 })
 

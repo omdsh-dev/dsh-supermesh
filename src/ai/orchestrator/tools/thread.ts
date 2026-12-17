@@ -215,7 +215,7 @@ export const delegate_manager = defineTool({
     },
     triggerId: {
       type: 'string',
-      description: '引起本次路由的触发 id，便于项目编排读取原触发并在需要时通过 reply_channel 回复。',
+      description: '引起本次路由的触发 id，便于项目编排读取原触发并在需要时通过 send_channel 回复。',
     },
   },
   output: {

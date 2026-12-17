@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { getApiSupermeshTrigger } from '@/client/apis'
+import { getApiSupermeshTrigger, getApiSupermeshTriggerDisposition } from '@/client/apis'
 import { ActivityIcon } from '@/client/components/icons'
 import { keys } from '@/client/config/query-keys'
 import { useTranslation } from '@/client/hooks/use-translation'
@@ -9,10 +9,30 @@ import { SummaryCard } from '@/client/pages/overview/components/summary-card'
 
 export function ActivityCard({ onMore }: { onMore: () => void }): ReactNode {
   const { t } = useTranslation()
-  const { data: triggers, isLoading, error } = useQuery({ queryKey: keys.trigger, queryFn: () => getApiSupermeshTrigger(), refetchInterval: 30_000 })
+  const triggerQuery = useQuery({ queryKey: keys.trigger, queryFn: () => getApiSupermeshTrigger(), refetchInterval: 30_000 })
+  const traceQuery = useQuery({ queryKey: keys.triggerDisposition, queryFn: () => getApiSupermeshTriggerDisposition(), refetchInterval: 30_000 })
+  const { data: triggers } = triggerQuery
+  const isLoading = triggerQuery.isLoading || traceQuery.isLoading
+  const error = triggerQuery.error ?? traceQuery.error
   const now = Date.now()
   const recent = (triggers ?? []).filter(trigger => Date.parse(trigger.at) >= now - 86400000 && Date.parse(trigger.at) <= now)
-  const metrics = { received: recent.length, filtered: recent.filter(trigger => !trigger.mentioned).length, rate: recent.filter(trigger => Date.parse(trigger.at) >= now - 3600000).length }
+  const traceById = new Map((traceQuery.data ?? []).map(trace => [trace.triggerId, trace]))
+  const filteredReasons = new Map<string, { reason: string, count: number }>()
+  let filtered = 0
+  for (const trigger of recent) {
+    const admission = traceById.get(trigger.id)?.dispositions.filter(item => item.stage === 'admission').at(-1)
+    if (!admission || admission.outcome === 'admitted')
+      continue
+    filtered++
+    const key = `${admission.outcome}\u0000${admission.reason}`
+    const current = filteredReasons.get(key)
+    if (current)
+      current.count++
+    else
+      filteredReasons.set(key, { reason: admission.reason, count: 1 })
+  }
+  const topReasons = [...filteredReasons.values()].sort((left, right) => right.count - left.count || left.reason.localeCompare(right.reason)).slice(0, 2)
+  const metrics = { received: recent.length, filtered, rate: recent.filter(trigger => Date.parse(trigger.at) >= now - 3600000).length }
   return (
     <SummaryCard
       title={t('overviewReceived')}
@@ -41,6 +61,16 @@ export function ActivityCard({ onMore }: { onMore: () => void }): ReactNode {
                     <dt>{t('overviewFiltered')}</dt>
                     <dd className="tabular-nums">{`${metrics.filtered} ${t('overviewItems')}`}</dd>
                   </div>
+                  {topReasons.length > 0 && (
+                    <div className="flex flex-col gap-0.5 pt-0.5">
+                      {topReasons.map(item => (
+                        <div key={item.reason} className="flex gap-2">
+                          <dt className="min-w-0 flex-1 text-[11px] leading-4 [overflow-wrap:anywhere]">{item.reason}</dt>
+                          <dd className="shrink-0 tabular-nums text-[11px] leading-4">{`${item.count} ${t('overviewItems')}`}</dd>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </dl>
               </>
             )}

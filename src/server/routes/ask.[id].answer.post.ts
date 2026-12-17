@@ -1,6 +1,7 @@
 import { defineHandler, getRouterParam, HTTPError, readBody } from 'h3'
 import { decideTicketApproval, lookupTicketApproval, parseApprovalTextReply } from '@/channel/chat'
 import { db } from '@/database'
+import { isOpenAsk } from '@/database/inbox-roles'
 import { inbox } from '@/service/inbox'
 
 interface AnswerBody {
@@ -34,7 +35,7 @@ export default defineHandler(async (event) => {
     throw new HTTPError({ status: 403, message: 'scope_denied' })
   if (!['worker', 'manager', 'supervisor', 'orchestrator'].includes(current.origin))
     throw new HTTPError({ status: 409, message: 'unsupported_reply_target' })
-  if (current.status !== 'pending')
+  if (!isOpenAsk(current))
     throw new HTTPError({ status: 409, message: 'already_answered' })
 
   const approval = await lookupTicketApproval(id)
