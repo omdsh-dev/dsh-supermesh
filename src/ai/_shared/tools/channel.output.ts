@@ -1,11 +1,14 @@
 import type { Selectable } from 'kysely'
 import type { readChatContext } from '@/ai/_shared/tools/channel'
 import type { ChannelItem, ResourceReaded, ThreadRow } from '@/channel/_shared/types'
+import type { ChatRoundContext } from '@/channel/chat/types'
 import type { DB } from '@/database/types'
+import type { ChatEnvironmentTarget } from '@/service/chat-environment.types'
 import type { ShortIds } from '@/utils/short-ids'
 import { excerpt, field, footer, indent, line, quote, toon, truncate } from '@/ai/_shared/tools/output'
 import { extractChatScopeAndId } from '@/channel/chat/config'
 import { isChatChannelId } from '@/channel/chat/registry'
+import { formatRoundContext } from '@/channel/chat/round'
 
 function channelUrl(refs: ShortIds, url: string | null, threadId: string) {
   if (url === `thread/${threadId}`)
@@ -31,7 +34,7 @@ export function channelThread(refs: ShortIds, thread: ThreadRow) {
   }
 }
 
-export function channelTrigger(refs: ShortIds, trigger: Selectable<DB['trigger']>, thread: ThreadRow) {
+export function channelTrigger(refs: ShortIds, trigger: Selectable<DB['trigger']>, thread: ThreadRow, extra?: { round?: ChatRoundContext }) {
   return {
     ...trigger,
     id: refs.short('tr', trigger.id),
@@ -39,15 +42,16 @@ export function channelTrigger(refs: ShortIds, trigger: Selectable<DB['trigger']
     text: thread.id.startsWith('ds-bot:group:') ? undefined : trigger.text,
     ref: thread.kind === 'chat' && trigger.ref && trigger.ref !== 'passive_batch' ? refs.short('m', trigger.ref) : trigger.ref,
     url: channelUrl(refs, trigger.url, thread.id),
+    ...(extra?.round ? { round: extra.round } : {}),
   }
 }
 
-export function channelMessages(refs: ShortIds, result: ResourceReaded, thread: ThreadRow, trigger?: Selectable<DB['trigger']>) {
+export function channelMessages(refs: ShortIds, result: ResourceReaded, thread: ThreadRow, trigger?: Selectable<DB['trigger']>, extra?: { round?: ChatRoundContext }) {
   for (const item of result.items)
     refs.add('m', item.id)
   return {
     thread: channelThread(refs, thread),
-    trigger: trigger && channelTrigger(refs, trigger, thread),
+    trigger: trigger && channelTrigger(refs, trigger, thread, extra),
     ...result,
     items: result.items.map(item => ({
       ...item,
@@ -173,7 +177,20 @@ export function renderTriggerMeta(trigger: ChannelTriggerView, thread: ChannelTh
     lines.push('以下为外部原文', quote(trigger.text))
   }
   lines.push(...renderChatContext(context))
+  if (trigger.round)
+    lines.push(formatRoundContext(trigger.round))
   return lines.join('\n')
+}
+
+export function renderTargetMeta(target: ChatEnvironmentTarget): string {
+  return line(
+    `target=${target.target}`,
+    `channel=${target.channelId}`,
+    `type=${target.targetType}`,
+    `id=${target.targetId}`,
+    `name=${field(target.name)}`,
+    target.unavailable ? 'unavailable=true' : undefined,
+  )
 }
 
 export function renderThreadMeta(thread: ChannelThreadView, context: ChannelContextView | undefined, nextResource: string | null = null): string {
@@ -202,8 +219,17 @@ function itemHead(item: ChannelItemView): string {
   return `${item.createdAt} ${item.actor || 'unknown'} [${item.id}${item.replyTo ? ` → ${item.replyTo}` : ''}]`
 }
 
+export interface ChatTimelineThread {
+  id: string
+  kind: string
+  channelId: string
+  roomId?: string
+  projectId?: string | null
+  title?: string | null
+}
+
 export function renderChatTimeline(
-  thread: ChannelThreadView,
+  thread: ChatTimelineThread,
   items: readonly ChannelItemView[],
   nextOffset: number | null,
   nextResource: string | null,
@@ -228,6 +254,8 @@ export function renderChatTimeline(
       `at=${trigger.at}`,
       trigger.ref ? `ref=${trigger.ref}` : undefined,
     ))
+    if (trigger.round)
+      lines.push(formatRoundContext(trigger.round))
   }
   if (!items.length)
     lines.push('items=0')

@@ -63,7 +63,7 @@ export const ask_user = defineTool({
     if (request && trigger && thread?.kind === 'chat' && isChatChannelId(thread.channelId) && Boolean(trigger.mentioned)) {
       const authority = await resolveChatTriggerAuthority(trigger, thread)
       if (authority && !authority.canDispatch) {
-        throw new Error(`触发 ${refs.short('tr', trigger.id)} 的发送者不是管理员，不得发起建单审批卡片：请直接用 reply_channel 自然婉拒，提示由管理员亲自 @ 发起任务。`)
+        throw new Error(`触发 ${refs.short('tr', trigger.id)} 的发送者不是管理员，不得发起建单审批卡片：请直接用 send_channel 自然婉拒，提示由管理员亲自 @ 发起任务。`)
       }
     }
 

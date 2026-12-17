@@ -13,6 +13,7 @@ import { registerDsBot } from '@/channel/ds-bot/driver'
 import { attachAgentSkills, handleAgentCreated } from '@/events/agent-created'
 import { handleSessionEvent } from '@/events/session-event'
 import { server } from '@/server'
+import { chatEnvironment } from '@/service/chat-environment'
 import { runtime } from '@/service/runtime'
 import { session } from '@/service/session'
 import { skill } from '@/service/skill'
@@ -45,4 +46,9 @@ export async function apply(ctx: Context): Promise<void> {
       await attachAgentSkills(ctx, agent, identity.role)
   }
   await ctx.effect(() => runtime.start(), 'supermesh:runtime')
+  for (const agent of existing) {
+    const identity = await session.resolve(agent.id)
+    if (identity && ctx.agents.get(agent.id) === agent)
+      await chatEnvironment.attach(agent, identity)
+  }
 }

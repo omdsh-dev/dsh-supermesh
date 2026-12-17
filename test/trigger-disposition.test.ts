@@ -113,9 +113,9 @@ async function ingest(thread: ThreadRow, row: ReturnType<typeof comment>, kind: 
 
 describe('触发去向关系表迁移', () => {
   it('把旧 routing 与 last_drop 拆入关系表并清理 KV 键', async () => {
-    const names = Object.keys(migrations).sort()
+    const targetMigration = '20261217032410_trigger_disposition_trace'
     const native = new DatabaseSync(':memory:')
-    for (const name of names.slice(0, -1))
+    for (const name of Object.keys(migrations).sort().filter(name => name < targetMigration))
       native.exec(migrations[name]!)
     const threadId = 'github:owner/legacy:1'
     const ticketId = 'T-198'
@@ -139,7 +139,7 @@ describe('触发去向关系表迁移', () => {
     native.prepare('INSERT INTO source_state (channelId, name, value, updatedAt) VALUES (?, ?, ?, ?)').run('github', 'admission:last_drop', drop, dropAt)
     native.prepare('INSERT INTO source_state (channelId, name, value, updatedAt) VALUES (?, ?, ?, ?)').run('qq', 'admission:last_drop', chatDrop, dropAt)
 
-    native.exec(migrations[names.at(-1)!]!)
+    native.exec(migrations[targetMigration]!)
     const connection = new Kysely<DB>({ dialect: new NodeSqliteDialect({ database: native }) })
     try {
       const route = await new TriggerRoute(connection).find(triggerId)
