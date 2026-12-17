@@ -1704,7 +1704,12 @@ const cases = {
       const result = outcome.results[0].result
       if (result.isError)
         throw new Error(result.error.message)
-      return JSON.parse(result.value)
+      return result.value
+    }
+    function receiptId(text) {
+      const id = text.match(/· (i:[^\s·]+)$/)?.[1]
+      assert.ok(id, `派工回执必须带收件箱短 ID：${text}`)
+      return id
     }
     const createTicket = async (id, extra = {}) => db.ticket.create({ id, projectId: p.id, channelId: 'github', title: id, description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null, ...extra })
 
@@ -1716,8 +1721,8 @@ const cases = {
 
     const dispatchedId = 'dispatch-notice-dispatched'
     await createTicket(dispatchedId, { title: '建票后立即派票' })
-    const dispatched = await call(orchestrator, 'dispatch_ticket', { ticketId: dispatchedId })
-    assert.equal((await references.load()).resolve('i', dispatched.id), `supermesh:dispatch:${dispatchedId}`)
+    const dispatched = receiptId(await call(orchestrator, 'dispatch_ticket', { ticketId: dispatchedId }))
+    assert.equal((await references.load()).resolve('i', dispatched), `supermesh:dispatch:${dispatchedId}`)
     await workers.reconcile()
     await workers.reconcile()
     let mails = (await db.inbox.listByTicket(dispatchedId)).filter(row => row.kind === 'ticket')
@@ -1750,11 +1755,11 @@ const cases = {
     assert.match(mails[0].message, /可以派工/)
     assert.equal((await db.worker.listByTicket(missedId)).length, 0, '内部调度不得自己排队建 Worker')
     assert.equal((await db.ticket.findById(missedId)).status, 'queued', '通知不等于派工，票还留在 queued')
-    const lateDispatch = await call(orchestrator, 'dispatch_ticket', { ticketId: missedId })
+    const lateDispatch = receiptId(await call(orchestrator, 'dispatch_ticket', { ticketId: missedId }))
     await workers.reconcile()
     mails = await db.inbox.listByTicket(missedId)
     assert.equal(mails.length, 1, '提醒先到随后正式派票必须合并为一条有效通知')
-    assert.equal((await references.load()).resolve('i', lateDispatch.id), mails[0].id)
+    assert.equal((await references.load()).resolve('i', lateDispatch), mails[0].id)
     assert.equal(mails[0].origin, 'orchestrator')
     assert.equal(mails[0].title, '遗漏派工的票')
     assert.equal(mails[0].message, '遗漏派工的票')
@@ -1787,10 +1792,10 @@ const cases = {
     const supervisorSessionId = await session.create('supervisor', { supervisorId, title: '协调派票' })
     await db.supervisorTicket.link(supervisorId, supervisorTicketId, now)
     const supervisorAgent = await session.activate(supervisorSessionId)
-    const supervisorDispatch = await call(supervisorAgent, 'dispatch_ticket', { ticketId: supervisorTicketId })
+    const supervisorDispatch = receiptId(await call(supervisorAgent, 'dispatch_ticket', { ticketId: supervisorTicketId }))
     mails = (await db.inbox.listByTicket(supervisorTicketId)).filter(row => row.kind === 'ticket')
     assert.equal(mails.length, 1, 'Supervisor 派票只产生一条有效通知')
-    assert.equal((await references.load()).resolve('i', supervisorDispatch.id), mails[0].id)
+    assert.equal((await references.load()).resolve('i', supervisorDispatch), mails[0].id)
     assert.equal(mails[0].origin, 'supervisor')
     assert.equal(mails[0].supervisorId, supervisorId)
     assert.equal(mails[0].title, 'Supervisor 派票')
