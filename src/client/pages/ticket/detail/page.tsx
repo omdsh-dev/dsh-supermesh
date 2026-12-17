@@ -11,6 +11,7 @@ import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { Arrivals } from '@/client/pages/ticket/detail/components/arrivals'
+import { Contexts } from '@/client/pages/ticket/detail/components/contexts'
 import { Issues } from '@/client/pages/ticket/detail/components/issues'
 import { Metric } from '@/client/pages/ticket/detail/components/metric'
 import { PrStatus } from '@/client/pages/ticket/detail/components/pr-status'
@@ -144,6 +145,7 @@ export function TicketDetail(): ReactNode {
           <div className="grid min-w-0 gap-4 @min-[740px]:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
             <div className="flex min-w-0 flex-col gap-4">
               <Issues issues={detail.topics.filter(topic => topic.kind === 'issue')} />
+              <Contexts contexts={detail.contexts} />
               <Section title={t('ticketDependencies')}><Relations links={detail.dependencies.filter(link => link.kind === 'depends')} ticketId={task.id} empty={t('ticketDependenciesEmpty')} clear /></Section>
               <Section title={t('ticketRelatedTasks')}><Relations links={detail.dependencies.filter(link => link.kind === 'relates')} ticketId={task.id} empty={t('ticketRelatedTasksEmpty')} /></Section>
             </div>

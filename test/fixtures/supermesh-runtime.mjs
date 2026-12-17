@@ -451,6 +451,116 @@ const cases = {
     assert.equal(refs.resolve('i', reply.id), sent.id)
     assert.throws(() => refs.resolve('th', 'th:f8e4cb49'), /歧义/)
   },
+  async threadContext() {
+    const { setting } = await import('@/service/setting.ts')
+    await setting.save({ administrators: ['alice'], inferred: 'observe', inboxPush: false })
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    await db.insertInto('channel').values({ id: 'ds-bot', name: 'DS Bot', enabled: 1, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    const p = await project('context-project')
+    const orchestrator = await session.activate(await session.create('orchestrator', {}))
+    const manager = await session.activate(await session.create('manager', { projectId: p.id }))
+    let sequence = 0
+    async function call(agent, name, args, denied) {
+      const outcome = await runtime.ctx.tools.execute({
+        calls: [{ type: 'tool-call', id: `context-${++sequence}`, name, arguments: JSON.stringify(args) }],
+        signal: AbortSignal.timeout(15000),
+        agent,
+      })
+      const result = outcome.results[0].result
+      if (denied) {
+        assert.equal(result.isError, true, name)
+        assert.match(result.error.message, denied)
+        return
+      }
+      const text = result.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
+      assert.equal(result.isError, false, text)
+      return JSON.parse(result.value ?? text)
+    }
+    const repo = 'org/context'
+    const threadIds = {
+      source: `github:${repo}:1`,
+      pr: `github:${repo}:2`,
+      issue: `github:${repo}:3`,
+      chat: 'ds-bot:group:ctx-runtime',
+      private: 'ds-bot:dm:ctx-runtime',
+    }
+    const threads = [
+      { id: threadIds.source, channelId: 'github', projectId: p.id, refId: `${repo}:1`, kind: 'issue', title: '来源 Issue', url: `https://github.com/${repo}/issues/1` },
+      { id: threadIds.pr, channelId: 'github', projectId: p.id, refId: `${repo}:2`, kind: 'pull', title: '关联 PR', url: `https://github.com/${repo}/pull/2` },
+      { id: threadIds.issue, channelId: 'github', projectId: p.id, refId: `${repo}:3`, kind: 'issue', title: '关联 Issue', url: `https://github.com/${repo}/issues/3` },
+      { id: threadIds.chat, channelId: 'ds-bot', projectId: p.id, refId: 'group:ctx-runtime', kind: 'chat', title: '关联群聊', url: `thread/${threadIds.chat}` },
+      { id: threadIds.private, channelId: 'ds-bot', projectId: p.id, refId: 'dm:ctx-runtime', kind: 'chat', title: '关联私聊', url: `thread/${threadIds.private}` },
+    ]
+    for (const thread of threads)
+      await db.thread.record({ ...thread, createdAt: now, updatedAt: now, triage: 'claimed', triagedAt: now })
+    const ticket = await db.ticket.createWithThreads(p.id, '跨来源任务', [threadIds.source])
+    const triggerId = `${threadIds.source}:comment:1`
+    await db.trigger.ingest({ id: triggerId, channelId: 'github', threadId: threadIds.source, kind: 'comment', actorName: 'alice', human: 1, mentioned: 1, text: '请结合其他来源的线索处理', url: `https://github.com/${repo}/issues/1`, at: now, ref: null })
+    await db.inbox.enqueue({ id: 'context-mail', type: 'manager', projectId: p.id, ticketId: ticket.id, origin: 'channel', kind: 'trigger', title: '来源 Issue', message: '请结合其他来源的线索处理', triggerId, threadId: threadIds.source })
+
+    const beforeMailbox = (await call(manager, 'read_mailbox', {})).messages[0]
+    assert.equal(beforeMailbox.triggerId.startsWith('tr:'), true)
+    assert.equal(beforeMailbox.contexts, undefined)
+
+    const linkedTrigger = await call(orchestrator, 'link_context_thread', { triggerId, threadId: threadIds.pr })
+    assert.equal(linkedTrigger.linked, true)
+    assert.equal(linkedTrigger.relation, 'correlation')
+    const duplicateTrigger = await call(orchestrator, 'link_context_thread', { triggerId, threadId: threadIds.pr })
+    assert.equal(duplicateTrigger.linked, false)
+    assert.equal(duplicateTrigger.existing, true)
+    const linkedTicket = await call(orchestrator, 'link_context_thread', { ticketId: ticket.id, threadId: threadIds.issue })
+    assert.equal(linkedTicket.linked, true)
+    assert.equal(linkedTicket.relation, 'context')
+    await call(orchestrator, 'link_context_thread', { ticketId: ticket.id, threadId: threadIds.pr })
+    await call(orchestrator, 'link_context_thread', { ticketId: ticket.id, threadId: threadIds.chat })
+    await call(orchestrator, 'link_context_thread', { ticketId: ticket.id, threadId: threadIds.private })
+    const duplicateTicket = await call(orchestrator, 'link_context_thread', { ticketId: ticket.id, threadId: threadIds.pr })
+    assert.equal(duplicateTicket.linked, false)
+    assert.equal(duplicateTicket.existing, true)
+
+    const mailbox = (await call(manager, 'read_mailbox', { ids: [beforeMailbox.id] })).messages[0]
+    const mailboxContexts = mailbox.contexts ?? []
+    assert.equal(mailboxContexts.length, 4)
+    assert.deepEqual(new Set(mailboxContexts.map(context => context.thread.kind)), new Set(['issue', 'pull', 'chat']))
+    assert.equal(mailboxContexts.some(context => context.thread.id === beforeMailbox.threadId), false)
+    assert.equal(mailboxContexts.every(context => context.thread.id.startsWith('th:')), true)
+    assert.equal((await db.ticketThread.listByTicket(ticket.id)).map(link => link.threadId).join(','), threadIds.source)
+
+    const ticketRead = await call(manager, 'read_channel', { resource: `ticket/${ticket.id}` })
+    const sourceLink = ticketRead.items.find(item => item.resource?.startsWith('thread/'))
+    assert.equal(sourceLink.relation, 'source')
+    assert.equal(ticketRead.items.filter(item => item.relation === 'context').length, 4)
+    const meta = await call(manager, 'read_channel', { resource: mailbox.triggerId })
+    assert.equal(meta.items[0].threadId, beforeMailbox.threadId)
+    const triggerContexts = meta.items[0].contexts
+    assert.deepEqual(triggerContexts.map(item => [item.relation, item.thread.kind]), [['correlation', 'pull']])
+
+    const worker = await db.worker.queue(ticket.id, p.id)
+    const agent = await session.activate(await session.create('worker', { sessionId: worker.id, ticketId: ticket.id, projectId: p.id, directory: p.directory }))
+    const workerTicket = await call(agent, 'read_channel', { resource: `ticket/${ticket.id}` })
+    const contextResources = workerTicket.items.filter(item => item.relation === 'context').map(item => item.resource)
+    assert.equal(contextResources.length, 3)
+    const privateShort = mailboxContexts.find(context => context.thread.title === '关联私聊')?.thread.id
+    assert.equal(contextResources.includes(`thread/${privateShort}`), false)
+    await call(agent, 'read_channel', { resource: `thread/${threadIds.private}`, view: 'meta' }, /私聊/)
+    await call(agent, 'read_channel', { resource: `thread/${threadIds.pr}`, view: 'meta' })
+    await call(agent, 'link_context_thread', { ticketId: ticket.id, threadId: threadIds.pr }, /unknown tool|仅主编排或项目编排/)
+
+    const managerTicketRead = await call(manager, 'read_channel', { resource: `ticket/${ticket.id}` })
+    assert.equal(managerTicketRead.items.filter(item => item.relation === 'context').every(item => item.resource.startsWith('thread/th:')), true)
+    await call(manager, 'unlink_context_thread', { ticketId: ticket.id, threadId: threadIds.pr })
+    await call(orchestrator, 'unlink_context_thread', { triggerId, threadId: threadIds.pr })
+    const unlinked = await call(manager, 'read_channel', { resource: `ticket/${ticket.id}` })
+    assert.equal(unlinked.items.filter(item => item.relation === 'context').length, 3)
+    const afterMeta = await call(manager, 'read_channel', { resource: mailbox.triggerId })
+    assert.equal(afterMeta.items[0].contexts, undefined)
+    const duplicateUnlink = await call(manager, 'unlink_context_thread', { ticketId: ticket.id, threadId: threadIds.issue })
+    assert.equal(duplicateUnlink.unlinked, true)
+    const repeatedUnlink = await call(manager, 'unlink_context_thread', { ticketId: ticket.id, threadId: threadIds.issue })
+    assert.equal(repeatedUnlink.unlinked, false)
+    await call(orchestrator, 'unlink_context_thread', { triggerId, threadId: threadIds.source }, /不能解除触发来源话题/)
+    assert.equal((await db.ticketThread.listByTicket(ticket.id)).length, 1)
+  },
   async channelContext() {
     const orchestrator = await session.activate(await session.create('orchestrator', {}))
     const p = await project('mail-scope')

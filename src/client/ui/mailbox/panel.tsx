@@ -8,6 +8,8 @@ import { getApiSupermeshSessionIdMailbox, getApiSupermeshSessionRole } from '@/c
 import { keys } from '@/client/config/query-keys'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useTranslation } from '@/client/hooks/use-translation'
+import { formatTriggerThreadLabel, sourceHref, THREAD_KINDS } from '@/client/pages/trigger/model'
+import { sanitizeChatTitle } from '@/utils/display'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
   interface SessionReferenceSourceMap { supermeshMailbox: unknown }
@@ -100,9 +102,34 @@ export function Panel({ sessionId }: Pick<PropsRuntime<'conversation.input.dock'
         {!collapsed && (
           <ul id={listId} className="flex flex-col gap-2 m-0 p-0 list-none max-h-45 overflow-y-auto">
             {mailbox.messages.map(message => (
-              <li key={message.id} className="flex items-center gap-2.5 min-w-0 text-[13px] leading-5 text-(--dsw-alias-label-secondary)">
-                <span className="grid shrink-0 place-items-center size-4" role="img" aria-label={t(message.status === 'stalled' ? 'mailboxStalled' : 'mailboxPendingStatus')}><span aria-hidden="true" className="relative inline-block flex-none size-2.5 text-(--dsw-alias-state-success-primary) after:content-[''] after:absolute after:inset-[20%] after:rounded-full after:[corner-shape:round] after:bg-current" /></span>
-                <span className="min-w-0 overflow-hidden truncate" title={message.message}>{message.title ?? message.message}</span>
+              <li key={message.id} className="flex min-w-0 flex-col gap-1 text-[13px] leading-5 text-(--dsw-alias-label-secondary)">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="grid shrink-0 place-items-center size-4" role="img" aria-label={t(message.status === 'stalled' ? 'mailboxStalled' : 'mailboxPendingStatus')}><span aria-hidden="true" className="relative inline-block flex-none size-2.5 text-(--dsw-alias-state-success-primary) after:content-[''] after:absolute after:inset-[20%] after:rounded-full after:[corner-shape:round] after:bg-current" /></span>
+                  <span className="min-w-0 overflow-hidden truncate" title={message.message}>{message.title ?? message.message}</span>
+                </div>
+                {message.contexts?.length
+                  ? (
+                      <details className="group ml-6 min-w-0 text-xs">
+                        <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[11px] text-(--dsw-alias-label-tertiary) [&::-webkit-details-marker]:hidden">
+                          <span>{t('mailboxContexts', { count: message.contexts.length })}</span>
+                        </summary>
+                        <ul className="m-0 mt-1 flex list-none flex-col gap-1 p-0">
+                          {message.contexts.map((context) => {
+                            const label = formatTriggerThreadLabel({ id: context.thread.id, kind: context.thread.kind, ref: context.thread.refId, url: context.thread.url ?? undefined }, context.thread.channelId, t)
+                            const href = sourceHref(context.thread.channelId, context.thread.url ?? undefined)
+                            const title = sanitizeChatTitle(context.thread.title, label.text)
+                            return (
+                              <li key={context.thread.id} className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-5">
+                                <span className="shrink-0 text-(--dsw-alias-label-tertiary)">{t(THREAD_KINDS[context.thread.kind])}</span>
+                                <span className="min-w-0 truncate" title={context.thread.title || label.title}>{title}</span>
+                                {href && <a href={href} target="_blank" rel="noopener noreferrer" className="shrink-0 text-(--dsw-alias-state-business-primary) underline-offset-4 hover:underline focus-visible:underline">↗</a>}
+                              </li>
+                            )
+                          })}
+                        </ul>
+                      </details>
+                    )
+                  : null}
               </li>
             ))}
           </ul>

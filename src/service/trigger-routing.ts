@@ -1,6 +1,4 @@
-import type { Selectable } from 'kysely'
-import type { ThreadRow, TicketRow } from '@/channel/_shared/types'
-import type { DB } from '@/database/types'
+import type { ThreadRow, TicketRow, TriggerRow } from '@/channel/_shared/types'
 import type { TriggerTarget } from '@/service/courier.types'
 import { db } from '@/database'
 import { defineService } from '@/utils/service'
@@ -15,7 +13,7 @@ export function ticketTarget(ticket: Pick<TicketRow, 'id' | 'projectId'>): Trigg
   return { key: `${ticket.projectId}:ticket:${ticket.id}`, type: 'manager', projectId: ticket.projectId, ticketId: ticket.id }
 }
 
-async function ownersOf(trigger: Selectable<DB['trigger']>): Promise<string[]> {
+async function ownersOf(trigger: TriggerRow): Promise<string[]> {
   if (!trigger.human)
     return []
   const state = await db.triggerRoute.find(trigger.channelId, trigger.id)
@@ -33,7 +31,7 @@ async function ownersOf(trigger: Selectable<DB['trigger']>): Promise<string[]> {
   return owners
 }
 
-async function queueReassessment(trigger: Selectable<DB['trigger']>): Promise<boolean> {
+async function queueReassessment(trigger: TriggerRow): Promise<boolean> {
   const state = await db.triggerRoute.find(trigger.channelId, trigger.id)
   if (!state || state.requeued)
     return false

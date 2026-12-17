@@ -2,9 +2,15 @@ import type { GetApiSupermeshDeliveryResponse, GetApiSupermeshProjectResponse, G
 import type { DshSupermeshKey, T } from '@/client/locale'
 import type { OverviewChannelKind } from '@/client/types'
 import type { InboxTarget } from '@/database/inbox-roles'
-import type { InboxStatus, ThreadKind, ThreadTriage, TriggerKind } from '@/database/types'
+import type { InboxStatus, ThreadKind, ThreadTriage, TriggerKind, TriggerThreadRelation } from '@/database/types'
 import { CHANNELS, isChannelKind } from '@/client/config/channels'
 import { formatDeliveryError, middleEllipsis, parseThreadTarget } from '@/utils/display'
+
+export interface EventContextRecord {
+  relation: TriggerThreadRelation
+  createdAt: string
+  thread: { id: string, channel: string, kind: ThreadKind, ref: string, title: string, triage: ThreadTriage, project?: string, url?: string }
+}
 
 export interface EventRecord {
   id: string
@@ -20,6 +26,7 @@ export interface EventRecord {
   thread: { id: string, kind: ThreadKind, ref: string, title: string, triage: ThreadTriage, project?: string, url?: string }
   tickets: readonly string[]
   deliveries: readonly { target: InboxTarget, project?: string, status: InboxStatus, read: boolean, attempts?: number, error?: string }[]
+  contexts?: readonly EventContextRecord[]
   skipped?: 'not-mentioned' | 'ignored'
 }
 
@@ -182,6 +189,20 @@ export function recordsOf(source: RecordSource): EventRecord[] {
       thread: { id: topic.id, kind: topic.kind, ref: topic.refId, title: topic.title, triage: topic.triage, project: project.find(row => row.id === topic.projectId)?.name, url: topic.url ?? undefined },
       tickets: subscription.filter(link => link.threadId === topic.id).map(link => link.ticketId),
       deliveries: delivery.filter(message => message.triggerId === item.id).map(message => ({ target: message.type, project: project.find(row => row.id === message.projectId)?.name, status: message.status, read: Boolean(message.readAt), attempts: message.deliveryAttempts, error: formatDeliveryError(message.deliveryError) ?? undefined })),
+      contexts: (item.contexts ?? []).map(context => ({
+        relation: context.relation,
+        createdAt: context.createdAt,
+        thread: {
+          id: context.thread.id,
+          channel: context.thread.channelId,
+          kind: context.thread.kind,
+          ref: context.thread.refId,
+          title: context.thread.title,
+          triage: context.thread.triage,
+          project: project.find(row => row.id === context.thread.projectId)?.name,
+          url: context.thread.url ?? undefined,
+        },
+      })),
     }]
   })
 }

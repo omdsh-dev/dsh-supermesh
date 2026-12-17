@@ -13,7 +13,17 @@ export class TicketThread {
       return null
     const [snapshot, event] = await Promise.all([
       this.db.selectFrom('source_state').select(['value', 'updatedAt']).where('channelId', '=', thread.channelId).where('name', '=', `issue-state:${thread.id}`).executeTakeFirst(),
-      this.db.selectFrom('trigger').select(['kind', 'at']).where('threadId', '=', thread.id).where('kind', 'in', ['open', 'close']).orderBy('at', 'desc').orderBy('id', 'desc').executeTakeFirst(),
+      this.db
+        .selectFrom('trigger')
+        .innerJoin('trigger_thread', join => join
+          .onRef('trigger_thread.triggerId', '=', 'trigger.id')
+          .on('trigger_thread.relation', '=', 'primary'))
+        .select(['trigger.kind as kind', 'trigger.at as at'])
+        .where('trigger_thread.threadId', '=', thread.id)
+        .where('trigger.kind', 'in', ['open', 'close'])
+        .orderBy('trigger.at', 'desc')
+        .orderBy('trigger.id', 'desc')
+        .executeTakeFirst(),
     ])
     if (event && (!snapshot || Date.parse(event.at) > Date.parse(snapshot.updatedAt)))
       return event.kind === 'open' ? 'open' : 'closed'

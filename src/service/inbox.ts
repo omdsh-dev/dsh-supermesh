@@ -1,5 +1,6 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Selectable } from 'kysely'
+import type { ThreadRow } from '@/channel/_shared/types'
 import type { InboxRow as Message } from '@/database/inbox-roles'
 import type { DB, ThreadKind, ThreadTriage } from '@/database/types'
 import type { TriggerStrength } from '@/types/admission'
@@ -204,20 +205,47 @@ export const inbox = defineService({
     }
     // 话题归属和仓库名是服务端事实：主编排据此决定归哪个项目，不必拿显示名或远程地址猜。
     const threads = new Map<string, { id: string, channelId: string, kind: ThreadKind, refId: string, title: string, url: string | null, triage: ThreadTriage, projectId: string | null, repository: string | null, project: { id: string, name: string, enabled: boolean } | null }>()
+    const threadInfo = async (thread: ThreadRow) => {
+      const projectId = isMeshGroup(thread.id) ? null : thread.projectId
+      const owner = projectId ? await db.project.findById(projectId) : undefined
+      return { id: thread.id, channelId: thread.channelId, kind: thread.kind, refId: thread.refId, title: thread.title, url: thread.url, triage: thread.triage, projectId, repository: thread.channelId === 'github' || thread.channelId === 'gitlab' ? repositoryOf(thread.url) : null, project: owner ? { id: owner.id, name: owner.name, enabled: Boolean(owner.enabled) } : null }
+    }
     for (const threadId of new Set(rows.map(message => message.threadId).filter(Boolean) as string[])) {
       const thread = await db.thread.findById(threadId)
       if (!thread)
         continue
-      const projectId = isMeshGroup(thread.id) ? null : thread.projectId
-      const owner = projectId ? await db.project.findById(projectId) : undefined
-      threads.set(thread.id, { id: thread.id, channelId: thread.channelId, kind: thread.kind, refId: thread.refId, title: thread.title, url: thread.url, triage: thread.triage, projectId, repository: thread.channelId === 'github' || thread.channelId === 'gitlab' ? repositoryOf(thread.url) : null, project: owner ? { id: owner.id, name: owner.name, enabled: Boolean(owner.enabled) } : null })
+      threads.set(thread.id, await threadInfo(thread))
     }
-    const enriched = rows.map(message => ({
-      ...message,
-      ...(message.triggerId && triggers.has(message.triggerId) ? { trigger: triggers.get(message.triggerId)! } : {}),
-      ...(message.threadId && threads.has(message.threadId) ? { thread: threads.get(message.threadId)! } : {}),
-      ...(scope.type === 'orchestrator' && message.kind === 'trigger' && isMeshGroup(message.threadId) ? { projectId: null } : {}),
-    }))
+    const triggerContexts = new Map<string, { relation: string, via: 'trigger', thread: Awaited<ReturnType<typeof threadInfo>> }[]>()
+    for (const link of await db.triggerThread.listContextThreadsFor([...new Set(rows.map(message => message.triggerId).filter(Boolean) as string[])])) {
+      const list = triggerContexts.get(link.triggerId) ?? []
+      list.push({ relation: link.relation, via: 'trigger', thread: await threadInfo(link.thread) })
+      triggerContexts.set(link.triggerId, list)
+    }
+    const ticketContexts = new Map<string, { relation: string, via: 'ticket', thread: Awaited<ReturnType<typeof threadInfo>> }[]>()
+    for (const link of await db.ticketContextThread.listEntriesFor([...new Set(rows.map(message => message.ticketId).filter(Boolean) as string[])])) {
+      const list = ticketContexts.get(link.ticketId) ?? []
+      list.push({ relation: 'context', via: 'ticket', thread: await threadInfo(link.thread) })
+      ticketContexts.set(link.ticketId, list)
+    }
+    const enriched = []
+    for (const message of rows) {
+      const seen = new Set<string>()
+      const contexts: { relation: string, via: 'trigger' | 'ticket', thread: Awaited<ReturnType<typeof threadInfo>> }[] = []
+      for (const item of [...(message.triggerId ? triggerContexts.get(message.triggerId) ?? [] : []), ...(message.ticketId ? ticketContexts.get(message.ticketId) ?? [] : [])]) {
+        if (seen.has(item.thread.id))
+          continue
+        seen.add(item.thread.id)
+        contexts.push(item)
+      }
+      enriched.push({
+        ...message,
+        ...(message.triggerId && triggers.has(message.triggerId) ? { trigger: triggers.get(message.triggerId)! } : {}),
+        ...(message.threadId && threads.has(message.threadId) ? { thread: threads.get(message.threadId)! } : {}),
+        ...(contexts.length ? { contexts } : {}),
+        ...(scope.type === 'orchestrator' && message.kind === 'trigger' && isMeshGroup(message.threadId) ? { projectId: null } : {}),
+      })
+    }
     const messages = scope.type === 'orchestrator'
       ? [...enriched].sort((a, b) => orchestratorMessagePriority(a, passiveTriggerIds) - orchestratorMessagePriority(b, passiveTriggerIds) || a.createdAt.localeCompare(b.createdAt) || a.seq - b.seq)
       : enriched

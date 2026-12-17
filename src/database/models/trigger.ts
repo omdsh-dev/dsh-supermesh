@@ -1,50 +1,63 @@
 import type { Insertable, Kysely, Selectable } from 'kysely'
-import type { DB } from '@/database/types'
+import type { ThreadRow } from '@/channel/_shared/types'
+import type { DB, TriggerThreadRelation } from '@/database/types'
 import { Model } from 'kysely-model'
+
+export type TriggerRecord = Selectable<DB['trigger']> & { threadId: string }
+export type ContextRelation = Exclude<TriggerThreadRelation, 'primary'>
+export interface TriggerContextThread {
+  triggerId: string
+  threadId: string
+  relation: TriggerThreadRelation
+  createdAt: string
+  thread: ThreadRow
+}
 
 export class Trigger extends Model<DB, 'trigger'> {
   constructor(db: Kysely<DB>) {
     super(db, 'trigger', 'id')
   }
 
-  async listByThread(threadId: string, limit = 50): Promise<Selectable<DB['trigger']>[]> {
-    return this.db
+  private withPrimary(db: Kysely<DB> = this.db) {
+    return db
       .selectFrom('trigger')
-      .selectAll()
-      .where('threadId', '=', threadId)
-      .orderBy('at', 'desc')
-      .orderBy('id', 'desc')
+      .innerJoin('trigger_thread', join => join
+        .onRef('trigger_thread.triggerId', '=', 'trigger.id')
+        .on('trigger_thread.relation', '=', 'primary'))
+      .selectAll('trigger')
+      .select('trigger_thread.threadId as threadId')
+  }
+
+  async listByThread(threadId: string, limit = 50): Promise<TriggerRecord[]> {
+    return this.withPrimary()
+      .where('trigger_thread.threadId', '=', threadId)
+      .orderBy('trigger.at', 'desc')
+      .orderBy('trigger.id', 'desc')
       .limit(limit)
       .execute()
   }
 
-  async lastByThread(threadId: string): Promise<Selectable<DB['trigger']> | undefined> {
-    return this.db
-      .selectFrom('trigger')
-      .selectAll()
-      .where('threadId', '=', threadId)
-      .orderBy('at', 'desc')
-      .orderBy('id', 'desc')
+  async lastByThread(threadId: string): Promise<TriggerRecord | undefined> {
+    return this.withPrimary()
+      .where('trigger_thread.threadId', '=', threadId)
+      .orderBy('trigger.at', 'desc')
+      .orderBy('trigger.id', 'desc')
       .executeTakeFirst()
   }
 
-  async listByChannelSince(channelId: string, since: string): Promise<Selectable<DB['trigger']>[]> {
-    return this.db
-      .selectFrom('trigger')
-      .selectAll()
-      .where('channelId', '=', channelId)
-      .where('at', '>', since)
-      .orderBy('at')
+  async listByChannelSince(channelId: string, since: string): Promise<TriggerRecord[]> {
+    return this.withPrimary()
+      .where('trigger.channelId', '=', channelId)
+      .where('trigger.at', '>', since)
+      .orderBy('trigger.at')
       .execute()
   }
 
-  async listByRef(channelId: string, ref: string): Promise<Selectable<DB['trigger']>[]> {
-    return this.db
-      .selectFrom('trigger')
-      .selectAll()
-      .where('channelId', '=', channelId)
-      .where('ref', '=', ref)
-      .orderBy('at', 'desc')
+  async listByRef(channelId: string, ref: string): Promise<TriggerRecord[]> {
+    return this.withPrimary()
+      .where('trigger.channelId', '=', channelId)
+      .where('trigger.ref', '=', ref)
+      .orderBy('trigger.at', 'desc')
       .execute()
   }
 
@@ -57,37 +70,57 @@ export class Trigger extends Model<DB, 'trigger'> {
     return row !== undefined
   }
 
-  async findById(id: string): Promise<Selectable<DB['trigger']> | undefined> {
-    return this.db.selectFrom('trigger').selectAll().where('id', '=', id).executeTakeFirst()
+  async findById(id: string): Promise<TriggerRecord | undefined> {
+    return this.withPrimary().where('trigger.id', '=', id).executeTakeFirst()
   }
 
-  async findLatestByThread(threadId: string): Promise<Selectable<DB['trigger']> | undefined> {
-    return this.db.selectFrom('trigger').selectAll().where('threadId', '=', threadId).orderBy('at', 'desc').orderBy('id', 'desc').executeTakeFirst()
+  async findLatestByThread(threadId: string): Promise<TriggerRecord | undefined> {
+    return this.withPrimary()
+      .where('trigger_thread.threadId', '=', threadId)
+      .orderBy('trigger.at', 'desc')
+      .orderBy('trigger.id', 'desc')
+      .executeTakeFirst()
   }
 
-  async listRecent(limit = 100): Promise<Selectable<DB['trigger']>[]> {
-    return this.db.selectFrom('trigger').selectAll().orderBy('at', 'desc').orderBy('id').limit(Math.max(1, Math.min(1000, limit))).execute()
+  async listRecent(limit = 100): Promise<TriggerRecord[]> {
+    return this.withPrimary()
+      .orderBy('trigger.at', 'desc')
+      .orderBy('trigger.id')
+      .limit(Math.max(1, Math.min(1000, limit)))
+      .execute()
   }
 
   /**
    * 同一条消息会被编辑：id 不变，正文、点名和时间都会变。
    * 重读时按最新事实覆盖，否则「先发评论、再补一句 @bot」会永久停在没点名的旧判定上，
    * 建票和回复两道闸都读这一行，会一起把人挡在外面。
+   * 来源话题只在首次入库时写成 primary，之后不随重读改写。
    */
-  async ingest(value: Insertable<DB['trigger']>): Promise<Selectable<DB['trigger']>> {
-    await this.db
-      .insertInto('trigger')
-      .values(value)
-      .onConflict(oc => oc.column('id').doUpdateSet({
-        actorName: value.actorName ?? null,
-        human: value.human ?? 1,
-        mentioned: value.mentioned ?? 0,
-        text: value.text,
-        url: value.url ?? null,
-        at: value.at,
-        ref: value.ref ?? null,
-      }))
-      .execute()
-    return (await this.findById(value.id))!
+  async ingest(value: Insertable<DB['trigger']> & { threadId: string }): Promise<TriggerRecord> {
+    const { threadId, ...trigger } = value
+    return this.db.transaction().execute(async (trx) => {
+      await trx
+        .insertInto('trigger')
+        .values(trigger)
+        .onConflict(oc => oc.column('id').doUpdateSet({
+          actorName: trigger.actorName ?? null,
+          human: trigger.human ?? 1,
+          mentioned: trigger.mentioned ?? 0,
+          text: trigger.text,
+          url: trigger.url ?? null,
+          at: trigger.at,
+          ref: trigger.ref ?? null,
+        }))
+        .execute()
+      const primary = await trx
+        .selectFrom('trigger_thread')
+        .select('threadId')
+        .where('triggerId', '=', value.id)
+        .where('relation', '=', 'primary')
+        .executeTakeFirst()
+      if (!primary)
+        await trx.insertInto('trigger_thread').values({ triggerId: value.id, threadId, relation: 'primary', createdAt: value.at }).execute()
+      return (await new Trigger(trx).findById(value.id))!
+    })
   }
 }

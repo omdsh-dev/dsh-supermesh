@@ -1,5 +1,4 @@
-import type { Selectable } from 'kysely'
-import type { DB } from '@/database/types'
+import type { ThreadRow, TriggerRow } from '@/channel/_shared/types'
 import type { InferredMode, TriggerStrength } from '@/types/admission'
 import type { ChatActorRole, ChatChannelId, ChatScope } from '@/types/chat'
 import { latestTrigger, triggerStrengthOf } from '@/channel/_shared/admission'
@@ -40,7 +39,7 @@ async function admin(actorName: string | null): Promise<boolean> {
 }
 
 /** 触发作者是不是我们在该渠道的 bot 账号；读取时现查账号表，不额外存 self 列。 */
-async function ownAccount(trigger: Selectable<DB['trigger']>): Promise<boolean> {
+async function ownAccount(trigger: TriggerRow): Promise<boolean> {
   const name = (trigger.actorName ?? '').toLowerCase()
   return name !== '' && (await db.channelAccount.findByChannel(trigger.channelId)).some(account => account.role === 'bot' && account.name.toLowerCase() === name)
 }
@@ -57,8 +56,8 @@ export async function chatAdministratorsFor(channelId: ChatChannelId, senderId?:
 }
 
 export async function resolveChatTriggerAuthority(
-  trigger: Selectable<DB['trigger']>,
-  thread?: Selectable<DB['thread']>,
+  trigger: TriggerRow,
+  thread?: ThreadRow,
 ): Promise<ChatTriggerAuthority | null> {
   if (!isChatChannelId(trigger.channelId))
     return null
@@ -96,7 +95,7 @@ export async function resolveChatTriggerAuthority(
 }
 
 /** 按触发自身的点名事实和话题订阅判强度；订阅状态每次现查，票可能在建票之后才挂上。 */
-export async function triggerStrength(trigger: Selectable<DB['trigger']>): Promise<TriggerStrength> {
+export async function triggerStrength(trigger: TriggerRow): Promise<TriggerStrength> {
   const thread = await db.thread.findById(trigger.threadId)
   if (isChatChannelId(trigger.channelId)) {
     const [authority, followers, self] = await Promise.all([

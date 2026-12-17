@@ -1,7 +1,5 @@
-import type { Selectable } from 'kysely'
 import type { readChatContext } from '@/ai/_shared/tools/channel'
-import type { ResourceReaded, ThreadRow } from '@/channel/_shared/types'
-import type { DB } from '@/database/types'
+import type { ResourceReaded, ThreadRow, TriggerRow } from '@/channel/_shared/types'
 import type { ShortIds } from '@/utils/short-ids'
 import { extractChatScopeAndId } from '@/channel/chat/config'
 import { isChatChannelId } from '@/channel/chat/registry'
@@ -30,7 +28,7 @@ export function channelThread(refs: ShortIds, thread: ThreadRow) {
   }
 }
 
-export function channelTrigger(refs: ShortIds, trigger: Selectable<DB['trigger']>, thread: ThreadRow) {
+export function channelTrigger(refs: ShortIds, trigger: TriggerRow, thread: ThreadRow, contexts: { relation: string, createdAt: string, thread: ThreadRow }[] = []) {
   return {
     ...trigger,
     id: refs.short('tr', trigger.id),
@@ -38,10 +36,11 @@ export function channelTrigger(refs: ShortIds, trigger: Selectable<DB['trigger']
     text: thread.id.startsWith('ds-bot:group:') ? undefined : trigger.text,
     ref: thread.kind === 'chat' && trigger.ref && trigger.ref !== 'passive_batch' ? refs.short('m', trigger.ref) : trigger.ref,
     url: channelUrl(refs, trigger.url, thread.id),
+    ...(contexts.length ? { contexts: contexts.map(context => ({ relation: context.relation, createdAt: context.createdAt, thread: channelThread(refs, context.thread) })) } : {}),
   }
 }
 
-export function channelMessages(refs: ShortIds, result: ResourceReaded, thread: ThreadRow, trigger?: Selectable<DB['trigger']>) {
+export function channelMessages(refs: ShortIds, result: ResourceReaded, thread: ThreadRow, trigger?: TriggerRow) {
   for (const item of result.items)
     refs.add('m', item.id)
   return {

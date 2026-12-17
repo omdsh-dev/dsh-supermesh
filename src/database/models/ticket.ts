@@ -298,7 +298,10 @@ export class Ticket extends Model<DB, 'ticket'> {
       this.db
         .selectFrom('inbox')
         .innerJoin('trigger', 'trigger.id', 'inbox.triggerId')
-        .innerJoin('thread', 'thread.id', 'trigger.threadId')
+        .innerJoin('trigger_thread', join => join
+          .onRef('trigger_thread.triggerId', '=', 'trigger.id')
+          .on('trigger_thread.relation', '=', 'primary'))
+        .innerJoin('thread', 'thread.id', 'trigger_thread.threadId')
         .select([
           'inbox.ticketId',
           'trigger.ref',
@@ -318,7 +321,10 @@ export class Ticket extends Model<DB, 'ticket'> {
         .execute(),
       this.db
         .selectFrom('ticket_thread')
-        .innerJoin('trigger', 'trigger.threadId', 'ticket_thread.threadId')
+        .innerJoin('trigger_thread', join => join
+          .onRef('trigger_thread.threadId', '=', 'ticket_thread.threadId')
+          .on('trigger_thread.relation', '=', 'primary'))
+        .innerJoin('trigger', 'trigger.id', 'trigger_thread.triggerId')
         .innerJoin('thread', 'thread.id', 'ticket_thread.threadId')
         .select([
           'ticket_thread.ticketId',

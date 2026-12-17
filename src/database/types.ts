@@ -77,6 +77,12 @@ export const TriggerKind = {
     push: "push"
 } as const;
 export type TriggerKind = (typeof TriggerKind)[keyof typeof TriggerKind];
+export const TriggerThreadRelation = {
+    primary: "primary",
+    correlation: "correlation",
+    context: "context"
+} as const;
+export type TriggerThreadRelation = (typeof TriggerThreadRelation)[keyof typeof TriggerThreadRelation];
 export const TicketLinkKind = {
     depends: "depends",
     relates: "relates"
@@ -436,6 +442,11 @@ export type Ticket = {
      */
     prepareError: string | null;
 };
+export type TicketContextThread = {
+    ticketId: string;
+    threadId: string;
+    createdAt: string;
+};
 export type TicketLink = {
     ticketId: string;
     relatedId: string;
@@ -453,7 +464,6 @@ export type TicketThread = {
 export type Trigger = {
     id: string;
     channelId: string;
-    threadId: string;
     kind: TriggerKind;
     /**
      * 谁发的，用渠道侧的身份，例如 GitHub 登录名。跨渠道从不做身份映射
@@ -487,6 +497,12 @@ export type Trigger = {
      * 就是同一张工单的活。这是确定性的字符串比较，不需要模型猜。
      */
     ref: string | null;
+};
+export type TriggerThread = {
+    triggerId: string;
+    threadId: string;
+    relation: TriggerThreadRelation;
+    createdAt: string;
 };
 export type Worker = {
     /**
@@ -547,8 +563,10 @@ export type DB = {
     supervisor_ticket: SupervisorTicket;
     thread: Thread;
     ticket: Ticket;
+    ticket_context_thread: TicketContextThread;
     ticket_link: TicketLink;
     ticket_thread: TicketThread;
     trigger: Trigger;
+    trigger_thread: TriggerThread;
     worker: Worker;
 };

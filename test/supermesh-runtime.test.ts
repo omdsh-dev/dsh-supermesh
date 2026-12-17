@@ -91,6 +91,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['createMail', 'internal mail creates and wakes the orchestrator, manager and supervisor with mail counts'],
     ['channelContext', 'chat mail stays lean while thread and trigger metadata expose context on demand'],
     ['shortReferences', 'group triage, dispatch, follow-up and reply round-trip typed references without crossing authority boundaries'],
+    ['threadContext', 'context-only links appear in mailbox, trigger and ticket reads without routing, waking or granting private access'],
     ['resumeMail', 'internal mail resumes cold role sessions without replacing their bindings'],
     ['invalidMail', 'disabled projects are skipped and an invalid mail does not prevent valid delivery'],
     ['channelIsolation', 'a stalled channel mail does not block internal mail for the same recipient'],

@@ -44,6 +44,14 @@ enum TriggerKind {
   push
 }
 
+/// 触发和话题的关系。primary 是触发来源，只认 primary 的订阅做路由；
+/// correlation / context 只补上下文，不参与订阅、路由、授权和恢复。
+enum TriggerThreadRelation {
+  primary
+  correlation
+  context
+}
+
 /// 一个话题：一个 Issue、一个 PR、一个分支的 CI、或飞书里的一个话题串。
 /// 它是触发的容器，也是「这件事谈过什么」的最小单位。
 ///
@@ -73,8 +81,9 @@ model Thread {
 
   channel  Channel        @relation(fields: [channelId], references: [id])
   project  Project?       @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  triggers Trigger[]
+  triggers TriggerThread[]
   tickets  TicketThread[]
+  ticketContexts TicketContextThread[]
   inbox    Inbox[]
 
   @@unique([channelId, refId])
@@ -85,14 +94,13 @@ model Thread {
 }
 
 /// 一条触发：渠道里发生的、不可变的一件事。
-/// 一条触发只属于一个话题（官方允许一条触发挂多个话题，我们不做那个关联图）。
+/// 触发来源与附带上下文都记在 TriggerThread，来源唯一，其余关系只补上下文。
 ///
 /// `id` 由来源事实派生（例如 `github:hairyf/x:issue-1511:comment-42`），
 /// 所以同一条消息重复推送时得到的还是同一行，天然幂等。
 model Trigger {
   id        String      @id
   channelId String
-  threadId  String
   kind      TriggerKind
   /// 谁发的，用渠道侧的身份，例如 GitHub 登录名。跨渠道从不做身份映射
   actorName String?
@@ -117,12 +125,27 @@ model Trigger {
   ref String?
 
   channel Channel @relation(fields: [channelId], references: [id])
-  thread  Thread  @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  threads TriggerThread[]
   inbox   Inbox[]
 
-  @@index([threadId, at])
   @@index([channelId, at])
   @@index([at])
   @@index([ref])
   @@map("trigger")
+}
+
+/// 触发 ↔ 话题。primary 是唯一来源；correlation / context 只供展示，
+/// 不参与路由、授权、恢复和投递。删触发器时一并级联删除。
+model TriggerThread {
+  triggerId String
+  threadId  String
+  relation  TriggerThreadRelation
+  createdAt String
+
+  trigger Trigger @relation(fields: [triggerId], references: [id], onDelete: Cascade)
+  thread  Thread  @relation(fields: [threadId], references: [id], onDelete: Cascade)
+
+  @@id([triggerId, threadId])
+  @@index([threadId])
+  @@map("trigger_thread")
 }
