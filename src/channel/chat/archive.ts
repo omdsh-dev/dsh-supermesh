@@ -1,6 +1,6 @@
 import type { ChannelItem } from '@/channel/_shared/types'
 import type { BufferedChatMessage } from '@/channel/chat/buffer'
-import type { ChatHistoryItem, ChatReadOptions } from '@/channel/chat/types'
+import type { ChatAttachmentRecord, ChatHistoryItem, ChatReadOptions } from '@/channel/chat/types'
 import type {
   ChatChannelId,
   ChatDismissedRange,
@@ -13,6 +13,7 @@ import type {
 } from '@/types/chat'
 import { ChannelError } from '@/channel/_shared/error'
 import { now } from '@/channel/_shared/primitives'
+import { formatAttachmentLines } from '@/channel/chat/media'
 import { db } from '@/database'
 import { sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
 
@@ -53,6 +54,7 @@ export interface ArchivedChatMessage {
   parentId?: string
   url?: string
   imagePaths?: string[]
+  attachments?: ChatAttachmentRecord[]
 }
 
 export interface ChatObserverWatermark {
@@ -89,6 +91,34 @@ function normalizeIso(value: string | undefined): string {
   return Number.isFinite(parsed) ? new Date(parsed).toISOString() : value
 }
 
+function parseAttachmentRecords(value: unknown): ChatAttachmentRecord[] | undefined {
+  if (!Array.isArray(value))
+    return undefined
+  const records: ChatAttachmentRecord[] = []
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry))
+      continue
+    const obj = entry as Record<string, unknown>
+    const kind: ChatAttachmentRecord['kind'] = obj.kind === 'audio' || obj.kind === 'video' ? obj.kind : 'file'
+    const fileName = typeof obj.fileName === 'string' && obj.fileName.trim() ? obj.fileName.trim() : undefined
+    const mimeType = typeof obj.mimeType === 'string' && obj.mimeType.trim() ? obj.mimeType.trim() : undefined
+    const size = typeof obj.size === 'number' && Number.isFinite(obj.size) && obj.size >= 0 ? obj.size : undefined
+    const localPath = typeof obj.localPath === 'string' && obj.localPath.trim() ? obj.localPath.trim() : undefined
+    const error = typeof obj.error === 'string' && obj.error.trim() ? obj.error.trim() : undefined
+    if (!fileName && !localPath && !error)
+      continue
+    records.push({
+      kind,
+      ...(fileName ? { fileName } : {}),
+      ...(mimeType ? { mimeType } : {}),
+      ...(size !== undefined ? { size } : {}),
+      ...(localPath ? { localPath } : {}),
+      ...(error ? { error } : {}),
+    })
+  }
+  return records.length > 0 ? records : undefined
+}
+
 function parseArchiveArray(raw: string): ArchivedChatMessage[] {
   try {
     const parsed: unknown = JSON.parse(raw)
@@ -101,6 +131,7 @@ function parseArchiveArray(raw: string): ArchivedChatMessage[] {
       const obj = entry as Record<string, unknown>
       if (typeof obj.messageId !== 'string' || !obj.messageId || typeof obj.createdAt !== 'string')
         continue
+      const attachments = parseAttachmentRecords(obj.attachments)
       items.push({
         messageId: obj.messageId,
         senderId: typeof obj.senderId === 'string' ? obj.senderId : '',
@@ -118,6 +149,7 @@ function parseArchiveArray(raw: string): ArchivedChatMessage[] {
         ...(typeof obj.parentId === 'string' && obj.parentId ? { parentId: obj.parentId } : {}),
         ...(typeof obj.url === 'string' && obj.url ? { url: obj.url } : {}),
         ...(Array.isArray(obj.imagePaths) ? { imagePaths: obj.imagePaths.filter((p): p is string => typeof p === 'string') } : {}),
+        ...(attachments ? { attachments } : {}),
       })
     }
     return items
@@ -704,11 +736,15 @@ export function compileSafeSearchRegex(pattern: string): RegExp {
   }
 }
 
-function formatMessageBody(message: ArchivedChatMessage | ChatHistoryItem): string {
+export function formatChatMessageBody(message: Pick<ArchivedChatMessage, 'text' | 'imagePaths' | 'attachments'> | ChatHistoryItem): string {
   const imagePaths = 'imagePaths' in message ? message.imagePaths : undefined
-  if (!imagePaths?.length)
+  const attachments = 'attachments' in message ? message.attachments : undefined
+  const lines = [
+    ...(imagePaths?.length ? imagePaths.map(path => `[图片附件: ${path}]`) : []),
+    formatAttachmentLines(attachments),
+  ].filter(Boolean)
+  if (lines.length === 0)
     return message.text
-  const lines = imagePaths.map(path => `[图片附件: ${path}]`)
   return message.text.trim() ? `${message.text}\n${lines.join('\n')}` : lines.join('\n')
 }
 
@@ -718,7 +754,7 @@ function toChannelItem(message: ArchivedChatMessage | ChatHistoryItem, fallbackU
     id: message.messageId,
     kind: 'message',
     actor: message.senderName || message.senderId,
-    body: formatMessageBody(message),
+    body: formatChatMessageBody(message),
     url: message.url ?? fallbackUrl,
     createdAt: ts,
     updatedAt: ts,
@@ -783,7 +819,7 @@ export function renderChatHistoryItems(
       if (!includeDismissed && dismissedByIndex.has(i))
         continue
       const msg = messages[i]!
-      const body = formatMessageBody(msg)
+      const body = formatChatMessageBody(msg)
       const actor = msg.senderName || msg.senderId
       if (regex.test(body) || regex.test(actor))
         matched.push(toChannelItem(msg, fallbackUrl))

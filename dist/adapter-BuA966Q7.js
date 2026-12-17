@@ -1,5 +1,5 @@
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
-import { basename, delimiter, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, delimiter, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import { validateArgs } from "@deepseek-ai/dsh-tools";
 import { createHash, randomUUID } from "node:crypto";
@@ -17,6 +17,7 @@ import { HTTPError, defineHandler, getQuery, getRouterParam, readBody } from "h3
 import { createStorage } from "unstorage";
 import fs from "unstorage/drivers/fs";
 import { access as access$1, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { agentPresetProjectionDefinition } from "@deepseek-ai/dsh-agent-preset-registry";
 import { ArraySessionData } from "@deepseek-ai/dsh-session-data";
 import { Session } from "@deepseek-ai/dsh-session-store";
 import { WorkspaceId, realpathNormalize } from "@deepseek-ai/dsh-workspace";
@@ -986,6 +987,181 @@ const migrations = {
     -- 有 Worker 记录说明已经派过工，其余是还没派工的新票。
     UPDATE "ticket" SET "status" = 'idle' WHERE "status" = 'waiting' AND EXISTS (SELECT 1 FROM "worker" WHERE "worker"."ticketId" = "ticket"."id");
     UPDATE "ticket" SET "status" = 'queued' WHERE "status" = 'waiting';
+  `,
+	"20261217032410_trigger_disposition_trace": `
+    -- CreateTable
+    CREATE TABLE "trigger_route" (
+        "triggerId" TEXT NOT NULL PRIMARY KEY,
+        "requeuedAt" TEXT,
+        "createdAt" TEXT NOT NULL,
+        CONSTRAINT "trigger_route_triggerId_fkey" FOREIGN KEY ("triggerId") REFERENCES "trigger" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+    );
+
+    -- CreateTable
+    CREATE TABLE "trigger_fanout" (
+        "triggerId" TEXT NOT NULL,
+        "ticketId" TEXT NOT NULL,
+        "role" TEXT NOT NULL,
+        "createdAt" TEXT NOT NULL,
+
+        PRIMARY KEY ("triggerId", "ticketId"),
+        CONSTRAINT "trigger_fanout_triggerId_fkey" FOREIGN KEY ("triggerId") REFERENCES "trigger" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+        CONSTRAINT "trigger_fanout_ticketId_fkey" FOREIGN KEY ("ticketId") REFERENCES "ticket" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+    );
+
+    -- CreateTable
+    CREATE TABLE "trigger_handback" (
+        "triggerId" TEXT NOT NULL,
+        "ticketId" TEXT NOT NULL,
+        "reason" TEXT NOT NULL,
+        "at" TEXT NOT NULL,
+
+        PRIMARY KEY ("triggerId", "ticketId"),
+        CONSTRAINT "trigger_handback_triggerId_fkey" FOREIGN KEY ("triggerId") REFERENCES "trigger" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+        CONSTRAINT "trigger_handback_ticketId_fkey" FOREIGN KEY ("ticketId") REFERENCES "ticket" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+    );
+
+    -- CreateTable
+    CREATE TABLE "trigger_disposition" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "triggerId" TEXT NOT NULL,
+        "stage" TEXT NOT NULL,
+        "outcome" TEXT NOT NULL,
+        "reason" TEXT NOT NULL,
+        "at" TEXT NOT NULL,
+        "ticketId" TEXT,
+        CONSTRAINT "trigger_disposition_triggerId_fkey" FOREIGN KEY ("triggerId") REFERENCES "trigger" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+        CONSTRAINT "trigger_disposition_ticketId_fkey" FOREIGN KEY ("ticketId") REFERENCES "ticket" ("id") ON DELETE SET NULL ON UPDATE CASCADE
+    );
+
+    -- CreateIndex
+    CREATE INDEX "trigger_fanout_ticketId_idx" ON "trigger_fanout"("ticketId");
+
+    -- CreateIndex
+    CREATE INDEX "trigger_handback_ticketId_idx" ON "trigger_handback"("ticketId");
+
+    -- CreateIndex
+    CREATE INDEX "trigger_disposition_triggerId_at_idx" ON "trigger_disposition"("triggerId", "at");
+
+    -- CreateIndex
+    CREATE INDEX "trigger_disposition_ticketId_idx" ON "trigger_disposition"("ticketId");
+
+    INSERT OR IGNORE INTO "trigger_route" ("triggerId", "requeuedAt", "createdAt")
+    SELECT substr("name", 9),
+           CASE WHEN json_extract("value", '$.requeued') IN (1, 'true') THEN COALESCE(CAST(json_extract("value", '$.at') AS TEXT), "updatedAt") ELSE NULL END,
+           COALESCE(CAST(json_extract("value", '$.at') AS TEXT), "updatedAt")
+    FROM "source_state"
+    WHERE "name" LIKE 'routing:%'
+      AND json_valid("value")
+      AND EXISTS (SELECT 1 FROM "trigger" WHERE "trigger"."id" = substr("source_state"."name", 9));
+
+    INSERT OR IGNORE INTO "trigger_fanout" ("triggerId", "ticketId", "role", "createdAt")
+    SELECT substr(ss."name", 9),
+           CAST(f."value" AS TEXT),
+           'follow',
+           COALESCE(CAST(json_extract(ss."value", '$.at') AS TEXT), ss."updatedAt")
+    FROM "source_state" ss, json_each(ss."value", '$.fanout') f
+    WHERE ss."name" LIKE 'routing:%'
+      AND json_valid(ss."value")
+      AND EXISTS (SELECT 1 FROM "trigger" t WHERE t."id" = substr(ss."name", 9))
+      AND EXISTS (SELECT 1 FROM "ticket" tk WHERE tk."id" = CAST(f."value" AS TEXT));
+
+    INSERT OR IGNORE INTO "trigger_handback" ("triggerId", "ticketId", "reason", "at")
+    SELECT substr(ss."name", 9),
+           CAST(json_extract(h."value", '$.ticketId') AS TEXT),
+           COALESCE(CAST(json_extract(h."value", '$.reason') AS TEXT), ''),
+           COALESCE(CAST(json_extract(h."value", '$.at') AS TEXT), ss."updatedAt")
+    FROM "source_state" ss, json_each(ss."value", '$.handbacks') h
+    WHERE ss."name" LIKE 'routing:%'
+      AND json_valid(ss."value")
+      AND EXISTS (SELECT 1 FROM "trigger" t WHERE t."id" = substr(ss."name", 9))
+      AND EXISTS (SELECT 1 FROM "ticket" tk WHERE tk."id" = CAST(json_extract(h."value", '$.ticketId') AS TEXT));
+
+    -- admission:last_drop 没有触发 ID：匹配已有触发，匹配不到时补历史过滤记录。
+    INSERT OR IGNORE INTO "thread" ("id", "channelId", "projectId", "refId", "kind", "title", "url", "createdAt", "updatedAt", "triage", "triagedAt")
+    SELECT CAST(json_extract(ss."value", '$.threadId') AS TEXT),
+           ss."channelId",
+           NULL,
+           CASE
+             WHEN substr(CAST(json_extract(ss."value", '$.threadId') AS TEXT), length(ss."channelId") + 2) <> ''
+               THEN substr(CAST(json_extract(ss."value", '$.threadId') AS TEXT), length(ss."channelId") + 2)
+             ELSE CAST(json_extract(ss."value", '$.threadId') AS TEXT)
+           END,
+           CASE WHEN ss."channelId" IN ('feishu', 'qq', 'wechat', 'ds-bot') THEN 'chat' ELSE 'issue' END,
+           '历史过滤记录',
+           NULL,
+           COALESCE(CAST(json_extract(ss."value", '$.at') AS TEXT), ss."updatedAt"),
+           COALESCE(CAST(json_extract(ss."value", '$.at') AS TEXT), ss."updatedAt"),
+           'pending',
+           NULL
+    FROM "source_state" ss
+    WHERE ss."name" = 'admission:last_drop'
+      AND json_valid(ss."value")
+      AND json_extract(ss."value", '$.threadId') IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM "thread" th WHERE th."id" = CAST(json_extract(ss."value", '$.threadId') AS TEXT))
+      AND EXISTS (SELECT 1 FROM "channel" c WHERE c."id" = ss."channelId");
+
+    INSERT OR IGNORE INTO "trigger" ("id", "channelId", "threadId", "kind", "actorName", "human", "mentioned", "text", "url", "at", "ref")
+    SELECT 'legacy-drop:' || ss."channelId",
+           ss."channelId",
+           CAST(json_extract(ss."value", '$.threadId') AS TEXT),
+           'comment',
+           COALESCE(CAST(json_extract(ss."value", '$.actor') AS TEXT), 'unknown'),
+           1,
+           1,
+           '',
+           NULL,
+           COALESCE(CAST(json_extract(ss."value", '$.at') AS TEXT), ss."updatedAt"),
+           NULL
+    FROM "source_state" ss
+    WHERE ss."name" = 'admission:last_drop'
+      AND json_valid(ss."value")
+      AND json_extract(ss."value", '$.threadId') IS NOT NULL
+      AND EXISTS (SELECT 1 FROM "thread" th WHERE th."id" = CAST(json_extract(ss."value", '$.threadId') AS TEXT))
+      AND NOT EXISTS (
+        SELECT 1 FROM "trigger" t
+        WHERE t."channelId" = ss."channelId"
+          AND t."threadId" = CAST(json_extract(ss."value", '$.threadId') AS TEXT)
+          AND t."actorName" = COALESCE(CAST(json_extract(ss."value", '$.actor') AS TEXT), 'unknown')
+      );
+
+    INSERT OR IGNORE INTO "trigger_disposition" ("id", "triggerId", "stage", "outcome", "reason", "at", "ticketId")
+    SELECT 'legacy-drop:' || ss."channelId",
+           (
+             SELECT t."id" FROM "trigger" t
+             WHERE t."channelId" = ss."channelId"
+               AND t."threadId" = CAST(json_extract(ss."value", '$.threadId') AS TEXT)
+               AND t."actorName" = COALESCE(CAST(json_extract(ss."value", '$.actor') AS TEXT), 'unknown')
+             ORDER BY t."at" DESC, t."id" DESC
+             LIMIT 1
+           ),
+           'admission',
+           COALESCE(CAST(json_extract(ss."value", '$.reason') AS TEXT), 'rejected'),
+           CASE CAST(json_extract(ss."value", '$.reason') AS TEXT)
+             WHEN 'not_administrator' THEN '发送者不在管理员名单中；请由管理员发起，或将其加入管理员名单'
+             WHEN 'user_not_allowed' THEN '发送者不在允许名单中；请由管理员将其加入渠道允许名单'
+             WHEN 'user_denied' THEN '发送者已被加入黑名单；请调整渠道黑名单后再试'
+             ELSE '未通过来源准入'
+           END,
+           COALESCE(CAST(json_extract(ss."value", '$.at') AS TEXT), ss."updatedAt"),
+           NULL
+    FROM "source_state" ss
+    WHERE ss."name" = 'admission:last_drop'
+      AND json_valid(ss."value")
+      AND json_extract(ss."value", '$.threadId') IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM "trigger" t
+        WHERE t."id" = (
+          SELECT t2."id" FROM "trigger" t2
+          WHERE t2."channelId" = ss."channelId"
+            AND t2."threadId" = CAST(json_extract(ss."value", '$.threadId') AS TEXT)
+            AND t2."actorName" = COALESCE(CAST(json_extract(ss."value", '$.actor') AS TEXT), 'unknown')
+          ORDER BY t2."at" DESC, t2."id" DESC
+          LIMIT 1
+        )
+      );
+
+    DELETE FROM "source_state" WHERE "name" LIKE 'routing:%' OR "name" = 'admission:last_drop';
   `
 };
 // src/database/models/channel.ts
@@ -1141,6 +1317,56 @@ var CiWatch = class CiWatch extends Model {
 		});
 	}
 };
+// src/database/models/delivery-ack.ts
+const PREFIX = "delivery-ack:";
+var DeliveryAck = class {
+	db;
+	constructor(db) {
+		this.db = db;
+	}
+	name(inboxId) {
+		return `${PREFIX}${inboxId}`;
+	}
+	async list(inboxIds) {
+		const result = /* @__PURE__ */ new Map();
+		if (!inboxIds.length) return result;
+		const rows = await this.db.selectFrom("source_state").select([
+			"name",
+			"value",
+			"updatedAt"
+		]).where("name", "in", inboxIds.map((id) => this.name(id))).execute();
+		for (const row of rows) {
+			if (!row.name.startsWith(PREFIX)) continue;
+			try {
+				const parsed = JSON.parse(row.value);
+				if (!parsed || typeof parsed !== "object") continue;
+				const value = parsed;
+				if (typeof value.attempts !== "number" || typeof value.status !== "string") continue;
+				result.set(row.name.slice(13), {
+					attempts: value.attempts,
+					status: value.status,
+					error: typeof value.error === "string" ? value.error : null,
+					at: typeof value.at === "string" ? value.at : row.updatedAt
+				});
+			} catch {}
+		}
+		return result;
+	}
+	async mark(channelId, inboxId, value) {
+		await this.db.insertInto("source_state").values({
+			channelId,
+			name: this.name(inboxId),
+			value: JSON.stringify(value),
+			updatedAt: value.at
+		}).onConflict((oc) => oc.columns(["channelId", "name"]).doUpdateSet({
+			value: JSON.stringify(value),
+			updatedAt: value.at
+		})).execute();
+	}
+	async clear(inboxId) {
+		await this.db.deleteFrom("source_state").where("name", "=", this.name(inboxId)).execute();
+	}
+};
 // src/database/inbox-roles.ts
 const roles$2 = {
 	main: "orchestrator",
@@ -1214,6 +1440,7 @@ var Inbox = class Inbox extends Model {
 			deliveryError,
 			nextRetryAt
 		})).where("id", "=", id).execute();
+		await new DeliveryAck(this.db).clear(id);
 	}
 	async resetDelivery(id) {
 		await this.db.updateTable("inbox").set({
@@ -1221,6 +1448,7 @@ var Inbox = class Inbox extends Model {
 			deliveryError: null,
 			nextRetryAt: null
 		}).where("id", "=", id).execute();
+		await new DeliveryAck(this.db).clear(id);
 	}
 	async markStalled(id, deliveryError) {
 		await this.db.updateTable("inbox").set({
@@ -1228,6 +1456,7 @@ var Inbox = class Inbox extends Model {
 			deliveryError,
 			nextRetryAt: null
 		}).where("id", "=", id).execute();
+		await new DeliveryAck(this.db).clear(id);
 	}
 	async finishAnswer(id, doneAt) {
 		await this.db.updateTable("inbox").set({
@@ -1294,6 +1523,10 @@ var Inbox = class Inbox extends Model {
 			if (value.id) {
 				const existing = await model.findById(value.id);
 				if (existing) return existing;
+				if (value.origin === "channel" && value.type === "manager" && value.kind === "trigger" && value.triggerId) {
+					const prior = value.ticketId ? await trx.selectFrom("inbox").selectAll().where("triggerId", "=", value.triggerId).where("ticketId", "=", value.ticketId).where("origin", "=", "channel").where("type", "=", storedRole.manager).where("kind", "=", "trigger").executeTakeFirst() : await trx.selectFrom("inbox").selectAll().where("triggerId", "=", value.triggerId).where("ticketId", "is", null).where("origin", "=", "channel").where("type", "=", storedRole.manager).where("kind", "=", "trigger").executeTakeFirst();
+					if (prior) return inboxRow(prior);
+				}
 			}
 			const id = value.id ?? randomUUID();
 			await model.create({
@@ -1326,6 +1559,43 @@ var Inbox = class Inbox extends Model {
 	}
 	async listByTicket(ticketId) {
 		return (await this.db.selectFrom("inbox").selectAll().where("ticketId", "=", ticketId).orderBy("createdAt").orderBy("seq").execute()).map(inboxRow);
+	}
+	async rewriteTicketNotice(id, value) {
+		await this.db.updateTable("inbox").set({
+			type: storedRole.manager,
+			origin: storedRole[value.origin],
+			kind: "ticket",
+			projectId: value.projectId,
+			supervisorId: value.supervisorId,
+			ticketId: value.ticketId,
+			title: value.title,
+			message: value.message,
+			status: "pending",
+			doneAt: null,
+			readAt: null,
+			deliveryAttempts: 0,
+			deliveryError: null,
+			nextRetryAt: null
+		}).where("id", "=", id).execute();
+		await new DeliveryAck(this.db).clear(id);
+		return this.findById(id);
+	}
+	async reopenTrigger(triggerId, ticketId, message, title) {
+		const work = async (trx) => {
+			const target = (await trx.selectFrom("inbox").selectAll().where("triggerId", "=", triggerId).where("ticketId", "=", ticketId).where("kind", "=", "trigger").where("type", "=", storedRole.manager).orderBy("seq").execute()).at(-1);
+			if (!target) return void 0;
+			await trx.updateTable("inbox").set({
+				status: "pending",
+				doneAt: null,
+				readAt: null,
+				deliveryError: null,
+				nextRetryAt: null,
+				message,
+				title
+			}).where("id", "=", target.id).execute();
+			return new Inbox(trx).findById(target.id);
+		};
+		return this.db.isTransaction ? work(this.db) : this.db.transaction().execute(work);
 	}
 	async listScoped(scope) {
 		if (![
@@ -1444,10 +1714,10 @@ var Inbox = class Inbox extends Model {
 			await model.settleAnswer(row.id, doneAt);
 		});
 	}
-	async returnPendingTicket(ticketId, reason, now) {
+	async returnPendingTicket(ticketId, _reason, now) {
 		await this.db.updateTable("inbox").set({
-			status: "stalled",
-			deliveryError: reason,
+			status: "done",
+			deliveryError: null,
 			nextRetryAt: null,
 			doneAt: now
 		}).where("ticketId", "=", ticketId).where("status", "=", "pending").execute();
@@ -1481,8 +1751,83 @@ var Inbox = class Inbox extends Model {
 		return this.db.isTransaction ? insert(this.db) : this.db.transaction().execute(insert);
 	}
 };
+// src/utils/repository.ts
+function parseGitRemote(value, site) {
+	const invalid = () => /* @__PURE__ */ new Error("invalid_repository_remote");
+	if (typeof value !== "string" || !value || value !== value.trim() || /[\s\\%]/.test(value)) throw invalid();
+	const scp = /^git@([^/:]+):(.+)$/.exec(value);
+	let url;
+	try {
+		url = new URL(scp ? `ssh://git@${scp[1]}/${scp[2]}` : value);
+	} catch {
+		throw invalid();
+	}
+	if (![
+		"http:",
+		"https:",
+		"ssh:"
+	].includes(url.protocol) || !url.hostname || url.password || url.search || url.hash) throw invalid();
+	if (url.protocol === "ssh:" ? url.username !== "git" || Boolean(url.port) : Boolean(url.username) || url.hostname === "github.com" && (url.protocol !== "https:" || Boolean(url.port))) throw invalid();
+	const segments = (scp ? scp[2] : value.slice(value.indexOf("://") + 3).replace(/^[^/]+\//, "")).replace(/\/$/, "").replace(/\.git$/, "").split("/");
+	if (segments.length < 2 || !segments.every((segment) => /^\w[\w.-]*$/.test(segment) && !segment.endsWith(".") && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(segment))) throw invalid();
+	const owner = segments.slice(0, -1).join("/");
+	const name = segments.at(-1);
+	const webUrl = `${webProtocol(site, url.host, url.protocol)}//${url.host}/${segments.join("/")}`;
+	return {
+		host: url.host,
+		owner,
+		name,
+		remoteUrl: url.protocol === "ssh:" ? `git@${url.hostname}:${segments.join("/")}.git` : `${webUrl}.git`,
+		webUrl
+	};
+}
+/** ssh 远端没有网页协议，按渠道配置的站点协议归一；站点不是同一台主机时退回 https。 */
+function webProtocol(site, host, protocol) {
+	if (protocol !== "ssh:" || !site) return protocol;
+	try {
+		const configured = new URL(site);
+		return configured.host === host && configured.protocol === "http:" ? "http:" : "https:";
+	} catch {
+		return "https:";
+	}
+}
+/**
+* 归一化仓库路径：git remote 与 issue / PR 网页地址都归到 `owner/repo`（小写）。
+* 话题 refId、项目 remoteUrl 和邮件里的 repository 用同一种形式，匹配不再受大小写影响。
+*/
+function repositoryOf(value) {
+	if (!value) return null;
+	const scp = /^git@[^/:]+:(.+)$/.exec(value);
+	let path;
+	if (scp) path = scp[1];
+	else try {
+		path = new URL(value).pathname;
+	} catch {
+		return null;
+	}
+	const topic = /^\/(.+?)\/(?:-\/)?(?:issues|pull|merge_requests|work_items)\/[1-9]\d*\/?$/.exec(path);
+	return (topic ? topic[1] : path.replace(/^\/+/, "").replace(/\/+$/, "").replace(/\.git$/, "")).toLowerCase() || null;
+}
+function parseRepositoryRemote(value, gitlabHost = "https://gitlab.com") {
+	const invalid = () => /* @__PURE__ */ new Error("invalid_repository_remote");
+	let configured;
+	try {
+		configured = new URL(gitlabHost);
+	} catch {
+		throw invalid();
+	}
+	if (!["http:", "https:"].includes(configured.protocol) || configured.username || configured.password || configured.pathname !== "/" || configured.search || configured.hash) throw invalid();
+	const remote = parseGitRemote(value, gitlabHost);
+	const platform = remote.host === "github.com" ? "github" : remote.host === configured.host ? "gitlab" : null;
+	if (!platform || platform === "github" && remote.owner.includes("/")) throw invalid();
+	return {
+		...remote,
+		platform,
+		defaultName: `${platform}/${remote.name}`
+	};
+}
 // src/database/models/project.ts
-var Project = class extends Model {
+var Project = class Project extends Model {
 	constructor(db) {
 		super(db, "project", "id");
 	}
@@ -1530,6 +1875,37 @@ var Project = class extends Model {
 		}).where("enabled", "=", 1);
 		if (workspaceIds.length) query = query.where("workspaceId", "not in", workspaceIds);
 		await query.execute();
+	}
+	async rebindMovedThreads(workspaceIds, gitlabHost) {
+		const available = new Set(workspaceIds);
+		await this.db.transaction().execute(async (trx) => {
+			const groups = /* @__PURE__ */ new Map();
+			for (const row of await new Project(trx).listAll()) {
+				if (!row.remoteUrl) continue;
+				let remote;
+				try {
+					remote = parseRepositoryRemote(row.remoteUrl, gitlabHost);
+				} catch {
+					continue;
+				}
+				const scope = remote.platform === "github" ? `${remote.owner}/${remote.name}`.toLowerCase() : remote.webUrl;
+				const group = groups.get(scope) ?? {
+					channel: remote.platform,
+					owners: [],
+					displaced: []
+				};
+				if (row.enabled && available.has(row.workspaceId)) group.owners.push(row.id);
+				else if (!row.enabled && !available.has(row.workspaceId)) group.displaced.push(row.id);
+				groups.set(scope, group);
+			}
+			for (const [scope, { channel, owners, displaced }] of groups) {
+				if (owners.length !== 1 || !displaced.length) continue;
+				const projectId = owners[0];
+				const threads = trx.selectFrom("thread").select("thread.id").where("channelId", "=", channel).where("kind", "in", ["issue", "pull"]).where("projectId", "in", displaced).where((eb) => eb(eb.fn("instr", ["refId", eb.val(`${scope}:`)]), "=", 1)).where((eb) => eb.not(eb.exists(eb.selectFrom("ticket_thread").select("threadId").whereRef("threadId", "=", "thread.id"))));
+				await trx.updateTable("inbox").set({ projectId }).where("threadId", "in", threads).where("projectId", "in", displaced).where("type", "in", [storedRole.manager, storedRole.orchestrator]).where("origin", "=", "channel").where("kind", "=", "trigger").where("ticketId", "is", null).where("status", "=", "pending").where("readAt", "is", null).execute();
+				await trx.updateTable("thread").set({ projectId }).where("id", "in", threads).execute();
+			}
+		});
 	}
 	/**
 	* 同一 remoteUrl 只留一行启用项目，其余置 0：派工 worktree 也是宿主工作区，同步会给它 upsert 出同仓库的第二行，
@@ -2006,22 +2382,134 @@ const CHANNEL_LABELS = {
 function formatChannelName(channelId) {
 	return CHANNEL_LABELS[channelId] ?? channelId;
 }
+const DELIVERY_CODE_NAMES = /* @__PURE__ */ new Set([
+	"interrupted",
+	"forbidden",
+	"remote_rejected",
+	"rate_limited",
+	"not_found",
+	"not_logged_in",
+	"transport_unknown",
+	"unknown_repository",
+	"gone"
+]);
+const QQ_GROUP_ACTIVE_MESSAGE = "请群主在 QQ 群机器人资料卡中打开「机器人主动在群聊内发言」开关";
+function shortenOpaqueIdentifiers(text) {
+	return text.replace(/\b(?:group|c2c|dm|openid):([\w-]{16,})\b/gi, (_, id) => middleEllipsis(id, {
+		head: 8,
+		tail: 7
+	})).replace(/\b[A-F0-9]{24,64}\b/gi, (id) => middleEllipsis(id, {
+		head: 8,
+		tail: 7
+	})).replace(/\bROBOT\d+\.\d+_[\w-]+\b/g, (id) => middleEllipsis(id, {
+		head: 12,
+		tail: 6
+	}));
+}
+function deliveryChatName(title, chatId) {
+	const shortened = shortenOpaqueIdentifiers(sanitizeChatTitle(title ?? "").replace(/^(?:QQ|飞书|微信|DS Bot|钉钉|企业微信)\s*(?:群聊|私聊)\s*[：:]\s*/i, "").replace(/^(?:QQ|飞书|微信|DS Bot|钉钉|企业微信)\s*(?:群聊|私聊)$/i, "").trim());
+	if (!shortened || shortened === chatId || isOpaqueIdentifier(shortened)) return "";
+	return shortened;
+}
+function parseDeliveryPrefix(raw) {
+	const match = /^([a-z]\w*)(?:\(([^)]*)\))?\s*(\[[^\]]+\])?\s*/i.exec(raw);
+	if (!match) return {
+		prefix: "",
+		rest: raw
+	};
+	const code = match[1];
+	if (!code.includes("_") && !DELIVERY_CODE_NAMES.has(code.toLowerCase())) return {
+		prefix: "",
+		rest: raw
+	};
+	const hint = match[2];
+	const bracket = match[3];
+	return {
+		prefix: `${code}${hint !== void 0 ? `(${hint})` : ""}${bracket ?? ""}`,
+		rest: raw.slice(match[0].length),
+		...bracket ? { platformCode: bracket.slice(1, -1) } : {}
+	};
+}
+function formatDeliveryError(value) {
+	const raw = value?.trim();
+	if (!raw) return void 0;
+	if (/(?:^|\D)40034105(?:\D|$)/.test(raw) || raw.includes("机器人主动在群聊内发言") || raw.includes("群聊主动消息需要群主")) {
+		const { prefix, platformCode } = parseDeliveryPrefix(raw);
+		const platform = platformCode === "40034105" || /(?:^|\D)40034105(?:\D|$)/.test(raw) ? "40034105" : platformCode;
+		let head = prefix;
+		if (platform && !head.includes(platform)) head = head ? `${head}[${platform}]` : `[${platform}]`;
+		return `${head || "[40034105]"} ${QQ_GROUP_ACTIVE_MESSAGE}`;
+	}
+	return shortenOpaqueIdentifiers(raw.replace(/\bAPI Error\b\s*(?:\[[^\]]*\])?\s*[:：]?/gi, " ").replace(/\[\s*\/v\d+\/[^\]]*\]\s*[:：]?/gi, " ").replace(/\/v\d+\/[^\s\]，。；;）)]*/gi, " ").replace(/\s+/g, " ").replace(/^[\s:：·,，;；-]+/, "").trim()) || void 0;
+}
 /** 投递目标的会话描述：失败回报、概览和收件箱都用同一句，别让人再从内部 id 反推是哪个群。 */
 function formatDeliveryTarget(input) {
-	return `${formatChannelName(input.channelId)} ${input.kind === "chat" ? /^(?:c2c|dm):/i.test(input.refId) ? "私聊" : "群聊" : input.kind === "pull" ? "PR" : input.kind} ${input.refId}`;
+	const channel = formatChannelName(input.channelId);
+	if (input.kind === "chat") {
+		const target = parseThreadTarget(input);
+		if (target.type === "chat") return `${channel} ${target.scope === "direct" ? "私聊" : "群聊"} · ${deliveryChatName(input.title, target.chatId) || middleEllipsis(target.chatId, {
+			head: 8,
+			tail: 7
+		})}`;
+		return `${channel} 聊天 · ${shortenOpaqueIdentifiers(input.refId)}`;
+	}
+	return `${channel} ${input.kind === "chat" ? /^(?:c2c|dm):/i.test(input.refId) ? "私聊" : "群聊" : input.kind === "pull" ? "PR" : input.kind} ${input.refId}`;
 }
-// src/database/models/ticket.ts
-const CLOSED_STATUS = [
+function isBlockedDelivery(row) {
+	return !row.deliveryAcknowledged && row.doneAt === null && (row.status === "stalled" || row.status === "pending" && Boolean(row.deliveryError));
+}
+// src/utils/ticket-state.ts
+const CLOSED_STATUS$2 = [
 	"done",
 	"completed",
 	"cancelled"
 ];
-const IN_PROGRESS_STATUS = [
-	"running",
-	"queued",
-	"review"
+function isTicketClosed(status) {
+	return CLOSED_STATUS$2.includes(status);
+}
+function latestWorker(workers) {
+	return [...workers].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id)).at(-1);
+}
+function deriveTicketState({ ticket, latestWorker: worker, pendingAsk }) {
+	return {
+		stage: deriveStage(ticket, worker, pendingAsk),
+		prepareError: effectivePrepareError(ticket, worker),
+		pendingAsk
+	};
+}
+function deriveStage(ticket, worker, pendingAsk) {
+	if (ticket.status === "cancelled") return "cancelled";
+	if (ticket.status === "done" || ticket.status === "completed") return "ended";
+	if (pendingAsk) return "needs_human";
+	if (!worker) {
+		if (ticket.status === "queued") return "queued";
+		if (ticket.status === "running") return "running";
+		if (ticket.status === "review") return "review";
+		return "ended";
+	}
+	if (worker.reportState === "failed") return "needs_human";
+	if (worker.status === "running") return "running";
+	if (worker.status === "queued") return "queued";
+	if (worker.reportState === "ready") {
+		const reviewablePr = Boolean(ticket.prUrl) && ticket.prState !== "merged" && ticket.prState !== "closed";
+		return ticket.status === "review" || reviewablePr ? "review" : "ended";
+	}
+	if (ticket.status === "review" && worker.endedReason !== "failed") return "review";
+	if (worker.endedReason === "failed") return "needs_human";
+	return "ended";
+}
+function effectivePrepareError(ticket, worker) {
+	if (!ticket.prepareError || isTicketClosed(ticket.status)) return null;
+	if (!worker) return ticket.status === "queued" ? ticket.prepareError : null;
+	if (worker.status === "ended" && worker.endedReason !== "failed" && worker.reportState !== "failed") return null;
+	return ticket.prepareError;
+}
+// src/database/models/ticket.ts
+const CLOSED_STATUS$1 = [
+	"done",
+	"completed",
+	"cancelled"
 ];
-const COMPLETED_STATUS = ["done", "completed"];
 const closedName = (threadId) => `thread_closed:${threadId}`;
 let creation$1 = Promise.resolve();
 var Ticket = class Ticket extends Model {
@@ -2033,7 +2521,7 @@ var Ticket = class Ticket extends Model {
 		return (status ? query.where("status", "=", status) : query).orderBy("updatedAt", "desc").execute();
 	}
 	async listOpen() {
-		return this.db.selectFrom("ticket").selectAll().where("status", "not in", [...CLOSED_STATUS]).orderBy("updatedAt", "desc").execute();
+		return this.db.selectFrom("ticket").selectAll().where("status", "not in", [...CLOSED_STATUS$1]).orderBy("updatedAt", "desc").execute();
 	}
 	async countRunning() {
 		const row = await this.db.selectFrom("ticket").select(this.db.fn.countAll().as("count")).where("status", "=", "running").executeTakeFirst();
@@ -2043,8 +2531,9 @@ var Ticket = class Ticket extends Model {
 		await this.db.updateTable("ticket").set({
 			status: "running",
 			startedAt,
-			updatedAt
-		}).where("id", "=", id).where("status", "not in", [...CLOSED_STATUS]).where((eb) => eb.or([eb("prState", "is", null), eb("prState", "not in", ["merged", "closed"])])).execute();
+			updatedAt,
+			prepareError: null
+		}).where("id", "=", id).where("status", "not in", [...CLOSED_STATUS$1]).where((eb) => eb.or([eb("prState", "is", null), eb("prState", "not in", ["merged", "closed"])])).execute();
 	}
 	async finish(id, status, endedAt, updatedAt) {
 		await this.db.transaction().execute(async (trx) => {
@@ -2088,7 +2577,7 @@ var Ticket = class Ticket extends Model {
 	async claimPullRequest(ticketId, threadId, prUrl, at) {
 		const claim = async (trx) => {
 			const ticket = await trx.selectFrom("ticket").selectAll().where("id", "=", ticketId).executeTakeFirst();
-			if (!ticket || CLOSED_STATUS.includes(ticket.status)) return {
+			if (!ticket || CLOSED_STATUS$1.includes(ticket.status)) return {
 				ok: false,
 				reason: "closed"
 			};
@@ -2114,11 +2603,17 @@ var Ticket = class Ticket extends Model {
 			updatedAt
 		}).where("id", "=", id).execute();
 	}
-	async setPrepareError(id, prepareError, updatedAt) {
-		await this.db.updateTable("ticket").set({
+	async setPrepareError(id, prepareError, updatedAt, options) {
+		let query = this.db.updateTable("ticket").set({
 			prepareError,
 			updatedAt
-		}).where("id", "=", id).where("status", "not in", [...CLOSED_STATUS]).execute();
+		}).where("id", "=", id).where("status", "not in", [...CLOSED_STATUS$1]);
+		if (options?.workerId) {
+			const workerId = options.workerId;
+			query = query.where((eb) => eb.exists(eb.selectFrom("worker").select("worker.id").whereRef("worker.ticketId", "=", "ticket.id").where("worker.id", "=", workerId).where("worker.status", "=", "running")));
+		}
+		const result = await query.executeTakeFirst();
+		return Number(result.numUpdatedRows ?? 0) > 0;
 	}
 	/**
 	* 内部调度推进票的状态。票进了终态就不能再被后台路径写回非终态：
@@ -2126,11 +2621,15 @@ var Ticket = class Ticket extends Model {
 	*
 	* @returns 是否真的写入了（票已结束时为 false）。
 	*/
-	async setOpenStatus(id, status, updatedAt) {
-		const result = await this.db.updateTable("ticket").set({
+	async setOpenStatus(id, status, updatedAt, options) {
+		const result = await this.db.updateTable("ticket").set(options?.keepPrepareError ? {
 			status,
 			updatedAt
-		}).where("id", "=", id).where("status", "not in", [...CLOSED_STATUS]).executeTakeFirst();
+		} : {
+			status,
+			updatedAt,
+			prepareError: null
+		}).where("id", "=", id).where("status", "not in", [...CLOSED_STATUS$1]).executeTakeFirst();
 		return Number(result.numUpdatedRows ?? 0) > 0;
 	}
 	async save(id, patch) {
@@ -2145,7 +2644,33 @@ var Ticket = class Ticket extends Model {
 	findManyQuery() {
 		return this.db.selectFrom("ticket").selectAll().orderBy("createdAt", "desc").orderBy("id");
 	}
-	filteredQuery(filters = {}, includeStatus = true) {
+	async loadFacts(ticketIds) {
+		if (!ticketIds.length) return {
+			latestWorkers: /* @__PURE__ */ new Map(),
+			runningWorkers: /* @__PURE__ */ new Map(),
+			pendingAskTicketIds: /* @__PURE__ */ new Set()
+		};
+		const [workers, asks] = await Promise.all([this.db.selectFrom("worker").selectAll().where("ticketId", "in", ticketIds).orderBy("createdAt").orderBy("id").execute(), this.db.selectFrom("inbox").select("ticketId").where("ticketId", "in", ticketIds).where("kind", "=", "ask").where("status", "=", "pending").execute()]);
+		const latestWorkers = /* @__PURE__ */ new Map();
+		const runningWorkers = /* @__PURE__ */ new Map();
+		for (const worker of workers) {
+			latestWorkers.set(worker.ticketId, worker);
+			if (worker.status === "running") runningWorkers.set(worker.ticketId, worker);
+		}
+		return {
+			latestWorkers,
+			runningWorkers,
+			pendingAskTicketIds: new Set(asks.map((row) => row.ticketId).filter((id) => Boolean(id)))
+		};
+	}
+	derivedState(row, facts) {
+		return deriveTicketState({
+			ticket: row,
+			latestWorker: facts.latestWorkers.get(row.id) ?? null,
+			pendingAsk: facts.pendingAskTicketIds.has(row.id)
+		});
+	}
+	filteredQuery(filters = {}) {
 		let query = this.db.selectFrom("ticket");
 		if (filters.channel && filters.channel !== "all") query = query.where("ticket.channelId", "=", filters.channel);
 		if (filters.projectId && filters.projectId !== "all") query = query.where("ticket.projectId", "=", filters.projectId);
@@ -2161,35 +2686,38 @@ var Ticket = class Ticket extends Model {
 				eb.exists(eb.selectFrom("project").select("project.id").whereRef("project.id", "=", "ticket.projectId").where(sql`lower("project"."name") like ${pattern} escape '\\'`))
 			]));
 		}
-		if (includeStatus && filters.status && filters.status !== "all") {
-			if (filters.status === "in_progress") query = query.where("ticket.status", "in", [...IN_PROGRESS_STATUS]).where("ticket.paused", "=", 0).where("ticket.prepareError", "is", null);
-			else if (filters.status === "blocked") query = query.where("ticket.status", "not in", [...CLOSED_STATUS]).where((eb) => eb.or([eb("ticket.paused", "!=", 0), eb("ticket.prepareError", "is not", null)]));
-			else if (filters.status === "completed") query = query.where("ticket.status", "in", [...COMPLETED_STATUS]);
-			else query = query.where("ticket.status", "=", filters.status);
-		}
 		return query;
 	}
 	async findManyPage(page = 1, pageSize = 8, filters = {}) {
 		const size = Math.max(1, Math.min(100, pageSize));
 		const offset = (Math.max(1, page) - 1) * size;
-		const base = this.filteredQuery(filters, true);
-		const [counted, rows] = await Promise.all([base.select(this.db.fn.count("ticket.id").as("count")).executeTakeFirst(), base.selectAll("ticket").orderBy("ticket.createdAt", "desc").orderBy("ticket.id").limit(size).offset(offset).execute()]);
+		const candidates = await this.filteredQuery(filters).selectAll("ticket").orderBy("ticket.createdAt", "desc").orderBy("ticket.id").execute();
+		const candidateFacts = await this.loadFacts(candidates.map((row) => row.id));
+		const matching = candidates.filter((row) => {
+			if (!filters.status || filters.status === "all") return true;
+			const state = this.derivedState(row, candidateFacts);
+			if (filters.status === "in_progress") return !row.paused && [
+				"running",
+				"queued",
+				"review"
+			].includes(state.stage);
+			if (filters.status === "blocked") return !["ended", "cancelled"].includes(state.stage) && (row.paused !== 0 || state.stage === "needs_human");
+			if (filters.status === "completed") return state.stage === "ended";
+			if (filters.status === "idle") return row.status === "idle";
+			return state.stage === filters.status;
+		});
+		const total = matching.length;
+		const rows = matching.slice(offset, offset + size);
 		if (!rows.length) return {
 			data: [],
-			total: Number(counted?.count ?? 0)
+			total
 		};
 		const ticketIds = rows.map((row) => row.id);
 		const projectIds = [...new Set(rows.map((row) => row.projectId))];
 		const channelIds = [...new Set(rows.map((row) => row.channelId))];
-		const [projects, channels, workers, directTriggers, linkedTriggers] = await Promise.all([
+		const [projects, channels, directTriggers, linkedTriggers] = await Promise.all([
 			this.db.selectFrom("project").select(["id", "name"]).where("id", "in", projectIds).execute(),
 			this.db.selectFrom("channel").select(["id", "name"]).where("id", "in", channelIds).execute(),
-			this.db.selectFrom("worker").select([
-				"id",
-				"ticketId",
-				"status",
-				"createdAt"
-			]).where("ticketId", "in", ticketIds).where("status", "=", "running").orderBy("createdAt", "desc").execute(),
 			this.db.selectFrom("inbox").innerJoin("trigger", "trigger.id", "inbox.triggerId").innerJoin("thread", "thread.id", "trigger.threadId").select([
 				"inbox.ticketId",
 				"trigger.ref",
@@ -2216,13 +2744,9 @@ var Ticket = class Ticket extends Model {
 				"thread.url as threadUrl"
 			]).where("ticket_thread.ticketId", "in", ticketIds).orderBy("trigger.at", "desc").orderBy("trigger.id", "desc").execute()
 		]);
+		const facts = await this.loadFacts(ticketIds);
 		const projectById = new Map(projects.map((item) => [item.id, item.name]));
 		const channelById = new Map(channels.map((item) => [item.id, item.name]));
-		const workerByTicket = /* @__PURE__ */ new Map();
-		for (const worker of workers) if (!workerByTicket.has(worker.ticketId)) workerByTicket.set(worker.ticketId, {
-			id: worker.id,
-			status: worker.status
-		});
 		const publicHttpUrl = (value) => value && /^https?:\/\//i.test(value) ? value : null;
 		const triggerByTicket = /* @__PURE__ */ new Map();
 		for (const item of directTriggers) {
@@ -2259,14 +2783,20 @@ var Ticket = class Ticket extends Model {
 		}
 		return {
 			data: rows.map((row) => {
-				const active = workerByTicket.get(row.id);
+				const active = facts.runningWorkers.get(row.id);
+				const latest = facts.latestWorkers.get(row.id);
+				const state = this.derivedState(row, facts);
 				const latestTrigger = triggerByTicket.get(row.id);
 				return {
 					...row,
+					prepareError: state.prepareError,
+					stage: state.stage,
 					channelName: channelById.get(row.channelId) ?? formatChannelName(row.channelId),
 					projectName: projectById.get(row.projectId) ?? null,
 					activeSessionId: active?.id ?? null,
 					activeSessionStatus: active?.status ?? null,
+					latestWorkerId: latest && (latest.status === "running" || latest.startedAt) ? latest.id : null,
+					latestWorkerEndedAt: latest?.endedAt ?? null,
 					latestTriggerRef: latestTrigger?.ref ?? null,
 					latestTriggerKind: latestTrigger?.kind ?? null,
 					latestTriggerActor: latestTrigger?.actor ?? null,
@@ -2275,24 +2805,34 @@ var Ticket = class Ticket extends Model {
 					latestThreadKind: latestTrigger?.threadKind ?? null
 				};
 			}),
-			total: Number(counted?.count ?? 0)
+			total
 		};
 	}
 	async countFiltered(filters = {}) {
 		const since = (/* @__PURE__ */ new Date(Date.now() - 864e5)).toISOString();
-		const row = await this.filteredQuery(filters, false).select([
-			sql`count(*)`.as("all"),
-			sql`coalesce(sum(case when "ticket"."createdAt" >= ${since} then 1 else 0 end), 0)`.as("added"),
-			sql`coalesce(sum(case when "ticket"."status" in ('running', 'queued', 'review') and "ticket"."paused" = 0 and "ticket"."prepareError" is null then 1 else 0 end), 0)`.as("inProgress"),
-			sql`coalesce(sum(case when "ticket"."status" in ('done', 'completed') then 1 else 0 end), 0)`.as("completed"),
-			sql`coalesce(sum(case when "ticket"."status" not in ('done', 'completed', 'cancelled') and ("ticket"."paused" != 0 or "ticket"."prepareError" is not null) then 1 else 0 end), 0)`.as("blocked")
-		]).executeTakeFirst();
+		const rows = await this.filteredQuery(filters).selectAll("ticket").execute();
+		const facts = await this.loadFacts(rows.map((row) => row.id));
+		let added = 0;
+		let inProgress = 0;
+		let completed = 0;
+		let blocked = 0;
+		for (const row of rows) {
+			const state = this.derivedState(row, facts);
+			if (row.createdAt >= since) added++;
+			if (!row.paused && [
+				"running",
+				"queued",
+				"review"
+			].includes(state.stage)) inProgress++;
+			if (state.stage === "ended") completed++;
+			if (!["ended", "cancelled"].includes(state.stage) && (row.paused !== 0 || state.stage === "needs_human")) blocked++;
+		}
 		return {
-			all: Number(row?.all ?? 0),
-			added: Number(row?.added ?? 0),
-			inProgress: Number(row?.inProgress ?? 0),
-			completed: Number(row?.completed ?? 0),
-			blocked: Number(row?.blocked ?? 0)
+			all: rows.length,
+			added,
+			inProgress,
+			completed,
+			blocked
 		};
 	}
 	/** 全量票，供统计类接口使用；不受分页上限影响。 */
@@ -2303,10 +2843,20 @@ var Ticket = class Ticket extends Model {
 		let query = this.db.selectFrom("ticket").selectAll("ticket").select((eb) => eb.exists(eb.selectFrom("inbox").select("id").whereRef("inbox.ticketId", "=", "ticket.id").where("kind", "=", "ask").where("inbox.status", "=", "pending")).as("attention"));
 		if (filters.projectId) query = query.where("ticket.projectId", "=", filters.projectId);
 		if (filters.status) query = query.where("ticket.status", "=", filters.status);
-		else query = query.where("ticket.status", "not in", [...CLOSED_STATUS]);
+		else query = query.where("ticket.status", "not in", [...CLOSED_STATUS$1]);
 		if (filters.attentionOnly) query = query.where((eb) => eb.exists(eb.selectFrom("inbox").select("id").whereRef("inbox.ticketId", "=", "ticket.id").where("kind", "=", "ask").where("inbox.status", "=", "pending")));
 		if (filters.supervisorId) query = query.where((eb) => eb.exists(eb.selectFrom("supervisor_ticket").select("ticketId").whereRef("supervisor_ticket.ticketId", "=", "ticket.id").where("supervisorId", "=", filters.supervisorId)));
-		return query.orderBy("ticket.createdAt").orderBy("ticket.id").execute();
+		const rows = await query.orderBy("ticket.createdAt").orderBy("ticket.id").execute();
+		const facts = await this.loadFacts(rows.map((row) => row.id));
+		return rows.map((row) => {
+			const state = this.derivedState(row, facts);
+			return {
+				...row,
+				attention: state.pendingAsk,
+				stage: state.stage,
+				prepareError: state.prepareError
+			};
+		});
 	}
 	async withThreads(write) {
 		const operation = creation$1.then(() => this.db.transaction().execute((trx) => write({
@@ -2328,8 +2878,6 @@ var Ticket = class Ticket extends Model {
 		const ids = [...new Set(threadIds)];
 		const threads = await trx.selectFrom("thread").selectAll().where("id", "in", ids).execute();
 		if (threads.length !== ids.length) throw new Error("来源话题不存在");
-		const duplicate = await trx.selectFrom("ticket_thread").innerJoin("ticket", "ticket.id", "ticket_thread.ticketId").select(["ticket_thread.ticketId", "ticket.status"]).where("ticket_thread.threadId", "in", ids).where("ticket.projectId", "=", projectId).where("ticket.status", "not in", [...CLOSED_STATUS]).executeTakeFirst();
-		if (duplicate) throw new Error(`来源话题已关联工单：${duplicate.ticketId}（${duplicate.status}）`);
 		const now = (/* @__PURE__ */ new Date()).toISOString();
 		let sequence = (await trx.selectFrom("ticket").select("id").execute()).reduce((max, row) => {
 			const match = /^T-(\d+)$/.exec(row.id);
@@ -2372,7 +2920,7 @@ var Ticket = class Ticket extends Model {
 	async requireOpen(id, projectId) {
 		const row = await this.findById(id);
 		if (!row || projectId !== void 0 && row.projectId !== projectId) throw new Error("工单不存在或不属于当前项目");
-		if (CLOSED_STATUS.includes(row.status)) throw new Error("工单已结束");
+		if (CLOSED_STATUS$1.includes(row.status)) throw new Error("工单已结束");
 		return row;
 	}
 	/**
@@ -2385,7 +2933,8 @@ var Ticket = class Ticket extends Model {
 		const result = await this.db.updateTable("ticket").set({
 			status: "queued",
 			endedAt: null,
-			updatedAt
+			updatedAt,
+			prepareError: null
 		}).where("id", "=", id).where("status", "in", ["done", "completed"]).executeTakeFirst();
 		return Number(result.numUpdatedRows ?? 0) > 0;
 	}
@@ -2396,7 +2945,7 @@ var Ticket = class Ticket extends Model {
 		const ended = [];
 		for (const { ticketId } of await this.db.selectFrom("ticket_thread").select("ticketId").where("threadId", "=", threadId).orderBy("createdAt").execute()) {
 			const row = await this.findById(ticketId);
-			if (!row || CLOSED_STATUS.includes(row.status)) continue;
+			if (!row || CLOSED_STATUS$1.includes(row.status)) continue;
 			if (!await this.ownsPullRequest(row, thread)) continue;
 			if (row.prUrl === thread.url) await this.setPullRequest(ticketId, thread.url, outcome, row.ciState);
 			const ticket = await this.findById(ticketId);
@@ -2409,7 +2958,7 @@ var Ticket = class Ticket extends Model {
 	}
 	async endOnReport(ticketId, at) {
 		const ticket = await this.findById(ticketId);
-		if (!ticket || CLOSED_STATUS.includes(ticket.status)) return false;
+		if (!ticket || CLOSED_STATUS$1.includes(ticket.status)) return false;
 		const closed = await this.followsDone(ticket);
 		if (!closed) return false;
 		await this.end(ticket, closed.outcome, at);
@@ -2494,7 +3043,7 @@ var Ticket = class Ticket extends Model {
 		return this.db.updateTable("ticket").set({
 			paused: paused ? 1 : 0,
 			updatedAt
-		}).where("id", "=", id).where("status", "not in", [...CLOSED_STATUS]).returningAll().executeTakeFirst();
+		}).where("id", "=", id).where("status", "not in", [...CLOSED_STATUS$1]).returningAll().executeTakeFirst();
 	}
 };
 // src/database/models/ticket-link.ts
@@ -2578,6 +3127,192 @@ var Trigger = class extends Model {
 		return await this.findById(value.id);
 	}
 };
+// src/database/models/trigger-disposition.ts
+let sequence = 0;
+function nextId() {
+	sequence = (sequence + 1) % 1e6;
+	return `${Date.now().toString(36).padStart(10, "0")}-${String(sequence).padStart(6, "0")}-${randomUUID().slice(0, 8)}`;
+}
+var TriggerDisposition = class {
+	db;
+	constructor(db) {
+		this.db = db;
+	}
+	async append(input) {
+		const row = {
+			id: nextId(),
+			triggerId: input.triggerId,
+			stage: input.stage,
+			outcome: input.outcome,
+			reason: input.reason,
+			at: input.at,
+			ticketId: input.ticketId ?? null
+		};
+		await this.db.insertInto("trigger_disposition").values(row).execute();
+		return row;
+	}
+	async appendIfLatestDiffers(input) {
+		const prior = await this.latest(input.triggerId, input.stage);
+		if (prior && prior.outcome === input.outcome && prior.reason === input.reason && (prior.ticketId ?? null) === (input.ticketId ?? null)) return false;
+		await this.append(input);
+		return true;
+	}
+	async latest(triggerId, stage) {
+		return this.db.selectFrom("trigger_disposition").selectAll().where("triggerId", "=", triggerId).where("stage", "=", stage).orderBy("at", "desc").orderBy(sql`rowid`, "desc").executeTakeFirst();
+	}
+	async listByTrigger(triggerId) {
+		return this.db.selectFrom("trigger_disposition").selectAll().where("triggerId", "=", triggerId).orderBy("at", "asc").orderBy(sql`rowid`, "asc").execute();
+	}
+	async listByTriggers(triggerIds) {
+		const rows = [];
+		for (const chunk of chunks(triggerIds)) rows.push(...await this.db.selectFrom("trigger_disposition").selectAll().where("triggerId", "in", chunk).orderBy("at", "asc").orderBy(sql`rowid`, "asc").execute());
+		return rows;
+	}
+	async latestRejected(channelId) {
+		return await this.db.selectFrom("trigger_disposition").innerJoin("trigger", "trigger.id", "trigger_disposition.triggerId").select([
+			"trigger_disposition.triggerId",
+			"trigger.channelId",
+			"trigger.threadId",
+			"trigger.actorName",
+			"trigger_disposition.stage",
+			"trigger_disposition.outcome",
+			"trigger_disposition.reason",
+			"trigger_disposition.at"
+		]).where("trigger.channelId", "=", channelId).where("trigger_disposition.stage", "=", "admission").where("trigger_disposition.outcome", "!=", "admitted").orderBy("trigger_disposition.at", "desc").orderBy(sql`"trigger_disposition"."rowid"`, "desc").executeTakeFirst();
+	}
+};
+function chunks(ids) {
+	const unique = [...new Set(ids)];
+	const result = [];
+	for (let index = 0; index < unique.length; index += 400) result.push(unique.slice(index, index + 400));
+	return result;
+}
+// src/database/models/trigger-route.ts
+var TriggerRoute = class {
+	db;
+	constructor(db) {
+		this.db = db;
+	}
+	async find(triggerId) {
+		const route = await this.db.selectFrom("trigger_route").selectAll().where("triggerId", "=", triggerId).executeTakeFirst();
+		if (!route) return void 0;
+		const [fanouts, handbacks] = await Promise.all([this.db.selectFrom("trigger_fanout").selectAll().where("triggerId", "=", triggerId).orderBy("createdAt").orderBy("ticketId").execute(), this.db.selectFrom("trigger_handback").selectAll().where("triggerId", "=", triggerId).orderBy("at").orderBy("ticketId").execute()]);
+		return stateOf(route, fanouts, handbacks);
+	}
+	async ensureRoute(trx, triggerId, at) {
+		await trx.insertInto("trigger_route").values({
+			triggerId,
+			requeuedAt: null,
+			createdAt: at
+		}).onConflict((oc) => oc.doNothing()).execute();
+	}
+	async load(trx, triggerId) {
+		const route = await trx.selectFrom("trigger_route").selectAll().where("triggerId", "=", triggerId).executeTakeFirst();
+		if (!route) return void 0;
+		const [fanouts, handbacks] = await Promise.all([trx.selectFrom("trigger_fanout").selectAll().where("triggerId", "=", triggerId).orderBy("createdAt").orderBy("ticketId").execute(), trx.selectFrom("trigger_handback").selectAll().where("triggerId", "=", triggerId).orderBy("at").orderBy("ticketId").execute()]);
+		return stateOf(route, fanouts, handbacks);
+	}
+	async ensureFanout(triggerId, entries, at) {
+		const work = async (trx) => {
+			if (await trx.selectFrom("trigger_route").select("triggerId").where("triggerId", "=", triggerId).executeTakeFirst()) return await this.load(trx, triggerId);
+			await this.ensureRoute(trx, triggerId, at);
+			const unique = /* @__PURE__ */ new Map();
+			for (const entry of entries) if (!unique.has(entry.ticketId)) unique.set(entry.ticketId, entry.role ?? "follow");
+			if (unique.size) await trx.insertInto("trigger_fanout").values([...unique].map(([ticketId, role]) => ({
+				triggerId,
+				ticketId,
+				role,
+				createdAt: at
+			}))).onConflict((oc) => oc.doNothing()).execute();
+			return await this.load(trx, triggerId);
+		};
+		return this.db.isTransaction ? work(this.db) : this.db.transaction().execute(work);
+	}
+	async recordHandback(triggerId, ticketId, reason, at) {
+		const work = async (trx) => {
+			await this.ensureRoute(trx, triggerId, at);
+			const inserted = await trx.insertInto("trigger_handback").values({
+				triggerId,
+				ticketId,
+				reason,
+				at
+			}).onConflict((oc) => oc.doNothing()).returning("ticketId").executeTakeFirst();
+			const state = await this.load(trx, triggerId);
+			return {
+				...state ? { state } : {},
+				added: inserted !== void 0
+			};
+		};
+		return this.db.isTransaction ? work(this.db) : this.db.transaction().execute(work);
+	}
+	async markRequeued(triggerId, at) {
+		const work = async (trx) => {
+			await this.ensureRoute(trx, triggerId, at);
+			const result = await trx.updateTable("trigger_route").set({ requeuedAt: at }).where("triggerId", "=", triggerId).where("requeuedAt", "is", null).executeTakeFirst();
+			return Number(result.numUpdatedRows ?? 0) > 0;
+		};
+		return this.db.isTransaction ? work(this.db) : this.db.transaction().execute(work);
+	}
+	async reattach(triggerId, ticketId, role, at) {
+		const work = async (trx) => {
+			await this.ensureRoute(trx, triggerId, at);
+			await trx.insertInto("trigger_fanout").values({
+				triggerId,
+				ticketId,
+				role,
+				createdAt: at
+			}).onConflict((oc) => oc.columns(["triggerId", "ticketId"]).doUpdateSet({ role })).execute();
+			await trx.deleteFrom("trigger_handback").where("triggerId", "=", triggerId).where("ticketId", "=", ticketId).execute();
+			await trx.updateTable("trigger_route").set({ requeuedAt: null }).where("triggerId", "=", triggerId).execute();
+			return await this.load(trx, triggerId);
+		};
+		return this.db.isTransaction ? work(this.db) : this.db.transaction().execute(work);
+	}
+	async listStates(triggerIds) {
+		const routes = [];
+		const fanouts = [];
+		const handbacks = [];
+		const unique = [...new Set(triggerIds)];
+		for (let index = 0; index < unique.length; index += 400) {
+			const chunk = unique.slice(index, index + 400);
+			routes.push(...await this.db.selectFrom("trigger_route").selectAll().where("triggerId", "in", chunk).execute());
+			fanouts.push(...await this.db.selectFrom("trigger_fanout").selectAll().where("triggerId", "in", chunk).orderBy("createdAt").orderBy("ticketId").execute());
+			handbacks.push(...await this.db.selectFrom("trigger_handback").selectAll().where("triggerId", "in", chunk).orderBy("at").orderBy("ticketId").execute());
+		}
+		const fanoutsByTrigger = groupByTrigger(fanouts);
+		const handbacksByTrigger = groupByTrigger(handbacks);
+		return new Map(routes.map((route) => [route.triggerId, stateOf(route, fanoutsByTrigger.get(route.triggerId) ?? [], handbacksByTrigger.get(route.triggerId) ?? [])]));
+	}
+};
+function groupByTrigger(rows) {
+	const grouped = /* @__PURE__ */ new Map();
+	for (const row of rows) {
+		const list = grouped.get(row.triggerId);
+		if (list) list.push(row);
+		else grouped.set(row.triggerId, [row]);
+	}
+	return grouped;
+}
+function stateOf(route, fanouts, handbacks) {
+	return {
+		triggerId: route.triggerId,
+		fanout: fanouts.map((row) => row.ticketId),
+		fanouts: fanouts.map((row) => ({
+			ticketId: row.ticketId,
+			role: row.role,
+			createdAt: row.createdAt
+		})),
+		handbacks: handbacks.map((row) => ({
+			ticketId: row.ticketId,
+			reason: row.reason,
+			at: row.at
+		})),
+		requeued: route.requeuedAt !== null,
+		requeuedAt: route.requeuedAt,
+		createdAt: route.createdAt,
+		at: route.createdAt
+	};
+}
 // src/utils/branch.ts
 /**
 * 分支名固定为 `dsh/<任务名称>`，只用 ASCII 字母数字：标题里的字母数字压成一段，
@@ -2681,10 +3416,7 @@ var Worker = class Worker extends Model {
 				"done",
 				"completed",
 				"cancelled"
-			].includes(ticket.status)) {
-				await new Ticket(trx).start(ticket.id, at, at);
-				if (ticket.prepareError === missingWorkingDirectory && ticket.updatedAt === worker.endedAt && worker.endedReason === "failed") await new Ticket(trx).setPrepareError(ticket.id, null, at);
-			}
+			].includes(ticket.status)) await new Ticket(trx).start(ticket.id, at, at);
 			return true;
 		});
 	}
@@ -2908,6 +3640,7 @@ const db = Object.assign(connection, {
 	channel: new Channel(connection),
 	channelAccount: new ChannelAccount(connection),
 	ciWatch: new CiWatch(connection),
+	deliveryAck: new DeliveryAck(connection),
 	inbox: new Inbox(connection),
 	project: new Project(connection),
 	reference: new Reference(connection),
@@ -2919,6 +3652,8 @@ const db = Object.assign(connection, {
 	ticketLink: new TicketLink(connection),
 	ticketThread: new TicketThread(connection),
 	trigger: new Trigger(connection),
+	triggerDisposition: new TriggerDisposition(connection),
+	triggerRoute: new TriggerRoute(connection),
 	worker: new Worker(connection)
 });
 const { error } = await new Migrator({
@@ -3257,20 +3992,26 @@ const roleModel = defineService({
 		if (!model) return;
 		const ctx = getServerContext(server);
 		const selected = await roleModel.resolve(model);
-		for (const id of await roleSessionIds(role)) try {
+		let changed = false;
+		for (const id of await roleSessionIds(role)) {
 			const sessionId = SessionId(id);
-			let agent = ctx.agents.get(sessionId);
-			if (!agent) {
-				const resolved = await ctx.sessionController.resolveAgent(sessionId);
-				if ("error" in resolved) continue;
-				agent = resolved.agent;
+			if (ctx.workspaceRegistry.archivedSessionIds.includes(sessionId)) continue;
+			try {
+				let agent = ctx.agents.get(sessionId);
+				if (!agent) {
+					const resolved = await ctx.sessionController.resolveAgent(sessionId);
+					if ("error" in resolved) continue;
+					agent = resolved.agent;
+				}
+				const current = agent.model.current();
+				if (current && current.provider === selected.provider && current.model === selected.model && current.reasoningEffort === selected.reasoningEffort) continue;
+				agent.model.select(selected);
+				changed = true;
+			} catch (error) {
+				ctx.logger.warn("supermesh: role model apply skipped for %s: %s", id, error instanceof Error ? error.message : String(error));
 			}
-			const current = agent.model.current();
-			if (current && current.provider === selected.provider && current.model === selected.model && current.reasoningEffort === selected.reasoningEffort) continue;
-			agent.model.select(selected);
-		} catch (error) {
-			ctx.logger.warn("supermesh: role model apply skipped for %s: %s", id, error instanceof Error ? error.message : String(error));
 		}
+		if (changed) await ctx.get("sessionPersistence")?.flush();
 	}
 });
 async function roleSessionIds(role) {
@@ -3281,7 +4022,7 @@ async function roleSessionIds(role) {
 	}
 	if (role === "manager") return (await db.project.listAll()).flatMap((project) => project.orchestratorSessionId ? [project.orchestratorSessionId] : []);
 	if (role === "supervisor") return (await db.supervisor.listActive()).flatMap((supervisor) => supervisor.sessionId ? [supervisor.sessionId] : []);
-	return (await db.worker.listRunning()).map((worker) => worker.id);
+	return db.worker.listCurrentSessionIds();
 }
 // src/server/routes/agent.model.patch.ts
 const roles = [
@@ -4725,6 +5466,12 @@ async function meshRoomProject(chatId, defaultProjectId, workspaceDirectories) {
 // src/channel/chat/media.ts
 const CHAT_IMAGE_MAX_BYTES = 10485760;
 const CHAT_IMAGE_TIMEOUT_MS = 15e3;
+const CHAT_FILE_MAX_BYTES = 26214400;
+const CHAT_FILE_TIMEOUT_MS = 3e4;
+const INVALID_FILENAME_CHARS_RE = /[<>:"/\\|?*]/;
+const WINDOWS_RESERVED_NAME_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+const SAFE_EXTENSION_RE = /^\.[A-Z0-9]{1,16}$/i;
+const DISPLAY_FILENAME_MAX_LENGTH = 160;
 function sniffImageMagicBytes(bytes) {
 	if (bytes.length >= 8 && bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71 && bytes[4] === 13 && bytes[5] === 10 && bytes[6] === 26 && bytes[7] === 10) return {
 		mimeType: "image/png",
@@ -4749,8 +5496,27 @@ function toUint8Array(payload) {
 	if (payload instanceof ArrayBuffer) return new Uint8Array(payload);
 	return payload.data;
 }
-async function fetchImageFromUrl(url, maxBytes, signal) {
-	const parsed = new URL(url);
+function raceWithSignal$1(task, signal) {
+	if (signal.aborted) return Promise.reject(signal.reason instanceof Error ? signal.reason : /* @__PURE__ */ new Error("aborted"));
+	return new Promise((resolveTask, rejectTask) => {
+		const onAbort = () => rejectTask(signal.reason instanceof Error ? signal.reason : /* @__PURE__ */ new Error("aborted"));
+		signal.addEventListener("abort", onAbort, { once: true });
+		task.then((value) => {
+			signal.removeEventListener("abort", onAbort);
+			resolveTask(value);
+		}, (error) => {
+			signal.removeEventListener("abort", onAbort);
+			rejectTask(error);
+		});
+	});
+}
+async function fetchAttachmentFromUrl(url, maxBytes, signal) {
+	let parsed;
+	try {
+		parsed = new URL(url);
+	} catch {
+		throw new Error("invalid_attachment_url");
+	}
 	if (parsed.protocol !== "http:" && parsed.protocol !== "https:" || parsed.username || parsed.password) throw new Error("invalid_attachment_url");
 	const response = await fetch(parsed, {
 		signal,
@@ -4794,11 +5560,19 @@ async function fetchImageFromUrl(url, maxBytes, signal) {
 	}
 	return merged;
 }
-async function persistContentAddressed(dir, fileName, bytes) {
+async function downloadAttachmentBytes(attachment, context, signal) {
+	if (context.downloadAttachment && (attachment.fileKey || !attachment.url)) return toUint8Array(await raceWithSignal$1(Promise.resolve(context.downloadAttachment(attachment, signal)), signal));
+	if (attachment.url) return fetchAttachmentFromUrl(attachment.url, context.maxBytes, signal);
+	if (context.downloadAttachment) return toUint8Array(await raceWithSignal$1(Promise.resolve(context.downloadAttachment(attachment, signal)), signal));
+	throw new Error("attachment_missing_source");
+}
+async function persistAttachmentFile(dir, fileName, bytes) {
 	await mkdir(dir, { recursive: true });
-	const targetPath = join(dir, fileName);
+	const root = resolve(dir);
+	const targetPath = resolve(root, fileName);
+	if (targetPath === root || !targetPath.startsWith(`${root}${sep}`)) throw new Error("invalid_attachment_filename");
 	if (existsSync(targetPath)) return targetPath;
-	const tempPath = join(dir, `.tmp-${randomUUID()}-${fileName}`);
+	const tempPath = resolve(root, `.tmp-${randomUUID()}-${fileName}`);
 	try {
 		await writeFile(tempPath, bytes);
 		await rename(tempPath, targetPath);
@@ -4809,45 +5583,213 @@ async function persistContentAddressed(dir, fileName, bytes) {
 	}
 	return targetPath;
 }
-async function landChatImages(options) {
-	const images = options.attachments.filter((item) => item.kind === "image");
-	if (images.length === 0) return [];
-	const dir = options.uploadDir ?? join(DSH_PLUGIN_HOME, "uploads", options.channelId);
-	const maxBytes = options.maxBytes ?? 10485760;
-	const timeoutMs = options.timeoutMs ?? 15e3;
-	const landed = [];
-	for (const attachment of images) {
-		options.signal?.throwIfAborted();
-		if (attachment.size !== void 0 && attachment.size > maxBytes) continue;
-		const timeoutSignal = AbortSignal.timeout(timeoutMs);
-		const combinedSignal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
-		try {
-			let bytes;
-			if (options.downloadAttachment && (attachment.fileKey || !attachment.url)) bytes = toUint8Array(await options.downloadAttachment(attachment, combinedSignal));
-			else if (attachment.url) bytes = await fetchImageFromUrl(attachment.url, maxBytes, combinedSignal);
-			else if (options.downloadAttachment) bytes = toUint8Array(await options.downloadAttachment(attachment, combinedSignal));
-			else continue;
-			if (bytes.byteLength === 0 || bytes.byteLength > maxBytes) continue;
-			const sniffed = sniffImageMagicBytes(bytes);
-			if (!sniffed) continue;
-			const sha256Prefix = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
-			const fileName = `${sha256Prefix}${sniffed.ext}`;
-			const localPath = await persistContentAddressed(dir, fileName, bytes);
-			landed.push({
-				localPath,
-				fileName,
-				mimeType: sniffed.mimeType,
-				size: bytes.byteLength,
-				sha256Prefix
-			});
-		} catch (error) {
-			if (options.signal?.aborted) throw error;
-		}
+function hasControlChars(value) {
+	for (let i = 0; i < value.length; i++) {
+		const code = value.charCodeAt(i);
+		if (code < 32 || code === 127) return true;
 	}
-	return landed;
+	return false;
+}
+function stripControlChars(value) {
+	let result = "";
+	for (const char of value) {
+		const code = char.charCodeAt(0);
+		result += code < 32 || code === 127 ? " " : char;
+	}
+	return result;
+}
+function sanitizeDisplayName(value) {
+	if (!value) return "";
+	return stripControlChars(value).replace(/\s+/g, " ").trim().slice(0, DISPLAY_FILENAME_MAX_LENGTH);
+}
+function validateAttachmentFileName(raw) {
+	const trimmed = raw?.trim() ?? "";
+	if (!trimmed) return { ok: true };
+	const displayName = sanitizeDisplayName(trimmed);
+	if (hasControlChars(trimmed) || INVALID_FILENAME_CHARS_RE.test(trimmed) || trimmed === "." || trimmed === ".." || /[. ]$/.test(trimmed) || WINDOWS_RESERVED_NAME_RE.test(trimmed)) return {
+		ok: false,
+		displayName: displayName || "未命名文件"
+	};
+	return {
+		ok: true,
+		name: trimmed
+	};
+}
+function normalizeRecordKind(kind) {
+	return kind === "audio" || kind === "video" ? kind : "file";
+}
+function fallbackFileName(kind) {
+	if (kind === "audio") return "voice.silk";
+	if (kind === "video") return "video.mp4";
+	return "attachment.bin";
+}
+function buildLocalFileName(originalName, kind) {
+	if (!originalName) return fallbackFileName(kind);
+	const rawExt = extname(originalName);
+	const safeExt = SAFE_EXTENSION_RE.test(rawExt) ? rawExt : "";
+	return `${[...safeExt ? originalName.slice(0, -safeExt.length) : originalName].slice(0, 80).join("") || "attachment"}${safeExt}`;
+}
+function classifyDownloadFailure(error, timeoutSignal) {
+	if (timeoutSignal.aborted || error instanceof Error && error.name === "TimeoutError") return "attachment_timeout";
+	const message = error instanceof Error ? error.message : "";
+	if (message === "attachment_too_large" || message === "attachment_timeout" || message === "attachment_missing_source" || message === "attachment_empty" || message === "invalid_attachment_url" || /^attachment_http_\d+$/.test(message)) return message;
+	return "attachment_download_failed";
+}
+async function landImageAttachment(attachment, context) {
+	if (attachment.size !== void 0 && attachment.size > context.maxBytes) return null;
+	const timeoutSignal = AbortSignal.timeout(context.timeoutMs);
+	const combinedSignal = context.signal ? AbortSignal.any([context.signal, timeoutSignal]) : timeoutSignal;
+	try {
+		const bytes = await downloadAttachmentBytes(attachment, context, combinedSignal);
+		if (bytes.byteLength === 0 || bytes.byteLength > context.maxBytes) return null;
+		const sniffed = sniffImageMagicBytes(bytes);
+		if (!sniffed) return null;
+		const sha256Prefix = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+		const fileName = `${sha256Prefix}${sniffed.ext}`;
+		return {
+			localPath: await persistAttachmentFile(context.dir, fileName, bytes),
+			fileName,
+			mimeType: sniffed.mimeType,
+			size: bytes.byteLength,
+			sha256Prefix
+		};
+	} catch (error) {
+		if (context.signal?.aborted) throw error;
+		return null;
+	}
+}
+async function landFileAttachment(attachment, context) {
+	const kind = normalizeRecordKind(attachment.kind);
+	const mimeType = typeof attachment.mimeType === "string" && attachment.mimeType.trim() ? attachment.mimeType.trim() : void 0;
+	const declaredSize = typeof attachment.size === "number" && Number.isFinite(attachment.size) && attachment.size >= 0 ? attachment.size : void 0;
+	const baseFields = {
+		kind,
+		...mimeType ? { mimeType } : {},
+		...declaredSize !== void 0 ? { size: declaredSize } : {}
+	};
+	const validation = validateAttachmentFileName(attachment.fileName);
+	if (!validation.ok) return {
+		...baseFields,
+		fileName: validation.displayName,
+		error: "invalid_attachment_filename"
+	};
+	const displayName = validation.name ?? fallbackFileName(kind);
+	const baseRecord = {
+		...baseFields,
+		fileName: displayName
+	};
+	if (declaredSize !== void 0 && declaredSize > context.maxBytes) return {
+		...baseRecord,
+		error: "attachment_too_large"
+	};
+	const timeoutSignal = AbortSignal.timeout(context.timeoutMs);
+	const combinedSignal = context.signal ? AbortSignal.any([context.signal, timeoutSignal]) : timeoutSignal;
+	try {
+		const bytes = await downloadAttachmentBytes(attachment, context, combinedSignal);
+		if (bytes.byteLength === 0) return {
+			...baseRecord,
+			error: "attachment_empty"
+		};
+		if (bytes.byteLength > context.maxBytes) return {
+			...baseRecord,
+			error: "attachment_too_large"
+		};
+		const sha256Prefix = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+		const localFileName = buildLocalFileName(validation.name, kind);
+		let localPath;
+		try {
+			localPath = await persistAttachmentFile(join(context.dir, sha256Prefix), localFileName, bytes);
+		} catch {
+			return {
+				...baseRecord,
+				error: "attachment_persist_failed"
+			};
+		}
+		return {
+			...baseRecord,
+			size: bytes.byteLength,
+			localPath
+		};
+	} catch (error) {
+		if (context.signal?.aborted) throw error;
+		return {
+			...baseRecord,
+			error: classifyDownloadFailure(error, timeoutSignal)
+		};
+	}
+}
+async function landChatAttachments(options) {
+	const dir = options.uploadDir ?? join(DSH_PLUGIN_HOME, "uploads", options.channelId);
+	const maxImageBytes = options.maxImageBytes ?? 10485760;
+	const maxFileBytes = options.maxFileBytes ?? 26214400;
+	const images = [];
+	const files = [];
+	for (const attachment of options.attachments) {
+		options.signal?.throwIfAborted();
+		if (attachment.kind === "image") {
+			const landed = await landImageAttachment(attachment, {
+				dir,
+				maxBytes: maxImageBytes,
+				timeoutMs: options.timeoutMs ?? 15e3,
+				downloadAttachment: options.downloadAttachment,
+				signal: options.signal
+			});
+			if (landed) images.push(landed);
+			continue;
+		}
+		files.push(await landFileAttachment(attachment, {
+			dir,
+			maxBytes: maxFileBytes,
+			timeoutMs: options.timeoutMs ?? 3e4,
+			downloadAttachment: options.downloadAttachment,
+			signal: options.signal
+		}));
+	}
+	return {
+		images,
+		files
+	};
 }
 function formatLandedImageLines(paths) {
 	return paths.map((path) => `[图片附件: ${path}]`).join("\n");
+}
+function attachmentKindLabel(kind, landed) {
+	if (kind === "audio") return landed ? "语音附件" : "语音";
+	if (kind === "video") return landed ? "视频附件" : "视频";
+	return landed ? "文件附件" : "文件";
+}
+function formatAttachmentFailureReason(error) {
+	if (!error) return "";
+	switch (error) {
+		case "attachment_too_large": return "超过大小上限";
+		case "attachment_timeout": return "下载超时";
+		case "attachment_empty": return "空响应";
+		case "attachment_missing_source": return "缺少下载地址";
+		case "invalid_attachment_url": return "下载地址非法";
+		case "attachment_persist_failed": return "本地保存失败";
+		case "attachment_download_failed": return "网络请求失败";
+		default:
+			if (error.startsWith("attachment_http_")) return `HTTP ${error.slice(16)}`;
+			return "下载失败";
+	}
+}
+function formatAttachmentLine(record) {
+	if (record.localPath) return `[${attachmentKindLabel(record.kind, true)}: ${record.localPath}]`;
+	const name = sanitizeDisplayName(record.fileName) || "未命名文件";
+	const reason = formatAttachmentFailureReason(record.error);
+	if (record.error === "invalid_attachment_filename") return `[${attachmentKindLabel(record.kind, false)}: ${name}（文件名非法）]`;
+	return `[${attachmentKindLabel(record.kind, false)}: ${name}（下载失败${reason ? `：${reason}` : ""}）]`;
+}
+function formatAttachmentLines(records) {
+	if (!records?.length) return "";
+	return records.map(formatAttachmentLine).join("\n");
+}
+function formatAttachmentPreview(records, imageCount = 0) {
+	if (imageCount > 0) return `[图片x${imageCount}]`;
+	if (!records?.length) return "";
+	const first = records[0];
+	if (first.localPath) return `[${attachmentKindLabel(first.kind, true)}x${records.length}]`;
+	return sanitizeDisplayName(formatAttachmentLine(first)).slice(0, 140);
 }
 // src/channel/feishu/api.ts
 const DEFAULT_FEISHU_DOMAIN = "https://open.feishu.cn";
@@ -5254,21 +6196,23 @@ async function readBoundedBytes(response, maxBytes) {
 	}
 	return out;
 }
-async function downloadFeishuImage(credentials, messageId, fileKey, signal) {
+async function downloadFeishuAttachment(credentials, messageId, fileKey, signal, resourceType = "image") {
 	const baseUrl = resolveFeishuBaseUrl(credentials.domain);
-	const path = `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/resources/${encodeURIComponent(fileKey)}?type=image`;
+	const path = `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/resources/${encodeURIComponent(fileKey)}?type=${resourceType}`;
+	const maxBytes = resourceType === "image" ? CHAT_IMAGE_MAX_BYTES : CHAT_FILE_MAX_BYTES;
+	const timeoutMs = resourceType === "image" ? CHAT_IMAGE_TIMEOUT_MS : CHAT_FILE_TIMEOUT_MS;
 	for (let attempt = 0; attempt < 2; attempt++) {
 		let response = await rawFetch(baseUrl, path, {
 			method: "GET",
 			headers: { authorization: `Bearer ${await getTenantAccessToken(credentials, signal)}` },
 			redirect: "manual"
-		}, CHAT_IMAGE_TIMEOUT_MS, signal);
+		}, timeoutMs, signal);
 		if (response.status >= 300 && response.status < 400) {
 			const location = response.headers.get("location");
 			if (!location) throw new FeishuApiError(path, 0, response.status, "redirect without location", "remote_rejected");
 			const targetUrl = new URL(location, `${baseUrl}${path}`);
 			if (targetUrl.protocol !== "https:" && targetUrl.protocol !== "http:" || targetUrl.username || targetUrl.password) throw new FeishuApiError(path, 0, 400, "invalid redirect target", "remote_rejected");
-			const { signal: redirectSignal, cleanup } = composeSignal(CHAT_IMAGE_TIMEOUT_MS, signal);
+			const { signal: redirectSignal, cleanup } = composeSignal(timeoutMs, signal);
 			try {
 				response = await fetch(targetUrl, {
 					method: "GET",
@@ -5290,9 +6234,9 @@ async function downloadFeishuImage(credentials, messageId, fileKey, signal) {
 				}
 				throw error;
 			}
-			throw new FeishuApiError(path, 0, response.status, "unexpected json response for image download", "remote_rejected");
+			throw new FeishuApiError(path, 0, response.status, "unexpected json response for attachment download", "remote_rejected");
 		}
-		return readBoundedBytes(response, CHAT_IMAGE_MAX_BYTES);
+		return readBoundedBytes(response, maxBytes);
 	}
 	throw new FeishuApiError(path, -1, 401, "token_refresh_exhausted", "not_logged_in");
 }
@@ -5907,7 +6851,8 @@ const FEISHU_CAPABILITIES = [
 	"thread",
 	"history",
 	"interactive_card",
-	"image_attachment"
+	"image_attachment",
+	"file_attachment"
 ];
 const ownMessageIds$1 = /* @__PURE__ */ new Set();
 function rememberFeishuOwnMessage(messageId) {
@@ -6285,8 +7230,8 @@ const feishuDriver = {
 	async downloadAttachment(attachment, credentials, signal) {
 		const fileKey = attachment.fileKey?.trim() ?? "";
 		const messageId = attachment.messageId?.trim() ?? "";
-		if (!fileKey || !messageId) throw new FeishuApiError("im/v1/messages/resources", 0, 400, "missing messageId or fileKey for Feishu image attachment", "remote_rejected");
-		return downloadFeishuImage(credentials, messageId, fileKey, signal);
+		if (!fileKey || !messageId) throw new FeishuApiError("im/v1/messages/resources", 0, 400, "missing messageId or fileKey for Feishu attachment", "remote_rejected");
+		return downloadFeishuAttachment(credentials, messageId, fileKey, signal, attachment.kind === "image" ? "image" : "file");
 	},
 	async fetchHistory(query, credentials, signal) {
 		return fetchFeishuHistory(query, credentials, signal);
@@ -6412,10 +7357,13 @@ function normalizeAttachmentUrl(url) {
 	if (!trimmed) return void 0;
 	return trimmed.startsWith("//") ? `https:${trimmed}` : trimmed;
 }
-function isImageMime(contentType) {
-	if (!contentType) return false;
-	const lower = contentType.trim().toLowerCase();
-	return lower === "image" || lower.startsWith("image/");
+function classifyAttachmentKind(contentType) {
+	const lower = contentType?.trim().toLowerCase() ?? "";
+	if (!lower) return "file";
+	if (lower === "image" || lower.startsWith("image/")) return "image";
+	if (lower === "audio" || lower.startsWith("audio/") || lower === "voice" || lower.startsWith("voice/")) return "audio";
+	if (lower === "video" || lower.startsWith("video/")) return "video";
+	return "file";
 }
 function hasBotMentionInText(content, botAppId) {
 	if (!content || !botAppId) return false;
@@ -6470,22 +7418,24 @@ function extractQuoteInfo(mCtx, rawRecord, opts) {
 		quotedBotEntry
 	};
 }
-function extractImageAttachments(msg, rawRecord, messageId) {
+function extractAttachments(msg, rawRecord, messageId) {
 	const rawList = Array.isArray(msg.attachments) ? msg.attachments : Array.isArray(rawRecord?.attachments) ? rawRecord.attachments : [];
 	const attachments = [];
 	for (const item of rawList) {
-		if (!item || !isImageMime(item.content_type)) continue;
+		if (!item || typeof item !== "object") continue;
+		const kind = classifyAttachmentKind(item.content_type);
 		const url = normalizeAttachmentUrl(item.url);
-		if (!url) continue;
 		const fileName = nonEmpty$1(item.filename);
 		const mimeType = nonEmpty$1(item.content_type);
+		const size = typeof item.size === "number" && Number.isFinite(item.size) && item.size >= 0 ? item.size : void 0;
+		if (!url && !fileName && !mimeType && size === void 0) continue;
 		attachments.push({
-			kind: "image",
-			url,
+			kind,
+			...url ? { url } : {},
 			messageId,
 			...fileName ? { fileName } : {},
 			...mimeType && mimeType.includes("/") ? { mimeType } : {},
-			...typeof item.size === "number" && Number.isFinite(item.size) && item.size >= 0 ? { size: item.size } : {}
+			...size !== void 0 ? { size } : {}
 		});
 	}
 	return attachments;
@@ -6527,7 +7477,7 @@ function normalizeQqMessage(mCtx, opts) {
 	const cleanedQuote = quote.quoteText ? stripQqMentions(quote.quoteText, botMentionIds) : "";
 	const quoteBlock = cleanedQuote ? formatQuoteBlock$1(cleanedQuote) : "";
 	const text = quoteBlock && cleanedText ? `${quoteBlock}\n${cleanedText}` : cleanedText || quoteBlock;
-	const attachments = extractImageAttachments(msg, rawRecord, messageId);
+	const attachments = extractAttachments(msg, rawRecord, messageId);
 	const refId = scope === "direct" ? `c2c:${senderId}` : `group:${groupOpenid}`;
 	const createdAt = nonEmpty$1(msg.timestamp) ?? nonEmpty$1(rawRecord?.timestamp) ?? (/* @__PURE__ */ new Date()).toISOString();
 	return {
@@ -6766,6 +7716,7 @@ const QQ_CAPABILITIES = [
 	"quote",
 	"inline_keyboard",
 	"image_attachment",
+	"file_attachment",
 	"qr_bind"
 ];
 const QQ_GONE_CODES = /* @__PURE__ */ new Set([
@@ -7713,11 +8664,11 @@ var WechatStateStore = class {
 // src/channel/wechat/driver.ts
 const DEFAULT_ILINK_BASE_URL = "https://ilinkai.weixin.qq.com";
 const OWN_MESSAGE_ID_LIMIT = 256;
-const MAX_NON_IMAGE_ATTACHMENT_BYTES = 26214400;
 const WECHAT_CAPABILITIES = [
 	"text",
 	"quote",
 	"image_attachment",
+	"file_attachment",
 	"qr_bind",
 	"private_only"
 ];
@@ -7733,29 +8684,6 @@ function toSdkCredentials(credentials) {
 		userId: accountId,
 		savedAt: (/* @__PURE__ */ new Date()).toISOString()
 	};
-}
-function sanitizeFileName(raw, fallbackExt) {
-	const base = basename(raw?.trim() || "").replace(/[^\w.\-\u4E00-\u9FA5]+/g, "_");
-	if (base && base !== "." && base !== "..") return base.slice(0, 120);
-	return `attachment${fallbackExt}`;
-}
-async function persistAttachmentFile(dir, fileName, bytes) {
-	const shaPrefix = createHash("sha256").update(bytes).digest("hex").slice(0, 12);
-	const ext = extname(fileName);
-	const safeName = `${(ext ? fileName.slice(0, -ext.length) : fileName).slice(0, 64)}-${shaPrefix}${ext}`;
-	await mkdir(dir, { recursive: true });
-	const targetPath = join(dir, safeName);
-	if (existsSync(targetPath)) return targetPath;
-	const tempPath = join(dir, `.tmp-${randomUUID()}-${safeName}`);
-	try {
-		await writeFile(tempPath, bytes);
-		await rename(tempPath, targetPath);
-	} catch (error) {
-		await rm(tempPath, { force: true }).catch(() => void 0);
-		if (existsSync(targetPath)) return targetPath;
-		throw error;
-	}
-	return targetPath;
 }
 function formatOutboundText(request) {
 	if (request.kind === "approval" && request.approval) return `${request.approval.title ? `建单确认：${request.approval.title}` : "建单确认"}${request.approval.summary ? `\n${request.approval.summary}` : ""}\n${request.text}\n（直接回复「允许」或「忽略」）`;
@@ -7783,7 +8711,6 @@ function createWechatDriver(options) {
 		now: options?.now,
 		contextTokenTtlMs: options?.contextTokenTtlMs
 	});
-	const uploadDir = options?.uploadDir ?? join(DSH_PLUGIN_HOME, "uploads", "wechat");
 	const logger = createLogger({ level: "silent" });
 	const downloader = new MediaDownloader(void 0, logger, options?.fetch);
 	const ownMessageIds = /* @__PURE__ */ new Set();
@@ -7821,29 +8748,6 @@ function createWechatDriver(options) {
 		const bot = await createAuthenticatedBot(credentials, signal);
 		await bot.contextStore?.load();
 		return bot;
-	}
-	async function landNonImageAttachments(attachments, signal) {
-		if (!attachments?.length) return [];
-		const lines = [];
-		for (const attachment of attachments) {
-			if (attachment.kind === "image") continue;
-			signal?.throwIfAborted();
-			const descriptor = decodeWechatMediaKey(attachment.fileKey);
-			if (!descriptor) continue;
-			if (attachment.size !== void 0 && attachment.size > MAX_NON_IMAGE_ATTACHMENT_BYTES) continue;
-			try {
-				const bytes = await downloader.download(descriptor.media, descriptor.aeskey);
-				if (bytes.byteLength === 0 || bytes.byteLength > MAX_NON_IMAGE_ATTACHMENT_BYTES) continue;
-				const fallbackExt = attachment.kind === "audio" ? ".silk" : attachment.kind === "video" ? ".mp4" : ".bin";
-				const fileName = sanitizeFileName(attachment.fileName, fallbackExt);
-				const localPath = await persistAttachmentFile(uploadDir, fileName, bytes);
-				const label = attachment.kind === "audio" ? "语音附件" : attachment.kind === "video" ? "视频附件" : "文件附件";
-				lines.push(`[${label}: ${localPath}]`);
-			} catch (error) {
-				if (signal?.aborted) throw error;
-			}
-		}
-		return lines;
 	}
 	async function sendTextWithBot(bot, request, signal) {
 		signal?.throwIfAborted();
@@ -7937,12 +8841,7 @@ function createWechatDriver(options) {
 				if (!normalized) return;
 				if (stateStore.hasDelivered(normalized.messageId)) return;
 				bot.sendTyping(incoming.userId).catch(() => void 0);
-				const extraAttachmentLines = await landNonImageAttachments(normalized.attachments, lifecycleController.signal);
-				const enrichedMessage = extraAttachmentLines.length > 0 ? {
-					...normalized,
-					text: [normalized.text, ...extraAttachmentLines].filter(Boolean).join("\n")
-				} : normalized;
-				await hooks.onMessage(enrichedMessage);
+				await hooks.onMessage(normalized);
 				await stateStore.markDelivered(normalized.messageId);
 			});
 			let resolveStarted = null;
@@ -9121,6 +10020,7 @@ const chat = defineService({
 				status,
 				...msg.kind ? { kind: msg.kind } : {},
 				...msg.imagePaths?.length ? { imagePaths: msg.imagePaths } : {},
+				...msg.attachments?.length ? { attachments: msg.attachments } : {},
 				...msg.replyToMessageId ? { replyToMessageId: msg.replyToMessageId } : {},
 				...msg.rootId ? { rootId: msg.rootId } : {},
 				...dismissed ? { dismissedReason: dismissed.reason } : {},
@@ -9141,8 +10041,9 @@ const chat = defineService({
 			if (needle) {
 				const hitText = msg.text.toLowerCase().includes(needle);
 				const hitSender = msg.senderName.toLowerCase().includes(needle) || msg.senderId.toLowerCase().includes(needle);
+				const hitAttachment = msg.attachments?.some((item) => item.fileName?.toLowerCase().includes(needle)) ?? false;
 				const hitReason = (msg.dismissedReason?.toLowerCase().includes(needle) ?? false) || (msg.runTitle?.toLowerCase().includes(needle) ?? false);
-				if (!hitText && !hitSender && !hitReason) return false;
+				if (!hitText && !hitSender && !hitAttachment && !hitReason) return false;
 			}
 			return true;
 		});
@@ -9684,11 +10585,11 @@ const channel = defineService({
 			if (isChatChannelId(preset.id)) {
 				const native = preset.id === "ds-bot";
 				const mesh = native ? await channel.meshBot() : void 0;
-				const [credSummary, chatConfig, stored, lastDropRow] = await Promise.all([
+				const [credSummary, chatConfig, stored, rejected] = await Promise.all([
 					mesh ?? chat.getCredentialsSummary(preset.id),
 					chat.loadConfig(preset.id).catch(() => normalizeChatConfig(null)),
 					native ? void 0 : db.sourceState.find(preset.id, "configuration"),
-					db.sourceState.find(preset.id, "admission:last_drop")
+					db.triggerDisposition.latestRejected(preset.id)
 				]);
 				const driverStatus = chat.statusOf(preset.id);
 				const driver = getChatDriver(preset.id);
@@ -9696,7 +10597,7 @@ const channel = defineService({
 				const configured = mesh?.configured ?? (credSummary.hasCredential || members.length > 0 || Boolean(stored));
 				const metadata = readMetadata(stored?.value);
 				const isOnline = driverStatus.status === "connected" || !native && members.some((account) => account.role === "bot" && account.status === "online");
-				const lastDrop = dropOf(lastDropRow);
+				const lastDrop = await dropOf(preset.id, rejected);
 				const chatAccounts = mesh ? members.filter((member) => mesh.hasCredential && member.role === "bot").map((member) => ({
 					...member,
 					name: mesh.botName ?? member.name
@@ -9732,10 +10633,10 @@ const channel = defineService({
 				};
 			}
 			const forgeId = preset.id;
-			const [hasCredential, stored, lastDropRow] = await Promise.all([
+			const [hasCredential, stored, rejected] = await Promise.all([
 				credentials().resolve(ref(forgeId)).then(async (current) => Boolean(current?.value?.trim() || (await credentials().resolve(legacyRef(forgeId)))?.value?.trim())),
 				db.sourceState.find(forgeId, "configuration"),
-				db.sourceState.find(forgeId, "admission:last_drop")
+				db.triggerDisposition.latestRejected(forgeId)
 			]);
 			const enabled = Boolean(row?.enabled);
 			const configured = hasCredential || members.length > 0 || Boolean(stored);
@@ -9759,7 +10660,7 @@ const channel = defineService({
 				commitEmail: metadata.commitEmail,
 				commitEmailSuggestion: suggestion,
 				providerId: metadata.providerId,
-				lastDrop: dropOf(lastDropRow)
+				lastDrop: await dropOf(forgeId, rejected)
 			};
 		}));
 	},
@@ -9834,22 +10735,21 @@ function readMetadata(raw) {
 		meshBot: "meshBot" in value && value.meshBot === true
 	};
 }
-function dropOf(row) {
-	if (!row) return null;
-	let value;
-	try {
-		value = JSON.parse(row.value);
-	} catch {
-		return null;
+async function dropOf(channelId, rejected) {
+	if (!rejected) return null;
+	let senderId;
+	if (isChatChannelId(channelId)) {
+		const meta = await db.sourceState.find(channelId, `trigger_meta:${rejected.triggerId}`);
+		if (meta) try {
+			const parsed = JSON.parse(meta.value);
+			if (parsed && typeof parsed === "object" && "senderId" in parsed && typeof parsed.senderId === "string" && parsed.senderId.trim()) senderId = parsed.senderId.trim();
+		} catch {}
 	}
-	if (!value || typeof value !== "object" || Array.isArray(value) || !("reason" in value) || !("actor" in value) || !("at" in value)) return null;
-	const { reason, actor, senderId, at } = value;
-	if (typeof reason !== "string" || typeof actor !== "string" || typeof at !== "string") return null;
 	return {
-		reason,
-		actor,
-		...typeof senderId === "string" && senderId.trim() ? { senderId: senderId.trim() } : {},
-		at
+		reason: rejected.outcome,
+		actor: rejected.actorName?.trim() || "unknown",
+		...senderId ? { senderId } : {},
+		at: rejected.at
 	};
 }
 // src/channel/_shared/repository-answers.ts
@@ -9892,6 +10792,426 @@ function repositoryAnswers(replies, pending) {
 	for (const id of conflicts) answers.delete(id);
 	return answers;
 }
+// src/utils/disposition.ts
+const ADMISSION_REASONS = {
+	self_actor: "我方账号发出的消息不作为外部触发",
+	bot_actor: "机器人消息只作上下文，不唤醒代理",
+	bot_message: "机器人消息只作上下文，不唤醒代理",
+	historical: "早于采集基线的历史消息，已跳过",
+	not_administrator: "发送者不在管理员名单中；请由管理员发起，或将其加入管理员名单",
+	ignored_thread: "话题已忽略且未重新 @ 提及；如需处理，请重新 @ 提及",
+	not_mentioned: "未 @ 提及，只记录为时间线；如需处理，请 @ 提及机器人",
+	user_denied: "发送者已被加入黑名单；请调整渠道黑名单后再试",
+	user_not_allowed: "发送者不在允许名单中；请由管理员将其加入渠道允许名单",
+	group_not_listened: "群聊未开启监听；请在渠道设置中监听该群",
+	passive_disabled: "未 @ 提及且未开启群聊旁听；请 @ 提及机器人或开启旁听",
+	group_unsupported: "该渠道不支持群聊",
+	direct_disabled: "该会话的私聊触发已关闭；请在渠道设置中开启",
+	direct_not_mentioned: "私聊未提及机器人",
+	empty_message: "消息没有可处理的正文",
+	self_message: "机器人自己的消息不触发",
+	wrong_thread: "消息不属于当前机器人或会话",
+	unmatched_answer: "未匹配到待回答的问题",
+	already_answered: "问题已回答，不再重复处理",
+	channel_disabled: "渠道未开启监听",
+	duplicate_event: "重复事件，不重复处理",
+	duplicate_message: "重复消息，不重复处理",
+	observer_ignored: "群聊旁听判定为无需处理",
+	observer_error: "群聊旁听评估失败，消息已暂存",
+	hourly_budget_exceeded: "群聊旁听达到每小时预算，消息已暂存",
+	rejected: "未通过来源准入"
+};
+function admissionReason(code) {
+	return ADMISSION_REASONS[code] ?? "未通过来源准入";
+}
+function conciseReason(value, fallback, maxLength = 160) {
+	return Array.from(value, (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127 ? " " : char).join("").replace(/\s+/g, " ").replace(/([?&](?:access_token|token|secret|password|key)=)[^&\s]+/gi, "$1***").trim().slice(0, maxLength) || fallback;
+}
+// src/service/trigger-routing.ts
+const CLOSED_STATUS = [
+	"done",
+	"completed",
+	"cancelled"
+];
+function isLiveTicket(ticket) {
+	return !CLOSED_STATUS.includes(ticket.status);
+}
+function ticketTarget(ticket) {
+	return {
+		key: `${ticket.projectId}:ticket:${ticket.id}`,
+		type: "manager",
+		projectId: ticket.projectId,
+		ticketId: ticket.id
+	};
+}
+function models(trx) {
+	return {
+		inbox: new Inbox(trx),
+		thread: new Thread(trx),
+		ticket: new Ticket(trx),
+		trigger: new Trigger(trx),
+		route: new TriggerRoute(trx),
+		disposition: new TriggerDisposition(trx)
+	};
+}
+function transact(work) {
+	return db.transaction().execute((trx) => work(models(trx)));
+}
+function readModels() {
+	return models(db);
+}
+async function ownersWithin(m, trigger) {
+	if (!trigger.human) return [];
+	const state = await m.route.find(trigger.id);
+	if (!state || state.requeued) return [];
+	const returned = new Set(state.handbacks.map((item) => item.ticketId));
+	const owners = [];
+	for (const ticketId of state.fanout) {
+		if (returned.has(ticketId)) continue;
+		const ticket = await m.ticket.findById(ticketId);
+		if (ticket && isLiveTicket(ticket)) owners.push(ticketId);
+	}
+	return owners;
+}
+async function deliverWithin(m, triggerId, entries, evaluationReason, at) {
+	const pending = [];
+	for (const entry of entries) {
+		const inboxId = entry.inboxId ?? `${triggerId}:inbox:${entry.target.key}`;
+		if (await m.inbox.findById(inboxId)) continue;
+		pending.push({
+			entry,
+			inboxId
+		});
+	}
+	if (!pending.length) return { created: 0 };
+	await m.disposition.appendIfLatestDiffers({
+		triggerId,
+		stage: "evaluation",
+		outcome: "entered",
+		reason: evaluationReason,
+		at
+	});
+	for (const { entry, inboxId } of pending) {
+		await m.inbox.enqueue({
+			id: inboxId,
+			type: entry.target.type,
+			origin: entry.origin,
+			kind: entry.kind,
+			message: entry.message,
+			title: entry.title ?? null,
+			projectId: entry.target.projectId,
+			ticketId: entry.target.ticketId,
+			triggerId,
+			threadId: entry.threadId ?? null
+		});
+		await m.disposition.append({
+			triggerId,
+			stage: "delivery",
+			outcome: "queued",
+			reason: entry.reason,
+			at,
+			ticketId: entry.target.ticketId
+		});
+	}
+	return { created: pending.length };
+}
+async function queueReassessmentWithin(m, trigger, at) {
+	const state = await m.route.find(trigger.id);
+	if (!state || state.requeued) return false;
+	const thread = await m.thread.findById(trigger.threadId);
+	const reasons = state.handbacks.map((item) => `${item.ticketId}：${item.reason}`).join("\n");
+	await m.inbox.enqueue({
+		id: `${trigger.id}:inbox:main:reassess`,
+		type: "orchestrator",
+		origin: "channel",
+		kind: "trigger",
+		message: `相关工单都已交回这条消息，请重新评估归属：\n${reasons}\n\n原消息：\n${trigger.text}`,
+		title: thread?.title ?? null,
+		projectId: thread?.projectId ?? null,
+		ticketId: null,
+		triggerId: trigger.id,
+		threadId: trigger.threadId
+	});
+	await m.route.markRequeued(trigger.id, at);
+	return true;
+}
+function evaluationLabel(targets) {
+	const labels = targets.map((target) => {
+		if (target.type === "orchestrator") return "主编排";
+		if (target.ticketId) return `工单 ${target.ticketId}`;
+		return "项目编排";
+	});
+	return `进入评估：${[...new Set(labels)].join("、")}`;
+}
+const triggerRouting = defineService({
+	ticketTarget,
+	isLiveTicket,
+	async state(triggerId) {
+		const trigger = await db.trigger.findById(triggerId);
+		return trigger ? {
+			trigger,
+			state: await db.triggerRoute.find(trigger.id)
+		} : void 0;
+	},
+	async recordAdmission(triggerId, outcome, reason, at = (/* @__PURE__ */ new Date()).toISOString()) {
+		if (!await db.triggerDisposition.appendIfLatestDiffers({
+			triggerId,
+			stage: "admission",
+			outcome,
+			reason,
+			at
+		})) return false;
+		if (outcome !== "admitted") await db.triggerDisposition.appendIfLatestDiffers({
+			triggerId,
+			stage: "evaluation",
+			outcome: "skipped",
+			reason: "未通过来源准入，未进入评估",
+			at
+		});
+		return true;
+	},
+	async recordAdmitted(triggerId, reason, at = (/* @__PURE__ */ new Date()).toISOString()) {
+		return triggerRouting.recordAdmission(triggerId, "admitted", reason, at);
+	},
+	async recordRejected(triggerId, code, at = (/* @__PURE__ */ new Date()).toISOString()) {
+		return triggerRouting.recordAdmission(triggerId, code, admissionReason(code), at);
+	},
+	async recordEvaluationSkipped(triggerId, reason, at = (/* @__PURE__ */ new Date()).toISOString()) {
+		await db.triggerDisposition.appendIfLatestDiffers({
+			triggerId,
+			stage: "evaluation",
+			outcome: "skipped",
+			reason,
+			at
+		});
+	},
+	async recordTicket(triggerId, ticketId, at = (/* @__PURE__ */ new Date()).toISOString(), note) {
+		const detail = note ? conciseReason(note, "", 120) : "";
+		await db.triggerDisposition.append({
+			triggerId,
+			stage: "ticket",
+			outcome: "created",
+			reason: detail ? `已创建工单 ${ticketId}：${detail}` : `已创建工单 ${ticketId}`,
+			at,
+			ticketId
+		});
+	},
+	async recordApprovalDenied(triggerId, code, actorName, at = (/* @__PURE__ */ new Date()).toISOString()) {
+		const actor = actorName?.trim();
+		await db.triggerDisposition.append({
+			triggerId,
+			stage: "approval",
+			outcome: code,
+			reason: actor ? `${actor} 不是管理员，不能审批建单；请由管理员确认` : `${admissionReason(code)}；审批未通过`,
+			at
+		});
+	},
+	async recordFanout(triggerId, entries) {
+		const trigger = await db.trigger.findById(triggerId);
+		if (!trigger) return void 0;
+		const normalized = entries.map((entry) => typeof entry === "string" ? {
+			ticketId: entry,
+			role: "follow"
+		} : entry);
+		return db.triggerRoute.ensureFanout(trigger.id, normalized, (/* @__PURE__ */ new Date()).toISOString());
+	},
+	async deliver(triggerId, entries, evaluationReason, at = (/* @__PURE__ */ new Date()).toISOString()) {
+		const targets = entries.map((entry) => entry.target);
+		return transact((m) => deliverWithin(m, triggerId, entries, evaluationReason ?? evaluationLabel(targets), at));
+	},
+	async owners(triggerId) {
+		const trigger = await db.trigger.findById(triggerId);
+		return trigger ? ownersWithin(readModels(), trigger) : [];
+	},
+	async traces(triggerIds) {
+		const ids = triggerIds ?? (await db.trigger.listRecent(1e3)).map((row) => row.id);
+		if (!ids.length) return [];
+		const [routes, dispositions] = await Promise.all([db.triggerRoute.listStates(ids), db.triggerDisposition.listByTriggers(ids)]);
+		const dispositionsByTrigger = /* @__PURE__ */ new Map();
+		for (const row of dispositions) {
+			const entry = {
+				id: row.id,
+				triggerId: row.triggerId,
+				stage: row.stage,
+				outcome: row.outcome,
+				reason: row.reason,
+				at: row.at,
+				ticketId: row.ticketId
+			};
+			const list = dispositionsByTrigger.get(row.triggerId);
+			if (list) list.push(entry);
+			else dispositionsByTrigger.set(row.triggerId, [entry]);
+		}
+		const traces = [];
+		for (const triggerId of ids) {
+			const route = routes.get(triggerId);
+			const rows = dispositionsByTrigger.get(triggerId) ?? [];
+			if (!route && !rows.length) continue;
+			traces.push({
+				triggerId,
+				requeued: route?.requeued ?? false,
+				requeuedAt: route?.requeuedAt ?? null,
+				fanout: route?.fanouts ?? [],
+				handbacks: route?.handbacks ?? [],
+				dispositions: rows
+			});
+		}
+		return traces;
+	},
+	async dispatchToSubscribedTickets(triggerId, thread, tickets, title, message) {
+		return transact(async (m) => {
+			const trigger = await m.trigger.findById(triggerId);
+			if (!trigger || !trigger.human) return false;
+			const live = tickets.filter((ticket) => isLiveTicket(ticket));
+			if (!live.length) return false;
+			const state = await m.route.find(trigger.id);
+			if (state?.requeued) return true;
+			let allowed;
+			if (state) {
+				const returned = new Set(state.handbacks.map((item) => item.ticketId));
+				allowed = live.filter((ticket) => state.fanout.includes(ticket.id) && !returned.has(ticket.id));
+			} else {
+				allowed = live;
+				await m.route.ensureFanout(trigger.id, live.map((ticket) => ({
+					ticketId: ticket.id,
+					role: "follow"
+				})), (/* @__PURE__ */ new Date()).toISOString());
+			}
+			const at = (/* @__PURE__ */ new Date()).toISOString();
+			const entries = allowed.map((ticket) => ({
+				target: ticketTarget(ticket),
+				origin: "channel",
+				kind: "trigger",
+				title,
+				message,
+				threadId: thread.id,
+				reason: `发给工单 ${ticket.id} 的项目编排`
+			}));
+			if (entries.length) await deliverWithin(m, trigger.id, entries, evaluationLabel(entries.map((entry) => entry.target)), at);
+			return true;
+		});
+	},
+	async handback(ticketId, triggerId, reason, actor) {
+		const trimmed = reason.trim();
+		if (!trimmed) throw new Error("交回触发必须说明原因");
+		const clean = conciseReason(trimmed, trimmed, 200);
+		return transact(async (m) => {
+			const [ticket, trigger] = await Promise.all([m.ticket.findById(ticketId), m.trigger.findById(triggerId)]);
+			if (!ticket || !trigger) throw new Error("工单或触发不存在");
+			if (!trigger.human) throw new Error("只有人的消息需要判断归属，机器人消息只作上下文");
+			if (ticket.status === "cancelled") throw new Error("已取消的工单不再判断触发归属");
+			const mails = (await m.inbox.listByTicket(ticketId)).filter((row) => row.triggerId === triggerId && row.kind === "trigger");
+			let state = await m.route.find(trigger.id);
+			if (!state) {
+				if (!mails.length) throw new Error("该触发未投递给此工单");
+				state = await m.route.ensureFanout(trigger.id, [{
+					ticketId,
+					role: "follow"
+				}], (/* @__PURE__ */ new Date()).toISOString());
+			}
+			if (!state.fanout.includes(ticketId) && !mails.length) throw new Error("该触发未投递给此工单");
+			const now = (/* @__PURE__ */ new Date()).toISOString();
+			if (!(await m.route.recordHandback(trigger.id, ticketId, clean, now)).added) return {
+				handedBack: false,
+				alreadyHandedBack: true,
+				queued: false,
+				owners: await ownersWithin(m, trigger)
+			};
+			await m.disposition.append({
+				triggerId: trigger.id,
+				stage: "handback",
+				outcome: "handed_back",
+				reason: clean,
+				at: now,
+				ticketId
+			});
+			for (const mail of mails) if (mail.status !== "done") await m.inbox.markDone(mail.id, now);
+			if (actor?.role === "worker") await m.inbox.enqueue({
+				id: `supermesh:handback:${trigger.id}:${ticketId}`,
+				type: "manager",
+				projectId: ticket.projectId,
+				origin: "worker",
+				kind: "notice",
+				ticketId,
+				threadId: trigger.threadId,
+				triggerId: trigger.id,
+				title: "触发已交回",
+				message: `${ticketId} 已交回触发 ${trigger.id}：${clean}。这条通知只做收尾，不需要据此派工或回复。`
+			});
+			const owners = await ownersWithin(m, trigger);
+			if (owners.length) {
+				await m.disposition.append({
+					triggerId: trigger.id,
+					stage: "reassess",
+					outcome: "waiting",
+					reason: `仍有其他工单在处理：${owners.join("、")}，暂不重新评估`,
+					at: now
+				});
+				return {
+					handedBack: true,
+					queued: false,
+					owners
+				};
+			}
+			const queued = await queueReassessmentWithin(m, trigger, now);
+			if (queued) await m.disposition.append({
+				triggerId: trigger.id,
+				stage: "reassess",
+				outcome: "queued",
+				reason: "相关工单已全部交回，已交主编排重新评估",
+				at: now
+			});
+			return {
+				handedBack: true,
+				queued,
+				owners: []
+			};
+		});
+	},
+	async attach(ticketId, triggerId, note) {
+		return transact(async (m) => {
+			const [ticket, trigger] = await Promise.all([m.ticket.findById(ticketId), m.trigger.findById(triggerId)]);
+			if (!ticket || !trigger) throw new Error("工单或触发不存在");
+			if (ticket.status === "cancelled") throw new Error("已取消的工单不能再接收触发");
+			const now = (/* @__PURE__ */ new Date()).toISOString();
+			const state = await m.route.reattach(trigger.id, ticket.id, "attach", now);
+			const thread = await m.thread.findById(trigger.threadId);
+			const trimmed = note?.trim() ?? "";
+			const message = trimmed ? `${trimmed}\n\n${trigger.text}` : trigger.text;
+			const reopened = await m.inbox.reopenTrigger(trigger.id, ticket.id, message, thread?.title ?? null);
+			if (!reopened) {
+				const target = ticketTarget(ticket);
+				await m.inbox.enqueue({
+					id: `${trigger.id}:inbox:${target.key}`,
+					type: "manager",
+					origin: "channel",
+					kind: "trigger",
+					message,
+					title: thread?.title ?? null,
+					projectId: ticket.projectId,
+					ticketId: ticket.id,
+					triggerId: trigger.id,
+					threadId: trigger.threadId
+				});
+			}
+			const detail = trimmed ? conciseReason(trimmed, "", 120) : "";
+			await m.disposition.append({
+				triggerId: trigger.id,
+				stage: "attach",
+				outcome: "reattached",
+				reason: detail ? `重新挂到该工单：${detail}` : "重新挂到该工单并恢复待处理",
+				at: now,
+				ticketId: ticket.id
+			});
+			return {
+				ticketId: ticket.id,
+				triggerId: trigger.id,
+				fanout: state.fanout,
+				reopened: Boolean(reopened)
+			};
+		});
+	}
+});
 // src/service/courier.ts
 /** 没有活票的话题，最后一次活动超过这个时长就不再轮询（官方 POLL_HORIZON_MS）。 */
 const POLL_HORIZON_MS = 12096e5;
@@ -9968,12 +11288,7 @@ const courier = defineService({
 	* 无论投给谁，都把话题已匹配的项目一起带上 —— 主编排据此知道该翻哪个项目的上下文，不必拿仓库名猜。
 	*/
 	route(thread, ticket) {
-		if (ticket) return {
-			key: ticket.projectId,
-			type: "manager",
-			projectId: ticket.projectId,
-			ticketId: ticket.id
-		};
+		if (ticket) return ticketTarget(ticket);
 		const claimed = thread.triage === "claimed" ? thread.projectId : null;
 		return {
 			key: claimed ?? orchestratorDeliveryKey,
@@ -10071,18 +11386,26 @@ const courier = defineService({
 		};
 		const strength = channelTriggerStrength(admission);
 		if (!strength) {
-			if (mentioned && channelTriggerRejection(admission) === "not_administrator") {
-				await courier.record(port.channel, "admission", "last_drop", {
-					reason: "not_administrator",
-					actor: actorName,
-					threadId: thread.id,
-					at: now()
-				});
-				console.warn(`[${port.channel}:ingest] ${thread.url ?? thread.id} ${actorName} -> not_administrator`);
-			}
+			const rejection = channelTriggerRejection(admission) ?? "rejected";
+			await triggerRouting.recordRejected(id, rejection, now());
+			if (mentioned && rejection === "not_administrator") console.warn(`[${port.channel}:ingest] ${thread.url ?? thread.id} ${actorName} -> not_administrator`);
 			return;
 		}
-		const targets = /* @__PURE__ */ new Map();
+		const passedReason = admission.self ? "自己新建的 Issue，回到主编排处理" : admission.subscribed ? admission.human && admission.admin ? admission.mentioned ? "已订阅话题上的管理员 @ 提及跟进" : "已订阅话题上的管理员跟进" : admission.mentioned ? "已订阅话题上的 @ 提及跟进" : "已订阅话题上的消息跟进" : mentioned && admin ? "管理员 @ 提及，进入评估" : "管理员新建话题，按自动分诊规则进入评估";
+		await triggerRouting.recordAdmitted(id, passedReason, now());
+		const deliveries = /* @__PURE__ */ new Map();
+		const offer = (target, reason) => {
+			if (!deliveries.has(target.key)) deliveries.set(target.key, {
+				target,
+				origin: "channel",
+				kind: "trigger",
+				message: body,
+				title: thread.title,
+				threadId: thread.id,
+				reason
+			});
+		};
+		let requeued = false;
 		if (subscriptions.length) {
 			const tickets = (await Promise.all(subscriptions.map((ticketId) => db.ticket.findById(ticketId)))).filter((ticket) => ticket !== void 0);
 			const plan = courier.recipients({
@@ -10092,16 +11415,33 @@ const courier = defineService({
 				mentioned,
 				fresh
 			});
-			for (const { ticket, target } of plan.revive) {
+			const state = (await triggerRouting.state(id))?.state;
+			requeued = Boolean(state?.requeued);
+			if (!state) {
+				const fanout = [...plan.revive.map((item) => ({
+					ticketId: item.ticket.id,
+					role: "revive"
+				})), ...plan.follow.map((item) => ({
+					ticketId: item.ticket.id,
+					role: "follow"
+				}))];
+				if (fanout.length) await triggerRouting.recordFanout(id, fanout);
+			}
+			const returned = new Set(state?.handbacks?.map((item) => item.ticketId));
+			const allowed = (ticketId) => {
+				if (state?.requeued) return false;
+				return !state || state.fanout.includes(ticketId) && !returned.has(ticketId);
+			};
+			for (const { ticket, target } of plan.revive.filter((item) => allowed(item.ticket.id))) {
 				if (!await db.ticket.revive(ticket.id, at)) continue;
 				await db.worker.queue(ticket.id, ticket.projectId);
-				targets.set(target.key, target);
+				offer(target, `发给工单 ${ticket.id} 的项目编排，并重新唤醒该工单`);
 			}
-			for (const { ticket, target } of plan.follow) {
+			for (const { ticket, target } of plan.follow.filter((item) => allowed(item.ticket.id))) {
 				if (fresh && human && kind === "comment") await port.onSubscribedTicket?.(ticket);
-				targets.set(target.key, target);
+				offer(target, `发给工单 ${ticket.id} 的项目编排`);
 			}
-			if (plan.fallback) targets.set(plan.fallback.key, plan.fallback);
+			if (plan.fallback) offer(plan.fallback, "发给主编排评估归属");
 		} else {
 			const target = strength === "self" ? {
 				key: orchestratorDeliveryKey,
@@ -10109,20 +11449,10 @@ const courier = defineService({
 				projectId: thread.projectId,
 				ticketId: null
 			} : courier.route(thread, null);
-			targets.set(target.key, target);
+			offer(target, strength === "self" ? "发给主编排（自己创建的 Issue）" : target.type === "orchestrator" ? "发给主编排评估归属" : "发给项目编排处理");
 		}
-		for (const target of targets.values()) await db.inbox.enqueue({
-			id: `${id}:inbox:${target.key}`,
-			type: target.type,
-			origin: "channel",
-			kind: "trigger",
-			message: body,
-			title: thread.title,
-			projectId: target.projectId,
-			ticketId: target.ticketId,
-			triggerId: id,
-			threadId: thread.id
-		});
+		if (deliveries.size) await triggerRouting.deliver(id, [...deliveries.values()], void 0, now());
+		else if (fresh) await triggerRouting.recordEvaluationSkipped(id, requeued ? "该触发已交回重新评估，不再投递给原工单" : "没有可投递的目标，未进入评估", now());
 	},
 	async answers(port, thread, row, environment, sourceKind) {
 		if (thread.channelId !== port.channel || typeof row.body !== "string") return;
@@ -10461,7 +11791,11 @@ const courier = defineService({
 	},
 	failure(error, detail) {
 		if (error instanceof ChannelError) return formatChannelFailure(error);
-		if (error instanceof Error) return error.name === "AbortError" ? "interrupted" : detail ? `transport_unknown(${sanitizePlatformText(error.message)})` : "transport_unknown";
+		if (error instanceof Error) {
+			if (error.name === "AbortError") return "interrupted";
+			const message = detail ? formatDeliveryError(sanitizePlatformText(error.message)) : void 0;
+			return message ? `transport_unknown(${message})` : "transport_unknown";
+		}
 		return "transport_unknown";
 	},
 	/** 采集失败要能定位到步骤或接口：错误自带位置优先，其次用调用方给的步骤名。 */
@@ -10478,7 +11812,7 @@ const courier = defineService({
 function formatChannelFailure(error) {
 	const head = error.hint ? `${error.code}(${error.hint})` : error.code;
 	const codes = error.platform?.code ? `[${error.platform.code}]` : "";
-	return error.platform?.text ? `${head}${codes} ${error.platform.text}` : `${head}${codes}`;
+	return formatDeliveryError(error.platform?.text ? `${head}${codes} ${error.platform.text}` : `${head}${codes}`) ?? `${head}${codes}`;
 }
 /** 失败回报里点名目标会话：人不用再翻宿主日志才知道是哪个群。 */
 async function deliveryTargetSuffix(row) {
@@ -10778,81 +12112,6 @@ const references = defineService({
 		return refs;
 	}
 });
-// src/utils/repository.ts
-function parseGitRemote(value, site) {
-	const invalid = () => /* @__PURE__ */ new Error("invalid_repository_remote");
-	if (typeof value !== "string" || !value || value !== value.trim() || /[\s\\%]/.test(value)) throw invalid();
-	const scp = /^git@([^/:]+):(.+)$/.exec(value);
-	let url;
-	try {
-		url = new URL(scp ? `ssh://git@${scp[1]}/${scp[2]}` : value);
-	} catch {
-		throw invalid();
-	}
-	if (![
-		"http:",
-		"https:",
-		"ssh:"
-	].includes(url.protocol) || !url.hostname || url.password || url.search || url.hash) throw invalid();
-	if (url.protocol === "ssh:" ? url.username !== "git" || Boolean(url.port) : Boolean(url.username) || url.hostname === "github.com" && (url.protocol !== "https:" || Boolean(url.port))) throw invalid();
-	const segments = (scp ? scp[2] : value.slice(value.indexOf("://") + 3).replace(/^[^/]+\//, "")).replace(/\/$/, "").replace(/\.git$/, "").split("/");
-	if (segments.length < 2 || !segments.every((segment) => /^\w[\w.-]*$/.test(segment) && !segment.endsWith(".") && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(segment))) throw invalid();
-	const owner = segments.slice(0, -1).join("/");
-	const name = segments.at(-1);
-	const webUrl = `${webProtocol(site, url.host, url.protocol)}//${url.host}/${segments.join("/")}`;
-	return {
-		host: url.host,
-		owner,
-		name,
-		remoteUrl: url.protocol === "ssh:" ? `git@${url.hostname}:${segments.join("/")}.git` : `${webUrl}.git`,
-		webUrl
-	};
-}
-/** ssh 远端没有网页协议，按渠道配置的站点协议归一；站点不是同一台主机时退回 https。 */
-function webProtocol(site, host, protocol) {
-	if (protocol !== "ssh:" || !site) return protocol;
-	try {
-		const configured = new URL(site);
-		return configured.host === host && configured.protocol === "http:" ? "http:" : "https:";
-	} catch {
-		return "https:";
-	}
-}
-/**
-* 归一化仓库路径：git remote 与 issue / PR 网页地址都归到 `owner/repo`（小写）。
-* 话题 refId、项目 remoteUrl 和邮件里的 repository 用同一种形式，匹配不再受大小写影响。
-*/
-function repositoryOf(value) {
-	if (!value) return null;
-	const scp = /^git@[^/:]+:(.+)$/.exec(value);
-	let path;
-	if (scp) path = scp[1];
-	else try {
-		path = new URL(value).pathname;
-	} catch {
-		return null;
-	}
-	const topic = /^\/(.+?)\/(?:-\/)?(?:issues|pull|merge_requests|work_items)\/[1-9]\d*\/?$/.exec(path);
-	return (topic ? topic[1] : path.replace(/^\/+/, "").replace(/\/+$/, "").replace(/\.git$/, "")).toLowerCase() || null;
-}
-function parseRepositoryRemote(value, gitlabHost = "https://gitlab.com") {
-	const invalid = () => /* @__PURE__ */ new Error("invalid_repository_remote");
-	let configured;
-	try {
-		configured = new URL(gitlabHost);
-	} catch {
-		throw invalid();
-	}
-	if (!["http:", "https:"].includes(configured.protocol) || configured.username || configured.password || configured.pathname !== "/" || configured.search || configured.hash) throw invalid();
-	const remote = parseGitRemote(value, gitlabHost);
-	const platform = remote.host === "github.com" ? "github" : remote.host === configured.host ? "gitlab" : null;
-	if (!platform || platform === "github" && remote.owner.includes("/")) throw invalid();
-	return {
-		...remote,
-		platform,
-		defaultName: `${platform}/${remote.name}`
-	};
-}
 // src/service/inbox.ts
 const MAX_TRACKED_EXPLICIT_TRIGGERS = 256;
 const MAX_HIGHLIGHTED_PASSIVE_PROPOSALS = 3;
@@ -10977,6 +12236,7 @@ const inbox = defineService({
 			const trigger = await db.trigger.findById(triggerId);
 			if (trigger) {
 				const authority = await resolveChatTriggerAuthority(trigger);
+				const [dispositions, route] = await Promise.all([db.triggerDisposition.listByTrigger(trigger.id), db.triggerRoute.find(trigger.id)]);
 				triggers.set(triggerId, {
 					kind: trigger.kind,
 					actorName: trigger.actorName,
@@ -10987,7 +12247,14 @@ const inbox = defineService({
 						senderRole: authority.role,
 						canDispatch: authority.canDispatch,
 						scope: authority.scope
-					} : {}
+					} : {},
+					...dispositions.length ? { dispositions } : {},
+					...route ? { route: {
+						requeued: route.requeued,
+						requeuedAt: route.requeuedAt,
+						fanout: route.fanouts,
+						handbacks: route.handbacks
+					} } : {}
 				});
 				if (trigger.ref === "passive_batch") passiveTriggerIds.add(triggerId);
 			}
@@ -11181,7 +12448,11 @@ const PERSISTED_META_TTL_MS = 15e3;
 let controller$2 = new AbortController();
 let stopped$2 = false;
 function detached(ctx, sid, snapshot) {
-	return Session.fromData(new ArraySessionData(checkSessionLog(sid, snapshot.session, snapshot.events, snapshot.inheritedEventCount, "snapshot"), ctx.sessionData), { mode: "restore" });
+	const log = checkSessionLog(sid, snapshot.session, snapshot.events, snapshot.inheritedEventCount, "snapshot");
+	return Session.fromData(new ArraySessionData(log, ctx.sessionData), {
+		mode: "restore",
+		projections: ctx.sessions.messageProjections
+	});
 }
 const session = defineService({
 	register(id) {
@@ -11256,7 +12527,7 @@ const session = defineService({
 			} else try {
 				const snapshot = await ctx.sessionQuery.readSession(sid);
 				header = snapshot.session;
-				preset = ctx.agentPresets.presetForSession(detached(ctx, sid, snapshot));
+				preset = snapshot.events.reduce(agentPresetProjectionDefinition.apply, agentPresetProjectionDefinition.init(header));
 				persistedMetaCache.set(id, {
 					header,
 					preset,
@@ -12163,7 +13434,7 @@ const devops = defineService({
 	save(kind, patch) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.saveConfig(kind, patch));
 		return channel.serialize(() => save(kind, patch)).then(async (view) => {
-			const { shell } = await import("./shell-Bq7x2Dbe.js");
+			const { shell } = await import("./shell-CDUYsQMq.js");
 			await shell.refresh();
 			return view;
 		});
@@ -12171,7 +13442,7 @@ const devops = defineService({
 	removeCredentials(kind) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.removeCredentials(kind));
 		return channel.serialize(() => removeCredentials(kind)).then(async (view) => {
-			const { shell } = await import("./shell-Bq7x2Dbe.js");
+			const { shell } = await import("./shell-CDUYsQMq.js");
 			await shell.refresh();
 			return view;
 		});
@@ -12757,8 +14028,55 @@ var chat_room_get_default = defineHandler(async (event) => {
 		...query.query ? { query: query.query } : {}
 	});
 });
+// src/service/delivery.ts
+function deliveryAcknowledged(row, ack) {
+	return ack !== void 0 && ack.attempts === row.deliveryAttempts && ack.status === row.status && (ack.error ?? null) === (row.deliveryError ?? null);
+}
+async function channelOf(row) {
+	const [thread, trigger] = await Promise.all([row.threadId ? db.thread.findById(row.threadId) : void 0, row.triggerId ? db.trigger.findById(row.triggerId) : void 0]);
+	return thread?.channelId ?? trigger?.channelId;
+}
+async function listRecent(limit = 100) {
+	const rows = await db.inbox.listRecent(limit);
+	const blocked = rows.filter((row) => isBlockedDelivery(row));
+	const acks = await db.deliveryAck.list(blocked.map((row) => row.id));
+	return rows.map((row) => ({
+		...row,
+		deliveryAcknowledged: isBlockedDelivery(row) && deliveryAcknowledged(row, acks.get(row.id))
+	}));
+}
+const delivery = defineService({
+	listRecent,
+	async acknowledge(ids) {
+		const now = (/* @__PURE__ */ new Date()).toISOString();
+		let acknowledged = 0;
+		for (const id of new Set(ids.map((value) => value.trim()).filter(Boolean))) {
+			const row = await db.inbox.findById(id);
+			if (!row || !isBlockedDelivery(row)) continue;
+			const channelId = await channelOf(row);
+			if (!channelId) continue;
+			await db.deliveryAck.mark(channelId, id, {
+				attempts: row.deliveryAttempts,
+				status: row.status,
+				error: row.deliveryError ?? null,
+				at: now
+			});
+			acknowledged++;
+		}
+		return acknowledged;
+	}
+});
+// src/server/routes/delivery.ack.post.ts
+var delivery_ack_post_default = defineHandler(async (event) => {
+	const body = await readBody(event);
+	if (!body || typeof body !== "object" || Array.isArray(body) || !Array.isArray(body.ids) || body.ids.length === 0 || body.ids.some((id) => typeof id !== "string" || !id.trim())) throw new HTTPError({
+		status: 400,
+		message: "invalid_delivery_ids"
+	});
+	return { acknowledged: await delivery.acknowledge(body.ids) };
+});
 // src/server/routes/delivery.get.ts
-var delivery_get_default = defineHandler(async () => db.inbox.listRecent());
+var delivery_get_default = defineHandler(async () => delivery.listRecent());
 // src/server/routes/edge.get.ts
 var edge_get_default = defineHandler(async () => {
 	const [runningWorkers, queuedWorkers, links, openTickets] = await Promise.all([
@@ -12912,14 +14230,22 @@ var node_get_default = defineHandler(async () => {
 			ticketId: null,
 			sessionId: managerSessions.get(item.id).sessionId
 		})),
-		...currentTickets.map((ticket) => ({
-			id: `ticket:${ticket.id}`,
-			kind: "ticket",
-			label: ticket.title,
-			status: ticket.paused ? "paused" : ticket.prepareError ? "error" : ticket.status,
-			projectId: ticket.projectId,
-			ticketId: ticket.id,
-			sessionId: null
+		...await Promise.all(currentTickets.map(async (ticket) => {
+			const [workers, inbox] = await Promise.all([db.worker.listByTicket(ticket.id), db.inbox.listByTicket(ticket.id)]);
+			const state = deriveTicketState({
+				ticket,
+				latestWorker: latestWorker(workers) ?? null,
+				pendingAsk: inbox.some((message) => message.kind === "ask" && message.status === "pending")
+			});
+			return {
+				id: `ticket:${ticket.id}`,
+				kind: "ticket",
+				label: ticket.title,
+				status: ticket.paused ? "paused" : state.stage,
+				projectId: ticket.projectId,
+				ticketId: ticket.id,
+				sessionId: null
+			};
 		})),
 		...currentWorkers.map((worker) => ({
 			id: `worker:${worker.id}`,
@@ -13661,6 +14987,7 @@ async function synchronize() {
 	}
 	await db.project.disableUnavailable(available, now);
 	await db.project.keepSingleEnabledPerRemote(previouslyEnabled, now);
+	await db.project.rebindMovedThreads(available, gitlabHost);
 	return db.project.listAll();
 }
 async function registerMeshWorkspaces(directories, registry, gitlabHost) {
@@ -13933,7 +15260,7 @@ var status_get_default = defineHandler(async () => {
 		db.project.listAll(),
 		db.worker.listRunning(),
 		db.worker.listQueued(),
-		db.inbox.listRecent(),
+		delivery.listRecent(),
 		session.findOrchestrator()
 	]);
 	const bindings = [...orchestratorSessionId ? [{ sessionId: orchestratorSessionId }] : [], ...projects.flatMap((item) => item.orchestratorSessionId ? [{ sessionId: item.orchestratorSessionId }] : [])];
@@ -13942,13 +15269,13 @@ var status_get_default = defineHandler(async () => {
 		background: false,
 		queued: false
 	}));
-	const failed = messages.find((message) => message.status === "stalled" || message.status === "pending" && message.deliveryError);
+	const failed = messages.find(isBlockedDelivery);
 	const failedThread = failed?.threadId ? await db.thread.findById(failed.threadId) : failed?.triggerId ? await db.trigger.findById(failed.triggerId).then((trigger) => trigger ? db.thread.findById(trigger.threadId) : void 0) : void 0;
 	const active = activities.some((activity) => activity.running || activity.background);
 	const queued = queuedWorkers.length > 0 || activities.some((activity) => activity.queued);
 	return {
 		state: failed ? "delivery_failed" : runningWorkers.length || active ? "running" : queued ? "queued" : "idle",
-		reason: failed ? [failed.deliveryError ?? "投递失败", failedThread ? formatDeliveryTarget(failedThread) : null].filter(Boolean).join(" · ") : null
+		reason: failed ? [formatDeliveryError(failed.deliveryError) ?? "投递失败", failedThread ? formatDeliveryTarget(failedThread) : null].filter(Boolean).join(" · ") : null
 	};
 });
 // src/server/routes/subscription.get.ts
@@ -13984,8 +15311,17 @@ var ticket__id__get_default = defineHandler(async (event) => {
 	})));
 	const triggers = (await Promise.all(topics.map((topic) => db.trigger.listByThread(topic.id)))).flat();
 	const dependencies = [...outgoing, ...incoming.filter((link) => !outgoing.some((other) => other.ticketId === link.ticketId && other.relatedId === link.relatedId && other.kind === link.kind))];
-	return {
+	const state = deriveTicketState({
 		ticket,
+		latestWorker: latestWorker(executions) ?? null,
+		pendingAsk: inbox.some((message) => message.kind === "ask" && message.status === "pending")
+	});
+	return {
+		ticket: {
+			...ticket,
+			prepareError: state.prepareError
+		},
+		stage: state.stage,
 		project: project ?? null,
 		executions,
 		dependencies,
@@ -14057,12 +15393,25 @@ var ticket_current_get_default = defineHandler(async () => {
 	const activeWorkers = [...new Map([...queuedWorkers, ...runningWorkers].map((worker) => [worker.id, worker])).values()];
 	const ticketMap = new Map(openTickets.map((ticket) => [ticket.id, ticket]));
 	for (const ticket of await Promise.all([...new Set(activeWorkers.map((worker) => worker.ticketId))].filter((id) => !ticketMap.has(id)).map((id) => db.ticket.findById(id)))) if (ticket) ticketMap.set(ticket.id, ticket);
-	return [...ticketMap.values()].filter((ticket) => ![
+	const tickets = [...ticketMap.values()].filter((ticket) => ![
 		"closed",
 		"done",
 		"completed",
 		"cancelled"
 	].includes(ticket.status) || runningTicketIds.has(ticket.id));
+	return Promise.all(tickets.map(async (ticket) => {
+		const [workers, inbox] = await Promise.all([db.worker.listByTicket(ticket.id), db.inbox.listByTicket(ticket.id)]);
+		const state = deriveTicketState({
+			ticket,
+			latestWorker: latestWorker(workers) ?? null,
+			pendingAsk: inbox.some((message) => message.kind === "ask" && message.status === "pending")
+		});
+		return {
+			...ticket,
+			prepareError: state.prepareError,
+			stage: state.stage
+		};
+	}));
 });
 // src/server/routes/ticket.get.ts
 var ticket_get_default = defineHandler(async (event) => {
@@ -14082,8 +15431,12 @@ var ticket_get_default = defineHandler(async (event) => {
 	};
 });
 // src/service/topic.ts
-/** 一条触发按投递事实推出的状态：有受阻就是受阻，有排队就是排队。 */
+function latestAdmission(event) {
+	return event.dispositions.filter((item) => item.stage === "admission").at(-1);
+}
 function eventStatus(event) {
+	const admission = latestAdmission(event);
+	if (admission && admission.outcome !== "admitted") return "filtered";
 	if (event.deliveries.some((item) => item.status === "stalled")) return "stalled";
 	if (event.deliveries.some((item) => item.status === "pending")) return "pending";
 	return event.deliveries.length ? "done" : "not-delivered";
@@ -14133,13 +15486,15 @@ const topic = defineService({
 			all: rows.length,
 			pending: 0,
 			done: 0,
-			stalled: 0
+			stalled: 0,
+			filtered: 0
 		};
 		for (const row of rows) {
 			const status = eventStatus(row.latest);
 			if (status === "pending") counts.pending++;
 			else if (status === "done") counts.done++;
 			else if (status === "stalled") counts.stalled++;
+			else if (status === "filtered") counts.filtered++;
 		}
 		return counts;
 	}
@@ -14153,6 +15508,14 @@ async function collect(filters) {
 		db.ticketThread.listAll(),
 		db.inbox.listRecent(1e3)
 	]);
+	const triggerIds = triggers.map((item) => item.id);
+	const [dispositions, routes] = await Promise.all([db.triggerDisposition.listByTriggers(triggerIds), db.triggerRoute.listStates(triggerIds)]);
+	const dispositionsByTrigger = /* @__PURE__ */ new Map();
+	for (const row of dispositions) {
+		const list = dispositionsByTrigger.get(row.triggerId);
+		if (list) list.push(row);
+		else dispositionsByTrigger.set(row.triggerId, [row]);
+	}
 	const threadById = new Map(threads.map((item) => [item.id, item]));
 	const projectById = new Map(projects.map((item) => [item.id, item]));
 	const ticketsByThread = /* @__PURE__ */ new Map();
@@ -14167,10 +15530,11 @@ async function collect(filters) {
 		const entry = {
 			target: message.type,
 			project: message.projectId ? projectById.get(message.projectId)?.name : void 0,
+			ticketId: message.ticketId ?? void 0,
 			status: message.status,
 			read: Boolean(message.readAt),
 			attempts: message.deliveryAttempts,
-			error: message.deliveryError ?? void 0
+			error: formatDeliveryError(message.deliveryError) ?? void 0
 		};
 		const list = deliveriesByTrigger.get(message.triggerId);
 		if (list) list.push(entry);
@@ -14181,6 +15545,7 @@ async function collect(filters) {
 		const thread = threadById.get(item.threadId);
 		if (!thread) continue;
 		const projectName = thread.projectId ? projectById.get(thread.projectId)?.name : void 0;
+		const route = routes.get(item.id);
 		const event = {
 			id: item.id,
 			channel: item.channelId,
@@ -14202,7 +15567,14 @@ async function collect(filters) {
 				url: thread.url ?? void 0
 			},
 			tickets: ticketsByThread.get(thread.id) ?? [],
-			deliveries: deliveriesByTrigger.get(item.id) ?? []
+			deliveries: deliveriesByTrigger.get(item.id) ?? [],
+			dispositions: dispositionsByTrigger.get(item.id) ?? [],
+			route: {
+				requeued: route?.requeued ?? false,
+				requeuedAt: route?.requeuedAt ?? null,
+				fanout: route?.fanouts ?? [],
+				handbacks: route?.handbacks ?? []
+			}
 		};
 		if (!matchEvent(event, filters, thread, projectName)) continue;
 		const events = grouped.get(thread.id) ?? [];
@@ -14242,6 +15614,8 @@ var topic_get_default = defineHandler(async (event) => {
 		mentionedOnly: query.mentionedOnly === "true"
 	}, page, pageSize);
 });
+// src/server/routes/trigger.disposition.get.ts
+var trigger_disposition_get_default = defineHandler(async () => triggerRouting.traces());
 // src/server/routes/trigger.get.ts
 var trigger_get_default = defineHandler(async () => db.trigger.listRecent());
 // src/server/routes/worker.get.ts
@@ -14292,7 +15666,9 @@ const server = defineWebServer((app) => {
 	app.get("/api/supermesh/message", message_get_default);
 	app.get("/api/supermesh/pending", pending_get_default);
 	app.get("/api/supermesh/delivery", delivery_get_default);
+	app.post("/api/supermesh/delivery/ack", delivery_ack_post_default);
 	app.get("/api/supermesh/thread", thread_get_default);
+	app.get("/api/supermesh/trigger/disposition", trigger_disposition_get_default);
 	app.get("/api/supermesh/trigger", trigger_get_default);
 	app.get("/api/supermesh/topic", topic_get_default);
 	app.get("/api/supermesh/topic/count", topic_count_get_default);
@@ -14435,6 +15811,8 @@ let observing = false;
 const closed = (ticket) => ticket.status === "done" || ticket.status === "completed" || ticket.status === "cancelled";
 /** 重派复用同一个会话时只发这句：完整派工指令已经在会话里，不要再铺一遍。 */
 const RESUME_NOTE = "恢复继续：会话里已有完整派工指令，不要重做已经做过的步骤。先核对目录、git 历史与渠道的当前事实，再决定下一步；不要重复开 PR 或发布评论。";
+const DISPATCH_REMINDER_DELAY_MS = 6e4;
+const dispatchNoticeId = (ticketId) => `supermesh:dispatch:${ticketId}`;
 /**
 * 票进终态后回收它名下所有已结束的 Worker：会话归档、.agents/worktrees 下的工作树删除，并留下审计日志。
 * 结单即视为任务完成，删除工作树不再以有没有未提交改动为前提；未结单的票只归档干净的专用会话。
@@ -14525,6 +15903,9 @@ const worker = defineService({
 			project
 		});
 	},
+	async notifyDispatch(ticketId, input) {
+		return queueDispatchNotice(await db.ticket.requireOpen(ticketId), input);
+	},
 	reconcile: singlet("worker:slots", async () => {
 		const settings = await setting.load();
 		for (const worker of await db.worker.listRunning()) {
@@ -14546,7 +15927,7 @@ const worker = defineService({
 				await finishTicket(ticket.id, "done", now, now);
 				continue;
 			}
-			if (ticket.paused || ticket.prepareError) continue;
+			if (ticket.paused) continue;
 			const activity = await session.activity(worker.id).catch(() => null);
 			if (!activity || activity.running || activity.background || activity.queued) continue;
 			const started = worker.startedAt ? Date.parse(worker.startedAt) : NaN;
@@ -14560,7 +15941,7 @@ const worker = defineService({
 		}
 		for (const queued of await db.ticket.listFiltered({ status: "queued" })) {
 			if (stopped) break;
-			await notifyDispatchable(queued);
+			await remindMissedDispatch(queued);
 		}
 		let running = (await db.worker.listRunning()).length;
 		const queueable = /* @__PURE__ */ new Map();
@@ -14665,10 +16046,9 @@ const worker = defineService({
 				}
 				if (createdSession ? !await session.dispatched(worker.id).catch(() => true) : !started && !await session.dispatched(worker.id).catch(() => true)) await archive.session(worker.id, { force: true }).catch(() => void 0);
 				await db.worker.end(worker.id, "failed", now);
-				await db.ticket.setPrepareError(ticket.id, reason, now);
 				const latest = await db.ticket.findById(ticket.id);
 				if (latest && latest.prState === "merged" && !closed(latest)) await finishTicket(latest.id, "done", now, now);
-				else await db.ticket.setOpenStatus(ticket.id, "queued", now);
+				else if (await db.ticket.setOpenStatus(ticket.id, "queued", now)) await db.ticket.setPrepareError(ticket.id, reason, now);
 				await notifyDispatchFailure(ticket.id, reason, now);
 				if (stopped) break;
 			}
@@ -14680,7 +16060,7 @@ const worker = defineService({
 			if (stopped) break;
 			if (!worker.backgroundUntil) continue;
 			const ticket = await db.ticket.findById(worker.ticketId);
-			if (!ticket || closed(ticket) || ticket.paused || ticket.prepareError || session.isArchived(worker.id)) continue;
+			if (!ticket || closed(ticket) || ticket.paused || session.isArchived(worker.id)) continue;
 			const activity = await session.activity(worker.id);
 			const expired = worker.backgroundUntil <= now;
 			if (!expired && (activity.running || activity.background || activity.queued)) continue;
@@ -14778,7 +16158,9 @@ const worker = defineService({
 					await db.worker.end(worker.id, "stopped", now);
 					continue;
 				}
-				await db.ticket.setPrepareError(ticket.id, error instanceof Error ? error.message : String(error), now);
+				const current = await db.worker.findById(worker.id);
+				if (!current || current.status !== "running" || !latest || closed(latest)) continue;
+				await db.ticket.setPrepareError(ticket.id, error instanceof Error ? error.message : String(error), now, { workerId: worker.id });
 			}
 		}
 		const staleTickets = /* @__PURE__ */ new Set();
@@ -14879,21 +16261,51 @@ async function notifySupervisor(ticketId) {
 		}).catch(() => void 0);
 	}
 }
-/**
-* 票可以派工时通知项目编排一次。派工不由内部调度发起：分支和工作树由编排的 create_worker 决定，
-* 插件只负责告诉它「这张票现在能开工了」。通知 id 固定，重复扫描不会重复投递；
-* 被依赖卡住的票不发，依赖满足的那一刻才发。
-*/
-async function notifyDispatchable(ticket) {
-	if (ticket.paused || ticket.prepareError) return;
-	if (ticket.prState === "merged" || ticket.prState === "closed") return;
-	if (await db.inbox.findById(`supermesh:dispatch:${ticket.id}`)) return;
+function isDispatchNotice(row) {
+	return row.type === "manager" && row.kind === "ticket" && row.ticketId !== null && row.threadId === null && row.workerId === null && (row.origin === "orchestrator" || row.origin === "supervisor" || row.origin === "system");
+}
+async function findDispatchNotice(ticketId) {
+	const rows = (await db.inbox.listByTicket(ticketId)).filter(isDispatchNotice);
+	return rows.find((row) => row.status !== "done") ?? rows[0];
+}
+async function queueDispatchNotice(ticket, input) {
+	const payload = {
+		origin: input.origin,
+		projectId: ticket.projectId,
+		supervisorId: input.supervisorId ?? null,
+		ticketId: ticket.id,
+		title: ticket.title,
+		message: input.message ?? ticket.title
+	};
+	const existing = await findDispatchNotice(ticket.id);
+	if (!existing) return db.inbox.enqueue({
+		id: dispatchNoticeId(ticket.id),
+		type: "manager",
+		kind: "ticket",
+		...payload
+	});
+	if (existing.status !== "done") {
+		const updated = await db.inbox.rewriteTicketNotice(existing.id, payload);
+		if (!updated) throw new Error("dispatch_notice_missing");
+		return updated;
+	}
+	return db.inbox.enqueue({
+		type: "manager",
+		kind: "ticket",
+		...payload
+	});
+}
+async function remindMissedDispatch(ticket) {
+	if (ticket.paused || ticket.prepareError || ticket.prState === "merged" || ticket.prState === "closed") return;
+	const queuedAt = Math.min(Date.parse(ticket.createdAt), Date.parse(ticket.updatedAt));
+	if (!Number.isFinite(queuedAt) || Date.now() - queuedAt < DISPATCH_REMINDER_DELAY_MS) return;
+	if (await findDispatchNotice(ticket.id)) return;
 	if (await blockedByDependency(ticket.id)) return;
 	if ((await db.worker.listByTicket(ticket.id)).length) return;
 	const project = await db.project.findById(ticket.projectId);
 	if (!project?.enabled) return;
 	await db.inbox.enqueue({
-		id: `supermesh:dispatch:${ticket.id}`,
+		id: dispatchNoticeId(ticket.id),
 		type: "manager",
 		projectId: project.id,
 		origin: "system",
@@ -14901,7 +16313,7 @@ async function notifyDispatchable(ticket) {
 		ticketId: ticket.id,
 		title: ticket.title,
 		message: `${ticket.id} 可以派工：没有未完成的前置依赖。用 create_worker 开工。`
-	}).catch(() => void 0);
+	});
 }
 /** 派工失败必须让编排看见原因：票退回 queued 后不会自动重试，只能由它显式重派。 */
 async function notifyDispatchFailure(ticketId, reason, at) {
@@ -15255,24 +16667,21 @@ async function decideTicketApproval(input) {
 			status: "not_found",
 			reason: "approval_not_found"
 		};
-		if (input.origin === "channel" && isMeshBotSender(summary.channelId, input.actorId ?? "")) return {
-			ok: false,
-			status: "denied",
-			summary,
-			reason: "user_not_allowed"
-		};
+		if (input.origin === "channel" && isMeshBotSender(summary.channelId, input.actorId ?? "")) {
+			await triggerRouting.recordApprovalDenied(summary.triggerId, "user_not_allowed", input.actorName || input.actorId || "Mesh Bot", now());
+			return {
+				ok: false,
+				status: "denied",
+				summary,
+				reason: "user_not_allowed"
+			};
+		}
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
 			const check = checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
-				await db.sourceState.set(summary.channelId, "admission:last_drop", JSON.stringify({
-					reason: check.reason ?? "user_not_allowed",
-					actor: check.account || input.actorName || actorId || "unknown",
-					...actorId ? { senderId: actorId } : {},
-					threadId: summary.threadId,
-					at: now()
-				}), now());
+				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
 					ok: false,
 					status: "denied",
@@ -15377,6 +16786,30 @@ function normalizeIso(value) {
 	const parsed = Date.parse(value);
 	return Number.isFinite(parsed) ? new Date(parsed).toISOString() : value;
 }
+function parseAttachmentRecords(value) {
+	if (!Array.isArray(value)) return void 0;
+	const records = [];
+	for (const entry of value) {
+		if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+		const obj = entry;
+		const kind = obj.kind === "audio" || obj.kind === "video" ? obj.kind : "file";
+		const fileName = typeof obj.fileName === "string" && obj.fileName.trim() ? obj.fileName.trim() : void 0;
+		const mimeType = typeof obj.mimeType === "string" && obj.mimeType.trim() ? obj.mimeType.trim() : void 0;
+		const size = typeof obj.size === "number" && Number.isFinite(obj.size) && obj.size >= 0 ? obj.size : void 0;
+		const localPath = typeof obj.localPath === "string" && obj.localPath.trim() ? obj.localPath.trim() : void 0;
+		const error = typeof obj.error === "string" && obj.error.trim() ? obj.error.trim() : void 0;
+		if (!fileName && !localPath && !error) continue;
+		records.push({
+			kind,
+			...fileName ? { fileName } : {},
+			...mimeType ? { mimeType } : {},
+			...size !== void 0 ? { size } : {},
+			...localPath ? { localPath } : {},
+			...error ? { error } : {}
+		});
+	}
+	return records.length > 0 ? records : void 0;
+}
 function parseArchiveArray(raw) {
 	try {
 		const parsed = JSON.parse(raw);
@@ -15386,6 +16819,7 @@ function parseArchiveArray(raw) {
 			if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
 			const obj = entry;
 			if (typeof obj.messageId !== "string" || !obj.messageId || typeof obj.createdAt !== "string") continue;
+			const attachments = parseAttachmentRecords(obj.attachments);
 			items.push({
 				messageId: obj.messageId,
 				senderId: typeof obj.senderId === "string" ? obj.senderId : "",
@@ -15402,7 +16836,8 @@ function parseArchiveArray(raw) {
 				...typeof obj.rootId === "string" && obj.rootId ? { rootId: obj.rootId } : {},
 				...typeof obj.parentId === "string" && obj.parentId ? { parentId: obj.parentId } : {},
 				...typeof obj.url === "string" && obj.url ? { url: obj.url } : {},
-				...Array.isArray(obj.imagePaths) ? { imagePaths: obj.imagePaths.filter((p) => typeof p === "string") } : {}
+				...Array.isArray(obj.imagePaths) ? { imagePaths: obj.imagePaths.filter((p) => typeof p === "string") } : {},
+				...attachments ? { attachments } : {}
 			});
 		}
 		return items;
@@ -15792,10 +17227,11 @@ function compileSafeSearchRegex(pattern) {
 		throw new ChannelError("invalid_regex", void 0, void 0, error instanceof Error ? error.message : "无效的正则表达式");
 	}
 }
-function formatMessageBody(message) {
+function formatChatMessageBody(message) {
 	const imagePaths = "imagePaths" in message ? message.imagePaths : void 0;
-	if (!imagePaths?.length) return message.text;
-	const lines = imagePaths.map((path) => `[图片附件: ${path}]`);
+	const attachments = "attachments" in message ? message.attachments : void 0;
+	const lines = [...imagePaths?.length ? imagePaths.map((path) => `[图片附件: ${path}]`) : [], formatAttachmentLines(attachments)].filter(Boolean);
+	if (lines.length === 0) return message.text;
 	return message.text.trim() ? `${message.text}\n${lines.join("\n")}` : lines.join("\n");
 }
 function toChannelItem(message, fallbackUrl) {
@@ -15804,7 +17240,7 @@ function toChannelItem(message, fallbackUrl) {
 		id: message.messageId,
 		kind: "message",
 		actor: message.senderName || message.senderId,
-		body: formatMessageBody(message),
+		body: formatChatMessageBody(message),
 		url: message.url ?? fallbackUrl,
 		createdAt: ts,
 		updatedAt: ts
@@ -15852,7 +17288,7 @@ function renderChatHistoryItems(messages, dismissedRanges, options) {
 		for (let i = 0; i < messages.length; i++) {
 			if (!includeDismissed && dismissedByIndex.has(i)) continue;
 			const msg = messages[i];
-			const body = formatMessageBody(msg);
+			const body = formatChatMessageBody(msg);
 			const actor = msg.senderName || msg.senderId;
 			if (regex.test(body) || regex.test(actor)) matched.push(toChannelItem(msg, fallbackUrl));
 		}
@@ -16130,6 +17566,10 @@ function formatPassiveBatchText(state) {
 		if (cleanText) parts.push(`[${item.createdAt}] ${actor}: ${cleanText}`);
 		else parts.push(`[${item.createdAt}] ${actor}:`);
 		if (item.imagePaths?.length) for (const path of item.imagePaths) parts.push(`[图片附件: ${path}]`);
+		if (item.attachments?.length) {
+			const lines = formatAttachmentLines(item.attachments);
+			if (lines) parts.push(lines);
+		}
 		return parts.join("\n");
 	})].join("\n");
 }
@@ -16265,9 +17705,8 @@ var HourlyBudgetTracker = class {
 };
 function formatObserverMessageLine(item) {
 	const actor = item.senderName && item.senderName !== item.senderId ? `${item.senderName} (${item.senderId})` : item.senderId;
-	const text = item.text.replace(/\s+/g, " ").trim();
-	const attachSuffix = item.imagePaths?.length ? ` [图片x${item.imagePaths.length}]` : "";
-	return `[${item.createdAt}] ${actor}: ${text}${attachSuffix}`.trim();
+	const body = [item.text.replace(/\s+/g, " ").trim(), [item.imagePaths?.length ? `[图片x${item.imagePaths.length}]` : "", formatAttachmentLines(item.attachments).replace(/\n/g, " ")].filter(Boolean).join(" ")].filter(Boolean).join(" ");
+	return `[${item.createdAt}] ${actor}: ${body}`.trim();
 }
 function buildObserverPrompt(input) {
 	const systemSections = [
@@ -16357,7 +17796,9 @@ function formatObserverProposalCard(state, decision) {
 	const header = `[旁听提案 · ${urgencyLabel} · ${state.chatTitle ? sanitizeChatTitle(state.chatTitle, fallbackGroup) : fallbackGroup}]${decision.title ? `：${decision.title}` : ""}`;
 	const summaryText = decision.summary || decision.reason;
 	const quotes = decision.keyQuotes && decision.keyQuotes.length > 0 ? decision.keyQuotes.slice(0, MAX_KEY_QUOTES).map((q) => sanitizeChatText(q)).filter(Boolean) : state.messages.map((item) => {
-		const snippet = sanitizeChatText(item.text).replace(/\s+/g, " ").trim().slice(0, 80);
+		const text = sanitizeChatText(item.text).replace(/\s+/g, " ").trim();
+		const attachmentText = formatAttachmentLines(item.attachments).replace(/\n/g, " ").trim();
+		const snippet = (text || attachmentText).slice(0, 80);
 		const actor = formatActorDisplay(item.senderName, item.senderId);
 		return snippet ? `${actor}: ${snippet}` : "";
 	}).filter(Boolean).slice(-2);
@@ -16700,14 +18141,44 @@ function createChatChannel(driver, deps) {
 		const cleanLabel = formatActorDisplay(label);
 		return snippet ? `${prefix}：${snippet}` : cleanLabel ? `${prefix} (${cleanLabel})` : prefix;
 	}
-	async function recordDrop(reason, actor, threadId, senderId) {
-		await db.sourceState.set(driver.id, "admission:last_drop", JSON.stringify({
-			reason,
-			actor: actor || "unknown",
-			...senderId ? { senderId } : {},
-			...threadId ? { threadId } : {},
-			at: now()
-		}), now());
+	async function recordRejectedChatTrigger(message, resolvedRef, threadId, actorLabel, reason, mentioned, createdAt) {
+		const existingThread = await db.thread.findByRef(driver.id, resolvedRef.refId);
+		const url = resolvedRef.url ?? `thread/${threadId}`;
+		const thread = existingThread ?? await recordThread({
+			channel: driver.id,
+			refId: resolvedRef.refId,
+			kind: "chat",
+			title: resolvedRef.title,
+			url,
+			createdAt,
+			updatedAt: createdAt,
+			projectId: null
+		});
+		const triggerId = await chatTriggerId(thread.id, "msg", message.messageId);
+		await db.trigger.ingest({
+			id: triggerId,
+			channelId: driver.id,
+			threadId: thread.id,
+			kind: existingThread ? "comment" : "open",
+			actorName: actorLabel,
+			human: message.isBot ? 0 : 1,
+			mentioned: Number(mentioned),
+			text: message.text,
+			url: thread.url ?? url,
+			at: createdAt,
+			ref: message.messageId
+		});
+		const meta = {
+			messageId: message.messageId,
+			rootId: message.rootId ?? (driver.id === "feishu" && message.scope === "group" ? message.messageId : void 0),
+			parentId: message.parentId,
+			replyToMessageId: message.replyToMessageId,
+			chatId: message.chatId,
+			scope: message.scope,
+			senderId: message.senderId
+		};
+		await courier.record(driver.id, "trigger_meta", triggerId, meta);
+		await triggerRouting.recordRejected(triggerId, reason, now());
 	}
 	async function sendRejectionReply(message, refId, threadId, reason, signal) {
 		const key = `${message.chatId}:${message.senderId.toLowerCase()}`;
@@ -16883,23 +18354,37 @@ function createChatChannel(driver, deps) {
 			messageId
 		])).digest("base64url").slice(0, 16)}`;
 	}
-	async function dispatchTriggerToInbox(thread, triggerId, body, createdAt, mentioned, isPassiveBatch, chatId) {
-		if (!isPassiveBatch && thread.triage === "ignored" && !mentioned) return;
+	async function dispatchTriggerToInbox(thread, triggerId, body, createdAt, mentioned, isPassiveBatch, chatId, passedReason) {
+		if (!isPassiveBatch && thread.triage === "ignored" && !mentioned) {
+			await triggerRouting.recordRejected(triggerId, "ignored_thread", now());
+			return;
+		}
+		await triggerRouting.recordAdmitted(triggerId, passedReason ?? (isPassiveBatch ? "群聊旁听聚合，进入评估" : mentioned ? "群聊 @ 提及，通过渠道准入" : "私聊消息，通过渠道准入"), now());
+		if (!isPassiveBatch) {
+			const tickets = (await Promise.all((await db.ticketThread.listTicketIds(thread.id)).map((ticketId) => db.ticket.findById(ticketId)))).filter((ticket) => ticket !== void 0);
+			if (await triggerRouting.dispatchToSubscribedTickets(triggerId, thread, tickets, thread.title, body)) {
+				await wakeMailboxes();
+				return;
+			}
+		}
 		const inboxId = `${triggerId}:inbox:main`;
 		if (isPassiveBatch) await coalesceUnreadPassiveOrchestratorInbox(thread.id, chatId ?? "", inboxId, createdAt);
 		const projectId = driver.id === "ds-bot" && chatId?.startsWith("room:") ? null : thread.projectId;
-		await db.inbox.enqueue({
-			id: inboxId,
-			type: "orchestrator",
+		await triggerRouting.deliver(triggerId, [{
+			target: {
+				key: "main",
+				type: "orchestrator",
+				projectId,
+				ticketId: null
+			},
+			inboxId,
 			origin: "channel",
 			kind: "trigger",
 			message: body,
 			title: thread.title,
-			projectId,
-			ticketId: null,
-			triggerId,
-			threadId: thread.id
-		});
+			threadId: thread.id,
+			reason: isPassiveBatch ? "群聊旁听聚合，发给主编排评估" : "发给主编排评估归属"
+		}], "进入评估：主编排", now());
 		await wakeMailboxes();
 	}
 	async function emitPassiveTrigger(state, policy, decision) {
@@ -16966,7 +18451,8 @@ function createChatChannel(driver, deps) {
 			createdAt: item.createdAt,
 			...item.rootId ? { rootId: item.rootId } : {},
 			...item.replyToMessageId ? { replyToMessageId: item.replyToMessageId } : {},
-			...item.imagePaths?.length ? { imagePaths: item.imagePaths } : {}
+			...item.imagePaths?.length ? { imagePaths: item.imagePaths } : {},
+			...item.attachments?.length ? { attachments: item.attachments } : {}
 		})));
 		const latest = await readPassiveBuffer(driver.id, state.chatId);
 		if (latest) {
@@ -17082,7 +18568,8 @@ function createChatChannel(driver, deps) {
 						createdAt: item.createdAt,
 						...item.rootId ? { rootId: item.rootId } : {},
 						...item.replyToMessageId ? { replyToMessageId: item.replyToMessageId } : {},
-						...item.imagePaths?.length ? { imagePaths: item.imagePaths } : {}
+						...item.imagePaths?.length ? { imagePaths: item.imagePaths } : {},
+						...item.attachments?.length ? { attachments: item.attachments } : {}
 					})));
 					return {
 						budgetExceeded: false,
@@ -17315,15 +18802,25 @@ function createChatChannel(driver, deps) {
 		return task;
 	}
 	async function landAttachments(message, signal) {
-		if (!message.attachments?.length) return [];
+		if (!message.attachments?.length) return {
+			imagePaths: [],
+			files: []
+		};
 		const credentials = await deps.loadCredentials();
-		return (await landChatImages({
+		const landed = await landChatAttachments({
 			channelId: driver.id,
 			attachments: message.attachments,
 			uploadDir: deps.uploadDir,
 			downloadAttachment: driver.downloadAttachment && credentials ? (attachment, sig) => driver.downloadAttachment(attachment, credentials, sig) : void 0,
 			signal
-		})).map((item) => item.localPath);
+		});
+		return {
+			imagePaths: landed.images.map((item) => item.localPath),
+			files: landed.files
+		};
+	}
+	function formatInboundAttachmentLines(landed) {
+		return [formatLandedImageLines(landed.imagePaths), formatAttachmentLines(landed.files)].filter(Boolean).join("\n");
 	}
 	function parseResource(value) {
 		const trimmed = value.trim();
@@ -17351,11 +18848,23 @@ function createChatChannel(driver, deps) {
 			id: item.messageId,
 			kind: "message",
 			actor: item.senderName || item.senderId,
-			body: item.text,
+			body: formatChatMessageBody(item),
 			url: item.url ?? fallbackUrl,
 			createdAt: ts,
 			updatedAt: ts
 		};
+	}
+	async function mapFetchedHistoryItems(fetched, chatId, fallbackUrl) {
+		if (fetched.length === 0) return [];
+		const archived = await readChatArchive(driver.id, chatId);
+		const byId = new Map(archived.map((item) => [item.messageId, item]));
+		return fetched.map((item) => {
+			const prior = byId.get(item.messageId);
+			return historyItemToChannelItem(prior ? {
+				...prior,
+				...item
+			} : item, fallbackUrl);
+		});
 	}
 	function triggerToChannelItem(trigger, fallbackUrl) {
 		return {
@@ -17412,6 +18921,7 @@ function createChatChannel(driver, deps) {
 						...msg.rootId ? { rootId: msg.rootId } : {},
 						...msg.replyToMessageId ? { replyToMessageId: msg.replyToMessageId } : {},
 						...msg.imagePaths?.length ? { imagePaths: msg.imagePaths } : {},
+						...msg.attachments?.length ? { attachments: msg.attachments } : {},
 						url: trig.url ?? params.fallbackUrl
 					});
 				} else if (!(trigMeta?.batchMessageIds?.some((id) => byMessageId.has(id)) ?? false)) legacyBatchFallbackItems.push(triggerToChannelItem(trig, params.fallbackUrl));
@@ -17553,7 +19063,7 @@ function createChatChannel(driver, deps) {
 				parentId,
 				limit: 1
 			}, credentials, signal);
-			const items = fetched.length > 0 ? fetched.map((item) => historyItemToChannelItem(item, fallbackUrl)) : [triggerToChannelItem(trigger, fallbackUrl)];
+			const items = fetched.length > 0 ? await mapFetchedHistoryItems(fetched, chatId, fallbackUrl) : [triggerToChannelItem(trigger, fallbackUrl)];
 			return {
 				...courier.page(items, offset, limit),
 				next_resource: null
@@ -17581,7 +19091,7 @@ function createChatChannel(driver, deps) {
 						limit: 1
 					}, credentials, signal);
 					if (fetched.length > 0) return {
-						...courier.page(fetched.map((item) => historyItemToChannelItem(item, fallbackUrl)), offset, limit),
+						...courier.page(await mapFetchedHistoryItems(fetched, chatId, fallbackUrl), offset, limit),
 						next_resource: null
 					};
 				}
@@ -17619,7 +19129,7 @@ function createChatChannel(driver, deps) {
 						limit: 1
 					}, credentials, signal);
 					if (fetched.length > 0) return {
-						...courier.page(fetched.map((item) => historyItemToChannelItem(item, fallbackUrl)), offset, limit),
+						...courier.page(await mapFetchedHistoryItems(fetched, chatId, fallbackUrl), offset, limit),
 						next_resource: null
 					};
 				}
@@ -17828,7 +19338,7 @@ function createChatChannel(driver, deps) {
 		});
 		if (!access.allowed) {
 			const reason = access.reason ?? "user_not_allowed";
-			if (access.denied || effectiveMentioned) await recordDrop(reason, actorLabel, threadId, message.senderId);
+			if (access.denied || effectiveMentioned) await recordRejectedChatTrigger(message, resolvedRef, threadId, actorLabel, reason, effectiveMentioned, seenAt);
 			if (effectiveMentioned) await sendRejectionReply(message, resolvedRef.refId, threadId, reason, signal);
 			return {
 				action: "dropped",
@@ -17871,13 +19381,16 @@ function createChatChannel(driver, deps) {
 		};
 		if (effectiveMentioned) {
 			const groupPolicy = message.scope === "group" ? resolveGroupPolicy(config, message.chatId) : void 0;
-			if (!(isPrivateOnly ? true : message.scope === "direct" ? config.directEnabled : groupPolicy.directEnabled)) return {
-				action: "ignored",
-				reason: "direct_disabled",
-				threadId
-			};
-			const imagePaths = await landAttachments(message, signal);
-			const fullText = [message.text.trim(), formatLandedImageLines(imagePaths)].filter(Boolean).join("\n");
+			if (!(isPrivateOnly ? true : message.scope === "direct" ? config.directEnabled : groupPolicy.directEnabled)) {
+				await recordRejectedChatTrigger(message, resolvedRef, threadId, actorLabel, "direct_disabled", effectiveMentioned, seenAt);
+				return {
+					action: "ignored",
+					reason: "direct_disabled",
+					threadId
+				};
+			}
+			const landed = await landAttachments(message, signal);
+			const fullText = [message.text.trim(), formatInboundAttachmentLines(landed)].filter(Boolean).join("\n");
 			if (!fullText) return {
 				action: "ignored",
 				reason: "empty_message",
@@ -17900,7 +19413,8 @@ function createChatChannel(driver, deps) {
 				...message.rootId ? { rootId: message.rootId } : {},
 				...message.parentId ? { parentId: message.parentId } : {},
 				...message.url ? { url: message.url } : {},
-				...imagePaths.length > 0 ? { imagePaths } : {}
+				...landed.imagePaths.length > 0 ? { imagePaths: landed.imagePaths } : {},
+				...landed.files.length > 0 ? { attachments: landed.files } : {}
 			});
 			await recordChatRoomMeta(driver.id, {
 				chatId: message.chatId,
@@ -17922,7 +19436,8 @@ function createChatChannel(driver, deps) {
 						createdAt,
 						...message.rootId ? { rootId: message.rootId } : {},
 						...message.replyToMessageId ? { replyToMessageId: message.replyToMessageId } : {},
-						...imagePaths.length > 0 ? { imagePaths } : {}
+						...landed.imagePaths.length > 0 ? { imagePaths: landed.imagePaths } : {},
+						...landed.files.length > 0 ? { attachments: landed.files } : {}
 					};
 					await advanceObserverWatermark(driver.id, message.chatId, [...pendingBuf?.messages ?? [], directBufferedItem]);
 					await clearPassiveBuffer(driver.id, message.chatId);
@@ -17967,7 +19482,7 @@ function createChatChannel(driver, deps) {
 				senderRole: access.role
 			};
 			await courier.record(driver.id, "trigger_meta", triggerId, meta);
-			await dispatchTriggerToInbox(thread, triggerId, fullText, createdAt, effectiveMentioned, false, message.chatId);
+			await dispatchTriggerToInbox(thread, triggerId, fullText, createdAt, effectiveMentioned, false, message.chatId, message.scope === "direct" ? "私聊消息，通过渠道准入" : "群聊 @ 提及，通过渠道准入");
 			return {
 				action: "triggered",
 				triggerId,
@@ -18005,7 +19520,8 @@ function createChatChannel(driver, deps) {
 		}
 		const policy = resolveGroupPolicy(config, message.chatId);
 		if (!policy.passiveGroupEnabled) {
-			if (message.text.trim()) {
+			const landed = await landAttachments(message, signal);
+			if (message.text.trim() || landed.imagePaths.length > 0 || landed.files.length > 0) {
 				const groupAt = normalizeIsoTimestamp(message.createdAt);
 				await recordChatArchiveMessage(driver.id, message.chatId, {
 					messageId: message.messageId,
@@ -18017,14 +19533,16 @@ function createChatChannel(driver, deps) {
 					...message.replyToMessageId ? { replyToMessageId: message.replyToMessageId } : {},
 					...message.rootId ? { rootId: message.rootId } : {},
 					...message.parentId ? { parentId: message.parentId } : {},
-					...message.url ? { url: message.url } : {}
+					...message.url ? { url: message.url } : {},
+					...landed.imagePaths.length > 0 ? { imagePaths: landed.imagePaths } : {},
+					...landed.files.length > 0 ? { attachments: landed.files } : {}
 				});
 				await recordChatRoomMeta(driver.id, {
 					chatId: message.chatId,
 					scope: "group",
 					...message.chatTitle ? { title: message.chatTitle } : {},
 					lastMessageAt: groupAt,
-					lastMessagePreview: message.text,
+					lastMessagePreview: message.text.trim() ? message.text : formatAttachmentPreview(landed.files, landed.imagePaths.length) || formatInboundAttachmentLines(landed),
 					lastSenderName: actorLabel
 				});
 			}
@@ -18033,8 +19551,8 @@ function createChatChannel(driver, deps) {
 				reason: "passive_disabled"
 			};
 		}
-		const imagePaths = await landAttachments(message, signal);
-		if (!message.text.trim() && imagePaths.length === 0) return {
+		const landed = await landAttachments(message, signal);
+		if (!message.text.trim() && landed.imagePaths.length === 0 && landed.files.length === 0) return {
 			action: "ignored",
 			reason: "empty_message"
 		};
@@ -18050,14 +19568,15 @@ function createChatChannel(driver, deps) {
 			...message.rootId ? { rootId: message.rootId } : {},
 			...message.parentId ? { parentId: message.parentId } : {},
 			...message.url ? { url: message.url } : {},
-			...imagePaths.length > 0 ? { imagePaths } : {}
+			...landed.imagePaths.length > 0 ? { imagePaths: landed.imagePaths } : {},
+			...landed.files.length > 0 ? { attachments: landed.files } : {}
 		});
 		await recordChatRoomMeta(driver.id, {
 			chatId: message.chatId,
 			scope: "group",
 			...message.chatTitle ? { title: message.chatTitle } : {},
 			lastMessageAt: createdAt,
-			lastMessagePreview: message.text.trim() || `[图片x${imagePaths.length}]`,
+			lastMessagePreview: message.text.trim() ? message.text : formatAttachmentPreview(landed.files, landed.imagePaths.length) || formatInboundAttachmentLines(landed),
 			lastSenderName: actorLabel
 		});
 		const defaultGroupThreadId = `${driver.id}:${driver.id === "feishu" ? message.chatId : `group:${message.chatId}`}`;
@@ -18080,7 +19599,8 @@ function createChatChannel(driver, deps) {
 				createdAt,
 				rootId: message.rootId,
 				replyToMessageId: message.replyToMessageId,
-				...imagePaths.length > 0 ? { imagePaths } : {}
+				...landed.imagePaths.length > 0 ? { imagePaths: landed.imagePaths } : {},
+				...landed.files.length > 0 ? { attachments: landed.files } : {}
 			}, { chatTitle: message.chatTitle });
 			await writePassiveBuffer(driver.id, message.chatId, next);
 			const effectiveNowMs = next.lastAtMs;
@@ -18568,4 +20088,4 @@ function createChatChannel(driver, deps) {
 		}
 	};
 }
-export { listChatChannelIds as $, meshRoomContext as A, DSH_PLUGIN_HOME as B, isConfiguredAdministrator as C, courier as D, resolveChatTriggerAuthority as E, roleModel as F, identity as G, cursorAt as H, setting as I, record$2 as J, now as K, defineService as L, addressedToBot as M, ticketAllowed as N, channel as O, ticketAuthorizationRequired as P, isChatChannelId as Q, singlet as R, shortKind as S, registerMissingThreads as T, digest as U, array as V, escapeRegex$1 as W, timestamp as X, text as Y, ChannelError as Z, shell as _, normalizeAndValidateTicketApproval as a, inbox as b, bindThreads as c, worker as d, extractChatScopeAndId as et, archive as f, devops as g, worktree as h, hasTicketApprovalGrant as i, registerDsBot as j, chat as k, closeThread as l, project as m, questionParameters as n, resolveGroupPolicy as nt, registerTicketApproval as o, server as p, number as q, consumeTicketApprovalGrant as r, resolveEffectiveTicketPolicy as s, enqueueQuestion as t, isGroupListened as tt, recordThread as u, channelProxyEnvironment as v, latestTriggerStrength as w, references as x, session as y, db as z };
+export { ChannelError as $, channel as A, singlet as B, isConfiguredAdministrator as C, courier as D, resolveChatTriggerAuthority as E, ticketAllowed as F, digest as G, DSH_PLUGIN_HOME as H, ticketAuthorizationRequired as I, now as J, escapeRegex$1 as K, roleModel as L, meshRoomContext as M, registerDsBot as N, ticketTarget as O, addressedToBot as P, timestamp as Q, setting as R, shortKind as S, registerMissingThreads as T, array as U, db as V, cursorAt as W, record$2 as X, number as Y, text as Z, shell as _, normalizeAndValidateTicketApproval as a, inbox as b, bindThreads as c, worker as d, isChatChannelId as et, archive as f, devops as g, worktree as h, hasTicketApprovalGrant as i, resolveGroupPolicy as it, chat as j, triggerRouting as k, closeThread as l, project as m, questionParameters as n, extractChatScopeAndId as nt, registerTicketApproval as o, server as p, identity as q, consumeTicketApprovalGrant as r, isGroupListened as rt, resolveEffectiveTicketPolicy as s, enqueueQuestion as t, listChatChannelIds as tt, recordThread as u, channelProxyEnvironment as v, latestTriggerStrength as w, references as x, session as y, defineService as z };

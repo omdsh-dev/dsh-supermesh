@@ -120,7 +120,7 @@ export type GetApiSupermeshDeliveryResponse = ({ id: string; createdAt: string; 
 } & { deliveryAcknowledged: false | true })[];
 export type PostApiSupermeshDeliveryAckResponse = { acknowledged: number };
 export type GetApiSupermeshThreadResponse = { id: string; updatedAt: string; createdAt: string; channelId: string; kind: "issue" | "pull" | "chat" | "ci"; projectId: null | string; title: string; url: null | string; refId: string; triage: "pending" | "claimed" | "ignored"; triagedAt: null | string }[];
-export type GetApiSupermeshTriggerDispositionResponse = { triggerId: string; requeued: false | true; requeuedAt: null | string; fanout: { ticketId: string; role: string; createdAt: string }[]; handbacks: { ticketId: string; reason: string; at: string }[]; dispositions: { id: string; triggerId: string; stage: string; outcome: string; reason: string; at: string; ticketId: null | string }[] }[];
+export type GetApiSupermeshTriggerDispositionResponse = { triggerId: string; requeued: false | true; requeuedAt: null | string; fanout: { ticketId: string; role: "follow" | "revive" | "attach"; createdAt: string }[]; handbacks: { ticketId: string; reason: string; at: string }[]; dispositions: { id: string; triggerId: string; stage: string; outcome: string; reason: string; at: string; ticketId: null | string }[] }[];
 export type GetApiSupermeshTriggerResponse = { at: string; id: string; channelId: string; kind: "push" | "ci" | "comment" | "open" | "close"; ref: null | string; text: string; threadId: string; actorName: null | string; human: number; mentioned: number; url: null | string }[];
 export type GetApiSupermeshTopicResponse = {
   data: {
@@ -139,7 +139,7 @@ export type GetApiSupermeshTopicResponse = {
       tickets: string[];
       deliveries: { target: "orchestrator" | "manager" | "supervisor" | "user"; project?: undefined | string; ticketId?: undefined | string; status: "pending" | "done" | "stalled"; read: false | true; attempts?: undefined | number; error?: undefined | string }[];
       dispositions: { id: string; triggerId: string; stage: string; outcome: string; reason: string; at: string; ticketId: null | string }[];
-      route: { requeued: false | true; requeuedAt: null | string; fanout: { ticketId: string; role: string; createdAt: string }[]; handbacks: { ticketId: string; reason: string; at: string }[] };
+      route: { requeued: false | true; requeuedAt: null | string; fanout: { ticketId: string; role: "follow" | "revive" | "attach"; createdAt: string }[]; handbacks: { ticketId: string; reason: string; at: string }[] };
     };
     events: {
       id: string;
@@ -156,7 +156,7 @@ export type GetApiSupermeshTopicResponse = {
       tickets: string[];
       deliveries: { target: "orchestrator" | "manager" | "supervisor" | "user"; project?: undefined | string; ticketId?: undefined | string; status: "pending" | "done" | "stalled"; read: false | true; attempts?: undefined | number; error?: undefined | string }[];
       dispositions: { id: string; triggerId: string; stage: string; outcome: string; reason: string; at: string; ticketId: null | string }[];
-      route: { requeued: false | true; requeuedAt: null | string; fanout: { ticketId: string; role: string; createdAt: string }[]; handbacks: { ticketId: string; reason: string; at: string }[] };
+      route: { requeued: false | true; requeuedAt: null | string; fanout: { ticketId: string; role: "follow" | "revive" | "attach"; createdAt: string }[]; handbacks: { ticketId: string; reason: string; at: string }[] };
     }[];
   }[];
   total: number;
@@ -194,7 +194,7 @@ export type GetApiSupermeshChannelResponse = {
   providerId: string;
   lastDrop: null | { reason: string; actor: string; senderId?: undefined | string; at: string };
   accounts: { id: string; channelId: string; role: "bot" | "admin"; name: string; avatar: null | string; status: "online" | "offline"; createdAt: string }[];
-  capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "qr_bind" | "streaming" | "private_only")[];
+  capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "file_attachment" | "qr_bind" | "streaming" | "private_only")[];
   appId?: undefined | string;
   dsBotAvailable?: undefined | false | true;
   meshRooms?: undefined | { chatId: string; name: string; directories: string[]; projectSource: "workspace" | "none" | "override"; projects: { id: string; name: string }[]; defaultProjectId?: undefined | string; projectStatus: "matched" | "ambiguous" | "disabled" | "unregistered" | "unmatched" | "none" }[];
@@ -236,7 +236,7 @@ export type PutApiSupermeshChannelidConfigurationResponse = {
     providerId: string;
     lastDrop: null | { reason: string; actor: string; senderId?: undefined | string; at: string };
     accounts: { id: string; channelId: string; role: "bot" | "admin"; name: string; avatar: null | string; status: "online" | "offline"; createdAt: string }[];
-    capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "qr_bind" | "streaming" | "private_only")[];
+    capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "file_attachment" | "qr_bind" | "streaming" | "private_only")[];
     appId?: undefined | string;
     dsBotAvailable?: undefined | false | true;
     meshRooms?: undefined | { chatId: string; name: string; directories: string[]; projectSource: "workspace" | "none" | "override"; projects: { id: string; name: string }[]; defaultProjectId?: undefined | string; projectStatus: "matched" | "ambiguous" | "disabled" | "unregistered" | "unmatched" | "none" }[];
@@ -279,7 +279,7 @@ export type DeleteApiSupermeshChannelidCredentialResponse = {
     providerId: string;
     lastDrop: null | { reason: string; actor: string; senderId?: undefined | string; at: string };
     accounts: { id: string; channelId: string; role: "bot" | "admin"; name: string; avatar: null | string; status: "online" | "offline"; createdAt: string }[];
-    capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "qr_bind" | "streaming" | "private_only")[];
+    capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "file_attachment" | "qr_bind" | "streaming" | "private_only")[];
     appId?: undefined | string;
     dsBotAvailable?: undefined | false | true;
     meshRooms?: undefined | { chatId: string; name: string; directories: string[]; projectSource: "workspace" | "none" | "override"; projects: { id: string; name: string }[]; defaultProjectId?: undefined | string; projectStatus: "matched" | "ambiguous" | "disabled" | "unregistered" | "unmatched" | "none" }[];
@@ -322,7 +322,7 @@ export type DeleteApiSupermeshChannelDsBotRolebotIdResponse = {
     providerId: string;
     lastDrop: null | { reason: string; actor: string; senderId?: undefined | string; at: string };
     accounts: { id: string; channelId: string; role: "bot" | "admin"; name: string; avatar: null | string; status: "online" | "offline"; createdAt: string }[];
-    capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "qr_bind" | "streaming" | "private_only")[];
+    capabilities?: undefined | ("thread" | "text" | "mention" | "quote" | "history" | "interactive_card" | "inline_keyboard" | "image_attachment" | "file_attachment" | "qr_bind" | "streaming" | "private_only")[];
     appId?: undefined | string;
     dsBotAvailable?: undefined | false | true;
     meshRooms?: undefined | { chatId: string; name: string; directories: string[]; projectSource: "workspace" | "none" | "override"; projects: { id: string; name: string }[]; defaultProjectId?: undefined | string; projectStatus: "matched" | "ambiguous" | "disabled" | "unregistered" | "unmatched" | "none" }[];
@@ -479,7 +479,7 @@ export type GetApiSupermeshChatRoomchannelIdchatIdResponse = {
   };
   totalMessages: number;
   dismissedCount: number;
-  messages: { messageId: string; senderId: string; senderName: string; isBot: false | true; text: string; createdAt: string; status: "bot" | "direct" | "buffered" | "dismissed" | "notified" | "followed" | "archived"; kind?: undefined | "ask" | "notice" | "approval"; imagePaths?: undefined | string[]; replyToMessageId?: undefined | string; rootId?: undefined | string; dismissedReason?: undefined | string; runId?: undefined | string; runTitle?: undefined | string; triggerId?: undefined | string; threadId?: undefined | string }[];
+  messages: { messageId: string; senderId: string; senderName: string; isBot: false | true; text: string; createdAt: string; status: "bot" | "direct" | "buffered" | "dismissed" | "notified" | "followed" | "archived"; kind?: undefined | "ask" | "notice" | "approval"; imagePaths?: undefined | string[]; attachments?: undefined | { kind: "file" | "audio" | "video"; fileName?: undefined | string; mimeType?: undefined | string; size?: undefined | number; localPath?: undefined | string; error?: undefined | string }[]; replyToMessageId?: undefined | string; rootId?: undefined | string; dismissedReason?: undefined | string; runId?: undefined | string; runTitle?: undefined | string; triggerId?: undefined | string; threadId?: undefined | string }[];
   runs: {
     id: string;
     channelId: "ds-bot" | "feishu" | "qq" | "wechat";
@@ -739,7 +739,7 @@ export type GetApiSupermeshSessionidMailboxResponse = {
     messages: {
       projectId: null | string;
       thread?: undefined | { id: string; channelId: string; kind: "issue" | "pull" | "chat" | "ci"; refId: string; title: string; url: null | string; triage: "pending" | "claimed" | "ignored"; projectId: null | string; repository: null | string; project: null | { id: string; name: string; enabled: false | true } };
-      trigger?: undefined | { kind: string; actorName: null | string; human: false | true; mentioned: false | true; strength: "explicit" | "inferred" | "self"; senderRole?: undefined | "admin" | "member"; canDispatch?: undefined | false | true; scope?: undefined | "group" | "direct"; dispositions?: undefined | { id: string; triggerId: string; stage: string; outcome: string; reason: string; at: string; ticketId: null | string }[]; route?: undefined | { requeued: false | true; requeuedAt: null | string; fanout: { ticketId: string; role: string; createdAt: string }[]; handbacks: { ticketId: string; reason: string; at: string }[] } };
+      trigger?: undefined | { kind: string; actorName: null | string; human: false | true; mentioned: false | true; strength: "explicit" | "inferred" | "self"; senderRole?: undefined | "admin" | "member"; canDispatch?: undefined | false | true; scope?: undefined | "group" | "direct"; dispositions?: undefined | { id: string; triggerId: string; stage: string; outcome: string; reason: string; at: string; ticketId: null | string }[]; route?: undefined | { requeued: false | true; requeuedAt: null | string; fanout: { ticketId: string; role: "follow" | "revive" | "attach"; createdAt: string }[]; handbacks: { ticketId: string; reason: string; at: string }[] } };
       id: string;
       createdAt: string;
       status: "pending" | "done" | "stalled";

@@ -1,7 +1,7 @@
 export {
   clearFeishuTokenCache,
   deriveFeishuUuid,
-  downloadFeishuImage,
+  downloadFeishuAttachment,
   FeishuApiError,
   FeishuTransportError,
   fetchBotInfo,

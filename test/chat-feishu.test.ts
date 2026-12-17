@@ -12,7 +12,7 @@ import {
   buildFeishuCardCallbackResponse,
   clearFeishuTokenCache,
   deriveFeishuUuid,
-  downloadFeishuImage,
+  downloadFeishuAttachment,
   FeishuApiError,
   feishuDriver,
   fetchBotInfo,
@@ -172,9 +172,18 @@ beforeAll(async () => {
       return
     }
 
-    const imgMatch = /^\/open-apis\/im\/v1\/messages\/([^/]+)\/resources\/([^?]+)\?type=image$/.exec(url)
-    if (method === 'GET' && imgMatch) {
-      const fileKey = decodeURIComponent(imgMatch[2]!)
+    const resourceMatch = /^\/open-apis\/im\/v1\/messages\/([^/]+)\/resources\/([^?]+)\?type=(image|file)$/.exec(url)
+    if (method === 'GET' && resourceMatch) {
+      const fileKey = decodeURIComponent(resourceMatch[2]!)
+      if (resourceMatch[3] === 'file') {
+        const fileBytes = Buffer.from('# feishu file\n')
+        res.writeHead(200, {
+          'content-type': 'application/octet-stream',
+          'content-length': String(fileBytes.byteLength),
+        })
+        res.end(fileBytes)
+        return
+      }
       if (fileKey === 'img_redirect') {
         res.writeHead(302, { location: `${feishuBaseUrl}/cdn/signed-image.png` })
         res.end()
@@ -484,6 +493,42 @@ describe('feishu rich post flattening and inbound message normalization', () => 
     })
     expect(systemMsg).toBeNull()
   })
+
+  it('normalizes file, audio, and video messages into downloadable attachments', () => {
+    const fileMsg = normalizeFeishuMessage({
+      event: {
+        sender: { sender_id: { open_id: 'ou_user_file' }, sender_type: 'user' },
+        message: {
+          message_id: 'om_file_1',
+          chat_id: 'oc_grp_1',
+          chat_type: 'group',
+          message_type: 'file',
+          create_time: '1764849750000',
+          content: JSON.stringify({ file_key: 'file_v3_report', file_name: 'report.md' }),
+        },
+      },
+    })
+    expect(fileMsg).toMatchObject({
+      messageId: 'om_file_1',
+      text: '[文件: report.md]',
+      attachments: [{ kind: 'file', fileKey: 'file_v3_report', fileName: 'report.md', messageId: 'om_file_1' }],
+    })
+
+    const audioMsg = normalizeFeishuMessage({
+      event: {
+        sender: { sender_id: { open_id: 'ou_user_file' }, sender_type: 'user' },
+        message: {
+          message_id: 'om_audio_1',
+          chat_id: 'oc_grp_1',
+          chat_type: 'group',
+          message_type: 'audio',
+          create_time: '1764849760000',
+          content: JSON.stringify({ file_key: 'file_v3_voice' }),
+        },
+      },
+    })
+    expect(audioMsg?.attachments).toEqual([{ kind: 'audio', fileKey: 'file_v3_voice', messageId: 'om_audio_1' }])
+  })
 })
 
 describe('feishu interactive approval cards, callback action parsing, and gone errors', () => {
@@ -726,12 +771,21 @@ describe('feishu Open API HTTP client against local node:http server', () => {
     )
     expect(fallbackSent).toMatchObject({ usedFallback: true })
 
-    const directImg = await downloadFeishuImage(creds(), 'om_img_1', 'img_direct')
+    const directImg = await downloadFeishuAttachment(creds(), 'om_img_1', 'img_direct')
     expect(directImg).toEqual(PNG_BYTES)
 
     currentValidToken = 'expired-before-redirect-download'
-    const redirectedImg = await downloadFeishuImage(creds(), 'om_img_2', 'img_redirect')
+    const redirectedImg = await downloadFeishuAttachment(creds(), 'om_img_2', 'img_redirect')
     expect(redirectedImg).toEqual(PNG_BYTES)
+
+    const fileBytes = new Uint8Array(Buffer.from('# feishu file\n'))
+    expect(await downloadFeishuAttachment(creds(), 'om_file_1', 'file_key_1', undefined, 'file')).toEqual(fileBytes)
+    expect(recordedRequests.some(r => r.url === '/open-apis/im/v1/messages/om_file_1/resources/file_key_1?type=file')).toBe(true)
+    const driverFile = await feishuDriver.downloadAttachment!(
+      { kind: 'file', fileKey: 'file_key_1', messageId: 'om_file_1', fileName: 'report.md' },
+      creds(),
+    )
+    expect(driverFile).toEqual(fileBytes)
 
     const listed = await fetchFeishuMessages(creds(), 'omt_thread_1', {
       containerType: 'thread',

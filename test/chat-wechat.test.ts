@@ -227,6 +227,49 @@ describe('wechat inbound message normalization', () => {
     }
     expect(normalizeWechatWireMessage(botEcho)).toBeNull()
   })
+
+  it('normalizes file items with filename and size for generic attachment landing', () => {
+    const wire: WireMessage = {
+      message_id: '9001004',
+      from_user_id: 'wxuser_gamma@im.wechat',
+      to_user_id: 'wxbot_01@im.bot',
+      client_id: 'cli_4',
+      create_time_ms: Date.parse('2026-12-06T11:00:00.000Z'),
+      message_type: MessageType.USER,
+      message_state: MessageState.FINISH,
+      context_token: 'ctx_tok_4',
+      item_list: [
+        {
+          type: MessageItemType.FILE,
+          file_item: {
+            media: {
+              encrypt_query_param: 'enc_file_param',
+              aes_key: Buffer.from('fedcba9876543210').toString('base64'),
+              encrypt_type: 1,
+            },
+            file_name: 'report.md',
+            len: '128',
+          },
+        },
+      ],
+    }
+
+    const normalized = normalizeWechatWireMessage(wire)
+    expect(normalized?.text).toBe('[文件: report.md]')
+    expect(normalized?.attachments).toEqual([expect.objectContaining({
+      kind: 'file',
+      messageId: '9001004',
+      fileName: 'report.md',
+      size: 128,
+    })])
+    expect(decodeWechatMediaKey(normalized?.attachments?.[0]?.fileKey)).toEqual({
+      media: {
+        encrypt_query_param: 'enc_file_param',
+        aes_key: Buffer.from('fedcba9876543210').toString('base64'),
+        encrypt_type: 1,
+      },
+    })
+  })
 })
 
 describe('wechat state persistence: cursor advancement, 24h context_token TTL, and relogin dedupe', () => {
@@ -291,7 +334,6 @@ describe('wechat state persistence: cursor advancement, 24h context_token TTL, a
 describe('wechat driver end-to-end against local iLink HTTP server (zero mocks)', () => {
   it('advances poll cursor, handles ret=-14 relogin without redelivering old messages, and sends/enforces 24h context_token', async () => {
     const stateDir = makeTempDir('supermesh-wx-driver-')
-    const uploadDir = makeTempDir('supermesh-wx-upload-')
     let clockMs = Date.parse('2026-12-06T12:00:00.000Z')
 
     const observedCursors: string[] = []
@@ -406,7 +448,6 @@ describe('wechat driver end-to-end against local iLink HTTP server (zero mocks)'
 
     const driver = createWechatDriver({
       stateDir,
-      uploadDir,
       now: () => clockMs,
     })
 
@@ -521,7 +562,7 @@ describe('wechat driver end-to-end against local iLink HTTP server (zero mocks)'
       res.end()
     })
 
-    const driver = createWechatDriver({ stateDir, uploadDir })
+    const driver = createWechatDriver({ stateDir })
     const creds = { appId: 'bot_media@im.bot', appSecret: 'tok_media', domain: server.baseUrl }
 
     const wireWithImage: WireMessage = {
