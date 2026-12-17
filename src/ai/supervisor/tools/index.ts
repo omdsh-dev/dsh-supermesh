@@ -6,9 +6,11 @@ import { responseFormat, wantsDetailed } from '@/ai/_shared/tools/output'
 import { formatTicketCreated, formatTicketList } from '@/ai/_shared/tools/receipts'
 import { resolveSources, shortJson } from '@/ai/_shared/tools/rows'
 import { db } from '@/database'
+import { latestTriggerStrength } from '@/service/admission'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { ticketIssues } from '@/service/ticket-issues'
+import { triggerRouting } from '@/service/trigger-routing'
 
 export const list_ticket = defineTool({
   name: 'list_ticket',
@@ -93,6 +95,9 @@ export const create_ticket = defineTool({
     const ticket = await ticketIssues.create({ projectId, title: args.title, threadIds, description: args.description, issueRefs: args.issueRefs })
     if (!('id' in ticket))
       return formatTicketCreated(refs, ticket)
+    const admission = await latestTriggerStrength(threadIds)
+    if (admission)
+      await triggerRouting.recordTicket(admission.triggerId, ticket.id, new Date().toISOString())
     await db.supervisorTicket.link(identity.supervisorId, ticket.id, new Date().toISOString())
     return formatTicketCreated(refs, { ...ticket, warning: issueWarning(ticket.issueRefs, args.title, args.description) })
   },

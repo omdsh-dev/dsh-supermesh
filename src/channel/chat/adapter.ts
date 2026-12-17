@@ -336,19 +336,52 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     return snippet ? `${prefix}：${snippet}` : cleanLabel ? `${prefix} (${cleanLabel})` : prefix
   }
 
-  async function recordDrop(reason: string, actor: string, threadId?: string, senderId?: string): Promise<void> {
-    await db.sourceState.set(
-      driver.id,
-      'admission:last_drop',
-      JSON.stringify({
-        reason,
-        actor: actor || 'unknown',
-        ...(senderId ? { senderId } : {}),
-        ...(threadId ? { threadId } : {}),
-        at: now(),
-      }),
-      now(),
-    )
+  async function recordRejectedChatTrigger(
+    message: ChatInboundMessage,
+    resolvedRef: ReturnType<typeof defaultThreadRef>,
+    threadId: string,
+    actorLabel: string,
+    reason: string,
+    mentioned: boolean,
+    createdAt: string,
+  ): Promise<void> {
+    const existingThread = await db.thread.findByRef(driver.id, resolvedRef.refId)
+    const url = resolvedRef.url ?? `thread/${threadId}`
+    const thread = existingThread ?? await recordThread({
+      channel: driver.id,
+      refId: resolvedRef.refId,
+      kind: 'chat',
+      title: resolvedRef.title,
+      url,
+      createdAt,
+      updatedAt: createdAt,
+      projectId: null,
+    })
+    const triggerId = await chatTriggerId(thread.id, 'msg', message.messageId)
+    await db.trigger.ingest({
+      id: triggerId,
+      channelId: driver.id,
+      threadId: thread.id,
+      kind: existingThread ? 'comment' : 'open',
+      actorName: actorLabel,
+      human: message.isBot ? 0 : 1,
+      mentioned: Number(mentioned),
+      text: message.text,
+      url: thread.url ?? url,
+      at: createdAt,
+      ref: message.messageId,
+    })
+    const meta: ChatTriggerMeta = {
+      messageId: message.messageId,
+      rootId: message.rootId ?? (driver.id === 'feishu' && message.scope === 'group' ? message.messageId : undefined),
+      parentId: message.parentId,
+      replyToMessageId: message.replyToMessageId,
+      chatId: message.chatId,
+      scope: message.scope,
+      senderId: message.senderId,
+    }
+    await courier.record(driver.id, 'trigger_meta', triggerId, meta)
+    await triggerRouting.recordRejected(triggerId, reason, now())
   }
 
   async function sendRejectionReply(
@@ -582,9 +615,13 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     mentioned: boolean,
     isPassiveBatch: boolean,
     chatId?: string,
+    passedReason?: string,
   ): Promise<void> {
-    if (!isPassiveBatch && thread.triage === 'ignored' && !mentioned)
+    if (!isPassiveBatch && thread.triage === 'ignored' && !mentioned) {
+      await triggerRouting.recordRejected(triggerId, 'ignored_thread', now())
       return
+    }
+    await triggerRouting.recordAdmitted(triggerId, passedReason ?? (isPassiveBatch ? '群聊旁听聚合，进入评估' : mentioned ? '群聊 @ 提及，通过渠道准入' : '私聊消息，通过渠道准入'), now())
 
     if (!isPassiveBatch) {
       const tickets = (await Promise.all((await db.ticketThread.listTicketIds(thread.id)).map(ticketId => db.ticket.findById(ticketId))))
@@ -600,18 +637,16 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       await coalesceUnreadPassiveOrchestratorInbox(thread.id, chatId ?? '', inboxId, createdAt)
 
     const projectId = driver.id === 'ds-bot' && chatId?.startsWith('room:') ? null : thread.projectId
-    await db.inbox.enqueue({
-      id: inboxId,
-      type: 'orchestrator',
+    await triggerRouting.deliver(triggerId, [{
+      target: { key: 'main', type: 'orchestrator', projectId, ticketId: null },
+      inboxId,
       origin: 'channel',
       kind: 'trigger',
       message: body,
       title: thread.title,
-      projectId,
-      ticketId: null,
-      triggerId,
       threadId: thread.id,
-    })
+      reason: isPassiveBatch ? '群聊旁听聚合，发给主编排评估' : '发给主编排评估归属',
+    }], '进入评估：主编排', now())
 
     await wakeMailboxes()
   }
@@ -1623,7 +1658,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     if (!access.allowed) {
       const reason = access.reason ?? 'user_not_allowed'
       if (access.denied || effectiveMentioned)
-        await recordDrop(reason, actorLabel, threadId, message.senderId)
+        await recordRejectedChatTrigger(message, resolvedRef, threadId, actorLabel, reason, effectiveMentioned, seenAt)
       if (effectiveMentioned)
         await sendRejectionReply(message, resolvedRef.refId, threadId, reason, signal)
       return { action: 'dropped', reason, threadId }
@@ -1667,8 +1702,10 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         : message.scope === 'direct'
           ? config.directEnabled
           : groupPolicy!.directEnabled
-      if (!directAllowed)
+      if (!directAllowed) {
+        await recordRejectedChatTrigger(message, resolvedRef, threadId, actorLabel, 'direct_disabled', effectiveMentioned, seenAt)
         return { action: 'ignored', reason: 'direct_disabled', threadId }
+      }
 
       const imagePaths = await landAttachments(message, signal)
       const parts = [message.text.trim(), formatLandedImageLines(imagePaths)].filter(Boolean)
@@ -1770,7 +1807,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         senderRole: access.role,
       }
       await courier.record(driver.id, 'trigger_meta', triggerId, meta)
-      await dispatchTriggerToInbox(thread, triggerId, fullText, createdAt, effectiveMentioned, false, message.chatId)
+      await dispatchTriggerToInbox(thread, triggerId, fullText, createdAt, effectiveMentioned, false, message.chatId, message.scope === 'direct' ? '私聊消息，通过渠道准入' : '群聊 @ 提及，通过渠道准入')
 
       return { action: 'triggered', triggerId, threadId: thread.id }
     }

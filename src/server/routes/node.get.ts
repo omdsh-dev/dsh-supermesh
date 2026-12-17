@@ -2,6 +2,7 @@ import { defineHandler } from 'h3'
 import { db } from '@/database'
 import { channel } from '@/service/channel'
 import { session } from '@/service/session'
+import { deriveTicketState, latestWorker } from '@/utils/ticket-state'
 
 export default defineHandler(async () => {
   const [projects, runningWorkers, queuedWorkers, openTickets, channelCatalog] = await Promise.all([
@@ -40,7 +41,15 @@ export default defineHandler(async () => {
     ...(channels.length ? [{ id: 'channel', kind: 'channel', label: channels.map(item => item.name).join(' · '), status: 'configured', projectId: null as string | null, ticketId: null as string | null, sessionId: null as string | null }] : []),
     ...(hasRuntime ? [{ id: 'orchestrator', kind: 'orchestrator', label: orchestrator.sessionId ?? '', status: orchestrator.status, projectId: null as string | null, ticketId: null as string | null, sessionId: orchestrator.sessionId }] : []),
     ...currentProjects.map(item => ({ id: `manager:${item.id}`, kind: 'manager', label: item.name, status: managerSessions.get(item.id)!.status, projectId: item.id, ticketId: null as string | null, sessionId: managerSessions.get(item.id)!.sessionId })),
-    ...currentTickets.map(ticket => ({ id: `ticket:${ticket.id}`, kind: 'ticket', label: ticket.title, status: ticket.paused ? 'paused' : ticket.prepareError ? 'error' : ticket.status, projectId: ticket.projectId, ticketId: ticket.id, sessionId: null as string | null })),
+    ...await Promise.all(currentTickets.map(async (ticket) => {
+      const [workers, inbox] = await Promise.all([db.worker.listByTicket(ticket.id), db.inbox.listByTicket(ticket.id)])
+      const state = deriveTicketState({
+        ticket,
+        latestWorker: latestWorker(workers) ?? null,
+        pendingAsk: inbox.some(message => message.kind === 'ask' && message.status === 'pending'),
+      })
+      return { id: `ticket:${ticket.id}`, kind: 'ticket', label: ticket.title, status: ticket.paused ? 'paused' : state.stage, projectId: ticket.projectId, ticketId: ticket.id, sessionId: null as string | null }
+    })),
     ...currentWorkers.map(worker => ({ id: `worker:${worker.id}`, kind: 'worker', label: worker.title, status: worker.status, projectId: ticketMap.get(worker.ticketId)!.projectId, ticketId: worker.ticketId, sessionId: worker.status === 'running' ? worker.id : null })),
   ]
 })

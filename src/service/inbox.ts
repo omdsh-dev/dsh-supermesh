@@ -5,6 +5,7 @@ import type { DB, ThreadKind, ThreadTriage } from '@/database/types'
 import type { TriggerStrength } from '@/types/admission'
 import type { ChatActorRole, ChatScope } from '@/types/chat'
 import type {} from '@/types/mailbox'
+import type { TriggerDispositionView, TriggerFanoutView, TriggerHandbackView } from '@/types/trigger-trace'
 import type { ShortIds } from '@/utils/short-ids'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { db } from '@/database'
@@ -184,12 +185,18 @@ export const inbox = defineService({
       senderRole?: ChatActorRole
       canDispatch?: boolean
       scope?: ChatScope
+      dispositions?: TriggerDispositionView[]
+      route?: { requeued: boolean, requeuedAt: string | null, fanout: TriggerFanoutView[], handbacks: TriggerHandbackView[] }
     }>()
     const passiveTriggerIds = new Set<string>()
     for (const triggerId of new Set(rows.map(message => message.triggerId).filter(Boolean) as string[])) {
       const trigger = await db.trigger.findById(triggerId)
       if (trigger) {
         const authority = await resolveChatTriggerAuthority(trigger)
+        const [dispositions, route] = await Promise.all([
+          db.triggerDisposition.listByTrigger(trigger.id),
+          db.triggerRoute.find(trigger.id),
+        ])
         triggers.set(triggerId, {
           kind: trigger.kind,
           actorName: trigger.actorName,
@@ -197,6 +204,17 @@ export const inbox = defineService({
           mentioned: Boolean(trigger.mentioned),
           strength: await triggerStrength(trigger),
           ...(authority ? { senderRole: authority.role, canDispatch: authority.canDispatch, scope: authority.scope } : {}),
+          ...(dispositions.length ? { dispositions } : {}),
+          ...(route
+            ? {
+                route: {
+                  requeued: route.requeued,
+                  requeuedAt: route.requeuedAt,
+                  fanout: route.fanouts,
+                  handbacks: route.handbacks,
+                },
+              }
+            : {}),
         })
         if (trigger.ref === 'passive_batch')
           passiveTriggerIds.add(triggerId)

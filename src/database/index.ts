@@ -23,6 +23,7 @@ import { Ticket } from '@/database/models/ticket'
 import { TicketLink } from '@/database/models/ticket-link'
 import { TicketThread } from '@/database/models/ticket-thread'
 import { Trigger } from '@/database/models/trigger'
+import { TriggerDisposition } from '@/database/models/trigger-disposition'
 import { TriggerRoute } from '@/database/models/trigger-route'
 import { Worker } from '@/database/models/worker'
 import { MigrationProvider } from '@/database/utils/migration'
@@ -61,6 +62,7 @@ export const db = Object.assign(connection, {
   ticketLink: new TicketLink(connection),
   ticketThread: new TicketThread(connection),
   trigger: new Trigger(connection),
+  triggerDisposition: new TriggerDisposition(connection),
   triggerRoute: new TriggerRoute(connection),
   worker: new Worker(connection),
 })

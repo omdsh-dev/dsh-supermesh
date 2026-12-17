@@ -119,10 +119,75 @@ model Trigger {
   channel Channel @relation(fields: [channelId], references: [id])
   thread  Thread  @relation(fields: [threadId], references: [id], onDelete: Cascade)
   inbox   Inbox[]
+  route   TriggerRoute?
+  fanouts TriggerFanout[]
+  handbacks TriggerHandback[]
+  dispositions TriggerDisposition[]
 
   @@index([threadId, at])
   @@index([channelId, at])
   @@index([at])
   @@index([ref])
   @@map("trigger")
+}
+
+model TriggerRoute {
+  triggerId String  @id
+  requeuedAt String?
+  createdAt  String
+
+  trigger Trigger @relation(fields: [triggerId], references: [id], onDelete: Cascade)
+
+  @@map("trigger_route")
+}
+
+enum TriggerFanoutRole {
+  follow
+  revive
+  attach
+}
+
+model TriggerFanout {
+  triggerId String
+  ticketId  String
+  role      TriggerFanoutRole
+  createdAt String
+
+  trigger Trigger @relation(fields: [triggerId], references: [id], onDelete: Cascade)
+  ticket  Ticket  @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@id([triggerId, ticketId])
+  @@index([ticketId])
+  @@map("trigger_fanout")
+}
+
+model TriggerHandback {
+  triggerId String
+  ticketId  String
+  reason    String
+  at        String
+
+  trigger Trigger @relation(fields: [triggerId], references: [id], onDelete: Cascade)
+  ticket  Ticket  @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@id([triggerId, ticketId])
+  @@index([ticketId])
+  @@map("trigger_handback")
+}
+
+model TriggerDisposition {
+  id        String  @id
+  triggerId String
+  stage     String
+  outcome   String
+  reason    String
+  at        String
+  ticketId  String?
+
+  trigger Trigger @relation(fields: [triggerId], references: [id], onDelete: Cascade)
+  ticket  Ticket? @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+
+  @@index([triggerId, at])
+  @@index([ticketId])
+  @@map("trigger_disposition")
 }

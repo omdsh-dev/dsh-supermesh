@@ -1,6 +1,7 @@
 import type { Selectable } from 'kysely'
 import type { CiSnapshot, PullFact, RemotePort } from '@/channel/github/service/ci.types'
 import type { DB } from '@/database/types'
+import type { TriggerDeliveryEntry } from '@/service/trigger-routing'
 import { digest, now, record, text, timestamp } from '@/channel/_shared/primitives'
 import { closeThread } from '@/channel/_shared/thread'
 import { GhError } from '@/channel/github/runner'
@@ -9,6 +10,7 @@ import { resource } from '@/channel/github/service/resource'
 import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
 import { courier } from '@/service/courier'
+import { ticketTarget, triggerRouting } from '@/service/trigger-routing'
 import { defineService } from '@/utils/service'
 
 type Thread = Selectable<DB['thread']>
@@ -77,13 +79,33 @@ export const pull = defineService({
       const message = `PR #${target.number}: ${state}, CI ${ciState}${ciError ? ` (${ciError})` : ''}`
       // 触发行就是这条快照的消费标记：同一 revision 每轮采集都会重算一次，
       // 再写一遍只会把 at 刷成当前时刻，让一条没变化的快照永远像刚发生的新消息。
-      if (!(await db.trigger.exists(triggerId)))
-        await db.trigger.ingest({ id: triggerId, channelId: 'github', threadId, kind: 'ci', actorName: null, human: 0, mentioned: 0, text: message, url: thread.url, at: now(), ref: head })
+      const at = now()
+      let created = false
+      if (!(await db.trigger.exists(triggerId))) {
+        await db.trigger.ingest({ id: triggerId, channelId: 'github', threadId, kind: 'ci', actorName: null, human: 0, mentioned: 0, text: message, url: thread.url, at, ref: head })
+        await triggerRouting.recordAdmitted(triggerId, 'PR 检查状态变化，进入关联工单评估', at)
+        created = true
+      }
+      const deliveries: TriggerDeliveryEntry[] = []
       for (const ticketId of subscriptions) {
         const ticket = await db.ticket.findById(ticketId)
-        if (ticket?.projectId === projectId && !['done', 'completed', 'cancelled'].includes(ticket.status))
-          await db.inbox.enqueue({ id: `${triggerId}:ticket:${ticketId}`, type: 'manager', origin: 'system', kind: 'notice', projectId, ticketId, triggerId, threadId, title: message, message })
+        if (ticket?.projectId === projectId && !['done', 'completed', 'cancelled'].includes(ticket.status)) {
+          deliveries.push({
+            target: ticketTarget(ticket),
+            inboxId: `${triggerId}:ticket:${ticketId}`,
+            origin: 'system' as const,
+            kind: 'notice' as const,
+            title: message,
+            message,
+            threadId,
+            reason: `发给工单 ${ticketId} 的项目编排`,
+          })
+        }
       }
+      if (deliveries.length)
+        await triggerRouting.deliver(triggerId, deliveries, undefined, at)
+      else if (created)
+        await triggerRouting.recordEvaluationSkipped(triggerId, '没有可接收该 CI 变化的工单', at)
       return { ok: !ciError, ...(ciError ? { reason: ciError, location: ciLocation } : {}) }
     })
   },
