@@ -38,6 +38,12 @@ model Inbox {
   status InboxStatus @default(pending)
   kind   InboxKind
 
+  /// 对外回复的目的。历史 notice 留空，不靠正文猜测；新对外回复必填。
+  replyPurpose InboxReplyPurpose?
+
+  /// 首次发送与重试共用的幂等键，按回复目的隔离。
+  dedupeKey String?
+
   /// 一行摘要，列表展示用
   title String?
 
@@ -117,6 +123,8 @@ model Inbox {
   @@index([ticketId, seq])
   /// 扫待重试的投递
   @@index([status, nextRetryAt])
+  /// 按触发和目的查已有回复，不允许跨目的占位
+  @@index([triggerId, replyPurpose, status])
   @@map("inbox")
 }
 
@@ -177,4 +185,12 @@ enum InboxAnsweredBy {
   project
   supervisor
   worker
+}
+
+/// 对外回复的目的。确认与结果各占自己的位，互不阻挡。
+enum InboxReplyPurpose {
+  ack
+  answer
+  result
+  attention
 }

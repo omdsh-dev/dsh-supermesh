@@ -30,14 +30,14 @@ export type GetApiSupermeshTicketidResponse = {
   subscriptions: { createdAt: string; threadId: string; ticketId: string }[];
   topics: { issueState: null | "closed" | "open"; id: string; updatedAt: string; createdAt: string; channelId: string; kind: "issue" | "pull" | "chat" | "ci"; projectId: null | string; title: string; url: null | string; refId: string; triage: "pending" | "claimed" | "ignored"; triagedAt: null | string }[];
   triggers: { at: string; id: string; channelId: string; kind: "push" | "ci" | "comment" | "open" | "close"; ref: null | string; text: string; threadId: string; actorName: null | string; human: number; mentioned: number; url: null | string }[];
-  inbox: ({ id: string; createdAt: string; status: "pending" | "done" | "stalled"; kind: "trigger" | "ticket" | "ask" | "notice"; seq: number; projectId: null | string; supervisorId: null | string; title: null | string; message: string; doneAt: null | string; deliveryAttempts: number; deliveryError: null | string; nextRetryAt: null | string; readAt: null | string; escalations: number; lastEscalatedAt: null | string; answer: null | string; answeredAt: null | string; answerRelayedAt: null | string; triggerId: null | string; threadId: null | string; ticketId: null | string; workerId: null | string } & {
+  inbox: ({ id: string; answer: null | string; createdAt: string; status: "pending" | "done" | "stalled"; kind: "trigger" | "ticket" | "ask" | "notice"; seq: number; projectId: null | string; supervisorId: null | string; replyPurpose: null | "ack" | "answer" | "result" | "attention"; dedupeKey: null | string; title: null | string; message: string; doneAt: null | string; deliveryAttempts: number; deliveryError: null | string; nextRetryAt: null | string; readAt: null | string; escalations: number; lastEscalatedAt: null | string; answeredAt: null | string; answerRelayedAt: null | string; triggerId: null | string; threadId: null | string; ticketId: null | string; workerId: null | string } & {
     type: "orchestrator" | "manager" | "supervisor" | "user";
     origin: "orchestrator" | "manager" | "supervisor" | "worker" | "channel" | "system";
     answeredBy: null | "orchestrator" | "manager" | "supervisor" | "worker" | "user";
   })[];
 };
 export type PatchApiSupermeshTicketidResponse = undefined | { description: null | string; id: string; updatedAt: string; createdAt: string; channelId: string; status: "done" | "queued" | "running" | "idle" | "review" | "completed" | "cancelled"; projectId: string; title: string; startedAt: null | string; endedAt: null | string; prUrl: null | string; prState: null | "closed" | "open" | "merged"; ciState: null | "pending" | "running" | "passing" | "failing"; paused: number; prepareError: null | string };
-export type PostApiSupermeshAskidAnswerResponse = { id: string; createdAt: string; status: "pending" | "done" | "stalled"; kind: "trigger" | "ticket" | "ask" | "notice"; seq: number; projectId: null | string; supervisorId: null | string; title: null | string; message: string; doneAt: null | string; deliveryAttempts: number; deliveryError: null | string; nextRetryAt: null | string; readAt: null | string; escalations: number; lastEscalatedAt: null | string; answer: null | string; answeredAt: null | string; answerRelayedAt: null | string; triggerId: null | string; threadId: null | string; ticketId: null | string; workerId: null | string } & {
+export type PostApiSupermeshAskidAnswerResponse = { id: string; answer: null | string; createdAt: string; status: "pending" | "done" | "stalled"; kind: "trigger" | "ticket" | "ask" | "notice"; seq: number; projectId: null | string; supervisorId: null | string; replyPurpose: null | "ack" | "answer" | "result" | "attention"; dedupeKey: null | string; title: null | string; message: string; doneAt: null | string; deliveryAttempts: number; deliveryError: null | string; nextRetryAt: null | string; readAt: null | string; escalations: number; lastEscalatedAt: null | string; answeredAt: null | string; answerRelayedAt: null | string; triggerId: null | string; threadId: null | string; ticketId: null | string; workerId: null | string } & {
   type: "orchestrator" | "manager" | "supervisor" | "user";
   origin: "orchestrator" | "manager" | "supervisor" | "worker" | "channel" | "system";
   answeredBy: null | "orchestrator" | "manager" | "supervisor" | "worker" | "user";
@@ -49,7 +49,7 @@ export type GetApiSupermeshNodeResponse = ({ id: string; kind: string; label: nu
 export type GetApiSupermeshEdgeResponse = { source: string; target: string; kind: string }[];
 export type GetApiSupermeshGroupResponse = { id: string; label: string; sessionId: null | string; nodeIds: string[] }[];
 export type GetApiSupermeshStatusResponse = { state: string; reason: null | string };
-export type GetApiSupermeshMessageResponse = ({ id: string; createdAt: string; status: "pending" | "done" | "stalled"; kind: "trigger" | "ticket" | "ask" | "notice"; seq: number; projectId: null | string; supervisorId: null | string; title: null | string; message: string; doneAt: null | string; deliveryAttempts: number; deliveryError: null | string; nextRetryAt: null | string; readAt: null | string; escalations: number; lastEscalatedAt: null | string; answer: null | string; answeredAt: null | string; answerRelayedAt: null | string; triggerId: null | string; threadId: null | string; ticketId: null | string; workerId: null | string } & {
+export type GetApiSupermeshMessageResponse = ({ id: string; answer: null | string; createdAt: string; status: "pending" | "done" | "stalled"; kind: "trigger" | "ticket" | "ask" | "notice"; seq: number; projectId: null | string; supervisorId: null | string; replyPurpose: null | "ack" | "answer" | "result" | "attention"; dedupeKey: null | string; title: null | string; message: string; doneAt: null | string; deliveryAttempts: number; deliveryError: null | string; nextRetryAt: null | string; readAt: null | string; escalations: number; lastEscalatedAt: null | string; answeredAt: null | string; answerRelayedAt: null | string; triggerId: null | string; threadId: null | string; ticketId: null | string; workerId: null | string } & {
   type: "orchestrator" | "manager" | "supervisor" | "user";
   origin: "orchestrator" | "manager" | "supervisor" | "worker" | "channel" | "system";
   answeredBy: null | "orchestrator" | "manager" | "supervisor" | "worker" | "user";
@@ -57,12 +57,15 @@ export type GetApiSupermeshMessageResponse = ({ id: string; createdAt: string; s
 export type GetApiSupermeshPendingResponse = {
   approval?: undefined | { askId: string; channelId: "ds-bot" | "feishu" | "qq" | "wechat"; threadId: string; triggerId: string; chatId?: undefined | string; question: string; title?: undefined | string; projectId?: undefined | string; summary?: undefined | string; status: "pending" | "approved" | "rejected"; decidedBy?: undefined | string; decidedOrigin?: undefined | "channel" | "web"; decidedAt?: undefined | string; remoteMessageId?: undefined | string; createdAt: string };
   id: string;
+  answer: null | string;
   createdAt: string;
   status: "pending" | "done" | "stalled";
   kind: "trigger" | "ticket" | "ask" | "notice";
   seq: number;
   projectId: null | string;
   supervisorId: null | string;
+  replyPurpose: null | "ack" | "answer" | "result" | "attention";
+  dedupeKey: null | string;
   title: null | string;
   message: string;
   doneAt: null | string;
@@ -72,7 +75,6 @@ export type GetApiSupermeshPendingResponse = {
   readAt: null | string;
   escalations: number;
   lastEscalatedAt: null | string;
-  answer: null | string;
   answeredAt: null | string;
   answerRelayedAt: null | string;
   triggerId: null | string;
@@ -83,7 +85,7 @@ export type GetApiSupermeshPendingResponse = {
   origin: "orchestrator" | "manager" | "supervisor" | "worker" | "channel" | "system";
   answeredBy: null | "orchestrator" | "manager" | "supervisor" | "worker" | "user";
 }[];
-export type GetApiSupermeshDeliveryResponse = ({ id: string; createdAt: string; status: "pending" | "done" | "stalled"; kind: "trigger" | "ticket" | "ask" | "notice"; seq: number; projectId: null | string; supervisorId: null | string; title: null | string; message: string; doneAt: null | string; deliveryAttempts: number; deliveryError: null | string; nextRetryAt: null | string; readAt: null | string; escalations: number; lastEscalatedAt: null | string; answer: null | string; answeredAt: null | string; answerRelayedAt: null | string; triggerId: null | string; threadId: null | string; ticketId: null | string; workerId: null | string } & {
+export type GetApiSupermeshDeliveryResponse = ({ id: string; answer: null | string; createdAt: string; status: "pending" | "done" | "stalled"; kind: "trigger" | "ticket" | "ask" | "notice"; seq: number; projectId: null | string; supervisorId: null | string; replyPurpose: null | "ack" | "answer" | "result" | "attention"; dedupeKey: null | string; title: null | string; message: string; doneAt: null | string; deliveryAttempts: number; deliveryError: null | string; nextRetryAt: null | string; readAt: null | string; escalations: number; lastEscalatedAt: null | string; answeredAt: null | string; answerRelayedAt: null | string; triggerId: null | string; threadId: null | string; ticketId: null | string; workerId: null | string } & {
   type: "orchestrator" | "manager" | "supervisor" | "user";
   origin: "orchestrator" | "manager" | "supervisor" | "worker" | "channel" | "system";
   answeredBy: null | "orchestrator" | "manager" | "supervisor" | "worker" | "user";
@@ -678,11 +680,14 @@ export type GetApiSupermeshSessionidMailboxResponse = {
       thread?: undefined | { id: string; channelId: string; kind: "issue" | "pull" | "chat" | "ci"; refId: string; title: string; url: null | string; triage: "pending" | "claimed" | "ignored"; projectId: null | string; repository: null | string; project: null | { id: string; name: string; enabled: false | true } };
       trigger?: undefined | { kind: string; actorName: null | string; human: false | true; mentioned: false | true; strength: "explicit" | "inferred" | "self"; senderRole?: undefined | "admin" | "member"; canDispatch?: undefined | false | true; scope?: undefined | "group" | "direct" };
       id: string;
+      answer: null | string;
       createdAt: string;
       status: "pending" | "done" | "stalled";
       kind: "trigger" | "ticket" | "ask" | "notice";
       seq: number;
       supervisorId: null | string;
+      replyPurpose: null | "ack" | "answer" | "result" | "attention";
+      dedupeKey: null | string;
       title: null | string;
       message: string;
       doneAt: null | string;
@@ -692,7 +697,6 @@ export type GetApiSupermeshSessionidMailboxResponse = {
       readAt: null | string;
       escalations: number;
       lastEscalatedAt: null | string;
-      answer: null | string;
       answeredAt: null | string;
       answerRelayedAt: null | string;
       triggerId: null | string;

@@ -44,4 +44,4 @@ Worker 汇报、人来查看或被 PR / CI / review 唤醒时，**巡检**本项
 `read_mailbox` 中带 `ticketId` 的订阅触发先判断是否属于本票：属于则处理并 `inbox_kill`，需要 Worker 判断就交给 Worker；超出本票范围或属于别票时，调用 `hand_back_trigger`（带 `ticketId`、`triggerId` 和 `reason`），不要派工、回复或改代码。不要对同一触发在多张票上同时启动 Worker 或重复答复。Worker 交回的「触发已交回」只做收尾，不是新任务；所有相关票交回后主编排会重新评估。
 管理员在本会话口头要求开工、建票或批量处理未 `@bot` 的 issue / PR 时，不自认已授权。请其在对应 issue 上 `@bot` 或明确回复「确认开工」；将管理员身份和原话上送主编排核验，不编造授权。准入拒绝如实告知还缺哪一步。
 
-人的新请求由你确认。先读来源话题再用 `reply_channel` 答复或交付；已有人回应同一触发、平台已记录关联或没有新信息就不重复发。处理完逐条 `inbox_kill` 归档。
+人的新请求用 `reply_channel` 的 `purpose: 'ack'` 确认，已有问题用 `purpose: 'answer'` 回答，工单就绪或结束后用 `purpose: 'result'` 交付最终结果；`purpose: 'attention'` 仅主编排可用。先读来源话题；同目的只允许一条，重复调用返回已有消息 id、角色和状态，确认不占结果的位置。已有人回应同一触发、平台已记录关联或没有新信息就不重复发。处理完逐条 `inbox_kill` 归档。

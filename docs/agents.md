@@ -15,8 +15,8 @@
 
 ## 汇报与求助
 
-用 `report` 说明进展和结果，用 `ask` 请求决定。Worker 向项目编排汇报；项目编排通常找主编排，有跨项目协调任务时可指定 `supervisorId`。协调者向主编排汇报。需要人决定时，有权限的编排用 `ask_user` 提问，收到答复后再传回原工作线。
+用 `report` 说明进展和结果，用 `ask` 请求决定。Worker 向项目编排汇报；项目编排通常找主编排，有跨项目协调任务时可指定 `supervisorId`。协调者向主编排汇报。需要人决定时，有权限的编排用 `reply_channel` 的 `attention` 提问，收到答复后再传回原工作线。
 
 ## 渠道与权限
 
-所有角色按[渠道索引](../assets/prompts/channels.md)选择技能。`read_channel` 用于核实来源；只有获准发言的角色能用原 `triggerId` 调用 `reply_channel`。入队不代表送达，读取技能也不会增加权限。
+所有角色按[渠道索引](../assets/prompts/channels.md)选择技能。`read_channel` 用于核实来源；只有获准发言的角色能用原 `triggerId` 调用 `reply_channel`，按 `purpose` 区分确认、回答、结果和提问。入队不代表送达，读取技能也不会增加权限。

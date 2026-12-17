@@ -107,18 +107,21 @@ describe('本机 DS Bot 审批授权与回复抑制', () => {
     }
   })
 
-  it('建票不再自动入队系统回执，跨角色回复仍按其他角色消息抑制', async () => {
+  it('建票不再自动入队系统回执，ack 与 result 各占自己的目的位', async () => {
     const original = await source(`dm:${bot}`)
     const ticket = await db.ticket.createWithThreads(projectId, '不自动回执', [original.threadId])
     expect(await db.inbox.listByTicket(ticket.id)).toEqual([])
-    expect(await db.inbox.repliedByOther(original.threadId, original.triggerId, 'manager')).toBe(false)
-    await db.inbox.enqueue({ ...original, projectId, type: 'user', origin: 'orchestrator', kind: 'notice', message: '已答复' })
-    expect(await db.inbox.repliedByOther(original.threadId, original.triggerId, 'manager')).toBe(true)
+    const ack = await db.inbox.enqueue({ ...original, projectId, type: 'user', origin: 'orchestrator', kind: 'notice', message: '已答复', replyPurpose: 'ack', dedupeKey: `ack:${original.triggerId}` })
+    const result = await db.inbox.enqueue({ ...original, projectId, type: 'user', origin: 'manager', kind: 'notice', message: '已完成', replyPurpose: 'result', dedupeKey: `result:${original.triggerId}` })
+    expect(result.id).not.toBe(ack.id)
+    expect((await db.inbox.listRecent(20)).filter(row => row.triggerId === original.triggerId && row.replyPurpose)).toHaveLength(2)
   })
 
-  it('系统消息不再作为回复抑制的例外', async () => {
+  it('同目的重复返回已有消息，不覆盖先到的角色和正文', async () => {
     const original = await source(`room:${bot}:system`)
-    await db.inbox.enqueue({ ...original, projectId, type: 'user', origin: 'system', kind: 'notice', message: '系统通知' })
-    expect(await db.inbox.repliedByOther(original.threadId, original.triggerId, 'manager')).toBe(true)
+    const id = `reply:ack:${original.triggerId}`
+    const first = await db.inbox.enqueue({ ...original, id, projectId, type: 'user', origin: 'orchestrator', kind: 'notice', message: '先到', replyPurpose: 'ack', dedupeKey: `ack:${original.triggerId}` })
+    const again = await db.inbox.enqueue({ ...original, id, projectId, type: 'user', origin: 'manager', kind: 'notice', message: '后到', replyPurpose: 'ack', dedupeKey: `ack:${original.triggerId}` })
+    expect(again).toMatchObject({ id: first.id, origin: 'orchestrator', message: '先到', status: 'pending' })
   })
 })

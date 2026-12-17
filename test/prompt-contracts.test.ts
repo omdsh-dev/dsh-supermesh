@@ -11,6 +11,14 @@ describe('角色收到的操作指令', () => {
     expect(tools.map(tool => tool.name)).toEqual(expect.arrayContaining(replyTools))
   })
 
+  it('所有角色都不再暴露旧 ask_user 工具或提示词调用', () => {
+    for (const role of ['orchestrator', 'manager', 'supervisor', 'worker'] as const) {
+      const tools = role === 'worker' ? worker.tools : agents[role].tools
+      expect(tools.some(tool => tool.name === 'ask_user')).toBe(false)
+      expect(composePrompt(role)).not.toContain('ask_user')
+    }
+  })
+
   it('执行会话只收到一套自动合并、撤销与署名命令', () => {
     const commands = Array.from(worker.instruction.matchAll(/`(gh-default pr merge [^`]+|FILTER_BRANCH_SQUELCH_WARNING=1 git filter-branch [^`]+)`/g), match => match[1])
     expect(commands).toHaveLength(3)

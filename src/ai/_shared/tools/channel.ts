@@ -1,5 +1,8 @@
+import type { UserQuestion } from '@/channel/_shared/question'
 import type { ThreadRow } from '@/channel/_shared/types'
 import type { ChatReadMode, ChatReadOptions } from '@/channel/chat'
+import type { InboxRow } from '@/database/inbox-roles'
+import type { ShortIds } from '@/utils/short-ids'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { channelContext, channelMessages, channelThread, channelTrigger } from '@/ai/_shared/tools/channel.output'
 import {
@@ -11,13 +14,24 @@ import {
   replyKey,
   requireObserved,
 } from '@/ai/_shared/tools/channel.utils'
+import { currentRoom, requireMeshProject } from '@/ai/_shared/tools/mesh'
 import { shortJson } from '@/ai/_shared/tools/rows'
 import { addressedToBot } from '@/channel/_shared/admission'
-import { extractChatScopeAndId, isChatChannelId, isGroupListened, resolveGroupPolicy } from '@/channel/chat'
+import { questionParameters } from '@/channel/_shared/question'
+import {
+  extractChatScopeAndId,
+  isChatChannelId,
+  isGroupListened,
+  normalizeAndValidateTicketApproval,
+  registerTicketApproval,
+  resolveGroupPolicy,
+} from '@/channel/chat'
+import { enqueueQuestion } from '@/channel/chat/question'
 import { meshRoomContext } from '@/channel/ds-bot/room'
 import { github } from '@/channel/github/channel'
 import { gitlab } from '@/channel/gitlab/channel'
 import { db } from '@/database'
+import { resolveChatTriggerAuthority } from '@/service/admission'
 import { chat } from '@/service/chat'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
@@ -264,23 +278,174 @@ export const read_channel = defineTool({
   },
 })
 
+type ReplyPurpose = 'ack' | 'answer' | 'result' | 'attention'
+
+interface ReplyArgs {
+  purpose: ReplyPurpose
+  triggerId?: string
+  text?: string
+  question?: string
+  options?: UserQuestion['options']
+  detail?: string
+  multiSelect?: boolean
+  allowCustom?: boolean
+  approval?: {
+    title: string
+    projectId?: string
+    summary?: string
+  }
+}
+
+function replyResponse(refs: ShortIds, row: InboxRow, purpose: ReplyPurpose, delivery?: 'queued' | 'panel'): string {
+  const status = row.status === 'done' ? 'done' : row.status === 'stalled' ? 'stalled' : row.kind === 'ask' ? 'asked' : 'queued'
+  return shortJson(refs, {
+    id: row.id,
+    purpose: row.replyPurpose ?? purpose,
+    role: row.origin,
+    status,
+    ...(row.status === 'stalled' && row.deliveryError ? { error: row.deliveryError } : {}),
+    ...(delivery ? { delivery } : {}),
+  }, 'i')
+}
+
+async function assertResultReady(triggerId: string, threadId: string, identity: { role: string, projectId?: string }): Promise<void> {
+  const linked = await db.inbox.listTriggerTicketIds(triggerId)
+  let tickets = (await Promise.all(linked.map(id => db.ticket.findById(id))))
+    .filter((ticket): ticket is NonNullable<typeof ticket> => Boolean(ticket))
+  if (!tickets.length) {
+    const links = await db.ticketThread.listByThread(threadId)
+    tickets = (await Promise.all(links.map(link => db.ticket.findById(link.ticketId))))
+      .filter((ticket): ticket is NonNullable<typeof ticket> => Boolean(ticket))
+  }
+  if (identity.role === 'manager' && identity.projectId)
+    tickets = tickets.filter(ticket => ticket.projectId === identity.projectId)
+  if (!tickets.length)
+    throw new Error('result 需要关联工单支撑：当前触发没有属于本项目的工单，不能交付最终结果')
+  for (const ticket of tickets) {
+    if (ticket.status === 'cancelled')
+      continue
+    if (['review', 'done', 'completed'].includes(ticket.status) || ticket.prState === 'merged')
+      return
+    const latest = (await db.worker.listByTicket(ticket.id))
+      .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id))
+      .at(-1)
+    if (latest && (latest.reportState === 'ready' || latest.reportState === 'dropped'))
+      return
+  }
+  const summary = tickets.map(ticket => `${ticket.id}(${ticket.status})`).join('、')
+  throw new Error(`result 只能在工单就绪或结束后发送：当前工单未就绪（${summary}）`)
+}
+
+async function attentionReply(args: ReplyArgs, identity: { role: string }, refs: ShortIds): Promise<string> {
+  if (identity.role !== 'orchestrator')
+    throw new Error('仅主编排可调用 attention 向人提问')
+  const question = args.question?.trim()
+  if (!question)
+    throw new Error('attention 必须提供 question')
+  const triggerId = args.triggerId?.trim() ? refs.resolve('tr', args.triggerId.trim()) : undefined
+  const approvalProject = args.approval?.projectId?.trim()
+  const request = approvalProject ? { ...args.approval!, projectId: refs.resolve('p', approvalProject) } : args.approval
+  const trigger = triggerId ? await db.trigger.findById(triggerId) : null
+  if (triggerId && !trigger)
+    throw new Error('触发不存在')
+  const thread = trigger ? await db.thread.findById(trigger.threadId) : null
+  if (trigger && (!thread || thread.kind === 'ci' || (thread.kind !== 'chat' && !thread.url)))
+    throw new Error('该触发没有可回复地址')
+
+  if (request && trigger && thread?.kind === 'chat' && isChatChannelId(thread.channelId) && Boolean(trigger.mentioned)) {
+    const authority = await resolveChatTriggerAuthority(trigger, thread)
+    if (authority && !authority.canDispatch)
+      throw new Error(`触发 ${refs.short('tr', trigger.id)} 的发送者不是管理员，不得发起建单审批卡片：请直接用 reply_channel 的 answer 或 ack 自然婉拒，提示由管理员亲自 @ 发起任务。`)
+  }
+
+  const approval = request
+    ? await normalizeAndValidateTicketApproval({ approval: request, trigger, thread })
+    : undefined
+  const meshGroup = thread?.id.startsWith('ds-bot:group:') ? thread.refId.slice('group:'.length) : undefined
+  if (meshGroup && approval && !approval.projectId)
+    throw new Error('群聊建单确认必须指定本群的项目 ID')
+  if (thread && approval?.projectId)
+    await requireMeshProject([thread.id], approval.projectId)
+
+  const projectId = approval?.projectId ?? (meshGroup ? (await currentRoom(meshGroup))?.defaultProjectId : thread?.projectId) ?? null
+  const row = await enqueueQuestion({
+    triggerId: trigger?.id ?? null,
+    threadId: thread?.id ?? null,
+    projectId,
+  }, approval
+    ? { question: args.question! }
+    : {
+        question: args.question!,
+        ...(args.options !== undefined ? { options: args.options } : {}),
+        ...(args.detail !== undefined ? { detail: args.detail } : {}),
+        ...(args.multiSelect !== undefined ? { multiSelect: args.multiSelect } : {}),
+        ...(args.allowCustom !== undefined ? { allowCustom: args.allowCustom } : {}),
+      })
+
+  if (approval && trigger && thread?.kind === 'chat' && isChatChannelId(thread.channelId)) {
+    await registerTicketApproval({
+      askId: row.id,
+      channelId: thread.channelId,
+      threadId: thread.id,
+      triggerId: trigger.id,
+      question: args.question!,
+      payload: approval,
+    })
+    void chat.getChannel(thread.channelId)?.publish(row.id).catch(() => undefined)
+  }
+
+  return replyResponse(refs, row, 'attention', row.triggerId ? 'queued' : 'panel')
+}
+
 export const reply_channel = defineTool({
   name: 'reply_channel',
-  description: '按触发在对应渠道发言。仅主编排（orchestrator）与项目编排（manager）可调用；锚点是 triggerId，排队成功不等于送达。',
+  description: '统一对外回复入口：按 purpose 区分确认（ack）、回答已有问题（answer）、最终结果（result）和向人提问（attention）。ack/answer/result 主编排与项目编排可用；attention 仅主编排可用，承接选项、结构化问题、建单审批和面板提问。排队成功不等于送达，同目的重复返回已有消息 id、角色和状态。',
   parameters: {
+    purpose: {
+      type: 'string',
+      enum: ['ack', 'answer', 'result', 'attention'],
+      required: true,
+      description: 'ack 确认收到（同一触发最多一条，不占 result 位）；answer 回答已有的人类问题（必须对应原问题或原触发，不能创建 ask）；result 最终结果（工单就绪或结束、或最新报告 ready/dropped 才能发送）；attention 向人发起问题或请求决定（仅主编排，用 question/options/approval，triggerId 可省略为面板提问）。',
+    },
     triggerId: {
       type: 'string',
-      required: true,
-      description: '目标触发的 tr:… 或完整 ID；回复发到该触发所在的渠道地址。',
+      description: '目标触发的 tr:… 或完整 ID；回复发到该触发所在的渠道地址。attention 可省略，省略时只留在面板里。',
     },
     text: {
       type: 'string',
-      required: true,
-      description: '发言正文，像人话。渠道的上限由对应 skill 说明。',
+      description: '回复正文，像人话；purpose 为 ack、answer、result 时必填。渠道的上限由对应 skill 说明。',
+    },
+    question: {
+      type: 'string',
+      description: 'attention 必填：用一句话提问，选项放在 options，不在问题中编号。',
+    },
+    options: questionParameters.options,
+    detail: questionParameters.detail,
+    multiSelect: questionParameters.multiSelect,
+    allowCustom: questionParameters.allowCustom,
+    approval: {
+      type: 'object',
+      additionalProperties: false,
+      description: 'attention 用于群聊被动触发确认建单的结构化审批；提供后必须同时传聊天触发的 triggerId 与非空 title，将在聊天渠道发送确认卡片/按钮并在面板待办提供一键允许/忽略。',
+      properties: {
+        title: {
+          type: 'string',
+          required: true,
+          description: '拟创建的工单标题（非空）。',
+        },
+        projectId: {
+          type: 'string',
+          description: '拟归属的项目 ID（可选，若提供必须为可用项目 ID）。',
+        },
+        summary: {
+          type: 'string',
+          description: '简短背景摘要。',
+        },
+      },
     },
   },
   output: {
-    schema: { type: 'string', description: '入队结果，例如 queued 或具体状态。' },
+    schema: { type: 'string', description: '统一回复结果：id、purpose、role 与状态（queued 已入队、asked 待回答、done 已送达、stalled 投递失败）。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -291,7 +456,14 @@ export const reply_channel = defineTool({
       throw new Error('仅主编排或项目编排可调用')
 
     const refs = await references.load(identity)
-    const trigger = await db.trigger.findById(refs.resolve('tr', args.triggerId))
+    const purpose = args.purpose
+    if (purpose === 'attention')
+      return attentionReply(args, identity, refs)
+    if (!args.triggerId?.trim())
+      throw new Error(`${purpose} 必须提供 triggerId`)
+    if (!args.text?.trim())
+      throw new Error(`${purpose} 必须提供 text`)
+    const trigger = await db.trigger.findById(refs.resolve('tr', args.triggerId.trim()))
     if (!trigger)
       throw new Error('触发不存在')
     const thread = await db.thread.findById(trigger.threadId)
@@ -307,21 +479,25 @@ export const reply_channel = defineTool({
         throw new Error('触发不属于当前项目')
     }
 
-    if (await db.inbox.repliedByOther(thread.id, trigger.id, identity.role))
-      return JSON.stringify({ status: 'suppressed', reason: 'another_role_already_replied' })
+    if (purpose === 'answer' && !trigger.human)
+      throw new Error('answer 只能回答已有的人类问题，必须对应原问题或原触发')
+    if (purpose === 'result')
+      await assertResultReady(trigger.id, thread.id, identity)
 
     const subscribed = await isThreadSubscribedForTrigger(thread.id, trigger.at)
     if (!addressedToBot({ mentioned: Boolean(trigger.mentioned), subscribed })) {
       if (thread.kind === 'chat')
-        throw new Error('这条群聊消息没有 @ bot，也没有对应建单订阅，不能直接对外发言：若需人工确认建单请调用 ask_user（附 triggerId 与 approval），无需跟进则保持静默并结束邮件')
+        throw new Error('这条群聊消息没有 @ bot，也没有对应建单订阅，不能直接对外发言：若需人工确认建单请调用 reply_channel 的 purpose: "attention"（附 triggerId 与 approval），无需跟进则保持静默并结束邮件')
       throw new Error('这条消息没有 @ bot，也不是已订阅话题上的跟进：只做分诊记录，不对外发言')
     }
 
-    const row = await db.inbox.enqueue({
-      id: replyKey(trigger.id, args.text),
+    const row = await db.inbox.enqueueReply({
+      id: replyKey(trigger.id, purpose),
       type: 'user',
       origin: identity.role,
       kind: 'notice',
+      replyPurpose: purpose,
+      dedupeKey: `${purpose}:${trigger.id}`,
       projectId: identity.projectId ?? thread.projectId,
       supervisorId: identity.supervisorId ?? null,
       workerId: null,
@@ -331,9 +507,9 @@ export const reply_channel = defineTool({
       message: args.text,
     })
 
-    if (thread.kind === 'chat' && isChatChannelId(thread.channelId))
+    if (row.status === 'pending' && thread.kind === 'chat' && isChatChannelId(thread.channelId))
       void chat.getChannel(thread.channelId)?.publish(row.id).catch(() => undefined)
 
-    return JSON.stringify({ id: refs.short('i', row.id), status: 'queued' })
+    return replyResponse(refs, row, purpose)
   },
 })

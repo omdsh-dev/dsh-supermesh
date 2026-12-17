@@ -9,7 +9,7 @@ description: 读写 GitHub 的 issue、PR、review 和 CI 时用这个。
 
 被 @ 后订阅该 issue/PR，后续评论和 review 无需再次 @。本部署账号开的 PR 自动订阅，订阅的 PR 还会推送 CI 变化。
 
-新真人请求或真人 review 评论，即使在已有任务内，也由主编排或项目编排在实质工作前用原 `triggerId` 调 `reply_channel`，针对请求简短确认一次。不给 bot 或 CI 发确认。确认不能代替 review 串的答复。
+新真人请求或真人 review 评论，即使在已有任务内，也由主编排或项目编排在实质工作前用原 `triggerId` 调 `reply_channel` 的 `purpose: 'ack'`，针对请求简短确认一次。不给 bot 或 CI 发确认。确认不能代替 review 串的答复。回答已有问题用 `purpose: 'answer'`，最终交付用 `result`（工单就绪或结束后）。
 
 ## 处理 review 串
 

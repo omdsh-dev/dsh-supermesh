@@ -68,7 +68,7 @@ SQLite + Prisma。这份映射参考官方的 dsh-superagent（`prisma_ref_to_pr
 而不是两套流程：
 
 ```
-编排 ask_user()               ─▶ Inbox(type=user)       锚定一条触发，往渠道发问题
+编排 reply_channel(attention) ─▶ Inbox(type=user)       锚定一条触发，往渠道发问题
 Worker ask()                  ─▶ Inbox(type=project)    只在代理之间流转，渠道无感
 超时 +「代理选择」开启         ─▶ Inbox(type=main)       就地改 type，escalations += 1
 ```

@@ -420,7 +420,7 @@ const cases = {
     assert.equal((await call(manager, 'read_mailbox', { ids: [followup.id] })).messages[0].message, '补充：覆盖跨群校验')
     const meta = await call(manager, 'read_channel', { resource: mail.triggerId })
     assert.equal(meta.items[0].threadId, claimed.id)
-    const reply = await call(manager, 'reply_channel', { triggerId: meta.items[0].id, text: '已追加' })
+    const reply = await call(manager, 'reply_channel', { purpose: 'ack', triggerId: meta.items[0].id, text: '已追加' })
     const sent = await db.inbox.findById((await references.load()).resolve('i', reply.id))
     assert.equal(sent.triggerId, row.triggerId)
     assert.equal(sent.threadId, row.threadId)
@@ -1994,47 +1994,133 @@ const cases = {
     assert.match(notice.message, /earlier_delivery_pending/)
   },
   /**
-   * 投递失败转 stalled 的回复不能继续占住触发：另一个角色补发时必须还能入队（issue #142）。
-   * 已经送达的回复仍然占位，去重语义不变。
+   * 对外回复按 triggerId + purpose 原子占位：ack 不挡 result，同目的跨角色重复返回已有消息；
+   * result 需要就绪或结束的工单支撑，重试不重复新建；attention 仅主编排可用且不创建 result 行。
    */
-  async replySlotRelease() {
-    const p = await project('reply-slot-project')
+  async replyPurposeDedupe() {
+    const p = await project('reply-purpose-project')
     await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
-    const threadId = 'github:reply-slot:1'
-    await db.thread.record({ id: threadId, channelId: 'github', refId: 'reply-slot:1', kind: 'issue', title: 'Reply slot', url: 'https://github.com/example/reply-slot/issues/1', createdAt: now, updatedAt: now, projectId: p.id, triage: 'claimed', triagedAt: now })
+    const threadId = 'github:reply-purpose:1'
+    await db.thread.record({ id: threadId, channelId: 'github', refId: 'reply-purpose:1', kind: 'issue', title: 'Reply purpose', url: 'https://github.com/example/reply-purpose/issues/1', createdAt: now, updatedAt: now, projectId: p.id, triage: 'claimed', triagedAt: now })
     const triggerId = `${threadId}:comment:1`
-    await db.trigger.ingest({ id: triggerId, channelId: 'github', threadId, kind: 'comment', actorName: 'hairyf', human: 1, mentioned: 1, text: '改一下设置页', url: 'https://github.com/example/reply-slot/issues/1#issuecomment-1', at: now, ref: null })
+    await db.trigger.ingest({ id: triggerId, channelId: 'github', threadId, kind: 'comment', actorName: 'hairyf', human: 1, mentioned: 1, text: '改一下设置页', url: 'https://github.com/example/reply-purpose/issues/1#issuecomment-1', at: now, ref: null })
+    const botTriggerId = `${threadId}:comment:bot`
+    await db.trigger.ingest({ id: botTriggerId, channelId: 'github', threadId, kind: 'comment', actorName: 'hairyfbot', human: 0, mentioned: 1, text: '自动通知', url: 'https://github.com/example/reply-purpose/issues/1#issuecomment-bot', at: now, ref: null })
 
+    const ticket = await db.ticket.createWithThreads(p.id, '设置页保存按钮', [threadId])
     const orchestrator = await session.activate(await session.create('orchestrator', {}))
-    const call = async (name, args) => {
+    const manager = await session.activate(await session.create('manager', { projectId: p.id }))
+    let seq = 0
+    const call = async (agent, name, args) => {
       const outcome = await runtime.ctx.tools.execute({
-        calls: [{ type: 'tool-call', id: `call-${name}`, name, arguments: JSON.stringify(args) }],
+        calls: [{ type: 'tool-call', id: `call-reply-purpose-${++seq}`, name, arguments: JSON.stringify(args) }],
         signal: AbortSignal.timeout(15000),
-        agent: orchestrator,
+        agent,
       })
       return {
         failed: outcome.results[0].result.isError,
         text: outcome.results[0].result.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n'),
       }
     }
-    const observed = await call('read_channel', { resource: `thread/${threadId}`, view: 'meta' })
-    assert.equal(observed.failed, false, `read_channel must mark the thread as observed: ${observed.text}`)
+    for (const agent of [orchestrator, manager]) {
+      const observed = await call(agent, 'read_channel', { resource: `thread/${threadId}`, view: 'meta' })
+      assert.equal(observed.failed, false, `read_channel must mark the thread as observed: ${observed.text}`)
+    }
+    const reply = async (agent, purpose, extra = {}) => {
+      const outcome = await call(agent, 'reply_channel', { purpose, triggerId, text: `${purpose} 文本`, ...extra })
+      return { ...outcome, data: outcome.failed ? undefined : JSON.parse(outcome.text) }
+    }
 
-    const failed = await db.inbox.enqueue({ id: 'reply:slot:failed', type: 'user', origin: 'manager', kind: 'notice', projectId: p.id, threadId, triggerId, message: '项目编排的结果' })
-    await db.inbox.markStalled(failed.id, 'transport_unknown')
-    const retried = await call('reply_channel', { triggerId, text: '把没送达的结果补发给你' })
-    assert.equal(retried.failed, false, `reply_channel must accept a retry after a failed delivery: ${retried.text}`)
-    const queued = JSON.parse(retried.text)
-    assert.equal(queued.status, 'queued', 'a stalled reply must not keep suppressing another role')
-    const row = await db.inbox.findById((await references.load()).resolve('i', queued.id))
-    assert.equal(row?.status, 'pending')
-    assert.equal(row?.origin, 'orchestrator')
+    const blocked = await reply(manager, 'result')
+    assert.equal(blocked.failed, true, 'an unready ticket must reject result')
+    assert.match(blocked.text, /未就绪/)
+    assert.equal((await db.inbox.listRecent(50)).filter(row => row.triggerId === triggerId && row.replyPurpose === 'result').length, 0)
 
-    const delivered = await db.inbox.enqueue({ id: 'reply:slot:delivered', type: 'user', origin: 'manager', kind: 'notice', projectId: p.id, threadId, triggerId, message: '已经送达的结果' })
-    await db.inbox.markDone(delivered.id, now)
-    const suppressed = await call('reply_channel', { triggerId, text: '再来一条' })
-    assert.equal(suppressed.failed, false, `a delivered reply must still hold the trigger: ${suppressed.text}`)
-    assert.equal(JSON.parse(suppressed.text).reason, 'another_role_already_replied')
+    const ack = await reply(orchestrator, 'ack')
+    assert.equal(ack.failed, false, ack.text)
+    assert.equal(ack.data.status, 'queued')
+    assert.equal(ack.data.role, 'orchestrator')
+    const ackRow = await db.inbox.findById((await references.load()).resolve('i', ack.data.id))
+    assert.equal(ackRow?.replyPurpose, 'ack')
+    assert.equal((await reply(orchestrator, 'ack')).data.id, ack.data.id)
+    const duplicateAck = await reply(manager, 'ack', { text: '重复确认' })
+    assert.equal(duplicateAck.failed, false, duplicateAck.text)
+    assert.equal(duplicateAck.data.id, ack.data.id)
+    assert.equal(duplicateAck.data.role, 'orchestrator')
+    assert.equal(duplicateAck.data.status, 'queued')
+    assert.equal((await db.inbox.listRecent(100)).filter(row => row.triggerId === triggerId && row.replyPurpose === 'ack').length, 1)
+
+    assert.equal(await db.ticket.setOpenStatus(ticket.id, 'review', now), true)
+    const result = await reply(manager, 'result', { text: '已提交 PR' })
+    assert.equal(result.failed, false, result.text)
+    assert.equal(result.data.status, 'queued')
+    assert.equal(result.data.role, 'manager')
+    assert.notEqual(result.data.id, ack.data.id)
+    const resultRow = await db.inbox.findById((await references.load()).resolve('i', result.data.id))
+    assert.equal(resultRow?.replyPurpose, 'result')
+    const duplicateResult = await reply(orchestrator, 'result', { text: '重复结果' })
+    assert.equal(duplicateResult.failed, false, duplicateResult.text)
+    assert.equal(duplicateResult.data.id, result.data.id)
+    assert.equal(duplicateResult.data.role, 'manager')
+    assert.equal((await db.inbox.listRecent(100)).filter(row => row.triggerId === triggerId && row.replyPurpose === 'result').length, 1)
+    await db.inbox.markDone(resultRow.id, now)
+    const afterDone = await reply(manager, 'result', { text: '再发一次' })
+    assert.equal(afterDone.failed, false, afterDone.text)
+    assert.equal(afterDone.data.id, result.data.id)
+    assert.equal(afterDone.data.status, 'done')
+    assert.equal((await db.inbox.listRecent(100)).filter(row => row.triggerId === triggerId && row.replyPurpose === 'result').length, 1)
+    await db.inbox.markStalled(ackRow.id, 'transport_unknown')
+    const stalledAck = await reply(manager, 'ack', { text: '失败后重试' })
+    assert.equal(stalledAck.failed, false, stalledAck.text)
+    assert.equal(stalledAck.data.id, ack.data.id)
+    assert.equal(stalledAck.data.role, 'orchestrator')
+    assert.equal(stalledAck.data.status, 'stalled')
+    assert.equal((await db.inbox.listScoped({ type: 'manager', projectId: p.id })).some(row => row.id === ackRow.id), true, 'a stalled reply must stay visible in the mailbox')
+
+    const botAnswer = await call(orchestrator, 'reply_channel', { purpose: 'answer', triggerId: botTriggerId, text: '回复机器人' })
+    assert.equal(botAnswer.failed, true, 'answer must reference an existing human question')
+    const humanAnswer = await reply(orchestrator, 'answer', { text: '这是回答' })
+    assert.equal(humanAnswer.failed, false, humanAnswer.text)
+    assert.equal(humanAnswer.data.status, 'queued')
+    const answerRow = await db.inbox.findById((await references.load()).resolve('i', humanAnswer.data.id))
+    assert.equal(answerRow?.kind, 'notice')
+    assert.equal(answerRow?.replyPurpose, 'answer')
+    assert.equal((await db.inbox.listRecent(100)).filter(row => row.triggerId === triggerId && row.kind === 'ask').length, 0)
+
+    const denied = await call(manager, 'reply_channel', { purpose: 'attention', triggerId, question: '可以继续吗？' })
+    assert.equal(denied.failed, true, 'manager must not gain attention permission')
+    const panel = await call(orchestrator, 'reply_channel', { purpose: 'attention', question: '面板选择', options: [{ label: '甲' }, { label: '乙' }] })
+    assert.equal(panel.failed, false, panel.text)
+    const panelAsk = JSON.parse(panel.text)
+    assert.equal(panelAsk.status, 'asked')
+    assert.equal(panelAsk.delivery, 'panel')
+    const panelRow = await db.inbox.findById((await references.load()).resolve('i', panelAsk.id))
+    assert.equal(panelRow?.kind, 'ask')
+    assert.equal(panelRow?.replyPurpose, 'attention')
+    const groupAsk = await call(orchestrator, 'reply_channel', { purpose: 'attention', triggerId, question: '请选择范围', options: [{ label: '只改设置页' }, { label: '全站' }] })
+    assert.equal(groupAsk.failed, false, groupAsk.text)
+    const groupData = JSON.parse(groupAsk.text)
+    assert.equal(groupData.status, 'asked')
+    assert.equal(groupData.delivery, 'queued')
+    const sameAsk = await call(orchestrator, 'reply_channel', { purpose: 'attention', triggerId, question: '请选择范围', options: [{ label: '只改设置页' }, { label: '全站' }] })
+    assert.equal(sameAsk.failed, false, sameAsk.text)
+    assert.equal(JSON.parse(sameAsk.text).id, groupData.id)
+
+    await db.insertInto('channel').values({ id: 'qq', name: 'QQ', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    const chatThreadId = 'qq:group:reply-purpose'
+    await db.thread.record({ id: chatThreadId, channelId: 'qq', refId: 'group:reply-purpose', kind: 'chat', title: '确认群', url: `thread/${chatThreadId}`, createdAt: now, updatedAt: now, projectId: p.id, triage: 'claimed', triagedAt: now })
+    const chatTriggerId = `${chatThreadId}:batch:m1`
+    await db.trigger.ingest({ id: chatTriggerId, channelId: 'qq', threadId: chatThreadId, kind: 'comment', actorName: 'alice', human: 1, mentioned: 0, text: '群内讨论', url: `thread/${chatThreadId}`, at: now, ref: 'passive_batch' })
+    const approval = await call(orchestrator, 'reply_channel', { purpose: 'attention', triggerId: chatTriggerId, question: '确认建单？', approval: { title: '群内建单', projectId: p.id, summary: '旁听提案' } })
+    assert.equal(approval.failed, false, approval.text)
+    const approvalData = JSON.parse(approval.text)
+    assert.equal(approvalData.status, 'asked')
+    assert.equal(approvalData.delivery, 'queued')
+    const { lookupTicketApproval } = await import('@/channel/chat/index.ts')
+    const stored = await lookupTicketApproval((await references.load()).resolve('i', approvalData.id), 'qq')
+    assert.equal(stored?.status, 'pending')
+    assert.equal(stored?.title, '群内建单')
+    assert.equal(stored?.projectId, p.id)
   },
   async workerProgress() {
     const { setting } = await import('@/service/setting.ts')
@@ -2832,7 +2918,7 @@ const cases = {
       agent: manager,
     })
     const replied = await runtime.ctx.tools.execute({
-      calls: [{ type: 'tool-call', id: 'call-reply-delegated', name: 'reply_channel', arguments: JSON.stringify({ triggerId: 'github:org/route:10:comment:2', text: '收到，开始按 triage 流程整理仓库 open issues。' }) }],
+      calls: [{ type: 'tool-call', id: 'call-reply-delegated', name: 'reply_channel', arguments: JSON.stringify({ purpose: 'ack', triggerId: 'github:org/route:10:comment:2', text: '收到，开始按 triage 流程整理仓库 open issues。' }) }],
       signal: AbortSignal.timeout(15000),
       agent: manager,
     })

@@ -4815,6 +4815,17 @@ async function getApiSupermeshDelivery(config) {
 	if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
 	return response.json();
 }
+/** @method post */
+async function postApiSupermeshDeliveryAck(body, config) {
+	const response = await fetch("/api/supermesh/delivery/ack", {
+		headers: { "Content-Type": "application/json" },
+		method: "POST",
+		body: JSON.stringify(body),
+		...config
+	});
+	if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+	return response.json();
+}
 /** @method get */
 async function getApiSupermeshThread(config) {
 	const response = await fetch("/api/supermesh/thread", { ...config });
@@ -8973,7 +8984,7 @@ function InlineChoiceMenu(t0) {
 	const [open, setOpen] = (0, react.useState)(false);
 	let t1;
 	if ($[0] !== options) {
-		t1 = options.map(_temp4$10);
+		t1 = options.map(_temp4$11);
 		$[0] = options;
 		$[1] = t1;
 	} else t1 = $[1];
@@ -9072,7 +9083,7 @@ function InlineChoiceMenu(t0) {
 function _temp5$8(prev) {
 	return !prev;
 }
-function _temp4$10(option) {
+function _temp4$11(option) {
 	return {
 		id: option.id,
 		label: option.label
@@ -9797,9 +9808,81 @@ const CHANNEL_LABELS = {
 function formatChannelName(channelId) {
 	return CHANNEL_LABELS[channelId] ?? channelId;
 }
+const DELIVERY_CODE_NAMES = /* @__PURE__ */ new Set([
+	"interrupted",
+	"forbidden",
+	"remote_rejected",
+	"rate_limited",
+	"not_found",
+	"not_logged_in",
+	"transport_unknown",
+	"unknown_repository",
+	"gone"
+]);
+const QQ_GROUP_ACTIVE_MESSAGE = "请群主在 QQ 群机器人资料卡中打开「机器人主动在群聊内发言」开关";
+function shortenOpaqueIdentifiers(text) {
+	return text.replace(/\b(?:group|c2c|dm|openid):([\w-]{16,})\b/gi, (_, id) => middleEllipsis(id, {
+		head: 8,
+		tail: 7
+	})).replace(/\b[A-F0-9]{24,64}\b/gi, (id) => middleEllipsis(id, {
+		head: 8,
+		tail: 7
+	})).replace(/\bROBOT\d+\.\d+_[\w-]+\b/g, (id) => middleEllipsis(id, {
+		head: 12,
+		tail: 6
+	}));
+}
+function deliveryChatName(title, chatId) {
+	const shortened = shortenOpaqueIdentifiers(sanitizeChatTitle(title ?? "").replace(/^(?:QQ|飞书|微信|DS Bot|钉钉|企业微信)\s*(?:群聊|私聊)\s*[：:]\s*/i, "").replace(/^(?:QQ|飞书|微信|DS Bot|钉钉|企业微信)\s*(?:群聊|私聊)$/i, "").trim());
+	if (!shortened || shortened === chatId || isOpaqueIdentifier(shortened)) return "";
+	return shortened;
+}
+function parseDeliveryPrefix(raw) {
+	const match = /^([a-z]\w*)(?:\(([^)]*)\))?\s*(\[[^\]]+\])?\s*/i.exec(raw);
+	if (!match) return {
+		prefix: "",
+		rest: raw
+	};
+	const code = match[1];
+	if (!code.includes("_") && !DELIVERY_CODE_NAMES.has(code.toLowerCase())) return {
+		prefix: "",
+		rest: raw
+	};
+	const hint = match[2];
+	const bracket = match[3];
+	return {
+		prefix: `${code}${hint !== void 0 ? `(${hint})` : ""}${bracket ?? ""}`,
+		rest: raw.slice(match[0].length),
+		...bracket ? { platformCode: bracket.slice(1, -1) } : {}
+	};
+}
+function formatDeliveryError(value) {
+	const raw = value?.trim();
+	if (!raw) return void 0;
+	if (/(?:^|\D)40034105(?:\D|$)/.test(raw) || raw.includes("机器人主动在群聊内发言") || raw.includes("群聊主动消息需要群主")) {
+		const { prefix, platformCode } = parseDeliveryPrefix(raw);
+		const platform = platformCode === "40034105" || /(?:^|\D)40034105(?:\D|$)/.test(raw) ? "40034105" : platformCode;
+		let head = prefix;
+		if (platform && !head.includes(platform)) head = head ? `${head}[${platform}]` : `[${platform}]`;
+		return `${head || "[40034105]"} ${QQ_GROUP_ACTIVE_MESSAGE}`;
+	}
+	return shortenOpaqueIdentifiers(raw.replace(/\bAPI Error\b\s*(?:\[[^\]]*\])?\s*[:：]?/gi, " ").replace(/\[\s*\/v\d+\/[^\]]*\]\s*[:：]?/gi, " ").replace(/\/v\d+\/[^\s\]，。；;）)]*/gi, " ").replace(/\s+/g, " ").replace(/^[\s:：·,，;；-]+/, "").trim()) || void 0;
+}
 /** 投递目标的会话描述：失败回报、概览和收件箱都用同一句，别让人再从内部 id 反推是哪个群。 */
 function formatDeliveryTarget(input) {
-	return `${formatChannelName(input.channelId)} ${input.kind === "chat" ? /^(?:c2c|dm):/i.test(input.refId) ? "私聊" : "群聊" : input.kind === "pull" ? "PR" : input.kind} ${input.refId}`;
+	const channel = formatChannelName(input.channelId);
+	if (input.kind === "chat") {
+		const target = parseThreadTarget(input);
+		if (target.type === "chat") return `${channel} ${target.scope === "direct" ? "私聊" : "群聊"} · ${deliveryChatName(input.title, target.chatId) || middleEllipsis(target.chatId, {
+			head: 8,
+			tail: 7
+		})}`;
+		return `${channel} 聊天 · ${shortenOpaqueIdentifiers(input.refId)}`;
+	}
+	return `${channel} ${input.kind === "chat" ? /^(?:c2c|dm):/i.test(input.refId) ? "私聊" : "群聊" : input.kind === "pull" ? "PR" : input.kind} ${input.refId}`;
+}
+function isBlockedDelivery(row) {
+	return !row.deliveryAcknowledged && row.doneAt === null && (row.status === "stalled" || row.status === "pending" && Boolean(row.deliveryError));
 }
 // src/client/pages/channel/detail/components/chat-user-list.tsx
 const MAX_USER_ITEMS = 200;
@@ -11061,7 +11144,7 @@ function DsBotDetail(t0) {
 	let t8;
 	if ($[12] !== refresh) {
 		t8 = {
-			mutationFn: _temp4$9,
+			mutationFn: _temp4$10,
 			onSettled: refresh
 		};
 		$[12] = refresh;
@@ -11824,7 +11907,7 @@ function _temp6$5(member) {
 function _temp5$7(account) {
 	return account.role === "bot";
 }
-function _temp4$9(botId) {
+function _temp4$10(botId) {
 	return deleteApiSupermeshChannelDsBotRoleBotId({ botId });
 }
 function _temp3$15(body) {
@@ -12192,7 +12275,7 @@ function ChatDetailForm(t0) {
 	const knownMembers = t5;
 	let t6;
 	if ($[14] !== projects.data) {
-		t6 = (projects.data ?? []).filter(_temp3$14).map(_temp4$8);
+		t6 = (projects.data ?? []).filter(_temp3$14).map(_temp4$9);
 		$[14] = projects.data;
 		$[15] = t6;
 	} else t6 = $[15];
@@ -13925,7 +14008,7 @@ function _temp6$4(item_0) {
 function _temp5$6(item) {
 	return item.trim();
 }
-function _temp4$8(project_0) {
+function _temp4$9(project_0) {
 	return {
 		id: project_0.id,
 		name: project_0.name
@@ -15056,7 +15139,7 @@ function WechatDetail() {
 	let t1;
 	if ($[1] !== client) {
 		t1 = {
-			mutationFn: _temp4$7,
+			mutationFn: _temp4$8,
 			onSettled: () => client.invalidateQueries({ queryKey: keys.channel })
 		};
 		$[1] = client;
@@ -15405,7 +15488,7 @@ function _temp6$3(account) {
 function _temp5$5() {
 	return deleteApiSupermeshChannelIdCredential({ id: "wechat" });
 }
-function _temp4$7(enabled) {
+function _temp4$8(enabled) {
 	return putApiSupermeshChannelIdConfiguration({ id: "wechat" }, { enabled });
 }
 function _temp3$13(item) {
@@ -17154,7 +17237,7 @@ function ObserverRules(t0) {
 	const t30 = `${baseId}-ch-panel`;
 	let t31;
 	if ($[107] !== setChannelOpen) {
-		t31 = () => setChannelOpen(_temp4$6);
+		t31 = () => setChannelOpen(_temp4$7);
 		$[107] = setChannelOpen;
 		$[108] = t31;
 	} else t31 = $[108];
@@ -17437,7 +17520,7 @@ function ObserverRules(t0) {
 	} else t46 = $[158];
 	return t46;
 }
-function _temp4$6(open) {
+function _temp4$7(open) {
 	return !open;
 }
 function _temp3$12(item_0) {
@@ -69753,14 +69836,11 @@ const TARGET_LABELS = {
 	supervisor: "graphSupervisor",
 	user: "triggerUser"
 };
-function isBlocked(row) {
-	return row.status === "stalled" || row.status === "pending" && Boolean(row.deliveryError);
-}
 /** 同一条触发上多个目标受阻只占一条；按最近失败时间排序，人先看刚坏的。 */
 function groupBlocked(rows, threads, fallbackTitle) {
 	const groups = /* @__PURE__ */ new Map();
 	for (const row of rows) {
-		if (!isBlocked(row)) continue;
+		if (!isBlockedDelivery(row)) continue;
 		const key = row.triggerId ?? row.threadId ?? row.id;
 		const current = groups.get(key);
 		if (current) current.push(row);
@@ -69780,9 +69860,10 @@ function groupBlocked(rows, threads, fallbackTitle) {
 	}).sort((left, right) => right.at.localeCompare(left.at));
 }
 function BlockedCard() {
-	const $ = (0, import_dist.c)(40);
+	const $ = (0, import_dist.c)(31);
 	const { t } = useTranslation();
 	const { openTriggerDelivery } = useActions();
+	const client = useQueryClient();
 	const [expanded, setExpanded] = (0, react.useState)(null);
 	let t0;
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
@@ -69804,204 +69885,202 @@ function BlockedCard() {
 		$[1] = t1;
 	} else t1 = $[1];
 	const thread = useQuery(t1);
+	const threads = new Map((thread.data ?? []).map(_temp3$10));
+	const groups = groupBlocked(delivery.data ?? [], threads, t("overviewDeliveryFallback"));
 	let t2;
+	if ($[2] !== client) {
+		t2 = { mutationFn: async (ids) => {
+			await postApiSupermeshDeliveryAck({ ids });
+			await Promise.all([client.invalidateQueries({ queryKey: keys.delivery }), client.invalidateQueries({ queryKey: keys.status })]);
+		} };
+		$[2] = client;
+		$[3] = t2;
+	} else t2 = $[3];
+	const acknowledge = useMutation(t2);
 	let t3;
-	let t4;
-	let t5;
-	let t6;
-	let t7;
-	if ($[2] !== delivery.data || $[3] !== delivery.error || $[4] !== expanded || $[5] !== openTriggerDelivery || $[6] !== t || $[7] !== thread.data) {
-		t7 = Symbol.for("react.early_return_sentinel");
-		bb0: {
-			const threads = new Map((thread.data ?? []).map(_temp3$10));
-			const groups = groupBlocked(delivery.data ?? [], threads, t("overviewDeliveryFallback"));
-			if (delivery.error) {
-				let t8;
-				if ($[14] !== delivery.error.message || $[15] !== t) {
-					t8 = delivery.error.message || t("overviewDeliveryFailed");
-					$[14] = delivery.error.message;
-					$[15] = t;
-					$[16] = t8;
-				} else t8 = $[16];
-				let t9;
-				if ($[17] !== t8) {
-					t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-						role: "alert",
-						className: "m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
-						children: t8
-					});
-					$[17] = t8;
-					$[18] = t9;
-				} else t9 = $[18];
-				t7 = t9;
-				break bb0;
+	if ($[4] !== acknowledge || $[5] !== openTriggerDelivery) {
+		t3 = (group) => {
+			if (!group.threadId || !group.triggerId) return;
+			const ids_0 = group.targets.map(_temp4$6);
+			const navigate = () => openTriggerDelivery(group.threadId, group.triggerId);
+			if (!ids_0.length) {
+				navigate();
+				return;
 			}
-			if (!groups.length) {
-				t7 = null;
-				break bb0;
-			}
-			t4 = "rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-5";
-			if ($[19] !== t) {
-				t5 = t("overviewDeliveryTitle");
-				$[19] = t;
-				$[20] = t5;
-			} else t5 = $[20];
-			let t8;
-			if ($[21] !== t) {
-				t8 = t("overviewDeliveryTitle");
-				$[21] = t;
-				$[22] = t8;
-			} else t8 = $[22];
-			let t9;
-			if ($[23] !== t8) {
-				t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
-					className: "m-0 text-sm font-medium",
-					children: t8
-				});
-				$[23] = t8;
-				$[24] = t9;
-			} else t9 = $[24];
-			let t10;
-			if ($[25] !== t) {
-				t10 = t("overviewDeliveryHint");
-				$[25] = t;
-				$[26] = t10;
-			} else t10 = $[26];
-			let t11;
-			if ($[27] !== t10) {
-				t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-					className: "text-xs text-(--dsw-alias-label-tertiary)",
-					children: t10
-				});
-				$[27] = t10;
-				$[28] = t11;
-			} else t11 = $[28];
-			if ($[29] !== t11 || $[30] !== t9) {
-				t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
-					className: "flex flex-wrap items-center justify-between gap-2",
-					children: [t9, t11]
-				});
-				$[29] = t11;
-				$[30] = t9;
-				$[31] = t6;
-			} else t6 = $[31];
-			t2 = "m-0 mt-3 flex list-none flex-col gap-2 p-0";
-			t3 = groups.map((group) => {
-				const threadRow = group.threadId ? threads.get(group.threadId) : void 0;
-				const target = threadRow ? formatDeliveryTarget(threadRow) : void 0;
-				const first = group.targets[0];
-				const open = Boolean(group.threadId && group.triggerId);
-				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-					className: "rounded-xl border border-(--dsw-alias-border-l3) px-3.5 py-2.5",
-					children: [
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "flex flex-wrap items-center justify-between gap-2",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-								type: "button",
-								disabled: !open,
-								onClick: () => open && openTriggerDelivery(group.threadId, group.triggerId),
-								className: "min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary) disabled:cursor-default",
-								title: target ?? group.title,
-								children: group.title
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex shrink-0 items-center gap-2",
-								children: [
-									group.targets.length > 1 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-										tone: "danger",
-										children: t("overviewDeliveryTargetCount", { count: group.targets.length })
-									}),
-									group.targets.length > 1 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-										size: "sm",
-										variant: "ghost",
-										"aria-expanded": expanded === group.key,
-										onClick: () => setExpanded((value) => value === group.key ? null : group.key),
-										children: t(expanded === group.key ? "triggerCollapseBody" : "triggerExpandBody")
-									}),
-									open && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-										size: "sm",
-										variant: "outline",
-										onClick: () => openTriggerDelivery(group.threadId, group.triggerId),
-										children: t("overviewDeliveryOpen")
-									})
-								]
-							})]
-						}),
-						target && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-							className: "m-0 mt-1 break-all text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
-							children: target
-						}),
-						expanded === group.key ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-							className: "m-0 mt-2 flex list-none flex-col gap-1.5 p-0",
-							children: group.targets.map((item) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-								className: "flex flex-wrap items-baseline gap-2 text-[11px] leading-4",
-								children: [
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-										tone: "danger",
-										children: t(TARGET_LABELS[item.type])
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										className: "min-w-0 flex-1 break-all text-(--dsw-alias-state-error-primary)",
-										children: item.deliveryError ?? t("overviewDeliveryFailed")
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										className: "tabular-nums text-(--dsw-alias-label-tertiary)",
-										children: t("triggerAttempts", { count: item.deliveryAttempts })
-									})
-								]
-							}, item.id))
-						}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-							className: "m-0 mt-1 break-all text-[11px] leading-4 text-(--dsw-alias-state-error-primary)",
-							children: first.deliveryError ?? t("overviewDeliveryFailed")
-						})
-					]
-				}, group.key);
-			});
-		}
-		$[2] = delivery.data;
-		$[3] = delivery.error;
-		$[4] = expanded;
+			acknowledge.mutateAsync(ids_0).then(navigate, navigate);
+		};
+		$[4] = acknowledge;
 		$[5] = openTriggerDelivery;
-		$[6] = t;
-		$[7] = thread.data;
-		$[8] = t2;
-		$[9] = t3;
-		$[10] = t4;
-		$[11] = t5;
-		$[12] = t6;
-		$[13] = t7;
-	} else {
-		t2 = $[8];
-		t3 = $[9];
-		t4 = $[10];
-		t5 = $[11];
-		t6 = $[12];
-		t7 = $[13];
+		$[6] = t3;
+	} else t3 = $[6];
+	const openDelivery = t3;
+	if (delivery.error) {
+		let t4;
+		if ($[7] !== delivery.error.message || $[8] !== t) {
+			t4 = delivery.error.message || t("overviewDeliveryFailed");
+			$[7] = delivery.error.message;
+			$[8] = t;
+			$[9] = t4;
+		} else t4 = $[9];
+		let t5;
+		if ($[10] !== t4) {
+			t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				role: "alert",
+				className: "m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
+				children: t4
+			});
+			$[10] = t4;
+			$[11] = t5;
+		} else t5 = $[11];
+		return t5;
 	}
-	if (t7 !== Symbol.for("react.early_return_sentinel")) return t7;
-	let t8;
-	if ($[32] !== t2 || $[33] !== t3) {
-		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-			className: t2,
-			children: t3
+	if (!groups.length) return null;
+	const t4 = "rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-5";
+	let t5;
+	if ($[12] !== t) {
+		t5 = t("overviewDeliveryTitle");
+		$[12] = t;
+		$[13] = t5;
+	} else t5 = $[13];
+	let t6;
+	if ($[14] !== t) {
+		t6 = t("overviewDeliveryTitle");
+		$[14] = t;
+		$[15] = t6;
+	} else t6 = $[15];
+	let t7;
+	if ($[16] !== t6) {
+		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
+			className: "m-0 text-sm font-medium",
+			children: t6
 		});
-		$[32] = t2;
-		$[33] = t3;
-		$[34] = t8;
-	} else t8 = $[34];
+		$[16] = t6;
+		$[17] = t7;
+	} else t7 = $[17];
+	let t8;
+	if ($[18] !== t) {
+		t8 = t("overviewDeliveryHint");
+		$[18] = t;
+		$[19] = t8;
+	} else t8 = $[19];
 	let t9;
-	if ($[35] !== t4 || $[36] !== t5 || $[37] !== t6 || $[38] !== t8) {
-		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+	if ($[20] !== t8) {
+		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "text-xs text-(--dsw-alias-label-tertiary)",
+			children: t8
+		});
+		$[20] = t8;
+		$[21] = t9;
+	} else t9 = $[21];
+	let t10;
+	if ($[22] !== t7 || $[23] !== t9) {
+		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
+			className: "flex flex-wrap items-center justify-between gap-2",
+			children: [t7, t9]
+		});
+		$[22] = t7;
+		$[23] = t9;
+		$[24] = t10;
+	} else t10 = $[24];
+	const t11 = "m-0 mt-3 flex list-none flex-col gap-2 p-0";
+	const t12 = groups.map((group_0) => {
+		const threadRow = group_0.threadId ? threads.get(group_0.threadId) : void 0;
+		const target = threadRow ? formatDeliveryTarget(threadRow) : void 0;
+		const first = group_0.targets[0];
+		const open = Boolean(group_0.threadId && group_0.triggerId);
+		return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+			className: "rounded-xl border border-(--dsw-alias-border-l3) px-3.5 py-2.5",
+			children: [
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex flex-wrap items-center justify-between gap-2",
+					children: [open ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+						type: "button",
+						onClick: () => openDelivery(group_0),
+						className: "min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+						title: target ?? group_0.title,
+						children: group_0.title
+					}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: "min-w-0 truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+						title: target ?? group_0.title,
+						children: group_0.title
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "flex shrink-0 items-center gap-2",
+						children: [
+							group_0.targets.length > 1 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+								tone: "danger",
+								children: t("overviewDeliveryTargetCount", { count: group_0.targets.length })
+							}),
+							group_0.targets.length > 1 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+								size: "sm",
+								variant: "ghost",
+								"aria-expanded": expanded === group_0.key,
+								onClick: () => setExpanded((value) => value === group_0.key ? null : group_0.key),
+								children: t(expanded === group_0.key ? "triggerCollapseBody" : "triggerExpandBody")
+							}),
+							open && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+								size: "sm",
+								variant: "outline",
+								onClick: () => openDelivery(group_0),
+								children: t("overviewDeliveryOpen")
+							})
+						]
+					})]
+				}),
+				target && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					className: "m-0 mt-1 break-all text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
+					children: target
+				}),
+				expanded === group_0.key ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+					className: "m-0 mt-2 flex list-none flex-col gap-1.5 p-0",
+					children: group_0.targets.map((item_0) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+						className: "flex flex-wrap items-baseline gap-2 text-[11px] leading-4",
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+								tone: "danger",
+								children: t(TARGET_LABELS[item_0.type])
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "min-w-0 flex-1 break-all text-(--dsw-alias-state-error-primary)",
+								children: formatDeliveryError(item_0.deliveryError) ?? t("overviewDeliveryFailed")
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "tabular-nums text-(--dsw-alias-label-tertiary)",
+								children: t("triggerAttempts", { count: item_0.deliveryAttempts })
+							})
+						]
+					}, item_0.id))
+				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					className: "m-0 mt-1 break-all text-[11px] leading-4 text-(--dsw-alias-state-error-primary)",
+					children: formatDeliveryError(first.deliveryError) ?? t("overviewDeliveryFailed")
+				})
+			]
+		}, group_0.key);
+	});
+	let t13;
+	if ($[25] !== t12) {
+		t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+			className: t11,
+			children: t12
+		});
+		$[25] = t12;
+		$[26] = t13;
+	} else t13 = $[26];
+	let t14;
+	if ($[27] !== t10 || $[28] !== t13 || $[29] !== t5) {
+		t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 			className: t4,
 			"aria-label": t5,
-			children: [t6, t8]
+			children: [t10, t13]
 		});
-		$[35] = t4;
-		$[36] = t5;
-		$[37] = t6;
-		$[38] = t8;
-		$[39] = t9;
-	} else t9 = $[39];
-	return t9;
+		$[27] = t10;
+		$[28] = t13;
+		$[29] = t5;
+		$[30] = t14;
+	} else t14 = $[30];
+	return t14;
+}
+function _temp4$6(item) {
+	return item.id;
 }
 function _temp3$10(row) {
 	return [row.id, row];
@@ -75863,7 +75942,7 @@ function recordsOf(source) {
 				status: message.status,
 				read: Boolean(message.readAt),
 				attempts: message.deliveryAttempts,
-				error: message.deliveryError ?? void 0
+				error: formatDeliveryError(message.deliveryError) ?? void 0
 			}))
 		}];
 	});
@@ -78213,7 +78292,7 @@ function Event$1({ event, focused = false }) {
 							delivery.error && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", {
 								className: "m-0 mt-1 text-[11px] text-(--dsw-alias-state-error-primary)",
 								children: [
-									delivery.error,
+									formatDeliveryError(delivery.error) ?? t("overviewDeliveryFailed"),
 									" ",
 									"·",
 									" ",

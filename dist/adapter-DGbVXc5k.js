@@ -17,6 +17,7 @@ import { HTTPError, defineHandler, getQuery, getRouterParam, readBody } from "h3
 import { createStorage } from "unstorage";
 import fs from "unstorage/drivers/fs";
 import { access as access$1, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { agentPresetProjectionDefinition } from "@deepseek-ai/dsh-agent-preset-registry";
 import { ArraySessionData } from "@deepseek-ai/dsh-session-data";
 import { Session } from "@deepseek-ai/dsh-session-store";
 import { WorkspaceId, realpathNormalize } from "@deepseek-ai/dsh-workspace";
@@ -986,6 +987,26 @@ const migrations = {
     -- 有 Worker 记录说明已经派过工，其余是还没派工的新票。
     UPDATE "ticket" SET "status" = 'idle' WHERE "status" = 'waiting' AND EXISTS (SELECT 1 FROM "worker" WHERE "worker"."ticketId" = "ticket"."id");
     UPDATE "ticket" SET "status" = 'queued' WHERE "status" = 'waiting';
+  `,
+	"20261217032626_reply_purpose": `
+    -- AlterTable
+    ALTER TABLE "inbox" ADD COLUMN "dedupeKey" TEXT;
+    ALTER TABLE "inbox" ADD COLUMN "replyPurpose" TEXT;
+
+    -- 历史 ask 行沿用 attention，历史 notice 不根据正文猜目的。
+    UPDATE "inbox" SET "replyPurpose" = 'attention' WHERE "kind" = 'ask';
+
+    -- CreateIndex
+    CREATE INDEX "inbox_triggerId_replyPurpose_status_idx" ON "inbox"("triggerId", "replyPurpose", "status");
+
+    -- 同一触发下 ack / answer / result 各占一个位置，互不阻挡。
+    CREATE UNIQUE INDEX "inbox_reply_ack_trigger_unique" ON "inbox"("triggerId") WHERE "replyPurpose" = 'ack' AND "triggerId" IS NOT NULL;
+    CREATE UNIQUE INDEX "inbox_reply_answer_trigger_unique" ON "inbox"("triggerId") WHERE "replyPurpose" = 'answer' AND "triggerId" IS NOT NULL;
+    CREATE UNIQUE INDEX "inbox_reply_result_trigger_unique" ON "inbox"("triggerId") WHERE "replyPurpose" = 'result' AND "triggerId" IS NOT NULL;
+
+    -- 首次发送与重试共用一个幂等键；attention 的同题防重只约束 pending 行。
+    CREATE UNIQUE INDEX "inbox_reply_dedupe_unique" ON "inbox"("dedupeKey") WHERE "dedupeKey" IS NOT NULL AND "replyPurpose" IN ('ack', 'answer', 'result');
+    CREATE UNIQUE INDEX "inbox_attention_pending_dedupe_unique" ON "inbox"("dedupeKey") WHERE "dedupeKey" IS NOT NULL AND "replyPurpose" = 'attention' AND "status" = 'pending';
   `
 };
 // src/database/models/channel.ts
@@ -1141,6 +1162,56 @@ var CiWatch = class CiWatch extends Model {
 		});
 	}
 };
+// src/database/models/delivery-ack.ts
+const PREFIX = "delivery-ack:";
+var DeliveryAck = class {
+	db;
+	constructor(db) {
+		this.db = db;
+	}
+	name(inboxId) {
+		return `${PREFIX}${inboxId}`;
+	}
+	async list(inboxIds) {
+		const result = /* @__PURE__ */ new Map();
+		if (!inboxIds.length) return result;
+		const rows = await this.db.selectFrom("source_state").select([
+			"name",
+			"value",
+			"updatedAt"
+		]).where("name", "in", inboxIds.map((id) => this.name(id))).execute();
+		for (const row of rows) {
+			if (!row.name.startsWith(PREFIX)) continue;
+			try {
+				const parsed = JSON.parse(row.value);
+				if (!parsed || typeof parsed !== "object") continue;
+				const value = parsed;
+				if (typeof value.attempts !== "number" || typeof value.status !== "string") continue;
+				result.set(row.name.slice(13), {
+					attempts: value.attempts,
+					status: value.status,
+					error: typeof value.error === "string" ? value.error : null,
+					at: typeof value.at === "string" ? value.at : row.updatedAt
+				});
+			} catch {}
+		}
+		return result;
+	}
+	async mark(channelId, inboxId, value) {
+		await this.db.insertInto("source_state").values({
+			channelId,
+			name: this.name(inboxId),
+			value: JSON.stringify(value),
+			updatedAt: value.at
+		}).onConflict((oc) => oc.columns(["channelId", "name"]).doUpdateSet({
+			value: JSON.stringify(value),
+			updatedAt: value.at
+		})).execute();
+	}
+	async clear(inboxId) {
+		await this.db.deleteFrom("source_state").where("name", "=", this.name(inboxId)).execute();
+	}
+};
 // src/database/inbox-roles.ts
 const roles$2 = {
 	main: "orchestrator",
@@ -1214,6 +1285,7 @@ var Inbox = class Inbox extends Model {
 			deliveryError,
 			nextRetryAt
 		})).where("id", "=", id).execute();
+		await new DeliveryAck(this.db).clear(id);
 	}
 	async resetDelivery(id) {
 		await this.db.updateTable("inbox").set({
@@ -1221,6 +1293,7 @@ var Inbox = class Inbox extends Model {
 			deliveryError: null,
 			nextRetryAt: null
 		}).where("id", "=", id).execute();
+		await new DeliveryAck(this.db).clear(id);
 	}
 	async markStalled(id, deliveryError) {
 		await this.db.updateTable("inbox").set({
@@ -1228,6 +1301,7 @@ var Inbox = class Inbox extends Model {
 			deliveryError,
 			nextRetryAt: null
 		}).where("id", "=", id).execute();
+		await new DeliveryAck(this.db).clear(id);
 	}
 	async finishAnswer(id, doneAt) {
 		await this.db.updateTable("inbox").set({
@@ -1269,16 +1343,6 @@ var Inbox = class Inbox extends Model {
 	async listRecent(limit = 100) {
 		return (await this.db.selectFrom("inbox").selectAll().orderBy("createdAt", "desc").orderBy("id").limit(Math.max(1, Math.min(1e3, limit))).execute()).map(inboxRow);
 	}
-	/**
-	* 这条触发上是否已经有别的角色说过话。
-	*
-	* 提问不算占位：escalate 出去的提问还在等人回答，后面必然要跟一条结果，两者语义不同，都该出现。
-	* 只有仍可能送达或已经送达的结论才占住这次事件；投递失败转 stalled 的行从未发出，
-	* 继续占位会让另一个角色再也补不上这条结果。
-	*/
-	async repliedByOther(threadId, triggerId, role) {
-		return await this.db.selectFrom("inbox").select("id").where("threadId", "=", threadId).where("triggerId", "=", triggerId).where("type", "=", "user").where("kind", "=", "notice").where("status", "!=", "stalled").where("origin", "!=", storedRole[role]).executeTakeFirst() !== void 0;
-	}
 	async isRoutedToManager(projectId, triggerId) {
 		return await this.db.selectFrom("inbox").select("id").where("type", "=", storedRole.manager).where("origin", "=", storedRole.orchestrator).where("projectId", "=", projectId).where("triggerId", "=", triggerId).executeTakeFirst() !== void 0;
 	}
@@ -1294,6 +1358,10 @@ var Inbox = class Inbox extends Model {
 			if (value.id) {
 				const existing = await model.findById(value.id);
 				if (existing) return existing;
+				if (value.origin === "channel" && value.type === "manager" && value.kind === "trigger" && value.triggerId) {
+					const prior = value.ticketId ? await trx.selectFrom("inbox").selectAll().where("triggerId", "=", value.triggerId).where("ticketId", "=", value.ticketId).where("origin", "=", "channel").where("type", "=", storedRole.manager).where("kind", "=", "trigger").executeTakeFirst() : await trx.selectFrom("inbox").selectAll().where("triggerId", "=", value.triggerId).where("ticketId", "is", null).where("origin", "=", "channel").where("type", "=", storedRole.manager).where("kind", "=", "trigger").executeTakeFirst();
+					if (prior) return inboxRow(prior);
+				}
 			}
 			const id = value.id ?? randomUUID();
 			await model.create({
@@ -1318,14 +1386,53 @@ var Inbox = class Inbox extends Model {
 				...value,
 				type: storedRole[value.type],
 				origin: storedRole[value.origin],
+				replyPurpose: value.replyPurpose ?? (value.kind === "ask" ? "attention" : null),
+				dedupeKey: value.dedupeKey ?? null,
 				answeredBy: value.answeredBy ? storedRole[value.answeredBy] : null
 			});
 			return await model.findById(id);
 		};
 		return this.db.isTransaction ? insert(this.db) : this.db.transaction().execute(insert);
 	}
+	async enqueueReply(value) {
+		const findExisting = async (trx) => {
+			const row = await trx.selectFrom("inbox").selectAll().where("triggerId", "=", value.triggerId).where("replyPurpose", "=", value.replyPurpose).executeTakeFirst();
+			return row && inboxRow(row);
+		};
+		const insert = async (trx) => {
+			const existing = await findExisting(trx);
+			if (existing) return existing;
+			return new Inbox(trx).enqueue(value);
+		};
+		try {
+			return await (this.db.isTransaction ? insert(this.db) : this.db.transaction().execute(insert));
+		} catch (error) {
+			const existing = await findExisting(this.db);
+			if (existing) return existing;
+			throw error;
+		}
+	}
 	async listByTicket(ticketId) {
 		return (await this.db.selectFrom("inbox").selectAll().where("ticketId", "=", ticketId).orderBy("createdAt").orderBy("seq").execute()).map(inboxRow);
+	}
+	async listTriggerTicketIds(triggerId) {
+		return (await this.db.selectFrom("inbox").select("ticketId").distinct().where("triggerId", "=", triggerId).where("ticketId", "is not", null).execute()).flatMap((row) => row.ticketId ? [row.ticketId] : []);
+	}
+	async reopenTrigger(triggerId, ticketId, message, title) {
+		return this.db.transaction().execute(async (trx) => {
+			const target = (await trx.selectFrom("inbox").selectAll().where("triggerId", "=", triggerId).where("ticketId", "=", ticketId).where("kind", "=", "trigger").where("type", "=", storedRole.manager).orderBy("seq").execute()).at(-1);
+			if (!target) return void 0;
+			await trx.updateTable("inbox").set({
+				status: "pending",
+				doneAt: null,
+				readAt: null,
+				deliveryError: null,
+				nextRetryAt: null,
+				message,
+				title
+			}).where("id", "=", target.id).execute();
+			return new Inbox(trx).findById(target.id);
+		});
 	}
 	async listScoped(scope) {
 		if (![
@@ -1377,7 +1484,7 @@ var Inbox = class Inbox extends Model {
 			const model = new Inbox(trx);
 			const row = await model.findById(id);
 			if (!row || !model.owns(row, scope) || row.kind !== "ask" || row.status === "done") throw new Error("只能升级指向当前身份的 pending ask");
-			if (scope.type === "orchestrator") throw new Error("主编排应通过 ask_user 询问人，不能自动升级");
+			if (scope.type === "orchestrator") throw new Error("主编排应通过 reply_channel 的 attention 询问人，不能自动升级");
 			const supervisor = scope.type === "manager" && row.ticketId ? await trx.selectFrom("supervisor_ticket").innerJoin("supervisor", "supervisor.id", "supervisor_ticket.supervisorId").select("supervisor.id").where("ticketId", "=", row.ticketId).where("supervisor.status", "=", "active").orderBy("supervisor.createdAt").executeTakeFirst() : void 0;
 			await trx.updateTable("inbox").set((eb) => ({
 				type: supervisor ? "supervisor" : storedRole.orchestrator,
@@ -1444,10 +1551,10 @@ var Inbox = class Inbox extends Model {
 			await model.settleAnswer(row.id, doneAt);
 		});
 	}
-	async returnPendingTicket(ticketId, reason, now) {
+	async returnPendingTicket(ticketId, _reason, now) {
 		await this.db.updateTable("inbox").set({
-			status: "stalled",
-			deliveryError: reason,
+			status: "done",
+			deliveryError: null,
 			nextRetryAt: null,
 			doneAt: now
 		}).where("ticketId", "=", ticketId).where("status", "=", "pending").execute();
@@ -1481,8 +1588,83 @@ var Inbox = class Inbox extends Model {
 		return this.db.isTransaction ? insert(this.db) : this.db.transaction().execute(insert);
 	}
 };
+// src/utils/repository.ts
+function parseGitRemote(value, site) {
+	const invalid = () => /* @__PURE__ */ new Error("invalid_repository_remote");
+	if (typeof value !== "string" || !value || value !== value.trim() || /[\s\\%]/.test(value)) throw invalid();
+	const scp = /^git@([^/:]+):(.+)$/.exec(value);
+	let url;
+	try {
+		url = new URL(scp ? `ssh://git@${scp[1]}/${scp[2]}` : value);
+	} catch {
+		throw invalid();
+	}
+	if (![
+		"http:",
+		"https:",
+		"ssh:"
+	].includes(url.protocol) || !url.hostname || url.password || url.search || url.hash) throw invalid();
+	if (url.protocol === "ssh:" ? url.username !== "git" || Boolean(url.port) : Boolean(url.username) || url.hostname === "github.com" && (url.protocol !== "https:" || Boolean(url.port))) throw invalid();
+	const segments = (scp ? scp[2] : value.slice(value.indexOf("://") + 3).replace(/^[^/]+\//, "")).replace(/\/$/, "").replace(/\.git$/, "").split("/");
+	if (segments.length < 2 || !segments.every((segment) => /^\w[\w.-]*$/.test(segment) && !segment.endsWith(".") && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(segment))) throw invalid();
+	const owner = segments.slice(0, -1).join("/");
+	const name = segments.at(-1);
+	const webUrl = `${webProtocol(site, url.host, url.protocol)}//${url.host}/${segments.join("/")}`;
+	return {
+		host: url.host,
+		owner,
+		name,
+		remoteUrl: url.protocol === "ssh:" ? `git@${url.hostname}:${segments.join("/")}.git` : `${webUrl}.git`,
+		webUrl
+	};
+}
+/** ssh 远端没有网页协议，按渠道配置的站点协议归一；站点不是同一台主机时退回 https。 */
+function webProtocol(site, host, protocol) {
+	if (protocol !== "ssh:" || !site) return protocol;
+	try {
+		const configured = new URL(site);
+		return configured.host === host && configured.protocol === "http:" ? "http:" : "https:";
+	} catch {
+		return "https:";
+	}
+}
+/**
+* 归一化仓库路径：git remote 与 issue / PR 网页地址都归到 `owner/repo`（小写）。
+* 话题 refId、项目 remoteUrl 和邮件里的 repository 用同一种形式，匹配不再受大小写影响。
+*/
+function repositoryOf(value) {
+	if (!value) return null;
+	const scp = /^git@[^/:]+:(.+)$/.exec(value);
+	let path;
+	if (scp) path = scp[1];
+	else try {
+		path = new URL(value).pathname;
+	} catch {
+		return null;
+	}
+	const topic = /^\/(.+?)\/(?:-\/)?(?:issues|pull|merge_requests|work_items)\/[1-9]\d*\/?$/.exec(path);
+	return (topic ? topic[1] : path.replace(/^\/+/, "").replace(/\/+$/, "").replace(/\.git$/, "")).toLowerCase() || null;
+}
+function parseRepositoryRemote(value, gitlabHost = "https://gitlab.com") {
+	const invalid = () => /* @__PURE__ */ new Error("invalid_repository_remote");
+	let configured;
+	try {
+		configured = new URL(gitlabHost);
+	} catch {
+		throw invalid();
+	}
+	if (!["http:", "https:"].includes(configured.protocol) || configured.username || configured.password || configured.pathname !== "/" || configured.search || configured.hash) throw invalid();
+	const remote = parseGitRemote(value, gitlabHost);
+	const platform = remote.host === "github.com" ? "github" : remote.host === configured.host ? "gitlab" : null;
+	if (!platform || platform === "github" && remote.owner.includes("/")) throw invalid();
+	return {
+		...remote,
+		platform,
+		defaultName: `${platform}/${remote.name}`
+	};
+}
 // src/database/models/project.ts
-var Project = class extends Model {
+var Project = class Project extends Model {
 	constructor(db) {
 		super(db, "project", "id");
 	}
@@ -1530,6 +1712,37 @@ var Project = class extends Model {
 		}).where("enabled", "=", 1);
 		if (workspaceIds.length) query = query.where("workspaceId", "not in", workspaceIds);
 		await query.execute();
+	}
+	async rebindMovedThreads(workspaceIds, gitlabHost) {
+		const available = new Set(workspaceIds);
+		await this.db.transaction().execute(async (trx) => {
+			const groups = /* @__PURE__ */ new Map();
+			for (const row of await new Project(trx).listAll()) {
+				if (!row.remoteUrl) continue;
+				let remote;
+				try {
+					remote = parseRepositoryRemote(row.remoteUrl, gitlabHost);
+				} catch {
+					continue;
+				}
+				const scope = remote.platform === "github" ? `${remote.owner}/${remote.name}`.toLowerCase() : remote.webUrl;
+				const group = groups.get(scope) ?? {
+					channel: remote.platform,
+					owners: [],
+					displaced: []
+				};
+				if (row.enabled && available.has(row.workspaceId)) group.owners.push(row.id);
+				else if (!row.enabled && !available.has(row.workspaceId)) group.displaced.push(row.id);
+				groups.set(scope, group);
+			}
+			for (const [scope, { channel, owners, displaced }] of groups) {
+				if (owners.length !== 1 || !displaced.length) continue;
+				const projectId = owners[0];
+				const threads = trx.selectFrom("thread").select("thread.id").where("channelId", "=", channel).where("kind", "in", ["issue", "pull"]).where("projectId", "in", displaced).where((eb) => eb(eb.fn("instr", ["refId", eb.val(`${scope}:`)]), "=", 1)).where((eb) => eb.not(eb.exists(eb.selectFrom("ticket_thread").select("threadId").whereRef("threadId", "=", "thread.id"))));
+				await trx.updateTable("inbox").set({ projectId }).where("threadId", "in", threads).where("projectId", "in", displaced).where("type", "in", [storedRole.manager, storedRole.orchestrator]).where("origin", "=", "channel").where("kind", "=", "trigger").where("ticketId", "is", null).where("status", "=", "pending").where("readAt", "is", null).execute();
+				await trx.updateTable("thread").set({ projectId }).where("id", "in", threads).execute();
+			}
+		});
 	}
 	/**
 	* 同一 remoteUrl 只留一行启用项目，其余置 0：派工 worktree 也是宿主工作区，同步会给它 upsert 出同仓库的第二行，
@@ -2006,12 +2219,84 @@ const CHANNEL_LABELS = {
 function formatChannelName(channelId) {
 	return CHANNEL_LABELS[channelId] ?? channelId;
 }
+const DELIVERY_CODE_NAMES = /* @__PURE__ */ new Set([
+	"interrupted",
+	"forbidden",
+	"remote_rejected",
+	"rate_limited",
+	"not_found",
+	"not_logged_in",
+	"transport_unknown",
+	"unknown_repository",
+	"gone"
+]);
+const QQ_GROUP_ACTIVE_MESSAGE = "请群主在 QQ 群机器人资料卡中打开「机器人主动在群聊内发言」开关";
+function shortenOpaqueIdentifiers(text) {
+	return text.replace(/\b(?:group|c2c|dm|openid):([\w-]{16,})\b/gi, (_, id) => middleEllipsis(id, {
+		head: 8,
+		tail: 7
+	})).replace(/\b[A-F0-9]{24,64}\b/gi, (id) => middleEllipsis(id, {
+		head: 8,
+		tail: 7
+	})).replace(/\bROBOT\d+\.\d+_[\w-]+\b/g, (id) => middleEllipsis(id, {
+		head: 12,
+		tail: 6
+	}));
+}
+function deliveryChatName(title, chatId) {
+	const shortened = shortenOpaqueIdentifiers(sanitizeChatTitle(title ?? "").replace(/^(?:QQ|飞书|微信|DS Bot|钉钉|企业微信)\s*(?:群聊|私聊)\s*[：:]\s*/i, "").replace(/^(?:QQ|飞书|微信|DS Bot|钉钉|企业微信)\s*(?:群聊|私聊)$/i, "").trim());
+	if (!shortened || shortened === chatId || isOpaqueIdentifier(shortened)) return "";
+	return shortened;
+}
+function parseDeliveryPrefix(raw) {
+	const match = /^([a-z]\w*)(?:\(([^)]*)\))?\s*(\[[^\]]+\])?\s*/i.exec(raw);
+	if (!match) return {
+		prefix: "",
+		rest: raw
+	};
+	const code = match[1];
+	if (!code.includes("_") && !DELIVERY_CODE_NAMES.has(code.toLowerCase())) return {
+		prefix: "",
+		rest: raw
+	};
+	const hint = match[2];
+	const bracket = match[3];
+	return {
+		prefix: `${code}${hint !== void 0 ? `(${hint})` : ""}${bracket ?? ""}`,
+		rest: raw.slice(match[0].length),
+		...bracket ? { platformCode: bracket.slice(1, -1) } : {}
+	};
+}
+function formatDeliveryError(value) {
+	const raw = value?.trim();
+	if (!raw) return void 0;
+	if (/(?:^|\D)40034105(?:\D|$)/.test(raw) || raw.includes("机器人主动在群聊内发言") || raw.includes("群聊主动消息需要群主")) {
+		const { prefix, platformCode } = parseDeliveryPrefix(raw);
+		const platform = platformCode === "40034105" || /(?:^|\D)40034105(?:\D|$)/.test(raw) ? "40034105" : platformCode;
+		let head = prefix;
+		if (platform && !head.includes(platform)) head = head ? `${head}[${platform}]` : `[${platform}]`;
+		return `${head || "[40034105]"} ${QQ_GROUP_ACTIVE_MESSAGE}`;
+	}
+	return shortenOpaqueIdentifiers(raw.replace(/\bAPI Error\b\s*(?:\[[^\]]*\])?\s*[:：]?/gi, " ").replace(/\[\s*\/v\d+\/[^\]]*\]\s*[:：]?/gi, " ").replace(/\/v\d+\/[^\s\]，。；;）)]*/gi, " ").replace(/\s+/g, " ").replace(/^[\s:：·,，;；-]+/, "").trim()) || void 0;
+}
 /** 投递目标的会话描述：失败回报、概览和收件箱都用同一句，别让人再从内部 id 反推是哪个群。 */
 function formatDeliveryTarget(input) {
-	return `${formatChannelName(input.channelId)} ${input.kind === "chat" ? /^(?:c2c|dm):/i.test(input.refId) ? "私聊" : "群聊" : input.kind === "pull" ? "PR" : input.kind} ${input.refId}`;
+	const channel = formatChannelName(input.channelId);
+	if (input.kind === "chat") {
+		const target = parseThreadTarget(input);
+		if (target.type === "chat") return `${channel} ${target.scope === "direct" ? "私聊" : "群聊"} · ${deliveryChatName(input.title, target.chatId) || middleEllipsis(target.chatId, {
+			head: 8,
+			tail: 7
+		})}`;
+		return `${channel} 聊天 · ${shortenOpaqueIdentifiers(input.refId)}`;
+	}
+	return `${channel} ${input.kind === "chat" ? /^(?:c2c|dm):/i.test(input.refId) ? "私聊" : "群聊" : input.kind === "pull" ? "PR" : input.kind} ${input.refId}`;
+}
+function isBlockedDelivery(row) {
+	return !row.deliveryAcknowledged && row.doneAt === null && (row.status === "stalled" || row.status === "pending" && Boolean(row.deliveryError));
 }
 // src/database/models/ticket.ts
-const CLOSED_STATUS = [
+const CLOSED_STATUS$1 = [
 	"done",
 	"completed",
 	"cancelled"
@@ -2033,7 +2318,7 @@ var Ticket = class Ticket extends Model {
 		return (status ? query.where("status", "=", status) : query).orderBy("updatedAt", "desc").execute();
 	}
 	async listOpen() {
-		return this.db.selectFrom("ticket").selectAll().where("status", "not in", [...CLOSED_STATUS]).orderBy("updatedAt", "desc").execute();
+		return this.db.selectFrom("ticket").selectAll().where("status", "not in", [...CLOSED_STATUS$1]).orderBy("updatedAt", "desc").execute();
 	}
 	async countRunning() {
 		const row = await this.db.selectFrom("ticket").select(this.db.fn.countAll().as("count")).where("status", "=", "running").executeTakeFirst();
@@ -2044,7 +2329,7 @@ var Ticket = class Ticket extends Model {
 			status: "running",
 			startedAt,
 			updatedAt
-		}).where("id", "=", id).where("status", "not in", [...CLOSED_STATUS]).where((eb) => eb.or([eb("prState", "is", null), eb("prState", "not in", ["merged", "closed"])])).execute();
+		}).where("id", "=", id).where("status", "not in", [...CLOSED_STATUS$1]).where((eb) => eb.or([eb("prState", "is", null), eb("prState", "not in", ["merged", "closed"])])).execute();
 	}
 	async finish(id, status, endedAt, updatedAt) {
 		await this.db.transaction().execute(async (trx) => {
@@ -2088,7 +2373,7 @@ var Ticket = class Ticket extends Model {
 	async claimPullRequest(ticketId, threadId, prUrl, at) {
 		const claim = async (trx) => {
 			const ticket = await trx.selectFrom("ticket").selectAll().where("id", "=", ticketId).executeTakeFirst();
-			if (!ticket || CLOSED_STATUS.includes(ticket.status)) return {
+			if (!ticket || CLOSED_STATUS$1.includes(ticket.status)) return {
 				ok: false,
 				reason: "closed"
 			};
@@ -2118,7 +2403,7 @@ var Ticket = class Ticket extends Model {
 		await this.db.updateTable("ticket").set({
 			prepareError,
 			updatedAt
-		}).where("id", "=", id).where("status", "not in", [...CLOSED_STATUS]).execute();
+		}).where("id", "=", id).where("status", "not in", [...CLOSED_STATUS$1]).execute();
 	}
 	/**
 	* 内部调度推进票的状态。票进了终态就不能再被后台路径写回非终态：
@@ -2130,7 +2415,7 @@ var Ticket = class Ticket extends Model {
 		const result = await this.db.updateTable("ticket").set({
 			status,
 			updatedAt
-		}).where("id", "=", id).where("status", "not in", [...CLOSED_STATUS]).executeTakeFirst();
+		}).where("id", "=", id).where("status", "not in", [...CLOSED_STATUS$1]).executeTakeFirst();
 		return Number(result.numUpdatedRows ?? 0) > 0;
 	}
 	async save(id, patch) {
@@ -2163,7 +2448,7 @@ var Ticket = class Ticket extends Model {
 		}
 		if (includeStatus && filters.status && filters.status !== "all") {
 			if (filters.status === "in_progress") query = query.where("ticket.status", "in", [...IN_PROGRESS_STATUS]).where("ticket.paused", "=", 0).where("ticket.prepareError", "is", null);
-			else if (filters.status === "blocked") query = query.where("ticket.status", "not in", [...CLOSED_STATUS]).where((eb) => eb.or([eb("ticket.paused", "!=", 0), eb("ticket.prepareError", "is not", null)]));
+			else if (filters.status === "blocked") query = query.where("ticket.status", "not in", [...CLOSED_STATUS$1]).where((eb) => eb.or([eb("ticket.paused", "!=", 0), eb("ticket.prepareError", "is not", null)]));
 			else if (filters.status === "completed") query = query.where("ticket.status", "in", [...COMPLETED_STATUS]);
 			else query = query.where("ticket.status", "=", filters.status);
 		}
@@ -2303,7 +2588,7 @@ var Ticket = class Ticket extends Model {
 		let query = this.db.selectFrom("ticket").selectAll("ticket").select((eb) => eb.exists(eb.selectFrom("inbox").select("id").whereRef("inbox.ticketId", "=", "ticket.id").where("kind", "=", "ask").where("inbox.status", "=", "pending")).as("attention"));
 		if (filters.projectId) query = query.where("ticket.projectId", "=", filters.projectId);
 		if (filters.status) query = query.where("ticket.status", "=", filters.status);
-		else query = query.where("ticket.status", "not in", [...CLOSED_STATUS]);
+		else query = query.where("ticket.status", "not in", [...CLOSED_STATUS$1]);
 		if (filters.attentionOnly) query = query.where((eb) => eb.exists(eb.selectFrom("inbox").select("id").whereRef("inbox.ticketId", "=", "ticket.id").where("kind", "=", "ask").where("inbox.status", "=", "pending")));
 		if (filters.supervisorId) query = query.where((eb) => eb.exists(eb.selectFrom("supervisor_ticket").select("ticketId").whereRef("supervisor_ticket.ticketId", "=", "ticket.id").where("supervisorId", "=", filters.supervisorId)));
 		return query.orderBy("ticket.createdAt").orderBy("ticket.id").execute();
@@ -2328,8 +2613,6 @@ var Ticket = class Ticket extends Model {
 		const ids = [...new Set(threadIds)];
 		const threads = await trx.selectFrom("thread").selectAll().where("id", "in", ids).execute();
 		if (threads.length !== ids.length) throw new Error("来源话题不存在");
-		const duplicate = await trx.selectFrom("ticket_thread").innerJoin("ticket", "ticket.id", "ticket_thread.ticketId").select(["ticket_thread.ticketId", "ticket.status"]).where("ticket_thread.threadId", "in", ids).where("ticket.projectId", "=", projectId).where("ticket.status", "not in", [...CLOSED_STATUS]).executeTakeFirst();
-		if (duplicate) throw new Error(`来源话题已关联工单：${duplicate.ticketId}（${duplicate.status}）`);
 		const now = (/* @__PURE__ */ new Date()).toISOString();
 		let sequence = (await trx.selectFrom("ticket").select("id").execute()).reduce((max, row) => {
 			const match = /^T-(\d+)$/.exec(row.id);
@@ -2372,7 +2655,7 @@ var Ticket = class Ticket extends Model {
 	async requireOpen(id, projectId) {
 		const row = await this.findById(id);
 		if (!row || projectId !== void 0 && row.projectId !== projectId) throw new Error("工单不存在或不属于当前项目");
-		if (CLOSED_STATUS.includes(row.status)) throw new Error("工单已结束");
+		if (CLOSED_STATUS$1.includes(row.status)) throw new Error("工单已结束");
 		return row;
 	}
 	/**
@@ -2396,7 +2679,7 @@ var Ticket = class Ticket extends Model {
 		const ended = [];
 		for (const { ticketId } of await this.db.selectFrom("ticket_thread").select("ticketId").where("threadId", "=", threadId).orderBy("createdAt").execute()) {
 			const row = await this.findById(ticketId);
-			if (!row || CLOSED_STATUS.includes(row.status)) continue;
+			if (!row || CLOSED_STATUS$1.includes(row.status)) continue;
 			if (!await this.ownsPullRequest(row, thread)) continue;
 			if (row.prUrl === thread.url) await this.setPullRequest(ticketId, thread.url, outcome, row.ciState);
 			const ticket = await this.findById(ticketId);
@@ -2409,7 +2692,7 @@ var Ticket = class Ticket extends Model {
 	}
 	async endOnReport(ticketId, at) {
 		const ticket = await this.findById(ticketId);
-		if (!ticket || CLOSED_STATUS.includes(ticket.status)) return false;
+		if (!ticket || CLOSED_STATUS$1.includes(ticket.status)) return false;
 		const closed = await this.followsDone(ticket);
 		if (!closed) return false;
 		await this.end(ticket, closed.outcome, at);
@@ -2494,7 +2777,7 @@ var Ticket = class Ticket extends Model {
 		return this.db.updateTable("ticket").set({
 			paused: paused ? 1 : 0,
 			updatedAt
-		}).where("id", "=", id).where("status", "not in", [...CLOSED_STATUS]).returningAll().executeTakeFirst();
+		}).where("id", "=", id).where("status", "not in", [...CLOSED_STATUS$1]).returningAll().executeTakeFirst();
 	}
 };
 // src/database/models/ticket-link.ts
@@ -2576,6 +2859,96 @@ var Trigger = class extends Model {
 			ref: value.ref ?? null
 		})).execute();
 		return await this.findById(value.id);
+	}
+};
+// src/database/models/trigger-route.ts
+var TriggerRoute = class TriggerRoute {
+	db;
+	constructor(db) {
+		this.db = db;
+	}
+	name(triggerId) {
+		return `routing:${triggerId}`;
+	}
+	async find(channelId, triggerId) {
+		const row = await this.db.selectFrom("source_state").select("value").where("channelId", "=", channelId).where("name", "=", this.name(triggerId)).executeTakeFirst();
+		if (!row) return void 0;
+		const parsed = JSON.parse(row.value);
+		return parsed && typeof parsed === "object" && Array.isArray(parsed.fanout) ? parsed : void 0;
+	}
+	async save(channelId, triggerId, value, updatedAt) {
+		await this.db.insertInto("source_state").values({
+			channelId,
+			name: this.name(triggerId),
+			value: JSON.stringify(value),
+			updatedAt
+		}).onConflict((oc) => oc.columns(["channelId", "name"]).doUpdateSet({
+			value: JSON.stringify(value),
+			updatedAt
+		})).execute();
+	}
+	async ensureFanout(channelId, triggerId, ticketIds, at) {
+		return this.db.transaction().execute(async (trx) => {
+			const model = new TriggerRoute(trx);
+			const current = await model.find(channelId, triggerId);
+			if (current) return current;
+			const next = {
+				fanout: [...new Set(ticketIds)],
+				at
+			};
+			await model.save(channelId, triggerId, next, at);
+			return next;
+		});
+	}
+	async handback(channelId, triggerId, ticketId, reason, at) {
+		return this.db.transaction().execute(async (trx) => {
+			const model = new TriggerRoute(trx);
+			const current = await model.find(channelId, triggerId);
+			if (!current) return { added: false };
+			if (current.handbacks?.some((item) => item.ticketId === ticketId)) return {
+				state: current,
+				added: false
+			};
+			const next = {
+				...current,
+				handbacks: [...current.handbacks ?? [], {
+					ticketId,
+					reason,
+					at
+				}]
+			};
+			await model.save(channelId, triggerId, next, at);
+			return {
+				state: next,
+				added: true
+			};
+		});
+	}
+	async markRequeued(channelId, triggerId, at) {
+		return this.db.transaction().execute(async (trx) => {
+			const model = new TriggerRoute(trx);
+			const current = await model.find(channelId, triggerId);
+			if (!current || current.requeued) return false;
+			await model.save(channelId, triggerId, {
+				...current,
+				requeued: true
+			}, at);
+			return true;
+		});
+	}
+	async reattach(channelId, triggerId, ticketId, at) {
+		return this.db.transaction().execute(async (trx) => {
+			const model = new TriggerRoute(trx);
+			const current = await model.find(channelId, triggerId);
+			const next = {
+				fanout: [.../* @__PURE__ */ new Set([...current?.fanout ?? [], ticketId])],
+				handbacks: (current?.handbacks ?? []).filter((item) => item.ticketId !== ticketId),
+				requeued: false,
+				at
+			};
+			await model.save(channelId, triggerId, next, at);
+			return next;
+		});
 	}
 };
 // src/utils/branch.ts
@@ -2908,6 +3281,7 @@ const db = Object.assign(connection, {
 	channel: new Channel(connection),
 	channelAccount: new ChannelAccount(connection),
 	ciWatch: new CiWatch(connection),
+	deliveryAck: new DeliveryAck(connection),
 	inbox: new Inbox(connection),
 	project: new Project(connection),
 	reference: new Reference(connection),
@@ -2919,6 +3293,7 @@ const db = Object.assign(connection, {
 	ticketLink: new TicketLink(connection),
 	ticketThread: new TicketThread(connection),
 	trigger: new Trigger(connection),
+	triggerRoute: new TriggerRoute(connection),
 	worker: new Worker(connection)
 });
 const { error } = await new Migrator({
@@ -9892,6 +10267,182 @@ function repositoryAnswers(replies, pending) {
 	for (const id of conflicts) answers.delete(id);
 	return answers;
 }
+// src/service/trigger-routing.ts
+const CLOSED_STATUS = [
+	"done",
+	"completed",
+	"cancelled"
+];
+function isLiveTicket(ticket) {
+	return !CLOSED_STATUS.includes(ticket.status);
+}
+function ticketTarget(ticket) {
+	return {
+		key: `${ticket.projectId}:ticket:${ticket.id}`,
+		type: "manager",
+		projectId: ticket.projectId,
+		ticketId: ticket.id
+	};
+}
+async function ownersOf(trigger) {
+	if (!trigger.human) return [];
+	const state = await db.triggerRoute.find(trigger.channelId, trigger.id);
+	if (!state || state.requeued) return [];
+	const returned = new Set(state.handbacks?.map((item) => item.ticketId));
+	const owners = [];
+	for (const ticketId of state.fanout) {
+		if (returned.has(ticketId)) continue;
+		const ticket = await db.ticket.findById(ticketId);
+		if (ticket && isLiveTicket(ticket)) owners.push(ticketId);
+	}
+	return owners;
+}
+async function queueReassessment(trigger) {
+	const state = await db.triggerRoute.find(trigger.channelId, trigger.id);
+	if (!state || state.requeued) return false;
+	const thread = await db.thread.findById(trigger.threadId);
+	const reasons = (state.handbacks ?? []).map((item) => `${item.ticketId}：${item.reason}`).join("\n");
+	await db.inbox.enqueue({
+		id: `${trigger.id}:inbox:main:reassess`,
+		type: "orchestrator",
+		origin: "channel",
+		kind: "trigger",
+		message: `相关工单都已交回这条消息，请重新评估归属：\n${reasons}\n\n原消息：\n${trigger.text}`,
+		title: thread?.title ?? null,
+		projectId: thread?.projectId ?? null,
+		ticketId: null,
+		triggerId: trigger.id,
+		threadId: trigger.threadId
+	});
+	await db.triggerRoute.markRequeued(trigger.channelId, trigger.id, (/* @__PURE__ */ new Date()).toISOString());
+	return true;
+}
+const triggerRouting = defineService({
+	ticketTarget,
+	isLiveTicket,
+	async state(triggerId) {
+		const trigger = await db.trigger.findById(triggerId);
+		return trigger ? {
+			trigger,
+			state: await db.triggerRoute.find(trigger.channelId, trigger.id)
+		} : void 0;
+	},
+	async recordFanout(triggerId, ticketIds) {
+		const trigger = await db.trigger.findById(triggerId);
+		if (!trigger) return void 0;
+		return db.triggerRoute.ensureFanout(trigger.channelId, trigger.id, ticketIds, (/* @__PURE__ */ new Date()).toISOString());
+	},
+	async owners(triggerId) {
+		const trigger = await db.trigger.findById(triggerId);
+		return trigger ? ownersOf(trigger) : [];
+	},
+	async dispatchToSubscribedTickets(triggerId, thread, tickets, title, message) {
+		const trigger = await db.trigger.findById(triggerId);
+		if (!trigger || !trigger.human) return false;
+		const live = tickets.filter((ticket) => isLiveTicket(ticket));
+		if (!live.length) return false;
+		const state = await db.triggerRoute.find(trigger.channelId, trigger.id);
+		if (state?.requeued) return true;
+		let allowed = live;
+		if (state) {
+			const returned = new Set(state.handbacks?.map((item) => item.ticketId));
+			allowed = live.filter((ticket) => state.fanout.includes(ticket.id) && !returned.has(ticket.id));
+		} else await db.triggerRoute.ensureFanout(trigger.channelId, trigger.id, live.map((ticket) => ticket.id), (/* @__PURE__ */ new Date()).toISOString());
+		for (const ticket of allowed) {
+			const target = ticketTarget(ticket);
+			await db.inbox.enqueue({
+				id: `${trigger.id}:inbox:${target.key}`,
+				type: "manager",
+				origin: "channel",
+				kind: "trigger",
+				message,
+				title,
+				projectId: ticket.projectId,
+				ticketId: ticket.id,
+				triggerId: trigger.id,
+				threadId: thread.id
+			});
+		}
+		return true;
+	},
+	async handback(ticketId, triggerId, reason, actor) {
+		const trimmed = reason.trim();
+		if (!trimmed) throw new Error("交回触发必须说明原因");
+		const [ticket, trigger] = await Promise.all([db.ticket.findById(ticketId), db.trigger.findById(triggerId)]);
+		if (!ticket || !trigger) throw new Error("工单或触发不存在");
+		if (!trigger.human) throw new Error("只有人的消息需要判断归属，机器人消息只作上下文");
+		if (ticket.status === "cancelled") throw new Error("已取消的工单不再判断触发归属");
+		const mails = (await db.inbox.listByTicket(ticketId)).filter((row) => row.triggerId === triggerId && row.kind === "trigger");
+		let state = await db.triggerRoute.find(trigger.channelId, trigger.id);
+		if (!state) {
+			if (!mails.length) throw new Error("该触发未投递给此工单");
+			state = await db.triggerRoute.ensureFanout(trigger.channelId, trigger.id, [ticketId], (/* @__PURE__ */ new Date()).toISOString());
+		}
+		if (!state.fanout.includes(ticketId) && !mails.length) throw new Error("该触发未投递给此工单");
+		const now = (/* @__PURE__ */ new Date()).toISOString();
+		if (!(await db.triggerRoute.handback(trigger.channelId, trigger.id, ticketId, trimmed, now)).added) return {
+			handedBack: false,
+			alreadyHandedBack: true,
+			queued: false,
+			owners: await ownersOf(trigger)
+		};
+		for (const mail of mails) if (mail.status !== "done") await db.inbox.markDone(mail.id, now);
+		if (actor?.role === "worker") await db.inbox.enqueue({
+			id: `supermesh:handback:${trigger.id}:${ticketId}`,
+			type: "manager",
+			projectId: ticket.projectId,
+			origin: "worker",
+			kind: "notice",
+			ticketId,
+			threadId: trigger.threadId,
+			triggerId: trigger.id,
+			title: "触发已交回",
+			message: `${ticketId} 已交回触发 ${trigger.id}：${trimmed}。这条通知只做收尾，不需要据此派工或回复。`
+		});
+		const owners = await ownersOf(trigger);
+		if (owners.length) return {
+			handedBack: true,
+			queued: false,
+			owners
+		};
+		return {
+			handedBack: true,
+			queued: await queueReassessment(trigger),
+			owners: []
+		};
+	},
+	async attach(ticketId, triggerId, note) {
+		const [ticket, trigger] = await Promise.all([db.ticket.findById(ticketId), db.trigger.findById(triggerId)]);
+		if (!ticket || !trigger) throw new Error("工单或触发不存在");
+		if (ticket.status === "cancelled") throw new Error("已取消的工单不能再接收触发");
+		const now = (/* @__PURE__ */ new Date()).toISOString();
+		const state = await db.triggerRoute.reattach(trigger.channelId, trigger.id, ticket.id, now);
+		const thread = await db.thread.findById(trigger.threadId);
+		const message = note?.trim() ? `${note.trim()}\n\n${trigger.text}` : trigger.text;
+		const reopened = await db.inbox.reopenTrigger(trigger.id, ticket.id, message, thread?.title ?? null);
+		if (!reopened) {
+			const target = ticketTarget(ticket);
+			await db.inbox.enqueue({
+				id: `${trigger.id}:inbox:${target.key}`,
+				type: "manager",
+				origin: "channel",
+				kind: "trigger",
+				message,
+				title: thread?.title ?? null,
+				projectId: ticket.projectId,
+				ticketId: ticket.id,
+				triggerId: trigger.id,
+				threadId: trigger.threadId
+			});
+		}
+		return {
+			ticketId: ticket.id,
+			triggerId: trigger.id,
+			fanout: state.fanout,
+			reopened: Boolean(reopened)
+		};
+	}
+});
 // src/service/courier.ts
 /** 没有活票的话题，最后一次活动超过这个时长就不再轮询（官方 POLL_HORIZON_MS）。 */
 const POLL_HORIZON_MS = 12096e5;
@@ -9968,12 +10519,7 @@ const courier = defineService({
 	* 无论投给谁，都把话题已匹配的项目一起带上 —— 主编排据此知道该翻哪个项目的上下文，不必拿仓库名猜。
 	*/
 	route(thread, ticket) {
-		if (ticket) return {
-			key: ticket.projectId,
-			type: "manager",
-			projectId: ticket.projectId,
-			ticketId: ticket.id
-		};
+		if (ticket) return ticketTarget(ticket);
 		const claimed = thread.triage === "claimed" ? thread.projectId : null;
 		return {
 			key: claimed ?? orchestratorDeliveryKey,
@@ -10092,12 +10638,22 @@ const courier = defineService({
 				mentioned,
 				fresh
 			});
-			for (const { ticket, target } of plan.revive) {
+			const state = (await triggerRouting.state(id))?.state;
+			if (!state) {
+				const fanout = [...new Set([...plan.revive, ...plan.follow].map((item) => item.ticket.id))];
+				if (fanout.length) await triggerRouting.recordFanout(id, fanout);
+			}
+			const returned = new Set(state?.handbacks?.map((item) => item.ticketId));
+			const allowed = (ticketId) => {
+				if (state?.requeued) return false;
+				return !state || state.fanout.includes(ticketId) && !returned.has(ticketId);
+			};
+			for (const { ticket, target } of plan.revive.filter((item) => allowed(item.ticket.id))) {
 				if (!await db.ticket.revive(ticket.id, at)) continue;
 				await db.worker.queue(ticket.id, ticket.projectId);
 				targets.set(target.key, target);
 			}
-			for (const { ticket, target } of plan.follow) {
+			for (const { ticket, target } of plan.follow.filter((item) => allowed(item.ticket.id))) {
 				if (fresh && human && kind === "comment") await port.onSubscribedTicket?.(ticket);
 				targets.set(target.key, target);
 			}
@@ -10461,7 +11017,11 @@ const courier = defineService({
 	},
 	failure(error, detail) {
 		if (error instanceof ChannelError) return formatChannelFailure(error);
-		if (error instanceof Error) return error.name === "AbortError" ? "interrupted" : detail ? `transport_unknown(${sanitizePlatformText(error.message)})` : "transport_unknown";
+		if (error instanceof Error) {
+			if (error.name === "AbortError") return "interrupted";
+			const message = detail ? formatDeliveryError(sanitizePlatformText(error.message)) : void 0;
+			return message ? `transport_unknown(${message})` : "transport_unknown";
+		}
 		return "transport_unknown";
 	},
 	/** 采集失败要能定位到步骤或接口：错误自带位置优先，其次用调用方给的步骤名。 */
@@ -10478,7 +11038,7 @@ const courier = defineService({
 function formatChannelFailure(error) {
 	const head = error.hint ? `${error.code}(${error.hint})` : error.code;
 	const codes = error.platform?.code ? `[${error.platform.code}]` : "";
-	return error.platform?.text ? `${head}${codes} ${error.platform.text}` : `${head}${codes}`;
+	return formatDeliveryError(error.platform?.text ? `${head}${codes} ${error.platform.text}` : `${head}${codes}`) ?? `${head}${codes}`;
 }
 /** 失败回报里点名目标会话：人不用再翻宿主日志才知道是哪个群。 */
 async function deliveryTargetSuffix(row) {
@@ -10778,81 +11338,6 @@ const references = defineService({
 		return refs;
 	}
 });
-// src/utils/repository.ts
-function parseGitRemote(value, site) {
-	const invalid = () => /* @__PURE__ */ new Error("invalid_repository_remote");
-	if (typeof value !== "string" || !value || value !== value.trim() || /[\s\\%]/.test(value)) throw invalid();
-	const scp = /^git@([^/:]+):(.+)$/.exec(value);
-	let url;
-	try {
-		url = new URL(scp ? `ssh://git@${scp[1]}/${scp[2]}` : value);
-	} catch {
-		throw invalid();
-	}
-	if (![
-		"http:",
-		"https:",
-		"ssh:"
-	].includes(url.protocol) || !url.hostname || url.password || url.search || url.hash) throw invalid();
-	if (url.protocol === "ssh:" ? url.username !== "git" || Boolean(url.port) : Boolean(url.username) || url.hostname === "github.com" && (url.protocol !== "https:" || Boolean(url.port))) throw invalid();
-	const segments = (scp ? scp[2] : value.slice(value.indexOf("://") + 3).replace(/^[^/]+\//, "")).replace(/\/$/, "").replace(/\.git$/, "").split("/");
-	if (segments.length < 2 || !segments.every((segment) => /^\w[\w.-]*$/.test(segment) && !segment.endsWith(".") && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(segment))) throw invalid();
-	const owner = segments.slice(0, -1).join("/");
-	const name = segments.at(-1);
-	const webUrl = `${webProtocol(site, url.host, url.protocol)}//${url.host}/${segments.join("/")}`;
-	return {
-		host: url.host,
-		owner,
-		name,
-		remoteUrl: url.protocol === "ssh:" ? `git@${url.hostname}:${segments.join("/")}.git` : `${webUrl}.git`,
-		webUrl
-	};
-}
-/** ssh 远端没有网页协议，按渠道配置的站点协议归一；站点不是同一台主机时退回 https。 */
-function webProtocol(site, host, protocol) {
-	if (protocol !== "ssh:" || !site) return protocol;
-	try {
-		const configured = new URL(site);
-		return configured.host === host && configured.protocol === "http:" ? "http:" : "https:";
-	} catch {
-		return "https:";
-	}
-}
-/**
-* 归一化仓库路径：git remote 与 issue / PR 网页地址都归到 `owner/repo`（小写）。
-* 话题 refId、项目 remoteUrl 和邮件里的 repository 用同一种形式，匹配不再受大小写影响。
-*/
-function repositoryOf(value) {
-	if (!value) return null;
-	const scp = /^git@[^/:]+:(.+)$/.exec(value);
-	let path;
-	if (scp) path = scp[1];
-	else try {
-		path = new URL(value).pathname;
-	} catch {
-		return null;
-	}
-	const topic = /^\/(.+?)\/(?:-\/)?(?:issues|pull|merge_requests|work_items)\/[1-9]\d*\/?$/.exec(path);
-	return (topic ? topic[1] : path.replace(/^\/+/, "").replace(/\/+$/, "").replace(/\.git$/, "")).toLowerCase() || null;
-}
-function parseRepositoryRemote(value, gitlabHost = "https://gitlab.com") {
-	const invalid = () => /* @__PURE__ */ new Error("invalid_repository_remote");
-	let configured;
-	try {
-		configured = new URL(gitlabHost);
-	} catch {
-		throw invalid();
-	}
-	if (!["http:", "https:"].includes(configured.protocol) || configured.username || configured.password || configured.pathname !== "/" || configured.search || configured.hash) throw invalid();
-	const remote = parseGitRemote(value, gitlabHost);
-	const platform = remote.host === "github.com" ? "github" : remote.host === configured.host ? "gitlab" : null;
-	if (!platform || platform === "github" && remote.owner.includes("/")) throw invalid();
-	return {
-		...remote,
-		platform,
-		defaultName: `${platform}/${remote.name}`
-	};
-}
 // src/service/inbox.ts
 const MAX_TRACKED_EXPLICIT_TRIGGERS = 256;
 const MAX_HIGHLIGHTED_PASSIVE_PROPOSALS = 3;
@@ -10914,7 +11399,7 @@ const inbox = defineService({
 			if (hasNoticeRevision(reminderRevision)) return;
 			const summary = boundContextSummary(`提醒：${unanswered.length} 条点名/私聊消息尚未回复，请优先响应并完成邮件。`);
 			const lines = [
-				"提醒：以下明确点名/私聊消息仍处于待处理状态且尚未排队回复或提问（reply_channel / ask_user）：",
+				"提醒：以下明确点名/私聊消息仍处于待处理状态且尚未回复、回答或提问（reply_channel）：",
 				...chatNotices(unanswered, refs, /* @__PURE__ */ new Set()),
 				"请优先回复或询问对应会话，处理完成后调用 inbox_kill 收尾。"
 			];
@@ -11181,7 +11666,11 @@ const PERSISTED_META_TTL_MS = 15e3;
 let controller$2 = new AbortController();
 let stopped$2 = false;
 function detached(ctx, sid, snapshot) {
-	return Session.fromData(new ArraySessionData(checkSessionLog(sid, snapshot.session, snapshot.events, snapshot.inheritedEventCount, "snapshot"), ctx.sessionData), { mode: "restore" });
+	const log = checkSessionLog(sid, snapshot.session, snapshot.events, snapshot.inheritedEventCount, "snapshot");
+	return Session.fromData(new ArraySessionData(log, ctx.sessionData), {
+		mode: "restore",
+		projections: ctx.sessions.messageProjections
+	});
 }
 const session = defineService({
 	register(id) {
@@ -11256,7 +11745,7 @@ const session = defineService({
 			} else try {
 				const snapshot = await ctx.sessionQuery.readSession(sid);
 				header = snapshot.session;
-				preset = ctx.agentPresets.presetForSession(detached(ctx, sid, snapshot));
+				preset = snapshot.events.reduce(agentPresetProjectionDefinition.apply, agentPresetProjectionDefinition.init(header));
 				persistedMetaCache.set(id, {
 					header,
 					preset,
@@ -12163,7 +12652,7 @@ const devops = defineService({
 	save(kind, patch) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.saveConfig(kind, patch));
 		return channel.serialize(() => save(kind, patch)).then(async (view) => {
-			const { shell } = await import("./shell-Bq7x2Dbe.js");
+			const { shell } = await import("./shell-05o_-pYf.js");
 			await shell.refresh();
 			return view;
 		});
@@ -12171,7 +12660,7 @@ const devops = defineService({
 	removeCredentials(kind) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.removeCredentials(kind));
 		return channel.serialize(() => removeCredentials(kind)).then(async (view) => {
-			const { shell } = await import("./shell-Bq7x2Dbe.js");
+			const { shell } = await import("./shell-05o_-pYf.js");
 			await shell.refresh();
 			return view;
 		});
@@ -12757,8 +13246,55 @@ var chat_room_get_default = defineHandler(async (event) => {
 		...query.query ? { query: query.query } : {}
 	});
 });
+// src/service/delivery.ts
+function deliveryAcknowledged(row, ack) {
+	return ack !== void 0 && ack.attempts === row.deliveryAttempts && ack.status === row.status && (ack.error ?? null) === (row.deliveryError ?? null);
+}
+async function channelOf(row) {
+	const [thread, trigger] = await Promise.all([row.threadId ? db.thread.findById(row.threadId) : void 0, row.triggerId ? db.trigger.findById(row.triggerId) : void 0]);
+	return thread?.channelId ?? trigger?.channelId;
+}
+async function listRecent(limit = 100) {
+	const rows = await db.inbox.listRecent(limit);
+	const blocked = rows.filter((row) => isBlockedDelivery(row));
+	const acks = await db.deliveryAck.list(blocked.map((row) => row.id));
+	return rows.map((row) => ({
+		...row,
+		deliveryAcknowledged: isBlockedDelivery(row) && deliveryAcknowledged(row, acks.get(row.id))
+	}));
+}
+const delivery = defineService({
+	listRecent,
+	async acknowledge(ids) {
+		const now = (/* @__PURE__ */ new Date()).toISOString();
+		let acknowledged = 0;
+		for (const id of new Set(ids.map((value) => value.trim()).filter(Boolean))) {
+			const row = await db.inbox.findById(id);
+			if (!row || !isBlockedDelivery(row)) continue;
+			const channelId = await channelOf(row);
+			if (!channelId) continue;
+			await db.deliveryAck.mark(channelId, id, {
+				attempts: row.deliveryAttempts,
+				status: row.status,
+				error: row.deliveryError ?? null,
+				at: now
+			});
+			acknowledged++;
+		}
+		return acknowledged;
+	}
+});
+// src/server/routes/delivery.ack.post.ts
+var delivery_ack_post_default = defineHandler(async (event) => {
+	const body = await readBody(event);
+	if (!body || typeof body !== "object" || Array.isArray(body) || !Array.isArray(body.ids) || body.ids.length === 0 || body.ids.some((id) => typeof id !== "string" || !id.trim())) throw new HTTPError({
+		status: 400,
+		message: "invalid_delivery_ids"
+	});
+	return { acknowledged: await delivery.acknowledge(body.ids) };
+});
 // src/server/routes/delivery.get.ts
-var delivery_get_default = defineHandler(async () => db.inbox.listRecent());
+var delivery_get_default = defineHandler(async () => delivery.listRecent());
 // src/server/routes/edge.get.ts
 var edge_get_default = defineHandler(async () => {
 	const [runningWorkers, queuedWorkers, links, openTickets] = await Promise.all([
@@ -13661,6 +14197,7 @@ async function synchronize() {
 	}
 	await db.project.disableUnavailable(available, now);
 	await db.project.keepSingleEnabledPerRemote(previouslyEnabled, now);
+	await db.project.rebindMovedThreads(available, gitlabHost);
 	return db.project.listAll();
 }
 async function registerMeshWorkspaces(directories, registry, gitlabHost) {
@@ -13933,7 +14470,7 @@ var status_get_default = defineHandler(async () => {
 		db.project.listAll(),
 		db.worker.listRunning(),
 		db.worker.listQueued(),
-		db.inbox.listRecent(),
+		delivery.listRecent(),
 		session.findOrchestrator()
 	]);
 	const bindings = [...orchestratorSessionId ? [{ sessionId: orchestratorSessionId }] : [], ...projects.flatMap((item) => item.orchestratorSessionId ? [{ sessionId: item.orchestratorSessionId }] : [])];
@@ -13942,13 +14479,13 @@ var status_get_default = defineHandler(async () => {
 		background: false,
 		queued: false
 	}));
-	const failed = messages.find((message) => message.status === "stalled" || message.status === "pending" && message.deliveryError);
+	const failed = messages.find(isBlockedDelivery);
 	const failedThread = failed?.threadId ? await db.thread.findById(failed.threadId) : failed?.triggerId ? await db.trigger.findById(failed.triggerId).then((trigger) => trigger ? db.thread.findById(trigger.threadId) : void 0) : void 0;
 	const active = activities.some((activity) => activity.running || activity.background);
 	const queued = queuedWorkers.length > 0 || activities.some((activity) => activity.queued);
 	return {
 		state: failed ? "delivery_failed" : runningWorkers.length || active ? "running" : queued ? "queued" : "idle",
-		reason: failed ? [failed.deliveryError ?? "投递失败", failedThread ? formatDeliveryTarget(failedThread) : null].filter(Boolean).join(" · ") : null
+		reason: failed ? [formatDeliveryError(failed.deliveryError) ?? "投递失败", failedThread ? formatDeliveryTarget(failedThread) : null].filter(Boolean).join(" · ") : null
 	};
 });
 // src/server/routes/subscription.get.ts
@@ -14170,7 +14707,7 @@ async function collect(filters) {
 			status: message.status,
 			read: Boolean(message.readAt),
 			attempts: message.deliveryAttempts,
-			error: message.deliveryError ?? void 0
+			error: formatDeliveryError(message.deliveryError) ?? void 0
 		};
 		const list = deliveriesByTrigger.get(message.triggerId);
 		if (list) list.push(entry);
@@ -14292,6 +14829,7 @@ const server = defineWebServer((app) => {
 	app.get("/api/supermesh/message", message_get_default);
 	app.get("/api/supermesh/pending", pending_get_default);
 	app.get("/api/supermesh/delivery", delivery_get_default);
+	app.post("/api/supermesh/delivery/ack", delivery_ack_post_default);
 	app.get("/api/supermesh/thread", thread_get_default);
 	app.get("/api/supermesh/trigger", trigger_get_default);
 	app.get("/api/supermesh/topic", topic_get_default);
@@ -16497,20 +17035,33 @@ async function enqueueQuestion(target, { question, detail, options, multiSelect,
 		allowCustom
 	};
 	const message = formatQuestion(prompt);
-	return db.transaction().execute(async (trx) => {
-		const inbox = new Inbox(trx);
-		const group = target.threadId?.startsWith("ds-bot:group:");
-		const existing = (await inbox.listPendingAsk()).find((row) => row.origin === "orchestrator" && row.message === message && row.triggerId === target.triggerId && (!group || row.projectId === target.projectId));
-		if (existing) return existing;
-		const row = await inbox.enqueueAsk({
-			...target,
-			type: "user",
-			origin: "orchestrator",
-			message
+	const group = target.threadId?.startsWith("ds-bot:group:");
+	const dedupeKey = `attention:${digest([
+		target.triggerId,
+		group ? target.projectId : null,
+		message
+	])}`;
+	try {
+		return await db.transaction().execute(async (trx) => {
+			const inbox = new Inbox(trx);
+			const existing = (await inbox.listPendingAsk()).find((row) => row.origin === "orchestrator" && row.message === message && row.triggerId === target.triggerId && (!group || row.projectId === target.projectId));
+			if (existing) return existing;
+			const row = await inbox.enqueueAsk({
+				...target,
+				type: "user",
+				origin: "orchestrator",
+				message,
+				replyPurpose: "attention",
+				dedupeKey
+			});
+			if (options?.length && target.threadId?.startsWith("ds-bot:") && !group) await new SourceState(trx).set("ds-bot", `${prefix}${row.id}`, JSON.stringify(prompt), row.createdAt);
+			return row;
 		});
-		if (options?.length && target.threadId?.startsWith("ds-bot:") && !group) await new SourceState(trx).set("ds-bot", `${prefix}${row.id}`, JSON.stringify(prompt), row.createdAt);
-		return row;
-	});
+	} catch (error) {
+		const existing = (await db.inbox.listPendingAsk()).find((row) => row.dedupeKey === dedupeKey);
+		if (existing) return existing;
+		throw error;
+	}
 }
 function isQuestion(value) {
 	return validateArgs(questionParameters, value).length === 0;
@@ -16885,6 +17436,13 @@ function createChatChannel(driver, deps) {
 	}
 	async function dispatchTriggerToInbox(thread, triggerId, body, createdAt, mentioned, isPassiveBatch, chatId) {
 		if (!isPassiveBatch && thread.triage === "ignored" && !mentioned) return;
+		if (!isPassiveBatch) {
+			const tickets = (await Promise.all((await db.ticketThread.listTicketIds(thread.id)).map((ticketId) => db.ticket.findById(ticketId)))).filter((ticket) => ticket !== void 0);
+			if (await triggerRouting.dispatchToSubscribedTickets(triggerId, thread, tickets, thread.title, body)) {
+				await wakeMailboxes();
+				return;
+			}
+		}
 		const inboxId = `${triggerId}:inbox:main`;
 		if (isPassiveBatch) await coalesceUnreadPassiveOrchestratorInbox(thread.id, chatId ?? "", inboxId, createdAt);
 		const projectId = driver.id === "ds-bot" && chatId?.startsWith("room:") ? null : thread.projectId;
@@ -18568,4 +19126,4 @@ function createChatChannel(driver, deps) {
 		}
 	};
 }
-export { listChatChannelIds as $, meshRoomContext as A, DSH_PLUGIN_HOME as B, isConfiguredAdministrator as C, courier as D, resolveChatTriggerAuthority as E, roleModel as F, identity as G, cursorAt as H, setting as I, record$2 as J, now as K, defineService as L, addressedToBot as M, ticketAllowed as N, channel as O, ticketAuthorizationRequired as P, isChatChannelId as Q, singlet as R, shortKind as S, registerMissingThreads as T, digest as U, array as V, escapeRegex$1 as W, timestamp as X, text as Y, ChannelError as Z, shell as _, normalizeAndValidateTicketApproval as a, inbox as b, bindThreads as c, worker as d, extractChatScopeAndId as et, archive as f, devops as g, worktree as h, hasTicketApprovalGrant as i, registerDsBot as j, chat as k, closeThread as l, project as m, questionParameters as n, resolveGroupPolicy as nt, registerTicketApproval as o, server as p, number as q, consumeTicketApprovalGrant as r, resolveEffectiveTicketPolicy as s, enqueueQuestion as t, isGroupListened as tt, recordThread as u, channelProxyEnvironment as v, latestTriggerStrength as w, references as x, session as y, db as z };
+export { isChatChannelId as $, chat as A, db as B, isConfiguredAdministrator as C, courier as D, resolveChatTriggerAuthority as E, ticketAuthorizationRequired as F, escapeRegex$1 as G, array as H, roleModel as I, number as J, identity as K, setting as L, registerDsBot as M, addressedToBot as N, triggerRouting as O, ticketAllowed as P, ChannelError as Q, defineService as R, shortKind as S, registerMissingThreads as T, cursorAt as U, DSH_PLUGIN_HOME as V, digest as W, text as X, record$2 as Y, timestamp as Z, shell as _, normalizeAndValidateTicketApproval as a, inbox as b, bindThreads as c, worker as d, listChatChannelIds as et, archive as f, devops as g, worktree as h, hasTicketApprovalGrant as i, meshRoomContext as j, channel as k, closeThread as l, project as m, questionParameters as n, isGroupListened as nt, registerTicketApproval as o, server as p, now as q, consumeTicketApprovalGrant as r, resolveGroupPolicy as rt, resolveEffectiveTicketPolicy as s, enqueueQuestion as t, extractChatScopeAndId as tt, recordThread as u, channelProxyEnvironment as v, latestTriggerStrength as w, references as x, session as y, singlet as z };

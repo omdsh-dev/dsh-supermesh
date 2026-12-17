@@ -51,6 +51,13 @@ export const InboxAnsweredBy = {
     worker: "worker"
 } as const;
 export type InboxAnsweredBy = (typeof InboxAnsweredBy)[keyof typeof InboxAnsweredBy];
+export const InboxReplyPurpose = {
+    ack: "ack",
+    answer: "answer",
+    result: "result",
+    attention: "attention"
+} as const;
+export type InboxReplyPurpose = (typeof InboxReplyPurpose)[keyof typeof InboxReplyPurpose];
 export const SupervisorStatus = {
     active: "active",
     closed: "closed"
@@ -218,6 +225,14 @@ export type Inbox = {
     origin: InboxOrigin;
     status: Generated<InboxStatus>;
     kind: InboxKind;
+    /**
+     * 对外回复的目的。历史 notice 留空，不靠正文猜测；新对外回复必填。
+     */
+    replyPurpose: InboxReplyPurpose | null;
+    /**
+     * 首次发送与重试共用的幂等键，按回复目的隔离。
+     */
+    dedupeKey: string | null;
     /**
      * 一行摘要，列表展示用
      */

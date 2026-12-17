@@ -32,9 +32,8 @@ flowchart TB
     PROJ -->|"create_worker"| W
     W -->|"report / ask"| PROJ
     PROJ -->|"ask"| MAIN
-    MAIN -->|"ask_user"| CH
-    PROJ -->|"reply_channel"| CH
-    W -->|"reply_channel"| CH
+    MAIN -->|"reply_channel(ack/answer/result/attention)"| CH
+    PROJ -->|"reply_channel(ack/answer/result)"| CH
 ```
 
 图中使用运行时角色名。`worker` 没有独立收件箱，持久化映射见[数据模型](../prisma/README.md)。
@@ -239,7 +238,7 @@ flowchart LR
 worker     → manager
 manager    → orchestrator          （给 supervisorId 则 → supervisor）
 supervisor → orchestrator
-orchestrator       → user（ask_user）
+orchestrator       → user（reply_channel attention）
 ```
 
 各角色工具的参数差异见 [汇报与求助](agents.md#汇报与求助)，不在这里重复。
@@ -249,7 +248,7 @@ orchestrator       → user（ask_user）
 ```mermaid
 stateDiagram-v2
     direction LR
-    [*] --> user : ask_user
+    [*] --> user : reply_channel attention
     user --> manager : 超时 + 代理选择开
     user --> answered : 人抢答
     manager --> orchestrator : 超时 或 escalate
@@ -284,8 +283,7 @@ flowchart LR
     SY --> TMA
     SY --> TPR
     MA -->|ticket / notice| TPR
-    MA -->|ask_user| TU
-    PR -->|ask_user| TU
+    MA -->|reply_channel attention| TU
     MA -->|attach / detach| TSU
     PR -->|report / ask| TMA
     PR -->|"带 supervisorId"| TSU
@@ -323,8 +321,9 @@ flowchart LR
 不能按「有没有 answer」扫：答案一写下就是 `done`，那样每一轮都会把历史上答过的 ask 重投一遍。
 
 对外回复彻底送不出去（重试到上限转 `stalled`）时会另投一条 `supermesh:reply-failed:<id>` 邮件
-给它的编排：`reply_channel` 只回 `queued`，人不会知道那条评论其实没发出去。这条 `stalled` 的回复
-也不再占住触发，另一个角色可以重新补发。
+给它的编排：`reply_channel` 只回 `queued`，人不会知道那条评论其实没发出去。回复按
+`triggerId + purpose` 原子占位，`stalled` 的重试仍返回已有消息 id、角色和状态，不重复新建；
+其他目的（例如 `ack` 之后的 `result`）仍可发送。
 
 ### 已读与顺序
 
@@ -540,7 +539,7 @@ sequenceDiagram
         M->>P: answer
     else 问人
         P->>M: ask
-        M->>U: ask_user
+        M->>U: reply_channel attention
         U->>M: 回答
         M->>P: answer
     end
