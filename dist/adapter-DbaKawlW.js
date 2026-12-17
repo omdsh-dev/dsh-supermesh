@@ -1007,6 +1007,18 @@ const migrations = {
     -- 首次发送与重试共用一个幂等键；attention 的同题防重只约束 pending 行。
     CREATE UNIQUE INDEX "inbox_reply_dedupe_unique" ON "inbox"("dedupeKey") WHERE "dedupeKey" IS NOT NULL AND "replyPurpose" IN ('ack', 'answer', 'result');
     CREATE UNIQUE INDEX "inbox_attention_pending_dedupe_unique" ON "inbox"("dedupeKey") WHERE "dedupeKey" IS NOT NULL AND "replyPurpose" = 'attention' AND "status" = 'pending';
+  `,
+	"20261217060000_send_channel_notice": `
+    -- AlterTable
+    ALTER TABLE "inbox" ADD COLUMN "channelId" TEXT;
+    ALTER TABLE "inbox" ADD COLUMN "targetType" TEXT;
+    ALTER TABLE "inbox" ADD COLUMN "targetId" TEXT;
+
+    -- CreateIndex
+    CREATE INDEX "inbox_replyPurpose_status_channelId_idx" ON "inbox"("replyPurpose", "status", "channelId");
+
+    -- 同一目标、目的与正文或调用方幂等键只允许一条单向通知
+    CREATE UNIQUE INDEX "inbox_reply_notice_dedupe_unique" ON "inbox"("dedupeKey") WHERE "dedupeKey" IS NOT NULL AND "replyPurpose" = 'notice';
   `
 };
 // src/database/models/channel.ts
@@ -1412,6 +1424,24 @@ var Inbox = class Inbox extends Model {
 			throw error;
 		}
 	}
+	async enqueueNotice(value) {
+		const findExisting = async (trx) => {
+			const row = await trx.selectFrom("inbox").selectAll().where("dedupeKey", "=", value.dedupeKey).where("replyPurpose", "=", "notice").executeTakeFirst();
+			return row && inboxRow(row);
+		};
+		const insert = async (trx) => {
+			const existing = await findExisting(trx);
+			if (existing) return existing;
+			return new Inbox(trx).enqueue(value);
+		};
+		try {
+			return await (this.db.isTransaction ? insert(this.db) : this.db.transaction().execute(insert));
+		} catch (error) {
+			const existing = await findExisting(this.db);
+			if (existing) return existing;
+			throw error;
+		}
+	}
 	async listByTicket(ticketId) {
 		return (await this.db.selectFrom("inbox").selectAll().where("ticketId", "=", ticketId).orderBy("createdAt").orderBy("seq").execute()).map(inboxRow);
 	}
@@ -1484,7 +1514,7 @@ var Inbox = class Inbox extends Model {
 			const model = new Inbox(trx);
 			const row = await model.findById(id);
 			if (!row || !model.owns(row, scope) || row.kind !== "ask" || row.status === "done") throw new Error("只能升级指向当前身份的 pending ask");
-			if (scope.type === "orchestrator") throw new Error("主编排应通过 reply_channel 的 attention 询问人，不能自动升级");
+			if (scope.type === "orchestrator") throw new Error("主编排应通过 send_channel 的 attention 询问人，不能自动升级");
 			const supervisor = scope.type === "manager" && row.ticketId ? await trx.selectFrom("supervisor_ticket").innerJoin("supervisor", "supervisor.id", "supervisor_ticket.supervisorId").select("supervisor.id").where("ticketId", "=", row.ticketId).where("supervisor.status", "=", "active").orderBy("supervisor.createdAt").executeTakeFirst() : void 0;
 			await trx.updateTable("inbox").set((eb) => ({
 				type: supervisor ? "supervisor" : storedRole.orchestrator,
@@ -1567,7 +1597,7 @@ var Inbox = class Inbox extends Model {
 		]).where("status", "in", ["pending", "stalled"]).orderBy("seq").execute()).map(inboxRow);
 	}
 	async listOutgoing() {
-		return (await this.db.selectFrom("inbox").selectAll().where("type", "=", "user").where("triggerId", "is not", null).where("kind", "in", ["notice", "ask"]).where("status", "in", ["pending", "stalled"]).orderBy("seq").execute()).map(inboxRow);
+		return (await this.db.selectFrom("inbox").selectAll().where("type", "=", "user").where((eb) => eb.or([eb("triggerId", "is not", null), eb("replyPurpose", "=", "notice")])).where("kind", "in", ["notice", "ask"]).where("status", "in", ["pending", "stalled"]).orderBy("seq").execute()).map(inboxRow);
 	}
 	async enqueueAsk(value) {
 		const insert = async (trx) => {
@@ -5118,8 +5148,41 @@ const dsBotDriver = {
 		if (!host || !binding || appId !== binding.botId) throw new ChannelError("not_logged_in");
 		const { rt } = host;
 		const bot = availableBot(rt, appId);
+		if (request.target?.type === "bot") {
+			if (!bot) throw new ChannelError("gone");
+			const targetBot = rt.botOf(request.target.id);
+			if (!targetBot || targetBot.private || targetBot.privacy || typeof rt.deliver !== "function") throw new ChannelError("gone");
+			const key = `supermesh:notice:${request.inboxId}`;
+			const delivered = await rt.deliver({
+				fromId: appId,
+				toId: targetBot.id,
+				role: "note",
+				text: request.text,
+				wake: false,
+				recordExchange: false,
+				idempotencyKey: key
+			});
+			if (delivered === false || delivered && typeof delivered === "object" && "delivered" in delivered && delivered.delivered === false) throw new ChannelError("transport_unknown");
+			return { remoteId: `post:${key}` };
+		}
 		const target = parseDsBotChatId(request.chatId);
 		if (!bot || !target || target.botId !== appId || target.scope !== request.scope) throw new ChannelError("gone");
+		if (request.target?.type === "group") {
+			if (target.scope !== "group") throw new ChannelError("gone");
+			const targetRoom = localRoom(rt, target.roomId, appId);
+			if (!targetRoom) throw new ChannelError("gone");
+			const book = `group-${targetRoom.id}`;
+			const before = targetRoom.seq;
+			const delivery = rt.postToRoom(targetRoom, bot, request.text, {
+				quiet: true,
+				progress: true
+			});
+			const appended = targetRoom.seq === before + 1 ? rt.ledger.record(book, before + 1) : void 0;
+			const posted = await delivery;
+			if (posted?.seq !== void 0) return { remoteId: `${request.chatId}:${posted.seq}` };
+			if (appended?.botId === appId && appended.text === request.text && rt.ledger.isPersisted(book, appended)) return { remoteId: `${request.chatId}:${before + 1}` };
+			throw new ChannelError("transport_unknown");
+		}
 		const link = binding;
 		const room = target.scope === "group" ? memberRoom(rt, target.roomId, appId) : void 0;
 		const sessionId = target.scope === "group" ? room?.sessions?.[appId] : rt.chatOf(appId);
@@ -12965,7 +13028,7 @@ const inbox = defineService({
 			if (hasNoticeRevision(reminderRevision)) return;
 			const summary = boundContextSummary(`提醒：${unanswered.length} 条点名/私聊消息尚未回复，请优先响应并完成邮件。`);
 			const lines = [
-				"提醒：以下明确点名/私聊消息仍处于待处理状态且尚未回复、回答或提问（reply_channel）：",
+				"提醒：以下明确点名/私聊消息仍处于待处理状态且尚未回复、回答或提问（send_channel）：",
 				...chatNotices(unanswered, refs, /* @__PURE__ */ new Set()),
 				"请优先回复或询问对应会话，处理完成后调用 inbox_kill 收尾。"
 			];
@@ -14225,7 +14288,7 @@ const devops = defineService({
 	save(kind, patch) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.saveConfig(kind, patch));
 		return channel.serialize(() => save(kind, patch)).then(async (view) => {
-			const { shell } = await import("./shell-CDvuvhWY.js");
+			const { shell } = await import("./shell-DOFnU4r6.js");
 			await shell.refresh();
 			return view;
 		});
@@ -14233,7 +14296,7 @@ const devops = defineService({
 	removeCredentials(kind) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.removeCredentials(kind));
 		return channel.serialize(() => removeCredentials(kind)).then(async (view) => {
-			const { shell } = await import("./shell-CDvuvhWY.js");
+			const { shell } = await import("./shell-DOFnU4r6.js");
 			await shell.refresh();
 			return view;
 		});
@@ -19623,6 +19686,122 @@ function createChatChannel(driver, deps) {
 			threadId: defaultGroupThreadId
 		};
 	}
+	async function deliverTargetNotice(row, signal) {
+		let posting = false;
+		try {
+			if (!await isEnabled()) return {
+				ok: false,
+				reason: "channel_disabled"
+			};
+			const credentials = await deps.loadCredentials();
+			if (!credentials) return {
+				ok: false,
+				reason: "not_logged_in"
+			};
+			const receiptKey = `target-notice:${row.targetType}:${row.targetId}`;
+			const receipt = await courier.state(driver.id, receiptKey, `receipt:${row.id}`);
+			if (receipt) {
+				if (receipt.gone) return {
+					ok: false,
+					reason: "gone"
+				};
+				await db.inbox.markDone(row.id, now());
+				return {
+					ok: true,
+					remoteId: receipt.remoteId
+				};
+			}
+			if (row.nextRetryAt && row.nextRetryAt > now()) return {
+				ok: false,
+				reason: "retry_pending"
+			};
+			if (row.status === "stalled" || row.deliveryError === "publishing") {
+				await courier.stall(row, "transport_unknown");
+				return {
+					ok: false,
+					reason: "transport_unknown"
+				};
+			}
+			const current = await db.inbox.findById(row.id);
+			if (!current || current.status !== "pending" || current.type !== row.type || current.kind !== row.kind) return {
+				ok: false,
+				reason: "delivery_superseded"
+			};
+			const targetType = current.targetType === "bot" ? "bot" : "group";
+			const request = {
+				inboxId: current.id,
+				kind: "notice",
+				scope: targetType === "bot" ? "direct" : "group",
+				chatId: targetType === "bot" ? `dm:${current.targetId}` : String(current.targetId),
+				threadId: "",
+				refId: "",
+				triggerId: "",
+				text: current.message,
+				rawMessage: current.message,
+				target: {
+					type: targetType,
+					id: String(current.targetId)
+				}
+			};
+			await db.inbox.recordDeliveryFailure(current.id, "publishing", now());
+			posting = true;
+			const sent = activeHandle?.send ? await activeHandle.send(request, signal) : await driver.send(request, credentials, signal);
+			await courier.record(driver.id, receiptKey, `receipt:${current.id}`, {
+				remoteId: sent.remoteId,
+				url: sent.url,
+				at: now()
+			});
+			await db.inbox.resetDelivery(current.id);
+			await db.inbox.markDone(current.id, now());
+			return {
+				ok: true,
+				remoteId: sent.remoteId
+			};
+		} catch (error) {
+			if (error instanceof ChannelError && error.code === "gone" || Boolean(driver.isGoneError?.(error))) {
+				await courier.stall(row, "gone");
+				if (signal?.aborted) throw error;
+				return {
+					ok: false,
+					reason: "gone"
+				};
+			}
+			const code = courier.failureCode(error);
+			const reason = courier.failure(error, true);
+			if (posting && ![
+				"rate_limited",
+				"forbidden",
+				"not_found",
+				"not_logged_in",
+				"remote_rejected"
+			].includes(code)) await courier.stall(row, reason);
+			else if (![
+				"human_paused",
+				"channel_disabled",
+				"not_logged_in",
+				"retry_pending"
+			].includes(code)) {
+				const current = await db.inbox.findById(row.id);
+				const settings = await setting.load();
+				const attempts = current.deliveryAttempts + (posting ? 0 : 1);
+				if (attempts >= settings.deliveryMaxAttempts) await courier.stall(current, reason);
+				else {
+					const seconds = courier.retryDelay(error, attempts, settings.deliveryRetryCeilingSeconds);
+					const nextRetryAt = new Date(Date.now() + seconds * 1e3).toISOString();
+					if (posting) await db.inbox.update(current.id, {
+						deliveryError: reason,
+						nextRetryAt
+					});
+					else await db.inbox.recordDeliveryFailure(current.id, reason, nextRetryAt);
+				}
+			}
+			if (signal?.aborted) throw error;
+			return {
+				ok: false,
+				reason: posting && code === "interrupted" ? "transport_unknown" : reason
+			};
+		}
+	}
 	async function publish(inboxId, signal) {
 		const deliver = async () => {
 			let row = await db.inbox.findById(inboxId);
@@ -19631,6 +19810,7 @@ function createChatChannel(driver, deps) {
 				reason: "unknown_delivery"
 			};
 			if (row.status === "done") return { ok: true };
+			if (row.type === "user" && row.kind === "notice" && row.replyPurpose === "notice" && !row.triggerId && row.channelId === driver.id && (row.targetType === "bot" || row.targetType === "group") && row.targetId) return deliverTargetNotice(row, signal);
 			let posting = false;
 			try {
 				if (row.type !== "user" || !["notice", "ask"].includes(row.kind) || !row.triggerId) throw new ChannelError("invalid_delivery");
@@ -20043,7 +20223,7 @@ function createChatChannel(driver, deps) {
 				signal?.throwIfAborted();
 				if (row.status !== "pending") continue;
 				const trigger = row.triggerId ? await db.trigger.findById(row.triggerId) : void 0;
-				if (trigger && trigger.channelId === driver.id) results.push({
+				if ((trigger ? trigger.channelId : row.channelId) === driver.id) results.push({
 					id: row.id,
 					...await publish(row.id, signal)
 				});

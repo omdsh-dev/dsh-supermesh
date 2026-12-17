@@ -44,6 +44,11 @@ model Inbox {
   /// 首次发送与重试共用的幂等键，按回复目的隔离。
   dedupeKey String?
 
+  /// 单向发送目标；不伪造 triggerId。
+  channelId  String?
+  targetType InboxReplyTarget?
+  targetId   String?
+
   /// 一行摘要，列表展示用
   title String?
 
@@ -125,6 +130,8 @@ model Inbox {
   @@index([status, nextRetryAt])
   /// 按触发和目的查已有回复，不允许跨目的占位
   @@index([triggerId, replyPurpose, status])
+  /// 按目标和目的查单向发送与待投递状态
+  @@index([replyPurpose, status, channelId])
   @@map("inbox")
 }
 
@@ -193,4 +200,11 @@ enum InboxReplyPurpose {
   answer
   result
   attention
+  notice
+}
+
+/// 单向发送的目标种类。
+enum InboxReplyTarget {
+  bot
+  group
 }

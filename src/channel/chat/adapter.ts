@@ -1921,6 +1921,89 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     return { action: 'buffered', threadId: defaultGroupThreadId }
   }
 
+  async function deliverTargetNotice(row: InboxRow, signal?: AbortSignal): Promise<DeliveryResult> {
+    let posting = false
+    try {
+      if (!(await isEnabled()))
+        return { ok: false, reason: 'channel_disabled' }
+      const credentials = await deps.loadCredentials()
+      if (!credentials)
+        return { ok: false, reason: 'not_logged_in' }
+      const receiptKey = `target-notice:${row.targetType}:${row.targetId}`
+      const receipt = await courier.state<ChatDeliveryReceipt>(driver.id, receiptKey, `receipt:${row.id}`)
+      if (receipt) {
+        if (receipt.gone)
+          return { ok: false, reason: 'gone' }
+        await db.inbox.markDone(row.id, now())
+        return { ok: true, remoteId: receipt.remoteId }
+      }
+      if (row.nextRetryAt && row.nextRetryAt > now())
+        return { ok: false, reason: 'retry_pending' }
+      if (row.status === 'stalled' || row.deliveryError === 'publishing') {
+        await courier.stall(row, 'transport_unknown')
+        return { ok: false, reason: 'transport_unknown' }
+      }
+      const current = await db.inbox.findById(row.id)
+      if (!current || current.status !== 'pending' || current.type !== row.type || current.kind !== row.kind)
+        return { ok: false, reason: 'delivery_superseded' }
+      const targetType = current.targetType === 'bot' ? 'bot' : 'group'
+      const request: ChatOutboundRequest = {
+        inboxId: current.id,
+        kind: 'notice',
+        scope: targetType === 'bot' ? 'direct' : 'group',
+        chatId: targetType === 'bot' ? `dm:${current.targetId}` : String(current.targetId),
+        threadId: '',
+        refId: '',
+        triggerId: '',
+        text: current.message,
+        rawMessage: current.message,
+        target: { type: targetType, id: String(current.targetId) },
+      }
+      await db.inbox.recordDeliveryFailure(current.id, 'publishing', now())
+      posting = true
+      const sent = activeHandle?.send
+        ? await activeHandle.send(request, signal)
+        : await driver.send(request, credentials, signal)
+      await courier.record(driver.id, receiptKey, `receipt:${current.id}`, { remoteId: sent.remoteId, url: sent.url, at: now() } satisfies ChatDeliveryReceipt)
+      await db.inbox.resetDelivery(current.id)
+      await db.inbox.markDone(current.id, now())
+      return { ok: true, remoteId: sent.remoteId }
+    }
+    catch (error) {
+      const isGone = (error instanceof ChannelError && error.code === 'gone') || Boolean(driver.isGoneError?.(error))
+      if (isGone) {
+        await courier.stall(row, 'gone')
+        if (signal?.aborted)
+          throw error
+        return { ok: false, reason: 'gone' }
+      }
+      const code = courier.failureCode(error)
+      const reason = courier.failure(error, true)
+      if (posting && !['rate_limited', 'forbidden', 'not_found', 'not_logged_in', 'remote_rejected'].includes(code)) {
+        await courier.stall(row, reason)
+      }
+      else if (!['human_paused', 'channel_disabled', 'not_logged_in', 'retry_pending'].includes(code)) {
+        const current = (await db.inbox.findById(row.id)) as InboxRow
+        const settings = await setting.load()
+        const attempts = current.deliveryAttempts + (posting ? 0 : 1)
+        if (attempts >= settings.deliveryMaxAttempts) {
+          await courier.stall(current, reason)
+        }
+        else {
+          const seconds = courier.retryDelay(error, attempts, settings.deliveryRetryCeilingSeconds)
+          const nextRetryAt = new Date(Date.now() + seconds * 1000).toISOString()
+          if (posting)
+            await db.inbox.update(current.id, { deliveryError: reason, nextRetryAt })
+          else
+            await db.inbox.recordDeliveryFailure(current.id, reason, nextRetryAt)
+        }
+      }
+      if (signal?.aborted)
+        throw error
+      return { ok: false, reason: posting && code === 'interrupted' ? 'transport_unknown' : reason }
+    }
+  }
+
   async function publish(inboxId: string, signal?: AbortSignal): Promise<DeliveryResult> {
     const deliver = async (): Promise<DeliveryResult> => {
       let row = await db.inbox.findById(inboxId)
@@ -1928,6 +2011,10 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         return { ok: false, reason: 'unknown_delivery' }
       if (row.status === 'done')
         return { ok: true }
+      if (row.type === 'user' && row.kind === 'notice' && row.replyPurpose === 'notice' && !row.triggerId
+        && row.channelId === driver.id && (row.targetType === 'bot' || row.targetType === 'group') && row.targetId) {
+        return deliverTargetNotice(row, signal)
+      }
 
       let posting = false
       try {
@@ -2397,7 +2484,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         if (row.status !== 'pending')
           continue
         const trigger = row.triggerId ? await db.trigger.findById(row.triggerId) : undefined
-        if (trigger && trigger.channelId === driver.id)
+        if ((trigger ? trigger.channelId : row.channelId) === driver.id)
           results.push({ id: row.id, ...await publish(row.id, signal) })
       }
       return results

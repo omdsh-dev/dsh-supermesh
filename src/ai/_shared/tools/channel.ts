@@ -1,8 +1,10 @@
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { UserQuestion } from '@/channel/_shared/question'
 import type { ThreadRow } from '@/channel/_shared/types'
 import type { ChatReadMode, ChatReadOptions } from '@/channel/chat'
 import type { ChatRoundContext } from '@/channel/chat/types'
 import type { InboxRow } from '@/database/inbox-roles'
+import type { ChatEnvironmentIdentity } from '@/service/chat-environment.types'
 import type { ChatChannelId } from '@/types/chat'
 import type { ShortIds } from '@/utils/short-ids'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -390,11 +392,13 @@ export const read_channel = defineTool({
   },
 })
 
-type ReplyPurpose = 'ack' | 'answer' | 'result' | 'attention'
+type ReplyPurpose = 'ack' | 'answer' | 'result' | 'attention' | 'notice'
 
 interface ReplyArgs {
   purpose: ReplyPurpose
   triggerId?: string
+  target?: string
+  idempotencyKey?: string
   text?: string
   question?: string
   options?: UserQuestion['options']
@@ -467,7 +471,7 @@ async function attentionReply(args: ReplyArgs, identity: { role: string }, refs:
   if (request && trigger && thread?.kind === 'chat' && isChatChannelId(thread.channelId) && Boolean(trigger.mentioned)) {
     const authority = await resolveChatTriggerAuthority(trigger, thread)
     if (authority && !authority.canDispatch)
-      throw new Error(`触发 ${refs.short('tr', trigger.id)} 的发送者不是管理员，不得发起建单审批卡片：请直接用 reply_channel 的 answer 或 ack 自然婉拒，提示由管理员亲自 @ 发起任务。`)
+      throw new Error(`触发 ${refs.short('tr', trigger.id)} 的发送者不是管理员，不得发起建单审批卡片：请直接用 send_channel 的 answer 或 ack 自然婉拒，提示由管理员亲自 @ 发起任务。`)
   }
 
   const approval = request
@@ -509,23 +513,81 @@ async function attentionReply(args: ReplyArgs, identity: { role: string }, refs:
   return replyResponse(refs, row, 'attention', row.triggerId ? 'queued' : 'panel')
 }
 
-export const reply_channel = defineTool({
-  name: 'reply_channel',
-  description: '统一对外回复入口：按 purpose 区分确认（ack）、回答已有问题（answer）、最终结果（result）和向人提问（attention）。ack/answer/result 主编排与项目编排可用；attention 仅主编排可用，承接选项、结构化问题、建单审批和面板提问。排队成功不等于送达，同目的重复返回已有消息 id、角色和状态。',
+async function noticeReply(args: ReplyArgs, identity: ChatEnvironmentIdentity, exec: { agent?: Agent }, refs: ShortIds): Promise<string> {
+  const targetHandle = args.target?.trim()
+  if (!targetHandle)
+    throw new Error('notice 必须提供环境注入的 target 句柄')
+  if (!args.text?.trim())
+    throw new Error('notice 必须提供 text')
+  const resolved = await chatEnvironment.readTarget(identity, targetHandle)
+  if (resolved.status === 'gone') {
+    if (exec.agent)
+      await chatEnvironment.targetGone(exec.agent, identity)
+    throw new Error('target_gone: 目标已删除或已移出群')
+  }
+  if (resolved.status === 'denied')
+    throw new Error('scope_denied: 当前角色无权向该目标发送')
+  if (resolved.status !== 'ok')
+    throw new Error('target_gone: 目标已删除或已移出群')
+  const target = resolved.target
+  if (!isChatChannelId(target.channelId))
+    throw new Error('notice 只能发往聊天渠道目标')
+  const idempotency = args.idempotencyKey?.trim()
+  const dedupeKey = replyKey(JSON.stringify([
+    target.channelId,
+    target.targetType,
+    target.targetId,
+    idempotency ?? null,
+    idempotency ? null : args.text,
+  ]), 'notice')
+  const row = await db.inbox.enqueueNotice({
+    id: dedupeKey,
+    type: 'user',
+    origin: identity.role as InboxRow['origin'],
+    kind: 'notice',
+    replyPurpose: 'notice',
+    dedupeKey,
+    channelId: target.channelId,
+    targetType: target.targetType,
+    targetId: target.targetId,
+    projectId: identity.projectId ?? null,
+    supervisorId: identity.supervisorId ?? null,
+    workerId: null,
+    triggerId: null,
+    threadId: null,
+    ticketId: null,
+    message: args.text,
+  })
+  if (row.status === 'pending')
+    void chat.getChannel(target.channelId)?.publish(row.id).catch(() => undefined)
+  return replyResponse(refs, row, 'notice')
+}
+
+export const send_channel = defineTool({
+  name: 'send_channel',
+  description: '统一对外发送入口：按 purpose 区分确认（ack）、回答已有问题（answer）、最终结果（result）、向人提问（attention）和单向通知（notice）。ack/answer/result 使用已有 triggerId；attention 仅主编排可用，triggerId 可省略为面板提问；notice 使用环境注入的 target 句柄单向送达，不建立 ask、不等待回答。主编排与项目编排可用，权限按分支与目标可见性校验。queued 不等于已送达，重复调用返回已有消息 id、角色和状态。',
   parameters: {
     purpose: {
       type: 'string',
-      enum: ['ack', 'answer', 'result', 'attention'],
+      enum: ['ack', 'answer', 'result', 'attention', 'notice'],
       required: true,
-      description: 'ack 确认收到（同一触发最多一条，不占 result 位）；answer 回答已有的人类问题（必须对应原问题或原触发，不能创建 ask）；result 最终结果（工单就绪或结束、或最新报告 ready/dropped 才能发送）；attention 向人发起问题或请求决定（仅主编排，用 question/options/approval，triggerId 可省略为面板提问）。',
+      description: 'ack 确认收到（同一触发最多一条，不占 result 位）；answer 回答已有的人类问题（必须对应原问题或原触发，不能创建 ask）；result 最终结果（工单就绪或结束、或最新报告 ready/dropped 才能发送）；attention 向人发起问题或请求决定（仅主编排，用 question/options/approval，triggerId 可省略为面板提问）；notice 单向通知（用 target 句柄，不要求 triggerId，不等待回答）。',
     },
     triggerId: {
       type: 'string',
-      description: '目标触发的 tr:… 或完整 ID；回复发到该触发所在的渠道地址。attention 可省略，省略时只留在面板里。',
+      description: '目标触发的 tr:… 或完整 ID；ack、answer、result 必填，attention 可省略（只留在面板里），notice 不使用。',
+    },
+    target: {
+      type: 'string',
+      description: 'notice 必填：环境注入里的稳定 target 句柄；显示名不能代替句柄，不按名称猜目标。',
+    },
+    idempotencyKey: {
+      type: 'string',
+      description: 'notice 可选：调用方幂等键；与 target、purpose 一起去重，重试沿用同一键。',
     },
     text: {
       type: 'string',
-      description: '回复正文，像人话；purpose 为 ack、answer、result 时必填。渠道的上限由对应 skill 说明。',
+      description: '正文，像人话；purpose 为 ack、answer、result、notice 时必填。渠道的上限由对应 skill 说明。',
     },
     question: {
       type: 'string',
@@ -557,7 +619,7 @@ export const reply_channel = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '统一回复结果：id、purpose、role 与状态（queued 已入队、asked 待回答、done 已送达、stalled 投递失败）。' },
+    schema: { type: 'string', description: '统一发送结果：id、purpose、role 与状态（queued 已入队、asked 待回答、done 已送达、stalled 投递失败）。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -571,6 +633,8 @@ export const reply_channel = defineTool({
     const purpose = args.purpose
     if (purpose === 'attention')
       return attentionReply(args, identity, refs)
+    if (purpose === 'notice')
+      return noticeReply(args, identity, exec, refs)
     if (!args.triggerId?.trim())
       throw new Error(`${purpose} 必须提供 triggerId`)
     if (!args.text?.trim())
@@ -599,7 +663,7 @@ export const reply_channel = defineTool({
     const subscribed = await isThreadSubscribedForTrigger(thread.id, trigger.at)
     if (!addressedToBot({ mentioned: Boolean(trigger.mentioned), subscribed })) {
       if (thread.kind === 'chat')
-        throw new Error('这条群聊消息没有 @ bot，也没有对应建单订阅，不能直接对外发言：若需人工确认建单请调用 reply_channel 的 purpose: "attention"（附 triggerId 与 approval），无需跟进则保持静默并结束邮件')
+        throw new Error('这条群聊消息没有 @ bot，也没有对应建单订阅，不能直接对外发言：若需人工确认建单请调用 send_channel 的 purpose: "attention"（附 triggerId 与 approval），无需跟进则保持静默并结束邮件')
       throw new Error('这条消息没有 @ bot，也不是已订阅话题上的跟进：只做分诊记录，不对外发言')
     }
 

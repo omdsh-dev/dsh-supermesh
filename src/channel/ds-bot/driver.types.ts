@@ -120,6 +120,16 @@ export interface DsBotHost {
     redactGroupVault: (sessionId: string, text: string) => string
     postRoomStep: (sessionId: string, info: { role: 'room', exchangeId: string, roomId: string }, text: string) => Promise<void>
     postToRoom: (room: Room, sender: DsBot, text: string, options: { quiet: true, progress: true }) => Promise<{ seq?: number } | undefined>
+    deliver?: (options: {
+      fromId?: string
+      fromName?: string
+      toId: string
+      text: string
+      role?: string
+      wake?: boolean
+      recordExchange?: boolean
+      idempotencyKey?: string
+    }) => Promise<unknown>
   }
 }
 

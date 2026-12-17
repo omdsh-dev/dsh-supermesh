@@ -421,7 +421,7 @@ const cases = {
     assert.equal((await call(manager, 'read_mailbox', { ids: [followup.id] })).messages[0].message, '补充：覆盖跨群校验')
     const meta = await call(manager, 'read_channel', { resource: mail.triggerId })
     assert.equal(meta.items[0].threadId, claimed.id)
-    const reply = await call(manager, 'reply_channel', { purpose: 'ack', triggerId: meta.items[0].id, text: '已追加' })
+    const reply = await call(manager, 'send_channel', { purpose: 'ack', triggerId: meta.items[0].id, text: '已追加' })
     const sent = await db.inbox.findById((await references.load()).resolve('i', reply.id))
     assert.equal(sent.triggerId, row.triggerId)
     assert.equal(sent.threadId, row.threadId)
@@ -2069,7 +2069,7 @@ const cases = {
       assert.equal(observed.failed, false, `read_channel must mark the thread as observed: ${observed.text}`)
     }
     const reply = async (agent, purpose, extra = {}) => {
-      const outcome = await call(agent, 'reply_channel', { purpose, triggerId, text: `${purpose} 文本`, ...extra })
+      const outcome = await call(agent, 'send_channel', { purpose, triggerId, text: `${purpose} 文本`, ...extra })
       return { ...outcome, data: outcome.failed ? undefined : JSON.parse(outcome.text) }
     }
 
@@ -2119,7 +2119,7 @@ const cases = {
     assert.equal(stalledAck.data.status, 'stalled')
     assert.equal((await db.inbox.listScoped({ type: 'manager', projectId: p.id })).some(row => row.id === ackRow.id), true, 'a stalled reply must stay visible in the mailbox')
 
-    const botAnswer = await call(orchestrator, 'reply_channel', { purpose: 'answer', triggerId: botTriggerId, text: '回复机器人' })
+    const botAnswer = await call(orchestrator, 'send_channel', { purpose: 'answer', triggerId: botTriggerId, text: '回复机器人' })
     assert.equal(botAnswer.failed, true, 'answer must reference an existing human question')
     const humanAnswer = await reply(orchestrator, 'answer', { text: '这是回答' })
     assert.equal(humanAnswer.failed, false, humanAnswer.text)
@@ -2129,9 +2129,9 @@ const cases = {
     assert.equal(answerRow?.replyPurpose, 'answer')
     assert.equal((await db.inbox.listRecent(100)).filter(row => row.triggerId === triggerId && row.kind === 'ask').length, 0)
 
-    const denied = await call(manager, 'reply_channel', { purpose: 'attention', triggerId, question: '可以继续吗？' })
+    const denied = await call(manager, 'send_channel', { purpose: 'attention', triggerId, question: '可以继续吗？' })
     assert.equal(denied.failed, true, 'manager must not gain attention permission')
-    const panel = await call(orchestrator, 'reply_channel', { purpose: 'attention', question: '面板选择', options: [{ label: '甲' }, { label: '乙' }] })
+    const panel = await call(orchestrator, 'send_channel', { purpose: 'attention', question: '面板选择', options: [{ label: '甲' }, { label: '乙' }] })
     assert.equal(panel.failed, false, panel.text)
     const panelAsk = JSON.parse(panel.text)
     assert.equal(panelAsk.status, 'asked')
@@ -2139,12 +2139,12 @@ const cases = {
     const panelRow = await db.inbox.findById((await references.load()).resolve('i', panelAsk.id))
     assert.equal(panelRow?.kind, 'ask')
     assert.equal(panelRow?.replyPurpose, 'attention')
-    const groupAsk = await call(orchestrator, 'reply_channel', { purpose: 'attention', triggerId, question: '请选择范围', options: [{ label: '只改设置页' }, { label: '全站' }] })
+    const groupAsk = await call(orchestrator, 'send_channel', { purpose: 'attention', triggerId, question: '请选择范围', options: [{ label: '只改设置页' }, { label: '全站' }] })
     assert.equal(groupAsk.failed, false, groupAsk.text)
     const groupData = JSON.parse(groupAsk.text)
     assert.equal(groupData.status, 'asked')
     assert.equal(groupData.delivery, 'queued')
-    const sameAsk = await call(orchestrator, 'reply_channel', { purpose: 'attention', triggerId, question: '请选择范围', options: [{ label: '只改设置页' }, { label: '全站' }] })
+    const sameAsk = await call(orchestrator, 'send_channel', { purpose: 'attention', triggerId, question: '请选择范围', options: [{ label: '只改设置页' }, { label: '全站' }] })
     assert.equal(sameAsk.failed, false, sameAsk.text)
     assert.equal(JSON.parse(sameAsk.text).id, groupData.id)
 
@@ -2153,7 +2153,7 @@ const cases = {
     await db.thread.record({ id: chatThreadId, channelId: 'qq', refId: 'group:reply-purpose', kind: 'chat', title: '确认群', url: `thread/${chatThreadId}`, createdAt: now, updatedAt: now, projectId: p.id, triage: 'claimed', triagedAt: now })
     const chatTriggerId = `${chatThreadId}:batch:m1`
     await db.trigger.ingest({ id: chatTriggerId, channelId: 'qq', threadId: chatThreadId, kind: 'comment', actorName: 'alice', human: 1, mentioned: 0, text: '群内讨论', url: `thread/${chatThreadId}`, at: now, ref: 'passive_batch' })
-    const approval = await call(orchestrator, 'reply_channel', { purpose: 'attention', triggerId: chatTriggerId, question: '确认建单？', approval: { title: '群内建单', projectId: p.id, summary: '旁听提案' } })
+    const approval = await call(orchestrator, 'send_channel', { purpose: 'attention', triggerId: chatTriggerId, question: '确认建单？', approval: { title: '群内建单', projectId: p.id, summary: '旁听提案' } })
     assert.equal(approval.failed, false, approval.text)
     const approvalData = JSON.parse(approval.text)
     assert.equal(approvalData.status, 'asked')
@@ -2960,7 +2960,7 @@ const cases = {
       agent: manager,
     })
     const replied = await runtime.ctx.tools.execute({
-      calls: [{ type: 'tool-call', id: 'call-reply-delegated', name: 'reply_channel', arguments: JSON.stringify({ purpose: 'ack', triggerId: 'github:org/route:10:comment:2', text: '收到，开始按 triage 流程整理仓库 open issues。' }) }],
+      calls: [{ type: 'tool-call', id: 'call-reply-delegated', name: 'send_channel', arguments: JSON.stringify({ purpose: 'ack', triggerId: 'github:org/route:10:comment:2', text: '收到，开始按 triage 流程整理仓库 open issues。' }) }],
       signal: AbortSignal.timeout(15000),
       agent: manager,
     })
@@ -3388,15 +3388,40 @@ const cases = {
     await recordChatRoomMeta('qq', { chatId, scope: 'group', title: '环境群 B' })
     await inbox.notify(orchestrator)
     assert.ok((await envTexts(orchestratorId)).some(text => text.includes('[上下文变更 rev=2]') && text.includes('~ QQ / Group: "环境群 A" → "环境群 B"')))
-    const call = async (name, args) => {
+    const callOn = async (agent, name, args) => {
       const outcome = await runtime.ctx.tools.execute({
         calls: [{ type: 'tool-call', id: `call-${name}-${Math.random()}`, name, arguments: JSON.stringify(args) }],
         signal: AbortSignal.timeout(15000),
-        agent: orchestrator,
+        agent,
       })
       const result = outcome.results[0].result
       return { failed: result.isError, text: result.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n') }
     }
+    const call = async (name, args) => callOn(orchestrator, name, args)
+    const notice = await call('send_channel', { purpose: 'notice', target: handle, text: '单向通知', idempotencyKey: 'notice-1' })
+    assert.equal(notice.failed, false, notice.text)
+    const noticeBody = JSON.parse(notice.text)
+    assert.equal(noticeBody.purpose, 'notice')
+    assert.equal(noticeBody.status, 'queued')
+    assert.equal(noticeBody.role, 'orchestrator')
+    const noticeRows = (await db.inbox.listRecent(100)).filter(row => row.replyPurpose === 'notice' && row.targetId === chatId)
+    assert.equal(noticeRows.length, 1)
+    assert.equal(noticeRows[0].triggerId, null)
+    assert.equal(noticeRows[0].channelId, 'qq')
+    assert.equal(noticeRows[0].targetType, 'group')
+    assert.equal(noticeRows[0].kind, 'notice')
+    const retriedNotice = await call('send_channel', { purpose: 'notice', target: handle, text: '不同正文但同幂等键', idempotencyKey: 'notice-1' })
+    assert.equal(retriedNotice.failed, false, retriedNotice.text)
+    assert.equal(JSON.parse(retriedNotice.text).id, noticeBody.id)
+    assert.equal((await db.inbox.listRecent(100)).filter(row => row.replyPurpose === 'notice' && row.targetId === chatId).length, 1)
+    const secondNotice = await call('send_channel', { purpose: 'notice', target: handle, text: '第二条单向通知' })
+    assert.equal(secondNotice.failed, false, secondNotice.text)
+    assert.notEqual(JSON.parse(secondNotice.text).id, noticeBody.id)
+    assert.equal((await db.inbox.listPendingAsk()).some(row => row.message.includes('单向通知')), false)
+    const managerB = await session.activate(managerBId)
+    const deniedNotice = await callOn(managerB, 'send_channel', { purpose: 'notice', target: handle, text: '越权通知' })
+    assert.equal(deniedNotice.failed, true)
+    assert.match(deniedNotice.text, /scope_denied/)
     const read = await call('read_channel', { resource: handle, view: 'meta' })
     assert.equal(read.failed, false, read.text)
     assert.ok(read.text.includes('环境群 B'), read.text)
@@ -3405,6 +3430,9 @@ const cases = {
     const gone = await call('read_channel', { resource: handle, view: 'meta' })
     assert.equal(gone.failed, true)
     assert.match(gone.text, /target_gone/)
+    const goneSend = await call('send_channel', { purpose: 'notice', target: handle, text: '发往已删除目标' })
+    assert.equal(goneSend.failed, true)
+    assert.match(goneSend.text, /target_gone/)
     const afterGone = await envTexts(orchestratorId)
     assert.ok(afterGone.at(-1)?.includes('[上下文注入 rev=3]'), afterGone.at(-1))
     assert.ok(!afterGone.at(-1)?.includes('环境群 B'))

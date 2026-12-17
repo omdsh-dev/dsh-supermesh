@@ -252,6 +252,39 @@ export class Inbox extends Model<DB, 'inbox'> {
     }
   }
 
+  async enqueueNotice(value: NewMessage & Pick<InboxRow, 'kind'> & {
+    replyPurpose: 'notice'
+    dedupeKey: string
+    channelId: string
+    targetType: 'bot' | 'group'
+    targetId: string
+  }): Promise<InboxRow> {
+    const findExisting = async (trx: Kysely<DB>): Promise<InboxRow | undefined> => {
+      const row = await trx
+        .selectFrom('inbox')
+        .selectAll()
+        .where('dedupeKey', '=', value.dedupeKey)
+        .where('replyPurpose', '=', 'notice')
+        .executeTakeFirst()
+      return row && inboxRow(row)
+    }
+    const insert = async (trx: Kysely<DB>): Promise<InboxRow> => {
+      const existing = await findExisting(trx)
+      if (existing)
+        return existing
+      return new Inbox(trx).enqueue(value)
+    }
+    try {
+      return await (this.db.isTransaction ? insert(this.db) : this.db.transaction().execute(insert))
+    }
+    catch (error) {
+      const existing = await findExisting(this.db)
+      if (existing)
+        return existing
+      throw error
+    }
+  }
+
   async listByTicket(ticketId: string): Promise<InboxRow[]> {
     const rows = await this.db.selectFrom('inbox').selectAll().where('ticketId', '=', ticketId).orderBy('createdAt').orderBy('seq').execute()
     return rows.map(inboxRow)
@@ -342,7 +375,7 @@ export class Inbox extends Model<DB, 'inbox'> {
       if (!row || !model.owns(row, scope) || row.kind !== 'ask' || row.status === 'done')
         throw new Error('只能升级指向当前身份的 pending ask')
       if (scope.type === 'orchestrator')
-        throw new Error('主编排应通过 reply_channel 的 attention 询问人，不能自动升级')
+        throw new Error('主编排应通过 send_channel 的 attention 询问人，不能自动升级')
       const supervisor = scope.type === 'manager' && row.ticketId
         ? await trx.selectFrom('supervisor_ticket').innerJoin('supervisor', 'supervisor.id', 'supervisor_ticket.supervisorId').select('supervisor.id').where('ticketId', '=', row.ticketId).where('supervisor.status', '=', 'active').orderBy('supervisor.createdAt').executeTakeFirst()
         : undefined
@@ -406,7 +439,15 @@ export class Inbox extends Model<DB, 'inbox'> {
   }
 
   async listOutgoing(): Promise<InboxRow[]> {
-    const rows = await this.db.selectFrom('inbox').selectAll().where('type', '=', 'user').where('triggerId', 'is not', null).where('kind', 'in', ['notice', 'ask']).where('status', 'in', ['pending', 'stalled']).orderBy('seq').execute()
+    const rows = await this.db
+      .selectFrom('inbox')
+      .selectAll()
+      .where('type', '=', 'user')
+      .where(eb => eb.or([eb('triggerId', 'is not', null), eb('replyPurpose', '=', 'notice')]))
+      .where('kind', 'in', ['notice', 'ask'])
+      .where('status', 'in', ['pending', 'stalled'])
+      .orderBy('seq')
+      .execute()
     return rows.map(inboxRow)
   }
 

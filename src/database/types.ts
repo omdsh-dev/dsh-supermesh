@@ -55,9 +55,15 @@ export const InboxReplyPurpose = {
     ack: "ack",
     answer: "answer",
     result: "result",
-    attention: "attention"
+    attention: "attention",
+    notice: "notice"
 } as const;
 export type InboxReplyPurpose = (typeof InboxReplyPurpose)[keyof typeof InboxReplyPurpose];
+export const InboxReplyTarget = {
+    bot: "bot",
+    group: "group"
+} as const;
+export type InboxReplyTarget = (typeof InboxReplyTarget)[keyof typeof InboxReplyTarget];
 export const SupervisorStatus = {
     active: "active",
     closed: "closed"
@@ -233,6 +239,12 @@ export type Inbox = {
      * 首次发送与重试共用的幂等键，按回复目的隔离。
      */
     dedupeKey: string | null;
+    /**
+     * 单向发送目标；不伪造 triggerId。
+     */
+    channelId: string | null;
+    targetType: InboxReplyTarget | null;
+    targetId: string | null;
     /**
      * 一行摘要，列表展示用
      */

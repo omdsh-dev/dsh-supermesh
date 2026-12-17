@@ -118,6 +118,7 @@ export interface ChatOutboundRequest {
   replyToMessageId?: string
   rootId?: string
   approval?: ChatApprovalSummary
+  target?: { type: 'bot' | 'group', id: string }
 }
 
 export interface ChatOutboundResult {

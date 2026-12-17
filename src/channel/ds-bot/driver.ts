@@ -927,9 +927,46 @@ export const dsBotDriver: ChatDriver = {
       throw new ChannelError('not_logged_in')
     const { rt } = host
     const bot = availableBot(rt, appId)
+    if (request.target?.type === 'bot') {
+      if (!bot)
+        throw new ChannelError('gone')
+      const targetBot = rt.botOf(request.target.id)
+      if (!targetBot || targetBot.private || targetBot.privacy || typeof rt.deliver !== 'function')
+        throw new ChannelError('gone')
+      const key = `supermesh:notice:${request.inboxId}`
+      const delivered = await rt.deliver({
+        fromId: appId,
+        toId: targetBot.id,
+        role: 'note',
+        text: request.text,
+        wake: false,
+        recordExchange: false,
+        idempotencyKey: key,
+      })
+      if (delivered === false || (delivered && typeof delivered === 'object' && 'delivered' in delivered && delivered.delivered === false))
+        throw new ChannelError('transport_unknown')
+      return { remoteId: `post:${key}` }
+    }
     const target = parseDsBotChatId(request.chatId)
     if (!bot || !target || target.botId !== appId || target.scope !== request.scope)
       throw new ChannelError('gone')
+    if (request.target?.type === 'group') {
+      if (target.scope !== 'group')
+        throw new ChannelError('gone')
+      const targetRoom = localRoom(rt, target.roomId, appId)
+      if (!targetRoom)
+        throw new ChannelError('gone')
+      const book = `group-${targetRoom.id}`
+      const before = targetRoom.seq
+      const delivery = rt.postToRoom(targetRoom, bot, request.text, { quiet: true, progress: true })
+      const appended = targetRoom.seq === before + 1 ? rt.ledger.record(book, before + 1) : undefined
+      const posted = await delivery
+      if (posted?.seq !== undefined)
+        return { remoteId: `${request.chatId}:${posted.seq}` }
+      if (appended?.botId === appId && appended.text === request.text && rt.ledger.isPersisted(book, appended))
+        return { remoteId: `${request.chatId}:${before + 1}` }
+      throw new ChannelError('transport_unknown')
+    }
     const link = binding
     const room = target.scope === 'group' ? memberRoom(rt, target.roomId, appId) : undefined
     const sessionId = target.scope === 'group' ? room?.sessions?.[appId] : rt.chatOf(appId)

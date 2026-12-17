@@ -1,4 +1,4 @@
-import { $ as record, A as triggerRouting, B as roleModel, C as chatEnvironment, D as registerMissingThreads, E as latestTriggerStrength, F as registerDsBot, G as DSH_PLUGIN_HOME, H as defineService, I as parseDsBotChatId, J as digest, K as array, L as addressedToBot, M as chat, N as meshRoomContext, O as resolveChatTriggerAuthority, P as readDsBotGroupHistory, Q as number, R as ticketAllowed, S as shortKind, T as isConfiguredAdministrator, U as singlet, V as setting, W as db, X as identity, Y as escapeRegex, Z as now, _ as shell, a as normalizeAndValidateTicketApproval, at as extractChatScopeAndId, b as inbox, c as bindThreads, d as worker$1, et as text, f as archive, g as devops, h as worktree, i as hasTicketApprovalGrant, it as listChatChannelIds, j as channel, k as courier, l as closeThread, m as project, n as questionParameters, nt as ChannelError, o as registerTicketApproval, ot as isGroupListened, p as server, q as cursorAt, r as consumeTicketApprovalGrant, rt as isChatChannelId, s as resolveEffectiveTicketPolicy, st as resolveGroupPolicy, t as enqueueQuestion, tt as timestamp, u as recordThread, v as channelProxyEnvironment, w as readChatArchive, x as references, y as session, z as ticketAuthorizationRequired } from "./adapter-CZoArQvW.js";
+import { $ as record, A as triggerRouting, B as roleModel, C as chatEnvironment, D as registerMissingThreads, E as latestTriggerStrength, F as registerDsBot, G as DSH_PLUGIN_HOME, H as defineService, I as parseDsBotChatId, J as digest, K as array, L as addressedToBot, M as chat, N as meshRoomContext, O as resolveChatTriggerAuthority, P as readDsBotGroupHistory, Q as number, R as ticketAllowed, S as shortKind, T as isConfiguredAdministrator, U as singlet, V as setting, W as db, X as identity, Y as escapeRegex, Z as now, _ as shell, a as normalizeAndValidateTicketApproval, at as extractChatScopeAndId, b as inbox, c as bindThreads, d as worker$1, et as text, f as archive, g as devops, h as worktree, i as hasTicketApprovalGrant, it as listChatChannelIds, j as channel, k as courier, l as closeThread, m as project, n as questionParameters, nt as ChannelError, o as registerTicketApproval, ot as isGroupListened, p as server, q as cursorAt, r as consumeTicketApprovalGrant, rt as isChatChannelId, s as resolveEffectiveTicketPolicy, st as resolveGroupPolicy, t as enqueueQuestion, tt as timestamp, u as recordThread, v as channelProxyEnvironment, w as readChatArchive, x as references, y as session, z as ticketAuthorizationRequired } from "./adapter-DbaKawlW.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -2419,7 +2419,7 @@ async function attentionReply(args, identity, refs) {
 	if (trigger && (!thread || thread.kind === "ci" || thread.kind !== "chat" && !thread.url)) throw new Error("该触发没有可回复地址");
 	if (request && trigger && thread?.kind === "chat" && isChatChannelId(thread.channelId) && Boolean(trigger.mentioned)) {
 		const authority = await resolveChatTriggerAuthority(trigger, thread);
-		if (authority && !authority.canDispatch) throw new Error(`触发 ${refs.short("tr", trigger.id)} 的发送者不是管理员，不得发起建单审批卡片：请直接用 reply_channel 的 answer 或 ack 自然婉拒，提示由管理员亲自 @ 发起任务。`);
+		if (authority && !authority.canDispatch) throw new Error(`触发 ${refs.short("tr", trigger.id)} 的发送者不是管理员，不得发起建单审批卡片：请直接用 send_channel 的 answer 或 ack 自然婉拒，提示由管理员亲自 @ 发起任务。`);
 	}
 	const approval = request ? await normalizeAndValidateTicketApproval({
 		approval: request,
@@ -2454,9 +2454,51 @@ async function attentionReply(args, identity, refs) {
 	}
 	return replyResponse(refs, row, "attention", row.triggerId ? "queued" : "panel");
 }
-const reply_channel = defineTool({
-	name: "reply_channel",
-	description: "统一对外回复入口：按 purpose 区分确认（ack）、回答已有问题（answer）、最终结果（result）和向人提问（attention）。ack/answer/result 主编排与项目编排可用；attention 仅主编排可用，承接选项、结构化问题、建单审批和面板提问。排队成功不等于送达，同目的重复返回已有消息 id、角色和状态。",
+async function noticeReply(args, identity, exec, refs) {
+	const targetHandle = args.target?.trim();
+	if (!targetHandle) throw new Error("notice 必须提供环境注入的 target 句柄");
+	if (!args.text?.trim()) throw new Error("notice 必须提供 text");
+	const resolved = await chatEnvironment.readTarget(identity, targetHandle);
+	if (resolved.status === "gone") {
+		if (exec.agent) await chatEnvironment.targetGone(exec.agent, identity);
+		throw new Error("target_gone: 目标已删除或已移出群");
+	}
+	if (resolved.status === "denied") throw new Error("scope_denied: 当前角色无权向该目标发送");
+	if (resolved.status !== "ok") throw new Error("target_gone: 目标已删除或已移出群");
+	const target = resolved.target;
+	if (!isChatChannelId(target.channelId)) throw new Error("notice 只能发往聊天渠道目标");
+	const idempotency = args.idempotencyKey?.trim();
+	const dedupeKey = replyKey(JSON.stringify([
+		target.channelId,
+		target.targetType,
+		target.targetId,
+		idempotency ?? null,
+		idempotency ? null : args.text
+	]), "notice");
+	const row = await db.inbox.enqueueNotice({
+		id: dedupeKey,
+		type: "user",
+		origin: identity.role,
+		kind: "notice",
+		replyPurpose: "notice",
+		dedupeKey,
+		channelId: target.channelId,
+		targetType: target.targetType,
+		targetId: target.targetId,
+		projectId: identity.projectId ?? null,
+		supervisorId: identity.supervisorId ?? null,
+		workerId: null,
+		triggerId: null,
+		threadId: null,
+		ticketId: null,
+		message: args.text
+	});
+	if (row.status === "pending") chat.getChannel(target.channelId)?.publish(row.id).catch(() => void 0);
+	return replyResponse(refs, row, "notice");
+}
+const send_channel = defineTool({
+	name: "send_channel",
+	description: "统一对外发送入口：按 purpose 区分确认（ack）、回答已有问题（answer）、最终结果（result）、向人提问（attention）和单向通知（notice）。ack/answer/result 使用已有 triggerId；attention 仅主编排可用，triggerId 可省略为面板提问；notice 使用环境注入的 target 句柄单向送达，不建立 ask、不等待回答。主编排与项目编排可用，权限按分支与目标可见性校验。queued 不等于已送达，重复调用返回已有消息 id、角色和状态。",
 	parameters: {
 		purpose: {
 			type: "string",
@@ -2464,18 +2506,27 @@ const reply_channel = defineTool({
 				"ack",
 				"answer",
 				"result",
-				"attention"
+				"attention",
+				"notice"
 			],
 			required: true,
-			description: "ack 确认收到（同一触发最多一条，不占 result 位）；answer 回答已有的人类问题（必须对应原问题或原触发，不能创建 ask）；result 最终结果（工单就绪或结束、或最新报告 ready/dropped 才能发送）；attention 向人发起问题或请求决定（仅主编排，用 question/options/approval，triggerId 可省略为面板提问）。"
+			description: "ack 确认收到（同一触发最多一条，不占 result 位）；answer 回答已有的人类问题（必须对应原问题或原触发，不能创建 ask）；result 最终结果（工单就绪或结束、或最新报告 ready/dropped 才能发送）；attention 向人发起问题或请求决定（仅主编排，用 question/options/approval，triggerId 可省略为面板提问）；notice 单向通知（用 target 句柄，不要求 triggerId，不等待回答）。"
 		},
 		triggerId: {
 			type: "string",
-			description: "目标触发的 tr:… 或完整 ID；回复发到该触发所在的渠道地址。attention 可省略，省略时只留在面板里。"
+			description: "目标触发的 tr:… 或完整 ID；ack、answer、result 必填，attention 可省略（只留在面板里），notice 不使用。"
+		},
+		target: {
+			type: "string",
+			description: "notice 必填：环境注入里的稳定 target 句柄；显示名不能代替句柄，不按名称猜目标。"
+		},
+		idempotencyKey: {
+			type: "string",
+			description: "notice 可选：调用方幂等键；与 target、purpose 一起去重，重试沿用同一键。"
 		},
 		text: {
 			type: "string",
-			description: "回复正文，像人话；purpose 为 ack、answer、result 时必填。渠道的上限由对应 skill 说明。"
+			description: "正文，像人话；purpose 为 ack、answer、result、notice 时必填。渠道的上限由对应 skill 说明。"
 		},
 		question: {
 			type: "string",
@@ -2509,7 +2560,7 @@ const reply_channel = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "统一回复结果：id、purpose、role 与状态（queued 已入队、asked 待回答、done 已送达、stalled 投递失败）。"
+			description: "统一发送结果：id、purpose、role 与状态（queued 已入队、asked 待回答、done 已送达、stalled 投递失败）。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -2523,6 +2574,7 @@ const reply_channel = defineTool({
 		const refs = await references.load(identity);
 		const purpose = args.purpose;
 		if (purpose === "attention") return attentionReply(args, identity, refs);
+		if (purpose === "notice") return noticeReply(args, identity, exec, refs);
 		if (!args.triggerId?.trim()) throw new Error(`${purpose} 必须提供 triggerId`);
 		if (!args.text?.trim()) throw new Error(`${purpose} 必须提供 text`);
 		const trigger = await db.trigger.findById(refs.resolve("tr", args.triggerId.trim()));
@@ -2541,7 +2593,7 @@ const reply_channel = defineTool({
 			mentioned: Boolean(trigger.mentioned),
 			subscribed
 		})) {
-			if (thread.kind === "chat") throw new Error("这条群聊消息没有 @ bot，也没有对应建单订阅，不能直接对外发言：若需人工确认建单请调用 reply_channel 的 purpose: \"attention\"（附 triggerId 与 approval），无需跟进则保持静默并结束邮件");
+			if (thread.kind === "chat") throw new Error("这条群聊消息没有 @ bot，也没有对应建单订阅，不能直接对外发言：若需人工确认建单请调用 send_channel 的 purpose: \"attention\"（附 triggerId 与 approval），无需跟进则保持静默并结束邮件");
 			throw new Error("这条消息没有 @ bot，也不是已订阅话题上的跟进：只做分诊记录，不对外发言");
 		}
 		const row = await db.inbox.enqueueReply({
@@ -3379,7 +3431,7 @@ const manager = definePreset({
 	order: 5,
 	tools: [
 		read_channel,
-		reply_channel,
+		send_channel,
 		read_mailbox,
 		inbox_list,
 		inbox_kill,
@@ -4454,7 +4506,7 @@ const delegate_manager = defineTool({
 		},
 		triggerId: {
 			type: "string",
-			description: "引起本次路由的触发 id，便于项目编排读取原触发并在需要时通过 reply_channel 回复。"
+			description: "引起本次路由的触发 id，便于项目编排读取原触发并在需要时通过 send_channel 回复。"
 		}
 	},
 	output: {
@@ -4533,7 +4585,7 @@ const delegate_manager = defineTool({
 // src/ai/orchestrator/tools/ticket.ts
 const create_ticket$1 = defineTool({
 	name: "create_ticket",
-	description: "开一张票。任务一旦存在，projectId 就必须确定。同一话题可以有多张票；订阅消息仍由相关活票判断归属，只有它们都交回或确认无人占有后才由你重评建票。没 @ bot 的触发只是 inferred 候选，inferred 模式不是 auto 时会被拒绝，除非由管理员在会话里明确要求开工并传入经数据校验的 authorizedBy；inferred 为 auto 时，未入库但形式合法的来源话题会先登记再建票；聊天群聊被动触发（require_approval）须先经 reply_channel 的 purpose: \"attention\" 与 approval 获批；strength 为 self（你自己开的 issue）不是 inferred，不受这条限制。",
+	description: "开一张票。任务一旦存在，projectId 就必须确定。同一话题可以有多张票；订阅消息仍由相关活票判断归属，只有它们都交回或确认无人占有后才由你重评建票。没 @ bot 的触发只是 inferred 候选，inferred 模式不是 auto 时会被拒绝，除非由管理员在会话里明确要求开工并传入经数据校验的 authorizedBy；inferred 为 auto 时，未入库但形式合法的来源话题会先登记再建票；聊天群聊被动触发（require_approval）须先经 send_channel 的 purpose: \"attention\" 与 approval 获批；strength 为 self（你自己开的 issue）不是 inferred，不受这条限制。",
 	parameters: {
 		title: {
 			type: "string",
@@ -4604,7 +4656,7 @@ const create_ticket$1 = defineTool({
 							triggerId: admission.triggerId,
 							threadId: thread.id,
 							threadIds
-						})) throw new Error(`触发 ${source} 来自群聊被动监听（inferred），当前建单策略为 require_approval，未经人工确认不能直接建票。请先调用 reply_channel（purpose: "attention"，带上 triggerId: "${source}" 与 approval: { title, projectId, summary }）发起建单确认，待收到批准回复后再调用 create_ticket。`);
+						})) throw new Error(`触发 ${source} 来自群聊被动监听（inferred），当前建单策略为 require_approval，未经人工确认不能直接建票。请先调用 send_channel（purpose: "attention"，带上 triggerId: "${source}" 与 approval: { title, projectId, summary }）发起建单确认，待收到批准回复后再调用 create_ticket。`);
 					}
 				}
 				approvalChannel = thread.channelId;
@@ -4687,7 +4739,7 @@ const orchestrator = definePreset({
 	order: 4,
 	tools: [
 		read_channel,
-		reply_channel,
+		send_channel,
 		answer,
 		read_mailbox,
 		inbox_list,
@@ -6167,11 +6219,12 @@ async function apply(ctx) {
 	await ctx.effect(() => skill.install(ctx), "supermesh:skills");
 	for (const agent of existing) {
 		const identity = await session.resolve(agent.id);
-		if (identity && ctx.agents.get(agent.id) === agent) {
-			await attachAgentSkills(ctx, agent, identity.role);
-			await chatEnvironment.attach(agent, identity);
-		}
+		if (identity && ctx.agents.get(agent.id) === agent) await attachAgentSkills(ctx, agent, identity.role);
 	}
 	await ctx.effect(() => runtime.start(), "supermesh:runtime");
+	for (const agent of existing) {
+		const identity = await session.resolve(agent.id);
+		if (identity && ctx.agents.get(agent.id) === agent) await chatEnvironment.attach(agent, identity);
+	}
 }
 export { apply, inject };
