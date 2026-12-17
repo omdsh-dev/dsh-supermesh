@@ -83256,6 +83256,7 @@ function Panel({ sessionId }) {
 					const state = failed ? retrying ? "retrying" : "failed" : message.deliveryState === "sending" ? "sending" : message.readAt ? "read" : "pending";
 					const label = t(state === "retrying" ? "mailboxDeliveryRetrying" : state === "failed" ? "mailboxDeliveryFailed" : state === "sending" ? "mailboxDeliverySending" : state === "read" ? "mailboxReadPending" : "mailboxPendingStatus");
 					const tone = state === "failed" ? "text-(--dsw-alias-state-error-primary)" : state === "retrying" || state === "read" ? "text-(--dsw-alias-state-warn-primary)" : "text-(--dsw-alias-state-business-primary)";
+					const showDeliveryState = !message.followup || state === "failed" || state === "retrying" || state === "sending";
 					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
 						className: "flex flex-col gap-0.5 min-w-0 text-[13px] leading-5 text-(--dsw-alias-label-secondary)",
 						children: [
@@ -83264,8 +83265,10 @@ function Panel({ sessionId }) {
 								children: [
 									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 										className: "grid shrink-0 place-items-center size-4",
-										role: "img",
-										"aria-label": label,
+										...showDeliveryState ? {
+											role: "img",
+											"aria-label": label
+										} : { "aria-hidden": true },
 										children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 											"aria-hidden": "true",
 											className: `relative inline-block flex-none size-2.5 ${tone} after:content-[''] after:absolute after:inset-[20%] after:rounded-full after:[corner-shape:round] after:bg-current`
@@ -83277,7 +83280,7 @@ function Panel({ sessionId }) {
 										children: message.title ?? message.message
 									}),
 									message.followup && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(FollowupStateBadge, { followup: message.followup }),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									showDeliveryState && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 										className: `shrink-0 text-[11px] leading-4 ${tone}`,
 										children: label
 									})
