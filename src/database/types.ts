@@ -500,9 +500,6 @@ export type Worker = {
     id: string;
     ticketId: string;
     status: WorkerStatus;
-    /**
-     * 调度优先级：human 是人工请求/人工续做，可用保留槽位并优先派工；background 是后台、CI 与自动续跑。
-     */
     priority: Generated<WorkerPriority>;
     createdAt: string;
     /**

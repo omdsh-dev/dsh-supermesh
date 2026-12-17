@@ -212,11 +212,6 @@ stateDiagram-v2
 **派工只由 `create_worker` 发起。** 从没派过工、也没有未完成 `depends` 的 `queued` 票，插件只往项目编排的收件箱
 投一条「可以派工」的通知（同一张票只投一次），不建会话、不建工作树；分支名由编排给，工作树由插件保证。
 
-**人工请求优先。** 人的新消息、新任务与人工续做使用 `human` 优先级，可占用设置里 `humanReservedSlots` 提供的额外槽位，
-优先于后台任务、CI 与自动续跑派工；后台运行数仍受 `maxWorkers` 限制，总占用不超过 `maxWorkers + humanReservedSlots`。
-人工任务需要槽位而总占用已满时，后台 Worker 先中止当前回合并让出槽位、退回 `queued`，保留会话与工作树在后续恢复；
-排队中的 Worker 会在工单上显示等待可用槽位、当前占用与排队位置。优先级随 `Worker.priority` 落库，重启后按同一顺序恢复。
-
 ### 汇报状态
 
 `reportState` 是结构化通道，和会话正文（`view` 读的）是两回事。
