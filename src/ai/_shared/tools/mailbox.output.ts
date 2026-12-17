@@ -27,7 +27,11 @@ interface MailMessage {
   kind: string
   origin?: string
   status?: string
+  doneAt?: string | null
+  deliveryState?: string
   deliveryError?: string | null
+  nextRetryAt?: string | null
+  closedReason?: string | null
   title?: string | null
   message?: string
   projectId?: string | null
@@ -68,6 +72,20 @@ function summaryOf(message: MailMessage): string {
     ? `${title}: ${body}`
     : body
   return excerpt(summary, SUMMARY_LIMIT)
+}
+
+function messageStatus(message: MailMessage): string | null {
+  if (message.status === 'stalled') {
+    if (message.doneAt)
+      return 'done'
+    return message.deliveryError ? `stalled:${message.deliveryError}` : 'stalled'
+  }
+  if (message.status === 'pending' && message.deliveryState === 'failed') {
+    if (!message.nextRetryAt)
+      return message.deliveryError ? `stalled:${message.deliveryError}` : 'stalled'
+    return message.deliveryError ? `retrying:${message.deliveryError}` : 'retrying'
+  }
+  return message.status ?? null
 }
 
 function groupKey(message: MailMessage): string {
@@ -122,13 +140,18 @@ function renderSelected(message: MailMessage): string {
         message.thread.repository ? `repository=${message.thread.repository}` : undefined,
       )
     : undefined
-  const failure = message.deliveryError ? `deliveryError=${message.deliveryError}` : undefined
+  const delivery = line(
+    message.deliveryState ? `deliveryState=${message.deliveryState}` : undefined,
+    message.deliveryError ? `deliveryError=${message.deliveryError}` : undefined,
+    message.nextRetryAt ? `nextRetryAt=${message.nextRetryAt}` : undefined,
+    message.closedReason ? `closedReason=${message.closedReason}` : undefined,
+  )
   return [
     header,
     authority,
     refs,
     threadLine,
-    failure,
+    delivery || undefined,
     'message:',
     message.message ?? '',
   ].filter((part): part is string => part !== undefined).join('\n')
@@ -182,9 +205,7 @@ export function formatMailbox(refs: ShortIds, mailbox: MailboxView, options: { s
           const summary = summaryOf(message)
           if (summary.endsWith('…'))
             truncated.push(message.id)
-          const status = message.status === 'stalled' && message.deliveryError
-            ? `stalled:${message.deliveryError}`
-            : message.status ?? null
+          const status = messageStatus(message)
           return {
             id: message.id,
             ...(channelKinds ? { kind: message.kind } : {}),
@@ -207,9 +228,7 @@ export function formatMailbox(refs: ShortIds, mailbox: MailboxView, options: { s
           const summary = summaryOf(message)
           if (summary.endsWith('…'))
             truncated.push(message.id)
-          const status = message.status === 'stalled' && message.deliveryError
-            ? `stalled:${message.deliveryError}`
-            : message.status ?? null
+          const status = messageStatus(message)
           return {
             id: message.id,
             kind: message.kind,

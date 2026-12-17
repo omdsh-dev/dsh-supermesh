@@ -994,14 +994,16 @@ const cases = {
   },
   async channelIsolation() {
     const p = await project('channel-project')
-    await enqueue('stalled-channel', 'manager', { projectId: p.id }, { origin: 'channel', status: 'stalled' })
+    await enqueue('stalled-channel', 'manager', { projectId: p.id }, { origin: 'channel' })
+    await db.inbox.markStalled('stalled-channel', 'transport_unknown')
     await enqueue('internal-after-channel', 'manager', { projectId: p.id })
     await inbox.deliver()
     const id = (await db.project.findById(p.id)).orchestratorSessionId
     assert.equal(typeof id, 'string')
     // 渠道邮件和内部邮件走同一条通知：一条紧凑提示覆盖两条待处理邮件。
     await expectWake(id, 2)
-    assert.equal((await db.inbox.findById('stalled-channel')).status, 'stalled')
+    assert.equal((await db.inbox.findById('stalled-channel')).status, 'pending')
+    assert.equal((await db.inbox.findById('stalled-channel')).deliveryState, 'failed')
     assert.equal((await db.inbox.findById('internal-after-channel')).deliveryAttempts, 0)
   },
   async roleMarker() {
@@ -2184,7 +2186,9 @@ const cases = {
     }
     const result = await courier.publish(port, row.id)
     assert.equal(result.ok, false)
-    assert.equal((await db.inbox.findById(row.id)).status, 'stalled', 'a reply that cannot be delivered must end up stalled')
+    assert.equal((await db.inbox.findById(row.id)).status, 'pending')
+    assert.equal((await db.inbox.findById(row.id)).deliveryState, 'failed', 'a reply that cannot be delivered must end up in delivery failure')
+    assert.equal((await db.inbox.findById(row.id)).deliveryError, 'forbidden')
     const notice = await db.inbox.findById(`supermesh:reply-failed:${row.id}`)
     assert.equal(notice?.type, 'manager', 'a reply that never reaches the channel must tell the manager')
     assert.equal(notice?.projectId, p.id)
@@ -2234,15 +2238,17 @@ const cases = {
     assert.equal(delivered.ok, true, 'a permanently stalled earlier reply must not block later replies')
     assert.equal(posted.length, 1)
     assert.equal((await db.inbox.findById(later.id)).status, 'done')
+    assert.equal((await db.inbox.findById(later.id)).deliveryState, 'sent')
 
     const inFlight = await reply('reply:queue:inflight', '在途回复：发送结果未知')
-    await db.inbox.recordDeliveryFailure(inFlight.id, 'publishing', now)
+    await db.inbox.markSending(inFlight.id)
     const behind = await reply('reply:queue:behind', '排在在途回复后面的回复')
     const blocked = await courier.publish(port, behind.id)
     assert.equal(blocked.ok, false)
     assert.equal(blocked.reason, 'earlier_delivery_pending')
     assert.equal(posted.length, 1, 'a reply held behind an in-flight one must not be posted out of order')
-    assert.equal((await db.inbox.findById(behind.id)).status, 'stalled', 'a reply held behind an in-flight one must not stay silently pending')
+    assert.equal((await db.inbox.findById(behind.id)).status, 'pending')
+    assert.equal((await db.inbox.findById(behind.id)).deliveryState, 'failed', 'a reply held behind an in-flight one must not stay silently pending')
     const notice = await db.inbox.findById(`supermesh:reply-failed:${behind.id}`)
     assert.equal(notice?.type, 'manager', 'a reply held behind an in-flight one must tell the manager')
     assert.match(notice.message, /排在在途回复后面的回复/)

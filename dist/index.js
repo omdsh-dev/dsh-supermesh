@@ -1,4 +1,4 @@
-import { $ as number, A as ticketTarget, B as ticketAuthorizationRequired, C as chatEnvironment, D as registerMissingThreads, E as latestTriggerStrength, F as readDsBotGroupHistory, G as db, H as setting, I as registerDsBot, J as cursorAt, K as DSH_PLUGIN_HOME, L as parseDsBotChatId, M as channel, N as chat, O as resolveChatTriggerAuthority, P as meshRoomContext, Q as now, R as addressedToBot, S as shortKind, T as isConfiguredAdministrator, U as defineService, V as roleModel, W as singlet, X as escapeRegex, Y as digest, Z as identity, _ as shell, a as normalizeAndValidateTicketApproval, at as listChatChannelIds, b as inbox, c as bindThreads, ct as resolveGroupPolicy, d as worker$1, et as record, f as archive, g as devops, h as worktree, i as hasTicketApprovalGrant, it as isChatChannelId, j as triggerRouting, k as courier, l as closeThread, m as project, n as questionParameters, nt as timestamp, o as registerTicketApproval, ot as extractChatScopeAndId, p as server, q as array, r as consumeTicketApprovalGrant, rt as ChannelError, s as resolveEffectiveTicketPolicy, st as isGroupListened, t as enqueueQuestion, tt as text, u as recordThread, v as channelProxyEnvironment, w as readChatArchive, x as references, y as session, z as ticketAllowed } from "./adapter-Bf88VSrv.js";
+import { $ as now, A as ticketTarget, B as ticketAuthorizationRequired, C as chatEnvironment, D as registerMissingThreads, E as latestTriggerStrength, F as readDsBotGroupHistory, G as db, H as setting, I as registerDsBot, J as array, K as isOpenAsk, L as parseDsBotChatId, M as channel, N as chat, O as resolveChatTriggerAuthority, P as meshRoomContext, Q as identity, R as addressedToBot, S as shortKind, T as isConfiguredAdministrator, U as defineService, V as roleModel, W as singlet, X as digest, Y as cursorAt, Z as escapeRegex, _ as shell, a as normalizeAndValidateTicketApproval, at as isChatChannelId, b as inbox, c as bindThreads, ct as isGroupListened, d as worker$1, et as number, f as archive, g as devops, h as worktree, i as hasTicketApprovalGrant, it as ChannelError, j as triggerRouting, k as courier, l as closeThread, lt as resolveGroupPolicy, m as project, n as questionParameters, nt as text, o as registerTicketApproval, ot as listChatChannelIds, p as server, q as DSH_PLUGIN_HOME, r as consumeTicketApprovalGrant, rt as timestamp, s as resolveEffectiveTicketPolicy, st as extractChatScopeAndId, t as enqueueQuestion, tt as record, u as recordThread, v as channelProxyEnvironment, w as readChatArchive, x as references, y as session, z as ticketAllowed } from "./adapter-B-jRVgrq.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -2365,13 +2365,14 @@ const read_channel = defineTool({
 	}
 });
 function replyResponse(refs, row, purpose, delivery) {
-	const status = row.status === "done" ? "done" : row.status === "stalled" ? "stalled" : row.kind === "ask" ? "asked" : "queued";
+	const failed = row.deliveryState === "failed" && row.nextRetryAt === null;
+	const status = row.status === "cancelled" ? "cancelled" : row.status === "done" ? "done" : failed ? "stalled" : row.kind === "ask" ? "asked" : "queued";
 	return shortJson(refs, {
 		id: row.id,
 		purpose: row.replyPurpose ?? purpose,
 		role: row.origin,
 		status,
-		...row.status === "stalled" && row.deliveryError ? { error: row.deliveryError } : {},
+		...failed && row.deliveryError ? { error: row.deliveryError } : {},
 		...delivery ? { delivery } : {}
 	}, "i");
 }
@@ -2474,7 +2475,7 @@ const send_channel = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "统一发送结果：id、purpose、role 与状态（queued 已入队、done 已送达、stalled 投递失败）。"
+			description: "统一发送结果：id、purpose、role 与状态（queued 已入队、done 已送达、stalled 投递失败、cancelled 已关闭）。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -2536,7 +2537,7 @@ async function mailRefs(sessionId) {
 }
 const inbox_list = defineTool({
 	name: "inbox_list",
-	description: "读取当前角色未处理邮件和原渠道任务，包含 pending 和 stalled。读取标为已读但不会完成。",
+	description: "读取当前角色未处理邮件和原渠道任务。读取只标已读，不会完成邮件。",
 	parameters: { detail: {
 		type: "boolean",
 		description: "true 返回邮件详情；默认返回摘要。"
@@ -2979,14 +2980,13 @@ const stop_ticket = defineTool({
 		if (!trigger || trigger.human !== 1) throw new Error("停止工单必须绑定 human=true 的触发");
 		if (!(await db.ticketThread.listByTicket(ticket.id)).some((row) => row.threadId === trigger.threadId)) throw new Error("停止触发不属于当前工单来源");
 		const now = (/* @__PURE__ */ new Date()).toISOString();
-		await db.ticket.finish(ticket.id, "cancelled", now, now);
+		await db.ticket.finish(ticket.id, "cancelled", now, now, args.reason ?? "人类要求停止");
 		for (const worker of await db.worker.listByTicket(ticket.id)) {
 			if (worker.status === "ended") continue;
 			if (worker.status === "running") await session.cancel(worker.id).catch(() => void 0);
 			await db.worker.end(worker.id, "stopped", (/* @__PURE__ */ new Date()).toISOString());
 		}
 		await worker$1.archiveSessions(ticket.id);
-		await db.inbox.returnPendingTicket(ticket.id, args.reason ?? "人类要求停止", now);
 		for (const link of await db.supervisorTicket.listByTicket(ticket.id)) await db.inbox.enqueue({
 			type: "supervisor",
 			supervisorId: link.supervisorId,
@@ -3130,7 +3130,7 @@ const send = defineTool({
 		const ticket = await db.ticket.findById(worker.ticketId);
 		if (!ticket || ticket.projectId !== identity.projectId) throw new Error("Worker 不属于当前项目");
 		if (args.mode === "reply") {
-			const asks = (await db.inbox.listByTicket(ticket.id)).filter((row) => row.workerId === worker.id && row.kind === "ask" && row.status === "pending");
+			const asks = (await db.inbox.listByTicket(ticket.id)).filter((row) => row.workerId === worker.id && isOpenAsk(row));
 			if (asks.length !== 1 || !db.inbox.owns(asks[0], {
 				type: "manager",
 				projectId: identity.projectId
@@ -4821,7 +4821,7 @@ const list_ticket = defineTool({
 			if (!ticket) throw new Error("关联工单不存在");
 			return {
 				...ticket,
-				attention: (await db.inbox.listByTicket(ticket.id)).some((row) => row.kind === "ask" && row.status === "pending")
+				attention: (await db.inbox.listByTicket(ticket.id)).some(isOpenAsk)
 			};
 		}));
 		return shortJson(await references.load(identity), tickets);

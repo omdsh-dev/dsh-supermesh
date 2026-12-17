@@ -36,6 +36,7 @@ model Inbox {
 
   origin InboxOrigin
   status InboxStatus @default(pending)
+  deliveryState InboxDeliveryState @default(none)
   kind   InboxKind
 
   /// 对外回复的目的。历史 notice 留空，不靠正文猜测；新对外回复必填。
@@ -60,6 +61,9 @@ model Inbox {
   /// 被标记为已处理的时间
   doneAt String?
 
+  closedAt String?
+  closedReason String?
+
   // ── 投递与已读 ──────────────────────────────────────────────────────────
 
   /// 投递尝试次数。成功一次就清零
@@ -68,9 +72,9 @@ model Inbox {
   /// 最近一次投递失败的原因；成功后清空
   deliveryError String?
 
-  /// 下次重试的时刻。退避 2s → 4s → … → 60s 封顶；
-  /// 连续失败 3 次转 stalled
   nextRetryAt String?
+
+  deliveredAt String?
 
   /// 会话把它取进上下文的时刻。
   /// 判定：取进某一步、且之后报了 report 或结束回合，才算数。
@@ -127,7 +131,7 @@ model Inbox {
   /// 按顺序投递：取同一票最早的未完成
   @@index([ticketId, seq])
   /// 扫待重试的投递
-  @@index([status, nextRetryAt])
+  @@index([deliveryState, nextRetryAt])
   /// 按触发和目的查已有回复，不允许跨目的占位
   @@index([triggerId, replyPurpose, status])
   /// 按目标和目的查单向发送与待投递状态
@@ -162,15 +166,19 @@ enum InboxOrigin {
   system
 }
 
-/// 消息的状态。
 enum InboxStatus {
-  /// 未读 / 未答。**只有它进「你有 N 条未处理」那个计数**
   pending
-  /// 已处理（被 inbox_kill 掉，或问题已回答）
   done
-  /// 投递卡住：连续重试失败，需要人看。
-  /// 不是「没轮到」，是「送不到」—— 所以不算未读，单独显示
-  stalled
+  cancelled
+}
+
+enum InboxDeliveryState {
+  none
+  queued
+  sending
+  sent
+  failed
+  cancelled
 }
 
 /// 消息的类型，只用来给列表加角标；代理真正读的是 message。

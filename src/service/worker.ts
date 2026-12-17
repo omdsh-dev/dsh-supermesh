@@ -9,6 +9,7 @@ import { joinAssistantStreamText } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { getServerContext } from 'dsh-h3/utils'
 import { db } from '@/database'
+import { isOpenAsk } from '@/database/inbox-roles'
 import { singlet } from '@/runtime/singlet'
 import { server } from '@/server'
 import { archive } from '@/service/archive'
@@ -82,7 +83,7 @@ const finish = singlet(
       return
     const asks = (await db.inbox.listByTicket(worker.ticketId)).filter(message => message.kind === 'ask' && message.workerId === worker.id)
     if (!reason) {
-      if (asks.some(message => message.status === 'pending')) {
+      if (asks.some(isOpenAsk)) {
         await deferWhileWaiting(worker)
         return
       }
@@ -284,7 +285,7 @@ export const worker = defineService({
         continue
       if (await blockedByDependency(ticket.id))
         continue
-      if ((await db.inbox.listByTicket(ticket.id)).some(message => message.kind === 'ask' && message.status === 'pending' && message.workerId === worker.id))
+      if ((await db.inbox.listByTicket(ticket.id)).some(message => isOpenAsk(message) && message.workerId === worker.id))
         continue
       const project = await db.project.findById(ticket.projectId)
       if (!project) {
@@ -498,7 +499,7 @@ export const worker = defineService({
           continue
         }
         const asks = await db.inbox.listByTicket(ticket.id)
-        if (asks.some(message => message.kind === 'ask' && message.status === 'pending' && message.workerId === worker.id))
+        if (asks.some(message => isOpenAsk(message) && message.workerId === worker.id))
           continue
         if (!workspace.sessionIds.includes(SessionId(worker.id)))
           throw new Error('worker_workspace_conflict')

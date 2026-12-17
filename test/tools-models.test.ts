@@ -208,7 +208,7 @@ describe('reply purposes and dedupe', () => {
     const failed = await models.inbox.enqueue({ id: 'reply:result:trigger-1', type: 'user', origin: 'manager', kind: 'notice', triggerId: 'trigger-1', threadId: 'thread-1', message: '已提交 PR', replyPurpose: 'result', dedupeKey: 'result:trigger-1' })
     await models.inbox.markStalled(failed.id, 'transport_unknown')
     const retried = await models.inbox.enqueue({ id: 'reply:result:trigger-1', type: 'user', origin: 'orchestrator', kind: 'notice', triggerId: 'trigger-1', threadId: 'thread-1', message: '补发一次', replyPurpose: 'result', dedupeKey: 'result:trigger-1' })
-    expect(retried).toMatchObject({ id: failed.id, origin: 'manager', status: 'stalled', message: '已提交 PR' })
+    expect(retried).toMatchObject({ id: failed.id, origin: 'manager', status: 'pending', deliveryState: 'failed', nextRetryAt: null, deliveryError: 'transport_unknown', message: '已提交 PR' })
     await expect(models.inbox.enqueue({ id: 'reply:result:other', type: 'user', origin: 'orchestrator', kind: 'notice', triggerId: 'trigger-1', threadId: 'thread-1', message: '再发一条', replyPurpose: 'result', dedupeKey: 'result:trigger-1:other' })).rejects.toThrow()
   })
 

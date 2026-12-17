@@ -3,6 +3,7 @@ import { defineTool } from '@/ai/_shared/tools/define'
 import { responseFormat, toon, wantsDetailed } from '@/ai/_shared/tools/output'
 import { shortenValue, shortJson } from '@/ai/_shared/tools/rows'
 import { db } from '@/database'
+import { isOpenAsk } from '@/database/inbox-roles'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { worker as workerService } from '@/service/worker'
@@ -96,7 +97,7 @@ export const send = defineTool({
     // reply 只落答案：投递交给 inbox.deliverAnswers —— Worker 等答案时这一轮已经结束，
     // 在这里判「已结束」就等于把答案丢掉。会话已归档时由投递侧改投项目编排。
     if (args.mode === 'reply') {
-      const asks = (await db.inbox.listByTicket(ticket.id)).filter(row => row.workerId === worker.id && row.kind === 'ask' && row.status === 'pending')
+      const asks = (await db.inbox.listByTicket(ticket.id)).filter(row => row.workerId === worker.id && isOpenAsk(row))
       if (asks.length !== 1 || !db.inbox.owns(asks[0]!, { type: 'manager', projectId: identity.projectId }))
         throw new Error('reply 必须唯一对应当前项目编排待答的 ask')
       await db.inbox.answerScoped(asks[0]!.id, args.text, { type: 'manager', projectId: identity.projectId }, new Date().toISOString())

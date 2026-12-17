@@ -1,9 +1,10 @@
 import type { Kysely } from 'kysely'
-import type { DB, InboxStatus } from '@/database/types'
+import type { DB, InboxDeliveryState, InboxStatus } from '@/database/types'
 
 export interface DeliveryAcknowledgement {
   attempts: number
-  status: InboxStatus
+  status: InboxStatus | 'stalled'
+  deliveryState?: InboxDeliveryState
   error: string | null
   at: string
 }
@@ -40,9 +41,13 @@ export class DeliveryAck {
         const value = parsed as Partial<DeliveryAcknowledgement>
         if (typeof value.attempts !== 'number' || typeof value.status !== 'string')
           continue
+        const legacyStalled = value.status === 'stalled' && typeof value.deliveryState !== 'string'
+        if (typeof value.deliveryState !== 'string' && !legacyStalled)
+          continue
         result.set(row.name.slice(PREFIX.length), {
           attempts: value.attempts,
-          status: value.status as InboxStatus,
+          status: value.status as InboxStatus | 'stalled',
+          deliveryState: legacyStalled ? 'failed' : value.deliveryState as InboxDeliveryState,
           error: typeof value.error === 'string' ? value.error : null,
           at: typeof value.at === 'string' ? value.at : row.updatedAt,
         })

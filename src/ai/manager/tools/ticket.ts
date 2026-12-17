@@ -124,7 +124,7 @@ export const stop_ticket = defineTool({
     // 先结单再收 Worker：反过来的话，收尾期间任何一次并发派工都能把还开着的票重新排队，
     // 结单结果随后被覆盖，票就再也停不下来了。
     const now = new Date().toISOString()
-    await db.ticket.finish(ticket.id, 'cancelled', now, now)
+    await db.ticket.finish(ticket.id, 'cancelled', now, now, args.reason ?? '人类要求停止')
     for (const worker of await db.worker.listByTicket(ticket.id)) {
       if (worker.status === 'ended')
         continue
@@ -134,7 +134,6 @@ export const stop_ticket = defineTool({
       await db.worker.end(worker.id, 'stopped', new Date().toISOString())
     }
     await workerService.archiveSessions(ticket.id)
-    await db.inbox.returnPendingTicket(ticket.id, args.reason ?? '人类要求停止', now)
     for (const link of await db.supervisorTicket.listByTicket(ticket.id)) await db.inbox.enqueue({ type: 'supervisor', supervisorId: link.supervisorId, projectId: ticket.projectId, origin: 'manager', kind: 'ticket', ticketId: ticket.id, title: 'dropped', message: args.reason ?? '人类要求停止' })
     return `cancelled ${ticket.id}`
   },

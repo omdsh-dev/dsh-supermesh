@@ -46,6 +46,7 @@ import { meshRoomContext } from '@/channel/ds-bot/room'
 import { github } from '@/channel/github/channel'
 import { gitlab } from '@/channel/gitlab/channel'
 import { db } from '@/database'
+import { isOpenAsk } from '@/database/inbox-roles'
 import { resolveChatTriggerAuthority, triggerStrength } from '@/service/admission'
 import { chat } from '@/service/chat'
 import { chatEnvironment } from '@/service/chat-environment'
@@ -421,7 +422,7 @@ export const read_channel = defineTool({
         next_offset: nextOffset,
         next_resource: null,
       }) as { items: unknown[] }
-      const asks = (await db.inbox.listByTicket(ticket.id)).filter(row => row.kind === 'ask' && row.status === 'pending')
+      const asks = (await db.inbox.listByTicket(ticket.id)).filter(isOpenAsk)
       const pendingAsks = asks.map(row => ({ id: refs.short('i', row.id), message: refs.text(row.message) }))
       return renderTicketDetail(shortened.items, pendingAsks, nextOffset)
     }
@@ -471,12 +472,13 @@ interface ReplyArgs {
 }
 
 function replyResponse(refs: ShortIds, row: InboxRow, purpose: ReplyPurpose, delivery?: 'queued' | 'panel'): string {
-  const status = row.status === 'done' ? 'done' : row.status === 'stalled' ? 'stalled' : row.kind === 'ask' ? 'asked' : 'queued'
+  const failed = row.deliveryState === 'failed' && row.nextRetryAt === null
+  const status = row.status === 'cancelled' ? 'cancelled' : row.status === 'done' ? 'done' : failed ? 'stalled' : row.kind === 'ask' ? 'asked' : 'queued'
   return line(
     `${status} ${refs.short('i', row.id)}`,
     `purpose=${row.replyPurpose ?? purpose}`,
     `role=${row.origin}`,
-    row.status === 'stalled' && row.deliveryError ? `error=${row.deliveryError}` : undefined,
+    failed && row.deliveryError ? `error=${row.deliveryError}` : undefined,
     delivery ? `delivery=${delivery}` : undefined,
   )
 }
@@ -587,7 +589,7 @@ export const send_channel = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行回执：状态、消息短 id、purpose 与 role；stalled 时附 error。' },
+    schema: { type: 'string', description: '单行回执：状态、消息短 id、purpose 与 role；stalled 附 error。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
