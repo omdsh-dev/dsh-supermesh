@@ -119,6 +119,9 @@ model Trigger {
   channel Channel @relation(fields: [channelId], references: [id])
   thread  Thread  @relation(fields: [threadId], references: [id], onDelete: Cascade)
   inbox   Inbox[]
+  route   TriggerRoute?
+  fanout  TriggerFanout[]
+  handbacks TriggerHandback[]
 
   @@index([threadId, at])
   @@index([channelId, at])

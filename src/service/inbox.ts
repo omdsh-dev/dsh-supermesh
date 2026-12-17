@@ -13,6 +13,7 @@ import { resolveChatTriggerAuthority, triggerStrength } from '@/service/admissio
 import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
+import { triggerRouting } from '@/service/trigger-routing'
 import { isOpaqueIdentifier, sanitizeChatTitle } from '@/utils/display'
 import { repositoryOf } from '@/utils/repository'
 import { defineService } from '@/utils/service'
@@ -212,11 +213,15 @@ export const inbox = defineService({
       const owner = projectId ? await db.project.findById(projectId) : undefined
       threads.set(thread.id, { id: thread.id, channelId: thread.channelId, kind: thread.kind, refId: thread.refId, title: thread.title, url: thread.url, triage: thread.triage, projectId, repository: thread.channelId === 'github' || thread.channelId === 'gitlab' ? repositoryOf(thread.url) : null, project: owner ? { id: owner.id, name: owner.name, enabled: Boolean(owner.enabled) } : null })
     }
-    const enriched = rows.map(message => ({
-      ...message,
-      ...(message.triggerId && triggers.has(message.triggerId) ? { trigger: triggers.get(message.triggerId)! } : {}),
-      ...(message.threadId && threads.has(message.threadId) ? { thread: threads.get(message.threadId)! } : {}),
-      ...(scope.type === 'orchestrator' && message.kind === 'trigger' && isMeshGroup(message.threadId) ? { projectId: null } : {}),
+    const enriched = await Promise.all(rows.map(async (message) => {
+      const followup = message.triggerId ? await triggerRouting.followup(message, scope.type) : undefined
+      return {
+        ...message,
+        ...(message.triggerId && triggers.has(message.triggerId) ? { trigger: triggers.get(message.triggerId)! } : {}),
+        ...(message.threadId && threads.has(message.threadId) ? { thread: threads.get(message.threadId)! } : {}),
+        ...(scope.type === 'orchestrator' && message.kind === 'trigger' && isMeshGroup(message.threadId) ? { projectId: null } : {}),
+        ...(followup ? { followup } : {}),
+      }
     }))
     const messages = scope.type === 'orchestrator'
       ? [...enriched].sort((a, b) => orchestratorMessagePriority(a, passiveTriggerIds) - orchestratorMessagePriority(b, passiveTriggerIds) || a.createdAt.localeCompare(b.createdAt) || a.seq - b.seq)
@@ -244,6 +249,13 @@ export const inbox = defineService({
     const scope = references.scope(identity)
     if (!scope)
       throw new Error('unknown_session')
+    if (identity.role === 'manager' && identity.projectId) {
+      for (const messageId of new Set(ids)) {
+        const row = await db.inbox.findById(messageId)
+        if (row?.triggerId && row.ticketId && row.kind === 'trigger' && row.type === 'manager')
+          await triggerRouting.claim(row.ticketId, row.triggerId)
+      }
+    }
     return db.inbox.completeScoped(ids, scope, new Date().toISOString())
   },
   start(): () => Promise<void> {
@@ -268,6 +280,8 @@ export const inbox = defineService({
       if (message.type === 'manager' && message.projectId && !(await db.project.findById(message.projectId))?.enabled)
         continue
       if (message.type === 'supervisor' && message.supervisorId && (await db.supervisor.findById(message.supervisorId))?.status !== 'active')
+        continue
+      if (message.kind === 'notice' && message.ticketId && message.triggerId && await triggerRouting.isContextOnly(message.triggerId, message.ticketId))
         continue
       if (notified.has(key))
         continue

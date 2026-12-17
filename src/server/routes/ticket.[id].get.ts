@@ -1,5 +1,6 @@
 import { defineHandler, getRouterParam, HTTPError } from 'h3'
 import { db } from '@/database'
+import { triggerRouting } from '@/service/trigger-routing'
 
 export default defineHandler(async (event) => {
   const id = getRouterParam(event, 'id', { decode: true })
@@ -19,6 +20,7 @@ export default defineHandler(async (event) => {
   const threads = (await Promise.all(subscriptions.map(link => db.thread.findById(link.threadId)))).filter(topic => topic !== undefined)
   const topics = await Promise.all(threads.map(async thread => ({ ...thread, issueState: await db.ticketThread.issueState(thread) })))
   const triggers = (await Promise.all(topics.map(topic => db.trigger.listByThread(topic.id)))).flat()
+  const followups = await triggerRouting.ticketFollowups(id)
   const dependencies = [...outgoing, ...incoming.filter(link => !outgoing.some(other => other.ticketId === link.ticketId && other.relatedId === link.relatedId && other.kind === link.kind))]
-  return { ticket, project: project ?? null, executions, dependencies, subscriptions, topics, triggers, inbox }
+  return { ticket, project: project ?? null, executions, dependencies, subscriptions, topics, triggers, inbox, followups }
 })

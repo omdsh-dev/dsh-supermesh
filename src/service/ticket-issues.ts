@@ -77,7 +77,7 @@ export const ticketIssues = defineService({
     }
   },
 
-  async change(ticketId: string, action: 'attach' | 'unlink', refs: number[] = [], threadId?: string, message?: string) {
+  async change(ticketId: string, action: 'attach' | 'unlink', refs: number[] = [], threadId?: string, message?: string, relation: 'followed' | 'context' = 'followed') {
     const ticket = await db.ticket.findById(ticketId)
     if (!ticket)
       throw new Error('工单不存在')
@@ -105,9 +105,10 @@ export const ticketIssues = defineService({
         let changed = false
         for (const id of ids) {
           const existing = before.find(row => row.id === id)
+          const existingRelation = existing ? await models.links.findRelation(ticketId, id) : undefined
           const topic = existing ?? await models.thread.findById(id)
           if (unlink) {
-            if (before[0]?.id === id)
+            if (existingRelation === 'source')
               throw new Error('不能摘掉触发来源话题：那是这张票从哪来的唯一记录。要在同一话题上重新开工，另开一张票即可。')
             if (!existing && id === threadId)
               throw new Error('订阅不存在')
@@ -116,11 +117,16 @@ export const ticketIssues = defineService({
             await models.links.unlink(ticketId, id)
           }
           else {
-            if (existing)
+            if (existing) {
+              if (existingRelation === 'context' && relation !== 'context') {
+                await models.links.setRelation(ticketId, id, relation)
+                changed = true
+              }
               continue
+            }
             if (!topic)
               throw new Error('话题不存在')
-            if (topic.kind === 'pull' && topic.url) {
+            if (topic.kind === 'pull' && topic.url && relation !== 'context') {
               const claim = await models.ticket.claimPullRequest(ticketId, id, topic.url, at)
               if (!claim.ok) {
                 if (claim.reason === 'owned')
@@ -131,7 +137,7 @@ export const ticketIssues = defineService({
               }
             }
             else {
-              await models.links.link(ticketId, id, at)
+              await models.links.link(ticketId, id, at, relation)
             }
           }
           changed = true

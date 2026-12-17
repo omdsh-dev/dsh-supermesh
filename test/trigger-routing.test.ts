@@ -44,9 +44,7 @@ async function ingest(text: string) {
 }
 
 async function dispatch(triggerId: string, text: string): Promise<void> {
-  const tickets = (await Promise.all([ticketA.id, ticketB.id].map(id => db.ticket.findById(id))))
-    .filter((ticket): ticket is TicketRow => ticket !== undefined)
-  expect(await triggerRouting.dispatchToSubscribedTickets(triggerId, thread, tickets, thread.title, text)).toBe(true)
+  expect(await triggerRouting.dispatchToSubscribedTickets(triggerId, thread, thread.title, text)).toBe(true)
 }
 
 describe('同话题多票的订阅归属', () => {

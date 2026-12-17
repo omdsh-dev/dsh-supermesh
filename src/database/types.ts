@@ -82,6 +82,12 @@ export const TicketLinkKind = {
     relates: "relates"
 } as const;
 export type TicketLinkKind = (typeof TicketLinkKind)[keyof typeof TicketLinkKind];
+export const TicketThreadRelation = {
+    source: "source",
+    followed: "followed",
+    context: "context"
+} as const;
+export type TicketThreadRelation = (typeof TicketThreadRelation)[keyof typeof TicketThreadRelation];
 export const TicketStatus = {
     queued: "queued",
     running: "running",
@@ -250,6 +256,17 @@ export type Inbox = {
      * 为空 = 还在队列；有值 = 看到了但没处理完
      */
     readAt: string | null;
+    /**
+     * 某张票接手这条跟进的时间；只表示当前归属已确认，不等于已处理完。
+     */
+    claimedAt: string | null;
+    /**
+     * 这条投递被释放的时间。上方票结束时未处理的消息会带释放信息归还主编排，
+     * 不能再靠 status=done 推断「已处理」还是「已释放」。
+     */
+    releasedAt: string | null;
+    releaseReason: string | null;
+    releasedTo: string | null;
     /**
      * 升过几次级；0 表示一次没升过。面板可以显示「已升级 2 次」
      *
@@ -445,6 +462,7 @@ export type TicketLink = {
 export type TicketThread = {
     ticketId: string;
     threadId: string;
+    relation: Generated<TicketThreadRelation>;
     /**
      * 关联建立时间；最早的那条就是该任务的「触发来源」
      */
@@ -487,6 +505,23 @@ export type Trigger = {
      * 就是同一张工单的活。这是确定性的字符串比较，不需要模型猜。
      */
     ref: string | null;
+};
+export type TriggerFanout = {
+    triggerId: string;
+    ticketId: string;
+    relation: TicketThreadRelation;
+    createdAt: string;
+};
+export type TriggerHandback = {
+    triggerId: string;
+    ticketId: string;
+    reason: string;
+    at: string;
+};
+export type TriggerRoute = {
+    triggerId: string;
+    requeuedAt: string | null;
+    createdAt: string;
 };
 export type Worker = {
     /**
@@ -550,5 +585,8 @@ export type DB = {
     ticket_link: TicketLink;
     ticket_thread: TicketThread;
     trigger: Trigger;
+    trigger_fanout: TriggerFanout;
+    trigger_handback: TriggerHandback;
+    trigger_route: TriggerRoute;
     worker: Worker;
 };

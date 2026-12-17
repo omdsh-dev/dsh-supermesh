@@ -154,7 +154,8 @@ export const courier = defineService({
     const previous = await db.trigger.findById(id)
     const fresh = !previous || (previous.mentioned === 0 && mentioned)
     await db.trigger.ingest({ id, channelId: port.channel, threadId: thread.id, kind, actorName, human: Number(human), mentioned: Number(mentioned), text: body, url: port.url(row, sourceKind, thread), at, ref: port.ref(row) })
-    const subscriptions = await db.ticketThread.listTicketIds(thread.id)
+    const links = await db.ticketThread.listByThread(thread.id)
+    const subscriptions = links.filter(link => link.relation !== 'context').map(link => link.ticketId)
     const historical = port.createdAt(row) < baseline
     const { administrators, inferred } = await setting.load()
     const admin = administrators.some(name => name.toLowerCase() === actorName.toLowerCase())
@@ -169,42 +170,93 @@ export const courier = defineService({
       return
     }
     const targets = new Map<string, TriggerTarget>()
+    const pendingClaims: string[] = []
+    const relationByTicket = new Map(links.map(link => [link.ticketId, link.relation]))
+    const ticketById = async (ticketId: string): Promise<TicketRow | undefined> => db.ticket.findById(ticketId)
+    const contextTickets: TicketRow[] = []
+    for (const link of links) {
+      if (link.relation !== 'context')
+        continue
+      const ticket = await ticketById(link.ticketId)
+      if (ticket && triggerRouting.isLiveTicket(ticket))
+        contextTickets.push(ticket)
+    }
+    const existingRoute = await db.triggerRoute.find('', id)
+    const routeUsable = existingRoute && !existingRoute.requeuedAt
+    if (routeUsable) {
+      for (const entry of existingRoute.entries) {
+        if (entry.relation !== 'context')
+          continue
+        const ticket = await ticketById(entry.ticketId)
+        if (ticket && triggerRouting.isLiveTicket(ticket)) {
+          await triggerRouting.deliverToTicket(id, thread, ticket, thread.title, body, 'context')
+        }
+      }
+    }
     if (subscriptions.length) {
-      const tickets = (await Promise.all(subscriptions.map(ticketId => db.ticket.findById(ticketId))))
+      const tickets = (await Promise.all(subscriptions.map(ticketId => ticketById(ticketId))))
         .filter((ticket): ticket is TicketRow => ticket !== undefined)
       const plan = courier.recipients({ thread, tickets, human, mentioned, fresh })
-      const current = await triggerRouting.state(id)
-      const state = current?.state
-      if (!state) {
-        const fanout = [...new Set([...plan.revive, ...plan.follow].map(item => item.ticket.id))]
-        if (fanout.length)
-          await triggerRouting.recordFanout(id, fanout)
+      if (existingRoute) {
+        if (routeUsable) {
+          const returned = new Set((existingRoute.handbacks ?? []).map(item => item.ticketId))
+          const fullIds = new Set(existingRoute.entries.filter(entry => entry.relation !== 'context').map(entry => entry.ticketId))
+          for (const { ticket, target } of plan.revive.filter(item => fullIds.has(item.ticket.id) && !returned.has(item.ticket.id))) {
+            if (!(await db.ticket.revive(ticket.id, at)))
+              continue
+            await db.worker.queue(ticket.id, ticket.projectId)
+            targets.set(target.key, target)
+            pendingClaims.push(ticket.id)
+          }
+          for (const { ticket, target } of plan.follow.filter(item => fullIds.has(item.ticket.id) && !returned.has(item.ticket.id))) {
+            if (fresh && human && kind === 'comment') {
+              await port.onSubscribedTicket?.(ticket)
+              if (ticket.status === 'review' && !ticket.paused)
+                pendingClaims.push(ticket.id)
+            }
+            targets.set(target.key, target)
+          }
+        }
+        if (plan.fallback)
+          targets.set(plan.fallback.key, plan.fallback)
       }
-      const returned = new Set(state?.handbacks?.map(item => item.ticketId))
-      const allowed = (ticketId: string): boolean => {
-        if (state?.requeued)
-          return false
-        return !state || (state.fanout.includes(ticketId) && !returned.has(ticketId))
+      else {
+        const fanoutEntries: { ticketId: string, relation: 'source' | 'followed' | 'context' }[] = []
+        for (const item of [...plan.revive, ...plan.follow])
+          fanoutEntries.push({ ticketId: item.ticket.id, relation: relationByTicket.get(item.ticket.id) ?? 'followed' })
+        for (const ticket of contextTickets)
+          fanoutEntries.push({ ticketId: ticket.id, relation: 'context' })
+        if (fanoutEntries.length)
+          await triggerRouting.recordFanout(id, fanoutEntries, at)
+        for (const { ticket, target } of plan.revive) {
+          if (!(await db.ticket.revive(ticket.id, at)))
+            continue
+          await db.worker.queue(ticket.id, ticket.projectId)
+          targets.set(target.key, target)
+          pendingClaims.push(ticket.id)
+        }
+        for (const { ticket, target } of plan.follow) {
+          if (fresh && human && kind === 'comment') {
+            await port.onSubscribedTicket?.(ticket)
+            if (ticket.status === 'review' && !ticket.paused)
+              pendingClaims.push(ticket.id)
+          }
+          targets.set(target.key, target)
+        }
+        if (plan.fallback)
+          targets.set(plan.fallback.key, plan.fallback)
+        for (const ticket of contextTickets)
+          await triggerRouting.deliverToTicket(id, thread, ticket, thread.title, body, 'context')
       }
-      for (const { ticket, target } of plan.revive.filter(item => allowed(item.ticket.id))) {
-        // 只有做完的票会被人新的 @ 唤醒（含编辑补上的 @）；人叫停的票保持结束，那里的新活要重新分诊。
-        if (!(await db.ticket.revive(ticket.id, at)))
-          continue
-        await db.worker.queue(ticket.id, ticket.projectId)
-        targets.set(target.key, target)
-      }
-      for (const { ticket, target } of plan.follow.filter(item => allowed(item.ticket.id))) {
-        // 机器人消息只作上下文：重新开工必须是人说的，不能让 bot / CI 借订阅把票从 review 拉回队列。
-        // 重读同一条消息同样不算新意见：只有第一次读到、或编辑后补上 @ 的评论才重新派工。
-        if (fresh && human && kind === 'comment')
-          await port.onSubscribedTicket?.(ticket)
-        targets.set(target.key, target)
-      }
-      if (plan.fallback)
-        targets.set(plan.fallback.key, plan.fallback)
     }
     else {
-      // self 是主编排自己开的活，收件人只能是主编排：话题已被采集侧写上 projectId 也不改投项目。
+      if (!existingRoute) {
+        const fanoutEntries = contextTickets.map(ticket => ({ ticketId: ticket.id, relation: 'context' as const }))
+        if (fanoutEntries.length)
+          await triggerRouting.recordFanout(id, fanoutEntries, at)
+        for (const ticket of contextTickets)
+          await triggerRouting.deliverToTicket(id, thread, ticket, thread.title, body, 'context')
+      }
       const target: TriggerTarget = strength === 'self'
         ? { key: orchestratorDeliveryKey, type: 'orchestrator', projectId: thread.projectId, ticketId: null }
         : courier.route(thread, null)
@@ -212,6 +264,8 @@ export const courier = defineService({
     }
     for (const target of targets.values())
       await db.inbox.enqueue({ id: `${id}:inbox:${target.key}`, type: target.type, origin: 'channel', kind: 'trigger', message: body, title: thread.title, projectId: target.projectId, ticketId: target.ticketId, triggerId: id, threadId: thread.id })
+    for (const ticketId of pendingClaims)
+      await triggerRouting.claim(ticketId, id)
   },
   async answers(port: AnswerPort, thread: ThreadRow, row: ChannelRow, environment: ChannelIdentity, sourceKind: string): Promise<void> {
     if (thread.channelId !== port.channel || typeof row.body !== 'string')

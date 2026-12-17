@@ -8,6 +8,7 @@ import { Project } from '@/database/models/project'
 import { SourceState } from '@/database/models/source-state'
 import { Thread } from '@/database/models/thread'
 import { TicketThread } from '@/database/models/ticket-thread'
+import { TriggerRoute } from '@/database/models/trigger-route'
 import { formatChannelName } from '@/utils/display'
 
 const CLOSED_STATUS: readonly TicketStatus[] = ['done', 'completed', 'cancelled']
@@ -118,6 +119,7 @@ export class Ticket extends Model<DB, 'ticket'> {
         .where('kind', '=', 'ask')
         .where('status', 'in', ['pending', 'stalled'])
         .execute()
+      await new TriggerRoute(trx).releaseTicket(id, status, endedAt)
     })
   }
 
@@ -171,7 +173,7 @@ export class Ticket extends Model<DB, 'ticket'> {
         .executeTakeFirst()
       if (owner)
         return { ok: false, reason: 'owned', owner: owner.id }
-      await new TicketThread(trx).link(ticketId, threadId, at)
+      await new TicketThread(trx).link(ticketId, threadId, at, 'followed')
       if (!ticket.prUrl)
         await trx.updateTable('ticket').set({ prUrl }).where('id', '=', ticketId).execute()
       return { ok: true }
@@ -487,7 +489,8 @@ export class Ticket extends Model<DB, 'ticket'> {
     // 建票即确定归属：话题若还停在 pending，投递给项目编排时就绕过了主编排的 claim，
     // 界面会一直显示"未分诊"。这里补上归属，与 flow.md 的 triage=claimed 对齐。
     await trx.updateTable('thread').set({ projectId, triage: 'claimed', triagedAt: now }).where('id', 'in', ids).where('triage', '=', 'pending').execute()
-    for (const [index, threadId] of ids.entries()) await trx.insertInto('ticket_thread').values({ ticketId: id, threadId, createdAt: new Date(Date.parse(now) + index).toISOString() }).execute()
+    for (const [index, threadId] of ids.entries())
+      await trx.insertInto('ticket_thread').values({ ticketId: id, threadId, relation: index === 0 ? 'source' : 'followed', createdAt: new Date(Date.parse(now) + index).toISOString() }).execute()
     return (await new Ticket(trx).findById(id))!
   }
 

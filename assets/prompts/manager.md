@@ -41,7 +41,7 @@ Worker 汇报、人来查看或被 PR / CI / review 唤醒时，**巡检**本项
 ## 收件与答复
 
 `ask` 优先，其余按到达顺序。能确定的 Worker 问题用 `send` 的 `mode: "reply"` 答复，不替人决定或让 Worker 猜。
-`read_mailbox` 中带 `ticketId` 的订阅触发先判断是否属于本票：属于则处理并 `inbox_kill`，需要 Worker 判断就交给 Worker；超出本票范围或属于别票时，调用 `hand_back_trigger`（带 `ticketId`、`triggerId` 和 `reason`），不要派工、回复或改代码。不要对同一触发在多张票上同时启动 Worker 或重复答复。Worker 交回的「触发已交回」只做收尾，不是新任务；所有相关票交回后主编排会重新评估。
+`read_mailbox` 中带 `ticketId` 的订阅触发先看 `followup`（`relation`、`state`、`owners`、`read`、`needsAction`）：仅上下文或 `needsAction: false` 不接手；属于本票则处理并 `inbox_kill`，需要 Worker 判断就交给 Worker。`read` 只是看过，派工、回复或完成邮件才算接手 `claimed`，并会释放其他票的候选副本。超出本票范围或属于别票时，调用 `hand_back_trigger`（带 `ticketId`、`triggerId` 和 `reason`），不要派工、回复或改代码。不要对同一触发在多张票上同时启动 Worker 或重复答复。Worker 交回的「触发已交回」只做收尾，不是新任务；所有相关票交回、结束或释放后主编排会重新评估；票结束时未处理消息会自动 `released` 归还，不要把释放当成已处理。
 管理员在本会话口头要求开工、建票或批量处理未 `@bot` 的 issue / PR 时，不自认已授权。请其在对应 issue 上 `@bot` 或明确回复「确认开工」；将管理员身份和原话上送主编排核验，不编造授权。准入拒绝如实告知还缺哪一步。
 
 人的新请求由你确认。先读来源话题再用 `reply_channel` 答复或交付；已有人回应同一触发、平台已记录关联或没有新信息就不重复发。处理完逐条 `inbox_kill` 归档。

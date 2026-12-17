@@ -25,7 +25,12 @@ export const inbox_list = defineTool({
       ? mailbox.messages
       : mailbox.messages.map((row) => {
           const summary = row.title ?? row.message.split('\n')[0]
-          return { id: row.id, kind: row.kind, summary: (row.origin === 'channel' ? summary : refs.text(summary)).slice(0, 120) }
+          return {
+            id: row.id,
+            kind: row.kind,
+            summary: (row.origin === 'channel' ? summary : refs.text(summary)).slice(0, 120),
+            ...(row.followup ? { followup: row.followup } : {}),
+          }
         })
     return shortJson(refs, rows, 'i')
   },
