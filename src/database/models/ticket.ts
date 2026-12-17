@@ -1,5 +1,6 @@
 import type { Insertable, Kysely, Selectable, SelectQueryBuilder, Updateable } from 'kysely'
 import type { CiState, DB, PullRequestState, TicketStatus } from '@/database/types'
+import type { TicketStage } from '@/utils/ticket-state'
 import { sql } from 'kysely'
 import { Model } from 'kysely-model'
 import { storedRole } from '@/database/inbox-roles'
@@ -9,10 +10,9 @@ import { SourceState } from '@/database/models/source-state'
 import { Thread } from '@/database/models/thread'
 import { TicketThread } from '@/database/models/ticket-thread'
 import { formatChannelName } from '@/utils/display'
+import { deriveTicketState } from '@/utils/ticket-state'
 
 const CLOSED_STATUS: readonly TicketStatus[] = ['done', 'completed', 'cancelled']
-const IN_PROGRESS_STATUS: readonly TicketStatus[] = ['running', 'queued', 'review']
-const COMPLETED_STATUS: readonly TicketStatus[] = ['done', 'completed']
 const closedName = (threadId: string): string => `thread_closed:${threadId}`
 let creation: Promise<unknown> = Promise.resolve()
 
@@ -31,6 +31,9 @@ export interface TicketListItem extends Selectable<DB['ticket']> {
   projectName: string | null
   activeSessionId: string | null
   activeSessionStatus: string | null
+  latestWorkerId: string | null
+  latestWorkerEndedAt: string | null
+  stage: TicketStage
   latestTriggerRef: string | null
   latestTriggerKind: string | null
   latestTriggerActor: string | null
@@ -97,7 +100,7 @@ export class Ticket extends Model<DB, 'ticket'> {
   async start(id: string, startedAt: string, updatedAt: string): Promise<void> {
     await this.db
       .updateTable('ticket')
-      .set({ status: 'running', startedAt, updatedAt })
+      .set({ status: 'running', startedAt, updatedAt, prepareError: null })
       .where('id', '=', id)
       .where('status', 'not in', [...CLOSED_STATUS])
       .where(eb => eb.or([eb('prState', 'is', null), eb('prState', 'not in', ['merged', 'closed'])]))
@@ -187,13 +190,24 @@ export class Ticket extends Model<DB, 'ticket'> {
       .execute()
   }
 
-  async setPrepareError(id: string, prepareError: string | null, updatedAt: string): Promise<void> {
-    await this.db
+  async setPrepareError(id: string, prepareError: string | null, updatedAt: string, options?: { workerId?: string }): Promise<boolean> {
+    let query = this.db
       .updateTable('ticket')
       .set({ prepareError, updatedAt })
       .where('id', '=', id)
       .where('status', 'not in', [...CLOSED_STATUS])
-      .execute()
+    if (options?.workerId) {
+      const workerId = options.workerId
+      query = query.where(eb => eb.exists(
+        eb.selectFrom('worker')
+          .select('worker.id')
+          .whereRef('worker.ticketId', '=', 'ticket.id')
+          .where('worker.id', '=', workerId)
+          .where('worker.status', '=', 'running'),
+      ))
+    }
+    const result = await query.executeTakeFirst()
+    return Number(result.numUpdatedRows ?? 0) > 0
   }
 
   /**
@@ -202,13 +216,13 @@ export class Ticket extends Model<DB, 'ticket'> {
    *
    * @returns 是否真的写入了（票已结束时为 false）。
    */
-  async setOpenStatus(id: string, status: TicketStatus, updatedAt: string): Promise<boolean> {
-    const result = await this.db
+  async setOpenStatus(id: string, status: TicketStatus, updatedAt: string, options?: { keepPrepareError?: boolean }): Promise<boolean> {
+    const query = this.db
       .updateTable('ticket')
-      .set({ status, updatedAt })
+      .set(options?.keepPrepareError ? { status, updatedAt } : { status, updatedAt, prepareError: null })
       .where('id', '=', id)
       .where('status', 'not in', [...CLOSED_STATUS])
-      .executeTakeFirst()
+    const result = await query.executeTakeFirst()
     return Number(result.numUpdatedRows ?? 0) > 0
   }
 
@@ -232,7 +246,36 @@ export class Ticket extends Model<DB, 'ticket'> {
     return this.db.selectFrom('ticket').selectAll().orderBy('createdAt', 'desc').orderBy('id')
   }
 
-  private filteredQuery(filters: TicketListFilters = {}, includeStatus = true) {
+  private async loadFacts(ticketIds: string[]) {
+    if (!ticketIds.length)
+      return { latestWorkers: new Map<string, Selectable<DB['worker']>>(), runningWorkers: new Map<string, Selectable<DB['worker']>>(), pendingAskTicketIds: new Set<string>() }
+    const [workers, asks] = await Promise.all([
+      this.db.selectFrom('worker').selectAll().where('ticketId', 'in', ticketIds).orderBy('createdAt').orderBy('id').execute(),
+      this.db.selectFrom('inbox').select('ticketId').where('ticketId', 'in', ticketIds).where('kind', '=', 'ask').where('status', '=', 'pending').execute(),
+    ])
+    const latestWorkers = new Map<string, Selectable<DB['worker']>>()
+    const runningWorkers = new Map<string, Selectable<DB['worker']>>()
+    for (const worker of workers) {
+      latestWorkers.set(worker.ticketId, worker)
+      if (worker.status === 'running')
+        runningWorkers.set(worker.ticketId, worker)
+    }
+    return {
+      latestWorkers,
+      runningWorkers,
+      pendingAskTicketIds: new Set(asks.map(row => row.ticketId).filter((id): id is string => Boolean(id))),
+    }
+  }
+
+  private derivedState(row: Selectable<DB['ticket']>, facts: Awaited<ReturnType<Ticket['loadFacts']>>) {
+    return deriveTicketState({
+      ticket: row,
+      latestWorker: facts.latestWorkers.get(row.id) ?? null,
+      pendingAsk: facts.pendingAskTicketIds.has(row.id),
+    })
+  }
+
+  private filteredQuery(filters: TicketListFilters = {}) {
     let query = this.db.selectFrom('ticket')
     if (filters.channel && filters.channel !== 'all')
       query = query.where('ticket.channelId', '=', filters.channel)
@@ -256,45 +299,38 @@ export class Ticket extends Model<DB, 'ticket'> {
         ),
       ]))
     }
-    if (includeStatus && filters.status && filters.status !== 'all') {
-      if (filters.status === 'in_progress') {
-        query = query
-          .where('ticket.status', 'in', [...IN_PROGRESS_STATUS])
-          .where('ticket.paused', '=', 0)
-          .where('ticket.prepareError', 'is', null)
-      }
-      else if (filters.status === 'blocked') {
-        query = query
-          .where('ticket.status', 'not in', [...CLOSED_STATUS])
-          .where(eb => eb.or([eb('ticket.paused', '!=', 0), eb('ticket.prepareError', 'is not', null)]))
-      }
-      else if (filters.status === 'completed') {
-        query = query.where('ticket.status', 'in', [...COMPLETED_STATUS])
-      }
-      else {
-        query = query.where('ticket.status', '=', filters.status)
-      }
-    }
     return query
   }
 
   async findManyPage(page = 1, pageSize = 8, filters: TicketListFilters = {}): Promise<{ data: TicketListItem[], total: number }> {
     const size = Math.max(1, Math.min(100, pageSize))
     const offset = (Math.max(1, page) - 1) * size
-    const base = this.filteredQuery(filters, true)
-    const [counted, rows] = await Promise.all([
-      base.select(this.db.fn.count('ticket.id').as('count')).executeTakeFirst(),
-      base.selectAll('ticket').orderBy('ticket.createdAt', 'desc').orderBy('ticket.id').limit(size).offset(offset).execute(),
-    ])
+    const candidates = await this.filteredQuery(filters).selectAll('ticket').orderBy('ticket.createdAt', 'desc').orderBy('ticket.id').execute()
+    const candidateFacts = await this.loadFacts(candidates.map(row => row.id))
+    const matching = candidates.filter((row) => {
+      if (!filters.status || filters.status === 'all')
+        return true
+      const state = this.derivedState(row, candidateFacts)
+      if (filters.status === 'in_progress')
+        return !row.paused && ['running', 'queued', 'review'].includes(state.stage)
+      if (filters.status === 'blocked')
+        return !['ended', 'cancelled'].includes(state.stage) && (row.paused !== 0 || state.stage === 'needs_human')
+      if (filters.status === 'completed')
+        return state.stage === 'ended'
+      if (filters.status === 'idle')
+        return row.status === 'idle'
+      return state.stage === filters.status
+    })
+    const total = matching.length
+    const rows = matching.slice(offset, offset + size)
     if (!rows.length)
-      return { data: [], total: Number(counted?.count ?? 0) }
+      return { data: [], total }
     const ticketIds = rows.map(row => row.id)
     const projectIds = [...new Set(rows.map(row => row.projectId))]
     const channelIds = [...new Set(rows.map(row => row.channelId))]
-    const [projects, channels, workers, directTriggers, linkedTriggers] = await Promise.all([
+    const [projects, channels, directTriggers, linkedTriggers] = await Promise.all([
       this.db.selectFrom('project').select(['id', 'name']).where('id', 'in', projectIds).execute(),
       this.db.selectFrom('channel').select(['id', 'name']).where('id', 'in', channelIds).execute(),
-      this.db.selectFrom('worker').select(['id', 'ticketId', 'status', 'createdAt']).where('ticketId', 'in', ticketIds).where('status', '=', 'running').orderBy('createdAt', 'desc').execute(),
       this.db
         .selectFrom('inbox')
         .innerJoin('trigger', 'trigger.id', 'inbox.triggerId')
@@ -338,13 +374,9 @@ export class Ticket extends Model<DB, 'ticket'> {
         .orderBy('trigger.id', 'desc')
         .execute(),
     ])
+    const facts = await this.loadFacts(ticketIds)
     const projectById = new Map(projects.map(item => [item.id, item.name]))
     const channelById = new Map(channels.map(item => [item.id, item.name]))
-    const workerByTicket = new Map<string, { id: string, status: string }>()
-    for (const worker of workers) {
-      if (!workerByTicket.has(worker.ticketId))
-        workerByTicket.set(worker.ticketId, { id: worker.id, status: worker.status })
-    }
     const publicHttpUrl = (value: string | null | undefined): string | null => value && /^https?:\/\//i.test(value) ? value : null
     const triggerByTicket = new Map<string, TicketTriggerSummary>()
     for (const item of directTriggers) {
@@ -386,14 +418,20 @@ export class Ticket extends Model<DB, 'ticket'> {
       })
     }
     const data: TicketListItem[] = rows.map((row) => {
-      const active = workerByTicket.get(row.id)
+      const active = facts.runningWorkers.get(row.id)
+      const latest = facts.latestWorkers.get(row.id)
+      const state = this.derivedState(row, facts)
       const latestTrigger = triggerByTicket.get(row.id)
       return {
         ...row,
+        prepareError: state.prepareError,
+        stage: state.stage,
         channelName: channelById.get(row.channelId) ?? formatChannelName(row.channelId),
         projectName: projectById.get(row.projectId) ?? null,
         activeSessionId: active?.id ?? null,
         activeSessionStatus: active?.status ?? null,
+        latestWorkerId: latest && (latest.status === 'running' || latest.startedAt) ? latest.id : null,
+        latestWorkerEndedAt: latest?.endedAt ?? null,
         latestTriggerRef: latestTrigger?.ref ?? null,
         latestTriggerKind: latestTrigger?.kind ?? null,
         latestTriggerActor: latestTrigger?.actor ?? null,
@@ -402,26 +440,34 @@ export class Ticket extends Model<DB, 'ticket'> {
         latestThreadKind: latestTrigger?.threadKind ?? null,
       }
     })
-    return { data, total: Number(counted?.count ?? 0) }
+    return { data, total }
   }
 
   async countFiltered(filters: TicketListFilters = {}): Promise<TicketCounts> {
     const since = new Date(Date.now() - 86_400_000).toISOString()
-    const row = await this.filteredQuery(filters, false)
-      .select([
-        sql<number>`count(*)`.as('all'),
-        sql<number>`coalesce(sum(case when "ticket"."createdAt" >= ${since} then 1 else 0 end), 0)`.as('added'),
-        sql<number>`coalesce(sum(case when "ticket"."status" in ('running', 'queued', 'review') and "ticket"."paused" = 0 and "ticket"."prepareError" is null then 1 else 0 end), 0)`.as('inProgress'),
-        sql<number>`coalesce(sum(case when "ticket"."status" in ('done', 'completed') then 1 else 0 end), 0)`.as('completed'),
-        sql<number>`coalesce(sum(case when "ticket"."status" not in ('done', 'completed', 'cancelled') and ("ticket"."paused" != 0 or "ticket"."prepareError" is not null) then 1 else 0 end), 0)`.as('blocked'),
-      ])
-      .executeTakeFirst()
+    const rows = await this.filteredQuery(filters).selectAll('ticket').execute()
+    const facts = await this.loadFacts(rows.map(row => row.id))
+    let added = 0
+    let inProgress = 0
+    let completed = 0
+    let blocked = 0
+    for (const row of rows) {
+      const state = this.derivedState(row, facts)
+      if (row.createdAt >= since)
+        added++
+      if (!row.paused && ['running', 'queued', 'review'].includes(state.stage))
+        inProgress++
+      if (state.stage === 'ended')
+        completed++
+      if (!['ended', 'cancelled'].includes(state.stage) && (row.paused !== 0 || state.stage === 'needs_human'))
+        blocked++
+    }
     return {
-      all: Number(row?.all ?? 0),
-      added: Number(row?.added ?? 0),
-      inProgress: Number(row?.inProgress ?? 0),
-      completed: Number(row?.completed ?? 0),
-      blocked: Number(row?.blocked ?? 0),
+      all: rows.length,
+      added,
+      inProgress,
+      completed,
+      blocked,
     }
   }
 
@@ -430,7 +476,7 @@ export class Ticket extends Model<DB, 'ticket'> {
     return this.findManyQuery().execute()
   }
 
-  async listFiltered(filters: { projectId?: string, status?: TicketStatus, attentionOnly?: boolean, supervisorId?: string } = {}): Promise<(Selectable<DB['ticket']> & { attention: boolean | number })[]> {
+  async listFiltered(filters: { projectId?: string, status?: TicketStatus, attentionOnly?: boolean, supervisorId?: string } = {}): Promise<(Selectable<DB['ticket']> & { attention: boolean, stage: TicketStage })[]> {
     let query = this.db.selectFrom('ticket').selectAll('ticket').select(eb => eb.exists(eb.selectFrom('inbox').select('id').whereRef('inbox.ticketId', '=', 'ticket.id').where('kind', '=', 'ask').where('inbox.status', '=', 'pending')).as('attention'))
     if (filters.projectId)
       query = query.where('ticket.projectId', '=', filters.projectId)
@@ -441,7 +487,12 @@ export class Ticket extends Model<DB, 'ticket'> {
       query = query.where(eb => eb.exists(eb.selectFrom('inbox').select('id').whereRef('inbox.ticketId', '=', 'ticket.id').where('kind', '=', 'ask').where('inbox.status', '=', 'pending')))
     if (filters.supervisorId)
       query = query.where(eb => eb.exists(eb.selectFrom('supervisor_ticket').select('ticketId').whereRef('supervisor_ticket.ticketId', '=', 'ticket.id').where('supervisorId', '=', filters.supervisorId!)))
-    return query.orderBy('ticket.createdAt').orderBy('ticket.id').execute()
+    const rows = await query.orderBy('ticket.createdAt').orderBy('ticket.id').execute()
+    const facts = await this.loadFacts(rows.map(row => row.id))
+    return rows.map((row) => {
+      const state = this.derivedState(row, facts)
+      return { ...row, attention: state.pendingAsk, stage: state.stage, prepareError: state.prepareError }
+    })
   }
 
   async withThreads<T>(write: (models: { project: Project, ticket: Ticket, thread: Thread, links: TicketThread, inbox: Inbox, state: SourceState }) => Promise<T>): Promise<T> {
@@ -509,7 +560,7 @@ export class Ticket extends Model<DB, 'ticket'> {
   async revive(id: string, updatedAt: string): Promise<boolean> {
     const result = await this.db
       .updateTable('ticket')
-      .set({ status: 'queued', endedAt: null, updatedAt })
+      .set({ status: 'queued', endedAt: null, updatedAt, prepareError: null })
       .where('id', '=', id)
       .where('status', 'in', ['done', 'completed'])
       .executeTakeFirst()

@@ -1,5 +1,6 @@
 import { defineHandler, getRouterParam, HTTPError } from 'h3'
 import { db } from '@/database'
+import { deriveTicketState, latestWorker } from '@/utils/ticket-state'
 
 export default defineHandler(async (event) => {
   const id = getRouterParam(event, 'id', { decode: true })
@@ -20,5 +21,10 @@ export default defineHandler(async (event) => {
   const topics = await Promise.all(threads.map(async thread => ({ ...thread, issueState: await db.ticketThread.issueState(thread) })))
   const triggers = (await Promise.all(topics.map(topic => db.trigger.listByThread(topic.id)))).flat()
   const dependencies = [...outgoing, ...incoming.filter(link => !outgoing.some(other => other.ticketId === link.ticketId && other.relatedId === link.relatedId && other.kind === link.kind))]
-  return { ticket, project: project ?? null, executions, dependencies, subscriptions, topics, triggers, inbox }
+  const state = deriveTicketState({
+    ticket,
+    latestWorker: latestWorker(executions) ?? null,
+    pendingAsk: inbox.some(message => message.kind === 'ask' && message.status === 'pending'),
+  })
+  return { ticket: { ...ticket, prepareError: state.prepareError }, stage: state.stage, project: project ?? null, executions, dependencies, subscriptions, topics, triggers, inbox }
 })

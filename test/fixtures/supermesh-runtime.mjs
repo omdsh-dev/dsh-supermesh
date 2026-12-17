@@ -1220,6 +1220,7 @@ const cases = {
       assert.equal((await db.worker.findById(queued.id)).status, 'running', '新异常处理不得误结束执行')
       // 旧版 catch 在同一时间戳下额外落盘这两笔，随后再冷启正常插件。
       await db.ticket.setOpenStatus(ticketId, 'idle', failed.updatedAt)
+      await db.ticket.save(ticketId, { prepareError: failed.prepareError })
       await db.worker.end(queued.id, 'failed', failed.updatedAt)
       await runtime.close()
     }
@@ -1309,8 +1310,8 @@ const cases = {
         const newer = await db.worker.queue(ticketId, p.id, branch, true)
         await db.worker.end(newer.id, 'completed', failedAt)
       }
-      await db.ticket.setPrepareError(ticketId, ticketId === 'unrelated' ? 'worktree_missing' : 'cannot get property "workingDirectory" without inject', failedAt)
       await db.ticket.setOpenStatus(ticketId, 'idle', ticketId === 'mismatch' ? now : failedAt)
+      await db.ticket.save(ticketId, { prepareError: ticketId === 'unrelated' ? 'worktree_missing' : 'cannot get property "workingDirectory" without inject' })
     }
     await db.ticket.setPaused('paused', true, failedAt)
     for (const status of ['completed', 'cancelled'])
@@ -2259,6 +2260,93 @@ const cases = {
     assert.equal((await db.worker.findById(queued.id)).status, 'ended')
     assert.equal((await db.worker.findById(queued.id)).endedReason, 'completed')
     assert.equal((await db.ticket.findById(ticketId)).status, 'idle')
+  },
+  async workerPrepareErrorSettlement() {
+    const p = await project('prepare-error-project')
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    await session.create('manager', { projectId: p.id })
+    const setup = async (ticketId) => {
+      await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: ticketId, description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+      const created = await db.worker.queue(ticketId, p.id)
+      await session.create('worker', { sessionId: created.id, ticketId, projectId: p.id, directory: p.directory })
+      await db.worker.start(created.id, now)
+      await db.ticket.start(ticketId, now, now)
+      return created
+    }
+    const markConflict = async (ticketId, workerId) => {
+      assert.equal(await db.ticket.setPrepareError(ticketId, 'worktree_branch_conflict', new Date().toISOString(), { workerId }), true)
+      assert.equal((await db.ticket.findById(ticketId)).prepareError, 'worktree_branch_conflict')
+    }
+    // 运行中的分支冲突在 reconcile 后仍然保留，并派生为运行中阶段。
+    const complete = await setup('prep-complete')
+    const completeHold = runtime.holdPreStep()
+    await session.send(complete.id, '执行这张票', 'queue', 'prep:complete')
+    await completeHold.entered
+    await markConflict('prep-complete', complete.id)
+    await workers.reconcile()
+    const runningRow = (await db.ticket.findManyPage(1, 10, { query: 'prep-complete' })).data[0]
+    assert.equal(runningRow.stage, 'running')
+    assert.equal(runningRow.prepareError, 'worktree_branch_conflict', '还在运行的 Worker 分支冲突仍要能被看到')
+    completeHold.release()
+    await waitFor(async () => (await db.worker.findById(complete.id)).status === 'ended')
+    await settle()
+    assert.equal((await db.worker.findById(complete.id)).endedReason, 'completed')
+    assert.equal((await db.ticket.findById('prep-complete')).prepareError, null, '完成结算后清除准备错误')
+    const completeRow = (await db.ticket.findManyPage(1, 10, { query: 'prep-complete' })).data[0]
+    assert.equal(completeRow.stage, 'ended')
+    assert.equal(completeRow.prepareError, null)
+    // 失败结算：报告失败的 Worker 进入需要人阶段，准备错误被清掉，只留失败摘要。
+    const failed = await setup('prep-failed')
+    const failedHold = runtime.holdPreStep()
+    await session.send(failed.id, '执行这张票', 'queue', 'prep:failed')
+    await failedHold.entered
+    await markConflict('prep-failed', failed.id)
+    const failedResult = await runtime.ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: 'prep-report-failed', name: 'report', arguments: JSON.stringify({ state: 'failed', summary: '分支冲突导致失败' }) }],
+      signal: AbortSignal.timeout(15000),
+      agent: runtime.ctx.agents.get(SessionId(failed.id)),
+    })
+    assert.equal(failedResult.results[0].result.isError, false)
+    failedHold.release()
+    await waitFor(async () => (await db.worker.findById(failed.id)).status === 'ended')
+    await settle()
+    assert.equal((await db.worker.findById(failed.id)).endedReason, 'failed')
+    assert.equal((await db.ticket.findById('prep-failed')).prepareError, null)
+    const failedRow = (await db.ticket.findManyPage(1, 10, { query: 'prep-failed' })).data[0]
+    assert.equal(failedRow.stage, 'needs_human')
+    // 提出问题后交回等待：Worker 结束但问题仍 pending，阶段需要人，准备错误清理。
+    const asking = await setup('prep-ask')
+    const askHold = runtime.holdPreStep()
+    await session.send(asking.id, '执行这张票', 'queue', 'prep:ask')
+    await askHold.entered
+    await markConflict('prep-ask', asking.id)
+    const askResult = await runtime.ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: 'prep-ask-question', name: 'ask', arguments: JSON.stringify({ question: '确认下一步？' }) }],
+      signal: AbortSignal.timeout(15000),
+      agent: runtime.ctx.agents.get(SessionId(asking.id)),
+    })
+    assert.equal(askResult.results[0].result.isError, false)
+    askHold.release()
+    await waitFor(async () => (await db.worker.findById(asking.id)).status === 'ended')
+    await settle()
+    assert.equal((await db.ticket.findById('prep-ask')).prepareError, null)
+    const askRow = (await db.ticket.findManyPage(1, 10, { query: 'prep-ask' })).data[0]
+    assert.equal(askRow.stage, 'needs_human')
+    // 后台回收：过期后台 Worker 被停止并结单，准备错误清理，阶段已结束。
+    const background = await setup('prep-background')
+    const backgroundHold = runtime.holdPreStep()
+    await session.send(background.id, '执行这张票', 'queue', 'prep:background')
+    await backgroundHold.entered
+    await markConflict('prep-background', background.id)
+    await db.worker.setBackgroundUntil(background.id, '2000-01-01T00:00:00.000Z')
+    await workers.reconcileBackground()
+    backgroundHold.release()
+    await waitFor(async () => (await db.worker.findById(background.id)).status === 'ended')
+    await settle()
+    assert.equal((await db.worker.findById(background.id)).endedReason, 'stopped')
+    assert.equal((await db.ticket.findById('prep-background')).prepareError, null)
+    const backgroundRow = (await db.ticket.findManyPage(1, 10, { query: 'prep-background' })).data[0]
+    assert.equal(backgroundRow.stage, 'ended')
   },
   /**
    * 报 ready 的落点看票有没有变更请求：没有 PR 的票直接 completed，
