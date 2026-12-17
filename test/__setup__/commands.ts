@@ -116,6 +116,82 @@ export const openSupermeshManagerSessionEmptyMenu: BrowserCommand<[], { emptyTex
   return { emptyText, errors: session.errors() }
 }
 
+export const openSupermeshAgentsSettings: BrowserCommand<[], { alerts: string[], errors: string[] }> = async (context) => {
+  const session = sessions.get(context.sessionId)
+  const page = session?.page
+  if (!session || !page)
+    throw new Error('DSH page must be opened first')
+  const preview = page.getByRole('dialog', { name: /^(?:预览版说明|Preview notice)$/iu })
+  if (!session.previewDismissed) {
+    await preview.getByRole('button', { name: /^(?:继续|Continue)$/u }).click()
+    await preview.waitFor({ state: 'hidden' })
+    session.previewDismissed = true
+  }
+  await page.getByRole('button', { name: 'Supermesh', exact: true }).click()
+  await page.getByRole('tab', { name: /^(?:设置|Settings)$/u }).click()
+  const section = page.getByRole('button', { name: /^(?:智能体|Agents)$/u })
+  await section.waitFor({ state: 'visible' })
+  await page.evaluate(() => {
+    const observed: string[] = []
+    const watch = (): void => {
+      for (const alert of document.querySelectorAll('[role="alert"]')) {
+        const text = alert.textContent?.trim() ?? ''
+        if (/无法加载模型目录|Model catalog unavailable/u.test(text) && !observed.includes(text))
+          observed.push(text)
+      }
+    }
+    watch()
+    new MutationObserver(watch).observe(document.body, { childList: true, subtree: true, characterData: true })
+    ;(window as Window & { __supermeshCatalogAlerts?: string[] }).__supermeshCatalogAlerts = observed
+  })
+  await section.click()
+  await page.getByRole('heading', { name: /^(?:智能体|Agents)$/u }).waitFor({ state: 'visible' })
+  await page.getByRole('button', { name: /^(?:通用设置|General)$/u }).click()
+  await section.click()
+  await page.getByRole('heading', { name: /^(?:智能体|Agents)$/u }).waitFor({ state: 'visible' })
+  const alerts = await page.evaluate(() => (window as Window & { __supermeshCatalogAlerts?: string[] }).__supermeshCatalogAlerts ?? [])
+  return { alerts, errors: session.errors() }
+}
+
+export const openSupermeshAgentsSettingsAfterSessionExpiry: BrowserCommand<[], { alerts: string[] }> = async (context) => {
+  const session = sessions.get(context.sessionId)
+  const page = session?.page
+  if (!session || !page)
+    throw new Error('DSH page must be opened first')
+  const preview = page.getByRole('dialog', { name: /^(?:预览版说明|Preview notice)$/iu })
+  if (!session.previewDismissed) {
+    await preview.getByRole('button', { name: /^(?:继续|Continue)$/u }).click()
+    await preview.waitFor({ state: 'hidden' })
+    session.previewDismissed = true
+  }
+  await page.getByRole('button', { name: 'Supermesh', exact: true }).click()
+  await page.getByRole('tab', { name: /^(?:设置|Settings)$/u }).click()
+  const section = page.getByRole('button', { name: /^(?:智能体|Agents)$/u })
+  await section.waitFor({ state: 'visible' })
+  const cookie = session.scaffold.cookie?.cookie
+  if (!cookie)
+    throw new Error('DSH launch returned no session cookie')
+  await context.context.clearCookies({ name: cookie.name })
+  await page.evaluate(() => {
+    const observed: string[] = []
+    const watch = (): void => {
+      for (const alert of document.querySelectorAll('[role="alert"]')) {
+        const text = alert.textContent?.trim() ?? ''
+        if (/无法加载模型目录|Model catalog unavailable/u.test(text) && !observed.includes(text))
+          observed.push(text)
+      }
+    }
+    watch()
+    new MutationObserver(watch).observe(document.body, { childList: true, subtree: true, characterData: true })
+    ;(window as Window & { __supermeshCatalogAlerts?: string[] }).__supermeshCatalogAlerts = observed
+  })
+  await section.click()
+  const alert = page.getByRole('alert').filter({ hasText: /无法加载模型目录|Model catalog unavailable/u })
+  await alert.waitFor({ state: 'visible' })
+  const alerts = await page.evaluate(() => (window as Window & { __supermeshCatalogAlerts?: string[] }).__supermeshCatalogAlerts ?? [])
+  return { alerts }
+}
+
 export const reenableWithForge: BrowserCommand<[], void> = async (context) => {
   const session = sessions.get(context.sessionId)
   const page = session?.page

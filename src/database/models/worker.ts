@@ -154,11 +154,8 @@ export class Worker extends Model<DB, 'worker'> {
         .where('id', '=', id)
         .where('status', '=', 'ended')
         .execute()
-      if (ticket && !['done', 'completed', 'cancelled'].includes(ticket.status)) {
+      if (ticket && !['done', 'completed', 'cancelled'].includes(ticket.status))
         await new Ticket(trx).start(ticket.id, at, at)
-        if (ticket.prepareError === missingWorkingDirectory && ticket.updatedAt === worker.endedAt && worker.endedReason === 'failed')
-          await new Ticket(trx).setPrepareError(ticket.id, null, at)
-      }
       return true
     })
   }

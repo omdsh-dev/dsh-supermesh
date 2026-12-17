@@ -50,6 +50,9 @@ model Ticket {
   workers     Worker[]
   inbox       Inbox[]
   supervisors SupervisorTicket[]
+  triggerFanouts TriggerFanout[]
+  triggerHandbacks TriggerHandback[]
+  triggerDispositions TriggerDisposition[]
 
   @@index([projectId, status])
   @@index([status, updatedAt])

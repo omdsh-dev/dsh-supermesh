@@ -1,5 +1,5 @@
-import type { Kysely } from 'kysely'
-import type { DB } from '@/database/types'
+import type { Kysely, Selectable } from 'kysely'
+import type { DB, TriggerFanoutRole } from '@/database/types'
 
 export interface TriggerHandback {
   ticketId: string
@@ -7,11 +7,26 @@ export interface TriggerHandback {
   at: string
 }
 
+export interface TriggerFanoutEntry {
+  ticketId: string
+  role: TriggerFanoutRole
+  createdAt: string
+}
+
 export interface TriggerRouteState {
+  triggerId: string
   fanout: string[]
-  handbacks?: TriggerHandback[]
-  requeued?: boolean
+  fanouts: TriggerFanoutEntry[]
+  handbacks: TriggerHandback[]
+  requeued: boolean
+  requeuedAt: string | null
+  createdAt: string
   at: string
+}
+
+export interface FanoutInput {
+  ticketId: string
+  role?: TriggerFanoutRole
 }
 
 export class TriggerRoute {
@@ -21,85 +36,149 @@ export class TriggerRoute {
     this.db = db
   }
 
-  private name(triggerId: string): string {
-    return `routing:${triggerId}`
-  }
-
-  async find(channelId: string, triggerId: string): Promise<TriggerRouteState | undefined> {
-    const row = await this.db
-      .selectFrom('source_state')
-      .select('value')
-      .where('channelId', '=', channelId)
-      .where('name', '=', this.name(triggerId))
+  async find(triggerId: string): Promise<TriggerRouteState | undefined> {
+    const route = await this.db
+      .selectFrom('trigger_route')
+      .selectAll()
+      .where('triggerId', '=', triggerId)
       .executeTakeFirst()
-    if (!row)
+    if (!route)
       return undefined
-    const parsed: unknown = JSON.parse(row.value)
-    return parsed && typeof parsed === 'object' && Array.isArray((parsed as TriggerRouteState).fanout)
-      ? parsed as TriggerRouteState
-      : undefined
+    const [fanouts, handbacks] = await Promise.all([
+      this.db.selectFrom('trigger_fanout').selectAll().where('triggerId', '=', triggerId).orderBy('createdAt').orderBy('ticketId').execute(),
+      this.db.selectFrom('trigger_handback').selectAll().where('triggerId', '=', triggerId).orderBy('at').orderBy('ticketId').execute(),
+    ])
+    return stateOf(route, fanouts, handbacks)
   }
 
-  private async save(channelId: string, triggerId: string, value: TriggerRouteState, updatedAt: string): Promise<void> {
-    await this.db
-      .insertInto('source_state')
-      .values({ channelId, name: this.name(triggerId), value: JSON.stringify(value), updatedAt })
-      .onConflict(oc => oc.columns(['channelId', 'name']).doUpdateSet({ value: JSON.stringify(value), updatedAt }))
+  private async ensureRoute(trx: Kysely<DB>, triggerId: string, at: string): Promise<void> {
+    await trx
+      .insertInto('trigger_route')
+      .values({ triggerId, requeuedAt: null, createdAt: at })
+      .onConflict(oc => oc.doNothing())
       .execute()
   }
 
-  async ensureFanout(channelId: string, triggerId: string, ticketIds: string[], at: string): Promise<TriggerRouteState> {
-    return this.db.transaction().execute(async (trx) => {
-      const model = new TriggerRoute(trx)
-      const current = await model.find(channelId, triggerId)
-      if (current)
-        return current
-      const next: TriggerRouteState = { fanout: [...new Set(ticketIds)], at }
-      await model.save(channelId, triggerId, next, at)
-      return next
-    })
+  private async load(trx: Kysely<DB>, triggerId: string): Promise<TriggerRouteState | undefined> {
+    const route = await trx.selectFrom('trigger_route').selectAll().where('triggerId', '=', triggerId).executeTakeFirst()
+    if (!route)
+      return undefined
+    const [fanouts, handbacks] = await Promise.all([
+      trx.selectFrom('trigger_fanout').selectAll().where('triggerId', '=', triggerId).orderBy('createdAt').orderBy('ticketId').execute(),
+      trx.selectFrom('trigger_handback').selectAll().where('triggerId', '=', triggerId).orderBy('at').orderBy('ticketId').execute(),
+    ])
+    return stateOf(route, fanouts, handbacks)
   }
 
-  async handback(channelId: string, triggerId: string, ticketId: string, reason: string, at: string): Promise<{ state?: TriggerRouteState, added: boolean }> {
-    return this.db.transaction().execute(async (trx) => {
-      const model = new TriggerRoute(trx)
-      const current = await model.find(channelId, triggerId)
-      if (!current)
-        return { added: false }
-      if (current.handbacks?.some(item => item.ticketId === ticketId))
-        return { state: current, added: false }
-      const next: TriggerRouteState = {
-        ...current,
-        handbacks: [...(current.handbacks ?? []), { ticketId, reason, at }],
+  async ensureFanout(triggerId: string, entries: FanoutInput[], at: string): Promise<TriggerRouteState> {
+    const work = async (trx: Kysely<DB>): Promise<TriggerRouteState> => {
+      const existing = await trx.selectFrom('trigger_route').select('triggerId').where('triggerId', '=', triggerId).executeTakeFirst()
+      if (existing)
+        return (await this.load(trx, triggerId))!
+      await this.ensureRoute(trx, triggerId, at)
+      const unique = new Map<string, TriggerFanoutRole>()
+      for (const entry of entries) {
+        if (!unique.has(entry.ticketId))
+          unique.set(entry.ticketId, entry.role ?? 'follow')
       }
-      await model.save(channelId, triggerId, next, at)
-      return { state: next, added: true }
-    })
-  }
-
-  async markRequeued(channelId: string, triggerId: string, at: string): Promise<boolean> {
-    return this.db.transaction().execute(async (trx) => {
-      const model = new TriggerRoute(trx)
-      const current = await model.find(channelId, triggerId)
-      if (!current || current.requeued)
-        return false
-      await model.save(channelId, triggerId, { ...current, requeued: true }, at)
-      return true
-    })
-  }
-
-  async reattach(channelId: string, triggerId: string, ticketId: string, at: string): Promise<TriggerRouteState> {
-    return this.db.transaction().execute(async (trx) => {
-      const model = new TriggerRoute(trx)
-      const current = await model.find(channelId, triggerId)
-      const next: TriggerRouteState = {
-        fanout: [...new Set([...(current?.fanout ?? []), ticketId])],
-        handbacks: (current?.handbacks ?? []).filter(item => item.ticketId !== ticketId),
-        requeued: false,
-        at,
+      if (unique.size) {
+        await trx
+          .insertInto('trigger_fanout')
+          .values([...unique].map(([ticketId, role]) => ({ triggerId, ticketId, role, createdAt: at })))
+          .onConflict(oc => oc.doNothing())
+          .execute()
       }
-      await model.save(channelId, triggerId, next, at)
-      return next
-    })
+      return (await this.load(trx, triggerId))!
+    }
+    return this.db.isTransaction ? work(this.db) : this.db.transaction().execute(work)
+  }
+
+  async recordHandback(triggerId: string, ticketId: string, reason: string, at: string): Promise<{ state?: TriggerRouteState, added: boolean }> {
+    const work = async (trx: Kysely<DB>): Promise<{ state?: TriggerRouteState, added: boolean }> => {
+      await this.ensureRoute(trx, triggerId, at)
+      const inserted = await trx
+        .insertInto('trigger_handback')
+        .values({ triggerId, ticketId, reason, at })
+        .onConflict(oc => oc.doNothing())
+        .returning('ticketId')
+        .executeTakeFirst()
+      const state = await this.load(trx, triggerId)
+      return { ...(state ? { state } : {}), added: inserted !== undefined }
+    }
+    return this.db.isTransaction ? work(this.db) : this.db.transaction().execute(work)
+  }
+
+  async markRequeued(triggerId: string, at: string): Promise<boolean> {
+    const work = async (trx: Kysely<DB>): Promise<boolean> => {
+      await this.ensureRoute(trx, triggerId, at)
+      const result = await trx
+        .updateTable('trigger_route')
+        .set({ requeuedAt: at })
+        .where('triggerId', '=', triggerId)
+        .where('requeuedAt', 'is', null)
+        .executeTakeFirst()
+      return Number(result.numUpdatedRows ?? 0) > 0
+    }
+    return this.db.isTransaction ? work(this.db) : this.db.transaction().execute(work)
+  }
+
+  async reattach(triggerId: string, ticketId: string, role: TriggerFanoutRole, at: string): Promise<TriggerRouteState> {
+    const work = async (trx: Kysely<DB>): Promise<TriggerRouteState> => {
+      await this.ensureRoute(trx, triggerId, at)
+      await trx
+        .insertInto('trigger_fanout')
+        .values({ triggerId, ticketId, role, createdAt: at })
+        .onConflict(oc => oc.columns(['triggerId', 'ticketId']).doUpdateSet({ role }))
+        .execute()
+      await trx.deleteFrom('trigger_handback').where('triggerId', '=', triggerId).where('ticketId', '=', ticketId).execute()
+      await trx.updateTable('trigger_route').set({ requeuedAt: null }).where('triggerId', '=', triggerId).execute()
+      return (await this.load(trx, triggerId))!
+    }
+    return this.db.isTransaction ? work(this.db) : this.db.transaction().execute(work)
+  }
+
+  async listStates(triggerIds: string[]): Promise<Map<string, TriggerRouteState>> {
+    const routes: Selectable<DB['trigger_route']>[] = []
+    const fanouts: Selectable<DB['trigger_fanout']>[] = []
+    const handbacks: Selectable<DB['trigger_handback']>[] = []
+    const unique = [...new Set(triggerIds)]
+    for (let index = 0; index < unique.length; index += 400) {
+      const chunk = unique.slice(index, index + 400)
+      routes.push(...await this.db.selectFrom('trigger_route').selectAll().where('triggerId', 'in', chunk).execute())
+      fanouts.push(...await this.db.selectFrom('trigger_fanout').selectAll().where('triggerId', 'in', chunk).orderBy('createdAt').orderBy('ticketId').execute())
+      handbacks.push(...await this.db.selectFrom('trigger_handback').selectAll().where('triggerId', 'in', chunk).orderBy('at').orderBy('ticketId').execute())
+    }
+    const fanoutsByTrigger = groupByTrigger(fanouts)
+    const handbacksByTrigger = groupByTrigger(handbacks)
+    return new Map(routes.map(route => [route.triggerId, stateOf(route, fanoutsByTrigger.get(route.triggerId) ?? [], handbacksByTrigger.get(route.triggerId) ?? [])]))
+  }
+}
+
+function groupByTrigger<T extends { triggerId: string }>(rows: T[]): Map<string, T[]> {
+  const grouped = new Map<string, T[]>()
+  for (const row of rows) {
+    const list = grouped.get(row.triggerId)
+    if (list)
+      list.push(row)
+    else
+      grouped.set(row.triggerId, [row])
+  }
+  return grouped
+}
+
+function stateOf(
+  route: Selectable<DB['trigger_route']>,
+  fanouts: Selectable<DB['trigger_fanout']>[],
+  handbacks: Selectable<DB['trigger_handback']>[],
+): TriggerRouteState {
+  return {
+    triggerId: route.triggerId,
+    fanout: fanouts.map(row => row.ticketId),
+    fanouts: fanouts.map(row => ({ ticketId: row.ticketId, role: row.role, createdAt: row.createdAt })),
+    handbacks: handbacks.map(row => ({ ticketId: row.ticketId, reason: row.reason, at: row.at })),
+    requeued: route.requeuedAt !== null,
+    requeuedAt: route.requeuedAt,
+    createdAt: route.createdAt,
+    at: route.createdAt,
   }
 }

@@ -624,12 +624,13 @@ describe('chat channel config and access policy', () => {
     })
   })
 
-  it('strips host shell, filesystem, PTC, and jobs plugins from the orchestrator preset', () => {
+  it('keeps only the read-only filesystem tools on the main orchestrator preset', () => {
     const pluginIds = orchestrator.preset.plugins.map(plugin => plugin.id)
     expect(pluginIds).not.toContain('tool-bash')
     expect(pluginIds).not.toContain('tool-pwsh')
-    expect(pluginIds).not.toContain('tool-fs')
-    expect(pluginIds).not.toContain('tool-fs-search')
+    const fsPlugin = orchestrator.preset.plugins.find(plugin => plugin.id === 'tool-fs')
+    expect(fsPlugin?.config).toMatchObject({ read: true, readImage: true, write: false, edit: false, applyPatch: false })
+    expect(pluginIds).toContain('tool-fs-search')
     expect(pluginIds).not.toContain('tool-executor-ptc')
     expect(pluginIds).not.toContain('tool-registry-ptc')
     expect(pluginIds).not.toContain('tool-jobs')
@@ -957,8 +958,10 @@ describe('ticket approval text parser, grant lifecycle, and effective policy', (
     })
     expect(denied).toMatchObject({ ok: false, status: 'denied', reason: 'user_not_allowed' })
     expect(await hasTicketApprovalGrant('feishu', { triggerId, threadId })).toBe(false)
-    const lastDrop = await db.sourceState.find('feishu', 'admission:last_drop')
-    expect(JSON.parse(lastDrop!.value)).toMatchObject({ reason: 'user_not_allowed', actor: 'Guest', threadId })
+    expect(await db.triggerDisposition.listByTrigger(triggerId)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ stage: 'approval', outcome: 'user_not_allowed', reason: expect.stringContaining('Guest') }),
+    ]))
+    expect(await db.sourceState.find('feishu', 'admission:last_drop')).toBeUndefined()
 
     let wakeCount = 0
     const [firstDecision, concurrentSecond] = await Promise.all([
@@ -1201,8 +1204,13 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
       createdAt: baseIso,
     })
     expect(deniedPassive).toMatchObject({ action: 'dropped', reason: 'user_denied' })
-    const dropRow1 = await db.sourceState.find('qq', 'admission:last_drop')
-    expect(JSON.parse(dropRow1!.value)).toMatchObject({ reason: 'user_denied', actor: 'DeniedUser', senderId: 'u_denied' })
+    const deniedTrigger = await db.trigger.findById(`qq:group:${grpId}:msg:qq_deny_${suffix}`)
+    expect(deniedTrigger).toMatchObject({ actorName: 'DeniedUser', mentioned: 0 })
+    expect(await db.triggerDisposition.listByTrigger(deniedTrigger!.id)).toMatchObject([
+      { stage: 'admission', outcome: 'user_denied', reason: expect.stringContaining('黑名单') },
+      { stage: 'evaluation', outcome: 'skipped' },
+    ])
+    expect(await db.sourceState.find('qq', 'admission:last_drop')).toBeUndefined()
     expect(await readPassiveBuffer('qq', grpId)).toBeUndefined()
     expect(harness.sent).toHaveLength(0)
 
@@ -1218,8 +1226,13 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
       createdAt: baseIso,
     })
     expect(unlistedExplicit).toMatchObject({ action: 'dropped', reason: 'user_not_allowed' })
-    const dropRow2 = await db.sourceState.find('qq', 'admission:last_drop')
-    expect(JSON.parse(dropRow2!.value)).toMatchObject({ reason: 'user_not_allowed', actor: 'RegularMember', senderId: 'u_regular' })
+    const explicitTrigger = await db.trigger.findById(`qq:group:${grpId}:msg:qq_unlisted_at_${suffix}`)
+    expect(explicitTrigger).toMatchObject({ actorName: 'RegularMember', mentioned: 1 })
+    expect(await db.triggerDisposition.listByTrigger(explicitTrigger!.id)).toMatchObject([
+      { stage: 'admission', outcome: 'user_not_allowed', reason: expect.stringContaining('允许名单') },
+      { stage: 'evaluation', outcome: 'skipped' },
+    ])
+    expect(await db.triggerDisposition.latestRejected('qq')).toMatchObject({ channelId: 'qq', actorName: 'RegularMember', outcome: 'user_not_allowed' })
     expect(harness.sent).toHaveLength(1)
     expect(harness.sent[0]!.text).toContain('u_regular')
     expect(harness.sent[0]!.replyToMessageId).toBe(`qq_unlisted_at_${suffix}`)
@@ -1357,7 +1370,12 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
       reason: 'user_not_allowed',
       threadId: threadIdA,
     })
-    expect(await db.trigger.findById(`${threadIdA}:msg:qq_127_intruder_at_${suffix}`)).toBeUndefined()
+    const intruderTrigger = await db.trigger.findById(`${threadIdA}:msg:qq_127_intruder_at_${suffix}`)
+    expect(intruderTrigger).toMatchObject({ actorName: '绯红之刃', mentioned: 1 })
+    expect(await db.triggerDisposition.listByTrigger(intruderTrigger!.id)).toMatchObject([
+      { stage: 'admission', outcome: 'user_not_allowed' },
+      { stage: 'evaluation', outcome: 'skipped' },
+    ])
     expect(await db.inbox.findById(`${threadIdA}:msg:qq_127_intruder_at_${suffix}:inbox:main`)).toBeUndefined()
     expect(await db.inbox.findById(`${threadIdA}:msg:qq_127_intruder_at_${suffix}:inbox:${projectId}`)).toBeUndefined()
     expect(await readPassiveBuffer('qq', grpA)).toBeUndefined()
@@ -1412,6 +1430,12 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
     expect(await db.inbox.findById(`${ownerAtGrpA.triggerId}:inbox:${projectId}`)).toBeUndefined()
     const ownerTriggerA = await db.trigger.findById(ownerAtGrpA.triggerId!)
     expect(ownerTriggerA?.actorName).toBe('Hairyf')
+    expect(await db.triggerDisposition.listByTrigger(ownerAtGrpA.triggerId!)).toMatchObject([
+      { stage: 'admission', outcome: 'admitted', reason: '群聊 @ 提及，通过渠道准入' },
+      { stage: 'evaluation', outcome: 'entered', reason: expect.stringContaining(activeTicketId) },
+      { stage: 'delivery', outcome: 'queued', ticketId: activeTicketId, reason: `发给工单 ${activeTicketId} 的项目编排` },
+    ])
+    expect(await db.triggerRoute.find(ownerAtGrpA.triggerId!)).toMatchObject({ fanout: [activeTicketId], requeued: false })
 
     const ownerPassiveGrpA = await channel.handleInbound({
       messageId: `qq_127_owner_passive_${suffix}`,
@@ -1448,6 +1472,11 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
       ticketId: null,
       threadId: `qq:group:${grpB}`,
     })
+    expect(await db.triggerDisposition.listByTrigger(ownerAtGrpB.triggerId!)).toMatchObject([
+      { stage: 'admission', outcome: 'admitted', reason: '群聊 @ 提及，通过渠道准入' },
+      { stage: 'evaluation', outcome: 'entered', reason: '进入评估：主编排' },
+      { stage: 'delivery', outcome: 'queued', ticketId: null, reason: '发给主编排评估归属' },
+    ])
 
     const approvalAsk = await db.inbox.enqueue({
       id: `ask-bound-126-${suffix}`,

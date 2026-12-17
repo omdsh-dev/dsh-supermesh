@@ -60,6 +60,18 @@ export const InboxAnsweredBy = {
     worker: "worker"
 } as const;
 export type InboxAnsweredBy = (typeof InboxAnsweredBy)[keyof typeof InboxAnsweredBy];
+export const InboxReplyPurpose = {
+    ack: "ack",
+    answer: "answer",
+    result: "result",
+    notice: "notice"
+} as const;
+export type InboxReplyPurpose = (typeof InboxReplyPurpose)[keyof typeof InboxReplyPurpose];
+export const InboxReplyTarget = {
+    bot: "bot",
+    group: "group"
+} as const;
+export type InboxReplyTarget = (typeof InboxReplyTarget)[keyof typeof InboxReplyTarget];
 export const SupervisorStatus = {
     active: "active",
     closed: "closed"
@@ -86,6 +98,12 @@ export const TriggerKind = {
     push: "push"
 } as const;
 export type TriggerKind = (typeof TriggerKind)[keyof typeof TriggerKind];
+export const TriggerFanoutRole = {
+    follow: "follow",
+    revive: "revive",
+    attach: "attach"
+} as const;
+export type TriggerFanoutRole = (typeof TriggerFanoutRole)[keyof typeof TriggerFanoutRole];
 export const TicketLinkKind = {
     depends: "depends",
     relates: "relates"
@@ -228,6 +246,20 @@ export type Inbox = {
     status: Generated<InboxStatus>;
     deliveryState: Generated<InboxDeliveryState>;
     kind: InboxKind;
+    /**
+     * 对外回复的目的。历史 notice 留空，不靠正文猜测；新对外回复必填。
+     */
+    replyPurpose: InboxReplyPurpose | null;
+    /**
+     * 首次发送与重试共用的幂等键，按回复目的隔离。
+     */
+    dedupeKey: string | null;
+    /**
+     * 单向发送目标；不伪造 triggerId。
+     */
+    channelId: string | null;
+    targetType: InboxReplyTarget | null;
+    targetId: string | null;
     /**
      * 一行摘要，列表展示用
      */
@@ -497,6 +529,32 @@ export type Trigger = {
      */
     ref: string | null;
 };
+export type TriggerDisposition = {
+    id: string;
+    triggerId: string;
+    stage: string;
+    outcome: string;
+    reason: string;
+    at: string;
+    ticketId: string | null;
+};
+export type TriggerFanout = {
+    triggerId: string;
+    ticketId: string;
+    role: TriggerFanoutRole;
+    createdAt: string;
+};
+export type TriggerHandback = {
+    triggerId: string;
+    ticketId: string;
+    reason: string;
+    at: string;
+};
+export type TriggerRoute = {
+    triggerId: string;
+    requeuedAt: string | null;
+    createdAt: string;
+};
 export type Worker = {
     /**
      * DSH 会话 id，直接就是主键
@@ -559,5 +617,9 @@ export type DB = {
     ticket_link: TicketLink;
     ticket_thread: TicketThread;
     trigger: Trigger;
+    trigger_disposition: TriggerDisposition;
+    trigger_fanout: TriggerFanout;
+    trigger_handback: TriggerHandback;
+    trigger_route: TriggerRoute;
     worker: Worker;
 };

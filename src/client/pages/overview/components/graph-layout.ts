@@ -44,7 +44,7 @@ const TASK_VISIBLE_COUNT = 2
 function ticketRank(status: string): number {
   if (status === 'running')
     return 0
-  if (status === 'error' || status === 'paused')
+  if (status === 'needs_human' || status === 'error' || status === 'paused')
     return 1
   if (status === 'review')
     return 2
@@ -52,6 +52,8 @@ function ticketRank(status: string): number {
     return 3
   if (status === 'idle')
     return 4
+  if (status === 'ended')
+    return 5
   return 5
 }
 

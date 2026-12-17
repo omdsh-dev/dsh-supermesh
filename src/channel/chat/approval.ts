@@ -13,6 +13,7 @@ import { db } from '@/database'
 import { isOpenAsk } from '@/database/inbox-roles'
 import { chatAdministratorsFor } from '@/service/admission'
 import { inbox } from '@/service/inbox'
+import { triggerRouting } from '@/service/trigger-routing'
 
 const APPROVAL_KEY_PREFIX = 'approval:'
 const GRANT_KEY_PREFIX = 'approval_grant:'
@@ -400,25 +401,16 @@ export async function decideTicketApproval(input: DecideTicketApprovalInput): Pr
     if (!summary)
       return { ok: false, status: 'not_found', reason: 'approval_not_found' }
 
-    if (input.origin === 'channel' && isMeshBotSender(summary.channelId, input.actorId ?? ''))
+    if (input.origin === 'channel' && isMeshBotSender(summary.channelId, input.actorId ?? '')) {
+      await triggerRouting.recordApprovalDenied(summary.triggerId, 'user_not_allowed', input.actorName || input.actorId || 'Mesh Bot', now())
       return { ok: false, status: 'denied', summary, reason: 'user_not_allowed' }
+    }
     if (input.origin === 'channel' && input.config) {
       const actorId = input.actorId ?? ''
       const administrators = await chatAdministratorsFor(summary.channelId, actorId)
       const check = checkUserAccess(input.config, actorId, administrators, summary.channelId)
       if (!check.isAdmin) {
-        await db.sourceState.set(
-          summary.channelId,
-          'admission:last_drop',
-          JSON.stringify({
-            reason: check.reason ?? 'user_not_allowed',
-            actor: check.account || input.actorName || actorId || 'unknown',
-            ...(actorId ? { senderId: actorId } : {}),
-            threadId: summary.threadId,
-            at: now(),
-          }),
-          now(),
-        )
+        await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? 'user_not_allowed', check.account || input.actorName || actorId || 'unknown', now())
         return { ok: false, status: 'denied', summary, reason: check.reason ?? 'user_not_allowed' }
       }
     }

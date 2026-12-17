@@ -28,6 +28,26 @@ export interface Room {
   sessions?: Record<string, string>
 }
 
+export interface RoomSlot {
+  id: string
+  name?: string
+  status?: string
+  ordered?: boolean
+  batch?: number
+  workId?: string
+  by?: string
+  activityGoal?: string
+  activitySeq?: number
+}
+
+export interface RoomRound {
+  roomId: string
+  startSeq?: number
+  from?: number
+  to?: number
+  slots?: readonly RoomSlot[]
+}
+
 interface ImConnection {
   botId?: string
   chats?: Record<string, { target?: { botId?: string, roomId?: string } }>
@@ -79,7 +99,8 @@ export interface DsBotHost {
     chatOwners: ReadonlyMap<string, string>
     taskOwners: ReadonlyMap<string, unknown>
     groupOwners: ReadonlyMap<string, { botId: string, roomId: string }>
-    roomWaiters: ReadonlyMap<string, { sessionId: string, botId: string, roomId: string, slot?: { workId?: string, by?: string, activityGoal?: string } }>
+    roomWaiters: ReadonlyMap<string, { sessionId: string, botId: string, roomId: string, slot?: RoomSlot }>
+    roomProgress?: ReadonlyMap<string, RoomRound>
     roomOf: (roomId: string) => Room | undefined
     filterGroupLines: (roomId: string, lines: readonly unknown[]) => Record<string, unknown>[]
     projectRoomLine: (room: Room, line: Record<string, unknown>) => { text?: string }
@@ -99,6 +120,16 @@ export interface DsBotHost {
     redactGroupVault: (sessionId: string, text: string) => string
     postRoomStep: (sessionId: string, info: { role: 'room', exchangeId: string, roomId: string }, text: string) => Promise<void>
     postToRoom: (room: Room, sender: DsBot, text: string, options: { quiet: true, progress: true }) => Promise<{ seq?: number } | undefined>
+    deliver?: (options: {
+      fromId?: string
+      fromName?: string
+      toId: string
+      text: string
+      role?: string
+      wake?: boolean
+      recordExchange?: boolean
+      idempotencyKey?: string
+    }) => Promise<unknown>
   }
 }
 

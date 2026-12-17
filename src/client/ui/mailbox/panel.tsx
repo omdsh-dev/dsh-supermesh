@@ -9,6 +9,7 @@ import { keys } from '@/client/config/query-keys'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { formatDeliveryError, isDeliveryFailed, isDeliveryRetrying } from '@/utils/display'
+import { createRefreshScheduler } from './refresh-scheduler'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
   interface SessionReferenceSourceMap { supermeshMailbox: unknown }
@@ -53,36 +54,16 @@ export function Panel({ sessionId }: Pick<PropsRuntime<'conversation.input.dock'
     const reference = ctx.sessions.retain(sessionId, { source: 'supermeshMailbox' })
     const events = reference.binding.eventSource
     const controller = new AbortController()
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let running = false
-    let queued = false
-    const refresh = (): void => {
-      if (running) {
-        queued = true
-        return
-      }
-      running = true
-      void execute(0, controller.signal).catch(() => undefined).finally(() => {
-        running = false
-        if (queued && !controller.signal.aborted) {
-          queued = false
-          timer = setTimeout(refresh, REFRESH_DELAY_MS)
-        }
-      })
-    }
-    const schedule = (): void => {
-      timer ??= setTimeout(refresh, REFRESH_DELAY_MS)
-    }
+    const scheduler = createRefreshScheduler(() => execute(0, controller.signal), REFRESH_DELAY_MS)
     const unsubscribe = events.subscribe(() => {
       const { change } = events.getSnapshot()
       if (change.kind === 'settle-assistant' || change.entries.some(entry => entry.type === 'event'))
-        schedule()
+        scheduler.schedule()
     })
-    refresh()
+    scheduler.refresh()
     return () => {
       unsubscribe()
-      if (timer)
-        clearTimeout(timer)
+      scheduler.dispose()
       controller.abort()
       reference.release()
     }

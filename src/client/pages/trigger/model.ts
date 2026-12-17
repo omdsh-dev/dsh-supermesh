@@ -1,4 +1,4 @@
-import type { GetApiSupermeshDeliveryResponse, GetApiSupermeshProjectResponse, GetApiSupermeshSubscriptionResponse, GetApiSupermeshThreadResponse, GetApiSupermeshTriggerResponse } from '@/client/apis/index.type'
+import type { GetApiSupermeshDeliveryResponse, GetApiSupermeshProjectResponse, GetApiSupermeshSubscriptionResponse, GetApiSupermeshThreadResponse, GetApiSupermeshTriggerDispositionResponse, GetApiSupermeshTriggerResponse } from '@/client/apis/index.type'
 import type { DshSupermeshKey, T } from '@/client/locale'
 import type { OverviewChannelKind } from '@/client/types'
 import type { InboxTarget } from '@/database/inbox-roles'
@@ -6,6 +6,22 @@ import type { ThreadKind, ThreadTriage, TriggerKind } from '@/database/types'
 import type { InboxDisplayStatus } from '@/utils/display'
 import { CHANNELS, isChannelKind } from '@/client/config/channels'
 import { formatDeliveryError, inboxDisplayStatus, middleEllipsis, parseThreadTarget } from '@/utils/display'
+
+export interface DispositionRecord {
+  id?: string
+  stage: string
+  outcome: string
+  reason: string
+  at: string
+  ticketId?: string | null
+}
+
+export interface RouteRecord {
+  requeued: boolean
+  requeuedAt?: string | null
+  fanout: readonly { ticketId: string, role: string, createdAt: string }[]
+  handbacks: readonly { ticketId: string, reason: string, at: string }[]
+}
 
 export interface EventRecord {
   id: string
@@ -20,11 +36,13 @@ export interface EventRecord {
   url?: string
   thread: { id: string, kind: ThreadKind, ref: string, title: string, triage: ThreadTriage, project?: string, url?: string }
   tickets: readonly string[]
-  deliveries: readonly { target: InboxTarget, project?: string, status: InboxDisplayStatus, read: boolean, attempts?: number, error?: string }[]
+  deliveries: readonly { target: InboxTarget, project?: string, ticketId?: string, status: InboxDisplayStatus, read: boolean, attempts?: number, error?: string }[]
+  dispositions: readonly DispositionRecord[]
+  route: RouteRecord
   skipped?: 'not-mentioned' | 'ignored'
 }
 
-export type DeliveryStatus = InboxDisplayStatus | 'not-delivered'
+export type DeliveryStatus = InboxDisplayStatus | 'not-delivered' | 'filtered'
 export interface Filters {
   query: string
   channel: 'all' | OverviewChannelKind
@@ -46,6 +64,7 @@ export const STATUSES = {
   'done': { label: 'triggerDone', tone: 'success' },
   'stalled': { label: 'triggerStalled', tone: 'danger' },
   'not-delivered': { label: 'triggerNotDelivered', tone: 'quiet' },
+  'filtered': { label: 'triggerFiltered', tone: 'quiet' },
 } as const
 
 export function sourceHref(channel: string, url?: string): string | undefined {
@@ -110,6 +129,9 @@ export function formatTriggerEventRef(ref: string, t: T): { text: string, title:
 }
 
 export function deliveryStatus(record: EventRecord): DeliveryStatus {
+  const admission = (record.dispositions ?? []).filter(item => item.stage === 'admission').at(-1)
+  if (admission && admission.outcome !== 'admitted')
+    return 'filtered'
   if (record.deliveries.some(delivery => delivery.status === 'stalled'))
     return 'stalled'
   if (record.deliveries.some(delivery => delivery.status === 'pending'))
@@ -121,7 +143,7 @@ export function filterRecords(records: readonly EventRecord[], filters: Filters)
   const query = filters.query.trim().toLocaleLowerCase()
   return records.filter(record =>
     (filters.channel === 'all' || record.channel === filters.channel)
-    && (filters.status === 'all' || (filters.status === 'not-delivered' ? !record.deliveries.length : record.deliveries.some(delivery => delivery.status === filters.status)))
+    && (filters.status === 'all' || deliveryStatus(record) === filters.status)
     && (filters.kind === 'all' || record.kind === filters.kind)
     && (!filters.mentionedOnly || record.mentioned)
     && (!query || [record.id, record.actor, record.channel, record.thread.ref, record.thread.project, record.ref, record.thread.title, record.text, ...record.tickets].join(' ').toLocaleLowerCase().includes(query)),
@@ -152,6 +174,26 @@ export function filterTopics(topics: readonly Topic[], filters: Filters): Topic[
 
 export const TRIAGE = { pending: 'triggerTriagePending', claimed: 'triggerTriageClaimed', ignored: 'triggerTriageIgnored' } as const
 export const THREAD_KINDS = { issue: 'triggerTopicIssue', pull: 'triggerTopicPull', chat: 'triggerTopicChat', ci: 'triggerTopicCi' } as const
+export const STAGES: Partial<Record<string, DshSupermeshKey>> = {
+  admission: 'triggerStageAdmission',
+  evaluation: 'triggerStageEvaluation',
+  delivery: 'triggerStageDelivery',
+  handback: 'triggerStageHandback',
+  reassess: 'triggerStageReassess',
+  attach: 'triggerStageAttach',
+  ticket: 'triggerStageTicket',
+  approval: 'triggerStageApproval',
+}
+export const OUTCOMES: Partial<Record<string, DshSupermeshKey>> = {
+  admitted: 'triggerOutcomePassed',
+  handed_back: 'triggerOutcomeHandedBack',
+  queued: 'triggerOutcomeQueued',
+  waiting: 'triggerOutcomeWaiting',
+  entered: 'triggerOutcomeEntered',
+  skipped: 'triggerOutcomeSkipped',
+  reattached: 'triggerOutcomeReattached',
+  created: 'triggerOutcomeCreated',
+}
 
 export interface RecordSource {
   project: GetApiSupermeshProjectResponse | null | undefined
@@ -159,10 +201,11 @@ export interface RecordSource {
   thread: GetApiSupermeshThreadResponse | null | undefined
   subscription: GetApiSupermeshSubscriptionResponse | null | undefined
   delivery: GetApiSupermeshDeliveryResponse | null | undefined
+  trace?: GetApiSupermeshTriggerDispositionResponse | null | undefined
 }
 
 export function recordsOf(source: RecordSource): EventRecord[] {
-  const { project, trigger, thread, subscription, delivery } = source
+  const { project, trigger, thread, subscription, delivery, trace } = source
   if (!project || !trigger || !thread || !subscription || !delivery)
     return []
   return trigger.flatMap((item) => {
@@ -182,7 +225,12 @@ export function recordsOf(source: RecordSource): EventRecord[] {
       url: item.url ?? undefined,
       thread: { id: topic.id, kind: topic.kind, ref: topic.refId, title: topic.title, triage: topic.triage, project: project.find(row => row.id === topic.projectId)?.name, url: topic.url ?? undefined },
       tickets: subscription.filter(link => link.threadId === topic.id).map(link => link.ticketId),
-      deliveries: delivery.filter(message => message.triggerId === item.id).map(message => ({ target: message.type, project: project.find(row => row.id === message.projectId)?.name, status: inboxDisplayStatus(message), read: Boolean(message.readAt), attempts: message.deliveryAttempts, error: formatDeliveryError(message.deliveryError) ?? undefined })),
+      deliveries: delivery.filter(message => message.triggerId === item.id).map(message => ({ target: message.type, project: project.find(row => row.id === message.projectId)?.name, ticketId: message.ticketId ?? undefined, status: inboxDisplayStatus(message), read: Boolean(message.readAt), attempts: message.deliveryAttempts, error: formatDeliveryError(message.deliveryError) ?? undefined })),
+      dispositions: trace?.find(row => row.triggerId === item.id)?.dispositions ?? [],
+      route: (() => {
+        const found = trace?.find(row => row.triggerId === item.id)
+        return { requeued: found?.requeued ?? false, requeuedAt: found?.requeuedAt ?? null, fanout: found?.fanout ?? [], handbacks: found?.handbacks ?? [] }
+      })(),
     }]
   })
 }
