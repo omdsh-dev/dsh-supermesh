@@ -4,6 +4,7 @@ import type { MessageSource } from '@deepseek-ai/dsh-llm'
 import type { AgentPreset } from '@/ai/preset'
 import { agents } from '@/ai'
 import { worker } from '@/ai/worker'
+import { chatEnvironment } from '@/service/chat-environment'
 import { inbox } from '@/service/inbox'
 import { roleModel } from '@/service/role-model'
 import { session } from '@/service/session'
@@ -68,6 +69,9 @@ export async function handleAgentCreated(ctx: Context, agent: Agent): Promise<un
   if (!role)
     return
   await attachAgentSkills(ctx, agent, role)
+  const identity = await session.resolve(agent.id)
+  if (identity)
+    await chatEnvironment.attach(agent, identity)
   const configured = (await setting.load()).models[role]
   if (configured) {
     await roleModel.initialize(agent, configured).catch((error: unknown) => {

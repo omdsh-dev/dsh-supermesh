@@ -531,4 +531,46 @@ export const migrations: Record<string, string> = {
 
     DELETE FROM "source_state" WHERE "name" LIKE 'routing:%' OR "name" = 'admission:last_drop';
   `,
+
+  '20261217032626_reply_purpose': `
+    -- AlterTable
+    ALTER TABLE "inbox" ADD COLUMN "dedupeKey" TEXT;
+    ALTER TABLE "inbox" ADD COLUMN "replyPurpose" TEXT;
+
+    -- 历史 ask 行沿用 attention，历史 notice 不根据正文猜目的。
+    UPDATE "inbox" SET "replyPurpose" = 'attention' WHERE "kind" = 'ask';
+
+    -- CreateIndex
+    CREATE INDEX "inbox_triggerId_replyPurpose_status_idx" ON "inbox"("triggerId", "replyPurpose", "status");
+
+    -- 同一触发下 ack / answer / result 各占一个位置，互不阻挡。
+    CREATE UNIQUE INDEX "inbox_reply_ack_trigger_unique" ON "inbox"("triggerId") WHERE "replyPurpose" = 'ack' AND "triggerId" IS NOT NULL;
+    CREATE UNIQUE INDEX "inbox_reply_answer_trigger_unique" ON "inbox"("triggerId") WHERE "replyPurpose" = 'answer' AND "triggerId" IS NOT NULL;
+    CREATE UNIQUE INDEX "inbox_reply_result_trigger_unique" ON "inbox"("triggerId") WHERE "replyPurpose" = 'result' AND "triggerId" IS NOT NULL;
+
+    -- 首次发送与重试共用一个幂等键；attention 的同题防重只约束 pending 行。
+    CREATE UNIQUE INDEX "inbox_reply_dedupe_unique" ON "inbox"("dedupeKey") WHERE "dedupeKey" IS NOT NULL AND "replyPurpose" IN ('ack', 'answer', 'result');
+    CREATE UNIQUE INDEX "inbox_attention_pending_dedupe_unique" ON "inbox"("dedupeKey") WHERE "dedupeKey" IS NOT NULL AND "replyPurpose" = 'attention' AND "status" = 'pending';
+  `,
+
+  '20261217060000_send_channel_notice': `
+    -- AlterTable
+    ALTER TABLE "inbox" ADD COLUMN "channelId" TEXT;
+    ALTER TABLE "inbox" ADD COLUMN "targetType" TEXT;
+    ALTER TABLE "inbox" ADD COLUMN "targetId" TEXT;
+
+    -- CreateIndex
+    CREATE INDEX "inbox_replyPurpose_status_channelId_idx" ON "inbox"("replyPurpose", "status", "channelId");
+
+    -- 同一目标、目的与正文或调用方幂等键只允许一条单向通知
+    CREATE UNIQUE INDEX "inbox_reply_notice_dedupe_unique" ON "inbox"("dedupeKey") WHERE "dedupeKey" IS NOT NULL AND "replyPurpose" = 'notice';
+  `,
+
+  '20261217070000_ask_user_only_attention': `
+    -- 提问只由 ask_user 创建；历史 replyPurpose=attention 行保留按兼容读取，不清理真实数据。
+    DROP INDEX IF EXISTS "inbox_attention_pending_dedupe_unique";
+
+    -- 新 ask 行不再写 replyPurpose=attention，按 pending ask 的幂等键约束同题防重。
+    CREATE UNIQUE INDEX "inbox_ask_pending_dedupe_unique" ON "inbox"("dedupeKey") WHERE "dedupeKey" IS NOT NULL AND "kind" = 'ask' AND "status" = 'pending';
+  `,
 }

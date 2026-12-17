@@ -1,5 +1,6 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Selectable } from 'kysely'
+import type { ChatRoundContext } from '@/channel/chat/types'
 import type { InboxRow as Message } from '@/database/inbox-roles'
 import type { DB, ThreadKind, ThreadTriage } from '@/database/types'
 import type { TriggerStrength } from '@/types/admission'
@@ -11,6 +12,7 @@ import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
 import { resolveChatTriggerAuthority, triggerStrength } from '@/service/admission'
+import { chatEnvironment } from '@/service/chat-environment'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
@@ -58,6 +60,9 @@ export const inbox = defineService({
     async (agent: Agent): Promise<void> => {
       if (agent.status !== 'idle')
         return
+      const identity = await session.resolve(agent.session.id)
+      if (identity)
+        await chatEnvironment.syncAgent(agent, identity)
       // 开关关掉的只是这条通知：邮件照常入库、邮箱照常可读，编排不再被自动叫醒。
       if (!(await setting.load()).inboxPush)
         return
@@ -115,7 +120,7 @@ export const inbox = defineService({
 
         const summary = boundContextSummary(`提醒：${unanswered.length} 条点名/私聊消息尚未回复，请优先响应并完成邮件。`)
         const lines = [
-          '提醒：以下明确点名/私聊消息仍处于待处理状态且尚未排队回复或提问（reply_channel / ask_user）：',
+          '提醒：以下明确点名/私聊消息仍处于待处理状态且尚未回复、回答或提问（send_channel / ask_user）：',
           ...chatNotices(unanswered, refs, new Set()),
           '请优先回复或询问对应会话，处理完成后调用 inbox_kill 收尾。',
         ]
@@ -185,6 +190,7 @@ export const inbox = defineService({
       senderRole?: ChatActorRole
       canDispatch?: boolean
       scope?: ChatScope
+      round?: ChatRoundContext
       dispositions?: TriggerDispositionView[]
       route?: { requeued: boolean, requeuedAt: string | null, fanout: TriggerFanoutView[], handbacks: TriggerHandbackView[] }
     }>()
@@ -193,6 +199,16 @@ export const inbox = defineService({
       const trigger = await db.trigger.findById(triggerId)
       if (trigger) {
         const authority = await resolveChatTriggerAuthority(trigger)
+        const meta = await db.sourceState.find(trigger.channelId, `trigger_meta:${trigger.id}`)
+        let round: ChatRoundContext | undefined
+        if (meta) {
+          try {
+            const parsed: unknown = JSON.parse(meta.value)
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && 'round' in parsed)
+              round = (parsed as { round?: ChatRoundContext }).round
+          }
+          catch {}
+        }
         const [dispositions, route] = await Promise.all([
           db.triggerDisposition.listByTrigger(trigger.id),
           db.triggerRoute.find(trigger.id),
@@ -203,6 +219,7 @@ export const inbox = defineService({
           human: Boolean(trigger.human),
           mentioned: Boolean(trigger.mentioned),
           strength: await triggerStrength(trigger),
+          ...(round ? { round } : {}),
           ...(authority ? { senderRole: authority.role, canDispatch: authority.canDispatch, scope: authority.scope } : {}),
           ...(dispositions.length ? { dispositions } : {}),
           ...(route

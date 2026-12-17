@@ -1,6 +1,6 @@
 import type { Kysely } from 'kysely'
 import type { InboxAnsweredBy, InboxOrigin, InboxRow, InboxTarget } from '@/database/inbox-roles'
-import type { DB } from '@/database/types'
+import type { DB, InboxReplyPurpose } from '@/database/types'
 import { randomUUID } from 'node:crypto'
 import { Model } from 'kysely-model'
 import { inboxRow, storedRole } from '@/database/inbox-roles'
@@ -163,27 +163,6 @@ export class Inbox extends Model<DB, 'inbox'> {
     return rows.map(inboxRow)
   }
 
-  /**
-   * 这条触发上是否已经有别的角色说过话。
-   *
-   * 提问不算占位：escalate 出去的提问还在等人回答，后面必然要跟一条结果，两者语义不同，都该出现。
-   * 只有仍可能送达或已经送达的结论才占住这次事件；投递失败转 stalled 的行从未发出，
-   * 继续占位会让另一个角色再也补不上这条结果。
-   */
-  async repliedByOther(threadId: string, triggerId: string, role: InboxOrigin): Promise<boolean> {
-    const row = await this.db
-      .selectFrom('inbox')
-      .select('id')
-      .where('threadId', '=', threadId)
-      .where('triggerId', '=', triggerId)
-      .where('type', '=', 'user')
-      .where('kind', '=', 'notice')
-      .where('status', '!=', 'stalled')
-      .where('origin', '!=', storedRole[role])
-      .executeTakeFirst()
-    return row !== undefined
-  }
-
   async isRoutedToManager(projectId: string, triggerId: string): Promise<boolean> {
     const row = await this.db
       .selectFrom('inbox')
@@ -237,6 +216,8 @@ export class Inbox extends Model<DB, 'inbox'> {
         ...value,
         type: storedRole[value.type],
         origin: storedRole[value.origin],
+        replyPurpose: value.replyPurpose && value.replyPurpose !== 'attention' ? value.replyPurpose : null,
+        dedupeKey: value.dedupeKey ?? null,
         answeredBy: value.answeredBy ? storedRole[value.answeredBy] : null,
       })
       return (await model.findById(id))!
@@ -244,9 +225,80 @@ export class Inbox extends Model<DB, 'inbox'> {
     return this.db.isTransaction ? insert(this.db) : this.db.transaction().execute(insert)
   }
 
+  async enqueueReply(value: NewMessage & Pick<InboxRow, 'kind'> & { triggerId: string, replyPurpose: InboxReplyPurpose }): Promise<InboxRow> {
+    const findExisting = async (trx: Kysely<DB>): Promise<InboxRow | undefined> => {
+      const row = await trx
+        .selectFrom('inbox')
+        .selectAll()
+        .where('triggerId', '=', value.triggerId)
+        .where('replyPurpose', '=', value.replyPurpose)
+        .executeTakeFirst()
+      return row && inboxRow(row)
+    }
+    const insert = async (trx: Kysely<DB>): Promise<InboxRow> => {
+      const existing = await findExisting(trx)
+      if (existing)
+        return existing
+      return new Inbox(trx).enqueue(value)
+    }
+    try {
+      return await (this.db.isTransaction ? insert(this.db) : this.db.transaction().execute(insert))
+    }
+    catch (error) {
+      const existing = await findExisting(this.db)
+      if (existing)
+        return existing
+      throw error
+    }
+  }
+
+  async enqueueNotice(value: NewMessage & Pick<InboxRow, 'kind'> & {
+    replyPurpose: 'notice'
+    dedupeKey: string
+    channelId: string
+    targetType: 'bot' | 'group'
+    targetId: string
+  }): Promise<InboxRow> {
+    const findExisting = async (trx: Kysely<DB>): Promise<InboxRow | undefined> => {
+      const row = await trx
+        .selectFrom('inbox')
+        .selectAll()
+        .where('dedupeKey', '=', value.dedupeKey)
+        .where('replyPurpose', '=', 'notice')
+        .executeTakeFirst()
+      return row && inboxRow(row)
+    }
+    const insert = async (trx: Kysely<DB>): Promise<InboxRow> => {
+      const existing = await findExisting(trx)
+      if (existing)
+        return existing
+      return new Inbox(trx).enqueue(value)
+    }
+    try {
+      return await (this.db.isTransaction ? insert(this.db) : this.db.transaction().execute(insert))
+    }
+    catch (error) {
+      const existing = await findExisting(this.db)
+      if (existing)
+        return existing
+      throw error
+    }
+  }
+
   async listByTicket(ticketId: string): Promise<InboxRow[]> {
     const rows = await this.db.selectFrom('inbox').selectAll().where('ticketId', '=', ticketId).orderBy('createdAt').orderBy('seq').execute()
     return rows.map(inboxRow)
+  }
+
+  async listTriggerTicketIds(triggerId: string): Promise<string[]> {
+    const rows = await this.db
+      .selectFrom('inbox')
+      .select('ticketId')
+      .distinct()
+      .where('triggerId', '=', triggerId)
+      .where('ticketId', 'is not', null)
+      .execute()
+    return rows.flatMap(row => row.ticketId ? [row.ticketId] : [])
   }
 
   async rewriteTicketNotice(id: string, value: { origin: InboxOrigin, projectId: string, supervisorId: string | null, ticketId: string, title: string | null, message: string }): Promise<InboxRow | undefined> {
@@ -413,7 +465,15 @@ export class Inbox extends Model<DB, 'inbox'> {
   }
 
   async listOutgoing(): Promise<InboxRow[]> {
-    const rows = await this.db.selectFrom('inbox').selectAll().where('type', '=', 'user').where('triggerId', 'is not', null).where('kind', 'in', ['notice', 'ask']).where('status', 'in', ['pending', 'stalled']).orderBy('seq').execute()
+    const rows = await this.db
+      .selectFrom('inbox')
+      .selectAll()
+      .where('type', '=', 'user')
+      .where(eb => eb.or([eb('triggerId', 'is not', null), eb('replyPurpose', '=', 'notice')]))
+      .where('kind', 'in', ['notice', 'ask'])
+      .where('status', 'in', ['pending', 'stalled'])
+      .orderBy('seq')
+      .execute()
     return rows.map(inboxRow)
   }
 
