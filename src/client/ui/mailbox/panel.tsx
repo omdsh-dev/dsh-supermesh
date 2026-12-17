@@ -5,6 +5,7 @@ import { useAsyncState } from '@reause/core'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useId, useState } from 'react'
 import { getApiSupermeshSessionIdMailbox, getApiSupermeshSessionRole } from '@/client/apis'
+import { FollowupStateBadge, FollowupSummary } from '@/client/components/followup'
 import { keys } from '@/client/config/query-keys'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useTranslation } from '@/client/hooks/use-translation'
@@ -98,11 +99,17 @@ export function Panel({ sessionId }: Pick<PropsRuntime<'conversation.input.dock'
           </span>
         </button>
         {!collapsed && (
-          <ul id={listId} className="flex flex-col gap-2 m-0 p-0 list-none max-h-45 overflow-y-auto">
+          <ul id={listId} className="flex flex-col gap-2 m-0 p-0 list-none max-h-60 overflow-y-auto">
             {mailbox.messages.map(message => (
-              <li key={message.id} className="flex items-center gap-2.5 min-w-0 text-[13px] leading-5 text-(--dsw-alias-label-secondary)">
-                <span className="grid shrink-0 place-items-center size-4" role="img" aria-label={t(message.status === 'stalled' ? 'mailboxStalled' : 'mailboxPendingStatus')}><span aria-hidden="true" className="relative inline-block flex-none size-2.5 text-(--dsw-alias-state-success-primary) after:content-[''] after:absolute after:inset-[20%] after:rounded-full after:[corner-shape:round] after:bg-current" /></span>
-                <span className="min-w-0 overflow-hidden truncate" title={message.message}>{message.title ?? message.message}</span>
+              <li key={message.id} className="flex min-w-0 items-start gap-2.5 text-[13px] leading-5 text-(--dsw-alias-label-secondary)">
+                <span className="grid shrink-0 place-items-center size-4 mt-0.5" role="img" aria-label={t(message.status === 'stalled' ? 'mailboxStalled' : 'mailboxPendingStatus')}><span aria-hidden="true" className="relative inline-block flex-none size-2.5 text-(--dsw-alias-state-success-primary) after:content-[''] after:absolute after:inset-[20%] after:rounded-full after:[corner-shape:round] after:bg-current" /></span>
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="min-w-0 flex-1 overflow-hidden truncate" title={message.message}>{message.title ?? message.message}</span>
+                    {message.followup && <FollowupStateBadge followup={message.followup} />}
+                  </div>
+                  {message.followup && <FollowupSummary followup={message.followup} />}
+                </div>
               </li>
             ))}
           </ul>
