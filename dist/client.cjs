@@ -6811,7 +6811,14 @@ const dicts = {
 		triggerWorkerAgent: "执行会话",
 		mailboxPending: "待处理 {count}",
 		mailboxPendingStatus: "待处理",
-		mailboxStalled: "投递受阻",
+		mailboxStalled: "投递失败",
+		mailboxReadPending: "已读未处理",
+		mailboxDeliveryFailed: "投递失败",
+		mailboxDeliveryRetrying: "投递失败 · 重试中",
+		mailboxDeliverySending: "发送中",
+		mailboxDeliveryAttempts: "已尝试 {count} 次",
+		mailboxDeliveryRetryNext: "下次重试 {time}",
+		mailboxDeliveryAttention: "已达重试上限，请处理或关闭该邮件",
 		tabsLabel: "面板分区",
 		tabOverview: "概览",
 		tabTickets: "任务",
@@ -6940,7 +6947,7 @@ const dicts = {
 		settingAutoMergeLines: "改动行数上限",
 		settingAutoMergeLinesHelp: "新增与删除行数总和须严格小于此值。",
 		settingDeliveryAttempts: "投递失败次数上限",
-		settingDeliveryAttemptsHelp: "连续失败达到此次数后标记为投递受阻。",
+		settingDeliveryAttemptsHelp: "连续失败达到此次数后标记为投递失败并停止自动重试。",
 		settingRetryCeiling: "投递重试间隔上限",
 		settingRetryCeilingHelp: "失败后从 2 秒起指数退避，最高不超过此间隔。",
 		settingWorkersUnit: "个",
@@ -7107,6 +7114,8 @@ const dicts = {
 		overviewDeliveryOpen: "查看触发",
 		overviewDeliveryFallback: "未命名触发",
 		overviewDeliveryFailed: "投递失败",
+		overviewDeliveryRetrying: "自动重试中 · 下次重试 {time}",
+		overviewDeliveryExhausted: "已达重试上限，请检查渠道后重试或处理邮件",
 		overviewDeliveryTargetCount: "{count} 个目标受阻",
 		overviewTaskRemote: "远程连接｜远端一键安装支持重新安装按钮",
 		overviewTaskLogin: "登录测试不稳定",
@@ -7748,7 +7757,14 @@ const dicts = {
 		triggerWorkerAgent: "Worker session",
 		mailboxPending: "{count} pending",
 		mailboxPendingStatus: "Pending",
-		mailboxStalled: "Delivery stalled",
+		mailboxStalled: "Delivery failed",
+		mailboxReadPending: "Read, not handled",
+		mailboxDeliveryFailed: "Delivery failed",
+		mailboxDeliveryRetrying: "Delivery failed · Retrying",
+		mailboxDeliverySending: "Sending",
+		mailboxDeliveryAttempts: "{count} attempts",
+		mailboxDeliveryRetryNext: "Next retry {time}",
+		mailboxDeliveryAttention: "Retry limit reached. Handle or close this mail.",
 		tabsLabel: "Panel sections",
 		tabOverview: "Overview",
 		tabTickets: "Tasks",
@@ -7877,7 +7893,7 @@ const dicts = {
 		settingAutoMergeLines: "Max changed lines",
 		settingAutoMergeLinesHelp: "Total added and removed lines must stay strictly below this limit.",
 		settingDeliveryAttempts: "Max delivery attempts",
-		settingDeliveryAttemptsHelp: "Mark delivery as stalled after this many consecutive failures.",
+		settingDeliveryAttemptsHelp: "Mark delivery as failed permanently after this many consecutive failures.",
 		settingRetryCeiling: "Max retry interval",
 		settingRetryCeilingHelp: "Exponential backoff starts at 2 seconds and caps at this interval.",
 		settingWorkersUnit: "workers",
@@ -8044,6 +8060,8 @@ const dicts = {
 		overviewDeliveryOpen: "Open trigger",
 		overviewDeliveryFallback: "Untitled trigger",
 		overviewDeliveryFailed: "Delivery failed",
+		overviewDeliveryRetrying: "Retrying automatically · next attempt {time}",
+		overviewDeliveryExhausted: "Retry limit reached. Check the channel and retry or handle the mail.",
 		overviewDeliveryTargetCount: "{count} targets blocked",
 		overviewTaskRemote: "Remote connection | Support reinstalling with one-click remote setup",
 		overviewTaskLogin: "Unstable login tests",
@@ -9072,7 +9090,7 @@ function InlineChoiceMenu(t0) {
 	const t5 = `${label}: ${currentLabel}`;
 	let t6;
 	if ($[9] === Symbol.for("react.memo_cache_sentinel")) {
-		t6 = () => setOpen(_temp5$9);
+		t6 = () => setOpen(_temp5$10);
 		$[9] = t6;
 	} else t6 = $[9];
 	let t7;
@@ -9137,7 +9155,7 @@ function InlineChoiceMenu(t0) {
 	} else t11 = $[25];
 	return t11;
 }
-function _temp5$9(prev) {
+function _temp5$10(prev) {
 	return !prev;
 }
 function _temp4$12(option) {
@@ -9938,8 +9956,31 @@ function formatDeliveryTarget(input) {
 	}
 	return `${channel} ${input.kind === "chat" ? /^(?:c2c|dm):/i.test(input.refId) ? "私聊" : "群聊" : input.kind === "pull" ? "PR" : input.kind} ${input.refId}`;
 }
+function legacyStalled(row) {
+	return row.status === "stalled";
+}
+function pendingDeliveryFailed(row) {
+	if (row.status !== "pending") return false;
+	if (row.deliveryState === "failed") return true;
+	return (row.deliveryState === void 0 || row.deliveryState === "none") && Boolean(row.deliveryError) && row.deliveryError !== "publishing";
+}
+function isDeliveryRetrying(row) {
+	return !legacyStalled(row) && pendingDeliveryFailed(row) && Boolean(row.nextRetryAt);
+}
+function isDeliveryPermanentFailure(row) {
+	if (legacyStalled(row)) return row.doneAt == null;
+	return pendingDeliveryFailed(row) && !row.nextRetryAt;
+}
+function isDeliveryFailed(row) {
+	return isDeliveryRetrying(row) || isDeliveryPermanentFailure(row);
+}
 function isBlockedDelivery(row) {
-	return !row.deliveryAcknowledged && row.doneAt === null && (row.status === "stalled" || row.status === "pending" && Boolean(row.deliveryError));
+	return !row.deliveryAcknowledged && row.doneAt == null && isDeliveryFailed(row);
+}
+function inboxDisplayStatus(row) {
+	if (legacyStalled(row)) return row.doneAt == null ? "stalled" : "done";
+	if (row.status === "pending") return isDeliveryPermanentFailure(row) ? "stalled" : "pending";
+	return "done";
 }
 // src/client/pages/channel/detail/components/chat-user-list.tsx
 const MAX_USER_ITEMS = 200;
@@ -11225,7 +11266,7 @@ function DsBotDetail(t0) {
 		const draft = saved ?? baseline;
 		const dirty = saved !== null && signature(saved) !== signature(baseline);
 		const busy = save.isPending || remove.isPending;
-		botAccount = channel?.accounts.find(_temp5$8)?.name;
+		botAccount = channel?.accounts.find(_temp5$9)?.name;
 		const status = channelStatus(channel);
 		let t19;
 		if ($[41] !== members.data?.members) {
@@ -11236,12 +11277,12 @@ function DsBotDetail(t0) {
 		const knownMembers = t19;
 		let t20;
 		if ($[43] !== knownMembers) {
-			t20 = knownMembers.filter(_temp6$5);
+			t20 = knownMembers.filter(_temp6$6);
 			$[43] = knownMembers;
 			$[44] = t20;
 		} else t20 = $[44];
 		const botMembers = t20;
-		const projectOptions = (projects.data ?? []).filter(_temp7$5).map(_temp8$3);
+		const projectOptions = (projects.data ?? []).filter(_temp7$6).map(_temp8$3);
 		const personaValid = draft.chatPersona.trim().length <= MAX_CHAT_PERSONA_LENGTH;
 		const roomsValid = new Set(draft.rooms.map(_temp9$3)).size === draft.rooms.length;
 		const canSave = dirty && personaValid && roomsValid && !busy;
@@ -11955,13 +11996,13 @@ function _temp8$3(project_0) {
 		label: project_0.name
 	};
 }
-function _temp7$5(project) {
+function _temp7$6(project) {
 	return project.available !== false;
 }
-function _temp6$5(member) {
+function _temp6$6(member) {
 	return member.senderId.includes(":bot:");
 }
-function _temp5$8(account) {
+function _temp5$9(account) {
 	return account.role === "bot";
 }
 function _temp4$11(botId) {
@@ -12567,8 +12608,8 @@ function ChatDetailForm(t0) {
 				groupListenMode: effectiveForm.groupListenMode,
 				groups: fromGroupDrafts(effectiveForm.groups),
 				access: {
-					allowUsers: effectiveForm.allowUsers.map(_temp5$7).filter(Boolean),
-					denyUsers: effectiveForm.denyUsers.map(_temp6$4).filter(Boolean),
+					allowUsers: effectiveForm.allowUsers.map(_temp5$8).filter(Boolean),
+					denyUsers: effectiveForm.denyUsers.map(_temp6$5).filter(Boolean),
 					bindings: fromBindingDrafts(effectiveForm.bindings)
 				},
 				passiveGroupEnabled: effectiveForm.passiveGroupEnabled,
@@ -12584,7 +12625,7 @@ function ChatDetailForm(t0) {
 					hourlyBudget: effectiveForm.observer.hourlyBudget,
 					criteria: {
 						instructions: effectiveForm.observer.criteria.instructions.trim(),
-						focusTopics: effectiveForm.observer.criteria.focusTopics.map(_temp7$4).filter(Boolean),
+						focusTopics: effectiveForm.observer.criteria.focusTopics.map(_temp7$5).filter(Boolean),
 						ignoreTopics: effectiveForm.observer.criteria.ignoreTopics.map(_temp8$2).filter(Boolean)
 					}
 				}
@@ -14056,13 +14097,13 @@ function _temp9$2(account) {
 function _temp8$2(item_2) {
 	return item_2.trim();
 }
-function _temp7$4(item_1) {
+function _temp7$5(item_1) {
 	return item_1.trim();
 }
-function _temp6$4(item_0) {
+function _temp6$5(item_0) {
 	return item_0.trim();
 }
-function _temp5$7(item) {
+function _temp5$8(item) {
 	return item.trim();
 }
 function _temp4$10(project_0) {
@@ -15206,7 +15247,7 @@ function WechatDetail() {
 	let t2;
 	if ($[3] !== client) {
 		t2 = {
-			mutationFn: _temp5$6,
+			mutationFn: _temp5$7,
 			onSettled: () => client.invalidateQueries({ queryKey: keys.channel })
 		};
 		$[3] = client;
@@ -15261,7 +15302,7 @@ function WechatDetail() {
 	} else t4 = $[19];
 	const handleClearCredentials = t4;
 	const status = channelStatus(channel);
-	const botAccount = channel?.accounts.find(_temp6$3)?.name;
+	const botAccount = channel?.accounts.find(_temp6$4)?.name;
 	let t5;
 	if ($[20] !== setConfirmingDelete) {
 		t5 = () => setConfirmingDelete(true);
@@ -15373,7 +15414,7 @@ function WechatDetail() {
 			size: "sm",
 			variant: "outline",
 			disabled: busy,
-			onClick: () => setShowRelogin(_temp7$3),
+			onClick: () => setShowRelogin(_temp7$4),
 			children: t(showRelogin ? "channelChatHideCredentials" : "channelWechatQrRelogin")
 		})]
 	});
@@ -15536,13 +15577,13 @@ function WechatDetail() {
 		t31
 	] });
 }
-function _temp7$3(open) {
+function _temp7$4(open) {
 	return !open;
 }
-function _temp6$3(account) {
+function _temp6$4(account) {
 	return account.role === "bot";
 }
-function _temp5$6() {
+function _temp5$7() {
 	return deleteApiSupermeshChannelIdCredential({ id: "wechat" });
 }
 function _temp4$9(enabled) {
@@ -69515,7 +69556,7 @@ function ActivityCard(t0) {
 				count: 1
 			});
 		}
-		const topReasons = [...filteredReasons.values()].sort(_temp5$5).slice(0, 2);
+		const topReasons = [...filteredReasons.values()].sort(_temp5$6).slice(0, 2);
 		let t5;
 		if ($[10] === Symbol.for("react.memo_cache_sentinel")) {
 			t5 = (trigger_1) => Date.parse(trigger_1.at) >= now - 36e5;
@@ -69628,7 +69669,7 @@ function ActivityCard(t0) {
 	} else t3 = $[8];
 	return t3;
 }
-function _temp5$5(left, right) {
+function _temp5$6(left, right) {
 	return right.count - left.count || left.reason.localeCompare(right.reason);
 }
 function _temp4$7(item) {
@@ -69914,6 +69955,15 @@ const TARGET_LABELS = {
 	supervisor: "graphSupervisor",
 	user: "triggerUser"
 };
+function retryTime$1(value) {
+	if (!value) return "";
+	const date = new Date(value);
+	return Number.isNaN(date.getTime()) ? value : date.toLocaleTimeString([], {
+		hour: "2-digit",
+		minute: "2-digit",
+		second: "2-digit"
+	});
+}
 /** 同一条触发上多个目标受阻只占一条；按最近失败时间排序，人先看刚坏的。 */
 function groupBlocked(rows, threads, fallbackTitle) {
 	const groups = /* @__PURE__ */ new Map();
@@ -70065,6 +70115,9 @@ function BlockedCard() {
 		const threadRow = group_0.threadId ? threads.get(group_0.threadId) : void 0;
 		const target = threadRow ? formatDeliveryTarget(threadRow) : void 0;
 		const first = group_0.targets[0];
+		const retrying = group_0.targets.some(_temp5$5);
+		const nextRetryAt = group_0.targets.map(_temp6$3).filter(_temp7$3).sort()[0] ?? null;
+		const nextStep = retrying ? t("overviewDeliveryRetrying", { time: retryTime$1(nextRetryAt) }) : t("overviewDeliveryExhausted");
 		const open = Boolean(group_0.threadId && group_0.triggerId);
 		return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
 			className: "rounded-xl border border-(--dsw-alias-border-l3) px-3.5 py-2.5",
@@ -70092,7 +70145,7 @@ function BlockedCard() {
 								size: "sm",
 								variant: "ghost",
 								"aria-expanded": expanded === group_0.key,
-								onClick: () => setExpanded((value) => value === group_0.key ? null : group_0.key),
+								onClick: () => setExpanded((value_0) => value_0 === group_0.key ? null : group_0.key),
 								children: t(expanded === group_0.key ? "triggerCollapseBody" : "triggerExpandBody")
 							}),
 							open && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
@@ -70110,26 +70163,40 @@ function BlockedCard() {
 				}),
 				expanded === group_0.key ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
 					className: "m-0 mt-2 flex list-none flex-col gap-1.5 p-0",
-					children: group_0.targets.map((item_0) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+					children: group_0.targets.map((item_2) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
 						className: "flex flex-wrap items-baseline gap-2 text-[11px] leading-4",
 						children: [
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
 								tone: "danger",
-								children: t(TARGET_LABELS[item_0.type])
+								children: t(TARGET_LABELS[item_2.type])
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 								className: "min-w-0 flex-1 break-all text-(--dsw-alias-state-error-primary)",
-								children: formatDeliveryError(item_0.deliveryError) ?? t("overviewDeliveryFailed")
+								children: formatDeliveryError(item_2.deliveryError) ?? t("overviewDeliveryFailed")
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 								className: "tabular-nums text-(--dsw-alias-label-tertiary)",
-								children: t("triggerAttempts", { count: item_0.deliveryAttempts })
+								children: t("triggerAttempts", { count: item_2.deliveryAttempts })
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "min-w-full text-(--dsw-alias-label-tertiary)",
+								children: isDeliveryRetrying(item_2) ? t("overviewDeliveryRetrying", { time: retryTime$1(item_2.nextRetryAt) }) : t("overviewDeliveryExhausted")
 							})
 						]
-					}, item_0.id))
-				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-					className: "m-0 mt-1 break-all text-[11px] leading-4 text-(--dsw-alias-state-error-primary)",
-					children: formatDeliveryError(first.deliveryError) ?? t("overviewDeliveryFailed")
+					}, item_2.id))
+				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", {
+					className: "m-0 mt-1 flex flex-wrap items-baseline gap-2 text-[11px] leading-4",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: "min-w-0 flex-1 break-all text-(--dsw-alias-state-error-primary)",
+						children: formatDeliveryError(first.deliveryError) ?? t("overviewDeliveryFailed")
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: "shrink-0 tabular-nums text-(--dsw-alias-label-tertiary)",
+						children: t("triggerAttempts", { count: first.deliveryAttempts })
+					})]
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					className: "m-0 mt-0.5 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
+					children: nextStep
 				})
 			]
 		}, group_0.key);
@@ -70156,6 +70223,15 @@ function BlockedCard() {
 		$[30] = t14;
 	} else t14 = $[30];
 	return t14;
+}
+function _temp7$3(value) {
+	return Boolean(value);
+}
+function _temp6$3(item_1) {
+	return item_1.nextRetryAt;
+}
+function _temp5$5(item_0) {
+	return isDeliveryRetrying(item_0);
 }
 function _temp4$6(item) {
 	return item.id;
@@ -76056,7 +76132,7 @@ function recordsOf(source) {
 				target: message.type,
 				project: project.find((row) => row.id === message.projectId)?.name,
 				ticketId: message.ticketId ?? void 0,
-				status: message.status,
+				status: inboxDisplayStatus(message),
 				read: Boolean(message.readAt),
 				attempts: message.deliveryAttempts,
 				error: formatDeliveryError(message.deliveryError) ?? void 0
@@ -81781,6 +81857,15 @@ function createRefreshScheduler(refresh, delayMs) {
 // src/client/ui/mailbox/panel.tsx
 /** 事件只是「可能变了」的信号：合并成一次请求，避免流式输出时把 mailbox 打成刷屏。 */
 const REFRESH_DELAY_MS = 250;
+function retryTime(value) {
+	if (!value) return "";
+	const date = new Date(value);
+	return Number.isNaN(date.getTime()) ? value : date.toLocaleTimeString([], {
+		hour: "2-digit",
+		minute: "2-digit",
+		second: "2-digit"
+	});
+}
 function Panel({ sessionId }) {
 	const ctx = useDshContext();
 	const { t } = useTranslation();
@@ -81882,22 +81967,49 @@ function Panel({ sessionId }) {
 			}), !collapsed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
 				id: listId,
 				className: "flex flex-col gap-2 m-0 p-0 list-none max-h-45 overflow-y-auto",
-				children: mailbox.messages.map((message) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-					className: "flex items-center gap-2.5 min-w-0 text-[13px] leading-5 text-(--dsw-alias-label-secondary)",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						className: "grid shrink-0 place-items-center size-4",
-						role: "img",
-						"aria-label": t(message.status === "stalled" ? "mailboxStalled" : "mailboxPendingStatus"),
-						children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-							"aria-hidden": "true",
-							className: "relative inline-block flex-none size-2.5 text-(--dsw-alias-state-success-primary) after:content-[''] after:absolute after:inset-[20%] after:rounded-full after:[corner-shape:round] after:bg-current"
-						})
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						className: "min-w-0 overflow-hidden truncate",
-						title: message.message,
-						children: message.title ?? message.message
-					})]
-				}, message.id))
+				children: mailbox.messages.map((message) => {
+					const failed = isDeliveryFailed(message);
+					const retrying = isDeliveryRetrying(message);
+					const state = failed ? retrying ? "retrying" : "failed" : message.deliveryState === "sending" ? "sending" : message.readAt ? "read" : "pending";
+					const label = t(state === "retrying" ? "mailboxDeliveryRetrying" : state === "failed" ? "mailboxDeliveryFailed" : state === "sending" ? "mailboxDeliverySending" : state === "read" ? "mailboxReadPending" : "mailboxPendingStatus");
+					const tone = state === "failed" ? "text-(--dsw-alias-state-error-primary)" : state === "retrying" || state === "read" ? "text-(--dsw-alias-state-warn-primary)" : "text-(--dsw-alias-state-business-primary)";
+					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+						className: "flex flex-col gap-0.5 min-w-0 text-[13px] leading-5 text-(--dsw-alias-label-secondary)",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex items-center gap-2.5 min-w-0",
+							children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "grid shrink-0 place-items-center size-4",
+									role: "img",
+									"aria-label": label,
+									children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+										"aria-hidden": "true",
+										className: `relative inline-block flex-none size-2.5 ${tone} after:content-[''] after:absolute after:inset-[20%] after:rounded-full after:[corner-shape:round] after:bg-current`
+									})
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "min-w-0 flex-1 overflow-hidden truncate",
+									title: message.message,
+									children: message.title ?? message.message
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: `shrink-0 text-[11px] leading-4 ${tone}`,
+									children: label
+								})
+							]
+						}), failed && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex flex-col gap-0.5 pl-6 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "break-all text-(--dsw-alias-state-error-primary)",
+								children: formatDeliveryError(message.deliveryError) ?? t("overviewDeliveryFailed")
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [
+								t("mailboxDeliveryAttempts", { count: message.deliveryAttempts }),
+								" · ",
+								retrying ? t("mailboxDeliveryRetryNext", { time: retryTime(message.nextRetryAt) }) : t("mailboxDeliveryAttention")
+							] })]
+						})]
+					}, message.id);
+				})
 			})]
 		})
 	});

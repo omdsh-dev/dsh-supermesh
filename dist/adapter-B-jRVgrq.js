@@ -1201,6 +1201,84 @@ const migrations = {
 
     -- 新 ask 行不再写 replyPurpose=attention，按 pending ask 的幂等键约束同题防重。
     CREATE UNIQUE INDEX "inbox_ask_pending_dedupe_unique" ON "inbox"("dedupeKey") WHERE "dedupeKey" IS NOT NULL AND "kind" = 'ask' AND "status" = 'pending';
+  `,
+	"20261217080000_inbox_delivery_state": `
+    PRAGMA defer_foreign_keys=ON;
+    PRAGMA foreign_keys=OFF;
+    CREATE TABLE "new_inbox" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "seq" BIGINT NOT NULL,
+        "type" TEXT NOT NULL,
+        "projectId" TEXT,
+        "supervisorId" TEXT,
+        "origin" TEXT NOT NULL,
+        "status" TEXT NOT NULL DEFAULT 'pending',
+        "deliveryState" TEXT NOT NULL DEFAULT 'none',
+        "kind" TEXT NOT NULL,
+        "replyPurpose" TEXT,
+        "dedupeKey" TEXT,
+        "channelId" TEXT,
+        "targetType" TEXT,
+        "targetId" TEXT,
+        "title" TEXT,
+        "message" TEXT NOT NULL,
+        "createdAt" TEXT NOT NULL,
+        "doneAt" TEXT,
+        "closedAt" TEXT,
+        "closedReason" TEXT,
+        "deliveryAttempts" INTEGER NOT NULL DEFAULT 0,
+        "deliveryError" TEXT,
+        "nextRetryAt" TEXT,
+        "deliveredAt" TEXT,
+        "readAt" TEXT,
+        "escalations" INTEGER NOT NULL DEFAULT 0,
+        "lastEscalatedAt" TEXT,
+        "answer" TEXT,
+        "answeredBy" TEXT,
+        "answeredAt" TEXT,
+        "answerRelayedAt" TEXT,
+        "triggerId" TEXT,
+        "threadId" TEXT,
+        "ticketId" TEXT,
+        "workerId" TEXT,
+        CONSTRAINT "inbox_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "project" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+        CONSTRAINT "inbox_supervisorId_fkey" FOREIGN KEY ("supervisorId") REFERENCES "supervisor" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+        CONSTRAINT "inbox_triggerId_fkey" FOREIGN KEY ("triggerId") REFERENCES "trigger" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
+        CONSTRAINT "inbox_threadId_fkey" FOREIGN KEY ("threadId") REFERENCES "thread" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
+        CONSTRAINT "inbox_ticketId_fkey" FOREIGN KEY ("ticketId") REFERENCES "ticket" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+        CONSTRAINT "inbox_workerId_fkey" FOREIGN KEY ("workerId") REFERENCES "worker" ("id") ON DELETE SET NULL ON UPDATE CASCADE
+    );
+    INSERT INTO "new_inbox" ("answer", "answerRelayedAt", "answeredAt", "answeredBy", "channelId", "createdAt", "dedupeKey", "deliveryAttempts", "deliveryError", "doneAt", "escalations", "id", "kind", "lastEscalatedAt", "message", "nextRetryAt", "origin", "projectId", "readAt", "replyPurpose", "seq", "status", "supervisorId", "targetId", "targetType", "threadId", "ticketId", "title", "triggerId", "type", "workerId") SELECT "answer", "answerRelayedAt", "answeredAt", "answeredBy", "channelId", "createdAt", "dedupeKey", "deliveryAttempts", "deliveryError", "doneAt", "escalations", "id", "kind", "lastEscalatedAt", "message", "nextRetryAt", "origin", "projectId", "readAt", "replyPurpose", "seq", "status", "supervisorId", "targetId", "targetType", "threadId", "ticketId", "title", "triggerId", "type", "workerId" FROM "inbox";
+
+    UPDATE "new_inbox" SET
+        "status" = CASE WHEN "doneAt" IS NOT NULL OR "answer" IS NOT NULL THEN 'done' ELSE 'pending' END,
+        "deliveryState" = 'failed'
+    WHERE "status" = 'stalled';
+
+    UPDATE "new_inbox" SET "deliveryState" = CASE
+        WHEN "deliveryError" = 'publishing' THEN 'sending'
+        WHEN "deliveryError" IS NOT NULL OR "deliveryAttempts" > 0 THEN 'failed'
+        ELSE 'queued'
+    END
+    WHERE "status" = 'pending';
+
+    DROP TABLE "inbox";
+    ALTER TABLE "new_inbox" RENAME TO "inbox";
+    CREATE INDEX "inbox_type_projectId_status_idx" ON "inbox"("type", "projectId", "status");
+    CREATE INDEX "inbox_type_status_createdAt_idx" ON "inbox"("type", "status", "createdAt");
+    CREATE INDEX "inbox_status_createdAt_idx" ON "inbox"("status", "createdAt");
+    CREATE INDEX "inbox_ticketId_seq_idx" ON "inbox"("ticketId", "seq");
+    CREATE INDEX "inbox_deliveryState_nextRetryAt_idx" ON "inbox"("deliveryState", "nextRetryAt");
+    CREATE INDEX "inbox_triggerId_replyPurpose_status_idx" ON "inbox"("triggerId", "replyPurpose", "status");
+    CREATE INDEX "inbox_replyPurpose_status_channelId_idx" ON "inbox"("replyPurpose", "status", "channelId");
+    CREATE UNIQUE INDEX "inbox_reply_ack_trigger_unique" ON "inbox"("triggerId") WHERE "replyPurpose" = 'ack' AND "triggerId" IS NOT NULL;
+    CREATE UNIQUE INDEX "inbox_reply_answer_trigger_unique" ON "inbox"("triggerId") WHERE "replyPurpose" = 'answer' AND "triggerId" IS NOT NULL;
+    CREATE UNIQUE INDEX "inbox_reply_result_trigger_unique" ON "inbox"("triggerId") WHERE "replyPurpose" = 'result' AND "triggerId" IS NOT NULL;
+    CREATE UNIQUE INDEX "inbox_reply_dedupe_unique" ON "inbox"("dedupeKey") WHERE "dedupeKey" IS NOT NULL AND "replyPurpose" IN ('ack', 'answer', 'result');
+    CREATE UNIQUE INDEX "inbox_reply_notice_dedupe_unique" ON "inbox"("dedupeKey") WHERE "dedupeKey" IS NOT NULL AND "replyPurpose" = 'notice';
+    CREATE UNIQUE INDEX "inbox_ask_pending_dedupe_unique" ON "inbox"("dedupeKey") WHERE "dedupeKey" IS NOT NULL AND "kind" = 'ask' AND "status" = 'pending';
+    PRAGMA foreign_keys=ON;
+    PRAGMA defer_foreign_keys=OFF;
   `
 };
 // src/database/models/channel.ts
@@ -1381,9 +1459,12 @@ var DeliveryAck = class {
 				if (!parsed || typeof parsed !== "object") continue;
 				const value = parsed;
 				if (typeof value.attempts !== "number" || typeof value.status !== "string") continue;
+				const legacyStalled = value.status === "stalled" && typeof value.deliveryState !== "string";
+				if (typeof value.deliveryState !== "string" && !legacyStalled) continue;
 				result.set(row.name.slice(13), {
 					attempts: value.attempts,
 					status: value.status,
+					deliveryState: legacyStalled ? "failed" : value.deliveryState,
 					error: typeof value.error === "string" ? value.error : null,
 					at: typeof value.at === "string" ? value.at : row.updatedAt
 				});
@@ -1433,6 +1514,12 @@ function inboxRow(row) {
 		answeredBy: row.answeredBy && roles$2[row.answeredBy]
 	};
 }
+function isPermanentDeliveryFailure(row) {
+	return row.deliveryState === "failed" && row.nextRetryAt === null;
+}
+function isOpenAsk(row) {
+	return row.kind === "ask" && row.status === "pending" && !isPermanentDeliveryFailure(row);
+}
 // src/database/models/inbox.ts
 var Inbox = class Inbox extends Model {
 	constructor(db) {
@@ -1443,16 +1530,16 @@ var Inbox = class Inbox extends Model {
 		return Number(row?.max ?? 0) + 1;
 	}
 	async listPending(type, projectId) {
-		const query = this.db.selectFrom("inbox").selectAll().where("type", "=", storedRole[type]).where("status", "=", "pending");
+		const query = this.db.selectFrom("inbox").selectAll().where("type", "=", storedRole[type]).where("status", "=", "pending").where((eb) => eb.or([eb("deliveryState", "!=", "failed"), eb("nextRetryAt", "is not", null)]));
 		return (await (projectId === void 0 ? query : query.where("projectId", "=", projectId)).orderBy("seq").execute()).map(inboxRow);
 	}
 	async countPending(type, projectId) {
-		const query = this.db.selectFrom("inbox").select(this.db.fn.countAll().as("count")).where("type", "=", storedRole[type]).where("status", "=", "pending");
+		const query = this.db.selectFrom("inbox").select(this.db.fn.countAll().as("count")).where("type", "=", storedRole[type]).where("status", "=", "pending").where((eb) => eb.or([eb("deliveryState", "!=", "failed"), eb("nextRetryAt", "is not", null)]));
 		const row = await (projectId === void 0 ? query : query.where("projectId", "=", projectId)).executeTakeFirst();
 		return Number(row?.count ?? 0);
 	}
 	async listPendingAsk() {
-		return (await this.db.selectFrom("inbox").selectAll().where("type", "=", "user").where("kind", "=", "ask").where("status", "=", "pending").orderBy("createdAt").execute()).map(inboxRow);
+		return (await this.db.selectFrom("inbox").selectAll().where("type", "=", "user").where("kind", "=", "ask").where("status", "=", "pending").where((eb) => eb.or([eb("deliveryState", "!=", "failed"), eb("nextRetryAt", "is not", null)])).orderBy("createdAt").execute()).map(inboxRow);
 	}
 	async markRead(ids, readAt) {
 		if (ids.length === 0) return;
@@ -1475,14 +1562,37 @@ var Inbox = class Inbox extends Model {
 	}
 	async recordDeliveryFailure(id, deliveryError, nextRetryAt) {
 		await this.db.updateTable("inbox").set((eb) => ({
+			deliveryState: "failed",
+			deliveredAt: null,
 			deliveryAttempts: eb("deliveryAttempts", "+", 1),
 			deliveryError,
 			nextRetryAt
 		})).where("id", "=", id).execute();
 		await new DeliveryAck(this.db).clear(id);
 	}
-	async resetDelivery(id) {
+	async recordAttemptFailure(id, deliveryError, nextRetryAt) {
 		await this.db.updateTable("inbox").set({
+			deliveryState: "failed",
+			deliveredAt: null,
+			deliveryError,
+			nextRetryAt
+		}).where("id", "=", id).execute();
+		await new DeliveryAck(this.db).clear(id);
+	}
+	async markSending(id) {
+		await this.db.updateTable("inbox").set((eb) => ({
+			deliveryState: "sending",
+			deliveredAt: null,
+			deliveryAttempts: eb("deliveryAttempts", "+", 1),
+			deliveryError: null,
+			nextRetryAt: null
+		})).where("id", "=", id).execute();
+		await new DeliveryAck(this.db).clear(id);
+	}
+	async resetDelivery(id, deliveredAt = (/* @__PURE__ */ new Date()).toISOString()) {
+		await this.db.updateTable("inbox").set({
+			deliveryState: "sent",
+			deliveredAt,
 			deliveryAttempts: 0,
 			deliveryError: null,
 			nextRetryAt: null
@@ -1491,7 +1601,8 @@ var Inbox = class Inbox extends Model {
 	}
 	async markStalled(id, deliveryError) {
 		await this.db.updateTable("inbox").set({
-			status: "stalled",
+			deliveryState: "failed",
+			deliveredAt: null,
 			deliveryError,
 			nextRetryAt: null
 		}).where("id", "=", id).execute();
@@ -1502,10 +1613,13 @@ var Inbox = class Inbox extends Model {
 			status: "done",
 			doneAt,
 			answerRelayedAt: doneAt,
+			deliveryState: "sent",
+			deliveredAt: doneAt,
 			deliveryAttempts: 0,
 			deliveryError: null,
 			nextRetryAt: null
 		}).where("id", "=", id).execute();
+		await new DeliveryAck(this.db).clear(id);
 	}
 	async settleAnswer(id, doneAt) {
 		await this.db.updateTable("inbox").set({
@@ -1516,7 +1630,7 @@ var Inbox = class Inbox extends Model {
 		}).where("id", "=", id).execute();
 	}
 	async listRetryable(now) {
-		return (await this.db.selectFrom("inbox").selectAll().where("status", "=", "pending").where("nextRetryAt", "is not", null).where("nextRetryAt", "<=", now).orderBy("nextRetryAt").execute()).map(inboxRow);
+		return (await this.db.selectFrom("inbox").selectAll().where("status", "=", "pending").where("deliveryState", "=", "failed").where("nextRetryAt", "is not", null).where("nextRetryAt", "<=", now).orderBy("nextRetryAt").execute()).map(inboxRow);
 	}
 	async escalate(id, lastEscalatedAt) {
 		await this.db.updateTable("inbox").set((eb) => ({
@@ -1562,13 +1676,17 @@ var Inbox = class Inbox extends Model {
 				id,
 				seq: await model.nextSeq(),
 				status: "pending",
+				deliveryState: "queued",
 				createdAt: (/* @__PURE__ */ new Date()).toISOString(),
 				projectId: null,
 				supervisorId: null,
 				title: null,
 				doneAt: null,
+				closedAt: null,
+				closedReason: null,
 				deliveryError: null,
 				nextRetryAt: null,
+				deliveredAt: null,
 				readAt: null,
 				lastEscalatedAt: null,
 				answer: null,
@@ -1643,9 +1761,13 @@ var Inbox = class Inbox extends Model {
 			status: "pending",
 			doneAt: null,
 			readAt: null,
+			deliveryState: "queued",
+			deliveredAt: null,
 			deliveryAttempts: 0,
 			deliveryError: null,
-			nextRetryAt: null
+			nextRetryAt: null,
+			closedAt: null,
+			closedReason: null
 		}).where("id", "=", id).execute();
 		await new DeliveryAck(this.db).clear(id);
 		return this.findById(id);
@@ -1658,8 +1780,12 @@ var Inbox = class Inbox extends Model {
 				status: "pending",
 				doneAt: null,
 				readAt: null,
+				deliveryState: "queued",
+				deliveredAt: null,
 				deliveryError: null,
 				nextRetryAt: null,
+				closedAt: null,
+				closedReason: null,
 				message,
 				title
 			}).where("id", "=", target.id).execute();
@@ -1673,9 +1799,9 @@ var Inbox = class Inbox extends Model {
 			"manager",
 			"supervisor"
 		].includes(scope.type)) throw new Error("invalid_inbox_recipient");
-		const base = () => this.db.selectFrom("inbox").selectAll().where("status", "in", ["pending", "stalled"]);
+		const base = () => this.db.selectFrom("inbox").selectAll().where("status", "=", "pending");
 		const incoming = base().where("type", "=", storedRole[scope.type]);
-		const undelivered = base().where("type", "=", "user").where("kind", "=", "notice").where("status", "=", "stalled");
+		const undelivered = base().where("type", "=", "user").where("kind", "=", "notice").where("deliveryState", "=", "failed").where("nextRetryAt", "is", null);
 		const [own, failed] = await Promise.all([scope.type === "manager" ? incoming.where("projectId", "=", scope.projectId).execute() : scope.type === "supervisor" ? incoming.where("supervisorId", "=", scope.supervisorId).execute() : incoming.execute(), scope.type === "manager" ? undelivered.where("projectId", "=", scope.projectId).execute() : scope.type === "supervisor" ? undelivered.where("supervisorId", "=", scope.supervisorId).execute() : undelivered.where("projectId", "is", null).where("supervisorId", "is", null).execute()]);
 		return [...own, ...failed].map(inboxRow).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.seq - b.seq);
 	}
@@ -1687,7 +1813,7 @@ var Inbox = class Inbox extends Model {
 		].includes(scope.type)) return false;
 		const scoped = scope.type === "manager" ? row.projectId === scope.projectId : scope.type === "supervisor" ? row.supervisorId === scope.supervisorId : true;
 		if (row.type === scope.type) return scoped;
-		return row.type === "user" && row.kind === "notice" && row.status === "stalled" && scoped && (scope.type !== "orchestrator" || row.projectId === null && row.supervisorId === null);
+		return row.type === "user" && row.kind === "notice" && row.status === "pending" && row.deliveryState === "failed" && row.nextRetryAt === null && scoped && (scope.type !== "orchestrator" || row.projectId === null && row.supervisorId === null);
 	}
 	async completeScoped(ids, scope, now) {
 		if (!ids.length) return 0;
@@ -1699,7 +1825,7 @@ var Inbox = class Inbox extends Model {
 			const result = await trx.updateTable("inbox").set({
 				status: "done",
 				doneAt: now
-			}).where("id", "in", ids).where("status", "in", ["pending", "stalled"]).executeTakeFirst();
+			}).where("id", "in", ids).where("status", "=", "pending").executeTakeFirst();
 			return Number(result.numUpdatedRows);
 		});
 	}
@@ -1707,7 +1833,7 @@ var Inbox = class Inbox extends Model {
 		return this.db.transaction().execute(async (trx) => {
 			const model = new Inbox(trx);
 			const row = await model.findById(id);
-			if (!row || !model.owns(row, scope) || row.kind !== "ask" || row.status === "done") throw new Error("只能回答指向当前身份的 pending ask");
+			if (!row || !model.owns(row, scope) || row.kind !== "ask" || row.status !== "pending") throw new Error("只能回答指向当前身份的 pending ask");
 			await model.answer(id, text, scope.type, now);
 			return row;
 		});
@@ -1716,7 +1842,7 @@ var Inbox = class Inbox extends Model {
 		return this.db.transaction().execute(async (trx) => {
 			const model = new Inbox(trx);
 			const row = await model.findById(id);
-			if (!row || !model.owns(row, scope) || row.kind !== "ask" || row.status === "done") throw new Error("只能升级指向当前身份的 pending ask");
+			if (!row || !model.owns(row, scope) || row.kind !== "ask" || row.status !== "pending") throw new Error("只能升级指向当前身份的 pending ask");
 			if (scope.type === "orchestrator") throw new Error("主编排应通过 ask_user 询问人，不能自动升级");
 			const supervisor = scope.type === "manager" && row.ticketId ? await trx.selectFrom("supervisor_ticket").innerJoin("supervisor", "supervisor.id", "supervisor_ticket.supervisorId").select("supervisor.id").where("ticketId", "=", row.ticketId).where("supervisor.status", "=", "active").orderBy("supervisor.createdAt").executeTakeFirst() : void 0;
 			await trx.updateTable("inbox").set((eb) => ({
@@ -1724,7 +1850,12 @@ var Inbox = class Inbox extends Model {
 				supervisorId: supervisor?.id ?? (row.origin === "supervisor" ? row.supervisorId : null),
 				escalations: eb("escalations", "+", 1),
 				lastEscalatedAt: now,
-				readAt: null
+				readAt: null,
+				deliveryState: "queued",
+				deliveryAttempts: 0,
+				deliveredAt: null,
+				deliveryError: null,
+				nextRetryAt: null
 			})).where("id", "=", id).execute();
 			return await model.findById(id);
 		});
@@ -1736,7 +1867,7 @@ var Inbox = class Inbox extends Model {
 			answeredAt,
 			status: "done",
 			doneAt: answeredAt
-		}).where("id", "=", id).where("type", "=", "user").where("kind", "=", "ask").where("status", "=", "pending").returningAll().executeTakeFirst();
+		}).where("id", "=", id).where("type", "=", "user").where("kind", "=", "ask").where("status", "=", "pending").where((eb) => eb.or([eb("deliveryState", "!=", "failed"), eb("nextRetryAt", "is not", null)])).returningAll().executeTakeFirst();
 		return row && inboxRow(row);
 	}
 	async enqueueAnswer(row) {
@@ -1764,7 +1895,7 @@ var Inbox = class Inbox extends Model {
 	* 按 answer 扫会把历史上所有答过的 ask 每一轮都捞出来重投一遍。
 	*/
 	async listAnswered() {
-		return (await this.db.selectFrom("inbox").selectAll().where("kind", "=", "ask").where("answer", "is not", null).where("answerRelayedAt", "is", null).where("status", "in", ["done", "stalled"]).orderBy("seq").execute()).map(inboxRow);
+		return (await this.db.selectFrom("inbox").selectAll().where("kind", "=", "ask").where("answer", "is not", null).where("answerRelayedAt", "is", null).where("status", "=", "done").orderBy("seq").execute()).map(inboxRow);
 	}
 	async relayAnswer(id, reason, doneAt) {
 		await this.db.transaction().execute(async (trx) => {
@@ -1784,27 +1915,42 @@ var Inbox = class Inbox extends Model {
 			await model.settleAnswer(row.id, doneAt);
 		});
 	}
-	async returnPendingTicket(ticketId, _reason, now) {
-		await this.db.updateTable("inbox").set({
-			status: "done",
-			deliveryError: null,
-			nextRetryAt: null,
-			doneAt: now
-		}).where("ticketId", "=", ticketId).where("status", "=", "pending").execute();
+	async returnPendingTicket(ticketId, reason, now) {
+		const close = async (trx) => {
+			const rows = await trx.selectFrom("inbox").select(["id", "deliveryState"]).where("ticketId", "=", ticketId).where("status", "=", "pending").execute();
+			if (!rows.length) return;
+			const ids = rows.map((row) => row.id);
+			await trx.updateTable("inbox").set({
+				status: "cancelled",
+				closedAt: now,
+				closedReason: reason.trim() || "ticket_cancelled"
+			}).where("id", "in", ids).execute();
+			const unfinished = rows.filter((row) => [
+				"queued",
+				"sending",
+				"failed"
+			].includes(row.deliveryState)).map((row) => row.id);
+			if (unfinished.length) await trx.updateTable("inbox").set({
+				deliveryState: "cancelled",
+				nextRetryAt: null,
+				deliveryError: null
+			}).where("id", "in", unfinished).execute();
+		};
+		return this.db.isTransaction ? close(this.db) : this.db.transaction().execute(close);
 	}
 	async listDelivery() {
 		return (await this.db.selectFrom("inbox").selectAll().where("type", "in", [
 			storedRole.orchestrator,
 			storedRole.manager,
 			"supervisor"
-		]).where("status", "in", ["pending", "stalled"]).orderBy("seq").execute()).map(inboxRow);
+		]).where("status", "=", "pending").orderBy("seq").execute()).map(inboxRow);
 	}
 	async listOutgoing() {
-		return (await this.db.selectFrom("inbox").selectAll().where("type", "=", "user").where((eb) => eb.or([eb("triggerId", "is not", null), eb("replyPurpose", "=", "notice")])).where("kind", "in", ["notice", "ask"]).where("status", "in", ["pending", "stalled"]).orderBy("seq").execute()).map(inboxRow);
+		return (await this.db.selectFrom("inbox").selectAll().where("type", "=", "user").where((eb) => eb.or([eb("triggerId", "is not", null), eb("replyPurpose", "=", "notice")])).where("kind", "in", ["notice", "ask"]).where("status", "=", "pending").orderBy("seq").execute()).map(inboxRow);
 	}
 	async enqueueAsk(value) {
 		const insert = async (trx) => {
-			let query = trx.selectFrom("inbox").selectAll().where("kind", "=", "ask").where("status", "=", "pending").where("origin", "=", storedRole[value.origin]);
+			let query = trx.selectFrom("inbox").selectAll().where("kind", "=", "ask").where("status", "=", "pending").where((eb) => eb.or([eb("deliveryState", "!=", "failed"), eb("nextRetryAt", "is not", null)])).where("origin", "=", storedRole[value.origin]);
 			if (value.workerId) query = query.where("workerId", "=", value.workerId);
 			else if (value.origin === "manager" && value.ticketId) query = query.where("projectId", value.projectId ? "=" : "is", value.projectId ?? null).where("ticketId", "=", value.ticketId);
 			else query = query.where("projectId", value.projectId ? "=" : "is", value.projectId ?? null).where("supervisorId", value.supervisorId ? "=" : "is", value.supervisorId ?? null).where("triggerId", value.triggerId ? "=" : "is", value.triggerId ?? null).where("message", "=", value.message);
@@ -2048,9 +2194,11 @@ var Reference = class extends Model {
 				"type",
 				"kind",
 				"status",
+				"deliveryState",
+				"nextRetryAt",
 				"projectId",
 				"supervisorId"
-			]).where("status", "in", ["pending", "stalled"]).execute()
+			]).where("status", "=", "pending").execute()
 		]);
 		return {
 			threads,
@@ -2525,8 +2673,31 @@ function formatDeliveryTarget(input) {
 	}
 	return `${channel} ${input.kind === "chat" ? /^(?:c2c|dm):/i.test(input.refId) ? "私聊" : "群聊" : input.kind === "pull" ? "PR" : input.kind} ${input.refId}`;
 }
+function legacyStalled(row) {
+	return row.status === "stalled";
+}
+function pendingDeliveryFailed(row) {
+	if (row.status !== "pending") return false;
+	if (row.deliveryState === "failed") return true;
+	return (row.deliveryState === void 0 || row.deliveryState === "none") && Boolean(row.deliveryError) && row.deliveryError !== "publishing";
+}
+function isDeliveryRetrying(row) {
+	return !legacyStalled(row) && pendingDeliveryFailed(row) && Boolean(row.nextRetryAt);
+}
+function isDeliveryPermanentFailure(row) {
+	if (legacyStalled(row)) return row.doneAt == null;
+	return pendingDeliveryFailed(row) && !row.nextRetryAt;
+}
+function isDeliveryFailed(row) {
+	return isDeliveryRetrying(row) || isDeliveryPermanentFailure(row);
+}
 function isBlockedDelivery(row) {
-	return !row.deliveryAcknowledged && row.doneAt === null && (row.status === "stalled" || row.status === "pending" && Boolean(row.deliveryError));
+	return !row.deliveryAcknowledged && row.doneAt == null && isDeliveryFailed(row);
+}
+function inboxDisplayStatus(row) {
+	if (legacyStalled(row)) return row.doneAt == null ? "stalled" : "done";
+	if (row.status === "pending") return isDeliveryPermanentFailure(row) ? "stalled" : "pending";
+	return "done";
 }
 // src/utils/ticket-state.ts
 const CLOSED_STATUS$2 = [
@@ -2605,7 +2776,7 @@ var Ticket = class Ticket extends Model {
 			prepareError: null
 		}).where("id", "=", id).where("status", "not in", [...CLOSED_STATUS$1]).where((eb) => eb.or([eb("prState", "is", null), eb("prState", "not in", ["merged", "closed"])])).execute();
 	}
-	async finish(id, status, endedAt, updatedAt) {
+	async finish(id, status, endedAt, updatedAt, reason) {
 		await this.db.transaction().execute(async (trx) => {
 			await trx.updateTable("ticket").set({
 				status,
@@ -2613,10 +2784,14 @@ var Ticket = class Ticket extends Model {
 				updatedAt,
 				prepareError: null
 			}).where("id", "=", id).execute();
+			if (status === "cancelled") {
+				await new Inbox(trx).returnPendingTicket(id, reason ?? "ticket_cancelled", endedAt);
+				return;
+			}
 			await trx.updateTable("inbox").set({
 				status: "done",
 				doneAt: endedAt
-			}).where("ticketId", "=", id).where("kind", "=", "ask").where("status", "in", ["pending", "stalled"]).execute();
+			}).where("ticketId", "=", id).where("kind", "=", "ask").where("status", "=", "pending").execute();
 		});
 	}
 	/** 按已挂上的变更请求反查票：采集侧靠它把 PR 话题接回票，不再依赖分支名。 */
@@ -2720,7 +2895,7 @@ var Ticket = class Ticket extends Model {
 			runningWorkers: /* @__PURE__ */ new Map(),
 			pendingAskTicketIds: /* @__PURE__ */ new Set()
 		};
-		const [workers, asks] = await Promise.all([this.db.selectFrom("worker").selectAll().where("ticketId", "in", ticketIds).orderBy("createdAt").orderBy("id").execute(), this.db.selectFrom("inbox").select("ticketId").where("ticketId", "in", ticketIds).where("kind", "=", "ask").where("status", "=", "pending").execute()]);
+		const [workers, asks] = await Promise.all([this.db.selectFrom("worker").selectAll().where("ticketId", "in", ticketIds).orderBy("createdAt").orderBy("id").execute(), this.db.selectFrom("inbox").select("ticketId").where("ticketId", "in", ticketIds).where("kind", "=", "ask").where("status", "=", "pending").where((inner) => inner.or([inner("inbox.deliveryState", "!=", "failed"), inner("inbox.nextRetryAt", "is not", null)])).execute()]);
 		const latestWorkers = /* @__PURE__ */ new Map();
 		const runningWorkers = /* @__PURE__ */ new Map();
 		for (const worker of workers) {
@@ -2910,11 +3085,11 @@ var Ticket = class Ticket extends Model {
 		return this.findManyQuery().execute();
 	}
 	async listFiltered(filters = {}) {
-		let query = this.db.selectFrom("ticket").selectAll("ticket").select((eb) => eb.exists(eb.selectFrom("inbox").select("id").whereRef("inbox.ticketId", "=", "ticket.id").where("kind", "=", "ask").where("inbox.status", "=", "pending")).as("attention"));
+		let query = this.db.selectFrom("ticket").selectAll("ticket").select((eb) => eb.exists(eb.selectFrom("inbox").select("id").whereRef("inbox.ticketId", "=", "ticket.id").where("kind", "=", "ask").where("inbox.status", "=", "pending").where((inner) => inner.or([inner("inbox.deliveryState", "!=", "failed"), inner("inbox.nextRetryAt", "is not", null)]))).as("attention"));
 		if (filters.projectId) query = query.where("ticket.projectId", "=", filters.projectId);
 		if (filters.status) query = query.where("ticket.status", "=", filters.status);
 		else query = query.where("ticket.status", "not in", [...CLOSED_STATUS$1]);
-		if (filters.attentionOnly) query = query.where((eb) => eb.exists(eb.selectFrom("inbox").select("id").whereRef("inbox.ticketId", "=", "ticket.id").where("kind", "=", "ask").where("inbox.status", "=", "pending")));
+		if (filters.attentionOnly) query = query.where((eb) => eb.exists(eb.selectFrom("inbox").select("id").whereRef("inbox.ticketId", "=", "ticket.id").where("kind", "=", "ask").where("inbox.status", "=", "pending").where((inner) => inner.or([inner("inbox.deliveryState", "!=", "failed"), inner("inbox.nextRetryAt", "is not", null)]))));
 		if (filters.supervisorId) query = query.where((eb) => eb.exists(eb.selectFrom("supervisor_ticket").select("ticketId").whereRef("supervisor_ticket.ticketId", "=", "ticket.id").where("supervisorId", "=", filters.supervisorId)));
 		const rows = await query.orderBy("ticket.createdAt").orderBy("ticket.id").execute();
 		const facts = await this.loadFacts(rows.map((row) => row.id));
@@ -3401,7 +3576,7 @@ function idleExecutions(db) {
 	return db.selectFrom("worker").innerJoin("ticket", "ticket.id", "worker.ticketId").innerJoin("project", "project.id", "ticket.projectId").selectAll("worker").where("ticket.status", "=", "idle").where("ticket.endedAt", "is", null).where("ticket.paused", "=", 0).where((eb) => eb.or([eb("ticket.prState", "is", null), eb("ticket.prState", "not in", ["merged", "closed"])])).where("project.enabled", "=", 1).where("worker.status", "=", "ended").whereRef("worker.startedAt", "<=", "worker.endedAt").where((eb) => eb.or([eb("worker.reportState", "is", null), eb("worker.reportState", "=", "progress")])).where("worker.id", "=", (eb) => eb.selectFrom("worker as latest").select("latest.id").whereRef("latest.ticketId", "=", "ticket.id").orderBy("latest.createdAt", "desc").orderBy("latest.id", "desc").limit(1)).where((eb) => eb.not(eb.exists(eb.selectFrom("worker as active").select("active.id").where("active.status", "!=", "ended").where((inner) => inner.or([inner("active.ticketId", "=", inner.ref("ticket.id")), inner("active.worktree", "=", inner.ref("worker.worktree"))])))));
 }
 function failedRestores(db) {
-	return idleExecutions(db).where("ticket.prepareError", "=", missingWorkingDirectory).where("worker.endedReason", "=", "failed").whereRef("worker.endedAt", "=", "ticket.updatedAt").where("worker.worktree", "is not", null).where("worker.branch", "!=", "").where((eb) => eb.not(eb.exists(eb.selectFrom("inbox").select("inbox.id").whereRef("inbox.workerId", "=", "worker.id").where("inbox.kind", "=", "ask").where("inbox.status", "in", ["pending", "stalled"]))));
+	return idleExecutions(db).where("ticket.prepareError", "=", missingWorkingDirectory).where("worker.endedReason", "=", "failed").whereRef("worker.endedAt", "=", "ticket.updatedAt").where("worker.worktree", "is not", null).where("worker.branch", "!=", "").where((eb) => eb.not(eb.exists(eb.selectFrom("inbox").select("inbox.id").whereRef("inbox.workerId", "=", "worker.id").where("inbox.kind", "=", "ask").where("inbox.status", "=", "pending"))));
 }
 function directExecution(db, id) {
 	return idleExecutions(db).where("worker.id", "=", id).where("worker.endedReason", "=", "completed").where("ticket.prepareError", "is", null).where((eb) => eb.not(eb.exists(eb.selectFrom("ticket_link").innerJoin("ticket as upstream", "upstream.id", "ticket_link.relatedId").select("upstream.id").whereRef("ticket_link.ticketId", "=", "ticket.id").where("ticket_link.kind", "=", "depends").where("upstream.status", "not in", [
@@ -11226,7 +11401,7 @@ const triggerRouting = defineService({
 				at: now,
 				ticketId
 			});
-			for (const mail of mails) if (mail.status !== "done") await m.inbox.markDone(mail.id, now);
+			for (const mail of mails) if (mail.status === "pending") await m.inbox.markDone(mail.id, now);
 			if (actor?.role === "worker") await m.inbox.enqueue({
 				id: `supermesh:handback:${trigger.id}:${ticketId}`,
 				type: "manager",
@@ -11612,6 +11787,10 @@ const courier = defineService({
 				reason: "unknown_delivery"
 			};
 			if (row.status === "done") return { ok: true };
+			if (row.status === "cancelled") return {
+				ok: false,
+				reason: "delivery_superseded"
+			};
 			let posting = false;
 			try {
 				const { thread, target, project } = await destination(row);
@@ -11622,6 +11801,7 @@ const courier = defineService({
 				const receipt = await courier.state(port.channel, scope, `comment:${row.id}`);
 				if (receipt) {
 					if (receipt.providerId !== environment.providerId || receipt.marker !== marker && receipt.marker !== legacyMarker) throw new ChannelError("managed_comment_mismatch");
+					await db.inbox.resetDelivery(row.id, now());
 					if (row.kind === "notice") await db.inbox.markDone(row.id, now());
 					return {
 						ok: true,
@@ -11633,7 +11813,7 @@ const courier = defineService({
 					reason: "retry_pending"
 				};
 				for (const previous of await db.inbox.listOutgoing()) {
-					if (previous.id === row.id || previous.seq >= row.seq || previous.ticketId !== row.ticketId || previous.status !== "pending" || previous.deliveryError !== "publishing") continue;
+					if (previous.id === row.id || previous.seq >= row.seq || previous.ticketId !== row.ticketId || previous.status !== "pending" || previous.deliveryState !== "sending" && previous.deliveryError !== "publishing") continue;
 					if ((previous.threadId ?? (previous.triggerId ? (await db.trigger.findById(previous.triggerId))?.threadId : void 0)) === thread.id && !await courier.state(port.channel, scope, `comment:${previous.id}`)) {
 						await courier.blocked(row, "earlier_delivery_pending");
 						return {
@@ -11647,7 +11827,7 @@ const courier = defineService({
 				let remote = existing[0];
 				if (remote && port.body(remote).includes(legacyMarker)) marker = legacyMarker;
 				if (!remote) {
-					if (row.status === "stalled" || row.deliveryError === "publishing") {
+					if (row.deliveryState === "failed" && row.nextRetryAt === null || row.deliveryState === "sending" || row.deliveryError === "publishing") {
 						await db.inbox.markStalled(row.id, "transport_unknown");
 						return {
 							ok: false,
@@ -11660,7 +11840,7 @@ const courier = defineService({
 						reason: "delivery_superseded"
 					};
 					await destination(current);
-					await db.inbox.recordDeliveryFailure(row.id, "publishing", now());
+					await db.inbox.markSending(row.id);
 					posting = true;
 					const body = row.kind === "ask" ? repositoryQuestion(row.message, environment.login) : row.message;
 					remote = await port.post(target, `${body}\n\n${marker}`, signal);
@@ -11673,7 +11853,7 @@ const courier = defineService({
 					url: port.commentUrl(remote, target)
 				};
 				await courier.record(port.channel, scope, `comment:${row.id}`, result);
-				await db.inbox.resetDelivery(row.id);
+				await db.inbox.resetDelivery(row.id, now());
 				if (row.kind === "notice") await db.inbox.markDone(row.id, now());
 				return {
 					ok: true,
@@ -11703,10 +11883,7 @@ const courier = defineService({
 					else {
 						const seconds = courier.retryDelay(error, attempts, settings.deliveryRetryCeilingSeconds);
 						const nextRetryAt = new Date(Date.now() + seconds * 1e3).toISOString();
-						if (posting) await db.inbox.update(row.id, {
-							deliveryError: reason,
-							nextRetryAt
-						});
+						if (posting) await db.inbox.recordAttemptFailure(row.id, reason, nextRetryAt);
 						else await db.inbox.recordDeliveryFailure(row.id, reason, nextRetryAt);
 					}
 				}
@@ -11749,10 +11926,7 @@ const courier = defineService({
 		await db.inbox.recordDeliveryFailure(row.id, reason, new Date(Date.now() + seconds * 1e3).toISOString());
 	},
 	/**
-	* 一条对外回复彻底送不出去：标成 stalled，并告诉它的编排。
-	*
-	* 失败信号只留在行上（deliveryError / status）时，编排看不到 —— 工具早就回过 queued，
-	* 人却一直等一条永远不来的评论。改投一条邮件，让编排知道这条没送到。
+	* reply_channel 只回 queued；投递耗尽后必须通知编排，否则人不会知道回复没送到。
 	*/
 	async stall(row, reason) {
 		await db.inbox.markStalled(row.id, reason);
@@ -11778,7 +11952,7 @@ const courier = defineService({
 		const results = [];
 		for (const row of await db.inbox.listOutgoing()) {
 			signal?.throwIfAborted();
-			if (row.status !== "pending") continue;
+			if (row.status !== "pending" || row.deliveryState === "failed" && row.nextRetryAt === null) continue;
 			const trigger = row.triggerId && await db.trigger.findById(row.triggerId);
 			if (trigger && trigger.channelId === port.channel) results.push({
 				id: row.id,
@@ -13863,7 +14037,7 @@ const inbox = defineService({
 			if (message.type === "manager" && message.projectId && !(await db.project.findById(message.projectId))?.enabled) continue;
 			if (message.type === "supervisor" && message.supervisorId && (await db.supervisor.findById(message.supervisorId))?.status !== "active") continue;
 			if (notified.has(key)) continue;
-			if (message.status === "stalled" || message.nextRetryAt && message.nextRetryAt > (/* @__PURE__ */ new Date()).toISOString()) continue;
+			if (message.deliveryState === "failed" && message.nextRetryAt === null || message.nextRetryAt && message.nextRetryAt > (/* @__PURE__ */ new Date()).toISOString()) continue;
 			try {
 				const id = await recipient(message);
 				if (!id) throw new Error("recipient_session_unavailable");
@@ -13874,7 +14048,7 @@ const inbox = defineService({
 					await inbox.notify(agent);
 				}
 				notified.add(key);
-				await db.inbox.resetDelivery(message.id);
+				if (message.deliveryState !== "sent" || !message.deliveredAt) await db.inbox.resetDelivery(message.id);
 			} catch (error) {
 				if (stopped$3) break;
 				const reason = error instanceof Error ? error.message : String(error);
@@ -14446,7 +14620,7 @@ var ask__id__answer_post_default = defineHandler(async (event) => {
 		status: 409,
 		message: "unsupported_reply_target"
 	});
-	if (current.status !== "pending") throw new HTTPError({
+	if (!isOpenAsk(current)) throw new HTTPError({
 		status: 409,
 		message: "already_answered"
 	});
@@ -14950,7 +15124,7 @@ const devops = defineService({
 	save(kind, patch) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.saveConfig(kind, patch));
 		return channel.serialize(() => save(kind, patch)).then(async (view) => {
-			const { shell } = await import("./shell-Dd9WWcyI.js");
+			const { shell } = await import("./shell-B7IJr892.js");
 			await shell.refresh();
 			return view;
 		});
@@ -14958,7 +15132,7 @@ const devops = defineService({
 	removeCredentials(kind) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.removeCredentials(kind));
 		return channel.serialize(() => removeCredentials(kind)).then(async (view) => {
-			const { shell } = await import("./shell-Dd9WWcyI.js");
+			const { shell } = await import("./shell-B7IJr892.js");
 			await shell.refresh();
 			return view;
 		});
@@ -15546,7 +15720,8 @@ var chat_room_get_default = defineHandler(async (event) => {
 });
 // src/service/delivery.ts
 function deliveryAcknowledged(row, ack) {
-	return ack !== void 0 && ack.attempts === row.deliveryAttempts && ack.status === row.status && (ack.error ?? null) === (row.deliveryError ?? null);
+	const legacyStalled = ack?.status === "stalled" && row.status === "pending" && row.deliveryState === "failed";
+	return ack !== void 0 && ack.attempts === row.deliveryAttempts && (ack.status === row.status || legacyStalled) && ack.deliveryState === row.deliveryState && (ack.error ?? null) === (row.deliveryError ?? null);
 }
 async function channelOf(row) {
 	const [thread, trigger] = await Promise.all([row.threadId ? db.thread.findById(row.threadId) : void 0, row.triggerId ? db.trigger.findById(row.triggerId) : void 0]);
@@ -15574,6 +15749,7 @@ const delivery = defineService({
 			await db.deliveryAck.mark(channelId, id, {
 				attempts: row.deliveryAttempts,
 				status: row.status,
+				deliveryState: row.deliveryState,
 				error: row.deliveryError ?? null,
 				at: now
 			});
@@ -16877,7 +17053,7 @@ var ticket__id__patch_default = defineHandler(async (event) => {
 	const now = (/* @__PURE__ */ new Date()).toISOString();
 	if (body.status === "cancelled") {
 		await worker.cancel(id);
-		await db.ticket.finish(id, "cancelled", now, now);
+		await db.ticket.finish(id, "cancelled", now, now, body.reason ?? "cancelled_by_user");
 		await worker.archiveSessions(id);
 		return await db.ticket.findById(id);
 	}
@@ -17047,7 +17223,7 @@ async function collect(filters) {
 			target: message.type,
 			project: message.projectId ? projectById.get(message.projectId)?.name : void 0,
 			ticketId: message.ticketId ?? void 0,
-			status: message.status,
+			status: inboxDisplayStatus(message),
 			read: Boolean(message.readAt),
 			attempts: message.deliveryAttempts,
 			error: formatDeliveryError(message.deliveryError) ?? void 0
@@ -17359,7 +17535,7 @@ const finish = singlet((current) => `worker:finish:${current.id}`, async (curren
 	if (!worker || worker.status === "ended") return;
 	const asks = (await db.inbox.listByTicket(worker.ticketId)).filter((message) => message.kind === "ask" && message.workerId === worker.id);
 	if (!reason) {
-		if (asks.some((message) => message.status === "pending")) {
+		if (asks.some(isOpenAsk)) {
 			await deferWhileWaiting(worker);
 			return;
 		}
@@ -17480,7 +17656,7 @@ const worker = defineService({
 			}
 			if (ticket.paused) continue;
 			if (await blockedByDependency(ticket.id)) continue;
-			if ((await db.inbox.listByTicket(ticket.id)).some((message) => message.kind === "ask" && message.status === "pending" && message.workerId === worker.id)) continue;
+			if ((await db.inbox.listByTicket(ticket.id)).some((message) => isOpenAsk(message) && message.workerId === worker.id)) continue;
 			const project = await db.project.findById(ticket.projectId);
 			if (!project) {
 				await db.ticket.setPrepareError(ticket.id, "project_not_found", (/* @__PURE__ */ new Date()).toISOString());
@@ -17647,7 +17823,7 @@ const worker = defineService({
 					await db.ticket.setOpenStatus(ticket.id, "idle", (/* @__PURE__ */ new Date()).toISOString());
 					continue;
 				}
-				if ((await db.inbox.listByTicket(ticket.id)).some((message) => message.kind === "ask" && message.status === "pending" && message.workerId === worker.id)) continue;
+				if ((await db.inbox.listByTicket(ticket.id)).some((message) => isOpenAsk(message) && message.workerId === worker.id)) continue;
 				if (!workspace.sessionIds.includes(SessionId(worker.id))) throw new Error("worker_workspace_conflict");
 				const agent = await session.activate(worker.id);
 				if (worker.worktree && worker.branch) await worktree.resume(agent, project.directory, worker.worktree, worker.branch);
@@ -18091,7 +18267,7 @@ async function listPendingApprovals(channelId) {
 			const summary = parseStoredApproval(row.value);
 			if (!summary || summary.status !== "pending") continue;
 			const ask = await db.inbox.findById(summary.askId);
-			if (!ask || ask.status !== "pending") continue;
+			if (!ask || !isOpenAsk(ask)) continue;
 			pending.push(summary);
 		}
 	}
@@ -18220,7 +18396,7 @@ async function decideTicketApproval(input) {
 		const decidedAt = now();
 		const resolvedAccount = input.origin === "channel" && input.config && input.actorId ? resolveBoundAccount(input.config, input.actorId) : void 0;
 		const decidedBy = input.origin === "web" ? "web" : resolvedAccount || input.actorName?.trim() || input.actorId?.trim() || "channel_user";
-		if (ask.status !== "pending") {
+		if (!isOpenAsk(ask)) {
 			const syncedStatus = (ask.answer ? parseApprovalTextReply(ask.answer) : null)?.decision === "approve" ? "approved" : "rejected";
 			if (syncedStatus === "approved") await writeApprovalGrant(summary, summary.decidedBy ?? decidedBy, summary.decidedOrigin ?? input.origin, ask.answeredAt ?? decidedAt);
 			const synced = {
@@ -19091,12 +19267,12 @@ function createChatChannel(driver, deps) {
 			const pending = (await db.inbox.listPendingAsk()).filter((ask) => ask.threadId === threadId);
 			const reply = resolveQuestionReply(answer, pending);
 			if (!reply) return null;
-			if (driver.id === "ds-bot" && message.scope === "direct" && message.chatId.startsWith("dm:") && reply.answer === answer && reply.ask.deliveryError === "publishing") return null;
+			if (driver.id === "ds-bot" && message.scope === "direct" && message.chatId.startsWith("dm:") && reply.answer === answer && reply.ask.deliveryState === "sending") return null;
 			askId = reply.ask.id;
 			answer = reply.answer;
 		}
 		const ask = await db.inbox.findById(askId);
-		if (!ask || ask.type !== "user" || ask.kind !== "ask" || ask.status !== "pending") return null;
+		if (!ask || ask.type !== "user" || !isOpenAsk(ask)) return null;
 		if ((ask.threadId ?? (ask.triggerId && (await db.trigger.findById(ask.triggerId))?.threadId)) !== threadId) return {
 			action: "ignored",
 			reason: "wrong_thread",
@@ -20495,6 +20671,7 @@ function createChatChannel(driver, deps) {
 					ok: false,
 					reason: "gone"
 				};
+				await db.inbox.resetDelivery(row.id, now());
 				await db.inbox.markDone(row.id, now());
 				return {
 					ok: true,
@@ -20505,7 +20682,7 @@ function createChatChannel(driver, deps) {
 				ok: false,
 				reason: "retry_pending"
 			};
-			if (row.status === "stalled" || row.deliveryError === "publishing") {
+			if (row.deliveryState === "failed" && row.nextRetryAt === null || row.deliveryState === "sending" || row.deliveryError === "publishing") {
 				await courier.stall(row, "transport_unknown");
 				return {
 					ok: false,
@@ -20533,7 +20710,7 @@ function createChatChannel(driver, deps) {
 					id: String(current.targetId)
 				}
 			};
-			await db.inbox.recordDeliveryFailure(current.id, "publishing", now());
+			await db.inbox.markSending(current.id);
 			posting = true;
 			const sent = activeHandle?.send ? await activeHandle.send(request, signal) : await driver.send(request, credentials, signal);
 			await courier.record(driver.id, receiptKey, `receipt:${current.id}`, {
@@ -20541,7 +20718,7 @@ function createChatChannel(driver, deps) {
 				url: sent.url,
 				at: now()
 			});
-			await db.inbox.resetDelivery(current.id);
+			await db.inbox.resetDelivery(current.id, now());
 			await db.inbox.markDone(current.id, now());
 			return {
 				ok: true,
@@ -20578,10 +20755,7 @@ function createChatChannel(driver, deps) {
 				else {
 					const seconds = courier.retryDelay(error, attempts, settings.deliveryRetryCeilingSeconds);
 					const nextRetryAt = new Date(Date.now() + seconds * 1e3).toISOString();
-					if (posting) await db.inbox.update(current.id, {
-						deliveryError: reason,
-						nextRetryAt
-					});
+					if (posting) await db.inbox.recordAttemptFailure(current.id, reason, nextRetryAt);
 					else await db.inbox.recordDeliveryFailure(current.id, reason, nextRetryAt);
 				}
 			}
@@ -20600,6 +20774,10 @@ function createChatChannel(driver, deps) {
 				reason: "unknown_delivery"
 			};
 			if (row.status === "done") return { ok: true };
+			if (row.status === "cancelled") return {
+				ok: false,
+				reason: "delivery_superseded"
+			};
 			if (row.type === "user" && row.kind === "notice" && row.replyPurpose === "notice" && !row.triggerId && row.channelId === driver.id && (row.targetType === "bot" || row.targetType === "group") && row.targetId) return deliverTargetNotice(row, signal);
 			let posting = false;
 			try {
@@ -20633,6 +20811,7 @@ function createChatChannel(driver, deps) {
 						ok: false,
 						reason: "gone"
 					};
+					await db.inbox.resetDelivery(row.id, now());
 					if (row.kind === "notice") await db.inbox.markDone(row.id, now());
 					return {
 						ok: true,
@@ -20644,7 +20823,7 @@ function createChatChannel(driver, deps) {
 					reason: "retry_pending"
 				};
 				for (const previous of await db.inbox.listOutgoing()) {
-					if (previous.id === row.id || previous.seq >= row.seq || previous.ticketId !== row.ticketId || previous.status !== "pending" || previous.deliveryError !== "publishing") continue;
+					if (previous.id === row.id || previous.seq >= row.seq || previous.ticketId !== row.ticketId || previous.status !== "pending" || previous.deliveryState !== "sending" && previous.deliveryError !== "publishing") continue;
 					if ((previous.threadId ?? (previous.triggerId ? (await db.trigger.findById(previous.triggerId))?.threadId : void 0)) === thread.id && !await courier.state(driver.id, thread.refId, `receipt:${previous.id}`)) {
 						await courier.blocked(row, "earlier_delivery_pending");
 						return {
@@ -20653,7 +20832,7 @@ function createChatChannel(driver, deps) {
 						};
 					}
 				}
-				if (row.status === "stalled" || row.deliveryError === "publishing") {
+				if (row.deliveryState === "failed" && row.nextRetryAt === null || row.deliveryState === "sending" || row.deliveryError === "publishing") {
 					await courier.stall(row, "transport_unknown");
 					return {
 						ok: false,
@@ -20700,7 +20879,7 @@ function createChatChannel(driver, deps) {
 					...approval ? { approval } : {},
 					...driver.id === "ds-bot" && scope === "direct" && outboundKind === "ask" ? { question: await loadQuestion(current.id) } : {}
 				};
-				await db.inbox.recordDeliveryFailure(current.id, "publishing", now());
+				await db.inbox.markSending(current.id);
 				posting = true;
 				const sent = activeHandle?.send ? await activeHandle.send(request, signal) : await driver.send(request, credentials, signal);
 				const remoteIds = [sent.remoteId, ...sent.remoteIdAliases ?? []].filter(Boolean);
@@ -20756,7 +20935,7 @@ function createChatChannel(driver, deps) {
 					at: now()
 				};
 				await courier.record(driver.id, thread.refId, `receipt:${current.id}`, savedReceipt);
-				await db.inbox.resetDelivery(current.id);
+				await db.inbox.resetDelivery(current.id, sentAt);
 				if (current.kind === "notice") await db.inbox.markDone(current.id, now());
 				return {
 					ok: true,
@@ -20772,10 +20951,7 @@ function createChatChannel(driver, deps) {
 							gone: true,
 							at: now()
 						});
-						await db.inbox.update(row.id, {
-							deliveryError: "gone",
-							nextRetryAt: null
-						});
+						await db.inbox.markStalled(row.id, "gone");
 					} else await courier.stall(row, "gone");
 					if (signal?.aborted) throw error;
 					return {
@@ -20805,10 +20981,7 @@ function createChatChannel(driver, deps) {
 					else {
 						const seconds = courier.retryDelay(error, attempts, settings.deliveryRetryCeilingSeconds);
 						const nextRetryAt = new Date(Date.now() + seconds * 1e3).toISOString();
-						if (posting) await db.inbox.update(row.id, {
-							deliveryError: reason,
-							nextRetryAt
-						});
+						if (posting) await db.inbox.recordAttemptFailure(row.id, reason, nextRetryAt);
 						else await db.inbox.recordDeliveryFailure(row.id, reason, nextRetryAt);
 					}
 				}
@@ -21011,7 +21184,7 @@ function createChatChannel(driver, deps) {
 			const results = [];
 			for (const row of await db.inbox.listOutgoing()) {
 				signal?.throwIfAborted();
-				if (row.status !== "pending") continue;
+				if (row.status !== "pending" || row.deliveryState === "failed" && row.nextRetryAt === null) continue;
 				const trigger = row.triggerId ? await db.trigger.findById(row.triggerId) : void 0;
 				if ((trigger ? trigger.channelId : row.channelId) === driver.id) results.push({
 					id: row.id,
@@ -21022,4 +21195,4 @@ function createChatChannel(driver, deps) {
 		}
 	};
 }
-export { number as $, ticketTarget as A, ticketAuthorizationRequired as B, chatEnvironment as C, registerMissingThreads as D, latestTriggerStrength as E, readDsBotGroupHistory as F, db as G, setting as H, registerDsBot as I, cursorAt as J, DSH_PLUGIN_HOME as K, parseDsBotChatId as L, channel as M, chat as N, resolveChatTriggerAuthority as O, meshRoomContext as P, now as Q, addressedToBot as R, shortKind as S, isConfiguredAdministrator as T, defineService as U, roleModel as V, singlet as W, escapeRegex$1 as X, digest as Y, identity as Z, shell as _, normalizeAndValidateTicketApproval as a, listChatChannelIds as at, inbox as b, bindThreads as c, resolveGroupPolicy as ct, worker as d, record$2 as et, archive as f, devops as g, worktree as h, hasTicketApprovalGrant as i, isChatChannelId as it, triggerRouting as j, courier as k, closeThread as l, project as m, questionParameters as n, timestamp as nt, registerTicketApproval as o, extractChatScopeAndId as ot, server as p, array as q, consumeTicketApprovalGrant as r, ChannelError as rt, resolveEffectiveTicketPolicy as s, isGroupListened as st, enqueueQuestion as t, text as tt, recordThread as u, channelProxyEnvironment as v, readChatArchive as w, references as x, session as y, ticketAllowed as z };
+export { now as $, ticketTarget as A, ticketAuthorizationRequired as B, chatEnvironment as C, registerMissingThreads as D, latestTriggerStrength as E, readDsBotGroupHistory as F, db as G, setting as H, registerDsBot as I, array as J, isOpenAsk as K, parseDsBotChatId as L, channel as M, chat as N, resolveChatTriggerAuthority as O, meshRoomContext as P, identity as Q, addressedToBot as R, shortKind as S, isConfiguredAdministrator as T, defineService as U, roleModel as V, singlet as W, digest as X, cursorAt as Y, escapeRegex$1 as Z, shell as _, normalizeAndValidateTicketApproval as a, isChatChannelId as at, inbox as b, bindThreads as c, isGroupListened as ct, worker as d, number as et, archive as f, devops as g, worktree as h, hasTicketApprovalGrant as i, ChannelError as it, triggerRouting as j, courier as k, closeThread as l, resolveGroupPolicy as lt, project as m, questionParameters as n, text as nt, registerTicketApproval as o, listChatChannelIds as ot, server as p, DSH_PLUGIN_HOME as q, consumeTicketApprovalGrant as r, timestamp as rt, resolveEffectiveTicketPolicy as s, extractChatScopeAndId as st, enqueueQuestion as t, record$2 as tt, recordThread as u, channelProxyEnvironment as v, readChatArchive as w, references as x, session as y, ticketAllowed as z };

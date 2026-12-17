@@ -82,6 +82,7 @@ import { hasDriverCapability } from '@/channel/chat/registry'
 import { formatRoundContext } from '@/channel/chat/round'
 import { dsBotQuoteKey, parseDsBotChatId } from '@/channel/ds-bot/inbound'
 import { db } from '@/database'
+import { isOpenAsk } from '@/database/inbox-roles'
 import { singlet } from '@/runtime/singlet'
 import { chatAdministratorsFor } from '@/service/admission'
 import { courier } from '@/service/courier'
@@ -488,13 +489,13 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       const reply = resolveQuestionReply(answer, pending)
       if (!reply)
         return null
-      if (driver.id === 'ds-bot' && message.scope === 'direct' && message.chatId.startsWith('dm:') && reply.answer === answer && reply.ask.deliveryError === 'publishing')
+      if (driver.id === 'ds-bot' && message.scope === 'direct' && message.chatId.startsWith('dm:') && reply.answer === answer && reply.ask.deliveryState === 'sending')
         return null
       askId = reply.ask.id
       answer = reply.answer
     }
     const ask = await db.inbox.findById(askId)
-    if (!ask || ask.type !== 'user' || ask.kind !== 'ask' || ask.status !== 'pending')
+    if (!ask || ask.type !== 'user' || !isOpenAsk(ask))
       return null
     const target = ask.threadId ?? (ask.triggerId && (await db.trigger.findById(ask.triggerId))?.threadId)
     if (target !== threadId)
@@ -1971,12 +1972,13 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       if (receipt) {
         if (receipt.gone)
           return { ok: false, reason: 'gone' }
+        await db.inbox.resetDelivery(row.id, now())
         await db.inbox.markDone(row.id, now())
         return { ok: true, remoteId: receipt.remoteId }
       }
       if (row.nextRetryAt && row.nextRetryAt > now())
         return { ok: false, reason: 'retry_pending' }
-      if (row.status === 'stalled' || row.deliveryError === 'publishing') {
+      if ((row.deliveryState === 'failed' && row.nextRetryAt === null) || row.deliveryState === 'sending' || row.deliveryError === 'publishing') {
         await courier.stall(row, 'transport_unknown')
         return { ok: false, reason: 'transport_unknown' }
       }
@@ -1996,13 +1998,13 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         rawMessage: current.message,
         target: { type: targetType, id: String(current.targetId) },
       }
-      await db.inbox.recordDeliveryFailure(current.id, 'publishing', now())
+      await db.inbox.markSending(current.id)
       posting = true
       const sent = activeHandle?.send
         ? await activeHandle.send(request, signal)
         : await driver.send(request, credentials, signal)
       await courier.record(driver.id, receiptKey, `receipt:${current.id}`, { remoteId: sent.remoteId, url: sent.url, at: now() } satisfies ChatDeliveryReceipt)
-      await db.inbox.resetDelivery(current.id)
+      await db.inbox.resetDelivery(current.id, now())
       await db.inbox.markDone(current.id, now())
       return { ok: true, remoteId: sent.remoteId }
     }
@@ -2030,7 +2032,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
           const seconds = courier.retryDelay(error, attempts, settings.deliveryRetryCeilingSeconds)
           const nextRetryAt = new Date(Date.now() + seconds * 1000).toISOString()
           if (posting)
-            await db.inbox.update(current.id, { deliveryError: reason, nextRetryAt })
+            await db.inbox.recordAttemptFailure(current.id, reason, nextRetryAt)
           else
             await db.inbox.recordDeliveryFailure(current.id, reason, nextRetryAt)
         }
@@ -2048,6 +2050,8 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         return { ok: false, reason: 'unknown_delivery' }
       if (row.status === 'done')
         return { ok: true }
+      if (row.status === 'cancelled')
+        return { ok: false, reason: 'delivery_superseded' }
       if (row.type === 'user' && row.kind === 'notice' && row.replyPurpose === 'notice' && !row.triggerId
         && row.channelId === driver.id && (row.targetType === 'bot' || row.targetType === 'group') && row.targetId) {
         return deliverTargetNotice(row, signal)
@@ -2085,6 +2089,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         if (receipt) {
           if (receipt.gone)
             return { ok: false, reason: 'gone' }
+          await db.inbox.resetDelivery(row.id, now())
           if (row.kind === 'notice')
             await db.inbox.markDone(row.id, now())
           return { ok: true, remoteId: receipt.remoteId }
@@ -2094,8 +2099,8 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
           return { ok: false, reason: 'retry_pending' }
 
         for (const previous of await db.inbox.listOutgoing()) {
-          // 只有真正在途的行才挡路：stalled 的行已经永久失败并通知过编排，再让它挡着会把这个会话的回复永久堵死。
-          if (previous.id === row.id || previous.seq >= row.seq || previous.ticketId !== row.ticketId || previous.status !== 'pending' || previous.deliveryError !== 'publishing')
+          // 永久失败的行若继续挡路，会把同会话后续回复永久堵死。
+          if (previous.id === row.id || previous.seq >= row.seq || previous.ticketId !== row.ticketId || previous.status !== 'pending' || (previous.deliveryState !== 'sending' && previous.deliveryError !== 'publishing'))
             continue
           const priorThread = previous.threadId ?? (previous.triggerId ? (await db.trigger.findById(previous.triggerId))?.threadId : undefined)
           if (priorThread === thread.id && !(await courier.state<ChatDeliveryReceipt>(driver.id, thread.refId, `receipt:${previous.id}`))) {
@@ -2104,7 +2109,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
           }
         }
 
-        if (row.status === 'stalled' || row.deliveryError === 'publishing') {
+        if ((row.deliveryState === 'failed' && row.nextRetryAt === null) || row.deliveryState === 'sending' || row.deliveryError === 'publishing') {
           await courier.stall(row, 'transport_unknown')
           return { ok: false, reason: 'transport_unknown' }
         }
@@ -2156,7 +2161,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
           ...(driver.id === 'ds-bot' && scope === 'direct' && outboundKind === 'ask' ? { question: await loadQuestion(current.id) } : {}),
         }
 
-        await db.inbox.recordDeliveryFailure(current.id, 'publishing', now())
+        await db.inbox.markSending(current.id)
         posting = true
 
         const sent = activeHandle?.send
@@ -2225,7 +2230,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
           at: now(),
         }
         await courier.record(driver.id, thread.refId, `receipt:${current.id}`, savedReceipt)
-        await db.inbox.resetDelivery(current.id)
+        await db.inbox.resetDelivery(current.id, sentAt)
         if (current.kind === 'notice')
           await db.inbox.markDone(current.id, now())
 
@@ -2239,7 +2244,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
           const approval = row.kind === 'ask' ? await lookupTicketApproval(row.id, driver.id) : undefined
           if (approval && thread) {
             await courier.record(driver.id, thread.refId, `receipt:${row.id}`, { remoteId: '', gone: true, at: now() } satisfies ChatDeliveryReceipt)
-            await db.inbox.update(row.id, { deliveryError: 'gone', nextRetryAt: null })
+            await db.inbox.markStalled(row.id, 'gone')
           }
           else {
             await courier.stall(row, 'gone')
@@ -2265,7 +2270,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
             const seconds = courier.retryDelay(error, attempts, settings.deliveryRetryCeilingSeconds)
             const nextRetryAt = new Date(Date.now() + seconds * 1000).toISOString()
             if (posting)
-              await db.inbox.update(row.id, { deliveryError: reason, nextRetryAt })
+              await db.inbox.recordAttemptFailure(row.id, reason, nextRetryAt)
             else
               await db.inbox.recordDeliveryFailure(row.id, reason, nextRetryAt)
           }
@@ -2518,7 +2523,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       const results: ({ id: string } & DeliveryResult)[] = []
       for (const row of await db.inbox.listOutgoing()) {
         signal?.throwIfAborted()
-        if (row.status !== 'pending')
+        if (row.status !== 'pending' || (row.deliveryState === 'failed' && row.nextRetryAt === null))
           continue
         const trigger = row.triggerId ? await db.trigger.findById(row.triggerId) : undefined
         if ((trigger ? trigger.channelId : row.channelId) === driver.id)

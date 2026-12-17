@@ -107,19 +107,23 @@ export class Ticket extends Model<DB, 'ticket'> {
       .execute()
   }
 
-  async finish(id: string, status: TicketStatus, endedAt: string, updatedAt: string): Promise<void> {
+  async finish(id: string, status: TicketStatus, endedAt: string, updatedAt: string, reason?: string): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
       await trx
         .updateTable('ticket')
         .set({ status, endedAt, updatedAt, prepareError: null })
         .where('id', '=', id)
         .execute()
+      if (status === 'cancelled') {
+        await new Inbox(trx).returnPendingTicket(id, reason ?? 'ticket_cancelled', endedAt)
+        return
+      }
       await trx
         .updateTable('inbox')
         .set({ status: 'done', doneAt: endedAt })
         .where('ticketId', '=', id)
         .where('kind', '=', 'ask')
-        .where('status', 'in', ['pending', 'stalled'])
+        .where('status', '=', 'pending')
         .execute()
     })
   }
@@ -251,7 +255,7 @@ export class Ticket extends Model<DB, 'ticket'> {
       return { latestWorkers: new Map<string, Selectable<DB['worker']>>(), runningWorkers: new Map<string, Selectable<DB['worker']>>(), pendingAskTicketIds: new Set<string>() }
     const [workers, asks] = await Promise.all([
       this.db.selectFrom('worker').selectAll().where('ticketId', 'in', ticketIds).orderBy('createdAt').orderBy('id').execute(),
-      this.db.selectFrom('inbox').select('ticketId').where('ticketId', 'in', ticketIds).where('kind', '=', 'ask').where('status', '=', 'pending').execute(),
+      this.db.selectFrom('inbox').select('ticketId').where('ticketId', 'in', ticketIds).where('kind', '=', 'ask').where('status', '=', 'pending').where(inner => inner.or([inner('inbox.deliveryState', '!=', 'failed'), inner('inbox.nextRetryAt', 'is not', null)])).execute(),
     ])
     const latestWorkers = new Map<string, Selectable<DB['worker']>>()
     const runningWorkers = new Map<string, Selectable<DB['worker']>>()
@@ -477,14 +481,14 @@ export class Ticket extends Model<DB, 'ticket'> {
   }
 
   async listFiltered(filters: { projectId?: string, status?: TicketStatus, attentionOnly?: boolean, supervisorId?: string } = {}): Promise<(Selectable<DB['ticket']> & { attention: boolean, stage: TicketStage })[]> {
-    let query = this.db.selectFrom('ticket').selectAll('ticket').select(eb => eb.exists(eb.selectFrom('inbox').select('id').whereRef('inbox.ticketId', '=', 'ticket.id').where('kind', '=', 'ask').where('inbox.status', '=', 'pending')).as('attention'))
+    let query = this.db.selectFrom('ticket').selectAll('ticket').select(eb => eb.exists(eb.selectFrom('inbox').select('id').whereRef('inbox.ticketId', '=', 'ticket.id').where('kind', '=', 'ask').where('inbox.status', '=', 'pending').where(inner => inner.or([inner('inbox.deliveryState', '!=', 'failed'), inner('inbox.nextRetryAt', 'is not', null)]))).as('attention'))
     if (filters.projectId)
       query = query.where('ticket.projectId', '=', filters.projectId)
     if (filters.status)
       query = query.where('ticket.status', '=', filters.status)
     else query = query.where('ticket.status', 'not in', [...CLOSED_STATUS])
     if (filters.attentionOnly)
-      query = query.where(eb => eb.exists(eb.selectFrom('inbox').select('id').whereRef('inbox.ticketId', '=', 'ticket.id').where('kind', '=', 'ask').where('inbox.status', '=', 'pending')))
+      query = query.where(eb => eb.exists(eb.selectFrom('inbox').select('id').whereRef('inbox.ticketId', '=', 'ticket.id').where('kind', '=', 'ask').where('inbox.status', '=', 'pending').where(inner => inner.or([inner('inbox.deliveryState', '!=', 'failed'), inner('inbox.nextRetryAt', 'is not', null)]))))
     if (filters.supervisorId)
       query = query.where(eb => eb.exists(eb.selectFrom('supervisor_ticket').select('ticketId').whereRef('supervisor_ticket.ticketId', '=', 'ticket.id').where('supervisorId', '=', filters.supervisorId!)))
     const rows = await query.orderBy('ticket.createdAt').orderBy('ticket.id').execute()

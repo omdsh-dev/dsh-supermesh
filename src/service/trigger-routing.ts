@@ -314,7 +314,7 @@ export const triggerRouting = defineService({
         return { handedBack: false, alreadyHandedBack: true, queued: false, owners: await ownersWithin(m, trigger) }
       await m.disposition.append({ triggerId: trigger.id, stage: 'handback', outcome: 'handed_back', reason: clean, at: now, ticketId })
       for (const mail of mails) {
-        if (mail.status !== 'done')
+        if (mail.status === 'pending')
           await m.inbox.markDone(mail.id, now)
       }
       if (actor?.role === 'worker') {

@@ -396,13 +396,14 @@ interface ReplyArgs {
 }
 
 function replyResponse(refs: ShortIds, row: InboxRow, purpose: ReplyPurpose, delivery?: 'queued' | 'panel'): string {
-  const status = row.status === 'done' ? 'done' : row.status === 'stalled' ? 'stalled' : row.kind === 'ask' ? 'asked' : 'queued'
+  const failed = row.deliveryState === 'failed' && row.nextRetryAt === null
+  const status = row.status === 'cancelled' ? 'cancelled' : row.status === 'done' ? 'done' : failed ? 'stalled' : row.kind === 'ask' ? 'asked' : 'queued'
   return shortJson(refs, {
     id: row.id,
     purpose: row.replyPurpose ?? purpose,
     role: row.origin,
     status,
-    ...(row.status === 'stalled' && row.deliveryError ? { error: row.deliveryError } : {}),
+    ...(failed && row.deliveryError ? { error: row.deliveryError } : {}),
     ...(delivery ? { delivery } : {}),
   }, 'i')
 }
@@ -513,7 +514,7 @@ export const send_channel = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '统一发送结果：id、purpose、role 与状态（queued 已入队、done 已送达、stalled 投递失败）。' },
+    schema: { type: 'string', description: '统一发送结果：id、purpose、role 与状态（queued 已入队、done 已送达、stalled 投递失败、cancelled 已关闭）。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {

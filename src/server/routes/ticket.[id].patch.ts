@@ -28,7 +28,7 @@ export default defineHandler(async (event) => {
   const now = new Date().toISOString()
   if (body.status === 'cancelled') {
     await worker.cancel(id)
-    await db.ticket.finish(id, 'cancelled', now, now)
+    await db.ticket.finish(id, 'cancelled', now, now, body.reason ?? 'cancelled_by_user')
     await worker.archiveSessions(id)
     return await db.ticket.findById(id)
   }
