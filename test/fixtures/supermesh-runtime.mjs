@@ -59,6 +59,7 @@ const dialect = process.platform === 'win32' ? 'pwsh' : 'bash'
 const worktreeCases = new Set([
   'pluginStartup',
   'workerSkillAccess',
+  'mainReadOnlyTools',
   'workerDispatchWorktree',
   'workerCheckoutMode',
   'workerDispatchFailure',
@@ -1003,6 +1004,47 @@ const cases = {
     finally {
       await stopShell()
     }
+  },
+  async mainReadOnlyTools() {
+    const { assembleContextFor } = await import('@deepseek-ai/dsh-agent')
+    const probeDirectory = agentDirectory
+    await mkdir(probeDirectory, { recursive: true })
+    await writeFile(join(probeDirectory, 'probe.txt'), 'supermesh read-only probe\n')
+
+    const { orchestrator } = await import('@/ai/orchestrator/index.ts')
+    const readOnly = orchestrator.preset.plugins.filter(plugin => plugin.id === 'tool-fs' || plugin.id === 'tool-fs-search')
+    assert.deepEqual(readOnly.map(plugin => plugin.id), ['tool-fs', 'tool-fs-search'], 'the main orchestrator preset must wire the read-only filesystem tools')
+    await runtime.ctx.agentPresets.register({ ...orchestrator.preset, id: 'orchestrator-readonly', plugins: readOnly })
+
+    const created = await runtime.ctx.sessionController.create({ cwd: probeDirectory, agentPreset: 'orchestrator-readonly' })
+    const agent = runtime.ctx.agents.get(SessionId(created.sessionId)) ?? null
+    assert.equal(agent !== null, true, 'main session must be live before collecting its tools')
+
+    const prompt = await agent.ctx.systemPrompt.assemble(assembleContextFor(agent))
+    const names = new Set(prompt.tools.map(tool => tool.name))
+    for (const name of ['read', 'read_image', 'glob', 'grep'])
+      assert.equal(names.has(name), true, `main session must expose the read-only ${name} tool`)
+    for (const name of ['write', 'edit', 'apply_patch', 'bash', 'pwsh', 'run_code'])
+      assert.equal(names.has(name), false, `main session must not expose the ${name} tool`)
+
+    const textOf = outcome => outcome.results[0].result.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
+    const callTool = (name, args) => runtime.ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: `call-${name}`, name, arguments: JSON.stringify(args) }],
+      signal: AbortSignal.timeout(15000),
+      agent,
+    })
+
+    const read = await callTool('read', { file_path: join(probeDirectory, 'probe.txt') })
+    assert.equal(read.results[0].result.isError, false, `main session read must succeed: ${JSON.stringify(read.results[0].result)}`)
+    assert.equal(textOf(read).includes('supermesh read-only probe'), true, 'main session read must return the probe content')
+
+    const globbed = await callTool('glob', { pattern: 'probe.txt' })
+    assert.equal(globbed.results[0].result.isError, false, `main session glob must succeed: ${JSON.stringify(globbed.results[0].result)}`)
+    assert.equal(textOf(globbed).includes('probe.txt'), true, 'main session glob must find the probe file')
+
+    const grepped = await callTool('grep', { pattern: 'read-only probe' })
+    assert.equal(grepped.results[0].result.isError, false, `main session grep must succeed: ${JSON.stringify(grepped.results[0].result)}`)
+    assert.equal(textOf(grepped).includes('read-only probe'), true, 'main session grep must match the probe content')
   },
   async sendDelivery() {
     const p = await project('send-delivery-project')
