@@ -13,6 +13,9 @@ const fields = new Map<string, Kind>([
   ['messageId', 'm'],
   ['fromMessageId', 'm'],
   ['toMessageId', 'm'],
+  ['replyTo', 'm'],
+  ['replyToMessageId', 'm'],
+  ['parentId', 'm'],
   ['askId', 'i'],
   ['messages', 'i'],
   ['projectId', 'p'],
@@ -27,7 +30,7 @@ const fields = new Map<string, Kind>([
 ])
 const textFields = new Set(['text', 'message', 'title', 'reason', 'answer', 'description', 'deliveryError', 'prepareError', 'report', 'recoveryNote'])
 
-export function shortJson(refs: ShortIds, value: unknown, kind?: Kind): string {
+export function shortenValue(refs: ShortIds, value: unknown, kind?: Kind): unknown {
   function visit(item: unknown, register: boolean, type?: Kind, key = '', parentId?: unknown): unknown {
     if (typeof item === 'string') {
       if (type)
@@ -67,7 +70,11 @@ export function shortJson(refs: ShortIds, value: unknown, kind?: Kind): string {
   }
   // 同一批结果可能包含新创建的对象；先收齐它们，再确定冲突所需的前缀长度。
   visit(value, true, kind)
-  return JSON.stringify(visit(value, false, kind))
+  return visit(value, false, kind)
+}
+
+export function shortJson(refs: ShortIds, value: unknown, kind?: Kind): string {
+  return JSON.stringify(shortenValue(refs, value, kind))
 }
 
 export function resolveSources(refs: ShortIds, input: { projectId: string, threadIds: string[], triggerId?: string }) {

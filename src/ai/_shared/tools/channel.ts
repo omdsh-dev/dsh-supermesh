@@ -1,13 +1,25 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { ChannelTriggerView } from '@/ai/_shared/tools/channel.output'
+import type { ResponseFormat } from '@/ai/_shared/tools/output'
 import type { ThreadRow } from '@/channel/_shared/types'
 import type { ChatReadMode, ChatReadOptions } from '@/channel/chat'
 import type { ChatRoundContext } from '@/channel/chat/types'
 import type { InboxRow } from '@/database/inbox-roles'
-import type { ChatEnvironmentIdentity } from '@/service/chat-environment.types'
-import type { ChatChannelId } from '@/types/chat'
+import type { ChatEnvironmentIdentity, ChatEnvironmentTarget } from '@/service/chat-environment.types'
 import type { ShortIds } from '@/utils/short-ids'
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import { channelContext, channelMessages, channelThread, channelTrigger } from '@/ai/_shared/tools/channel.output'
+import {
+  channelContext,
+  channelMessages,
+  channelThread,
+  channelTrigger,
+  renderChatTimeline,
+  renderDiscussion,
+  renderTargetMeta,
+  renderThreadMeta,
+  renderTicketDetail,
+  renderTriggerMeta,
+  shortenChannelItems,
+} from '@/ai/_shared/tools/channel.output'
 import {
   assertRoleCanReadThread,
   channelResource,
@@ -18,7 +30,9 @@ import {
   replyKey,
   requireObserved,
 } from '@/ai/_shared/tools/channel.utils'
-import { shortJson } from '@/ai/_shared/tools/rows'
+import { defineTool } from '@/ai/_shared/tools/define'
+import { line, responseFormat, wantsDetailed } from '@/ai/_shared/tools/output'
+import { shortenValue, shortJson } from '@/ai/_shared/tools/rows'
 import { addressedToBot } from '@/channel/_shared/admission'
 import {
   extractChatScopeAndId,
@@ -33,6 +47,8 @@ import { meshRoomContext } from '@/channel/ds-bot/room'
 import { github } from '@/channel/github/channel'
 import { gitlab } from '@/channel/gitlab/channel'
 import { db } from '@/database'
+import { isOpenAsk } from '@/database/inbox-roles'
+import { resolveChatTriggerAuthority, triggerStrength } from '@/service/admission'
 import { chat } from '@/service/chat'
 import { chatEnvironment } from '@/service/chat-environment'
 import { references } from '@/service/references'
@@ -56,11 +72,12 @@ async function triggerRound(trigger: { id: string, channelId: string }): Promise
 
 async function readGroupTarget(
   refs: ShortIds,
-  target: { channelId: ChatChannelId, targetId: string },
+  target: ChatEnvironmentTarget,
   offset: number,
   limit: number,
   exec: { agent?: { session?: object }, signal?: AbortSignal },
-) {
+  detailed: boolean,
+): Promise<string> {
   if (!isChatChannelId(target.channelId))
     throw new Error('目标渠道不可用')
   const chatChannel = chat.getChannel(target.channelId)
@@ -74,25 +91,31 @@ async function readGroupTarget(
       if (thread) {
         await markThread(exec, thread.id)
         const result = await chatChannel.readThread(thread.id, offset, limit, exec.signal)
-        return JSON.stringify(channelMessages(refs, result, thread))
+        const rendered = channelMessages(refs, result, thread)
+        if (detailed)
+          return JSON.stringify(rendered)
+        return renderChatTimeline(rendered.thread, rendered.items, rendered.next_offset, rendered.next_resource, rendered.trigger)
       }
       const live = readDsBotGroupHistory(address.roomId, address.botId)
-      if (!live)
-        return JSON.stringify({ thread: null, items: [], next_offset: null, next_resource: null, unavailable: 'history_unavailable' })
+      if (!live) {
+        return detailed
+          ? JSON.stringify({ thread: null, items: [], next_offset: null, next_resource: null, unavailable: 'history_unavailable' })
+          : 'items=0\nunavailable=history_unavailable'
+      }
       await markThread(exec, threadId)
       const page = live.items.slice(offset, offset + limit)
-      return JSON.stringify({
-        thread: {
-          id: refs.short('th', threadId),
-          channelId: 'ds-bot',
-          kind: 'chat',
-          title: live.title,
-          url: `thread/${threadId}`,
-        },
-        items: page.map(item => ({ ...item, id: refs.short('m', item.id) })),
-        next_offset: offset + page.length < live.items.length ? offset + page.length : null,
-        next_resource: null,
-      })
+      const nextOffset = offset + page.length < live.items.length ? offset + page.length : null
+      const threadView = {
+        id: refs.short('th', threadId),
+        channelId: 'ds-bot',
+        kind: 'chat',
+        title: live.title,
+        url: `thread/${threadId}`,
+      }
+      const items = page.map(item => ({ ...item, id: refs.short('m', item.id) }))
+      if (detailed)
+        return JSON.stringify({ thread: threadView, items, next_offset: nextOffset, next_resource: null })
+      return renderChatTimeline(threadView, items, nextOffset, null)
     }
   }
   const threads = (await db.thread.listByChannel(target.channelId))
@@ -103,7 +126,10 @@ async function readGroupTarget(
   if (thread) {
     await markThread(exec, thread.id)
     const result = await chatChannel.readThread(thread.id, offset, limit, exec.signal)
-    return JSON.stringify(channelMessages(refs, result, thread))
+    const rendered = channelMessages(refs, result, thread)
+    if (detailed)
+      return JSON.stringify(rendered)
+    return renderChatTimeline(rendered.thread, rendered.items, rendered.next_offset, rendered.next_resource, rendered.trigger)
   }
   const archived = await readChatArchive(target.channelId, target.targetId)
   const items = archived.map(item => ({
@@ -116,12 +142,10 @@ async function readGroupTarget(
     updatedAt: item.createdAt,
   }))
   const page = items.slice(offset, offset + limit)
-  return JSON.stringify({
-    thread: null,
-    items: page,
-    next_offset: offset + page.length < items.length ? offset + page.length : null,
-    next_resource: null,
-  })
+  const nextOffset = offset + page.length < items.length ? offset + page.length : null
+  if (detailed)
+    return JSON.stringify({ thread: null, items: page, next_offset: nextOffset, next_resource: null })
+  return renderDiscussion(shortenChannelItems(refs, page, target.channelId), nextOffset, null)
 }
 
 function assertNoChatOnlyOptions(
@@ -162,7 +186,7 @@ export async function readChatContext(thread: ThreadRow, identity: { role: strin
 
 export const read_channel = defineTool({
   name: 'read_channel',
-  description: '统一读取渠道话题、触发上下文、工单关联来源或外部 GitHub/GitLab 资源。Worker 可只读本任务来源、所有群聊、工单与仓库 Issue/PR，不能读取非本任务私聊。',
+  description: '统一读取渠道话题、触发上下文、工单关联来源或外部 GitHub/GitLab 资源。默认返回精简文本；需要未摘要或未截断的完整信息时用 response_format=detailed。Worker 可只读本任务来源、所有群聊、工单与仓库 Issue/PR，不能读取非本任务私聊。',
   parameters: {
     resource: {
       type: 'string',
@@ -194,9 +218,10 @@ export const read_channel = defineTool({
       type: 'string',
       description: '按正则表达式（忽略大小写，最长 200 字符）在聊天消息中检索匹配项；配合 includeDismissed=true 可一并搜索闲聊归档。',
     },
+    response_format: responseFormat,
   },
   output: {
-    schema: { type: 'string', description: '渠道内容分片或元信息 JSON，末尾附 next_offset / next_resource。' },
+    schema: { type: 'string', description: '渠道内容分片与续页游标。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -208,6 +233,7 @@ export const read_channel = defineTool({
     const limit = args.limit ?? 50
     if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 100)
       throw new Error('offset 必须非负，limit 必须在 1–100')
+    const detailed = wantsDetailed(args.response_format as ResponseFormat | undefined)
 
     const refs = await references.load(identity)
     const { triggerId, threadId, ticketId, resource } = await channelResource(refs, args.resource)
@@ -228,10 +254,12 @@ export const read_channel = defineTool({
       if (view && view !== 'messages' && view !== 'meta')
         throw new Error('读取 target 仅支持 view=messages 或 meta')
       if (view === 'meta' || chatReadOptions?.pattern !== undefined)
-        return JSON.stringify({ target: resolved.target })
+        return detailed ? JSON.stringify({ target: resolved.target }) : renderTargetMeta(resolved.target)
       if (resolved.target.targetType === 'group')
-        return readGroupTarget(refs, resolved.target, offset, limit, exec)
-      return JSON.stringify({ target: resolved.target, thread: null, items: [], next_offset: null, next_resource: null, unavailable: 'history_unavailable' })
+        return readGroupTarget(refs, resolved.target, offset, limit, exec, detailed)
+      return detailed
+        ? JSON.stringify({ target: resolved.target, thread: null, items: [], next_offset: null, next_resource: null, unavailable: 'history_unavailable' })
+        : 'items=0\nunavailable=history_unavailable'
     }
     const links = identity.role === 'worker' && identity.ticketId
       ? await db.ticketThread.listByTicket(identity.ticketId)
@@ -255,7 +283,14 @@ export const read_channel = defineTool({
         const round = await triggerRound(trigger)
         const items = [channelTrigger(refs, trigger, thread, { round, contexts })].slice(offset, offset + limit)
         const chatContext = items.length ? channelContext(refs, await readChatContext(thread, identity)) : undefined
-        return JSON.stringify({ items, chatContext, next_offset: null, next_resource: null })
+        const strength = await triggerStrength(trigger)
+        const authority = await resolveChatTriggerAuthority(trigger, thread)
+        const facts = { strength, ...(authority ? { senderRole: authority.role, canDispatch: authority.canDispatch, scope: authority.scope } : {}) }
+        if (detailed)
+          return JSON.stringify({ items: items.map(item => ({ ...item, ...facts })), thread: channelThread(refs, thread), chatContext, next_offset: null, next_resource: null })
+        if (!items.length)
+          return 'items=0'
+        return renderTriggerMeta({ ...items[0]!, ...facts } as ChannelTriggerView, channelThread(refs, thread), chatContext)
       }
 
       if (thread.kind === 'chat' && isChatChannelId(thread.channelId)) {
@@ -265,7 +300,10 @@ export const read_channel = defineTool({
         const mode: ChatReadMode = targetView === 'messages' ? 'thread' : targetView
         const result = await chatChannel.readTrigger(trigger.id, mode, offset, limit, exec.signal, chatReadOptions)
         const round = await triggerRound(trigger)
-        return JSON.stringify(channelMessages(refs, result, thread, trigger, { round }))
+        const rendered = channelMessages(refs, result, thread, trigger, { round })
+        if (detailed)
+          return JSON.stringify(rendered)
+        return renderChatTimeline(rendered.thread, rendered.items, rendered.next_offset, rendered.next_resource, rendered.trigger)
       }
 
       if ((thread.channelId === 'github' || thread.channelId === 'gitlab') && thread.url) {
@@ -276,7 +314,14 @@ export const read_channel = defineTool({
         const normalized = await adapter.normalize(thread.url)
         const result = await adapter.read(normalized, offset, limit, exec.signal)
         const round = await triggerRound(trigger)
-        return JSON.stringify({ trigger: channelTrigger(refs, trigger, thread, { round }), thread: channelThread(refs, thread), ...result })
+        const triggerOut = channelTrigger(refs, trigger, thread, { round })
+        const threadOut = channelThread(refs, thread)
+        if (detailed)
+          return JSON.stringify({ trigger: triggerOut, thread: threadOut, ...result })
+        return renderDiscussion(shortenChannelItems(refs, result.items, thread.id), result.next_offset, result.next_resource, {
+          trigger: { ...triggerOut, strength: await triggerStrength(trigger) } as ChannelTriggerView,
+          thread: threadOut,
+        })
       }
 
       throw new Error(`当前触发不支持 view=${targetView}`)
@@ -298,10 +343,17 @@ export const read_channel = defineTool({
         const metadata = channelThread(refs, thread)
         const items = [metadata].slice(offset, offset + limit)
         const nextResource = thread.kind === 'issue' || thread.kind === 'pull' ? metadata.url : null
-        if (thread.kind === 'ci' && targetView === 'messages')
-          return JSON.stringify({ thread: metadata, items, next_offset: null, next_resource: null })
+        if (thread.kind === 'ci' && targetView === 'messages') {
+          if (detailed)
+            return JSON.stringify({ thread: metadata, items, next_offset: null, next_resource: null })
+          return renderThreadMeta(metadata, undefined)
+        }
         const chatContext = items.length ? channelContext(refs, await readChatContext(thread, identity)) : undefined
-        return JSON.stringify({ items, chatContext, next_offset: null, next_resource: nextResource })
+        if (detailed)
+          return JSON.stringify({ items, chatContext, next_offset: null, next_resource: nextResource })
+        if (!items.length)
+          return 'items=0'
+        return renderThreadMeta(metadata, chatContext, nextResource)
       }
 
       if (thread.kind === 'chat' && isChatChannelId(thread.channelId)) {
@@ -309,7 +361,10 @@ export const read_channel = defineTool({
         if (!chatChannel)
           throw new Error(`聊天渠道 ${thread.channelId} 不可用`)
         const result = await chatChannel.readThread(thread.id, offset, limit, exec.signal, chatReadOptions)
-        return JSON.stringify(channelMessages(refs, result, thread))
+        const rendered = channelMessages(refs, result, thread)
+        if (detailed)
+          return JSON.stringify(rendered)
+        return renderChatTimeline(rendered.thread, rendered.items, rendered.next_offset, rendered.next_resource, rendered.trigger)
       }
 
       if ((thread.channelId === 'github' || thread.channelId === 'gitlab') && thread.url) {
@@ -317,12 +372,19 @@ export const read_channel = defineTool({
         const adapter = thread.channelId === 'gitlab' ? gitlab : github
         const normalized = await adapter.normalize(thread.url)
         const result = await adapter.read(normalized, offset, limit, exec.signal)
-        return JSON.stringify({ thread: channelThread(refs, thread), ...result })
+        const threadOut = channelThread(refs, thread)
+        if (detailed)
+          return JSON.stringify({ thread: threadOut, ...result })
+        return renderDiscussion(shortenChannelItems(refs, result.items, thread.id), result.next_offset, result.next_resource, { thread: threadOut })
       }
 
       const metadata = channelThread(refs, thread)
       const items = [metadata].slice(offset, offset + limit)
-      return JSON.stringify({ thread: metadata, items, next_offset: null, next_resource: null })
+      if (detailed)
+        return JSON.stringify({ thread: metadata, items, next_offset: null, next_resource: null })
+      if (!items.length)
+        return 'items=0'
+      return renderThreadMeta(metadata, undefined)
     }
 
     if (ticketId !== undefined) {
@@ -357,12 +419,24 @@ export const read_channel = defineTool({
       ]
       const page = items.slice(offset, offset + limit)
       const followups = await triggerRouting.ticketFollowups(ticket.id)
-      return shortJson(refs, {
+      const nextOffset = offset + page.length < items.length ? offset + page.length : null
+      if (detailed) {
+        return shortJson(refs, {
+          items: page,
+          followups,
+          next_offset: nextOffset,
+          next_resource: null,
+        })
+      }
+      const shortened = shortenValue(refs, {
         items: page,
-        followups,
-        next_offset: offset + page.length < items.length ? offset + page.length : null,
+        followups: followups.map(row => ({ ...row, id: refs.short('i', row.id) })),
+        next_offset: nextOffset,
         next_resource: null,
-      })
+      }) as { items: unknown[], followups?: Parameters<typeof renderTicketDetail>[3] }
+      const asks = (await db.inbox.listByTicket(ticket.id)).filter(isOpenAsk)
+      const pendingAsks = asks.map(row => ({ id: refs.short('i', row.id), message: refs.text(row.message) }))
+      return renderTicketDetail(shortened.items, pendingAsks, nextOffset, shortened.followups)
     }
 
     const gitResource = resource.startsWith('github/') ? `https://github.com/${resource.slice(7)}` : resource
@@ -392,7 +466,10 @@ export const read_channel = defineTool({
         await markThread(exec, matched.id)
     }
     catch {}
-    return JSON.stringify(await adapter.read(target, offset, limit, exec.signal))
+    const result = await adapter.read(target, offset, limit, exec.signal)
+    if (detailed)
+      return JSON.stringify(result)
+    return renderDiscussion(shortenChannelItems(refs, result.items), result.next_offset, result.next_resource)
   },
 })
 
@@ -409,14 +486,13 @@ interface ReplyArgs {
 function replyResponse(refs: ShortIds, row: InboxRow, purpose: ReplyPurpose, delivery?: 'queued' | 'panel'): string {
   const failed = row.deliveryState === 'failed' && row.nextRetryAt === null
   const status = row.status === 'cancelled' ? 'cancelled' : row.status === 'done' ? 'done' : failed ? 'stalled' : row.kind === 'ask' ? 'asked' : 'queued'
-  return shortJson(refs, {
-    id: row.id,
-    purpose: row.replyPurpose ?? purpose,
-    role: row.origin,
-    status,
-    ...(failed && row.deliveryError ? { error: row.deliveryError } : {}),
-    ...(delivery ? { delivery } : {}),
-  }, 'i')
+  return line(
+    `${status} ${refs.short('i', row.id)}`,
+    `purpose=${row.replyPurpose ?? purpose}`,
+    `role=${row.origin}`,
+    failed && row.deliveryError ? `error=${row.deliveryError}` : undefined,
+    delivery ? `delivery=${delivery}` : undefined,
+  )
 }
 
 async function assertResultReady(triggerId: string, threadId: string, identity: { role: string, projectId?: string }): Promise<void> {
@@ -499,33 +575,33 @@ async function noticeReply(args: ReplyArgs, identity: ChatEnvironmentIdentity, e
 
 export const send_channel = defineTool({
   name: 'send_channel',
-  description: '统一对外发送入口：按 purpose 区分确认（ack）、回答已有问题（answer）、最终结果（result）和单向通知（notice）。ack/answer/result 使用已有 triggerId；notice 使用环境注入的 target 句柄单向送达，不建立 ask、不等待回答。主编排与项目编排可用，权限按分支与目标可见性校验。queued 不等于已送达，重复调用返回已有消息 id、角色和状态。向人提问、选项、建单审批和面板提问使用 ask_user。',
+  description: '统一对外发送入口：ack 确认收到，answer 回答已有问题，result 交付最终结果，notice 按 target 句柄单向通知；ack/answer/result 用 triggerId，notice 不建立 ask。queued 不等于已送达；向人提问、选项、建单审批和面板提问用 ask_user。',
   parameters: {
     purpose: {
       type: 'string',
       enum: ['ack', 'answer', 'result', 'notice'],
       required: true,
-      description: 'ack 确认收到（同一触发最多一条，不占 result 位）；answer 回答已有的人类问题（必须对应原问题或原触发，不能创建 ask）；result 最终结果（工单就绪或结束、或最新报告 ready/dropped 才能发送）；notice 单向通知（用 target 句柄，不要求 triggerId，不等待回答）。',
+      description: 'ack 确认收到一条触发，不占 result 位；answer 回答已有的人类问题；result 交付已就绪或已结束工单的最终结果；notice 用 target 单向通知，不建立 ask。',
     },
     triggerId: {
       type: 'string',
-      description: '目标触发的 tr:… 或完整 ID；ack、answer、result 必填，notice 不使用。',
+      description: '目标触发的 tr:… 或完整 ID；ack、answer、result 必填。',
     },
     target: {
       type: 'string',
-      description: 'notice 必填：环境注入里的稳定 target 句柄；显示名不能代替句柄，不按名称猜目标。',
+      description: 'notice 必填：环境注入的稳定 target 句柄；显示名不能代替句柄，不要按名称猜目标。',
     },
     idempotencyKey: {
       type: 'string',
-      description: 'notice 可选：调用方幂等键；与 target、purpose 一起去重，重试沿用同一键。',
+      description: 'notice 可选：与 target、purpose 一起参与去重的调用方键，重试沿用同一个键。',
     },
     text: {
       type: 'string',
-      description: '正文，像人话；purpose 为 ack、answer、result、notice 时必填。渠道的上限由对应 skill 说明。',
+      description: '正文，像人话；各 purpose 均必填。渠道上限由对应 skill 说明。',
     },
   },
   output: {
-    schema: { type: 'string', description: '统一发送结果：id、purpose、role 与状态（queued 已入队、done 已送达、stalled 投递失败、cancelled 已关闭）。' },
+    schema: { type: 'string', description: '单行回执：状态、消息短 id、purpose 与 role；投递失败时附 error。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {

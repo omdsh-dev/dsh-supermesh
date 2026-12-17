@@ -1,7 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { basename, delimiter, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
-import { validateArgs } from "@deepseek-ai/dsh-tools";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { NodeSqliteDialect } from "@fileshed/kysely-node-sqlite";
@@ -34,6 +33,7 @@ import { StringDecoder } from "node:string_decoder";
 import { promisify, stripVTControlCharacters } from "node:util";
 import { createRouteDispatcher, proxyEnvironmentForChild } from "@deepseek-ai/dsh-http-proxy";
 import { fetch as fetch$1 } from "undici";
+import { validateArgs } from "@deepseek-ai/dsh-tools";
 // src/channel/chat/config.ts
 const DEFAULT_OBSERVER_CRITERIA = {
 	instructions: "",
@@ -513,6 +513,21 @@ function hasDriverCapability(capabilities, capability) {
 }
 function listDriverCapabilities(driver) {
 	return [...driver.capabilities];
+}
+// src/channel/chat/round.ts
+function formatRoundContext(round) {
+	const lines = [
+		"[本轮上下文]",
+		`本轮起点：seq ${round.startSeq}（更早消息属于前一轮，不列入本轮公开发言）`,
+		`类型：${round.mode === "ordered" ? "全员轮答" : "单独点名"}`
+	];
+	if (round.previousRound) lines.push(`前一轮范围：seq ${round.previousRound.from}–${round.previousRound.to}（仅作历史，不属于本轮）`);
+	if (round.order.length > 0) lines.push(`应答顺序：${round.order.map((item) => `${item.name}${item.self ? "（你）" : ""}`).join(" → ")}`);
+	lines.push(round.seat ? `我的席位：${round.seat.index}/${round.seat.total}` : "我的席位：单独点名，不按轮答编号");
+	lines.push("本轮前序公开发言（按顺序）：");
+	if (round.messages.length === 0) lines.push("（暂无）");
+	else for (const [index, message] of round.messages.entries()) lines.push(`${index + 1}. [seq ${message.seq}] ${message.speaker}${message.self ? "（你）" : ""}：${message.text}`);
+	return lines.join("\n");
 }
 // src/channel/_shared/answers.ts
 const questionReplyHint = "有多个问题时，请用「关于“问题关键词”：你的回答」。";
@@ -14541,6 +14556,7 @@ function formatChatMessageBody(message) {
 }
 function toChannelItem(message, fallbackUrl) {
 	const ts = normalizeIso(message.createdAt);
+	const replyTo = message.replyToMessageId ?? message.parentId;
 	return {
 		id: message.messageId,
 		kind: "message",
@@ -14548,7 +14564,8 @@ function toChannelItem(message, fallbackUrl) {
 		body: formatChatMessageBody(message),
 		url: message.url ?? fallbackUrl,
 		createdAt: ts,
-		updatedAt: ts
+		updatedAt: ts,
+		...replyTo ? { replyTo } : {}
 	};
 }
 function mapDismissedIndices(messages, dismissedRanges) {
@@ -17077,7 +17094,7 @@ const devops = defineService({
 	save(kind, patch) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.saveConfig(kind, patch));
 		return channel.serialize(() => save(kind, patch)).then(async (view) => {
-			const { shell } = await import("./shell-BcbSgyKW.js");
+			const { shell } = await import("./shell-KliFGkz9.js");
 			await shell.refresh();
 			return view;
 		});
@@ -17085,7 +17102,7 @@ const devops = defineService({
 	removeCredentials(kind) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.removeCredentials(kind));
 		return channel.serialize(() => removeCredentials(kind)).then(async (view) => {
-			const { shell } = await import("./shell-BcbSgyKW.js");
+			const { shell } = await import("./shell-KliFGkz9.js");
 			await shell.refresh();
 			return view;
 		});
@@ -21237,21 +21254,6 @@ async function loadQuestion(askId) {
 		return;
 	}
 }
-// src/channel/chat/round.ts
-function formatRoundContext(round) {
-	const lines = [
-		"[本轮上下文]",
-		`本轮起点：seq ${round.startSeq}（更早消息属于前一轮，不列入本轮公开发言）`,
-		`类型：${round.mode === "ordered" ? "全员轮答" : "单独点名"}`
-	];
-	if (round.previousRound) lines.push(`前一轮范围：seq ${round.previousRound.from}–${round.previousRound.to}（仅作历史，不属于本轮）`);
-	if (round.order.length > 0) lines.push(`应答顺序：${round.order.map((item) => `${item.name}${item.self ? "（你）" : ""}`).join(" → ")}`);
-	lines.push(round.seat ? `我的席位：${round.seat.index}/${round.seat.total}` : "我的席位：单独点名，不按轮答编号");
-	lines.push("本轮前序公开发言（按顺序）：");
-	if (round.messages.length === 0) lines.push("（暂无）");
-	else for (const [index, message] of round.messages.entries()) lines.push(`${index + 1}. [seq ${message.seq}] ${message.speaker}${message.self ? "（你）" : ""}：${message.text}`);
-	return lines.join("\n");
-}
 // src/channel/chat/adapter.ts
 const FIFO_LIMIT = 256;
 const OWN_MESSAGES_STATE_KEY = "own_messages";
@@ -22127,6 +22129,7 @@ function createChatChannel(driver, deps) {
 	}
 	function historyItemToChannelItem(item, fallbackUrl) {
 		const ts = normalizeIsoTimestamp(item.createdAt);
+		const replyTo = item.replyToMessageId ?? item.parentId;
 		return {
 			id: item.messageId,
 			kind: "message",
@@ -22134,7 +22137,8 @@ function createChatChannel(driver, deps) {
 			body: formatChatMessageBody(item),
 			url: item.url ?? fallbackUrl,
 			createdAt: ts,
-			updatedAt: ts
+			updatedAt: ts,
+			...replyTo ? { replyTo } : {}
 		};
 	}
 	async function mapFetchedHistoryItems(fetched, chatId, fallbackUrl) {
@@ -23486,4 +23490,4 @@ function createChatChannel(driver, deps) {
 		}
 	};
 }
-export { cursorAt as $, courier as A, parseDsBotChatId as B, shortKind as C, latestTriggerStrength as D, isChannelAdministrator as E, channel as F, administrator as G, ticketAllowed as H, chat as I, singlet as J, setting as K, meshRoomContext as L, triggerRouting as M, authorization as N, registerMissingThreads as O, authorizationDenialMessage as P, array as Q, readDsBotGroupHistory as R, references as S, readChatArchive as T, ticketAuthorizationRequired as U, addressedToBot as V, roleModel as W, isOpenAsk as X, db as Y, DSH_PLUGIN_HOME as Z, devops as _, hasTicketApprovalGrant as a, record$2 as at, session as b, resolveEffectiveTicketPolicy as c, ChannelError as ct, recordThread as d, extractChatScopeAndId as dt, digest as et, worker as f, isGroupListened as ft, worktree as g, project as h, findTicketApprovalGrant as i, number as it, ticketTarget as j, resolveChatTriggerAuthority as k, bindThreads as l, isChatChannelId as lt, server as m, questionParameters as n, identity as nt, normalizeAndValidateTicketApproval as o, text as ot, archive as p, resolveGroupPolicy as pt, defineService as q, consumeTicketApprovalGrant as r, now as rt, registerTicketApproval as s, timestamp as st, enqueueQuestion as t, escapeRegex$1 as tt, closeThread as u, listChatChannelIds as ut, shell as v, chatEnvironment as w, inbox as x, channelProxyEnvironment as y, registerDsBot as z };
+export { array as $, triggerStrength as A, registerDsBot as B, shortKind as C, latestTriggerStrength as D, isChannelAdministrator as E, authorizationDenialMessage as F, roleModel as G, addressedToBot as H, channel as I, defineService as J, administrator as K, chat as L, ticketTarget as M, triggerRouting as N, registerMissingThreads as O, authorization as P, DSH_PLUGIN_HOME as Q, meshRoomContext as R, references as S, readChatArchive as T, ticketAllowed as U, parseDsBotChatId as V, ticketAuthorizationRequired as W, db as X, singlet as Y, isOpenAsk as Z, devops as _, hasTicketApprovalGrant as a, number as at, session as b, resolveEffectiveTicketPolicy as c, timestamp as ct, recordThread as d, isChatChannelId as dt, cursorAt as et, worker as f, listChatChannelIds as ft, worktree as g, project as h, resolveGroupPolicy as ht, findTicketApprovalGrant as i, now as it, courier as j, resolveChatTriggerAuthority as k, bindThreads as l, ChannelError as lt, server as m, isGroupListened as mt, questionParameters as n, escapeRegex$1 as nt, normalizeAndValidateTicketApproval as o, record$2 as ot, archive as p, extractChatScopeAndId as pt, setting as q, consumeTicketApprovalGrant as r, identity as rt, registerTicketApproval as s, text as st, enqueueQuestion as t, digest as tt, closeThread as u, formatRoundContext as ut, shell as v, chatEnvironment as w, inbox as x, channelProxyEnvironment as y, readDsBotGroupHistory as z };

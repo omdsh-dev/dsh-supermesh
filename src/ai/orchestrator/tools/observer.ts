@@ -1,6 +1,6 @@
 import type { ChatObserverRulesQuery } from '@/service/chat.types'
 import type { ShortIds } from '@/utils/short-ids'
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool } from '@/ai/_shared/tools/define'
 import { shortJson } from '@/ai/_shared/tools/rows'
 import { extractChatScopeAndId, isChatChannelId, listChatChannelIds } from '@/channel/chat'
 import { db } from '@/database'

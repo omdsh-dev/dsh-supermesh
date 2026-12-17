@@ -1,4 +1,4 @@
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool } from '@/ai/_shared/tools/define'
 import { shortJson } from '@/ai/_shared/tools/rows'
 import { db } from '@/database'
 import { references } from '@/service/references'

@@ -1,5 +1,4 @@
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import { shortJson } from '@/ai/_shared/tools/rows'
+import { defineTool } from '@/ai/_shared/tools/define'
 import { db } from '@/database'
 import { forge } from '@/service/forge'
 import { references } from '@/service/references'
@@ -26,7 +25,7 @@ export const report = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '是否已记录。' },
+    schema: { type: 'string', description: '单行回执：已记录票号与状态。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -51,7 +50,7 @@ export const report = defineTool({
       }
     }
     await db.worker.reportProgress(worker.id, args.state, args.summary)
-    return JSON.stringify({ recorded: true, state: args.state })
+    return `recorded ${identity.ticketId} · ${args.state}`
   },
 })
 
@@ -66,7 +65,7 @@ export const ask = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: 'ask 的 id。' },
+    schema: { type: 'string', description: '单行回执：已排队给项目编排的 ask 短 id。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -81,6 +80,6 @@ export const ask = defineTool({
       throw new Error('Worker 已结束')
     const refs = await references.load(identity)
     const row = await db.inbox.enqueueAsk({ type: 'manager', projectId: ticket.projectId, origin: 'worker', kind: 'ask', ticketId: ticket.id, workerId: worker.id, message: args.question })
-    return shortJson(refs, row, 'i')
+    return `queued ask ${refs.short('i', row.id)} → manager`
   },
 })

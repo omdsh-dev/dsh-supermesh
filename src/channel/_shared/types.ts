@@ -22,6 +22,7 @@ export interface ChannelItem {
   url: string
   createdAt: string
   updatedAt: string
+  replyTo?: string
 }
 
 export interface ResourceReaded {
