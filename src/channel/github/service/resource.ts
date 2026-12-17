@@ -50,6 +50,8 @@ export const resource = defineService({
       throw new GhError('source_repository_mismatch')
   },
   item(row: ChannelRow, kind: ChannelItem['kind']): ChannelItem {
-    return { id: identity(row.id), kind, actor: text(record(row.user).login), body: typeof row.body === 'string' ? row.body : typeof row.state === 'string' ? row.state : '', url: text(row.html_url), createdAt: timestamp(row.created_at ?? row.submitted_at), updatedAt: timestamp(row.updated_at ?? row.submitted_at ?? row.created_at) }
+    const replyToId = row.in_reply_to_id
+    const replyTo = kind === 'review_comment' && typeof replyToId === 'number' && Number.isSafeInteger(replyToId) && replyToId > 0 ? String(replyToId) : undefined
+    return { id: identity(row.id), kind, actor: text(record(row.user).login), body: typeof row.body === 'string' ? row.body : typeof row.state === 'string' ? row.state : '', url: text(row.html_url), createdAt: timestamp(row.created_at ?? row.submitted_at), updatedAt: timestamp(row.updated_at ?? row.submitted_at ?? row.created_at), ...(replyTo ? { replyTo } : {}) }
   },
 })

@@ -1,5 +1,7 @@
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import { shortJson } from '@/ai/_shared/tools/rows'
+import type { ResponseFormat } from '@/ai/_shared/tools/output'
+import { defineTool } from '@/ai/_shared/tools/define'
+import { responseFormat, toon, wantsDetailed } from '@/ai/_shared/tools/output'
+import { shortenValue, shortJson } from '@/ai/_shared/tools/rows'
 import { db } from '@/database'
 import { isOpenAsk } from '@/database/inbox-roles'
 import { authorization, authorizationDenialMessage } from '@/service/authorization'
@@ -28,7 +30,7 @@ export const create_worker = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: 'Worker 记录。直接使用项目目录时 branch 和 worktree 均为 null。' },
+    schema: { type: 'string', description: '单行回执：Worker 短 id、票号、状态与分支。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -58,7 +60,10 @@ export const create_worker = defineTool({
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
       .at(-1)
     const result = latest ?? await db.worker.findById(worker.id)
-    return shortJson(refs, result?.branch === PROJECT_CHECKOUT ? { ...result, branch: null } : result, 's')
+    if (!result)
+      throw new Error('Worker 不存在')
+    const resultBranch = result.branch === PROJECT_CHECKOUT ? null : result.branch
+    return `created worker=${refs.short('s', result.id)} · ${result.ticketId} · status=${result.status} · branch=${resultBranch ?? 'null'}`
   },
 })
 
@@ -84,7 +89,7 @@ export const send = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '投递结果。' },
+    schema: { type: 'string', description: '单行回执：消息已入队，或 ask 答案已入队等待投递。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -105,7 +110,7 @@ export const send = defineTool({
       if (asks.length !== 1 || !db.inbox.owns(asks[0]!, { type: 'manager', projectId: identity.projectId }))
         throw new Error('reply 必须唯一对应当前项目编排待答的 ask')
       await db.inbox.answerScoped(asks[0]!.id, args.text, { type: 'manager', projectId: identity.projectId }, new Date().toISOString())
-      return shortJson(refs, { askId: asks[0]!.id, delivery: 'queued' })
+      return `answered ${refs.short('i', asks[0]!.id)} · done · delivery=queued`
     }
     if (worker.status === 'queued')
       throw new Error('Worker 还在排队，派工完成后再发送')
@@ -118,12 +123,12 @@ export const send = defineTool({
       throw new Error('Worker 会话已归档或日志缺失，不能直接发送')
     await session.activate(worker.id)
     await db.worker.resume(worker.id, new Date().toISOString())
-    const messageId = await session.send(worker.id, refs.text(args.text), args.mode === 'interrupt' ? 'interrupt' : 'wake')
+    await session.send(worker.id, refs.text(args.text), args.mode === 'interrupt' ? 'interrupt' : 'wake')
     // send 与回合结束并发时，finish 可能刚好把记录写成 ended：再拉一次，
     // 别让续发的消息没有收尾方。
     await db.worker.resume(worker.id, new Date().toISOString())
     await triggerRouting.claimPendingForTicket(ticket.id)
-    return shortJson(refs, { messageId })
+    return `queued worker=${refs.short('s', worker.id)} · mode=${args.mode}`
   },
 })
 
@@ -140,9 +145,10 @@ export const view = defineTool({
       type: 'integer',
       description: '从上次的 next_offset 续读；0 表示从头读。',
     },
+    response_format: responseFormat,
   },
   output: {
-    schema: { type: 'string', description: '会话正文分片，末尾附 next_offset。' },
+    schema: { type: 'string', description: '会话正文分片与 next_offset；detailed 返回完整 JSON。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -155,7 +161,10 @@ export const view = defineTool({
       throw new Error('Worker 不属于当前项目')
     if (args.offset !== undefined && (!Number.isInteger(args.offset) || args.offset < 0))
       throw new Error('offset 必须是非负整数')
-    return shortJson(refs, await session.view(worker.id, args.offset))
+    const page = await session.view(worker.id, args.offset)
+    if (wantsDetailed(args.response_format as ResponseFormat | undefined))
+      return shortJson(refs, page)
+    return `${refs.text(page.text)}\nnext_offset=${page.next_offset === null ? 'null' : page.next_offset}`
   },
 })
 
@@ -174,7 +183,7 @@ export const cancel = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '是否已受理。' },
+    schema: { type: 'string', description: '单行回执：取消已受理的 Worker 短 id。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -191,19 +200,19 @@ export const cancel = defineTool({
     if (worker.status === 'ended')
       throw new Error('Worker 已结束')
     await session.cancel(worker.id, args.keepInbox)
-    return JSON.stringify({ accepted: true })
+    return `accepted worker=${refs.short('s', worker.id)} · cancelled`
   },
 })
 
 export const list_worker = defineTool({
   name: 'list_worker',
   description: '列出本项目还能接消息的 Worker 和当前回合状态。running 表示正在跑；inactive 表示没有回合在跑，可以 send 继续。会话已归档的不会列出。',
-  parameters: {},
+  parameters: { response_format: responseFormat },
   output: {
-    schema: { type: 'string', description: 'Worker 列表：id、票号、标题、状态。' },
+    schema: { type: 'string', description: 'Worker 列表；detailed 返回完整 JSON。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
-  execute: async (_args, exec) => {
+  execute: async (args, exec) => {
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (identity?.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
@@ -219,6 +228,9 @@ export const list_worker = defineTool({
         rows.push({ id: worker.id, ticketId: ticket.id, title: ticket.title, status: agent?.status === 'running' ? 'running' : 'inactive' })
       }
     }
-    return shortJson(await references.load(identity), rows, 's')
+    const refs = await references.load(identity)
+    if (wantsDetailed(args.response_format as ResponseFormat | undefined))
+      return shortJson(refs, rows, 's')
+    return toon({ workers: shortenValue(refs, rows, 's') as Record<string, unknown>[] })
   },
 })
