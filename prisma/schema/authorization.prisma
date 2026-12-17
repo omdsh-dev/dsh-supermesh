@@ -1,0 +1,66 @@
+// ===========================================================================
+// 授权快照与来源身份
+// ===========================================================================
+
+/// 按来源渠道隔离的管理员身份。同一显示名在不同渠道是不同的人，不互相合并。
+///
+/// `identity` 是渠道侧的原生身份：GitHub / GitLab 登录名，或聊天渠道的用户 ID / 账号名；
+/// `name` 仅用于展示，不参与跨渠道匹配。
+model SourceAdmin {
+  id        String  @id
+  channelId String
+  identity  String
+  name      String
+  enabled   Boolean @default(true)
+  createdAt String
+
+
+  @@unique([channelId, identity])
+  @@index([channelId, enabled])
+  @@map("source_admin")
+}
+
+/// 授权依据：建票或正式开工时为什么被允许。
+enum TicketAuthorizationBasis {
+  /// 管理员在来源话题明确点名
+  admin_mention
+  /// 已订阅话题上的跟进
+  subscribed_follow
+  /// 自动推断 / 被动监听允许
+  inferred
+  /// 人工审批确认（含管理员授权的 authorizedBy）
+  approval
+  /// 主编排自己开的 issue
+  self
+  /// 人工手动确认（本地 owner）
+  manual
+}
+
+/// 工单授权快照与复核记录，append-only。
+///
+/// `recheckResult` 为空表示一条授权依据快照；非空表示一次复核结果。
+/// 复核只追加新行，不覆盖原授权行；最新一条授权快照是当前有效依据，
+/// 它之后的最新一条复核记录决定当前是否仍允许继续。
+model TicketAuthorization {
+  id            String                   @id
+  ticketId      String
+  channelId     String
+  triggerId     String?
+  threadId      String?
+  actorName     String?
+  actorId       String?
+  basis         TicketAuthorizationBasis
+  scope         String
+  policyDigest  String
+  createdAt     String
+  recheckedAt   String?
+  recheckResult String?
+  recheckReason String?
+  revokedAt     String?
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+  @@index([triggerId])
+  @@map("ticket_authorization")
+}

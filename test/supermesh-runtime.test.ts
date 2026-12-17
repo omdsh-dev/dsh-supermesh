@@ -93,6 +93,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['channelContext', 'chat mail stays lean while thread and trigger metadata expose context on demand'],
     ['chatEnvironment', 'chat environment injects a scoped snapshot, emits revisioned diffs and resyncs after target_gone'],
     ['shortReferences', 'group triage, dispatch, follow-up and reply round-trip typed references without crossing authority boundaries'],
+    ['threadContext', 'context-only links appear in mailbox, trigger and ticket reads without routing, waking or granting private access'],
     ['resumeMail', 'internal mail resumes cold role sessions without replacing their bindings'],
     ['invalidMail', 'disabled projects are skipped and an invalid mail does not prevent valid delivery'],
     ['channelIsolation', 'a permanently failed channel delivery does not block internal mail for the same recipient'],
@@ -150,6 +151,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['workerSkillAccess', 'new, resumed and already live workers can discover and load create-pr with the official skill tool'],
     ['roleSkills', 'manager loads only triage/review/simplify, worker loads create-pr with references, and orchestrator loads none of them'],
     ['delegateManagerWorkflow', 'the orchestrator delegates repo-level workflows directly to the manager without creating a ticket while keeping admission boundaries and session reuse'],
+    ['authorizationRecheck', 'create_ticket snapshots authorization, dispatch_ticket rechecks it, admin removal blocks redispatch, and reconfirmation restores it'],
   ])('%s: %s', async (name) => {
     const output = await runCase(name)
     expect(output).toContain(`SUPERMESH_RUNTIME_PASS ${name} DSH=`)

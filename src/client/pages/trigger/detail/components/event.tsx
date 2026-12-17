@@ -1,19 +1,19 @@
 import type { MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ReactNode } from 'react'
 import type { EventRecord } from '@/client/pages/trigger/model'
-import { Button, MarkdownText, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronDownOutlineRegular, MarkdownText, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { CompactId } from '@/client/components/compact-id'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
-import { formatTriggerEventRef, KINDS, OUTCOMES, sourceHref, STAGES, STATUSES } from '@/client/pages/trigger/model'
-import { formatActorDisplay, formatDeliveryError, sanitizeChatText } from '@/utils/display'
+import { formatTriggerEventRef, formatTriggerThreadLabel, KINDS, OUTCOMES, sourceHref, STAGES, STATUSES, THREAD_KINDS } from '@/client/pages/trigger/model'
+import { formatActorDisplay, formatDeliveryError, sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
 
 export function Event({ event, focused = false }: { event: EventRecord, focused?: boolean }): ReactNode {
   const ctx = useDshContext()
   const { t } = useTranslation()
-  const { openTicket } = useActions()
+  const { openThread, openTicket } = useActions()
   const [expanded, setExpanded] = useState(false)
   const bodyId = useId()
   const ref = useRef<HTMLLIElement>(null)
@@ -94,6 +94,45 @@ export function Event({ event, focused = false }: { event: EventRecord, focused?
             {expanded && <MarkdownText text={bodyText} labels={labels} />}
           </div>
         )}
+        {event.contexts?.length
+          ? (
+              <details className="group mt-3 min-w-0 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 px-3 py-2">
+                <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 text-xs text-(--dsw-alias-label-secondary) [&::-webkit-details-marker]:hidden">
+                  <span className="font-medium">{t('triggerRelatedContexts', { count: event.contexts.length })}</span>
+                  <span className="text-[11px] text-(--dsw-alias-label-tertiary)">{t('contextOnlyHint')}</span>
+                  <IconChevronDownOutlineRegular size={12} className="ml-auto shrink-0 text-(--dsw-alias-label-tertiary) transition-transform group-open:rotate-180" />
+                </summary>
+                <ul className="m-0 mt-2 flex list-none flex-col gap-2 p-0">
+                  {event.contexts.map((context) => {
+                    const href = sourceHref(context.thread.channel, context.thread.url)
+                    const label = formatTriggerThreadLabel(context.thread, context.thread.channel, t)
+                    const title = sanitizeChatTitle(context.thread.title, label.text)
+                    return (
+                      <li key={context.thread.id} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5">
+                        <Tag tone="outline">{t(THREAD_KINDS[context.thread.kind])}</Tag>
+                        <button
+                          type="button"
+                          className="min-w-0 cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-(--dsw-alias-label-primary) underline-offset-4 outline-none [overflow-wrap:anywhere] hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary)"
+                          title={context.thread.title || label.title}
+                          onClick={() => openThread(context.thread.id)}
+                        >
+                          {title}
+                        </button>
+                        <span className="text-[11px] text-(--dsw-alias-label-tertiary)">{label.text}</span>
+                        {href && (
+                          <a href={href} target="_blank" rel="noopener noreferrer" className="ml-auto whitespace-nowrap text-[11px] text-(--dsw-alias-state-business-primary) underline-offset-4 hover:underline focus-visible:underline">
+                            {t('contextOpenSource')}
+                            {' '}
+                            ↗
+                          </a>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              </details>
+            )
+          : null}
         <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-(--dsw-alias-border-l3) pt-3 text-xs text-(--dsw-alias-label-secondary)">
           <span>{t('triggerDelivery')}</span>
         </div>

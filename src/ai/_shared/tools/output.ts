@@ -52,3 +52,26 @@ export function indent(text: string, prefix = '  '): string {
 export function footer(next_offset: number | null, next_resource: string | null): string {
   return `next_offset=${next_offset === null ? 'null' : next_offset}\nnext_resource=${next_resource === null ? 'null' : next_resource}`
 }
+
+export interface FollowupLike {
+  relation?: string | null
+  state?: string
+  read?: boolean
+  claimed?: boolean
+  ownerRole?: string | null
+  ownerTicketId?: string | null
+  owners?: readonly { ticketId: string, role: string, read?: boolean, claimed?: boolean }[]
+  needsAction?: boolean
+}
+
+export function formatFollowup(followup: FollowupLike): string {
+  return line(
+    `relation=${followup.relation ?? 'null'}`,
+    `state=${followup.state ?? 'null'}`,
+    `read=${Boolean(followup.read)}`,
+    `claimed=${Boolean(followup.claimed)}`,
+    `owner=${followup.ownerRole ? `${followup.ownerRole}:${followup.ownerTicketId ?? 'null'}` : 'null'}`,
+    `needsAction=${Boolean(followup.needsAction)}`,
+    followup.owners?.length ? `owners=${followup.owners.map(owner => `${owner.role}:${owner.ticketId}`).join(',')}` : undefined,
+  )
+}

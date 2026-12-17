@@ -4,6 +4,15 @@ export type Generated<T> = T extends ColumnType<infer S, infer I, infer U>
   : ColumnType<T, T | undefined, T>;
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
+export const TicketAuthorizationBasis = {
+    admin_mention: "admin_mention",
+    subscribed_follow: "subscribed_follow",
+    inferred: "inferred",
+    approval: "approval",
+    self: "self",
+    manual: "manual"
+} as const;
+export type TicketAuthorizationBasis = (typeof TicketAuthorizationBasis)[keyof typeof TicketAuthorizationBasis];
 export const AccountRole = {
     bot: "bot",
     admin: "admin"
@@ -98,6 +107,12 @@ export const TriggerKind = {
     push: "push"
 } as const;
 export type TriggerKind = (typeof TriggerKind)[keyof typeof TriggerKind];
+export const TriggerThreadRelation = {
+    primary: "primary",
+    correlation: "correlation",
+    context: "context"
+} as const;
+export type TriggerThreadRelation = (typeof TriggerThreadRelation)[keyof typeof TriggerThreadRelation];
 export const TriggerFanoutRole = {
     follow: "follow",
     revive: "revive",
@@ -109,6 +124,12 @@ export const TicketLinkKind = {
     relates: "relates"
 } as const;
 export type TicketLinkKind = (typeof TicketLinkKind)[keyof typeof TicketLinkKind];
+export const TicketThreadRelation = {
+    source: "source",
+    followed: "followed",
+    context: "context"
+} as const;
+export type TicketThreadRelation = (typeof TicketThreadRelation)[keyof typeof TicketThreadRelation];
 export const TicketStatus = {
     queued: "queued",
     running: "running",
@@ -292,6 +313,17 @@ export type Inbox = {
      */
     readAt: string | null;
     /**
+     * 某张票接手这条跟进的时间；只表示当前归属已确认，不等于已处理完。
+     */
+    claimedAt: string | null;
+    /**
+     * 这条投递被释放的时间。上方票结束时未处理的消息会带释放信息归还主编排，
+     * 不能再靠 status=done 推断「已处理」还是「已释放」。
+     */
+    releasedAt: string | null;
+    releaseReason: string | null;
+    releasedTo: string | null;
+    /**
      * 升过几次级；0 表示一次没升过。面板可以显示「已升级 2 次」
      *
      * **ask 没有超时。** 它只往上问，问到谁谁就得答 —— 提问方那条工作线停着，
@@ -354,6 +386,14 @@ export type Project = {
     orchestratorSessionId: string | null;
     createdAt: string;
     updatedAt: string;
+};
+export type SourceAdmin = {
+    id: string;
+    channelId: string;
+    identity: string;
+    name: string;
+    enabled: Generated<number>;
+    createdAt: string;
 };
 export type SourceState = {
     /**
@@ -477,6 +517,28 @@ export type Ticket = {
      */
     prepareError: string | null;
 };
+export type TicketAuthorization = {
+    id: string;
+    ticketId: string;
+    channelId: string;
+    triggerId: string | null;
+    threadId: string | null;
+    actorName: string | null;
+    actorId: string | null;
+    basis: TicketAuthorizationBasis;
+    scope: string;
+    policyDigest: string;
+    createdAt: string;
+    recheckedAt: string | null;
+    recheckResult: string | null;
+    recheckReason: string | null;
+    revokedAt: string | null;
+};
+export type TicketContextThread = {
+    ticketId: string;
+    threadId: string;
+    createdAt: string;
+};
 export type TicketLink = {
     ticketId: string;
     relatedId: string;
@@ -486,6 +548,7 @@ export type TicketLink = {
 export type TicketThread = {
     ticketId: string;
     threadId: string;
+    relation: Generated<TicketThreadRelation>;
     /**
      * 关联建立时间；最早的那条就是该任务的「触发来源」
      */
@@ -494,7 +557,6 @@ export type TicketThread = {
 export type Trigger = {
     id: string;
     channelId: string;
-    threadId: string;
     kind: TriggerKind;
     /**
      * 谁发的，用渠道侧的身份，例如 GitHub 登录名。跨渠道从不做身份映射
@@ -542,6 +604,7 @@ export type TriggerFanout = {
     triggerId: string;
     ticketId: string;
     role: TriggerFanoutRole;
+    relation: TicketThreadRelation;
     createdAt: string;
 };
 export type TriggerHandback = {
@@ -553,6 +616,12 @@ export type TriggerHandback = {
 export type TriggerRoute = {
     triggerId: string;
     requeuedAt: string | null;
+    createdAt: string;
+};
+export type TriggerThread = {
+    triggerId: string;
+    threadId: string;
+    relation: TriggerThreadRelation;
     createdAt: string;
 };
 export type Worker = {
@@ -609,11 +678,14 @@ export type DB = {
     ci_watch: CiWatch;
     inbox: Inbox;
     project: Project;
+    source_admin: SourceAdmin;
     source_state: SourceState;
     supervisor: Supervisor;
     supervisor_ticket: SupervisorTicket;
     thread: Thread;
     ticket: Ticket;
+    ticket_authorization: TicketAuthorization;
+    ticket_context_thread: TicketContextThread;
     ticket_link: TicketLink;
     ticket_thread: TicketThread;
     trigger: Trigger;
@@ -621,5 +693,6 @@ export type DB = {
     trigger_fanout: TriggerFanout;
     trigger_handback: TriggerHandback;
     trigger_route: TriggerRoute;
+    trigger_thread: TriggerThread;
     worker: Worker;
 };

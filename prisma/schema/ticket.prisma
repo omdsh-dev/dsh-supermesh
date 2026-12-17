@@ -45,11 +45,13 @@ model Ticket {
   project     Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
   channel     Channel            @relation(fields: [channelId], references: [id])
   threads     TicketThread[]
+  contexts    TicketContextThread[]
   links       TicketLink[]       @relation("LinkOwner")
   linkedBy    TicketLink[]       @relation("LinkTarget")
   workers     Worker[]
   inbox       Inbox[]
   supervisors SupervisorTicket[]
+  authorizations TicketAuthorization[]
   triggerFanouts TriggerFanout[]
   triggerHandbacks TriggerHandback[]
   triggerDispositions TriggerDisposition[]
@@ -59,11 +61,20 @@ model Ticket {
   @@map("ticket")
 }
 
+/// 任务与话题的订阅关系。source 是触发来源，followed 是显式跟进订阅，
+/// context 只投递上下文，不参与授权、恢复、唤醒和跟进归属。
+enum TicketThreadRelation {
+  source
+  followed
+  context
+}
+
 /// 任务 ↔ 话题。这就是官方那套 Subscription：
 /// 任务订阅这些话题之后，话题上再来新触发，就该冒到编排的收件箱里。
 model TicketThread {
   ticketId  String
   threadId  String
+  relation  TicketThreadRelation @default(followed)
   /// 关联建立时间；最早的那条就是该任务的「触发来源」
   createdAt String
 
@@ -74,6 +85,20 @@ model TicketThread {
   @@index([ticketId, createdAt])
   @@index([threadId])
   @@map("ticket_thread")
+}
+
+/// 任务附带的仅上下文话题；不属于订阅或票间依赖。
+model TicketContextThread {
+  ticketId  String
+  threadId  String
+  createdAt String
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  thread Thread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+
+  @@id([ticketId, threadId])
+  @@index([threadId])
+  @@map("ticket_context_thread")
 }
 
 /// 任务 ↔ 任务。一个表两种用法，靠 kind 区分，省掉两张几乎一样的表。

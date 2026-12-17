@@ -1,5 +1,6 @@
+import type { FollowupLike } from '@/ai/_shared/tools/output'
 import type { ShortIds } from '@/utils/short-ids'
-import { toon } from '@/ai/_shared/tools/output'
+import { formatFollowup, line, toon } from '@/ai/_shared/tools/output'
 import { shortenValue } from '@/ai/_shared/tools/rows'
 
 interface IssueError {
@@ -76,6 +77,20 @@ export function formatTicketChange(refs: ShortIds, action: 'attach' | 'unlink', 
 
 export function formatTicketList(refs: ShortIds, rows: readonly unknown[]): string {
   const view = shortenValue(refs, rows) as (Record<string, unknown> & { id: string, prepareError?: string | null })[]
+  const followupsOf = (row: Record<string, unknown>): string | null => {
+    const entries = row.followups
+    if (!Array.isArray(entries) || !entries.length)
+      return null
+    return entries.map((entry) => {
+      const item = entry as FollowupLike & { triggerId?: string | null, threadId?: string | null }
+      return line(
+        `trigger=${item.triggerId ?? 'null'}`,
+        `thread=${item.threadId ?? 'null'}`,
+        formatFollowup(item),
+      )
+    }).join('; ')
+  }
+  const hasFollowups = view.some(row => Array.isArray(row.followups) && row.followups.length > 0)
   const lines = [
     toon({
       tickets: view.map(row => ({
@@ -87,6 +102,7 @@ export function formatTicketList(refs: ShortIds, rows: readonly unknown[]): stri
         ciState: row.ciState ?? null,
         paused: Boolean(row.paused),
         attention: Boolean(row.attention),
+        ...(hasFollowups ? { followups: followupsOf(row) } : {}),
       })),
     }),
   ]

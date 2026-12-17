@@ -5,10 +5,12 @@ import { useAsyncState } from '@reause/core'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useId, useState } from 'react'
 import { getApiSupermeshSessionIdMailbox, getApiSupermeshSessionRole } from '@/client/apis'
+import { FollowupStateBadge, FollowupSummary } from '@/client/components/followup'
 import { keys } from '@/client/config/query-keys'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useTranslation } from '@/client/hooks/use-translation'
-import { formatDeliveryError, isDeliveryFailed, isDeliveryRetrying } from '@/utils/display'
+import { formatTriggerThreadLabel, sourceHref, THREAD_KINDS } from '@/client/pages/trigger/model'
+import { formatDeliveryError, isDeliveryFailed, isDeliveryRetrying, sanitizeChatTitle } from '@/utils/display'
 import { createRefreshScheduler } from './refresh-scheduler'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
@@ -100,12 +102,14 @@ export function Panel({ sessionId }: Pick<PropsRuntime<'conversation.input.dock'
                 : state === 'retrying' || state === 'read'
                   ? 'text-(--dsw-alias-state-warn-primary)'
                   : 'text-(--dsw-alias-state-business-primary)'
+              const showDeliveryState = !message.followup || state === 'failed' || state === 'retrying' || state === 'sending'
               return (
                 <li key={message.id} className="flex flex-col gap-0.5 min-w-0 text-[13px] leading-5 text-(--dsw-alias-label-secondary)">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="grid shrink-0 place-items-center size-4" role="img" aria-label={label}><span aria-hidden="true" className={`relative inline-block flex-none size-2.5 ${tone} after:content-[''] after:absolute after:inset-[20%] after:rounded-full after:[corner-shape:round] after:bg-current`} /></span>
+                    <span className="grid shrink-0 place-items-center size-4" {...showDeliveryState ? { 'role': 'img', 'aria-label': label } : { 'aria-hidden': true }}><span aria-hidden="true" className={`relative inline-block flex-none size-2.5 ${tone} after:content-[''] after:absolute after:inset-[20%] after:rounded-full after:[corner-shape:round] after:bg-current`} /></span>
                     <span className="min-w-0 flex-1 overflow-hidden truncate" title={message.message}>{message.title ?? message.message}</span>
-                    <span className={`shrink-0 text-[11px] leading-4 ${tone}`}>{label}</span>
+                    {message.followup && <FollowupStateBadge followup={message.followup} />}
+                    {showDeliveryState && <span className={`shrink-0 text-[11px] leading-4 ${tone}`}>{label}</span>}
                   </div>
                   {failed && (
                     <div className="flex flex-col gap-0.5 pl-6 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">
@@ -117,6 +121,30 @@ export function Panel({ sessionId }: Pick<PropsRuntime<'conversation.input.dock'
                       </span>
                     </div>
                   )}
+                  {message.followup && <div className="pl-6"><FollowupSummary followup={message.followup} /></div>}
+                  {message.contexts?.length
+                    ? (
+                        <details className="group ml-6 min-w-0 text-xs">
+                          <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[11px] text-(--dsw-alias-label-tertiary) [&::-webkit-details-marker]:hidden">
+                            <span>{t('mailboxContexts', { count: message.contexts.length })}</span>
+                          </summary>
+                          <ul className="m-0 mt-1 flex list-none flex-col gap-1 p-0">
+                            {message.contexts.map((context) => {
+                              const label = formatTriggerThreadLabel({ id: context.thread.id, kind: context.thread.kind, ref: context.thread.refId, url: context.thread.url ?? undefined }, context.thread.channelId, t)
+                              const href = sourceHref(context.thread.channelId, context.thread.url ?? undefined)
+                              const title = sanitizeChatTitle(context.thread.title, label.text)
+                              return (
+                                <li key={context.thread.id} className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-5">
+                                  <span className="shrink-0 text-(--dsw-alias-label-tertiary)">{t(THREAD_KINDS[context.thread.kind])}</span>
+                                  <span className="min-w-0 truncate" title={context.thread.title || label.title}>{title}</span>
+                                  {href && <a href={href} target="_blank" rel="noopener noreferrer" className="shrink-0 text-(--dsw-alias-state-business-primary) underline-offset-4 hover:underline focus-visible:underline">↗</a>}
+                                </li>
+                              )
+                            })}
+                          </ul>
+                        </details>
+                      )
+                    : null}
                 </li>
               )
             })}

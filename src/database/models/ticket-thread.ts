@@ -1,5 +1,5 @@
 import type { Kysely, Selectable } from 'kysely'
-import type { DB, TicketStatus } from '@/database/types'
+import type { DB, TicketStatus, TicketThreadRelation } from '@/database/types'
 
 export class TicketThread {
   private readonly db: Kysely<DB>
@@ -13,7 +13,17 @@ export class TicketThread {
       return null
     const [snapshot, event] = await Promise.all([
       this.db.selectFrom('source_state').select(['value', 'updatedAt']).where('channelId', '=', thread.channelId).where('name', '=', `issue-state:${thread.id}`).executeTakeFirst(),
-      this.db.selectFrom('trigger').select(['kind', 'at']).where('threadId', '=', thread.id).where('kind', 'in', ['open', 'close']).orderBy('at', 'desc').orderBy('id', 'desc').executeTakeFirst(),
+      this.db
+        .selectFrom('trigger')
+        .innerJoin('trigger_thread', join => join
+          .onRef('trigger_thread.triggerId', '=', 'trigger.id')
+          .on('trigger_thread.relation', '=', 'primary'))
+        .select(['trigger.kind as kind', 'trigger.at as at'])
+        .where('trigger_thread.threadId', '=', thread.id)
+        .where('trigger.kind', 'in', ['open', 'close'])
+        .orderBy('trigger.at', 'desc')
+        .orderBy('trigger.id', 'desc')
+        .executeTakeFirst(),
     ])
     if (event && (!snapshot || Date.parse(event.at) > Date.parse(snapshot.updatedAt)))
       return event.kind === 'open' ? 'open' : 'closed'
@@ -39,6 +49,25 @@ export class TicketThread {
       .execute()
   }
 
+  async findRelation(ticketId: string, threadId: string): Promise<TicketThreadRelation | undefined> {
+    const row = await this.db
+      .selectFrom('ticket_thread')
+      .select('relation')
+      .where('ticketId', '=', ticketId)
+      .where('threadId', '=', threadId)
+      .executeTakeFirst()
+    return row?.relation
+  }
+
+  async setRelation(ticketId: string, threadId: string, relation: TicketThreadRelation): Promise<void> {
+    await this.db
+      .updateTable('ticket_thread')
+      .set({ relation })
+      .where('ticketId', '=', ticketId)
+      .where('threadId', '=', threadId)
+      .execute()
+  }
+
   /**
    * 话题的订阅票及其状态。
    *
@@ -51,6 +80,7 @@ export class TicketThread {
       .innerJoin('ticket', 'ticket.id', 'ticket_thread.ticketId')
       .select(['ticket_thread.ticketId', 'ticket.status'])
       .where('ticket_thread.threadId', '=', threadId)
+      .where('ticket_thread.relation', '!=', 'context')
       .orderBy('ticket_thread.createdAt')
       .execute()
   }
@@ -60,18 +90,38 @@ export class TicketThread {
       .selectFrom('ticket_thread')
       .select('ticketId')
       .where('threadId', '=', threadId)
+      .where('relation', '!=', 'context')
       .orderBy('createdAt')
       .execute()
     return rows.map(row => row.ticketId)
   }
 
-  async link(ticketId: string, threadId: string, createdAt: string): Promise<boolean> {
-    const result = await this.db
-      .insertInto('ticket_thread')
-      .values({ ticketId, threadId, createdAt })
-      .onConflict(oc => oc.columns(['ticketId', 'threadId']).doNothing())
-      .executeTakeFirst()
-    return Number(result.numInsertedOrUpdatedRows) > 0
+  async link(ticketId: string, threadId: string, createdAt: string, relation?: TicketThreadRelation): Promise<boolean> {
+    const run = async (trx: Kysely<DB>): Promise<boolean> => {
+      const existing = await trx
+        .selectFrom('ticket_thread')
+        .select(['relation'])
+        .where('ticketId', '=', ticketId)
+        .where('threadId', '=', threadId)
+        .executeTakeFirst()
+      if (!existing) {
+        const resolved = relation ?? ((await trx.selectFrom('ticket_thread').select('threadId').where('ticketId', '=', ticketId).executeTakeFirst()) ? 'followed' : 'source')
+        await trx.insertInto('ticket_thread').values({ ticketId, threadId, relation: resolved, createdAt }).execute()
+        return true
+      }
+      const nextRelation = relation ?? 'followed'
+      if (existing.relation === 'context' && nextRelation !== 'context') {
+        await trx
+          .updateTable('ticket_thread')
+          .set({ relation: nextRelation })
+          .where('ticketId', '=', ticketId)
+          .where('threadId', '=', threadId)
+          .execute()
+        return true
+      }
+      return false
+    }
+    return this.db.isTransaction ? run(this.db) : this.db.transaction().execute(run)
   }
 
   async unlink(ticketId: string, threadId: string): Promise<void> {

@@ -23,6 +23,7 @@ import {
 import {
   assertRoleCanReadThread,
   channelResource,
+  filterContextThreadsForRole,
   filterTicketThreadsForRole,
   isThreadSubscribedForTrigger,
   markThread,
@@ -52,6 +53,7 @@ import { chat } from '@/service/chat'
 import { chatEnvironment } from '@/service/chat-environment'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
+import { triggerRouting } from '@/service/trigger-routing'
 
 type ReadChannelView = 'messages' | 'meta' | 'message' | 'parent' | 'root' | 'around'
 
@@ -277,8 +279,9 @@ export const read_channel = defineTool({
       const targetView = view ?? 'meta'
       if (targetView === 'meta') {
         assertNoChatOnlyOptions(args, 'trigger/<id> 的 meta 视图')
+        const contexts = await filterContextThreadsForRole(identity.role, await db.triggerThread.listContextThreads(trigger.id), allowedThreads)
         const round = await triggerRound(trigger)
-        const items = [channelTrigger(refs, trigger, thread, { round })].slice(offset, offset + limit)
+        const items = [channelTrigger(refs, trigger, thread, { round, contexts })].slice(offset, offset + limit)
         const chatContext = items.length ? channelContext(refs, await readChatContext(thread, identity)) : undefined
         const strength = await triggerStrength(trigger)
         const authority = await resolveChatTriggerAuthority(trigger, thread)
@@ -401,30 +404,39 @@ export const read_channel = defineTool({
         ticketLinks,
         allowedThreads,
       )
+      const accessibleContexts = await filterContextThreadsForRole(
+        identity.role,
+        await db.ticketContextThread.listByTicket(ticket.id),
+        allowedThreads,
+      )
       for (const link of accessibleLinks)
         await markThread(exec, link.threadId)
 
       const items = [
         ticket,
-        ...accessibleLinks.map(link => ({ resource: `thread/${refs.short('th', link.threadId)}` })),
+        ...accessibleLinks.map(link => ({ relation: link.relation === 'context' ? 'context' : 'source', resource: `thread/${refs.short('th', link.threadId)}` })),
+        ...accessibleContexts.map(link => ({ relation: 'context', resource: `thread/${refs.short('th', link.threadId)}` })),
       ]
       const page = items.slice(offset, offset + limit)
+      const followups = await triggerRouting.ticketFollowups(ticket.id)
       const nextOffset = offset + page.length < items.length ? offset + page.length : null
       if (detailed) {
         return shortJson(refs, {
           items: page,
+          followups,
           next_offset: nextOffset,
           next_resource: null,
         })
       }
       const shortened = shortenValue(refs, {
         items: page,
+        followups: followups.map(row => ({ ...row, id: refs.short('i', row.id) })),
         next_offset: nextOffset,
         next_resource: null,
-      }) as { items: unknown[] }
+      }) as { items: unknown[], followups?: Parameters<typeof renderTicketDetail>[3] }
       const asks = (await db.inbox.listByTicket(ticket.id)).filter(isOpenAsk)
       const pendingAsks = asks.map(row => ({ id: refs.short('i', row.id), message: refs.text(row.message) }))
-      return renderTicketDetail(shortened.items, pendingAsks, nextOffset)
+      return renderTicketDetail(shortened.items, pendingAsks, nextOffset, shortened.followups)
     }
 
     const gitResource = resource.startsWith('github/') ? `https://github.com/${resource.slice(7)}` : resource
@@ -589,7 +601,7 @@ export const send_channel = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行回执：状态、消息短 id、purpose 与 role；stalled 附 error。' },
+    schema: { type: 'string', description: '单行回执：状态、消息短 id、purpose 与 role；投递失败时附 error。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -617,7 +629,9 @@ export const send_channel = defineTool({
     requireObserved(exec, thread.id, 'reply')
 
     if (identity.role === 'manager' && thread.projectId !== identity.projectId) {
-      const tickets = await Promise.all((await db.ticketThread.listByThread(thread.id)).map(link => db.ticket.findById(link.ticketId)))
+      const tickets = await Promise.all((await db.ticketThread.listByThread(thread.id))
+        .filter(link => link.relation !== 'context')
+        .map(link => db.ticket.findById(link.ticketId)))
       const routed = identity.projectId ? await db.inbox.isRoutedToManager(identity.projectId, trigger.id) : false
       if (!routed && !tickets.some(ticket => ticket?.projectId === identity.projectId))
         throw new Error('触发不属于当前项目')
@@ -650,6 +664,8 @@ export const send_channel = defineTool({
       ticketId: null,
       message: args.text,
     })
+    if (identity.role === 'manager' && identity.projectId)
+      await triggerRouting.claimForReply(identity.projectId, trigger.id)
 
     if (row.status === 'pending' && thread.kind === 'chat' && isChatChannelId(thread.channelId))
       void chat.getChannel(thread.channelId)?.publish(row.id).catch(() => undefined)

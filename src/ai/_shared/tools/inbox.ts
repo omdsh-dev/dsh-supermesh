@@ -17,7 +17,7 @@ async function mailRefs(sessionId: string) {
 
 export const inbox_list = defineTool({
   name: 'inbox_list',
-  description: '读取当前角色未处理邮件和原渠道任务，默认返回摘要；detail=true 返回完整 JSON。读取只标已读，不会完成邮件。',
+  description: '读取当前角色未处理邮件，默认返回摘要；detail=true 返回完整 JSON。读取只标已读，不会完成邮件。',
   parameters: { detail: { type: 'boolean', description: 'true 返回邮件详情；默认返回摘要。' } },
   output: { schema: { type: 'string', description: '未处理邮件摘要或完整 JSON。' }, render: (_args, value) => [{ type: 'text', text: value }] },
   execute: async (args, exec) => {
@@ -28,7 +28,12 @@ export const inbox_list = defineTool({
       return shortJson(refs, mailbox.messages, 'i')
     const rows = mailbox.messages.map((row) => {
       const summary = row.title ?? row.message.split('\n')[0]
-      return { id: row.id, kind: row.kind, summary: (row.origin === 'channel' ? summary : refs.text(summary)).slice(0, 120) }
+      return {
+        id: row.id,
+        kind: row.kind,
+        summary: (row.origin === 'channel' ? summary : refs.text(summary)).slice(0, 120),
+        ...(row.followup ? { followup: row.followup } : {}),
+      }
     })
     return toon({ messages: shortenValue(refs, rows, 'i') as Record<string, unknown>[] })
   },

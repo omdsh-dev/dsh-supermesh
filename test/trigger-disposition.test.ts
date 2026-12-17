@@ -19,7 +19,7 @@ let db: typeof import('@/database').db
 let courier: typeof import('@/service/courier').courier
 let ingestor: ReturnType<typeof import('@/channel/github/service/binding').binding.of>['ingestor']
 let recordThread: typeof import('@/channel/_shared/thread').recordThread
-let setting: typeof import('@/service/setting').setting
+let administrator: typeof import('@/service/administrator').administrator
 let triggerRouting: typeof import('@/service/trigger-routing').triggerRouting
 let tempHome: string
 let previousHome: string | undefined
@@ -33,22 +33,22 @@ beforeAll(async () => {
   tempHome = await mkdtemp(join(root, 'trigger-disposition-'))
   previousHome = process.env.DSH_HOME
   process.env.DSH_HOME = tempHome
-  const [{ db: connection }, { courier: courierService }, { github }, { binding }, { recordThread: record }, { setting: settingService }, { triggerRouting: routing }] = await Promise.all([
+  const [{ db: connection }, { courier: courierService }, { github }, { binding }, { recordThread: record }, { administrator: administratorService }, { triggerRouting: routing }] = await Promise.all([
     import('@/database'),
     import('@/service/courier'),
     import('@/channel/github/channel'),
     import('@/channel/github/service/binding'),
     import('@/channel/_shared/thread'),
-    import('@/service/setting'),
+    import('@/service/administrator'),
     import('@/service/trigger-routing'),
   ])
   db = connection
   courier = courierService
   ingestor = binding.of(github).ingestor
   recordThread = record
-  setting = settingService
+  administrator = administratorService
   triggerRouting = routing
-  await setting.save({ administrators: ['admin'] })
+  await administrator.setForChannel('github', ['admin'])
   await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
   await db.insertInto('channel_account').values({ id: 'github:meshbot', channelId: 'github', role: 'bot', name: 'meshbot', avatar: null, status: 'online', createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
 })
@@ -59,12 +59,13 @@ afterAll(async () => {
       await db.deleteFrom('ticket').where('projectId', '=', projectId).execute()
     for (const threadId of createdThreads) {
       await db.deleteFrom('inbox').where('threadId', '=', threadId).execute()
-      await db.deleteFrom('trigger').where('threadId', '=', threadId).execute()
+      await db.deleteFrom('trigger').where('id', 'in', db.selectFrom('trigger_thread').select('triggerId').where('threadId', '=', threadId)).execute()
       await db.deleteFrom('ticket_thread').where('threadId', '=', threadId).execute()
       await db.deleteFrom('thread').where('id', '=', threadId).execute()
     }
     for (const projectId of createdProjects)
       await db.deleteFrom('project').where('id', '=', projectId).execute()
+    await administrator.setForChannel('github', [])
     await db.sourceState.remove('github', 'admission:last_drop')
     await db.destroy()
   }

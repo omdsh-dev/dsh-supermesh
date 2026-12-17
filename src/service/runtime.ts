@@ -16,6 +16,7 @@ import { project } from '@/service/project'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
 import { shell } from '@/service/shell'
+import { triggerRouting } from '@/service/trigger-routing'
 import { worker } from '@/service/worker'
 import { worktree } from '@/service/worktree'
 import { defineService } from '@/utils/service'
@@ -95,6 +96,7 @@ async function activate(): Promise<() => Promise<void>> {
     restoreShell = await shell.start()
     stops.push(await chat.start(controller.signal))
     await worker.recover()
+    await triggerRouting.reconcileClosed()
     unregister.push(scheduler.use({ id: 'supermesh:runtime', cron: '* * * * * *' }, () => track(async () => {
       await worker.rescue()
       await worker.reconcileBackground()

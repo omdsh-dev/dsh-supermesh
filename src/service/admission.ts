@@ -1,5 +1,4 @@
-import type { Selectable } from 'kysely'
-import type { DB } from '@/database/types'
+import type { ThreadRow, TriggerRow } from '@/channel/_shared/types'
 import type { InferredMode, TriggerStrength } from '@/types/admission'
 import type { ChatActorRole, ChatChannelId, ChatScope } from '@/types/chat'
 import { latestTrigger, triggerStrengthOf } from '@/channel/_shared/admission'
@@ -13,10 +12,10 @@ import {
 } from '@/channel/chat'
 import { isMeshBotSender } from '@/channel/chat/config'
 import { db } from '@/database'
+import { administrator } from '@/service/administrator'
 import { channel } from '@/service/channel'
 import { chat } from '@/service/chat'
 import { courier } from '@/service/courier'
-import { setting } from '@/service/setting'
 
 const CLOSED_TICKET_STATUS = new Set(['done', 'completed', 'cancelled'])
 
@@ -29,18 +28,13 @@ export interface ChatTriggerAuthority {
   account?: string
 }
 
-/** 配置里的管理员身份：去空白、大小写不敏感；空值或未配置一律不通过。 */
-export async function isConfiguredAdministrator(name: string | null | undefined): Promise<boolean> {
-  const normalized = (name ?? '').trim().toLowerCase()
-  return normalized !== '' && (await setting.load()).administrators.some(entry => entry.trim().toLowerCase() === normalized)
-}
-
-async function admin(actorName: string | null): Promise<boolean> {
-  return isConfiguredAdministrator(actorName)
+/** 管理员身份按来源渠道隔离：同名登录名不会跨渠道生效。 */
+export async function isChannelAdministrator(channelId: string, name: string | null | undefined): Promise<boolean> {
+  return administrator.isAdministrator(channelId, name)
 }
 
 /** 触发作者是不是我们在该渠道的 bot 账号；读取时现查账号表，不额外存 self 列。 */
-async function ownAccount(trigger: Selectable<DB['trigger']>): Promise<boolean> {
+async function ownAccount(trigger: TriggerRow): Promise<boolean> {
   const name = (trigger.actorName ?? '').toLowerCase()
   return name !== '' && (await db.channelAccount.findByChannel(trigger.channelId)).some(account => account.role === 'bot' && account.name.toLowerCase() === name)
 }
@@ -53,12 +47,12 @@ export async function chatAdministratorsFor(channelId: ChatChannelId, senderId?:
     if (appId && senderId === `ds-bot:${appId}:user`)
       return [senderId]
   }
-  return setting.load().then(settings => settings.administrators).catch(() => [])
+  return administrator.identities(channelId)
 }
 
 export async function resolveChatTriggerAuthority(
-  trigger: Selectable<DB['trigger']>,
-  thread?: Selectable<DB['thread']>,
+  trigger: TriggerRow,
+  thread?: ThreadRow,
 ): Promise<ChatTriggerAuthority | null> {
   if (!isChatChannelId(trigger.channelId))
     return null
@@ -96,7 +90,7 @@ export async function resolveChatTriggerAuthority(
 }
 
 /** 按触发自身的点名事实和话题订阅判强度；订阅状态每次现查，票可能在建票之后才挂上。 */
-export async function triggerStrength(trigger: Selectable<DB['trigger']>): Promise<TriggerStrength> {
+export async function triggerStrength(trigger: TriggerRow): Promise<TriggerStrength> {
   const thread = await db.thread.findById(trigger.threadId)
   if (isChatChannelId(trigger.channelId)) {
     const [authority, followers, self] = await Promise.all([
@@ -125,7 +119,7 @@ export async function triggerStrength(trigger: Selectable<DB['trigger']>): Promi
     human: Boolean(trigger.human),
     mentioned: Boolean(trigger.mentioned),
     subscribed,
-    admin: await admin(trigger.actorName),
+    admin: await isChannelAdministrator(trigger.channelId, trigger.actorName),
   })
 }
 

@@ -1,5 +1,6 @@
+import type { FollowupLike } from '@/ai/_shared/tools/output'
 import type { ShortIds } from '@/utils/short-ids'
-import { excerpt, field, line, toon } from '@/ai/_shared/tools/output'
+import { excerpt, field, formatFollowup, line, toon } from '@/ai/_shared/tools/output'
 import { shortenValue } from '@/ai/_shared/tools/rows'
 
 interface MailThread {
@@ -40,6 +41,19 @@ interface MailMessage {
   ticketId?: string | null
   trigger?: MailTrigger
   thread?: MailThread
+  authorization?: {
+    state: string
+    basis: string
+    reason?: string | null
+    recheckedAt?: string
+    policyDigest?: string
+  }
+  contexts?: {
+    relation: string
+    via: string
+    thread: { id: string, channelId?: string, kind?: string, title?: string | null, projectId?: string | null }
+  }[]
+  followup?: FollowupLike
 }
 
 interface MailProject {
@@ -146,15 +160,49 @@ function renderSelected(message: MailMessage): string {
     message.nextRetryAt ? `nextRetryAt=${message.nextRetryAt}` : undefined,
     message.closedReason ? `closedReason=${message.closedReason}` : undefined,
   )
+  const authorization = message.authorization
+    ? line(
+        `authorization=${message.authorization.state}`,
+        `basis=${message.authorization.basis}`,
+        message.authorization.reason ? `reason=${field(message.authorization.reason)}` : undefined,
+        message.authorization.recheckedAt ? `recheckedAt=${message.authorization.recheckedAt}` : undefined,
+      )
+    : undefined
+  const followup = message.followup ? `followup: ${formatFollowup(message.followup)}` : undefined
+  const contexts = (message.contexts ?? []).map(context => line(
+    `context=${context.relation}`,
+    `via=${context.via}`,
+    `thread=${context.thread.id}`,
+    context.thread.kind ? `kind=${context.thread.kind}` : undefined,
+    context.thread.title ? `title=${field(context.thread.title)}` : undefined,
+  ))
   return [
     header,
     authority,
     refs,
     threadLine,
     delivery || undefined,
+    authorization,
+    followup,
+    ...contexts,
     'message:',
     message.message ?? '',
   ].filter((part): part is string => part !== undefined).join('\n')
+}
+
+function authorizationOf(message: MailMessage): string | null {
+  if (!message.authorization)
+    return null
+  return line(
+    `${message.authorization.state}:${message.authorization.basis}`,
+    message.authorization.reason ? field(message.authorization.reason) : undefined,
+  )
+}
+
+function contextsOf(message: MailMessage): string | null {
+  if (!message.contexts?.length)
+    return null
+  return message.contexts.map(context => `${context.relation}@${context.thread.id}`).join(',')
 }
 
 export function formatMailbox(refs: ShortIds, mailbox: MailboxView, options: { selected?: boolean } = {}): string {
@@ -200,6 +248,9 @@ export function formatMailbox(refs: ShortIds, mailbox: MailboxView, options: { s
     if (channelMessages.length) {
       const channelTickets = channelMessages.some(message => message.ticketId)
       const channelKinds = channelMessages.some(message => message.kind !== 'trigger')
+      const channelAuth = channelMessages.some(message => message.authorization)
+      const channelFollowup = channelMessages.some(message => message.followup)
+      const channelContexts = channelMessages.some(message => message.contexts?.length)
       lines.push(toon({
         messages: channelMessages.map((message) => {
           const summary = summaryOf(message)
@@ -217,12 +268,18 @@ export function formatMailbox(refs: ShortIds, mailbox: MailboxView, options: { s
             strength: message.trigger?.strength ?? null,
             canDispatch: message.trigger?.canDispatch ?? null,
             status,
+            ...(channelAuth ? { authorization: authorizationOf(message) } : {}),
+            ...(channelFollowup ? { followup: message.followup ? formatFollowup(message.followup) : null } : {}),
+            ...(channelContexts ? { contexts: contextsOf(message) } : {}),
             text: summary,
           }
         }),
       }))
     }
     if (internalMessages.length) {
+      const internalAuth = internalMessages.some(message => message.authorization)
+      const internalFollowup = internalMessages.some(message => message.followup)
+      const internalContexts = internalMessages.some(message => message.contexts?.length)
       lines.push(toon({
         mail: internalMessages.map((message) => {
           const summary = summaryOf(message)
@@ -235,6 +292,9 @@ export function formatMailbox(refs: ShortIds, mailbox: MailboxView, options: { s
             ticketId: message.ticketId ?? null,
             actor: actorOf(message),
             status,
+            ...(internalAuth ? { authorization: authorizationOf(message) } : {}),
+            ...(internalFollowup ? { followup: message.followup ? formatFollowup(message.followup) : null } : {}),
+            ...(internalContexts ? { contexts: contextsOf(message) } : {}),
             text: summary,
           }
         }),

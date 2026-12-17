@@ -4,8 +4,10 @@ import { responseFormat, wantsDetailed } from '@/ai/_shared/tools/output'
 import { formatTicketList } from '@/ai/_shared/tools/receipts'
 import { shortJson } from '@/ai/_shared/tools/rows'
 import { db } from '@/database'
+import { authorization, authorizationDenialMessage } from '@/service/authorization'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
+import { triggerRouting } from '@/service/trigger-routing'
 import { worker as workerService } from '@/service/worker'
 
 export const list_ticket = defineTool({
@@ -34,11 +36,12 @@ export const list_ticket = defineTool({
     if (identity.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
     const refs = await references.load(identity)
-    const rows = await db.ticket.listFiltered({
+    const tickets = await db.ticket.listFiltered({
       ...(args.status !== undefined ? { status: args.status } : {}),
       ...(args.attentionOnly !== undefined ? { attentionOnly: args.attentionOnly } : {}),
       projectId: identity.projectId,
     })
+    const rows = await Promise.all(tickets.map(async ticket => ({ ...ticket, followups: await triggerRouting.ticketFollowupsCompact(ticket.id) })))
     if (wantsDetailed(args.response_format as ResponseFormat | undefined))
       return shortJson(refs, rows)
     return formatTicketList(refs, rows)
@@ -119,7 +122,7 @@ export const stop_ticket = defineTool({
     const trigger = await db.trigger.findById(refs.resolve('tr', args.triggerId))
     if (!trigger || trigger.human !== 1)
       throw new Error('停止工单必须绑定 human=true 的触发')
-    if (!(await db.ticketThread.listByTicket(ticket.id)).some(row => row.threadId === trigger.threadId))
+    if (!(await db.ticketThread.listByTicket(ticket.id)).some(row => row.threadId === trigger.threadId && row.relation !== 'context'))
       throw new Error('停止触发不属于当前工单来源')
     // 先结单再收 Worker：反过来的话，收尾期间任何一次并发派工都能把还开着的票重新排队，
     // 结单结果随后被覆盖，票就再也停不下来了。
@@ -162,6 +165,9 @@ export const retry_ticket = defineTool({
     const old = workers.at(-1)
     if (!old || old.reportState !== 'failed')
       throw new Error('只允许重试 failed Worker')
+    const decision = await authorization.recheck(ticket.id)
+    if (!decision.allowed)
+      throw new Error(authorizationDenialMessage(ticket.id, decision.reason))
     const refs = await references.load(identity)
     if (old.status === 'running')
       await session.cancel(old.id)

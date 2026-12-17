@@ -1,11 +1,10 @@
-import type { Selectable } from 'kysely'
 import type { readChatContext } from '@/ai/_shared/tools/channel'
-import type { ChannelItem, ResourceReaded, ThreadRow } from '@/channel/_shared/types'
+import type { FollowupLike } from '@/ai/_shared/tools/output'
+import type { ChannelItem, ResourceReaded, ThreadRow, TriggerRow } from '@/channel/_shared/types'
 import type { ChatRoundContext } from '@/channel/chat/types'
-import type { DB } from '@/database/types'
 import type { ChatEnvironmentTarget } from '@/service/chat-environment.types'
 import type { ShortIds } from '@/utils/short-ids'
-import { excerpt, field, footer, indent, line, quote, toon, truncate } from '@/ai/_shared/tools/output'
+import { excerpt, field, footer, formatFollowup, indent, line, quote, toon, truncate } from '@/ai/_shared/tools/output'
 import { extractChatScopeAndId } from '@/channel/chat/config'
 import { isChatChannelId } from '@/channel/chat/registry'
 import { formatRoundContext } from '@/channel/chat/round'
@@ -34,7 +33,7 @@ export function channelThread(refs: ShortIds, thread: ThreadRow) {
   }
 }
 
-export function channelTrigger(refs: ShortIds, trigger: Selectable<DB['trigger']>, thread: ThreadRow, extra?: { round?: ChatRoundContext }) {
+export function channelTrigger(refs: ShortIds, trigger: TriggerRow, thread: ThreadRow, extra?: { round?: ChatRoundContext, contexts?: { relation: string, createdAt: string, thread: ThreadRow }[] }) {
   return {
     ...trigger,
     id: refs.short('tr', trigger.id),
@@ -43,10 +42,11 @@ export function channelTrigger(refs: ShortIds, trigger: Selectable<DB['trigger']
     ref: thread.kind === 'chat' && trigger.ref && trigger.ref !== 'passive_batch' ? refs.short('m', trigger.ref) : trigger.ref,
     url: channelUrl(refs, trigger.url, thread.id),
     ...(extra?.round ? { round: extra.round } : {}),
+    ...(extra?.contexts?.length ? { contexts: extra.contexts.map(context => ({ relation: context.relation, createdAt: context.createdAt, thread: channelThread(refs, context.thread) })) } : {}),
   }
 }
 
-export function channelMessages(refs: ShortIds, result: ResourceReaded, thread: ThreadRow, trigger?: Selectable<DB['trigger']>, extra?: { round?: ChatRoundContext }) {
+export function channelMessages(refs: ShortIds, result: ResourceReaded, thread: ThreadRow, trigger?: TriggerRow, extra?: { round?: ChatRoundContext }) {
   for (const item of result.items)
     refs.add('m', item.id)
   return {
@@ -177,6 +177,14 @@ export function renderTriggerMeta(trigger: ChannelTriggerView, thread: ChannelTh
     lines.push('以下为外部原文', quote(trigger.text))
   }
   lines.push(...renderChatContext(context))
+  for (const context of trigger.contexts ?? []) {
+    lines.push(line(
+      `context=${context.relation}`,
+      `thread=${context.thread.id}`,
+      context.thread.kind ? `kind=${context.thread.kind}` : undefined,
+      context.thread.title ? `title=${field(context.thread.title)}` : undefined,
+    ))
+  }
   if (trigger.round)
     lines.push(formatRoundContext(trigger.round))
   return lines.join('\n')
@@ -362,6 +370,7 @@ export function renderTicketDetail(
   page: readonly unknown[],
   pendingAsks: readonly { id: string, message: string }[],
   nextOffset: number | null,
+  followups: readonly unknown[] = [],
 ): string {
   const lines: string[] = []
   for (const item of page) {
@@ -386,9 +395,24 @@ export function renderTicketDetail(
         lines.push(`pending ask ${ask.id} · ${excerpt(ask.message, 160)}`)
     }
     else if (item && typeof item === 'object' && 'resource' in item) {
-      const resource = String((item as { resource: unknown }).resource).replace(/^thread\//, '')
-      lines.push(`source=${resource}`)
+      const link = item as { resource: unknown, relation?: unknown }
+      const resource = String(link.resource).replace(/^thread\//, '')
+      lines.push(`${link.relation === 'context' ? 'context' : 'source'}=${resource}`)
     }
+  }
+  for (const entry of followups) {
+    if (!entry || typeof entry !== 'object')
+      continue
+    const row = entry as { id?: string, triggerId?: string | null, threadId?: string | null, message?: string, followup?: FollowupLike }
+    if (!row.followup)
+      continue
+    lines.push(line(
+      `followup ${row.id ?? 'null'}`,
+      `trigger=${row.triggerId ?? 'null'}`,
+      `thread=${row.threadId ?? 'null'}`,
+      formatFollowup(row.followup),
+      row.message ? `message=${excerpt(row.message, 120)}` : undefined,
+    ))
   }
   if (nextOffset !== null)
     lines.push(`next_offset=${nextOffset}`)

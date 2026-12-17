@@ -1,5 +1,6 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Selectable } from 'kysely'
+import type { ThreadRow } from '@/channel/_shared/types'
 import type { ChatRoundContext } from '@/channel/chat/types'
 import type { InboxRow as Message } from '@/database/inbox-roles'
 import type { DB, ThreadKind, ThreadTriage } from '@/database/types'
@@ -12,10 +13,13 @@ import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
 import { resolveChatTriggerAuthority, triggerStrength } from '@/service/admission'
+import { authorization, authorizationReasonLabel } from '@/service/authorization'
 import { chatEnvironment } from '@/service/chat-environment'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
+import { triggerRouting } from '@/service/trigger-routing'
+import { summarizeAuthorization } from '@/utils/authorization'
 import { isOpaqueIdentifier, sanitizeChatTitle } from '@/utils/display'
 import { repositoryOf } from '@/utils/repository'
 import { defineService } from '@/utils/service'
@@ -239,19 +243,62 @@ export const inbox = defineService({
     }
     // 话题归属和仓库名是服务端事实：主编排据此决定归哪个项目，不必拿显示名或远程地址猜。
     const threads = new Map<string, { id: string, channelId: string, kind: ThreadKind, refId: string, title: string, url: string | null, triage: ThreadTriage, projectId: string | null, repository: string | null, project: { id: string, name: string, enabled: boolean } | null }>()
+    const threadInfo = async (thread: ThreadRow) => {
+      const projectId = isMeshGroup(thread.id) ? null : thread.projectId
+      const owner = projectId ? await db.project.findById(projectId) : undefined
+      return { id: thread.id, channelId: thread.channelId, kind: thread.kind, refId: thread.refId, title: thread.title, url: thread.url, triage: thread.triage, projectId, repository: thread.channelId === 'github' || thread.channelId === 'gitlab' ? repositoryOf(thread.url) : null, project: owner ? { id: owner.id, name: owner.name, enabled: Boolean(owner.enabled) } : null }
+    }
     for (const threadId of new Set(rows.map(message => message.threadId).filter(Boolean) as string[])) {
       const thread = await db.thread.findById(threadId)
       if (!thread)
         continue
-      const projectId = isMeshGroup(thread.id) ? null : thread.projectId
-      const owner = projectId ? await db.project.findById(projectId) : undefined
-      threads.set(thread.id, { id: thread.id, channelId: thread.channelId, kind: thread.kind, refId: thread.refId, title: thread.title, url: thread.url, triage: thread.triage, projectId, repository: thread.channelId === 'github' || thread.channelId === 'gitlab' ? repositoryOf(thread.url) : null, project: owner ? { id: owner.id, name: owner.name, enabled: Boolean(owner.enabled) } : null })
+      threads.set(thread.id, await threadInfo(thread))
     }
-    const enriched = rows.map(message => ({
-      ...message,
-      ...(message.triggerId && triggers.has(message.triggerId) ? { trigger: triggers.get(message.triggerId)! } : {}),
-      ...(message.threadId && threads.has(message.threadId) ? { thread: threads.get(message.threadId)! } : {}),
-      ...(scope.type === 'orchestrator' && message.kind === 'trigger' && isMeshGroup(message.threadId) ? { projectId: null } : {}),
+    const triggerContexts = new Map<string, { relation: string, via: 'trigger', thread: Awaited<ReturnType<typeof threadInfo>> }[]>()
+    for (const link of await db.triggerThread.listContextThreadsFor([...new Set(rows.map(message => message.triggerId).filter(Boolean) as string[])])) {
+      const list = triggerContexts.get(link.triggerId) ?? []
+      list.push({ relation: link.relation, via: 'trigger', thread: await threadInfo(link.thread) })
+      triggerContexts.set(link.triggerId, list)
+    }
+    const ticketContexts = new Map<string, { relation: string, via: 'ticket', thread: Awaited<ReturnType<typeof threadInfo>> }[]>()
+    for (const link of await db.ticketContextThread.listEntriesFor([...new Set(rows.map(message => message.ticketId).filter(Boolean) as string[])])) {
+      const list = ticketContexts.get(link.ticketId) ?? []
+      list.push({ relation: 'context', via: 'ticket', thread: await threadInfo(link.thread) })
+      ticketContexts.set(link.ticketId, list)
+    }
+    const authorizationByTicket = new Map<string, { state: 'pending' | 'allowed' | 'denied', basis: string, reason: string | null, recheckedAt?: string, policyDigest: string }>()
+    for (const ticketId of new Set(rows.map(message => message.ticketId).filter((id): id is string => Boolean(id)))) {
+      const records = await db.ticketAuthorization.listByTicket(ticketId)
+      const summary = summarizeAuthorization(records)
+      if (!summary.current)
+        continue
+      authorizationByTicket.set(ticketId, {
+        state: summary.state,
+        basis: summary.current.basis,
+        reason: summary.reason,
+        ...(summary.latestRecheck?.recheckedAt ? { recheckedAt: summary.latestRecheck.recheckedAt } : {}),
+        policyDigest: summary.latestRecheck?.policyDigest ?? summary.current.policyDigest,
+      })
+    }
+    const enriched = await Promise.all(rows.map(async (message) => {
+      const followup = message.triggerId ? await triggerRouting.followup(message, scope.type) : undefined
+      const seen = new Set<string>()
+      const contexts: { relation: string, via: 'trigger' | 'ticket', thread: Awaited<ReturnType<typeof threadInfo>> }[] = []
+      for (const item of [...(message.triggerId ? triggerContexts.get(message.triggerId) ?? [] : []), ...(message.ticketId ? ticketContexts.get(message.ticketId) ?? [] : [])]) {
+        if (seen.has(item.thread.id))
+          continue
+        seen.add(item.thread.id)
+        contexts.push(item)
+      }
+      return {
+        ...message,
+        ...(message.ticketId && authorizationByTicket.has(message.ticketId) ? { authorization: authorizationByTicket.get(message.ticketId)! } : {}),
+        ...(message.triggerId && triggers.has(message.triggerId) ? { trigger: triggers.get(message.triggerId)! } : {}),
+        ...(message.threadId && threads.has(message.threadId) ? { thread: threads.get(message.threadId)! } : {}),
+        ...(contexts.length ? { contexts } : {}),
+        ...(scope.type === 'orchestrator' && message.kind === 'trigger' && isMeshGroup(message.threadId) ? { projectId: null } : {}),
+        ...(followup ? { followup } : {}),
+      }
     }))
     const messages = scope.type === 'orchestrator'
       ? [...enriched].sort((a, b) => orchestratorMessagePriority(a, passiveTriggerIds) - orchestratorMessagePriority(b, passiveTriggerIds) || a.createdAt.localeCompare(b.createdAt) || a.seq - b.seq)
@@ -279,6 +326,13 @@ export const inbox = defineService({
     const scope = references.scope(identity)
     if (!scope)
       throw new Error('unknown_session')
+    if (identity.role === 'manager' && identity.projectId) {
+      for (const messageId of new Set(ids)) {
+        const row = await db.inbox.findById(messageId)
+        if (row?.triggerId && row.ticketId && row.kind === 'trigger' && row.type === 'manager')
+          await triggerRouting.claim(row.ticketId, row.triggerId)
+      }
+    }
     return db.inbox.completeScoped(ids, scope, new Date().toISOString())
   },
   start(): () => Promise<void> {
@@ -303,6 +357,8 @@ export const inbox = defineService({
       if (message.type === 'manager' && message.projectId && !(await db.project.findById(message.projectId))?.enabled)
         continue
       if (message.type === 'supervisor' && message.supervisorId && (await db.supervisor.findById(message.supervisorId))?.status !== 'active')
+        continue
+      if (message.kind === 'notice' && message.ticketId && message.triggerId && await triggerRouting.isContextOnly(message.triggerId, message.ticketId))
         continue
       if (notified.has(key))
         continue
@@ -359,6 +415,15 @@ export const inbox = defineService({
         // 还没派工的 Worker 先不收答案：等它跑起来的那一轮再送，别把记录直接改成 running。
         if (worker.status === 'queued')
           continue
+        const ticket = message.ticketId ? await db.ticket.findById(message.ticketId) : undefined
+        if (ticket && !['done', 'completed', 'cancelled'].includes(ticket.status)) {
+          const decision = await authorization.recheck(ticket.id, { dedupe: true })
+          if (!decision.allowed) {
+            await authorization.notifyDenied(ticket.id, decision)
+            await db.inbox.relayAnswer(message.id, `授权复核未通过（${authorizationReasonLabel(decision.reason)}），答案未送达 Worker`, new Date().toISOString())
+            continue
+          }
+        }
         // ended 只是「这一轮跑完了」，会话还在就还能续：把 Worker 重新拉起来把答案送回去。
         // 只有会话已经归档（resolve 不到）才改投项目编排，并说明退回原因。
         if (!(await session.resolve(worker.id))) {

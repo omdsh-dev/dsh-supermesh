@@ -81,6 +81,17 @@ model Inbox {
   /// 为空 = 还在队列；有值 = 看到了但没处理完
   readAt String?
 
+  // ── 跟进归属与释放 ────────────────────────────────────────────────────
+
+  /// 某张票接手这条跟进的时间；只表示当前归属已确认，不等于已处理完。
+  claimedAt String?
+
+  /// 这条投递被释放的时间。上方票结束时未处理的消息会带释放信息归还主编排，
+  /// 不能再靠 status=done 推断「已处理」还是「已释放」。
+  releasedAt String?
+  releaseReason String?
+  releasedTo String?
+
   // ── 以下是 kind = ask 专用 ────────────────────────────────────────────
 
   /// 升过几次级；0 表示一次没升过。面板可以显示「已升级 2 次」
@@ -130,6 +141,8 @@ model Inbox {
   @@index([status, createdAt])
   /// 按顺序投递：取同一票最早的未完成
   @@index([ticketId, seq])
+  @@index([triggerId, ticketId])
+  @@index([ticketId, createdAt])
   /// 扫待重试的投递
   @@index([deliveryState, nextRetryAt])
   /// 按触发和目的查已有回复，不允许跨目的占位

@@ -627,13 +627,9 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     }
     await triggerRouting.recordAdmitted(triggerId, passedReason ?? (isPassiveBatch ? '群聊旁听聚合，进入评估' : mentioned ? '群聊 @ 提及，通过渠道准入' : '私聊消息，通过渠道准入'), now())
 
-    if (!isPassiveBatch) {
-      const tickets = (await Promise.all((await db.ticketThread.listTicketIds(thread.id)).map(ticketId => db.ticket.findById(ticketId))))
-        .filter((ticket): ticket is NonNullable<typeof ticket> => ticket !== undefined)
-      if (await triggerRouting.dispatchToSubscribedTickets(triggerId, thread, tickets, thread.title, body)) {
-        await wakeMailboxes()
-        return
-      }
+    if (!isPassiveBatch && await triggerRouting.dispatchToSubscribedTickets(triggerId, thread, thread.title, body)) {
+      await wakeMailboxes()
+      return
     }
 
     const inboxId = `${triggerId}:inbox:main`

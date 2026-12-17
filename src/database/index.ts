@@ -15,16 +15,20 @@ import { DeliveryAck } from '@/database/models/delivery-ack'
 import { Inbox } from '@/database/models/inbox'
 import { Project } from '@/database/models/project'
 import { Reference } from '@/database/models/reference'
+import { SourceAdmin } from '@/database/models/source-admin'
 import { SourceState } from '@/database/models/source-state'
 import { Supervisor } from '@/database/models/supervisor'
 import { SupervisorTicket } from '@/database/models/supervisor-ticket'
 import { Thread } from '@/database/models/thread'
 import { Ticket } from '@/database/models/ticket'
+import { TicketAuthorization } from '@/database/models/ticket-authorization'
+import { TicketContextThread } from '@/database/models/ticket-context-thread'
 import { TicketLink } from '@/database/models/ticket-link'
 import { TicketThread } from '@/database/models/ticket-thread'
 import { Trigger } from '@/database/models/trigger'
 import { TriggerDisposition } from '@/database/models/trigger-disposition'
 import { TriggerRoute } from '@/database/models/trigger-route'
+import { TriggerThread } from '@/database/models/trigger-thread'
 import { Worker } from '@/database/models/worker'
 import { MigrationProvider } from '@/database/utils/migration'
 
@@ -55,15 +59,19 @@ export const db = Object.assign(connection, {
   project: new Project(connection),
   reference: new Reference(connection),
   sourceState: new SourceState(connection),
+  sourceAdmin: new SourceAdmin(connection),
   supervisor: new Supervisor(connection),
   supervisorTicket: new SupervisorTicket(connection),
   thread: new Thread(connection),
   ticket: new Ticket(connection),
+  ticketContextThread: new TicketContextThread(connection),
+  ticketAuthorization: new TicketAuthorization(connection),
   ticketLink: new TicketLink(connection),
   ticketThread: new TicketThread(connection),
   trigger: new Trigger(connection),
   triggerDisposition: new TriggerDisposition(connection),
   triggerRoute: new TriggerRoute(connection),
+  triggerThread: new TriggerThread(connection),
   worker: new Worker(connection),
 })
 

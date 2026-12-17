@@ -6,7 +6,7 @@ import { channelContext, channelMessages, channelThread, channelTrigger, renderC
 import { defineTool, ToolError } from '@/ai/_shared/tools/define'
 import { formatMailbox } from '@/ai/_shared/tools/mailbox.output'
 import { responseFormat, wantsDetailed } from '@/ai/_shared/tools/output'
-import { formatTicketChange, formatTicketCreated } from '@/ai/_shared/tools/receipts'
+import { formatTicketChange, formatTicketCreated, formatTicketList } from '@/ai/_shared/tools/receipts'
 import { shortJson } from '@/ai/_shared/tools/rows'
 import { ChannelError } from '@/channel/_shared/error'
 import { ShortIds } from '@/utils/short-ids'
@@ -166,6 +166,52 @@ describe('read_mailbox 分组摘要', () => {
     expect(output).toContain('missing=i:deadbeef,i:notfound')
     expect(output).toContain('stalled:transport_unknown')
   })
+
+  it('授权快照、跟进归属与关联上下文在精简邮箱中保留', () => {
+    const refs = new ShortIds()
+    const contextThreadId = 'related-context-thread'
+    const output = formatMailbox(refs, {
+      role: 'manager',
+      pendingCount: 1,
+      projects: [],
+      messages: [{
+        id: 'inbox-followup',
+        kind: 'trigger',
+        origin: 'channel',
+        status: 'pending',
+        message: '请处理',
+        projectId,
+        threadId,
+        triggerId,
+        authorization: { state: 'denied', basis: 'admin_mention', reason: '授权复核未通过' },
+        followup: { relation: 'source', state: 'released', read: true, claimed: true, ownerRole: 'manager', ownerTicketId: 'T-006', owners: [{ ticketId: 'T-006', role: 'manager', read: true, claimed: true }], needsAction: false },
+        contexts: [{ relation: 'correlation', via: 'trigger', thread: { id: contextThreadId, kind: 'pull', title: '关联 PR', projectId } }],
+      }],
+    })
+    expect(output).toContain('denied:admin_mention')
+    expect(output).toContain('state=released')
+    expect(output).toContain('needsAction=false')
+    expect(output).toContain(`correlation@${refs.short('th', contextThreadId)}`)
+    const selected = formatMailbox(refs, {
+      role: 'manager',
+      pendingCount: 1,
+      projects: [],
+      messages: [{
+        id: 'inbox-followup',
+        kind: 'trigger',
+        origin: 'channel',
+        status: 'pending',
+        message: '请处理',
+        projectId,
+        threadId,
+        triggerId,
+        authorization: { state: 'denied', basis: 'admin_mention', reason: '授权复核未通过' },
+        contexts: [{ relation: 'correlation', via: 'trigger', thread: { id: contextThreadId, kind: 'pull', title: '关联 PR', projectId } }],
+      }],
+    }, { selected: true })
+    expect(selected).toContain('authorization=denied · basis=admin_mention · reason=授权复核未通过')
+    expect(selected).toContain(`context=correlation · via=trigger · thread=${refs.short('th', contextThreadId)} · kind=pull · title=关联 PR`)
+  })
 })
 
 describe('read_channel 按内容类型输出', () => {
@@ -296,6 +342,36 @@ describe('read_channel 按内容类型输出', () => {
     expect(output).not.toContain('description')
   })
 
+  it('工单详情保留仅上下文关联与跟进归属，任务列表保留未解决跟进', () => {
+    const refs = new ShortIds()
+    const detail = renderTicketDetail([
+      { id: 'T-006', status: 'idle', projectId: refs.short('p', projectId), prUrl: null, prState: null, ciState: null },
+      { relation: 'source', resource: `thread/${refs.short('th', threadId)}` },
+      { relation: 'context', resource: `thread/${refs.short('th', 'context-thread')}` },
+    ], [], null, [{
+      id: refs.short('i', 'followup-mail'),
+      triggerId: refs.short('tr', triggerId),
+      threadId: refs.short('th', 'context-thread'),
+      message: '补充线索',
+      followup: { relation: 'context', state: 'delivered', read: false, claimed: false, ownerRole: null, ownerTicketId: null, owners: [], needsAction: true },
+    }])
+    expect(detail).toContain(`source=${refs.short('th', threadId)}`)
+    expect(detail).toContain(`context=${refs.short('th', 'context-thread')}`)
+    expect(detail).toContain(`followup ${refs.short('i', 'followup-mail')}`)
+    expect(detail).toContain('state=delivered')
+    expect(detail).toContain('needsAction=true')
+    const list = formatTicketList(refs, [{
+      id: 'T-006',
+      projectId,
+      title: '跨来源任务',
+      status: 'idle',
+      followups: [{ triggerId, threadId, relation: 'source', state: 'delivered', read: false, claimed: true, ownerRole: 'manager', ownerTicketId: 'T-006', owners: [{ ticketId: 'T-006', role: 'manager', read: false, claimed: true }], needsAction: true }],
+    }])
+    expect(list).toContain('followups')
+    expect(list).toContain('state=delivered')
+    expect(list).toContain('needsAction=true')
+  })
+
   it('话题 meta 与线程元信息用键值行并保留续读资源', () => {
     const refs = new ShortIds()
     const rawThread = thread()
@@ -307,6 +383,7 @@ describe('read_channel 按内容类型输出', () => {
   it('触发 meta 保留本轮上下文与目标句柄', () => {
     const refs = new ShortIds()
     const rawThread = thread()
+    const contextThreadId = 'context-related-thread'
     const view = channelTrigger(refs, trigger(), rawThread, {
       round: {
         mode: 'ordered',
@@ -315,12 +392,14 @@ describe('read_channel 按内容类型输出', () => {
         order: [{ id: 'u1', name: 'Lin', self: true }],
         messages: [{ seq: 4, speaker: 'Lin', self: false, text: '先修菜单' }],
       },
+      contexts: [{ relation: 'correlation', createdAt: at, thread: thread({ id: contextThreadId, kind: 'pull', title: '关联 PR' }) }],
     })
     const meta = renderTriggerMeta({ ...view, strength: 'explicit' }, channelThread(refs, rawThread), undefined)
     expect(meta).toContain('[本轮上下文]')
     expect(meta).toContain('本轮起点：seq 3')
     expect(meta).toContain('应答顺序：Lin（你）')
     expect(meta).toContain('1. [seq 4] Lin：先修菜单')
+    expect(meta).toContain(`context=correlation · thread=${refs.short('th', contextThreadId)} · kind=pull · title=关联 PR`)
     expect(renderTargetMeta({ target: 'tgt_group_abc', channelId: 'qq', targetType: 'group', targetId: 'group-1', name: '项目群', unavailable: true }))
       .toBe('target=tgt_group_abc · channel=qq · type=group · id=group-1 · name=项目群 · unavailable=true')
   })

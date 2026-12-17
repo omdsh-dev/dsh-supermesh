@@ -4,8 +4,10 @@ import { responseFormat, toon, wantsDetailed } from '@/ai/_shared/tools/output'
 import { shortenValue, shortJson } from '@/ai/_shared/tools/rows'
 import { db } from '@/database'
 import { isOpenAsk } from '@/database/inbox-roles'
+import { authorization, authorizationDenialMessage } from '@/service/authorization'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
+import { triggerRouting } from '@/service/trigger-routing'
 import { worker as workerService } from '@/service/worker'
 import { PROJECT_CHECKOUT } from '@/utils/branch'
 
@@ -42,9 +44,16 @@ export const create_worker = defineTool({
     if (!isolated && args.branch !== undefined)
       throw new Error('worktree 为 false 时使用项目当前分支，不要指定 branch')
     const refs = await references.load(identity)
+    const current = await db.ticket.findById(args.ticketId)
+    if (current && current.projectId === identity.projectId && !['done', 'completed', 'cancelled'].includes(current.status)) {
+      const decision = await authorization.recheck(current.id)
+      if (!decision.allowed)
+        throw new Error(authorizationDenialMessage(current.id, decision.reason))
+    }
     const worker = await db.worker.queue(args.ticketId, identity.projectId, isolated ? `dsh/${branch}` : PROJECT_CHECKOUT)
     if (worker.status === 'running' && session.isArchived(worker.id))
       await db.worker.requeue(worker.id)
+    await triggerRouting.claimPendingForTicket(args.ticketId)
     await workerService.reconcile()
     // 轮换会换掉 worker 记录：按 createdAt+id 确定性地取最新一条，同毫秒也不会漂。
     const latest = (await db.worker.listByTicket(args.ticketId))
@@ -105,6 +114,9 @@ export const send = defineTool({
     }
     if (worker.status === 'queued')
       throw new Error('Worker 还在排队，派工完成后再发送')
+    const decision = await authorization.recheck(ticket.id)
+    if (!decision.allowed)
+      throw new Error(authorizationDenialMessage(ticket.id, decision.reason))
     // ended 只是「这一轮跑完了」，会话还在就还能续：记录回到 running，续发的一轮才有人收尾。
     // 只有会话已归档（resolve 不到）才是真的发不出去。
     if (!(await session.resolve(worker.id)))
@@ -115,6 +127,7 @@ export const send = defineTool({
     // send 与回合结束并发时，finish 可能刚好把记录写成 ended：再拉一次，
     // 别让续发的消息没有收尾方。
     await db.worker.resume(worker.id, new Date().toISOString())
+    await triggerRouting.claimPendingForTicket(ticket.id)
     return `queued worker=${refs.short('s', worker.id)} · mode=${args.mode}`
   },
 })

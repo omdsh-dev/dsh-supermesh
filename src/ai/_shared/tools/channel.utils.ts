@@ -89,17 +89,37 @@ export function assertRoleCanReadThread(
     throw new Error('Worker 不能读取非本任务的私聊内容')
 }
 
-export async function filterTicketThreadsForRole(
+export async function filterTicketThreadsForRole<T extends { threadId: string }>(
   role: string,
   ownTicketId: string | undefined,
   targetTicketId: string,
-  links: { threadId: string }[],
+  links: readonly T[],
   allowedThreads: ReadonlySet<string>,
-): Promise<{ threadId: string }[]> {
+): Promise<T[]> {
   if (role !== 'worker' || targetTicketId === ownTicketId)
-    return links
+    return [...links]
 
-  const accessible: { threadId: string }[] = []
+  const accessible: T[] = []
+  for (const link of links) {
+    if (allowedThreads.has(link.threadId)) {
+      accessible.push(link)
+      continue
+    }
+    const thread = await db.thread.findById(link.threadId)
+    if (thread && !isPrivateChatThread(thread))
+      accessible.push(link)
+  }
+  return accessible
+}
+
+export async function filterContextThreadsForRole<T extends { threadId: string }>(
+  role: string,
+  links: readonly T[],
+  allowedThreads: ReadonlySet<string>,
+): Promise<T[]> {
+  if (role !== 'worker')
+    return [...links]
+  const accessible: T[] = []
   for (const link of links) {
     if (allowedThreads.has(link.threadId)) {
       accessible.push(link)

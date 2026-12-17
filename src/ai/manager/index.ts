@@ -1,6 +1,7 @@
 import { composePrompt } from '@/ai/_shared/compose-prompt'
 import * as plugins from '@/ai/_shared/plugins'
 import * as channel from '@/ai/_shared/tools/channel'
+import * as contextTools from '@/ai/_shared/tools/context'
 import * as inbox from '@/ai/_shared/tools/inbox'
 import * as routingTools from '@/ai/_shared/tools/routing'
 import * as communicateTools from '@/ai/manager/tools/communicate'
@@ -33,6 +34,8 @@ export const manager = definePreset({
 
     ticketTools.list_ticket,
     ticketTools.link_ticket,
+    contextTools.link_context_thread,
+    contextTools.unlink_context_thread,
     ticketTools.stop_ticket,
     ticketTools.retry_ticket,
 
