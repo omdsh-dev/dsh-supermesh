@@ -1,6 +1,6 @@
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { Room as DsBotRoom } from './driver.types'
-import type { ChatInboundMessage } from '@/channel/chat/types'
+import type { ChatInboundMessage, ChatRoundContext } from '@/channel/chat/types'
 import { createHash } from 'node:crypto'
 import { questionAnswer } from './questions'
 
@@ -22,6 +22,7 @@ function quotedReply(chatId: string, text: string) {
 interface Room extends Pick<DsBotRoom, 'id' | 'name' | 'admin' | 'mode' | 'members'> {
   records: readonly unknown[]
   isCancelled?: (inboxId?: string, rpcId?: string) => boolean
+  roundContext?: (exchangeId?: string) => ChatRoundContext | undefined
 }
 
 type Address = { scope: 'direct', botId: string, workId?: string, roomId?: never } | { scope: 'group', botId: string, roomId: string, workId?: never }
@@ -194,6 +195,21 @@ export function normalizeDsBotInbound(botId: string, turn: ReturnType<typeof dsB
   }
   if (!identities.size && !sequences.size)
     return
+  const deliveryContexts = deliveries.map(({ source }) => {
+    const keys = new Set<string>()
+    const seqs = new Set<number>()
+    if (Array.isArray(source.roomMessageIdentities)) {
+      for (const key of source.roomMessageIdentities) keys.add(String(key))
+    }
+    if (Array.isArray(source.ledgerDispatchSeqs)) {
+      for (const seq of source.ledgerDispatchSeqs) {
+        if (typeof seq === 'number')
+          seqs.add(seq)
+      }
+    }
+    const round = typeof source.exchangeId === 'string' ? room.roundContext?.(source.exchangeId) : undefined
+    return { keys, seqs, round }
+  })
   const chatId = `room:${botId}:${room.id}`
   const superseded = new Set(room.records.flatMap(row => isRecord(row) && row.event === 'supersede' ? [row.targetSeq] : []))
   const admitted = new Set<string>()
@@ -222,6 +238,8 @@ export function normalizeDsBotInbound(botId: string, turn: ReturnType<typeof dsB
     }
     for (const key of keys)
       admitted.add(key)
+    const round = deliveryContexts.find(({ keys: deliveryKeys, seqs: deliverySeqs }) =>
+      deliverySeqs.has(seq) || keys.some(key => deliveryKeys.has(key)))?.round
     messages.push({
       ...actor,
       text,
@@ -233,6 +251,7 @@ export function normalizeDsBotInbound(botId: string, turn: ReturnType<typeof dsB
       chatTitle: room.name,
       messageId: `${chatId}:${keys[0] ?? seq}`,
       createdAt: new Date(time).toISOString(),
+      ...(round ? { round } : {}),
     })
   }
   return messages

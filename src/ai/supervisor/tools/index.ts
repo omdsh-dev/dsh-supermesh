@@ -3,6 +3,7 @@ import { issueRefs, issueWarning } from '@/ai/_shared/tools/issue-refs'
 import { requireMeshProject } from '@/ai/_shared/tools/mesh'
 import { resolveSources, shortJson } from '@/ai/_shared/tools/rows'
 import { db } from '@/database'
+import { isOpenAsk } from '@/database/inbox-roles'
 import { latestTriggerStrength } from '@/service/admission'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
@@ -28,7 +29,7 @@ export const list_ticket = defineTool({
       const ticket = await db.ticket.findById(link.ticketId)
       if (!ticket)
         throw new Error('关联工单不存在')
-      return { ...ticket, attention: (await db.inbox.listByTicket(ticket.id)).some(row => row.kind === 'ask' && row.status === 'pending') }
+      return { ...ticket, attention: (await db.inbox.listByTicket(ticket.id)).some(isOpenAsk) }
     }))
     return shortJson(await references.load(identity), tickets)
   },

@@ -7,12 +7,14 @@ import { defineService } from '@/utils/service'
 export type DeliveryRow = InboxRow & { deliveryAcknowledged: boolean }
 
 export function deliveryAcknowledged(
-  row: Pick<InboxRow, 'deliveryAttempts' | 'status' | 'deliveryError'>,
+  row: Pick<InboxRow, 'deliveryAttempts' | 'status' | 'deliveryState' | 'deliveryError'>,
   ack: DeliveryAcknowledgement | undefined,
 ): boolean {
+  const legacyStalled = ack?.status === 'stalled' && row.status === 'pending' && row.deliveryState === 'failed'
   return ack !== undefined
     && ack.attempts === row.deliveryAttempts
-    && ack.status === row.status
+    && (ack.status === row.status || legacyStalled)
+    && ack.deliveryState === row.deliveryState
     && (ack.error ?? null) === (row.deliveryError ?? null)
 }
 
@@ -49,6 +51,7 @@ export const delivery = defineService({
       await db.deliveryAck.mark(channelId, id, {
         attempts: row.deliveryAttempts,
         status: row.status,
+        deliveryState: row.deliveryState,
         error: row.deliveryError ?? null,
         at: now,
       })

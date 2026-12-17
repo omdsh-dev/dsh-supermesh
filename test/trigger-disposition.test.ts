@@ -19,7 +19,7 @@ let db: typeof import('@/database').db
 let courier: typeof import('@/service/courier').courier
 let ingestor: ReturnType<typeof import('@/channel/github/service/binding').binding.of>['ingestor']
 let recordThread: typeof import('@/channel/_shared/thread').recordThread
-let setting: typeof import('@/service/setting').setting
+let administrator: typeof import('@/service/administrator').administrator
 let triggerRouting: typeof import('@/service/trigger-routing').triggerRouting
 let tempHome: string
 let previousHome: string | undefined
@@ -33,22 +33,22 @@ beforeAll(async () => {
   tempHome = await mkdtemp(join(root, 'trigger-disposition-'))
   previousHome = process.env.DSH_HOME
   process.env.DSH_HOME = tempHome
-  const [{ db: connection }, { courier: courierService }, { github }, { binding }, { recordThread: record }, { setting: settingService }, { triggerRouting: routing }] = await Promise.all([
+  const [{ db: connection }, { courier: courierService }, { github }, { binding }, { recordThread: record }, { administrator: administratorService }, { triggerRouting: routing }] = await Promise.all([
     import('@/database'),
     import('@/service/courier'),
     import('@/channel/github/channel'),
     import('@/channel/github/service/binding'),
     import('@/channel/_shared/thread'),
-    import('@/service/setting'),
+    import('@/service/administrator'),
     import('@/service/trigger-routing'),
   ])
   db = connection
   courier = courierService
   ingestor = binding.of(github).ingestor
   recordThread = record
-  setting = settingService
+  administrator = administratorService
   triggerRouting = routing
-  await setting.save({ administrators: ['admin'] })
+  await administrator.setForChannel('github', ['admin'])
   await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
   await db.insertInto('channel_account').values({ id: 'github:meshbot', channelId: 'github', role: 'bot', name: 'meshbot', avatar: null, status: 'online', createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
 })
@@ -65,6 +65,7 @@ afterAll(async () => {
     }
     for (const projectId of createdProjects)
       await db.deleteFrom('project').where('id', '=', projectId).execute()
+    await administrator.setForChannel('github', [])
     await db.sourceState.remove('github', 'admission:last_drop')
     await db.destroy()
   }
@@ -113,9 +114,9 @@ async function ingest(thread: ThreadRow, row: ReturnType<typeof comment>, kind: 
 
 describe('触发去向关系表迁移', () => {
   it('把旧 routing 与 last_drop 拆入关系表并清理 KV 键', async () => {
-    const names = Object.keys(migrations).sort()
+    const targetMigration = '20261217032410_trigger_disposition_trace'
     const native = new DatabaseSync(':memory:')
-    for (const name of names.slice(0, -1))
+    for (const name of Object.keys(migrations).sort().filter(name => name < targetMigration))
       native.exec(migrations[name]!)
     const threadId = 'github:owner/legacy:1'
     const ticketId = 'T-198'
@@ -139,7 +140,7 @@ describe('触发去向关系表迁移', () => {
     native.prepare('INSERT INTO source_state (channelId, name, value, updatedAt) VALUES (?, ?, ?, ?)').run('github', 'admission:last_drop', drop, dropAt)
     native.prepare('INSERT INTO source_state (channelId, name, value, updatedAt) VALUES (?, ?, ?, ?)').run('qq', 'admission:last_drop', chatDrop, dropAt)
 
-    native.exec(migrations[names.at(-1)!]!)
+    native.exec(migrations[targetMigration]!)
     const connection = new Kysely<DB>({ dialect: new NodeSqliteDialect({ database: native }) })
     try {
       const route = await new TriggerRoute(connection).find(triggerId)

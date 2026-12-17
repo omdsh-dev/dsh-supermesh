@@ -356,6 +356,50 @@ export const migrations: Record<string, string> = {
     UPDATE "ticket" SET "status" = 'queued' WHERE "status" = 'waiting';
   `,
 
+  '20261217032146_authorization_snapshot': `
+    -- CreateTable
+    CREATE TABLE "source_admin" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "channelId" TEXT NOT NULL,
+        "identity" TEXT NOT NULL,
+        "name" TEXT NOT NULL,
+        "enabled" BOOLEAN NOT NULL DEFAULT true,
+        "createdAt" TEXT NOT NULL
+    );
+
+    -- CreateTable
+    CREATE TABLE "ticket_authorization" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "ticketId" TEXT NOT NULL,
+        "channelId" TEXT NOT NULL,
+        "triggerId" TEXT,
+        "threadId" TEXT,
+        "actorName" TEXT,
+        "actorId" TEXT,
+        "basis" TEXT NOT NULL,
+        "scope" TEXT NOT NULL,
+        "policyDigest" TEXT NOT NULL,
+        "createdAt" TEXT NOT NULL,
+        "recheckedAt" TEXT,
+        "recheckResult" TEXT,
+        "recheckReason" TEXT,
+        "revokedAt" TEXT,
+        CONSTRAINT "ticket_authorization_ticketId_fkey" FOREIGN KEY ("ticketId") REFERENCES "ticket" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+    );
+
+    -- CreateIndex
+    CREATE INDEX "source_admin_channelId_enabled_idx" ON "source_admin"("channelId", "enabled");
+
+    -- CreateIndex
+    CREATE UNIQUE INDEX "source_admin_channelId_identity_key" ON "source_admin"("channelId", "identity");
+
+    -- CreateIndex
+    CREATE INDEX "ticket_authorization_ticketId_createdAt_idx" ON "ticket_authorization"("ticketId", "createdAt");
+
+    -- CreateIndex
+    CREATE INDEX "ticket_authorization_triggerId_idx" ON "ticket_authorization"("triggerId");
+  `,
+
   '20261217032410_trigger_disposition_trace': `
     -- CreateTable
     CREATE TABLE "trigger_route" (
@@ -530,5 +574,220 @@ export const migrations: Record<string, string> = {
       );
 
     DELETE FROM "source_state" WHERE "name" LIKE 'routing:%' OR "name" = 'admission:last_drop';
+  `,
+
+  '20261217032626_reply_purpose': `
+    -- AlterTable
+    ALTER TABLE "inbox" ADD COLUMN "dedupeKey" TEXT;
+    ALTER TABLE "inbox" ADD COLUMN "replyPurpose" TEXT;
+
+    -- 历史 ask 行沿用 attention，历史 notice 不根据正文猜目的。
+    UPDATE "inbox" SET "replyPurpose" = 'attention' WHERE "kind" = 'ask';
+
+    -- CreateIndex
+    CREATE INDEX "inbox_triggerId_replyPurpose_status_idx" ON "inbox"("triggerId", "replyPurpose", "status");
+
+    -- 同一触发下 ack / answer / result 各占一个位置，互不阻挡。
+    CREATE UNIQUE INDEX "inbox_reply_ack_trigger_unique" ON "inbox"("triggerId") WHERE "replyPurpose" = 'ack' AND "triggerId" IS NOT NULL;
+    CREATE UNIQUE INDEX "inbox_reply_answer_trigger_unique" ON "inbox"("triggerId") WHERE "replyPurpose" = 'answer' AND "triggerId" IS NOT NULL;
+    CREATE UNIQUE INDEX "inbox_reply_result_trigger_unique" ON "inbox"("triggerId") WHERE "replyPurpose" = 'result' AND "triggerId" IS NOT NULL;
+
+    -- 首次发送与重试共用一个幂等键；attention 的同题防重只约束 pending 行。
+    CREATE UNIQUE INDEX "inbox_reply_dedupe_unique" ON "inbox"("dedupeKey") WHERE "dedupeKey" IS NOT NULL AND "replyPurpose" IN ('ack', 'answer', 'result');
+    CREATE UNIQUE INDEX "inbox_attention_pending_dedupe_unique" ON "inbox"("dedupeKey") WHERE "dedupeKey" IS NOT NULL AND "replyPurpose" = 'attention' AND "status" = 'pending';
+  `,
+
+  '20261217060000_send_channel_notice': `
+    -- AlterTable
+    ALTER TABLE "inbox" ADD COLUMN "channelId" TEXT;
+    ALTER TABLE "inbox" ADD COLUMN "targetType" TEXT;
+    ALTER TABLE "inbox" ADD COLUMN "targetId" TEXT;
+
+    -- CreateIndex
+    CREATE INDEX "inbox_replyPurpose_status_channelId_idx" ON "inbox"("replyPurpose", "status", "channelId");
+
+    -- 同一目标、目的与正文或调用方幂等键只允许一条单向通知
+    CREATE UNIQUE INDEX "inbox_reply_notice_dedupe_unique" ON "inbox"("dedupeKey") WHERE "dedupeKey" IS NOT NULL AND "replyPurpose" = 'notice';
+  `,
+
+  '20261217070000_ask_user_only_attention': `
+    -- 提问只由 ask_user 创建；历史 replyPurpose=attention 行保留按兼容读取，不清理真实数据。
+    DROP INDEX IF EXISTS "inbox_attention_pending_dedupe_unique";
+
+    -- 新 ask 行不再写 replyPurpose=attention，按 pending ask 的幂等键约束同题防重。
+    CREATE UNIQUE INDEX "inbox_ask_pending_dedupe_unique" ON "inbox"("dedupeKey") WHERE "dedupeKey" IS NOT NULL AND "kind" = 'ask' AND "status" = 'pending';
+  `,
+
+  '20261217080000_inbox_delivery_state': `
+    PRAGMA defer_foreign_keys=ON;
+    PRAGMA foreign_keys=OFF;
+    CREATE TABLE "new_inbox" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "seq" BIGINT NOT NULL,
+        "type" TEXT NOT NULL,
+        "projectId" TEXT,
+        "supervisorId" TEXT,
+        "origin" TEXT NOT NULL,
+        "status" TEXT NOT NULL DEFAULT 'pending',
+        "deliveryState" TEXT NOT NULL DEFAULT 'none',
+        "kind" TEXT NOT NULL,
+        "replyPurpose" TEXT,
+        "dedupeKey" TEXT,
+        "channelId" TEXT,
+        "targetType" TEXT,
+        "targetId" TEXT,
+        "title" TEXT,
+        "message" TEXT NOT NULL,
+        "createdAt" TEXT NOT NULL,
+        "doneAt" TEXT,
+        "closedAt" TEXT,
+        "closedReason" TEXT,
+        "deliveryAttempts" INTEGER NOT NULL DEFAULT 0,
+        "deliveryError" TEXT,
+        "nextRetryAt" TEXT,
+        "deliveredAt" TEXT,
+        "readAt" TEXT,
+        "escalations" INTEGER NOT NULL DEFAULT 0,
+        "lastEscalatedAt" TEXT,
+        "answer" TEXT,
+        "answeredBy" TEXT,
+        "answeredAt" TEXT,
+        "answerRelayedAt" TEXT,
+        "triggerId" TEXT,
+        "threadId" TEXT,
+        "ticketId" TEXT,
+        "workerId" TEXT,
+        CONSTRAINT "inbox_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "project" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+        CONSTRAINT "inbox_supervisorId_fkey" FOREIGN KEY ("supervisorId") REFERENCES "supervisor" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+        CONSTRAINT "inbox_triggerId_fkey" FOREIGN KEY ("triggerId") REFERENCES "trigger" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
+        CONSTRAINT "inbox_threadId_fkey" FOREIGN KEY ("threadId") REFERENCES "thread" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
+        CONSTRAINT "inbox_ticketId_fkey" FOREIGN KEY ("ticketId") REFERENCES "ticket" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+        CONSTRAINT "inbox_workerId_fkey" FOREIGN KEY ("workerId") REFERENCES "worker" ("id") ON DELETE SET NULL ON UPDATE CASCADE
+    );
+    INSERT INTO "new_inbox" ("answer", "answerRelayedAt", "answeredAt", "answeredBy", "channelId", "createdAt", "dedupeKey", "deliveryAttempts", "deliveryError", "doneAt", "escalations", "id", "kind", "lastEscalatedAt", "message", "nextRetryAt", "origin", "projectId", "readAt", "replyPurpose", "seq", "status", "supervisorId", "targetId", "targetType", "threadId", "ticketId", "title", "triggerId", "type", "workerId") SELECT "answer", "answerRelayedAt", "answeredAt", "answeredBy", "channelId", "createdAt", "dedupeKey", "deliveryAttempts", "deliveryError", "doneAt", "escalations", "id", "kind", "lastEscalatedAt", "message", "nextRetryAt", "origin", "projectId", "readAt", "replyPurpose", "seq", "status", "supervisorId", "targetId", "targetType", "threadId", "ticketId", "title", "triggerId", "type", "workerId" FROM "inbox";
+
+    UPDATE "new_inbox" SET
+        "status" = CASE WHEN "doneAt" IS NOT NULL OR "answer" IS NOT NULL THEN 'done' ELSE 'pending' END,
+        "deliveryState" = 'failed'
+    WHERE "status" = 'stalled';
+
+    UPDATE "new_inbox" SET "deliveryState" = CASE
+        WHEN "deliveryError" = 'publishing' THEN 'sending'
+        WHEN "deliveryError" IS NOT NULL OR "deliveryAttempts" > 0 THEN 'failed'
+        ELSE 'queued'
+    END
+    WHERE "status" = 'pending';
+
+    DROP TABLE "inbox";
+    ALTER TABLE "new_inbox" RENAME TO "inbox";
+    CREATE INDEX "inbox_type_projectId_status_idx" ON "inbox"("type", "projectId", "status");
+    CREATE INDEX "inbox_type_status_createdAt_idx" ON "inbox"("type", "status", "createdAt");
+    CREATE INDEX "inbox_status_createdAt_idx" ON "inbox"("status", "createdAt");
+    CREATE INDEX "inbox_ticketId_seq_idx" ON "inbox"("ticketId", "seq");
+    CREATE INDEX "inbox_deliveryState_nextRetryAt_idx" ON "inbox"("deliveryState", "nextRetryAt");
+    CREATE INDEX "inbox_triggerId_replyPurpose_status_idx" ON "inbox"("triggerId", "replyPurpose", "status");
+    CREATE INDEX "inbox_replyPurpose_status_channelId_idx" ON "inbox"("replyPurpose", "status", "channelId");
+    CREATE UNIQUE INDEX "inbox_reply_ack_trigger_unique" ON "inbox"("triggerId") WHERE "replyPurpose" = 'ack' AND "triggerId" IS NOT NULL;
+    CREATE UNIQUE INDEX "inbox_reply_answer_trigger_unique" ON "inbox"("triggerId") WHERE "replyPurpose" = 'answer' AND "triggerId" IS NOT NULL;
+    CREATE UNIQUE INDEX "inbox_reply_result_trigger_unique" ON "inbox"("triggerId") WHERE "replyPurpose" = 'result' AND "triggerId" IS NOT NULL;
+    CREATE UNIQUE INDEX "inbox_reply_dedupe_unique" ON "inbox"("dedupeKey") WHERE "dedupeKey" IS NOT NULL AND "replyPurpose" IN ('ack', 'answer', 'result');
+    CREATE UNIQUE INDEX "inbox_reply_notice_dedupe_unique" ON "inbox"("dedupeKey") WHERE "dedupeKey" IS NOT NULL AND "replyPurpose" = 'notice';
+    CREATE UNIQUE INDEX "inbox_ask_pending_dedupe_unique" ON "inbox"("dedupeKey") WHERE "dedupeKey" IS NOT NULL AND "kind" = 'ask' AND "status" = 'pending';
+    PRAGMA foreign_keys=ON;
+    PRAGMA defer_foreign_keys=OFF;
+  `,
+
+  '20261217090000_followup_ownership_release': `
+    -- 任务与话题的订阅关系：source 是触发来源，followed 是显式跟进订阅，context 只投递上下文。
+    ALTER TABLE "ticket_thread" ADD COLUMN "relation" TEXT NOT NULL DEFAULT 'followed';
+    UPDATE "ticket_thread" SET "relation" = 'source'
+    WHERE NOT EXISTS (
+      SELECT 1 FROM "ticket_thread" AS "prior"
+      WHERE "prior"."ticketId" = "ticket_thread"."ticketId"
+        AND ("prior"."createdAt" < "ticket_thread"."createdAt"
+          OR ("prior"."createdAt" = "ticket_thread"."createdAt" AND "prior"."threadId" < "ticket_thread"."threadId"))
+    );
+
+    -- 扇出事实保留投递时的订阅关系快照。
+    ALTER TABLE "trigger_fanout" ADD COLUMN "relation" TEXT NOT NULL DEFAULT 'followed';
+
+    -- 兼容尚未经过 20261217032410 的路由快照（已迁移的数据库为空操作）。
+    INSERT OR IGNORE INTO "trigger_route" ("triggerId", "requeuedAt", "createdAt")
+    SELECT substr("name", 9),
+           CASE WHEN json_extract("value", '$.requeued') IN (1, 'true') THEN COALESCE(CAST(json_extract("value", '$.at') AS TEXT), "updatedAt") ELSE NULL END,
+           COALESCE(CAST(json_extract("value", '$.at') AS TEXT), "updatedAt")
+    FROM "source_state"
+    WHERE "name" LIKE 'routing:%'
+      AND json_valid("value")
+      AND EXISTS (SELECT 1 FROM "trigger" WHERE "trigger"."id" = substr("source_state"."name", 9));
+
+    INSERT OR IGNORE INTO "trigger_fanout" ("triggerId", "ticketId", "role", "relation", "createdAt")
+    SELECT substr(ss."name", 9),
+           CAST(f."value" AS TEXT),
+           'follow',
+           'followed',
+           COALESCE(CAST(json_extract(ss."value", '$.at') AS TEXT), ss."updatedAt")
+    FROM "source_state" ss, json_each(ss."value", '$.fanout') f
+    WHERE ss."name" LIKE 'routing:%'
+      AND json_valid(ss."value")
+      AND EXISTS (SELECT 1 FROM "trigger" t WHERE t."id" = substr(ss."name", 9))
+      AND EXISTS (SELECT 1 FROM "ticket" tk WHERE tk."id" = CAST(f."value" AS TEXT));
+
+    INSERT OR IGNORE INTO "trigger_handback" ("triggerId", "ticketId", "reason", "at")
+    SELECT substr(ss."name", 9),
+           CAST(json_extract(h."value", '$.ticketId') AS TEXT),
+           COALESCE(CAST(json_extract(h."value", '$.reason') AS TEXT), ''),
+           COALESCE(CAST(json_extract(h."value", '$.at') AS TEXT), ss."updatedAt")
+    FROM "source_state" ss, json_each(ss."value", '$.handbacks') h
+    WHERE ss."name" LIKE 'routing:%'
+      AND json_valid(ss."value")
+      AND EXISTS (SELECT 1 FROM "trigger" t WHERE t."id" = substr(ss."name", 9))
+      AND EXISTS (SELECT 1 FROM "ticket" tk WHERE tk."id" = CAST(json_extract(h."value", '$.ticketId') AS TEXT));
+
+    DELETE FROM "source_state" WHERE "name" LIKE 'routing:%';
+
+    UPDATE "trigger_fanout" SET "relation" = COALESCE((
+      SELECT "ticket_thread"."relation" FROM "ticket_thread"
+      JOIN "trigger" ON "trigger"."id" = "trigger_fanout"."triggerId"
+      WHERE "ticket_thread"."ticketId" = "trigger_fanout"."ticketId"
+        AND "ticket_thread"."threadId" = "trigger"."threadId"
+    ), 'followed');
+
+    -- 跟进归属与释放记录。
+    ALTER TABLE "inbox" ADD COLUMN "claimedAt" TEXT;
+    ALTER TABLE "inbox" ADD COLUMN "releasedAt" TEXT;
+    ALTER TABLE "inbox" ADD COLUMN "releaseReason" TEXT;
+    ALTER TABLE "inbox" ADD COLUMN "releasedTo" TEXT;
+
+    CREATE INDEX "trigger_fanout_ticketId_createdAt_idx" ON "trigger_fanout"("ticketId", "createdAt");
+    CREATE INDEX "trigger_handback_ticketId_at_idx" ON "trigger_handback"("ticketId", "at");
+    CREATE INDEX "inbox_triggerId_ticketId_idx" ON "inbox"("triggerId", "ticketId");
+    CREATE INDEX "inbox_ticketId_createdAt_idx" ON "inbox"("ticketId", "createdAt");
+
+    -- 更早版本直接投给票的触发邮件没有路由行，按票订阅关系补出扇出事实。
+    INSERT OR IGNORE INTO "trigger_route" ("triggerId", "requeuedAt", "createdAt")
+    SELECT "inbox"."triggerId", NULL, MIN("inbox"."createdAt")
+    FROM "inbox"
+    WHERE "inbox"."kind" = 'trigger'
+      AND "inbox"."ticketId" IS NOT NULL
+      AND "inbox"."triggerId" IS NOT NULL
+      AND EXISTS (SELECT 1 FROM "trigger" WHERE "trigger"."id" = "inbox"."triggerId")
+    GROUP BY "inbox"."triggerId";
+
+    INSERT OR IGNORE INTO "trigger_fanout" ("triggerId", "ticketId", "role", "relation", "createdAt")
+    SELECT "inbox"."triggerId",
+           "inbox"."ticketId",
+           'follow',
+           COALESCE("ticket_thread"."relation", 'followed'),
+           MIN("inbox"."createdAt")
+    FROM "inbox"
+    JOIN "trigger" ON "trigger"."id" = "inbox"."triggerId"
+    JOIN "ticket" ON "ticket"."id" = "inbox"."ticketId"
+    LEFT JOIN "ticket_thread" ON "ticket_thread"."ticketId" = "inbox"."ticketId"
+      AND "ticket_thread"."threadId" = "trigger"."threadId"
+    WHERE "inbox"."kind" = 'trigger'
+      AND "inbox"."ticketId" IS NOT NULL
+      AND "inbox"."triggerId" IS NOT NULL
+    GROUP BY "inbox"."triggerId", "inbox"."ticketId";
   `,
 }

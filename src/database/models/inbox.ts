@@ -1,6 +1,6 @@
 import type { Kysely } from 'kysely'
 import type { InboxAnsweredBy, InboxOrigin, InboxRow, InboxTarget } from '@/database/inbox-roles'
-import type { DB } from '@/database/types'
+import type { DB, InboxReplyPurpose } from '@/database/types'
 import { randomUUID } from 'node:crypto'
 import { Model } from 'kysely-model'
 import { inboxRow, storedRole } from '@/database/inbox-roles'
@@ -29,6 +29,7 @@ export class Inbox extends Model<DB, 'inbox'> {
       .selectAll()
       .where('type', '=', storedRole[type])
       .where('status', '=', 'pending')
+      .where(eb => eb.or([eb('deliveryState', '!=', 'failed'), eb('nextRetryAt', 'is not', null)]))
     const scoped = projectId === undefined ? query : query.where('projectId', '=', projectId)
     return (await scoped.orderBy('seq').execute()).map(inboxRow)
   }
@@ -39,6 +40,7 @@ export class Inbox extends Model<DB, 'inbox'> {
       .select(this.db.fn.countAll<number>().as('count'))
       .where('type', '=', storedRole[type])
       .where('status', '=', 'pending')
+      .where(eb => eb.or([eb('deliveryState', '!=', 'failed'), eb('nextRetryAt', 'is not', null)]))
     const scoped = projectId === undefined ? query : query.where('projectId', '=', projectId)
     const row = await scoped.executeTakeFirst()
     return Number(row?.count ?? 0)
@@ -51,6 +53,7 @@ export class Inbox extends Model<DB, 'inbox'> {
       .where('type', '=', 'user')
       .where('kind', '=', 'ask')
       .where('status', '=', 'pending')
+      .where(eb => eb.or([eb('deliveryState', '!=', 'failed'), eb('nextRetryAt', 'is not', null)]))
       .orderBy('createdAt')
       .execute()
     return rows.map(inboxRow)
@@ -85,16 +88,34 @@ export class Inbox extends Model<DB, 'inbox'> {
   async recordDeliveryFailure(id: string, deliveryError: string, nextRetryAt: string): Promise<void> {
     await this.db
       .updateTable('inbox')
-      .set(eb => ({ deliveryAttempts: eb('deliveryAttempts', '+', 1), deliveryError, nextRetryAt }))
+      .set(eb => ({ deliveryState: 'failed', deliveredAt: null, deliveryAttempts: eb('deliveryAttempts', '+', 1), deliveryError, nextRetryAt }))
       .where('id', '=', id)
       .execute()
     await new DeliveryAck(this.db).clear(id)
   }
 
-  async resetDelivery(id: string): Promise<void> {
+  async recordAttemptFailure(id: string, deliveryError: string, nextRetryAt: string): Promise<void> {
     await this.db
       .updateTable('inbox')
-      .set({ deliveryAttempts: 0, deliveryError: null, nextRetryAt: null })
+      .set({ deliveryState: 'failed', deliveredAt: null, deliveryError, nextRetryAt })
+      .where('id', '=', id)
+      .execute()
+    await new DeliveryAck(this.db).clear(id)
+  }
+
+  async markSending(id: string): Promise<void> {
+    await this.db
+      .updateTable('inbox')
+      .set(eb => ({ deliveryState: 'sending', deliveredAt: null, deliveryAttempts: eb('deliveryAttempts', '+', 1), deliveryError: null, nextRetryAt: null }))
+      .where('id', '=', id)
+      .execute()
+    await new DeliveryAck(this.db).clear(id)
+  }
+
+  async resetDelivery(id: string, deliveredAt = new Date().toISOString()): Promise<void> {
+    await this.db
+      .updateTable('inbox')
+      .set({ deliveryState: 'sent', deliveredAt, deliveryAttempts: 0, deliveryError: null, nextRetryAt: null })
       .where('id', '=', id)
       .execute()
     await new DeliveryAck(this.db).clear(id)
@@ -103,7 +124,7 @@ export class Inbox extends Model<DB, 'inbox'> {
   async markStalled(id: string, deliveryError: string): Promise<void> {
     await this.db
       .updateTable('inbox')
-      .set({ status: 'stalled', deliveryError, nextRetryAt: null })
+      .set({ deliveryState: 'failed', deliveredAt: null, deliveryError, nextRetryAt: null })
       .where('id', '=', id)
       .execute()
     await new DeliveryAck(this.db).clear(id)
@@ -112,9 +133,10 @@ export class Inbox extends Model<DB, 'inbox'> {
   async finishAnswer(id: string, doneAt: string): Promise<void> {
     await this.db
       .updateTable('inbox')
-      .set({ status: 'done', doneAt, answerRelayedAt: doneAt, deliveryAttempts: 0, deliveryError: null, nextRetryAt: null })
+      .set({ status: 'done', doneAt, answerRelayedAt: doneAt, deliveryState: 'sent', deliveredAt: doneAt, deliveryAttempts: 0, deliveryError: null, nextRetryAt: null })
       .where('id', '=', id)
       .execute()
+    await new DeliveryAck(this.db).clear(id)
   }
 
   async settleAnswer(id: string, doneAt: string): Promise<void> {
@@ -130,6 +152,7 @@ export class Inbox extends Model<DB, 'inbox'> {
       .selectFrom('inbox')
       .selectAll()
       .where('status', '=', 'pending')
+      .where('deliveryState', '=', 'failed')
       .where('nextRetryAt', 'is not', null)
       .where('nextRetryAt', '<=', now)
       .orderBy('nextRetryAt')
@@ -161,27 +184,6 @@ export class Inbox extends Model<DB, 'inbox'> {
   async listRecent(limit = 100): Promise<InboxRow[]> {
     const rows = await this.db.selectFrom('inbox').selectAll().orderBy('createdAt', 'desc').orderBy('id').limit(Math.max(1, Math.min(1000, limit))).execute()
     return rows.map(inboxRow)
-  }
-
-  /**
-   * 这条触发上是否已经有别的角色说过话。
-   *
-   * 提问不算占位：escalate 出去的提问还在等人回答，后面必然要跟一条结果，两者语义不同，都该出现。
-   * 只有仍可能送达或已经送达的结论才占住这次事件；投递失败转 stalled 的行从未发出，
-   * 继续占位会让另一个角色再也补不上这条结果。
-   */
-  async repliedByOther(threadId: string, triggerId: string, role: InboxOrigin): Promise<boolean> {
-    const row = await this.db
-      .selectFrom('inbox')
-      .select('id')
-      .where('threadId', '=', threadId)
-      .where('triggerId', '=', triggerId)
-      .where('type', '=', 'user')
-      .where('kind', '=', 'notice')
-      .where('status', '!=', 'stalled')
-      .where('origin', '!=', storedRole[role])
-      .executeTakeFirst()
-    return row !== undefined
   }
 
   async isRoutedToManager(projectId: string, triggerId: string): Promise<boolean> {
@@ -219,14 +221,22 @@ export class Inbox extends Model<DB, 'inbox'> {
         id,
         seq: await model.nextSeq(),
         status: 'pending',
+        deliveryState: 'queued',
         createdAt: new Date().toISOString(),
         projectId: null,
         supervisorId: null,
         title: null,
         doneAt: null,
+        closedAt: null,
+        closedReason: null,
         deliveryError: null,
         nextRetryAt: null,
+        deliveredAt: null,
         readAt: null,
+        claimedAt: null,
+        releasedAt: null,
+        releaseReason: null,
+        releasedTo: null,
         lastEscalatedAt: null,
         answer: null,
         answeredAt: null,
@@ -237,6 +247,8 @@ export class Inbox extends Model<DB, 'inbox'> {
         ...value,
         type: storedRole[value.type],
         origin: storedRole[value.origin],
+        replyPurpose: value.replyPurpose && value.replyPurpose !== 'attention' ? value.replyPurpose : null,
+        dedupeKey: value.dedupeKey ?? null,
         answeredBy: value.answeredBy ? storedRole[value.answeredBy] : null,
       })
       return (await model.findById(id))!
@@ -244,9 +256,80 @@ export class Inbox extends Model<DB, 'inbox'> {
     return this.db.isTransaction ? insert(this.db) : this.db.transaction().execute(insert)
   }
 
+  async enqueueReply(value: NewMessage & Pick<InboxRow, 'kind'> & { triggerId: string, replyPurpose: InboxReplyPurpose }): Promise<InboxRow> {
+    const findExisting = async (trx: Kysely<DB>): Promise<InboxRow | undefined> => {
+      const row = await trx
+        .selectFrom('inbox')
+        .selectAll()
+        .where('triggerId', '=', value.triggerId)
+        .where('replyPurpose', '=', value.replyPurpose)
+        .executeTakeFirst()
+      return row && inboxRow(row)
+    }
+    const insert = async (trx: Kysely<DB>): Promise<InboxRow> => {
+      const existing = await findExisting(trx)
+      if (existing)
+        return existing
+      return new Inbox(trx).enqueue(value)
+    }
+    try {
+      return await (this.db.isTransaction ? insert(this.db) : this.db.transaction().execute(insert))
+    }
+    catch (error) {
+      const existing = await findExisting(this.db)
+      if (existing)
+        return existing
+      throw error
+    }
+  }
+
+  async enqueueNotice(value: NewMessage & Pick<InboxRow, 'kind'> & {
+    replyPurpose: 'notice'
+    dedupeKey: string
+    channelId: string
+    targetType: 'bot' | 'group'
+    targetId: string
+  }): Promise<InboxRow> {
+    const findExisting = async (trx: Kysely<DB>): Promise<InboxRow | undefined> => {
+      const row = await trx
+        .selectFrom('inbox')
+        .selectAll()
+        .where('dedupeKey', '=', value.dedupeKey)
+        .where('replyPurpose', '=', 'notice')
+        .executeTakeFirst()
+      return row && inboxRow(row)
+    }
+    const insert = async (trx: Kysely<DB>): Promise<InboxRow> => {
+      const existing = await findExisting(trx)
+      if (existing)
+        return existing
+      return new Inbox(trx).enqueue(value)
+    }
+    try {
+      return await (this.db.isTransaction ? insert(this.db) : this.db.transaction().execute(insert))
+    }
+    catch (error) {
+      const existing = await findExisting(this.db)
+      if (existing)
+        return existing
+      throw error
+    }
+  }
+
   async listByTicket(ticketId: string): Promise<InboxRow[]> {
     const rows = await this.db.selectFrom('inbox').selectAll().where('ticketId', '=', ticketId).orderBy('createdAt').orderBy('seq').execute()
     return rows.map(inboxRow)
+  }
+
+  async listTriggerTicketIds(triggerId: string): Promise<string[]> {
+    const rows = await this.db
+      .selectFrom('inbox')
+      .select('ticketId')
+      .distinct()
+      .where('triggerId', '=', triggerId)
+      .where('ticketId', 'is not', null)
+      .execute()
+    return rows.flatMap(row => row.ticketId ? [row.ticketId] : [])
   }
 
   async rewriteTicketNotice(id: string, value: { origin: InboxOrigin, projectId: string, supervisorId: string | null, ticketId: string, title: string | null, message: string }): Promise<InboxRow | undefined> {
@@ -264,9 +347,13 @@ export class Inbox extends Model<DB, 'inbox'> {
         status: 'pending',
         doneAt: null,
         readAt: null,
+        deliveryState: 'queued',
+        deliveredAt: null,
         deliveryAttempts: 0,
         deliveryError: null,
         nextRetryAt: null,
+        closedAt: null,
+        closedReason: null,
       })
       .where('id', '=', id)
       .execute()
@@ -274,24 +361,26 @@ export class Inbox extends Model<DB, 'inbox'> {
     return this.findById(id)
   }
 
-  async reopenTrigger(triggerId: string, ticketId: string, message: string, title: string | null): Promise<InboxRow | undefined> {
-    const work = async (trx: Kysely<DB>): Promise<InboxRow | undefined> => {
-      const rows = await trx.selectFrom('inbox').selectAll().where('triggerId', '=', triggerId).where('ticketId', '=', ticketId).where('kind', '=', 'trigger').where('type', '=', storedRole.manager).orderBy('seq').execute()
-      const target = rows.at(-1)
+  async reopenTrigger(triggerId: string, ticketId: string, message: string, title: string | null, projectId?: string | null, preferredId?: string): Promise<InboxRow | undefined> {
+    const run = async (trx: Kysely<DB>): Promise<InboxRow | undefined> => {
+      const rows = await trx.selectFrom('inbox').selectAll().where('triggerId', '=', triggerId).where('ticketId', '=', ticketId).where('kind', 'in', ['trigger', 'notice']).orderBy('seq').execute()
+      const target = (preferredId ? rows.find(row => row.id === preferredId) : undefined)
+        ?? rows.findLast(row => row.kind === 'trigger')
+        ?? rows.findLast(row => row.id.startsWith(`${triggerId}:inbox:`))
       if (!target)
         return undefined
-      await trx.updateTable('inbox').set({ status: 'pending', doneAt: null, readAt: null, deliveryError: null, nextRetryAt: null, message, title }).where('id', '=', target.id).execute()
+      await trx.updateTable('inbox').set({ type: storedRole.manager, ...(projectId !== undefined ? { projectId } : {}), kind: 'trigger', status: 'pending', doneAt: null, readAt: null, claimedAt: null, releasedAt: null, releaseReason: null, releasedTo: null, deliveryState: 'queued', deliveredAt: null, deliveryError: null, nextRetryAt: null, deliveryAttempts: 0, closedAt: null, closedReason: null, message, title }).where('id', '=', target.id).execute()
       return new Inbox(trx).findById(target.id)
     }
-    return this.db.isTransaction ? work(this.db) : this.db.transaction().execute(work)
+    return this.db.isTransaction ? run(this.db) : this.db.transaction().execute(run)
   }
 
   async listScoped(scope: InboxScope): Promise<InboxRow[]> {
     if (!['orchestrator', 'manager', 'supervisor'].includes(scope.type))
       throw new Error('invalid_inbox_recipient')
-    const base = () => this.db.selectFrom('inbox').selectAll().where('status', 'in', ['pending', 'stalled'])
+    const base = () => this.db.selectFrom('inbox').selectAll().where('status', '=', 'pending')
     const incoming = base().where('type', '=', storedRole[scope.type])
-    const undelivered = base().where('type', '=', 'user').where('kind', '=', 'notice').where('status', '=', 'stalled')
+    const undelivered = base().where('type', '=', 'user').where('kind', '=', 'notice').where('deliveryState', '=', 'failed').where('nextRetryAt', 'is', null)
     const [own, failed] = await Promise.all([
       scope.type === 'manager'
         ? incoming.where('projectId', '=', scope.projectId).execute()
@@ -307,13 +396,13 @@ export class Inbox extends Model<DB, 'inbox'> {
     return [...own, ...failed].map(inboxRow).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.seq - b.seq)
   }
 
-  owns(row: Pick<InboxRow, 'type' | 'kind' | 'status' | 'projectId' | 'supervisorId'>, scope: InboxScope): boolean {
+  owns(row: Pick<InboxRow, 'type' | 'kind' | 'status' | 'deliveryState' | 'nextRetryAt' | 'projectId' | 'supervisorId'>, scope: InboxScope): boolean {
     if (!['orchestrator', 'manager', 'supervisor'].includes(scope.type))
       return false
     const scoped = scope.type === 'manager' ? row.projectId === scope.projectId : scope.type === 'supervisor' ? row.supervisorId === scope.supervisorId : true
     if (row.type === scope.type)
       return scoped
-    return row.type === 'user' && row.kind === 'notice' && row.status === 'stalled' && scoped && (scope.type !== 'orchestrator' || (row.projectId === null && row.supervisorId === null))
+    return row.type === 'user' && row.kind === 'notice' && row.status === 'pending' && row.deliveryState === 'failed' && row.nextRetryAt === null && scoped && (scope.type !== 'orchestrator' || (row.projectId === null && row.supervisorId === null))
   }
 
   async completeScoped(ids: string[], scope: InboxScope, now: string): Promise<number> {
@@ -326,7 +415,7 @@ export class Inbox extends Model<DB, 'inbox'> {
         throw new Error('收件箱不存在或不属于当前身份')
       if (rows.some(row => row.kind === 'ask' && !row.answer))
         throw new Error('answer_required')
-      const result = await trx.updateTable('inbox').set({ status: 'done', doneAt: now }).where('id', 'in', ids).where('status', 'in', ['pending', 'stalled']).executeTakeFirst()
+      const result = await trx.updateTable('inbox').set({ status: 'done', doneAt: now }).where('id', 'in', ids).where('status', '=', 'pending').executeTakeFirst()
       return Number(result.numUpdatedRows)
     })
   }
@@ -335,7 +424,7 @@ export class Inbox extends Model<DB, 'inbox'> {
     return this.db.transaction().execute(async (trx) => {
       const model = new Inbox(trx)
       const row = await model.findById(id)
-      if (!row || !model.owns(row, scope) || row.kind !== 'ask' || row.status === 'done')
+      if (!row || !model.owns(row, scope) || row.kind !== 'ask' || row.status !== 'pending')
         throw new Error('只能回答指向当前身份的 pending ask')
       await model.answer(id, text, scope.type, now)
       return row
@@ -346,20 +435,20 @@ export class Inbox extends Model<DB, 'inbox'> {
     return this.db.transaction().execute(async (trx) => {
       const model = new Inbox(trx)
       const row = await model.findById(id)
-      if (!row || !model.owns(row, scope) || row.kind !== 'ask' || row.status === 'done')
+      if (!row || !model.owns(row, scope) || row.kind !== 'ask' || row.status !== 'pending')
         throw new Error('只能升级指向当前身份的 pending ask')
       if (scope.type === 'orchestrator')
         throw new Error('主编排应通过 ask_user 询问人，不能自动升级')
       const supervisor = scope.type === 'manager' && row.ticketId
         ? await trx.selectFrom('supervisor_ticket').innerJoin('supervisor', 'supervisor.id', 'supervisor_ticket.supervisorId').select('supervisor.id').where('ticketId', '=', row.ticketId).where('supervisor.status', '=', 'active').orderBy('supervisor.createdAt').executeTakeFirst()
         : undefined
-      await trx.updateTable('inbox').set(eb => ({ type: supervisor ? 'supervisor' : storedRole.orchestrator, supervisorId: supervisor?.id ?? (row.origin === 'supervisor' ? row.supervisorId : null), escalations: eb('escalations', '+', 1), lastEscalatedAt: now, readAt: null })).where('id', '=', id).execute()
+      await trx.updateTable('inbox').set(eb => ({ type: supervisor ? 'supervisor' : storedRole.orchestrator, supervisorId: supervisor?.id ?? (row.origin === 'supervisor' ? row.supervisorId : null), escalations: eb('escalations', '+', 1), lastEscalatedAt: now, readAt: null, deliveryState: 'queued', deliveryAttempts: 0, deliveredAt: null, deliveryError: null, nextRetryAt: null })).where('id', '=', id).execute()
       return (await model.findById(id))!
     })
   }
 
   async answerByUser(id: string, answer: string, answeredAt: string): Promise<InboxRow | undefined> {
-    const row = await this.db.updateTable('inbox').set({ answer, answeredBy: 'user', answeredAt, status: 'done', doneAt: answeredAt }).where('id', '=', id).where('type', '=', 'user').where('kind', '=', 'ask').where('status', '=', 'pending').returningAll().executeTakeFirst()
+    const row = await this.db.updateTable('inbox').set({ answer, answeredBy: 'user', answeredAt, status: 'done', doneAt: answeredAt }).where('id', '=', id).where('type', '=', 'user').where('kind', '=', 'ask').where('status', '=', 'pending').where(eb => eb.or([eb('deliveryState', '!=', 'failed'), eb('nextRetryAt', 'is not', null)])).returningAll().executeTakeFirst()
     return row && inboxRow(row)
   }
 
@@ -378,7 +467,7 @@ export class Inbox extends Model<DB, 'inbox'> {
    * 按 answer 扫会把历史上所有答过的 ask 每一轮都捞出来重投一遍。
    */
   async listAnswered(): Promise<InboxRow[]> {
-    const rows = await this.db.selectFrom('inbox').selectAll().where('kind', '=', 'ask').where('answer', 'is not', null).where('answerRelayedAt', 'is', null).where('status', 'in', ['done', 'stalled']).orderBy('seq').execute()
+    const rows = await this.db.selectFrom('inbox').selectAll().where('kind', '=', 'ask').where('answer', 'is not', null).where('answerRelayedAt', 'is', null).where('status', '=', 'done').orderBy('seq').execute()
     return rows.map(inboxRow)
   }
 
@@ -403,23 +492,41 @@ export class Inbox extends Model<DB, 'inbox'> {
     })
   }
 
-  async returnPendingTicket(ticketId: string, _reason: string, now: string): Promise<void> {
-    await this.db.updateTable('inbox').set({ status: 'done', deliveryError: null, nextRetryAt: null, doneAt: now }).where('ticketId', '=', ticketId).where('status', '=', 'pending').execute()
+  async returnPendingTicket(ticketId: string, reason: string, now: string): Promise<void> {
+    const close = async (trx: Kysely<DB>): Promise<void> => {
+      const rows = await trx.selectFrom('inbox').select(['id', 'deliveryState']).where('ticketId', '=', ticketId).where('status', '=', 'pending').where('kind', '!=', 'trigger').execute()
+      if (!rows.length)
+        return
+      const ids = rows.map(row => row.id)
+      await trx.updateTable('inbox').set({ status: 'cancelled', closedAt: now, closedReason: reason.trim() || 'ticket_cancelled' }).where('id', 'in', ids).execute()
+      const unfinished = rows.filter(row => ['queued', 'sending', 'failed'].includes(row.deliveryState)).map(row => row.id)
+      if (unfinished.length)
+        await trx.updateTable('inbox').set({ deliveryState: 'cancelled', nextRetryAt: null, deliveryError: null }).where('id', 'in', unfinished).execute()
+    }
+    return this.db.isTransaction ? close(this.db) : this.db.transaction().execute(close)
   }
 
   async listDelivery(): Promise<InboxRow[]> {
-    const rows = await this.db.selectFrom('inbox').selectAll().where('type', 'in', [storedRole.orchestrator, storedRole.manager, 'supervisor']).where('status', 'in', ['pending', 'stalled']).orderBy('seq').execute()
+    const rows = await this.db.selectFrom('inbox').selectAll().where('type', 'in', [storedRole.orchestrator, storedRole.manager, 'supervisor']).where('status', '=', 'pending').orderBy('seq').execute()
     return rows.map(inboxRow)
   }
 
   async listOutgoing(): Promise<InboxRow[]> {
-    const rows = await this.db.selectFrom('inbox').selectAll().where('type', '=', 'user').where('triggerId', 'is not', null).where('kind', 'in', ['notice', 'ask']).where('status', 'in', ['pending', 'stalled']).orderBy('seq').execute()
+    const rows = await this.db
+      .selectFrom('inbox')
+      .selectAll()
+      .where('type', '=', 'user')
+      .where(eb => eb.or([eb('triggerId', 'is not', null), eb('replyPurpose', '=', 'notice')]))
+      .where('kind', 'in', ['notice', 'ask'])
+      .where('status', '=', 'pending')
+      .orderBy('seq')
+      .execute()
     return rows.map(inboxRow)
   }
 
   async enqueueAsk(value: NewMessage): Promise<InboxRow> {
     const insert = async (trx: Kysely<DB>) => {
-      let query = trx.selectFrom('inbox').selectAll().where('kind', '=', 'ask').where('status', '=', 'pending').where('origin', '=', storedRole[value.origin])
+      let query = trx.selectFrom('inbox').selectAll().where('kind', '=', 'ask').where('status', '=', 'pending').where(eb => eb.or([eb('deliveryState', '!=', 'failed'), eb('nextRetryAt', 'is not', null)])).where('origin', '=', storedRole[value.origin])
       if (value.workerId)
         query = query.where('workerId', '=', value.workerId)
       else if (value.origin === 'manager' && value.ticketId)

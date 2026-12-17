@@ -1,10 +1,14 @@
+import type { Context } from '@deepseek-ai/cordis'
+import { getServerContext } from 'dsh-h3/utils'
 import { pollDue, pollInterval } from '@/channel/_shared/poll'
 import { github } from '@/channel/github/channel'
 import { gitlab } from '@/channel/gitlab/channel'
 import { db } from '@/database'
 import { scheduler } from '@/runtime/scheduler'
+import { server } from '@/server'
 import { archive } from '@/service/archive'
 import { chat } from '@/service/chat'
+import { chatEnvironment } from '@/service/chat-environment'
 import { devops } from '@/service/devops'
 import { forge } from '@/service/forge'
 import { inbox } from '@/service/inbox'
@@ -12,6 +16,7 @@ import { project } from '@/service/project'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
 import { shell } from '@/service/shell'
+import { triggerRouting } from '@/service/trigger-routing'
 import { worker } from '@/service/worker'
 import { worktree } from '@/service/worktree'
 import { defineService } from '@/utils/service'
@@ -91,6 +96,7 @@ async function activate(): Promise<() => Promise<void>> {
     restoreShell = await shell.start()
     stops.push(await chat.start(controller.signal))
     await worker.recover()
+    await triggerRouting.reconcileClosed()
     unregister.push(scheduler.use({ id: 'supermesh:runtime', cron: '* * * * * *' }, () => track(async () => {
       await worker.rescue()
       await worker.reconcileBackground()
@@ -99,6 +105,14 @@ async function activate(): Promise<() => Promise<void>> {
       await worker.reconcile()
       await forge.reconcile()
       await closeFinishedSupervisors()
+      const active = getServerContext<Context>(server).agents.list()
+      const entries = []
+      for (const agent of active) {
+        const identity = await session.resolve(agent.id)
+        if (identity)
+          entries.push({ agent, identity })
+      }
+      await chatEnvironment.reconcile(entries)
     })))
     unregister.push(scheduler.use({ id: 'supermesh:projects', cron: '*/5 * * * * *' }, () => track(async () => {
       await project.sync()

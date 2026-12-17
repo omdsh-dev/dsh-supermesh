@@ -36,7 +36,19 @@ model Inbox {
 
   origin InboxOrigin
   status InboxStatus @default(pending)
+  deliveryState InboxDeliveryState @default(none)
   kind   InboxKind
+
+  /// 对外回复的目的。历史 notice 留空，不靠正文猜测；新对外回复必填。
+  replyPurpose InboxReplyPurpose?
+
+  /// 首次发送与重试共用的幂等键，按回复目的隔离。
+  dedupeKey String?
+
+  /// 单向发送目标；不伪造 triggerId。
+  channelId  String?
+  targetType InboxReplyTarget?
+  targetId   String?
 
   /// 一行摘要，列表展示用
   title String?
@@ -49,6 +61,9 @@ model Inbox {
   /// 被标记为已处理的时间
   doneAt String?
 
+  closedAt String?
+  closedReason String?
+
   // ── 投递与已读 ──────────────────────────────────────────────────────────
 
   /// 投递尝试次数。成功一次就清零
@@ -57,14 +72,25 @@ model Inbox {
   /// 最近一次投递失败的原因；成功后清空
   deliveryError String?
 
-  /// 下次重试的时刻。退避 2s → 4s → … → 60s 封顶；
-  /// 连续失败 3 次转 stalled
   nextRetryAt String?
+
+  deliveredAt String?
 
   /// 会话把它取进上下文的时刻。
   /// 判定：取进某一步、且之后报了 report 或结束回合，才算数。
   /// 为空 = 还在队列；有值 = 看到了但没处理完
   readAt String?
+
+  // ── 跟进归属与释放 ────────────────────────────────────────────────────
+
+  /// 某张票接手这条跟进的时间；只表示当前归属已确认，不等于已处理完。
+  claimedAt String?
+
+  /// 这条投递被释放的时间。上方票结束时未处理的消息会带释放信息归还主编排，
+  /// 不能再靠 status=done 推断「已处理」还是「已释放」。
+  releasedAt String?
+  releaseReason String?
+  releasedTo String?
 
   // ── 以下是 kind = ask 专用 ────────────────────────────────────────────
 
@@ -115,8 +141,14 @@ model Inbox {
   @@index([status, createdAt])
   /// 按顺序投递：取同一票最早的未完成
   @@index([ticketId, seq])
+  @@index([triggerId, ticketId])
+  @@index([ticketId, createdAt])
   /// 扫待重试的投递
-  @@index([status, nextRetryAt])
+  @@index([deliveryState, nextRetryAt])
+  /// 按触发和目的查已有回复，不允许跨目的占位
+  @@index([triggerId, replyPurpose, status])
+  /// 按目标和目的查单向发送与待投递状态
+  @@index([replyPurpose, status, channelId])
   @@map("inbox")
 }
 
@@ -147,15 +179,19 @@ enum InboxOrigin {
   system
 }
 
-/// 消息的状态。
 enum InboxStatus {
-  /// 未读 / 未答。**只有它进「你有 N 条未处理」那个计数**
   pending
-  /// 已处理（被 inbox_kill 掉，或问题已回答）
   done
-  /// 投递卡住：连续重试失败，需要人看。
-  /// 不是「没轮到」，是「送不到」—— 所以不算未读，单独显示
-  stalled
+  cancelled
+}
+
+enum InboxDeliveryState {
+  none
+  queued
+  sending
+  sent
+  failed
+  cancelled
 }
 
 /// 消息的类型，只用来给列表加角标；代理真正读的是 message。
@@ -177,4 +213,19 @@ enum InboxAnsweredBy {
   project
   supervisor
   worker
+}
+
+/// 对外回复的目的。确认与结果各占自己的位，互不阻挡。
+/// 历史行可能仍为 attention，读取时兼容保留，不用于新写入。
+enum InboxReplyPurpose {
+  ack
+  answer
+  result
+  notice
+}
+
+/// 单向发送的目标种类。
+enum InboxReplyTarget {
+  bot
+  group
 }

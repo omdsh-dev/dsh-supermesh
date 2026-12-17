@@ -2,9 +2,10 @@ import type { GetApiSupermeshDeliveryResponse, GetApiSupermeshProjectResponse, G
 import type { DshSupermeshKey, T } from '@/client/locale'
 import type { OverviewChannelKind } from '@/client/types'
 import type { InboxTarget } from '@/database/inbox-roles'
-import type { InboxStatus, ThreadKind, ThreadTriage, TriggerKind } from '@/database/types'
+import type { ThreadKind, ThreadTriage, TriggerKind } from '@/database/types'
+import type { InboxDisplayStatus } from '@/utils/display'
 import { CHANNELS, isChannelKind } from '@/client/config/channels'
-import { formatDeliveryError, middleEllipsis, parseThreadTarget } from '@/utils/display'
+import { formatDeliveryError, inboxDisplayStatus, middleEllipsis, parseThreadTarget } from '@/utils/display'
 
 export interface DispositionRecord {
   id?: string
@@ -35,13 +36,13 @@ export interface EventRecord {
   url?: string
   thread: { id: string, kind: ThreadKind, ref: string, title: string, triage: ThreadTriage, project?: string, url?: string }
   tickets: readonly string[]
-  deliveries: readonly { target: InboxTarget, project?: string, ticketId?: string, status: InboxStatus, read: boolean, attempts?: number, error?: string }[]
+  deliveries: readonly { target: InboxTarget, project?: string, ticketId?: string, status: InboxDisplayStatus, read: boolean, attempts?: number, error?: string }[]
   dispositions: readonly DispositionRecord[]
   route: RouteRecord
   skipped?: 'not-mentioned' | 'ignored'
 }
 
-export type DeliveryStatus = InboxStatus | 'not-delivered' | 'filtered'
+export type DeliveryStatus = InboxDisplayStatus | 'not-delivered' | 'filtered'
 export interface Filters {
   query: string
   channel: 'all' | OverviewChannelKind
@@ -224,7 +225,7 @@ export function recordsOf(source: RecordSource): EventRecord[] {
       url: item.url ?? undefined,
       thread: { id: topic.id, kind: topic.kind, ref: topic.refId, title: topic.title, triage: topic.triage, project: project.find(row => row.id === topic.projectId)?.name, url: topic.url ?? undefined },
       tickets: subscription.filter(link => link.threadId === topic.id).map(link => link.ticketId),
-      deliveries: delivery.filter(message => message.triggerId === item.id).map(message => ({ target: message.type, project: project.find(row => row.id === message.projectId)?.name, ticketId: message.ticketId ?? undefined, status: message.status, read: Boolean(message.readAt), attempts: message.deliveryAttempts, error: formatDeliveryError(message.deliveryError) ?? undefined })),
+      deliveries: delivery.filter(message => message.triggerId === item.id).map(message => ({ target: message.type, project: project.find(row => row.id === message.projectId)?.name, ticketId: message.ticketId ?? undefined, status: inboxDisplayStatus(message), read: Boolean(message.readAt), attempts: message.deliveryAttempts, error: formatDeliveryError(message.deliveryError) ?? undefined })),
       dispositions: trace?.find(row => row.triggerId === item.id)?.dispositions ?? [],
       route: (() => {
         const found = trace?.find(row => row.triggerId === item.id)

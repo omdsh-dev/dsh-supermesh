@@ -18,6 +18,7 @@ import { keys } from '@/client/config/query-keys'
 import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { Agents } from '@/client/pages/setting/components/agents'
+import { ChannelAdministrators } from '@/client/pages/setting/components/channel-administrators'
 import { ChatTriggerSettings } from '@/client/pages/setting/components/chat-triggers'
 import { General } from '@/client/pages/setting/components/general'
 import { Projects } from '@/client/pages/setting/components/projects'
@@ -135,7 +136,12 @@ export function Setting(): ReactNode {
   else {
     content = (
       <Switch value={activeSection}>
-        <Case cond="general"><General value={draft} baseline={baseline} pending={saveSetting.isPending} failed={failed === 'general'} onChange={change} onDiscard={() => discard('general')} onSave={patch => save(patch, 'general')} /></Case>
+        <Case cond="general">
+          <>
+            <General value={draft} baseline={baseline} pending={saveSetting.isPending} failed={failed === 'general'} onChange={change} onDiscard={() => discard('general')} onSave={patch => save(patch, 'general')} />
+            <ChannelAdministrators />
+          </>
+        </Case>
         <Case cond="execution"><Runtime key="execution" section="execution" value={draft} baseline={baseline} pending={saveSetting.isPending} failed={failed === 'execution'} onChange={change} onDiscard={() => discard('execution')} onSave={patch => save(patch, 'execution')} /></Case>
         <Case cond="delivery"><Runtime key="delivery" section="delivery" value={draft} baseline={baseline} pending={saveSetting.isPending} failed={failed === 'delivery'} onChange={change} onDiscard={() => discard('delivery')} onSave={patch => save(patch, 'delivery')} /></Case>
       </Switch>

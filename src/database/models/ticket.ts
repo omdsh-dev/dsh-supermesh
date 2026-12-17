@@ -8,7 +8,9 @@ import { Inbox } from '@/database/models/inbox'
 import { Project } from '@/database/models/project'
 import { SourceState } from '@/database/models/source-state'
 import { Thread } from '@/database/models/thread'
+import { TicketAuthorization } from '@/database/models/ticket-authorization'
 import { TicketThread } from '@/database/models/ticket-thread'
+import { TriggerRoute } from '@/database/models/trigger-route'
 import { formatChannelName } from '@/utils/display'
 import { deriveTicketState } from '@/utils/ticket-state'
 
@@ -107,20 +109,26 @@ export class Ticket extends Model<DB, 'ticket'> {
       .execute()
   }
 
-  async finish(id: string, status: TicketStatus, endedAt: string, updatedAt: string): Promise<void> {
+  async finish(id: string, status: TicketStatus, endedAt: string, updatedAt: string, reason?: string): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
       await trx
         .updateTable('ticket')
         .set({ status, endedAt, updatedAt, prepareError: null })
         .where('id', '=', id)
         .execute()
+      if (status === 'cancelled') {
+        await new TriggerRoute(trx).releaseTicket(id, status, endedAt)
+        await new Inbox(trx).returnPendingTicket(id, reason ?? 'ticket_cancelled', endedAt)
+        return
+      }
       await trx
         .updateTable('inbox')
         .set({ status: 'done', doneAt: endedAt })
         .where('ticketId', '=', id)
         .where('kind', '=', 'ask')
-        .where('status', 'in', ['pending', 'stalled'])
+        .where('status', '=', 'pending')
         .execute()
+      await new TriggerRoute(trx).releaseTicket(id, status, endedAt)
     })
   }
 
@@ -174,7 +182,7 @@ export class Ticket extends Model<DB, 'ticket'> {
         .executeTakeFirst()
       if (owner)
         return { ok: false, reason: 'owned', owner: owner.id }
-      await new TicketThread(trx).link(ticketId, threadId, at)
+      await new TicketThread(trx).link(ticketId, threadId, at, 'followed')
       if (!ticket.prUrl)
         await trx.updateTable('ticket').set({ prUrl }).where('id', '=', ticketId).execute()
       return { ok: true }
@@ -251,7 +259,7 @@ export class Ticket extends Model<DB, 'ticket'> {
       return { latestWorkers: new Map<string, Selectable<DB['worker']>>(), runningWorkers: new Map<string, Selectable<DB['worker']>>(), pendingAskTicketIds: new Set<string>() }
     const [workers, asks] = await Promise.all([
       this.db.selectFrom('worker').selectAll().where('ticketId', 'in', ticketIds).orderBy('createdAt').orderBy('id').execute(),
-      this.db.selectFrom('inbox').select('ticketId').where('ticketId', 'in', ticketIds).where('kind', '=', 'ask').where('status', '=', 'pending').execute(),
+      this.db.selectFrom('inbox').select('ticketId').where('ticketId', 'in', ticketIds).where('kind', '=', 'ask').where('status', '=', 'pending').where(inner => inner.or([inner('inbox.deliveryState', '!=', 'failed'), inner('inbox.nextRetryAt', 'is not', null)])).execute(),
     ])
     const latestWorkers = new Map<string, Selectable<DB['worker']>>()
     const runningWorkers = new Map<string, Selectable<DB['worker']>>()
@@ -477,14 +485,14 @@ export class Ticket extends Model<DB, 'ticket'> {
   }
 
   async listFiltered(filters: { projectId?: string, status?: TicketStatus, attentionOnly?: boolean, supervisorId?: string } = {}): Promise<(Selectable<DB['ticket']> & { attention: boolean, stage: TicketStage })[]> {
-    let query = this.db.selectFrom('ticket').selectAll('ticket').select(eb => eb.exists(eb.selectFrom('inbox').select('id').whereRef('inbox.ticketId', '=', 'ticket.id').where('kind', '=', 'ask').where('inbox.status', '=', 'pending')).as('attention'))
+    let query = this.db.selectFrom('ticket').selectAll('ticket').select(eb => eb.exists(eb.selectFrom('inbox').select('id').whereRef('inbox.ticketId', '=', 'ticket.id').where('kind', '=', 'ask').where('inbox.status', '=', 'pending').where(inner => inner.or([inner('inbox.deliveryState', '!=', 'failed'), inner('inbox.nextRetryAt', 'is not', null)]))).as('attention'))
     if (filters.projectId)
       query = query.where('ticket.projectId', '=', filters.projectId)
     if (filters.status)
       query = query.where('ticket.status', '=', filters.status)
     else query = query.where('ticket.status', 'not in', [...CLOSED_STATUS])
     if (filters.attentionOnly)
-      query = query.where(eb => eb.exists(eb.selectFrom('inbox').select('id').whereRef('inbox.ticketId', '=', 'ticket.id').where('kind', '=', 'ask').where('inbox.status', '=', 'pending')))
+      query = query.where(eb => eb.exists(eb.selectFrom('inbox').select('id').whereRef('inbox.ticketId', '=', 'ticket.id').where('kind', '=', 'ask').where('inbox.status', '=', 'pending').where(inner => inner.or([inner('inbox.deliveryState', '!=', 'failed'), inner('inbox.nextRetryAt', 'is not', null)]))))
     if (filters.supervisorId)
       query = query.where(eb => eb.exists(eb.selectFrom('supervisor_ticket').select('ticketId').whereRef('supervisor_ticket.ticketId', '=', 'ticket.id').where('supervisorId', '=', filters.supervisorId!)))
     const rows = await query.orderBy('ticket.createdAt').orderBy('ticket.id').execute()
@@ -495,7 +503,7 @@ export class Ticket extends Model<DB, 'ticket'> {
     })
   }
 
-  async withThreads<T>(write: (models: { project: Project, ticket: Ticket, thread: Thread, links: TicketThread, inbox: Inbox, state: SourceState }) => Promise<T>): Promise<T> {
+  async withThreads<T>(write: (models: { project: Project, ticket: Ticket, thread: Thread, links: TicketThread, inbox: Inbox, state: SourceState, authorization: TicketAuthorization }) => Promise<T>): Promise<T> {
     const operation = creation.then(() => this.db.transaction().execute(trx => write({
       project: new Project(trx),
       ticket: new Ticket(trx),
@@ -503,6 +511,7 @@ export class Ticket extends Model<DB, 'ticket'> {
       links: new TicketThread(trx),
       inbox: new Inbox(trx),
       state: new SourceState(trx),
+      authorization: new TicketAuthorization(trx),
     })))
     creation = operation.catch(() => undefined)
     return operation
@@ -538,7 +547,8 @@ export class Ticket extends Model<DB, 'ticket'> {
     // 建票即确定归属：话题若还停在 pending，投递给项目编排时就绕过了主编排的 claim，
     // 界面会一直显示"未分诊"。这里补上归属，与 flow.md 的 triage=claimed 对齐。
     await trx.updateTable('thread').set({ projectId, triage: 'claimed', triagedAt: now }).where('id', 'in', ids).where('triage', '=', 'pending').execute()
-    for (const [index, threadId] of ids.entries()) await trx.insertInto('ticket_thread').values({ ticketId: id, threadId, createdAt: new Date(Date.parse(now) + index).toISOString() }).execute()
+    for (const [index, threadId] of ids.entries())
+      await trx.insertInto('ticket_thread').values({ ticketId: id, threadId, relation: index === 0 ? 'source' : 'followed', createdAt: new Date(Date.parse(now) + index).toISOString() }).execute()
     return (await new Ticket(trx).findById(id))!
   }
 

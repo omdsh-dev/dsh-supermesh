@@ -1914,7 +1914,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
     harness.setNextSendError(new Error('chat_gone:chat dissolved'))
     const goneNoticeRes = await channel.publish(goneNotice.id)
     expect(goneNoticeRes).toEqual({ ok: false, reason: 'gone' })
-    expect(await db.inbox.findById(goneNotice.id)).toMatchObject({ status: 'stalled', deliveryError: 'gone' })
+    expect(await db.inbox.findById(goneNotice.id)).toMatchObject({ status: 'pending', deliveryState: 'failed', deliveryError: 'gone', nextRetryAt: null })
 
     harness.historyItems.push(
       {
@@ -2245,25 +2245,25 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
     const later = await reply('notice-later', 'ping，在的。')
     expect(await channel.publish(later.id)).toMatchObject({ ok: true })
     expect(harness.sent.map(item => item.inboxId)).toEqual([later.id])
-    expect(await db.inbox.findById(later.id)).toMatchObject({ status: 'done' })
-    expect(await db.inbox.findById(stalled.id)).toMatchObject({ status: 'stalled', deliveryError: 'transport_unknown' })
+    expect(await db.inbox.findById(later.id)).toMatchObject({ status: 'done', deliveryState: 'sent' })
+    expect(await db.inbox.findById(stalled.id)).toMatchObject({ status: 'pending', deliveryState: 'failed', deliveryError: 'transport_unknown', nextRetryAt: null })
 
     const inFlight = await reply('notice-inflight', '在途回复：发送结果未知')
-    await db.inbox.recordDeliveryFailure(inFlight.id, 'publishing', new Date().toISOString())
+    await db.inbox.markSending(inFlight.id)
     const behind = await reply('notice-behind', '排在在途回复后面的回复')
 
     const { deliveryMaxAttempts } = await setting.load()
     for (let attempt = 1; attempt < deliveryMaxAttempts; attempt += 1) {
       expect(await channel.publish(behind.id)).toEqual({ ok: false, reason: 'earlier_delivery_pending' })
       const held = await db.inbox.findById(behind.id)
-      expect(held).toMatchObject({ status: 'pending', deliveryAttempts: attempt, deliveryError: 'earlier_delivery_pending' })
+      expect(held).toMatchObject({ status: 'pending', deliveryState: 'failed', deliveryAttempts: attempt, deliveryError: 'earlier_delivery_pending' })
       expect(held!.nextRetryAt).not.toBeNull()
       expect(await db.inbox.findById(`supermesh:reply-failed:${behind.id}`)).toBeUndefined()
-      await db.inbox.update(behind.id, { nextRetryAt: null })
+      await db.inbox.update(behind.id, { nextRetryAt: '2000-01-01T00:00:00.000Z' })
     }
     expect(await channel.publish(behind.id)).toEqual({ ok: false, reason: 'earlier_delivery_pending' })
     expect(harness.sent.map(item => item.inboxId)).toEqual([later.id])
-    expect(await db.inbox.findById(behind.id)).toMatchObject({ status: 'stalled', deliveryError: 'earlier_delivery_pending' })
+    expect(await db.inbox.findById(behind.id)).toMatchObject({ status: 'pending', deliveryState: 'failed', deliveryError: 'earlier_delivery_pending', nextRetryAt: null })
     const failed = await db.inbox.findById(`supermesh:reply-failed:${behind.id}`)
     expect(failed).toMatchObject({ type: 'orchestrator', kind: 'notice', status: 'pending' })
     expect(failed!.message).toContain('排在在途回复后面的回复')
