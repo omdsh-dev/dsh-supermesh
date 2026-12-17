@@ -90,6 +90,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['roleImageOffload', 'cold sessions with offloaded images preserve their own role and the other sidebar roles'],
     ['createMail', 'internal mail creates and wakes the orchestrator, manager and supervisor with mail counts'],
     ['channelContext', 'chat mail stays lean while thread and trigger metadata expose context on demand'],
+    ['chatEnvironment', 'chat environment injects a scoped snapshot, emits revisioned diffs and resyncs after target_gone'],
     ['shortReferences', 'group triage, dispatch, follow-up and reply round-trip typed references without crossing authority boundaries'],
     ['resumeMail', 'internal mail resumes cold role sessions without replacing their bindings'],
     ['invalidMail', 'disabled projects are skipped and an invalid mail does not prevent valid delivery'],

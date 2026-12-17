@@ -1,5 +1,6 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Selectable } from 'kysely'
+import type { ChatRoundContext } from '@/channel/chat/types'
 import type { InboxRow as Message } from '@/database/inbox-roles'
 import type { DB, ThreadKind, ThreadTriage } from '@/database/types'
 import type { TriggerStrength } from '@/types/admission'
@@ -10,6 +11,7 @@ import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
 import { resolveChatTriggerAuthority, triggerStrength } from '@/service/admission'
+import { chatEnvironment } from '@/service/chat-environment'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
@@ -57,6 +59,9 @@ export const inbox = defineService({
     async (agent: Agent): Promise<void> => {
       if (agent.status !== 'idle')
         return
+      const identity = await session.resolve(agent.session.id)
+      if (identity)
+        await chatEnvironment.syncAgent(agent, identity)
       // 开关关掉的只是这条通知：邮件照常入库、邮箱照常可读，编排不再被自动叫醒。
       if (!(await setting.load()).inboxPush)
         return
@@ -184,18 +189,30 @@ export const inbox = defineService({
       senderRole?: ChatActorRole
       canDispatch?: boolean
       scope?: ChatScope
+      round?: ChatRoundContext
     }>()
     const passiveTriggerIds = new Set<string>()
     for (const triggerId of new Set(rows.map(message => message.triggerId).filter(Boolean) as string[])) {
       const trigger = await db.trigger.findById(triggerId)
       if (trigger) {
         const authority = await resolveChatTriggerAuthority(trigger)
+        const meta = await db.sourceState.find(trigger.channelId, `trigger_meta:${trigger.id}`)
+        let round: ChatRoundContext | undefined
+        if (meta) {
+          try {
+            const parsed: unknown = JSON.parse(meta.value)
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && 'round' in parsed)
+              round = (parsed as { round?: ChatRoundContext }).round
+          }
+          catch {}
+        }
         triggers.set(triggerId, {
           kind: trigger.kind,
           actorName: trigger.actorName,
           human: Boolean(trigger.human),
           mentioned: Boolean(trigger.mentioned),
           strength: await triggerStrength(trigger),
+          ...(round ? { round } : {}),
           ...(authority ? { senderRole: authority.role, canDispatch: authority.canDispatch, scope: authority.scope } : {}),
         })
         if (trigger.ref === 'passive_batch')

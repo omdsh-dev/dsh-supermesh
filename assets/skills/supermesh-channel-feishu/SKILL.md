@@ -15,6 +15,8 @@ Worker 只读本任务来源、群聊、关联或同项目工单和绑定仓库�
 
 先处理真人 @ 和私聊，再处理旁听。实质工作前由主编排或项目编排用原 `triggerId` 调 `reply_channel` 的 `purpose: 'ack'`，在原私聊或话题串里用简短文本或 Markdown 确认。不回复机器人。
 
+聊天环境注入只列出飞书群名称和稳定 `target` 句柄，不包含成员、管理员或 Bot 目录；`read_channel` 用句柄读取群消息，显示名不是地址。目录不代表发送授权，发送仍校验目标渠道权限。
+
 旁听无需跟进时保持静默。需要跟进且策略为 `require_approval` 时，主编排用 `reply_channel` 的 `purpose: 'attention'` 传原 `triggerId` 和 `approval: { title, projectId, summary }`。用户可在群内建单确认卡片或 Web 待办选「允许建单」或「忽略」，也可引用回复「同意」或「忽略」。获准后再 `create_ticket`，忽略即止，不追问。
 
 主编排可用 `get_chat_observer` 核对近期旁听历史，结合讨论和工单进展用 `update_chat_observer` 调整单群或全渠道的关注主题、忽略主题和补充指令。凭据、黑白名单、审批策略和开关只由人在设置页管理。

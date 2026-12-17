@@ -4061,6 +4061,19 @@ function normalizeDsBotInbound(botId, turn, room) {
 		if (Array.isArray(source.ledgerDispatchSeqs)) for (const seq of source.ledgerDispatchSeqs) sequences.add(seq);
 	}
 	if (!identities.size && !sequences.size) return;
+	const deliveryContexts = deliveries.map(({ source }) => {
+		const keys = /* @__PURE__ */ new Set();
+		const seqs = /* @__PURE__ */ new Set();
+		if (Array.isArray(source.roomMessageIdentities)) for (const key of source.roomMessageIdentities) keys.add(String(key));
+		if (Array.isArray(source.ledgerDispatchSeqs)) {
+			for (const seq of source.ledgerDispatchSeqs) if (typeof seq === "number") seqs.add(seq);
+		}
+		return {
+			keys,
+			seqs,
+			round: typeof source.exchangeId === "string" ? room.roundContext?.(source.exchangeId) : void 0
+		};
+	});
 	const chatId = `room:${botId}:${room.id}`;
 	const superseded = new Set(room.records.flatMap((row) => isRecord$2(row) && row.event === "supersede" ? [row.targetSeq] : []));
 	const admitted = /* @__PURE__ */ new Set();
@@ -4079,6 +4092,7 @@ function normalizeDsBotInbound(botId, turn, room) {
 			if (record.mentionRefs.some((ref) => isRecord$2(ref) && ref.botId !== botId && typeof ref.start === "number" && ref.start >= offset)) continue;
 		}
 		for (const key of keys) admitted.add(key);
+		const round = deliveryContexts.find(({ keys: deliveryKeys, seqs: deliverySeqs }) => deliverySeqs.has(seq) || keys.some((key) => deliveryKeys.has(key)))?.round;
 		messages.push({
 			...actor,
 			text,
@@ -4089,7 +4103,8 @@ function normalizeDsBotInbound(botId, turn, room) {
 			chatId,
 			chatTitle: room.name,
 			messageId: `${chatId}:${keys[0] ?? seq}`,
-			createdAt: new Date(time).toISOString()
+			createdAt: new Date(time).toISOString(),
+			...round ? { round } : {}
 		});
 	}
 	return messages;
@@ -4112,7 +4127,7 @@ function selectHistory(items, { chatId, mode, messageId, limit = 50 }) {
 	}
 	return items.filter((item) => item.messageId === messageId);
 }
-function groupHistory(rt, room, botId) {
+function groupHistoryLines(rt, room, botId) {
 	const chatId = `room:${botId}:${room.id}`;
 	const book = `group-${room.id}`;
 	const records = rt.ledger.records(book);
@@ -4159,15 +4174,21 @@ function groupHistory(rt, room, botId) {
 		const text = rt.projectRoomLine(room, line).text;
 		if (typeof text !== "string" || !text.trim()) continue;
 		items.set(messageId, {
-			messageId,
-			senderId,
-			senderName,
-			isBot: sender !== void 0,
-			text: rt.redactGroupVault(sessionId, rt.redactSecrets(text)),
-			createdAt: new Date(time).toISOString()
+			seq,
+			item: {
+				messageId,
+				senderId,
+				senderName,
+				isBot: sender !== void 0,
+				text: rt.redactGroupVault(sessionId, rt.redactSecrets(text)),
+				createdAt: new Date(time).toISOString()
+			}
 		});
 	}
-	return [...items.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+	return [...items.values()].sort((a, b) => a.seq - b.seq);
+}
+function groupHistory(rt, room, botId) {
+	return groupHistoryLines(rt, room, botId).map((row) => row.item).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 // src/channel/ds-bot/notice.ts
 const notices = /* @__PURE__ */ new Map();
@@ -4499,6 +4520,57 @@ function localRoom(rt, roomId, botId) {
 	if (room?.id !== roomId || rt.deletingRooms.has(roomId) || !room.members.includes(botId) || rt.roomHasImOrigin(roomId) || linkedToIm(rt, "roomId", roomId)) return;
 	return room;
 }
+function roomRoundContext(rt, room, botId, exchangeId) {
+	const waiter = exchangeId ? rt.roomWaiters.get(exchangeId) : void 0;
+	const slot = waiter?.slot;
+	if (!slot || waiter?.roomId !== room.id || waiter?.botId !== botId) return;
+	const round = (rt.roomProgress ? [...rt.roomProgress.values()] : []).find((candidate) => candidate.roomId === room.id && Array.isArray(candidate.slots) && (candidate.slots.includes(slot) || candidate.slots.some((item) => item.id === slot.id && item.ordered === slot.ordered && item.batch === slot.batch)));
+	const startSeq = round?.startSeq ?? round?.from;
+	if (!round || typeof startSeq !== "number") return;
+	const sessionId = rt.sessionOfRoom(room);
+	const clean = (text) => rt.redactGroupVault(sessionId, rt.redactSecrets(text));
+	const orderedSlots = (Array.isArray(round.slots) ? round.slots : []).filter((item) => item.ordered);
+	const ordered = Boolean(slot.ordered) && orderedSlots.length > 0;
+	const seatIndex = ordered ? orderedSlots.findIndex((item) => item === slot || item.id === slot.id) : -1;
+	const selfName = clean(rt.botOf(botId)?.name ?? botId);
+	const order = ordered ? orderedSlots.map((item) => ({
+		id: item.id,
+		name: clean(item.name ?? rt.botOf(item.id)?.name ?? item.id),
+		self: item.id === botId,
+		...item.status ? { status: item.status } : {}
+	})) : [{
+		id: botId,
+		name: selfName,
+		self: true
+	}];
+	const messages = groupHistoryLines(rt, room, botId).filter(({ seq }) => seq >= startSeq).map(({ seq, item }) => ({
+		seq,
+		speaker: item.senderName,
+		text: item.text,
+		...item.isBot !== void 0 ? { isBot: item.isBot } : {},
+		...item.senderId === `ds-bot:${botId}:bot:${botId}` ? { self: true } : {},
+		createdAt: item.createdAt
+	}));
+	const previous = rt.ledger.records(`group-${room.id}`).findLast((record) => {
+		if (!record || typeof record !== "object") return false;
+		const value = record;
+		return value.event === "round" && typeof value.from === "number" && typeof value.to === "number" && value.to < startSeq;
+	});
+	return {
+		mode: ordered ? "ordered" : "direct",
+		startSeq,
+		...ordered && seatIndex >= 0 ? { seat: {
+			index: seatIndex + 1,
+			total: orderedSlots.length
+		} } : {},
+		order,
+		messages,
+		...previous ? { previousRound: {
+			from: previous.from,
+			to: previous.to
+		} } : {}
+	};
+}
 function roomDirectories(room) {
 	return [room.workDir, ...room.extraDirs ?? []].filter((dir) => !!dir);
 }
@@ -4543,6 +4615,87 @@ function readMeshRoom(chatId) {
 		} },
 		openTodoCount: todos.length,
 		openTodos: todos.slice(0, 8).map((item) => clean(item.text, 160))
+	};
+}
+function readDsBotDirectory(botId) {
+	const rt = host?.rt;
+	const selfBot = rt && availableBot(rt, botId);
+	if (!rt || !selfBot) return;
+	const cleanGlobal = (text) => rt.redactSecrets(text);
+	const bots = [];
+	for (const id of Object.keys(rt.state.bots)) {
+		const bot = rt.botOf(id);
+		if (!bot || bot.private || bot.privacy) continue;
+		bots.push({
+			id: bot.id,
+			name: cleanGlobal(bot.name),
+			...bot.role ? { role: cleanGlobal(bot.role) } : {},
+			self: bot.id === botId,
+			main: typeof rt.isMain === "function" && rt.isMain(bot.id)
+		});
+	}
+	const groups = [];
+	for (const roomId of Object.keys(rt.state.rooms)) {
+		const room = localRoom(rt, roomId, botId);
+		if (!room) continue;
+		const sessionId = rt.sessionOfRoom(room);
+		const clean = (text) => rt.redactGroupVault(sessionId, rt.redactSecrets(text));
+		const members = [];
+		for (const id of room.members) {
+			const bot = rt.botOf(id);
+			if (!bot || bot.private || bot.privacy) continue;
+			members.push({
+				id: bot.id,
+				name: clean(bot.name),
+				...bot.role ? { role: clean(bot.role) } : {},
+				self: bot.id === botId,
+				admin: room.admin === bot.id
+			});
+		}
+		const adminBot = room.admin ? rt.botOf(room.admin) : void 0;
+		const visibleAdmin = adminBot && !adminBot.private && !adminBot.privacy ? clean(adminBot.name) : void 0;
+		groups.push({
+			chatId: `room:${botId}:${roomId}`,
+			roomId,
+			name: clean(room.name),
+			directories: roomDirectories(room),
+			adminId: room.admin ?? null,
+			...visibleAdmin ? { adminName: visibleAdmin } : {},
+			members,
+			rosterComplete: members.length === room.members.length
+		});
+	}
+	const adminNames = [...new Set(groups.flatMap((group) => group.adminName ? [group.adminName] : []))];
+	return {
+		self: {
+			id: selfBot.id,
+			name: cleanGlobal(selfBot.name)
+		},
+		...adminNames.length ? { adminName: adminNames.join("、") } : {},
+		bots,
+		groups
+	};
+}
+function readDsBotGroupHistory(roomId, botId) {
+	const rt = host?.rt;
+	const selected = botId ?? binding?.botId;
+	if (!rt || !selected || !availableBot(rt, selected)) return;
+	const room = localRoom(rt, roomId, selected);
+	if (!room) return;
+	const chatId = `room:${selected}:${roomId}`;
+	const sessionId = rt.sessionOfRoom(room);
+	return {
+		chatId,
+		title: rt.redactGroupVault(sessionId, rt.redactSecrets(room.name)),
+		items: groupHistory(rt, room, selected).map((item) => ({
+			id: item.messageId,
+			kind: "message",
+			actor: item.senderName,
+			body: item.text,
+			url: `thread/ds-bot:group:${roomId}`,
+			createdAt: item.createdAt,
+			updatedAt: item.createdAt
+		}))
 	};
 }
 function listMeshRooms(botId) {
@@ -4660,7 +4813,8 @@ var MeshAdapter = class extends LlmAdapter {
 			isCancelled: (inboxId, rpcId) => rt.isRoomIdentityCancelled(room.id, {
 				inboxId,
 				rpcId
-			})
+			}),
+			roundContext: (exchangeId) => roomRoundContext(rt, room, botId, exchangeId)
 		});
 		if (!inbound?.length) return yield* replyStream([]);
 		const pending = {
@@ -11174,6 +11328,1409 @@ async function latestTriggerStrength(threadIds, triggerId) {
 		triggerId: trigger.id
 	} : void 0;
 }
+const ARCHIVE_KEY_PREFIX = "chat_archive:";
+const ROOM_META_KEY_PREFIX = "chat_meta:";
+const KNOWN_MEMBERS_KEY = "chat_members";
+const WATERMARK_KEY_PREFIX = "observer_watermark:";
+const DISMISSED_KEY_PREFIX = "chat_dismissed:";
+const OBSERVER_RUNS_KEY_PREFIX = "observer_runs:";
+const OBSERVER_CRITERIA_CHANGES_KEY = "observer_criteria_changes";
+const MAX_DISMISSED_REASON_LENGTH = 160;
+const MAX_PREVIEW_LENGTH = 140;
+const stateLocks = /* @__PURE__ */ new Map();
+function serializeArchiveState(channelId, chatId, fn) {
+	const lockKey = `${channelId}:${chatId}`;
+	const task = (stateLocks.get(lockKey) ?? Promise.resolve()).then(fn);
+	const barrier = task.then(() => void 0, () => void 0);
+	stateLocks.set(lockKey, barrier);
+	return task.finally(() => {
+		if (stateLocks.get(lockKey) === barrier) stateLocks.delete(lockKey);
+	});
+}
+function normalizeIso(value) {
+	if (!value) return now();
+	const numeric = Number(value);
+	if (Number.isFinite(numeric) && numeric > 0) {
+		const ms = numeric < 1e10 ? numeric * 1e3 : numeric;
+		return new Date(ms).toISOString();
+	}
+	const parsed = Date.parse(value);
+	return Number.isFinite(parsed) ? new Date(parsed).toISOString() : value;
+}
+function parseArchiveArray(raw) {
+	try {
+		const parsed = JSON.parse(raw);
+		if (!Array.isArray(parsed)) return [];
+		const items = [];
+		for (const entry of parsed) {
+			if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+			const obj = entry;
+			if (typeof obj.messageId !== "string" || !obj.messageId || typeof obj.createdAt !== "string") continue;
+			items.push({
+				messageId: obj.messageId,
+				senderId: typeof obj.senderId === "string" ? obj.senderId : "",
+				senderName: typeof obj.senderName === "string" ? obj.senderName : "",
+				...typeof obj.isBot === "boolean" ? { isBot: obj.isBot } : {},
+				...obj.scope === "group" || obj.scope === "direct" ? { scope: obj.scope } : {},
+				...typeof obj.mentionedBot === "boolean" ? { mentionedBot: obj.mentionedBot } : {},
+				...typeof obj.triggerId === "string" && obj.triggerId ? { triggerId: obj.triggerId } : {},
+				...typeof obj.threadId === "string" && obj.threadId ? { threadId: obj.threadId } : {},
+				...obj.kind === "notice" || obj.kind === "ask" || obj.kind === "approval" ? { kind: obj.kind } : {},
+				text: typeof obj.text === "string" ? obj.text : "",
+				createdAt: obj.createdAt,
+				...typeof obj.replyToMessageId === "string" && obj.replyToMessageId ? { replyToMessageId: obj.replyToMessageId } : {},
+				...typeof obj.rootId === "string" && obj.rootId ? { rootId: obj.rootId } : {},
+				...typeof obj.parentId === "string" && obj.parentId ? { parentId: obj.parentId } : {},
+				...typeof obj.url === "string" && obj.url ? { url: obj.url } : {},
+				...Array.isArray(obj.imagePaths) ? { imagePaths: obj.imagePaths.filter((p) => typeof p === "string") } : {}
+			});
+		}
+		return items;
+	} catch {
+		return [];
+	}
+}
+async function readArchiveUnlocked(channelId, chatId) {
+	const row = await db.sourceState.find(channelId, `${ARCHIVE_KEY_PREFIX}${chatId}`);
+	if (!row) return [];
+	return parseArchiveArray(row.value);
+}
+function mergeIntoArchive(existing, incoming, maxMessages) {
+	const byId = /* @__PURE__ */ new Map();
+	for (const item of existing) byId.set(item.messageId, item);
+	for (const item of incoming) {
+		if (!item.messageId) continue;
+		const prior = byId.get(item.messageId);
+		byId.set(item.messageId, {
+			...prior,
+			...item,
+			createdAt: normalizeIso(item.createdAt)
+		});
+	}
+	const sorted = [...byId.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.messageId.localeCompare(b.messageId));
+	return sorted.length > maxMessages ? sorted.slice(sorted.length - maxMessages) : sorted;
+}
+async function readChatArchive(channelId, chatId) {
+	return readArchiveUnlocked(channelId, chatId);
+}
+async function recordChatArchiveMessage(channelId, chatId, message, maxMessages = 400) {
+	return recordChatArchiveBatch(channelId, chatId, [message], maxMessages);
+}
+async function recordChatArchiveBatch(channelId, chatId, messages, maxMessages = 400) {
+	if (messages.length === 0) return readArchiveUnlocked(channelId, chatId);
+	return serializeArchiveState(channelId, chatId, async () => {
+		const next = mergeIntoArchive(await readArchiveUnlocked(channelId, chatId), messages, maxMessages);
+		await db.sourceState.set(channelId, `${ARCHIVE_KEY_PREFIX}${chatId}`, JSON.stringify(next), now());
+		return next;
+	});
+}
+async function listArchivedChatIds(channelId) {
+	const rows = await db.sourceState.listByChannel(channelId);
+	const ids = [];
+	for (const row of rows) {
+		if (!row.name.startsWith(ARCHIVE_KEY_PREFIX)) continue;
+		const chatId = row.name.slice(13).trim();
+		if (chatId) ids.push(chatId);
+	}
+	return ids;
+}
+function parseRoomMeta(raw, fallbackChatId) {
+	try {
+		const parsed = JSON.parse(raw);
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return void 0;
+		const obj = parsed;
+		return {
+			chatId: typeof obj.chatId === "string" && obj.chatId.trim() ? obj.chatId.trim() : fallbackChatId,
+			scope: obj.scope === "direct" ? "direct" : "group",
+			...typeof obj.title === "string" && obj.title.trim() ? { title: obj.title.trim() } : {},
+			...typeof obj.lastMessageAt === "string" && obj.lastMessageAt ? { lastMessageAt: obj.lastMessageAt } : {},
+			...typeof obj.lastMessagePreview === "string" && obj.lastMessagePreview ? { lastMessagePreview: obj.lastMessagePreview } : {},
+			...typeof obj.lastSenderName === "string" && obj.lastSenderName ? { lastSenderName: obj.lastSenderName } : {}
+		};
+	} catch {
+		return;
+	}
+}
+async function readChatRoomMeta(channelId, chatId) {
+	const row = await db.sourceState.find(channelId, `${ROOM_META_KEY_PREFIX}${chatId}`);
+	if (!row) return void 0;
+	return parseRoomMeta(row.value, chatId);
+}
+async function listChatRoomMetas(channelId) {
+	const rows = await db.sourceState.listByChannel(channelId);
+	const items = [];
+	for (const row of rows) {
+		if (!row.name.startsWith(ROOM_META_KEY_PREFIX)) continue;
+		const chatId = row.name.slice(10);
+		const parsed = parseRoomMeta(row.value, chatId);
+		if (parsed) items.push(parsed);
+	}
+	return items;
+}
+async function recordChatRoomMeta(channelId, meta) {
+	const chatId = meta.chatId.trim();
+	return serializeArchiveState(channelId, `meta:${chatId}`, async () => {
+		const existing = await readChatRoomMeta(channelId, chatId);
+		const incomingAt = meta.lastMessageAt ? normalizeIso(meta.lastMessageAt) : void 0;
+		const keepIncomingMessage = Boolean(incomingAt && (!existing?.lastMessageAt || incomingAt >= existing.lastMessageAt));
+		const preview = meta.lastMessagePreview ? sanitizeChatText(meta.lastMessagePreview).replace(/\s+/g, " ").trim().slice(0, MAX_PREVIEW_LENGTH) : void 0;
+		const incomingTitle = meta.title ? sanitizeChatTitle(meta.title) : "";
+		const existingTitle = existing?.title ? sanitizeChatTitle(existing.title) : "";
+		const merged = {
+			chatId,
+			scope: meta.scope ?? existing?.scope ?? "group",
+			...incomingTitle || existingTitle ? { title: incomingTitle || existingTitle } : {},
+			...keepIncomingMessage ? {
+				lastMessageAt: incomingAt,
+				...preview ? { lastMessagePreview: preview } : existing?.lastMessagePreview ? { lastMessagePreview: existing.lastMessagePreview } : {},
+				...meta.lastSenderName?.trim() ? { lastSenderName: meta.lastSenderName.trim() } : existing?.lastSenderName ? { lastSenderName: existing.lastSenderName } : {}
+			} : {
+				...existing?.lastMessageAt ? { lastMessageAt: existing.lastMessageAt } : {},
+				...existing?.lastMessagePreview ? { lastMessagePreview: existing.lastMessagePreview } : {},
+				...existing?.lastSenderName ? { lastSenderName: existing.lastSenderName } : {}
+			}
+		};
+		await db.sourceState.set(channelId, `${ROOM_META_KEY_PREFIX}${chatId}`, JSON.stringify(merged), now());
+		return merged;
+	});
+}
+function parseObserverRunArray(raw) {
+	try {
+		const parsed = JSON.parse(raw);
+		if (!Array.isArray(parsed)) return [];
+		const items = [];
+		for (const entry of parsed) {
+			if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+			const obj = entry;
+			if (typeof obj.id !== "string" || typeof obj.channelId !== "string" || typeof obj.chatId !== "string" || typeof obj.startedAt !== "string" || typeof obj.finishedAt !== "string" || typeof obj.outcome !== "string") continue;
+			items.push({
+				id: obj.id,
+				channelId: obj.channelId,
+				chatId: obj.chatId,
+				...typeof obj.chatTitle === "string" && obj.chatTitle ? { chatTitle: obj.chatTitle } : {},
+				startedAt: obj.startedAt,
+				finishedAt: obj.finishedAt,
+				durationMs: typeof obj.durationMs === "number" && Number.isFinite(obj.durationMs) ? Math.max(0, Math.trunc(obj.durationMs)) : 0,
+				triggerReason: [
+					"count",
+					"interval",
+					"force_count",
+					"force_wait",
+					"manual"
+				].includes(String(obj.triggerReason)) ? obj.triggerReason : "count",
+				messageCount: typeof obj.messageCount === "number" && Number.isFinite(obj.messageCount) ? Math.max(0, Math.trunc(obj.messageCount)) : 0,
+				...typeof obj.fromMessageId === "string" && obj.fromMessageId ? { fromMessageId: obj.fromMessageId } : {},
+				...typeof obj.toMessageId === "string" && obj.toMessageId ? { toMessageId: obj.toMessageId } : {},
+				...typeof obj.fromAt === "string" && obj.fromAt ? { fromAt: obj.fromAt } : {},
+				...typeof obj.toAt === "string" && obj.toAt ? { toAt: obj.toAt } : {},
+				...typeof obj.model === "string" && obj.model ? { model: obj.model } : {},
+				outcome: [
+					"ignore",
+					"notify",
+					"suppressed",
+					"error"
+				].includes(obj.outcome) ? obj.outcome : "ignore",
+				...obj.verdict === "ignore" || obj.verdict === "notify" ? { verdict: obj.verdict } : {},
+				...obj.urgency === "normal" || obj.urgency === "urgent" ? { urgency: obj.urgency } : {},
+				...typeof obj.suppressionReason === "string" && obj.suppressionReason ? { suppressionReason: obj.suppressionReason } : {},
+				...typeof obj.title === "string" && obj.title ? { title: obj.title } : {},
+				...typeof obj.summary === "string" && obj.summary ? { summary: obj.summary } : {},
+				...Array.isArray(obj.keyQuotes) ? { keyQuotes: obj.keyQuotes.filter((q) => typeof q === "string") } : {},
+				reason: typeof obj.reason === "string" ? obj.reason : "",
+				...typeof obj.triggerId === "string" && obj.triggerId ? { triggerId: obj.triggerId } : {},
+				...typeof obj.threadId === "string" && obj.threadId ? { threadId: obj.threadId } : {},
+				...typeof obj.error === "string" && obj.error ? { error: obj.error } : {}
+			});
+		}
+		return items;
+	} catch {
+		return [];
+	}
+}
+async function readObserverRunsUnlocked(channelId, chatId) {
+	const row = await db.sourceState.find(channelId, `${OBSERVER_RUNS_KEY_PREFIX}${chatId}`);
+	if (!row) return [];
+	return parseObserverRunArray(row.value);
+}
+async function recordObserverRun(channelId, chatId, run, maxRuns = 100) {
+	return serializeArchiveState(channelId, `runs:${chatId}`, async () => {
+		const next = [...(await readObserverRunsUnlocked(channelId, chatId)).filter((item) => item.id !== run.id), run].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+		const trimmed = next.length > maxRuns ? next.slice(next.length - maxRuns) : next;
+		await db.sourceState.set(channelId, `${OBSERVER_RUNS_KEY_PREFIX}${chatId}`, JSON.stringify(trimmed), now());
+		return trimmed;
+	});
+}
+async function readObserverRuns(channelId, chatId, limit = 100) {
+	const desc = [...await readObserverRunsUnlocked(channelId, chatId)].reverse();
+	return limit > 0 ? desc.slice(0, limit) : desc;
+}
+async function listRecentObserverRuns(channelId, limit = 20) {
+	const rows = await db.sourceState.listByChannel(channelId);
+	const all = [];
+	for (const row of rows) {
+		if (!row.name.startsWith(OBSERVER_RUNS_KEY_PREFIX)) continue;
+		all.push(...parseObserverRunArray(row.value));
+	}
+	all.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+	return limit > 0 ? all.slice(0, limit) : all;
+}
+function parsePartialCriteria(raw) {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+	const obj = raw;
+	const out = {};
+	if (typeof obj.instructions === "string") out.instructions = obj.instructions;
+	if (Array.isArray(obj.focusTopics)) out.focusTopics = obj.focusTopics.filter((item) => typeof item === "string");
+	if (Array.isArray(obj.ignoreTopics)) out.ignoreTopics = obj.ignoreTopics.filter((item) => typeof item === "string");
+	return out;
+}
+function parseCriteriaChangeArray(raw) {
+	try {
+		const parsed = JSON.parse(raw);
+		if (!Array.isArray(parsed)) return [];
+		const items = [];
+		for (const entry of parsed) {
+			if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+			const obj = entry;
+			if (typeof obj.id !== "string" || typeof obj.channelId !== "string" || typeof obj.at !== "string") continue;
+			items.push({
+				id: obj.id,
+				channelId: obj.channelId,
+				...typeof obj.chatId === "string" && obj.chatId ? { chatId: obj.chatId } : {},
+				scope: obj.scope === "group" ? "group" : "channel",
+				actor: obj.actor === "orchestrator" || obj.actor === "main" ? "orchestrator" : "human",
+				reason: typeof obj.reason === "string" ? obj.reason : "",
+				at: obj.at,
+				before: parsePartialCriteria(obj.before),
+				after: parsePartialCriteria(obj.after)
+			});
+		}
+		return items;
+	} catch {
+		return [];
+	}
+}
+async function recordObserverCriteriaChange(channelId, record, maxRecords = 50) {
+	return serializeArchiveState(channelId, "criteria_changes", async () => {
+		const row = await db.sourceState.find(channelId, OBSERVER_CRITERIA_CHANGES_KEY);
+		const next = [...(row ? parseCriteriaChangeArray(row.value) : []).filter((item) => item.id !== record.id), record].sort((a, b) => a.at.localeCompare(b.at));
+		const trimmed = next.length > maxRecords ? next.slice(next.length - maxRecords) : next;
+		await db.sourceState.set(channelId, OBSERVER_CRITERIA_CHANGES_KEY, JSON.stringify(trimmed), now());
+		return trimmed;
+	});
+}
+async function readObserverCriteriaChanges(channelId, chatId, limit = 50) {
+	const row = await db.sourceState.find(channelId, OBSERVER_CRITERIA_CHANGES_KEY);
+	if (!row) return [];
+	const items = parseCriteriaChangeArray(row.value);
+	const target = chatId?.trim();
+	const desc = [...target ? items.filter((item) => item.scope === "channel" || item.chatId === target) : items].reverse();
+	return limit > 0 ? desc.slice(0, limit) : desc;
+}
+function parseWatermark(raw) {
+	try {
+		const parsed = JSON.parse(raw);
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return void 0;
+		const obj = parsed;
+		if (typeof obj.lastMessageId !== "string" || typeof obj.lastAt !== "string") return void 0;
+		const tail = Array.isArray(obj.tail) ? obj.tail.slice(-2) : [];
+		return {
+			lastMessageId: obj.lastMessageId,
+			lastAt: obj.lastAt,
+			tail
+		};
+	} catch {
+		return;
+	}
+}
+async function readWatermarkUnlocked(channelId, chatId) {
+	const row = await db.sourceState.find(channelId, `${WATERMARK_KEY_PREFIX}${chatId}`);
+	if (!row) return void 0;
+	return parseWatermark(row.value);
+}
+async function readObserverWatermark(channelId, chatId) {
+	return readWatermarkUnlocked(channelId, chatId);
+}
+async function advanceObserverWatermark(channelId, chatId, messages) {
+	if (messages.length === 0) return readWatermarkUnlocked(channelId, chatId);
+	return serializeArchiveState(channelId, chatId, async () => {
+		const current = await readWatermarkUnlocked(channelId, chatId);
+		const byId = /* @__PURE__ */ new Map();
+		for (const item of current?.tail ?? []) byId.set(item.messageId, item);
+		for (const item of messages) if (item.messageId) byId.set(item.messageId, {
+			...item,
+			createdAt: normalizeIso(item.createdAt)
+		});
+		const combined = [...byId.values()].sort((a, b) => normalizeIso(a.createdAt).localeCompare(normalizeIso(b.createdAt)) || a.messageId.localeCompare(b.messageId));
+		const last = combined.at(-1);
+		if (!last) return current;
+		const watermark = {
+			lastMessageId: last.messageId,
+			lastAt: normalizeIso(last.createdAt),
+			tail: combined.slice(-2)
+		};
+		await db.sourceState.set(channelId, `${WATERMARK_KEY_PREFIX}${chatId}`, JSON.stringify(watermark), now());
+		return watermark;
+	});
+}
+function parseDismissedRanges(raw) {
+	try {
+		const parsed = JSON.parse(raw);
+		if (!Array.isArray(parsed)) return [];
+		const ranges = [];
+		for (const entry of parsed) {
+			if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+			const obj = entry;
+			if (typeof obj.fromMessageId !== "string" || typeof obj.toMessageId !== "string" || typeof obj.fromAt !== "string" || typeof obj.toAt !== "string" || typeof obj.count !== "number" || typeof obj.reason !== "string") continue;
+			ranges.push({
+				fromMessageId: obj.fromMessageId,
+				toMessageId: obj.toMessageId,
+				fromAt: obj.fromAt,
+				toAt: obj.toAt,
+				count: obj.count,
+				reason: obj.reason
+			});
+		}
+		return ranges;
+	} catch {
+		return [];
+	}
+}
+async function readDismissedUnlocked(channelId, chatId) {
+	const row = await db.sourceState.find(channelId, `${DISMISSED_KEY_PREFIX}${chatId}`);
+	if (!row) return [];
+	return parseDismissedRanges(row.value);
+}
+function mergeDismissedReasons(left, right) {
+	const a = left.trim();
+	const b = right.trim();
+	if (!b || a === b || a.includes(b)) return a || "无关闲聊";
+	if (!a || b.includes(a)) return b;
+	const combined = `${a}；${b}`;
+	return combined.length > MAX_DISMISSED_REASON_LENGTH ? `${combined.slice(0, 159)}…` : combined;
+}
+function areDismissedRangesAdjacent(prev, next, archive) {
+	const prevEndIdx = archive.findIndex((item) => item.messageId === prev.toMessageId);
+	const nextStartIdx = archive.findIndex((item) => item.messageId === next.fromMessageId);
+	if (prevEndIdx >= 0 && nextStartIdx >= 0) return nextStartIdx === prevEndIdx + 1;
+	if (next.fromAt < prev.toAt) return false;
+	return !archive.some((item) => item.messageId !== prev.toMessageId && item.messageId !== next.fromMessageId && item.createdAt >= prev.toAt && item.createdAt <= next.fromAt);
+}
+async function readDismissedRanges(channelId, chatId) {
+	return readDismissedUnlocked(channelId, chatId);
+}
+async function recordDismissedChitchat(channelId, chatId, messages, reason) {
+	const valid = messages.filter((item) => Boolean(item.messageId));
+	if (valid.length === 0) return readDismissedUnlocked(channelId, chatId);
+	return serializeArchiveState(channelId, chatId, async () => {
+		const [existing, archive] = await Promise.all([readDismissedUnlocked(channelId, chatId), readArchiveUnlocked(channelId, chatId)]);
+		const sorted = [...valid].sort((a, b) => normalizeIso(a.createdAt).localeCompare(normalizeIso(b.createdAt)) || a.messageId.localeCompare(b.messageId));
+		const first = sorted[0];
+		const last = sorted.at(-1);
+		const incoming = {
+			fromMessageId: first.messageId,
+			toMessageId: last.messageId,
+			fromAt: normalizeIso(first.createdAt),
+			toAt: normalizeIso(last.createdAt),
+			count: sorted.length,
+			reason: (reason.trim() || "无关闲聊").slice(0, MAX_DISMISSED_REASON_LENGTH)
+		};
+		if (existing.some((r) => r.fromMessageId === incoming.fromMessageId && r.toMessageId === incoming.toMessageId)) return existing;
+		if (archive.length > 0) {
+			const inStart = archive.findIndex((item) => item.messageId === incoming.fromMessageId);
+			const inEnd = archive.findIndex((item) => item.messageId === incoming.toMessageId);
+			if (inStart >= 0 && inEnd >= inStart) {
+				if (existing.some((r) => {
+					const rStart = archive.findIndex((item) => item.messageId === r.fromMessageId);
+					const rEnd = archive.findIndex((item) => item.messageId === r.toMessageId);
+					return rStart >= 0 && rEnd >= rStart && inStart >= rStart && inEnd <= rEnd;
+				})) return existing;
+			}
+		}
+		const prev = existing.at(-1);
+		let nextRanges;
+		if (prev && areDismissedRangesAdjacent(prev, incoming, archive)) {
+			const coalesced = {
+				fromMessageId: prev.fromMessageId,
+				toMessageId: incoming.toMessageId,
+				fromAt: prev.fromAt <= incoming.fromAt ? prev.fromAt : incoming.fromAt,
+				toAt: prev.toAt >= incoming.toAt ? prev.toAt : incoming.toAt,
+				count: prev.count + incoming.count,
+				reason: mergeDismissedReasons(prev.reason, incoming.reason)
+			};
+			nextRanges = [...existing.slice(0, -1), coalesced];
+		} else nextRanges = [...existing, incoming];
+		if (nextRanges.length > 100) nextRanges = nextRanges.slice(nextRanges.length - 100);
+		await db.sourceState.set(channelId, `${DISMISSED_KEY_PREFIX}${chatId}`, JSON.stringify(nextRanges), now());
+		return nextRanges;
+	});
+}
+function compileSafeSearchRegex(pattern) {
+	if (typeof pattern !== "string" || pattern.trim().length === 0 || pattern.length > 200) throw new ChannelError("invalid_regex", void 0, void 0, `搜索正则不能为空且长度不得超过 200 字符`);
+	try {
+		return new RegExp(pattern, "iu");
+	} catch (error) {
+		throw new ChannelError("invalid_regex", void 0, void 0, error instanceof Error ? error.message : "无效的正则表达式");
+	}
+}
+function formatMessageBody(message) {
+	const imagePaths = "imagePaths" in message ? message.imagePaths : void 0;
+	if (!imagePaths?.length) return message.text;
+	const lines = imagePaths.map((path) => `[图片附件: ${path}]`);
+	return message.text.trim() ? `${message.text}\n${lines.join("\n")}` : lines.join("\n");
+}
+function toChannelItem(message, fallbackUrl) {
+	const ts = normalizeIso(message.createdAt);
+	return {
+		id: message.messageId,
+		kind: "message",
+		actor: message.senderName || message.senderId,
+		body: formatMessageBody(message),
+		url: message.url ?? fallbackUrl,
+		createdAt: ts,
+		updatedAt: ts
+	};
+}
+function mapDismissedIndices(messages, dismissedRanges) {
+	const indexToRange = /* @__PURE__ */ new Map();
+	if (messages.length === 0 || dismissedRanges.length === 0) return indexToRange;
+	const idToIndex = /* @__PURE__ */ new Map();
+	messages.forEach((msg, idx) => {
+		idToIndex.set(msg.messageId, idx);
+	});
+	for (const range of dismissedRanges) {
+		const fromIdx = idToIndex.get(range.fromMessageId);
+		const toIdx = idToIndex.get(range.toMessageId);
+		if (fromIdx !== void 0 && toIdx !== void 0 && toIdx >= fromIdx) {
+			for (let i = fromIdx; i <= toIdx; i++) indexToRange.set(i, range);
+			continue;
+		}
+		if (fromIdx === void 0 && toIdx !== void 0) {
+			for (let i = 0; i <= toIdx; i++) {
+				const ts = normalizeIso(messages[i].createdAt);
+				if (ts >= range.fromAt && ts <= range.toAt) indexToRange.set(i, range);
+			}
+			indexToRange.set(toIdx, range);
+			continue;
+		}
+		if (fromIdx !== void 0 && toIdx === void 0) {
+			indexToRange.set(fromIdx, range);
+			for (let i = fromIdx + 1; i < messages.length; i++) {
+				const ts = normalizeIso(messages[i].createdAt);
+				if (ts >= range.fromAt && ts <= range.toAt) indexToRange.set(i, range);
+			}
+		}
+	}
+	return indexToRange;
+}
+function renderChatHistoryItems(messages, dismissedRanges, options) {
+	const includeDismissed = Boolean(options?.includeDismissed);
+	const fallbackUrl = options?.fallbackUrl ?? "";
+	const regex = options?.pattern !== void 0 ? compileSafeSearchRegex(options.pattern) : null;
+	const dismissedByIndex = mapDismissedIndices(messages, dismissedRanges);
+	if (regex) {
+		const matched = [];
+		for (let i = 0; i < messages.length; i++) {
+			if (!includeDismissed && dismissedByIndex.has(i)) continue;
+			const msg = messages[i];
+			const body = formatMessageBody(msg);
+			const actor = msg.senderName || msg.senderId;
+			if (regex.test(body) || regex.test(actor)) matched.push(toChannelItem(msg, fallbackUrl));
+		}
+		return matched;
+	}
+	if (includeDismissed) return messages.map((msg) => toChannelItem(msg, fallbackUrl));
+	const items = [];
+	let i = 0;
+	while (i < messages.length) {
+		if (!dismissedByIndex.get(i)) {
+			items.push(toChannelItem(messages[i], fallbackUrl));
+			i += 1;
+			continue;
+		}
+		const startIdx = i;
+		const distinctRanges = [];
+		const seenRanges = /* @__PURE__ */ new Set();
+		while (i < messages.length && dismissedByIndex.has(i)) {
+			const r = dismissedByIndex.get(i);
+			if (!seenRanges.has(r)) {
+				seenRanges.add(r);
+				distinctRanges.push(r);
+			}
+			i += 1;
+		}
+		const endIdx = i - 1;
+		const runCount = endIdx - startIdx + 1;
+		const rangeCount = distinctRanges.reduce((sum, item) => sum + item.count, 0);
+		const skippedCount = Math.max(runCount, rangeCount);
+		const firstMsg = messages[startIdx];
+		const lastMsg = messages[endIdx];
+		const fromAt = distinctRanges[0]?.fromAt ?? normalizeIso(firstMsg.createdAt);
+		const toAt = distinctRanges.at(-1)?.toAt ?? normalizeIso(lastMsg.createdAt);
+		let mergedReason = "";
+		for (const r of distinctRanges) mergedReason = mergedReason ? mergeDismissedReasons(mergedReason, r.reason) : r.reason;
+		const reason = mergedReason || "无关闲聊";
+		items.push({
+			id: `dismissed:${firstMsg.messageId}:${lastMsg.messageId}`,
+			kind: "message",
+			actor: "observer",
+			body: `[已跳过 ${skippedCount} 条闲聊消息（${fromAt} ~ ${toAt}）：${reason}]`,
+			url: fallbackUrl,
+			createdAt: normalizeIso(fromAt),
+			updatedAt: normalizeIso(toAt)
+		});
+	}
+	return items;
+}
+function parseKnownMembers(raw) {
+	try {
+		const parsed = JSON.parse(raw);
+		if (!Array.isArray(parsed)) return [];
+		const items = [];
+		for (const entry of parsed) {
+			if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+			const obj = entry;
+			const senderId = typeof obj.senderId === "string" ? obj.senderId.trim() : "";
+			const chatId = typeof obj.chatId === "string" ? obj.chatId.trim() : "";
+			if (!senderId || !chatId) continue;
+			const senderName = typeof obj.senderName === "string" && obj.senderName.trim() ? obj.senderName.trim() : senderId;
+			const scope = obj.scope === "direct" ? "direct" : "group";
+			const lastSeenAt = typeof obj.lastSeenAt === "string" && obj.lastSeenAt ? obj.lastSeenAt : now();
+			const lastDroppedReason = obj.lastDroppedReason === "user_denied" || obj.lastDroppedReason === "user_not_allowed" ? obj.lastDroppedReason : void 0;
+			items.push({
+				senderId,
+				senderName,
+				scope,
+				chatId,
+				...typeof obj.chatTitle === "string" && obj.chatTitle.trim() ? { chatTitle: obj.chatTitle.trim() } : {},
+				lastSeenAt,
+				...lastDroppedReason ? { lastDroppedReason } : {}
+			});
+		}
+		return items;
+	} catch {
+		return [];
+	}
+}
+function mergeKnownMember(existing, incoming) {
+	const incomingAt = normalizeIso(incoming.lastSeenAt);
+	const incomingName = incoming.senderName.trim() || incoming.senderId;
+	const incomingIsFallbackName = incomingName === incoming.senderId;
+	const existingHasRealName = Boolean(existing && existing.senderName && existing.senderName !== existing.senderId);
+	const senderName = incomingIsFallbackName && existingHasRealName ? existing.senderName : incomingName;
+	const isNewer = !existing || incomingAt >= existing.lastSeenAt;
+	const chatId = isNewer ? incoming.chatId : existing.chatId;
+	const scope = isNewer ? incoming.scope : existing.scope;
+	const chatTitle = (isNewer ? incoming.chatTitle?.trim() : void 0) || (chatId === existing?.chatId ? existing?.chatTitle : void 0) || incoming.chatTitle?.trim() || existing?.chatTitle;
+	return {
+		senderId: incoming.senderId,
+		senderName,
+		scope,
+		chatId,
+		...chatTitle ? { chatTitle } : {},
+		lastSeenAt: isNewer ? incomingAt : existing.lastSeenAt,
+		...isNewer ? incoming.lastDroppedReason ? { lastDroppedReason: incoming.lastDroppedReason } : {} : existing.lastDroppedReason ? { lastDroppedReason: existing.lastDroppedReason } : {}
+	};
+}
+async function recordChatKnownMember(channelId, member, maxMembers = 500) {
+	const senderId = member.senderId.trim();
+	const chatId = member.chatId.trim();
+	if (!senderId || !chatId) return [];
+	return serializeArchiveState(channelId, "known_members", async () => {
+		const row = await db.sourceState.find(channelId, KNOWN_MEMBERS_KEY);
+		const current = row ? parseKnownMembers(row.value) : [];
+		const byId = /* @__PURE__ */ new Map();
+		for (const item of current) byId.set(item.senderId.toLowerCase(), item);
+		const key = senderId.toLowerCase();
+		const merged = mergeKnownMember(byId.get(key), {
+			...member,
+			senderId,
+			chatId
+		});
+		byId.set(key, merged);
+		const sorted = [...byId.values()].sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt) || a.senderId.localeCompare(b.senderId));
+		const trimmed = sorted.length > maxMembers ? sorted.slice(0, maxMembers) : sorted;
+		await db.sourceState.set(channelId, KNOWN_MEMBERS_KEY, JSON.stringify(trimmed), now());
+		return trimmed;
+	});
+}
+async function readChatKnownMembers(channelId) {
+	const rows = await db.sourceState.listByChannel(channelId);
+	const roomMetaById = /* @__PURE__ */ new Map();
+	const byId = /* @__PURE__ */ new Map();
+	for (const row of rows) if (row.name.startsWith(ROOM_META_KEY_PREFIX)) {
+		const chatId = row.name.slice(10);
+		const meta = parseRoomMeta(row.value, chatId);
+		if (meta) roomMetaById.set(chatId, meta);
+	}
+	for (const row of rows) if (row.name === KNOWN_MEMBERS_KEY) for (const item of parseKnownMembers(row.value)) {
+		const meta = roomMetaById.get(item.chatId);
+		byId.set(item.senderId.toLowerCase(), {
+			...item,
+			...!item.chatTitle && meta?.title ? { chatTitle: meta.title } : {}
+		});
+	}
+	for (const row of rows) {
+		if (!row.name.startsWith(ARCHIVE_KEY_PREFIX)) continue;
+		const chatId = row.name.slice(13).trim();
+		if (!chatId) continue;
+		const meta = roomMetaById.get(chatId);
+		for (const msg of parseArchiveArray(row.value)) {
+			if (msg.isBot || !msg.senderId.trim()) continue;
+			const senderId = msg.senderId.trim();
+			const key = senderId.toLowerCase();
+			const candidate = {
+				senderId,
+				senderName: msg.senderName.trim() || senderId,
+				scope: msg.scope ?? meta?.scope ?? "group",
+				chatId,
+				...meta?.title ? { chatTitle: meta.title } : {},
+				lastSeenAt: normalizeIso(msg.createdAt)
+			};
+			byId.set(key, mergeKnownMember(byId.get(key), candidate));
+		}
+	}
+	return [...byId.values()].sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt) || a.senderId.localeCompare(b.senderId));
+}
+// src/service/chat-environment.ts
+const CHAT_ORDER = [
+	"ds-bot",
+	"qq",
+	"feishu",
+	"wechat"
+];
+const sessionStates = /* @__PURE__ */ new Map();
+const workerContexts = /* @__PURE__ */ new Map();
+let fullEnvironment;
+let fullSignature = "";
+let revision = 0;
+let refreshing;
+function groupKey(channelId, chatId) {
+	return `${channelId}:${chatId}`;
+}
+function targetHandle(channelId, type, id) {
+	return `tgt_${type}_${createHash("sha256").update(`${channelId}:${type}:${id}`).digest("hex").slice(0, 12)}`;
+}
+function makeTarget(channelId, type, id, name, unavailable = false) {
+	return {
+		target: targetHandle(channelId, type, id),
+		channelId,
+		targetType: type,
+		targetId: id,
+		name,
+		...unavailable ? { unavailable: true } : {}
+	};
+}
+function identityKey(identity) {
+	return [
+		identity.role,
+		identity.projectId ?? "",
+		identity.ticketId ?? "",
+		identity.supervisorId ?? ""
+	].join(":");
+}
+async function readChatConfig(id) {
+	try {
+		let key = `chat-config:${id}.json`;
+		if (id === "ds-bot") {
+			const meta = await readDsConfiguration();
+			key = `chat-config:ds-bot:${encodeURIComponent(meta.providerId)}.json`;
+		}
+		const config = normalizeChatConfig(await storage.getItem(key));
+		return id === "ds-bot" ? sanitizeDsBotConfig(config) : config;
+	} catch {
+		return id === "ds-bot" ? sanitizeDsBotConfig(normalizeChatConfig(null)) : normalizeChatConfig(null);
+	}
+}
+async function readDsConfiguration() {
+	const row = await db.sourceState.find("ds-bot", "configuration");
+	if (!row) return {
+		providerId: "",
+		meshBot: false
+	};
+	try {
+		const value = JSON.parse(row.value);
+		if (value && typeof value === "object" && !Array.isArray(value)) {
+			const record = value;
+			return {
+				providerId: typeof record.providerId === "string" ? record.providerId : "",
+				meshBot: record.meshBot === true
+			};
+		}
+	} catch {}
+	return {
+		providerId: "",
+		meshBot: false
+	};
+}
+function isGeneratedGroupTitle(channelId, value) {
+	if (!value) return false;
+	const trimmed = value.trim();
+	const label = formatChannelName(channelId);
+	return !trimmed || trimmed === label || new RegExp(`^(?:${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})群聊(?:[：:]|$)`).test(trimmed);
+}
+function groupName(value, channelId) {
+	if (!value) return;
+	const clean = sanitizeChatTitle(value);
+	if (!clean || isGeneratedGroupTitle(channelId, clean)) return;
+	return clean;
+}
+function botLabel(bot) {
+	const tags = [
+		bot.main ? "main" : void 0,
+		bot.self ? "self" : void 0,
+		bot.role && bot.role !== "main" ? bot.role : void 0
+	].filter((tag) => Boolean(tag));
+	return `${bot.name}${tags.length ? ` (${tags.join(", ")})` : ""}`;
+}
+function describeBot(bot) {
+	return `${botLabel(bot)} target: ${bot.target}`;
+}
+async function buildFullEnvironment() {
+	const [rows, projects] = await Promise.all([db.channel.listAll(), db.project.listAll()]);
+	const dsMeta = await readDsConfiguration();
+	const channelIds = [.../* @__PURE__ */ new Set([...CHAT_ORDER, ...listChatChannelIds()])];
+	const channels = [];
+	const threadsByChannel = /* @__PURE__ */ new Map();
+	const configs = /* @__PURE__ */ new Map();
+	await Promise.all(channelIds.map(async (id) => {
+		const [threads, config] = await Promise.all([db.thread.listByChannel(id), readChatConfig(id)]);
+		threadsByChannel.set(id, threads);
+		configs.set(id, config);
+	}));
+	for (const id of channelIds) {
+		const row = rows.find((item) => item.id === id);
+		const config = configs.get(id);
+		const threads = threadsByChannel.get(id) ?? [];
+		const privateOnly = isPrivateChatChannel(id);
+		const enabled = Boolean(row?.enabled) && (id !== "ds-bot" || Boolean(dsMeta.meshBot && dsMeta.providerId));
+		const channel = {
+			id,
+			name: row?.name ?? formatChannelName(id),
+			enabled,
+			privateOnly
+		};
+		if (id === "ds-bot") {
+			if (!enabled) channel.dsBot = {
+				self: null,
+				admin: null,
+				bots: /* @__PURE__ */ new Map(),
+				groups: /* @__PURE__ */ new Map()
+			};
+			else {
+				const botId = dsMeta.providerId || listDsBots()[0]?.botId;
+				const directory = botId ? readDsBotDirectory(botId) : void 0;
+				if (!directory) channel.dsBot = {
+					self: null,
+					admin: null,
+					bots: null,
+					groups: null,
+					unavailable: true
+				};
+				else {
+					const bots = /* @__PURE__ */ new Map();
+					for (const bot of directory.bots) bots.set(bot.id, {
+						...makeTarget("ds-bot", "bot", bot.id, bot.name),
+						targetType: "bot",
+						id: bot.id,
+						name: bot.name,
+						...bot.role ? { role: bot.role } : {},
+						self: bot.self,
+						main: bot.main,
+						memberGroupKeys: /* @__PURE__ */ new Set()
+					});
+					const groups = /* @__PURE__ */ new Map();
+					for (const group of directory.groups) {
+						const key = groupKey("ds-bot", group.chatId);
+						const target = makeTarget("ds-bot", "group", group.chatId, group.name);
+						const members = group.members.map((member) => ({
+							id: member.id,
+							name: member.name,
+							...member.role ? { role: member.role } : {},
+							self: member.self,
+							admin: member.admin
+						}));
+						for (const member of members) bots.get(member.id)?.memberGroupKeys.add(key);
+						groups.set(key, {
+							...target,
+							targetType: "group",
+							chatId: group.chatId,
+							roomId: group.roomId,
+							...group.adminId !== void 0 ? { adminId: group.adminId } : {},
+							...group.adminName !== void 0 ? { adminName: group.adminName } : {},
+							members,
+							rosterComplete: group.rosterComplete,
+							key,
+							projectIds: /* @__PURE__ */ new Set(),
+							threadIds: /* @__PURE__ */ new Set(),
+							directories: group.directories
+						});
+					}
+					channel.dsBot = {
+						self: directory.self.name,
+						admin: directory.adminName ?? null,
+						bots,
+						groups
+					};
+				}
+			}
+		} else {
+			const groups = /* @__PURE__ */ new Map();
+			if (!privateOnly) {
+				const names = /* @__PURE__ */ new Map();
+				const defaults = /* @__PURE__ */ new Map();
+				for (const group of config.groups) {
+					const chatId = group.chatId.trim();
+					if (!chatId) continue;
+					names.set(chatId, groupName(group.name, id));
+					if (group.defaultProjectId) defaults.set(chatId, group.defaultProjectId);
+				}
+				for (const meta of await listChatRoomMetas(id)) {
+					if (meta.scope !== "group") continue;
+					const clean = groupName(meta.title, id);
+					if (clean && !names.get(meta.chatId)) names.set(meta.chatId, clean);
+					else if (!names.has(meta.chatId)) names.set(meta.chatId, void 0);
+				}
+				for (const thread of threads) {
+					if (thread.kind !== "chat") continue;
+					const { scope, chatId } = extractChatScopeAndId(id, thread.refId);
+					if (scope !== "group") continue;
+					const clean = groupName(thread.title, id);
+					if (clean && !names.get(chatId)) names.set(chatId, clean);
+					else if (!names.has(chatId)) names.set(chatId, void 0);
+				}
+				for (const [chatId, name] of names) {
+					const key = groupKey(id, chatId);
+					const unavailable = !name;
+					groups.set(key, {
+						...makeTarget(id, "group", chatId, name ?? "unavailable", unavailable),
+						targetType: "group",
+						chatId,
+						name: name ?? "unavailable",
+						...unavailable ? { unavailable: true } : {},
+						key,
+						projectIds: /* @__PURE__ */ new Set(),
+						threadIds: /* @__PURE__ */ new Set(),
+						directories: [],
+						...defaults.has(chatId) ? { defaultProjectId: defaults.get(chatId) } : {},
+						members: null
+					});
+				}
+			}
+			channel.groups = groups;
+		}
+		channels.push(channel);
+	}
+	const allChatThreads = channels.flatMap((channel) => (threadsByChannel.get(channel.id) ?? []).filter((thread) => thread.kind === "chat"));
+	const linksByThread = /* @__PURE__ */ new Map();
+	await Promise.all(allChatThreads.map(async (thread) => {
+		linksByThread.set(thread.id, await db.ticketThread.listByThread(thread.id));
+	}));
+	const ticketIds = [...new Set([...linksByThread.values()].flat().map((link) => link.ticketId))];
+	const ticketRows = await Promise.all(ticketIds.map((id) => db.ticket.findById(id)));
+	const ticketProject = /* @__PURE__ */ new Map();
+	for (const ticket of ticketRows) if (ticket) ticketProject.set(ticket.id, ticket.projectId);
+	for (const channel of channels) {
+		const groups = channel.dsBot?.groups ?? channel.groups;
+		if (!groups) continue;
+		const config = configs.get(channel.id);
+		for (const group of groups.values()) {
+			if (group.defaultProjectId) group.projectIds.add(group.defaultProjectId);
+			if (channel.id === "ds-bot" && group.directories.length) {
+				for (const project of projects) if (project.enabled && isAbsolute(project.directory) && group.directories.some((dir) => isAbsolute(dir) && relative(dir, project.directory) === "")) group.projectIds.add(project.id);
+			}
+			for (const thread of allChatThreads) {
+				if (thread.channelId !== channel.id) continue;
+				const { scope, chatId } = extractChatScopeAndId(channel.id, thread.refId);
+				if (scope !== "group" || chatId !== group.chatId) continue;
+				group.threadIds.add(thread.id);
+				if (thread.projectId) group.projectIds.add(thread.projectId);
+				for (const link of linksByThread.get(thread.id) ?? []) {
+					const projectId = ticketProject.get(link.ticketId);
+					if (projectId) group.projectIds.add(projectId);
+				}
+			}
+			const override = config.groups.find((item) => item.chatId === group.chatId);
+			if (override?.defaultProjectId) group.projectIds.add(override.defaultProjectId);
+		}
+	}
+	return { channels };
+}
+function fullSignatureOf(environment) {
+	return JSON.stringify(environment.channels.map((channel) => ({
+		id: channel.id,
+		name: channel.name,
+		enabled: channel.enabled,
+		privateOnly: channel.privateOnly,
+		dsBot: channel.dsBot && {
+			self: channel.dsBot.self,
+			admin: channel.dsBot.admin,
+			unavailable: channel.dsBot.unavailable ?? false,
+			bots: channel.dsBot.bots && [...channel.dsBot.bots.values()].map((bot) => [
+				bot.id,
+				bot.name,
+				bot.role ?? "",
+				bot.self,
+				bot.main,
+				bot.target
+			]),
+			groups: channel.dsBot.groups && [...channel.dsBot.groups.values()].map((group) => [
+				group.key,
+				group.name,
+				group.target,
+				group.unavailable ?? false,
+				group.adminId ?? "",
+				group.adminName ?? "",
+				group.rosterComplete ?? true,
+				(group.members ?? []).map((member) => [
+					member.id,
+					member.name,
+					member.role ?? "",
+					member.self,
+					member.admin
+				]),
+				[...group.projectIds].sort(),
+				[...group.threadIds].sort(),
+				group.defaultProjectId ?? ""
+			])
+		},
+		groups: channel.groups && [...channel.groups.values()].map((group) => [
+			group.key,
+			group.name,
+			group.target,
+			group.unavailable ?? false,
+			[...group.projectIds].sort(),
+			[...group.threadIds].sort(),
+			group.defaultProjectId ?? ""
+		])
+	})));
+}
+async function refreshFull() {
+	if (refreshing) return refreshing;
+	refreshing = (async () => {
+		const next = await buildFullEnvironment();
+		const signature = fullSignatureOf(next);
+		if (!fullEnvironment) {
+			fullEnvironment = next;
+			fullSignature = signature;
+			revision = Math.max(revision, 1);
+		} else if (signature !== fullSignature) {
+			fullEnvironment = next;
+			fullSignature = signature;
+			revision++;
+		}
+		return fullEnvironment;
+	})().finally(() => {
+		refreshing = void 0;
+	});
+	return refreshing;
+}
+function bumpRevision() {
+	revision++;
+	return revision;
+}
+async function visibilityScope(identity) {
+	if (identity.role === "orchestrator") return {};
+	if (identity.role === "manager") return identity.projectId ? { projects: /* @__PURE__ */ new Set([identity.projectId]) } : { projects: /* @__PURE__ */ new Set() };
+	if (identity.role === "worker") return identity.ticketId ? { threads: new Set((await db.ticketThread.listByTicket(identity.ticketId)).map((link) => link.threadId)) } : { threads: /* @__PURE__ */ new Set() };
+	if (identity.role === "supervisor" && identity.supervisorId) {
+		const links = await db.supervisorTicket.listBySupervisor(identity.supervisorId);
+		const tickets = await Promise.all(links.map((link) => db.ticket.findById(link.ticketId)));
+		return { projects: new Set(tickets.flatMap((ticket) => ticket ? [ticket.projectId] : [])) };
+	}
+	return {
+		projects: /* @__PURE__ */ new Set(),
+		threads: /* @__PURE__ */ new Set()
+	};
+}
+function visibleGroup(group, identity, scope) {
+	if (identity.role === "orchestrator") return true;
+	if (scope.threads) return [...group.threadIds].some((threadId) => scope.threads.has(threadId));
+	if (scope.projects) return [...group.projectIds].some((projectId) => scope.projects.has(projectId));
+	return false;
+}
+async function visibleEnvironment(full, identity, currentRevision) {
+	const scope = await visibilityScope(identity);
+	const channels = [];
+	const targets = [];
+	for (const channel of full.channels) {
+		if (!channel.enabled) {
+			channels.push({
+				id: channel.id,
+				name: channel.name,
+				enabled: false,
+				...channel.privateOnly ? { privateOnly: true } : {}
+			});
+			continue;
+		}
+		if (channel.dsBot) {
+			if (!channel.dsBot.bots || !channel.dsBot.groups) {
+				channels.push({
+					id: channel.id,
+					name: channel.name,
+					enabled: true,
+					dsBot: {
+						self: channel.dsBot.self,
+						admin: channel.dsBot.admin,
+						bots: null,
+						groups: null,
+						unavailable: true
+					}
+				});
+				continue;
+			}
+			const groups = [];
+			const visibleKeys = /* @__PURE__ */ new Set();
+			for (const group of channel.dsBot.groups.values()) {
+				if (!visibleGroup(group, identity, scope)) continue;
+				visibleKeys.add(group.key);
+				const { members } = group;
+				const visibleMembers = members?.map((member) => ({
+					id: member.id,
+					name: member.name,
+					...member.role ? { role: member.role } : {},
+					self: member.self,
+					admin: member.admin
+				})) ?? null;
+				const visible = {
+					target: group.target,
+					channelId: group.channelId,
+					targetType: "group",
+					targetId: group.targetId,
+					name: group.name,
+					...group.unavailable ? { unavailable: true } : {},
+					chatId: group.chatId,
+					...group.roomId ? { roomId: group.roomId } : {},
+					...group.adminId !== void 0 ? { adminId: group.adminId } : {},
+					...group.adminName !== void 0 ? { adminName: group.adminName } : {},
+					members: visibleMembers,
+					...group.rosterComplete !== void 0 ? { rosterComplete: group.rosterComplete } : {}
+				};
+				groups.push(visible);
+				targets.push(visible);
+			}
+			const bots = [];
+			for (const bot of channel.dsBot.bots.values()) {
+				if (!(identity.role === "orchestrator" || bot.self || [...bot.memberGroupKeys].some((key) => visibleKeys.has(key)))) continue;
+				const copy = {
+					target: bot.target,
+					channelId: bot.channelId,
+					targetType: "bot",
+					targetId: bot.targetId,
+					name: bot.name,
+					...bot.unavailable ? { unavailable: true } : {},
+					id: bot.id,
+					...bot.role ? { role: bot.role } : {},
+					self: bot.self,
+					main: bot.main
+				};
+				bots.push(copy);
+				targets.push(copy);
+			}
+			const adminNames = [...new Set(groups.flatMap((group) => group.adminName ? [group.adminName] : []))];
+			const admin = identity.role === "orchestrator" ? channel.dsBot.admin : adminNames.length ? adminNames.join("、") : null;
+			channels.push({
+				id: channel.id,
+				name: channel.name,
+				enabled: true,
+				dsBot: {
+					self: channel.dsBot.self,
+					admin,
+					bots,
+					groups
+				}
+			});
+			continue;
+		}
+		if (channel.privateOnly) {
+			channels.push({
+				id: channel.id,
+				name: channel.name,
+				enabled: true,
+				privateOnly: true
+			});
+			continue;
+		}
+		const groups = channel.groups ? [...channel.groups.values()].filter((group) => visibleGroup(group, identity, scope)).map((group) => ({
+			target: group.target,
+			channelId: group.channelId,
+			targetType: "group",
+			targetId: group.targetId,
+			name: group.name,
+			...group.unavailable ? { unavailable: true } : {},
+			chatId: group.chatId
+		})) : [];
+		channels.push({
+			id: channel.id,
+			name: channel.name,
+			enabled: true,
+			groups
+		});
+		targets.push(...groups);
+	}
+	return {
+		revision: currentRevision,
+		channels,
+		targets
+	};
+}
+function groupLine(group) {
+	return `- ${group.name} target: ${group.target}`;
+}
+function snapshotBody(catalog) {
+	const enabled = catalog.channels.filter((channel) => channel.enabled).map((channel) => channel.name);
+	const disabled = catalog.channels.filter((channel) => !channel.enabled).map((channel) => channel.name);
+	const lines = [`Enabled channels: ${enabled.join(", ") || "(none)"}`, `Disabled channels: ${disabled.join(", ") || "(none)"}`];
+	for (const channel of catalog.channels) {
+		lines.push("", channel.name);
+		if (!channel.enabled) {
+			lines.push("  Status: disabled");
+			continue;
+		}
+		if (channel.privateOnly) {
+			lines.push("  Status: enabled");
+			continue;
+		}
+		if (channel.dsBot) {
+			const ds = channel.dsBot;
+			lines.push(`  self: ${ds.self ?? "unavailable"}`);
+			lines.push(`  Admin: ${ds.admin ?? "unavailable"}`);
+			if (!ds.bots) lines.push("  Bots: unavailable");
+			else if (!ds.bots.length) lines.push("  Bots: (none)");
+			else {
+				lines.push("  Bots:");
+				for (const bot of ds.bots) lines.push(`    - ${botLabel(bot)} target: ${bot.target}`);
+			}
+			if (!ds.groups) lines.push("  Groups: unavailable");
+			else if (!ds.groups.length) lines.push("  Groups: (none)");
+			else {
+				lines.push("  Groups:");
+				for (const group of ds.groups) {
+					lines.push(`    ${groupLine(group)}`);
+					if (group.members) {
+						const members = group.members.map((member) => `${member.name}${member.admin ? " (admin)" : ""}`).join(", ");
+						lines.push(`      Members: ${members || "unavailable"}${group.rosterComplete === false ? " (partial)" : ""}`);
+					} else lines.push("      Members: unavailable");
+				}
+			}
+			continue;
+		}
+		if (!channel.groups) lines.push("  Groups: unavailable");
+		else if (!channel.groups.length) lines.push("  Groups: (none)");
+		else {
+			lines.push("  Groups:");
+			for (const group of channel.groups) lines.push(`    ${groupLine(group)}`);
+		}
+	}
+	return lines.join("\n");
+}
+function scalarDiff(lines, label, before, after) {
+	if (before === after) return;
+	if (before === null) lines.push(`+ ${label}: ${after}`);
+	else if (after === null) lines.push(`- ${label}: ${before}`);
+	else lines.push(`~ ${label}: ${before} → ${after}`);
+}
+function diffDsBot(lines, before, after) {
+	if (!after) return;
+	const old = before ?? {
+		self: null,
+		admin: null,
+		bots: [],
+		groups: []
+	};
+	scalarDiff(lines, "DS Bot / self", old.self, after.self);
+	scalarDiff(lines, "DS Bot / Admin", old.admin, after.admin);
+	const oldBots = new Map((old.bots ?? []).map((bot) => [bot.id, bot]));
+	const newBots = new Map((after.bots ?? []).map((bot) => [bot.id, bot]));
+	for (const bot of oldBots.values()) if (!newBots.has(bot.id)) lines.push(`- DS Bot / Bots: ${bot.name}（已不存在，target ${bot.target} 失效）`);
+	for (const bot of newBots.values()) {
+		const prior = oldBots.get(bot.id);
+		if (!prior) lines.push(`+ DS Bot / Bots: ${describeBot(bot)}`);
+		else if (botLabel(prior) !== botLabel(bot) || prior.target !== bot.target) lines.push(`~ DS Bot / Bots: ${describeBot(prior)} → ${describeBot(bot)}`);
+	}
+	const oldGroups = new Map((old.groups ?? []).map((group) => [`${group.channelId}:${group.chatId}`, group]));
+	const newGroups = new Map((after.groups ?? []).map((group) => [`${group.channelId}:${group.chatId}`, group]));
+	for (const group of oldGroups.values()) if (!newGroups.has(`${group.channelId}:${group.chatId}`)) lines.push(`- DS Bot / Group "${group.name}" target: ${group.target}（已删除，target 失效）`);
+	for (const group of newGroups.values()) {
+		const key = `${group.channelId}:${group.chatId}`;
+		const prior = oldGroups.get(key);
+		if (!prior) {
+			lines.push(`+ DS Bot / Group "${group.name}" target: ${group.target}`);
+			for (const member of group.members ?? []) lines.push(`+ DS Bot / Group "${group.name}" / Members: +${member.name}`);
+			continue;
+		}
+		if (prior.name !== group.name || prior.target !== group.target) lines.push(`~ DS Bot / Group: "${prior.name}" → "${group.name}" target: ${group.target}`);
+		if ((prior.adminName ?? null) !== (group.adminName ?? null)) lines.push(`~ DS Bot / Group "${group.name}" / Admin: ${prior.adminName ?? "unavailable"} → ${group.adminName ?? "unavailable"}`);
+		const oldMembers = new Map((prior.members ?? []).map((member) => [member.id, member]));
+		const newMembers = new Map((group.members ?? []).map((member) => [member.id, member]));
+		for (const member of oldMembers.values()) if (!newMembers.has(member.id)) {
+			const botDeleted = !oldBots.has(member.id) || !newBots.has(member.id);
+			lines.push(`- DS Bot / Group "${group.name}" / Members: -${member.name}（${botDeleted ? "Bot 已删除" : "已离开群"}）`);
+		}
+		for (const member of newMembers.values()) {
+			const priorMember = oldMembers.get(member.id);
+			if (!priorMember) lines.push(`+ DS Bot / Group "${group.name}" / Members: +${member.name}`);
+			else if (priorMember.name !== member.name || priorMember.role !== member.role || priorMember.admin !== member.admin) lines.push(`~ DS Bot / Group "${group.name}" / Members: ${priorMember.name}${priorMember.admin ? " (admin)" : ""} → ${member.name}${member.admin ? " (admin)" : ""}`);
+		}
+	}
+}
+function diffGroups(lines, channelName, before, after) {
+	const oldGroups = new Map((before ?? []).map((group) => [group.chatId, group]));
+	const newGroups = new Map((after ?? []).map((group) => [group.chatId, group]));
+	for (const group of oldGroups.values()) if (!newGroups.has(group.chatId)) lines.push(`- ${channelName} / Group "${group.name}" target: ${group.target}（已删除，target 失效）`);
+	for (const group of newGroups.values()) {
+		const prior = oldGroups.get(group.chatId);
+		if (!prior) lines.push(`+ ${channelName} / Group "${group.name}" target: ${group.target}`);
+		else if (prior.name !== group.name || prior.target !== group.target) lines.push(`~ ${channelName} / Group: "${prior.name}" → "${group.name}" target: ${group.target}`);
+	}
+}
+function diffBody(before, after) {
+	const lines = [];
+	const oldChannels = new Map(before.channels.map((channel) => [channel.id, channel]));
+	for (const channel of after.channels) {
+		const prior = oldChannels.get(channel.id);
+		if (!prior) {
+			lines.push(`+ ${channel.name}`);
+			continue;
+		}
+		if (prior.enabled !== channel.enabled) lines.push(`~ ${channel.name} / Status: ${prior.enabled ? "enabled" : "disabled"} → ${channel.enabled ? "enabled" : "disabled"}`);
+		if (!channel.enabled) continue;
+		if (channel.dsBot) diffDsBot(lines, prior.dsBot, channel.dsBot);
+		else if (!channel.privateOnly && !channel.dsBot) diffGroups(lines, channel.name, prior.groups ?? void 0, channel.groups ?? void 0);
+	}
+	return lines;
+}
+function injectContext(agent, identity, revisionValue, mode, text) {
+	if (identity.role === "worker") {
+		const binding = workerContexts.get(agent.session.id);
+		if (binding) {
+			binding.text = text;
+			return;
+		}
+	}
+	agent.inject(createUserMessage({
+		content: [{
+			type: "text",
+			text
+		}],
+		source: {
+			kind: "supermesh-chat-environment",
+			mode,
+			revision: revisionValue
+		}
+	}));
+}
+async function syncLoaded(agent, identity, full, currentRevision, forceFull = false) {
+	const key = identityKey(identity);
+	const next = await visibleEnvironment(full, identity, currentRevision);
+	const signature = JSON.stringify({
+		channels: next.channels,
+		targets: next.targets
+	});
+	const id = agent.session.id;
+	const state = sessionStates.get(id);
+	if (forceFull || !state || state.identityKey !== key || currentRevision < state.revision) {
+		injectContext(agent, identity, currentRevision, "snapshot", `[上下文注入 rev=${currentRevision}]\n${snapshotBody(next)}`);
+		sessionStates.set(id, {
+			identityKey: key,
+			revision: currentRevision,
+			signature,
+			catalog: next
+		});
+		return;
+	}
+	if (state.signature === signature) {
+		state.revision = currentRevision;
+		state.catalog = next;
+		return;
+	}
+	if (state.revision === currentRevision) {
+		bumpRevision();
+		currentRevision = revision;
+		return syncLoaded(agent, identity, full, currentRevision, false);
+	}
+	if (state.revision === currentRevision - 1) {
+		const lines = diffBody(state.catalog, next);
+		if (lines.length) injectContext(agent, identity, currentRevision, "diff", `[上下文变更 rev=${currentRevision}]\n${lines.join("\n")}`);
+		sessionStates.set(id, {
+			identityKey: key,
+			revision: currentRevision,
+			signature,
+			catalog: next
+		});
+		return;
+	}
+	injectContext(agent, identity, currentRevision, "snapshot", `[上下文注入 rev=${currentRevision}]\n${snapshotBody(next)}`);
+	sessionStates.set(id, {
+		identityKey: key,
+		revision: currentRevision,
+		signature,
+		catalog: next
+	});
+}
+function allFullTargets(full) {
+	const handles = [];
+	for (const channel of full.channels) {
+		if (channel.dsBot?.bots) handles.push(...[...channel.dsBot.bots.values()].map((bot) => bot.target));
+		const groups = channel.dsBot?.groups ?? channel.groups;
+		if (groups) handles.push(...[...groups.values()].map((group) => group.target));
+	}
+	return handles;
+}
+async function resolveTarget(identity, handle) {
+	const full = await refreshFull();
+	const target = (await visibleEnvironment(full, identity, revision)).targets.find((item) => item.target === handle);
+	if (target) return {
+		status: "ok",
+		target
+	};
+	return { status: allFullTargets(full).includes(handle) ? "denied" : "gone" };
+}
+const chatEnvironment = defineService({
+	async snapshot(identity) {
+		return visibleEnvironment(await refreshFull(), identity, revision);
+	},
+	async syncAgent(agent, identity, options = {}) {
+		await syncLoaded(agent, identity, await refreshFull(), revision, options.forceFull);
+	},
+	async attach(agent, identity) {
+		if (identity.role === "worker" && agent.ctx) {
+			const binding = { text: "" };
+			workerContexts.set(agent.session.id, binding);
+			agent.ctx.effect(() => {
+				const dispose = agent.ctx.systemPrompt.context({
+					name: "supermesh:chat-environment",
+					order: 9e3,
+					required: true,
+					interpolate: false,
+					text: () => binding.text
+				});
+				return () => {
+					dispose();
+					if (workerContexts.get(agent.session.id) === binding) workerContexts.delete(agent.session.id);
+				};
+			}, "supermesh:chat-environment");
+		}
+		await syncLoaded(agent, identity, await refreshFull(), revision, true);
+	},
+	async reconcile(agents) {
+		const full = await refreshFull();
+		for (const { agent, identity } of agents) await syncLoaded(agent, identity, full, revision);
+	},
+	async targetGone(agent, identity) {
+		await syncLoaded(agent, identity, await refreshFull(), revision, true);
+	},
+	resolveTarget,
+	async visibleTargets(identity) {
+		return (await visibleEnvironment(await refreshFull(), identity, revision)).targets;
+	},
+	async readTarget(identity, handle) {
+		const resolved = await resolveTarget(identity, handle);
+		return resolved.status === "ok" ? {
+			...resolved,
+			currentRevision: revision
+		} : resolved;
+	}
+});
 // src/utils/short-ids.ts
 const kinds = [
 	"th",
@@ -11370,6 +12927,8 @@ function rememberBounded(set, id) {
 const inbox = defineService({
 	notify: singlet((agent) => `inbox:notify:${agent.session.id}`, async (agent) => {
 		if (agent.status !== "idle") return;
+		const identity = await session.resolve(agent.session.id);
+		if (identity) await chatEnvironment.syncAgent(agent, identity);
 		if (!(await setting.load()).inboxPush) return;
 		const mailbox = await inbox.peek(agent.session.id);
 		if (!mailbox) return;
@@ -11462,12 +13021,19 @@ const inbox = defineService({
 			const trigger = await db.trigger.findById(triggerId);
 			if (trigger) {
 				const authority = await resolveChatTriggerAuthority(trigger);
+				const meta = await db.sourceState.find(trigger.channelId, `trigger_meta:${trigger.id}`);
+				let round;
+				if (meta) try {
+					const parsed = JSON.parse(meta.value);
+					if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && "round" in parsed) round = parsed.round;
+				} catch {}
 				triggers.set(triggerId, {
 					kind: trigger.kind,
 					actorName: trigger.actorName,
 					human: Boolean(trigger.human),
 					mentioned: Boolean(trigger.mentioned),
 					strength: await triggerStrength(trigger),
+					...round ? { round } : {},
 					...authority ? {
 						senderRole: authority.role,
 						canDispatch: authority.canDispatch,
@@ -12652,7 +14218,7 @@ const devops = defineService({
 	save(kind, patch) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.saveConfig(kind, patch));
 		return channel.serialize(() => save(kind, patch)).then(async (view) => {
-			const { shell } = await import("./shell-05o_-pYf.js");
+			const { shell } = await import("./shell-BPOICSls.js");
 			await shell.refresh();
 			return view;
 		});
@@ -12660,7 +14226,7 @@ const devops = defineService({
 	removeCredentials(kind) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.removeCredentials(kind));
 		return channel.serialize(() => removeCredentials(kind)).then(async (view) => {
-			const { shell } = await import("./shell-05o_-pYf.js");
+			const { shell } = await import("./shell-BPOICSls.js");
 			await shell.refresh();
 			return view;
 		});
@@ -15886,669 +17452,6 @@ async function resolveEffectiveTicketPolicy(channelId, threadId, loadConfig) {
 	if (scope === "direct") return "auto_create";
 	return resolveGroupPolicy(config, chatId).passiveTicketPolicy;
 }
-const ARCHIVE_KEY_PREFIX = "chat_archive:";
-const ROOM_META_KEY_PREFIX = "chat_meta:";
-const KNOWN_MEMBERS_KEY = "chat_members";
-const WATERMARK_KEY_PREFIX = "observer_watermark:";
-const DISMISSED_KEY_PREFIX = "chat_dismissed:";
-const OBSERVER_RUNS_KEY_PREFIX = "observer_runs:";
-const OBSERVER_CRITERIA_CHANGES_KEY = "observer_criteria_changes";
-const MAX_DISMISSED_REASON_LENGTH = 160;
-const MAX_PREVIEW_LENGTH = 140;
-const stateLocks = /* @__PURE__ */ new Map();
-function serializeArchiveState(channelId, chatId, fn) {
-	const lockKey = `${channelId}:${chatId}`;
-	const task = (stateLocks.get(lockKey) ?? Promise.resolve()).then(fn);
-	const barrier = task.then(() => void 0, () => void 0);
-	stateLocks.set(lockKey, barrier);
-	return task.finally(() => {
-		if (stateLocks.get(lockKey) === barrier) stateLocks.delete(lockKey);
-	});
-}
-function normalizeIso(value) {
-	if (!value) return now();
-	const numeric = Number(value);
-	if (Number.isFinite(numeric) && numeric > 0) {
-		const ms = numeric < 1e10 ? numeric * 1e3 : numeric;
-		return new Date(ms).toISOString();
-	}
-	const parsed = Date.parse(value);
-	return Number.isFinite(parsed) ? new Date(parsed).toISOString() : value;
-}
-function parseArchiveArray(raw) {
-	try {
-		const parsed = JSON.parse(raw);
-		if (!Array.isArray(parsed)) return [];
-		const items = [];
-		for (const entry of parsed) {
-			if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
-			const obj = entry;
-			if (typeof obj.messageId !== "string" || !obj.messageId || typeof obj.createdAt !== "string") continue;
-			items.push({
-				messageId: obj.messageId,
-				senderId: typeof obj.senderId === "string" ? obj.senderId : "",
-				senderName: typeof obj.senderName === "string" ? obj.senderName : "",
-				...typeof obj.isBot === "boolean" ? { isBot: obj.isBot } : {},
-				...obj.scope === "group" || obj.scope === "direct" ? { scope: obj.scope } : {},
-				...typeof obj.mentionedBot === "boolean" ? { mentionedBot: obj.mentionedBot } : {},
-				...typeof obj.triggerId === "string" && obj.triggerId ? { triggerId: obj.triggerId } : {},
-				...typeof obj.threadId === "string" && obj.threadId ? { threadId: obj.threadId } : {},
-				...obj.kind === "notice" || obj.kind === "ask" || obj.kind === "approval" ? { kind: obj.kind } : {},
-				text: typeof obj.text === "string" ? obj.text : "",
-				createdAt: obj.createdAt,
-				...typeof obj.replyToMessageId === "string" && obj.replyToMessageId ? { replyToMessageId: obj.replyToMessageId } : {},
-				...typeof obj.rootId === "string" && obj.rootId ? { rootId: obj.rootId } : {},
-				...typeof obj.parentId === "string" && obj.parentId ? { parentId: obj.parentId } : {},
-				...typeof obj.url === "string" && obj.url ? { url: obj.url } : {},
-				...Array.isArray(obj.imagePaths) ? { imagePaths: obj.imagePaths.filter((p) => typeof p === "string") } : {}
-			});
-		}
-		return items;
-	} catch {
-		return [];
-	}
-}
-async function readArchiveUnlocked(channelId, chatId) {
-	const row = await db.sourceState.find(channelId, `${ARCHIVE_KEY_PREFIX}${chatId}`);
-	if (!row) return [];
-	return parseArchiveArray(row.value);
-}
-function mergeIntoArchive(existing, incoming, maxMessages) {
-	const byId = /* @__PURE__ */ new Map();
-	for (const item of existing) byId.set(item.messageId, item);
-	for (const item of incoming) {
-		if (!item.messageId) continue;
-		const prior = byId.get(item.messageId);
-		byId.set(item.messageId, {
-			...prior,
-			...item,
-			createdAt: normalizeIso(item.createdAt)
-		});
-	}
-	const sorted = [...byId.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.messageId.localeCompare(b.messageId));
-	return sorted.length > maxMessages ? sorted.slice(sorted.length - maxMessages) : sorted;
-}
-async function readChatArchive(channelId, chatId) {
-	return readArchiveUnlocked(channelId, chatId);
-}
-async function recordChatArchiveMessage(channelId, chatId, message, maxMessages = 400) {
-	return recordChatArchiveBatch(channelId, chatId, [message], maxMessages);
-}
-async function recordChatArchiveBatch(channelId, chatId, messages, maxMessages = 400) {
-	if (messages.length === 0) return readArchiveUnlocked(channelId, chatId);
-	return serializeArchiveState(channelId, chatId, async () => {
-		const next = mergeIntoArchive(await readArchiveUnlocked(channelId, chatId), messages, maxMessages);
-		await db.sourceState.set(channelId, `${ARCHIVE_KEY_PREFIX}${chatId}`, JSON.stringify(next), now());
-		return next;
-	});
-}
-async function listArchivedChatIds(channelId) {
-	const rows = await db.sourceState.listByChannel(channelId);
-	const ids = [];
-	for (const row of rows) {
-		if (!row.name.startsWith(ARCHIVE_KEY_PREFIX)) continue;
-		const chatId = row.name.slice(13).trim();
-		if (chatId) ids.push(chatId);
-	}
-	return ids;
-}
-function parseRoomMeta(raw, fallbackChatId) {
-	try {
-		const parsed = JSON.parse(raw);
-		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return void 0;
-		const obj = parsed;
-		return {
-			chatId: typeof obj.chatId === "string" && obj.chatId.trim() ? obj.chatId.trim() : fallbackChatId,
-			scope: obj.scope === "direct" ? "direct" : "group",
-			...typeof obj.title === "string" && obj.title.trim() ? { title: obj.title.trim() } : {},
-			...typeof obj.lastMessageAt === "string" && obj.lastMessageAt ? { lastMessageAt: obj.lastMessageAt } : {},
-			...typeof obj.lastMessagePreview === "string" && obj.lastMessagePreview ? { lastMessagePreview: obj.lastMessagePreview } : {},
-			...typeof obj.lastSenderName === "string" && obj.lastSenderName ? { lastSenderName: obj.lastSenderName } : {}
-		};
-	} catch {
-		return;
-	}
-}
-async function readChatRoomMeta(channelId, chatId) {
-	const row = await db.sourceState.find(channelId, `${ROOM_META_KEY_PREFIX}${chatId}`);
-	if (!row) return void 0;
-	return parseRoomMeta(row.value, chatId);
-}
-async function listChatRoomMetas(channelId) {
-	const rows = await db.sourceState.listByChannel(channelId);
-	const items = [];
-	for (const row of rows) {
-		if (!row.name.startsWith(ROOM_META_KEY_PREFIX)) continue;
-		const chatId = row.name.slice(10);
-		const parsed = parseRoomMeta(row.value, chatId);
-		if (parsed) items.push(parsed);
-	}
-	return items;
-}
-async function recordChatRoomMeta(channelId, meta) {
-	const chatId = meta.chatId.trim();
-	return serializeArchiveState(channelId, `meta:${chatId}`, async () => {
-		const existing = await readChatRoomMeta(channelId, chatId);
-		const incomingAt = meta.lastMessageAt ? normalizeIso(meta.lastMessageAt) : void 0;
-		const keepIncomingMessage = Boolean(incomingAt && (!existing?.lastMessageAt || incomingAt >= existing.lastMessageAt));
-		const preview = meta.lastMessagePreview ? sanitizeChatText(meta.lastMessagePreview).replace(/\s+/g, " ").trim().slice(0, MAX_PREVIEW_LENGTH) : void 0;
-		const incomingTitle = meta.title ? sanitizeChatTitle(meta.title) : "";
-		const existingTitle = existing?.title ? sanitizeChatTitle(existing.title) : "";
-		const merged = {
-			chatId,
-			scope: meta.scope ?? existing?.scope ?? "group",
-			...incomingTitle || existingTitle ? { title: incomingTitle || existingTitle } : {},
-			...keepIncomingMessage ? {
-				lastMessageAt: incomingAt,
-				...preview ? { lastMessagePreview: preview } : existing?.lastMessagePreview ? { lastMessagePreview: existing.lastMessagePreview } : {},
-				...meta.lastSenderName?.trim() ? { lastSenderName: meta.lastSenderName.trim() } : existing?.lastSenderName ? { lastSenderName: existing.lastSenderName } : {}
-			} : {
-				...existing?.lastMessageAt ? { lastMessageAt: existing.lastMessageAt } : {},
-				...existing?.lastMessagePreview ? { lastMessagePreview: existing.lastMessagePreview } : {},
-				...existing?.lastSenderName ? { lastSenderName: existing.lastSenderName } : {}
-			}
-		};
-		await db.sourceState.set(channelId, `${ROOM_META_KEY_PREFIX}${chatId}`, JSON.stringify(merged), now());
-		return merged;
-	});
-}
-function parseObserverRunArray(raw) {
-	try {
-		const parsed = JSON.parse(raw);
-		if (!Array.isArray(parsed)) return [];
-		const items = [];
-		for (const entry of parsed) {
-			if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
-			const obj = entry;
-			if (typeof obj.id !== "string" || typeof obj.channelId !== "string" || typeof obj.chatId !== "string" || typeof obj.startedAt !== "string" || typeof obj.finishedAt !== "string" || typeof obj.outcome !== "string") continue;
-			items.push({
-				id: obj.id,
-				channelId: obj.channelId,
-				chatId: obj.chatId,
-				...typeof obj.chatTitle === "string" && obj.chatTitle ? { chatTitle: obj.chatTitle } : {},
-				startedAt: obj.startedAt,
-				finishedAt: obj.finishedAt,
-				durationMs: typeof obj.durationMs === "number" && Number.isFinite(obj.durationMs) ? Math.max(0, Math.trunc(obj.durationMs)) : 0,
-				triggerReason: [
-					"count",
-					"interval",
-					"force_count",
-					"force_wait",
-					"manual"
-				].includes(String(obj.triggerReason)) ? obj.triggerReason : "count",
-				messageCount: typeof obj.messageCount === "number" && Number.isFinite(obj.messageCount) ? Math.max(0, Math.trunc(obj.messageCount)) : 0,
-				...typeof obj.fromMessageId === "string" && obj.fromMessageId ? { fromMessageId: obj.fromMessageId } : {},
-				...typeof obj.toMessageId === "string" && obj.toMessageId ? { toMessageId: obj.toMessageId } : {},
-				...typeof obj.fromAt === "string" && obj.fromAt ? { fromAt: obj.fromAt } : {},
-				...typeof obj.toAt === "string" && obj.toAt ? { toAt: obj.toAt } : {},
-				...typeof obj.model === "string" && obj.model ? { model: obj.model } : {},
-				outcome: [
-					"ignore",
-					"notify",
-					"suppressed",
-					"error"
-				].includes(obj.outcome) ? obj.outcome : "ignore",
-				...obj.verdict === "ignore" || obj.verdict === "notify" ? { verdict: obj.verdict } : {},
-				...obj.urgency === "normal" || obj.urgency === "urgent" ? { urgency: obj.urgency } : {},
-				...typeof obj.suppressionReason === "string" && obj.suppressionReason ? { suppressionReason: obj.suppressionReason } : {},
-				...typeof obj.title === "string" && obj.title ? { title: obj.title } : {},
-				...typeof obj.summary === "string" && obj.summary ? { summary: obj.summary } : {},
-				...Array.isArray(obj.keyQuotes) ? { keyQuotes: obj.keyQuotes.filter((q) => typeof q === "string") } : {},
-				reason: typeof obj.reason === "string" ? obj.reason : "",
-				...typeof obj.triggerId === "string" && obj.triggerId ? { triggerId: obj.triggerId } : {},
-				...typeof obj.threadId === "string" && obj.threadId ? { threadId: obj.threadId } : {},
-				...typeof obj.error === "string" && obj.error ? { error: obj.error } : {}
-			});
-		}
-		return items;
-	} catch {
-		return [];
-	}
-}
-async function readObserverRunsUnlocked(channelId, chatId) {
-	const row = await db.sourceState.find(channelId, `${OBSERVER_RUNS_KEY_PREFIX}${chatId}`);
-	if (!row) return [];
-	return parseObserverRunArray(row.value);
-}
-async function recordObserverRun(channelId, chatId, run, maxRuns = 100) {
-	return serializeArchiveState(channelId, `runs:${chatId}`, async () => {
-		const next = [...(await readObserverRunsUnlocked(channelId, chatId)).filter((item) => item.id !== run.id), run].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
-		const trimmed = next.length > maxRuns ? next.slice(next.length - maxRuns) : next;
-		await db.sourceState.set(channelId, `${OBSERVER_RUNS_KEY_PREFIX}${chatId}`, JSON.stringify(trimmed), now());
-		return trimmed;
-	});
-}
-async function readObserverRuns(channelId, chatId, limit = 100) {
-	const desc = [...await readObserverRunsUnlocked(channelId, chatId)].reverse();
-	return limit > 0 ? desc.slice(0, limit) : desc;
-}
-async function listRecentObserverRuns(channelId, limit = 20) {
-	const rows = await db.sourceState.listByChannel(channelId);
-	const all = [];
-	for (const row of rows) {
-		if (!row.name.startsWith(OBSERVER_RUNS_KEY_PREFIX)) continue;
-		all.push(...parseObserverRunArray(row.value));
-	}
-	all.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-	return limit > 0 ? all.slice(0, limit) : all;
-}
-function parsePartialCriteria(raw) {
-	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-	const obj = raw;
-	const out = {};
-	if (typeof obj.instructions === "string") out.instructions = obj.instructions;
-	if (Array.isArray(obj.focusTopics)) out.focusTopics = obj.focusTopics.filter((item) => typeof item === "string");
-	if (Array.isArray(obj.ignoreTopics)) out.ignoreTopics = obj.ignoreTopics.filter((item) => typeof item === "string");
-	return out;
-}
-function parseCriteriaChangeArray(raw) {
-	try {
-		const parsed = JSON.parse(raw);
-		if (!Array.isArray(parsed)) return [];
-		const items = [];
-		for (const entry of parsed) {
-			if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
-			const obj = entry;
-			if (typeof obj.id !== "string" || typeof obj.channelId !== "string" || typeof obj.at !== "string") continue;
-			items.push({
-				id: obj.id,
-				channelId: obj.channelId,
-				...typeof obj.chatId === "string" && obj.chatId ? { chatId: obj.chatId } : {},
-				scope: obj.scope === "group" ? "group" : "channel",
-				actor: obj.actor === "orchestrator" || obj.actor === "main" ? "orchestrator" : "human",
-				reason: typeof obj.reason === "string" ? obj.reason : "",
-				at: obj.at,
-				before: parsePartialCriteria(obj.before),
-				after: parsePartialCriteria(obj.after)
-			});
-		}
-		return items;
-	} catch {
-		return [];
-	}
-}
-async function recordObserverCriteriaChange(channelId, record, maxRecords = 50) {
-	return serializeArchiveState(channelId, "criteria_changes", async () => {
-		const row = await db.sourceState.find(channelId, OBSERVER_CRITERIA_CHANGES_KEY);
-		const next = [...(row ? parseCriteriaChangeArray(row.value) : []).filter((item) => item.id !== record.id), record].sort((a, b) => a.at.localeCompare(b.at));
-		const trimmed = next.length > maxRecords ? next.slice(next.length - maxRecords) : next;
-		await db.sourceState.set(channelId, OBSERVER_CRITERIA_CHANGES_KEY, JSON.stringify(trimmed), now());
-		return trimmed;
-	});
-}
-async function readObserverCriteriaChanges(channelId, chatId, limit = 50) {
-	const row = await db.sourceState.find(channelId, OBSERVER_CRITERIA_CHANGES_KEY);
-	if (!row) return [];
-	const items = parseCriteriaChangeArray(row.value);
-	const target = chatId?.trim();
-	const desc = [...target ? items.filter((item) => item.scope === "channel" || item.chatId === target) : items].reverse();
-	return limit > 0 ? desc.slice(0, limit) : desc;
-}
-function parseWatermark(raw) {
-	try {
-		const parsed = JSON.parse(raw);
-		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return void 0;
-		const obj = parsed;
-		if (typeof obj.lastMessageId !== "string" || typeof obj.lastAt !== "string") return void 0;
-		const tail = Array.isArray(obj.tail) ? obj.tail.slice(-2) : [];
-		return {
-			lastMessageId: obj.lastMessageId,
-			lastAt: obj.lastAt,
-			tail
-		};
-	} catch {
-		return;
-	}
-}
-async function readWatermarkUnlocked(channelId, chatId) {
-	const row = await db.sourceState.find(channelId, `${WATERMARK_KEY_PREFIX}${chatId}`);
-	if (!row) return void 0;
-	return parseWatermark(row.value);
-}
-async function readObserverWatermark(channelId, chatId) {
-	return readWatermarkUnlocked(channelId, chatId);
-}
-async function advanceObserverWatermark(channelId, chatId, messages) {
-	if (messages.length === 0) return readWatermarkUnlocked(channelId, chatId);
-	return serializeArchiveState(channelId, chatId, async () => {
-		const current = await readWatermarkUnlocked(channelId, chatId);
-		const byId = /* @__PURE__ */ new Map();
-		for (const item of current?.tail ?? []) byId.set(item.messageId, item);
-		for (const item of messages) if (item.messageId) byId.set(item.messageId, {
-			...item,
-			createdAt: normalizeIso(item.createdAt)
-		});
-		const combined = [...byId.values()].sort((a, b) => normalizeIso(a.createdAt).localeCompare(normalizeIso(b.createdAt)) || a.messageId.localeCompare(b.messageId));
-		const last = combined.at(-1);
-		if (!last) return current;
-		const watermark = {
-			lastMessageId: last.messageId,
-			lastAt: normalizeIso(last.createdAt),
-			tail: combined.slice(-2)
-		};
-		await db.sourceState.set(channelId, `${WATERMARK_KEY_PREFIX}${chatId}`, JSON.stringify(watermark), now());
-		return watermark;
-	});
-}
-function parseDismissedRanges(raw) {
-	try {
-		const parsed = JSON.parse(raw);
-		if (!Array.isArray(parsed)) return [];
-		const ranges = [];
-		for (const entry of parsed) {
-			if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
-			const obj = entry;
-			if (typeof obj.fromMessageId !== "string" || typeof obj.toMessageId !== "string" || typeof obj.fromAt !== "string" || typeof obj.toAt !== "string" || typeof obj.count !== "number" || typeof obj.reason !== "string") continue;
-			ranges.push({
-				fromMessageId: obj.fromMessageId,
-				toMessageId: obj.toMessageId,
-				fromAt: obj.fromAt,
-				toAt: obj.toAt,
-				count: obj.count,
-				reason: obj.reason
-			});
-		}
-		return ranges;
-	} catch {
-		return [];
-	}
-}
-async function readDismissedUnlocked(channelId, chatId) {
-	const row = await db.sourceState.find(channelId, `${DISMISSED_KEY_PREFIX}${chatId}`);
-	if (!row) return [];
-	return parseDismissedRanges(row.value);
-}
-function mergeDismissedReasons(left, right) {
-	const a = left.trim();
-	const b = right.trim();
-	if (!b || a === b || a.includes(b)) return a || "无关闲聊";
-	if (!a || b.includes(a)) return b;
-	const combined = `${a}；${b}`;
-	return combined.length > MAX_DISMISSED_REASON_LENGTH ? `${combined.slice(0, 159)}…` : combined;
-}
-function areDismissedRangesAdjacent(prev, next, archive) {
-	const prevEndIdx = archive.findIndex((item) => item.messageId === prev.toMessageId);
-	const nextStartIdx = archive.findIndex((item) => item.messageId === next.fromMessageId);
-	if (prevEndIdx >= 0 && nextStartIdx >= 0) return nextStartIdx === prevEndIdx + 1;
-	if (next.fromAt < prev.toAt) return false;
-	return !archive.some((item) => item.messageId !== prev.toMessageId && item.messageId !== next.fromMessageId && item.createdAt >= prev.toAt && item.createdAt <= next.fromAt);
-}
-async function readDismissedRanges(channelId, chatId) {
-	return readDismissedUnlocked(channelId, chatId);
-}
-async function recordDismissedChitchat(channelId, chatId, messages, reason) {
-	const valid = messages.filter((item) => Boolean(item.messageId));
-	if (valid.length === 0) return readDismissedUnlocked(channelId, chatId);
-	return serializeArchiveState(channelId, chatId, async () => {
-		const [existing, archive] = await Promise.all([readDismissedUnlocked(channelId, chatId), readArchiveUnlocked(channelId, chatId)]);
-		const sorted = [...valid].sort((a, b) => normalizeIso(a.createdAt).localeCompare(normalizeIso(b.createdAt)) || a.messageId.localeCompare(b.messageId));
-		const first = sorted[0];
-		const last = sorted.at(-1);
-		const incoming = {
-			fromMessageId: first.messageId,
-			toMessageId: last.messageId,
-			fromAt: normalizeIso(first.createdAt),
-			toAt: normalizeIso(last.createdAt),
-			count: sorted.length,
-			reason: (reason.trim() || "无关闲聊").slice(0, MAX_DISMISSED_REASON_LENGTH)
-		};
-		if (existing.some((r) => r.fromMessageId === incoming.fromMessageId && r.toMessageId === incoming.toMessageId)) return existing;
-		if (archive.length > 0) {
-			const inStart = archive.findIndex((item) => item.messageId === incoming.fromMessageId);
-			const inEnd = archive.findIndex((item) => item.messageId === incoming.toMessageId);
-			if (inStart >= 0 && inEnd >= inStart) {
-				if (existing.some((r) => {
-					const rStart = archive.findIndex((item) => item.messageId === r.fromMessageId);
-					const rEnd = archive.findIndex((item) => item.messageId === r.toMessageId);
-					return rStart >= 0 && rEnd >= rStart && inStart >= rStart && inEnd <= rEnd;
-				})) return existing;
-			}
-		}
-		const prev = existing.at(-1);
-		let nextRanges;
-		if (prev && areDismissedRangesAdjacent(prev, incoming, archive)) {
-			const coalesced = {
-				fromMessageId: prev.fromMessageId,
-				toMessageId: incoming.toMessageId,
-				fromAt: prev.fromAt <= incoming.fromAt ? prev.fromAt : incoming.fromAt,
-				toAt: prev.toAt >= incoming.toAt ? prev.toAt : incoming.toAt,
-				count: prev.count + incoming.count,
-				reason: mergeDismissedReasons(prev.reason, incoming.reason)
-			};
-			nextRanges = [...existing.slice(0, -1), coalesced];
-		} else nextRanges = [...existing, incoming];
-		if (nextRanges.length > 100) nextRanges = nextRanges.slice(nextRanges.length - 100);
-		await db.sourceState.set(channelId, `${DISMISSED_KEY_PREFIX}${chatId}`, JSON.stringify(nextRanges), now());
-		return nextRanges;
-	});
-}
-function compileSafeSearchRegex(pattern) {
-	if (typeof pattern !== "string" || pattern.trim().length === 0 || pattern.length > 200) throw new ChannelError("invalid_regex", void 0, void 0, `搜索正则不能为空且长度不得超过 200 字符`);
-	try {
-		return new RegExp(pattern, "iu");
-	} catch (error) {
-		throw new ChannelError("invalid_regex", void 0, void 0, error instanceof Error ? error.message : "无效的正则表达式");
-	}
-}
-function formatMessageBody(message) {
-	const imagePaths = "imagePaths" in message ? message.imagePaths : void 0;
-	if (!imagePaths?.length) return message.text;
-	const lines = imagePaths.map((path) => `[图片附件: ${path}]`);
-	return message.text.trim() ? `${message.text}\n${lines.join("\n")}` : lines.join("\n");
-}
-function toChannelItem(message, fallbackUrl) {
-	const ts = normalizeIso(message.createdAt);
-	return {
-		id: message.messageId,
-		kind: "message",
-		actor: message.senderName || message.senderId,
-		body: formatMessageBody(message),
-		url: message.url ?? fallbackUrl,
-		createdAt: ts,
-		updatedAt: ts
-	};
-}
-function mapDismissedIndices(messages, dismissedRanges) {
-	const indexToRange = /* @__PURE__ */ new Map();
-	if (messages.length === 0 || dismissedRanges.length === 0) return indexToRange;
-	const idToIndex = /* @__PURE__ */ new Map();
-	messages.forEach((msg, idx) => {
-		idToIndex.set(msg.messageId, idx);
-	});
-	for (const range of dismissedRanges) {
-		const fromIdx = idToIndex.get(range.fromMessageId);
-		const toIdx = idToIndex.get(range.toMessageId);
-		if (fromIdx !== void 0 && toIdx !== void 0 && toIdx >= fromIdx) {
-			for (let i = fromIdx; i <= toIdx; i++) indexToRange.set(i, range);
-			continue;
-		}
-		if (fromIdx === void 0 && toIdx !== void 0) {
-			for (let i = 0; i <= toIdx; i++) {
-				const ts = normalizeIso(messages[i].createdAt);
-				if (ts >= range.fromAt && ts <= range.toAt) indexToRange.set(i, range);
-			}
-			indexToRange.set(toIdx, range);
-			continue;
-		}
-		if (fromIdx !== void 0 && toIdx === void 0) {
-			indexToRange.set(fromIdx, range);
-			for (let i = fromIdx + 1; i < messages.length; i++) {
-				const ts = normalizeIso(messages[i].createdAt);
-				if (ts >= range.fromAt && ts <= range.toAt) indexToRange.set(i, range);
-			}
-		}
-	}
-	return indexToRange;
-}
-function renderChatHistoryItems(messages, dismissedRanges, options) {
-	const includeDismissed = Boolean(options?.includeDismissed);
-	const fallbackUrl = options?.fallbackUrl ?? "";
-	const regex = options?.pattern !== void 0 ? compileSafeSearchRegex(options.pattern) : null;
-	const dismissedByIndex = mapDismissedIndices(messages, dismissedRanges);
-	if (regex) {
-		const matched = [];
-		for (let i = 0; i < messages.length; i++) {
-			if (!includeDismissed && dismissedByIndex.has(i)) continue;
-			const msg = messages[i];
-			const body = formatMessageBody(msg);
-			const actor = msg.senderName || msg.senderId;
-			if (regex.test(body) || regex.test(actor)) matched.push(toChannelItem(msg, fallbackUrl));
-		}
-		return matched;
-	}
-	if (includeDismissed) return messages.map((msg) => toChannelItem(msg, fallbackUrl));
-	const items = [];
-	let i = 0;
-	while (i < messages.length) {
-		if (!dismissedByIndex.get(i)) {
-			items.push(toChannelItem(messages[i], fallbackUrl));
-			i += 1;
-			continue;
-		}
-		const startIdx = i;
-		const distinctRanges = [];
-		const seenRanges = /* @__PURE__ */ new Set();
-		while (i < messages.length && dismissedByIndex.has(i)) {
-			const r = dismissedByIndex.get(i);
-			if (!seenRanges.has(r)) {
-				seenRanges.add(r);
-				distinctRanges.push(r);
-			}
-			i += 1;
-		}
-		const endIdx = i - 1;
-		const runCount = endIdx - startIdx + 1;
-		const rangeCount = distinctRanges.reduce((sum, item) => sum + item.count, 0);
-		const skippedCount = Math.max(runCount, rangeCount);
-		const firstMsg = messages[startIdx];
-		const lastMsg = messages[endIdx];
-		const fromAt = distinctRanges[0]?.fromAt ?? normalizeIso(firstMsg.createdAt);
-		const toAt = distinctRanges.at(-1)?.toAt ?? normalizeIso(lastMsg.createdAt);
-		let mergedReason = "";
-		for (const r of distinctRanges) mergedReason = mergedReason ? mergeDismissedReasons(mergedReason, r.reason) : r.reason;
-		const reason = mergedReason || "无关闲聊";
-		items.push({
-			id: `dismissed:${firstMsg.messageId}:${lastMsg.messageId}`,
-			kind: "message",
-			actor: "observer",
-			body: `[已跳过 ${skippedCount} 条闲聊消息（${fromAt} ~ ${toAt}）：${reason}]`,
-			url: fallbackUrl,
-			createdAt: normalizeIso(fromAt),
-			updatedAt: normalizeIso(toAt)
-		});
-	}
-	return items;
-}
-function parseKnownMembers(raw) {
-	try {
-		const parsed = JSON.parse(raw);
-		if (!Array.isArray(parsed)) return [];
-		const items = [];
-		for (const entry of parsed) {
-			if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
-			const obj = entry;
-			const senderId = typeof obj.senderId === "string" ? obj.senderId.trim() : "";
-			const chatId = typeof obj.chatId === "string" ? obj.chatId.trim() : "";
-			if (!senderId || !chatId) continue;
-			const senderName = typeof obj.senderName === "string" && obj.senderName.trim() ? obj.senderName.trim() : senderId;
-			const scope = obj.scope === "direct" ? "direct" : "group";
-			const lastSeenAt = typeof obj.lastSeenAt === "string" && obj.lastSeenAt ? obj.lastSeenAt : now();
-			const lastDroppedReason = obj.lastDroppedReason === "user_denied" || obj.lastDroppedReason === "user_not_allowed" ? obj.lastDroppedReason : void 0;
-			items.push({
-				senderId,
-				senderName,
-				scope,
-				chatId,
-				...typeof obj.chatTitle === "string" && obj.chatTitle.trim() ? { chatTitle: obj.chatTitle.trim() } : {},
-				lastSeenAt,
-				...lastDroppedReason ? { lastDroppedReason } : {}
-			});
-		}
-		return items;
-	} catch {
-		return [];
-	}
-}
-function mergeKnownMember(existing, incoming) {
-	const incomingAt = normalizeIso(incoming.lastSeenAt);
-	const incomingName = incoming.senderName.trim() || incoming.senderId;
-	const incomingIsFallbackName = incomingName === incoming.senderId;
-	const existingHasRealName = Boolean(existing && existing.senderName && existing.senderName !== existing.senderId);
-	const senderName = incomingIsFallbackName && existingHasRealName ? existing.senderName : incomingName;
-	const isNewer = !existing || incomingAt >= existing.lastSeenAt;
-	const chatId = isNewer ? incoming.chatId : existing.chatId;
-	const scope = isNewer ? incoming.scope : existing.scope;
-	const chatTitle = (isNewer ? incoming.chatTitle?.trim() : void 0) || (chatId === existing?.chatId ? existing?.chatTitle : void 0) || incoming.chatTitle?.trim() || existing?.chatTitle;
-	return {
-		senderId: incoming.senderId,
-		senderName,
-		scope,
-		chatId,
-		...chatTitle ? { chatTitle } : {},
-		lastSeenAt: isNewer ? incomingAt : existing.lastSeenAt,
-		...isNewer ? incoming.lastDroppedReason ? { lastDroppedReason: incoming.lastDroppedReason } : {} : existing.lastDroppedReason ? { lastDroppedReason: existing.lastDroppedReason } : {}
-	};
-}
-async function recordChatKnownMember(channelId, member, maxMembers = 500) {
-	const senderId = member.senderId.trim();
-	const chatId = member.chatId.trim();
-	if (!senderId || !chatId) return [];
-	return serializeArchiveState(channelId, "known_members", async () => {
-		const row = await db.sourceState.find(channelId, KNOWN_MEMBERS_KEY);
-		const current = row ? parseKnownMembers(row.value) : [];
-		const byId = /* @__PURE__ */ new Map();
-		for (const item of current) byId.set(item.senderId.toLowerCase(), item);
-		const key = senderId.toLowerCase();
-		const merged = mergeKnownMember(byId.get(key), {
-			...member,
-			senderId,
-			chatId
-		});
-		byId.set(key, merged);
-		const sorted = [...byId.values()].sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt) || a.senderId.localeCompare(b.senderId));
-		const trimmed = sorted.length > maxMembers ? sorted.slice(0, maxMembers) : sorted;
-		await db.sourceState.set(channelId, KNOWN_MEMBERS_KEY, JSON.stringify(trimmed), now());
-		return trimmed;
-	});
-}
-async function readChatKnownMembers(channelId) {
-	const rows = await db.sourceState.listByChannel(channelId);
-	const roomMetaById = /* @__PURE__ */ new Map();
-	const byId = /* @__PURE__ */ new Map();
-	for (const row of rows) if (row.name.startsWith(ROOM_META_KEY_PREFIX)) {
-		const chatId = row.name.slice(10);
-		const meta = parseRoomMeta(row.value, chatId);
-		if (meta) roomMetaById.set(chatId, meta);
-	}
-	for (const row of rows) if (row.name === KNOWN_MEMBERS_KEY) for (const item of parseKnownMembers(row.value)) {
-		const meta = roomMetaById.get(item.chatId);
-		byId.set(item.senderId.toLowerCase(), {
-			...item,
-			...!item.chatTitle && meta?.title ? { chatTitle: meta.title } : {}
-		});
-	}
-	for (const row of rows) {
-		if (!row.name.startsWith(ARCHIVE_KEY_PREFIX)) continue;
-		const chatId = row.name.slice(13).trim();
-		if (!chatId) continue;
-		const meta = roomMetaById.get(chatId);
-		for (const msg of parseArchiveArray(row.value)) {
-			if (msg.isBot || !msg.senderId.trim()) continue;
-			const senderId = msg.senderId.trim();
-			const key = senderId.toLowerCase();
-			const candidate = {
-				senderId,
-				senderName: msg.senderName.trim() || senderId,
-				scope: msg.scope ?? meta?.scope ?? "group",
-				chatId,
-				...meta?.title ? { chatTitle: meta.title } : {},
-				lastSeenAt: normalizeIso(msg.createdAt)
-			};
-			byId.set(key, mergeKnownMember(byId.get(key), candidate));
-		}
-	}
-	return [...byId.values()].sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt) || a.senderId.localeCompare(b.senderId));
-}
 // src/channel/chat/buffer.ts
 const BUFFER_KEY_PREFIX = "passive_buffer:";
 const DEFAULT_MAX_BUFFER_SIZE = 200;
@@ -17075,6 +17978,21 @@ async function loadQuestion(askId) {
 	} catch {
 		return;
 	}
+}
+// src/channel/chat/round.ts
+function formatRoundContext(round) {
+	const lines = [
+		"[本轮上下文]",
+		`本轮起点：seq ${round.startSeq}（更早消息属于前一轮，不列入本轮公开发言）`,
+		`类型：${round.mode === "ordered" ? "全员轮答" : "单独点名"}`
+	];
+	if (round.previousRound) lines.push(`前一轮范围：seq ${round.previousRound.from}–${round.previousRound.to}（仅作历史，不属于本轮）`);
+	if (round.order.length > 0) lines.push(`应答顺序：${round.order.map((item) => `${item.name}${item.self ? "（你）" : ""}`).join(" → ")}`);
+	lines.push(round.seat ? `我的席位：${round.seat.index}/${round.seat.total}` : "我的席位：单独点名，不按轮答编号");
+	lines.push("本轮前序公开发言（按顺序）：");
+	if (round.messages.length === 0) lines.push("（暂无）");
+	else for (const [index, message] of round.messages.entries()) lines.push(`${index + 1}. [seq ${message.seq}] ${message.speaker}${message.self ? "（你）" : ""}：${message.text}`);
+	return lines.join("\n");
 }
 // src/channel/chat/adapter.ts
 const FIFO_LIMIT = 256;
@@ -18522,10 +19440,11 @@ function createChatChannel(driver, deps) {
 				chatId: message.chatId,
 				scope: message.scope,
 				senderId: message.senderId,
-				senderRole: access.role
+				senderRole: access.role,
+				...message.round ? { round: message.round } : {}
 			};
 			await courier.record(driver.id, "trigger_meta", triggerId, meta);
-			await dispatchTriggerToInbox(thread, triggerId, fullText, createdAt, effectiveMentioned, false, message.chatId);
+			await dispatchTriggerToInbox(thread, triggerId, message.round ? `${fullText}\n\n${formatRoundContext(message.round)}` : fullText, createdAt, effectiveMentioned, false, message.chatId);
 			return {
 				action: "triggered",
 				triggerId,
@@ -19126,4 +20045,4 @@ function createChatChannel(driver, deps) {
 		}
 	};
 }
-export { isChatChannelId as $, chat as A, db as B, isConfiguredAdministrator as C, courier as D, resolveChatTriggerAuthority as E, ticketAuthorizationRequired as F, escapeRegex$1 as G, array as H, roleModel as I, number as J, identity as K, setting as L, registerDsBot as M, addressedToBot as N, triggerRouting as O, ticketAllowed as P, ChannelError as Q, defineService as R, shortKind as S, registerMissingThreads as T, cursorAt as U, DSH_PLUGIN_HOME as V, digest as W, text as X, record$2 as Y, timestamp as Z, shell as _, normalizeAndValidateTicketApproval as a, inbox as b, bindThreads as c, worker as d, listChatChannelIds as et, archive as f, devops as g, worktree as h, hasTicketApprovalGrant as i, meshRoomContext as j, channel as k, closeThread as l, project as m, questionParameters as n, isGroupListened as nt, registerTicketApproval as o, server as p, now as q, consumeTicketApprovalGrant as r, resolveGroupPolicy as rt, resolveEffectiveTicketPolicy as s, enqueueQuestion as t, extractChatScopeAndId as tt, recordThread as u, channelProxyEnvironment as v, latestTriggerStrength as w, references as x, session as y, singlet as z };
+export { record$2 as $, triggerRouting as A, roleModel as B, chatEnvironment as C, registerMissingThreads as D, latestTriggerStrength as E, registerDsBot as F, DSH_PLUGIN_HOME as G, defineService as H, parseDsBotChatId as I, digest as J, array as K, addressedToBot as L, chat as M, meshRoomContext as N, resolveChatTriggerAuthority as O, readDsBotGroupHistory as P, number as Q, ticketAllowed as R, shortKind as S, isConfiguredAdministrator as T, singlet as U, setting as V, db as W, identity as X, escapeRegex$1 as Y, now as Z, shell as _, normalizeAndValidateTicketApproval as a, extractChatScopeAndId as at, inbox as b, bindThreads as c, worker as d, text as et, archive as f, devops as g, worktree as h, hasTicketApprovalGrant as i, listChatChannelIds as it, channel as j, courier as k, closeThread as l, project as m, questionParameters as n, ChannelError as nt, registerTicketApproval as o, isGroupListened as ot, server as p, cursorAt as q, consumeTicketApprovalGrant as r, isChatChannelId as rt, resolveEffectiveTicketPolicy as s, resolveGroupPolicy as st, enqueueQuestion as t, timestamp as tt, recordThread as u, channelProxyEnvironment as v, readChatArchive as w, references as x, session as y, ticketAuthorizationRequired as z };

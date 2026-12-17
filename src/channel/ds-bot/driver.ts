@@ -2,13 +2,13 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { GenerateOptions, StreamChunk, ToolCallBlock } from '@deepseek-ai/dsh-llm'
 import type { DsBot, DsBotHost, Room } from './driver.types'
 import type { UserQuestion } from '@/channel/_shared/question'
-import type { ChatDriver, ChatDriverHooks, ChatDriverStatus, ChatInboundMessage, ChatOutboundRequest } from '@/channel/chat/types'
+import type { ChatDriver, ChatDriverHooks, ChatDriverStatus, ChatInboundMessage, ChatOutboundRequest, ChatRoundContext } from '@/channel/chat/types'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, randomUUID } from 'node:crypto'
 import { isAgentLoopRequest, LlmAdapter, LlmError, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { ChannelError } from '@/channel/_shared/error'
 import { now } from '@/channel/_shared/primitives'
-import { groupHistory, selectHistory } from './history'
+import { groupHistory, groupHistoryLines, selectHistory } from './history'
 import { dsBotTurn, normalizeDsBotInbound, observeDsBotLine, parseDsBotChatId } from './inbound'
 import { registerDirectNotices, sendDirectNotice } from './notice'
 import { meshProfile, meshProfilePatch } from './profile'
@@ -279,6 +279,58 @@ function localRoom(rt: DsBotHost['rt'], roomId: string, botId: string) {
   return room
 }
 
+function roomRoundContext(rt: DsBotHost['rt'], room: Room, botId: string, exchangeId?: string): ChatRoundContext | undefined {
+  const waiter = exchangeId ? rt.roomWaiters.get(exchangeId) : undefined
+  const slot = waiter?.slot
+  if (!slot || waiter?.roomId !== room.id || waiter?.botId !== botId)
+    return
+  const rounds = rt.roomProgress ? [...rt.roomProgress.values()] : []
+  const round = rounds.find(candidate => candidate.roomId === room.id && Array.isArray(candidate.slots)
+    && (candidate.slots.includes(slot) || candidate.slots.some(item => item.id === slot.id && item.ordered === slot.ordered && item.batch === slot.batch)))
+  const startSeq = round?.startSeq ?? round?.from
+  if (!round || typeof startSeq !== 'number')
+    return
+  const sessionId = rt.sessionOfRoom(room)
+  const clean = (text: string) => rt.redactGroupVault(sessionId, rt.redactSecrets(text))
+  const slots = Array.isArray(round.slots) ? round.slots : []
+  const orderedSlots = slots.filter(item => item.ordered)
+  const ordered = Boolean(slot.ordered) && orderedSlots.length > 0
+  const seatIndex = ordered ? orderedSlots.findIndex(item => item === slot || item.id === slot.id) : -1
+  const selfName = clean(rt.botOf(botId)?.name ?? botId)
+  const order = ordered
+    ? orderedSlots.map(item => ({
+        id: item.id,
+        name: clean(item.name ?? rt.botOf(item.id)?.name ?? item.id),
+        self: item.id === botId,
+        ...(item.status ? { status: item.status } : {}),
+      }))
+    : [{ id: botId, name: selfName, self: true }]
+  const messages = groupHistoryLines(rt, room, botId)
+    .filter(({ seq }) => seq >= startSeq)
+    .map(({ seq, item }) => ({
+      seq,
+      speaker: item.senderName,
+      text: item.text,
+      ...(item.isBot !== undefined ? { isBot: item.isBot } : {}),
+      ...(item.senderId === `ds-bot:${botId}:bot:${botId}` ? { self: true } : {}),
+      createdAt: item.createdAt,
+    }))
+  const previous = rt.ledger.records(`group-${room.id}`).findLast((record) => {
+    if (!record || typeof record !== 'object')
+      return false
+    const value = record as { event?: unknown, from?: unknown, to?: unknown }
+    return value.event === 'round' && typeof value.from === 'number' && typeof value.to === 'number' && value.to < startSeq
+  }) as { from: number, to: number } | undefined
+  return {
+    mode: ordered ? 'ordered' : 'direct',
+    startSeq,
+    ...(ordered && seatIndex >= 0 ? { seat: { index: seatIndex + 1, total: orderedSlots.length } } : {}),
+    order,
+    messages,
+    ...(previous ? { previousRound: { from: previous.from, to: previous.to } } : {}),
+  }
+}
+
 function roomDirectories(room: Room) {
   return [room.workDir, ...room.extraDirs ?? []].filter((dir): dir is string => !!dir)
 }
@@ -321,6 +373,117 @@ export function readMeshRoom(chatId: string) {
     ...(room.goal && { goal: { title: clean(room.goal.title ?? '', 240), status: room.goal.status } }),
     openTodoCount: todos.length,
     openTodos: todos.slice(0, 8).map(item => clean(item.text, 160)),
+  }
+}
+
+export interface DsBotDirectoryBot {
+  id: string
+  name: string
+  role?: string
+  self: boolean
+  main: boolean
+}
+
+export interface DsBotDirectoryGroup {
+  chatId: string
+  roomId: string
+  name: string
+  directories: string[]
+  adminId: string | null
+  adminName?: string
+  members: { id: string, name: string, role?: string, self: boolean, admin: boolean }[]
+  rosterComplete: boolean
+}
+
+export function readDsBotDirectory(botId: string): {
+  self: { id: string, name: string }
+  adminName?: string
+  bots: DsBotDirectoryBot[]
+  groups: DsBotDirectoryGroup[]
+} | undefined {
+  const rt = host?.rt
+  const selfBot = rt && availableBot(rt, botId)
+  if (!rt || !selfBot)
+    return
+  const cleanGlobal = (text: string) => rt.redactSecrets(text)
+  const bots: DsBotDirectoryBot[] = []
+  for (const id of Object.keys(rt.state.bots)) {
+    const bot = rt.botOf(id)
+    if (!bot || bot.private || bot.privacy)
+      continue
+    bots.push({
+      id: bot.id,
+      name: cleanGlobal(bot.name),
+      ...(bot.role ? { role: cleanGlobal(bot.role) } : {}),
+      self: bot.id === botId,
+      main: typeof rt.isMain === 'function' && rt.isMain(bot.id),
+    })
+  }
+  const groups: DsBotDirectoryGroup[] = []
+  for (const roomId of Object.keys(rt.state.rooms)) {
+    const room = localRoom(rt, roomId, botId)
+    if (!room)
+      continue
+    const sessionId = rt.sessionOfRoom(room)
+    const clean = (text: string) => rt.redactGroupVault(sessionId, rt.redactSecrets(text))
+    const members: DsBotDirectoryGroup['members'] = []
+    for (const id of room.members) {
+      const bot = rt.botOf(id)
+      if (!bot || bot.private || bot.privacy)
+        continue
+      members.push({
+        id: bot.id,
+        name: clean(bot.name),
+        ...(bot.role ? { role: clean(bot.role) } : {}),
+        self: bot.id === botId,
+        admin: room.admin === bot.id,
+      })
+    }
+    const adminBot = room.admin ? rt.botOf(room.admin) : undefined
+    const visibleAdmin = adminBot && !adminBot.private && !adminBot.privacy ? clean(adminBot.name) : undefined
+    groups.push({
+      chatId: `room:${botId}:${roomId}`,
+      roomId,
+      name: clean(room.name),
+      directories: roomDirectories(room),
+      adminId: room.admin ?? null,
+      ...(visibleAdmin ? { adminName: visibleAdmin } : {}),
+      members,
+      rosterComplete: members.length === room.members.length,
+    })
+  }
+  const adminNames = [...new Set(groups.flatMap(group => group.adminName ? [group.adminName] : []))]
+  return {
+    self: { id: selfBot.id, name: cleanGlobal(selfBot.name) },
+    ...(adminNames.length ? { adminName: adminNames.join('、') } : {}),
+    bots,
+    groups,
+  }
+}
+
+export function readDsBotGroupHistory(roomId: string, botId?: string): { chatId: string, title: string, items: { id: string, kind: 'message', actor: string, body: string, url: string, createdAt: string, updatedAt: string }[] } | undefined {
+  const rt = host?.rt
+  const selected = botId ?? binding?.botId
+  if (!rt || !selected || !availableBot(rt, selected))
+    return
+  const room = localRoom(rt, roomId, selected)
+  if (!room)
+    return
+  const chatId = `room:${selected}:${roomId}`
+  const sessionId = rt.sessionOfRoom(room)
+  const title = rt.redactGroupVault(sessionId, rt.redactSecrets(room.name))
+  return {
+    chatId,
+    title,
+    items: groupHistory(rt, room, selected).map(item => ({
+      id: item.messageId,
+      kind: 'message' as const,
+      actor: item.senderName,
+      body: item.text,
+      url: `thread/ds-bot:group:${roomId}`,
+      createdAt: item.createdAt,
+      updatedAt: item.createdAt,
+    })),
   }
 }
 
@@ -449,6 +612,7 @@ class MeshAdapter extends LlmAdapter {
             ...room,
             records: rt.ledger.records(`group-${room.id}`),
             isCancelled: (inboxId, rpcId) => rt.isRoomIdentityCancelled(room.id, { inboxId, rpcId }),
+            roundContext: exchangeId => roomRoundContext(rt, room, botId, exchangeId),
           })
     if (!inbound?.length)
       return yield* replyStream([])

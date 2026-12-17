@@ -3306,6 +3306,78 @@ const cases = {
     await waitFor(async () => !existsSync(orphan.worktree) && (await db.worker.findById(orphan.id)).worktree === null)
     assert.equal(runtime.ctx.workspaceRegistry.archivedSessionIds.includes(orphan.id), true, '重启回收历史结单票遗留的会话')
   },
+  async chatEnvironment() {
+    const { recordChatRoomMeta } = await import('@/channel/chat/archive.ts')
+    const suffix = Math.random().toString(16).slice(2, 10)
+    const at = new Date().toISOString()
+    await db.channel.saveConfiguration('qq', 'QQ', null, true, { commitName: '', commitEmail: '' })
+    const projectA = await project('environment-project-a')
+    const projectB = await project('environment-project-b')
+    const chatId = `env-${suffix}`
+    const threadId = `qq:group:${chatId}`
+    await recordChatRoomMeta('qq', { chatId, scope: 'group', title: '环境群 A' })
+    await db.thread.record({ id: threadId, channelId: 'qq', projectId: projectA.id, refId: `group:${chatId}`, kind: 'chat', title: '环境群 A', url: `thread/${threadId}`, createdAt: at, updatedAt: at, triagedAt: null })
+    const envTexts = async (sessionId) => {
+      const { events } = await session.history(sessionId)
+      return events.flatMap(event => event.type === 'agent/inbox/spliced' ? event.data.inserted : event.type === 'user/message' ? [event.data] : [])
+        .filter(message => message.source.kind === 'supermesh-chat-environment')
+        .map(message => message.content.flatMap(part => part.type === 'text' ? [part.text] : []).join(''))
+    }
+    const orchestratorId = await session.create('orchestrator', {})
+    const orchestrator = await session.activate(orchestratorId)
+    const managerAId = await session.create('manager', { projectId: projectA.id })
+    const managerBId = await session.create('manager', { projectId: projectB.id })
+    const initial = await envTexts(orchestratorId)
+    assert.ok(initial.some(text => text.includes('[上下文注入 rev=1]') && text.includes('Disabled channels: DS Bot, 飞书, 微信')), JSON.stringify(initial))
+    assert.ok(initial.some(text => text.includes('环境群 A target: tgt_group_')), JSON.stringify(initial))
+    assert.ok((await envTexts(managerAId)).some(text => text.includes('环境群 A target: tgt_group_')))
+    assert.ok(!(await envTexts(managerBId)).some(text => text.includes('环境群 A')))
+    const ticket = await db.ticket.createWithThreads(projectA.id, 'env worker', [threadId])
+    const queued = await db.worker.queue(ticket.id, projectA.id, 'dsh/env-check')
+    await session.create('worker', { sessionId: queued.id, ticketId: ticket.id, projectId: projectA.id, directory: projectA.directory })
+    const workerAgent = await session.activate(queued.id)
+    const { scopeOf } = await import('@deepseek-ai/dsh-scope')
+    const workerContext = async () => {
+      const assembly = await workerAgent.ctx.systemPrompt.assemble({ session: workerAgent.session, scope: scopeOf(workerAgent.ctx) })
+      return assembly.contexts.find(entry => entry.name === 'supermesh:chat-environment')?.text ?? ''
+    }
+    assert.ok((await workerContext()).includes('环境群 A target: tgt_group_'), await workerContext())
+    const handle = /环境群 A target: (tgt_group_[a-f0-9]+)/.exec(initial.find(text => text.includes('环境群 A target:')))[1]
+    await recordChatRoomMeta('qq', { chatId, scope: 'group', title: '环境群 B' })
+    await inbox.notify(orchestrator)
+    assert.ok((await envTexts(orchestratorId)).some(text => text.includes('[上下文变更 rev=2]') && text.includes('~ QQ / Group: "环境群 A" → "环境群 B"')))
+    const call = async (name, args) => {
+      const outcome = await runtime.ctx.tools.execute({
+        calls: [{ type: 'tool-call', id: `call-${name}-${Math.random()}`, name, arguments: JSON.stringify(args) }],
+        signal: AbortSignal.timeout(15000),
+        agent: orchestrator,
+      })
+      const result = outcome.results[0].result
+      return { failed: result.isError, text: result.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n') }
+    }
+    const read = await call('read_channel', { resource: handle, view: 'meta' })
+    assert.equal(read.failed, false, read.text)
+    assert.ok(read.text.includes('环境群 B'), read.text)
+    await db.sourceState.remove('qq', `chat_meta:${chatId}`)
+    await db.deleteFrom('thread').where('id', '=', threadId).execute()
+    const gone = await call('read_channel', { resource: handle, view: 'meta' })
+    assert.equal(gone.failed, true)
+    assert.match(gone.text, /target_gone/)
+    const afterGone = await envTexts(orchestratorId)
+    assert.ok(afterGone.at(-1)?.includes('[上下文注入 rev=3]'), afterGone.at(-1))
+    assert.ok(!afterGone.at(-1)?.includes('环境群 B'))
+    await inbox.notify(workerAgent)
+    assert.ok((await workerContext()).includes('[上下文注入 rev=3]'), await workerContext())
+    const held = runtime.holdPreStep()
+    await session.send(orchestratorId, '首次决策输入检查', 'queue', 'supermesh:test:chat-environment')
+    await held.entered.promise
+    const proposal = runtime.proposals.findLast(item => item.id === orchestratorId)
+    const input = proposal.messages.flatMap(message => message.content.flatMap(part => part.type === 'text' ? [part.text] : []))
+    assert.ok(input.some(text => text.includes('[上下文注入 rev=3]')), JSON.stringify(input))
+    assert.ok(input.includes('首次决策输入检查'))
+    held.release()
+    await settle()
+  },
 }
 
 try {

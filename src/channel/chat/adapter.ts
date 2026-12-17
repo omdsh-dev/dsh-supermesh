@@ -28,6 +28,7 @@ import type {
   ChatOutboundResult,
   ChatReadMode,
   ChatReadOptions,
+  ChatRoundContext,
 } from '@/channel/chat/types'
 import type { ChatActorRole, ChatObserverRunRecord, ChatObserverTriggerReason, ChatObserverUrgency, ChatScope } from '@/types/chat'
 import { createHash, randomUUID } from 'node:crypto'
@@ -78,6 +79,7 @@ import { formatLandedImageLines, landChatImages } from '@/channel/chat/media'
 import { formatObserverProposalCard, HourlyBudgetTracker } from '@/channel/chat/observer'
 import { loadQuestion } from '@/channel/chat/question'
 import { hasDriverCapability } from '@/channel/chat/registry'
+import { formatRoundContext } from '@/channel/chat/round'
 import { dsBotQuoteKey, parseDsBotChatId } from '@/channel/ds-bot/inbound'
 import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
@@ -111,6 +113,7 @@ interface ChatTriggerMeta {
   batchMessageIds?: string[]
   batchMessages?: BufferedChatMessage[]
   observerDecision?: ChatObserverDecision
+  round?: ChatRoundContext
 }
 
 interface StoredObserverSpeakState {
@@ -1766,9 +1769,11 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         scope: message.scope,
         senderId: message.senderId,
         senderRole: access.role,
+        ...(message.round ? { round: message.round } : {}),
       }
       await courier.record(driver.id, 'trigger_meta', triggerId, meta)
-      await dispatchTriggerToInbox(thread, triggerId, fullText, createdAt, effectiveMentioned, false, message.chatId)
+      const inboxText = message.round ? `${fullText}\n\n${formatRoundContext(message.round)}` : fullText
+      await dispatchTriggerToInbox(thread, triggerId, inboxText, createdAt, effectiveMentioned, false, message.chatId)
 
       return { action: 'triggered', triggerId, threadId: thread.id }
     }

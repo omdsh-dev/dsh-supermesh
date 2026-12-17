@@ -13,6 +13,7 @@ import { registerDsBot } from '@/channel/ds-bot/driver'
 import { attachAgentSkills, handleAgentCreated } from '@/events/agent-created'
 import { handleSessionEvent } from '@/events/session-event'
 import { server } from '@/server'
+import { chatEnvironment } from '@/service/chat-environment'
 import { runtime } from '@/service/runtime'
 import { session } from '@/service/session'
 import { skill } from '@/service/skill'
@@ -41,8 +42,10 @@ export async function apply(ctx: Context): Promise<void> {
   // 宿主可能先恢复会话，agent/created 不会向后来启动的插件重播。
   for (const agent of existing) {
     const identity = await session.resolve(agent.id)
-    if (identity && ctx.agents.get(agent.id) === agent)
+    if (identity && ctx.agents.get(agent.id) === agent) {
       await attachAgentSkills(ctx, agent, identity.role)
+      await chatEnvironment.attach(agent, identity)
+    }
   }
   await ctx.effect(() => runtime.start(), 'supermesh:runtime')
 }

@@ -1,4 +1,4 @@
-import { $ as isChatChannelId, A as chat, B as db, C as isConfiguredAdministrator, D as courier, E as resolveChatTriggerAuthority, F as ticketAuthorizationRequired, G as escapeRegex, H as array, I as roleModel, J as number, K as identity, L as setting, M as registerDsBot, N as addressedToBot, O as triggerRouting, P as ticketAllowed, Q as ChannelError, R as defineService, S as shortKind, T as registerMissingThreads, U as cursorAt, V as DSH_PLUGIN_HOME, W as digest, X as text, Y as record, Z as timestamp, _ as shell, a as normalizeAndValidateTicketApproval, b as inbox, c as bindThreads, d as worker$1, et as listChatChannelIds, f as archive, g as devops, h as worktree, i as hasTicketApprovalGrant, j as meshRoomContext, k as channel, l as closeThread, m as project, n as questionParameters, nt as isGroupListened, o as registerTicketApproval, p as server, q as now, r as consumeTicketApprovalGrant, rt as resolveGroupPolicy, s as resolveEffectiveTicketPolicy, t as enqueueQuestion, tt as extractChatScopeAndId, u as recordThread, v as channelProxyEnvironment, w as latestTriggerStrength, x as references, y as session, z as singlet } from "./adapter-DGbVXc5k.js";
+import { $ as record, A as triggerRouting, B as roleModel, C as chatEnvironment, D as registerMissingThreads, E as latestTriggerStrength, F as registerDsBot, G as DSH_PLUGIN_HOME, H as defineService, I as parseDsBotChatId, J as digest, K as array, L as addressedToBot, M as chat, N as meshRoomContext, O as resolveChatTriggerAuthority, P as readDsBotGroupHistory, Q as number, R as ticketAllowed, S as shortKind, T as isConfiguredAdministrator, U as singlet, V as setting, W as db, X as identity, Y as escapeRegex, Z as now, _ as shell, a as normalizeAndValidateTicketApproval, at as extractChatScopeAndId, b as inbox, c as bindThreads, d as worker$1, et as text, f as archive, g as devops, h as worktree, i as hasTicketApprovalGrant, it as listChatChannelIds, j as channel, k as courier, l as closeThread, m as project, n as questionParameters, nt as ChannelError, o as registerTicketApproval, ot as isGroupListened, p as server, q as cursorAt, r as consumeTicketApprovalGrant, rt as isChatChannelId, s as resolveEffectiveTicketPolicy, st as resolveGroupPolicy, t as enqueueQuestion, tt as timestamp, u as recordThread, v as channelProxyEnvironment, w as readChatArchive, x as references, y as session, z as ticketAuthorizationRequired } from "./adapter-ChAZzKcH.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -253,21 +253,22 @@ function channelThread(refs, thread) {
 		url: channelUrl(refs, thread.url, thread.id)
 	};
 }
-function channelTrigger(refs, trigger, thread) {
+function channelTrigger(refs, trigger, thread, extra) {
 	return {
 		...trigger,
 		id: refs.short("tr", trigger.id),
 		threadId: refs.short("th", thread.id),
 		text: thread.id.startsWith("ds-bot:group:") ? void 0 : trigger.text,
 		ref: thread.kind === "chat" && trigger.ref && trigger.ref !== "passive_batch" ? refs.short("m", trigger.ref) : trigger.ref,
-		url: channelUrl(refs, trigger.url, thread.id)
+		url: channelUrl(refs, trigger.url, thread.id),
+		...extra?.round ? { round: extra.round } : {}
 	};
 }
-function channelMessages(refs, result, thread, trigger) {
+function channelMessages(refs, result, thread, trigger, extra) {
 	for (const item of result.items) refs.add("m", item.id);
 	return {
 		thread: channelThread(refs, thread),
-		trigger: trigger && channelTrigger(refs, trigger, thread),
+		trigger: trigger && channelTrigger(refs, trigger, thread, extra),
 		...result,
 		items: result.items.map((item) => ({
 			...item,
@@ -2033,6 +2034,78 @@ var GitLabChannel = class {
 };
 const gitlab = new GitLabChannel();
 // src/ai/_shared/tools/channel.ts
+async function triggerRound(trigger) {
+	const row = await db.sourceState.find(trigger.channelId, `trigger_meta:${trigger.id}`);
+	if (!row) return;
+	try {
+		const parsed = JSON.parse(row.value);
+		if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && "round" in parsed) return parsed.round;
+	} catch {}
+}
+async function readGroupTarget(refs, target, offset, limit, exec) {
+	if (!isChatChannelId(target.channelId)) throw new Error("目标渠道不可用");
+	const chatChannel = chat.getChannel(target.channelId);
+	if (!chatChannel) throw new Error(`聊天渠道 ${target.channelId} 不可用`);
+	if (target.channelId === "ds-bot") {
+		const address = parseDsBotChatId(target.targetId);
+		if (address?.scope === "group") {
+			const threadId = `ds-bot:group:${target.targetId}`;
+			const thread = await db.thread.findById(threadId);
+			if (thread) {
+				await markThread(exec, thread.id);
+				const result = await chatChannel.readThread(thread.id, offset, limit, exec.signal);
+				return JSON.stringify(channelMessages(refs, result, thread));
+			}
+			const live = readDsBotGroupHistory(address.roomId, address.botId);
+			if (!live) return JSON.stringify({
+				thread: null,
+				items: [],
+				next_offset: null,
+				next_resource: null,
+				unavailable: "history_unavailable"
+			});
+			await markThread(exec, threadId);
+			const page = live.items.slice(offset, offset + limit);
+			return JSON.stringify({
+				thread: {
+					id: refs.short("th", threadId),
+					channelId: "ds-bot",
+					kind: "chat",
+					title: live.title,
+					url: `thread/${threadId}`
+				},
+				items: page.map((item) => ({
+					...item,
+					id: refs.short("m", item.id)
+				})),
+				next_offset: offset + page.length < live.items.length ? offset + page.length : null,
+				next_resource: null
+			});
+		}
+	}
+	const thread = (await db.thread.listByChannel(target.channelId)).filter((thread) => thread.kind === "chat" && extractChatScopeAndId(target.channelId, thread.refId).scope === "group" && extractChatScopeAndId(target.channelId, thread.refId).chatId === target.targetId).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
+	if (thread) {
+		await markThread(exec, thread.id);
+		const result = await chatChannel.readThread(thread.id, offset, limit, exec.signal);
+		return JSON.stringify(channelMessages(refs, result, thread));
+	}
+	const items = (await readChatArchive(target.channelId, target.targetId)).map((item) => ({
+		id: item.messageId,
+		kind: "message",
+		actor: item.senderName || item.senderId,
+		body: item.text,
+		url: item.url ?? `thread/${target.channelId}:group:${target.targetId}`,
+		createdAt: item.createdAt,
+		updatedAt: item.createdAt
+	}));
+	const page = items.slice(offset, offset + limit);
+	return JSON.stringify({
+		thread: null,
+		items: page,
+		next_offset: offset + page.length < items.length ? offset + page.length : null,
+		next_resource: null
+	});
+}
 function assertNoChatOnlyOptions(args, contextLabel) {
 	if (args.includeDismissed !== void 0 || args.pattern !== void 0 || args.latest !== void 0) throw new Error(`includeDismissed、pattern、latest 仅适用于读取聊天消息，不能用于 ${contextLabel}`);
 }
@@ -2133,6 +2206,27 @@ const read_channel = defineTool({
 		const { triggerId, threadId, ticketId, resource } = await channelResource(refs, args.resource);
 		const view = args.view;
 		const chatReadOptions = buildChatReadOptions(args);
+		const handle = args.resource.trim();
+		if (handle.startsWith("tgt_")) {
+			const resolved = await chatEnvironment.readTarget(identity, handle);
+			if (resolved.status === "gone") {
+				if (exec.agent) await chatEnvironment.targetGone(exec.agent, identity);
+				throw new Error("target_gone: 目标已删除或已移出群");
+			}
+			if (resolved.status === "denied") throw new Error("scope_denied: 当前角色无权访问该目标");
+			if (resolved.status !== "ok") throw new Error("target_gone: 目标已删除或已移出群");
+			if (view && view !== "messages" && view !== "meta") throw new Error("读取 target 仅支持 view=messages 或 meta");
+			if (view === "meta" || chatReadOptions?.pattern !== void 0) return JSON.stringify({ target: resolved.target });
+			if (resolved.target.targetType === "group") return readGroupTarget(refs, resolved.target, offset, limit, exec);
+			return JSON.stringify({
+				target: resolved.target,
+				thread: null,
+				items: [],
+				next_offset: null,
+				next_resource: null,
+				unavailable: "history_unavailable"
+			});
+		}
 		const links = identity.role === "worker" && identity.ticketId ? await db.ticketThread.listByTicket(identity.ticketId) : [];
 		const allowedThreads = new Set(links.map((link) => link.threadId));
 		if (triggerId !== void 0) {
@@ -2145,7 +2239,7 @@ const read_channel = defineTool({
 			const targetView = view ?? "meta";
 			if (targetView === "meta") {
 				assertNoChatOnlyOptions(args, "trigger/<id> 的 meta 视图");
-				const items = [channelTrigger(refs, trigger, thread)].slice(offset, offset + limit);
+				const items = [channelTrigger(refs, trigger, thread, { round: await triggerRound(trigger) })].slice(offset, offset + limit);
 				const chatContext = items.length ? channelContext(refs, await readChatContext(thread, identity)) : void 0;
 				return JSON.stringify({
 					items,
@@ -2159,7 +2253,8 @@ const read_channel = defineTool({
 				if (!chatChannel) throw new Error(`聊天渠道 ${thread.channelId} 不可用`);
 				const mode = targetView === "messages" ? "thread" : targetView;
 				const result = await chatChannel.readTrigger(trigger.id, mode, offset, limit, exec.signal, chatReadOptions);
-				return JSON.stringify(channelMessages(refs, result, thread, trigger));
+				const round = await triggerRound(trigger);
+				return JSON.stringify(channelMessages(refs, result, thread, trigger, { round }));
 			}
 			if ((thread.channelId === "github" || thread.channelId === "gitlab") && thread.url) {
 				if (targetView !== "messages") throw new Error(`view=${targetView} 仅适用于聊天渠道触发`);
@@ -2167,8 +2262,9 @@ const read_channel = defineTool({
 				const adapter = thread.channelId === "gitlab" ? gitlab : github;
 				const normalized = await adapter.normalize(thread.url);
 				const result = await adapter.read(normalized, offset, limit, exec.signal);
+				const round = await triggerRound(trigger);
 				return JSON.stringify({
-					trigger: channelTrigger(refs, trigger, thread),
+					trigger: channelTrigger(refs, trigger, thread, { round }),
 					thread: channelThread(refs, thread),
 					...result
 				});
@@ -5540,6 +5636,8 @@ async function handleAgentCreated(ctx, agent) {
 	}
 	if (!role) return;
 	await attachAgentSkills(ctx, agent, role);
+	const identity = await session.resolve(agent.id);
+	if (identity) await chatEnvironment.attach(agent, identity);
 	const configured = (await setting.load()).models[role];
 	if (configured) await roleModel.initialize(agent, configured).catch((error) => {
 		ctx.logger.warn("supermesh: role model init failed for %s: %s", role, error instanceof Error ? error.message : String(error));
@@ -5932,6 +6030,16 @@ async function activate() {
 			await worker$1.reconcile();
 			await forge.reconcile();
 			await closeFinishedSupervisors();
+			const active = getServerContext(server).agents.list();
+			const entries = [];
+			for (const agent of active) {
+				const identity = await session.resolve(agent.id);
+				if (identity) entries.push({
+					agent,
+					identity
+				});
+			}
+			await chatEnvironment.reconcile(entries);
 		})));
 		unregister.push(scheduler.use({
 			id: "supermesh:projects",
@@ -6046,7 +6154,10 @@ async function apply(ctx) {
 	await ctx.effect(() => skill.install(ctx), "supermesh:skills");
 	for (const agent of existing) {
 		const identity = await session.resolve(agent.id);
-		if (identity && ctx.agents.get(agent.id) === agent) await attachAgentSkills(ctx, agent, identity.role);
+		if (identity && ctx.agents.get(agent.id) === agent) {
+			await attachAgentSkills(ctx, agent, identity.role);
+			await chatEnvironment.attach(agent, identity);
+		}
 	}
 	await ctx.effect(() => runtime.start(), "supermesh:runtime");
 }

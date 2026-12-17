@@ -1,5 +1,6 @@
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { describe, expect, it } from 'vitest'
+import { formatRoundContext } from '@/channel/chat/round'
 import { dsBotTurn, normalizeDsBotInbound, observeDsBotLine, parseDsBotChatId } from '@/channel/ds-bot/inbound'
 
 const botId = 'mesh'
@@ -165,5 +166,43 @@ describe('dS Bot 人类消息入站', () => {
   it('拒绝空目标、错误前缀和多余的地址段', () => {
     for (const id of ['dm:', 'dm:mesh:alpha', 'room:mesh', 'room::alpha', 'room:mesh:', 'room:mesh:alpha:beta', 'group:mesh:alpha'])
       expect(parseDsBotChatId(id)).toBeUndefined()
+  })
+
+  it('保留当前轮次的起点、席位、顺序和前序公开发言，不混入前一轮与私聊', () => {
+    const round = {
+      mode: 'ordered' as const,
+      startSeq: 7,
+      seat: { index: 3, total: 6 },
+      order: [
+        { id: 'chief', name: 'Chief' },
+        { id: 'helper', name: '小助' },
+        { id: botId, name: 'Mesh', self: true },
+      ],
+      messages: [
+        { seq: 7, speaker: 'DS Bot 用户', text: '出来说话' },
+        { seq: 8, speaker: 'Chief', text: '建议先核对部署', isBot: true },
+        { seq: 9, speaker: '小助', text: '建议再补回归', isBot: true },
+      ],
+      previousRound: { from: 1, to: 6 },
+    }
+    const inbound = normalizeDsBotInbound(botId, groupTurn({ ...delivery, exchangeId: 'ex-current' }), {
+      ...room,
+      records: [question],
+      roundContext: exchangeId => exchangeId === 'ex-current' ? round : undefined,
+    })
+    expect(inbound?.[0].round).toEqual(round)
+    const formatted = formatRoundContext(inbound![0].round!)
+    expect(formatted).toContain('本轮起点：seq 7')
+    expect(formatted).toContain('类型：全员轮答')
+    expect(formatted).toContain('我的席位：3/6')
+    expect(formatted).toContain('Chief → 小助 → Mesh（你）')
+    expect(formatted).toContain('[seq 8] Chief：建议先核对部署')
+    expect(formatted).toContain('[seq 9] 小助：建议再补回归')
+    expect(formatted).toContain('前一轮范围：seq 1–6')
+    expect(formatted).not.toContain('上一轮干扰建议')
+    const direct = { ...round, mode: 'direct' as const, seat: undefined }
+    expect(formatRoundContext(direct)).toContain('类型：单独点名')
+    const dm = createUserMessage({ content: [{ type: 'text', text: '私聊' }], source: { kind: 'user', rpcId: 'private' } })
+    expect(normalizeDsBotInbound(botId, dsBotTurn([dm], new Set([dm.id])))![0].round).toBeUndefined()
   })
 })
