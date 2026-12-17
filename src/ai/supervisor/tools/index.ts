@@ -1,6 +1,9 @@
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import type { ResponseFormat } from '@/ai/_shared/tools/output'
+import { defineTool } from '@/ai/_shared/tools/define'
 import { issueRefs, issueWarning } from '@/ai/_shared/tools/issue-refs'
 import { requireMeshProject } from '@/ai/_shared/tools/mesh'
+import { responseFormat, wantsDetailed } from '@/ai/_shared/tools/output'
+import { formatTicketCreated, formatTicketList } from '@/ai/_shared/tools/receipts'
 import { resolveSources, shortJson } from '@/ai/_shared/tools/rows'
 import { db } from '@/database'
 import { references } from '@/service/references'
@@ -10,9 +13,9 @@ import { ticketIssues } from '@/service/ticket-issues'
 export const list_ticket = defineTool({
   name: 'list_ticket',
   description: '列自己关联的工单及其进度。每次醒来先看它 —— 不要只信收件箱里那一条转述。',
-  parameters: {},
+  parameters: { response_format: responseFormat },
   output: {
-    schema: { type: 'string', description: '关联工单：id、项目、状态、prState、有无 pending ask。' },
+    schema: { type: 'string', description: 'TOON 关联工单（id、projectId、title、status、prState、ciState、paused、attention）；detailed 返回完整 JSON。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -28,7 +31,10 @@ export const list_ticket = defineTool({
         throw new Error('关联工单不存在')
       return { ...ticket, attention: (await db.inbox.listByTicket(ticket.id)).some(row => row.kind === 'ask' && row.status === 'pending') }
     }))
-    return shortJson(await references.load(identity), tickets)
+    const refs = await references.load(identity)
+    if (wantsDetailed(args.response_format as ResponseFormat | undefined))
+      return shortJson(refs, tickets)
+    return formatTicketList(refs, tickets)
   },
 })
 
@@ -59,7 +65,7 @@ export const create_ticket = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '新票 id、状态和 Issue 关联明细；校验失败只返回明细，不建票。' },
+    schema: { type: 'string', description: '单行 created/not_created 回执与 issueRefs 明细；校验失败不建票。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -86,9 +92,9 @@ export const create_ticket = defineTool({
     await requireMeshProject(threadIds, projectId)
     const ticket = await ticketIssues.create({ projectId, title: args.title, threadIds, description: args.description, issueRefs: args.issueRefs })
     if (!('id' in ticket))
-      return shortJson(refs, ticket)
+      return formatTicketCreated(refs, ticket)
     await db.supervisorTicket.link(identity.supervisorId, ticket.id, new Date().toISOString())
-    return shortJson(refs, { ...ticket, warning: issueWarning(ticket.issueRefs, args.title, args.description) })
+    return formatTicketCreated(refs, { ...ticket, warning: issueWarning(ticket.issueRefs, args.title, args.description) })
   },
 })
 
@@ -108,7 +114,7 @@ export const link_dependency_ticket = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '依赖记录结果。' },
+    schema: { type: 'string', description: '单行回执：linked 票号 -[depends]-> 前置票号。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -125,7 +131,7 @@ export const link_dependency_ticket = defineTool({
     if (args.ticketId === args.dependsOn)
       throw new Error('工单不能依赖自己')
     await db.ticketLink.link(args.ticketId, args.dependsOn, 'depends', new Date().toISOString())
-    return JSON.stringify({ linked: true })
+    return `linked ${args.ticketId} -[depends]-> ${args.dependsOn}`
   },
 })
 
@@ -145,7 +151,7 @@ export const link_ticket = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '关联结果。' },
+    schema: { type: 'string', description: '单行回执：linked 票号 ↔ 关联票号 · relates。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -161,7 +167,7 @@ export const link_ticket = defineTool({
       throw new Error('工单不存在')
     await requireScope(identity.supervisorId, tickets.map(ticket => ticket!.projectId))
     await db.ticketLink.link(args.ticketId, args.relatedId, 'relates', new Date().toISOString())
-    return JSON.stringify({ linked: true, kind: 'relates' })
+    return `linked ${args.ticketId} ↔ ${args.relatedId} · relates`
   },
 })
 
@@ -193,7 +199,7 @@ export const report = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '是否已投递。' },
+    schema: { type: 'string', description: '单行回执：recorded · state。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -202,9 +208,8 @@ export const report = defineTool({
       throw new Error('当前会话没有 Supermesh 身份')
     if (identity.role !== 'supervisor' || !identity.supervisorId)
       throw new Error('仅 Supervisor 可调用')
-    const refs = await references.load(identity)
-    const row = await db.inbox.enqueue({ type: 'orchestrator', supervisorId: identity.supervisorId, origin: 'supervisor', kind: 'notice', title: args.state, message: args.summary })
-    return shortJson(refs, row, 'i')
+    await db.inbox.enqueue({ type: 'orchestrator', supervisorId: identity.supervisorId, origin: 'supervisor', kind: 'notice', title: args.state, message: args.summary })
+    return `recorded · ${args.state}`
   },
 })
 
@@ -219,7 +224,7 @@ export const ask = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: 'ask 的 id。' },
+    schema: { type: 'string', description: '单行回执：queued ask 短 id → orchestrator。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -230,6 +235,6 @@ export const ask = defineTool({
       throw new Error('仅 Supervisor 可调用')
     const refs = await references.load(identity)
     const row = await db.inbox.enqueueAsk({ type: 'orchestrator', supervisorId: identity.supervisorId, origin: 'supervisor', kind: 'ask', message: args.question })
-    return shortJson(refs, row, 'i')
+    return `queued ask ${refs.short('i', row.id)} → orchestrator`
   },
 })

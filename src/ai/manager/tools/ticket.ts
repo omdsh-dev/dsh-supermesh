@@ -1,4 +1,7 @@
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import type { ResponseFormat } from '@/ai/_shared/tools/output'
+import { defineTool } from '@/ai/_shared/tools/define'
+import { responseFormat, wantsDetailed } from '@/ai/_shared/tools/output'
+import { formatTicketList } from '@/ai/_shared/tools/receipts'
 import { shortJson } from '@/ai/_shared/tools/rows'
 import { db } from '@/database'
 import { references } from '@/service/references'
@@ -18,9 +21,10 @@ export const list_ticket = defineTool({
       type: 'boolean',
       description: 'true 时只返回存在指向它的 pending ask 的票。',
     },
+    response_format: responseFormat,
   },
   output: {
-    schema: { type: 'string', description: '本项目任务列表：id、标题、状态、PR 状态、有无 pending ask。' },
+    schema: { type: 'string', description: 'TOON 任务列表（id、projectId、title、status、prState、ciState、paused、attention）；detailed 返回完整 JSON。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -29,7 +33,15 @@ export const list_ticket = defineTool({
       throw new Error('当前会话没有 Supermesh 身份')
     if (identity.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
-    return shortJson(await references.load(identity), await db.ticket.listFiltered({ ...args, projectId: identity.projectId }))
+    const refs = await references.load(identity)
+    const rows = await db.ticket.listFiltered({
+      ...(args.status !== undefined ? { status: args.status } : {}),
+      ...(args.attentionOnly !== undefined ? { attentionOnly: args.attentionOnly } : {}),
+      projectId: identity.projectId,
+    })
+    if (wantsDetailed(args.response_format as ResponseFormat | undefined))
+      return shortJson(refs, rows)
+    return formatTicketList(refs, rows)
   },
 })
 
@@ -55,7 +67,7 @@ export const link_ticket = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '关联结果。' },
+    schema: { type: 'string', description: '单行回执：linked 票号 -[kind]-> 关联票号。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -71,7 +83,7 @@ export const link_ticket = defineTool({
     await db.ticketLink.link(ticket.id, related.id, args.kind, new Date().toISOString())
     if (args.kind === 'depends' && !['done', 'completed', 'cancelled'].includes(related.status))
       await db.ticket.setOpenStatus(ticket.id, 'queued', new Date().toISOString())
-    return JSON.stringify({ linked: true })
+    return `linked ${ticket.id} -[${args.kind}]-> ${related.id}`
   },
 })
 
@@ -95,7 +107,7 @@ export const stop_ticket = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '结单结果。' },
+    schema: { type: 'string', description: '单行回执：cancelled 票号。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -124,7 +136,7 @@ export const stop_ticket = defineTool({
     await workerService.archiveSessions(ticket.id)
     await db.inbox.returnPendingTicket(ticket.id, args.reason ?? '人类要求停止', now)
     for (const link of await db.supervisorTicket.listByTicket(ticket.id)) await db.inbox.enqueue({ type: 'supervisor', supervisorId: link.supervisorId, projectId: ticket.projectId, origin: 'manager', kind: 'ticket', ticketId: ticket.id, title: 'dropped', message: args.reason ?? '人类要求停止' })
-    return JSON.stringify({ id: ticket.id, status: 'cancelled' })
+    return `cancelled ${ticket.id}`
   },
 })
 
@@ -139,7 +151,7 @@ export const retry_ticket = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '重开结果。' },
+    schema: { type: 'string', description: '单行回执：retried worker=短会话 id · 票号 · status。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -159,6 +171,9 @@ export const retry_ticket = defineTool({
     if (old.branch && old.worktree)
       await db.worker.update(worker.id, { branch: old.branch, worktree: old.worktree })
     await workerService.reconcile()
-    return shortJson(refs, await db.worker.findById(worker.id), 's')
+    const created = await db.worker.findById(worker.id)
+    if (!created)
+      throw new Error('Worker 不存在')
+    return `retried worker=${refs.short('s', created.id)} · ${created.ticketId} · status=${created.status}`
   },
 })

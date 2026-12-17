@@ -1,7 +1,7 @@
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool } from '@/ai/_shared/tools/define'
 import { issueRefs } from '@/ai/_shared/tools/issue-refs'
 import { requireMeshProject } from '@/ai/_shared/tools/mesh'
-import { shortJson } from '@/ai/_shared/tools/rows'
+import { formatTicketChange } from '@/ai/_shared/tools/receipts'
 import { ticketAllowed } from '@/channel/_shared/admission'
 import { consumeTicketApprovalGrant, hasTicketApprovalGrant, isChatChannelId, resolveEffectiveTicketPolicy } from '@/channel/chat'
 import { db } from '@/database'
@@ -34,7 +34,7 @@ export const triage_thread = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '写入后的 triage 结论。' },
+    schema: { type: 'string', description: '单行回执：claimed 话题 id · project，或 ignored 话题 id。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -64,7 +64,11 @@ export const triage_thread = defineTool({
     else {
       await db.thread.ignore(thread.id, new Date().toISOString())
     }
-    return shortJson(refs, await db.thread.findById(thread.id), 'th')
+    const updated = await db.thread.findById(thread.id)
+    if (!updated)
+      throw new Error('话题不存在')
+    const short = refs.short('th', updated.id)
+    return updated.triage === 'ignored' ? `ignored ${short}` : `claimed ${short} · project=${updated.projectId ? refs.short('p', updated.projectId) : 'null'}`
   },
 })
 
@@ -92,7 +96,7 @@ export const attach_thread_to_ticket = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '挂载结果、实际关联的 Issue、变更及错误明细。' },
+    schema: { type: 'string', description: '单行 attached 回执与 issueRefs/added/removed/unchanged/errors 明细。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -141,9 +145,9 @@ export const attach_thread_to_ticket = defineTool({
     const result = await ticketIssues.change(ticket.id, 'attach', args.issueRefs, thread?.id, args.note)
     if (trigger && 'linked' in result) {
       const attached = await triggerRouting.attach(ticket.id, trigger.id, args.note)
-      return shortJson(refs, { ...result, triggerId: trigger.id, reopened: attached.reopened })
+      return formatTicketChange(refs, 'attach', { ...result, linked: Boolean(result.linked), triggerId: trigger.id, reopened: attached.reopened })
     }
-    return shortJson(refs, result)
+    return formatTicketChange(refs, 'attach', result)
   },
 })
 
@@ -167,7 +171,7 @@ export const unlink_thread = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '摘除结果、实际关联的 Issue、变更及错误明细。' },
+    schema: { type: 'string', description: '单行 unlinked 回执与 issueRefs 明细。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -182,7 +186,7 @@ export const unlink_thread = defineTool({
       throw new Error('解除话题关联须提供 reason')
     const refs = await references.load(identity)
     const threadId = args.threadId === undefined ? undefined : refs.resolve('th', args.threadId)
-    return shortJson(refs, await ticketIssues.change(args.ticketId, 'unlink', args.issueRefs, threadId, args.reason))
+    return formatTicketChange(refs, 'unlink', await ticketIssues.change(args.ticketId, 'unlink', args.issueRefs, threadId, args.reason))
   },
 })
 
@@ -219,7 +223,7 @@ export const delegate_manager = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '入队到项目编排收件箱的记录。' },
+    schema: { type: 'string', description: '单行入队回执：queued workflow → manager · project · 邮件 id。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -310,6 +314,6 @@ export const delegate_manager = defineTool({
       })
     }
 
-    return shortJson(refs, row, 'i')
+    return `queued ${args.workflow ?? 'workflow'} → manager · project=${refs.short('p', project.id)} · ${refs.short('i', row.id)}`
   },
 })

@@ -380,7 +380,13 @@ const cases = {
         return
       }
       assert.equal(result.isError, false, JSON.stringify(result.error))
-      return JSON.parse(result.value)
+      const text = result.content ? result.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n') : result.value
+      try {
+        return JSON.parse(text)
+      }
+      catch {
+        return text
+      }
     }
     await db.channel.create({ id: 'qq', name: 'QQ', enabled: 0, host: null, createdAt: now })
     async function source(refId, mentioned = 1) {
@@ -391,7 +397,7 @@ const cases = {
       return db.inbox.enqueue({ type: 'orchestrator', origin: 'channel', kind: 'trigger', message: '处理这个问题', threadId, triggerId })
     }
     const row = await source('group:short-test-46165')
-    const first = await call(orchestrator, 'read_mailbox', {})
+    const first = await call(orchestrator, 'read_mailbox', { response_format: 'detailed' })
     const [old] = first.messages
     assert.equal(old.threadId, 'th:f8e4cb49')
     assert.equal(JSON.stringify(first).includes(row.threadId), false)
@@ -401,48 +407,60 @@ const cases = {
     for (const threadId of [old.threadId, old.triggerId, 'th:f8e4', 'th:00000000'])
       await call(orchestrator, 'triage_thread', { threadId, action: 'claim', projectId }, /短 ID/)
     assert.equal((await db.thread.findById(row.threadId)).triage, 'pending')
-    const [mail] = (await call(orchestrator, 'read_mailbox', { ids: [old.id] })).messages
+    const [mail] = (await call(orchestrator, 'read_mailbox', { ids: [old.id], response_format: 'detailed' })).messages
     assert.equal(mail.threadId, 'th:f8e4cb49b')
-    const otherMail = (await call(orchestrator, 'read_mailbox', { ids: [second.id] })).messages[0]
+    const otherMail = (await call(orchestrator, 'read_mailbox', { ids: [second.id], response_format: 'detailed' })).messages[0]
     const issue = { title: '修复问题', projectId, threadIds: [otherMail.threadId], triggerId: mail.triggerId }
     await call(orchestrator, 'create_ticket', issue, /来源话题/)
     await call(orchestrator, 'create_ticket', { ...issue, triggerId: otherMail.triggerId }, /require_approval/)
     assert.equal((await db.ticket.listRecent()).length, 0)
-    const claimed = await call(orchestrator, 'triage_thread', { threadId: mail.threadId, action: 'claim', projectId })
-    const ticket = await call(orchestrator, 'create_ticket', { ...issue, threadIds: [claimed.id] })
+    const claimedText = await call(orchestrator, 'triage_thread', { threadId: mail.threadId, action: 'claim', projectId })
+    const claimedId = /^claimed (\S+)/.exec(claimedText)?.[1]
+    assert.ok(claimedId, claimedText)
+    const ticketText = await call(orchestrator, 'create_ticket', { ...issue, threadIds: [claimedId] })
+    const ticket = { id: /^created (\S+)/.exec(ticketText)?.[1] }
+    assert.ok(ticket.id, ticketText)
     assert.equal((await db.ticketThread.listByTicket(ticket.id))[0].threadId, row.threadId)
-    const dispatch = await call(orchestrator, 'dispatch_ticket', { ticketId: ticket.id })
-    await call(outsider, 'inbox_kill', { ids: [dispatch.id] }, /无权/)
-    const assigned = await call(manager, 'read_mailbox', { ids: [dispatch.id] })
+    const dispatchText = await call(orchestrator, 'dispatch_ticket', { ticketId: ticket.id })
+    const dispatchId = /· (i:[a-f0-9]+)$/.exec(dispatchText)?.[1]
+    assert.ok(dispatchId, dispatchText)
+    await call(outsider, 'inbox_kill', { ids: [dispatchId] }, /无权/)
+    const assigned = await call(manager, 'read_mailbox', { ids: [dispatchId], response_format: 'detailed' })
     assert.equal(assigned.messages[0].projectId, projectId)
-    const sourceLink = (await call(manager, 'read_channel', { resource: `ticket/${ticket.id}` })).items[1]
-    assert.equal(sourceLink.resource, `thread/${claimed.id}`)
-    const followup = await call(orchestrator, 'note_ticket', { ticketId: ticket.id, text: '补充：覆盖跨群校验' })
-    assert.equal((await call(manager, 'read_mailbox', { ids: [followup.id] })).messages[0].message, '补充：覆盖跨群校验')
-    const meta = await call(manager, 'read_channel', { resource: mail.triggerId })
-    assert.equal(meta.items[0].threadId, claimed.id)
+    const sourceLink = (await call(manager, 'read_channel', { resource: `ticket/${ticket.id}`, response_format: 'detailed' })).items[1]
+    assert.equal(sourceLink.resource, `thread/${claimedId}`)
+    const followupText = await call(orchestrator, 'note_ticket', { ticketId: ticket.id, text: '补充：覆盖跨群校验' })
+    const followupId = /· (i:[a-f0-9]+)$/.exec(followupText)?.[1]
+    assert.ok(followupId, followupText)
+    assert.equal((await call(manager, 'read_mailbox', { ids: [followupId], response_format: 'detailed' })).messages[0].message, '补充：覆盖跨群校验')
+    const meta = await call(manager, 'read_channel', { resource: mail.triggerId, response_format: 'detailed' })
+    assert.equal(meta.items[0].threadId, claimedId)
     const reply = await call(manager, 'reply_channel', { triggerId: meta.items[0].id, text: '已追加' })
-    const sent = await db.inbox.findById((await references.load()).resolve('i', reply.id))
+    const replyId = /^queued id=(\S+)/.exec(reply)?.[1]
+    assert.ok(replyId, reply)
+    const sent = await db.inbox.findById((await references.load()).resolve('i', replyId))
     assert.equal(sent.triggerId, row.triggerId)
     assert.equal(sent.threadId, row.threadId)
     assert.equal(sent.projectId, p.id)
-    assert.equal(await call(manager, 'inbox_kill', { ids: [dispatch.id, followup.id] }), 2)
+    assert.equal(await call(manager, 'inbox_kill', { ids: [dispatchId, followupId] }), 'done=2')
     const privateRow = await source('dm:unrelated-private')
-    const privateMail = (await call(orchestrator, 'read_mailbox', { ids: [privateRow.id] })).messages[0]
+    const privateMail = (await call(orchestrator, 'read_mailbox', { ids: [privateRow.id], response_format: 'detailed' })).messages[0]
     const worker = await db.worker.queue(ticket.id, p.id)
     const agent = await session.activate(await session.create('worker', { sessionId: worker.id, ticketId: ticket.id, projectId: p.id, directory: p.directory }))
     await call(agent, 'read_channel', { resource: privateMail.triggerId }, /无权/)
     await call(agent, 'read_channel', { resource: `thread/${privateRow.threadId}`, view: 'meta' }, /私聊/)
-    assert.equal((await call(agent, 'read_channel', { resource: sourceLink.resource, view: 'meta' })).items[0].id, claimed.id)
+    assert.equal((await call(agent, 'read_channel', { resource: sourceLink.resource, view: 'meta', response_format: 'detailed' })).items[0].id, claimedId)
     const workerId = (await references.load()).short('s', worker.id)
     await call(outsider, 'view', { workerId }, /无权/)
     await call(outsider, 'view', { workerId: worker.id }, /不属于/)
-    const supervisor = await call(orchestrator, 'create_supervisor', { title: '协调', reason: '联调', ticketIds: [ticket.id] })
+    const supervisorText = await call(orchestrator, 'create_supervisor', { title: '协调', reason: '联调', ticketIds: [ticket.id] })
+    const supervisor = { id: /^created (\S+)/.exec(supervisorText)?.[1] }
+    assert.ok(supervisor.id, supervisorText)
     assert.match(supervisor.id, /^sv:[a-f0-9]{8}$/)
     assert.equal((await call(orchestrator, 'supervisor_list', {}))[0].id, supervisor.id)
-    const closed = await call(orchestrator, 'close_supervisor', { supervisorId: supervisor.id, reason: '联调结束' })
-    assert.deepEqual(closed.notified, [projectId])
-    await writeFile('refs.json', JSON.stringify({ mail, row, reply, sent }))
+    const closedText = await call(orchestrator, 'close_supervisor', { supervisorId: supervisor.id, reason: '联调结束' })
+    assert.equal(closedText, `closed ${supervisor.id} · notified=${projectId}`)
+    await writeFile('refs.json', JSON.stringify({ mail, row, reply: { id: replyId }, sent }))
   },
   async restoredReferences() {
     const { mail, row, reply, sent } = JSON.parse(await readFile('refs.json', 'utf8'))
@@ -478,19 +496,36 @@ const cases = {
       rows.push(await db.inbox.enqueue({ type: 'orchestrator', origin: 'channel', kind: 'trigger', message: '有谁在群里？', projectId: p.id, triggerId, threadId }))
     }
     await storage.setItem('chat-config:qq.json', { chatPersona: '用短句回答' })
-    const selected = await call('read_mailbox', { ids: [rows[0].id, 'missing'] })
+    const selected = await call('read_mailbox', { ids: [rows[0].id, 'missing'], response_format: 'detailed' })
     assert.equal(selected.pendingCount, 4)
     assert.deepEqual(selected.missing, ['missing'])
     const refs = await references.load()
     assert.ok(selected.projects.some(item => item.id === refs.short('p', p.id)))
     assert.equal((await db.inbox.findById(rows[1].id)).readAt, null)
-    const mailbox = await call('read_mailbox', {})
+    const conciseMail = await runtime.ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: 'call-context-concise-mail', name: 'read_mailbox', arguments: '{}' }],
+      signal: AbortSignal.timeout(15000),
+      agent: orchestrator,
+    })
+    const conciseMailText = conciseMail.results[0].result.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
+    assert.equal(conciseMail.results[0].result.isError, false, conciseMailText)
+    assert.match(conciseMailText, /messages\[\d+\]\{.*canDispatch/)
+    const conciseMeta = await runtime.ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: 'call-context-concise-meta', name: 'read_channel', arguments: JSON.stringify({ resource: `trigger/${rows[3].triggerId}`, view: 'meta' }) }],
+      signal: AbortSignal.timeout(15000),
+      agent: orchestrator,
+    })
+    const conciseMetaText = conciseMeta.results[0].result.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
+    assert.equal(conciseMeta.results[0].result.isError, false, conciseMetaText)
+    assert.match(conciseMetaText, /^trigger=tr:/)
+    assert.match(conciseMetaText, /canDispatch=/)
+    const mailbox = await call('read_mailbox', { response_format: 'detailed' })
     assert.equal(mailbox.messages.length, 4)
     assert.deepEqual(mailbox.projects, [])
-    const hidden = await call('read_channel', { resource: `trigger/${rows[3].triggerId}`, view: 'meta' })
+    const hidden = await call('read_channel', { resource: `trigger/${rows[3].triggerId}`, view: 'meta', response_format: 'detailed' })
     assert.equal(hidden.chatContext.room, null)
     assert.equal('text' in hidden.items[0], false)
-    const group = await call('read_channel', { resource: `thread/${rows[3].threadId}`, view: 'meta' })
+    const group = await call('read_channel', { resource: `thread/${rows[3].threadId}`, view: 'meta', response_format: 'detailed' })
     assert.equal(group.items[0].projectId, null)
     for (const mail of mailbox.messages) {
       assert.equal('chatContext' in mail, false)
@@ -502,7 +537,7 @@ const cases = {
       }
     }
     for (const resource of [`thread/${rows[0].threadId}`, `trigger/${rows[0].triggerId}`]) {
-      const meta = await call('read_channel', { resource, view: 'meta' })
+      const meta = await call('read_channel', { resource, view: 'meta', response_format: 'detailed' })
       assert.deepEqual(meta.chatContext, { channel: 'qq', scope: 'direct', chatId: refs.short('r', 'reader'), persona: '用短句回答' })
       assert.equal(meta.items.length, 1)
     }
@@ -1612,9 +1647,19 @@ const cases = {
       if (result.isError)
         throw new Error(result.error.message)
       await settle()
-      const created = JSON.parse(result.value)
-      assert.match(created.id, /^s:[a-f0-9]{8,}$/)
-      return { ...created, id: (await references.load()).resolve('s', created.id) }
+      const text = result.content ? result.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n') : result.value
+      const match = /^created worker=(\S+) · (\S+) · status=(\S+) · branch=(\S+)$/.exec(text)
+      assert.ok(match, text)
+      assert.match(match[1], /^s:[a-f0-9]{8,}$/)
+      const id = (await references.load()).resolve('s', match[1])
+      const row = await db.worker.findById(id)
+      return {
+        id,
+        ref: match[1],
+        status: match[3],
+        branch: match[4] === 'null' ? null : match[4],
+        worktree: row.worktree,
+      }
     }
     await assert.rejects(create({}), /branch/)
     await assert.rejects(create({ worktree: false, branch: 'main' }), /branch/)
@@ -1783,7 +1828,7 @@ const cases = {
 
     const manager = await session.activate(await session.create('manager', { projectId: p.id }))
     const listed = await runtime.ctx.tools.execute({
-      calls: [{ type: 'tool-call', id: 'call-list-ended', name: 'list_worker', arguments: '{}' }],
+      calls: [{ type: 'tool-call', id: 'call-list-ended', name: 'list_worker', arguments: JSON.stringify({ response_format: 'detailed' }) }],
       signal: AbortSignal.timeout(15000),
       agent: manager,
     })
@@ -2066,9 +2111,9 @@ const cases = {
     await db.inbox.markStalled(failed.id, 'transport_unknown')
     const retried = await call('reply_channel', { triggerId, text: '把没送达的结果补发给你' })
     assert.equal(retried.failed, false, `reply_channel must accept a retry after a failed delivery: ${retried.text}`)
-    const queued = JSON.parse(retried.text)
-    assert.equal(queued.status, 'queued', 'a stalled reply must not keep suppressing another role')
-    const row = await db.inbox.findById((await references.load()).resolve('i', queued.id))
+    const queuedId = /^queued id=(\S+)/.exec(retried.text)?.[1]
+    assert.ok(queuedId, 'a stalled reply must not keep suppressing another role')
+    const row = await db.inbox.findById((await references.load()).resolve('i', queuedId))
     assert.equal(row?.status, 'pending')
     assert.equal(row?.origin, 'orchestrator')
 
@@ -2076,7 +2121,7 @@ const cases = {
     await db.inbox.markDone(delivered.id, now)
     const suppressed = await call('reply_channel', { triggerId, text: '再来一条' })
     assert.equal(suppressed.failed, false, `a delivered reply must still hold the trigger: ${suppressed.text}`)
-    assert.equal(JSON.parse(suppressed.text).reason, 'another_role_already_replied')
+    assert.equal(suppressed.text, 'suppressed reason=another_role_already_replied')
   },
   async workerProgress() {
     const { setting } = await import('@/service/setting.ts')
@@ -2097,7 +2142,13 @@ const cases = {
       const outcome = await runtime.ctx.tools.execute({ agent: target, signal: AbortSignal.timeout(15000), calls: [{ type: 'tool-call', id: `progress-${++sequence}`, name, arguments: JSON.stringify(args) }] })
       const result = outcome.results[0].result
       assert.equal(result.isError, false, JSON.stringify(result.error))
-      return JSON.parse(result.value)
+      const text = result.content ? result.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n') : result.value
+      try {
+        return JSON.parse(text)
+      }
+      catch {
+        return text
+      }
     }
     const notices = () => runtime.proposals.filter(item => item.id === manager.id).flatMap(item => item.messages).filter(message => message.source.kind === 'supermesh-mailbox')
     const held = runtime.holdPreStep()
@@ -2107,7 +2158,7 @@ const cases = {
       const first = '正在核对改动，等待构建完成'
       const second = '构建已通过，继续核对截图'
       await setting.save({ inboxPush: false })
-      assert.deepEqual(await call(agent, 'report', { state: 'progress', summary: first, changeRequest: prUrl }), { recorded: true, state: 'progress' })
+      assert.equal(await call(agent, 'report', { state: 'progress', summary: first, changeRequest: prUrl }), `recorded ${ticketId} · progress`)
       const pending = await db.inbox.listPending('manager', p.id)
       assert.equal(pending.length, 1, 'report must reach the manager inbox before the worker ends')
       assert.equal(pending[0].origin, 'worker')
@@ -2124,7 +2175,7 @@ const cases = {
       assert.equal(notices().length, 1)
       assert.match(notices()[0].content[0].text, /2个未处理邮件/)
       assert.ok(!notices()[0].content[0].text.includes(first))
-      const mailbox = await call(manager, 'read_mailbox', {})
+      const mailbox = await call(manager, 'read_mailbox', { response_format: 'detailed' })
       assert.equal(mailbox.messages.length, 2)
       assert.ok(mailbox.messages[0].message.includes(first))
       assert.ok(mailbox.messages[1].message.includes(second))

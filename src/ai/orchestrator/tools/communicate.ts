@@ -1,6 +1,5 @@
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool } from '@/ai/_shared/tools/define'
 import { currentRoom, requireMeshProject } from '@/ai/_shared/tools/mesh'
-import { shortJson } from '@/ai/_shared/tools/rows'
 import { questionParameters } from '@/channel/_shared/question'
 import { isChatChannelId, normalizeAndValidateTicketApproval, registerTicketApproval } from '@/channel/chat'
 import { enqueueQuestion } from '@/channel/chat/question'
@@ -41,7 +40,7 @@ export const ask_user = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: 'ask 的 id 与投递去向。' },
+    schema: { type: 'string', description: '单行回执：ask 短 id · pending · delivery=queued/panel。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -96,6 +95,6 @@ export const ask_user = defineTool({
       void chat.getChannel(thread.channelId)?.publish(row.id).catch(() => undefined)
     }
 
-    return shortJson(refs, { id: row.id, status: 'pending', delivery: row.triggerId ? 'queued' : 'panel' }, 'i')
+    return `ask ${refs.short('i', row.id)} · pending · delivery=${row.triggerId ? 'queued' : 'panel'}`
   },
 })

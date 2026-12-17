@@ -1,5 +1,4 @@
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import { shortJson } from '@/ai/_shared/tools/rows'
+import { defineTool } from '@/ai/_shared/tools/define'
 import { db } from '@/database'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
@@ -29,7 +28,7 @@ export const report = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '是否已投递。' },
+    schema: { type: 'string', description: '单行回执：recorded [票号] · state。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -47,8 +46,8 @@ export const report = defineTool({
     const supervisorId = args.supervisorId && refs.resolve('sv', args.supervisorId)
     if (supervisorId && !(await db.supervisor.findById(supervisorId)))
       throw new Error('Supervisor 不存在')
-    const row = await db.inbox.enqueue({ type: supervisorId ? 'supervisor' : 'orchestrator', projectId: identity.projectId, supervisorId: supervisorId ?? null, origin: 'manager', kind: 'ticket', ticketId: args.ticketId ?? null, title: args.state, message: args.summary })
-    return shortJson(refs, row, 'i')
+    await db.inbox.enqueue({ type: supervisorId ? 'supervisor' : 'orchestrator', projectId: identity.projectId, supervisorId: supervisorId ?? null, origin: 'manager', kind: 'ticket', ticketId: args.ticketId ?? null, title: args.state, message: args.summary })
+    return `recorded${args.ticketId ? ` ${args.ticketId}` : ''} · ${args.state}`
   },
 })
 
@@ -71,7 +70,7 @@ export const ask = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: 'ask 的 id 与投递去向。' },
+    schema: { type: 'string', description: '单行回执：queued ask 短 id → supervisor/orchestrator。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -87,7 +86,7 @@ export const ask = defineTool({
     if (supervisorId && (await db.supervisor.findById(supervisorId))?.status !== 'active')
       throw new Error('Supervisor 不存在或已关闭')
     const row = await db.inbox.enqueueAsk({ type: supervisorId ? 'supervisor' : 'orchestrator', projectId: identity.projectId, supervisorId: supervisorId ?? null, origin: 'manager', kind: 'ask', ticketId: args.ticketId ?? null, message: args.question })
-    return shortJson(refs, row, 'i')
+    return `queued ask ${refs.short('i', row.id)} → ${supervisorId ? 'supervisor' : 'orchestrator'}`
   },
 })
 
@@ -102,7 +101,7 @@ export const escalate = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '上交后的处理者。' },
+    schema: { type: 'string', description: '单行回执：escalated 短 id → 处理者。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -113,6 +112,6 @@ export const escalate = defineTool({
       throw new Error('仅项目编排可调用')
     const refs = await references.load(identity)
     const row = await db.inbox.escalateScoped(refs.resolve('i', args.askId), { type: 'manager', projectId: identity.projectId }, new Date().toISOString())
-    return shortJson(refs, row, 'i')
+    return `escalated ${refs.short('i', row.id)} → ${row.supervisorId ? 'supervisor' : 'orchestrator'}`
   },
 })

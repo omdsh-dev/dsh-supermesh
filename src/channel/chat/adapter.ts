@@ -1114,6 +1114,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
 
   function historyItemToChannelItem(item: ArchivedChatMessage, fallbackUrl: string): ChannelItem {
     const ts = normalizeIsoTimestamp(item.createdAt)
+    const replyTo = item.replyToMessageId ?? item.parentId
     return {
       id: item.messageId,
       kind: 'message',
@@ -1122,6 +1123,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       url: item.url ?? fallbackUrl,
       createdAt: ts,
       updatedAt: ts,
+      ...(replyTo ? { replyTo } : {}),
     }
   }
 

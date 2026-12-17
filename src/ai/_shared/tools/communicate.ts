@@ -1,5 +1,4 @@
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import { shortJson } from '@/ai/_shared/tools/rows'
+import { defineTool } from '@/ai/_shared/tools/define'
 import { db } from '@/database'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
@@ -20,7 +19,7 @@ export const answer = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '答案 id、状态与投递去向。' },
+    schema: { type: 'string', description: '单行回执：answered 邮件 id · done · delivery=queued。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -37,6 +36,6 @@ export const answer = defineTool({
     // 答案先落库，投递交给 inbox.deliverAnswers 统一处理：Worker 这一轮结束了就把它重新
     // 拉起来，会话已归档才改投项目编排。这里直接拒绝或直接 send 都会让答案凭空消失。
     await db.inbox.answerScoped(askId, args.text, scope, new Date().toISOString())
-    return shortJson(refs, { id: askId, status: 'done', delivery: 'queued' }, 'i')
+    return `answered ${refs.short('i', askId)} · done · delivery=queued`
   },
 })

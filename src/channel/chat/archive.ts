@@ -714,6 +714,7 @@ function formatMessageBody(message: ArchivedChatMessage | ChatHistoryItem): stri
 
 function toChannelItem(message: ArchivedChatMessage | ChatHistoryItem, fallbackUrl: string): ChannelItem {
   const ts = normalizeIso(message.createdAt)
+  const replyTo = message.replyToMessageId ?? message.parentId
   return {
     id: message.messageId,
     kind: 'message',
@@ -722,6 +723,7 @@ function toChannelItem(message: ArchivedChatMessage | ChatHistoryItem, fallbackU
     url: message.url ?? fallbackUrl,
     createdAt: ts,
     updatedAt: ts,
+    ...(replyTo ? { replyTo } : {}),
   }
 }
 

@@ -1,6 +1,9 @@
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import type { ResponseFormat } from '@/ai/_shared/tools/output'
+import { defineTool } from '@/ai/_shared/tools/define'
 import { issueRefs, issueWarning } from '@/ai/_shared/tools/issue-refs'
 import { requireMeshProject, requireMeshSource } from '@/ai/_shared/tools/mesh'
+import { responseFormat, wantsDetailed } from '@/ai/_shared/tools/output'
+import { formatTicketCreated, formatTicketList } from '@/ai/_shared/tools/receipts'
 import { resolveSources, shortJson } from '@/ai/_shared/tools/rows'
 import { ticketAllowed, ticketAuthorizationRequired } from '@/channel/_shared/admission'
 import {
@@ -52,7 +55,7 @@ export const create_ticket = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '新票 id、状态和 Issue 关联明细；校验失败只返回明细，不建票。' },
+    schema: { type: 'string', description: '单行 created/not_created 回执与 issueRefs 明细；校验失败不建票。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -113,10 +116,10 @@ export const create_ticket = defineTool({
 
     const result = await ticketIssues.create({ projectId, title: args.title, threadIds, description: args.description, issueRefs: args.issueRefs, inferred: settings.inferred })
     if (!('id' in result))
-      return shortJson(refs, result)
+      return formatTicketCreated(refs, result)
     if (approvalChannel && trigger)
       await consumeTicketApprovalGrant(approvalChannel, { projectId, triggerId: trigger.id, threadId: trigger.threadId, threadIds })
-    return shortJson(refs, { ...result, warning: issueWarning(result.issueRefs, args.title, args.description, trigger?.text) })
+    return formatTicketCreated(refs, { ...result, warning: issueWarning(result.issueRefs, args.title, args.description, trigger?.text) })
   },
 })
 
@@ -137,9 +140,10 @@ export const list_ticket = defineTool({
       type: 'boolean',
       description: 'true 时只返回存在指向它的 pending ask 的票 —— 也就是需要人介入的那些。',
     },
+    response_format: responseFormat,
   },
   output: {
-    schema: { type: 'string', description: '任务列表，每张票一行：id、项目、标题、状态、PR 状态、有无 pending ask。' },
+    schema: { type: 'string', description: 'TOON 任务列表（id、projectId、title、status、prState、ciState、paused、attention）；detailed 返回完整 JSON。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -150,6 +154,13 @@ export const list_ticket = defineTool({
       throw new Error('仅主编排可调用')
     const refs = await references.load(identity)
     const projectId = args.projectId && refs.resolve('p', args.projectId)
-    return shortJson(refs, await db.ticket.listFiltered({ ...args, projectId }))
+    const rows = await db.ticket.listFiltered({
+      ...(args.status !== undefined ? { status: args.status } : {}),
+      ...(args.attentionOnly !== undefined ? { attentionOnly: args.attentionOnly } : {}),
+      projectId,
+    })
+    if (wantsDetailed(args.response_format as ResponseFormat | undefined))
+      return shortJson(refs, rows)
+    return formatTicketList(refs, rows)
   },
 })

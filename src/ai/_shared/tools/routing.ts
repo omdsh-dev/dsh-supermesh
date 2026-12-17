@@ -1,5 +1,4 @@
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import { shortJson } from '@/ai/_shared/tools/rows'
+import { defineTool } from '@/ai/_shared/tools/define'
 import { db } from '@/database'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
@@ -25,7 +24,7 @@ export const hand_back_trigger = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '交回结果、是否已排入主编排重评及仍占有该触发的票。' },
+    schema: { type: 'string', description: '单行回执：是否交回、是否排入主编排重评、仍占有该触发的票。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -55,6 +54,9 @@ export const hand_back_trigger = defineTool({
     const refs = await references.load(identity)
     const triggerId = refs.resolve('tr', args.triggerId)
     const result = await triggerRouting.handback(ticketId, triggerId, args.reason, { role: identity.role === 'worker' ? 'worker' : 'manager' })
-    return shortJson(refs, result)
+    const owners = result.owners.length ? result.owners.join(',') : 'none'
+    if (result.alreadyHandedBack)
+      return `already_handed_back ${ticketId} · ${refs.short('tr', triggerId)} · queued=false · owners=${owners}`
+    return `handed_back ${ticketId} · ${refs.short('tr', triggerId)} · queued=${result.queued} · owners=${owners}`
   },
 })

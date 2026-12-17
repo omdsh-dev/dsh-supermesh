@@ -1,8 +1,9 @@
 import type { Selectable } from 'kysely'
 import type { readChatContext } from '@/ai/_shared/tools/channel'
-import type { ResourceReaded, ThreadRow } from '@/channel/_shared/types'
+import type { ChannelItem, ResourceReaded, ThreadRow } from '@/channel/_shared/types'
 import type { DB } from '@/database/types'
 import type { ShortIds } from '@/utils/short-ids'
+import { excerpt, field, footer, indent, line, quote, toon, truncate } from '@/ai/_shared/tools/output'
 import { extractChatScopeAndId } from '@/channel/chat/config'
 import { isChatChannelId } from '@/channel/chat/registry'
 
@@ -52,6 +53,7 @@ export function channelMessages(refs: ShortIds, result: ResourceReaded, thread: 
       ...item,
       id: refs.short('m', item.id),
       url: channelUrl(refs, item.url, thread.id),
+      ...(item.replyTo ? { replyTo: refs.short('m', item.replyTo) } : {}),
     })),
   }
 }
@@ -69,4 +71,302 @@ export function channelContext(refs: ShortIds, context: Awaited<ReturnType<typeo
       defaultProjectId: room.defaultProjectId && refs.short('p', room.defaultProjectId),
     },
   }
+}
+
+export interface ChannelTriggerView extends ReturnType<typeof channelTrigger> {
+  strength?: string
+  senderRole?: string
+  canDispatch?: boolean
+  scope?: string
+}
+
+export type ChannelThreadView = ReturnType<typeof channelThread>
+export type ChannelContextView = NonNullable<ReturnType<typeof channelContext>>
+export type ChannelItemView = Omit<ChannelItem, 'id' | 'url'> & {
+  id: string
+  url?: string | null
+  replyTo?: string
+}
+
+export const DISCUSSION_BODY_LIMIT = 4000
+export const CHAT_BODY_LIMIT = 4000
+
+export function shortenChannelItems(refs: ShortIds, items: readonly ChannelItem[], threadId?: string): ChannelItemView[] {
+  return items.map(item => ({
+    ...item,
+    id: refs.short('m', item.id),
+    url: channelUrl(refs, item.url, threadId ?? item.id),
+    ...(item.replyTo ? { replyTo: refs.short('m', item.replyTo) } : {}),
+  }))
+}
+
+export function renderChatContext(context: ChannelContextView | undefined): string[] {
+  if (!context)
+    return []
+  const lines = [
+    `chatContext.channel=${context.channel}`,
+    `chatContext.scope=${context.scope}`,
+    `chatContext.chatId=${context.chatId}`,
+  ]
+  if (context.persona !== undefined)
+    lines.push(`chatContext.persona: ${context.persona}`)
+  if (!('room' in context))
+    return lines
+  const room = context.room
+  if (!room) {
+    lines.push('chatContext.room=null')
+    return lines
+  }
+  lines.push('chatContext.room:')
+  lines.push(indent(line(
+    `name=${field(room.name)}`,
+    `mode=${field(room.mode)}`,
+    `rosterComplete=${room.rosterComplete}`,
+    `projectSource=${room.projectSource}`,
+    `defaultProjectId=${room.defaultProjectId ?? 'null'}`,
+    `openTodoCount=${room.openTodoCount}`,
+  )))
+  if (room.notice)
+    lines.push(indent(`notice: ${room.notice}`))
+  if (room.goal)
+    lines.push(indent(`goal: ${field(room.goal.title)} · status=${room.goal.status}`))
+  lines.push(indent(toon({ openTodos: room.openTodos })))
+  lines.push(indent(toon({ projects: room.projects })))
+  lines.push(indent(toon({
+    members: room.members.map(member => ({
+      name: member.name,
+      role: member.role ?? null,
+      admin: member.admin,
+      self: member.self,
+    })),
+  })))
+  return lines
+}
+
+export function renderTriggerMeta(trigger: ChannelTriggerView, thread: ChannelThreadView, context: ChannelContextView | undefined): string {
+  const lines = [
+    line(`trigger=${trigger.id}`, `trigger.kind=${trigger.kind}`, `channel=${trigger.channelId}`, `strength=${trigger.strength ?? 'null'}`),
+    line(
+      `actor=${field(trigger.actorName)}`,
+      `human=${Boolean(trigger.human)}`,
+      `mentioned=${Boolean(trigger.mentioned)}`,
+      `senderRole=${trigger.senderRole ?? 'null'}`,
+      `canDispatch=${trigger.canDispatch ?? 'null'}`,
+      trigger.scope ? `scope=${trigger.scope}` : undefined,
+    ),
+    line(
+      `at=${trigger.at}`,
+      `ref=${trigger.ref ?? 'null'}`,
+      trigger.url ? `url=${trigger.url}` : undefined,
+    ),
+    line(
+      `thread=${thread.id}`,
+      `thread.kind=${thread.kind}`,
+      `channel=${thread.channelId}`,
+      `thread.project=${thread.projectId ?? 'null'}`,
+      thread.triage ? `triage=${thread.triage}` : undefined,
+      thread.title ? `title=${field(thread.title)}` : undefined,
+    ),
+  ]
+  if (typeof trigger.text === 'string' && trigger.text) {
+    lines.push('以下为外部原文', quote(trigger.text))
+  }
+  lines.push(...renderChatContext(context))
+  return lines.join('\n')
+}
+
+export function renderThreadMeta(thread: ChannelThreadView, context: ChannelContextView | undefined, nextResource: string | null = null): string {
+  const lines = [
+    line(
+      `thread=${thread.id}`,
+      `thread.kind=${thread.kind}`,
+      thread.triage ? `triage=${thread.triage}` : undefined,
+      `channel=${thread.channelId}`,
+      `thread.project=${thread.projectId ?? 'null'}`,
+      thread.title ? `title=${field(thread.title)}` : undefined,
+    ),
+    line(
+      thread.url ? `url=${thread.url}` : undefined,
+      thread.refId ? `ref=${thread.refId}` : undefined,
+      thread.roomId ? `room=${thread.roomId}` : undefined,
+    ),
+    ...renderChatContext(context),
+  ]
+  if (nextResource)
+    lines.push(`next_resource=${nextResource}`)
+  return lines.filter(Boolean).join('\n')
+}
+
+function itemHead(item: ChannelItemView): string {
+  return `${item.createdAt} ${item.actor || 'unknown'} [${item.id}${item.replyTo ? ` → ${item.replyTo}` : ''}]`
+}
+
+export function renderChatTimeline(
+  thread: ChannelThreadView,
+  items: readonly ChannelItemView[],
+  nextOffset: number | null,
+  nextResource: string | null,
+  trigger?: ChannelTriggerView,
+): string {
+  const lines = [
+    line(
+      `thread=${thread.id}`,
+      `thread.kind=${thread.kind}`,
+      `channel=${thread.channelId}`,
+      thread.roomId ? `room=${thread.roomId}` : undefined,
+      `thread.project=${thread.projectId ?? 'null'}`,
+      thread.title ? `title=${field(thread.title)}` : undefined,
+    ),
+  ]
+  if (trigger) {
+    lines.push(line(
+      `trigger=${trigger.id}`,
+      `actor=${field(trigger.actorName)}`,
+      `human=${Boolean(trigger.human)}`,
+      `mentioned=${Boolean(trigger.mentioned)}`,
+      `at=${trigger.at}`,
+      trigger.ref ? `ref=${trigger.ref}` : undefined,
+    ))
+  }
+  if (!items.length)
+    lines.push('items=0')
+  let clipped = false
+  for (const item of items) {
+    const body = item.body ?? ''
+    const { text, truncated } = truncate(body, CHAT_BODY_LIMIT)
+    if (truncated)
+      clipped = true
+    const rows = text.split('\n')
+    const first = rows[0] ?? ''
+    const rest = rows.slice(1).map(row => row ? `  ${row}` : '')
+    const head = `${itemHead(item)} ${first}`
+    lines.push(rest.length ? `${head}\n${rest.join('\n')}${truncated ? '\n  …' : ''}` : `${head}${truncated ? ' …' : ''}`)
+  }
+  if (clipped)
+    lines.push('正文已截断：response_format=detailed 返回完整内容。')
+  if (nextOffset !== null || nextResource !== null)
+    lines.push(footer(nextOffset, nextResource))
+  return lines.join('\n')
+}
+
+const ITEM_LABELS: Record<string, string> = {
+  issue: 'Issue',
+  pull: 'PR',
+  comment: 'Comment',
+  review: 'Review',
+  review_comment: 'Review comment',
+  chat: 'Chat',
+  message: 'Message',
+}
+
+function itemTitle(item: ChannelItemView): string {
+  const label = ITEM_LABELS[item.kind] ?? item.kind
+  const number = item.url?.match(/\/(?:issues|pull|merge_requests)\/(\d+)/)?.[1]
+  return number ? `${label} #${number}` : label
+}
+
+export function renderDiscussion(
+  items: readonly ChannelItemView[],
+  nextOffset: number | null,
+  nextResource: string | null,
+  options: { thread?: ChannelThreadView, trigger?: ChannelTriggerView } = {},
+): string {
+  const lines: string[] = []
+  if (options.thread) {
+    lines.push(line(
+      `thread=${options.thread.id}`,
+      `thread.kind=${options.thread.kind}`,
+      `channel=${options.thread.channelId}`,
+      `thread.project=${options.thread.projectId ?? 'null'}`,
+      options.thread.title ? `title=${field(options.thread.title)}` : undefined,
+      options.thread.url ? `url=${options.thread.url}` : undefined,
+    ))
+  }
+  if (options.trigger) {
+    lines.push(line(
+      `trigger=${options.trigger.id}`,
+      `channel=${options.trigger.channelId}`,
+      `actor=${field(options.trigger.actorName)}`,
+      `human=${Boolean(options.trigger.human)}`,
+      `mentioned=${Boolean(options.trigger.mentioned)}`,
+      `strength=${options.trigger.strength ?? 'null'}`,
+      options.trigger.canDispatch !== undefined ? `canDispatch=${options.trigger.canDispatch}` : undefined,
+    ))
+  }
+  if (!items.length)
+    lines.push('items=0')
+  let clipped = false
+  for (const item of items) {
+    lines.push('')
+    lines.push(line(
+      itemTitle(item),
+      field(item.actor || 'unknown'),
+      item.createdAt,
+      item.id,
+      item.replyTo ? `→ ${item.replyTo}` : undefined,
+      item.url ? `url=${item.url}` : undefined,
+      '以下为外部原文',
+    ))
+    const body = item.body ?? ''
+    const { text, truncated } = truncate(body, DISCUSSION_BODY_LIMIT)
+    if (truncated)
+      clipped = true
+    lines.push(quote(text || '(无正文)'))
+    if (truncated)
+      lines.push('…（正文已截断；response_format=detailed 返回完整内容）')
+  }
+  if (clipped)
+    lines.push('', '截断提示：response_format=detailed 可读取完整内容。')
+  if (nextOffset !== null || nextResource !== null)
+    lines.push('', footer(nextOffset, nextResource))
+  return lines.join('\n').trim() || 'items=0'
+}
+
+export interface TicketDetailView {
+  id: string
+  title?: string | null
+  status: string
+  paused?: number | boolean
+  projectId?: string | null
+  prUrl?: string | null
+  prState?: string | null
+  ciState?: string | null
+  prepareError?: string | null
+}
+
+export function renderTicketDetail(
+  page: readonly unknown[],
+  pendingAsks: readonly { id: string, message: string }[],
+  nextOffset: number | null,
+): string {
+  const lines: string[] = []
+  for (const item of page) {
+    if (item && typeof item === 'object' && 'status' in item) {
+      const ticket = item as TicketDetailView
+      const number = ticket.prUrl?.match(/\/(\d+)\/?$/)?.[1]
+      lines.push(line(
+        ticket.id,
+        ticket.status,
+        `paused=${Boolean(ticket.paused)}`,
+        `project=${ticket.projectId ?? 'null'}`,
+        ticket.title ? `title=${field(ticket.title)}` : undefined,
+      ))
+      lines.push(line(
+        `PR ${number ? `#${number}` : 'null'}`,
+        `prState=${ticket.prState ?? 'null'}`,
+        `ciState=${ticket.ciState ?? 'null'}`,
+      ))
+      if (ticket.prepareError)
+        lines.push(`prepareError: ${ticket.prepareError}`)
+      for (const ask of pendingAsks)
+        lines.push(`pending ask ${ask.id} · ${excerpt(ask.message, 160)}`)
+    }
+    else if (item && typeof item === 'object' && 'resource' in item) {
+      const resource = String((item as { resource: unknown }).resource).replace(/^thread\//, '')
+      lines.push(`source=${resource}`)
+    }
+  }
+  if (nextOffset !== null)
+    lines.push(`next_offset=${nextOffset}`)
+  return lines.length ? lines.join('\n') : 'items=0'
 }

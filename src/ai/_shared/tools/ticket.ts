@@ -1,5 +1,4 @@
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import { shortJson } from '@/ai/_shared/tools/rows'
+import { defineTool } from '@/ai/_shared/tools/define'
 import { db } from '@/database'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
@@ -19,7 +18,7 @@ export const dispatch_ticket = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '派工结果。' },
+    schema: { type: 'string', description: '单行入队回执：queued 票号 → manager · 邮件 id。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -33,7 +32,7 @@ export const dispatch_ticket = defineTool({
       throw new Error('工单不属于当前 Supervisor')
     const refs = await references.load(identity)
     const row = await db.inbox.enqueue({ type: 'manager', projectId: ticket.projectId, supervisorId: identity.supervisorId ?? null, origin: identity.role, kind: 'ticket', ticketId: ticket.id, message: args.message ?? ticket.title })
-    return shortJson(refs, row, 'i')
+    return `queued ${ticket.id} → manager · ${refs.short('i', row.id)}`
   },
 })
 
@@ -53,7 +52,7 @@ export const note_ticket = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '投递结果。' },
+    schema: { type: 'string', description: '单行入队回执：queued 票号 → manager · 邮件 id。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -69,6 +68,6 @@ export const note_ticket = defineTool({
       throw new Error('工单不属于当前 Supervisor')
     const refs = await references.load(identity)
     const row = await db.inbox.enqueue({ type: 'manager', projectId: ticket.projectId, supervisorId: identity.supervisorId ?? null, origin: identity.role, kind: 'notice', ticketId: ticket.id, message: args.text })
-    return shortJson(refs, row, 'i')
+    return `queued ${ticket.id} → manager · ${refs.short('i', row.id)}`
   },
 })

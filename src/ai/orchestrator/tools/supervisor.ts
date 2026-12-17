@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool } from '@/ai/_shared/tools/define'
 import { shortJson } from '@/ai/_shared/tools/rows'
 import { db } from '@/database'
 import { archive } from '@/service/archive'
@@ -55,7 +55,7 @@ export const create_supervisor = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '新 Supervisor 的 id 与关联工单。' },
+    schema: { type: 'string', description: '单行回执：created 协调者短 id · session · tickets。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -77,7 +77,7 @@ export const create_supervisor = defineTool({
     await db.supervisor.attachSession(id, sessionId)
     await db.inbox.enqueue({ type: 'supervisor', supervisorId: id, origin: 'orchestrator', kind: 'notice', title: args.title, message: JSON.stringify({ title: args.title, reason: args.reason, tickets }) })
     await inbox.notify(await session.activate(sessionId))
-    return shortJson(refs, { id, sessionId, ticketIds }, 'sv')
+    return `created ${refs.short('sv', id)} · session=${refs.short('s', sessionId)} · tickets=${ticketIds.join(',')}`
   },
 })
 
@@ -97,7 +97,7 @@ export const close_supervisor = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '关闭结果，含通知到哪几个项目编排。' },
+    schema: { type: 'string', description: '单行回执：closed 协调者短 id · notified 项目短 id。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -111,14 +111,14 @@ export const close_supervisor = defineTool({
     if (!row)
       throw new Error('Supervisor 不存在')
     if (row.status === 'closed')
-      return shortJson(refs, { id: row.id, status: 'closed', notified: [] }, 'sv')
+      return `closed ${refs.short('sv', row.id)} · notified=none`
     const tickets = await Promise.all((await db.supervisorTicket.listBySupervisor(row.id)).map(link => db.ticket.findById(link.ticketId)))
     const projects = [...new Set(tickets.flatMap(ticket => ticket ? [ticket.projectId] : []))]
     for (const projectId of projects) await db.inbox.enqueue({ id: `supervisor-close:${row.id}:${projectId}`, type: 'manager', projectId, supervisorId: row.id, origin: 'orchestrator', kind: 'notice', title: row.title, message: `${args.reason}\n${tickets.filter(ticket => ticket?.projectId === projectId).map(ticket => ticket!.id).join(', ')}` })
     await db.supervisor.close(row.id, new Date().toISOString())
     if (row.sessionId)
       await archive.session(row.sessionId)
-    return shortJson(refs, { id: row.id, status: 'closed', notified: projects }, 'sv')
+    return `closed ${refs.short('sv', row.id)} · notified=${projects.length ? projects.map(id => refs.short('p', id)).join(',') : 'none'}`
   },
 })
 
@@ -139,7 +139,7 @@ export const attach_tickets_to_supervisor = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '扩范围结果。' },
+    schema: { type: 'string', description: '单行回执：attached 协调者短 id · tickets。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -157,7 +157,7 @@ export const attach_tickets_to_supervisor = defineTool({
     const added = tickets.filter(ticket => !existing.some(link => link.ticketId === ticket.id))
     for (const ticket of added) await db.supervisorTicket.link(row.id, ticket.id, new Date().toISOString())
     for (const projectId of new Set(added.map(ticket => ticket.projectId))) await db.inbox.enqueue({ type: 'manager', projectId, supervisorId: row.id, origin: 'orchestrator', kind: 'notice', title: row.title, message: `加入 Supervisor ${row.id}: ${added.filter(ticket => ticket.projectId === projectId).map(ticket => ticket.id).join(', ')}` })
-    return JSON.stringify({ attached: added.map(ticket => ticket.id) })
+    return `attached ${refs.short('sv', row.id)} · tickets=${added.length ? added.map(ticket => ticket.id).join(',') : 'none'}`
   },
 })
 
@@ -183,7 +183,7 @@ export const detach_tickets_from_supervisor = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '缩范围结果，含通知到哪几个项目编排。' },
+    schema: { type: 'string', description: '单行回执：detached 协调者短 id · tickets。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -201,6 +201,6 @@ export const detach_tickets_from_supervisor = defineTool({
     const tickets = await Promise.all(ids.map(id => db.ticket.findById(id)))
     for (const ticketId of ids) await db.supervisorTicket.unlink(row.id, ticketId)
     for (const projectId of new Set(tickets.flatMap(ticket => ticket ? [ticket.projectId] : []))) await db.inbox.enqueue({ type: 'manager', projectId, supervisorId: row.id, origin: 'orchestrator', kind: 'notice', title: row.title, message: `${args.reason}\n${tickets.filter(ticket => ticket?.projectId === projectId).map(ticket => ticket!.id).join(', ')}` })
-    return JSON.stringify({ detached: ids })
+    return `detached ${refs.short('sv', row.id)} · tickets=${ids.length ? ids.join(',') : 'none'}`
   },
 })

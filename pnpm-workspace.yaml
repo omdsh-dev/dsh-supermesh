@@ -120,6 +120,7 @@ catalogs:
   utils:
     '@reause/core': ^0.1.9
     '@tanstack/react-query': ^5.107.1
+    '@toon-format/toon': ^4.4.0
     croner: ^11.0.0
     dsh-h3: ^0.3.0
     dsh-taiwind: ^0.4.1
