@@ -266,11 +266,11 @@ async function start({ pluginStartup = caseName === 'pluginStartup' || caseName 
   }
 }
 
-async function project(id, enabled = true) {
+async function project(id, enabled = true, remoteUrl = `https://example.invalid/${id}.git`) {
   const directory = join(process.cwd(), id)
   await mkdir(directory, { recursive: true })
   const workspace = await runtime.ctx.workspaceRegistry.create(directory, `Repository ${id}`)
-  const row = await db.project.upsertWorkspace({ id, workspaceId: workspace.id, name: `Project ${id}`, directory, remoteUrl: `https://example.invalid/${id}.git` }, now)
+  const row = await db.project.upsertWorkspace({ id, workspaceId: workspace.id, name: `Project ${id}`, directory, remoteUrl }, now)
   if (!enabled)
     await db.project.setEnabled(id, false, now)
   return row
@@ -2576,7 +2576,11 @@ const cases = {
     const response = await status.fetch(new Request('http://127.0.0.1/api/supermesh/status'))
     assert.equal(response.status, 200)
     assert.equal((await response.json()).state, 'idle')
-    const p = await project('channel-skills')
+    const skillsDirectory = join(process.cwd(), 'channel-skills')
+    await mkdir(skillsDirectory, { recursive: true })
+    await initRepository(skillsDirectory)
+    await git('git', ['remote', 'add', 'origin', 'https://github.com/example/channel-skills.git'], { cwd: skillsDirectory })
+    const p = await project('channel-skills', true, 'https://github.com/example/channel-skills.git')
     const ordinary = await ctx.sessionController.create({ workspaceId: p.workspaceId, agentPreset: 'standard' })
     const check = async (agent, allowed) => {
       const lookup = { scope: agent, cwd: p.directory }

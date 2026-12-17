@@ -36,6 +36,8 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  await administrator.setForChannel('github', [])
+  await administrator.setForChannel('gitlab', [])
   await storage?.dispose()
   if (previousDshHome === undefined)
     delete process.env.DSH_HOME
