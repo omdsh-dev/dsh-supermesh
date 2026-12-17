@@ -22,7 +22,8 @@ flowchart TB
     PROJ -->|create_worker| W
     W -->|report / ask| PROJ
     PROJ -->|ask| MAIN
-    MAIN -->|"send_channel: ack / answer / result / attention / notice"| CH
+    MAIN -->|"send_channel: ack / answer / result / notice"| CH
+    MAIN -->|"ask_user: 选项 / 审批 / 面板提问"| CH
     PROJ -->|"send_channel: ack / answer / result / notice"| CH
 ```
 
@@ -57,8 +58,8 @@ stateDiagram-v2
 ## 汇报与求助
 
 - Worker 用 `report` 汇报事实，用 `ask` 向项目编排提问；项目编排用 `send` 续推 Worker，用 `answer` 回答 Worker 的 ask，用 `escalate` 原样上送需要主编排决定的问题。
-- 主编排用 `answer` 回答下级，用 `send_channel` 的 `attention` 向人提问；问题进入 pending ask，回答路由回原提问方，超时升级或人选择不答按收件箱规则处理。未回答的 ask 不能被结束。
-- `attention` 仅主编排可用，支持选项、结构化问题、面板提问、建单审批卡片和群聊卡片；普通选项不能替代建单审批。
+- 主编排用 `answer` 回答下级，用 `ask_user` 向人提问；`triggerId` 可省略，省略时只留在面板。问题进入 pending ask，回答路由回原提问方，超时升级或人选择不答按收件箱规则处理；未回答的 ask 不能被结束。
+- `ask_user` 仅主编排可用，正式支持选项、结构化问题、面板提问、建单审批卡片和群聊确认卡片；普通选项不能替代建单审批。`send_channel` 不承担提问或审批，也不保留指向 `ask_user` 的别名。
 - `result` 只在工单已就绪或结束（或最新报告 ready）后发送；`ack` 只确认收到且不占 `result` 位。`notice` 用环境 target 单向送达，不等待回复、不建 ask、不承诺响应。
 - 所有对外发送按 `triggerId + purpose` 或目标幂等键去重；首次发送与重试同键，重复调用返回已有消息 id、角色与状态。`queued` 不是送达，投递失败转 stalled 并在邮箱可见。
 
@@ -71,7 +72,7 @@ stateDiagram-v2
 ## 收件箱与投递
 
 - `Inbox` 负责排队、未读、等待回答与失败；同一话题按顺序投递，`stalled` 的旧行不永久堵住后续消息。
-- `user` 目标的消息才发往渠道；`ask` 与 `attention` 问题等待人答复，未答不能 `inbox_kill`；升级只改当前处理者与计数。
+- `user` 目标的消息才发往渠道；`ask` 问题等待人答复，未答不能 `inbox_kill`；升级只改当前处理者与计数。历史 `replyPurpose=attention` 的 ask 行按兼容读取，新 ask 行由 `ask_user` 创建且 `replyPurpose` 为空。
 - `stalled` 和失败原因在邮箱中可见，由负责编排处理或确认；不绕过权限改用其他工具补发。
 - 内部 `answer` 回答下级 ask 后进入投递队列，Worker 结束则重新拉起，会话归档才改投项目编排。
 

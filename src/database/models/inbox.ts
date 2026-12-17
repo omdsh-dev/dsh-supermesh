@@ -1,6 +1,6 @@
 import type { Kysely } from 'kysely'
 import type { InboxAnsweredBy, InboxRow, InboxTarget } from '@/database/inbox-roles'
-import type { DB } from '@/database/types'
+import type { DB, InboxReplyPurpose } from '@/database/types'
 import { randomUUID } from 'node:crypto'
 import { Model } from 'kysely-model'
 import { inboxRow, storedRole } from '@/database/inbox-roles'
@@ -216,7 +216,7 @@ export class Inbox extends Model<DB, 'inbox'> {
         ...value,
         type: storedRole[value.type],
         origin: storedRole[value.origin],
-        replyPurpose: value.replyPurpose ?? (value.kind === 'ask' ? 'attention' : null),
+        replyPurpose: value.replyPurpose && value.replyPurpose !== 'attention' ? value.replyPurpose : null,
         dedupeKey: value.dedupeKey ?? null,
         answeredBy: value.answeredBy ? storedRole[value.answeredBy] : null,
       })
@@ -225,7 +225,7 @@ export class Inbox extends Model<DB, 'inbox'> {
     return this.db.isTransaction ? insert(this.db) : this.db.transaction().execute(insert)
   }
 
-  async enqueueReply(value: NewMessage & Pick<InboxRow, 'kind'> & { triggerId: string, replyPurpose: NonNullable<InboxRow['replyPurpose']> }): Promise<InboxRow> {
+  async enqueueReply(value: NewMessage & Pick<InboxRow, 'kind'> & { triggerId: string, replyPurpose: InboxReplyPurpose }): Promise<InboxRow> {
     const findExisting = async (trx: Kysely<DB>): Promise<InboxRow | undefined> => {
       const row = await trx
         .selectFrom('inbox')
@@ -375,7 +375,7 @@ export class Inbox extends Model<DB, 'inbox'> {
       if (!row || !model.owns(row, scope) || row.kind !== 'ask' || row.status === 'done')
         throw new Error('只能升级指向当前身份的 pending ask')
       if (scope.type === 'orchestrator')
-        throw new Error('主编排应通过 send_channel 的 attention 询问人，不能自动升级')
+        throw new Error('主编排应通过 ask_user 询问人，不能自动升级')
       const supervisor = scope.type === 'manager' && row.ticketId
         ? await trx.selectFrom('supervisor_ticket').innerJoin('supervisor', 'supervisor.id', 'supervisor_ticket.supervisorId').select('supervisor.id').where('ticketId', '=', row.ticketId).where('supervisor.status', '=', 'active').orderBy('supervisor.createdAt').executeTakeFirst()
         : undefined

@@ -1939,7 +1939,7 @@ finally {
     await clearPassiveBuffer('qq', chatId)
   })
 
-  it('treats closed tickets on shared chat threads as unsubscribed and validates send_channel attention approval payloads', async () => {
+  it('treats closed tickets on shared chat threads as unsubscribed and validates ask_user approval payloads', async () => {
     const { addressedToBot } = await import('@/channel/_shared/admission')
     const localSuffix = randomUUID().slice(0, 8)
     const nowIso = '2026-12-05T03:00:00.000Z'

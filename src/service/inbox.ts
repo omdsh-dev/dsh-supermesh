@@ -119,7 +119,7 @@ export const inbox = defineService({
 
         const summary = boundContextSummary(`提醒：${unanswered.length} 条点名/私聊消息尚未回复，请优先响应并完成邮件。`)
         const lines = [
-          '提醒：以下明确点名/私聊消息仍处于待处理状态且尚未回复、回答或提问（send_channel）：',
+          '提醒：以下明确点名/私聊消息仍处于待处理状态且尚未回复、回答或提问（send_channel / ask_user）：',
           ...chatNotices(unanswered, refs, new Set()),
           '请优先回复或询问对应会话，处理完成后调用 inbox_kill 收尾。',
         ]

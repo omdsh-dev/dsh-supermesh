@@ -14,7 +14,7 @@ SQLite + Prisma，模型按领域拆在 `prisma/schema/`；`prisma/schema/*.pris
 
 - 只有 `type=user` 会向渠道发送消息；`kind=ask` 表示向人提出的问题，回答前不能结单，升级就地改 `type` 并递增 `escalations`，不新建记录；只有从 `user` 升级出去才回渠道补发一句。
 - 工单 `review`/`completed`/终态由 Worker 汇报、PR 与 CI 事实派生；`cancelled` 只由人决定，禁用或终态不自动改写历史。
-- 对外发送统一记录 `replyPurpose`：`ack`/`answer`/`result`/`attention`/`notice`。`ack`/`answer`/`result` 按 `triggerId + purpose` 原子占位并有部分唯一索引，`ack` 不占 `result` 的位；同目的重复返回已有消息与角色状态。`attention` 复用 `kind=ask` 行，按问题键防重；`answer` 只回答已有问题，不创建 ask。
+- 对外发送统一记录 `replyPurpose`：`ack`/`answer`/`result`/`notice`。`ack`/`answer`/`result` 按 `triggerId + purpose` 原子占位并有部分唯一索引，`ack` 不占 `result` 的位；同目的重复返回已有消息与角色状态。`answer` 只回答已有问题，不创建 ask；向人提问只由主编排的 `ask_user` 创建 pending `kind=ask` 行，新行 `replyPurpose` 为空，按 pending ask 幂等键防重；历史 `replyPurpose=attention` 记录按兼容读取，不要求清理真实数据。`notice` 不绑定 trigger，记录目标字段与幂等键。
 - `result` 发送前必须由工单就绪/结束或最新报告 ready 支撑。`notice` 不伪造 `triggerId`，保存 `channelId` + `targetType` + `targetId` 和 `dedupeKey`，按目标与幂等键去重；投递失败进入 stalled 并通过邮箱可见。`queued` 不代表已送达。
 - 对外回复的目的、角色权限与前置条件由工具和测试约束；完整环境目录只按实时渠道状态生成，不写入数据库或磁盘缓存，仅按需注入会话。
 

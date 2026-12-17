@@ -2037,7 +2037,7 @@ const cases = {
   },
   /**
    * 对外回复按 triggerId + purpose 原子占位：ack 不挡 result，同目的跨角色重复返回已有消息；
-   * result 需要就绪或结束的工单支撑，重试不重复新建；attention 仅主编排可用且不创建 result 行。
+   * result 需要就绪或结束的工单支撑，重试不重复新建；提问只由主编排的正式 ask_user 承担。
    */
   async replyPurposeDedupe() {
     const p = await project('reply-purpose-project')
@@ -2129,22 +2129,24 @@ const cases = {
     assert.equal(answerRow?.replyPurpose, 'answer')
     assert.equal((await db.inbox.listRecent(100)).filter(row => row.triggerId === triggerId && row.kind === 'ask').length, 0)
 
-    const denied = await call(manager, 'send_channel', { purpose: 'attention', triggerId, question: '可以继续吗？' })
-    assert.equal(denied.failed, true, 'manager must not gain attention permission')
-    const panel = await call(orchestrator, 'send_channel', { purpose: 'attention', question: '面板选择', options: [{ label: '甲' }, { label: '乙' }] })
+    const removedAttention = await call(orchestrator, 'send_channel', { purpose: 'attention', triggerId, question: '不应再接受 attention' })
+    assert.equal(removedAttention.failed, true, 'send_channel must not keep a question or attention branch')
+    const panel = await call(orchestrator, 'ask_user', { question: '面板选择', detail: '可以多选或补充', options: [{ label: '甲' }, { label: '乙' }], multiSelect: true, allowCustom: true })
     assert.equal(panel.failed, false, panel.text)
     const panelAsk = JSON.parse(panel.text)
-    assert.equal(panelAsk.status, 'asked')
+    assert.equal(panelAsk.status, 'pending')
     assert.equal(panelAsk.delivery, 'panel')
     const panelRow = await db.inbox.findById((await references.load()).resolve('i', panelAsk.id))
     assert.equal(panelRow?.kind, 'ask')
-    assert.equal(panelRow?.replyPurpose, 'attention')
-    const groupAsk = await call(orchestrator, 'send_channel', { purpose: 'attention', triggerId, question: '请选择范围', options: [{ label: '只改设置页' }, { label: '全站' }] })
+    assert.equal(panelRow?.replyPurpose, null)
+    assert.match(panelRow?.dedupeKey ?? '', /^ask:/)
+    assert.match(panelRow?.message ?? '', /可以多选或补充/)
+    const groupAsk = await call(orchestrator, 'ask_user', { triggerId, question: '请选择范围', options: [{ label: '只改设置页' }, { label: '全站' }] })
     assert.equal(groupAsk.failed, false, groupAsk.text)
     const groupData = JSON.parse(groupAsk.text)
-    assert.equal(groupData.status, 'asked')
+    assert.equal(groupData.status, 'pending')
     assert.equal(groupData.delivery, 'queued')
-    const sameAsk = await call(orchestrator, 'send_channel', { purpose: 'attention', triggerId, question: '请选择范围', options: [{ label: '只改设置页' }, { label: '全站' }] })
+    const sameAsk = await call(orchestrator, 'ask_user', { triggerId, question: '请选择范围', options: [{ label: '只改设置页' }, { label: '全站' }] })
     assert.equal(sameAsk.failed, false, sameAsk.text)
     assert.equal(JSON.parse(sameAsk.text).id, groupData.id)
 
@@ -2153,10 +2155,10 @@ const cases = {
     await db.thread.record({ id: chatThreadId, channelId: 'qq', refId: 'group:reply-purpose', kind: 'chat', title: '确认群', url: `thread/${chatThreadId}`, createdAt: now, updatedAt: now, projectId: p.id, triage: 'claimed', triagedAt: now })
     const chatTriggerId = `${chatThreadId}:batch:m1`
     await db.trigger.ingest({ id: chatTriggerId, channelId: 'qq', threadId: chatThreadId, kind: 'comment', actorName: 'alice', human: 1, mentioned: 0, text: '群内讨论', url: `thread/${chatThreadId}`, at: now, ref: 'passive_batch' })
-    const approval = await call(orchestrator, 'send_channel', { purpose: 'attention', triggerId: chatTriggerId, question: '确认建单？', approval: { title: '群内建单', projectId: p.id, summary: '旁听提案' } })
+    const approval = await call(orchestrator, 'ask_user', { triggerId: chatTriggerId, question: '确认建单？', approval: { title: '群内建单', projectId: p.id, summary: '旁听提案' } })
     assert.equal(approval.failed, false, approval.text)
     const approvalData = JSON.parse(approval.text)
-    assert.equal(approvalData.status, 'asked')
+    assert.equal(approvalData.status, 'pending')
     assert.equal(approvalData.delivery, 'queued')
     const { lookupTicketApproval } = await import('@/channel/chat/index.ts')
     const stored = await lookupTicketApproval((await references.load()).resolve('i', approvalData.id), 'qq')

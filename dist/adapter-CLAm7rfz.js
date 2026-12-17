@@ -1019,6 +1019,13 @@ const migrations = {
 
     -- 同一目标、目的与正文或调用方幂等键只允许一条单向通知
     CREATE UNIQUE INDEX "inbox_reply_notice_dedupe_unique" ON "inbox"("dedupeKey") WHERE "dedupeKey" IS NOT NULL AND "replyPurpose" = 'notice';
+  `,
+	"20261217070000_ask_user_only_attention": `
+    -- 提问只由 ask_user 创建；历史 replyPurpose=attention 行保留按兼容读取，不清理真实数据。
+    DROP INDEX IF EXISTS "inbox_attention_pending_dedupe_unique";
+
+    -- 新 ask 行不再写 replyPurpose=attention，按 pending ask 的幂等键约束同题防重。
+    CREATE UNIQUE INDEX "inbox_ask_pending_dedupe_unique" ON "inbox"("dedupeKey") WHERE "dedupeKey" IS NOT NULL AND "kind" = 'ask' AND "status" = 'pending';
   `
 };
 // src/database/models/channel.ts
@@ -1398,7 +1405,7 @@ var Inbox = class Inbox extends Model {
 				...value,
 				type: storedRole[value.type],
 				origin: storedRole[value.origin],
-				replyPurpose: value.replyPurpose ?? (value.kind === "ask" ? "attention" : null),
+				replyPurpose: value.replyPurpose && value.replyPurpose !== "attention" ? value.replyPurpose : null,
 				dedupeKey: value.dedupeKey ?? null,
 				answeredBy: value.answeredBy ? storedRole[value.answeredBy] : null
 			});
@@ -1514,7 +1521,7 @@ var Inbox = class Inbox extends Model {
 			const model = new Inbox(trx);
 			const row = await model.findById(id);
 			if (!row || !model.owns(row, scope) || row.kind !== "ask" || row.status === "done") throw new Error("只能升级指向当前身份的 pending ask");
-			if (scope.type === "orchestrator") throw new Error("主编排应通过 send_channel 的 attention 询问人，不能自动升级");
+			if (scope.type === "orchestrator") throw new Error("主编排应通过 ask_user 询问人，不能自动升级");
 			const supervisor = scope.type === "manager" && row.ticketId ? await trx.selectFrom("supervisor_ticket").innerJoin("supervisor", "supervisor.id", "supervisor_ticket.supervisorId").select("supervisor.id").where("ticketId", "=", row.ticketId).where("supervisor.status", "=", "active").orderBy("supervisor.createdAt").executeTakeFirst() : void 0;
 			await trx.updateTable("inbox").set((eb) => ({
 				type: supervisor ? "supervisor" : storedRole.orchestrator,
@@ -13028,7 +13035,7 @@ const inbox = defineService({
 			if (hasNoticeRevision(reminderRevision)) return;
 			const summary = boundContextSummary(`提醒：${unanswered.length} 条点名/私聊消息尚未回复，请优先响应并完成邮件。`);
 			const lines = [
-				"提醒：以下明确点名/私聊消息仍处于待处理状态且尚未回复、回答或提问（send_channel）：",
+				"提醒：以下明确点名/私聊消息仍处于待处理状态且尚未回复、回答或提问（send_channel / ask_user）：",
 				...chatNotices(unanswered, refs, /* @__PURE__ */ new Set()),
 				"请优先回复或询问对应会话，处理完成后调用 inbox_kill 收尾。"
 			];
@@ -14288,7 +14295,7 @@ const devops = defineService({
 	save(kind, patch) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.saveConfig(kind, patch));
 		return channel.serialize(() => save(kind, patch)).then(async (view) => {
-			const { shell } = await import("./shell-DOFnU4r6.js");
+			const { shell } = await import("./shell-BwhZqW21.js");
 			await shell.refresh();
 			return view;
 		});
@@ -14296,7 +14303,7 @@ const devops = defineService({
 	removeCredentials(kind) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.removeCredentials(kind));
 		return channel.serialize(() => removeCredentials(kind)).then(async (view) => {
-			const { shell } = await import("./shell-DOFnU4r6.js");
+			const { shell } = await import("./shell-BwhZqW21.js");
 			await shell.refresh();
 			return view;
 		});
@@ -18009,7 +18016,7 @@ async function enqueueQuestion(target, { question, detail, options, multiSelect,
 	};
 	const message = formatQuestion(prompt);
 	const group = target.threadId?.startsWith("ds-bot:group:");
-	const dedupeKey = `attention:${digest([
+	const dedupeKey = `ask:${digest([
 		target.triggerId,
 		group ? target.projectId : null,
 		message
@@ -18024,7 +18031,6 @@ async function enqueueQuestion(target, { question, detail, options, multiSelect,
 				type: "user",
 				origin: "orchestrator",
 				message,
-				replyPurpose: "attention",
 				dedupeKey
 			});
 			if (options?.length && target.threadId?.startsWith("ds-bot:") && !group) await new SourceState(trx).set("ds-bot", `${prefix}${row.id}`, JSON.stringify(prompt), row.createdAt);

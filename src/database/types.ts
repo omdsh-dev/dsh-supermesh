@@ -55,7 +55,6 @@ export const InboxReplyPurpose = {
     ack: "ack",
     answer: "answer",
     result: "result",
-    attention: "attention",
     notice: "notice"
 } as const;
 export type InboxReplyPurpose = (typeof InboxReplyPurpose)[keyof typeof InboxReplyPurpose];

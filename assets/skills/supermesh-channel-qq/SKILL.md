@@ -9,6 +9,6 @@ description: 读写 QQ 群聊与私聊消息、引用上下文、图片附件和
 
 ## 发送与建单
 
-先处理明确 @ 和私聊，再处理旁听。主编排或项目编排用原 `triggerId` 调 `send_channel`：确认 `ack`、回答已有问题 `answer`、最终结果 `result`（需工单就绪或结束）；追问用 `attention`（仅主编排）；主动单向通知用环境 `target` 与 `notice`。被动回复窗口为群聊 5 分钟、私聊 30 分钟，安全配额 4 次；合成一条简明完整回复，不连发。`queued` 不是已送达，失败在邮箱处理，不改发其他入口。
-旁听无需跟进就静默。需要跟进且策略 `require_approval` 时，主编排用 `send_channel` 的 `attention` 传原 `triggerId` 和 `approval: { title, projectId, summary }`，获准后再 `create_ticket`，忽略即止。用户可在 Web 待办或 QQ 按钮选「允许建单」或「忽略」；无按钮权限时改文本，引用回复「允许」或「忽略」，仅一项待确认时也可直接 @ 机器人回复。
+先处理明确 @ 和私聊，再处理旁听。主编排或项目编排用原 `triggerId` 调 `send_channel`：确认 `ack`、回答已有问题 `answer`、最终结果 `result`（需工单就绪或结束）、主动单向通知用环境 `target` 与 `notice`；向人提问由主编排用 `ask_user`。被动回复窗口为群聊 5 分钟、私聊 30 分钟，安全配额 4 次；合成一条简明完整回复，不连发。`queued` 不是已送达，失败在邮箱处理，不改发其他入口。
+旁听无需跟进就静默。需要跟进且策略 `require_approval` 时，主编排用 `ask_user` 传原 `triggerId` 和 `approval: { title, projectId, summary }`，获准后再 `create_ticket`，忽略即止。用户可在 Web 待办或 QQ 按钮选「允许建单」或「忽略」；无按钮权限时改文本，引用回复「允许」或「忽略」，仅一项待确认时也可直接 @ 机器人回复。
 环境注入只列 QQ 群名称与稳定 `target` 句柄，不列成员、管理员或 Bot 目录；显示名可能重名，不按名字猜地址，目录不等于发送授权。主编排可用 `get_chat_observer` / `update_chat_observer` 按讨论和工单进展调整关注/忽略主题与指令；凭据、黑白名单、审批策略和开关只由人在设置页管理。

@@ -16,7 +16,7 @@ export async function enqueueQuestion(
   const prompt = { question, detail, options, multiSelect, allowCustom }
   const message = formatQuestion(prompt)
   const group = target.threadId?.startsWith('ds-bot:group:')
-  const dedupeKey = `attention:${digest([target.triggerId, group ? target.projectId : null, message])}`
+  const dedupeKey = `ask:${digest([target.triggerId, group ? target.projectId : null, message])}`
   try {
     return await db.transaction().execute(async (trx) => {
       const inbox = new Inbox(trx)
@@ -24,7 +24,7 @@ export async function enqueueQuestion(
         && row.triggerId === target.triggerId && (!group || row.projectId === target.projectId))
       if (existing)
         return existing
-      const row = await inbox.enqueueAsk({ ...target, type: 'user', origin: 'orchestrator', message, replyPurpose: 'attention', dedupeKey })
+      const row = await inbox.enqueueAsk({ ...target, type: 'user', origin: 'orchestrator', message, dedupeKey })
       if (options?.length && target.threadId?.startsWith('ds-bot:') && !group)
         await new SourceState(trx).set('ds-bot', `${prefix}${row.id}`, JSON.stringify(prompt), row.createdAt)
       return row

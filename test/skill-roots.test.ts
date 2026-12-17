@@ -50,8 +50,8 @@ describe('两层编排提示词与工具装配', () => {
       expect(prompt).toContain('(Recommended)')
       expect(prompt).toContain('escalate')
       expect(prompt).toContain('send_channel')
-      expect(prompt).toContain('attention')
-      expect(prompt).not.toContain('ask_user')
+      expect(prompt).toContain('ask_user')
+      expect(prompt).not.toContain('reply_channel')
     }
 
     expect(orchestratorPrompt).toContain('delegate_manager')

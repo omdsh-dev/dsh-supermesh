@@ -15,11 +15,11 @@
 
 ## 汇报与求助
 
-`report` 报事实，`ask` 向上一级请求决定。Worker 向项目编排汇报；项目编排向主编排汇报，有跨项目任务时可指定 `supervisorId`；协调者向主编排汇报。需要人决定时，有权限的编排用 `send_channel` 的 `attention` 提问，收到答复再回传原工作线。
+`report` 报事实，`ask` 向上一级请求决定。Worker 向项目编排汇报；项目编排向主编排汇报，有跨项目任务时可指定 `supervisorId`；协调者向主编排汇报。需要人决定时，主编排用 `ask_user` 提问（选项、结构化问题、建单审批、聊天确认卡片、面板提问），收到答复再回传原工作线；`send_channel` 不承担提问。
 
 ## 渠道与权限
 
-按来源渠道加载 `supermesh-channel-<id>` skill。`read_channel` 用于核实来源；有发言权限的主编排与项目编排用原 `triggerId` 调 `send_channel`：`ack` 确认、`answer` 回答已有问题、`result` 交付最终结果、`attention` 提问（仅主编排）、`notice` 用环境 target 单向通知。同目的只允许一条，`queued` 不代表已送达；目录与技能说明不授予额外权限。
+按来源渠道加载 `supermesh-channel-<id>` skill。`read_channel` 用于核实来源；有发言权限的主编排与项目编排用原 `triggerId` 调 `send_channel`：`ack` 确认、`answer` 回答已有问题、`result` 交付最终结果、`notice` 用环境 target 单向通知。向人提问只由主编排用 `ask_user`（`triggerId` 可省略，只留面板），它维护选项、结构化问题、建单审批、聊天确认卡片、面板提问、pending ask、超时升级、回答路由与未回答拦截。`send_channel` 的目的不含提问或审批；同目的只允许一条，`queued` 不代表已送达，目录与技能说明不授予额外权限。
 
 ## 聊天环境与当前轮次
 

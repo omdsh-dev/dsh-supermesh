@@ -188,17 +188,19 @@ describe('reply purposes and dedupe', () => {
     await expect(models.inbox.enqueue({ id: 'reply:result:other', type: 'user', origin: 'orchestrator', kind: 'notice', triggerId: 'trigger-1', threadId: 'thread-1', message: '重复', replyPurpose: 'result', dedupeKey: 'result:trigger-1:other' })).rejects.toThrow()
   })
 
-  it('attention questions default to the attention purpose and dedupe only pending rows', async () => {
+  it('ask_user questions leave replyPurpose empty and dedupe only pending rows', async () => {
     await models.trigger.ingest({ id: 'trigger-1', channelId: 'github', threadId: 'thread-1', kind: 'comment', actorName: 'hairyf', human: 1, text: '修一下', url: 'https://github.com/org/p1/issues/1#issuecomment-1', at: now })
-    const value = { type: 'user' as const, origin: 'orchestrator' as const, kind: 'ask' as const, triggerId: 'trigger-1', threadId: 'thread-1', message: '要合并吗？', dedupeKey: 'attention:q1' }
+    const value = { type: 'user' as const, origin: 'orchestrator' as const, kind: 'ask' as const, triggerId: 'trigger-1', threadId: 'thread-1', message: '要合并吗？', dedupeKey: 'ask:q1' }
     const first = await models.inbox.enqueueAsk(value)
-    expect(first).toMatchObject({ status: 'pending', kind: 'ask', replyPurpose: 'attention', dedupeKey: 'attention:q1' })
+    expect(first).toMatchObject({ status: 'pending', kind: 'ask', replyPurpose: null, dedupeKey: 'ask:q1' })
     expect((await models.inbox.enqueueAsk(value)).id).toBe(first.id)
     await expect(models.inbox.enqueue({ ...value, id: 'ask-2' })).rejects.toThrow()
     expect(await models.inbox.answerByUser(first.id, '是', now)).toMatchObject({ status: 'done', answer: '是' })
     const next = await models.inbox.enqueueAsk(value)
     expect(next.id).not.toBe(first.id)
-    expect(next).toMatchObject({ status: 'pending', kind: 'ask', replyPurpose: 'attention', dedupeKey: 'attention:q1' })
+    expect(next).toMatchObject({ status: 'pending', kind: 'ask', replyPurpose: null, dedupeKey: 'ask:q1' })
+    await connection.insertInto('inbox').values({ id: 'legacy-attention', seq: 9999, type: 'main', origin: 'main', kind: 'ask', status: 'pending', replyPurpose: 'attention' as never, message: '历史 attention 问题', createdAt: now }).execute()
+    expect((await models.inbox.findById('legacy-attention'))?.replyPurpose).toBe('attention')
   })
 
   it('a stalled reply keeps its purpose slot and a retry returns the existing row', async () => {

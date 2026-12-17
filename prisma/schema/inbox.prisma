@@ -195,11 +195,11 @@ enum InboxAnsweredBy {
 }
 
 /// 对外回复的目的。确认与结果各占自己的位，互不阻挡。
+/// 历史行可能仍为 attention，读取时兼容保留，不用于新写入。
 enum InboxReplyPurpose {
   ack
   answer
   result
-  attention
   notice
 }
 

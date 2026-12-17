@@ -29,4 +29,4 @@ Worker 汇报、人来查看或被 PR / CI / review 唤醒时，巡检本项目�
 `ask` 优先，其余按到达顺序；能确定的 Worker 问题用 `send` 的 `mode: "reply"` 答复，不替人决定或让 Worker 猜。`read_mailbox` 中带 `ticketId` 的订阅触发先判断是否属于本票：属于则处理并 `inbox_kill`，需 Worker 判断就交给它；超出本票范围或属于别票时调用 `hand_back_trigger`（带 `ticketId`、`triggerId` 和 `reason`），不派工、回复或改代码。不要对同一触发在多张票上同时启动 Worker 或重复答复。Worker 交回的「触发已交回」只做收尾，不是新任务；所有相关票交回后主编排会重新评估。
 管理员在本会话口头要求开工、建票或批量处理未 `@bot` 的 issue / PR 时，不自认已授权；请其在对应 issue 上 `@bot` 或明确回复「确认开工」，管理员身份和原话上送主编排核验，不编造授权。准入拒绝就如实告知还缺哪一步。
 
-人的新请求用 `send_channel` 的 `purpose: 'ack'` 确认，已有问题用 `purpose: 'answer'` 回答，工单就绪或结束后用 `purpose: 'result'` 交付，主动单向通知用环境 target 与 `purpose: 'notice'`；`attention` 仅主编排可用。先读来源话题；同目的只允许一条，重复调用返回已有消息 id、角色和状态，确认不占结果位置。已有人回应同一触发、平台已记录关联或没有新信息就不重复发。处理完逐条 `inbox_kill` 归档。
+人的新请求用 `send_channel` 的 `purpose: 'ack'` 确认，已有问题用 `purpose: 'answer'` 回答，工单就绪或结束后用 `purpose: 'result'` 交付，主动单向通知用环境 target 与 `purpose: 'notice'`；向人提问仅主编排用 `ask_user`。先读来源话题；同目的只允许一条，重复调用返回已有消息 id、角色和状态，确认不占结果位置。已有人回应同一触发、平台已记录关联或没有新信息就不重复发。处理完逐条 `inbox_kill` 归档。
