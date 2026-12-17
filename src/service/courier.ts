@@ -16,12 +16,15 @@ import type {
   TicketRow,
   TriggerTarget,
 } from '@/service/courier.types'
+import type { TriggerDeliveryEntry } from '@/service/trigger-routing'
 import { channelTriggerRejection, channelTriggerStrength } from '@/channel/_shared/admission'
 import { ChannelError, sanitizePlatformText } from '@/channel/_shared/error'
 import { digest, identity, now, timestamp } from '@/channel/_shared/primitives'
 import { repositoryAnswers, repositoryQuestion, repositoryReplies } from '@/channel/_shared/repository-answers'
 import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
+import { administrator } from '@/service/administrator'
+import { authorization } from '@/service/authorization'
 import { setting } from '@/service/setting'
 import { ticketTarget, triggerRouting } from '@/service/trigger-routing'
 import { formatDeliveryError, formatDeliveryTarget } from '@/utils/display'
@@ -154,29 +157,63 @@ export const courier = defineService({
     const previous = await db.trigger.findById(id)
     const fresh = !previous || (previous.mentioned === 0 && mentioned)
     await db.trigger.ingest({ id, channelId: port.channel, threadId: thread.id, kind, actorName, human: Number(human), mentioned: Number(mentioned), text: body, url: port.url(row, sourceKind, thread), at, ref: port.ref(row) })
-    const subscriptions = await db.ticketThread.listTicketIds(thread.id)
+    const links = await db.ticketThread.listByThread(thread.id)
+    const subscriptions = links.filter(link => link.relation !== 'context').map(link => link.ticketId)
+    const relationByTicket = new Map(links.map(link => [link.ticketId, link.relation]))
     const historical = port.createdAt(row) < baseline
-    const { administrators, inferred } = await setting.load()
-    const admin = administrators.some(name => name.toLowerCase() === actorName.toLowerCase())
+    const { inferred } = await setting.load()
+    const admin = await administrator.isAdministrator(port.channel, actorName)
     const admission = { self, human, historical, subscribed: subscriptions.length > 0, admin, mentioned, kind, issue: thread.kind === 'issue', ignored: thread.triage === 'ignored', inferred }
     const strength = channelTriggerStrength(admission)
     if (!strength) {
-      // 白名单为空或没加这个人时，@bot 会被静默丢弃；这种「点名了却没反应」必须留痕。
-      if (mentioned && channelTriggerRejection(admission) === 'not_administrator') {
-        await courier.record(port.channel, 'admission', 'last_drop', { reason: 'not_administrator', actor: actorName, threadId: thread.id, at: now() })
+      const rejection = channelTriggerRejection(admission) ?? 'rejected'
+      await triggerRouting.recordRejected(id, rejection, now())
+      if (mentioned && rejection === 'not_administrator')
         console.warn(`[${port.channel}:ingest] ${thread.url ?? thread.id} ${actorName} -> not_administrator`)
-      }
       return
     }
-    const targets = new Map<string, TriggerTarget>()
+    const passedReason = admission.self
+      ? '自己新建的 Issue，回到主编排处理'
+      : admission.subscribed
+        ? admission.human && admission.admin
+          ? admission.mentioned ? '已订阅话题上的管理员 @ 提及跟进' : '已订阅话题上的管理员跟进'
+          : admission.mentioned ? '已订阅话题上的 @ 提及跟进' : '已订阅话题上的消息跟进'
+        : mentioned && admin
+          ? '管理员 @ 提及，进入评估'
+          : '管理员新建话题，按自动分诊规则进入评估'
+    await triggerRouting.recordAdmitted(id, passedReason, now())
+    const deliveries = new Map<string, TriggerDeliveryEntry>()
+    const offer = (target: TriggerTarget, reason: string, extra?: { kind?: 'trigger' | 'notice', title?: string }): void => {
+      if (!deliveries.has(target.key))
+        deliveries.set(target.key, { target, origin: 'channel', kind: extra?.kind ?? 'trigger', message: body, title: extra?.title ?? thread.title, threadId: thread.id, reason })
+    }
+    const pendingClaims: string[] = []
+    const contextTickets: TicketRow[] = []
+    for (const link of links) {
+      if (link.relation !== 'context')
+        continue
+      const ticket = await db.ticket.findById(link.ticketId)
+      if (ticket && triggerRouting.isLiveTicket(ticket))
+        contextTickets.push(ticket)
+    }
+    const offerContext = (): void => {
+      for (const ticket of contextTickets)
+        offer(ticketTarget(ticket), `仅上下文投递：${ticket.id}`, { kind: 'notice', title: `仅上下文 · ${thread.title}` })
+    }
+    let requeued = false
     if (subscriptions.length) {
       const tickets = (await Promise.all(subscriptions.map(ticketId => db.ticket.findById(ticketId))))
         .filter((ticket): ticket is TicketRow => ticket !== undefined)
       const plan = courier.recipients({ thread, tickets, human, mentioned, fresh })
       const current = await triggerRouting.state(id)
       const state = current?.state
+      requeued = Boolean(state?.requeued)
       if (!state) {
-        const fanout = [...new Set([...plan.revive, ...plan.follow].map(item => item.ticket.id))]
+        const fanout = [
+          ...plan.revive.map(item => ({ ticketId: item.ticket.id, role: 'revive' as const, relation: relationByTicket.get(item.ticket.id) ?? 'followed' as const })),
+          ...plan.follow.map(item => ({ ticketId: item.ticket.id, role: 'follow' as const, relation: relationByTicket.get(item.ticket.id) ?? 'followed' as const })),
+          ...contextTickets.map(ticket => ({ ticketId: ticket.id, role: 'follow' as const, relation: 'context' as const })),
+        ]
         if (fanout.length)
           await triggerRouting.recordFanout(id, fanout)
       }
@@ -187,31 +224,53 @@ export const courier = defineService({
         return !state || (state.fanout.includes(ticketId) && !returned.has(ticketId))
       }
       for (const { ticket, target } of plan.revive.filter(item => allowed(item.ticket.id))) {
-        // 只有做完的票会被人新的 @ 唤醒（含编辑补上的 @）；人叫停的票保持结束，那里的新活要重新分诊。
+        const decision = await authorization.recheck(ticket.id)
+        if (!decision.allowed) {
+          await authorization.notifyDenied(ticket.id, decision)
+          continue
+        }
         if (!(await db.ticket.revive(ticket.id, at)))
           continue
         await db.worker.queue(ticket.id, ticket.projectId)
-        targets.set(target.key, target)
+        offer(target, `发给工单 ${ticket.id} 的项目编排，并重新唤醒该工单`)
+        pendingClaims.push(ticket.id)
       }
       for (const { ticket, target } of plan.follow.filter(item => allowed(item.ticket.id))) {
-        // 机器人消息只作上下文：重新开工必须是人说的，不能让 bot / CI 借订阅把票从 review 拉回队列。
-        // 重读同一条消息同样不算新意见：只有第一次读到、或编辑后补上 @ 的评论才重新派工。
-        if (fresh && human && kind === 'comment')
+        if (fresh && human && kind === 'comment') {
           await port.onSubscribedTicket?.(ticket)
-        targets.set(target.key, target)
+          if (ticket.status === 'review' && !ticket.paused)
+            pendingClaims.push(ticket.id)
+        }
+        offer(target, `发给工单 ${ticket.id} 的项目编排`)
       }
       if (plan.fallback)
-        targets.set(plan.fallback.key, plan.fallback)
+        offer(plan.fallback, '发给主编排评估归属')
+      if (!state)
+        offerContext()
     }
     else {
-      // self 是主编排自己开的活，收件人只能是主编排：话题已被采集侧写上 projectId 也不改投项目。
+      const current = await triggerRouting.state(id)
+      const state = current?.state
+      requeued = Boolean(state?.requeued)
+      if (!state && contextTickets.length) {
+        await triggerRouting.recordFanout(id, contextTickets.map(ticket => ({ ticketId: ticket.id, role: 'follow' as const, relation: 'context' as const })))
+        offerContext()
+      }
       const target: TriggerTarget = strength === 'self'
         ? { key: orchestratorDeliveryKey, type: 'orchestrator', projectId: thread.projectId, ticketId: null }
         : courier.route(thread, null)
-      targets.set(target.key, target)
+      offer(target, strength === 'self'
+        ? '发给主编排（自己创建的 Issue）'
+        : target.type === 'orchestrator' ? '发给主编排评估归属' : '发给项目编排处理')
     }
-    for (const target of targets.values())
-      await db.inbox.enqueue({ id: `${id}:inbox:${target.key}`, type: target.type, origin: 'channel', kind: 'trigger', message: body, title: thread.title, projectId: target.projectId, ticketId: target.ticketId, triggerId: id, threadId: thread.id })
+    if (deliveries.size) {
+      await triggerRouting.deliver(id, [...deliveries.values()], undefined, now())
+      for (const ticketId of pendingClaims)
+        await triggerRouting.claim(ticketId, id)
+    }
+    else if (fresh) {
+      await triggerRouting.recordEvaluationSkipped(id, requeued ? '该触发已交回重新评估，不再投递给原工单' : '没有可投递的目标，未进入评估', now())
+    }
   },
   async answers(port: AnswerPort, thread: ThreadRow, row: ChannelRow, environment: ChannelIdentity, sourceKind: string): Promise<void> {
     if (thread.channelId !== port.channel || typeof row.body !== 'string')
@@ -274,6 +333,8 @@ export const courier = defineService({
         return { ok: false, reason: 'unknown_delivery' }
       if (row.status === 'done')
         return { ok: true }
+      if (row.status === 'cancelled')
+        return { ok: false, reason: 'delivery_superseded' }
       let posting = false
       try {
         const { thread, target, project } = await destination(row)
@@ -285,6 +346,7 @@ export const courier = defineService({
         if (receipt) {
           if (receipt.providerId !== environment.providerId || (receipt.marker !== marker && receipt.marker !== legacyMarker))
             throw new ChannelError('managed_comment_mismatch')
+          await db.inbox.resetDelivery(row.id, now())
           if (row.kind === 'notice')
             await db.inbox.markDone(row.id, now())
           return { ok: true, remoteId: receipt.remoteId }
@@ -292,8 +354,8 @@ export const courier = defineService({
         if (row.nextRetryAt && row.nextRetryAt > now())
           return { ok: false, reason: 'retry_pending' }
         for (const previous of await db.inbox.listOutgoing()) {
-          // 只有真正在途的行才挡路：stalled 的行已经永久失败并通知过编排，再让它挡着会把这话题的回复永久堵死。
-          if (previous.id === row.id || previous.seq >= row.seq || previous.ticketId !== row.ticketId || previous.status !== 'pending' || previous.deliveryError !== 'publishing')
+          // 永久失败的行若继续挡路，会把同一话题后续回复永久堵死。
+          if (previous.id === row.id || previous.seq >= row.seq || previous.ticketId !== row.ticketId || previous.status !== 'pending' || (previous.deliveryState !== 'sending' && previous.deliveryError !== 'publishing'))
             continue
           const priorThread = previous.threadId ?? (previous.triggerId ? (await db.trigger.findById(previous.triggerId))?.threadId : undefined)
           if (priorThread === thread.id && !(await courier.state<Receipt>(port.channel, scope, `comment:${previous.id}`))) {
@@ -309,7 +371,7 @@ export const courier = defineService({
         if (remote && port.body(remote).includes(legacyMarker))
           marker = legacyMarker
         if (!remote) {
-          if (row.status === 'stalled' || row.deliveryError === 'publishing') {
+          if ((row.deliveryState === 'failed' && row.nextRetryAt === null) || row.deliveryState === 'sending' || row.deliveryError === 'publishing') {
             await db.inbox.markStalled(row.id, 'transport_unknown')
             return { ok: false, reason: 'transport_unknown' }
           }
@@ -317,7 +379,7 @@ export const courier = defineService({
           if (!current || current.status !== 'pending' || current.type !== row.type || current.kind !== row.kind)
             return { ok: false, reason: 'delivery_superseded' }
           await destination(current)
-          await db.inbox.recordDeliveryFailure(row.id, 'publishing', now())
+          await db.inbox.markSending(row.id)
           posting = true
           const body = row.kind === 'ask' ? repositoryQuestion(row.message, environment.login) : row.message
           remote = await port.post(target, `${body}\n\n${marker}`, signal)
@@ -326,7 +388,7 @@ export const courier = defineService({
           throw new ChannelError('managed_comment_mismatch')
         const result = { remoteId: identity(remote.id), providerId: environment.providerId, marker, url: port.commentUrl(remote, target) }
         await courier.record(port.channel, scope, `comment:${row.id}`, result)
-        await db.inbox.resetDelivery(row.id)
+        await db.inbox.resetDelivery(row.id, now())
         if (row.kind === 'notice')
           await db.inbox.markDone(row.id, now())
         return { ok: true, remoteId: result.remoteId }
@@ -348,7 +410,7 @@ export const courier = defineService({
             const seconds = courier.retryDelay(error, attempts, settings.deliveryRetryCeilingSeconds)
             const nextRetryAt = new Date(Date.now() + seconds * 1000).toISOString()
             if (posting)
-              await db.inbox.update(row.id, { deliveryError: reason, nextRetryAt })
+              await db.inbox.recordAttemptFailure(row.id, reason, nextRetryAt)
             else
               await db.inbox.recordDeliveryFailure(row.id, reason, nextRetryAt)
           }
@@ -394,10 +456,7 @@ export const courier = defineService({
     await db.inbox.recordDeliveryFailure(row.id, reason, new Date(Date.now() + seconds * 1000).toISOString())
   },
   /**
-   * 一条对外回复彻底送不出去：标成 stalled，并告诉它的编排。
-   *
-   * 失败信号只留在行上（deliveryError / status）时，编排看不到 —— 工具早就回过 queued，
-   * 人却一直等一条永远不来的评论。改投一条邮件，让编排知道这条没送到。
+   * reply_channel 只回 queued；投递耗尽后必须通知编排，否则人不会知道回复没送到。
    */
   async stall(row: InboxRow, reason: string): Promise<void> {
     await db.inbox.markStalled(row.id, reason)
@@ -425,7 +484,7 @@ export const courier = defineService({
     const results: ({ id: string } & DeliveryResult)[] = []
     for (const row of await db.inbox.listOutgoing()) {
       signal?.throwIfAborted()
-      if (row.status !== 'pending')
+      if (row.status !== 'pending' || (row.deliveryState === 'failed' && row.nextRetryAt === null))
         continue
       const trigger = row.triggerId && await db.trigger.findById(row.triggerId)
       if (trigger && trigger.channelId === port.channel)

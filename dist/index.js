@@ -1,10 +1,11 @@
-import { $ as isChatChannelId, A as chat, B as db, C as isConfiguredAdministrator, D as courier, E as resolveChatTriggerAuthority, F as ticketAuthorizationRequired, G as escapeRegex, H as array, I as roleModel, J as number, K as identity, L as setting, M as registerDsBot, N as addressedToBot, O as triggerRouting, P as ticketAllowed, Q as ChannelError, R as defineService, S as shortKind, T as registerMissingThreads, U as cursorAt, V as DSH_PLUGIN_HOME, W as digest, X as text, Y as record, Z as timestamp, _ as shell, a as normalizeAndValidateTicketApproval, b as inbox, c as bindThreads, d as worker$1, et as listChatChannelIds, f as archive, g as devops, h as worktree, i as hasTicketApprovalGrant, j as meshRoomContext, k as channel, l as closeThread, m as project, n as questionParameters, nt as isGroupListened, o as registerTicketApproval, p as server, q as now, r as consumeTicketApprovalGrant, rt as resolveGroupPolicy, s as resolveEffectiveTicketPolicy, t as enqueueQuestion, tt as extractChatScopeAndId, u as recordThread, v as channelProxyEnvironment, w as latestTriggerStrength, x as references, y as session, z as singlet } from "./adapter-D4qqGa5d.js";
+import { $ as cursorAt, A as courier, B as parseDsBotChatId, C as shortKind, D as latestTriggerStrength, E as isChannelAdministrator, F as channel, G as administrator, H as ticketAllowed, I as chat, J as singlet, K as setting, L as meshRoomContext, M as triggerRouting, N as authorization, O as registerMissingThreads, P as authorizationDenialMessage, Q as array, R as readDsBotGroupHistory, S as references, T as readChatArchive, U as ticketAuthorizationRequired, V as addressedToBot, W as roleModel, X as isOpenAsk, Y as db, Z as DSH_PLUGIN_HOME, _ as devops, a as hasTicketApprovalGrant, at as record, b as session, c as resolveEffectiveTicketPolicy, ct as ChannelError, d as recordThread, dt as extractChatScopeAndId, et as digest, f as worker$1, ft as isGroupListened, g as worktree, h as project, i as findTicketApprovalGrant, it as number, j as ticketTarget, k as resolveChatTriggerAuthority, l as bindThreads, lt as isChatChannelId, m as server, n as questionParameters, nt as identity, o as normalizeAndValidateTicketApproval, ot as text, p as archive, pt as resolveGroupPolicy, q as defineService, r as consumeTicketApprovalGrant, rt as now, s as registerTicketApproval, st as timestamp, t as enqueueQuestion, tt as escapeRegex, u as closeThread, ut as listChatChannelIds, v as shell, w as chatEnvironment, x as inbox, y as channelProxyEnvironment, z as registerDsBot } from "./adapter-KbVyIPsR.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import { createHash, randomUUID } from "node:crypto";
+import { boundContextSummary, createUserMessage } from "@deepseek-ai/dsh-llm";
 import { getServerContext } from "dsh-h3/utils";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
@@ -117,6 +118,17 @@ const toolFs = {
 	id: "tool-fs",
 	name: "@deepseek-ai/dsh-tool-fs",
 	config: { applyPatch: false }
+};
+const toolFsRead = {
+	id: "tool-fs",
+	name: "@deepseek-ai/dsh-tool-fs",
+	config: {
+		read: true,
+		readImage: true,
+		write: false,
+		edit: false,
+		applyPatch: false
+	}
 };
 const toolFsSearch = {
 	id: "tool-fs-search",
@@ -253,7 +265,7 @@ function channelThread(refs, thread) {
 		url: channelUrl(refs, thread.url, thread.id)
 	};
 }
-function channelTrigger(refs, trigger, thread, contexts = []) {
+function channelTrigger(refs, trigger, thread, extra) {
 	return {
 		...trigger,
 		id: refs.short("tr", trigger.id),
@@ -261,18 +273,19 @@ function channelTrigger(refs, trigger, thread, contexts = []) {
 		text: thread.id.startsWith("ds-bot:group:") ? void 0 : trigger.text,
 		ref: thread.kind === "chat" && trigger.ref && trigger.ref !== "passive_batch" ? refs.short("m", trigger.ref) : trigger.ref,
 		url: channelUrl(refs, trigger.url, thread.id),
-		...contexts.length ? { contexts: contexts.map((context) => ({
+		...extra?.round ? { round: extra.round } : {},
+		...extra?.contexts?.length ? { contexts: extra.contexts.map((context) => ({
 			relation: context.relation,
 			createdAt: context.createdAt,
 			thread: channelThread(refs, context.thread)
 		})) } : {}
 	};
 }
-function channelMessages(refs, result, thread, trigger) {
+function channelMessages(refs, result, thread, trigger, extra) {
 	for (const item of result.items) refs.add("m", item.id);
 	return {
 		thread: channelThread(refs, thread),
-		trigger: trigger && channelTrigger(refs, trigger, thread),
+		trigger: trigger && channelTrigger(refs, trigger, thread, extra),
 		...result,
 		items: result.items.map((item) => ({
 			...item,
@@ -302,9 +315,9 @@ const observed$1 = /* @__PURE__ */ new WeakMap();
 function owner(exec) {
 	return exec.agent?.session;
 }
-/** 同一条触发 + 同一正文只入队一次，与官方 `key('reply', triggerId, text)` 同义。 */
-function replyKey(triggerId, body) {
-	return `reply:${createHash("sha256").update(JSON.stringify([triggerId, body])).digest("hex").slice(0, 32)}`;
+/** 同一条触发的同一回复目的只入队一次；首次发送和重试复用同一个幂等键。 */
+function replyKey(triggerId, purpose) {
+	return `reply:${createHash("sha256").update(JSON.stringify([triggerId, purpose])).digest("hex").slice(0, 32)}`;
 }
 function isBareChannelKey(value) {
 	const trimmed = value.trim();
@@ -345,7 +358,7 @@ function assertRoleCanReadThread(role, thread, allowedThreads) {
 	if (role === "worker" && isPrivateChatThread(thread) && !allowedThreads.has(thread.id)) throw new Error("Worker 不能读取非本任务的私聊内容");
 }
 async function filterTicketThreadsForRole(role, ownTicketId, targetTicketId, links, allowedThreads) {
-	if (role !== "worker" || targetTicketId === ownTicketId) return links;
+	if (role !== "worker" || targetTicketId === ownTicketId) return [...links];
 	const accessible = [];
 	for (const link of links) {
 		if (allowedThreads.has(link.threadId)) {
@@ -700,6 +713,7 @@ async function notifyBranchCi(input) {
 		updatedAt: now()
 	});
 	const triggerId = `${watch.id}:revision:${watch.revision}`;
+	const at = now();
 	await db.trigger.ingest({
 		id: triggerId,
 		channelId: input.channel,
@@ -710,9 +724,11 @@ async function notifyBranchCi(input) {
 		mentioned: 0,
 		text: input.message,
 		url: input.url,
-		at: now(),
+		at,
 		ref: input.head
 	});
+	await triggerRouting.recordAdmitted(triggerId, "分支 CI 检查结果变化，进入关联工单评估", at);
+	const deliveries = [];
 	for (const ticketId of await db.ticketThread.listTicketIds(threadId)) {
 		const ticket = await db.ticket.findById(ticketId);
 		if (!ticket || [
@@ -720,19 +736,19 @@ async function notifyBranchCi(input) {
 			"completed",
 			"cancelled"
 		].includes(ticket.status)) continue;
-		await db.inbox.enqueue({
-			id: `${triggerId}:ticket:${ticketId}`,
-			type: "manager",
+		deliveries.push({
+			target: ticketTarget(ticket),
+			inboxId: `${triggerId}:ticket:${ticketId}`,
 			origin: "system",
 			kind: "notice",
-			projectId: ticket.projectId,
-			ticketId,
-			triggerId,
-			threadId,
 			title: input.message,
-			message: input.message
+			message: input.message,
+			threadId,
+			reason: `发给工单 ${ticketId} 的项目编排`
 		});
 	}
+	if (deliveries.length) await triggerRouting.deliver(triggerId, deliveries, void 0, at);
+	else await triggerRouting.recordEvaluationSkipped(triggerId, "没有订阅该话题的活工单，仅记录 CI 变化", at);
 }
 // src/channel/github/service/resource.ts
 const resource$1 = defineService({
@@ -947,6 +963,11 @@ const binding$1 = defineService({ of(channel) {
 			mentioned: githubMentioned,
 			onSubscribedTicket: async (ticket) => {
 				if (ticket.status !== "review" || ticket.paused) return;
+				const decision = await authorization.recheck(ticket.id);
+				if (!decision.allowed) {
+					await authorization.notifyDenied(ticket.id, decision);
+					return;
+				}
 				await db.worker.queue(ticket.id, ticket.projectId).catch(() => void 0);
 			}
 		},
@@ -957,7 +978,7 @@ const binding$1 = defineService({ of(channel) {
 				const login = text(author.login);
 				const accounts = await db.channelAccount.findByChannel("github");
 				if (author.type !== "User" || login.endsWith("[bot]") || accounts.some((account) => account.role === "bot" && account.name.toLowerCase() === login.toLowerCase())) return false;
-				return (await setting.load()).administrators.some((name) => name.toLowerCase() === login.toLowerCase());
+				return administrator.isAdministrator("github", login);
 			},
 			scope: async (thread) => resource$1.parse(thread.url).repository
 		}
@@ -1041,38 +1062,45 @@ const pull = defineService({
 			});
 			const triggerId = `${watch.id}:revision:${watch.revision}`;
 			const message = `PR #${target.number}: ${state}, CI ${ciState}${ciError ? ` (${ciError})` : ""}`;
-			if (!await db.trigger.exists(triggerId)) await db.trigger.ingest({
-				id: triggerId,
-				channelId: "github",
-				threadId,
-				kind: "ci",
-				actorName: null,
-				human: 0,
-				mentioned: 0,
-				text: message,
-				url: thread.url,
-				at: now(),
-				ref: head
-			});
+			const at = now();
+			let created = false;
+			if (!await db.trigger.exists(triggerId)) {
+				await db.trigger.ingest({
+					id: triggerId,
+					channelId: "github",
+					threadId,
+					kind: "ci",
+					actorName: null,
+					human: 0,
+					mentioned: 0,
+					text: message,
+					url: thread.url,
+					at,
+					ref: head
+				});
+				await triggerRouting.recordAdmitted(triggerId, "PR 检查状态变化，进入关联工单评估", at);
+				created = true;
+			}
+			const deliveries = [];
 			for (const ticketId of subscriptions) {
 				const ticket = await db.ticket.findById(ticketId);
 				if (ticket?.projectId === projectId && ![
 					"done",
 					"completed",
 					"cancelled"
-				].includes(ticket.status)) await db.inbox.enqueue({
-					id: `${triggerId}:ticket:${ticketId}`,
-					type: "manager",
+				].includes(ticket.status)) deliveries.push({
+					target: ticketTarget(ticket),
+					inboxId: `${triggerId}:ticket:${ticketId}`,
 					origin: "system",
 					kind: "notice",
-					projectId,
-					ticketId,
-					triggerId,
-					threadId,
 					title: message,
-					message
+					message,
+					threadId,
+					reason: `发给工单 ${ticketId} 的项目编排`
 				});
 			}
+			if (deliveries.length) await triggerRouting.deliver(triggerId, deliveries, void 0, at);
+			else if (created) await triggerRouting.recordEvaluationSkipped(triggerId, "没有可接收该 CI 变化的工单", at);
 			return {
 				ok: !ciError,
 				...ciError ? {
@@ -1745,7 +1773,7 @@ function answerPort(channel) {
 			const login = text(author.username);
 			const accounts = await db.channelAccount.findByChannel("gitlab");
 			if (author.bot === true || row.system === true || accounts.some((account) => account.role === "bot" && account.name.toLowerCase() === login.toLowerCase())) return false;
-			return (await setting.load()).administrators.some((name) => name.toLowerCase() === login.toLowerCase());
+			return administrator.isAdministrator("gitlab", login);
 		},
 		scope: async (thread) => resource.source(resource.parse(thread.url, await channel.site()))
 	};
@@ -2034,6 +2062,78 @@ var GitLabChannel = class {
 };
 const gitlab = new GitLabChannel();
 // src/ai/_shared/tools/channel.ts
+async function triggerRound(trigger) {
+	const row = await db.sourceState.find(trigger.channelId, `trigger_meta:${trigger.id}`);
+	if (!row) return;
+	try {
+		const parsed = JSON.parse(row.value);
+		if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && "round" in parsed) return parsed.round;
+	} catch {}
+}
+async function readGroupTarget(refs, target, offset, limit, exec) {
+	if (!isChatChannelId(target.channelId)) throw new Error("目标渠道不可用");
+	const chatChannel = chat.getChannel(target.channelId);
+	if (!chatChannel) throw new Error(`聊天渠道 ${target.channelId} 不可用`);
+	if (target.channelId === "ds-bot") {
+		const address = parseDsBotChatId(target.targetId);
+		if (address?.scope === "group") {
+			const threadId = `ds-bot:group:${target.targetId}`;
+			const thread = await db.thread.findById(threadId);
+			if (thread) {
+				await markThread(exec, thread.id);
+				const result = await chatChannel.readThread(thread.id, offset, limit, exec.signal);
+				return JSON.stringify(channelMessages(refs, result, thread));
+			}
+			const live = readDsBotGroupHistory(address.roomId, address.botId);
+			if (!live) return JSON.stringify({
+				thread: null,
+				items: [],
+				next_offset: null,
+				next_resource: null,
+				unavailable: "history_unavailable"
+			});
+			await markThread(exec, threadId);
+			const page = live.items.slice(offset, offset + limit);
+			return JSON.stringify({
+				thread: {
+					id: refs.short("th", threadId),
+					channelId: "ds-bot",
+					kind: "chat",
+					title: live.title,
+					url: `thread/${threadId}`
+				},
+				items: page.map((item) => ({
+					...item,
+					id: refs.short("m", item.id)
+				})),
+				next_offset: offset + page.length < live.items.length ? offset + page.length : null,
+				next_resource: null
+			});
+		}
+	}
+	const thread = (await db.thread.listByChannel(target.channelId)).filter((thread) => thread.kind === "chat" && extractChatScopeAndId(target.channelId, thread.refId).scope === "group" && extractChatScopeAndId(target.channelId, thread.refId).chatId === target.targetId).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
+	if (thread) {
+		await markThread(exec, thread.id);
+		const result = await chatChannel.readThread(thread.id, offset, limit, exec.signal);
+		return JSON.stringify(channelMessages(refs, result, thread));
+	}
+	const items = (await readChatArchive(target.channelId, target.targetId)).map((item) => ({
+		id: item.messageId,
+		kind: "message",
+		actor: item.senderName || item.senderId,
+		body: item.text,
+		url: item.url ?? `thread/${target.channelId}:group:${target.targetId}`,
+		createdAt: item.createdAt,
+		updatedAt: item.createdAt
+	}));
+	const page = items.slice(offset, offset + limit);
+	return JSON.stringify({
+		thread: null,
+		items: page,
+		next_offset: offset + page.length < items.length ? offset + page.length : null,
+		next_resource: null
+	});
+}
 function assertNoChatOnlyOptions(args, contextLabel) {
 	if (args.includeDismissed !== void 0 || args.pattern !== void 0 || args.latest !== void 0) throw new Error(`includeDismissed、pattern、latest 仅适用于读取聊天消息，不能用于 ${contextLabel}`);
 }
@@ -2134,6 +2234,27 @@ const read_channel = defineTool({
 		const { triggerId, threadId, ticketId, resource } = await channelResource(refs, args.resource);
 		const view = args.view;
 		const chatReadOptions = buildChatReadOptions(args);
+		const handle = args.resource.trim();
+		if (handle.startsWith("tgt_")) {
+			const resolved = await chatEnvironment.readTarget(identity, handle);
+			if (resolved.status === "gone") {
+				if (exec.agent) await chatEnvironment.targetGone(exec.agent, identity);
+				throw new Error("target_gone: 目标已删除或已移出群");
+			}
+			if (resolved.status === "denied") throw new Error("scope_denied: 当前角色无权访问该目标");
+			if (resolved.status !== "ok") throw new Error("target_gone: 目标已删除或已移出群");
+			if (view && view !== "messages" && view !== "meta") throw new Error("读取 target 仅支持 view=messages 或 meta");
+			if (view === "meta" || chatReadOptions?.pattern !== void 0) return JSON.stringify({ target: resolved.target });
+			if (resolved.target.targetType === "group") return readGroupTarget(refs, resolved.target, offset, limit, exec);
+			return JSON.stringify({
+				target: resolved.target,
+				thread: null,
+				items: [],
+				next_offset: null,
+				next_resource: null,
+				unavailable: "history_unavailable"
+			});
+		}
 		const links = identity.role === "worker" && identity.ticketId ? await db.ticketThread.listByTicket(identity.ticketId) : [];
 		const allowedThreads = new Set(links.map((link) => link.threadId));
 		if (triggerId !== void 0) {
@@ -2146,7 +2267,11 @@ const read_channel = defineTool({
 			const targetView = view ?? "meta";
 			if (targetView === "meta") {
 				assertNoChatOnlyOptions(args, "trigger/<id> 的 meta 视图");
-				const items = [channelTrigger(refs, trigger, thread, await filterContextThreadsForRole(identity.role, await db.triggerThread.listContextThreads(trigger.id), allowedThreads))].slice(offset, offset + limit);
+				const contexts = await filterContextThreadsForRole(identity.role, await db.triggerThread.listContextThreads(trigger.id), allowedThreads);
+				const items = [channelTrigger(refs, trigger, thread, {
+					round: await triggerRound(trigger),
+					contexts
+				})].slice(offset, offset + limit);
 				const chatContext = items.length ? channelContext(refs, await readChatContext(thread, identity)) : void 0;
 				return JSON.stringify({
 					items,
@@ -2160,7 +2285,8 @@ const read_channel = defineTool({
 				if (!chatChannel) throw new Error(`聊天渠道 ${thread.channelId} 不可用`);
 				const mode = targetView === "messages" ? "thread" : targetView;
 				const result = await chatChannel.readTrigger(trigger.id, mode, offset, limit, exec.signal, chatReadOptions);
-				return JSON.stringify(channelMessages(refs, result, thread, trigger));
+				const round = await triggerRound(trigger);
+				return JSON.stringify(channelMessages(refs, result, thread, trigger, { round }));
 			}
 			if ((thread.channelId === "github" || thread.channelId === "gitlab") && thread.url) {
 				if (targetView !== "messages") throw new Error(`view=${targetView} 仅适用于聊天渠道触发`);
@@ -2168,8 +2294,9 @@ const read_channel = defineTool({
 				const adapter = thread.channelId === "gitlab" ? gitlab : github;
 				const normalized = await adapter.normalize(thread.url);
 				const result = await adapter.read(normalized, offset, limit, exec.signal);
+				const round = await triggerRound(trigger);
 				return JSON.stringify({
-					trigger: channelTrigger(refs, trigger, thread),
+					trigger: channelTrigger(refs, trigger, thread, { round }),
 					thread: channelThread(refs, thread),
 					...result
 				});
@@ -2239,7 +2366,7 @@ const read_channel = defineTool({
 			const items = [
 				ticket,
 				...accessibleLinks.map((link) => ({
-					relation: "source",
+					relation: link.relation === "context" ? "context" : "source",
 					resource: `thread/${refs.short("th", link.threadId)}`
 				})),
 				...accessibleContexts.map((link) => ({
@@ -2250,6 +2377,7 @@ const read_channel = defineTool({
 			const page = items.slice(offset, offset + limit);
 			return shortJson(refs, {
 				items: page,
+				followups: await triggerRouting.ticketFollowups(ticket.id),
 				next_offset: offset + page.length < items.length ? offset + page.length : null,
 				next_resource: null
 			});
@@ -2276,25 +2404,118 @@ const read_channel = defineTool({
 		return JSON.stringify(await adapter.read(target, offset, limit, exec.signal));
 	}
 });
-const reply_channel = defineTool({
-	name: "reply_channel",
-	description: "按触发在对应渠道发言。仅主编排（orchestrator）与项目编排（manager）可调用；锚点是 triggerId，排队成功不等于送达。",
+function replyResponse(refs, row, purpose, delivery) {
+	const failed = row.deliveryState === "failed" && row.nextRetryAt === null;
+	const status = row.status === "cancelled" ? "cancelled" : row.status === "done" ? "done" : failed ? "stalled" : row.kind === "ask" ? "asked" : "queued";
+	return shortJson(refs, {
+		id: row.id,
+		purpose: row.replyPurpose ?? purpose,
+		role: row.origin,
+		status,
+		...failed && row.deliveryError ? { error: row.deliveryError } : {},
+		...delivery ? { delivery } : {}
+	}, "i");
+}
+async function assertResultReady(triggerId, threadId, identity) {
+	const linked = await db.inbox.listTriggerTicketIds(triggerId);
+	let tickets = (await Promise.all(linked.map((id) => db.ticket.findById(id)))).filter((ticket) => Boolean(ticket));
+	if (!tickets.length) {
+		const links = await db.ticketThread.listByThread(threadId);
+		tickets = (await Promise.all(links.map((link) => db.ticket.findById(link.ticketId)))).filter((ticket) => Boolean(ticket));
+	}
+	if (identity.role === "manager" && identity.projectId) tickets = tickets.filter((ticket) => ticket.projectId === identity.projectId);
+	if (!tickets.length) throw new Error("result 需要关联工单支撑：当前触发没有属于本项目的工单，不能交付最终结果");
+	for (const ticket of tickets) {
+		if (ticket.status === "cancelled") continue;
+		if ([
+			"review",
+			"done",
+			"completed"
+		].includes(ticket.status) || ticket.prState === "merged") return;
+		const latest = (await db.worker.listByTicket(ticket.id)).toSorted((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id)).at(-1);
+		if (latest && (latest.reportState === "ready" || latest.reportState === "dropped")) return;
+	}
+	const summary = tickets.map((ticket) => `${ticket.id}(${ticket.status})`).join("、");
+	throw new Error(`result 只能在工单就绪或结束后发送：当前工单未就绪（${summary}）`);
+}
+async function noticeReply(args, identity, exec, refs) {
+	const targetHandle = args.target?.trim();
+	if (!targetHandle) throw new Error("notice 必须提供环境注入的 target 句柄");
+	if (!args.text?.trim()) throw new Error("notice 必须提供 text");
+	const resolved = await chatEnvironment.readTarget(identity, targetHandle);
+	if (resolved.status === "gone") {
+		if (exec.agent) await chatEnvironment.targetGone(exec.agent, identity);
+		throw new Error("target_gone: 目标已删除或已移出群");
+	}
+	if (resolved.status === "denied") throw new Error("scope_denied: 当前角色无权向该目标发送");
+	if (resolved.status !== "ok") throw new Error("target_gone: 目标已删除或已移出群");
+	const target = resolved.target;
+	if (!isChatChannelId(target.channelId)) throw new Error("notice 只能发往聊天渠道目标");
+	const idempotency = args.idempotencyKey?.trim();
+	const dedupeKey = replyKey(JSON.stringify([
+		target.channelId,
+		target.targetType,
+		target.targetId,
+		idempotency ?? null,
+		idempotency ? null : args.text
+	]), "notice");
+	const row = await db.inbox.enqueueNotice({
+		id: dedupeKey,
+		type: "user",
+		origin: identity.role,
+		kind: "notice",
+		replyPurpose: "notice",
+		dedupeKey,
+		channelId: target.channelId,
+		targetType: target.targetType,
+		targetId: target.targetId,
+		projectId: identity.projectId ?? null,
+		supervisorId: identity.supervisorId ?? null,
+		workerId: null,
+		triggerId: null,
+		threadId: null,
+		ticketId: null,
+		message: args.text
+	});
+	if (row.status === "pending") chat.getChannel(target.channelId)?.publish(row.id).catch(() => void 0);
+	return replyResponse(refs, row, "notice");
+}
+const send_channel = defineTool({
+	name: "send_channel",
+	description: "统一对外发送入口：按 purpose 区分确认（ack）、回答已有问题（answer）、最终结果（result）和单向通知（notice）。ack/answer/result 使用已有 triggerId；notice 使用环境注入的 target 句柄单向送达，不建立 ask、不等待回答。主编排与项目编排可用，权限按分支与目标可见性校验。queued 不等于已送达，重复调用返回已有消息 id、角色和状态。向人提问、选项、建单审批和面板提问使用 ask_user。",
 	parameters: {
+		purpose: {
+			type: "string",
+			enum: [
+				"ack",
+				"answer",
+				"result",
+				"notice"
+			],
+			required: true,
+			description: "ack 确认收到（同一触发最多一条，不占 result 位）；answer 回答已有的人类问题（必须对应原问题或原触发，不能创建 ask）；result 最终结果（工单就绪或结束、或最新报告 ready/dropped 才能发送）；notice 单向通知（用 target 句柄，不要求 triggerId，不等待回答）。"
+		},
 		triggerId: {
 			type: "string",
-			required: true,
-			description: "目标触发的 tr:… 或完整 ID；回复发到该触发所在的渠道地址。"
+			description: "目标触发的 tr:… 或完整 ID；ack、answer、result 必填，notice 不使用。"
+		},
+		target: {
+			type: "string",
+			description: "notice 必填：环境注入里的稳定 target 句柄；显示名不能代替句柄，不按名称猜目标。"
+		},
+		idempotencyKey: {
+			type: "string",
+			description: "notice 可选：调用方幂等键；与 target、purpose 一起去重，重试沿用同一键。"
 		},
 		text: {
 			type: "string",
-			required: true,
-			description: "发言正文，像人话。渠道的上限由对应 skill 说明。"
+			description: "正文，像人话；purpose 为 ack、answer、result、notice 时必填。渠道的上限由对应 skill 说明。"
 		}
 	},
 	output: {
 		schema: {
 			type: "string",
-			description: "入队结果，例如 queued 或具体状态。"
+			description: "统一发送结果：id、purpose、role 与状态（queued 已入队、done 已送达、stalled 投递失败、cancelled 已关闭）。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -2306,19 +2527,21 @@ const reply_channel = defineTool({
 		if (!identity) throw new Error("当前会话没有 Supermesh 身份");
 		if (identity.role !== "orchestrator" && identity.role !== "manager") throw new Error("仅主编排或项目编排可调用");
 		const refs = await references.load(identity);
-		const trigger = await db.trigger.findById(refs.resolve("tr", args.triggerId));
+		const purpose = args.purpose;
+		if (purpose === "notice") return noticeReply(args, identity, exec, refs);
+		if (!args.triggerId?.trim()) throw new Error(`${purpose} 必须提供 triggerId`);
+		if (!args.text?.trim()) throw new Error(`${purpose} 必须提供 text`);
+		const trigger = await db.trigger.findById(refs.resolve("tr", args.triggerId.trim()));
 		if (!trigger) throw new Error("触发不存在");
 		const thread = await db.thread.findById(trigger.threadId);
 		if (!thread || thread.kind === "ci" || thread.kind !== "chat" && !thread.url) throw new Error("该触发没有可回复地址");
 		requireObserved(exec, thread.id, "reply");
 		if (identity.role === "manager" && thread.projectId !== identity.projectId) {
-			const tickets = await Promise.all((await db.ticketThread.listByThread(thread.id)).map((link) => db.ticket.findById(link.ticketId)));
+			const tickets = await Promise.all((await db.ticketThread.listByThread(thread.id)).filter((link) => link.relation !== "context").map((link) => db.ticket.findById(link.ticketId)));
 			if (!(identity.projectId ? await db.inbox.isRoutedToManager(identity.projectId, trigger.id) : false) && !tickets.some((ticket) => ticket?.projectId === identity.projectId)) throw new Error("触发不属于当前项目");
 		}
-		if (await db.inbox.repliedByOther(thread.id, trigger.id, identity.role)) return JSON.stringify({
-			status: "suppressed",
-			reason: "another_role_already_replied"
-		});
+		if (purpose === "answer" && !trigger.human) throw new Error("answer 只能回答已有的人类问题，必须对应原问题或原触发");
+		if (purpose === "result") await assertResultReady(trigger.id, thread.id, identity);
 		const subscribed = await isThreadSubscribedForTrigger(thread.id, trigger.at);
 		if (!addressedToBot({
 			mentioned: Boolean(trigger.mentioned),
@@ -2327,11 +2550,13 @@ const reply_channel = defineTool({
 			if (thread.kind === "chat") throw new Error("这条群聊消息没有 @ bot，也没有对应建单订阅，不能直接对外发言：若需人工确认建单请调用 ask_user（附 triggerId 与 approval），无需跟进则保持静默并结束邮件");
 			throw new Error("这条消息没有 @ bot，也不是已订阅话题上的跟进：只做分诊记录，不对外发言");
 		}
-		const row = await db.inbox.enqueue({
-			id: replyKey(trigger.id, args.text),
+		const row = await db.inbox.enqueueReply({
+			id: replyKey(trigger.id, purpose),
 			type: "user",
 			origin: identity.role,
 			kind: "notice",
+			replyPurpose: purpose,
+			dedupeKey: `${purpose}:${trigger.id}`,
 			projectId: identity.projectId ?? thread.projectId,
 			supervisorId: identity.supervisorId ?? null,
 			workerId: null,
@@ -2340,11 +2565,9 @@ const reply_channel = defineTool({
 			ticketId: null,
 			message: args.text
 		});
-		if (thread.kind === "chat" && isChatChannelId(thread.channelId)) chat.getChannel(thread.channelId)?.publish(row.id).catch(() => void 0);
-		return JSON.stringify({
-			id: refs.short("i", row.id),
-			status: "queued"
-		});
+		if (identity.role === "manager" && identity.projectId) await triggerRouting.claimForReply(identity.projectId, trigger.id);
+		if (row.status === "pending" && thread.kind === "chat" && isChatChannelId(thread.channelId)) chat.getChannel(thread.channelId)?.publish(row.id).catch(() => void 0);
+		return replyResponse(refs, row, purpose);
 	}
 });
 // src/service/thread-context.ts
@@ -2366,8 +2589,9 @@ async function requireTriggerAccess(actor, triggerId) {
 		const primary = await db.thread.findById(trigger.threadId);
 		const subscribed = await db.ticketThread.listByThread(trigger.threadId);
 		let owned = primary?.projectId === actor.projectId;
-		if (!owned) {
-			for (const link of subscribed) if ((await db.ticket.findById(link.ticketId))?.projectId === actor.projectId) {
+		if (!owned) for (const link of subscribed) {
+			if (link.relation === "context") continue;
+			if ((await db.ticket.findById(link.ticketId))?.projectId === actor.projectId) {
 				owned = true;
 				break;
 			}
@@ -2459,11 +2683,12 @@ const threadContext = defineService({
 	async linkTicket(actor, ticketId, threadId) {
 		await requireTicketAccess(actor, ticketId);
 		await threadOf(threadId);
-		if ((await db.ticketThread.listByTicket(ticketId)).some((link) => link.threadId === threadId)) return {
+		const subscription = (await db.ticketThread.listByTicket(ticketId)).find((link) => link.threadId === threadId);
+		if (subscription) return {
 			target: "ticket",
 			ticketId,
 			threadId,
-			relation: "source",
+			relation: subscription.relation,
 			linked: false,
 			existing: true
 		};
@@ -2596,7 +2821,7 @@ async function mailRefs(sessionId) {
 }
 const inbox_list = defineTool({
 	name: "inbox_list",
-	description: "读取当前角色未处理邮件和原渠道任务，包含 pending 和 stalled。读取标为已读但不会完成。",
+	description: "读取当前角色未处理邮件和原渠道任务。读取只标已读，不会完成邮件。",
 	parameters: { detail: {
 		type: "boolean",
 		description: "true 返回邮件详情；默认返回摘要。"
@@ -2620,7 +2845,8 @@ const inbox_list = defineTool({
 			return {
 				id: row.id,
 				kind: row.kind,
-				summary: (row.origin === "channel" ? summary : refs.text(summary)).slice(0, 120)
+				summary: (row.origin === "channel" ? summary : refs.text(summary)).slice(0, 120),
+				...row.followup ? { followup: row.followup } : {}
 			};
 		}), "i");
 	}
@@ -2948,10 +3174,15 @@ const list_ticket$2 = defineTool({
 		const identity = await session.resolve(exec.agent?.session.id ?? "");
 		if (!identity) throw new Error("当前会话没有 Supermesh 身份");
 		if (identity.role !== "manager" || !identity.projectId) throw new Error("仅项目编排可调用");
-		return shortJson(await references.load(identity), await db.ticket.listFiltered({
+		const tickets = await db.ticket.listFiltered({
 			...args,
 			projectId: identity.projectId
-		}));
+		});
+		const result = await Promise.all(tickets.map(async (ticket) => ({
+			...ticket,
+			followups: await triggerRouting.ticketFollowupsCompact(ticket.id)
+		})));
+		return shortJson(await references.load(identity), result);
 	}
 });
 const link_ticket$1 = defineTool({
@@ -3037,16 +3268,15 @@ const stop_ticket = defineTool({
 		const refs = await references.load(identity);
 		const trigger = await db.trigger.findById(refs.resolve("tr", args.triggerId));
 		if (!trigger || trigger.human !== 1) throw new Error("停止工单必须绑定 human=true 的触发");
-		if (!(await db.ticketThread.listByTicket(ticket.id)).some((row) => row.threadId === trigger.threadId)) throw new Error("停止触发不属于当前工单来源");
+		if (!(await db.ticketThread.listByTicket(ticket.id)).some((row) => row.threadId === trigger.threadId && row.relation !== "context")) throw new Error("停止触发不属于当前工单来源");
 		const now = (/* @__PURE__ */ new Date()).toISOString();
-		await db.ticket.finish(ticket.id, "cancelled", now, now);
+		await db.ticket.finish(ticket.id, "cancelled", now, now, args.reason ?? "人类要求停止");
 		for (const worker of await db.worker.listByTicket(ticket.id)) {
 			if (worker.status === "ended") continue;
 			if (worker.status === "running") await session.cancel(worker.id).catch(() => void 0);
 			await db.worker.end(worker.id, "stopped", (/* @__PURE__ */ new Date()).toISOString());
 		}
 		await worker$1.archiveSessions(ticket.id);
-		await db.inbox.returnPendingTicket(ticket.id, args.reason ?? "人类要求停止", now);
 		for (const link of await db.supervisorTicket.listByTicket(ticket.id)) await db.inbox.enqueue({
 			type: "supervisor",
 			supervisorId: link.supervisorId,
@@ -3087,6 +3317,8 @@ const retry_ticket = defineTool({
 		const ticket = await db.ticket.requireOpen(args.ticketId, identity.projectId);
 		const old = (await db.worker.listByTicket(ticket.id)).at(-1);
 		if (!old || old.reportState !== "failed") throw new Error("只允许重试 failed Worker");
+		const decision = await authorization.recheck(ticket.id);
+		if (!decision.allowed) throw new Error(authorizationDenialMessage(ticket.id, decision.reason));
 		const refs = await references.load(identity);
 		if (old.status === "running") await session.cancel(old.id);
 		await db.worker.end(old.id, "restarted", (/* @__PURE__ */ new Date()).toISOString());
@@ -3136,8 +3368,18 @@ const create_worker = defineTool({
 		if (isolated && !branch) throw new Error("使用独立工作树时必须指定 branch");
 		if (!isolated && args.branch !== void 0) throw new Error("worktree 为 false 时使用项目当前分支，不要指定 branch");
 		const refs = await references.load(identity);
+		const current = await db.ticket.findById(args.ticketId);
+		if (current && current.projectId === identity.projectId && ![
+			"done",
+			"completed",
+			"cancelled"
+		].includes(current.status)) {
+			const decision = await authorization.recheck(current.id);
+			if (!decision.allowed) throw new Error(authorizationDenialMessage(current.id, decision.reason));
+		}
 		const worker = await db.worker.queue(args.ticketId, identity.projectId, isolated ? `dsh/${branch}` : "");
 		if (worker.status === "running" && session.isArchived(worker.id)) await db.worker.requeue(worker.id);
+		await triggerRouting.claimPendingForTicket(args.ticketId);
 		await worker$1.reconcile();
 		const result = (await db.worker.listByTicket(args.ticketId)).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)).at(-1) ?? await db.worker.findById(worker.id);
 		return shortJson(refs, result?.branch === "" ? {
@@ -3190,7 +3432,7 @@ const send = defineTool({
 		const ticket = await db.ticket.findById(worker.ticketId);
 		if (!ticket || ticket.projectId !== identity.projectId) throw new Error("Worker 不属于当前项目");
 		if (args.mode === "reply") {
-			const asks = (await db.inbox.listByTicket(ticket.id)).filter((row) => row.workerId === worker.id && row.kind === "ask" && row.status === "pending");
+			const asks = (await db.inbox.listByTicket(ticket.id)).filter((row) => row.workerId === worker.id && isOpenAsk(row));
 			if (asks.length !== 1 || !db.inbox.owns(asks[0], {
 				type: "manager",
 				projectId: identity.projectId
@@ -3205,11 +3447,14 @@ const send = defineTool({
 			});
 		}
 		if (worker.status === "queued") throw new Error("Worker 还在排队，派工完成后再发送");
+		const decision = await authorization.recheck(ticket.id);
+		if (!decision.allowed) throw new Error(authorizationDenialMessage(ticket.id, decision.reason));
 		if (!await session.resolve(worker.id)) throw new Error("Worker 会话已归档或日志缺失，不能直接发送");
 		await session.activate(worker.id);
 		await db.worker.resume(worker.id, (/* @__PURE__ */ new Date()).toISOString());
 		const messageId = await session.send(worker.id, refs.text(args.text), args.mode === "interrupt" ? "interrupt" : "wake");
 		await db.worker.resume(worker.id, (/* @__PURE__ */ new Date()).toISOString());
+		await triggerRouting.claimPendingForTicket(ticket.id);
 		return shortJson(refs, { messageId });
 	}
 });
@@ -3404,7 +3649,7 @@ const manager = definePreset({
 	order: 5,
 	tools: [
 		read_channel,
-		reply_channel,
+		send_channel,
 		read_mailbox,
 		inbox_list,
 		inbox_kill,
@@ -3520,14 +3765,12 @@ const dispatch_ticket = defineTool({
 		if (identity.role !== "orchestrator" && identity.role !== "supervisor") throw new Error("仅主编排或 Supervisor 可派票");
 		const ticket = await db.ticket.requireOpen(args.ticketId);
 		if (identity.role === "supervisor" && !(await db.supervisorTicket.listBySupervisor(identity.supervisorId)).some((row) => row.ticketId === ticket.id)) throw new Error("工单不属于当前 Supervisor");
-		return shortJson(await references.load(identity), await db.inbox.enqueue({
-			type: "manager",
-			projectId: ticket.projectId,
-			supervisorId: identity.supervisorId ?? null,
+		const decision = await authorization.recheck(ticket.id);
+		if (!decision.allowed) throw new Error(authorizationDenialMessage(ticket.id, decision.reason));
+		return shortJson(await references.load(identity), await worker$1.notifyDispatch(ticket.id, {
 			origin: identity.role,
-			kind: "ticket",
-			ticketId: ticket.id,
-			message: args.message ?? ticket.title
+			supervisorId: identity.supervisorId ?? null,
+			message: args.message
 		}), "i");
 	}
 });
@@ -3649,7 +3892,7 @@ const ask_user = defineTool({
 		if (trigger && (!thread || thread.kind === "ci" || thread.kind !== "chat" && !thread.url)) throw new Error("该触发没有可回复地址");
 		if (request && trigger && thread?.kind === "chat" && isChatChannelId(thread.channelId) && Boolean(trigger.mentioned)) {
 			const authority = await resolveChatTriggerAuthority(trigger, thread);
-			if (authority && !authority.canDispatch) throw new Error(`触发 ${refs.short("tr", trigger.id)} 的发送者不是管理员，不得发起建单审批卡片：请直接用 reply_channel 自然婉拒，提示由管理员亲自 @ 发起任务。`);
+			if (authority && !authority.canDispatch) throw new Error(`触发 ${refs.short("tr", trigger.id)} 的发送者不是管理员，不得发起建单审批卡片：请直接用 send_channel 自然婉拒，提示由管理员亲自 @ 发起任务。`);
 		}
 		const approval = request ? await normalizeAndValidateTicketApproval({
 			approval: request,
@@ -4302,12 +4545,33 @@ const ticketIssues = defineService({
 		if (!threadIds.length) throw new Error("至少需要一条来源话题");
 		const batch = await issueRefs.prepare(projectId, refs);
 		if (batch.errors.length) return changes([], [], [], batch.errors);
+		const sourceThread = await db.thread.findById(threadIds[0]);
+		const prepared = input.authorization ?? await authorization.prepareGrant({
+			channelId: sourceThread?.channelId ?? threadIds[0].split(":")[0] ?? "",
+			basis: "manual",
+			projectId,
+			threadIds,
+			triggerId: null,
+			threadId: threadIds[0] ?? null,
+			actorName: null,
+			actorId: null
+		});
 		try {
 			return await db.ticket.withThreads(async (models) => {
 				await validate(models, projectId, batch);
 				await registerMissingThreads(threadIds, input.inferred ?? "off", models.thread);
 				const ids = [...threadIds, ...batch.issues.map((issue) => issue.thread.id)];
 				const ticket = await models.ticket.createWithThreads(projectId, title, ids, description);
+				await models.authorization.append({
+					id: randomUUID(),
+					ticketId: ticket.id,
+					...prepared,
+					createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+					recheckedAt: null,
+					recheckResult: null,
+					recheckReason: null,
+					revokedAt: null
+				});
 				return {
 					...ticket,
 					ticketId: ticket.id,
@@ -4318,7 +4582,7 @@ const ticketIssues = defineService({
 			return changes([], [], [], failure(error, refs));
 		}
 	},
-	async change(ticketId, action, refs = [], threadId, message) {
+	async change(ticketId, action, refs = [], threadId, message, relation = "followed") {
 		const ticket = await db.ticket.findById(ticketId);
 		if (!ticket) throw new Error("工单不存在");
 		if (!threadId && !refs.length) throw new Error("请提供 threadId 或 issueRefs");
@@ -4347,23 +4611,30 @@ const ticketIssues = defineService({
 				let changed = false;
 				for (const id of ids) {
 					const existing = before.find((row) => row.id === id);
+					const existingRelation = existing ? await models.links.findRelation(ticketId, id) : void 0;
 					const topic = existing ?? await models.thread.findById(id);
 					if (unlink) {
-						if (before[0]?.id === id) throw new Error("不能摘掉触发来源话题：那是这张票从哪来的唯一记录。要在同一话题上重新开工，另开一张票即可。");
+						if (existingRelation === "source") throw new Error("不能摘掉触发来源话题：那是这张票从哪来的唯一记录。要在同一话题上重新开工，另开一张票即可。");
 						if (!existing && id === threadId) throw new Error("订阅不存在");
 						if (!existing) continue;
 						await models.links.unlink(ticketId, id);
 					} else {
-						if (existing) continue;
+						if (existing) {
+							if (existingRelation === "context" && relation !== "context") {
+								await models.links.setRelation(ticketId, id, relation);
+								changed = true;
+							}
+							continue;
+						}
 						if (!topic) throw new Error("话题不存在");
-						if (topic.kind === "pull" && topic.url) {
+						if (topic.kind === "pull" && topic.url && relation !== "context") {
 							const claim = await models.ticket.claimPullRequest(ticketId, id, topic.url, at);
 							if (!claim.ok) {
 								if (claim.reason === "owned") throw new Error(`这条变更请求已经绑定在 ${claim.owner} 上：一个 PR 只能属于一张票，不能同时挂到两张。`);
 								if (claim.reason === "bound") throw new Error(`这张票已经绑定了另一个变更请求（${target.prUrl}），不能再挂第二个。`);
 								throw new Error("工单已结束");
 							}
-						} else await models.links.link(ticketId, id, at);
+						} else await models.links.link(ticketId, id, at, relation);
 					}
 					changed = true;
 					await models.inbox.enqueue({
@@ -4462,6 +4733,11 @@ const attach_thread_to_ticket = defineTool({
 		note: {
 			type: "string",
 			description: "一句话路由背景或人给的约束，不要写实现建议，也不要复述原文。"
+		},
+		relation: {
+			type: "string",
+			enum: ["followed", "context"],
+			description: "默认 followed：作为该票的跟进订阅，参与归属判断与授权；context 仅上下文订阅：只投递上下文，不授予跟进所有权、不恢复已结束票、不作为授权。"
 		}
 	},
 	output: {
@@ -4486,6 +4762,8 @@ const attach_thread_to_ticket = defineTool({
 		if (args.threadId !== void 0 && !thread) throw new Error("话题不存在");
 		const trigger = args.triggerId === void 0 ? void 0 : await db.trigger.findById(refs.resolve("tr", args.triggerId));
 		if (args.triggerId !== void 0 && !trigger) throw new Error("触发不存在");
+		const relation = args.relation ?? "followed";
+		if (relation === "context" && trigger) throw new Error("仅上下文订阅不能接收或接手触发");
 		if (trigger) {
 			if (thread && trigger.threadId !== thread.id) throw new Error("触发不属于指定话题");
 			thread = await db.thread.findById(trigger.threadId);
@@ -4505,7 +4783,7 @@ const attach_thread_to_ticket = defineTool({
 			}
 		}
 		if (thread) await requireMeshProject([thread.id], ticket.projectId);
-		const result = await ticketIssues.change(ticket.id, "attach", args.issueRefs, thread?.id, args.note);
+		const result = await ticketIssues.change(ticket.id, "attach", args.issueRefs, thread?.id, args.note, relation);
 		if (trigger && "linked" in result) {
 			const attached = await triggerRouting.attach(ticket.id, trigger.id, args.note);
 			return shortJson(refs, {
@@ -4590,7 +4868,7 @@ const delegate_manager = defineTool({
 		},
 		triggerId: {
 			type: "string",
-			description: "引起本次路由的触发 id，便于项目编排读取原触发并在需要时通过 reply_channel 回复。"
+			description: "引起本次路由的触发 id，便于项目编排读取原触发并在需要时通过 send_channel 回复。"
 		}
 	},
 	output: {
@@ -4723,38 +5001,69 @@ const create_ticket$1 = defineTool({
 		if (triggerId !== void 0 && (!trigger || trigger.id !== triggerId || !threadIds.includes(trigger.threadId))) throw new Error("触发不存在或不属于指定来源话题");
 		requireMeshSource(threadIds, trigger?.threadId);
 		await requireMeshProject(threadIds, projectId);
+		const thread = trigger ? await db.thread.findById(trigger.threadId) : threadIds[0] ? await db.thread.findById(threadIds[0]) : void 0;
 		const needsAuthorization = Boolean(admission) && ticketAuthorizationRequired(admission.strength, settings.inferred);
-		const authorized = needsAuthorization && args.authorizedBy !== void 0 ? await isConfiguredAdministrator(args.authorizedBy) : false;
-		if (needsAuthorization && args.authorizedBy !== void 0 && !authorized) throw new Error(`authorizedBy "${args.authorizedBy}" 不是设置里配置的管理员，不能作为开工授权。请让人在 issue 上 @ bot 一次，或先把该人加入管理员名单。`);
+		const authorized = needsAuthorization && args.authorizedBy !== void 0 ? await isChannelAdministrator(trigger?.channelId ?? thread?.channelId ?? "", args.authorizedBy) : false;
+		if (needsAuthorization && args.authorizedBy !== void 0 && !authorized) throw new Error(`authorizedBy "${args.authorizedBy}" 不是来源渠道的管理员，不能作为开工授权。请让人在 issue 上 @ bot 一次，或先把该身份加入对应渠道的管理员。`);
 		let approvalChannel;
+		let approvalGrant;
 		if (admission) {
 			const source = refs.short("tr", admission.triggerId);
-			const thread = trigger ? await db.thread.findById(trigger.threadId) : threadIds[0] ? await db.thread.findById(threadIds[0]) : void 0;
 			if (thread?.kind === "chat" && isChatChannelId(thread.channelId)) {
 				if (Boolean(trigger?.mentioned) && admission.strength !== "self") {
 					if (admission.strength !== "explicit") throw new Error(`触发 ${source} 的发送者不是管理员，没有建单与派活权限：只能正常聊天或礼貌婉拒，不得建票，也不要发起建单审批卡片。如需干活，请提示由管理员亲自 @ 发起。`);
 				} else if (admission.strength !== "self") {
 					if (await resolveEffectiveTicketPolicy(thread.channelId, thread.id, (id) => chat.loadConfig(id)) === "require_approval") {
-						if (!await hasTicketApprovalGrant(thread.channelId, {
+						approvalGrant = await findTicketApprovalGrant(thread.channelId, {
 							projectId,
 							triggerId: admission.triggerId,
 							threadId: thread.id,
 							threadIds
-						})) throw new Error(`触发 ${source} 来自群聊被动监听（inferred），当前建单策略为 require_approval，未经人工确认不能直接建票。请先调用 ask_user（带上 triggerId: "${source}" 与 approval: { title, projectId, summary }）发起建单确认，待收到批准回复后再调用 create_ticket。`);
+						});
+						if (!approvalGrant) throw new Error(`触发 ${source} 来自群聊被动监听（inferred），当前建单策略为 require_approval，未经人工确认不能直接建票。请先调用 ask_user（带上 triggerId: "${source}" 与 approval: { title, projectId, summary }）发起建单确认，待收到批准回复后再调用 create_ticket。`);
 					}
 				}
 				approvalChannel = thread.channelId;
 			} else if (!ticketAllowed(admission.strength, settings.inferred, authorized)) throw new Error(`触发 ${source} 没有 @ bot，只是 inferred 候选，当前 inferred 模式不是 auto：只能做分诊记录，不能建票。要开工请让人 @ bot 一次，或由管理员在会话里明确要求开工并传入 authorizedBy；也可以在设置里把 inferred 改成 auto。你自己开的 issue 强度是 self，不走这条限制。`);
 		}
+		let basis = "manual";
+		let actorName = null;
+		let actorId = null;
+		if (authorized) {
+			basis = "approval";
+			actorName = args.authorizedBy.trim();
+			actorId = actorName.toLowerCase();
+		} else if (admission && trigger) {
+			if (admission.strength === "self") basis = "self";
+			else if (approvalGrant) {
+				basis = "approval";
+				actorName = approvalGrant.approvedBy;
+				actorId = approvalGrant.approvedActorId ?? (approvalGrant.approvedOrigin === "web" ? "web" : approvalGrant.approvedBy);
+			} else if (admission.strength === "explicit") basis = trigger.mentioned ? "admin_mention" : "subscribed_follow";
+			else basis = "inferred";
+		}
+		const prepared = await authorization.prepareGrant({
+			channelId: trigger?.channelId ?? thread?.channelId ?? "",
+			basis,
+			projectId,
+			threadIds,
+			triggerId: trigger?.id ?? null,
+			threadId: trigger?.threadId ?? threadIds[0] ?? null,
+			actorName,
+			actorId
+		});
 		const result = await ticketIssues.create({
 			projectId,
 			title: args.title,
 			threadIds,
 			description: args.description,
 			issueRefs: args.issueRefs,
-			inferred: settings.inferred
+			inferred: settings.inferred,
+			authorization: prepared
 		});
 		if (!("id" in result)) return shortJson(refs, result);
+		const createdFrom = trigger?.id ?? admission?.triggerId;
+		if (createdFrom) await triggerRouting.recordTicket(createdFrom, result.id, (/* @__PURE__ */ new Date()).toISOString());
 		if (approvalChannel && trigger) await consumeTicketApprovalGrant(approvalChannel, {
 			projectId,
 			triggerId: trigger.id,
@@ -4809,10 +5118,14 @@ const list_ticket$1 = defineTool({
 		if (identity.role !== "orchestrator") throw new Error("仅主编排可调用");
 		const refs = await references.load(identity);
 		const projectId = args.projectId && refs.resolve("p", args.projectId);
-		return shortJson(refs, await db.ticket.listFiltered({
+		const tickets = await db.ticket.listFiltered({
 			...args,
 			projectId
-		}));
+		});
+		return shortJson(refs, await Promise.all(tickets.map(async (ticket) => ({
+			...ticket,
+			followups: await triggerRouting.ticketFollowupsCompact(ticket.id)
+		}))));
 	}
 });
 // src/ai/orchestrator/index.ts
@@ -4823,7 +5136,7 @@ const orchestrator = definePreset({
 	order: 4,
 	tools: [
 		read_channel,
-		reply_channel,
+		send_channel,
 		answer,
 		read_mailbox,
 		inbox_list,
@@ -4853,6 +5166,8 @@ const orchestrator = definePreset({
 		commandGoal,
 		skillFilesystem,
 		timeContext,
+		toolFsRead,
+		toolFsSearch,
 		toolPresent,
 		toolSchedule,
 		toolSkill,
@@ -4885,7 +5200,7 @@ const list_ticket = defineTool({
 			if (!ticket) throw new Error("关联工单不存在");
 			return {
 				...ticket,
-				attention: (await db.inbox.listByTicket(ticket.id)).some((row) => row.kind === "ask" && row.status === "pending")
+				attention: (await db.inbox.listByTicket(ticket.id)).some(isOpenAsk)
 			};
 		}));
 		return shortJson(await references.load(identity), tickets);
@@ -4947,6 +5262,8 @@ const create_ticket = defineTool({
 			issueRefs: args.issueRefs
 		});
 		if (!("id" in ticket)) return shortJson(refs, ticket);
+		const admission = await latestTriggerStrength(threadIds);
+		if (admission) await triggerRouting.recordTicket(admission.triggerId, ticket.id, (/* @__PURE__ */ new Date()).toISOString());
 		await db.supervisorTicket.link(identity.supervisorId, ticket.id, (/* @__PURE__ */ new Date()).toISOString());
 		return shortJson(refs, {
 			...ticket,
@@ -5749,6 +6066,20 @@ function isOwnerPrompt(source) {
 	const id = source.rpcId.trim();
 	return !!id && !/^(?:supermesh|im|api):/.test(id) && !("principal" in source && source.principal !== void 0) && !("via" in source) && !("imOrigin" in source) && !("senderSessionId" in source);
 }
+function appendWorkerNotice(agent, text) {
+	const message = createUserMessage({
+		content: [{
+			type: "text",
+			text
+		}],
+		source: {
+			kind: "supermesh-worker",
+			form: "notice",
+			summary: boundContextSummary(text)
+		}
+	});
+	agent.session.append("user/message", message, { surfaceOp: "append" });
+}
 async function attachAgentSkills(ctx, agent, role) {
 	await ctx.effect(async function* () {
 		yield await agent.ctx.effect(() => skill.installChannels(agent.ctx, async () => {
@@ -5763,8 +6094,12 @@ async function handleAgentCreated(ctx, agent) {
 		const disposers = [
 			agent.ctx.on("agent/pre-step", async ({ messages, signal }, next) => {
 				const step = await next();
-				if (step.kind === "enter" && !signal.aborted && messages.some(({ id, source }) => isOwnerPrompt(source) && step.messages.some((message) => message.id === id))) await worker$1.resumeOnInput(agent, signal);
-				return step;
+				if (step.kind !== "enter" || signal.aborted) return step;
+				const owner = messages.some(({ id, source }) => isOwnerPrompt(source) && step.messages.some((message) => message.id === id));
+				const admission = await worker$1.resumeOnInput(agent, signal, owner);
+				if (admission.allowed) return step;
+				if (owner && admission.notice) appendWorkerNotice(agent, admission.notice);
+				return { kind: "reject" };
 			}),
 			...worker.tools.map((tool) => agent.ctx.tools.register(tool)),
 			agent.ctx.systemPrompt.section({
@@ -5786,6 +6121,8 @@ async function handleAgentCreated(ctx, agent) {
 	}
 	if (!role) return;
 	await attachAgentSkills(ctx, agent, role);
+	const identity = await session.resolve(agent.id);
+	if (identity) await chatEnvironment.attach(agent, identity);
 	const configured = (await setting.load()).models[role];
 	if (configured) await roleModel.initialize(agent, configured).catch((error) => {
 		ctx.logger.warn("supermesh: role model init failed for %s: %s", role, error instanceof Error ? error.message : String(error));
@@ -6167,6 +6504,7 @@ async function activate() {
 		restoreShell = await shell.start();
 		stops.push(await chat.start(controller.signal));
 		await worker$1.recover();
+		await triggerRouting.reconcileClosed();
 		unregister.push(scheduler.use({
 			id: "supermesh:runtime",
 			cron: "* * * * * *"
@@ -6178,6 +6516,16 @@ async function activate() {
 			await worker$1.reconcile();
 			await forge.reconcile();
 			await closeFinishedSupervisors();
+			const active = getServerContext(server).agents.list();
+			const entries = [];
+			for (const agent of active) {
+				const identity = await session.resolve(agent.id);
+				if (identity) entries.push({
+					agent,
+					identity
+				});
+			}
+			await chatEnvironment.reconcile(entries);
 		})));
 		unregister.push(scheduler.use({
 			id: "supermesh:projects",
@@ -6295,5 +6643,9 @@ async function apply(ctx) {
 		if (identity && ctx.agents.get(agent.id) === agent) await attachAgentSkills(ctx, agent, identity.role);
 	}
 	await ctx.effect(() => runtime.start(), "supermesh:runtime");
+	for (const agent of existing) {
+		const identity = await session.resolve(agent.id);
+		if (identity && ctx.agents.get(agent.id) === agent) await chatEnvironment.attach(agent, identity);
+	}
 }
 export { apply, inject };

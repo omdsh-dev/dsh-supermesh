@@ -1,5 +1,6 @@
 import type { readChatContext } from '@/ai/_shared/tools/channel'
 import type { ResourceReaded, ThreadRow, TriggerRow } from '@/channel/_shared/types'
+import type { ChatRoundContext } from '@/channel/chat/types'
 import type { ShortIds } from '@/utils/short-ids'
 import { extractChatScopeAndId } from '@/channel/chat/config'
 import { isChatChannelId } from '@/channel/chat/registry'
@@ -28,7 +29,7 @@ export function channelThread(refs: ShortIds, thread: ThreadRow) {
   }
 }
 
-export function channelTrigger(refs: ShortIds, trigger: TriggerRow, thread: ThreadRow, contexts: { relation: string, createdAt: string, thread: ThreadRow }[] = []) {
+export function channelTrigger(refs: ShortIds, trigger: TriggerRow, thread: ThreadRow, extra?: { round?: ChatRoundContext, contexts?: { relation: string, createdAt: string, thread: ThreadRow }[] }) {
   return {
     ...trigger,
     id: refs.short('tr', trigger.id),
@@ -36,16 +37,17 @@ export function channelTrigger(refs: ShortIds, trigger: TriggerRow, thread: Thre
     text: thread.id.startsWith('ds-bot:group:') ? undefined : trigger.text,
     ref: thread.kind === 'chat' && trigger.ref && trigger.ref !== 'passive_batch' ? refs.short('m', trigger.ref) : trigger.ref,
     url: channelUrl(refs, trigger.url, thread.id),
-    ...(contexts.length ? { contexts: contexts.map(context => ({ relation: context.relation, createdAt: context.createdAt, thread: channelThread(refs, context.thread) })) } : {}),
+    ...(extra?.round ? { round: extra.round } : {}),
+    ...(extra?.contexts?.length ? { contexts: extra.contexts.map(context => ({ relation: context.relation, createdAt: context.createdAt, thread: channelThread(refs, context.thread) })) } : {}),
   }
 }
 
-export function channelMessages(refs: ShortIds, result: ResourceReaded, thread: ThreadRow, trigger?: TriggerRow) {
+export function channelMessages(refs: ShortIds, result: ResourceReaded, thread: ThreadRow, trigger?: TriggerRow, extra?: { round?: ChatRoundContext }) {
   for (const item of result.items)
     refs.add('m', item.id)
   return {
     thread: channelThread(refs, thread),
-    trigger: trigger && channelTrigger(refs, trigger, thread),
+    trigger: trigger && channelTrigger(refs, trigger, thread, extra),
     ...result,
     items: result.items.map(item => ({
       ...item,

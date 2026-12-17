@@ -19,7 +19,7 @@ export const manager = definePreset({
   order: 5,
   tools: [
     channel.read_channel,
-    channel.reply_channel,
+    channel.send_channel,
 
     inbox.read_mailbox,
     inbox.inbox_list,

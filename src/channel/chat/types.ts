@@ -56,6 +56,32 @@ export interface ChatInboundMessage {
   url?: string
   createdAt: string
   raw?: Record<string, unknown>
+  round?: ChatRoundContext
+}
+
+export interface ChatRoundOrderSeat {
+  id: string
+  name: string
+  self?: boolean
+  status?: string
+}
+
+export interface ChatRoundMessage {
+  seq: number
+  speaker: string
+  text: string
+  isBot?: boolean
+  self?: boolean
+  createdAt?: string
+}
+
+export interface ChatRoundContext {
+  mode: 'ordered' | 'direct'
+  startSeq: number
+  seat?: { index: number, total: number }
+  order: ChatRoundOrderSeat[]
+  messages: ChatRoundMessage[]
+  previousRound?: { from: number, to: number }
 }
 
 export interface ChatInteractionAction {
@@ -92,6 +118,7 @@ export interface ChatOutboundRequest {
   replyToMessageId?: string
   rootId?: string
   approval?: ChatApprovalSummary
+  target?: { type: 'bot' | 'group', id: string }
 }
 
 export interface ChatOutboundResult {

@@ -140,4 +140,88 @@ describe('ticket backend filtering, pagination and enrichment', () => {
       latestTriggerActor: '绯红之刃',
     })
   })
+
+  it('ignores stale prepare errors on historical finished tickets and derives their stage', async () => {
+    await connection.insertInto('ticket').values({
+      id: 'T-018',
+      projectId: 'p1',
+      channelId: 'github',
+      title: '历史完成',
+      description: null,
+      status: 'idle',
+      paused: 0,
+      prepareError: 'worktree_branch_conflict',
+      prUrl: null,
+      prState: null,
+      createdAt: '2026-02-01T00:00:00.000Z',
+      updatedAt: '2026-02-01T00:01:00.000Z',
+    }).execute()
+    await connection.insertInto('worker').values({
+      id: 'w-018',
+      ticketId: 'T-018',
+      status: 'ended',
+      createdAt: '2026-02-01T00:00:00.000Z',
+      startedAt: '2026-02-01T00:00:00.000Z',
+      endedAt: '2026-02-01T00:01:00.000Z',
+      title: null,
+      endedReason: 'completed',
+      branch: 'dsh/reply-pr-990-review',
+      worktree: '/repo/.agents/worktrees/dsh/reply-pr-990-review',
+      reportState: 'progress',
+      report: null,
+      reportAt: null,
+      backgroundUntil: null,
+      recoveryNote: null,
+    }).execute()
+    const page = await model.findManyPage(1, 10)
+    expect(page.data.find(row => row.id === 'T-018')).toMatchObject({
+      stage: 'ended',
+      prepareError: null,
+      latestWorkerId: 'w-018',
+      latestWorkerEndedAt: '2026-02-01T00:01:00.000Z',
+    })
+    expect((await model.findManyPage(1, 10, { status: 'completed' })).data.map(row => row.id)).toContain('T-018')
+    expect(await model.countFiltered()).toEqual({ all: 5, added: 1, inProgress: 1, completed: 2, blocked: 1 })
+    expect((await model.listFiltered({ projectId: 'p1' })).find(row => row.id === 'T-018')).toMatchObject({
+      stage: 'ended',
+      prepareError: null,
+      attention: false,
+    })
+  })
+
+  it('keeps running worker branch conflicts visible while pending questions need a human', async () => {
+    await connection.insertInto('ticket').values([
+      { id: 'T-020', projectId: 'p1', channelId: 'github', title: '运行冲突', description: null, status: 'running', paused: 0, prepareError: 'worktree_branch_conflict', createdAt: '2026-02-02T00:00:00.000Z', updatedAt: '2026-02-02T00:00:00.000Z' },
+      { id: 'T-021', projectId: 'p1', channelId: 'github', title: '等待回答', description: null, status: 'running', paused: 0, prepareError: null, createdAt: '2026-02-02T00:01:00.000Z', updatedAt: '2026-02-02T00:01:00.000Z' },
+    ]).execute()
+    await connection.insertInto('worker').values([
+      { id: 'w-020', ticketId: 'T-020', status: 'running', createdAt: '2026-02-02T00:00:00.000Z', startedAt: '2026-02-02T00:00:00.000Z', endedAt: null, title: null, endedReason: null, branch: 'dsh/run', worktree: '/repo/worktrees/dsh/run', reportState: 'progress', report: null, reportAt: null, backgroundUntil: null, recoveryNote: null },
+      { id: 'w-021', ticketId: 'T-021', status: 'running', createdAt: '2026-02-02T00:01:00.000Z', startedAt: '2026-02-02T00:01:00.000Z', endedAt: null, title: null, endedReason: null, branch: 'dsh/ask', worktree: '/repo/worktrees/dsh/ask', reportState: 'progress', report: null, reportAt: null, backgroundUntil: null, recoveryNote: null },
+    ]).execute()
+    await connection.insertInto('inbox').values({
+      id: 'inb-ask',
+      seq: 1,
+      type: 'project',
+      projectId: 'p1',
+      origin: 'worker',
+      status: 'pending',
+      kind: 'ask',
+      title: null,
+      message: '确认下一步？',
+      createdAt: '2026-02-02T00:02:00.000Z',
+      triggerId: null,
+      threadId: null,
+      ticketId: 'T-021',
+      workerId: 'w-021',
+    }).execute()
+    const page = await model.findManyPage(1, 10)
+    expect(page.data.find(row => row.id === 'T-020')).toMatchObject({ stage: 'running', prepareError: 'worktree_branch_conflict' })
+    expect(page.data.find(row => row.id === 'T-021')).toMatchObject({ stage: 'needs_human', prepareError: null })
+    expect((await model.findManyPage(1, 10, { status: 'running' })).data.map(row => row.id)).toEqual(expect.arrayContaining(['T-001', 'T-020']))
+    expect((await model.findManyPage(1, 10, { status: 'running' })).data.map(row => row.id)).not.toContain('T-021')
+    expect((await model.findManyPage(1, 10, { status: 'blocked' })).data.map(row => row.id)).toEqual(expect.arrayContaining(['T-002', 'T-021']))
+    expect((await model.findManyPage(1, 10, { status: 'blocked' })).data.map(row => row.id)).not.toContain('T-020')
+    expect(await model.countFiltered()).toEqual({ all: 6, added: 1, inProgress: 2, completed: 1, blocked: 2 })
+    expect((await model.listFiltered({ projectId: 'p1' })).find(row => row.id === 'T-021')).toMatchObject({ stage: 'needs_human', attention: true })
+  })
 })

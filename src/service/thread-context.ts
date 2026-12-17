@@ -34,6 +34,8 @@ async function requireTriggerAccess(actor: ThreadContextActor, triggerId: string
     let owned = primary?.projectId === actor.projectId
     if (!owned) {
       for (const link of subscribed) {
+        if (link.relation === 'context')
+          continue
         const ticket = await db.ticket.findById(link.ticketId)
         if (ticket?.projectId === actor.projectId) {
           owned = true
@@ -97,8 +99,9 @@ export const threadContext = defineService({
     await requireTicketAccess(actor, ticketId)
     await threadOf(threadId)
     const subscriptions = await db.ticketThread.listByTicket(ticketId)
-    if (subscriptions.some(link => link.threadId === threadId))
-      return { target: 'ticket' as const, ticketId, threadId, relation: 'source' as const, linked: false, existing: true }
+    const subscription = subscriptions.find(link => link.threadId === threadId)
+    if (subscription)
+      return { target: 'ticket' as const, ticketId, threadId, relation: subscription.relation, linked: false, existing: true }
     const existing = await db.ticketContextThread.find(ticketId, threadId)
     if (existing)
       return { target: 'ticket' as const, ticketId, threadId, relation: 'context' as const, linked: false, existing: true }

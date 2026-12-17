@@ -1,3 +1,5 @@
+import type { TicketApprovalGrant } from '@/channel/chat'
+import type { AuthorizationBasis } from '@/types/authorization'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { issueRefs, issueWarning } from '@/ai/_shared/tools/issue-refs'
 import { requireMeshProject, requireMeshSource } from '@/ai/_shared/tools/mesh'
@@ -5,17 +7,19 @@ import { resolveSources, shortJson } from '@/ai/_shared/tools/rows'
 import { ticketAllowed, ticketAuthorizationRequired } from '@/channel/_shared/admission'
 import {
   consumeTicketApprovalGrant,
-  hasTicketApprovalGrant,
+  findTicketApprovalGrant,
   isChatChannelId,
   resolveEffectiveTicketPolicy,
 } from '@/channel/chat'
 import { db } from '@/database'
-import { isConfiguredAdministrator, latestTriggerStrength } from '@/service/admission'
+import { isChannelAdministrator, latestTriggerStrength } from '@/service/admission'
+import { authorization } from '@/service/authorization'
 import { chat } from '@/service/chat'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
 import { ticketIssues } from '@/service/ticket-issues'
+import { triggerRouting } from '@/service/trigger-routing'
 
 export const create_ticket = defineTool({
   name: 'create_ticket',
@@ -71,19 +75,19 @@ export const create_ticket = defineTool({
       throw new Error('触发不存在或不属于指定来源话题')
     requireMeshSource(threadIds, trigger?.threadId)
     await requireMeshProject(threadIds, projectId)
+    const thread = trigger
+      ? await db.thread.findById(trigger.threadId)
+      : (threadIds[0] ? await db.thread.findById(threadIds[0]) : undefined)
     const needsAuthorization = Boolean(admission) && ticketAuthorizationRequired(admission!.strength, settings.inferred)
     const authorized = needsAuthorization && args.authorizedBy !== undefined
-      ? await isConfiguredAdministrator(args.authorizedBy)
+      ? await isChannelAdministrator(trigger?.channelId ?? thread?.channelId ?? '', args.authorizedBy)
       : false
     if (needsAuthorization && args.authorizedBy !== undefined && !authorized)
-      throw new Error(`authorizedBy "${args.authorizedBy}" 不是设置里配置的管理员，不能作为开工授权。请让人在 issue 上 @ bot 一次，或先把该人加入管理员名单。`)
+      throw new Error(`authorizedBy "${args.authorizedBy}" 不是来源渠道的管理员，不能作为开工授权。请让人在 issue 上 @ bot 一次，或先把该身份加入对应渠道的管理员。`)
     let approvalChannel: Parameters<typeof consumeTicketApprovalGrant>[0] | undefined
+    let approvalGrant: TicketApprovalGrant | undefined
     if (admission) {
       const source = refs.short('tr', admission.triggerId)
-      const thread = trigger
-        ? await db.thread.findById(trigger.threadId)
-        : (threadIds[0] ? await db.thread.findById(threadIds[0]) : undefined)
-
       if (thread?.kind === 'chat' && isChatChannelId(thread.channelId)) {
         if (Boolean(trigger?.mentioned) && admission.strength !== 'self') {
           if (admission.strength !== 'explicit') {
@@ -93,13 +97,13 @@ export const create_ticket = defineTool({
         else if (admission.strength !== 'self') {
           const policy = await resolveEffectiveTicketPolicy(thread.channelId, thread.id, id => chat.loadConfig(id))
           if (policy === 'require_approval') {
-            const granted = await hasTicketApprovalGrant(thread.channelId, {
+            approvalGrant = await findTicketApprovalGrant(thread.channelId, {
               projectId,
               triggerId: admission.triggerId,
               threadId: thread.id,
               threadIds,
             })
-            if (!granted) {
+            if (!approvalGrant) {
               throw new Error(`触发 ${source} 来自群聊被动监听（inferred），当前建单策略为 require_approval，未经人工确认不能直接建票。请先调用 ask_user（带上 triggerId: "${source}" 与 approval: { title, projectId, summary }）发起建单确认，待收到批准回复后再调用 create_ticket。`)
             }
           }
@@ -111,9 +115,47 @@ export const create_ticket = defineTool({
       }
     }
 
-    const result = await ticketIssues.create({ projectId, title: args.title, threadIds, description: args.description, issueRefs: args.issueRefs, inferred: settings.inferred })
+    let basis: AuthorizationBasis = 'manual'
+    let actorName: string | null = null
+    let actorId: string | null = null
+    if (authorized) {
+      basis = 'approval'
+      actorName = args.authorizedBy!.trim()
+      actorId = actorName.toLowerCase()
+    }
+    else if (admission && trigger) {
+      if (admission.strength === 'self') {
+        basis = 'self'
+      }
+      else if (approvalGrant) {
+        basis = 'approval'
+        actorName = approvalGrant.approvedBy
+        actorId = approvalGrant.approvedActorId ?? (approvalGrant.approvedOrigin === 'web' ? 'web' : approvalGrant.approvedBy)
+      }
+      else if (admission.strength === 'explicit') {
+        basis = trigger.mentioned ? 'admin_mention' : 'subscribed_follow'
+      }
+      else {
+        basis = 'inferred'
+      }
+    }
+    const prepared = await authorization.prepareGrant({
+      channelId: trigger?.channelId ?? thread?.channelId ?? '',
+      basis,
+      projectId,
+      threadIds,
+      triggerId: trigger?.id ?? null,
+      threadId: trigger?.threadId ?? threadIds[0] ?? null,
+      actorName,
+      actorId,
+    })
+
+    const result = await ticketIssues.create({ projectId, title: args.title, threadIds, description: args.description, issueRefs: args.issueRefs, inferred: settings.inferred, authorization: prepared })
     if (!('id' in result))
       return shortJson(refs, result)
+    const createdFrom = trigger?.id ?? admission?.triggerId
+    if (createdFrom)
+      await triggerRouting.recordTicket(createdFrom, result.id, new Date().toISOString())
     if (approvalChannel && trigger)
       await consumeTicketApprovalGrant(approvalChannel, { projectId, triggerId: trigger.id, threadId: trigger.threadId, threadIds })
     return shortJson(refs, { ...result, warning: issueWarning(result.issueRefs, args.title, args.description, trigger?.text) })
@@ -150,6 +192,7 @@ export const list_ticket = defineTool({
       throw new Error('仅主编排可调用')
     const refs = await references.load(identity)
     const projectId = args.projectId && refs.resolve('p', args.projectId)
-    return shortJson(refs, await db.ticket.listFiltered({ ...args, projectId }))
+    const tickets = await db.ticket.listFiltered({ ...args, projectId })
+    return shortJson(refs, await Promise.all(tickets.map(async ticket => ({ ...ticket, followups: await triggerRouting.ticketFollowupsCompact(ticket.id) }))))
   },
 })

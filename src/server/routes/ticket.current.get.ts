@@ -1,5 +1,6 @@
 import { defineHandler } from 'h3'
 import { db } from '@/database'
+import { deriveTicketState, latestWorker } from '@/utils/ticket-state'
 
 export default defineHandler(async () => {
   const [runningWorkers, queuedWorkers, openTickets] = await Promise.all([
@@ -14,5 +15,14 @@ export default defineHandler(async () => {
     if (ticket)
       ticketMap.set(ticket.id, ticket)
   }
-  return [...ticketMap.values()].filter(ticket => !['closed', 'done', 'completed', 'cancelled'].includes(ticket.status) || runningTicketIds.has(ticket.id))
+  const tickets = [...ticketMap.values()].filter(ticket => !['closed', 'done', 'completed', 'cancelled'].includes(ticket.status) || runningTicketIds.has(ticket.id))
+  return Promise.all(tickets.map(async (ticket) => {
+    const [workers, inbox] = await Promise.all([db.worker.listByTicket(ticket.id), db.inbox.listByTicket(ticket.id)])
+    const state = deriveTicketState({
+      ticket,
+      latestWorker: latestWorker(workers) ?? null,
+      pendingAsk: inbox.some(message => message.kind === 'ask' && message.status === 'pending'),
+    })
+    return { ...ticket, prepareError: state.prepareError, stage: state.stage }
+  }))
 })

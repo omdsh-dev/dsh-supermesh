@@ -27,8 +27,6 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  for (const triggerId of triggerIds)
-    await db.deleteFrom('source_state').where('channelId', '=', channelId).where('name', '=', `routing:${triggerId}`).execute()
   await db.deleteFrom('inbox').where('threadId', '=', threadId).execute()
   await db.deleteFrom('trigger').where('id', 'in', triggerIds.length ? triggerIds : ['__none__']).execute()
   await db.deleteFrom('ticket_thread').where('threadId', '=', threadId).execute()
@@ -44,9 +42,7 @@ async function ingest(text: string) {
 }
 
 async function dispatch(triggerId: string, text: string): Promise<void> {
-  const tickets = (await Promise.all([ticketA.id, ticketB.id].map(id => db.ticket.findById(id))))
-    .filter((ticket): ticket is TicketRow => ticket !== undefined)
-  expect(await triggerRouting.dispatchToSubscribedTickets(triggerId, thread, tickets, thread.title, text)).toBe(true)
+  expect(await triggerRouting.dispatchToSubscribedTickets(triggerId, thread, thread.title, text)).toBe(true)
 }
 
 describe('同话题多票的订阅归属', () => {
@@ -60,7 +56,20 @@ describe('同话题多票的订阅归属', () => {
     expect(mailB).toMatchObject({ type: 'manager', projectId, ticketId: ticketB.id, triggerId: trigger.id, origin: 'channel', kind: 'trigger', status: 'pending' })
     expect(mailA?.id).not.toBe(mailB?.id)
     expect(await db.inbox.findById(`${trigger.id}:inbox:main`)).toBeUndefined()
-    expect(await db.triggerRoute.find(channelId, trigger.id)).toMatchObject({ fanout: [ticketA.id, ticketB.id], at: expect.any(String) })
+    expect(await db.triggerRoute.find(trigger.id)).toMatchObject({
+      fanout: [ticketA.id, ticketB.id],
+      fanouts: [
+        { ticketId: ticketA.id, role: 'follow', createdAt: expect.any(String) },
+        { ticketId: ticketB.id, role: 'follow', createdAt: expect.any(String) },
+      ],
+      requeued: false,
+      at: expect.any(String),
+    })
+    expect(await db.triggerDisposition.listByTrigger(trigger.id)).toMatchObject([
+      { stage: 'evaluation', outcome: 'entered', reason: expect.stringContaining(ticketA.id) },
+      { stage: 'delivery', outcome: 'queued', ticketId: ticketA.id, reason: expect.stringContaining(ticketA.id) },
+      { stage: 'delivery', outcome: 'queued', ticketId: ticketB.id, reason: expect.stringContaining(ticketB.id) },
+    ])
 
     const duplicate = await db.inbox.enqueue({ id: `${trigger.id}:inbox:${projectId}`, type: 'manager', projectId, origin: 'channel', kind: 'trigger', ticketId: ticketA.id, triggerId: trigger.id, threadId, message: trigger.text })
     expect(duplicate.id).toBe(mailA?.id)
@@ -75,18 +84,27 @@ describe('同话题多票的订阅归属', () => {
     expect(first).toMatchObject({ handedBack: true, queued: false, owners: [ticketB.id] })
     expect((await db.inbox.findById(`${trigger.id}:inbox:${projectId}:ticket:${ticketA.id}`))?.status).toBe('done')
     expect(await db.inbox.findById(`${trigger.id}:inbox:main:reassess`)).toBeUndefined()
+    expect(await db.triggerDisposition.listByTrigger(trigger.id)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ stage: 'handback', outcome: 'handed_back', ticketId: ticketA.id, reason: '超出本票范围' }),
+      expect.objectContaining({ stage: 'reassess', outcome: 'waiting', reason: expect.stringContaining(ticketB.id) }),
+    ]))
 
     const second = await triggerRouting.handback(ticketB.id, trigger.id, '应该交给主编排另建任务', { role: 'manager' })
     expect(second).toMatchObject({ handedBack: true, queued: true, owners: [] })
     const reassessment = await db.inbox.findById(`${trigger.id}:inbox:main:reassess`)
     expect(reassessment).toMatchObject({ type: 'orchestrator', origin: 'channel', kind: 'trigger', ticketId: null, triggerId: trigger.id, threadId })
     expect(reassessment?.message).toContain('应该交给主编排另建任务')
-    expect(await db.triggerRoute.find(channelId, trigger.id)).toMatchObject({ requeued: true })
+    expect(await db.triggerRoute.find(trigger.id)).toMatchObject({ requeued: true, requeuedAt: expect.any(String) })
+    expect(await db.triggerDisposition.listByTrigger(trigger.id)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ stage: 'handback', outcome: 'handed_back', ticketId: ticketB.id, reason: '应该交给主编排另建任务' }),
+      expect.objectContaining({ stage: 'reassess', outcome: 'queued', reason: expect.stringContaining('重新评估') }),
+    ]))
 
     const repeated = await triggerRouting.handback(ticketB.id, trigger.id, '重复交回', { role: 'manager' })
     expect(repeated).toMatchObject({ handedBack: false, alreadyHandedBack: true, queued: false })
     const reassessments = await db.inbox.listRecent(1000).then(rows => rows.filter(row => row.triggerId === trigger.id && row.type === 'orchestrator'))
     expect(reassessments).toHaveLength(1)
+    expect((await db.triggerDisposition.listByTrigger(trigger.id)).filter(row => row.stage === 'handback')).toHaveLength(2)
   })
 
   it('交回后可以重新挂到已有票，目标票重新收到待判断邮件', async () => {
@@ -94,13 +112,37 @@ describe('同话题多票的订阅归属', () => {
     await dispatch(trigger.id, trigger.text)
     await triggerRouting.handback(ticketA.id, trigger.id, '先按无关处理')
     await triggerRouting.handback(ticketB.id, trigger.id, '也不属于任务 B')
-    expect((await db.triggerRoute.find(channelId, trigger.id))?.requeued).toBe(true)
+    expect((await db.triggerRoute.find(trigger.id))?.requeued).toBe(true)
 
     const attached = await triggerRouting.attach(ticketA.id, trigger.id, '交回复评后明确指向任务 A')
     expect(attached).toMatchObject({ ticketId: ticketA.id, triggerId: trigger.id, reopened: true })
     expect((await db.inbox.findById(`${trigger.id}:inbox:${projectId}:ticket:${ticketA.id}`))).toMatchObject({ status: 'pending', readAt: null, doneAt: null })
     expect((await db.inbox.findById(`${trigger.id}:inbox:${projectId}:ticket:${ticketA.id}`))?.message).toContain('交回复评后明确指向任务 A')
-    expect(await db.triggerRoute.find(channelId, trigger.id)).toMatchObject({ requeued: false })
+    expect(await db.triggerRoute.find(trigger.id)).toMatchObject({
+      requeued: false,
+      requeuedAt: null,
+      fanouts: expect.arrayContaining([{ ticketId: ticketA.id, role: 'attach', createdAt: expect.any(String) }]),
+    })
+    expect(await db.triggerDisposition.listByTrigger(trigger.id)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ stage: 'attach', outcome: 'reattached', ticketId: ticketA.id, reason: expect.stringContaining('交回复评后明确指向任务 A') }),
+    ]))
     expect(await triggerRouting.owners(trigger.id)).toEqual([ticketA.id])
+  })
+
+  it('多张票并发交回同一触发只生成一次重评候选，不重复写处置记录', async () => {
+    const trigger = await ingest('这条消息两张票都不需要')
+    await dispatch(trigger.id, trigger.text)
+    const results = await Promise.all([
+      triggerRouting.handback(ticketA.id, trigger.id, '任务 A 不处理'),
+      triggerRouting.handback(ticketB.id, trigger.id, '任务 B 不处理'),
+    ])
+    expect(results.every(result => result.handedBack)).toBe(true)
+    expect(results.filter(result => result.queued)).toHaveLength(1)
+    const reassessments = (await db.inbox.listRecent(1000)).filter(row => row.triggerId === trigger.id && row.id.endsWith(':inbox:main:reassess'))
+    expect(reassessments).toHaveLength(1)
+    const dispositions = await db.triggerDisposition.listByTrigger(trigger.id)
+    expect(dispositions.filter(row => row.stage === 'handback')).toHaveLength(2)
+    expect(dispositions.filter(row => row.stage === 'reassess' && row.outcome === 'queued')).toHaveLength(1)
+    expect((await db.triggerRoute.find(trigger.id))?.requeued).toBe(true)
   })
 })

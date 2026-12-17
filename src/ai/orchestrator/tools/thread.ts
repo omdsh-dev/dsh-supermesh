@@ -90,6 +90,11 @@ export const attach_thread_to_ticket = defineTool({
       type: 'string',
       description: '一句话路由背景或人给的约束，不要写实现建议，也不要复述原文。',
     },
+    relation: {
+      type: 'string',
+      enum: ['followed', 'context'],
+      description: '默认 followed：作为该票的跟进订阅，参与归属判断与授权；context 仅上下文订阅：只投递上下文，不授予跟进所有权、不恢复已结束票、不作为授权。',
+    },
   },
   output: {
     schema: { type: 'string', description: '挂载结果、实际关联的 Issue、变更及错误明细。' },
@@ -113,6 +118,9 @@ export const attach_thread_to_ticket = defineTool({
     const trigger = args.triggerId === undefined ? undefined : await db.trigger.findById(refs.resolve('tr', args.triggerId))
     if (args.triggerId !== undefined && !trigger)
       throw new Error('触发不存在')
+    const relation = args.relation ?? 'followed'
+    if (relation === 'context' && trigger)
+      throw new Error('仅上下文订阅不能接收或接手触发')
     if (trigger) {
       if (thread && trigger.threadId !== thread.id)
         throw new Error('触发不属于指定话题')
@@ -138,7 +146,7 @@ export const attach_thread_to_ticket = defineTool({
     }
     if (thread)
       await requireMeshProject([thread.id], ticket.projectId)
-    const result = await ticketIssues.change(ticket.id, 'attach', args.issueRefs, thread?.id, args.note)
+    const result = await ticketIssues.change(ticket.id, 'attach', args.issueRefs, thread?.id, args.note, relation)
     if (trigger && 'linked' in result) {
       const attached = await triggerRouting.attach(ticket.id, trigger.id, args.note)
       return shortJson(refs, { ...result, triggerId: trigger.id, reopened: attached.reopened })
@@ -215,7 +223,7 @@ export const delegate_manager = defineTool({
     },
     triggerId: {
       type: 'string',
-      description: '引起本次路由的触发 id，便于项目编排读取原触发并在需要时通过 reply_channel 回复。',
+      description: '引起本次路由的触发 id，便于项目编排读取原触发并在需要时通过 send_channel 回复。',
     },
   },
   output: {

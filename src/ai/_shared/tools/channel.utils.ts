@@ -22,9 +22,9 @@ export function owner(exec: { agent?: { session?: object } }): object | undefine
   return exec.agent?.session
 }
 
-/** 同一条触发 + 同一正文只入队一次，与官方 `key('reply', triggerId, text)` 同义。 */
-export function replyKey(triggerId: string, body: string): string {
-  return `reply:${createHash('sha256').update(JSON.stringify([triggerId, body])).digest('hex').slice(0, 32)}`
+/** 同一条触发的同一回复目的只入队一次；首次发送和重试复用同一个幂等键。 */
+export function replyKey(triggerId: string, purpose: string): string {
+  return `reply:${createHash('sha256').update(JSON.stringify([triggerId, purpose])).digest('hex').slice(0, 32)}`
 }
 
 function isBareChannelKey(value: string): boolean {
@@ -89,17 +89,17 @@ export function assertRoleCanReadThread(
     throw new Error('Worker 不能读取非本任务的私聊内容')
 }
 
-export async function filterTicketThreadsForRole(
+export async function filterTicketThreadsForRole<T extends { threadId: string }>(
   role: string,
   ownTicketId: string | undefined,
   targetTicketId: string,
-  links: { threadId: string }[],
+  links: readonly T[],
   allowedThreads: ReadonlySet<string>,
-): Promise<{ threadId: string }[]> {
+): Promise<T[]> {
   if (role !== 'worker' || targetTicketId === ownTicketId)
-    return links
+    return [...links]
 
-  const accessible: { threadId: string }[] = []
+  const accessible: T[] = []
   for (const link of links) {
     if (allowedThreads.has(link.threadId)) {
       accessible.push(link)

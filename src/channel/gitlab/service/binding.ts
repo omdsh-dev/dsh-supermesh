@@ -6,7 +6,7 @@ import { identity, record, text, timestamp } from '@/channel/_shared/primitives'
 import { ci } from '@/channel/gitlab/service/ci'
 import { resource } from '@/channel/gitlab/service/resource'
 import { db } from '@/database'
-import { setting } from '@/service/setting'
+import { administrator } from '@/service/administrator'
 import { defineService } from '@/utils/service'
 
 export const binding = defineService({
@@ -80,7 +80,7 @@ function answerPort(channel: GitLabChannel): AnswerPort {
       const accounts = await db.channelAccount.findByChannel('gitlab')
       if (author.bot === true || row.system === true || accounts.some(account => account.role === 'bot' && account.name.toLowerCase() === login.toLowerCase()))
         return false
-      return (await setting.load()).administrators.some(name => name.toLowerCase() === login.toLowerCase())
+      return administrator.isAdministrator('gitlab', login)
     },
     scope: async thread => resource.source(resource.parse(thread.url!, await channel.site())),
   }

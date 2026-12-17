@@ -51,10 +51,22 @@ model Ticket {
   workers     Worker[]
   inbox       Inbox[]
   supervisors SupervisorTicket[]
+  authorizations TicketAuthorization[]
+  triggerFanouts TriggerFanout[]
+  triggerHandbacks TriggerHandback[]
+  triggerDispositions TriggerDisposition[]
 
   @@index([projectId, status])
   @@index([status, updatedAt])
   @@map("ticket")
+}
+
+/// 任务与话题的订阅关系。source 是触发来源，followed 是显式跟进订阅，
+/// context 只投递上下文，不参与授权、恢复、唤醒和跟进归属。
+enum TicketThreadRelation {
+  source
+  followed
+  context
 }
 
 /// 任务 ↔ 话题。这就是官方那套 Subscription：
@@ -62,6 +74,7 @@ model Ticket {
 model TicketThread {
   ticketId  String
   threadId  String
+  relation  TicketThreadRelation @default(followed)
   /// 关联建立时间；最早的那条就是该任务的「触发来源」
   createdAt String
 

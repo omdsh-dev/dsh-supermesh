@@ -19,7 +19,7 @@ export const orchestrator = definePreset({
   order: 4,
   tools: [
     channel.read_channel,
-    channel.reply_channel,
+    channel.send_channel,
 
     sharedCommunicate.answer,
 
@@ -55,6 +55,8 @@ export const orchestrator = definePreset({
     plugins.commandGoal,
     plugins.skillFilesystem,
     plugins.timeContext,
+    plugins.toolFsRead,
+    plugins.toolFsSearch,
     plugins.toolPresent,
     plugins.toolSchedule,
     plugins.toolSkill,

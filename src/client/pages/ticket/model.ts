@@ -2,6 +2,7 @@ import type { GetApiSupermeshTicketResponse } from '@/client/apis/index.type'
 import type { DshSupermeshKey, T } from '@/client/locale'
 import type { OverviewChannelKind } from '@/client/types'
 import type { TicketStatusFilter } from '@/database/models/ticket'
+import type { TicketStage } from '@/utils/ticket-state'
 import { isOpaqueIdentifier, middleEllipsis, parseThreadTarget } from '@/utils/display'
 
 export type { TicketStatusFilter }
@@ -40,11 +41,23 @@ export const TICKET_STATUS_OPTIONS = [
   { id: 'blocked', label: 'overviewBlocked' },
   { id: 'queued', label: 'ticketStatusQueued' },
   { id: 'running', label: 'overviewStatusRunning' },
-  { id: 'idle', label: 'ticketStatusIdle' },
   { id: 'review', label: 'overviewStatusReview' },
-  { id: 'completed', label: 'overviewCompleted' },
+  { id: 'completed', label: 'ticketStageEnded' },
   { id: 'cancelled', label: 'ticketStatusCancelled' },
 ] as const satisfies readonly { id: TicketStatusFilter, label: DshSupermeshKey }[]
+
+export const TICKET_STAGE_META: Record<TicketStage, { label: DshSupermeshKey, tone: 'info' | 'warning' | 'success' | 'quiet' | 'danger' }> = {
+  needs_human: { label: 'ticketStageNeedsHuman', tone: 'warning' },
+  running: { label: 'overviewStatusRunning', tone: 'info' },
+  queued: { label: 'ticketStatusQueued', tone: 'quiet' },
+  review: { label: 'overviewStatusReview', tone: 'warning' },
+  ended: { label: 'ticketStageEnded', tone: 'success' },
+  cancelled: { label: 'ticketStatusCancelled', tone: 'quiet' },
+}
+
+export function ticketStageMeta(stage: TicketStage): { label: DshSupermeshKey, tone: 'info' | 'warning' | 'success' | 'quiet' | 'danger' } {
+  return TICKET_STAGE_META[stage]
+}
 
 export interface TicketExecutionFailure {
   report: string
@@ -52,6 +65,7 @@ export interface TicketExecutionFailure {
 }
 
 interface ExecutionLike {
+  id?: string
   createdAt: string
   reportState?: 'failed' | 'progress' | 'ready' | 'dropped' | null
   report?: string | null
@@ -60,8 +74,8 @@ interface ExecutionLike {
   endedAt?: string | null
 }
 
-export function latestExecution<T extends { createdAt: string }>(executions: readonly T[]): T | undefined {
-  return [...executions].sort((left, right) => left.createdAt.localeCompare(right.createdAt)).at(-1)
+export function latestExecution<T extends { createdAt: string, id?: string }>(executions: readonly T[]): T | undefined {
+  return [...executions].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || (left.id ?? '').localeCompare(right.id ?? '')).at(-1)
 }
 
 export function executionFailure(execution?: ExecutionLike | null): TicketExecutionFailure | null {

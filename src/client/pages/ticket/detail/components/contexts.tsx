@@ -28,18 +28,22 @@ export function Contexts({ contexts }: { contexts: GetApiSupermeshTicketidRespon
                   const label = formatTriggerThreadLabel(thread, context.thread.channelId, t)
                   const href = sourceHref(context.thread.channelId, context.thread.url ?? undefined)
                   const title = sanitizeChatTitle(context.thread.title, label.text)
+                  const titleClass = 'min-w-0 flex-1 cursor-pointer rounded-md border-0 bg-transparent p-0 text-left font-[inherit] text-[13px] leading-5 text-(--dsw-alias-label-primary) no-underline underline-offset-4 outline-none [overflow-wrap:anywhere] hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--dsw-alias-state-business-primary)'
                   return (
                     <li key={context.threadId} className="min-w-0 rounded-lg border border-(--dsw-alias-border-l3) p-2.5 text-[13px] leading-5">
                       <div className="flex min-w-0 flex-wrap items-center gap-2">
                         <Tag tone="outline">{t(THREAD_KINDS[context.thread.kind])}</Tag>
-                        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{title}</span>
-                        {href && (
-                          <a href={href} target="_blank" rel="noopener noreferrer" title={label.title} className="max-w-full truncate whitespace-nowrap text-xs text-(--dsw-alias-state-business-primary) underline-offset-4 hover:underline focus-visible:underline">
-                            {label.text}
-                            {' '}
-                            ↗
-                          </a>
-                        )}
+                        {href
+                          ? (
+                              <a href={href} target="_blank" rel="noopener noreferrer" title={label.title} className={titleClass}>
+                                {title}
+                              </a>
+                            )
+                          : (
+                              <button type="button" title={label.title} className={titleClass} onClick={() => openThread(context.thread.id)}>
+                                {title}
+                              </button>
+                            )}
                         <Button size="sm" variant="outline" onClick={() => openThread(context.thread.id)}>{t('ticketOpenTopic')}</Button>
                       </div>
                       <details className="group mt-2 text-xs">
