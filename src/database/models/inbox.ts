@@ -249,6 +249,31 @@ export class Inbox extends Model<DB, 'inbox'> {
     return rows.map(inboxRow)
   }
 
+  async rewriteTicketNotice(id: string, value: { origin: InboxOrigin, projectId: string, supervisorId: string | null, ticketId: string, title: string | null, message: string }): Promise<InboxRow | undefined> {
+    await this.db
+      .updateTable('inbox')
+      .set({
+        type: storedRole.manager,
+        origin: storedRole[value.origin],
+        kind: 'ticket',
+        projectId: value.projectId,
+        supervisorId: value.supervisorId,
+        ticketId: value.ticketId,
+        title: value.title,
+        message: value.message,
+        status: 'pending',
+        doneAt: null,
+        readAt: null,
+        deliveryAttempts: 0,
+        deliveryError: null,
+        nextRetryAt: null,
+      })
+      .where('id', '=', id)
+      .execute()
+    await new DeliveryAck(this.db).clear(id)
+    return this.findById(id)
+  }
+
   async reopenTrigger(triggerId: string, ticketId: string, message: string, title: string | null): Promise<InboxRow | undefined> {
     return this.db.transaction().execute(async (trx) => {
       const rows = await trx.selectFrom('inbox').selectAll().where('triggerId', '=', triggerId).where('ticketId', '=', ticketId).where('kind', '=', 'trigger').where('type', '=', storedRole.manager).orderBy('seq').execute()
