@@ -629,7 +629,7 @@ describe('chat channel config and access policy', () => {
     expect(pluginIds).not.toContain('tool-bash')
     expect(pluginIds).not.toContain('tool-pwsh')
     const fsPlugin = orchestrator.preset.plugins.find(plugin => plugin.id === 'tool-fs')
-    expect(fsPlugin?.config).toMatchObject({ read: true, readImage: false, write: false, edit: false, applyPatch: false })
+    expect(fsPlugin?.config).toMatchObject({ read: true, readImage: true, write: false, edit: false, applyPatch: false })
     expect(pluginIds).toContain('tool-fs-search')
     expect(pluginIds).not.toContain('tool-executor-ptc')
     expect(pluginIds).not.toContain('tool-registry-ptc')

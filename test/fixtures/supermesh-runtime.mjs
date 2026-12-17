@@ -1022,9 +1022,9 @@ const cases = {
 
     const prompt = await agent.ctx.systemPrompt.assemble(assembleContextFor(agent))
     const names = new Set(prompt.tools.map(tool => tool.name))
-    for (const name of ['read', 'glob', 'grep'])
+    for (const name of ['read', 'read_image', 'glob', 'grep'])
       assert.equal(names.has(name), true, `main session must expose the read-only ${name} tool`)
-    for (const name of ['write', 'edit', 'apply_patch', 'read_image', 'bash', 'pwsh', 'run_code'])
+    for (const name of ['write', 'edit', 'apply_patch', 'bash', 'pwsh', 'run_code'])
       assert.equal(names.has(name), false, `main session must not expose the ${name} tool`)
 
     const textOf = outcome => outcome.results[0].result.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
