@@ -64,7 +64,7 @@ async function setupForge(name: string, actorName = 'alice', mentioned = 1) {
     triagedAt: at,
   }).execute()
   const triggerId = `tr-${suffix}`
-  await db.insertInto('trigger').values({
+  await db.trigger.ingest({
     id: triggerId,
     channelId: 'github',
     threadId,
@@ -76,7 +76,7 @@ async function setupForge(name: string, actorName = 'alice', mentioned = 1) {
     url: null,
     at,
     ref: null,
-  }).execute()
+  })
   return { projectId, threadId, triggerId }
 }
 
@@ -143,7 +143,7 @@ async function setupFeishuChat(input: {
     triagedAt: at,
   }).execute()
   const triggerId = `tr-${suffix}`
-  await db.insertInto('trigger').values({
+  await db.trigger.ingest({
     id: triggerId,
     channelId: 'feishu',
     threadId,
@@ -155,7 +155,7 @@ async function setupFeishuChat(input: {
     url: null,
     at,
     ref: null,
-  }).execute()
+  })
   const metaKey = `trigger_meta:${triggerId}`
   metaKeys.add(metaKey)
   await db.sourceState.set('feishu', metaKey, JSON.stringify({ senderId: input.senderId, chatId, scope: input.scope }), at)
@@ -206,7 +206,7 @@ afterEach(async () => {
     const ticketIds = (await db.selectFrom('ticket').select('id').where('projectId', '=', projectId).execute()).map(row => row.id)
     if (ticketIds.length)
       await db.deleteFrom('ticket').where('id', 'in', ticketIds).execute()
-    await db.deleteFrom('trigger').where('threadId', 'in', db.selectFrom('thread').select('id').where('projectId', '=', projectId)).execute()
+    await db.deleteFrom('trigger').where('id', 'in', db.selectFrom('trigger_thread').select('triggerId').where('threadId', 'in', db.selectFrom('thread').select('id').where('projectId', '=', projectId))).execute()
     await db.deleteFrom('thread').where('projectId', '=', projectId).execute()
     await db.deleteFrom('project').where('id', '=', projectId).execute()
   }

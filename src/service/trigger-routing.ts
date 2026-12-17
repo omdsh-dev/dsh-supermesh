@@ -1,5 +1,5 @@
-import type { Kysely, Selectable } from 'kysely'
-import type { ThreadRow, TicketRow } from '@/channel/_shared/types'
+import type { Kysely } from 'kysely'
+import type { ThreadRow, TicketRow, TriggerRow } from '@/channel/_shared/types'
 import type { InboxRow } from '@/database/inbox-roles'
 import type { FanoutInput, TriggerRouteState } from '@/database/models/trigger-route'
 import type { DB, TicketThreadRelation } from '@/database/types'
@@ -80,7 +80,7 @@ function readModels(): Models {
   return models(db)
 }
 
-async function ownersWithin(m: Models, trigger: Selectable<DB['trigger']>): Promise<string[]> {
+async function ownersWithin(m: Models, trigger: TriggerRow): Promise<string[]> {
   if (!trigger.human)
     return []
   return (await m.route.owners(trigger.id)).map(owner => owner.ticketId)
@@ -128,7 +128,7 @@ async function deliverWithin(
   return { created: pending.length }
 }
 
-async function queueReassessmentWithin(m: Models, trigger: Selectable<DB['trigger']>, at: string): Promise<boolean> {
+async function queueReassessmentWithin(m: Models, trigger: TriggerRow, at: string): Promise<boolean> {
   const state = await m.route.find(trigger.id)
   if (!state || state.requeued)
     return false

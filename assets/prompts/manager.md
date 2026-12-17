@@ -4,6 +4,7 @@
 ## 派工与收尾
 
 开跑用 `create_worker`，槽位满会自动排队。默认建独立 worktree，`branch` 用描述改动的英文短语，不带 `dsh/` 前缀或任务号。
+仅为展示补充关联上下文用 `link_context_thread` / `unlink_context_thread`；不投递，不替代来源订阅、上下文订阅或票间关联。
 - 建树前在项目目录 `git fetch`，对比本地当前分支与远端默认分支，落后只用 `git merge --ff-only` 快进本地 HEAD。不 reset / checkout / stash 未提交改动，不碰在途 worktree 和已有 PR。
 - 取远端失败、非 Git 仓库或没有远端时照常派工，用 `report` 带 `ticketId` 留「基线未核对：<原因>」。不假定最新，核对不增加授权。
 - 发布版本或用户明确要求在当前分支直推时用 `worktree: false`，不传 `branch`；只核对分支和工作区，不切分支、不拉齐基线。

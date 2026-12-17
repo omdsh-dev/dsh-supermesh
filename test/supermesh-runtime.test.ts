@@ -93,6 +93,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['channelContext', 'chat mail stays lean while thread and trigger metadata expose context on demand'],
     ['chatEnvironment', 'chat environment injects a scoped snapshot, emits revisioned diffs and resyncs after target_gone'],
     ['shortReferences', 'group triage, dispatch, follow-up and reply round-trip typed references without crossing authority boundaries'],
+    ['threadContext', 'context-only links appear in mailbox, trigger and ticket reads without routing, waking or granting private access'],
     ['resumeMail', 'internal mail resumes cold role sessions without replacing their bindings'],
     ['invalidMail', 'disabled projects are skipped and an invalid mail does not prevent valid delivery'],
     ['channelIsolation', 'a permanently failed channel delivery does not block internal mail for the same recipient'],

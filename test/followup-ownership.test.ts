@@ -93,7 +93,7 @@ beforeEach(async () => {
 afterEach(async () => {
   if (threadIds.length) {
     await db.deleteFrom('inbox').where('threadId', 'in', threadIds).execute()
-    await db.deleteFrom('trigger').where('threadId', 'in', threadIds).execute()
+    await db.deleteFrom('trigger').where('id', 'in', db.selectFrom('trigger_thread').select('triggerId').where('threadId', 'in', threadIds)).execute()
   }
   if (ticketIds.length) {
     await db.deleteFrom('inbox').where('ticketId', 'in', ticketIds).execute()
@@ -390,9 +390,10 @@ describe('同话题多票的跟进所有权、读入、交回与释放', () => {
 describe('迁移回填与旧数据归位', () => {
   it('回填来源/跟进关系、迁移旧路由 JSON 并在同一迁移里保留 setting 表', async () => {
     const native = new DatabaseSync(':memory:')
-    const keys = Object.keys(migrations)
-    const latest = keys.at(-1)!
-    for (const key of keys.slice(0, -1))
+    const keys = Object.keys(migrations).sort()
+    const followup = '20261217090000_followup_ownership_release'
+    const triggerThread = '20261217100000_trigger_thread_links'
+    for (const key of keys.filter(name => name < followup))
       native.exec(migrations[key]!)
     native.exec(`
       INSERT INTO "channel" ("id","name","enabled","createdAt") VALUES ('github','GitHub',1,'2026-01-01T00:00:00.000Z');
@@ -415,7 +416,7 @@ describe('迁移回填与旧数据归位', () => {
       INSERT INTO "source_state" ("channelId","name","value","updatedAt") VALUES
         ('github','routing:tr1','{"fanout":["T-001","T-002"],"handbacks":[{"ticketId":"T-001","reason":"not mine","at":"2026-01-01T00:00:00.000Z"}],"requeued":false,"at":"2026-01-01T00:00:00.000Z"}','2026-01-01T00:00:00.000Z');
     `)
-    native.exec(migrations[latest]!)
+    native.exec(migrations[followup]!)
     const relations = native.prepare('SELECT "ticketId","threadId","relation" FROM "ticket_thread" ORDER BY "ticketId","threadId"').all()
     expect(relations).toEqual([
       { ticketId: 'T-001', threadId: 'github:o/r:1', relation: 'source' },
@@ -433,6 +434,12 @@ describe('迁移回填与旧数据归位', () => {
     ])
     expect(native.prepare('SELECT "triggerId","ticketId","reason" FROM "trigger_handback"').all()).toEqual([{ triggerId: 'tr1', ticketId: 'T-001', reason: 'not mine' }])
     expect(native.prepare('SELECT count(*) AS count FROM "source_state" WHERE "name" LIKE \'routing:%\'').get()).toEqual({ count: 0 })
+    expect(native.prepare('SELECT count(*) AS count FROM "setting"').get()).toEqual({ count: 0 })
+    native.exec(migrations[triggerThread]!)
+    expect(native.prepare('SELECT "triggerId","threadId","relation" FROM "trigger_thread" ORDER BY "triggerId"').all()).toEqual([
+      { triggerId: 'tr1', threadId: 'github:o/r:2', relation: 'primary' },
+      { triggerId: 'tr2', threadId: 'github:o/r:1', relation: 'primary' },
+    ])
     expect(native.prepare('SELECT count(*) AS count FROM "setting"').get()).toEqual({ count: 0 })
     native.close()
   })

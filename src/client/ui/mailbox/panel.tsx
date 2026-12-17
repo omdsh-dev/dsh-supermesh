@@ -9,7 +9,8 @@ import { FollowupStateBadge, FollowupSummary } from '@/client/components/followu
 import { keys } from '@/client/config/query-keys'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useTranslation } from '@/client/hooks/use-translation'
-import { formatDeliveryError, isDeliveryFailed, isDeliveryRetrying } from '@/utils/display'
+import { formatTriggerThreadLabel, sourceHref, THREAD_KINDS } from '@/client/pages/trigger/model'
+import { formatDeliveryError, isDeliveryFailed, isDeliveryRetrying, sanitizeChatTitle } from '@/utils/display'
 import { createRefreshScheduler } from './refresh-scheduler'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
@@ -121,6 +122,29 @@ export function Panel({ sessionId }: Pick<PropsRuntime<'conversation.input.dock'
                     </div>
                   )}
                   {message.followup && <div className="pl-6"><FollowupSummary followup={message.followup} /></div>}
+                  {message.contexts?.length
+                    ? (
+                        <details className="group ml-6 min-w-0 text-xs">
+                          <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[11px] text-(--dsw-alias-label-tertiary) [&::-webkit-details-marker]:hidden">
+                            <span>{t('mailboxContexts', { count: message.contexts.length })}</span>
+                          </summary>
+                          <ul className="m-0 mt-1 flex list-none flex-col gap-1 p-0">
+                            {message.contexts.map((context) => {
+                              const label = formatTriggerThreadLabel({ id: context.thread.id, kind: context.thread.kind, ref: context.thread.refId, url: context.thread.url ?? undefined }, context.thread.channelId, t)
+                              const href = sourceHref(context.thread.channelId, context.thread.url ?? undefined)
+                              const title = sanitizeChatTitle(context.thread.title, label.text)
+                              return (
+                                <li key={context.thread.id} className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-5">
+                                  <span className="shrink-0 text-(--dsw-alias-label-tertiary)">{t(THREAD_KINDS[context.thread.kind])}</span>
+                                  <span className="min-w-0 truncate" title={context.thread.title || label.title}>{title}</span>
+                                  {href && <a href={href} target="_blank" rel="noopener noreferrer" className="shrink-0 text-(--dsw-alias-state-business-primary) underline-offset-4 hover:underline focus-visible:underline">↗</a>}
+                                </li>
+                              )
+                            })}
+                          </ul>
+                        </details>
+                      )
+                    : null}
                 </li>
               )
             })}

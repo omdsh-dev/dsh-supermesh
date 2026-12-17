@@ -12,6 +12,7 @@ import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { Arrivals } from '@/client/pages/ticket/detail/components/arrivals'
 import { Authorization } from '@/client/pages/ticket/detail/components/authorization'
+import { Contexts } from '@/client/pages/ticket/detail/components/contexts'
 import { Followups } from '@/client/pages/ticket/detail/components/followups'
 import { Issues } from '@/client/pages/ticket/detail/components/issues'
 import { Metric } from '@/client/pages/ticket/detail/components/metric'
@@ -165,6 +166,7 @@ export function TicketDetail(): ReactNode {
             <div className="flex min-w-0 flex-col gap-4">
               <Authorization key={task.id} ticketId={task.id} authorizations={detail.authorizations} closed={closed} />
               <Issues issues={detail.topics.filter(topic => topic.kind === 'issue')} />
+              <Contexts contexts={detail.contexts} />
               <Section title={t('ticketDependencies')}><Relations links={detail.dependencies.filter(link => link.kind === 'depends')} ticketId={task.id} empty={t('ticketDependenciesEmpty')} clear /></Section>
               <Section title={t('ticketRelatedTasks')}><Relations links={detail.dependencies.filter(link => link.kind === 'relates')} ticketId={task.id} empty={t('ticketRelatedTasksEmpty')} /></Section>
             </div>

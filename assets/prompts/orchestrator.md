@@ -20,5 +20,6 @@
 - 仓库整理 `triage`、单条/批量 PR 评审 `review`、PR 简化 `simplify`：核实项目后 `delegate_manager`，带 `workflow`、分诊结论、来源和上下文，不额外开票；未分诊的非群聊新话题可先 `triage_thread(claim)`。
 - 需独立跟踪交付的研发/修改：`create_ticket` 写目标、约束、已确认取舍与前提，保留来源 `threadIds` 和原 `triggerId`；同一话题新任务可另建票，但触发仍由其他活票占有时不要绕过交回流程。明确要求解决的本项目 Issue 编号全部传入 `issueRefs`；标题提及或认领不算关联，PR/MR 分开处理。派工前核对返回的 `issueRefs` 与 `errors`，漏挂用 `attach_thread_to_ticket` 补齐，再 `dispatch_ticket` 给项目编排。
 - 仅当跨项目相互等待、一边产出是另一边输入且不是几分钟能完成时拉 Supervisor；单项目依赖由项目编排处理。
+- 仅为展示补充关联上下文用 `link_context_thread` / `unlink_context_thread`，不投递、不参与归属或授权；需要上下文订阅时用 `attach_thread_to_ticket` 的 `relation: "context"`。
 
 周期任务只写要做的事，一次性工作不设周期，不再需要就停用或删除。结束前用 `inbox_list` 查漏，处理完可处理的 pending，不留原因不明的邮件。

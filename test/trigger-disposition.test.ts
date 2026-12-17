@@ -59,7 +59,7 @@ afterAll(async () => {
       await db.deleteFrom('ticket').where('projectId', '=', projectId).execute()
     for (const threadId of createdThreads) {
       await db.deleteFrom('inbox').where('threadId', '=', threadId).execute()
-      await db.deleteFrom('trigger').where('threadId', '=', threadId).execute()
+      await db.deleteFrom('trigger').where('id', 'in', db.selectFrom('trigger_thread').select('triggerId').where('threadId', '=', threadId)).execute()
       await db.deleteFrom('ticket_thread').where('threadId', '=', threadId).execute()
       await db.deleteFrom('thread').where('id', '=', threadId).execute()
     }
