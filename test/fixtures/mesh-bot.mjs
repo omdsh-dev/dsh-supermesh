@@ -405,7 +405,9 @@ try {
       assert.equal(failedDelivery.ok, false, JSON.stringify(failedDelivery))
       assert.notEqual((await db.inbox.findById(failedNotice.id))?.status, 'done')
       const threads = new Set([dm.threadId])
-      for (const [text, reply] of [['report current progress', 'Ready for review'], ['identify blockers', 'No blockers']]) {
+      const longRequest = `请完整核对这段超过八十个字符的 Bot 委托正文并返回结论：${'第1部分、第2部分、第3部分、第4部分、第5部分、第6部分、第7部分。'.repeat(2)}`
+      assert.ok(longRequest.length > 80)
+      for (const [text, reply] of [[longRequest, 'Ready for review'], ['identify blockers', 'No blockers']]) {
         const workId = randomUUID()
         const from = other.id
         const senderAddress = rt.returnAddress({ sessionId: rt.chatOf(from), botId: from })
@@ -413,12 +415,15 @@ try {
         rt.openCall({ workId, callerBotId: from, calleeBotId: id, returnAddr: senderAddress, title: text, sessionId: sid, initialMessage: { dedupKey: `call:${workId}:request`, senderAddress, senderBotId: from, bodyPreview: text, payload } })
         await rt.kickScheduler({ botId: id, workId, throwOnError: true })
         const delegated = await receive(text)
+        assert.equal(delegated.message, text)
+        assert.ok(!delegated.message.startsWith('[Work'))
+        assert.ok(delegated.message.length > 80)
         assert.ok(!threads.has(delegated.threadId))
         threads.add(delegated.threadId)
         await publish(delegated, reply)
-        await agent.whenIdle()
         const closed = await until(() => rt.closedWorkOf(workId))
         assert.equal(closed.work.resultSummary, reply)
+        await agent.whenIdle()
         const late = await db.inbox.enqueue({ type: 'user', origin: 'orchestrator', kind: 'notice', message: 'late reply', threadId: delegated.threadId, triggerId: delegated.triggerId })
         assert.equal((await instance.publish(late.id)).ok, false)
         assert.ok(!(await rt.chatPage(id)).items.some(item => item.text === 'late reply'))

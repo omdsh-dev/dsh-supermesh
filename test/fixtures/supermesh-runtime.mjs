@@ -2385,6 +2385,15 @@ const cases = {
     await db.trigger.ingest({ id: triggerId, channelId: 'github', threadId, kind: 'comment', actorName: 'hairyf', human: 1, mentioned: 1, text: '改一下设置页', url: 'https://github.com/example/reply-purpose/issues/1#issuecomment-1', at: now, ref: null })
     const botTriggerId = `${threadId}:comment:bot`
     await db.trigger.ingest({ id: botTriggerId, channelId: 'github', threadId, kind: 'comment', actorName: 'hairyfbot', human: 0, mentioned: 1, text: '自动通知', url: 'https://github.com/example/reply-purpose/issues/1#issuecomment-bot', at: now, ref: null })
+    await db.insertInto('channel').values({ id: 'ds-bot', name: 'DS Bot', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    const workThreadId = 'ds-bot:c2c:work:mesh:w1'
+    await db.thread.record({ id: workThreadId, channelId: 'ds-bot', refId: 'c2c:work:mesh:w1', kind: 'chat', title: 'Bot 委托', url: `thread/${workThreadId}`, createdAt: now, updatedAt: now, projectId: p.id, triage: 'claimed', triagedAt: now })
+    const workTriggerId = `${workThreadId}:msg:work`
+    const longWorkText = `请完整核对这段超过八十个字符的 Bot 委托正文并给出最终结论：${'甲乙丙丁戊己庚辛壬癸'.repeat(8)}`
+    await db.trigger.ingest({ id: workTriggerId, channelId: 'ds-bot', threadId: workThreadId, kind: 'comment', actorName: 'DS Bot · Chief', human: 0, mentioned: 1, text: longWorkText, url: `thread/${workThreadId}`, at: now, ref: null })
+    await db.sourceState.set('ds-bot', `trigger_meta:${workTriggerId}`, JSON.stringify({ chatId: 'work:mesh:w1', scope: 'direct', messageId: `${workThreadId}:work`, senderId: 'ds-bot:mesh:bot:chief' }), now)
+    const unaddressedWorkTriggerId = `${workThreadId}:msg:unaddressed`
+    await db.trigger.ingest({ id: unaddressedWorkTriggerId, channelId: 'ds-bot', threadId: workThreadId, kind: 'comment', actorName: 'DS Bot · Chief', human: 0, mentioned: 0, text: '未点名委托', url: `thread/${workThreadId}`, at: now, ref: null })
 
     const ticket = await db.ticket.createWithThreads(p.id, '设置页保存按钮', [threadId])
     const orchestrator = await session.activate(await session.create('orchestrator', {}))
@@ -2405,6 +2414,8 @@ const cases = {
       const observed = await call(agent, 'read_channel', { resource: `thread/${threadId}`, view: 'meta' })
       assert.equal(observed.failed, false, `read_channel must mark the thread as observed: ${observed.text}`)
     }
+    const observedWork = await call(orchestrator, 'read_channel', { resource: `thread/${workThreadId}`, view: 'meta' })
+    assert.equal(observedWork.failed, false, `read_channel must mark the work thread: ${observedWork.text}`)
     const parseReply = (text) => {
       const match = /^(queued|done|stalled|asked) (i:[a-f0-9]+) · purpose=([a-z]+) · role=([a-z]+)(?: · error=(\S+))?$/.exec(text)
       assert.ok(match, `unexpected send_channel receipt: ${text}`)
@@ -2467,7 +2478,29 @@ const cases = {
     assert.equal((await db.inbox.listScoped({ type: 'manager', projectId: p.id })).some(row => row.id === ackRow.id), true, 'a stalled reply must stay visible in the mailbox')
 
     const botAnswer = await call(orchestrator, 'send_channel', { purpose: 'answer', triggerId: botTriggerId, text: '回复机器人' })
-    assert.equal(botAnswer.failed, true, 'answer must reference an existing human question')
+    assert.equal(botAnswer.failed, false, 'answer must not be restricted by the sender being a bot')
+    assert.equal(parseReply(botAnswer.text).purpose, 'answer')
+    const workAnswer = await call(orchestrator, 'send_channel', { purpose: 'answer', triggerId: workTriggerId, text: '委托回复' })
+    assert.equal(workAnswer.failed, false, workAnswer.text)
+    assert.equal(parseReply(workAnswer.text).purpose, 'answer')
+    const workResult = await call(orchestrator, 'send_channel', { purpose: 'result', triggerId: workTriggerId, text: '委托最终结果' })
+    assert.equal(workResult.failed, false, 'direct Bot delegation allows result without a ticket')
+    assert.equal(parseReply(workResult.text).purpose, 'result')
+    const workResultRow = await db.inbox.findById((await references.load()).resolve('i', parseReply(workResult.text).id))
+    assert.equal(workResultRow?.triggerId, workTriggerId)
+    assert.equal(workResultRow?.threadId, workThreadId)
+    const unaddressedWork = await call(orchestrator, 'send_channel', { purpose: 'answer', triggerId: unaddressedWorkTriggerId, text: '不应发出' })
+    assert.equal(unaddressedWork.failed, true, 'unaddressed triggers must remain rejected')
+    assert.match(unaddressedWork.text, /没有 @ bot/)
+    const humanNoTicketThreadId = 'ds-bot:c2c:dm:mesh'
+    await db.thread.record({ id: humanNoTicketThreadId, channelId: 'ds-bot', refId: 'c2c:dm:mesh', kind: 'chat', title: '私聊', url: `thread/${humanNoTicketThreadId}`, createdAt: now, updatedAt: now, projectId: p.id, triage: 'claimed', triagedAt: now })
+    const humanNoTicketTriggerId = `${humanNoTicketThreadId}:msg:1`
+    await db.trigger.ingest({ id: humanNoTicketTriggerId, channelId: 'ds-bot', threadId: humanNoTicketThreadId, kind: 'comment', actorName: 'DS Bot 用户', human: 1, mentioned: 1, text: '直接私聊', url: `thread/${humanNoTicketThreadId}`, at: now, ref: null })
+    const observedHuman = await call(orchestrator, 'read_channel', { resource: `thread/${humanNoTicketThreadId}`, view: 'meta' })
+    assert.equal(observedHuman.failed, false, observedHuman.text)
+    const humanNoTicketResult = await call(orchestrator, 'send_channel', { purpose: 'result', triggerId: humanNoTicketTriggerId, text: '无工单最终结果' })
+    assert.equal(humanNoTicketResult.failed, true, 'ordinary triggers still require a ready or ended ticket for result')
+    assert.match(humanNoTicketResult.text, /需要关联工单支撑/)
     const humanAnswer = await reply(orchestrator, 'answer', { text: '这是回答' })
     assert.equal(humanAnswer.failed, false, humanAnswer.text)
     assert.equal(humanAnswer.data.status, 'queued')

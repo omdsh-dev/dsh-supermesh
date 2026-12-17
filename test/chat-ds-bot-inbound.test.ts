@@ -1,7 +1,7 @@
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { describe, expect, it } from 'vitest'
 import { formatRoundContext } from '@/channel/chat/round'
-import { dsBotTurn, normalizeDsBotInbound, observeDsBotLine, parseDsBotChatId } from '@/channel/ds-bot/inbound'
+import { dsBotTurn, normalizeDsBotInbound, observeDsBotLine, parseDsBotChatId, workDelegationText } from '@/channel/ds-bot/inbound'
 
 const botId = 'mesh'
 const room = { id: 'alpha', name: '研发', members: [botId, 'other'], mode: 'admin' as const, admin: 'other' }
@@ -27,6 +27,25 @@ function groupTurn(source: Record<string, unknown>) {
 }
 
 describe('dS Bot 人类消息入站', () => {
+  it('保留 Bot 委托的完整正文并去掉 DS Bot 渲染的首行标题，缺失原文才回退 goal', () => {
+    const body = `请完整核对这段超过八十个字符的 Bot 委托正文并给出最终结论：${'甲乙丙丁戊己庚辛壬癸'.repeat(8)}`
+    expect(body.length).toBeGreaterThan(80)
+    const rendered = `[Work #W6 from Chief · reply closes work; call ask_back if blocked]\n${body}`
+    const request = createUserMessage({
+      content: [{ type: 'text', text: rendered }],
+      source: { kind: 'bot', role: 'request', form: 'relay', senderName: 'Chief', exchangeId: 'w6' },
+    })
+    const turn = dsBotTurn([request], new Set([request.id]))
+    expect(turn.inputs).toHaveLength(1)
+    expect(turn.inputs[0]?.text).toBe(rendered)
+    expect(workDelegationText(turn.inputs[0]?.text, '被截断的 goal')).toBe(body)
+    expect(workDelegationText(rendered, '被截断的 goal')).not.toHaveLength(80)
+    expect(workDelegationText(rendered, '被截断的 goal')).toContain('最终结论')
+    expect(workDelegationText('[Work #W6 from Chief · reply closes work; call ask_back if blocked]', '回退的 goal')).toBe('回退的 goal')
+    expect(workDelegationText(undefined, '回退的 goal')).toBe('回退的 goal')
+    expect(workDelegationText('没有标题的正文', '回退的 goal')).toBe('没有标题的正文')
+  })
+
   it('只读最后一条助手消息之后的私聊，正文不能指定群或更换身份', () => {
     const previous = createUserMessage({ content: [{ type: 'text', text: '已处理' }], source: { kind: 'user', rpcId: 'previous' } })
     const reply = createAssistantMessage({ content: [{ type: 'text', text: '完成' }], source: { provider: 'deepseek', model: 'deepseek-chat' } })

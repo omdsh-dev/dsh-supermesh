@@ -9,7 +9,7 @@ import { isAgentLoopRequest, LlmAdapter, LlmError, ToolCallId } from '@deepseek-
 import { ChannelError } from '@/channel/_shared/error'
 import { now } from '@/channel/_shared/primitives'
 import { groupHistory, groupHistoryLines, selectHistory } from './history'
-import { dsBotTurn, normalizeDsBotInbound, observeDsBotLine, parseDsBotChatId } from './inbound'
+import { dsBotTurn, normalizeDsBotInbound, observeDsBotLine, parseDsBotChatId, workDelegationText } from './inbound'
 import { registerDirectNotices, sendDirectNotice } from './notice'
 import { meshProfile, meshProfilePatch } from './profile'
 import { questionCall, questionReceipt, questionStream } from './questions'
@@ -176,7 +176,7 @@ function status(botId: string): ChatDriverStatus {
     : { status: 'error', botId, lastError: '专属机器人不可用，请检查 DS Bot 设置。' }
 }
 
-function delegatedMessage(rt: DsBotHost['rt'], botId: string, sessionId: string, source: Record<string, unknown>): ChatInboundMessage | undefined {
+function delegatedMessage(rt: DsBotHost['rt'], botId: string, sessionId: string, source: Record<string, unknown>, rawText: string): ChatInboundMessage | undefined {
   const id = source.coordWorkId
   if (source.kind !== 'bot' || source.role !== 'request' || source.form !== 'relay' || typeof id !== 'string'
     || !id || /[:\s]/u.test(id) || source.work !== id || source.exchangeId !== id || source.roomId || source.imOrigin || source.principal || source.silent) {
@@ -185,10 +185,13 @@ function delegatedMessage(rt: DsBotHost['rt'], botId: string, sessionId: string,
   const work = rt.resolveWork(id)?.work
   if (!work || work.id !== id || work.to !== botId || work.toSession !== sessionId || work.kind !== 'task' || work.originKind !== 'bot'
     || work.status !== 'running' || work.visibility !== 'direct' || work.privacyScoped || work.room || work.imOrigin || work.apiRunId
-    || !work.activeDeliveryKey || work.activeDeliveryKey !== source.coordDeliveryKey || !work.goal?.trim()
+    || !work.activeDeliveryKey || work.activeDeliveryKey !== source.coordDeliveryKey
     || !work.from || work.from === botId || work.from !== source.senderSessionId) {
     return
   }
+  const text = workDelegationText(rawText, work.goal)
+  if (!text)
+    return
   const sender = rt.botOf(work.from)
   if (!sender || sender.private || linkedToIm(rt, 'botId', sender.id))
     return
@@ -199,7 +202,7 @@ function delegatedMessage(rt: DsBotHost['rt'], botId: string, sessionId: string,
     messageId: chatId,
     senderId: `ds-bot:${botId}:bot:${sender.id}`,
     senderName: `DS Bot · ${sender.name}`,
-    text: work.goal.trim(),
+    text,
     mentionedBot: false,
     createdAt: now(),
   }
@@ -617,7 +620,7 @@ class MeshAdapter extends LlmAdapter {
       return yield* replyStream([])
     link.claimed.delete(sessionId)
     const turn = dsBotTurn(options.messages, claimed)
-    const delegated = !room && turn.inputs.length === 1 ? delegatedMessage(rt, botId, sessionId, turn.inputs[0].source) : undefined
+    const delegated = !room && turn.inputs.length === 1 ? delegatedMessage(rt, botId, sessionId, turn.inputs[0].source, turn.inputs[0].text) : undefined
     const request = room && turn.inputs.length === 1 ? roomRequest(rt, room, botId, sessionId, turn.inputs[0].source) : undefined
     const inbound = request
       ? [request.message]

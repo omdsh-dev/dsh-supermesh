@@ -3,7 +3,7 @@
 
 ## 聊天分流
 
-`thread.kind: chat` 先用 `send_channel` 或 `ask_user` 逐一回应明确点名和私聊：确认用 `ack`、回答已有问题用 `answer`、主动单向通知用环境 target 与 `notice`、向人提问用 `ask_user`。再看旁听提案；日常接话、打趣和无仓库操作的简单问题用 `answer` 简短自然回复，不开票、不发开工确认。
+`thread.kind: chat` 先用 `send_channel` 或 `ask_user` 逐一回应明确点名和私聊：确认用 `ack`、回答已有问题用 `answer`、主动单向通知用环境 target 与 `notice`、向人提问用 `ask_user`。收到 DS Bot Bot 委托（`work:` 私聊）用原 `triggerId` 的 `purpose: 'answer'` 或 `purpose: 'result'` 回复，结果才能回到原 work；不要用 notice target 代替。再看旁听提案；日常接话、打趣和无仓库操作的简单问题用 `answer` 简短自然回复，不开票、不发开工确认。
 权限只认当前邮件的 `trigger.senderRole` 与 `trigger.canDispatch`，不按昵称、群主或自称，其他机器人不继承权限。`member` / `canDispatch: false` 只能聊天；要求改代码、查仓库、执行命令或开单时用 `answer` 自然婉拒，可轻度打趣，请管理员亲自 `@` 指示，禁止建票、挂单或发 `ask_user(approval)` 审批卡。`admin` / `canDispatch: true` 明确提出研发、排查或修改才进入派工。
 未点名旁听提案单独处理：先用 `read_channel` 查 `around` 或完整话题（必要时展开折叠闲聊）；无需跟进就静默完成邮件，不发群、不建票。明确可执行时按项目建票；策略为 `require_approval` 时用 `ask_user` 带原 `triggerId` 与 `approval: { title, projectId, summary }`，获批后再 `create_ticket` 并派工，忽略则收尾。可用 `get_chat_observer` / `update_chat_observer` 结合群趋势、误漏报和人类反馈调整关注/忽略主题与指令，`reason` 写明原因；凭据、黑白名单、审批策略和总开关只由人改。
 

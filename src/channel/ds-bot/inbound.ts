@@ -57,10 +57,30 @@ export function dsBotTurn(messages: GenerateOptions['messages'], claimed: Readon
       inputs.push({ source, id: message.id, text })
     }
     else if (source.kind === 'bot' && (source.role === 'room' || source.role === 'request')) {
-      inputs.push({ source, id: message.id, text: '' })
+      const text = source.role === 'request'
+        ? message.content.filter(block => block.type === 'text').map(block => block.text).join('\n').trim()
+        : ''
+      inputs.push({ source, id: message.id, text })
     }
   }
   return { inputs: inputs.reverse() }
+}
+
+export function workDelegationText(rawText: string | undefined, goal: string | undefined): string | undefined {
+  const rendered = rawText?.replace(/\r\n/g, '\n').trim()
+  if (rendered) {
+    const lineEnd = rendered.indexOf('\n')
+    const header = lineEnd > 0 && /^\[Work[^\]]*\]$/.test(rendered.slice(0, lineEnd))
+    if (header) {
+      const body = rendered.slice(lineEnd + 1).trim()
+      if (body)
+        return body
+    }
+    else if (!/^\[Work[^\]]*\]$/.test(rendered)) {
+      return rendered
+    }
+  }
+  return goal?.trim() || undefined
 }
 
 function localOrigin(value: Record<string, unknown>) {

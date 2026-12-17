@@ -523,6 +523,14 @@ async function assertResultReady(triggerId: string, threadId: string, identity: 
   throw new Error(`result 只能在工单就绪或结束后发送：当前工单未就绪（${summary}）`)
 }
 
+function isDirectBotDelegation(thread: Pick<ThreadRow, 'channelId' | 'kind' | 'refId'>): boolean {
+  if (thread.channelId !== 'ds-bot' || thread.kind !== 'chat')
+    return false
+  const refId = thread.refId.startsWith('c2c:') ? thread.refId.slice(4) : thread.refId
+  const address = parseDsBotChatId(refId)
+  return address?.scope === 'direct' && Boolean(address.workId)
+}
+
 async function noticeReply(args: ReplyArgs, identity: ChatEnvironmentIdentity, exec: { agent?: Agent }, refs: ShortIds): Promise<string> {
   const targetHandle = args.target?.trim()
   if (!targetHandle)
@@ -575,13 +583,13 @@ async function noticeReply(args: ReplyArgs, identity: ChatEnvironmentIdentity, e
 
 export const send_channel = defineTool({
   name: 'send_channel',
-  description: '统一对外发送入口：ack 确认收到，answer 回答已有问题，result 交付最终结果，notice 按 target 句柄单向通知；ack/answer/result 用 triggerId，notice 不建立 ask。queued 不等于已送达；向人提问、选项、建单审批和面板提问用 ask_user。',
+  description: '统一对外发送入口：ack 确认收到，answer 回答已有问题或回复 Bot 委托，result 交付最终结果或回复 Bot 委托，notice 按 target 句柄单向通知；ack/answer/result 用 triggerId，notice 不建立 ask。queued 不等于已送达；向人提问、选项、建单审批和面板提问用 ask_user。',
   parameters: {
     purpose: {
       type: 'string',
       enum: ['ack', 'answer', 'result', 'notice'],
       required: true,
-      description: 'ack 确认收到一条触发，不占 result 位；answer 回答已有的人类问题；result 交付已就绪或已结束工单的最终结果；notice 用 target 单向通知，不建立 ask。',
+      description: 'ack 确认收到一条触发，不占 result 位；answer 回答已有问题（含 DS Bot Bot 委托）；result 交付已就绪或已结束工单的最终结果（DS Bot Bot 直接委托可直接最终回复）；notice 用 target 单向通知，不建立 ask。',
     },
     triggerId: {
       type: 'string',
@@ -637,9 +645,7 @@ export const send_channel = defineTool({
         throw new Error('触发不属于当前项目')
     }
 
-    if (purpose === 'answer' && !trigger.human)
-      throw new Error('answer 只能回答已有的人类问题，必须对应原问题或原触发')
-    if (purpose === 'result')
+    if (purpose === 'result' && !isDirectBotDelegation(thread))
       await assertResultReady(trigger.id, thread.id, identity)
 
     const subscribed = await isThreadSubscribedForTrigger(thread.id, trigger.at)

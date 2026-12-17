@@ -8,10 +8,10 @@ declare module '@deepseek-ai/dsh-llm' {
     bot: {
       kind: 'bot'
       form: 'relay'
-      role: 'post'
-      senderName: string
-      senderSessionId: string
-      exchangeId: string
+      role: 'post' | 'request' | 'room'
+      senderName?: string
+      senderSessionId?: string
+      exchangeId?: string
     }
   }
 }
