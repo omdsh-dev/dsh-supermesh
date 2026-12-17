@@ -1969,7 +1969,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
           return { ok: false, reason: 'retry_pending' }
 
         for (const previous of await db.inbox.listOutgoing()) {
-          // 只有真正在途的行才挡路：永久失败的行已通知过编排，再让它挡着会把这个会话的回复永久堵死。
+          // 永久失败的行若继续挡路，会把同会话后续回复永久堵死。
           if (previous.id === row.id || previous.seq >= row.seq || previous.ticketId !== row.ticketId || previous.status !== 'pending' || (previous.deliveryState !== 'sending' && previous.deliveryError !== 'publishing'))
             continue
           const priorThread = previous.threadId ?? (previous.triggerId ? (await db.trigger.findById(previous.triggerId))?.threadId : undefined)

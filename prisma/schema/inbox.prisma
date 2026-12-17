@@ -36,7 +36,6 @@ model Inbox {
 
   origin InboxOrigin
   status InboxStatus @default(pending)
-  /// 对外或对内的投递状态，与消息处理生命周期各自独立。
   deliveryState InboxDeliveryState @default(none)
   kind   InboxKind
 
@@ -51,7 +50,6 @@ model Inbox {
   /// 被标记为已处理的时间
   doneAt String?
 
-  /// 因停票、取消或人工关闭而结束处理的时间与原因
   closedAt String?
   closedReason String?
 
@@ -63,11 +61,8 @@ model Inbox {
   /// 最近一次投递失败的原因；成功后清空
   deliveryError String?
 
-  /// 下次重试的时刻。退避 2s → 4s → … → 60s 封顶；
-  /// 连续失败达到上限后置空并进入永久失败
   nextRetryAt String?
 
-  /// 投递成功的时刻
   deliveredAt String?
 
   /// 会话把它取进上下文的时刻。
@@ -156,29 +151,18 @@ enum InboxOrigin {
   system
 }
 
-/// 消息的状态。
 enum InboxStatus {
-  /// 尚未处理完成（包含未读、已读未处理、等待回答）。**只有它进「你有 N 条未处理」那个计数**
   pending
-  /// 已处理（被 inbox_kill 掉，或问题已回答）
   done
-  /// 因停票、取消或人工关闭而结束处理
   cancelled
 }
 
-/// 消息的投递状态。与 InboxStatus 各自独立：业务收尾不会写入投递失败。
 enum InboxDeliveryState {
-  /// 不需要投递或历史已完成记录
   none
-  /// 等待发送或唤醒
   queued
-  /// 正在发送（结果尚未确认）
   sending
-  /// 已送达
   sent
-  /// 投递失败；nextRetryAt 为空表示永久失败，有值表示等待重试
   failed
-  /// 因业务收尾不再投递
   cancelled
 }
 

@@ -14,7 +14,7 @@ async function mailRefs(sessionId: string) {
 
 export const inbox_list = defineTool({
   name: 'inbox_list',
-  description: '读取当前角色未处理邮件和原渠道任务，包含待处理、已读未处理和投递失败。读取标为已读但不会完成。',
+  description: '读取当前角色未处理邮件和原渠道任务。读取只标已读，不会完成邮件。',
   parameters: { detail: { type: 'boolean', description: 'true 返回邮件详情；默认返回摘要。' } },
   output: { schema: { type: 'string', description: '当前角色未处理邮件。' }, render: (_args, value) => [{ type: 'text', text: value }] },
   execute: async (args, exec) => {

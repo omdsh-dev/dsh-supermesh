@@ -344,7 +344,7 @@ export const inbox = defineService({
         const attempts = message.deliveryAttempts + 1
         const delays = Math.min(2 ** Math.min(attempts, 20), settings.deliveryRetryCeilingSeconds) * 1000
         await db.inbox.recordDeliveryFailure(message.id, reason, new Date(Date.now() + delays).toISOString())
-        // 已答的 ask 不再转永久投递失败：投递失败到上限就把答案改投项目编排，行本身收尾。
+        // 答案耗尽重试也要送到编排，不能只留在投递失败的行上。
         if (attempts >= settings.deliveryMaxAttempts)
           await db.inbox.relayAnswer(message.id, `答案投递失败（${reason}）`, new Date().toISOString())
       }

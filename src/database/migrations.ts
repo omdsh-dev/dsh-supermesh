@@ -357,10 +357,6 @@ export const migrations: Record<string, string> = {
   `,
 
   '20261217032313_inbox_delivery_state': `
-    -- 邮箱处理生命周期与投递状态分离。
-    -- 保留原 inbox 行与索引，只新增字段并回填状态：
-    --   status 只表达处理生命周期（pending|done|cancelled）；
-    --   deliveryState 只表达投递状态（none|queued|sending|sent|failed|cancelled）。
     PRAGMA defer_foreign_keys=ON;
     PRAGMA foreign_keys=OFF;
     CREATE TABLE "new_inbox" (
@@ -403,15 +399,11 @@ export const migrations: Record<string, string> = {
     );
     INSERT INTO "new_inbox" ("answer", "answerRelayedAt", "answeredAt", "answeredBy", "createdAt", "deliveryAttempts", "deliveryError", "doneAt", "escalations", "id", "kind", "lastEscalatedAt", "message", "nextRetryAt", "origin", "projectId", "readAt", "seq", "status", "supervisorId", "threadId", "ticketId", "title", "triggerId", "type", "workerId") SELECT "answer", "answerRelayedAt", "answeredAt", "answeredBy", "createdAt", "deliveryAttempts", "deliveryError", "doneAt", "escalations", "id", "kind", "lastEscalatedAt", "message", "nextRetryAt", "origin", "projectId", "readAt", "seq", "status", "supervisorId", "threadId", "ticketId", "title", "triggerId", "type", "workerId" FROM "inbox";
 
-    -- 旧的 stalled 是投递失败，不应继续作为处理状态：
-    -- 已回答或已带完成时间的行保留为 done，其余回到 pending 并携带 deliveryState=failed。
-    -- 历史停票误标（doneAt 非空）由此在读取受阻投递时自然隐藏，不清理真实数据库。
     UPDATE "new_inbox" SET
         "status" = CASE WHEN "doneAt" IS NOT NULL OR "answer" IS NOT NULL THEN 'done' ELSE 'pending' END,
         "deliveryState" = 'failed'
     WHERE "status" = 'stalled';
 
-    -- 旧 pending 的投递字段回填到投递状态；保留尝试次数与重试时间。
     UPDATE "new_inbox" SET "deliveryState" = CASE
         WHEN "deliveryError" = 'publishing' THEN 'sending'
         WHEN "deliveryError" IS NOT NULL OR "deliveryAttempts" > 0 THEN 'failed'
