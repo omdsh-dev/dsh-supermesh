@@ -34,7 +34,7 @@ export const triage_thread = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行回执：claimed 话题 id · project，或 ignored 话题 id。' },
+    schema: { type: 'string', description: '单行回执：claimed 话题与项目，或 ignored 话题。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -96,7 +96,7 @@ export const attach_thread_to_ticket = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行 attached 回执与 issueRefs/added/removed/unchanged/errors 明细。' },
+    schema: { type: 'string', description: '单行回执：挂载结果与 Issue 校验明细。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -171,7 +171,7 @@ export const unlink_thread = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行 unlinked 回执与 issueRefs 明细。' },
+    schema: { type: 'string', description: '单行回执：摘除结果与 Issue 校验明细。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -223,7 +223,7 @@ export const delegate_manager = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行入队回执：queued workflow → manager · project · 邮件 id。' },
+    schema: { type: 'string', description: '单行入队回执：已交给项目编排收件箱。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {

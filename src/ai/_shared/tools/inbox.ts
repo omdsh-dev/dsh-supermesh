@@ -17,9 +17,9 @@ async function mailRefs(sessionId: string) {
 
 export const inbox_list = defineTool({
   name: 'inbox_list',
-  description: '读取当前角色未处理邮件摘要，包含 pending 和 stalled。detail=true 返回完整 JSON；读取标为已读但不会完成。',
+  description: '读取当前角色未处理邮件，默认返回摘要；detail=true 返回完整 JSON。读取标为已读但不会完成。',
   parameters: { detail: { type: 'boolean', description: 'true 返回邮件详情；默认返回摘要。' } },
-  output: { schema: { type: 'string', description: 'TOON 摘要行，或 detail=true 的完整邮件 JSON。' }, render: (_args, value) => [{ type: 'text', text: value }] },
+  output: { schema: { type: 'string', description: '未处理邮件摘要或完整 JSON。' }, render: (_args, value) => [{ type: 'text', text: value }] },
   execute: async (args, exec) => {
     const id = exec.agent?.session.id ?? ''
     const refs = await mailRefs(id)
@@ -36,7 +36,7 @@ export const inbox_list = defineTool({
 
 export const read_mailbox = defineTool({
   name: 'read_mailbox',
-  description: '读取当前角色未处理邮件和投递失败的回复。默认 concise：按项目/话题分组，TOON 摘要行保留短 ID、发送者、human、senderRole、strength、canDispatch、ticketId、status 与待办；传 ids 返回所选邮件完整正文；detailed 返回完整 JSON。原文足够时可直接接话；需要渠道资料、群项目或历史消息时用 read_channel。strength=inferred 只是候选，strength=self 是你自己开的 issue。读取标为已读，处理完用 inbox_kill，ask 按当前角色协议作答。',
+  description: '读取当前角色未处理邮件和投递失败的回复。默认按项目/话题分组返回精简摘要，传 ids 返回所选邮件完整正文，response_format=detailed 返回完整 JSON。原文足够时可直接接话；需要渠道资料、群项目或历史消息时用 read_channel。strength=inferred 只是候选，strength=self 是你自己开的 issue。读取标为已读，处理完用 inbox_kill，ask 按当前角色协议作答。',
   parameters: {
     ids: {
       type: 'array',
@@ -45,7 +45,7 @@ export const read_mailbox = defineTool({
     },
     response_format: responseFormat,
   },
-  output: { schema: { type: 'string', description: '分组摘要/所选邮件正文，或 detailed 完整 JSON。' }, render: (_args, value) => [{ type: 'text', text: value }] },
+  output: { schema: { type: 'string', description: '邮件摘要、所选邮件正文或完整 JSON。' }, render: (_args, value) => [{ type: 'text', text: value }] },
   execute: async (args, exec) => {
     const id = exec.agent?.session.id ?? ''
     const refs = await mailRefs(id)
@@ -70,9 +70,9 @@ export const read_mailbox = defineTool({
 
 export const inbox_kill = defineTool({
   name: 'inbox_kill',
-  description: '将自己的邮件显式标为 done；未回答的 ask 不能跳过。返回 done=完成数。',
+  description: '将自己的邮件显式标为 done；未回答的 ask 不能跳过。',
   parameters: { ids: { type: 'array', items: { type: 'string' }, required: true, description: '已处理邮件的 id。' } },
-  output: { schema: { type: 'string', description: '完成数量。' }, render: (_args, value) => [{ type: 'text', text: value }] },
+  output: { schema: { type: 'string', description: '单行回执：done=完成数。' }, render: (_args, value) => [{ type: 'text', text: value }] },
   execute: async (args, exec) => {
     const id = exec.agent?.session.id ?? ''
     const refs = await mailRefs(id)

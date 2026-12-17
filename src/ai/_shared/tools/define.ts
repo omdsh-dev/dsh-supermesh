@@ -9,10 +9,6 @@ export class ToolError extends Error {
   }
 }
 
-export function fail(code: string, reason: string, next: string): never {
-  throw new ToolError(code, reason, next)
-}
-
 const REASONS: [RegExp, string, string][] = [
   [/短 ID|未知短 ID/, 'invalid_reference', '使用最近一次工具返回的原始短 ID；有歧义、过期或不可见时重新读取来源。'],
   [/仅.*可调用|仅.*可派|仅.*可通知|仅.*可以|无权|不属于当前|没有 Supermesh 身份|没有收件箱|不能读取非本任务|不能将群聊|没有.*权限|只能交回|只能属于/, 'forbidden', '确认当前角色与对象归属，由有权限的角色处理；不要换身份或绕过权限。'],

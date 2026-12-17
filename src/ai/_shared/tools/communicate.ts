@@ -19,7 +19,7 @@ export const answer = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行回执：answered 邮件 id · done · delivery=queued。' },
+    schema: { type: 'string', description: '单行回执：答案已记录并进入投递队列。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {

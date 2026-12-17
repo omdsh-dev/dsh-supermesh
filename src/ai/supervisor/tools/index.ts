@@ -17,7 +17,7 @@ export const list_ticket = defineTool({
   description: '列自己关联的工单及其进度。每次醒来先看它 —— 不要只信收件箱里那一条转述。',
   parameters: { response_format: responseFormat },
   output: {
-    schema: { type: 'string', description: 'TOON 关联工单（id、projectId、title、status、prState、ciState、paused、attention）；detailed 返回完整 JSON。' },
+    schema: { type: 'string', description: '关联工单列表；detailed 返回完整 JSON。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -67,7 +67,7 @@ export const create_ticket = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行 created/not_created 回执与 issueRefs 明细；校验失败不建票。' },
+    schema: { type: 'string', description: '建票回执与 Issue 校验明细；未建票时保留 issueRefs 与 errors。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -119,7 +119,7 @@ export const link_dependency_ticket = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行回执：linked 票号 -[depends]-> 前置票号。' },
+    schema: { type: 'string', description: '单行回执：依赖方向已记录。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -156,7 +156,7 @@ export const link_ticket = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行回执：linked 票号 ↔ 关联票号 · relates。' },
+    schema: { type: 'string', description: '单行回执：相关性关联已记录。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -204,7 +204,7 @@ export const report = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行回执：recorded · state。' },
+    schema: { type: 'string', description: '单行回执：已记录状态。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -229,7 +229,7 @@ export const ask = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行回执：queued ask 短 id → orchestrator。' },
+    schema: { type: 'string', description: '单行回执：已排队给主编排的 ask 短 id。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {

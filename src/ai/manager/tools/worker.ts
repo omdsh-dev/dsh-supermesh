@@ -27,7 +27,7 @@ export const create_worker = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行回执：created worker=短会话 id · 票号 · status · branch。' },
+    schema: { type: 'string', description: '单行回执：Worker 短 id、票号、状态与分支。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -79,7 +79,7 @@ export const send = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行回执：queued worker=短 id · mode，或回答 ask 的 answered 邮件 id。' },
+    schema: { type: 'string', description: '单行回执：消息已入队，或 ask 答案已入队等待投递。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -134,7 +134,7 @@ export const view = defineTool({
     response_format: responseFormat,
   },
   output: {
-    schema: { type: 'string', description: '会话正文分片与 next_offset；detailed 返回 JSON。' },
+    schema: { type: 'string', description: '会话正文分片与 next_offset；detailed 返回完整 JSON。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -169,7 +169,7 @@ export const cancel = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行回执：accepted worker=短会话 id。' },
+    schema: { type: 'string', description: '单行回执：取消已受理的 Worker 短 id。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -195,7 +195,7 @@ export const list_worker = defineTool({
   description: '列出本项目还能接消息的 Worker 和当前回合状态。running 表示正在跑；inactive 表示没有回合在跑，可以 send 继续。会话已归档的不会列出。',
   parameters: { response_format: responseFormat },
   output: {
-    schema: { type: 'string', description: 'TOON Worker 列表（id、ticketId、title、status）；detailed 返回完整 JSON。' },
+    schema: { type: 'string', description: 'Worker 列表；detailed 返回完整 JSON。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {

@@ -24,7 +24,7 @@ export const hand_back_trigger = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行回执：是否交回、是否排入主编排重评、仍占有该触发的票。' },
+    schema: { type: 'string', description: '单行回执：是否交回、是否排队重评及仍占有该触发的票。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {

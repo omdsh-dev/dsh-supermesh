@@ -55,7 +55,7 @@ export const create_supervisor = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行回执：created 协调者短 id · session · tickets。' },
+    schema: { type: 'string', description: '单行回执：新协调者短 id、会话与关联票。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -97,7 +97,7 @@ export const close_supervisor = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行回执：closed 协调者短 id · notified 项目短 id。' },
+    schema: { type: 'string', description: '单行回执：关闭的协调者与已通知的项目。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -139,7 +139,7 @@ export const attach_tickets_to_supervisor = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行回执：attached 协调者短 id · tickets。' },
+    schema: { type: 'string', description: '单行回执：挂载后的协调者与票。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -183,7 +183,7 @@ export const detach_tickets_from_supervisor = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行回执：detached 协调者短 id · tickets。' },
+    schema: { type: 'string', description: '单行回执：摘除后的协调者与票。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {

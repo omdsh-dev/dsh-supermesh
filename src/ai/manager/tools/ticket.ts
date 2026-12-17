@@ -24,7 +24,7 @@ export const list_ticket = defineTool({
     response_format: responseFormat,
   },
   output: {
-    schema: { type: 'string', description: 'TOON 任务列表（id、projectId、title、status、prState、ciState、paused、attention）；detailed 返回完整 JSON。' },
+    schema: { type: 'string', description: '任务列表；detailed 返回完整 JSON。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -67,7 +67,7 @@ export const link_ticket = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行回执：linked 票号 -[kind]-> 关联票号。' },
+    schema: { type: 'string', description: '单行回执：两张票的关联关系。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -107,7 +107,7 @@ export const stop_ticket = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行回执：cancelled 票号。' },
+    schema: { type: 'string', description: '单行回执：已取消的票号。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -151,7 +151,7 @@ export const retry_ticket = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行回执：retried worker=短会话 id · 票号 · status。' },
+    schema: { type: 'string', description: '单行回执：新 Worker 短 id、票号与状态。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {

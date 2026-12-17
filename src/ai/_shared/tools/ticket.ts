@@ -19,7 +19,7 @@ export const dispatch_ticket = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行入队回执：queued 票号 → manager · 邮件 id。' },
+    schema: { type: 'string', description: '单行入队回执；不代表项目编排已开工。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -53,7 +53,7 @@ export const note_ticket = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行入队回执：queued 票号 → manager · 邮件 id。' },
+    schema: { type: 'string', description: '单行入队回执；不代表项目编排已读。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {

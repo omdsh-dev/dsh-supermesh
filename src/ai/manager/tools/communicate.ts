@@ -28,7 +28,7 @@ export const report = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行回执：recorded [票号] · state。' },
+    schema: { type: 'string', description: '单行回执：已记录状态，可带票号。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -70,7 +70,7 @@ export const ask = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行回执：queued ask 短 id → supervisor/orchestrator。' },
+    schema: { type: 'string', description: '单行回执：已排队 ask 的短 id 与去向。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -101,7 +101,7 @@ export const escalate = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行回执：escalated 短 id → 处理者。' },
+    schema: { type: 'string', description: '单行回执：上交后的 ask 短 id 与处理者。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {

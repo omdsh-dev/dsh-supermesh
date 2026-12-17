@@ -6,7 +6,7 @@ export const responseFormat = {
   type: 'string',
   enum: ['concise', 'detailed'],
   default: 'concise',
-  description: 'concise（默认）返回摘要、关键原文与必要引用；detailed 返回授权范围内的完整 JSON。',
+  description: 'detailed 返回授权范围内的完整 JSON；concise 返回精简文本。',
 } as const
 
 export function wantsDetailed(format: ResponseFormat | undefined): boolean {

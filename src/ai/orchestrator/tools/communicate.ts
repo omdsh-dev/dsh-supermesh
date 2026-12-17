@@ -40,7 +40,7 @@ export const ask_user = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行回执：ask 短 id · pending · delivery=queued/panel。' },
+    schema: { type: 'string', description: '单行回执：ask 短 id 与 delivery=queued/panel。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {

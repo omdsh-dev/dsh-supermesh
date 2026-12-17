@@ -77,7 +77,7 @@ export async function readChatContext(thread: ThreadRow, identity: { role: strin
 
 export const read_channel = defineTool({
   name: 'read_channel',
-  description: '统一读取渠道话题、触发上下文、工单关联来源或外部 GitHub/GitLab 资源。默认 concise：meta 为键值行，对话与评论为时间线，Issue/PR 正文保留 Markdown 并置于外部原文引用块，列表用 TOON；response_format=detailed 返回完整 JSON。Worker 可只读本任务来源、所有群聊、工单与仓库 Issue/PR，不能读取非本任务私聊。',
+  description: '统一读取渠道话题、触发上下文、工单关联来源或外部 GitHub/GitLab 资源。默认返回精简文本；需要摘要或截断前的完整信息时用 response_format=detailed。Worker 可只读本任务来源、所有群聊、工单与仓库 Issue/PR，不能读取非本任务私聊。',
   parameters: {
     resource: {
       type: 'string',
@@ -112,7 +112,7 @@ export const read_channel = defineTool({
     response_format: responseFormat,
   },
   output: {
-    schema: { type: 'string', description: '渠道内容分片（concise 文本或 detailed JSON），有续页时附 next_offset / next_resource。' },
+    schema: { type: 'string', description: '渠道内容分片与续页游标。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -331,7 +331,7 @@ export const read_channel = defineTool({
 
 export const reply_channel = defineTool({
   name: 'reply_channel',
-  description: '按触发在对应渠道发言。仅主编排（orchestrator）与项目编排（manager）可调用；锚点是 triggerId，返回 queued 或 suppressed，排队成功不等于送达。',
+  description: '按触发在对应渠道发言，锚点是 triggerId；回执为 queued 或 suppressed，排队成功不等于送达。',
   parameters: {
     triggerId: {
       type: 'string',
@@ -345,7 +345,7 @@ export const reply_channel = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '入队结果，例如 queued 或具体状态。' },
+    schema: { type: 'string', description: '单行回执：queued 或 suppressed。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {

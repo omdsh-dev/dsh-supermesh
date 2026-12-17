@@ -90,6 +90,7 @@ export type ChannelItemView = Omit<ChannelItem, 'id' | 'url'> & {
 
 export const DISCUSSION_BODY_LIMIT = 4000
 export const CHAT_BODY_LIMIT = 4000
+const DETAIL_HINT = 'response_format=detailed 返回完整内容'
 
 export function shortenChannelItems(refs: ShortIds, items: readonly ChannelItem[], threadId?: string): ChannelItemView[] {
   return items.map(item => ({
@@ -243,7 +244,7 @@ export function renderChatTimeline(
     lines.push(rest.length ? `${head}\n${rest.join('\n')}${truncated ? '\n  …' : ''}` : `${head}${truncated ? ' …' : ''}`)
   }
   if (clipped)
-    lines.push('正文已截断：response_format=detailed 返回完整内容。')
+    lines.push(`正文已截断：${DETAIL_HINT}。`)
   if (nextOffset !== null || nextResource !== null)
     lines.push(footer(nextOffset, nextResource))
   return lines.join('\n')
@@ -295,7 +296,6 @@ export function renderDiscussion(
   }
   if (!items.length)
     lines.push('items=0')
-  let clipped = false
   for (const item of items) {
     lines.push('')
     lines.push(line(
@@ -309,14 +309,10 @@ export function renderDiscussion(
     ))
     const body = item.body ?? ''
     const { text, truncated } = truncate(body, DISCUSSION_BODY_LIMIT)
-    if (truncated)
-      clipped = true
     lines.push(quote(text || '(无正文)'))
     if (truncated)
-      lines.push('…（正文已截断；response_format=detailed 返回完整内容）')
+      lines.push(`…（正文已截断；${DETAIL_HINT}）`)
   }
-  if (clipped)
-    lines.push('', '截断提示：response_format=detailed 可读取完整内容。')
   if (nextOffset !== null || nextResource !== null)
     lines.push('', footer(nextOffset, nextResource))
   return lines.join('\n').trim() || 'items=0'

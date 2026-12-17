@@ -56,7 +56,7 @@ export const create_ticket = defineTool({
     },
   },
   output: {
-    schema: { type: 'string', description: '单行 created/not_created 回执与 issueRefs 明细；校验失败不建票。' },
+    schema: { type: 'string', description: '建票回执与 Issue 校验明细；未建票时保留 issueRefs 与 errors。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -147,7 +147,7 @@ export const list_ticket = defineTool({
     response_format: responseFormat,
   },
   output: {
-    schema: { type: 'string', description: 'TOON 任务列表（id、projectId、title、status、prState、ciState、paused、attention）；detailed 返回完整 JSON。' },
+    schema: { type: 'string', description: '任务列表；detailed 返回完整 JSON。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
