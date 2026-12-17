@@ -16,6 +16,7 @@ import type {
   TicketRow,
   TriggerTarget,
 } from '@/service/courier.types'
+import type { TriggerDeliveryEntry } from '@/service/trigger-routing'
 import { channelTriggerRejection, channelTriggerStrength } from '@/channel/_shared/admission'
 import { ChannelError, sanitizePlatformText } from '@/channel/_shared/error'
 import { digest, identity, now, timestamp } from '@/channel/_shared/primitives'
@@ -162,21 +163,40 @@ export const courier = defineService({
     const strength = channelTriggerStrength(admission)
     if (!strength) {
       // 白名单为空或没加这个人时，@bot 会被静默丢弃；这种「点名了却没反应」必须留痕。
-      if (mentioned && channelTriggerRejection(admission) === 'not_administrator') {
-        await courier.record(port.channel, 'admission', 'last_drop', { reason: 'not_administrator', actor: actorName, threadId: thread.id, at: now() })
+      const rejection = channelTriggerRejection(admission) ?? 'rejected'
+      await triggerRouting.recordRejected(id, rejection, now())
+      if (mentioned && rejection === 'not_administrator')
         console.warn(`[${port.channel}:ingest] ${thread.url ?? thread.id} ${actorName} -> not_administrator`)
-      }
       return
     }
-    const targets = new Map<string, TriggerTarget>()
+    const passedReason = admission.self
+      ? '自己新建的 Issue，回到主编排处理'
+      : admission.subscribed
+        ? admission.human && admission.admin
+          ? admission.mentioned ? '已订阅话题上的管理员 @ 提及跟进' : '已订阅话题上的管理员跟进'
+          : admission.mentioned ? '已订阅话题上的 @ 提及跟进' : '已订阅话题上的消息跟进'
+        : mentioned && admin
+          ? '管理员 @ 提及，进入评估'
+          : '管理员新建话题，按自动分诊规则进入评估'
+    await triggerRouting.recordAdmitted(id, passedReason, now())
+    const deliveries = new Map<string, TriggerDeliveryEntry>()
+    const offer = (target: TriggerTarget, reason: string): void => {
+      if (!deliveries.has(target.key))
+        deliveries.set(target.key, { target, origin: 'channel', kind: 'trigger', message: body, title: thread.title, threadId: thread.id, reason })
+    }
+    let requeued = false
     if (subscriptions.length) {
       const tickets = (await Promise.all(subscriptions.map(ticketId => db.ticket.findById(ticketId))))
         .filter((ticket): ticket is TicketRow => ticket !== undefined)
       const plan = courier.recipients({ thread, tickets, human, mentioned, fresh })
       const current = await triggerRouting.state(id)
       const state = current?.state
+      requeued = Boolean(state?.requeued)
       if (!state) {
-        const fanout = [...new Set([...plan.revive, ...plan.follow].map(item => item.ticket.id))]
+        const fanout = [
+          ...plan.revive.map(item => ({ ticketId: item.ticket.id, role: 'revive' })),
+          ...plan.follow.map(item => ({ ticketId: item.ticket.id, role: 'follow' })),
+        ]
         if (fanout.length)
           await triggerRouting.recordFanout(id, fanout)
       }
@@ -191,27 +211,33 @@ export const courier = defineService({
         if (!(await db.ticket.revive(ticket.id, at)))
           continue
         await db.worker.queue(ticket.id, ticket.projectId)
-        targets.set(target.key, target)
+        offer(target, `发给工单 ${ticket.id} 的项目编排，并重新唤醒该工单`)
       }
       for (const { ticket, target } of plan.follow.filter(item => allowed(item.ticket.id))) {
         // 机器人消息只作上下文：重新开工必须是人说的，不能让 bot / CI 借订阅把票从 review 拉回队列。
         // 重读同一条消息同样不算新意见：只有第一次读到、或编辑后补上 @ 的评论才重新派工。
         if (fresh && human && kind === 'comment')
           await port.onSubscribedTicket?.(ticket)
-        targets.set(target.key, target)
+        offer(target, `发给工单 ${ticket.id} 的项目编排`)
       }
       if (plan.fallback)
-        targets.set(plan.fallback.key, plan.fallback)
+        offer(plan.fallback, '发给主编排评估归属')
     }
     else {
       // self 是主编排自己开的活，收件人只能是主编排：话题已被采集侧写上 projectId 也不改投项目。
       const target: TriggerTarget = strength === 'self'
         ? { key: orchestratorDeliveryKey, type: 'orchestrator', projectId: thread.projectId, ticketId: null }
         : courier.route(thread, null)
-      targets.set(target.key, target)
+      offer(target, strength === 'self'
+        ? '发给主编排（自己创建的 Issue）'
+        : target.type === 'orchestrator' ? '发给主编排评估归属' : '发给项目编排处理')
     }
-    for (const target of targets.values())
-      await db.inbox.enqueue({ id: `${id}:inbox:${target.key}`, type: target.type, origin: 'channel', kind: 'trigger', message: body, title: thread.title, projectId: target.projectId, ticketId: target.ticketId, triggerId: id, threadId: thread.id })
+    if (deliveries.size) {
+      await triggerRouting.deliver(id, [...deliveries.values()], undefined, now())
+    }
+    else if (fresh) {
+      await triggerRouting.recordEvaluationSkipped(id, requeued ? '该触发已交回重新评估，不再投递给原工单' : '没有可投递的目标，未进入评估', now())
+    }
   },
   async answers(port: AnswerPort, thread: ThreadRow, row: ChannelRow, environment: ChannelIdentity, sourceKind: string): Promise<void> {
     if (thread.channelId !== port.channel || typeof row.body !== 'string')

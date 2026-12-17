@@ -16,6 +16,7 @@ import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
 import { ticketIssues } from '@/service/ticket-issues'
+import { triggerRouting } from '@/service/trigger-routing'
 
 export const create_ticket = defineTool({
   name: 'create_ticket',
@@ -114,6 +115,9 @@ export const create_ticket = defineTool({
     const result = await ticketIssues.create({ projectId, title: args.title, threadIds, description: args.description, issueRefs: args.issueRefs, inferred: settings.inferred })
     if (!('id' in result))
       return shortJson(refs, result)
+    const createdFrom = trigger?.id ?? admission?.triggerId
+    if (createdFrom)
+      await triggerRouting.recordTicket(createdFrom, result.id, new Date().toISOString())
     if (approvalChannel && trigger)
       await consumeTicketApprovalGrant(approvalChannel, { projectId, triggerId: trigger.id, threadId: trigger.threadId, threadIds })
     return shortJson(refs, { ...result, warning: issueWarning(result.issueRefs, args.title, args.description, trigger?.text) })

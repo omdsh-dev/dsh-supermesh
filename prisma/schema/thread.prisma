@@ -119,10 +119,74 @@ model Trigger {
   channel Channel @relation(fields: [channelId], references: [id])
   thread  Thread  @relation(fields: [threadId], references: [id], onDelete: Cascade)
   inbox   Inbox[]
+  route   TriggerRoute?
+  fanouts TriggerFanout[]
+  handbacks TriggerHandback[]
+  dispositions TriggerDisposition[]
 
   @@index([threadId, at])
   @@index([channelId, at])
   @@index([at])
   @@index([ref])
   @@map("trigger")
+}
+
+/// 一条触发的路由状态。没有路由记录表示这条触发还没进入扇出或交回流程。
+model TriggerRoute {
+  triggerId String  @id
+  /// 最近一次因相关工单全部交回而重新交给主编排评估的时间
+  requeuedAt String?
+  createdAt  String
+
+  trigger Trigger @relation(fields: [triggerId], references: [id], onDelete: Cascade)
+
+  @@map("trigger_route")
+}
+
+/// 触发扇出到的工单。role 记录它为什么收到：follow（跟进）、revive（唤醒已完成工单）、attach（重新挂载）。
+model TriggerFanout {
+  triggerId String
+  ticketId  String
+  role      String
+  createdAt String
+
+  trigger Trigger @relation(fields: [triggerId], references: [id], onDelete: Cascade)
+  ticket  Ticket  @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@id([triggerId, ticketId])
+  @@index([ticketId])
+  @@map("trigger_fanout")
+}
+
+/// 工单把不属于自己的触发交回。同一工单对同一触发只记录一次。
+model TriggerHandback {
+  triggerId String
+  ticketId  String
+  reason    String
+  at        String
+
+  trigger Trigger @relation(fields: [triggerId], references: [id], onDelete: Cascade)
+  ticket  Ticket  @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@id([triggerId, ticketId])
+  @@index([ticketId])
+  @@map("trigger_handback")
+}
+
+/// 触发的处置记录，只追加不改写。stage/outcome 表达发生了什么，reason 是给人看的短句。
+model TriggerDisposition {
+  id        String  @id
+  triggerId String
+  stage     String
+  outcome   String
+  reason    String
+  at        String
+  ticketId  String?
+
+  trigger Trigger @relation(fields: [triggerId], references: [id], onDelete: Cascade)
+  ticket  Ticket? @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+
+  @@index([triggerId, at])
+  @@index([ticketId])
+  @@map("trigger_disposition")
 }

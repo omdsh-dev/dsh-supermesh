@@ -90,11 +90,44 @@ export type GetApiSupermeshDeliveryResponse = ({ id: string; createdAt: string; 
 } & { deliveryAcknowledged: false | true })[];
 export type PostApiSupermeshDeliveryAckResponse = { acknowledged: number };
 export type GetApiSupermeshThreadResponse = { id: string; updatedAt: string; createdAt: string; channelId: string; kind: "issue" | "pull" | "chat" | "ci"; projectId: null | string; title: string; url: null | string; refId: string; triage: "pending" | "claimed" | "ignored"; triagedAt: null | string }[];
+export type GetApiSupermeshTriggerDispositionResponse = { triggerId: string; requeued: false | true; requeuedAt: null | string; fanout: { ticketId: string; role: string; createdAt: string }[]; handbacks: { ticketId: string; reason: string; at: string }[]; dispositions: { id: string; triggerId: string; stage: string; outcome: string; reason: string; at: string; ticketId: null | string }[] }[];
 export type GetApiSupermeshTriggerResponse = { at: string; id: string; channelId: string; kind: "push" | "ci" | "comment" | "open" | "close"; ref: null | string; text: string; threadId: string; actorName: null | string; human: number; mentioned: number; url: null | string }[];
 export type GetApiSupermeshTopicResponse = {
   data: {
-    latest: { id: string; channel: string; kind: "push" | "ci" | "comment" | "open" | "close"; actor: string; human: false | true; mentioned: false | true; text: string; at: string; ref?: undefined | string; url?: undefined | string; thread: { id: string; kind: "issue" | "pull" | "chat" | "ci"; ref: string; title: string; triage: "pending" | "claimed" | "ignored"; project?: undefined | string; url?: undefined | string }; tickets: string[]; deliveries: { target: "orchestrator" | "manager" | "supervisor" | "user"; project?: undefined | string; status: "pending" | "done" | "stalled"; read: false | true; attempts?: undefined | number; error?: undefined | string }[] };
-    events: { id: string; channel: string; kind: "push" | "ci" | "comment" | "open" | "close"; actor: string; human: false | true; mentioned: false | true; text: string; at: string; ref?: undefined | string; url?: undefined | string; thread: { id: string; kind: "issue" | "pull" | "chat" | "ci"; ref: string; title: string; triage: "pending" | "claimed" | "ignored"; project?: undefined | string; url?: undefined | string }; tickets: string[]; deliveries: { target: "orchestrator" | "manager" | "supervisor" | "user"; project?: undefined | string; status: "pending" | "done" | "stalled"; read: false | true; attempts?: undefined | number; error?: undefined | string }[] }[];
+    latest: {
+      id: string;
+      channel: string;
+      kind: "push" | "ci" | "comment" | "open" | "close";
+      actor: string;
+      human: false | true;
+      mentioned: false | true;
+      text: string;
+      at: string;
+      ref?: undefined | string;
+      url?: undefined | string;
+      thread: { id: string; kind: "issue" | "pull" | "chat" | "ci"; ref: string; title: string; triage: "pending" | "claimed" | "ignored"; project?: undefined | string; url?: undefined | string };
+      tickets: string[];
+      deliveries: { target: "orchestrator" | "manager" | "supervisor" | "user"; project?: undefined | string; ticketId?: undefined | string; status: "pending" | "done" | "stalled"; read: false | true; attempts?: undefined | number; error?: undefined | string }[];
+      dispositions: { id: string; triggerId: string; stage: string; outcome: string; reason: string; at: string; ticketId: null | string }[];
+      route: { requeued: false | true; requeuedAt: null | string; fanout: { ticketId: string; role: string; createdAt: string }[]; handbacks: { ticketId: string; reason: string; at: string }[] };
+    };
+    events: {
+      id: string;
+      channel: string;
+      kind: "push" | "ci" | "comment" | "open" | "close";
+      actor: string;
+      human: false | true;
+      mentioned: false | true;
+      text: string;
+      at: string;
+      ref?: undefined | string;
+      url?: undefined | string;
+      thread: { id: string; kind: "issue" | "pull" | "chat" | "ci"; ref: string; title: string; triage: "pending" | "claimed" | "ignored"; project?: undefined | string; url?: undefined | string };
+      tickets: string[];
+      deliveries: { target: "orchestrator" | "manager" | "supervisor" | "user"; project?: undefined | string; ticketId?: undefined | string; status: "pending" | "done" | "stalled"; read: false | true; attempts?: undefined | number; error?: undefined | string }[];
+      dispositions: { id: string; triggerId: string; stage: string; outcome: string; reason: string; at: string; ticketId: null | string }[];
+      route: { requeued: false | true; requeuedAt: null | string; fanout: { ticketId: string; role: string; createdAt: string }[]; handbacks: { ticketId: string; reason: string; at: string }[] };
+    }[];
   }[];
   total: number;
   page: number;
@@ -107,7 +140,7 @@ export type GetApiSupermeshTopicQueryChannel = undefined | string;
 export type GetApiSupermeshTopicQueryStatus = undefined | string;
 export type GetApiSupermeshTopicQueryKind = undefined | string;
 export type GetApiSupermeshTopicQueryMentionedOnly = undefined | string;
-export type GetApiSupermeshTopicCountResponse = { all: number; pending: number; done: number; stalled: number };
+export type GetApiSupermeshTopicCountResponse = { all: number; pending: number; done: number; stalled: number; filtered: number };
 export type GetApiSupermeshTopicCountQueryQuery = undefined | string;
 export type GetApiSupermeshTopicCountQueryChannel = undefined | string;
 export type GetApiSupermeshTopicCountQueryKind = undefined | string;
@@ -676,7 +709,7 @@ export type GetApiSupermeshSessionidMailboxResponse = {
     messages: {
       projectId: null | string;
       thread?: undefined | { id: string; channelId: string; kind: "issue" | "pull" | "chat" | "ci"; refId: string; title: string; url: null | string; triage: "pending" | "claimed" | "ignored"; projectId: null | string; repository: null | string; project: null | { id: string; name: string; enabled: false | true } };
-      trigger?: undefined | { kind: string; actorName: null | string; human: false | true; mentioned: false | true; strength: "explicit" | "inferred" | "self"; senderRole?: undefined | "admin" | "member"; canDispatch?: undefined | false | true; scope?: undefined | "group" | "direct" };
+      trigger?: undefined | { kind: string; actorName: null | string; human: false | true; mentioned: false | true; strength: "explicit" | "inferred" | "self"; senderRole?: undefined | "admin" | "member"; canDispatch?: undefined | false | true; scope?: undefined | "group" | "direct"; dispositions?: undefined | { id: string; triggerId: string; stage: string; outcome: string; reason: string; at: string; ticketId: null | string }[]; route?: undefined | { requeued: false | true; requeuedAt: null | string; fanout: { ticketId: string; role: string; createdAt: string }[]; handbacks: { ticketId: string; reason: string; at: string }[] } };
       id: string;
       createdAt: string;
       status: "pending" | "done" | "stalled";

@@ -1,0 +1,30 @@
+export interface TriggerDispositionView {
+  id: string
+  triggerId: string
+  stage: string
+  outcome: string
+  reason: string
+  at: string
+  ticketId: string | null
+}
+
+export interface TriggerFanoutView {
+  ticketId: string
+  role: string
+  createdAt: string
+}
+
+export interface TriggerHandbackView {
+  ticketId: string
+  reason: string
+  at: string
+}
+
+export interface TriggerTraceView {
+  triggerId: string
+  requeued: boolean
+  requeuedAt: string | null
+  fanout: TriggerFanoutView[]
+  handbacks: TriggerHandbackView[]
+  dispositions: TriggerDispositionView[]
+}

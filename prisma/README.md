@@ -12,7 +12,7 @@ SQLite + Prisma。这份映射参考官方的 dsh-superagent（`prisma_ref_to_pr
 | `schema/.conf.prisma` | — | 数据源与生成器（datasource / generator） |
 | `schema/channel.prisma` | `Channel`、`ChannelAccount` | 渠道与账号（含渠道提示词） |
 | `schema/project.prisma` | `Project` | 项目（git 仓库 + DSH 工作区） |
-| `schema/thread.prisma` | `Thread`、`Trigger` | 话题与触发 |
+| `schema/thread.prisma` | `Thread`、`Trigger`、`TriggerRoute`、`TriggerFanout`、`TriggerHandback`、`TriggerDisposition` | 话题、触发与处置去向 |
 | `schema/ticket.prisma` | `Ticket`、`TicketThread`、`TicketLink` | 任务 |
 | `schema/worker.prisma` | `Worker` | 执行会话 |
 | `schema/inbox.prisma` | `Inbox` | 收件箱 |
@@ -89,7 +89,7 @@ Worker ask()                  ─▶ Inbox(type=project)    只在代理之间�
 | --- | --- |
 | `Policy` / `Eval` / `Gate` / `Decision` / `Mandate` | 主编排自己判断，判断过程不进数据库；机器人账号本身就是被授权的身份，不再层层授权 |
 | `TriggerThread` / `ThreadCorrelation` | 一条触发只属于一个话题，不做关联图 |
-| `TriggerDisposition` / `Handback` / `Ack` | 去向就看 `Inbox.status`，不做单独台账 |
+| `Ack` | 邮件的处理状态仍由 `Inbox.status` 表达；触发的准入、评估、投递、交回与重评由 `TriggerDisposition` 追加记录 |
 | `Subscription` / `Fanout` | 订阅关系就是 `TicketThread`（任务关联的话题） |
 | `TicketInput` / `UndeliveredInput` / `Outbox` | 全部由 `Inbox` 一张表承担 |
 | `Attention`（待人工决定） | 就是一条 `kind = ask` 的 `Inbox`，带截止时间 |

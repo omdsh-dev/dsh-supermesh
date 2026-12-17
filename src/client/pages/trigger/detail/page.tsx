@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useQuery } from '@tanstack/react-query'
-import { getApiSupermeshDelivery, getApiSupermeshProject, getApiSupermeshSubscription, getApiSupermeshThread, getApiSupermeshTrigger } from '@/client/apis'
+import { getApiSupermeshDelivery, getApiSupermeshProject, getApiSupermeshSubscription, getApiSupermeshThread, getApiSupermeshTrigger, getApiSupermeshTriggerDisposition } from '@/client/apis'
 import { CompactId } from '@/client/components/compact-id'
 import { Empty } from '@/client/components/empty'
 import { ArrowLeftIcon } from '@/client/components/icons'
@@ -52,10 +52,18 @@ export function TriggerDetail(): ReactNode {
     gcTime: 0,
     refetchOnMount: 'always',
   })
+  const trace = useQuery({
+    queryKey: keys.triggerDisposition,
+    queryFn: () => getApiSupermeshTriggerDisposition(),
+    refetchInterval: 30_000,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: 'always',
+  })
 
-  const error = project.error ?? trigger.error ?? thread.error ?? subscription.error ?? delivery.error
-  const loading = project.isLoading || trigger.isLoading || thread.isLoading || subscription.isLoading || delivery.isLoading
-  const topic = groupTopics(recordsOf({ project: project.data, trigger: trigger.data, thread: thread.data, subscription: subscription.data, delivery: delivery.data })).find(topic => topic.latest.thread.id === id)
+  const error = project.error ?? trigger.error ?? thread.error ?? subscription.error ?? delivery.error ?? trace.error
+  const loading = project.isLoading || trigger.isLoading || thread.isLoading || subscription.isLoading || delivery.isLoading || trace.isLoading
+  const topic = groupTopics(recordsOf({ project: project.data, trigger: trigger.data, thread: thread.data, subscription: subscription.data, delivery: delivery.data, trace: trace.data })).find(topic => topic.latest.thread.id === id)
   const back = <Button size="sm" variant="ghost" icon={<ArrowLeftIcon width={16} height={16} />} onClick={() => go('trigger')}>{t('triggerBack')}</Button>
   if (error) {
     return (

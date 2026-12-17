@@ -488,6 +488,35 @@ export type Trigger = {
      */
     ref: string | null;
 };
+export type TriggerDisposition = {
+    id: string;
+    triggerId: string;
+    stage: string;
+    outcome: string;
+    reason: string;
+    at: string;
+    ticketId: string | null;
+};
+export type TriggerFanout = {
+    triggerId: string;
+    ticketId: string;
+    role: string;
+    createdAt: string;
+};
+export type TriggerHandback = {
+    triggerId: string;
+    ticketId: string;
+    reason: string;
+    at: string;
+};
+export type TriggerRoute = {
+    triggerId: string;
+    /**
+     * 最近一次因相关工单全部交回而重新交给主编排评估的时间
+     */
+    requeuedAt: string | null;
+    createdAt: string;
+};
 export type Worker = {
     /**
      * DSH 会话 id，直接就是主键
@@ -550,5 +579,9 @@ export type DB = {
     ticket_link: TicketLink;
     ticket_thread: TicketThread;
     trigger: Trigger;
+    trigger_disposition: TriggerDisposition;
+    trigger_fanout: TriggerFanout;
+    trigger_handback: TriggerHandback;
+    trigger_route: TriggerRoute;
     worker: Worker;
 };
