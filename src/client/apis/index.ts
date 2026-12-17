@@ -233,6 +233,15 @@ export async function getApiSupermeshThread(config?: RequestInit) {
 }
 
 /** @method get */
+export async function getApiSupermeshTriggerDisposition(config?: RequestInit) {
+  const response = await fetch("/api/supermesh/trigger/disposition", {
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.GetApiSupermeshTriggerDispositionResponse>;
+}
+
+/** @method get */
 export async function getApiSupermeshTrigger(config?: RequestInit) {
   const response = await fetch("/api/supermesh/trigger", {
     ...config,

@@ -2450,6 +2450,8 @@ const cases = {
     assert.equal(mail?.thread?.projectId, p.id)
     assert.equal(mail?.thread?.project?.name, p.name)
     assert.equal(mail?.thread?.repository, 'example/attribution')
+    assert.equal(mail?.trigger?.dispositions?.some(item => item.stage === 'admission' && item.outcome === 'admitted'), true, 'mailbox detail exposes the admission decision')
+    assert.equal(mail?.trigger?.dispositions?.some(item => item.stage === 'delivery' && item.outcome === 'queued'), true, 'mailbox detail exposes the queued delivery')
     assert.equal(mailbox.projects.find(item => item.id === p.id)?.repository, 'example/attribution', 'projects expose the same normalized repository key as threads')
     // 仓库没有对应项目时邮件里就是空归属：主编排看到的是服务端事实，不需要凭记忆判断。
     const orphan = await recordThread({ channel: 'github', refId: 'example/orphan:6', kind: 'issue', title: 'Orphan', url: 'https://github.com/example/orphan/issues/6', createdAt: now, updatedAt: now })
@@ -2497,6 +2499,7 @@ const cases = {
     const ticket = (await db.ticket.listAll()).find(row => row.projectId === p.id)
     assert.equal(typeof ticket?.id, 'string')
     assert.equal((await db.ticketThread.listTicketIds(thread.id)).includes(ticket.id), true)
+    assert.equal((await db.triggerDisposition.listByTrigger(triggerId)).some(row => row.stage === 'ticket' && row.outcome === 'created' && row.ticketId === ticket.id), true, 'creating a ticket records the result on its source trigger')
     assert.equal((await db.inbox.listByTicket(ticket.id)).filter(row => row.origin === 'system').length, 0, 'create_ticket 不得自动入队系统回执')
     const comment = await recordThread({ channel: 'github', refId: 'example/self-trigger:2', kind: 'issue', title: 'Self comment', url: 'https://github.com/example/self-trigger/issues/2', createdAt: now, updatedAt: now, projectId: p.id })
     const commentRow = { id: 9102, body: '自己补一条评论', html_url: `${comment.url}#issuecomment-9102`, user: { login: 'hairyfbot', type: 'User' }, created_at: now, updated_at: now }
@@ -2675,7 +2678,13 @@ const cases = {
     const secondHandback = await invoke(secondAgent, 'hand_back_trigger', { triggerId, reason: 'Not part of the second task' })
     assert.equal(secondHandback.isError, false, `worker handback must succeed: ${JSON.stringify(secondHandback)}`)
     assert.equal((await db.inbox.findById(`${triggerId}:inbox:main:reassess`))?.ticketId, null)
-    assert.equal((await db.triggerRoute.find('ds-bot', triggerId))?.requeued, true)
+    assert.equal((await db.triggerRoute.find(triggerId))?.requeued, true)
+    const ownershipRoute = await db.triggerRoute.find(triggerId)
+    assert.deepEqual(ownershipRoute?.fanout, [first.id, second.id])
+    const ownershipTrace = await db.triggerDisposition.listByTrigger(triggerId)
+    assert.equal(ownershipTrace.filter(row => row.stage === 'handback').length, 2, 'each ticket handback is recorded once')
+    assert.equal(ownershipTrace.some(row => row.stage === 'reassess' && row.outcome === 'queued'), true, 'reassessment queuing is recorded')
+    assert.equal(ownershipTrace.some(row => row.stage === 'reassess' && row.outcome === 'waiting' && row.reason.includes(second.id)), true)
     assert.notEqual(await db.inbox.findById(`supermesh:handback:${triggerId}:${second.id}`), undefined)
     assert.notEqual(firstWorker.id, secondWorker.id)
   },

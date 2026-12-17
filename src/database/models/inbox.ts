@@ -275,14 +275,15 @@ export class Inbox extends Model<DB, 'inbox'> {
   }
 
   async reopenTrigger(triggerId: string, ticketId: string, message: string, title: string | null): Promise<InboxRow | undefined> {
-    return this.db.transaction().execute(async (trx) => {
+    const work = async (trx: Kysely<DB>): Promise<InboxRow | undefined> => {
       const rows = await trx.selectFrom('inbox').selectAll().where('triggerId', '=', triggerId).where('ticketId', '=', ticketId).where('kind', '=', 'trigger').where('type', '=', storedRole.manager).orderBy('seq').execute()
       const target = rows.at(-1)
       if (!target)
         return undefined
       await trx.updateTable('inbox').set({ status: 'pending', doneAt: null, readAt: null, deliveryError: null, nextRetryAt: null, message, title }).where('id', '=', target.id).execute()
       return new Inbox(trx).findById(target.id)
-    })
+    }
+    return this.db.isTransaction ? work(this.db) : this.db.transaction().execute(work)
   }
 
   async listScoped(scope: InboxScope): Promise<InboxRow[]> {
