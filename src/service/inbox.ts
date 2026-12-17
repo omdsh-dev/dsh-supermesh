@@ -1,19 +1,24 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Selectable } from 'kysely'
+import type { ChatRoundContext } from '@/channel/chat/types'
 import type { InboxRow as Message } from '@/database/inbox-roles'
 import type { DB, ThreadKind, ThreadTriage } from '@/database/types'
 import type { TriggerStrength } from '@/types/admission'
 import type { ChatActorRole, ChatScope } from '@/types/chat'
 import type {} from '@/types/mailbox'
+import type { TriggerDispositionView, TriggerFanoutView, TriggerHandbackView } from '@/types/trigger-trace'
 import type { ShortIds } from '@/utils/short-ids'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
 import { resolveChatTriggerAuthority, triggerStrength } from '@/service/admission'
+import { authorization, authorizationReasonLabel } from '@/service/authorization'
+import { chatEnvironment } from '@/service/chat-environment'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
 import { triggerRouting } from '@/service/trigger-routing'
+import { summarizeAuthorization } from '@/utils/authorization'
 import { isOpaqueIdentifier, sanitizeChatTitle } from '@/utils/display'
 import { repositoryOf } from '@/utils/repository'
 import { defineService } from '@/utils/service'
@@ -58,6 +63,9 @@ export const inbox = defineService({
     async (agent: Agent): Promise<void> => {
       if (agent.status !== 'idle')
         return
+      const identity = await session.resolve(agent.session.id)
+      if (identity)
+        await chatEnvironment.syncAgent(agent, identity)
       // 开关关掉的只是这条通知：邮件照常入库、邮箱照常可读，编排不再被自动叫醒。
       if (!(await setting.load()).inboxPush)
         return
@@ -115,7 +123,7 @@ export const inbox = defineService({
 
         const summary = boundContextSummary(`提醒：${unanswered.length} 条点名/私聊消息尚未回复，请优先响应并完成邮件。`)
         const lines = [
-          '提醒：以下明确点名/私聊消息仍处于待处理状态且尚未排队回复或提问（reply_channel / ask_user）：',
+          '提醒：以下明确点名/私聊消息仍处于待处理状态且尚未回复、回答或提问（send_channel / ask_user）：',
           ...chatNotices(unanswered, refs, new Set()),
           '请优先回复或询问对应会话，处理完成后调用 inbox_kill 收尾。',
         ]
@@ -185,19 +193,48 @@ export const inbox = defineService({
       senderRole?: ChatActorRole
       canDispatch?: boolean
       scope?: ChatScope
+      round?: ChatRoundContext
+      dispositions?: TriggerDispositionView[]
+      route?: { requeued: boolean, requeuedAt: string | null, fanout: TriggerFanoutView[], handbacks: TriggerHandbackView[] }
     }>()
     const passiveTriggerIds = new Set<string>()
     for (const triggerId of new Set(rows.map(message => message.triggerId).filter(Boolean) as string[])) {
       const trigger = await db.trigger.findById(triggerId)
       if (trigger) {
         const authority = await resolveChatTriggerAuthority(trigger)
+        const meta = await db.sourceState.find(trigger.channelId, `trigger_meta:${trigger.id}`)
+        let round: ChatRoundContext | undefined
+        if (meta) {
+          try {
+            const parsed: unknown = JSON.parse(meta.value)
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && 'round' in parsed)
+              round = (parsed as { round?: ChatRoundContext }).round
+          }
+          catch {}
+        }
+        const [dispositions, route] = await Promise.all([
+          db.triggerDisposition.listByTrigger(trigger.id),
+          db.triggerRoute.find(trigger.id),
+        ])
         triggers.set(triggerId, {
           kind: trigger.kind,
           actorName: trigger.actorName,
           human: Boolean(trigger.human),
           mentioned: Boolean(trigger.mentioned),
           strength: await triggerStrength(trigger),
+          ...(round ? { round } : {}),
           ...(authority ? { senderRole: authority.role, canDispatch: authority.canDispatch, scope: authority.scope } : {}),
+          ...(dispositions.length ? { dispositions } : {}),
+          ...(route
+            ? {
+                route: {
+                  requeued: route.requeued,
+                  requeuedAt: route.requeuedAt,
+                  fanout: route.fanouts,
+                  handbacks: route.handbacks,
+                },
+              }
+            : {}),
         })
         if (trigger.ref === 'passive_batch')
           passiveTriggerIds.add(triggerId)
@@ -213,10 +250,25 @@ export const inbox = defineService({
       const owner = projectId ? await db.project.findById(projectId) : undefined
       threads.set(thread.id, { id: thread.id, channelId: thread.channelId, kind: thread.kind, refId: thread.refId, title: thread.title, url: thread.url, triage: thread.triage, projectId, repository: thread.channelId === 'github' || thread.channelId === 'gitlab' ? repositoryOf(thread.url) : null, project: owner ? { id: owner.id, name: owner.name, enabled: Boolean(owner.enabled) } : null })
     }
+    const authorizationByTicket = new Map<string, { state: 'pending' | 'allowed' | 'denied', basis: string, reason: string | null, recheckedAt?: string, policyDigest: string }>()
+    for (const ticketId of new Set(rows.map(message => message.ticketId).filter((id): id is string => Boolean(id)))) {
+      const records = await db.ticketAuthorization.listByTicket(ticketId)
+      const summary = summarizeAuthorization(records)
+      if (!summary.current)
+        continue
+      authorizationByTicket.set(ticketId, {
+        state: summary.state,
+        basis: summary.current.basis,
+        reason: summary.reason,
+        ...(summary.latestRecheck?.recheckedAt ? { recheckedAt: summary.latestRecheck.recheckedAt } : {}),
+        policyDigest: summary.latestRecheck?.policyDigest ?? summary.current.policyDigest,
+      })
+    }
     const enriched = await Promise.all(rows.map(async (message) => {
       const followup = message.triggerId ? await triggerRouting.followup(message, scope.type) : undefined
       return {
         ...message,
+        ...(message.ticketId && authorizationByTicket.has(message.ticketId) ? { authorization: authorizationByTicket.get(message.ticketId)! } : {}),
         ...(message.triggerId && triggers.has(message.triggerId) ? { trigger: triggers.get(message.triggerId)! } : {}),
         ...(message.threadId && threads.has(message.threadId) ? { thread: threads.get(message.threadId)! } : {}),
         ...(scope.type === 'orchestrator' && message.kind === 'trigger' && isMeshGroup(message.threadId) ? { projectId: null } : {}),
@@ -285,7 +337,7 @@ export const inbox = defineService({
         continue
       if (notified.has(key))
         continue
-      if (message.status === 'stalled' || (message.nextRetryAt && message.nextRetryAt > new Date().toISOString()))
+      if ((message.deliveryState === 'failed' && message.nextRetryAt === null) || (message.nextRetryAt && message.nextRetryAt > new Date().toISOString()))
         continue
       try {
         const id = await recipient(message)
@@ -300,7 +352,8 @@ export const inbox = defineService({
           await inbox.notify(agent)
         }
         notified.add(key)
-        await db.inbox.resetDelivery(message.id)
+        if (message.deliveryState !== 'sent' || !message.deliveredAt)
+          await db.inbox.resetDelivery(message.id)
       }
       catch (error) {
         if (stopped)
@@ -337,6 +390,15 @@ export const inbox = defineService({
         // 还没派工的 Worker 先不收答案：等它跑起来的那一轮再送，别把记录直接改成 running。
         if (worker.status === 'queued')
           continue
+        const ticket = message.ticketId ? await db.ticket.findById(message.ticketId) : undefined
+        if (ticket && !['done', 'completed', 'cancelled'].includes(ticket.status)) {
+          const decision = await authorization.recheck(ticket.id, { dedupe: true })
+          if (!decision.allowed) {
+            await authorization.notifyDenied(ticket.id, decision)
+            await db.inbox.relayAnswer(message.id, `授权复核未通过（${authorizationReasonLabel(decision.reason)}），答案未送达 Worker`, new Date().toISOString())
+            continue
+          }
+        }
         // ended 只是「这一轮跑完了」，会话还在就还能续：把 Worker 重新拉起来把答案送回去。
         // 只有会话已经归档（resolve 不到）才改投项目编排，并说明退回原因。
         if (!(await session.resolve(worker.id))) {
@@ -357,7 +419,7 @@ export const inbox = defineService({
         const attempts = message.deliveryAttempts + 1
         const delays = Math.min(2 ** Math.min(attempts, 20), settings.deliveryRetryCeilingSeconds) * 1000
         await db.inbox.recordDeliveryFailure(message.id, reason, new Date(Date.now() + delays).toISOString())
-        // 已答的 ask 不再转 stalled：投递失败到上限就把答案改投项目编排，行本身收尾。
+        // 答案耗尽重试也要送到编排，不能只留在投递失败的行上。
         if (attempts >= settings.deliveryMaxAttempts)
           await db.inbox.relayAnswer(message.id, `答案投递失败（${reason}）`, new Date().toISOString())
       }

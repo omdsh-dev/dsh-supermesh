@@ -3,6 +3,7 @@ export {
   attachApprovalRemoteMessage,
   consumeTicketApprovalGrant,
   decideTicketApproval,
+  findTicketApprovalGrant,
   hasTicketApprovalGrant,
   listPendingApprovals,
   lookupTicketApproval,

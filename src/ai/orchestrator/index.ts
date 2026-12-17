@@ -18,7 +18,7 @@ export const orchestrator = definePreset({
   order: 4,
   tools: [
     channel.read_channel,
-    channel.reply_channel,
+    channel.send_channel,
 
     sharedCommunicate.answer,
 

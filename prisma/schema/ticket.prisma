@@ -50,8 +50,10 @@ model Ticket {
   workers     Worker[]
   inbox       Inbox[]
   supervisors SupervisorTicket[]
-  fanouts     TriggerFanout[]
-  handbacks   TriggerHandback[]
+  authorizations TicketAuthorization[]
+  triggerFanouts TriggerFanout[]
+  triggerHandbacks TriggerHandback[]
+  triggerDispositions TriggerDisposition[]
 
   @@index([projectId, status])
   @@index([status, updatedAt])
@@ -82,48 +84,6 @@ model TicketThread {
   @@index([ticketId, createdAt])
   @@index([threadId])
   @@map("ticket_thread")
-}
-
-/// 一条触发当前的归属轮次；为空表示还没进入过扇出。
-model TriggerRoute {
-  triggerId  String  @id
-  requeuedAt String?
-  createdAt  String
-
-  trigger Trigger @relation(fields: [triggerId], references: [id], onDelete: Cascade)
-
-  @@map("trigger_route")
-}
-
-/// 一条触发投递给哪些票，以及投递时采用的订阅关系。
-/// 逐票逐次处理状态以 inbox 为准，这里只保留扇出事实。
-model TriggerFanout {
-  triggerId String
-  ticketId  String
-  relation  TicketThreadRelation
-  createdAt String
-
-  trigger Trigger @relation(fields: [triggerId], references: [id], onDelete: Cascade)
-  ticket  Ticket  @relation(fields: [ticketId], references: [id], onDelete: Cascade)
-
-  @@id([triggerId, ticketId])
-  @@index([ticketId, createdAt])
-  @@map("trigger_fanout")
-}
-
-/// 某张票把一条触发交回主编排；同一票同一触发只有一条，重复交回幂等。
-model TriggerHandback {
-  triggerId String
-  ticketId  String
-  reason    String
-  at        String
-
-  trigger Trigger @relation(fields: [triggerId], references: [id], onDelete: Cascade)
-  ticket  Ticket  @relation(fields: [ticketId], references: [id], onDelete: Cascade)
-
-  @@id([triggerId, ticketId])
-  @@index([ticketId, at])
-  @@map("trigger_handback")
 }
 
 /// 任务 ↔ 任务。一个表两种用法，靠 kind 区分，省掉两张几乎一样的表。

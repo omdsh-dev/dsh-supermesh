@@ -7,7 +7,7 @@ import { getApiSupermeshDelivery, getApiSupermeshThread, postApiSupermeshDeliver
 import { keys } from '@/client/config/query-keys'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
-import { formatDeliveryError, formatDeliveryTarget, isBlockedDelivery } from '@/utils/display'
+import { formatDeliveryError, formatDeliveryTarget, isBlockedDelivery, isDeliveryRetrying } from '@/utils/display'
 
 type Delivery = GetApiSupermeshDeliveryResponse[number]
 type Thread = GetApiSupermeshThreadResponse[number]
@@ -22,6 +22,15 @@ interface BlockedGroup {
 }
 
 const TARGET_LABELS = { orchestrator: 'graphOrchestrator', manager: 'triggerManagerAgent', supervisor: 'graphSupervisor', user: 'triggerUser' } as const
+
+function retryTime(value: string | null): string {
+  if (!value)
+    return ''
+  const date = new Date(value)
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+}
 
 /** 同一条触发上多个目标受阻只占一条；按最近失败时间排序，人先看刚坏的。 */
 function groupBlocked(rows: readonly Delivery[], threads: ReadonlyMap<string, Thread>, fallbackTitle: string): BlockedGroup[] {
@@ -95,6 +104,11 @@ export function BlockedCard(): ReactNode {
           const threadRow = group.threadId ? threads.get(group.threadId) : undefined
           const target = threadRow ? formatDeliveryTarget(threadRow) : undefined
           const first = group.targets[0]!
+          const retrying = group.targets.some(item => isDeliveryRetrying(item))
+          const nextRetryAt = group.targets.map(item => item.nextRetryAt).filter((value): value is string => Boolean(value)).sort()[0] ?? null
+          const nextStep = retrying
+            ? t('overviewDeliveryRetrying', { time: retryTime(nextRetryAt) })
+            : t('overviewDeliveryExhausted')
           const open = Boolean(group.threadId && group.triggerId)
           return (
             <li key={group.key} className="rounded-xl border border-(--dsw-alias-border-l3) px-3.5 py-2.5">
@@ -134,15 +148,22 @@ export function BlockedCard(): ReactNode {
                           <Tag tone="danger">{t(TARGET_LABELS[item.type])}</Tag>
                           <span className="min-w-0 flex-1 break-all text-(--dsw-alias-state-error-primary)">{formatDeliveryError(item.deliveryError) ?? t('overviewDeliveryFailed')}</span>
                           <span className="tabular-nums text-(--dsw-alias-label-tertiary)">{t('triggerAttempts', { count: item.deliveryAttempts })}</span>
+                          <span className="min-w-full text-(--dsw-alias-label-tertiary)">
+                            {isDeliveryRetrying(item)
+                              ? t('overviewDeliveryRetrying', { time: retryTime(item.nextRetryAt) })
+                              : t('overviewDeliveryExhausted')}
+                          </span>
                         </li>
                       ))}
                     </ul>
                   )
                 : (
-                    <p className="m-0 mt-1 break-all text-[11px] leading-4 text-(--dsw-alias-state-error-primary)">
-                      {formatDeliveryError(first.deliveryError) ?? t('overviewDeliveryFailed')}
+                    <p className="m-0 mt-1 flex flex-wrap items-baseline gap-2 text-[11px] leading-4">
+                      <span className="min-w-0 flex-1 break-all text-(--dsw-alias-state-error-primary)">{formatDeliveryError(first.deliveryError) ?? t('overviewDeliveryFailed')}</span>
+                      <span className="shrink-0 tabular-nums text-(--dsw-alias-label-tertiary)">{t('triggerAttempts', { count: first.deliveryAttempts })}</span>
                     </p>
                   )}
+              <p className="m-0 mt-0.5 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">{nextStep}</p>
             </li>
           )
         })}

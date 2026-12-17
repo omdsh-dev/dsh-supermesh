@@ -4,6 +4,15 @@ export type Generated<T> = T extends ColumnType<infer S, infer I, infer U>
   : ColumnType<T, T | undefined, T>;
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
+export const TicketAuthorizationBasis = {
+    admin_mention: "admin_mention",
+    subscribed_follow: "subscribed_follow",
+    inferred: "inferred",
+    approval: "approval",
+    self: "self",
+    manual: "manual"
+} as const;
+export type TicketAuthorizationBasis = (typeof TicketAuthorizationBasis)[keyof typeof TicketAuthorizationBasis];
 export const AccountRole = {
     bot: "bot",
     admin: "admin"
@@ -33,9 +42,18 @@ export type InboxOrigin = (typeof InboxOrigin)[keyof typeof InboxOrigin];
 export const InboxStatus = {
     pending: "pending",
     done: "done",
-    stalled: "stalled"
+    cancelled: "cancelled"
 } as const;
 export type InboxStatus = (typeof InboxStatus)[keyof typeof InboxStatus];
+export const InboxDeliveryState = {
+    none: "none",
+    queued: "queued",
+    sending: "sending",
+    sent: "sent",
+    failed: "failed",
+    cancelled: "cancelled"
+} as const;
+export type InboxDeliveryState = (typeof InboxDeliveryState)[keyof typeof InboxDeliveryState];
 export const InboxKind = {
     trigger: "trigger",
     ticket: "ticket",
@@ -51,6 +69,18 @@ export const InboxAnsweredBy = {
     worker: "worker"
 } as const;
 export type InboxAnsweredBy = (typeof InboxAnsweredBy)[keyof typeof InboxAnsweredBy];
+export const InboxReplyPurpose = {
+    ack: "ack",
+    answer: "answer",
+    result: "result",
+    notice: "notice"
+} as const;
+export type InboxReplyPurpose = (typeof InboxReplyPurpose)[keyof typeof InboxReplyPurpose];
+export const InboxReplyTarget = {
+    bot: "bot",
+    group: "group"
+} as const;
+export type InboxReplyTarget = (typeof InboxReplyTarget)[keyof typeof InboxReplyTarget];
 export const SupervisorStatus = {
     active: "active",
     closed: "closed"
@@ -77,6 +107,12 @@ export const TriggerKind = {
     push: "push"
 } as const;
 export type TriggerKind = (typeof TriggerKind)[keyof typeof TriggerKind];
+export const TriggerFanoutRole = {
+    follow: "follow",
+    revive: "revive",
+    attach: "attach"
+} as const;
+export type TriggerFanoutRole = (typeof TriggerFanoutRole)[keyof typeof TriggerFanoutRole];
 export const TicketLinkKind = {
     depends: "depends",
     relates: "relates"
@@ -223,7 +259,22 @@ export type Inbox = {
     supervisorId: string | null;
     origin: InboxOrigin;
     status: Generated<InboxStatus>;
+    deliveryState: Generated<InboxDeliveryState>;
     kind: InboxKind;
+    /**
+     * 对外回复的目的。历史 notice 留空，不靠正文猜测；新对外回复必填。
+     */
+    replyPurpose: InboxReplyPurpose | null;
+    /**
+     * 首次发送与重试共用的幂等键，按回复目的隔离。
+     */
+    dedupeKey: string | null;
+    /**
+     * 单向发送目标；不伪造 triggerId。
+     */
+    channelId: string | null;
+    targetType: InboxReplyTarget | null;
+    targetId: string | null;
     /**
      * 一行摘要，列表展示用
      */
@@ -237,6 +288,8 @@ export type Inbox = {
      * 被标记为已处理的时间
      */
     doneAt: string | null;
+    closedAt: string | null;
+    closedReason: string | null;
     /**
      * 投递尝试次数。成功一次就清零
      */
@@ -245,11 +298,8 @@ export type Inbox = {
      * 最近一次投递失败的原因；成功后清空
      */
     deliveryError: string | null;
-    /**
-     * 下次重试的时刻。退避 2s → 4s → … → 60s 封顶；
-     * 连续失败 3 次转 stalled
-     */
     nextRetryAt: string | null;
+    deliveredAt: string | null;
     /**
      * 会话把它取进上下文的时刻。
      * 判定：取进某一步、且之后报了 report 或结束回合，才算数。
@@ -330,6 +380,14 @@ export type Project = {
     orchestratorSessionId: string | null;
     createdAt: string;
     updatedAt: string;
+};
+export type SourceAdmin = {
+    id: string;
+    channelId: string;
+    identity: string;
+    name: string;
+    enabled: Generated<number>;
+    createdAt: string;
 };
 export type SourceState = {
     /**
@@ -453,6 +511,23 @@ export type Ticket = {
      */
     prepareError: string | null;
 };
+export type TicketAuthorization = {
+    id: string;
+    ticketId: string;
+    channelId: string;
+    triggerId: string | null;
+    threadId: string | null;
+    actorName: string | null;
+    actorId: string | null;
+    basis: TicketAuthorizationBasis;
+    scope: string;
+    policyDigest: string;
+    createdAt: string;
+    recheckedAt: string | null;
+    recheckResult: string | null;
+    recheckReason: string | null;
+    revokedAt: string | null;
+};
 export type TicketLink = {
     ticketId: string;
     relatedId: string;
@@ -506,9 +581,19 @@ export type Trigger = {
      */
     ref: string | null;
 };
+export type TriggerDisposition = {
+    id: string;
+    triggerId: string;
+    stage: string;
+    outcome: string;
+    reason: string;
+    at: string;
+    ticketId: string | null;
+};
 export type TriggerFanout = {
     triggerId: string;
     ticketId: string;
+    role: TriggerFanoutRole;
     relation: TicketThreadRelation;
     createdAt: string;
 };
@@ -577,14 +662,17 @@ export type DB = {
     ci_watch: CiWatch;
     inbox: Inbox;
     project: Project;
+    source_admin: SourceAdmin;
     source_state: SourceState;
     supervisor: Supervisor;
     supervisor_ticket: SupervisorTicket;
     thread: Thread;
     ticket: Ticket;
+    ticket_authorization: TicketAuthorization;
     ticket_link: TicketLink;
     ticket_thread: TicketThread;
     trigger: Trigger;
+    trigger_disposition: TriggerDisposition;
     trigger_fanout: TriggerFanout;
     trigger_handback: TriggerHandback;
     trigger_route: TriggerRoute;

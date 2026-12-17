@@ -343,8 +343,52 @@ export function formatDeliveryTarget(input: { channelId: string, kind: string, r
   return `${channel} ${scope} ${input.refId}`
 }
 
-export function isBlockedDelivery(row: Pick<InboxRow, 'status' | 'deliveryError' | 'doneAt'> & { deliveryAcknowledged?: boolean }): boolean {
-  return !row.deliveryAcknowledged
-    && row.doneAt === null
-    && (row.status === 'stalled' || (row.status === 'pending' && Boolean(row.deliveryError)))
+interface DeliveryViewRow {
+  status: InboxRow['status'] | 'stalled'
+  deliveryState?: InboxRow['deliveryState']
+  deliveryError?: string | null
+  nextRetryAt?: string | null
+  doneAt?: string | null
+}
+
+function legacyStalled(row: DeliveryViewRow): boolean {
+  return row.status === 'stalled'
+}
+
+function pendingDeliveryFailed(row: DeliveryViewRow): boolean {
+  if (row.status !== 'pending')
+    return false
+  if (row.deliveryState === 'failed')
+    return true
+  return (row.deliveryState === undefined || row.deliveryState === 'none')
+    && Boolean(row.deliveryError)
+    && row.deliveryError !== 'publishing'
+}
+
+export function isDeliveryRetrying(row: DeliveryViewRow): boolean {
+  return !legacyStalled(row) && pendingDeliveryFailed(row) && Boolean(row.nextRetryAt)
+}
+
+export function isDeliveryPermanentFailure(row: DeliveryViewRow): boolean {
+  if (legacyStalled(row))
+    return row.doneAt == null
+  return pendingDeliveryFailed(row) && !row.nextRetryAt
+}
+
+export function isDeliveryFailed(row: DeliveryViewRow): boolean {
+  return isDeliveryRetrying(row) || isDeliveryPermanentFailure(row)
+}
+
+export function isBlockedDelivery(row: DeliveryViewRow & { deliveryAcknowledged?: boolean }): boolean {
+  return !row.deliveryAcknowledged && row.doneAt == null && isDeliveryFailed(row)
+}
+
+export type InboxDisplayStatus = 'pending' | 'done' | 'stalled'
+
+export function inboxDisplayStatus(row: DeliveryViewRow): InboxDisplayStatus {
+  if (legacyStalled(row))
+    return row.doneAt == null ? 'stalled' : 'done'
+  if (row.status === 'pending')
+    return isDeliveryPermanentFailure(row) ? 'stalled' : 'pending'
+  return 'done'
 }

@@ -10,6 +10,7 @@ const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 let previousDshHome: string | undefined
 let isolatedDir = ''
 let setting: typeof import('@/service/setting').setting
+let administrator: typeof import('@/service/administrator').administrator
 let admission: typeof import('@/service/admission')
 let storage: typeof import('@/storage').storage
 
@@ -28,12 +29,15 @@ beforeAll(async () => {
 
   const settingMod = await import('@/service/setting')
   setting = settingMod.setting
+  administrator = (await import('@/service/administrator')).administrator
   admission = await import('@/service/admission')
   const storageMod = await import('@/storage')
   storage = storageMod.storage
 })
 
 afterAll(async () => {
+  await administrator.setForChannel('github', [])
+  await administrator.setForChannel('gitlab', [])
   await storage?.dispose()
   if (previousDshHome === undefined)
     delete process.env.DSH_HOME
@@ -43,29 +47,62 @@ afterAll(async () => {
     await rm(isolatedDir, { recursive: true, force: true })
 })
 
-describe('#150 authorizedBy 按配置的管理员名单做数据校验', () => {
+describe('按来源渠道隔离的管理员身份', () => {
   it('管理员身份去空白、大小写不敏感匹配，陌生人与空值不通过', async () => {
-    await setting.save({ administrators: ['HairyF', ' admin-two '], inferred: 'observe' })
+    await administrator.setForChannel('github', ['HairyF', ' admin-two '])
+    expect(await admission.isChannelAdministrator('github', 'hairyf')).toBe(true)
+    expect(await admission.isChannelAdministrator('github', '  HAIRYF  ')).toBe(true)
+    expect(await admission.isChannelAdministrator('github', 'admin-two')).toBe(true)
+    expect(await admission.isChannelAdministrator('github', 'stranger')).toBe(false)
+    expect(await admission.isChannelAdministrator('github', '')).toBe(false)
+    expect(await admission.isChannelAdministrator('github', '   ')).toBe(false)
+    expect(await admission.isChannelAdministrator('github', undefined)).toBe(false)
+    expect(await admission.isChannelAdministrator('github', null)).toBe(false)
 
-    expect(await admission.isConfiguredAdministrator('hairyf')).toBe(true)
-    expect(await admission.isConfiguredAdministrator('  HAIRYF  ')).toBe(true)
-    expect(await admission.isConfiguredAdministrator('admin-two')).toBe(true)
-    expect(await admission.isConfiguredAdministrator('stranger')).toBe(false)
-    expect(await admission.isConfiguredAdministrator('')).toBe(false)
-    expect(await admission.isConfiguredAdministrator('   ')).toBe(false)
-    expect(await admission.isConfiguredAdministrator(undefined)).toBe(false)
-    expect(await admission.isConfiguredAdministrator(null)).toBe(false)
+    await administrator.setForChannel('github', [])
+    expect(await admission.isChannelAdministrator('github', 'hairyf')).toBe(false)
+  })
 
-    await setting.save({ administrators: [], inferred: 'observe' })
-    expect(await admission.isConfiguredAdministrator('hairyf')).toBe(false)
+  it('同一个显示名只属于配置了它的渠道，不会跨渠道生效', async () => {
+    await administrator.setForChannel('github', ['hairyf'])
+    expect(await admission.isChannelAdministrator('github', 'hairyf')).toBe(true)
+    expect(await admission.isChannelAdministrator('gitlab', 'hairyf')).toBe(false)
+    expect(await admission.isChannelAdministrator('feishu', 'hairyf')).toBe(false)
+
+    await administrator.setForChannel('gitlab', ['HairyF'])
+    expect(await admission.isChannelAdministrator('gitlab', 'hairyf')).toBe(true)
+    await administrator.setForChannel('github', [])
+    expect(await admission.isChannelAdministrator('github', 'hairyf')).toBe(false)
+    expect(await admission.isChannelAdministrator('gitlab', 'hairyf')).toBe(true)
+    await administrator.setForChannel('gitlab', [])
+  })
+
+  it('旧版全局名单不会自动生效，必须显式确认迁移到指定渠道', async () => {
+    await setting.save({ administrators: ['legacy-owner'] })
+    expect(await admission.isChannelAdministrator('github', 'legacy-owner')).toBe(false)
+    expect(await admission.isChannelAdministrator('feishu', 'legacy-owner')).toBe(false)
+
+    await expect(administrator.migrateLegacy('github', false)).rejects.toThrow('confirmation_required')
+    expect(await admission.isChannelAdministrator('github', 'legacy-owner')).toBe(false)
+
+    const migrated = await administrator.migrateLegacy('github', true)
+    expect(migrated).toMatchObject({ channelId: 'github', imported: ['legacy-owner'], skipped: [], legacyCount: 1 })
+    expect(await admission.isChannelAdministrator('github', 'legacy-owner')).toBe(true)
+    expect(await admission.isChannelAdministrator('gitlab', 'legacy-owner')).toBe(false)
+
+    const repeated = await administrator.migrateLegacy('github', true)
+    expect(repeated).toMatchObject({ imported: [], skipped: ['legacy-owner'] })
+    await setting.save({ administrators: [] })
+    await administrator.setForChannel('github', [])
   })
 
   it('管理员 authorizedBy 在 inferred=observe 下放行建票闸，非管理员或空值仍拒绝', async () => {
-    await setting.save({ administrators: ['hairyf'], inferred: 'observe' })
+    await administrator.setForChannel('github', ['hairyf'])
+    await setting.save({ administrators: [], inferred: 'observe' })
 
-    const admin = await admission.isConfiguredAdministrator('HairyF')
-    const stranger = await admission.isConfiguredAdministrator('stranger')
-    const empty = await admission.isConfiguredAdministrator('  ')
+    const admin = await admission.isChannelAdministrator('github', 'HairyF')
+    const stranger = await admission.isChannelAdministrator('github', 'stranger')
+    const empty = await admission.isChannelAdministrator('github', '  ')
 
     expect(admin).toBe(true)
     expect(stranger).toBe(false)
@@ -74,7 +111,7 @@ describe('#150 authorizedBy 按配置的管理员名单做数据校验', () => {
     expect(ticketAllowed('inferred', 'observe', stranger)).toBe(false)
     expect(ticketAllowed('inferred', 'observe', empty)).toBe(false)
 
-    await setting.save({ administrators: ['hairyf'], inferred: 'off' })
+    await setting.save({ administrators: [], inferred: 'off' })
     expect(ticketAllowed('inferred', 'off', admin)).toBe(true)
     expect(ticketAllowed('inferred', 'off', stranger)).toBe(false)
   })
@@ -96,12 +133,8 @@ describe('#150 authorizedBy 按配置的管理员名单做数据校验', () => {
     expect(ticketAuthorizationRequired('inferred', 'auto')).toBe(false)
     expect(ticketAuthorizationRequired('explicit', 'off')).toBe(false)
     expect(ticketAuthorizationRequired('explicit', 'observe')).toBe(false)
-    expect(ticketAuthorizationRequired('self', 'off')).toBe(false)
     expect(ticketAuthorizationRequired('self', 'observe')).toBe(false)
     expect(ticketAuthorizationRequired(undefined, 'observe')).toBe(false)
-
-    // explicit 触发即使多传了非管理员名字，也不需要校验，仍然按原逻辑放行。
-    expect(ticketAuthorizationRequired('explicit', 'observe')).toBe(false)
     expect(ticketAllowed('explicit', 'observe', false)).toBe(true)
   })
 })

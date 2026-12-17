@@ -13,10 +13,10 @@ import {
 } from '@/channel/chat'
 import { isMeshBotSender } from '@/channel/chat/config'
 import { db } from '@/database'
+import { administrator } from '@/service/administrator'
 import { channel } from '@/service/channel'
 import { chat } from '@/service/chat'
 import { courier } from '@/service/courier'
-import { setting } from '@/service/setting'
 
 const CLOSED_TICKET_STATUS = new Set(['done', 'completed', 'cancelled'])
 
@@ -29,14 +29,9 @@ export interface ChatTriggerAuthority {
   account?: string
 }
 
-/** 配置里的管理员身份：去空白、大小写不敏感；空值或未配置一律不通过。 */
-export async function isConfiguredAdministrator(name: string | null | undefined): Promise<boolean> {
-  const normalized = (name ?? '').trim().toLowerCase()
-  return normalized !== '' && (await setting.load()).administrators.some(entry => entry.trim().toLowerCase() === normalized)
-}
-
-async function admin(actorName: string | null): Promise<boolean> {
-  return isConfiguredAdministrator(actorName)
+/** 管理员身份按来源渠道隔离：同名登录名不会跨渠道生效。 */
+export async function isChannelAdministrator(channelId: string, name: string | null | undefined): Promise<boolean> {
+  return administrator.isAdministrator(channelId, name)
 }
 
 /** 触发作者是不是我们在该渠道的 bot 账号；读取时现查账号表，不额外存 self 列。 */
@@ -53,7 +48,7 @@ export async function chatAdministratorsFor(channelId: ChatChannelId, senderId?:
     if (appId && senderId === `ds-bot:${appId}:user`)
       return [senderId]
   }
-  return setting.load().then(settings => settings.administrators).catch(() => [])
+  return administrator.identities(channelId)
 }
 
 export async function resolveChatTriggerAuthority(
@@ -125,7 +120,7 @@ export async function triggerStrength(trigger: Selectable<DB['trigger']>): Promi
     human: Boolean(trigger.human),
     mentioned: Boolean(trigger.mentioned),
     subscribed,
-    admin: await admin(trigger.actorName),
+    admin: await isChannelAdministrator(trigger.channelId, trigger.actorName),
   })
 }
 

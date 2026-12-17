@@ -23,7 +23,7 @@ export function selectHistory(items: ChatHistoryItem[], { chatId, mode, messageI
   return items.filter(item => item.messageId === messageId)
 }
 
-export function groupHistory(rt: DsBotHost['rt'], room: Room, botId: string) {
+export function groupHistoryLines(rt: DsBotHost['rt'], room: Room, botId: string): { seq: number, item: ChatHistoryItem }[] {
   const chatId = `room:${botId}:${room.id}`
   const book = `group-${room.id}`
   const records = rt.ledger.records(book)
@@ -51,7 +51,7 @@ export function groupHistory(rt: DsBotHost['rt'], room: Room, botId: string) {
       cancel(rt.ledger.record(book, row.targetSeq))
     }
   }
-  const items = new Map<string, ChatHistoryItem>()
+  const items = new Map<string, { seq: number, item: ChatHistoryItem }>()
   const sessionId = rt.sessionOfRoom(room)
   for (const line of rt.filterGroupLines(room.id, records)) {
     const { seq, time, route, botId: sender } = line
@@ -86,7 +86,16 @@ export function groupHistory(rt: DsBotHost['rt'], room: Room, botId: string) {
     const text = rt.projectRoomLine(room, line).text
     if (typeof text !== 'string' || !text.trim())
       continue
-    items.set(messageId, { messageId, senderId, senderName, isBot: sender !== undefined, text: rt.redactGroupVault(sessionId, rt.redactSecrets(text)), createdAt: new Date(time).toISOString() })
+    items.set(messageId, {
+      seq,
+      item: { messageId, senderId, senderName, isBot: sender !== undefined, text: rt.redactGroupVault(sessionId, rt.redactSecrets(text)), createdAt: new Date(time).toISOString() },
+    })
   }
-  return [...items.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  return [...items.values()].sort((a, b) => a.seq - b.seq)
+}
+
+export function groupHistory(rt: DsBotHost['rt'], room: Room, botId: string) {
+  return groupHistoryLines(rt, room, botId)
+    .map(row => row.item)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 }

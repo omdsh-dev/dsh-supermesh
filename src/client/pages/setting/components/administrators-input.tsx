@@ -1,12 +1,19 @@
 import type { ReactNode } from 'react'
+import type { DshSupermeshKey } from '@/client/locale'
 import { IconCloseOutlineRegular, IconPlusOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from '@/client/hooks/use-translation'
 
 const USERNAME_PATTERN = /^[a-z0-9][\w.-]{0,254}$/i
+const CHANNEL_IDENTITY_PATTERN = /^[^\s,]{1,256}$/
 
 export function isValidAdministrator(name: string): boolean {
   return USERNAME_PATTERN.test(name)
+}
+
+export function isValidChannelAdministrator(name: string): boolean {
+  const trimmed = name.trim()
+  return trimmed.length > 0 && CHANNEL_IDENTITY_PATTERN.test(trimmed)
 }
 
 export function AdministratorsInput({
@@ -16,6 +23,9 @@ export function AdministratorsInput({
   invalid,
   describedBy,
   onChange,
+  opaque = false,
+  placeholderKey = 'settingAdministratorsPlaceholder',
+  invalidKey = 'settingAdministratorsInvalid',
 }: {
   id: string
   value: string[]
@@ -23,6 +33,9 @@ export function AdministratorsInput({
   invalid: boolean
   describedBy: string
   onChange: (next: string[]) => void
+  opaque?: boolean
+  placeholderKey?: DshSupermeshKey
+  invalidKey?: DshSupermeshKey
 }): ReactNode {
   const { t } = useTranslation()
   const [adding, setAdding] = useState(false)
@@ -49,8 +62,9 @@ export function AdministratorsInput({
     const next = [...items]
     const seen = new Set(items.map(name => name.toLowerCase()))
     const bad: string[] = []
+    const validate = opaque ? isValidChannelAdministrator : isValidAdministrator
     for (const token of tokens) {
-      if (!isValidAdministrator(token) || next.length >= 100) {
+      if (!validate(token) || next.length >= 100) {
         bad.push(token)
         continue
       }
@@ -106,7 +120,7 @@ export function AdministratorsInput({
                 spellCheck={false}
                 aria-invalid={hasError}
                 aria-describedby={describedBy}
-                placeholder={t('settingAdministratorsPlaceholder')}
+                placeholder={t(placeholderKey)}
                 onChange={(event) => {
                   const nextValue = event.target.value
                   if (/[,\s]$/.test(nextValue)) {
@@ -147,7 +161,7 @@ export function AdministratorsInput({
               </button>
             )}
       </div>
-      {hasError && <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{t('settingAdministratorsInvalid')}</p>}
+      {hasError && <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{t(invalidKey)}</p>}
     </div>
   )
 }

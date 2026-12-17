@@ -2039,7 +2039,7 @@ finally {
     })
   })
 
-  it('resolves multi-colon thread/trigger IDs, enforces Worker DM isolation while allowing group/ticket reads, and allows post-completion reply_channel within ticket lifetime', async () => {
+  it('resolves multi-colon thread/trigger IDs, enforces Worker DM isolation while allowing group/ticket reads, and allows post-completion send_channel within ticket lifetime', async () => {
     const {
       assertRoleCanReadThread,
       filterTicketThreadsForRole,
