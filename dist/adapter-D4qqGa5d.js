@@ -2969,7 +2969,6 @@ var Trigger = class Trigger extends Model {
 	* 同一条消息会被编辑：id 不变，正文、点名和时间都会变。
 	* 重读时按最新事实覆盖，否则「先发评论、再补一句 @bot」会永久停在没点名的旧判定上，
 	* 建票和回复两道闸都读这一行，会一起把人挡在外面。
-	* 来源话题只在首次入库时写成 primary，之后不随重读改写。
 	*/
 	async ingest(value) {
 		const { threadId, ...trigger } = value;
@@ -3123,7 +3122,6 @@ var TriggerThread = class {
 			"thread.triagedAt as triagedAt"
 		]).where("trigger_thread.relation", "!=", "primary");
 	}
-	/** 只写非 primary 的上下文关系；重复关联返回 false。 */
 	async addContext(triggerId, threadId, relation, createdAt) {
 		const result = await this.db.insertInto("trigger_thread").values({
 			triggerId,
@@ -12899,7 +12897,7 @@ const devops = defineService({
 	save(kind, patch) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.saveConfig(kind, patch));
 		return channel.serialize(() => save(kind, patch)).then(async (view) => {
-			const { shell } = await import("./shell-fDnEPLxD.js");
+			const { shell } = await import("./shell-BeQK2Z3O.js");
 			await shell.refresh();
 			return view;
 		});
@@ -12907,7 +12905,7 @@ const devops = defineService({
 	removeCredentials(kind) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.removeCredentials(kind));
 		return channel.serialize(() => removeCredentials(kind)).then(async (view) => {
-			const { shell } = await import("./shell-fDnEPLxD.js");
+			const { shell } = await import("./shell-BeQK2Z3O.js");
 			await shell.refresh();
 			return view;
 		});

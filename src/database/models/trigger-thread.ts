@@ -82,7 +82,6 @@ export class TriggerThread {
       .where('trigger_thread.relation', '!=', 'primary')
   }
 
-  /** 只写非 primary 的上下文关系；重复关联返回 false。 */
   async addContext(triggerId: string, threadId: string, relation: ContextRelation, createdAt: string): Promise<boolean> {
     const result = await this.db
       .insertInto('trigger_thread')

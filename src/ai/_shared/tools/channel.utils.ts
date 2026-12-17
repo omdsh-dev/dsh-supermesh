@@ -112,10 +112,6 @@ export async function filterTicketThreadsForRole(
   return accessible
 }
 
-/**
- * 关联上下文只补信息，不扩展 Worker 的私聊读取权限：
- * 仅本票来源订阅里已允许的私聊，或非私聊话题可见；其余角色沿用既有读取边界。
- */
 export async function filterContextThreadsForRole<T extends { threadId: string }>(
   role: string,
   links: readonly T[],

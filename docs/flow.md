@@ -53,7 +53,7 @@ flowchart TB
 
 后台接入后，路由和动作入口在解析订阅或话题归属后，都应检查目标项目 `enabled`。禁用不删除历史、不撤销话题归属或订阅；停止对该项目的新自动分诊、建票、派工、建 Worker、消息投递与渠道出口。在途回合不强制中断，结束后不自动续跑。不能将禁用项目的现有订阅静默转派给别的项目。
 
-**三件事分开**：`TicketThread`（哪些票跟着）决定投递，`Thread.triage`（归哪个项目）决定归属，`TriggerThread` / `TicketContextThread` 只记跨来源的上下文关联。上下文关联只补信息，不改变订阅和路由、不授予授权、不唤醒已结束的票，也不代替票间 `depends` / `relates`；只展示当前角色有权读取的话题，不从外链自动抓取内容。
+**投递、归属与上下文分开**：`TicketThread` 决定投递，`Thread.triage` 决定归属，`TriggerThread` / `TicketContextThread` 只记上下文关联。
 
 ```mermaid
 flowchart TD
@@ -567,7 +567,6 @@ sequenceDiagram
 | `ThreadKind` | `issue` · `pull` · `chat` · `ci` |
 | `ThreadTriage` | `pending` · `claimed` · `ignored` |
 | `TriggerKind` | `comment` · `open` · `close` · `ci` · `push` |
-| `TriggerThreadRelation` | `primary` · `correlation` · `context` |
 | `TicketStatus` | `queued` · `running` · `idle` · `review` · `done` · `completed` · `cancelled` |
 | `PullRequestState` | `open` · `merged` · `closed` |
 | `CiState` | `pending` · `running` · `passing` · `failing` |

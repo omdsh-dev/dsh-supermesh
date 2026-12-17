@@ -113,7 +113,6 @@ describe('多话题关联只作上下文', () => {
     expect(sourceAsContext).toMatchObject({ linked: false, existing: true, relation: 'source' })
     expect((await db.ticketContextThread.listByTicket(ticketId)).map(link => link.threadId)).toEqual([pr.id])
 
-    // 关联只写关系：不新增订阅，也不把上下文话题当成授权来源或叫醒任何票。
     expect((await db.ticketThread.listByTicket(ticketId)).map(link => link.threadId)).toEqual([source.id])
     expect(await db.ticketThread.listFollowers(pr.id)).toEqual([])
     expect(await db.ticketThread.listTicketIds(pr.id)).toEqual([])
@@ -219,7 +218,6 @@ describe('多话题关联只作上下文', () => {
     expect(detail.contexts.find(context => context.thread.id === pr.id)?.triggers.map(trigger => trigger.id)).toEqual([prTrigger])
     expect(detail.contexts.find(context => context.thread.id === chat.id)?.triggers.map(trigger => trigger.id)).toEqual([chatTrigger])
 
-    // 解除只让关联消失，来源订阅、路由来源与既有消息不变。
     await threadContext.unlinkTicket({ role: 'orchestrator' }, ticketId, pr.id)
     await threadContext.unlinkTrigger({ role: 'orchestrator' }, triggerId, pr.id)
     const after = await readTicket()

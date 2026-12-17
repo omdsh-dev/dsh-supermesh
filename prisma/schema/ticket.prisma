@@ -74,8 +74,7 @@ model TicketThread {
   @@map("ticket_thread")
 }
 
-/// 任务 ↔ 仅作上下文的话题。不是订阅：不参与路由、授权、唤醒和完成判定，
-/// 也不等同于票间 depends / relates。解除只删这一行，不动 TicketThread。
+/// 任务附带的仅上下文话题；不属于订阅或票间依赖。
 model TicketContextThread {
   ticketId  String
   threadId  String

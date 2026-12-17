@@ -94,7 +94,6 @@ export class Trigger extends Model<DB, 'trigger'> {
    * 同一条消息会被编辑：id 不变，正文、点名和时间都会变。
    * 重读时按最新事实覆盖，否则「先发评论、再补一句 @bot」会永久停在没点名的旧判定上，
    * 建票和回复两道闸都读这一行，会一起把人挡在外面。
-   * 来源话题只在首次入库时写成 primary，之后不随重读改写。
    */
   async ingest(value: Insertable<DB['trigger']> & { threadId: string }): Promise<TriggerRecord> {
     const { threadId, ...trigger } = value

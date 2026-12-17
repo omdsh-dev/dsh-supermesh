@@ -30,6 +30,6 @@
 - 需要独立跟踪交付的研发或修改任务：`create_ticket` 写目标、约束、分诊结论、已确认取舍和前提条件，保留来源 `threadIds` 和原 `triggerId`。同一话题上的新任务可另建一张票；如果触发仍由其他活票占有，不要绕过交回流程直接重派。
 - 将明确要求解决的本项目 Issue 编号全部传入 `issueRefs`，交付 PR/MR 分开处理。标题提及或认领话题不算关联。派工前逐项核对返回的 `issueRefs` 和 `errors`，已有票漏挂用 `attach_thread_to_ticket` 补齐，勿重复建票。确认无误后 `dispatch_ticket` 给项目编排。
 - 只在跨项目相互等待、一边产出是另一边输入且都不是几分钟能完成时拉 Supervisor，交给它协调。单项目依赖由项目编排处理。
-- 同一工作出现在别的话题（Issue、PR 评审、群聊等）时，可用 `link_context_thread` 把那些话题附到触发或工单上作可展开的上下文，`unlink_context_thread` 解除。它只补上下文：不改变订阅和路由、不授予授权、不唤醒已结束的票，也不能代替 `attach_thread_to_ticket` 的来源订阅或票间 `depends`/`relates`。外链话题必须先存在，不从链接自动抓取。
+- 同一工作散落在其他话题时，用 `link_context_thread` 把它们作为仅上下文附到触发或工单，`unlink_context_thread` 解除；来源归属和票间关系不要用这对工具代替。
 
 周期任务只写要做的事，一次性工作不设周期，不再需要就停用或删除。结束前用 `inbox_list` 查漏，处理完可处理的 pending，不留原因不明的邮件。

@@ -1,4 +1,4 @@
-import { $ as isChatChannelId, A as chat, B as db, C as isConfiguredAdministrator, D as courier, E as resolveChatTriggerAuthority, F as ticketAuthorizationRequired, G as escapeRegex, H as array, I as roleModel, J as number, K as identity, L as setting, M as registerDsBot, N as addressedToBot, O as triggerRouting, P as ticketAllowed, Q as ChannelError, R as defineService, S as shortKind, T as registerMissingThreads, U as cursorAt, V as DSH_PLUGIN_HOME, W as digest, X as text, Y as record, Z as timestamp, _ as shell, a as normalizeAndValidateTicketApproval, b as inbox, c as bindThreads, d as worker$1, et as listChatChannelIds, f as archive, g as devops, h as worktree, i as hasTicketApprovalGrant, j as meshRoomContext, k as channel, l as closeThread, m as project, n as questionParameters, nt as isGroupListened, o as registerTicketApproval, p as server, q as now, r as consumeTicketApprovalGrant, rt as resolveGroupPolicy, s as resolveEffectiveTicketPolicy, t as enqueueQuestion, tt as extractChatScopeAndId, u as recordThread, v as channelProxyEnvironment, w as latestTriggerStrength, x as references, y as session, z as singlet } from "./adapter-CzMk0q5N.js";
+import { $ as isChatChannelId, A as chat, B as db, C as isConfiguredAdministrator, D as courier, E as resolveChatTriggerAuthority, F as ticketAuthorizationRequired, G as escapeRegex, H as array, I as roleModel, J as number, K as identity, L as setting, M as registerDsBot, N as addressedToBot, O as triggerRouting, P as ticketAllowed, Q as ChannelError, R as defineService, S as shortKind, T as registerMissingThreads, U as cursorAt, V as DSH_PLUGIN_HOME, W as digest, X as text, Y as record, Z as timestamp, _ as shell, a as normalizeAndValidateTicketApproval, b as inbox, c as bindThreads, d as worker$1, et as listChatChannelIds, f as archive, g as devops, h as worktree, i as hasTicketApprovalGrant, j as meshRoomContext, k as channel, l as closeThread, m as project, n as questionParameters, nt as isGroupListened, o as registerTicketApproval, p as server, q as now, r as consumeTicketApprovalGrant, rt as resolveGroupPolicy, s as resolveEffectiveTicketPolicy, t as enqueueQuestion, tt as extractChatScopeAndId, u as recordThread, v as channelProxyEnvironment, w as latestTriggerStrength, x as references, y as session, z as singlet } from "./adapter-D4qqGa5d.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -357,10 +357,6 @@ async function filterTicketThreadsForRole(role, ownTicketId, targetTicketId, lin
 	}
 	return accessible;
 }
-/**
-* 关联上下文只补信息，不扩展 Worker 的私聊读取权限：
-* 仅本票来源订阅里已允许的私聊，或非私聊话题可见；其余角色沿用既有读取边界。
-*/
 async function filterContextThreadsForRole(role, links, allowedThreads) {
 	if (role !== "worker") return [...links];
 	const accessible = [];
@@ -2518,26 +2514,26 @@ const threadContext = defineService({
 // src/ai/_shared/tools/context.ts
 const link_context_thread = defineTool({
 	name: "link_context_thread",
-	description: "给一条触发或工单附加其他话题作为仅上下文关联。只补参考上下文：不改变订阅与路由，不授予授权，不唤醒已结束的票，也不代替票间依赖。重复关联幂等，不产生重复投递。",
+	description: "给触发或工单附加已存在的其他话题作为仅上下文参考；不替代来源订阅或票间关联。",
 	parameters: {
 		triggerId: {
 			type: "string",
-			description: "要附加上下文的触发 id（tr: 短 ID）；与 ticketId 二选一。"
+			description: "要附加上下文的触发（tr: 短 ID）；与 ticketId 二选一。"
 		},
 		ticketId: {
 			type: "string",
-			description: "要附加上下文的工单号（如 T-105）；与 triggerId 二选一。"
+			description: "要附加上下文的工单号；与 triggerId 二选一。"
 		},
 		threadId: {
 			type: "string",
 			required: true,
-			description: "作为上下文关联的话题 id（th: 短 ID），必须是已存在的话题，不会从外链自动抓取内容。"
+			description: "已存在的话题（th: 短 ID）。"
 		}
 	},
 	output: {
 		schema: {
 			type: "string",
-			description: "关联结果，包含 relation 与是否新建或已存在。"
+			description: "关联结果与是否已存在。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -2556,26 +2552,26 @@ const link_context_thread = defineTool({
 });
 const unlink_context_thread = defineTool({
 	name: "unlink_context_thread",
-	description: "解除触发或工单上的仅上下文关联。只删关联行，不删除话题、不解除来源订阅、不影响既有路由和授权；不能解除触发来源话题。重复解除幂等。",
+	description: "解除触发或工单上的仅上下文关联。",
 	parameters: {
 		triggerId: {
 			type: "string",
-			description: "要解除上下文的触发 id（tr: 短 ID）；与 ticketId 二选一。"
+			description: "要解除上下文的触发（tr: 短 ID）；与 ticketId 二选一。"
 		},
 		ticketId: {
 			type: "string",
-			description: "要解除上下文的工单号（如 T-105）；与 triggerId 二选一。"
+			description: "要解除上下文的工单号；与 triggerId 二选一。"
 		},
 		threadId: {
 			type: "string",
 			required: true,
-			description: "要解除关联的上下文话题 id（th: 短 ID）。"
+			description: "要解除关联的上下文话题（th: 短 ID）。"
 		}
 	},
 	output: {
 		schema: {
 			type: "string",
-			description: "解除结果与是否实际删除。"
+			description: "解除结果。"
 		},
 		render: (_args, value) => [{
 			type: "text",
