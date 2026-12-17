@@ -351,6 +351,59 @@ try {
       const otherSid = rt.chatOf(other.id)
       await until(() => events.some(event => event.id === otherSid && event.type === 'turn/end'))
       await (await rt.resolveAgent(otherSid)).whenIdle()
+      const noticeText = `Mesh 给 Chief 的单向通知 ${randomUUID()}`
+      const noticeId = `supermesh:notice:${randomUUID()}`
+      const notice = await db.inbox.enqueueNotice({
+        id: noticeId,
+        type: 'user',
+        origin: 'orchestrator',
+        kind: 'notice',
+        replyPurpose: 'notice',
+        dedupeKey: noticeId,
+        channelId: 'ds-bot',
+        targetType: 'bot',
+        targetId: other.id,
+        message: noticeText,
+      })
+      const noticeStart = events.length
+      const sentNotice = await instance.publish(notice.id, AbortSignal.timeout(15000))
+      assert.equal(sentNotice.ok, true, JSON.stringify(sentNotice))
+      assert.equal(sentNotice.remoteId, `post:supermesh:notice:${notice.id}`)
+      assert.equal((await db.inbox.findById(notice.id))?.status, 'done')
+      assert.equal((await db.inbox.findById(notice.id))?.deliveryState, 'sent')
+      assert.equal((await db.inbox.findById(notice.id))?.dedupeKey, noticeId)
+      assert.equal((await db.inbox.enqueueNotice({ ...notice, id: noticeId, dedupeKey: noticeId })).id, notice.id)
+      await until(() => events.slice(noticeStart).some(event => event.id === otherSid
+        && event.type === 'user/message'
+        && event.data.source.role === 'note'
+        && event.data.source.idempotencyKey === `supermesh:notice:${notice.id}`
+        && JSON.stringify(event.data.content).includes(noticeText)))
+      await until(() => events.slice(noticeStart).some(event => event.id === otherSid && event.type === 'turn/start'))
+      await until(() => events.slice(noticeStart).some(event => event.id === otherSid && event.type === 'turn/end'))
+      await (await rt.resolveAgent(otherSid)).whenIdle()
+      const noticeDelivery = events.slice(noticeStart).filter(event => event.id === otherSid)
+      assert.equal(noticeDelivery.filter(event => event.type === 'user/message' && event.data.source.role === 'note').length, 1)
+      assert.equal(noticeDelivery.some(event => event.type === 'user/message' && event.data.source.silent === true), false)
+      const duplicateNotice = await instance.publish(notice.id, AbortSignal.timeout(15000))
+      assert.equal(duplicateNotice.ok, true, JSON.stringify(duplicateNotice))
+      await delay(100)
+      assert.equal(events.slice(noticeStart).filter(event => event.id === otherSid && event.type === 'user/message' && event.data.source.role === 'note').length, 1)
+      const failedNoticeId = `supermesh:notice:missing:${randomUUID()}`
+      const failedNotice = await db.inbox.enqueueNotice({
+        id: failedNoticeId,
+        type: 'user',
+        origin: 'orchestrator',
+        kind: 'notice',
+        replyPurpose: 'notice',
+        dedupeKey: failedNoticeId,
+        channelId: 'ds-bot',
+        targetType: 'bot',
+        targetId: `missing-${randomUUID()}`,
+        message: '目标不存在',
+      })
+      const failedDelivery = await instance.publish(failedNotice.id, AbortSignal.timeout(15000))
+      assert.equal(failedDelivery.ok, false, JSON.stringify(failedDelivery))
+      assert.notEqual((await db.inbox.findById(failedNotice.id))?.status, 'done')
       const threads = new Set([dm.threadId])
       for (const [text, reply] of [['report current progress', 'Ready for review'], ['identify blockers', 'No blockers']]) {
         const workId = randomUUID()

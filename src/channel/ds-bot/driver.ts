@@ -108,6 +108,17 @@ function availableBot(rt: DsBotHost['rt'], botId: string): DsBot | undefined {
   return bot
 }
 
+function botNoticeDelivered(result: unknown): boolean {
+  if (typeof result === 'string')
+    return result.length > 0
+  if (!result || typeof result !== 'object')
+    return false
+  if ('delivered' in result)
+    return (result as { delivered?: unknown }).delivered === true
+  const exchangeId = (result as { exchangeId?: unknown }).exchangeId
+  return typeof exchangeId === 'string' && exchangeId.length > 0
+}
+
 export function isDsBotAvailable(): boolean {
   return !!host && host.rt.readOnly() === undefined
 }
@@ -939,11 +950,11 @@ export const dsBotDriver: ChatDriver = {
         toId: targetBot.id,
         role: 'note',
         text: request.text,
-        wake: false,
+        wake: true,
         recordExchange: false,
         idempotencyKey: key,
       })
-      if (delivered === false || (delivered && typeof delivered === 'object' && 'delivered' in delivered && delivered.delivered === false))
+      if (!botNoticeDelivered(delivered))
         throw new ChannelError('transport_unknown')
       return { remoteId: `post:${key}` }
     }
