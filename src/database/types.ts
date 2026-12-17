@@ -4,6 +4,15 @@ export type Generated<T> = T extends ColumnType<infer S, infer I, infer U>
   : ColumnType<T, T | undefined, T>;
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
+export const TicketAuthorizationBasis = {
+    admin_mention: "admin_mention",
+    subscribed_follow: "subscribed_follow",
+    inferred: "inferred",
+    approval: "approval",
+    self: "self",
+    manual: "manual"
+} as const;
+export type TicketAuthorizationBasis = (typeof TicketAuthorizationBasis)[keyof typeof TicketAuthorizationBasis];
 export const AccountRole = {
     bot: "bot",
     admin: "admin"
@@ -314,6 +323,14 @@ export type Project = {
     createdAt: string;
     updatedAt: string;
 };
+export type SourceAdmin = {
+    id: string;
+    channelId: string;
+    identity: string;
+    name: string;
+    enabled: Generated<number>;
+    createdAt: string;
+};
 export type SourceState = {
     /**
      * 渠道 id，见 `Channel.id`
@@ -436,6 +453,23 @@ export type Ticket = {
      */
     prepareError: string | null;
 };
+export type TicketAuthorization = {
+    id: string;
+    ticketId: string;
+    channelId: string;
+    triggerId: string | null;
+    threadId: string | null;
+    actorName: string | null;
+    actorId: string | null;
+    basis: TicketAuthorizationBasis;
+    scope: string;
+    policyDigest: string;
+    createdAt: string;
+    recheckedAt: string | null;
+    recheckResult: string | null;
+    recheckReason: string | null;
+    revokedAt: string | null;
+};
 export type TicketLink = {
     ticketId: string;
     relatedId: string;
@@ -542,11 +576,13 @@ export type DB = {
     ci_watch: CiWatch;
     inbox: Inbox;
     project: Project;
+    source_admin: SourceAdmin;
     source_state: SourceState;
     supervisor: Supervisor;
     supervisor_ticket: SupervisorTicket;
     thread: Thread;
     ticket: Ticket;
+    ticket_authorization: TicketAuthorization;
     ticket_link: TicketLink;
     ticket_thread: TicketThread;
     trigger: Trigger;

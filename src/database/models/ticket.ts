@@ -7,6 +7,7 @@ import { Inbox } from '@/database/models/inbox'
 import { Project } from '@/database/models/project'
 import { SourceState } from '@/database/models/source-state'
 import { Thread } from '@/database/models/thread'
+import { TicketAuthorization } from '@/database/models/ticket-authorization'
 import { TicketThread } from '@/database/models/ticket-thread'
 import { formatChannelName } from '@/utils/display'
 
@@ -444,7 +445,7 @@ export class Ticket extends Model<DB, 'ticket'> {
     return query.orderBy('ticket.createdAt').orderBy('ticket.id').execute()
   }
 
-  async withThreads<T>(write: (models: { project: Project, ticket: Ticket, thread: Thread, links: TicketThread, inbox: Inbox, state: SourceState }) => Promise<T>): Promise<T> {
+  async withThreads<T>(write: (models: { project: Project, ticket: Ticket, thread: Thread, links: TicketThread, inbox: Inbox, state: SourceState, authorization: TicketAuthorization }) => Promise<T>): Promise<T> {
     const operation = creation.then(() => this.db.transaction().execute(trx => write({
       project: new Project(trx),
       ticket: new Ticket(trx),
@@ -452,6 +453,7 @@ export class Ticket extends Model<DB, 'ticket'> {
       links: new TicketThread(trx),
       inbox: new Inbox(trx),
       state: new SourceState(trx),
+      authorization: new TicketAuthorization(trx),
     })))
     creation = operation.catch(() => undefined)
     return operation

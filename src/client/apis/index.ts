@@ -110,6 +110,39 @@ export async function patchApiSupermeshTicketId(paths: Types.PatchApiSupermeshTi
 }
 
 /** @method post */
+export async function postApiSupermeshTicketIdAuthorization(paths: Types.PostApiSupermeshTicketidAuthorizationPath, body: Types.PostApiSupermeshTicketidAuthorizationBody, config?: RequestInit) {
+  const response = await fetch(`/api/supermesh/ticket/${paths.id}/authorization`, {
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+    body: JSON.stringify(body),
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.PostApiSupermeshTicketidAuthorizationResponse>;
+}
+
+/** @method get */
+export async function getApiSupermeshAdministrator(config?: RequestInit) {
+  const response = await fetch("/api/supermesh/administrator", {
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.GetApiSupermeshAdministratorResponse>;
+}
+
+/** @method post */
+export async function postApiSupermeshAdministratorMigrate(body: Types.PostApiSupermeshAdministratorMigrateBody, config?: RequestInit) {
+  const response = await fetch("/api/supermesh/administrator/migrate", {
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+    body: JSON.stringify(body),
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.PostApiSupermeshAdministratorMigrateResponse>;
+}
+
+/** @method post */
 export async function postApiSupermeshAskIdAnswer(paths: Types.PostApiSupermeshAskidAnswerPath, body: Types.PostApiSupermeshAskidAnswerBody, config?: RequestInit) {
   const response = await fetch(`/api/supermesh/ask/${paths.id}/answer`, {
     headers: { "Content-Type": "application/json" },
@@ -289,6 +322,18 @@ export async function putApiSupermeshChannelIdConfiguration(paths: Types.PutApiS
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
   return response.json() as Promise<Types.PutApiSupermeshChannelidConfigurationResponse>;
+}
+
+/** @method put */
+export async function putApiSupermeshChannelIdAdministrators(paths: Types.PutApiSupermeshChannelidAdministratorsPath, body: Types.PutApiSupermeshChannelidAdministratorsBody, config?: RequestInit) {
+  const response = await fetch(`/api/supermesh/channel/${paths.id}/administrators`, {
+    headers: { "Content-Type": "application/json" },
+    method: "PUT",
+    body: JSON.stringify(body),
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.PutApiSupermeshChannelidAdministratorsResponse>;
 }
 
 /** @method delete */

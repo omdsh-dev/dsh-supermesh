@@ -35,8 +35,12 @@ export type GetApiSupermeshTicketidResponse = {
     origin: "orchestrator" | "manager" | "supervisor" | "worker" | "channel" | "system";
     answeredBy: null | "orchestrator" | "manager" | "supervisor" | "worker" | "user";
   })[];
+  authorizations: { id: string; createdAt: string; channelId: string; triggerId: null | string; threadId: null | string; ticketId: string; actorName: null | string; actorId: null | string; basis: "inferred" | "self" | "admin_mention" | "subscribed_follow" | "approval" | "manual"; scope: string; policyDigest: string; recheckedAt: null | string; recheckResult: null | string; recheckReason: null | string; revokedAt: null | string }[];
 };
+export type PostApiSupermeshTicketidAuthorizationResponse = { authorizations: { id: string; createdAt: string; channelId: string; triggerId: null | string; threadId: null | string; ticketId: string; actorName: null | string; actorId: null | string; basis: "inferred" | "self" | "admin_mention" | "subscribed_follow" | "approval" | "manual"; scope: string; policyDigest: string; recheckedAt: null | string; recheckResult: null | string; recheckReason: null | string; revokedAt: null | string }[] };
 export type PatchApiSupermeshTicketidResponse = undefined | { description: null | string; id: string; updatedAt: string; createdAt: string; channelId: string; status: "done" | "queued" | "running" | "idle" | "review" | "completed" | "cancelled"; projectId: string; title: string; startedAt: null | string; endedAt: null | string; prUrl: null | string; prState: null | "closed" | "open" | "merged"; ciState: null | "pending" | "running" | "passing" | "failing"; paused: number; prepareError: null | string };
+export type GetApiSupermeshAdministratorResponse = { enabled: false | true; id: string; name: string; createdAt: string; channelId: string; identity: string }[];
+export type PostApiSupermeshAdministratorMigrateResponse = { imported: string[]; skipped: string[]; channelId: string; legacyCount: number };
 export type PostApiSupermeshAskidAnswerResponse = { id: string; createdAt: string; status: "pending" | "done" | "stalled"; kind: "trigger" | "ticket" | "ask" | "notice"; seq: number; projectId: null | string; supervisorId: null | string; title: null | string; message: string; doneAt: null | string; deliveryAttempts: number; deliveryError: null | string; nextRetryAt: null | string; readAt: null | string; escalations: number; lastEscalatedAt: null | string; answer: null | string; answeredAt: null | string; answerRelayedAt: null | string; triggerId: null | string; threadId: null | string; ticketId: null | string; workerId: null | string } & {
   type: "orchestrator" | "manager" | "supervisor" | "user";
   origin: "orchestrator" | "manager" | "supervisor" | "worker" | "channel" | "system";
@@ -197,6 +201,7 @@ export type PutApiSupermeshChannelidConfigurationResponse = {
     connectionError?: undefined | null | string;
   };
 };
+export type PutApiSupermeshChannelidAdministratorsResponse = { channelId: string; administrators: { enabled: false | true; id: string; name: string; createdAt: string; channelId: string; identity: string }[] };
 export type DeleteApiSupermeshChannelidCredentialResponse = {
   channel: {
     id: string;
@@ -304,8 +309,8 @@ export type GetApiSupermeshChatRoomResponse = {
     lastMessagePreview?: undefined | string;
     lastSenderName?: undefined | string;
     live: {
-      phase: "idle" | "buffered" | "evaluating" | "disabled" | "cooldown";
-      evaluating?: undefined | { startedAt: string; messageCount: number; triggerReason: "count" | "interval" | "force_count" | "force_wait" | "manual" };
+      phase: "idle" | "buffered" | "disabled" | "evaluating" | "cooldown";
+      evaluating?: undefined | { startedAt: string; messageCount: number; triggerReason: "manual" | "count" | "interval" | "force_count" | "force_wait" };
       bufferedCount: number;
       firstBufferedAt?: undefined | string;
       lastBufferedAt?: undefined | string;
@@ -322,7 +327,7 @@ export type GetApiSupermeshChatRoomResponse = {
             startedAt: string;
             finishedAt: string;
             durationMs: number;
-            triggerReason: "count" | "interval" | "force_count" | "force_wait" | "manual";
+            triggerReason: "manual" | "count" | "interval" | "force_count" | "force_wait";
             messageCount: number;
             fromMessageId?: undefined | string;
             toMessageId?: undefined | string;
@@ -363,8 +368,8 @@ export type GetApiSupermeshChatRoomchannelIdchatIdResponse = {
     lastMessagePreview?: undefined | string;
     lastSenderName?: undefined | string;
     live: {
-      phase: "idle" | "buffered" | "evaluating" | "disabled" | "cooldown";
-      evaluating?: undefined | { startedAt: string; messageCount: number; triggerReason: "count" | "interval" | "force_count" | "force_wait" | "manual" };
+      phase: "idle" | "buffered" | "disabled" | "evaluating" | "cooldown";
+      evaluating?: undefined | { startedAt: string; messageCount: number; triggerReason: "manual" | "count" | "interval" | "force_count" | "force_wait" };
       bufferedCount: number;
       firstBufferedAt?: undefined | string;
       lastBufferedAt?: undefined | string;
@@ -381,7 +386,7 @@ export type GetApiSupermeshChatRoomchannelIdchatIdResponse = {
             startedAt: string;
             finishedAt: string;
             durationMs: number;
-            triggerReason: "count" | "interval" | "force_count" | "force_wait" | "manual";
+            triggerReason: "manual" | "count" | "interval" | "force_count" | "force_wait";
             messageCount: number;
             fromMessageId?: undefined | string;
             toMessageId?: undefined | string;
@@ -416,7 +421,7 @@ export type GetApiSupermeshChatRoomchannelIdchatIdResponse = {
   };
   totalMessages: number;
   dismissedCount: number;
-  messages: { messageId: string; senderId: string; senderName: string; isBot: false | true; text: string; createdAt: string; status: "bot" | "direct" | "buffered" | "dismissed" | "notified" | "followed" | "archived"; kind?: undefined | "ask" | "notice" | "approval"; imagePaths?: undefined | string[]; replyToMessageId?: undefined | string; rootId?: undefined | string; dismissedReason?: undefined | string; runId?: undefined | string; runTitle?: undefined | string; triggerId?: undefined | string; threadId?: undefined | string }[];
+  messages: { messageId: string; senderId: string; senderName: string; isBot: false | true; text: string; createdAt: string; status: "bot" | "direct" | "buffered" | "dismissed" | "notified" | "followed" | "archived"; kind?: undefined | "approval" | "ask" | "notice"; imagePaths?: undefined | string[]; replyToMessageId?: undefined | string; rootId?: undefined | string; dismissedReason?: undefined | string; runId?: undefined | string; runTitle?: undefined | string; triggerId?: undefined | string; threadId?: undefined | string }[];
   runs: {
     id: string;
     channelId: "ds-bot" | "feishu" | "qq" | "wechat";
@@ -425,7 +430,7 @@ export type GetApiSupermeshChatRoomchannelIdchatIdResponse = {
     startedAt: string;
     finishedAt: string;
     durationMs: number;
-    triggerReason: "count" | "interval" | "force_count" | "force_wait" | "manual";
+    triggerReason: "manual" | "count" | "interval" | "force_count" | "force_wait";
     messageCount: number;
     fromMessageId?: undefined | string;
     toMessageId?: undefined | string;
@@ -460,7 +465,7 @@ export type PostApiSupermeshChatRoomchannelIdchatIdObserveResponse = {
         startedAt: string;
         finishedAt: string;
         durationMs: number;
-        triggerReason: "count" | "interval" | "force_count" | "force_wait" | "manual";
+        triggerReason: "manual" | "count" | "interval" | "force_count" | "force_wait";
         messageCount: number;
         fromMessageId?: undefined | string;
         toMessageId?: undefined | string;
@@ -504,8 +509,8 @@ export type PatchApiSupermeshChatObserverCriteriaResponse = {
     live?:
       | undefined
       | {
-          phase: "idle" | "buffered" | "evaluating" | "disabled" | "cooldown";
-          evaluating?: undefined | { startedAt: string; messageCount: number; triggerReason: "count" | "interval" | "force_count" | "force_wait" | "manual" };
+          phase: "idle" | "buffered" | "disabled" | "evaluating" | "cooldown";
+          evaluating?: undefined | { startedAt: string; messageCount: number; triggerReason: "manual" | "count" | "interval" | "force_count" | "force_wait" };
           bufferedCount: number;
           firstBufferedAt?: undefined | string;
           lastBufferedAt?: undefined | string;
@@ -522,7 +527,7 @@ export type PatchApiSupermeshChatObserverCriteriaResponse = {
                 startedAt: string;
                 finishedAt: string;
                 durationMs: number;
-                triggerReason: "count" | "interval" | "force_count" | "force_wait" | "manual";
+                triggerReason: "manual" | "count" | "interval" | "force_count" | "force_wait";
                 messageCount: number;
                 fromMessageId?: undefined | string;
                 toMessageId?: undefined | string;
@@ -557,8 +562,8 @@ export type PatchApiSupermeshChatObserverCriteriaResponse = {
         live?:
           | undefined
           | {
-              phase: "idle" | "buffered" | "evaluating" | "disabled" | "cooldown";
-              evaluating?: undefined | { startedAt: string; messageCount: number; triggerReason: "count" | "interval" | "force_count" | "force_wait" | "manual" };
+              phase: "idle" | "buffered" | "disabled" | "evaluating" | "cooldown";
+              evaluating?: undefined | { startedAt: string; messageCount: number; triggerReason: "manual" | "count" | "interval" | "force_count" | "force_wait" };
               bufferedCount: number;
               firstBufferedAt?: undefined | string;
               lastBufferedAt?: undefined | string;
@@ -575,7 +580,7 @@ export type PatchApiSupermeshChatObserverCriteriaResponse = {
                     startedAt: string;
                     finishedAt: string;
                     durationMs: number;
-                    triggerReason: "count" | "interval" | "force_count" | "force_wait" | "manual";
+                    triggerReason: "manual" | "count" | "interval" | "force_count" | "force_wait";
                     messageCount: number;
                     fromMessageId?: undefined | string;
                     toMessageId?: undefined | string;
@@ -606,7 +611,7 @@ export type PatchApiSupermeshChatObserverCriteriaResponse = {
         startedAt: string;
         finishedAt: string;
         durationMs: number;
-        triggerReason: "count" | "interval" | "force_count" | "force_wait" | "manual";
+        triggerReason: "manual" | "count" | "interval" | "force_count" | "force_wait";
         messageCount: number;
         fromMessageId?: undefined | string;
         toMessageId?: undefined | string;
@@ -677,6 +682,7 @@ export type GetApiSupermeshSessionidMailboxResponse = {
       projectId: null | string;
       thread?: undefined | { id: string; channelId: string; kind: "issue" | "pull" | "chat" | "ci"; refId: string; title: string; url: null | string; triage: "pending" | "claimed" | "ignored"; projectId: null | string; repository: null | string; project: null | { id: string; name: string; enabled: false | true } };
       trigger?: undefined | { kind: string; actorName: null | string; human: false | true; mentioned: false | true; strength: "explicit" | "inferred" | "self"; senderRole?: undefined | "admin" | "member"; canDispatch?: undefined | false | true; scope?: undefined | "group" | "direct" };
+      authorization?: undefined | { state: "pending" | "denied" | "allowed"; basis: string; reason: null | string; recheckedAt?: undefined | string; policyDigest: string };
       id: string;
       createdAt: string;
       status: "pending" | "done" | "stalled";
@@ -714,10 +720,17 @@ export interface PostApiSupermeshRepositoryBody {
   remoteUrl: string;
   name?: undefined | string;
 }
+export interface PostApiSupermeshTicketidAuthorizationBody {
+  confirm?: undefined | false | true;
+}
 export interface PatchApiSupermeshTicketidBody {
   paused?: undefined | false | true;
   status?: undefined | "cancelled";
   reason?: undefined | string;
+}
+export interface PostApiSupermeshAdministratorMigrateBody {
+  channelId?: undefined | string;
+  confirm?: undefined | false | true;
 }
 export interface PostApiSupermeshAskidAnswerBody {
   answer?: undefined | string;
@@ -750,6 +763,9 @@ export interface PutApiSupermeshChannelidConfigurationBody {
         chatPersona?: undefined | string;
         groupListenMode?: undefined | "all" | "allowlist";
       } & { access?: undefined | { allowUsers?: undefined | string[]; denyUsers?: undefined | string[]; bindings?: undefined | { account: string; userIds: string[] }[] }; observer?: undefined | ({ enabled?: undefined | false | true; quietSeconds?: undefined | number; forceMessageCount?: undefined | number; forceWaitSeconds?: undefined | number; cooldownSeconds?: undefined | number; hourlyBudget?: undefined | number } & { criteria?: undefined | { instructions?: undefined | string; focusTopics?: undefined | string[]; ignoreTopics?: undefined | string[] } }) });
+}
+export interface PutApiSupermeshChannelidAdministratorsBody {
+  administrators?: undefined | string[];
 }
 export interface PostApiSupermeshChannelidAuthenticationBody {
   host?: undefined | string;
@@ -824,6 +840,9 @@ export interface GetApiSupermeshTicketidPath {
 export interface PatchApiSupermeshTicketidPath {
   id: string;
 }
+export interface PostApiSupermeshTicketidAuthorizationPath {
+  id: string;
+}
 export interface PostApiSupermeshAskidAnswerPath {
   id: string;
 }
@@ -843,6 +862,9 @@ export interface GetApiSupermeshTopicCountQuery {
   mentionedOnly?: GetApiSupermeshTopicCountQueryMentionedOnly;
 }
 export interface PutApiSupermeshChannelidConfigurationPath {
+  id: string;
+}
+export interface PutApiSupermeshChannelidAdministratorsPath {
   id: string;
 }
 export interface DeleteApiSupermeshChannelidCredentialPath {

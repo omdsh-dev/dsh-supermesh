@@ -70,6 +70,7 @@ export function General({ value, baseline, pending, failed, onChange, onDiscard,
           describedBy={`${id}-help`}
           onChange={administrators => onChange({ administrators })}
         />
+        <p className="m-0 text-xs leading-5 text-(--dsw-alias-label-tertiary)">{t('settingLegacyAdministratorsHelp')}</p>
         {failed && <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{t('settingGeneralSaveFailed')}</p>}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) px-5 py-4">

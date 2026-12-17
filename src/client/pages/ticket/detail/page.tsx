@@ -11,6 +11,7 @@ import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { Arrivals } from '@/client/pages/ticket/detail/components/arrivals'
+import { Authorization } from '@/client/pages/ticket/detail/components/authorization'
 import { Issues } from '@/client/pages/ticket/detail/components/issues'
 import { Metric } from '@/client/pages/ticket/detail/components/metric'
 import { PrStatus } from '@/client/pages/ticket/detail/components/pr-status'
@@ -111,6 +112,7 @@ export function TicketDetail(): ReactNode {
             </div>
           </header>
           {task.prepareError && <p role="alert">{task.prepareError}</p>}
+          {pause.error && <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{t('ticketPauseFailed')}</p>}
           {failure && !closed && (
             <div role="alert" className="flex flex-col gap-1 rounded-xl border border-(--dsw-alias-state-error-primary) px-4 py-3 text-xs leading-5 text-(--dsw-alias-state-error-primary)">
               <span className="font-medium">{t('ticketExecutionFailedTitle')}</span>
@@ -143,6 +145,7 @@ export function TicketDetail(): ReactNode {
           </dl>
           <div className="grid min-w-0 gap-4 @min-[740px]:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
             <div className="flex min-w-0 flex-col gap-4">
+              <Authorization key={task.id} ticketId={task.id} authorizations={detail.authorizations} closed={closed} />
               <Issues issues={detail.topics.filter(topic => topic.kind === 'issue')} />
               <Section title={t('ticketDependencies')}><Relations links={detail.dependencies.filter(link => link.kind === 'depends')} ticketId={task.id} empty={t('ticketDependenciesEmpty')} clear /></Section>
               <Section title={t('ticketRelatedTasks')}><Relations links={detail.dependencies.filter(link => link.kind === 'relates')} ticketId={task.id} empty={t('ticketRelatedTasksEmpty')} /></Section>

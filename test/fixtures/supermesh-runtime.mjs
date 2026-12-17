@@ -345,6 +345,11 @@ async function waitFor(check, timeout = 15000) {
   throw new Error('timed out waiting for the expected runtime state')
 }
 
+async function seedSourceAdmins(channelId, names) {
+  const { administrator } = await import('@/service/administrator.ts')
+  await administrator.setForChannel(channelId, names)
+}
+
 async function expectWake(id, count) {
   await settle()
   const notices = runtime.proposals.filter(item => item.id === id).flatMap(item => item.messages).filter(message => message.source.kind === 'supermesh-mailbox')
@@ -359,7 +364,8 @@ async function expectWake(id, count) {
 const cases = {
   async shortReferences() {
     const { setting } = await import('@/service/setting.ts')
-    await setting.save({ administrators: ['alice'], inferred: 'observe', inboxPush: false })
+    await setting.save({ inferred: 'observe', inboxPush: false })
+    await seedSourceAdmins('qq', ['alice'])
     const p = await project('group-project-3c0c72c9')
     const other = await project('different-project')
     const orchestrator = await session.activate(await session.create('orchestrator', {}))
@@ -2194,8 +2200,7 @@ const cases = {
     assert.equal(history.events.some(event => event.type === 'user/message' && event.data.content.some(part => part.type === 'text' && part.text.includes('[Answer'))), false, 'the answer must not be pasted into the manager conversation')
   },
   async channelNotice() {
-    const { setting } = await import('@/service/setting.ts')
-    await setting.save({ administrators: ['hairyf'] })
+    await seedSourceAdmins('github', ['hairyf'])
     await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
     const p = await project('channel-notice-project')
     const threadId = 'github:channel-notice:1'
@@ -2216,12 +2221,11 @@ const cases = {
     assert.equal(mail?.trigger?.strength, 'explicit')
   },
   async triggerAttribution() {
-    const { setting } = await import('@/service/setting.ts')
     const { courier } = await import('@/service/courier.ts')
     const { github } = await import('@/channel/github/channel.ts')
     const { binding } = await import('@/channel/github/service/binding.ts')
     const { recordThread } = await import('@/channel/_shared/thread.ts')
-    await setting.save({ administrators: ['hairyf'] })
+    await seedSourceAdmins('github', ['hairyf'])
     await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
     const p = await project('attribution-project')
     await db.project.setRemoteUrl(p.id, 'https://github.com/example/attribution', now)
@@ -2297,12 +2301,11 @@ const cases = {
     assert.equal(await db.inbox.findById(`${thread.id}:comment:9201:inbox:main`), undefined, 'an already subscribed thread must not let a self comment through')
   },
   async cancelledThread() {
-    const { setting } = await import('@/service/setting.ts')
     const { courier } = await import('@/service/courier.ts')
     const { github } = await import('@/channel/github/channel.ts')
     const { binding } = await import('@/channel/github/service/binding.ts')
     const { recordThread } = await import('@/channel/_shared/thread.ts')
-    await setting.save({ administrators: ['hairyf'] })
+    await seedSourceAdmins('github', ['hairyf'])
     await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', false, { commitName: 'Supermesh bot', commitEmail: 'bot@example.invalid' }, { name: 'hairyfbot', avatar: null })
     const p = await project('cancelled-thread-project')
     await db.project.setRemoteUrl(p.id, 'https://github.com/example/cancelled-thread', now)
@@ -2371,12 +2374,11 @@ const cases = {
     assert.match(JSON.stringify(retriage.results[0].result), new RegExp(reopenedId))
   },
   async completedThread() {
-    const { setting } = await import('@/service/setting.ts')
     const { courier } = await import('@/service/courier.ts')
     const { github } = await import('@/channel/github/channel.ts')
     const { binding } = await import('@/channel/github/service/binding.ts')
     const { recordThread } = await import('@/channel/_shared/thread.ts')
-    await setting.save({ administrators: ['hairyf'] })
+    await seedSourceAdmins('github', ['hairyf'])
     await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', false, { commitName: 'Supermesh bot', commitEmail: 'bot@example.invalid' }, { name: 'hairyfbot', avatar: null })
     const p = await project('completed-thread-project')
     await db.project.setRemoteUrl(p.id, 'https://github.com/example/completed-thread', now)
@@ -2751,7 +2753,8 @@ const cases = {
   },
   async delegateManagerWorkflow() {
     const { setting } = await import('@/service/setting.ts')
-    await setting.save({ administrators: ['alice'], inferred: 'observe' })
+    await setting.save({ inferred: 'observe' })
+    await seedSourceAdmins('github', ['alice'])
     await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', false, { commitName: 'Supermesh bot', commitEmail: 'bot@example.invalid' }, { name: 'hairyfbot', avatar: null })
     const enabled = await project('route-enabled', true)
     const disabled = await project('route-disabled', false)
@@ -3219,6 +3222,58 @@ const cases = {
     await workers.recover()
     await waitFor(async () => !existsSync(orphan.worktree) && (await db.worker.findById(orphan.id)).worktree === null)
     assert.equal(runtime.ctx.workspaceRegistry.archivedSessionIds.includes(orphan.id), true, '重启回收历史结单票遗留的会话')
+  },
+  async authorizationRecheck() {
+    const { setting } = await import('@/service/setting.ts')
+    const { administrator } = await import('@/service/administrator.ts')
+    const { authorization } = await import('@/service/authorization.ts')
+    await setting.save({ inferred: 'observe' })
+    await administrator.setForChannel('github', ['alice'])
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    const p = await project('authorization-recheck-project')
+    await db.project.setRemoteUrl(p.id, 'https://github.com/example/authorization-recheck', now)
+    const threadId = 'github:example/authorization-recheck:1'
+    await db.thread.record({ id: threadId, channelId: 'github', refId: 'example/authorization-recheck:1', kind: 'issue', title: '授权快照', url: 'https://github.com/example/authorization-recheck/issues/1', createdAt: now, updatedAt: now, projectId: p.id, triage: 'claimed', triagedAt: now })
+    const triggerId = `${threadId}:comment:1`
+    await db.trigger.ingest({ id: triggerId, channelId: 'github', threadId, kind: 'comment', actorName: 'alice', human: 1, mentioned: 1, text: '请实现授权快照', url: 'https://github.com/example/authorization-recheck/issues/1#issuecomment-1', at: now, ref: null })
+    const orchestrator = await session.activate(await session.create('orchestrator', {}))
+    let sequence = 0
+    const call = async (name, args) => {
+      const outcome = await runtime.ctx.tools.execute({
+        calls: [{ type: 'tool-call', id: `auth-${++sequence}`, name, arguments: JSON.stringify(args) }],
+        signal: AbortSignal.timeout(15000),
+        agent: orchestrator,
+      })
+      return outcome.results[0].result
+    }
+    const created = await call('create_ticket', { title: '授权快照与复核', projectId: p.id, threadIds: [threadId] })
+    assert.equal(created.isError, false, `create_ticket must succeed: ${JSON.stringify(created)}`)
+    const ticket = (await db.ticket.listAll()).find(row => row.projectId === p.id)
+    assert.equal(typeof ticket?.id, 'string')
+    const grants = await authorization.list(ticket.id)
+    assert.equal(grants.length, 1)
+    assert.equal(grants[0].basis, 'admin_mention')
+    assert.equal(grants[0].channelId, 'github')
+    assert.equal(grants[0].actorName, 'alice')
+    assert.equal(grants[0].triggerId, triggerId)
+    assert.match(grants[0].policyDigest, /^[a-f0-9]{64}$/)
+    assert.equal(await call('dispatch_ticket', { ticketId: ticket.id }).then(result => result.isError), false)
+    const firstRecheck = (await authorization.list(ticket.id)).at(-1)
+    assert.equal(firstRecheck.recheckResult, 'allowed')
+    await administrator.setForChannel('github', [])
+    const denied = await call('dispatch_ticket', { ticketId: ticket.id })
+    assert.equal(denied.isError, true)
+    assert.match(JSON.stringify(denied), /授权复核未通过/)
+    assert.match(JSON.stringify(denied), /管理员身份已被移除/)
+    const rows = await authorization.list(ticket.id)
+    assert.equal(rows.filter(row => row.recheckResult === null).length, 1)
+    assert.equal(rows[0].policyDigest, grants[0].policyDigest, '原授权快照不得被复核覆盖')
+    assert.equal(rows.at(-1).recheckResult, 'denied')
+    assert.equal(rows.at(-1).recheckReason, 'administrator_removed')
+    await authorization.confirm(ticket.id)
+    const resumed = await call('dispatch_ticket', { ticketId: ticket.id })
+    assert.equal(resumed.isError, false, `dispatch must succeed after reconfirmation: ${JSON.stringify(resumed)}`)
+    assert.equal((await authorization.list(ticket.id)).at(-1).recheckResult, 'allowed')
   },
 }
 

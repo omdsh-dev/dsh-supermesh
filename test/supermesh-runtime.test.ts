@@ -145,6 +145,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['workerSkillAccess', 'new, resumed and already live workers can discover and load create-pr with the official skill tool'],
     ['roleSkills', 'manager loads only triage/review/simplify, worker loads create-pr with references, and orchestrator loads none of them'],
     ['delegateManagerWorkflow', 'the orchestrator delegates repo-level workflows directly to the manager without creating a ticket while keeping admission boundaries and session reuse'],
+    ['authorizationRecheck', 'create_ticket snapshots authorization, dispatch_ticket rechecks it, admin removal blocks redispatch, and reconfirmation restores it'],
   ])('%s: %s', async (name) => {
     const output = await runCase(name)
     expect(output).toContain(`SUPERMESH_RUNTIME_PASS ${name} DSH=`)

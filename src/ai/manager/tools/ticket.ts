@@ -1,6 +1,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { shortJson } from '@/ai/_shared/tools/rows'
 import { db } from '@/database'
+import { authorization, authorizationDenialMessage } from '@/service/authorization'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { worker as workerService } from '@/service/worker'
@@ -151,6 +152,9 @@ export const retry_ticket = defineTool({
     const old = workers.at(-1)
     if (!old || old.reportState !== 'failed')
       throw new Error('只允许重试 failed Worker')
+    const decision = await authorization.recheck(ticket.id)
+    if (!decision.allowed)
+      throw new Error(authorizationDenialMessage(ticket.id, decision.reason))
     const refs = await references.load(identity)
     if (old.status === 'running')
       await session.cancel(old.id)

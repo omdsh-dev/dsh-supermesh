@@ -11,6 +11,7 @@ import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
 import { server } from '@/server'
 import { archive } from '@/service/archive'
+import { authorization } from '@/service/authorization'
 import { inbox } from '@/service/inbox'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
@@ -155,6 +156,14 @@ export const worker = defineService({
       return
     if (stopped || signal.aborted || session.isArchived(id) || ctx.agents.get(id) !== agent || ctx.workingDirectory.get(agent.session) !== (current.worktree ?? project.directory))
       return
+    const ticket = await db.ticket.findById(current.ticketId)
+    if (ticket && !closed(ticket)) {
+      const decision = await authorization.recheck(ticket.id, { dedupe: true })
+      if (!decision.allowed) {
+        await authorization.notifyDenied(ticket.id, decision)
+        return
+      }
+    }
     await db.worker.resume(id, new Date().toISOString(), { current, project })
   },
   reconcile: singlet('worker:slots', async () => {
@@ -240,6 +249,11 @@ export const worker = defineService({
         continue
       if ((await db.inbox.listByTicket(ticket.id)).some(message => message.kind === 'ask' && message.status === 'pending' && message.workerId === worker.id))
         continue
+      const decision = await authorization.recheck(ticket.id, { dedupe: true })
+      if (!decision.allowed) {
+        await authorization.notifyDenied(ticket.id, decision)
+        continue
+      }
       const project = await db.project.findById(ticket.projectId)
       if (!project) {
         await db.ticket.setPrepareError(ticket.id, 'project_not_found', new Date().toISOString())
@@ -440,6 +454,14 @@ export const worker = defineService({
           continue
         if (!(await session.resolve(worker.id)))
           throw new Error('worker_session_unavailable')
+        const decision = await authorization.recheck(ticket.id, { dedupe: true })
+        if (!decision.allowed) {
+          const endedAt = new Date().toISOString()
+          await db.worker.end(worker.id, 'stopped', endedAt)
+          await db.ticket.setOpenStatus(ticket.id, 'idle', endedAt)
+          await authorization.notifyDenied(ticket.id, decision)
+          continue
+        }
         // 会话里还没有派工记录：上次在投递前就中断了。退回 queued 让派工补发完整指令，
         // 只发恢复提示会让它连票号都不知道。
         if (!(await session.dispatched(worker.id))) {
@@ -582,6 +604,11 @@ async function restoreInterruptedWorker(previous: Selectable<DB['worker']>): Pro
   const activity = await session.activity(id)
   if (activity.running || activity.background || activity.queued || stopped || session.isArchived(id))
     return
+  const decision = await authorization.recheck(ticketId, { dedupe: true })
+  if (!decision.allowed) {
+    await authorization.notifyDenied(ticketId, decision)
+    return
+  }
   await db.worker.claimFailedRestore(previous, project.id)
 }
 

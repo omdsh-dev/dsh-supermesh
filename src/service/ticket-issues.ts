@@ -1,8 +1,11 @@
 import type { Selectable } from 'kysely'
 import type { DB } from '@/database/types'
+import type { PreparedAuthorization } from '@/service/authorization.types'
 import type { InferredMode } from '@/types/admission'
+import { randomUUID } from 'node:crypto'
 import { db } from '@/database'
 import { registerMissingThreads } from '@/service/admission'
+import { authorization } from '@/service/authorization'
 import { issueRefs } from '@/service/issue-refs'
 import { defineService } from '@/utils/service'
 
@@ -56,19 +59,40 @@ function failure(error: unknown, refs?: number[]) {
 }
 
 export const ticketIssues = defineService({
-  async create(input: { projectId: string, title: string, threadIds: string[], description?: string, issueRefs?: number[], inferred?: InferredMode }): Promise<ReturnType<typeof changes> | (ReturnType<typeof changes> & Selectable<DB['ticket']> & { ticketId: string })> {
+  async create(input: { projectId: string, title: string, threadIds: string[], description?: string, issueRefs?: number[], inferred?: InferredMode, authorization?: PreparedAuthorization }): Promise<ReturnType<typeof changes> | (ReturnType<typeof changes> & Selectable<DB['ticket']> & { ticketId: string })> {
     const { projectId, title, threadIds, description, issueRefs: refs = [] } = input
     if (!threadIds.length)
       throw new Error('至少需要一条来源话题')
     const batch = await issueRefs.prepare(projectId, refs)
     if (batch.errors.length)
       return changes([], [], [], batch.errors)
+    const sourceThread = await db.thread.findById(threadIds[0]!)
+    const prepared = input.authorization ?? await authorization.prepareGrant({
+      channelId: sourceThread?.channelId ?? threadIds[0]!.split(':')[0] ?? '',
+      basis: 'manual',
+      projectId,
+      threadIds,
+      triggerId: null,
+      threadId: threadIds[0] ?? null,
+      actorName: null,
+      actorId: null,
+    })
     try {
       return await db.ticket.withThreads(async (models) => {
         await validate(models, projectId, batch)
         await registerMissingThreads(threadIds, input.inferred ?? 'off', models.thread)
         const ids = [...threadIds, ...batch.issues.map(issue => issue.thread.id)]
         const ticket = await models.ticket.createWithThreads(projectId, title, ids, description)
+        await models.authorization.append({
+          id: randomUUID(),
+          ticketId: ticket.id,
+          ...prepared,
+          createdAt: new Date().toISOString(),
+          recheckedAt: null,
+          recheckResult: null,
+          recheckReason: null,
+          revokedAt: null,
+        })
         return { ...ticket, ticketId: ticket.id, ...changes([], numbers(await linked(models, ticket.id)), refs) }
       })
     }

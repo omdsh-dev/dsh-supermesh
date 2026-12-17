@@ -28,6 +28,7 @@ export const keys = {
   chatRooms: (filters?: unknown) => filters ? ['chat', 'rooms', filters] as const : ['chat', 'rooms'] as const,
   chatRoomDetail: (channelId: string, chatId: string, filters?: unknown) => filters ? ['chat', 'room', channelId, chatId, filters] as const : ['chat', 'room', channelId, chatId] as const,
   setting: ['setting'] as const,
+  administrator: ['administrator'] as const,
   agentModel: ['agent', 'model'] as const,
   agentModelCatalog: ['agent', 'model', 'catalog'] as const,
   agentPreset: ['agent', 'preset'] as const,
