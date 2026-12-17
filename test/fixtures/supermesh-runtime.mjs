@@ -3220,6 +3220,92 @@ const cases = {
     await waitFor(async () => !existsSync(orphan.worktree) && (await db.worker.findById(orphan.id)).worktree === null)
     assert.equal(runtime.ctx.workspaceRegistry.archivedSessionIds.includes(orphan.id), true, '重启回收历史结单票遗留的会话')
   },
+  async workerModelScope() {
+    const p = await project('worker-model-scope')
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    const oldModel = { provider: 'deepseek-official', model: 'deepseek-chat' }
+    const nextModel = { provider: 'deepseek-official', model: 'deepseek-v4-flash' }
+    const registerModel = async () => {
+      const { LlmAdapter } = await import('@deepseek-ai/dsh-llm')
+      class TestModelAdapter extends LlmAdapter {
+        async* stream() {
+          throw new Error('workerModelScope does not call model streams')
+        }
+      }
+      runtime.ctx.llm.registerAdapter(['deepseek-official'], new TestModelAdapter())
+    }
+    const patchWorkerModel = async (model) => {
+      const { H3 } = await import('h3')
+      const { default: agentModelPatch } = await import('@/server/routes/agent.model.patch.ts')
+      const app = new H3()
+      app.patch('/api/supermesh/agent/model', agentModelPatch)
+      const response = await app.fetch(new Request('http://127.0.0.1/api/supermesh/agent/model', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ role: 'worker', ...model }),
+      }))
+      assert.equal(response.status, 200, await response.clone().text())
+      return response.json()
+    }
+    const selectionOf = async (id) => {
+      const { events } = await session.history(id)
+      return events.findLast(event => event.type === 'model/selection')?.data ?? null
+    }
+    const createWorker = async (ticketId) => {
+      await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: ticketId, description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+      return db.worker.queue(ticketId, p.id)
+    }
+    const createWorkerSession = (ticketId, id) => session.create('worker', { sessionId: id, ticketId, projectId: p.id, directory: p.directory })
+
+    await registerModel()
+    assert.deepEqual((await patchWorkerModel(oldModel)).worker, oldModel)
+    const running = await createWorker('model-running')
+    await createWorkerSession('model-running', running.id)
+    await db.worker.start(running.id, now)
+    const queued = await createWorker('model-queued')
+    await createWorkerSession('model-queued', queued.id)
+    const queuedWithoutSession = await createWorker('model-queued-without-session')
+    const ended = await createWorker('model-ended')
+    await createWorkerSession('model-ended', ended.id)
+    await db.worker.end(ended.id, 'completed', now)
+    const archived = await createWorker('model-archived')
+    await createWorkerSession('model-archived', archived.id)
+    await db.worker.end(archived.id, 'completed', now)
+    for (const id of [running.id, queued.id, ended.id, archived.id])
+      assert.deepEqual(await selectionOf(id), oldModel, '每个已有 Worker 会话在创建时必须先记录旧模型')
+    await runtime.ctx.workspaceRegistry.archiveSession(SessionId(archived.id), { stopActivity: true })
+    await settle()
+    await runtime.close()
+    runtime = await start()
+    await registerModel()
+    assert.equal(runtime.ctx.agents.list().length, 0, '重启后所有已有 Worker 会话都必须先处于冷态')
+
+    assert.deepEqual((await patchWorkerModel(nextModel)).worker, nextModel)
+    const live = new Set(runtime.ctx.agents.list().map(agent => agent.id))
+    assert.deepEqual(live, new Set([running.id, queued.id, ended.id]), '保存必须恢复并更新 running、排队且已有日志、已结束但仍保留的 Worker 会话')
+    for (const id of [running.id, queued.id, ended.id]) {
+      const agent = runtime.ctx.agents.get(SessionId(id))
+      assert.ok(agent, `${id} must be resumed for model selection`)
+      assert.deepEqual(agent.model.current(), nextModel)
+      assert.deepEqual(await selectionOf(id), nextModel)
+    }
+    assert.equal(runtime.ctx.agents.get(SessionId(archived.id)), undefined, '已归档会话不得为切换模型而恢复')
+    assert.deepEqual(await selectionOf(archived.id), oldModel, '已归档会话不得被改写模型')
+
+    await createWorkerSession('model-queued-without-session', queuedWithoutSession.id)
+    const fresh = await session.activate(queuedWithoutSession.id)
+    assert.deepEqual(fresh.model.current(), nextModel, '保存时还没有日志的排队 Worker 在创建会话时应使用新设置')
+    assert.deepEqual(await selectionOf(queuedWithoutSession.id), nextModel)
+
+    await settle()
+    await runtime.close()
+    runtime = await start()
+    assert.equal(runtime.ctx.agents.list().length, 0)
+    for (const id of [running.id, queued.id, queuedWithoutSession.id, ended.id])
+      assert.deepEqual(await selectionOf(id), nextModel, '切换后的模型选择必须持久化到会话日志')
+    assert.deepEqual(await selectionOf(archived.id), oldModel)
+    assert.deepEqual((await session.activate(ended.id)).model.current(), nextModel, '重启后恢复已结束的 Worker 会话仍使用保存时的模型')
+  },
 }
 
 try {

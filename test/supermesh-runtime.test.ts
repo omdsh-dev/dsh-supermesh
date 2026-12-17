@@ -88,6 +88,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['meshWorkspaceRegistration', 'a previously unregistered group directory becomes a workspace and project while a plain directory is skipped'],
     ['workspace', 'non-worker sessions share and persist one official workspace and reuse role bindings'],
     ['roleImageOffload', 'cold sessions with offloaded images preserve their own role and the other sidebar roles'],
+    ['workerModelScope', 'saving the worker model applies to every existing worker session, including queued sessions and retained ended sessions'],
     ['createMail', 'internal mail creates and wakes the orchestrator, manager and supervisor with mail counts'],
     ['channelContext', 'chat mail stays lean while thread and trigger metadata expose context on demand'],
     ['shortReferences', 'group triage, dispatch, follow-up and reply round-trip typed references without crossing authority boundaries'],
