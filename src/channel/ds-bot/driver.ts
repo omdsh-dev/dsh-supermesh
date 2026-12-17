@@ -298,12 +298,16 @@ function roomRoundContext(rt: DsBotHost['rt'], room: Room, botId: string, exchan
   const seatIndex = ordered ? orderedSlots.findIndex(item => item === slot || item.id === slot.id) : -1
   const selfName = clean(rt.botOf(botId)?.name ?? botId)
   const order = ordered
-    ? orderedSlots.map(item => ({
-        id: item.id,
-        name: clean(item.name ?? rt.botOf(item.id)?.name ?? item.id),
-        self: item.id === botId,
-        ...(item.status ? { status: item.status } : {}),
-      }))
+    ? orderedSlots.map((item) => {
+        const bot = rt.botOf(item.id)
+        const name = bot && (bot.private || bot.privacy) ? 'unavailable' : bot?.name ?? item.name ?? item.id
+        return {
+          id: item.id,
+          name: clean(name),
+          self: item.id === botId,
+          ...(item.status ? { status: item.status } : {}),
+        }
+      })
     : [{ id: botId, name: selfName, self: true }]
   const messages = groupHistoryLines(rt, room, botId)
     .filter(({ seq }) => seq >= startSeq)

@@ -4533,12 +4533,16 @@ function roomRoundContext(rt, room, botId, exchangeId) {
 	const ordered = Boolean(slot.ordered) && orderedSlots.length > 0;
 	const seatIndex = ordered ? orderedSlots.findIndex((item) => item === slot || item.id === slot.id) : -1;
 	const selfName = clean(rt.botOf(botId)?.name ?? botId);
-	const order = ordered ? orderedSlots.map((item) => ({
-		id: item.id,
-		name: clean(item.name ?? rt.botOf(item.id)?.name ?? item.id),
-		self: item.id === botId,
-		...item.status ? { status: item.status } : {}
-	})) : [{
+	const order = ordered ? orderedSlots.map((item) => {
+		const bot = rt.botOf(item.id);
+		const name = bot && (bot.private || bot.privacy) ? "unavailable" : bot?.name ?? item.name ?? item.id;
+		return {
+			id: item.id,
+			name: clean(name),
+			self: item.id === botId,
+			...item.status ? { status: item.status } : {}
+		};
+	}) : [{
 		id: botId,
 		name: selfName,
 		self: true
@@ -12549,7 +12553,10 @@ function diffDsBot(lines, before, after) {
 	}
 	const oldGroups = new Map((old.groups ?? []).map((group) => [`${group.channelId}:${group.chatId}`, group]));
 	const newGroups = new Map((after.groups ?? []).map((group) => [`${group.channelId}:${group.chatId}`, group]));
-	for (const group of oldGroups.values()) if (!newGroups.has(`${group.channelId}:${group.chatId}`)) lines.push(`- DS Bot / Group "${group.name}" target: ${group.target}（已删除，target 失效）`);
+	for (const group of oldGroups.values()) if (!newGroups.has(`${group.channelId}:${group.chatId}`)) {
+		lines.push(`- DS Bot / Group "${group.name}" target: ${group.target}（已删除，target 失效）`);
+		for (const member of group.members ?? []) lines.push(`- DS Bot / Group "${group.name}" / Members: -${member.name}（群已删除）`);
+	}
 	for (const group of newGroups.values()) {
 		const key = `${group.channelId}:${group.chatId}`;
 		const prior = oldGroups.get(key);
@@ -14218,7 +14225,7 @@ const devops = defineService({
 	save(kind, patch) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.saveConfig(kind, patch));
 		return channel.serialize(() => save(kind, patch)).then(async (view) => {
-			const { shell } = await import("./shell-BPOICSls.js");
+			const { shell } = await import("./shell-CDvuvhWY.js");
 			await shell.refresh();
 			return view;
 		});
@@ -14226,7 +14233,7 @@ const devops = defineService({
 	removeCredentials(kind) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.removeCredentials(kind));
 		return channel.serialize(() => removeCredentials(kind)).then(async (view) => {
-			const { shell } = await import("./shell-BPOICSls.js");
+			const { shell } = await import("./shell-CDvuvhWY.js");
 			await shell.refresh();
 			return view;
 		});

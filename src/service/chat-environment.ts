@@ -667,8 +667,11 @@ function diffDsBot(lines: string[], before: ChatEnvironmentDsBot | undefined, af
   const oldGroups = new Map((old.groups ?? []).map(group => [`${group.channelId}:${group.chatId}`, group]))
   const newGroups = new Map((after.groups ?? []).map(group => [`${group.channelId}:${group.chatId}`, group]))
   for (const group of oldGroups.values()) {
-    if (!newGroups.has(`${group.channelId}:${group.chatId}`))
+    if (!newGroups.has(`${group.channelId}:${group.chatId}`)) {
       lines.push(`- DS Bot / Group "${group.name}" target: ${group.target}（已删除，target 失效）`)
+      for (const member of group.members ?? [])
+        lines.push(`- DS Bot / Group "${group.name}" / Members: -${member.name}（群已删除）`)
+    }
   }
   for (const group of newGroups.values()) {
     const key = `${group.channelId}:${group.chatId}`
