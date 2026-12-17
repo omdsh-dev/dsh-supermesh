@@ -1,11 +1,12 @@
 import type { Selectable } from 'kysely'
 import type { InboxTarget } from '@/database/inbox-roles'
-import type { DB, InboxStatus, ThreadKind, ThreadTriage, TriggerKind } from '@/database/types'
+import type { DB, ThreadKind, ThreadTriage, TriggerKind } from '@/database/types'
+import type { InboxDisplayStatus } from '@/utils/display'
 import { db } from '@/database'
-import { formatDeliveryError } from '@/utils/display'
+import { formatDeliveryError, inboxDisplayStatus } from '@/utils/display'
 import { defineService } from '@/utils/service'
 
-export type DeliveryStatus = InboxStatus | 'not-delivered'
+export type DeliveryStatus = InboxDisplayStatus | 'not-delivered'
 
 export interface TopicFilters {
   query?: string
@@ -28,7 +29,7 @@ export interface TopicEvent {
   url?: string
   thread: { id: string, kind: ThreadKind, ref: string, title: string, triage: ThreadTriage, project?: string, url?: string }
   tickets: string[]
-  deliveries: { target: InboxTarget, project?: string, status: InboxStatus, read: boolean, attempts?: number, error?: string }[]
+  deliveries: { target: InboxTarget, project?: string, status: InboxDisplayStatus, read: boolean, attempts?: number, error?: string }[]
 }
 
 export interface TopicRow {
@@ -130,7 +131,7 @@ async function collect(filters: TopicFilters): Promise<TopicRow[]> {
     const entry = {
       target: message.type,
       project: message.projectId ? projectById.get(message.projectId)?.name : undefined,
-      status: message.status,
+      status: inboxDisplayStatus(message),
       read: Boolean(message.readAt),
       attempts: message.deliveryAttempts,
       error: formatDeliveryError(message.deliveryError) ?? undefined,

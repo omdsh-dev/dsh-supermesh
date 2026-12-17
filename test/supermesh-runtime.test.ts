@@ -93,7 +93,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['shortReferences', 'group triage, dispatch, follow-up and reply round-trip typed references without crossing authority boundaries'],
     ['resumeMail', 'internal mail resumes cold role sessions without replacing their bindings'],
     ['invalidMail', 'disabled projects are skipped and an invalid mail does not prevent valid delivery'],
-    ['channelIsolation', 'a stalled channel mail does not block internal mail for the same recipient'],
+    ['channelIsolation', 'a permanently failed channel delivery does not block internal mail for the same recipient'],
     ['workerEnd', 'a ticket that reached a terminal state ends the worker that was still running'],
     ['replyFailure', 'a reply that never reaches the channel stalls and tells the orchestrator instead of failing silently'],
     ['replyQueueGuard', 'a permanently stalled earlier reply no longer blocks later replies, and a reply held behind an in-flight one stalls and tells the orchestrator'],

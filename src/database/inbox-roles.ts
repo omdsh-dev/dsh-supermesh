@@ -35,3 +35,11 @@ export const storedRole = {
 export function inboxRow(row: StoredInbox): InboxRow {
   return { ...row, type: roles[row.type], origin: roles[row.origin], answeredBy: row.answeredBy && roles[row.answeredBy] }
 }
+
+export function isPermanentDeliveryFailure(row: Pick<InboxRow, 'deliveryState' | 'nextRetryAt'>): boolean {
+  return row.deliveryState === 'failed' && row.nextRetryAt === null
+}
+
+export function isOpenAsk(row: Pick<InboxRow, 'kind' | 'status' | 'deliveryState' | 'nextRetryAt'>): boolean {
+  return row.kind === 'ask' && row.status === 'pending' && !isPermanentDeliveryFailure(row)
+}

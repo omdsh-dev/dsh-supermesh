@@ -332,13 +332,13 @@ describe('dS Bot 协作渠道', () => {
       question: '请选择',
       options: [{ label: '选择一' }, { label: '选择二' }],
     })
-    await db.inbox.recordDeliveryFailure(ask.id, 'publishing', createdAt)
+    await db.inbox.markSending(ask.id)
     expect((await receive('另一个任务')).action).toBe('triggered')
     const remoteId = `question:${chatId}:${randomUUID()}`
     const reference = { askId: ask.id, kind: 'ask', threadId, triggerId, createdAt }
     await db.sourceState.set('ds-bot', `ask_msg:${remoteId}`, JSON.stringify(reference), createdAt)
     await courier.record('ds-bot', `c2c:${chatId}`, `receipt:${ask.id}`, { remoteId, at: createdAt })
-    await db.inbox.resetDelivery(ask.id)
+    await db.inbox.resetDelivery(ask.id, createdAt)
     expect(await receive('我已经合并了')).toMatchObject({ action: 'answered', askId: ask.id, triggerId })
     expect(await db.inbox.findById(ask.id)).toMatchObject({ status: 'done', answer: '我已经合并了' })
     expect((await receive('我已经合并了')).action).not.toBe('answered')

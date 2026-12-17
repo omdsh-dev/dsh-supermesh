@@ -33,9 +33,18 @@ export type InboxOrigin = (typeof InboxOrigin)[keyof typeof InboxOrigin];
 export const InboxStatus = {
     pending: "pending",
     done: "done",
-    stalled: "stalled"
+    cancelled: "cancelled"
 } as const;
 export type InboxStatus = (typeof InboxStatus)[keyof typeof InboxStatus];
+export const InboxDeliveryState = {
+    none: "none",
+    queued: "queued",
+    sending: "sending",
+    sent: "sent",
+    failed: "failed",
+    cancelled: "cancelled"
+} as const;
+export type InboxDeliveryState = (typeof InboxDeliveryState)[keyof typeof InboxDeliveryState];
 export const InboxKind = {
     trigger: "trigger",
     ticket: "ticket",
@@ -217,6 +226,10 @@ export type Inbox = {
     supervisorId: string | null;
     origin: InboxOrigin;
     status: Generated<InboxStatus>;
+    /**
+     * 对外或对内的投递状态，与消息处理生命周期各自独立。
+     */
+    deliveryState: Generated<InboxDeliveryState>;
     kind: InboxKind;
     /**
      * 一行摘要，列表展示用
@@ -232,6 +245,11 @@ export type Inbox = {
      */
     doneAt: string | null;
     /**
+     * 因停票、取消或人工关闭而结束处理的时间与原因
+     */
+    closedAt: string | null;
+    closedReason: string | null;
+    /**
      * 投递尝试次数。成功一次就清零
      */
     deliveryAttempts: Generated<number>;
@@ -241,9 +259,13 @@ export type Inbox = {
     deliveryError: string | null;
     /**
      * 下次重试的时刻。退避 2s → 4s → … → 60s 封顶；
-     * 连续失败 3 次转 stalled
+     * 连续失败达到上限后置空并进入永久失败
      */
     nextRetryAt: string | null;
+    /**
+     * 投递成功的时刻
+     */
+    deliveredAt: string | null;
     /**
      * 会话把它取进上下文的时刻。
      * 判定：取进某一步、且之后报了 report 或结束回合，才算数。

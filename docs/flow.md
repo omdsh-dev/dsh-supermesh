@@ -302,16 +302,22 @@ flowchart LR
 答案回传、Supervisor 开场——都先落成 Inbox 行，会话里只出现一条「你有 N 个未处理邮件」，
 正文由 `read_mailbox` 按需读取。渠道正文不再以会话消息的形式再铺一遍。
 
-### 三个状态
+### 处理生命周期与投递状态
+
+消息处理生命周期记在 `status`：
 
 | `status` | 含义 | 进「N 条未处理」吗 |
 | --- | --- | :-: |
-| `pending` | 还没轮到 | ✅ |
-| `done` | 处理完了 | — |
-| `stalled` | **投递卡住**：重试 N 次都失败 | ❌ 单独显示 |
+| `pending` | 还没处理完；`readAt` 为空是待处理，有值是已读未处理 | ✅ |
+| `done` | 已处理（已回答或已完成） | — |
+| `cancelled` | 因停票、取消或人工关闭而结束，记录 `closedAt` 与 `closedReason` | — |
 
-`stalled` 不是「没轮到」，是「送不到」。混进未读数会让人以为消息还在排队。
-退避 2s → 4s → … → 封顶 60s，连续失败 3 次转 `stalled`。
+对外/对内投递记在独立的 `deliveryState`：`none`（无投递记录）、`queued`（待发送/唤醒）、
+`sending`（发送中）、`sent`（已送达，记录 `deliveredAt`）、`failed`（投递失败；
+`nextRetryAt` 非空为失败待重试，为空为永久失败）、`cancelled`（业务收尾后不再发送）。
+`deliveryError`、`deliveryAttempts`、`nextRetryAt` 只服务真实投递失败；
+停票、取消、人工关闭不写 `deliveryError`，也不进入受阻投递。
+退避 2s → 4s → … → 封顶 60s，连续失败达到设置上限后转永久失败。
 
 **Worker 这一轮结束了不等于会话没了。** `worker.status = ended` 只表示当前回合跑完，
 票还在等答案时这就是常态：投递侧会把 Worker 重新拉起来（记录回 `running`、票回 `running`），
@@ -322,15 +328,16 @@ flowchart LR
 答案交出去（送进会话或改投）就写 `answerRelayedAt`，投递队列按这一列为准。
 不能按「有没有 answer」扫：答案一写下就是 `done`，那样每一轮都会把历史上答过的 ask 重投一遍。
 
-对外回复彻底送不出去（重试到上限转 `stalled`）时会另投一条 `supermesh:reply-failed:<id>` 邮件
-给它的编排：`reply_channel` 只回 `queued`，人不会知道那条评论其实没发出去。这条 `stalled` 的回复
+对外回复彻底送不出去（重试到上限进入永久投递失败）时会另投一条 `supermesh:reply-failed:<id>` 邮件
+给它的编排：`reply_channel` 只回 `queued`，人不会知道那条评论其实没发出去。这条投递失败的回复
 也不再占住触发，另一个角色可以重新补发。
 
 ### 已读与顺序
 
 `readAt` 记「会话把它取进上下文的时刻」，和 `status` 分开：
-`pending` + 空 = 还在队列；`pending` + 有值 = 看到了没处理完；`done` = 处理完了。
-票结束时，`pending` 且 `readAt` 为空的消息**退回**，重新投给接手的人。
+`pending` + 空 = 待处理；`pending` + 有值 = 已读未处理；`done` = 已完成/已回答；
+`cancelled` = 停票、取消或人工关闭。票取消时，未完成的待处理邮件写 `cancelled`，
+未完成的投递转为 `cancelled` 且不写投递错误；历史误标记录由读取规则兼容隐藏。
 
 同一票对同一地址按 `seq` 顺序发：前一条没成功，后一条等着。不同票之间不等 ——
 没有它，Worker 先回的「收到」可能比半小时后的「改好了」后到。
@@ -576,7 +583,8 @@ sequenceDiagram
 | `ReportState` | `progress` · `ready` · `failed` · `dropped` |
 | `InboxTarget` | `user` · `orchestrator` · `manager` · `supervisor` |
 | `InboxOrigin` | `channel` · `orchestrator` · `manager` · `worker` · `supervisor` · `system` |
-| `InboxStatus` | `pending` · `done` · `stalled` |
+| `InboxStatus` | `pending` · `done` · `cancelled` |
+| `InboxDeliveryState` | `none` · `queued` · `sending` · `sent` · `failed` · `cancelled` |
 | `InboxKind` | `trigger` · `ticket` · `ask` · `notice` |
 | `InboxAnsweredBy` | `user` · `orchestrator` · `manager` · `supervisor` · `worker` |
 | `SupervisorStatus` | `active` · `closed` |

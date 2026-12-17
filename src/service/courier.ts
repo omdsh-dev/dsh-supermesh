@@ -274,6 +274,8 @@ export const courier = defineService({
         return { ok: false, reason: 'unknown_delivery' }
       if (row.status === 'done')
         return { ok: true }
+      if (row.status === 'cancelled')
+        return { ok: false, reason: 'delivery_superseded' }
       let posting = false
       try {
         const { thread, target, project } = await destination(row)
@@ -285,6 +287,7 @@ export const courier = defineService({
         if (receipt) {
           if (receipt.providerId !== environment.providerId || (receipt.marker !== marker && receipt.marker !== legacyMarker))
             throw new ChannelError('managed_comment_mismatch')
+          await db.inbox.resetDelivery(row.id, now())
           if (row.kind === 'notice')
             await db.inbox.markDone(row.id, now())
           return { ok: true, remoteId: receipt.remoteId }
@@ -292,8 +295,8 @@ export const courier = defineService({
         if (row.nextRetryAt && row.nextRetryAt > now())
           return { ok: false, reason: 'retry_pending' }
         for (const previous of await db.inbox.listOutgoing()) {
-          // 只有真正在途的行才挡路：stalled 的行已经永久失败并通知过编排，再让它挡着会把这话题的回复永久堵死。
-          if (previous.id === row.id || previous.seq >= row.seq || previous.ticketId !== row.ticketId || previous.status !== 'pending' || previous.deliveryError !== 'publishing')
+          // 只有真正在途的行才挡路：永久失败的行已通知过编排，再让它挡着会把这话题的回复永久堵死。
+          if (previous.id === row.id || previous.seq >= row.seq || previous.ticketId !== row.ticketId || previous.status !== 'pending' || (previous.deliveryState !== 'sending' && previous.deliveryError !== 'publishing'))
             continue
           const priorThread = previous.threadId ?? (previous.triggerId ? (await db.trigger.findById(previous.triggerId))?.threadId : undefined)
           if (priorThread === thread.id && !(await courier.state<Receipt>(port.channel, scope, `comment:${previous.id}`))) {
@@ -309,7 +312,7 @@ export const courier = defineService({
         if (remote && port.body(remote).includes(legacyMarker))
           marker = legacyMarker
         if (!remote) {
-          if (row.status === 'stalled' || row.deliveryError === 'publishing') {
+          if ((row.deliveryState === 'failed' && row.nextRetryAt === null) || row.deliveryState === 'sending' || row.deliveryError === 'publishing') {
             await db.inbox.markStalled(row.id, 'transport_unknown')
             return { ok: false, reason: 'transport_unknown' }
           }
@@ -317,7 +320,7 @@ export const courier = defineService({
           if (!current || current.status !== 'pending' || current.type !== row.type || current.kind !== row.kind)
             return { ok: false, reason: 'delivery_superseded' }
           await destination(current)
-          await db.inbox.recordDeliveryFailure(row.id, 'publishing', now())
+          await db.inbox.markSending(row.id)
           posting = true
           const body = row.kind === 'ask' ? repositoryQuestion(row.message, environment.login) : row.message
           remote = await port.post(target, `${body}\n\n${marker}`, signal)
@@ -326,7 +329,7 @@ export const courier = defineService({
           throw new ChannelError('managed_comment_mismatch')
         const result = { remoteId: identity(remote.id), providerId: environment.providerId, marker, url: port.commentUrl(remote, target) }
         await courier.record(port.channel, scope, `comment:${row.id}`, result)
-        await db.inbox.resetDelivery(row.id)
+        await db.inbox.resetDelivery(row.id, now())
         if (row.kind === 'notice')
           await db.inbox.markDone(row.id, now())
         return { ok: true, remoteId: result.remoteId }
@@ -348,7 +351,7 @@ export const courier = defineService({
             const seconds = courier.retryDelay(error, attempts, settings.deliveryRetryCeilingSeconds)
             const nextRetryAt = new Date(Date.now() + seconds * 1000).toISOString()
             if (posting)
-              await db.inbox.update(row.id, { deliveryError: reason, nextRetryAt })
+              await db.inbox.recordAttemptFailure(row.id, reason, nextRetryAt)
             else
               await db.inbox.recordDeliveryFailure(row.id, reason, nextRetryAt)
           }
@@ -394,7 +397,7 @@ export const courier = defineService({
     await db.inbox.recordDeliveryFailure(row.id, reason, new Date(Date.now() + seconds * 1000).toISOString())
   },
   /**
-   * 一条对外回复彻底送不出去：标成 stalled，并告诉它的编排。
+   * 一条对外回复彻底送不出去：记为永久投递失败，并告诉它的编排。
    *
    * 失败信号只留在行上（deliveryError / status）时，编排看不到 —— 工具早就回过 queued，
    * 人却一直等一条永远不来的评论。改投一条邮件，让编排知道这条没送到。
@@ -425,7 +428,7 @@ export const courier = defineService({
     const results: ({ id: string } & DeliveryResult)[] = []
     for (const row of await db.inbox.listOutgoing()) {
       signal?.throwIfAborted()
-      if (row.status !== 'pending')
+      if (row.status !== 'pending' || (row.deliveryState === 'failed' && row.nextRetryAt === null))
         continue
       const trigger = row.triggerId && await db.trigger.findById(row.triggerId)
       if (trigger && trigger.channelId === port.channel)

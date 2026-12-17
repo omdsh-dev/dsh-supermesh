@@ -10,6 +10,7 @@ import { now } from '@/channel/_shared/primitives'
 import { checkUserAccess, extractChatScopeAndId, isMeshBotSender, resolveBoundAccount, resolveGroupPolicy } from '@/channel/chat/config'
 import { isChatChannelId, listChatChannelIds } from '@/channel/chat/registry'
 import { db } from '@/database'
+import { isOpenAsk } from '@/database/inbox-roles'
 import { chatAdministratorsFor } from '@/service/admission'
 import { inbox } from '@/service/inbox'
 
@@ -280,7 +281,7 @@ export async function listPendingApprovals(channelId?: ChatChannelId): Promise<C
       if (!summary || summary.status !== 'pending')
         continue
       const ask = await db.inbox.findById(summary.askId)
-      if (!ask || ask.status !== 'pending')
+      if (!ask || !isOpenAsk(ask))
         continue
       pending.push(summary)
     }
@@ -437,7 +438,7 @@ export async function decideTicketApproval(input: DecideTicketApprovalInput): Pr
       ? 'web'
       : (resolvedAccount || input.actorName?.trim() || input.actorId?.trim() || 'channel_user')
 
-    if (ask.status !== 'pending') {
+    if (!isOpenAsk(ask)) {
       const parsedExisting = ask.answer ? parseApprovalTextReply(ask.answer) : null
       const syncedStatus = parsedExisting?.decision === 'approve' ? 'approved' : 'rejected'
       if (syncedStatus === 'approved')

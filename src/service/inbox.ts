@@ -271,7 +271,7 @@ export const inbox = defineService({
         continue
       if (notified.has(key))
         continue
-      if (message.status === 'stalled' || (message.nextRetryAt && message.nextRetryAt > new Date().toISOString()))
+      if ((message.deliveryState === 'failed' && message.nextRetryAt === null) || (message.nextRetryAt && message.nextRetryAt > new Date().toISOString()))
         continue
       try {
         const id = await recipient(message)
@@ -286,7 +286,8 @@ export const inbox = defineService({
           await inbox.notify(agent)
         }
         notified.add(key)
-        await db.inbox.resetDelivery(message.id)
+        if (message.deliveryState !== 'sent' || !message.deliveredAt)
+          await db.inbox.resetDelivery(message.id)
       }
       catch (error) {
         if (stopped)
@@ -343,7 +344,7 @@ export const inbox = defineService({
         const attempts = message.deliveryAttempts + 1
         const delays = Math.min(2 ** Math.min(attempts, 20), settings.deliveryRetryCeilingSeconds) * 1000
         await db.inbox.recordDeliveryFailure(message.id, reason, new Date(Date.now() + delays).toISOString())
-        // 已答的 ask 不再转 stalled：投递失败到上限就把答案改投项目编排，行本身收尾。
+        // 已答的 ask 不再转永久投递失败：投递失败到上限就把答案改投项目编排，行本身收尾。
         if (attempts >= settings.deliveryMaxAttempts)
           await db.inbox.relayAnswer(message.id, `答案投递失败（${reason}）`, new Date().toISOString())
       }

@@ -343,8 +343,56 @@ export function formatDeliveryTarget(input: { channelId: string, kind: string, r
   return `${channel} ${scope} ${input.refId}`
 }
 
-export function isBlockedDelivery(row: Pick<InboxRow, 'status' | 'deliveryError' | 'doneAt'> & { deliveryAcknowledged?: boolean }): boolean {
-  return !row.deliveryAcknowledged
-    && row.doneAt === null
-    && (row.status === 'stalled' || (row.status === 'pending' && Boolean(row.deliveryError)))
+interface DeliveryViewRow {
+  status: InboxRow['status'] | 'stalled'
+  deliveryState?: InboxRow['deliveryState']
+  deliveryError?: string | null
+  nextRetryAt?: string | null
+  doneAt?: string | null
+}
+
+function legacyStalled(row: DeliveryViewRow): boolean {
+  return row.status === 'stalled'
+}
+
+function pendingDeliveryFailed(row: DeliveryViewRow): boolean {
+  if (row.status !== 'pending')
+    return false
+  if (row.deliveryState === 'failed')
+    return true
+  return (row.deliveryState === undefined || row.deliveryState === 'none')
+    && Boolean(row.deliveryError)
+    && row.deliveryError !== 'publishing'
+}
+
+/** 投递失败中真正还可以等自动重试的行；永久失败与历史 stalled 不算重试中。 */
+export function isDeliveryRetrying(row: DeliveryViewRow): boolean {
+  return !legacyStalled(row) && pendingDeliveryFailed(row) && Boolean(row.nextRetryAt)
+}
+
+/** 已达最大尝试次数、不会再自动重试的投递失败。 */
+export function isDeliveryPermanentFailure(row: DeliveryViewRow): boolean {
+  if (legacyStalled(row))
+    return row.doneAt == null
+  return pendingDeliveryFailed(row) && !row.nextRetryAt
+}
+
+/** 消息本身遇到了真实对外或对内投递失败（不论是否还能重试）。 */
+export function isDeliveryFailed(row: DeliveryViewRow): boolean {
+  return isDeliveryRetrying(row) || isDeliveryPermanentFailure(row)
+}
+
+export function isBlockedDelivery(row: DeliveryViewRow & { deliveryAcknowledged?: boolean }): boolean {
+  return !row.deliveryAcknowledged && row.doneAt == null && isDeliveryFailed(row)
+}
+
+/** 触发/话题列表沿用的三态展示：处理完成或被业务关闭都算完成，永久投递失败算受阻。 */
+export type InboxDisplayStatus = 'pending' | 'done' | 'stalled'
+
+export function inboxDisplayStatus(row: DeliveryViewRow): InboxDisplayStatus {
+  if (legacyStalled(row))
+    return row.doneAt == null ? 'stalled' : 'done'
+  if (row.status === 'pending')
+    return isDeliveryPermanentFailure(row) ? 'stalled' : 'pending'
+  return 'done'
 }

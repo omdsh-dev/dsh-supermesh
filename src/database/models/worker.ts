@@ -36,7 +36,7 @@ function failedRestores(db: Kysely<DB>) {
     .where('worker.worktree', 'is not', null)
     .where('worker.branch', '!=', PROJECT_CHECKOUT)
     .where(eb => eb.not(eb.exists(eb.selectFrom('inbox').select('inbox.id')
-      .whereRef('inbox.workerId', '=', 'worker.id').where('inbox.kind', '=', 'ask').where('inbox.status', 'in', ['pending', 'stalled']))))
+      .whereRef('inbox.workerId', '=', 'worker.id').where('inbox.kind', '=', 'ask').where('inbox.status', '=', 'pending'))))
 }
 
 function directExecution(db: Kysely<DB>, id: string) {

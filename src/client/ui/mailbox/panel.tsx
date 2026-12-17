@@ -8,6 +8,7 @@ import { getApiSupermeshSessionIdMailbox, getApiSupermeshSessionRole } from '@/c
 import { keys } from '@/client/config/query-keys'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useTranslation } from '@/client/hooks/use-translation'
+import { formatDeliveryError, isDeliveryFailed, isDeliveryRetrying } from '@/utils/display'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
   interface SessionReferenceSourceMap { supermeshMailbox: unknown }
@@ -15,6 +16,15 @@ declare module '@deepseek-ai/dsh-api-session-controller/client' {
 
 /** 事件只是「可能变了」的信号：合并成一次请求，避免流式输出时把 mailbox 打成刷屏。 */
 const REFRESH_DELAY_MS = 250
+
+function retryTime(value: string | null): string {
+  if (!value)
+    return ''
+  const date = new Date(value)
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+}
 
 export function Panel({ sessionId }: Pick<PropsRuntime<'conversation.input.dock'>, 'sessionId'>) {
   const ctx = useDshContext()
@@ -99,12 +109,36 @@ export function Panel({ sessionId }: Pick<PropsRuntime<'conversation.input.dock'
         </button>
         {!collapsed && (
           <ul id={listId} className="flex flex-col gap-2 m-0 p-0 list-none max-h-45 overflow-y-auto">
-            {mailbox.messages.map(message => (
-              <li key={message.id} className="flex items-center gap-2.5 min-w-0 text-[13px] leading-5 text-(--dsw-alias-label-secondary)">
-                <span className="grid shrink-0 place-items-center size-4" role="img" aria-label={t(message.status === 'stalled' ? 'mailboxStalled' : 'mailboxPendingStatus')}><span aria-hidden="true" className="relative inline-block flex-none size-2.5 text-(--dsw-alias-state-success-primary) after:content-[''] after:absolute after:inset-[20%] after:rounded-full after:[corner-shape:round] after:bg-current" /></span>
-                <span className="min-w-0 overflow-hidden truncate" title={message.message}>{message.title ?? message.message}</span>
-              </li>
-            ))}
+            {mailbox.messages.map((message) => {
+              const failed = isDeliveryFailed(message)
+              const retrying = isDeliveryRetrying(message)
+              const state = failed ? (retrying ? 'retrying' : 'failed') : message.deliveryState === 'sending' ? 'sending' : message.readAt ? 'read' : 'pending'
+              const label = t(state === 'retrying' ? 'mailboxDeliveryRetrying' : state === 'failed' ? 'mailboxDeliveryFailed' : state === 'sending' ? 'mailboxDeliverySending' : state === 'read' ? 'mailboxReadPending' : 'mailboxPendingStatus')
+              const tone = state === 'failed'
+                ? 'text-(--dsw-alias-state-error-primary)'
+                : state === 'retrying' || state === 'read'
+                  ? 'text-(--dsw-alias-state-warn-primary)'
+                  : 'text-(--dsw-alias-state-business-primary)'
+              return (
+                <li key={message.id} className="flex flex-col gap-0.5 min-w-0 text-[13px] leading-5 text-(--dsw-alias-label-secondary)">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="grid shrink-0 place-items-center size-4" role="img" aria-label={label}><span aria-hidden="true" className={`relative inline-block flex-none size-2.5 ${tone} after:content-[''] after:absolute after:inset-[20%] after:rounded-full after:[corner-shape:round] after:bg-current`} /></span>
+                    <span className="min-w-0 flex-1 overflow-hidden truncate" title={message.message}>{message.title ?? message.message}</span>
+                    <span className={`shrink-0 text-[11px] leading-4 ${tone}`}>{label}</span>
+                  </div>
+                  {failed && (
+                    <div className="flex flex-col gap-0.5 pl-6 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">
+                      <span className="break-all text-(--dsw-alias-state-error-primary)">{formatDeliveryError(message.deliveryError) ?? t('overviewDeliveryFailed')}</span>
+                      <span>
+                        {t('mailboxDeliveryAttempts', { count: message.deliveryAttempts })}
+                        {' · '}
+                        {retrying ? t('mailboxDeliveryRetryNext', { time: retryTime(message.nextRetryAt) }) : t('mailboxDeliveryAttention')}
+                      </span>
+                    </div>
+                  )}
+                </li>
+              )
+            })}
           </ul>
         )}
       </div>

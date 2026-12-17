@@ -133,7 +133,7 @@ export const triggerRouting = defineService({
       return { handedBack: false, alreadyHandedBack: true, queued: false, owners: await ownersOf(trigger) }
     }
     for (const mail of mails) {
-      if (mail.status !== 'done')
+      if (mail.status === 'pending')
         await db.inbox.markDone(mail.id, now)
     }
     if (actor?.role === 'worker') {
