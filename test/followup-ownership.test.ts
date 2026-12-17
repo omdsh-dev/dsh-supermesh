@@ -177,6 +177,24 @@ describe('订阅关系区分来源、跟进与仅上下文', () => {
     expect(await db.inbox.findById(`${triggerId}:inbox:main`)).toBeUndefined()
     expect(await db.triggerRoute.find('', triggerId)).toBeUndefined()
   })
+
+  it('仅上下文订阅不能接手或交回触发', async () => {
+    const issue = await createIssueThread(1)
+    const other = await createIssueThread(2)
+    const contextTicket = await makeTicket('仅上下文票', [other])
+    await db.ticketThread.link(contextTicket, issue, at, 'context')
+    const triggerId = await ingestChat(issue, '仅作上下文的跟进')
+
+    expect(await dispatchChat(issue, triggerId, '仅作上下文的跟进')).toBe(false)
+    expect(await triggerRouting.claim(contextTicket, triggerId)).toMatchObject({ claimed: false, reason: 'not_owned', owners: [] })
+    await expect(triggerRouting.handback(contextTicket, triggerId, '上下文不能交回')).rejects.toThrow('仅上下文')
+    expect(await triggerRouting.owners(triggerId)).toEqual([])
+    expect((await view(contextTicket, triggerId, 'manager', 'notice')).view).toMatchObject({
+      relation: 'context',
+      state: 'context',
+      needsAction: false,
+    })
+  })
 })
 
 describe('同话题多票的跟进所有权、读入、交回与释放', () => {
