@@ -170,12 +170,19 @@ describe('dS Bot 协作渠道', () => {
     const restored = await devops.save('ds-bot', { enabled: true })
     expect(restored.chatConfig?.access.allowUsers).toEqual([userId])
     const drop = { actor: 'DS Bot 用户', senderId: userId, reason: 'user_denied', at: new Date().toISOString() }
-    await db.sourceState.set('ds-bot', 'admission:last_drop', JSON.stringify(drop), drop.at)
+    const dropThreadId = `ds-bot:group:drop-${randomUUID()}`
+    const dropTriggerId = `${dropThreadId}:msg:drop`
+    await db.thread.record({ id: dropThreadId, channelId: 'ds-bot', projectId: null, refId: dropThreadId.slice('ds-bot:'.length), kind: 'chat', title: '过滤记录', url: `thread/${dropThreadId}`, createdAt: drop.at, updatedAt: drop.at, triage: 'pending', triagedAt: null })
+    await db.trigger.ingest({ id: dropTriggerId, channelId: 'ds-bot', threadId: dropThreadId, kind: 'comment', actorName: drop.actor, human: 1, mentioned: 1, text: '被拦住的测试消息', url: null, at: drop.at, ref: 'drop' })
+    await db.triggerDisposition.append({ triggerId: dropTriggerId, stage: 'admission', outcome: drop.reason, reason: '发送者已被加入黑名单；请调整渠道黑名单后再试', at: drop.at })
+    await db.sourceState.set('ds-bot', `trigger_meta:${dropTriggerId}`, JSON.stringify({ chatId: 'dm:drop', scope: 'direct', senderId: userId }), drop.at)
     expect((await channel.list('ds-bot'))[0]?.lastDrop).toEqual(drop)
     await db.channel.saveConfiguration('ds-bot', 'DS Bot', null, true, { ...metadata, providerId: 'bot-two' }, { name: 'Bot Two', avatar: null })
     expect((await chat.loadConfig('ds-bot')).access.allowUsers).toEqual([])
     expect((await channel.list('ds-bot'))[0]?.lastDrop).toBeNull()
-    await db.sourceState.remove('ds-bot', 'admission:last_drop')
+    await db.sourceState.remove('ds-bot', `trigger_meta:${dropTriggerId}`)
+    await db.deleteFrom('trigger').where('id', '=', dropTriggerId).execute()
+    await db.deleteFrom('thread').where('id', '=', dropThreadId).execute()
   })
 
   it('旧旁听、自动建单和旁听覆盖配置不再触发，普通群消息只在明确点名时入箱', async () => {
@@ -332,13 +339,13 @@ describe('dS Bot 协作渠道', () => {
       question: '请选择',
       options: [{ label: '选择一' }, { label: '选择二' }],
     })
-    await db.inbox.recordDeliveryFailure(ask.id, 'publishing', createdAt)
+    await db.inbox.markSending(ask.id)
     expect((await receive('另一个任务')).action).toBe('triggered')
     const remoteId = `question:${chatId}:${randomUUID()}`
     const reference = { askId: ask.id, kind: 'ask', threadId, triggerId, createdAt }
     await db.sourceState.set('ds-bot', `ask_msg:${remoteId}`, JSON.stringify(reference), createdAt)
     await courier.record('ds-bot', `c2c:${chatId}`, `receipt:${ask.id}`, { remoteId, at: createdAt })
-    await db.inbox.resetDelivery(ask.id)
+    await db.inbox.resetDelivery(ask.id, createdAt)
     expect(await receive('我已经合并了')).toMatchObject({ action: 'answered', askId: ask.id, triggerId })
     expect(await db.inbox.findById(ask.id)).toMatchObject({ status: 'done', answer: '我已经合并了' })
     expect((await receive('我已经合并了')).action).not.toBe('answered')

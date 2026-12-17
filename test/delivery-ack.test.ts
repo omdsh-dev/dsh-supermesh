@@ -42,24 +42,24 @@ describe('受阻投递确认状态', () => {
     await db.inbox.recordDeliveryFailure(inboxId, raw, future)
 
     const blocked = await recentRow()
-    expect(blocked).toMatchObject({ deliveryAttempts: 1, deliveryError: raw, status: 'pending', deliveryAcknowledged: false })
+    expect(blocked).toMatchObject({ deliveryAttempts: 1, deliveryError: raw, status: 'pending', deliveryState: 'failed', deliveryAcknowledged: false })
     expect(isBlockedDelivery(blocked!)).toBe(true)
 
     expect(await delivery.acknowledge([inboxId, inboxId])).toBe(1)
     const acknowledged = await recentRow()
     expect(acknowledged?.deliveryAcknowledged).toBe(true)
     expect(isBlockedDelivery(acknowledged!)).toBe(false)
-    expect(await db.inbox.findById(inboxId)).toMatchObject({ status: 'pending', deliveryAttempts: 1, deliveryError: raw })
+    expect(await db.inbox.findById(inboxId)).toMatchObject({ status: 'pending', deliveryState: 'failed', deliveryAttempts: 1, deliveryError: raw })
 
     await db.inbox.recordDeliveryFailure(inboxId, 'remote_rejected[304045] 频率限制：稍后重试', future)
     const retried = await recentRow()
-    expect(retried).toMatchObject({ deliveryAttempts: 2, deliveryError: 'remote_rejected[304045] 频率限制：稍后重试', deliveryAcknowledged: false })
+    expect(retried).toMatchObject({ deliveryAttempts: 2, deliveryState: 'failed', deliveryError: 'remote_rejected[304045] 频率限制：稍后重试', deliveryAcknowledged: false })
     expect(isBlockedDelivery(retried!)).toBe(true)
 
     expect(await delivery.acknowledge([inboxId])).toBe(1)
     await db.inbox.markStalled(inboxId, 'remote_rejected[304045] 频率限制：稍后重试')
     const stalled = await recentRow()
-    expect(stalled).toMatchObject({ status: 'stalled', deliveryError: 'remote_rejected[304045] 频率限制：稍后重试', deliveryAcknowledged: false })
+    expect(stalled).toMatchObject({ status: 'pending', deliveryState: 'failed', nextRetryAt: null, deliveryError: 'remote_rejected[304045] 频率限制：稍后重试', deliveryAcknowledged: false })
     expect(isBlockedDelivery(stalled!)).toBe(true)
   })
 })

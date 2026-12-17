@@ -1,5 +1,6 @@
 import { defineHandler, getRouterParam, HTTPError, readBody } from 'h3'
 import { db } from '@/database'
+import { authorization } from '@/service/authorization'
 import { worker } from '@/service/worker'
 
 interface TicketPatch {
@@ -28,9 +29,14 @@ export default defineHandler(async (event) => {
   const now = new Date().toISOString()
   if (body.status === 'cancelled') {
     await worker.cancel(id)
-    await db.ticket.finish(id, 'cancelled', now, now)
+    await db.ticket.finish(id, 'cancelled', now, now, body.reason ?? 'cancelled_by_user')
     await worker.archiveSessions(id)
     return await db.ticket.findById(id)
+  }
+  if (body.paused === false) {
+    const decision = await authorization.recheck(id)
+    if (!decision.allowed)
+      throw new HTTPError({ status: 409, message: `authorization_denied:${decision.reason ?? 'invalid'}` })
   }
   const updated = await db.ticket.setPausedIfOpen(id, body.paused!, now)
   if (!updated)

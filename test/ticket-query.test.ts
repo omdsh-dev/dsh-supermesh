@@ -5,10 +5,12 @@ import { Kysely } from 'kysely'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { migrations } from '@/database/migrations'
 import { Ticket } from '@/database/models/ticket'
+import { Trigger } from '@/database/models/trigger'
 
 let native: DatabaseSync
 let connection: Kysely<DB>
 let model: Ticket
+let trigger: Trigger
 
 beforeEach(async () => {
   native = new DatabaseSync(':memory:')
@@ -16,6 +18,7 @@ beforeEach(async () => {
     native.exec(sql)
   connection = new Kysely<DB>({ dialect: new NodeSqliteDialect({ database: native }) })
   model = new Ticket(connection)
+  trigger = new Trigger(connection)
 
   const now = new Date().toISOString()
   await connection.insertInto('channel').values([
@@ -29,10 +32,11 @@ beforeEach(async () => {
   await connection.insertInto('thread').values([
     { id: 'th1', channelId: 'github', kind: 'issue', refId: 'org/alpha#1', title: 'Issue 1', projectId: 'p1', triage: 'claimed', createdAt: now, updatedAt: now },
   ]).execute()
-  await connection.insertInto('trigger').values([
+  for (const row of [
     { id: 'tr1', channelId: 'github', threadId: 'th1', kind: 'comment', actorName: 'alice', human: 1, mentioned: 1, text: 'please fix', ref: '#1', at: '2026-01-01T10:00:00.000Z' },
     { id: 'tr2', channelId: 'github', threadId: 'th1', kind: 'push', actorName: 'bob', human: 1, mentioned: 0, text: 'pushed', ref: 'main', at: '2026-01-01T12:00:00.000Z' },
-  ]).execute()
+  ] as const)
+    await trigger.ingest(row)
   await connection.insertInto('ticket').values([
     { id: 'T-001', projectId: 'p1', channelId: 'github', title: 'Fix login crash', description: 'token error', status: 'running', paused: 0, prepareError: null, prUrl: 'https://github.com/org/alpha/pull/12', prState: 'open', createdAt: now, updatedAt: now },
     { id: 'T-002', projectId: 'p1', channelId: 'github', title: 'Blocked task', description: null, status: 'queued', paused: 1, prepareError: null, prUrl: null, prState: null, createdAt: '2025-01-01T00:00:00.000Z', updatedAt: '2025-01-01T00:00:00.000Z' },
@@ -89,11 +93,12 @@ describe('ticket backend filtering, pagination and enrichment', () => {
     await connection.insertInto('thread').values([
       { id: 'qq:group:0AA47ACF54FCEF133435869D422E5214', channelId: 'qq', kind: 'chat', refId: 'group:0AA47ACF54FCEF133435869D422E5214', title: 'QQ 群聊：你好', projectId: 'p1', triage: 'claimed', createdAt: '2026-02-01T09:00:00.000Z', updatedAt: '2026-02-01T12:00:00.000Z' },
     ]).execute()
-    await connection.insertInto('trigger').values([
+    for (const row of [
       { id: 'qq-tr-1', channelId: 'qq', threadId: 'qq:group:0AA47ACF54FCEF133435869D422E5214', kind: 'open', actorName: 'Hairyf', human: 1, mentioned: 1, text: '第一张票触发', ref: 'ROBOT1.0_first_msg', at: '2026-02-01T10:00:00.000Z' },
       { id: 'qq-tr-2', channelId: 'qq', threadId: 'qq:group:0AA47ACF54FCEF133435869D422E5214', kind: 'comment', actorName: '绯红之刃', human: 1, mentioned: 1, text: '第二张票触发', ref: 'ROBOT1.0_second_msg', at: '2026-02-01T12:00:00.000Z' },
       { id: 'qq-tr-3', channelId: 'qq', threadId: 'qq:group:0AA47ACF54FCEF133435869D422E5214', kind: 'comment', actorName: 'Alice', human: 1, mentioned: 1, text: '追问第一张票', ref: 'ROBOT1.0_followup_msg', at: '2026-02-01T13:00:00.000Z' },
-    ]).execute()
+    ] as const)
+      await trigger.ingest(row)
     await connection.insertInto('ticket').values([
       { id: 'T-010', projectId: 'p1', channelId: 'qq', title: '第一张 QQ 票', description: null, status: 'done', paused: 0, prepareError: null, prUrl: null, prState: null, createdAt: '2026-02-01T10:05:00.000Z', updatedAt: '2026-02-01T10:05:00.000Z' },
       { id: 'T-011', projectId: 'p1', channelId: 'qq', title: '第二张 QQ 票', description: null, status: 'running', paused: 0, prepareError: null, prUrl: null, prState: null, createdAt: '2026-02-01T12:05:00.000Z', updatedAt: '2026-02-01T12:05:00.000Z' },
@@ -134,5 +139,89 @@ describe('ticket backend filtering, pagination and enrichment', () => {
       latestTriggerKind: 'comment',
       latestTriggerActor: '绯红之刃',
     })
+  })
+
+  it('ignores stale prepare errors on historical finished tickets and derives their stage', async () => {
+    await connection.insertInto('ticket').values({
+      id: 'T-018',
+      projectId: 'p1',
+      channelId: 'github',
+      title: '历史完成',
+      description: null,
+      status: 'idle',
+      paused: 0,
+      prepareError: 'worktree_branch_conflict',
+      prUrl: null,
+      prState: null,
+      createdAt: '2026-02-01T00:00:00.000Z',
+      updatedAt: '2026-02-01T00:01:00.000Z',
+    }).execute()
+    await connection.insertInto('worker').values({
+      id: 'w-018',
+      ticketId: 'T-018',
+      status: 'ended',
+      createdAt: '2026-02-01T00:00:00.000Z',
+      startedAt: '2026-02-01T00:00:00.000Z',
+      endedAt: '2026-02-01T00:01:00.000Z',
+      title: null,
+      endedReason: 'completed',
+      branch: 'dsh/reply-pr-990-review',
+      worktree: '/repo/.agents/worktrees/dsh/reply-pr-990-review',
+      reportState: 'progress',
+      report: null,
+      reportAt: null,
+      backgroundUntil: null,
+      recoveryNote: null,
+    }).execute()
+    const page = await model.findManyPage(1, 10)
+    expect(page.data.find(row => row.id === 'T-018')).toMatchObject({
+      stage: 'ended',
+      prepareError: null,
+      latestWorkerId: 'w-018',
+      latestWorkerEndedAt: '2026-02-01T00:01:00.000Z',
+    })
+    expect((await model.findManyPage(1, 10, { status: 'completed' })).data.map(row => row.id)).toContain('T-018')
+    expect(await model.countFiltered()).toEqual({ all: 5, added: 1, inProgress: 1, completed: 2, blocked: 1 })
+    expect((await model.listFiltered({ projectId: 'p1' })).find(row => row.id === 'T-018')).toMatchObject({
+      stage: 'ended',
+      prepareError: null,
+      attention: false,
+    })
+  })
+
+  it('keeps running worker branch conflicts visible while pending questions need a human', async () => {
+    await connection.insertInto('ticket').values([
+      { id: 'T-020', projectId: 'p1', channelId: 'github', title: '运行冲突', description: null, status: 'running', paused: 0, prepareError: 'worktree_branch_conflict', createdAt: '2026-02-02T00:00:00.000Z', updatedAt: '2026-02-02T00:00:00.000Z' },
+      { id: 'T-021', projectId: 'p1', channelId: 'github', title: '等待回答', description: null, status: 'running', paused: 0, prepareError: null, createdAt: '2026-02-02T00:01:00.000Z', updatedAt: '2026-02-02T00:01:00.000Z' },
+    ]).execute()
+    await connection.insertInto('worker').values([
+      { id: 'w-020', ticketId: 'T-020', status: 'running', createdAt: '2026-02-02T00:00:00.000Z', startedAt: '2026-02-02T00:00:00.000Z', endedAt: null, title: null, endedReason: null, branch: 'dsh/run', worktree: '/repo/worktrees/dsh/run', reportState: 'progress', report: null, reportAt: null, backgroundUntil: null, recoveryNote: null },
+      { id: 'w-021', ticketId: 'T-021', status: 'running', createdAt: '2026-02-02T00:01:00.000Z', startedAt: '2026-02-02T00:01:00.000Z', endedAt: null, title: null, endedReason: null, branch: 'dsh/ask', worktree: '/repo/worktrees/dsh/ask', reportState: 'progress', report: null, reportAt: null, backgroundUntil: null, recoveryNote: null },
+    ]).execute()
+    await connection.insertInto('inbox').values({
+      id: 'inb-ask',
+      seq: 1,
+      type: 'project',
+      projectId: 'p1',
+      origin: 'worker',
+      status: 'pending',
+      kind: 'ask',
+      title: null,
+      message: '确认下一步？',
+      createdAt: '2026-02-02T00:02:00.000Z',
+      triggerId: null,
+      threadId: null,
+      ticketId: 'T-021',
+      workerId: 'w-021',
+    }).execute()
+    const page = await model.findManyPage(1, 10)
+    expect(page.data.find(row => row.id === 'T-020')).toMatchObject({ stage: 'running', prepareError: 'worktree_branch_conflict' })
+    expect(page.data.find(row => row.id === 'T-021')).toMatchObject({ stage: 'needs_human', prepareError: null })
+    expect((await model.findManyPage(1, 10, { status: 'running' })).data.map(row => row.id)).toEqual(expect.arrayContaining(['T-001', 'T-020']))
+    expect((await model.findManyPage(1, 10, { status: 'running' })).data.map(row => row.id)).not.toContain('T-021')
+    expect((await model.findManyPage(1, 10, { status: 'blocked' })).data.map(row => row.id)).toEqual(expect.arrayContaining(['T-002', 'T-021']))
+    expect((await model.findManyPage(1, 10, { status: 'blocked' })).data.map(row => row.id)).not.toContain('T-020')
+    expect(await model.countFiltered()).toEqual({ all: 6, added: 1, inProgress: 2, completed: 1, blocked: 2 })
+    expect((await model.listFiltered({ projectId: 'p1' })).find(row => row.id === 'T-021')).toMatchObject({ stage: 'needs_human', attention: true })
   })
 })

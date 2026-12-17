@@ -97,7 +97,8 @@ describe('worker 优先级持久化与排队顺序', () => {
 
   it('待处理的人工触发邮件和最新来源触发可用于判定人工优先级', async () => {
     await connection.insertInto('thread').values({ id: 'github:1', channelId: 'github', projectId: 'p1', refId: 'owner/repo:1', kind: 'issue', title: 'issue', url: 'https://github.com/owner/repo/issues/1', createdAt: at, updatedAt: later, triage: 'claimed', triagedAt: at }).execute()
-    await connection.insertInto('trigger').values({ id: 'tr-human', channelId: 'github', threadId: 'github:1', kind: 'comment', actorName: 'alice', human: 1, mentioned: 1, text: 'do it', url: null, at: later, ref: null }).execute()
+    await connection.insertInto('trigger').values({ id: 'tr-human', channelId: 'github', kind: 'comment', actorName: 'alice', human: 1, mentioned: 1, text: 'do it', url: null, at: later, ref: null }).execute()
+    await connection.insertInto('trigger_thread').values({ triggerId: 'tr-human', threadId: 'github:1', relation: 'primary', createdAt: later }).execute()
     await connection.insertInto('ticket_thread').values([
       { ticketId: 'T-001', threadId: 'github:1', createdAt: at },
       { ticketId: 'T-002', threadId: 'github:1', createdAt: later },

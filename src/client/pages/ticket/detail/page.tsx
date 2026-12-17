@@ -11,12 +11,15 @@ import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { Arrivals } from '@/client/pages/ticket/detail/components/arrivals'
+import { Authorization } from '@/client/pages/ticket/detail/components/authorization'
+import { Contexts } from '@/client/pages/ticket/detail/components/contexts'
+import { Followups } from '@/client/pages/ticket/detail/components/followups'
 import { Issues } from '@/client/pages/ticket/detail/components/issues'
 import { Metric } from '@/client/pages/ticket/detail/components/metric'
 import { PrStatus } from '@/client/pages/ticket/detail/components/pr-status'
 import { Relations } from '@/client/pages/ticket/detail/components/relations'
 import { Section } from '@/client/pages/ticket/detail/components/section'
-import { executionFailure, latestExecution } from '@/client/pages/ticket/model'
+import { executionFailure, latestExecution, ticketStageMeta } from '@/client/pages/ticket/model'
 
 export function TicketDetail(): ReactNode {
   const { t } = useTranslation()
@@ -58,11 +61,14 @@ export function TicketDetail(): ReactNode {
   const latest = latestExecution(detail?.executions ?? [])
   const failure = executionFailure(latest)
   const closed = Boolean(task && ['done', 'completed', 'cancelled'].includes(task.status))
+  const stage = detail?.stage
+  const stageMeta = stage ? ticketStageMeta(stage) : null
+  const active = Boolean(stage && stage !== 'ended' && stage !== 'cancelled')
+  const pendingAsk = detail?.inbox.find(message => message.kind === 'ask' && message.status === 'pending')
   const channel = channelList?.find(channel => channel.id === task?.channelId)
-  const seconds = task?.status !== 'queued' && task?.startedAt ? Math.max(0, Math.floor((new Date(task.endedAt ?? new Date()).getTime() - new Date(task.startedAt).getTime()) / 1000)) : null
+  const end = task?.endedAt ?? latest?.endedAt ?? new Date().toISOString()
+  const seconds = task?.status !== 'queued' && task?.startedAt ? Math.max(0, Math.floor((new Date(end).getTime() - new Date(task.startedAt).getTime()) / 1000)) : null
   const supervisors = [...new Set(detail?.inbox.map(message => message.supervisorId).filter((id): id is string => Boolean(id)))].map(id => ({ id, group: groupList?.find(group => group.id === `supervisor:${id}`) }))
-  const statusLabels = { queued: 'ticketStatusQueued', running: 'overviewStatusRunning', idle: 'ticketStatusIdle', review: 'overviewStatusReview', done: 'overviewCompleted', completed: 'overviewCompleted', cancelled: 'ticketStatusCancelled' } as const
-  const attention = Boolean(task && (task.prepareError || task.paused) && !['done', 'completed', 'cancelled'].includes(task.status))
   return (
     <section className="@container flex min-w-0 flex-col gap-5 pb-10" aria-label={t('ticketDetail')}>
       <div><Button variant="ghost" size="sm" icon={<ArrowLeftIcon width={16} height={16} />} onClick={() => go(returnTo)}>{t('ticketBack')}</Button></div>
@@ -75,16 +81,15 @@ export function TicketDetail(): ReactNode {
             <div className="min-w-0">
               <div className="mb-2 flex flex-wrap items-center gap-3">
                 <span className="text-xs text-(--dsw-alias-label-tertiary)">{task.id}</span>
-                <Tag tone={failure && !closed ? 'danger' : attention ? 'danger' : ['done', 'completed'].includes(task.status) ? 'success' : task.status === 'running' ? 'info' : task.status === 'review' ? 'warning' : 'quiet'}>
-                  {failure && !closed ? t('ticketExecutionFailedBadge') : attention ? t(task.paused ? 'ticketStatusPaused' : 'overviewStatusIntervention') : t(statusLabels[task.status])}
-                </Tag>
+                {stageMeta && <Tag tone={stageMeta.tone}>{t(stageMeta.label)}</Tag>}
+                {Boolean(task.paused) && <Tag tone="warning">{t('ticketStatusPaused')}</Tag>}
               </div>
               <h2 className="m-0 text-lg leading-7 font-medium [overflow-wrap:anywhere]">{task.title}</h2>
             </div>
             <div className="flex min-w-0 flex-col items-end gap-1.5">
               <div className="flex flex-wrap items-center justify-end gap-2">
                 <PrStatus ticket={task} />
-                {!['done', 'completed', 'cancelled'].includes(task.status) && (
+                {active && (
                   <>
                     <Button
                       variant="outline"
@@ -110,7 +115,20 @@ export function TicketDetail(): ReactNode {
               </div>
             </div>
           </header>
-          {task.prepareError && <p role="alert">{task.prepareError}</p>}
+          {pendingAsk && (
+            <div role="status" className="flex flex-col gap-1 rounded-xl border border-(--dsw-alias-state-warn-primary) px-4 py-3 text-xs leading-5 text-(--dsw-alias-state-warn-primary)">
+              <span className="font-medium">{t('ticketPendingAskTitle')}</span>
+              <span className="whitespace-pre-wrap break-all">{pendingAsk.message}</span>
+            </div>
+          )}
+          {task.prepareError && (
+            <div role="alert" className="flex flex-col gap-1 rounded-xl border border-(--dsw-alias-state-error-primary) px-4 py-3 text-xs leading-5 text-(--dsw-alias-state-error-primary)">
+              <span className="font-medium">{t('ticketPrepareFailedTitle')}</span>
+              <span className="break-all font-mono">{task.prepareError}</span>
+              <span className="text-(--dsw-alias-label-secondary)">{t('ticketPrepareFailedHelp')}</span>
+            </div>
+          )}
+          {pause.error && <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{t('ticketPauseFailed')}</p>}
           {task.status === 'queued' && detail.queue.position !== null && !task.paused && !task.prepareError && (
             <p role="status" className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-4 py-3 text-xs leading-5 text-(--dsw-alias-label-secondary)">
               <span className="font-medium text-(--dsw-alias-label-primary)">{t('ticketQueueWaiting')}</span>
@@ -150,9 +168,14 @@ export function TicketDetail(): ReactNode {
             <Metric label={t(task.status === 'queued' ? 'ticketWaitDuration' : 'ticketExecutionDuration')} icon={<ActivityIcon width={17} height={17} />}>{seconds !== null ? <span className="tabular-nums">{seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`}</span> : <Empty inline title={t('ticketDurationUnknown')} className="font-normal" />}</Metric>
             <Metric label={t('ticketExecutionBranch')} icon={<GitBranchIcon width={17} height={17} />}>{latest?.branch ? <span className="min-w-0 truncate font-mono text-xs" title={latest.branch}>{latest.branch}</span> : <Empty inline title={t('ticketBranchPending')} className="font-normal" />}</Metric>
           </dl>
+          <Section title={t('ticketFollowups')} meta={detail.followups.length > 0 && <span className="text-xs font-normal text-(--dsw-alias-label-tertiary)">{detail.followups.length}</span>}>
+            <Followups followups={detail.followups} />
+          </Section>
           <div className="grid min-w-0 gap-4 @min-[740px]:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
             <div className="flex min-w-0 flex-col gap-4">
+              <Authorization key={task.id} ticketId={task.id} authorizations={detail.authorizations} closed={closed} />
               <Issues issues={detail.topics.filter(topic => topic.kind === 'issue')} />
+              <Contexts contexts={detail.contexts} />
               <Section title={t('ticketDependencies')}><Relations links={detail.dependencies.filter(link => link.kind === 'depends')} ticketId={task.id} empty={t('ticketDependenciesEmpty')} clear /></Section>
               <Section title={t('ticketRelatedTasks')}><Relations links={detail.dependencies.filter(link => link.kind === 'relates')} ticketId={task.id} empty={t('ticketRelatedTasksEmpty')} /></Section>
             </div>

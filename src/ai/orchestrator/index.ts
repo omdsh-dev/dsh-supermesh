@@ -2,6 +2,7 @@ import { composePrompt } from '@/ai/_shared/compose-prompt'
 import * as plugins from '@/ai/_shared/plugins'
 import * as channel from '@/ai/_shared/tools/channel'
 import * as sharedCommunicate from '@/ai/_shared/tools/communicate'
+import * as contextTools from '@/ai/_shared/tools/context'
 import * as inbox from '@/ai/_shared/tools/inbox'
 import * as sharedTicket from '@/ai/_shared/tools/ticket'
 import * as communicateTools from '@/ai/orchestrator/tools/communicate'
@@ -18,7 +19,7 @@ export const orchestrator = definePreset({
   order: 4,
   tools: [
     channel.read_channel,
-    channel.reply_channel,
+    channel.send_channel,
 
     sharedCommunicate.answer,
 
@@ -44,6 +45,8 @@ export const orchestrator = definePreset({
     threadTools.triage_thread,
     threadTools.attach_thread_to_ticket,
     threadTools.unlink_thread,
+    contextTools.link_context_thread,
+    contextTools.unlink_context_thread,
     threadTools.delegate_manager,
   ],
   plugins: [
@@ -52,6 +55,8 @@ export const orchestrator = definePreset({
     plugins.commandGoal,
     plugins.skillFilesystem,
     plugins.timeContext,
+    plugins.toolFsRead,
+    plugins.toolFsSearch,
     plugins.toolPresent,
     plugins.toolSchedule,
     plugins.toolSkill,

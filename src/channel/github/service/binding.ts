@@ -7,7 +7,8 @@ import { GhError } from '@/channel/github/runner'
 import { ci } from '@/channel/github/service/ci'
 import { resource } from '@/channel/github/service/resource'
 import { db } from '@/database'
-import { setting } from '@/service/setting'
+import { administrator } from '@/service/administrator'
+import { authorization } from '@/service/authorization'
 import { defineService } from '@/utils/service'
 
 export const binding = defineService({
@@ -20,7 +21,7 @@ export const binding = defineService({
         const accounts = await db.channelAccount.findByChannel('github')
         if (author.type !== 'User' || login.endsWith('[bot]') || accounts.some(account => account.role === 'bot' && account.name.toLowerCase() === login.toLowerCase()))
           return false
-        return (await setting.load()).administrators.some(name => name.toLowerCase() === login.toLowerCase())
+        return administrator.isAdministrator('github', login)
       },
       scope: async thread => resource.parse(thread.url!).repository,
     }
@@ -44,6 +45,11 @@ export const binding = defineService({
       onSubscribedTicket: async (ticket) => {
         if (ticket.status !== 'review' || ticket.paused)
           return
+        const decision = await authorization.recheck(ticket.id)
+        if (!decision.allowed) {
+          await authorization.notifyDenied(ticket.id, decision)
+          return
+        }
         await db.worker.queue(ticket.id, ticket.projectId, undefined, false, 'human').catch(() => undefined)
       },
     }

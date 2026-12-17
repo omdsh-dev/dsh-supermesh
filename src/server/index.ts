@@ -4,12 +4,15 @@ import type { H3Event } from 'h3'
 import { defineWebServer } from 'dsh-h3'
 import { getServerOptions } from 'dsh-h3/utils'
 import { defineHandler, HTTPError } from 'h3'
+import administratorGet from '@/server/routes/administrator.get'
+import administratorMigratePost from '@/server/routes/administrator.migrate.post'
 import agentModelCatalogGet from '@/server/routes/agent.model.catalog.get'
 import agentModelGet from '@/server/routes/agent.model.get'
 import agentModelPatch from '@/server/routes/agent.model.patch'
 import agentPresetGet from '@/server/routes/agent.preset.get'
 import agentPresetPatch from '@/server/routes/agent.preset.patch'
 import askAnswerPost from '@/server/routes/ask.[id].answer.post'
+import channelAdministratorsPut from '@/server/routes/channel.[id].administrators.put'
 import channelAuthenticationGet from '@/server/routes/channel.[id].authentication.[authenticationId].get'
 import channelAuthenticationPost from '@/server/routes/channel.[id].authentication.post'
 import channelConfigurationPut from '@/server/routes/channel.[id].configuration.put'
@@ -45,6 +48,7 @@ import statusGet from '@/server/routes/status.get'
 import subscriptionGet from '@/server/routes/subscription.get'
 import supervisorGet from '@/server/routes/supervisor.get'
 import threadGet from '@/server/routes/thread.get'
+import ticketAuthorizationPost from '@/server/routes/ticket.[id].authorization.post'
 import ticketGet from '@/server/routes/ticket.[id].get'
 import ticketPatch from '@/server/routes/ticket.[id].patch'
 import ticketCountGet from '@/server/routes/ticket.count.get'
@@ -52,6 +56,7 @@ import ticketCurrentGet from '@/server/routes/ticket.current.get'
 import ticketsGet from '@/server/routes/ticket.get'
 import topicCountGet from '@/server/routes/topic.count.get'
 import topicGet from '@/server/routes/topic.get'
+import triggerDispositionGet from '@/server/routes/trigger.disposition.get'
 import triggerGet from '@/server/routes/trigger.get'
 import workerGet from '@/server/routes/worker.get'
 
@@ -85,7 +90,10 @@ export const server = defineWebServer<ServerOptions>((app) => {
   app.get('/api/supermesh/ticket/count', ticketCountGet)
   app.get('/api/supermesh/ticket/current', ticketCurrentGet)
   app.get('/api/supermesh/ticket/:id', ticketGet)
+  app.post('/api/supermesh/ticket/:id/authorization', ticketAuthorizationPost)
   app.patch('/api/supermesh/ticket/:id', ticketPatch)
+  app.get('/api/supermesh/administrator', administratorGet)
+  app.post('/api/supermesh/administrator/migrate', administratorMigratePost)
   app.post('/api/supermesh/ask/:id/answer', askAnswerPost)
 
   app.get('/api/supermesh/worker', workerGet)
@@ -100,6 +108,7 @@ export const server = defineWebServer<ServerOptions>((app) => {
   app.get('/api/supermesh/delivery', deliveryGet)
   app.post('/api/supermesh/delivery/ack', deliveryAckPost)
   app.get('/api/supermesh/thread', threadGet)
+  app.get('/api/supermesh/trigger/disposition', triggerDispositionGet)
   app.get('/api/supermesh/trigger', triggerGet)
   app.get('/api/supermesh/topic', topicGet)
   app.get('/api/supermesh/topic/count', topicCountGet)
@@ -107,6 +116,7 @@ export const server = defineWebServer<ServerOptions>((app) => {
 
   app.get('/api/supermesh/channel', channelGet)
   app.put('/api/supermesh/channel/:id/configuration', channelConfigurationPut)
+  app.put('/api/supermesh/channel/:id/administrators', channelAdministratorsPut)
   app.delete('/api/supermesh/channel/:id/credential', channelCredentialDelete)
   app.delete('/api/supermesh/channel/ds-bot/role/:botId', channelDsBotRoleDelete)
   app.post('/api/supermesh/channel/:id/authentication', channelAuthenticationPost)

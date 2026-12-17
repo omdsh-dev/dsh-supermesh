@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import type { GetApiSupermeshChannelResponse } from '@/client/apis/index.type'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useQuery } from '@tanstack/react-query'
-import { getApiSupermeshSetting } from '@/client/apis'
+import { getApiSupermeshAdministrator } from '@/client/apis'
 import { keys } from '@/client/config/query-keys'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
@@ -10,8 +10,8 @@ import { useTranslation } from '@/client/hooks/use-translation'
 export function AdmissionNotice({ channel }: { channel?: GetApiSupermeshChannelResponse[number] }): ReactNode {
   const { t } = useTranslation()
   const { go, setSettingSection } = useActions()
-  const setting = useQuery({ queryKey: keys.setting, queryFn: () => getApiSupermeshSetting() })
-  const empty = setting.data !== undefined && setting.data.administrators.length === 0
+  const administrators = useQuery({ queryKey: keys.administrator, queryFn: () => getApiSupermeshAdministrator() })
+  const empty = administrators.data !== undefined && Boolean(channel) && !administrators.data.some(row => row.channelId === channel!.id && row.enabled)
   const drop = channel?.lastDrop?.reason === 'not_administrator' ? channel.lastDrop : null
   if (!empty && !drop)
     return null

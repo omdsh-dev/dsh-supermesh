@@ -25,6 +25,12 @@ export class Thread extends Model<DB, 'thread'> {
       .execute()
   }
 
+  async listByIds(ids: readonly string[]): Promise<Selectable<DB['thread']>[]> {
+    if (!ids.length)
+      return []
+    return this.db.selectFrom('thread').selectAll().where('id', 'in', [...ids]).orderBy('id').execute()
+  }
+
   async touch(id: string, updatedAt: string): Promise<void> {
     await this.db
       .updateTable('thread')

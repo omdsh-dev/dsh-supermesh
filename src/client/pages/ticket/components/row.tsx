@@ -6,7 +6,7 @@ import { TasksIcon } from '@/client/components/icons'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
-import { formatTicketTriggerSource } from '@/client/pages/ticket/model'
+import { formatTicketTriggerSource, ticketStageMeta } from '@/client/pages/ticket/model'
 import { sanitizeChatTitle } from '@/utils/display'
 
 export function Row({ task, refreshedAt, className = '', queue }: {
@@ -18,21 +18,13 @@ export function Row({ task, refreshedAt, className = '', queue }: {
   const { t } = useTranslation()
   const { openTicket } = useActions()
   const ctx = useDshContext()
-  const status = {
-    queued: { label: 'ticketStatusQueued', tone: 'quiet' },
-    running: { label: 'overviewStatusRunning', tone: 'info' },
-    idle: { label: 'ticketStatusIdle', tone: 'quiet' },
-    review: { label: 'overviewStatusReview', tone: 'warning' },
-    done: { label: 'overviewCompleted', tone: 'success' },
-    completed: { label: 'overviewCompleted', tone: 'success' },
-    cancelled: { label: 'ticketStatusCancelled', tone: 'quiet' },
-  } as const
-  const intervention = Boolean(task.prepareError || task.paused) && !['done', 'completed', 'cancelled'].includes(task.status)
+  const stage = ticketStageMeta(task.stage)
+  const sessionId = task.latestWorkerId ?? task.activeSessionId
   const prUrl = task.prUrl && /^https?:\/\//i.test(task.prUrl) ? task.prUrl : null
   const source = formatTicketTriggerSource(task, t)
   const title = sanitizeChatTitle(task.title, task.title)
   const start = task.status === 'queued' ? null : task.startedAt
-  const end = task.endedAt ?? (start ? refreshedAt : null)
+  const end = task.endedAt ?? task.latestWorkerEndedAt ?? (start ? refreshedAt : null)
   const seconds = start && end ? Math.max(0, Math.floor((Date.parse(end) - Date.parse(start)) / 1000)) : Number.NaN
   const duration = Number.isFinite(seconds) ? `${seconds >= 3600 ? `${Math.floor(seconds / 3600)}h ` : ''}${seconds >= 60 ? `${Math.floor(seconds / 60) % 60}m ` : ''}${seconds % 60}s` : null
   return (
@@ -45,66 +37,61 @@ export function Row({ task, refreshedAt, className = '', queue }: {
             {title}
           </h3>
           <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">
-            <Tag tone={intervention ? 'danger' : status[task.status].tone}>{t(intervention ? (task.paused ? 'ticketStatusPaused' : 'overviewStatusIntervention') : status[task.status].label)}</Tag>
-            {intervention
-              ? <span>{task.prepareError ?? t('ticketStatusPaused')}</span>
-              : (
-                  <>
-                    <span>{`${t('overviewSource')}: ${task.channelName ?? task.channelId}`}</span>
-                    {task.projectName && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{task.projectName}</span>
-                      </>
+            <Tag tone={stage.tone}>{t(stage.label)}</Tag>
+            {Boolean(task.paused) && <Tag tone="warning">{t('ticketStatusPaused')}</Tag>}
+            {task.prepareError && (
+              <>
+                <span className="text-(--dsw-alias-state-error-primary)" title={t('ticketPrepareFailedTitle')}>{task.prepareError}</span>
+                <span aria-hidden="true">·</span>
+              </>
+            )}
+            <span>{`${t('overviewSource')}: ${task.channelName ?? task.channelId}`}</span>
+            {task.projectName && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{task.projectName}</span>
+              </>
+            )}
+            {source && (
+              <>
+                <span aria-hidden="true">·</span>
+                {source.href
+                  ? (
+                      <a
+                        href={source.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={source.title}
+                        className="whitespace-nowrap text-(--dsw-alias-state-business-primary) underline-offset-4 hover:underline focus-visible:underline"
+                      >
+                        {source.text}
+                      </a>
+                    )
+                  : (
+                      <span title={source.title} className="whitespace-nowrap">
+                        {source.text}
+                      </span>
                     )}
-                    {source && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        {source.href
-                          ? (
-                              <a
-                                href={source.href}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                title={source.title}
-                                className="whitespace-nowrap text-(--dsw-alias-state-business-primary) underline-offset-4 hover:underline focus-visible:underline"
-                              >
-                                {source.text}
-                              </a>
-                            )
-                          : (
-                              <span title={source.title} className="whitespace-nowrap">
-                                {source.text}
-                              </span>
-                            )}
-                      </>
-                    )}
-                    {task.status === 'idle' && task.activeSessionStatus === 'running' && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{t('overviewTriggerRunning')}</span>
-                      </>
-                    )}
-                    {task.status === 'queued' && task.queuePosition !== null && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{`${t('ticketQueueWaiting')} · ${t('ticketQueuePosition', { position: task.queuePosition, queued: queue?.queued ?? task.queuePosition })}`}</span>
-                      </>
-                    )}
-                    {(duration || task.status === 'queued') && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{`${t(task.status === 'queued' ? 'ticketWaitDuration' : 'ticketExecutionDuration')}: ${duration ?? t('ticketDurationUnknown')}`}</span>
-                      </>
-                    )}
-                  </>
-                )}
+              </>
+            )}
+            {task.status === 'queued' && task.queuePosition !== null && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{`${t('ticketQueueWaiting')} · ${t('ticketQueuePosition', { position: task.queuePosition, queued: queue?.queued ?? task.queuePosition })}`}</span>
+              </>
+            )}
+            {(duration || task.status === 'queued') && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{`${t(task.status === 'queued' ? 'ticketWaitDuration' : 'ticketExecutionDuration')}: ${duration ?? t('ticketDurationUnknown')}`}</span>
+              </>
+            )}
           </div>
         </div>
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2 pl-[29px] @min-[640px]:pl-0">
         {prUrl && <Button size="sm" variant="outline" onClick={() => window.open(prUrl, '_blank', 'noopener,noreferrer')}>{t('overviewOpenPr')}</Button>}
-        {task.activeSessionId && <Button size="sm" variant="outline" onClick={() => ctx.uiWorkspace.openSession(task.activeSessionId as SessionId)}>{t('overviewOpenSession')}</Button>}
+        {sessionId && <Button size="sm" variant="outline" onClick={() => ctx.uiWorkspace.openSession(sessionId as SessionId)}>{t('overviewOpenSession')}</Button>}
         <Button size="sm" variant="primary" aria-label={`${t('overviewOpenDetails')} ${task.id}`} onClick={() => openTicket(task.id)}>{t('overviewOpenDetails')}</Button>
       </div>
     </li>
