@@ -52,6 +52,7 @@ import ticketCurrentGet from '@/server/routes/ticket.current.get'
 import ticketsGet from '@/server/routes/ticket.get'
 import topicCountGet from '@/server/routes/topic.count.get'
 import topicGet from '@/server/routes/topic.get'
+import triggerDispositionGet from '@/server/routes/trigger.disposition.get'
 import triggerGet from '@/server/routes/trigger.get'
 import workerGet from '@/server/routes/worker.get'
 
@@ -100,6 +101,7 @@ export const server = defineWebServer<ServerOptions>((app) => {
   app.get('/api/supermesh/delivery', deliveryGet)
   app.post('/api/supermesh/delivery/ack', deliveryAckPost)
   app.get('/api/supermesh/thread', threadGet)
+  app.get('/api/supermesh/trigger/disposition', triggerDispositionGet)
   app.get('/api/supermesh/trigger', triggerGet)
   app.get('/api/supermesh/topic', topicGet)
   app.get('/api/supermesh/topic/count', topicCountGet)

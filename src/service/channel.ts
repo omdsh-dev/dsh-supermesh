@@ -1,6 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { Selectable } from 'kysely'
-import type { DB } from '@/database/types'
+import type { LatestRejectedTrigger } from '@/database/models/trigger-disposition'
 import type { ChannelConnection, ChannelDrop, ChannelKind, ChannelView } from '@/service/channel.types'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { getServerContext } from 'dsh-h3/utils'
@@ -43,11 +42,11 @@ export const channel = defineService({
       if (isChatChannelId(preset.id)) {
         const native = preset.id === 'ds-bot'
         const mesh = native ? await channel.meshBot() : undefined
-        const [credSummary, chatConfig, stored, lastDropRow] = await Promise.all([
+        const [credSummary, chatConfig, stored, rejected] = await Promise.all([
           mesh ?? chat.getCredentialsSummary(preset.id),
           chat.loadConfig(preset.id).catch(() => normalizeChatConfig(null)),
           native ? undefined : db.sourceState.find(preset.id, 'configuration'),
-          db.sourceState.find(preset.id, 'admission:last_drop'),
+          db.triggerDisposition.latestRejected(preset.id),
         ])
         const driverStatus = chat.statusOf(preset.id)
         const driver = getChatDriver(preset.id)
@@ -55,7 +54,7 @@ export const channel = defineService({
         const configured = mesh?.configured ?? (credSummary.hasCredential || members.length > 0 || Boolean(stored))
         const metadata = readMetadata(stored?.value)
         const isOnline = driverStatus.status === 'connected' || (!native && members.some(account => account.role === 'bot' && account.status === 'online'))
-        const lastDrop = dropOf(lastDropRow)
+        const lastDrop = await dropOf(preset.id, rejected)
         const chatAccounts = mesh
           ? members.filter(member => mesh.hasCredential && member.role === 'bot').map(member => ({ ...member, name: mesh.botName ?? member.name }))
           : members
@@ -99,10 +98,10 @@ export const channel = defineService({
       }
 
       const forgeId = preset.id
-      const [hasCredential, stored, lastDropRow] = await Promise.all([
+      const [hasCredential, stored, rejected] = await Promise.all([
         credentials().resolve(ref(forgeId)).then(async current => Boolean(current?.value?.trim() || (await credentials().resolve(legacyRef(forgeId)))?.value?.trim())),
         db.sourceState.find(forgeId, 'configuration'),
-        db.sourceState.find(forgeId, 'admission:last_drop'),
+        db.triggerDisposition.latestRejected(forgeId),
       ])
       const enabled = Boolean(row?.enabled)
       const configured = hasCredential || members.length > 0 || Boolean(stored)
@@ -126,7 +125,7 @@ export const channel = defineService({
         commitEmail: metadata.commitEmail,
         commitEmailSuggestion: suggestion,
         providerId: metadata.providerId,
-        lastDrop: dropOf(lastDropRow),
+        lastDrop: await dropOf(forgeId, rejected),
       }
     }))
   },
@@ -197,23 +196,25 @@ function readMetadata(raw: string | undefined): { commitName: string, commitEmai
   }
 }
 
-function dropOf(row: Selectable<DB['source_state']> | undefined): ChannelDrop | null {
-  if (!row)
+async function dropOf(channelId: string, rejected: LatestRejectedTrigger | undefined): Promise<ChannelDrop | null> {
+  if (!rejected)
     return null
-  let value: unknown
-  try {
-    value = JSON.parse(row.value)
+  let senderId: string | undefined
+  if (isChatChannelId(channelId)) {
+    const meta = await db.sourceState.find(channelId, `trigger_meta:${rejected.triggerId}`)
+    if (meta) {
+      try {
+        const parsed: unknown = JSON.parse(meta.value)
+        if (parsed && typeof parsed === 'object' && 'senderId' in parsed && typeof parsed.senderId === 'string' && parsed.senderId.trim())
+          senderId = parsed.senderId.trim()
+      }
+      catch {}
+    }
   }
-  catch { return null }
-  if (!value || typeof value !== 'object' || Array.isArray(value) || !('reason' in value) || !('actor' in value) || !('at' in value))
-    return null
-  const { reason, actor, senderId, at } = value as { reason: unknown, actor: unknown, senderId?: unknown, at: unknown }
-  if (typeof reason !== 'string' || typeof actor !== 'string' || typeof at !== 'string')
-    return null
   return {
-    reason,
-    actor,
-    ...(typeof senderId === 'string' && senderId.trim() ? { senderId: senderId.trim() } : {}),
-    at,
+    reason: rejected.outcome,
+    actor: rejected.actorName?.trim() || 'unknown',
+    ...(senderId ? { senderId } : {}),
+    at: rejected.at,
   }
 }

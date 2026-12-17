@@ -29,10 +29,15 @@ export function Summary({ filters }: { filters: TriggerFiltersForCount }): React
   const data = counts.data as Types.GetApiSupermeshTopicCountResponse | undefined
   const cards: { value: 'all' | DeliveryStatus, label: string, count: number, color: string }[] = [
     { value: 'all', label: t('triggerReceived'), count: data?.all ?? 0, color: 'var(--dsw-alias-label-primary)' },
-    ...(['pending', 'done', 'stalled'] as const).map(value => ({ value, label: t(STATUSES[value].label), count: data?.[value] ?? 0, color: `var(--dsw-alias-state-${value === 'stalled' ? 'error' : value === 'done' ? 'success' : 'business'}-primary)` })),
+    ...(['pending', 'done', 'stalled', 'filtered'] as const).map(value => ({
+      value,
+      label: t(STATUSES[value].label),
+      count: data?.[value] ?? 0,
+      color: value === 'filtered' ? 'var(--dsw-alias-label-tertiary)' : `var(--dsw-alias-state-${value === 'stalled' ? 'error' : value === 'done' ? 'success' : 'business'}-primary)`,
+    })),
   ]
   return (
-    <div className="grid grid-cols-2 gap-3 @min-[740px]:grid-cols-4" role="group" aria-label={t('triggerSummary')}>
+    <div className="grid grid-cols-2 gap-3 @min-[740px]:grid-cols-5" role="group" aria-label={t('triggerSummary')}>
       {cards.map(card => (
         <button key={card.value} type="button" aria-pressed={selected === card.value} onClick={() => setTriggerFilters({ status: card.value })} className={`flex min-w-0 cursor-pointer flex-col gap-2 rounded-2xl border bg-(--dsw-alias-bg-layer-1) px-4 py-3.5 text-left outline-none transition-colors hover:bg-(--dsw-alias-card-fill) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--dsw-alias-state-business-primary) ${selected === card.value ? 'border-(--dsw-alias-state-business-primary)' : 'border-(--dsw-alias-border-l3)'}`}>
           <span className="flex items-center gap-2 text-xs leading-5 text-(--dsw-alias-label-secondary)">

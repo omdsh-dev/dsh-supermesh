@@ -249,15 +249,41 @@ export class Inbox extends Model<DB, 'inbox'> {
     return rows.map(inboxRow)
   }
 
+  async rewriteTicketNotice(id: string, value: { origin: InboxOrigin, projectId: string, supervisorId: string | null, ticketId: string, title: string | null, message: string }): Promise<InboxRow | undefined> {
+    await this.db
+      .updateTable('inbox')
+      .set({
+        type: storedRole.manager,
+        origin: storedRole[value.origin],
+        kind: 'ticket',
+        projectId: value.projectId,
+        supervisorId: value.supervisorId,
+        ticketId: value.ticketId,
+        title: value.title,
+        message: value.message,
+        status: 'pending',
+        doneAt: null,
+        readAt: null,
+        deliveryAttempts: 0,
+        deliveryError: null,
+        nextRetryAt: null,
+      })
+      .where('id', '=', id)
+      .execute()
+    await new DeliveryAck(this.db).clear(id)
+    return this.findById(id)
+  }
+
   async reopenTrigger(triggerId: string, ticketId: string, message: string, title: string | null): Promise<InboxRow | undefined> {
-    return this.db.transaction().execute(async (trx) => {
+    const work = async (trx: Kysely<DB>): Promise<InboxRow | undefined> => {
       const rows = await trx.selectFrom('inbox').selectAll().where('triggerId', '=', triggerId).where('ticketId', '=', ticketId).where('kind', '=', 'trigger').where('type', '=', storedRole.manager).orderBy('seq').execute()
       const target = rows.at(-1)
       if (!target)
         return undefined
       await trx.updateTable('inbox').set({ status: 'pending', doneAt: null, readAt: null, deliveryError: null, nextRetryAt: null, message, title }).where('id', '=', target.id).execute()
       return new Inbox(trx).findById(target.id)
-    })
+    }
+    return this.db.isTransaction ? work(this.db) : this.db.transaction().execute(work)
   }
 
   async listScoped(scope: InboxScope): Promise<InboxRow[]> {

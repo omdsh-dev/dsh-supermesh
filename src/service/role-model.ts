@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@deepseek-ai/dsh-session-persistence'
+import type {} from '@deepseek-ai/dsh-workspace'
 import type { RoleModel, RoleName } from '@/service/role-model.types'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -65,9 +66,12 @@ export const roleModel = defineService({
       return
     const ctx = getServerContext<Context>(server)
     const selected = await roleModel.resolve(model)
+    let changed = false
     for (const id of await roleSessionIds(role)) {
+      const sessionId = SessionId(id)
+      if (ctx.workspaceRegistry.archivedSessionIds.includes(sessionId))
+        continue
       try {
-        const sessionId = SessionId(id)
         let agent = ctx.agents.get(sessionId)
         if (!agent) {
           const resolved = await ctx.sessionController.resolveAgent(sessionId)
@@ -79,11 +83,14 @@ export const roleModel = defineService({
         if (current && current.provider === selected.provider && current.model === selected.model && current.reasoningEffort === selected.reasoningEffort)
           continue
         agent.model.select(selected)
+        changed = true
       }
       catch (error) {
         ctx.logger.warn('supermesh: role model apply skipped for %s: %s', id, error instanceof Error ? error.message : String(error))
       }
     }
+    if (changed)
+      await ctx.get('sessionPersistence')?.flush()
   },
 })
 
@@ -98,5 +105,5 @@ async function roleSessionIds(role: RoleName): Promise<string[]> {
     return (await db.project.listAll()).flatMap(project => project.orchestratorSessionId ? [project.orchestratorSessionId] : [])
   if (role === 'supervisor')
     return (await db.supervisor.listActive()).flatMap(supervisor => supervisor.sessionId ? [supervisor.sessionId] : [])
-  return (await db.worker.listRunning()).map(worker => worker.id)
+  return db.worker.listCurrentSessionIds()
 }

@@ -21,6 +21,7 @@ export const keys = {
   delivery: ['delivery'] as const,
   thread: ['thread'] as const,
   trigger: ['trigger'] as const,
+  triggerDisposition: ['trigger', 'disposition'] as const,
   subscription: ['subscription'] as const,
   channel: ['channel'] as const,
   chat: ['chat'] as const,

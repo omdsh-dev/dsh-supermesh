@@ -59,6 +59,39 @@ describe('内部调度推进票状态', () => {
     await ticket.setPrepareError('T-001', 'worktree_failed', later)
     expect((await ticket.findById('T-001'))?.prepareError).toBeNull()
   })
+
+  it('真正开跑时清除准备错误', async () => {
+    await ticket.setPrepareError('T-003', 'worktree_branch_conflict', at)
+    await ticket.start('T-003', at, later)
+    expect(await ticket.findById('T-003')).toMatchObject({ status: 'running', startedAt: at, updatedAt: later, prepareError: null })
+  })
+
+  it('结算为待审核或等待触发时清除准备错误', async () => {
+    await ticket.setPrepareError('T-003', 'worktree_branch_conflict', at)
+    expect(await ticket.setOpenStatus('T-003', 'review', later)).toBe(true)
+    expect((await ticket.findById('T-003'))?.prepareError).toBeNull()
+    await ticket.setPrepareError('T-003', 'worktree_branch_conflict', later)
+    expect(await ticket.setOpenStatus('T-003', 'idle', later)).toBe(true)
+    expect((await ticket.findById('T-003'))?.prepareError).toBeNull()
+  })
+
+  it('准备错误只写入仍在运行 Worker 对应的未结束工单', async () => {
+    const base = { ticketId: 'T-003', createdAt: at, startedAt: at, title: null, branch: null, worktree: null, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null }
+    await connection.insertInto('worker').values([
+      { ...base, id: 'w-running', status: 'running', endedAt: null, endedReason: null },
+      { ...base, id: 'w-ended', status: 'ended', endedAt: later, endedReason: 'completed' },
+    ]).execute()
+    expect(await ticket.setPrepareError('T-003', 'worktree_branch_conflict', later, { workerId: 'w-ended' })).toBe(false)
+    expect((await ticket.findById('T-003'))?.prepareError).toBeNull()
+    expect(await ticket.setPrepareError('T-003', 'worktree_branch_conflict', later, { workerId: 'w-running' })).toBe(true)
+    expect((await ticket.findById('T-003'))?.prepareError).toBe('worktree_branch_conflict')
+  })
+
+  it('已结束的工单不接受准备错误，即使 Worker 仍在运行', async () => {
+    await connection.insertInto('worker').values({ id: 'w-cancelled', ticketId: 'T-001', status: 'running', createdAt: at, startedAt: at, endedAt: null, title: null, endedReason: null, branch: null, worktree: null, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null }).execute()
+    expect(await ticket.setPrepareError('T-001', 'worktree_branch_conflict', later, { workerId: 'w-cancelled' })).toBe(false)
+    expect((await ticket.findById('T-001'))?.prepareError).toBeNull()
+  })
 })
 
 describe('人新的 @ 唤醒票', () => {
@@ -70,6 +103,12 @@ describe('人新的 @ 唤醒票', () => {
   it('人叫停的票保持结束', async () => {
     expect(await ticket.revive('T-001', later)).toBe(false)
     expect((await ticket.findById('T-001'))?.status).toBe('cancelled')
+  })
+
+  it('唤醒历史工单时清除残留的准备错误', async () => {
+    await ticket.save('T-002', { prepareError: 'worktree_branch_conflict' })
+    expect(await ticket.revive('T-002', later)).toBe(true)
+    expect(await ticket.findById('T-002')).toMatchObject({ status: 'queued', endedAt: null, prepareError: null })
   })
 })
 
@@ -193,5 +232,12 @@ describe('这一轮结束后的 Worker 续跑', () => {
       await connection.updateTable('ticket').set({ status }).where('id', '=', ticketId).execute()
       expect(await worker.findDirectExecution(workerId)).toBeUndefined()
     }
+  })
+
+  it('会话续跑时清除票面上残留的准备错误', async () => {
+    await ended('w-4', 'T-003')
+    await ticket.save('T-003', { prepareError: 'worktree_branch_conflict' })
+    expect(await worker.resume('w-4', later)).toBe(true)
+    expect((await ticket.findById('T-003'))?.prepareError).toBeNull()
   })
 })
