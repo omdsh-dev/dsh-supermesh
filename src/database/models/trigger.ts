@@ -82,6 +82,16 @@ export class Trigger extends Model<DB, 'trigger'> {
       .executeTakeFirst()
   }
 
+  async findLatestByTicket(ticketId: string): Promise<TriggerRecord | undefined> {
+    return this.withPrimary()
+      .innerJoin('ticket_thread', 'ticket_thread.threadId', 'trigger_thread.threadId')
+      .where('ticket_thread.ticketId', '=', ticketId)
+      .where('ticket_thread.relation', '!=', 'context')
+      .orderBy('trigger.at', 'desc')
+      .orderBy('trigger.id', 'desc')
+      .executeTakeFirst()
+  }
+
   async listRecent(limit = 100): Promise<TriggerRecord[]> {
     return this.withPrimary()
       .orderBy('trigger.at', 'desc')

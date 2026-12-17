@@ -7022,6 +7022,8 @@ const dicts = {
 		settingAutoMergeHelp: "满足改动上限时，使用默认 gh 账号为当前 HEAD 开启平台自动合并。",
 		settingMaxWorkers: "Worker 并发上限",
 		settingMaxWorkersHelp: "同时运行的执行会话数量上限，超出后自动排队。",
+		settingHumanReservedSlots: "人工保留槽位",
+		settingHumanReservedSlotsHelp: "在 Worker 并发上限之外额外留给人工请求、人工跟进与人工续做的槽位；后台任务不能占用。",
 		settingBackgroundLimit: "后台工作时限",
 		settingBackgroundLimitHelp: "后台任务达到时限后自动停止并退回等待。",
 		settingAutoMergeLines: "改动行数上限",
@@ -7261,6 +7263,10 @@ const dicts = {
 		ticketExecutionBranch: "执行分支",
 		ticketExecutionDuration: "执行耗时",
 		ticketWaitDuration: "等待时长",
+		ticketQueueWaiting: "在等可用 Worker 槽位",
+		ticketQueueOccupied: "当前占用 {running}/{capacity}（人工保留 {reserved}）",
+		ticketQueuePosition: "排队位置 {position}/{queued}",
+		ticketQueueLength: "排队 {queued} 个",
 		ticketBranchPending: "待创建",
 		ticketArrivedAgo: "{count} 小时前",
 		ticketIssues: "关联 Issue",
@@ -7332,7 +7338,7 @@ const dicts = {
 		graphRoute: "项目路由",
 		graphTask: "任务",
 		graphSession: "执行会话",
-		graphWaiting: "等待创建",
+		graphWaiting: "等待可用 Worker 槽位",
 		graphAssociation: "关联",
 		graphDependency: "依赖",
 		graphFlow: "调度",
@@ -8058,6 +8064,8 @@ const dicts = {
 		settingAutoMergeHelp: "Enable platform auto-merge via your default gh account when diff size is within limit.",
 		settingMaxWorkers: "Concurrent workers",
 		settingMaxWorkersHelp: "Maximum workers running simultaneously; extra tasks queue.",
+		settingHumanReservedSlots: "Human-reserved slots",
+		settingHumanReservedSlotsHelp: "Extra worker slots beyond the concurrency limit reserved for human requests, follow-ups and continuations; background tasks cannot use them.",
 		settingBackgroundLimit: "Background timeout",
 		settingBackgroundLimitHelp: "Stop background work after this limit and return the task to waiting.",
 		settingAutoMergeLines: "Max changed lines",
@@ -8297,6 +8305,10 @@ const dicts = {
 		ticketExecutionBranch: "Execution branch",
 		ticketExecutionDuration: "Execution time",
 		ticketWaitDuration: "Waiting time",
+		ticketQueueWaiting: "Waiting for an available worker slot",
+		ticketQueueOccupied: "Occupied {running}/{capacity} (human reserved {reserved})",
+		ticketQueuePosition: "Queue position {position}/{queued}",
+		ticketQueueLength: "{queued} queued",
 		ticketBranchPending: "Not created yet",
 		ticketArrivedAgo: "{count}h ago",
 		ticketIssues: "Linked issues",
@@ -8368,7 +8380,7 @@ const dicts = {
 		graphRoute: "Project route",
 		graphTask: "Task",
 		graphSession: "Execution session",
-		graphWaiting: "Not created yet",
+		graphWaiting: "Waiting for an available worker slot",
 		graphAssociation: "Related",
 		graphDependency: "Depends on",
 		graphFlow: "Dispatch",
@@ -72419,7 +72431,7 @@ function formatTicketTriggerSource(task, t) {
 	};
 }
 // src/client/pages/ticket/components/row.tsx
-function Row$1({ task, refreshedAt, className = "" }) {
+function Row$1({ task, refreshedAt, className = "", queue }) {
 	const { t } = useTranslation();
 	const { openTicket } = useActions();
 	const ctx = useDshContext();
@@ -72489,6 +72501,13 @@ function Row$1({ task, refreshedAt, className = "" }) {
 							className: "whitespace-nowrap",
 							children: source.text
 						})] }),
+						task.status === "queued" && task.queuePosition !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							"aria-hidden": "true",
+							children: "·"
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: `${t("ticketQueueWaiting")} · ${t("ticketQueuePosition", {
+							position: task.queuePosition,
+							queued: queue?.queued ?? task.queuePosition
+						})}` })] }),
 						(duration || task.status === "queued") && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 							"aria-hidden": "true",
 							children: "·"
@@ -73427,6 +73446,7 @@ function AdministratorsInput({ id, value, disabled, invalid, describedBy, onChan
 const GROUPS = {
 	execution: [
 		"maxWorkers",
+		"humanReservedSlots",
 		"backgroundLimitMinutes",
 		"autoMerge",
 		"autoMergeMaxLines"
@@ -73436,6 +73456,10 @@ const GROUPS = {
 const LIMITS = {
 	maxWorkers: {
 		min: 1,
+		max: 16
+	},
+	humanReservedSlots: {
+		min: 0,
 		max: 16
 	},
 	backgroundLimitMinutes: {
@@ -75444,17 +75468,26 @@ function Projects({ onNotice }) {
 	});
 }
 // src/client/pages/setting/components/runtime.tsx
-const EXECUTION_FIELDS = [{
-	key: "maxWorkers",
-	label: "settingMaxWorkers",
-	help: "settingMaxWorkersHelp",
-	unit: "settingWorkersUnit"
-}, {
-	key: "backgroundLimitMinutes",
-	label: "settingBackgroundLimit",
-	help: "settingBackgroundLimitHelp",
-	unit: "settingMinutesUnit"
-}];
+const EXECUTION_FIELDS = [
+	{
+		key: "maxWorkers",
+		label: "settingMaxWorkers",
+		help: "settingMaxWorkersHelp",
+		unit: "settingWorkersUnit"
+	},
+	{
+		key: "humanReservedSlots",
+		label: "settingHumanReservedSlots",
+		help: "settingHumanReservedSlotsHelp",
+		unit: "settingWorkersUnit"
+	},
+	{
+		key: "backgroundLimitMinutes",
+		label: "settingBackgroundLimit",
+		help: "settingBackgroundLimitHelp",
+		unit: "settingMinutesUnit"
+	}
+];
 const AUTO_MERGE_LINES_FIELD = {
 	key: "autoMergeMaxLines",
 	label: "settingAutoMergeLines",
@@ -75905,6 +75938,7 @@ function Runtime(t0) {
 // src/client/pages/setting/page.tsx
 const NUMERIC = [
 	"maxWorkers",
+	"humanReservedSlots",
 	"backgroundLimitMinutes",
 	"autoMerge",
 	"autoMergeMaxLines",
@@ -75913,11 +75947,12 @@ const NUMERIC = [
 	"deliveryRetryCeilingSeconds"
 ];
 function toRuntime(value) {
-	const { administrators, inferred, maxWorkers, backgroundLimitMinutes, autoMerge, autoMergeMaxLines, autoArchiveWorkers, deliveryMaxAttempts, deliveryRetryCeilingSeconds } = value;
+	const { administrators, inferred, maxWorkers, humanReservedSlots, backgroundLimitMinutes, autoMerge, autoMergeMaxLines, autoArchiveWorkers, deliveryMaxAttempts, deliveryRetryCeilingSeconds } = value;
 	return {
 		administrators,
 		inferred,
 		maxWorkers,
+		humanReservedSlots,
 		backgroundLimitMinutes,
 		autoMerge,
 		autoMergeMaxLines,
@@ -78208,6 +78243,33 @@ function TicketDetail() {
 				className: "m-0 text-xs text-(--dsw-alias-state-error-primary)",
 				children: t("ticketPauseFailed")
 			}),
+			task.status === "queued" && detail.queue.position !== null && !task.paused && !task.prepareError && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", {
+				role: "status",
+				className: "m-0 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-4 py-3 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+				children: [
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: "font-medium text-(--dsw-alias-label-primary)",
+						children: t("ticketQueueWaiting")
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						"aria-hidden": "true",
+						children: "·"
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("ticketQueueOccupied", {
+						running: detail.queue.running,
+						capacity: detail.queue.capacity,
+						reserved: detail.queue.humanReservedSlots
+					}) }),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						"aria-hidden": "true",
+						children: "·"
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("ticketQueuePosition", {
+						position: detail.queue.position,
+						queued: detail.queue.queued
+					}) })
+				]
+			}),
 			failure && !closed && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				role: "alert",
 				className: "flex flex-col gap-1 rounded-xl border border-(--dsw-alias-state-error-primary) px-4 py-3 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
@@ -79112,7 +79174,7 @@ function _temp$10(state) {
 	return state.ticket.filters.status;
 }
 function Ticket() {
-	const $ = (0, import_dist.c)(118);
+	const $ = (0, import_dist.c)(125);
 	const { t } = useTranslation();
 	const filters = useStore(_temp$9);
 	const { resetTicketFilters } = useActions();
@@ -79215,6 +79277,7 @@ function Ticket() {
 	let error;
 	let loading;
 	let pageCount;
+	let queue;
 	let t11;
 	let t12;
 	let t13;
@@ -79225,56 +79288,59 @@ function Ticket() {
 	let t18;
 	let t19;
 	let total;
-	if ($[25] !== countFilters || $[26] !== debouncedQuery || $[27] !== filters.channel || $[28] !== filters.hasPrOnly || $[29] !== filters.projectId || $[30] !== filters.status || $[31] !== page || $[32] !== resetTicketFilters || $[33] !== t || $[34] !== ticket.data?.data || $[35] !== ticket.data?.total || $[36] !== ticket.dataUpdatedAt || $[37] !== ticket.error || $[38] !== ticket.isLoading) {
+	if ($[25] !== countFilters || $[26] !== debouncedQuery || $[27] !== filters.channel || $[28] !== filters.hasPrOnly || $[29] !== filters.projectId || $[30] !== filters.status || $[31] !== page || $[32] !== resetTicketFilters || $[33] !== t || $[34] !== ticket.data?.data || $[35] !== ticket.data?.queue || $[36] !== ticket.data?.total || $[37] !== ticket.dataUpdatedAt || $[38] !== ticket.error || $[39] !== ticket.isLoading) {
 		const tickets = ticket.data?.data ?? [];
 		total = ticket.data?.total ?? 0;
+		queue = ticket.data?.queue;
 		pageCount = Math.max(1, Math.ceil(total / 8));
 		current = Math.min(page, pageCount);
 		error = ticket.error;
 		loading = ticket.isLoading;
 		let t20;
-		if ($[54] !== ticket.dataUpdatedAt) {
+		if ($[56] !== ticket.dataUpdatedAt) {
 			t20 = ticket.dataUpdatedAt ? new Date(ticket.dataUpdatedAt).toISOString() : null;
-			$[54] = ticket.dataUpdatedAt;
-			$[55] = t20;
-		} else t20 = $[55];
+			$[56] = ticket.dataUpdatedAt;
+			$[57] = t20;
+		} else t20 = $[57];
 		const refreshedAt = t20;
 		const filtered = Boolean(debouncedQuery || filters.channel !== "all" || filters.projectId !== "all" || filters.status !== "all" || filters.hasPrOnly);
 		if (error) {
 			const t21 = error instanceof Error ? error.message : "任务列表加载失败";
 			let t22;
-			if ($[56] !== t21) {
+			if ($[58] !== t21) {
 				t22 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 					role: "alert",
 					className: "m-0 px-4 py-6 text-xs text-(--dsw-alias-state-error-primary)",
 					children: t21
 				});
-				$[56] = t21;
-				$[57] = t22;
-			} else t22 = $[57];
+				$[58] = t21;
+				$[59] = t22;
+			} else t22 = $[59];
 			content = t22;
 		} else if (loading) {
 			let t21;
-			if ($[58] === Symbol.for("react.memo_cache_sentinel")) {
+			if ($[60] === Symbol.for("react.memo_cache_sentinel")) {
 				t21 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 					role: "status",
 					className: "m-0 px-4 py-6 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 					children: "正在载入任务列表…"
 				});
-				$[58] = t21;
-			} else t21 = $[58];
+				$[60] = t21;
+			} else t21 = $[60];
 			content = t21;
 		} else if (total) {
 			let t21;
-			if ($[59] !== refreshedAt) {
+			if ($[61] !== queue || $[62] !== refreshedAt) {
 				t21 = (task) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row$1, {
 					task,
 					refreshedAt,
-					className: "px-4"
+					className: "px-4",
+					queue
 				}, task.id);
-				$[59] = refreshedAt;
-				$[60] = t21;
-			} else t21 = $[60];
+				$[61] = queue;
+				$[62] = refreshedAt;
+				$[63] = t21;
+			} else t21 = $[63];
 			content = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
 				className: "m-0 list-none p-0",
 				children: tickets.map(t21)
@@ -79282,43 +79348,43 @@ function Ticket() {
 		} else {
 			const t21 = filtered ? "ticketFilteredEmpty" : "overviewTasksEmpty";
 			let t22;
-			if ($[61] !== t || $[62] !== t21) {
+			if ($[64] !== t || $[65] !== t21) {
 				t22 = t(t21);
-				$[61] = t;
-				$[62] = t21;
-				$[63] = t22;
-			} else t22 = $[63];
+				$[64] = t;
+				$[65] = t21;
+				$[66] = t22;
+			} else t22 = $[66];
 			const t23 = filtered ? "ticketFilteredEmptyDescription" : "overviewTasksEmptyDescription";
 			let t24;
-			if ($[64] !== t || $[65] !== t23) {
+			if ($[67] !== t || $[68] !== t23) {
 				t24 = t(t23);
-				$[64] = t;
-				$[65] = t23;
-				$[66] = t24;
-			} else t24 = $[66];
+				$[67] = t;
+				$[68] = t23;
+				$[69] = t24;
+			} else t24 = $[69];
 			let t25;
-			if ($[67] === Symbol.for("react.memo_cache_sentinel")) {
+			if ($[70] === Symbol.for("react.memo_cache_sentinel")) {
 				t25 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TasksIcon, {
 					width: 24,
 					height: 24
 				});
-				$[67] = t25;
-			} else t25 = $[67];
+				$[70] = t25;
+			} else t25 = $[70];
 			let t26;
-			if ($[68] !== filtered || $[69] !== resetTicketFilters || $[70] !== t) {
+			if ($[71] !== filtered || $[72] !== resetTicketFilters || $[73] !== t) {
 				t26 = filtered && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 					size: "sm",
 					variant: "outline",
 					onClick: resetTicketFilters,
 					children: t("triggerReset")
 				});
-				$[68] = filtered;
-				$[69] = resetTicketFilters;
-				$[70] = t;
-				$[71] = t26;
-			} else t26 = $[71];
+				$[71] = filtered;
+				$[72] = resetTicketFilters;
+				$[73] = t;
+				$[74] = t26;
+			} else t26 = $[74];
 			let t27;
-			if ($[72] !== t22 || $[73] !== t24 || $[74] !== t26) {
+			if ($[75] !== t22 || $[76] !== t24 || $[77] !== t26) {
 				t27 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
 					className: "!min-h-0 !gap-3 !py-6",
 					title: t22,
@@ -79326,68 +79392,68 @@ function Ticket() {
 					icon: t25,
 					children: t26
 				});
-				$[72] = t22;
-				$[73] = t24;
-				$[74] = t26;
-				$[75] = t27;
-			} else t27 = $[75];
+				$[75] = t22;
+				$[76] = t24;
+				$[77] = t26;
+				$[78] = t27;
+			} else t27 = $[78];
 			content = t27;
 		}
 		t16 = "@container flex min-w-0 flex-col gap-5 pb-10";
-		if ($[76] !== t) {
+		if ($[79] !== t) {
 			t17 = t("tabTickets");
-			$[76] = t;
-			$[77] = t17;
-		} else t17 = $[77];
+			$[79] = t;
+			$[80] = t17;
+		} else t17 = $[80];
 		let t21;
-		if ($[78] !== t) {
+		if ($[81] !== t) {
 			t21 = t("ticketTitle");
-			$[78] = t;
-			$[79] = t21;
-		} else t21 = $[79];
+			$[81] = t;
+			$[82] = t21;
+		} else t21 = $[82];
 		let t22;
-		if ($[80] !== t21) {
+		if ($[83] !== t21) {
 			t22 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
 				className: "m-0 text-base leading-6 font-medium",
 				children: t21
 			});
-			$[80] = t21;
-			$[81] = t22;
-		} else t22 = $[81];
+			$[83] = t21;
+			$[84] = t22;
+		} else t22 = $[84];
 		let t23;
-		if ($[82] !== t) {
+		if ($[85] !== t) {
 			t23 = t("ticketListDescription");
-			$[82] = t;
-			$[83] = t23;
-		} else t23 = $[83];
+			$[85] = t;
+			$[86] = t23;
+		} else t23 = $[86];
 		let t24;
-		if ($[84] !== t23) {
+		if ($[87] !== t23) {
 			t24 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 				className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 				children: t23
 			});
-			$[84] = t23;
-			$[85] = t24;
-		} else t24 = $[85];
-		if ($[86] !== t22 || $[87] !== t24) {
+			$[87] = t23;
+			$[88] = t24;
+		} else t24 = $[88];
+		if ($[89] !== t22 || $[90] !== t24) {
 			t18 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("header", {
 				className: "flex flex-wrap items-start justify-between gap-3",
 				children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [t22, t24] })
 			});
-			$[86] = t22;
-			$[87] = t24;
-			$[88] = t18;
-		} else t18 = $[88];
-		if ($[89] !== countFilters) {
+			$[89] = t22;
+			$[90] = t24;
+			$[91] = t18;
+		} else t18 = $[91];
+		if ($[92] !== countFilters) {
 			t19 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Summary$1, { filters: countFilters });
-			$[89] = countFilters;
-			$[90] = t19;
-		} else t19 = $[90];
+			$[92] = countFilters;
+			$[93] = t19;
+		} else t19 = $[93];
 		t14 = "flex flex-col gap-3";
-		if ($[91] === Symbol.for("react.memo_cache_sentinel")) {
+		if ($[94] === Symbol.for("react.memo_cache_sentinel")) {
 			t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Filters$1, {});
-			$[91] = t15;
-		} else t15 = $[91];
+			$[94] = t15;
+		} else t15 = $[94];
 		t13 = "flex flex-wrap items-center justify-between gap-2 text-xs text-(--dsw-alias-label-tertiary)";
 		t11 = "status";
 		t12 = t("ticketResultCount", {
@@ -79404,122 +79470,137 @@ function Ticket() {
 		$[32] = resetTicketFilters;
 		$[33] = t;
 		$[34] = ticket.data?.data;
-		$[35] = ticket.data?.total;
-		$[36] = ticket.dataUpdatedAt;
-		$[37] = ticket.error;
-		$[38] = ticket.isLoading;
-		$[39] = content;
-		$[40] = current;
-		$[41] = error;
-		$[42] = loading;
-		$[43] = pageCount;
-		$[44] = t11;
-		$[45] = t12;
-		$[46] = t13;
-		$[47] = t14;
-		$[48] = t15;
-		$[49] = t16;
-		$[50] = t17;
-		$[51] = t18;
-		$[52] = t19;
-		$[53] = total;
+		$[35] = ticket.data?.queue;
+		$[36] = ticket.data?.total;
+		$[37] = ticket.dataUpdatedAt;
+		$[38] = ticket.error;
+		$[39] = ticket.isLoading;
+		$[40] = content;
+		$[41] = current;
+		$[42] = error;
+		$[43] = loading;
+		$[44] = pageCount;
+		$[45] = queue;
+		$[46] = t11;
+		$[47] = t12;
+		$[48] = t13;
+		$[49] = t14;
+		$[50] = t15;
+		$[51] = t16;
+		$[52] = t17;
+		$[53] = t18;
+		$[54] = t19;
+		$[55] = total;
 	} else {
-		content = $[39];
-		current = $[40];
-		error = $[41];
-		loading = $[42];
-		pageCount = $[43];
-		t11 = $[44];
-		t12 = $[45];
-		t13 = $[46];
-		t14 = $[47];
-		t15 = $[48];
-		t16 = $[49];
-		t17 = $[50];
-		t18 = $[51];
-		t19 = $[52];
-		total = $[53];
+		content = $[40];
+		current = $[41];
+		error = $[42];
+		loading = $[43];
+		pageCount = $[44];
+		queue = $[45];
+		t11 = $[46];
+		t12 = $[47];
+		t13 = $[48];
+		t14 = $[49];
+		t15 = $[50];
+		t16 = $[51];
+		t17 = $[52];
+		t18 = $[53];
+		t19 = $[54];
+		total = $[55];
 	}
 	let t20;
-	if ($[92] !== t11 || $[93] !== t12) {
+	if ($[95] !== t11 || $[96] !== t12) {
 		t20 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 			role: t11,
 			children: t12
 		});
-		$[92] = t11;
-		$[93] = t12;
-		$[94] = t20;
-	} else t20 = $[94];
+		$[95] = t11;
+		$[96] = t12;
+		$[97] = t20;
+	} else t20 = $[97];
 	let t21;
-	if ($[95] !== t13 || $[96] !== t20) {
-		t21 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-			className: t13,
-			children: t20
-		});
-		$[95] = t13;
-		$[96] = t20;
-		$[97] = t21;
-	} else t21 = $[97];
+	if ($[98] !== queue || $[99] !== t) {
+		t21 = queue && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: `${t("ticketQueueOccupied", {
+			running: queue.running,
+			capacity: queue.capacity,
+			reserved: queue.humanReservedSlots
+		})} · ${t("ticketQueueLength", { queued: queue.queued })}` });
+		$[98] = queue;
+		$[99] = t;
+		$[100] = t21;
+	} else t21 = $[100];
 	let t22;
-	if ($[98] !== content) {
-		t22 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+	if ($[101] !== t13 || $[102] !== t20 || $[103] !== t21) {
+		t22 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: t13,
+			children: [t20, t21]
+		});
+		$[101] = t13;
+		$[102] = t20;
+		$[103] = t21;
+		$[104] = t22;
+	} else t22 = $[104];
+	let t23;
+	if ($[105] !== content) {
+		t23 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "overflow-hidden rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)",
 			children: content
 		});
-		$[98] = content;
-		$[99] = t22;
-	} else t22 = $[99];
-	let t23;
-	if ($[100] !== current || $[101] !== error || $[102] !== loading || $[103] !== pageCount || $[104] !== total) {
-		t23 = !error && !loading && total > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Pagination, {
+		$[105] = content;
+		$[106] = t23;
+	} else t23 = $[106];
+	let t24;
+	if ($[107] !== current || $[108] !== error || $[109] !== loading || $[110] !== pageCount || $[111] !== total) {
+		t24 = !error && !loading && total > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Pagination, {
 			page: current,
 			pageCount,
 			onChange: setPage
 		});
-		$[100] = current;
-		$[101] = error;
-		$[102] = loading;
-		$[103] = pageCount;
-		$[104] = total;
-		$[105] = t23;
-	} else t23 = $[105];
-	let t24;
-	if ($[106] !== t14 || $[107] !== t15 || $[108] !== t21 || $[109] !== t22 || $[110] !== t23) {
-		t24 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		$[107] = current;
+		$[108] = error;
+		$[109] = loading;
+		$[110] = pageCount;
+		$[111] = total;
+		$[112] = t24;
+	} else t24 = $[112];
+	let t25;
+	if ($[113] !== t14 || $[114] !== t15 || $[115] !== t22 || $[116] !== t23 || $[117] !== t24) {
+		t25 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: t14,
 			children: [
 				t15,
-				t21,
 				t22,
-				t23
+				t23,
+				t24
 			]
 		});
-		$[106] = t14;
-		$[107] = t15;
-		$[108] = t21;
-		$[109] = t22;
-		$[110] = t23;
-		$[111] = t24;
-	} else t24 = $[111];
-	let t25;
-	if ($[112] !== t16 || $[113] !== t17 || $[114] !== t18 || $[115] !== t19 || $[116] !== t24) {
-		t25 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+		$[113] = t14;
+		$[114] = t15;
+		$[115] = t22;
+		$[116] = t23;
+		$[117] = t24;
+		$[118] = t25;
+	} else t25 = $[118];
+	let t26;
+	if ($[119] !== t16 || $[120] !== t17 || $[121] !== t18 || $[122] !== t19 || $[123] !== t25) {
+		t26 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 			className: t16,
 			"aria-label": t17,
 			children: [
 				t18,
 				t19,
-				t24
+				t25
 			]
 		});
-		$[112] = t16;
-		$[113] = t17;
-		$[114] = t18;
-		$[115] = t19;
-		$[116] = t24;
-		$[117] = t25;
-	} else t25 = $[117];
-	return t25;
+		$[119] = t16;
+		$[120] = t17;
+		$[121] = t18;
+		$[122] = t19;
+		$[123] = t25;
+		$[124] = t26;
+	} else t26 = $[124];
+	return t26;
 }
 function _temp2$6(t0) {
 	const [, value] = t0;
@@ -82519,6 +82600,7 @@ const store = (0, _deepseek_ai_dsh_client_store.defineStore)({
 			administrators: [],
 			inferred: "observe",
 			maxWorkers: 10,
+			humanReservedSlots: 1,
 			backgroundLimitMinutes: 30,
 			autoMerge: false,
 			autoMergeMaxLines: 200,

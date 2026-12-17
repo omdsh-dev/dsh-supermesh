@@ -4,6 +4,7 @@ export interface RuntimeSettings {
   administrators: string[]
   inferred: InferredMode
   maxWorkers: number
+  humanReservedSlots: number
   backgroundLimitMinutes: number
   autoMerge: boolean
   autoMergeMaxLines: number
@@ -15,12 +16,13 @@ export interface RuntimeSettings {
 export type Section = 'general' | 'chat' | 'projects' | 'agents' | 'execution' | 'delivery'
 
 export const GROUPS = {
-  execution: ['maxWorkers', 'backgroundLimitMinutes', 'autoMerge', 'autoMergeMaxLines'],
+  execution: ['maxWorkers', 'humanReservedSlots', 'backgroundLimitMinutes', 'autoMerge', 'autoMergeMaxLines'],
   delivery: ['deliveryMaxAttempts', 'deliveryRetryCeilingSeconds'],
 } as const
 
 export const LIMITS = {
   maxWorkers: { min: 1, max: 16 },
+  humanReservedSlots: { min: 0, max: 16 },
   backgroundLimitMinutes: { min: 1, max: 1440 },
   autoMergeMaxLines: { min: 1, max: 10000 },
   deliveryMaxAttempts: { min: 1, max: 20 },

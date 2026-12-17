@@ -13,7 +13,7 @@ import { PROJECT_CHECKOUT } from '@/utils/branch'
 
 export const create_worker = defineTool({
   name: 'create_worker',
-  description: '给本项目的一张票开 Worker。并发满了就留在 queued。',
+  description: '给本项目的一张票开 Worker；人工触发或人工跟进的任务优先派工，其余并发满了就留在 queued。',
   parameters: {
     ticketId: {
       type: 'string',
@@ -50,7 +50,8 @@ export const create_worker = defineTool({
       if (!decision.allowed)
         throw new Error(authorizationDenialMessage(current.id, decision.reason))
     }
-    const worker = await db.worker.queue(args.ticketId, identity.projectId, isolated ? `dsh/${branch}` : PROJECT_CHECKOUT)
+    const priority = await workerService.queuePriority(args.ticketId)
+    const worker = await db.worker.queue(args.ticketId, identity.projectId, isolated ? `dsh/${branch}` : PROJECT_CHECKOUT, false, priority)
     if (worker.status === 'running' && session.isArchived(worker.id))
       await db.worker.requeue(worker.id)
     await triggerRouting.claimPendingForTicket(args.ticketId)
@@ -114,6 +115,9 @@ export const send = defineTool({
     }
     if (worker.status === 'queued')
       throw new Error('Worker 还在排队，派工完成后再发送')
+    const human = await workerService.queuePriority(ticket.id) === 'human'
+    if (human && worker.priority !== 'human')
+      await db.worker.setPriority(worker.id, 'human')
     const decision = await authorization.recheck(ticket.id)
     if (!decision.allowed)
       throw new Error(authorizationDenialMessage(ticket.id, decision.reason))
@@ -121,6 +125,11 @@ export const send = defineTool({
     // 只有会话已归档（resolve 不到）才是真的发不出去。
     if (!(await session.resolve(worker.id)))
       throw new Error('Worker 会话已归档或日志缺失，不能直接发送')
+    if (worker.status === 'ended') {
+      const resumed = await workerService.resume(worker.id, new Date().toISOString(), human ? { priority: 'human' } : {})
+      if (!resumed)
+        throw new Error('Worker 槽位已满，暂时无法直接发送，请稍后重试或改为排队派工')
+    }
     await session.activate(worker.id)
     await db.worker.resume(worker.id, new Date().toISOString())
     await session.send(worker.id, refs.text(args.text), args.mode === 'interrupt' ? 'interrupt' : 'wake')

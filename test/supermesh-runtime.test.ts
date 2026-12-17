@@ -125,6 +125,8 @@ describe('supermesh services composed with the installed official runtime', () =
     ['workerRestartWithoutWorktree', 'a restart resumes a persisted worker in the project directory without sending another dispatch prompt'],
     ['workerRestartBeforeDispatch', 'a restart before the first prompt re-queues the worker so the full instructions are delivered exactly once'],
     ['workerDispatchNotice', 'a ticket keeps one effective dispatch notice across dispatch, fallback reminder, dedupe, dependency release and supervisor dispatch'],
+    ['workerHumanPrioritySlots', 'full workers reserve a slot for human requests, keep background work queued, preempt without duplicate dispatch, and preserve persisted priority across restart'],
+    ['workerHumanPriorityLiveYield', 'a live background worker yields its slot to a human request, then resumes in the same session and worktree without duplicate dispatch'],
     ['workerDispatchWorktree', 'a dispatch without a worktree creates one instead of running in the project clone'],
     ['workerCheckoutMode', 'create_worker defaults to an isolated checkout and only explicit false uses the project directory'],
     ['workerDispatchFailure', 'a dispatch that cannot create a worktree fails loudly, archives its orphaned session, and recovers on redispatch'],

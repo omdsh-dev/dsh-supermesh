@@ -67,7 +67,7 @@ describe('订阅话题上的消息按第一次读到算新消息', () => {
     const row = comment(7188115418, '这里还要改一下')
     await ingest(row)
     expect(await status()).toBe('queued')
-    expect(await db.worker.listByTicket(ticketId)).toMatchObject([{ status: 'queued' }])
+    expect(await db.worker.listByTicket(ticketId)).toMatchObject([{ status: 'queued', priority: 'human' }])
 
     await settleRound()
     await ingest(row)
@@ -78,6 +78,7 @@ describe('订阅话题上的消息按第一次读到算新消息', () => {
   it('新评论仍然重新派工', async () => {
     await ingest(comment(7188115419, '还有一处'))
     expect(await status()).toBe('queued')
+    expect(await db.worker.listByTicket(ticketId)).toMatchObject([{ status: 'queued', priority: 'human' }])
   })
 
   it('pR 自己的 open 行不算新意见', async () => {
@@ -91,6 +92,7 @@ describe('订阅话题上的消息按第一次读到算新消息', () => {
     await db.ticket.finish(ticketId, 'completed', later, later)
     await ingest(row)
     expect(await status()).toBe('queued')
+    expect(await db.worker.listByTicket(ticketId)).toMatchObject([{ status: 'queued', priority: 'human' }])
 
     await db.ticket.finish(ticketId, 'completed', later, later)
     await ingest(row)

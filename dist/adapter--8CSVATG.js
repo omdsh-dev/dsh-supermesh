@@ -1,7 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { basename, delimiter, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
-import { validateArgs } from "@deepseek-ai/dsh-tools";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { NodeSqliteDialect } from "@fileshed/kysely-node-sqlite";
@@ -34,6 +33,7 @@ import { StringDecoder } from "node:string_decoder";
 import { promisify, stripVTControlCharacters } from "node:util";
 import { createRouteDispatcher, proxyEnvironmentForChild } from "@deepseek-ai/dsh-http-proxy";
 import { fetch as fetch$1 } from "undici";
+import { validateArgs } from "@deepseek-ai/dsh-tools";
 // src/channel/chat/config.ts
 const DEFAULT_OBSERVER_CRITERIA = {
 	instructions: "",
@@ -513,6 +513,21 @@ function hasDriverCapability(capabilities, capability) {
 }
 function listDriverCapabilities(driver) {
 	return [...driver.capabilities];
+}
+// src/channel/chat/round.ts
+function formatRoundContext(round) {
+	const lines = [
+		"[本轮上下文]",
+		`本轮起点：seq ${round.startSeq}（更早消息属于前一轮，不列入本轮公开发言）`,
+		`类型：${round.mode === "ordered" ? "全员轮答" : "单独点名"}`
+	];
+	if (round.previousRound) lines.push(`前一轮范围：seq ${round.previousRound.from}–${round.previousRound.to}（仅作历史，不属于本轮）`);
+	if (round.order.length > 0) lines.push(`应答顺序：${round.order.map((item) => `${item.name}${item.self ? "（你）" : ""}`).join(" → ")}`);
+	lines.push(round.seat ? `我的席位：${round.seat.index}/${round.seat.total}` : "我的席位：单独点名，不按轮答编号");
+	lines.push("本轮前序公开发言（按顺序）：");
+	if (round.messages.length === 0) lines.push("（暂无）");
+	else for (const [index, message] of round.messages.entries()) lines.push(`${index + 1}. [seq ${message.seq}] ${message.speaker}${message.self ? "（你）" : ""}：${message.text}`);
+	return lines.join("\n");
 }
 // src/channel/_shared/answers.ts
 const questionReplyHint = "有多个问题时，请用「关于“问题关键词”：你的回答」。";
@@ -1030,6 +1045,16 @@ const migrations = {
 
     -- CreateIndex
     CREATE INDEX "ticket_authorization_triggerId_idx" ON "ticket_authorization"("triggerId");
+  `,
+	"20261217032356_worker_priority": `
+    -- AlterTable
+    ALTER TABLE "worker" ADD COLUMN "priority" TEXT NOT NULL DEFAULT 'background';
+
+    -- DropIndex
+    DROP INDEX "worker_status_idx";
+
+    -- CreateIndex
+    CREATE INDEX "worker_status_priority_createdAt_idx" ON "worker"("status", "priority", "createdAt");
   `,
 	"20261217032410_trigger_disposition_trace": `
     -- CreateTable
@@ -2155,6 +2180,10 @@ var Inbox = class Inbox extends Model {
 			storedRole.manager,
 			"supervisor"
 		]).where("status", "=", "pending").orderBy("seq").execute()).map(inboxRow);
+	}
+	async hasPendingHumanTrigger(ticketId) {
+		const row = await this.db.selectFrom("inbox").innerJoin("trigger", "trigger.id", "inbox.triggerId").select("inbox.id").where("inbox.ticketId", "=", ticketId).where("inbox.type", "=", storedRole.manager).where("inbox.kind", "=", "trigger").where("inbox.status", "=", "pending").where("trigger.human", "=", 1).executeTakeFirst();
+		return Boolean(row);
 	}
 	async listOutgoing() {
 		return (await this.db.selectFrom("inbox").selectAll().where("type", "=", "user").where((eb) => eb.or([eb("triggerId", "is not", null), eb("replyPurpose", "=", "notice")])).where("kind", "in", ["notice", "ask"]).where("status", "=", "pending").orderBy("seq").execute()).map(inboxRow);
@@ -3528,6 +3557,53 @@ function effectivePrepareError(ticket, worker) {
 	if (worker.status === "ended" && worker.endedReason !== "failed" && worker.reportState !== "failed") return null;
 	return ticket.prepareError;
 }
+// src/utils/worker-slots.ts
+function normalizeWorkerPriority(priority) {
+	return priority === "human" ? "human" : "background";
+}
+function countWorkerSlots(workers) {
+	let humanRunning = 0;
+	let backgroundRunning = 0;
+	for (const worker of workers) if (normalizeWorkerPriority(worker.priority) === "human") humanRunning++;
+	else backgroundRunning++;
+	return {
+		humanRunning,
+		backgroundRunning
+	};
+}
+function canStartWorker(priority, counts, limits) {
+	if (counts.humanRunning + counts.backgroundRunning >= limits.maxWorkers + limits.humanReservedSlots) return false;
+	if (priority === "background" && counts.backgroundRunning >= limits.maxWorkers) return false;
+	return true;
+}
+function sortQueuedWorkers(workers) {
+	return [...workers].sort((left, right) => {
+		return (normalizeWorkerPriority(left.priority) === "human" ? 0 : 1) - (normalizeWorkerPriority(right.priority) === "human" ? 0 : 1) || left.createdAt.localeCompare(right.createdAt) || (left.id ?? "").localeCompare(right.id ?? "");
+	});
+}
+function workerQueueStatus(limits, running, queuedInput, ticketId) {
+	const counts = countWorkerSlots(running);
+	const queued = sortQueuedWorkers(queuedInput);
+	const index = ticketId ? queued.findIndex((worker) => worker.ticketId === ticketId) : -1;
+	return {
+		...counts,
+		running: counts.humanRunning + counts.backgroundRunning,
+		capacity: limits.maxWorkers + limits.humanReservedSlots,
+		maxWorkers: limits.maxWorkers,
+		humanReservedSlots: limits.humanReservedSlots,
+		queued: queued.length,
+		position: index >= 0 ? index + 1 : null,
+		priority: index >= 0 ? normalizeWorkerPriority(queued[index]?.priority) : null
+	};
+}
+function queuedPositions(queuedInput) {
+	const result = /* @__PURE__ */ new Map();
+	for (const [index, worker] of sortQueuedWorkers(queuedInput).entries()) if (!result.has(worker.ticketId)) result.set(worker.ticketId, {
+		position: index + 1,
+		priority: normalizeWorkerPriority(worker.priority)
+	});
+	return result;
+}
 // src/database/models/ticket.ts
 const CLOSED_STATUS$2 = [
 	"done",
@@ -3745,9 +3821,15 @@ var Ticket = class Ticket extends Model {
 		const ticketIds = rows.map((row) => row.id);
 		const projectIds = [...new Set(rows.map((row) => row.projectId))];
 		const channelIds = [...new Set(rows.map((row) => row.channelId))];
-		const [projects, channels, directTriggers, linkedTriggers] = await Promise.all([
+		const [projects, channels, queuedWorkers, directTriggers, linkedTriggers] = await Promise.all([
 			this.db.selectFrom("project").select(["id", "name"]).where("id", "in", projectIds).execute(),
 			this.db.selectFrom("channel").select(["id", "name"]).where("id", "in", channelIds).execute(),
+			this.db.selectFrom("worker").select([
+				"id",
+				"ticketId",
+				"priority",
+				"createdAt"
+			]).where("status", "=", "queued").execute(),
 			this.db.selectFrom("inbox").innerJoin("trigger", "trigger.id", "inbox.triggerId").innerJoin("trigger_thread", (join) => join.onRef("trigger_thread.triggerId", "=", "trigger.id").on("trigger_thread.relation", "=", "primary")).innerJoin("thread", "thread.id", "trigger_thread.threadId").select([
 				"inbox.ticketId",
 				"trigger.ref",
@@ -3777,6 +3859,7 @@ var Ticket = class Ticket extends Model {
 		const facts = await this.loadFacts(ticketIds);
 		const projectById = new Map(projects.map((item) => [item.id, item.name]));
 		const channelById = new Map(channels.map((item) => [item.id, item.name]));
+		const queueByTicket = queuedPositions(queuedWorkers);
 		const publicHttpUrl = (value) => value && /^https?:\/\//i.test(value) ? value : null;
 		const triggerByTicket = /* @__PURE__ */ new Map();
 		for (const item of directTriggers) {
@@ -3817,6 +3900,7 @@ var Ticket = class Ticket extends Model {
 				const latest = facts.latestWorkers.get(row.id);
 				const state = this.derivedState(row, facts);
 				const latestTrigger = triggerByTicket.get(row.id);
+				const queue = queueByTicket.get(row.id);
 				return {
 					...row,
 					prepareError: state.prepareError,
@@ -3832,7 +3916,9 @@ var Ticket = class Ticket extends Model {
 					latestTriggerActor: latestTrigger?.actor ?? null,
 					latestTriggerUrl: latestTrigger?.url ?? null,
 					latestThreadRef: latestTrigger?.threadRef ?? null,
-					latestThreadKind: latestTrigger?.threadKind ?? null
+					latestThreadKind: latestTrigger?.threadKind ?? null,
+					queuePosition: queue?.position ?? null,
+					queuePriority: queue?.priority ?? null
 				};
 			}),
 			total
@@ -4227,6 +4313,9 @@ var Trigger = class Trigger extends Model {
 	async findLatestByThread(threadId) {
 		return this.withPrimary().where("trigger_thread.threadId", "=", threadId).orderBy("trigger.at", "desc").orderBy("trigger.id", "desc").executeTakeFirst();
 	}
+	async findLatestByTicket(ticketId) {
+		return this.withPrimary().innerJoin("ticket_thread", "ticket_thread.threadId", "trigger_thread.threadId").where("ticket_thread.ticketId", "=", ticketId).where("ticket_thread.relation", "!=", "context").orderBy("trigger.at", "desc").orderBy("trigger.id", "desc").executeTakeFirst();
+	}
 	async listRecent(limit = 100) {
 		return this.withPrimary().orderBy("trigger.at", "desc").orderBy("trigger.id").limit(Math.max(1, Math.min(1e3, limit))).execute();
 	}
@@ -4548,13 +4637,13 @@ var Worker = class Worker extends Model {
 		return Boolean(row);
 	}
 	async listQueued() {
-		return this.db.selectFrom("worker").selectAll().where("status", "=", "queued").orderBy("createdAt").execute();
+		return this.db.selectFrom("worker").selectAll().where("status", "=", "queued").orderBy("priority", "desc").orderBy("createdAt").orderBy("id").execute();
 	}
 	/**
 	* 把票放进派工队列。`fresh` 为真时新建一个 worker 记录（沿用原分支与 worktree），
 	* 用于旧会话已被归档、无法再激活的情形 —— 那时复用同一个 id 只会一直失败。
 	*/
-	async queue(ticketId, projectId, branch, fresh = false) {
+	async queue(ticketId, projectId, branch, fresh = false, priority = "background") {
 		if (branch && !/^[\w./-]+$/.test(branch)) throw new Error("分支名只能是 ASCII");
 		return this.db.transaction().execute(async (trx) => {
 			const ticket = await trx.selectFrom("ticket").selectAll().where("id", "=", ticketId).where("projectId", "=", projectId).executeTakeFirst();
@@ -4576,7 +4665,13 @@ var Worker = class Worker extends Model {
 			}
 			const existing = await trx.selectFrom("worker").selectAll().where("ticketId", "=", ticketId).where("status", "!=", "ended").executeTakeFirst();
 			if (existing && branch !== void 0 && existing.branch === "" !== (branch === "")) throw new Error("Worker 已排队或运行，不能切换工作目录模式");
-			if (existing) return existing;
+			if (existing) {
+				if (priority === "human" && existing.priority !== "human") {
+					await trx.updateTable("worker").set({ priority: "human" }).where("id", "=", existing.id).execute();
+					return await new Worker(trx).findById(existing.id);
+				}
+				return existing;
+			}
 			const previous = await trx.selectFrom("worker").selectAll().where("ticketId", "=", ticketId).orderBy("createdAt", "desc").orderBy("id", "desc").executeTakeFirst();
 			const now = new Date(Math.max(Date.now(), previous ? Date.parse(previous.createdAt) + 1 : 0)).toISOString();
 			const nextBranch = branch ?? (previous?.branch || null);
@@ -4595,6 +4690,7 @@ var Worker = class Worker extends Model {
 			if (previous && !fresh && !changedMode && !(previous.endedReason === "failed" && !previous.startedAt)) {
 				await trx.updateTable("worker").set({
 					status: "queued",
+					priority,
 					startedAt: null,
 					endedAt: null,
 					endedReason: null,
@@ -4612,6 +4708,7 @@ var Worker = class Worker extends Model {
 				id,
 				ticketId,
 				status: "queued",
+				priority,
 				createdAt: now,
 				startedAt: null,
 				endedAt: null,
@@ -4627,6 +4724,9 @@ var Worker = class Worker extends Model {
 			}).execute();
 			return await new Worker(trx).findById(id);
 		});
+	}
+	async setPriority(id, priority) {
+		await this.db.updateTable("worker").set({ priority }).where("id", "=", id).execute();
 	}
 	async requeue(id) {
 		await this.db.updateTable("worker").set({
@@ -4839,6 +4939,7 @@ const defaults = {
 	administrators: [],
 	inferred: "observe",
 	maxWorkers: 10,
+	humanReservedSlots: 1,
 	backgroundLimitMinutes: 30,
 	autoMerge: false,
 	autoMergeMaxLines: 200,
@@ -4851,6 +4952,7 @@ const defaults = {
 };
 const limits = {
 	maxWorkers: [1, 16],
+	humanReservedSlots: [0, 16],
 	backgroundLimitMinutes: [1, 1440],
 	autoMergeMaxLines: [1, 1e4],
 	deliveryMaxAttempts: [1, 20],
@@ -13449,7 +13551,7 @@ const courier = defineService({
 					continue;
 				}
 				if (!await db.ticket.revive(ticket.id, at)) continue;
-				await db.worker.queue(ticket.id, ticket.projectId);
+				await db.worker.queue(ticket.id, ticket.projectId, void 0, false, "human");
 				offer(target, `发给工单 ${ticket.id} 的项目编排，并重新唤醒该工单`);
 				pendingClaims.push(ticket.id);
 			}
@@ -14454,6 +14556,7 @@ function formatChatMessageBody(message) {
 }
 function toChannelItem(message, fallbackUrl) {
 	const ts = normalizeIso(message.createdAt);
+	const replyTo = message.replyToMessageId ?? message.parentId;
 	return {
 		id: message.messageId,
 		kind: "message",
@@ -14461,7 +14564,8 @@ function toChannelItem(message, fallbackUrl) {
 		body: formatChatMessageBody(message),
 		url: message.url ?? fallbackUrl,
 		createdAt: ts,
-		updatedAt: ts
+		updatedAt: ts,
+		...replyTo ? { replyTo } : {}
 	};
 }
 function mapDismissedIndices(messages, dismissedRanges) {
@@ -15926,7 +16030,7 @@ const inbox = defineService({
 					continue;
 				}
 				const refs = await references.load();
-				await resumeWorker(worker);
+				if (!await resumeWorker(worker, message.answeredBy === "user")) continue;
 				await session.activate(worker.id);
 				await session.send(worker.id, `[Answer ${refs.short("i", message.id)}] ${refs.text(message.answer)}`, "reply", `supermesh:answer:${message.id}`);
 				await db.inbox.finishAnswer(message.id, (/* @__PURE__ */ new Date()).toISOString());
@@ -15948,9 +16052,9 @@ const inbox = defineService({
 * 答案要送进一个 ended 的 Worker，光 send 不够：worker 记录不回到 running，
 * 这一轮结束时就没人收尾（observe 只认 running），票会一直停在原状态。
 */
-async function resumeWorker(worker) {
-	if (worker.status !== "ended") return;
-	await db.worker.resume(worker.id, (/* @__PURE__ */ new Date()).toISOString());
+async function resumeWorker(worker$2, human) {
+	if (worker$2.status !== "ended") return true;
+	return worker.resume(worker$2.id, (/* @__PURE__ */ new Date()).toISOString(), human ? { priority: "human" } : {});
 }
 function isMeshGroup(threadId) {
 	return threadId?.startsWith("ds-bot:group:") ?? false;
@@ -16990,7 +17094,7 @@ const devops = defineService({
 	save(kind, patch) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.saveConfig(kind, patch));
 		return channel.serialize(() => save(kind, patch)).then(async (view) => {
-			const { shell } = await import("./shell-uF9iQhnK.js");
+			const { shell } = await import("./shell-KliFGkz9.js");
 			await shell.refresh();
 			return view;
 		});
@@ -16998,7 +17102,7 @@ const devops = defineService({
 	removeCredentials(kind) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.removeCredentials(kind));
 		return channel.serialize(() => removeCredentials(kind)).then(async (view) => {
-			const { shell } = await import("./shell-uF9iQhnK.js");
+			const { shell } = await import("./shell-KliFGkz9.js");
 			await shell.refresh();
 			return view;
 		});
@@ -18878,7 +18982,7 @@ var ticket__id__get_default = defineHandler(async (event) => {
 		status: 404,
 		message: "not_found"
 	});
-	const [project, executions, outgoing, incoming, subscriptions, contextLinks, inbox, authorizations, followups] = await Promise.all([
+	const [project, executions, outgoing, incoming, subscriptions, contextLinks, inbox, authorizations, followups, settings, runningWorkers, queuedWorkers] = await Promise.all([
 		db.project.findById(ticket.projectId),
 		db.worker.listByTicket(id),
 		db.ticketLink.listByTicket(id),
@@ -18887,7 +18991,10 @@ var ticket__id__get_default = defineHandler(async (event) => {
 		db.ticketContextThread.listEntries(id),
 		db.inbox.listByTicket(id),
 		db.ticketAuthorization.listByTicket(id),
-		triggerRouting.ticketFollowups(id)
+		triggerRouting.ticketFollowups(id),
+		setting.load(),
+		db.worker.listRunning(),
+		db.worker.listQueued()
 	]);
 	const threads = (await Promise.all(subscriptions.map((link) => db.thread.findById(link.threadId)))).filter((topic) => topic !== void 0);
 	const topics = await Promise.all(threads.map(async (thread) => ({
@@ -18912,6 +19019,8 @@ var ticket__id__get_default = defineHandler(async (event) => {
 		latestWorker: latestWorker(executions) ?? null,
 		pendingAsk: inbox.some((message) => message.kind === "ask" && message.status === "pending")
 	});
+	const queue = workerQueueStatus(settings, runningWorkers, queuedWorkers, id);
+	const waitingForSlot = ticket.status === "queued" && queue.position !== null && !ticket.paused && !state.prepareError;
 	return {
 		ticket: {
 			...ticket,
@@ -18927,7 +19036,11 @@ var ticket__id__get_default = defineHandler(async (event) => {
 		triggers,
 		inbox,
 		authorizations,
-		followups
+		followups,
+		queue: {
+			...queue,
+			waitingForSlot
+		}
 	};
 });
 // src/server/routes/ticket.[id].patch.ts
@@ -19024,16 +19137,23 @@ var ticket_get_default = defineHandler(async (event) => {
 	const query = getQuery(event);
 	const page = Math.max(1, Number(query.page) || 1);
 	const pageSize = Math.max(1, Math.min(100, Number(query.pageSize) || 8));
-	return {
-		...await db.ticket.findManyPage(page, pageSize, {
+	const [result, settings, runningWorkers, queuedWorkers] = await Promise.all([
+		db.ticket.findManyPage(page, pageSize, {
 			query: query.query || void 0,
 			channel: query.channel || void 0,
 			projectId: query.projectId || void 0,
 			status: query.status,
 			hasPrOnly: query.hasPrOnly === "true"
 		}),
+		setting.load(),
+		db.worker.listRunning(),
+		db.worker.listQueued()
+	]);
+	return {
+		...result,
 		page,
-		pageSize
+		pageSize,
+		queue: workerQueueStatus(settings, runningWorkers, queuedWorkers)
 	};
 });
 // src/service/topic.ts
@@ -19430,8 +19550,73 @@ const eventQueues = /* @__PURE__ */ new Map();
 let recoveryId = randomUUID();
 let stopped = false;
 let observing = false;
+let slotTail = Promise.resolve();
+let slotActive = 0;
 /** 终态：不再派工、不再投递、授权已收回。 */
 const closed = (ticket) => ticket.status === "done" || ticket.status === "completed" || ticket.status === "cancelled";
+async function withSlotLock(work) {
+	const previous = slotTail;
+	let release;
+	slotTail = new Promise((resolve) => {
+		release = resolve;
+	});
+	slotActive++;
+	await previous;
+	try {
+		return await work();
+	} finally {
+		slotActive--;
+		release();
+	}
+}
+async function yieldBackgroundSlot() {
+	const ctx = getServerContext(server);
+	const running = (await db.worker.listRunning()).filter((worker) => normalizeWorkerPriority(worker.priority) === "background").sort((left, right) => {
+		return (left.reportState === "ready" || left.reportState === "failed" ? 1 : 0) - (right.reportState === "ready" || right.reportState === "failed" ? 1 : 0) || (right.startedAt ?? right.createdAt).localeCompare(left.startedAt ?? left.createdAt) || right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id);
+	});
+	for (const candidate of running) {
+		const now = (/* @__PURE__ */ new Date()).toISOString();
+		const ticket = await db.ticket.findById(candidate.ticketId);
+		if (!ticket || closed(ticket)) {
+			await db.worker.end(candidate.id, "stopped", now);
+			return true;
+		}
+		let agent = null;
+		try {
+			agent = await session.lookup(candidate.id);
+		} catch {
+			agent = null;
+		}
+		try {
+			if (agent) {
+				await session.cancel(candidate.id, false);
+				await agent.whenIdle();
+			}
+			await db.worker.requeue(candidate.id);
+			await db.ticket.setOpenStatus(ticket.id, "queued", now);
+			ctx.logger.info("supermesh: worker %s yielded its slot for human priority (ticket=%s)", candidate.id, candidate.ticketId);
+			return true;
+		} catch (error) {
+			ctx.logger.warn("supermesh: unable to yield background worker %s: %s", candidate.id, error instanceof Error ? error.message : String(error));
+		}
+	}
+	return false;
+}
+async function resumeWithPriority(id, at, options = {}) {
+	return withSlotLock(async () => {
+		const current = await db.worker.findById(id);
+		if (!current || current.status !== "ended") return false;
+		const priority = options.priority ?? normalizeWorkerPriority(current.priority);
+		if (priority === "human" && current.priority !== "human") await db.worker.setPriority(id, "human");
+		const settings = await setting.load();
+		let running = await db.worker.listRunning();
+		if (!canStartWorker(priority, countWorkerSlots(running), settings) && priority === "human" && running.some((worker) => worker.id !== id && normalizeWorkerPriority(worker.priority) === "background")) {
+			if (await yieldBackgroundSlot()) running = await db.worker.listRunning();
+		}
+		if (!canStartWorker(priority, countWorkerSlots(running), settings) && !options.allowOverCap) return false;
+		return db.worker.resume(id, at, options.direct);
+	});
+}
 /** 重派复用同一个会话时只发这句：完整派工指令已经在会话里，不要再铺一遍。 */
 const RESUME_NOTE = "恢复继续：会话里已有完整派工指令，不要重做已经做过的步骤。先核对目录、git 历史与渠道的当前事实，再决定下一步；不要重复开 PR 或发布评论。";
 const DISPATCH_REMINDER_DELAY_MS = 6e4;
@@ -19498,14 +19683,19 @@ const finish = singlet((current) => `worker:finish:${current.id}`, async (curren
 });
 const worker = defineService({
 	start() {
-		if (singlet.busy("worker:slots") || eventQueues.size) throw new Error("worker_busy");
+		if (singlet.busy("worker:slots") || eventQueues.size || slotActive > 0) throw new Error("worker_busy");
 		stopped = false;
 		observing = true;
 		recoveryId = randomUUID();
 		return async () => {
 			stopped = true;
 			observing = false;
-			while (singlet.keys().some((key) => key.startsWith("worker:")) || eventQueues.size) await Promise.allSettled([singlet.drain(), ...[...eventQueues.values()]]);
+			const slotPending = () => slotActive > 0;
+			while (singlet.keys().some((key) => key.startsWith("worker:")) || eventQueues.size || slotPending()) await Promise.allSettled([
+				singlet.drain(),
+				slotTail,
+				...[...eventQueues.values()]
+			]);
 		};
 	},
 	async resumeOnInput(agent, signal, owner) {
@@ -19583,9 +19773,13 @@ const worker = defineService({
 				notice: owner ? authorizationDenialMessage(ticket.id, decision.reason) : void 0
 			};
 		}
-		if (!await db.worker.resume(id, (/* @__PURE__ */ new Date()).toISOString(), {
-			current,
-			project
+		if (!await resumeWithPriority(id, (/* @__PURE__ */ new Date()).toISOString(), {
+			priority: "human",
+			direct: {
+				current,
+				project
+			},
+			allowOverCap: true
 		})) {
 			const latest = await db.worker.findById(id);
 			const latestTicket = await db.ticket.findById(ticket.id);
@@ -19600,158 +19794,198 @@ const worker = defineService({
 	async notifyDispatch(ticketId, input) {
 		return queueDispatchNotice(await db.ticket.requireOpen(ticketId), input);
 	},
+	async queuePriority(ticketId) {
+		if (await db.inbox.hasPendingHumanTrigger(ticketId)) return "human";
+		const latestTrigger = await db.trigger.findLatestByTicket(ticketId);
+		if (!latestTrigger || latestTrigger.human !== 1) return "background";
+		const workers = await db.worker.listByTicket(ticketId);
+		if (!workers.length) return "human";
+		const latestWorker = [...workers].sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id))[0];
+		const cutoff = latestWorker.endedAt ?? latestWorker.createdAt;
+		return latestTrigger.at > cutoff ? "human" : "background";
+	},
+	async resume(id, at = (/* @__PURE__ */ new Date()).toISOString(), options = {}) {
+		return resumeWithPriority(id, at, options);
+	},
 	reconcile: singlet("worker:slots", async () => {
-		const settings = await setting.load();
-		for (const worker of await db.worker.listRunning()) {
-			if (stopped) break;
-			const ticket = await db.ticket.findById(worker.ticketId);
-			if (!ticket) {
-				await db.worker.end(worker.id, "stopped", (/* @__PURE__ */ new Date()).toISOString());
-				continue;
-			}
-			if (closed(ticket)) {
-				if (await session.lookup(worker.id)) await session.send(worker.id, `票 ${ticket.id} 已${ticket.status === "cancelled" ? "取消" : "完成"}，本次授权已收回：立即停手，不要再提交、推送或开 PR。`, "interrupt").catch(() => void 0);
-				await db.worker.end(worker.id, "stopped", (/* @__PURE__ */ new Date()).toISOString());
-				await archiveEndedWorkers(ticket.id);
-				continue;
-			}
-			if (ticket.prState === "merged" || ticket.prState === "closed") {
-				const now = (/* @__PURE__ */ new Date()).toISOString();
-				await db.worker.end(worker.id, "stopped", now);
-				await finishTicket(ticket.id, "done", now, now);
-				continue;
-			}
-			if (ticket.paused) continue;
-			const activity = await session.activity(worker.id).catch(() => null);
-			if (!activity || activity.running || activity.background || activity.queued) continue;
-			const started = worker.startedAt ? Date.parse(worker.startedAt) : NaN;
-			if (Number.isFinite(started) && Date.now() - started < 12e4) continue;
-			const last = await session.lastActivity(worker.id);
-			if (last && Date.now() - last < 12e4) continue;
-			const now = (/* @__PURE__ */ new Date()).toISOString();
-			await db.worker.end(worker.id, worker.reportState === "ready" ? "completed" : "stopped", now);
-			if (worker.reportState === "ready") await settleReady(ticket, now);
-			else await db.ticket.setOpenStatus(ticket.id, "idle", now);
-		}
-		for (const queued of await db.ticket.listFiltered({ status: "queued" })) {
-			if (stopped) break;
-			await remindMissedDispatch(queued);
-		}
-		let running = (await db.worker.listRunning()).length;
-		const queueable = /* @__PURE__ */ new Map();
-		for (const worker of await db.worker.listQueued()) queueable.set(worker.id, worker);
-		const rotated = /* @__PURE__ */ new Set();
-		for (const worker of queueable.values()) {
-			if (stopped || running >= settings.maxWorkers) break;
-			const current = await db.worker.findById(worker.id);
-			if (!current || current.status !== "queued") continue;
-			const ticket = await db.ticket.findById(worker.ticketId);
-			if (!ticket || closed(ticket)) {
-				await db.worker.end(worker.id, "stopped", (/* @__PURE__ */ new Date()).toISOString());
-				continue;
-			}
-			if (ticket.prState === "merged" || ticket.prState === "closed") {
-				const now = (/* @__PURE__ */ new Date()).toISOString();
-				await db.worker.end(worker.id, "stopped", now);
-				await finishTicket(ticket.id, "done", now, now);
-				continue;
-			}
-			if (ticket.paused) continue;
-			if (await blockedByDependency(ticket.id)) continue;
-			if ((await db.inbox.listByTicket(ticket.id)).some((message) => isOpenAsk(message) && message.workerId === worker.id)) continue;
-			const decision = await authorization.recheck(ticket.id, { dedupe: true });
-			if (!decision.allowed) {
-				await authorization.notifyDenied(ticket.id, decision);
-				continue;
-			}
-			const project = await db.project.findById(ticket.projectId);
-			if (!project) {
-				await db.ticket.setPrepareError(ticket.id, "project_not_found", (/* @__PURE__ */ new Date()).toISOString());
-				continue;
-			}
-			const direct = worker.branch === "";
-			if (direct && await db.worker.projectCheckoutBusy(project.id, worker.id)) continue;
-			let started = false;
-			let createdSession = false;
-			try {
-				const workspace = await session.workerWorkspace(project);
-				if (!project.enabled) continue;
-				const existing = await session.resolve(worker.id);
-				if (!existing) {
-					if (session.isArchived(worker.id)) {
-						if (worker.worktree) await worktree.waitForCleanup(SessionId(worker.id));
-						throw new Error("session_identity_conflict");
-					}
-					await session.create("worker", {
-						sessionId: worker.id,
-						ticketId: ticket.id,
-						projectId: project.id
-					});
-					createdSession = true;
-					if (stopped) throw new Error("worker_stopped");
-				}
-				const agent = await session.activate(worker.id);
-				if (!workspace.sessionIds.includes(agent.session.id)) throw new Error("worker_workspace_conflict");
-				if (!direct && worker.worktree && worker.branch) await worktree.resume(agent, project.directory, worker.worktree, worker.branch, true);
-				else if (!direct) {
-					const created = await worktree.create(agent, worker.branch ?? worktreeBranch(ticket.title, ticket.id));
-					await db.worker.update(worker.id, {
-						branch: created.branch,
-						worktree: created.worktree
-					});
-				}
-				if (stopped) throw new Error("worker_stopped");
-				const threads = await db.ticketThread.listByTicket(ticket.id);
-				const sources = await Promise.all(threads.map(async (link) => {
-					const [thread, latest] = await Promise.all([db.thread.findById(link.threadId), db.trigger.findLatestByThread(link.threadId)]);
-					return {
-						threadId: link.threadId,
-						thread,
-						latest
-					};
-				}));
-				const dispatched = Boolean(existing) && await session.dispatched(worker.id);
-				const prompt = formatWorkerDispatchPrompt({
-					ticket,
-					worktree: !direct,
-					settings,
-					sources,
-					dispatched,
-					recoveryNote: worker.recoveryNote,
-					resumeNote: RESUME_NOTE
-				}, await references.load());
-				const now = (/* @__PURE__ */ new Date()).toISOString();
-				if (!await db.worker.start(worker.id, now)) continue;
-				await db.ticket.start(ticket.id, now, now);
-				running++;
-				started = true;
-				await session.send(worker.id, prompt, "queue", `supermesh:worker:${worker.id}:${randomUUID()}`);
-			} catch (error) {
-				const reason = error instanceof Error ? error.message : String(error);
-				const now = (/* @__PURE__ */ new Date()).toISOString();
-				if (reason === "unknown_session" || reason === "session_identity_conflict") {
-					await db.worker.end(worker.id, "stopped", now);
-					const replacement = await db.worker.queue(ticket.id, ticket.projectId, worker.branch ?? void 0, true).catch(() => void 0);
-					if (replacement && !rotated.has(ticket.id)) {
-						rotated.add(ticket.id);
-						queueable.set(replacement.id, replacement);
-					}
-					if (stopped) break;
+		return withSlotLock(async () => {
+			const settings = await setting.load();
+			for (const worker of await db.worker.listRunning()) {
+				if (stopped) break;
+				const ticket = await db.ticket.findById(worker.ticketId);
+				if (!ticket) {
+					await db.worker.end(worker.id, "stopped", (/* @__PURE__ */ new Date()).toISOString());
 					continue;
 				}
-				if (started) {
-					await session.stop(worker.id).catch(() => void 0);
-					running--;
+				if (closed(ticket)) {
+					if (await session.lookup(worker.id)) await session.send(worker.id, `票 ${ticket.id} 已${ticket.status === "cancelled" ? "取消" : "完成"}，本次授权已收回：立即停手，不要再提交、推送或开 PR。`, "interrupt").catch(() => void 0);
+					await db.worker.end(worker.id, "stopped", (/* @__PURE__ */ new Date()).toISOString());
+					await archiveEndedWorkers(ticket.id);
+					continue;
 				}
-				if (createdSession ? !await session.dispatched(worker.id).catch(() => true) : !started && !await session.dispatched(worker.id).catch(() => true)) await archive.session(worker.id, { force: true }).catch(() => void 0);
-				await db.worker.end(worker.id, "failed", now);
-				const latest = await db.ticket.findById(ticket.id);
-				if (latest && latest.prState === "merged" && !closed(latest)) await finishTicket(latest.id, "done", now, now);
-				else if (await db.ticket.setOpenStatus(ticket.id, "queued", now)) await db.ticket.setPrepareError(ticket.id, reason, now);
-				await notifyDispatchFailure(ticket.id, reason, now);
-				if (stopped) break;
+				if (ticket.prState === "merged" || ticket.prState === "closed") {
+					const now = (/* @__PURE__ */ new Date()).toISOString();
+					await db.worker.end(worker.id, "stopped", now);
+					await finishTicket(ticket.id, "done", now, now);
+					continue;
+				}
+				if (ticket.paused) continue;
+				const activity = await session.activity(worker.id).catch(() => null);
+				if (!activity || activity.running || activity.background || activity.queued) continue;
+				const started = worker.startedAt ? Date.parse(worker.startedAt) : NaN;
+				if (Number.isFinite(started) && Date.now() - started < 12e4) continue;
+				const last = await session.lastActivity(worker.id);
+				if (last && Date.now() - last < 12e4) continue;
+				const now = (/* @__PURE__ */ new Date()).toISOString();
+				await db.worker.end(worker.id, worker.reportState === "ready" ? "completed" : "stopped", now);
+				if (worker.reportState === "ready") await settleReady(ticket, now);
+				else await db.ticket.setOpenStatus(ticket.id, "idle", now);
 			}
-		}
+			for (const queued of await db.ticket.listFiltered({ status: "queued" })) {
+				if (stopped) break;
+				await remindMissedDispatch(queued);
+			}
+			let counts = countWorkerSlots(await db.worker.listRunning());
+			const queueable = /* @__PURE__ */ new Map();
+			for (const worker of await db.worker.listQueued()) queueable.set(worker.id, worker);
+			const rotated = /* @__PURE__ */ new Set();
+			for (const worker of queueable.values()) {
+				if (stopped) break;
+				const current = await db.worker.findById(worker.id);
+				if (!current || current.status !== "queued") continue;
+				const priority = normalizeWorkerPriority(current.priority);
+				const ticket = await db.ticket.findById(worker.ticketId);
+				if (!ticket || closed(ticket)) {
+					await db.worker.end(worker.id, "stopped", (/* @__PURE__ */ new Date()).toISOString());
+					continue;
+				}
+				if (ticket.prState === "merged" || ticket.prState === "closed") {
+					const now = (/* @__PURE__ */ new Date()).toISOString();
+					await db.worker.end(worker.id, "stopped", now);
+					await finishTicket(ticket.id, "done", now, now);
+					continue;
+				}
+				if (ticket.paused) continue;
+				if (await blockedByDependency(ticket.id)) continue;
+				if ((await db.inbox.listByTicket(ticket.id)).some((message) => isOpenAsk(message) && message.workerId === worker.id)) continue;
+				if (!canStartWorker(priority, counts, settings) && !(priority === "human" && counts.backgroundRunning > 0)) continue;
+				const decision = await authorization.recheck(ticket.id, { dedupe: true });
+				if (!decision.allowed) {
+					await authorization.notifyDenied(ticket.id, decision);
+					continue;
+				}
+				const project = await db.project.findById(ticket.projectId);
+				if (!project) {
+					await db.ticket.setPrepareError(ticket.id, "project_not_found", (/* @__PURE__ */ new Date()).toISOString());
+					continue;
+				}
+				const direct = worker.branch === "";
+				if (direct && await db.worker.projectCheckoutBusy(project.id, worker.id)) continue;
+				if (!canStartWorker(priority, counts, settings)) {
+					if (priority === "human" && counts.backgroundRunning > 0 && await yieldBackgroundSlot()) counts = countWorkerSlots(await db.worker.listRunning());
+					if (!canStartWorker(priority, counts, settings)) continue;
+				}
+				let started = false;
+				let createdSession = false;
+				try {
+					const workspace = await session.workerWorkspace(project);
+					if (!project.enabled) continue;
+					const existing = await session.resolve(worker.id);
+					if (!existing) {
+						if (session.isArchived(worker.id)) {
+							if (worker.worktree) await worktree.waitForCleanup(SessionId(worker.id));
+							throw new Error("session_identity_conflict");
+						}
+						await session.create("worker", {
+							sessionId: worker.id,
+							ticketId: ticket.id,
+							projectId: project.id
+						});
+						createdSession = true;
+						if (stopped) throw new Error("worker_stopped");
+					}
+					const agent = await session.activate(worker.id);
+					if (!workspace.sessionIds.includes(agent.session.id)) throw new Error("worker_workspace_conflict");
+					if (!direct && worker.worktree && worker.branch) await worktree.resume(agent, project.directory, worker.worktree, worker.branch, true);
+					else if (!direct) {
+						const created = await worktree.create(agent, worker.branch ?? worktreeBranch(ticket.title, ticket.id));
+						await db.worker.update(worker.id, {
+							branch: created.branch,
+							worktree: created.worktree
+						});
+					}
+					if (stopped) throw new Error("worker_stopped");
+					const threads = await db.ticketThread.listByTicket(ticket.id);
+					const sources = await Promise.all(threads.map(async (link) => {
+						const [thread, latest] = await Promise.all([db.thread.findById(link.threadId), db.trigger.findLatestByThread(link.threadId)]);
+						return {
+							threadId: link.threadId,
+							thread,
+							latest
+						};
+					}));
+					const dispatched = Boolean(existing) && await session.dispatched(worker.id);
+					const prompt = formatWorkerDispatchPrompt({
+						ticket,
+						worktree: !direct,
+						settings,
+						sources,
+						dispatched,
+						recoveryNote: worker.recoveryNote,
+						resumeNote: RESUME_NOTE
+					}, await references.load());
+					const now = (/* @__PURE__ */ new Date()).toISOString();
+					if (!await db.worker.start(worker.id, now)) continue;
+					await db.ticket.start(ticket.id, now, now);
+					counts = priority === "human" ? {
+						...counts,
+						humanRunning: counts.humanRunning + 1
+					} : {
+						...counts,
+						backgroundRunning: counts.backgroundRunning + 1
+					};
+					started = true;
+					await session.send(worker.id, prompt, "queue", `supermesh:worker:${worker.id}:${randomUUID()}`);
+				} catch (error) {
+					const reason = error instanceof Error ? error.message : String(error);
+					const now = (/* @__PURE__ */ new Date()).toISOString();
+					if (reason === "unknown_session" || reason === "session_identity_conflict") {
+						if (started) counts = priority === "human" ? {
+							...counts,
+							humanRunning: Math.max(0, counts.humanRunning - 1)
+						} : {
+							...counts,
+							backgroundRunning: Math.max(0, counts.backgroundRunning - 1)
+						};
+						await db.worker.end(worker.id, "stopped", now);
+						const replacement = await db.worker.queue(ticket.id, ticket.projectId, worker.branch ?? void 0, true, priority).catch(() => void 0);
+						if (replacement && !rotated.has(ticket.id)) {
+							rotated.add(ticket.id);
+							queueable.set(replacement.id, replacement);
+						}
+						if (stopped) break;
+						continue;
+					}
+					if (started) {
+						await session.stop(worker.id).catch(() => void 0);
+						counts = priority === "human" ? {
+							...counts,
+							humanRunning: Math.max(0, counts.humanRunning - 1)
+						} : {
+							...counts,
+							backgroundRunning: Math.max(0, counts.backgroundRunning - 1)
+						};
+					}
+					if (createdSession ? !await session.dispatched(worker.id).catch(() => true) : !started && !await session.dispatched(worker.id).catch(() => true)) await archive.session(worker.id, { force: true }).catch(() => void 0);
+					await db.worker.end(worker.id, "failed", now);
+					const latest = await db.ticket.findById(ticket.id);
+					if (latest && latest.prState === "merged" && !closed(latest)) await finishTicket(latest.id, "done", now, now);
+					else if (await db.ticket.setOpenStatus(ticket.id, "queued", now)) await db.ticket.setPrepareError(ticket.id, reason, now);
+					await notifyDispatchFailure(ticket.id, reason, now);
+					if (stopped) break;
+				}
+			}
+		});
 	}),
 	reconcileBackground: singlet("worker:background", async () => {
 		const now = (/* @__PURE__ */ new Date()).toISOString();
@@ -21020,21 +21254,6 @@ async function loadQuestion(askId) {
 		return;
 	}
 }
-// src/channel/chat/round.ts
-function formatRoundContext(round) {
-	const lines = [
-		"[本轮上下文]",
-		`本轮起点：seq ${round.startSeq}（更早消息属于前一轮，不列入本轮公开发言）`,
-		`类型：${round.mode === "ordered" ? "全员轮答" : "单独点名"}`
-	];
-	if (round.previousRound) lines.push(`前一轮范围：seq ${round.previousRound.from}–${round.previousRound.to}（仅作历史，不属于本轮）`);
-	if (round.order.length > 0) lines.push(`应答顺序：${round.order.map((item) => `${item.name}${item.self ? "（你）" : ""}`).join(" → ")}`);
-	lines.push(round.seat ? `我的席位：${round.seat.index}/${round.seat.total}` : "我的席位：单独点名，不按轮答编号");
-	lines.push("本轮前序公开发言（按顺序）：");
-	if (round.messages.length === 0) lines.push("（暂无）");
-	else for (const [index, message] of round.messages.entries()) lines.push(`${index + 1}. [seq ${message.seq}] ${message.speaker}${message.self ? "（你）" : ""}：${message.text}`);
-	return lines.join("\n");
-}
 // src/channel/chat/adapter.ts
 const FIFO_LIMIT = 256;
 const OWN_MESSAGES_STATE_KEY = "own_messages";
@@ -21910,6 +22129,7 @@ function createChatChannel(driver, deps) {
 	}
 	function historyItemToChannelItem(item, fallbackUrl) {
 		const ts = normalizeIsoTimestamp(item.createdAt);
+		const replyTo = item.replyToMessageId ?? item.parentId;
 		return {
 			id: item.messageId,
 			kind: "message",
@@ -21917,7 +22137,8 @@ function createChatChannel(driver, deps) {
 			body: formatChatMessageBody(item),
 			url: item.url ?? fallbackUrl,
 			createdAt: ts,
-			updatedAt: ts
+			updatedAt: ts,
+			...replyTo ? { replyTo } : {}
 		};
 	}
 	async function mapFetchedHistoryItems(fetched, chatId, fallbackUrl) {
@@ -23269,4 +23490,4 @@ function createChatChannel(driver, deps) {
 		}
 	};
 }
-export { cursorAt as $, courier as A, parseDsBotChatId as B, shortKind as C, latestTriggerStrength as D, isChannelAdministrator as E, channel as F, administrator as G, ticketAllowed as H, chat as I, singlet as J, setting as K, meshRoomContext as L, triggerRouting as M, authorization as N, registerMissingThreads as O, authorizationDenialMessage as P, array as Q, readDsBotGroupHistory as R, references as S, readChatArchive as T, ticketAuthorizationRequired as U, addressedToBot as V, roleModel as W, isOpenAsk as X, db as Y, DSH_PLUGIN_HOME as Z, devops as _, hasTicketApprovalGrant as a, record$2 as at, session as b, resolveEffectiveTicketPolicy as c, ChannelError as ct, recordThread as d, extractChatScopeAndId as dt, digest as et, worker as f, isGroupListened as ft, worktree as g, project as h, findTicketApprovalGrant as i, number as it, ticketTarget as j, resolveChatTriggerAuthority as k, bindThreads as l, isChatChannelId as lt, server as m, questionParameters as n, identity as nt, normalizeAndValidateTicketApproval as o, text as ot, archive as p, resolveGroupPolicy as pt, defineService as q, consumeTicketApprovalGrant as r, now as rt, registerTicketApproval as s, timestamp as st, enqueueQuestion as t, escapeRegex$1 as tt, closeThread as u, listChatChannelIds as ut, shell as v, chatEnvironment as w, inbox as x, channelProxyEnvironment as y, registerDsBot as z };
+export { array as $, triggerStrength as A, registerDsBot as B, shortKind as C, latestTriggerStrength as D, isChannelAdministrator as E, authorizationDenialMessage as F, roleModel as G, addressedToBot as H, channel as I, defineService as J, administrator as K, chat as L, ticketTarget as M, triggerRouting as N, registerMissingThreads as O, authorization as P, DSH_PLUGIN_HOME as Q, meshRoomContext as R, references as S, readChatArchive as T, ticketAllowed as U, parseDsBotChatId as V, ticketAuthorizationRequired as W, db as X, singlet as Y, isOpenAsk as Z, devops as _, hasTicketApprovalGrant as a, number as at, session as b, resolveEffectiveTicketPolicy as c, timestamp as ct, recordThread as d, isChatChannelId as dt, cursorAt as et, worker as f, listChatChannelIds as ft, worktree as g, project as h, resolveGroupPolicy as ht, findTicketApprovalGrant as i, now as it, courier as j, resolveChatTriggerAuthority as k, bindThreads as l, ChannelError as lt, server as m, isGroupListened as mt, questionParameters as n, escapeRegex$1 as nt, normalizeAndValidateTicketApproval as o, record$2 as ot, archive as p, extractChatScopeAndId as pt, setting as q, consumeTicketApprovalGrant as r, identity as rt, registerTicketApproval as s, text as st, enqueueQuestion as t, digest as tt, closeThread as u, formatRoundContext as ut, shell as v, chatEnvironment as w, inbox as x, channelProxyEnvironment as y, readDsBotGroupHistory as z };

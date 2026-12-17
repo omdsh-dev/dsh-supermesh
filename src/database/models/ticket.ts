@@ -13,6 +13,7 @@ import { TicketThread } from '@/database/models/ticket-thread'
 import { TriggerRoute } from '@/database/models/trigger-route'
 import { formatChannelName } from '@/utils/display'
 import { deriveTicketState } from '@/utils/ticket-state'
+import { queuedPositions } from '@/utils/worker-slots'
 
 const CLOSED_STATUS: readonly TicketStatus[] = ['done', 'completed', 'cancelled']
 const closedName = (threadId: string): string => `thread_closed:${threadId}`
@@ -42,6 +43,8 @@ export interface TicketListItem extends Selectable<DB['ticket']> {
   latestTriggerUrl: string | null
   latestThreadRef: string | null
   latestThreadKind: string | null
+  queuePosition: number | null
+  queuePriority: 'human' | 'background' | null
 }
 
 /** 列表里这张票自己的触发事实：正文里的 QQ 消息 ID、群 openid 不向外暴露，只有公开 URL。 */
@@ -336,9 +339,10 @@ export class Ticket extends Model<DB, 'ticket'> {
     const ticketIds = rows.map(row => row.id)
     const projectIds = [...new Set(rows.map(row => row.projectId))]
     const channelIds = [...new Set(rows.map(row => row.channelId))]
-    const [projects, channels, directTriggers, linkedTriggers] = await Promise.all([
+    const [projects, channels, queuedWorkers, directTriggers, linkedTriggers] = await Promise.all([
       this.db.selectFrom('project').select(['id', 'name']).where('id', 'in', projectIds).execute(),
       this.db.selectFrom('channel').select(['id', 'name']).where('id', 'in', channelIds).execute(),
+      this.db.selectFrom('worker').select(['id', 'ticketId', 'priority', 'createdAt']).where('status', '=', 'queued').execute(),
       this.db
         .selectFrom('inbox')
         .innerJoin('trigger', 'trigger.id', 'inbox.triggerId')
@@ -391,6 +395,7 @@ export class Ticket extends Model<DB, 'ticket'> {
     const facts = await this.loadFacts(ticketIds)
     const projectById = new Map(projects.map(item => [item.id, item.name]))
     const channelById = new Map(channels.map(item => [item.id, item.name]))
+    const queueByTicket = queuedPositions(queuedWorkers)
     const publicHttpUrl = (value: string | null | undefined): string | null => value && /^https?:\/\//i.test(value) ? value : null
     const triggerByTicket = new Map<string, TicketTriggerSummary>()
     for (const item of directTriggers) {
@@ -436,6 +441,7 @@ export class Ticket extends Model<DB, 'ticket'> {
       const latest = facts.latestWorkers.get(row.id)
       const state = this.derivedState(row, facts)
       const latestTrigger = triggerByTicket.get(row.id)
+      const queue = queueByTicket.get(row.id)
       return {
         ...row,
         prepareError: state.prepareError,
@@ -452,6 +458,8 @@ export class Ticket extends Model<DB, 'ticket'> {
         latestTriggerUrl: latestTrigger?.url ?? null,
         latestThreadRef: latestTrigger?.threadRef ?? null,
         latestThreadKind: latestTrigger?.threadKind ?? null,
+        queuePosition: queue?.position ?? null,
+        queuePriority: queue?.priority ?? null,
       }
     })
     return { data, total }

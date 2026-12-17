@@ -129,6 +129,15 @@ export function TicketDetail(): ReactNode {
             </div>
           )}
           {pause.error && <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{t('ticketPauseFailed')}</p>}
+          {task.status === 'queued' && detail.queue.position !== null && !task.paused && !task.prepareError && (
+            <p role="status" className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-4 py-3 text-xs leading-5 text-(--dsw-alias-label-secondary)">
+              <span className="font-medium text-(--dsw-alias-label-primary)">{t('ticketQueueWaiting')}</span>
+              <span aria-hidden="true">·</span>
+              <span>{t('ticketQueueOccupied', { running: detail.queue.running, capacity: detail.queue.capacity, reserved: detail.queue.humanReservedSlots })}</span>
+              <span aria-hidden="true">·</span>
+              <span>{t('ticketQueuePosition', { position: detail.queue.position, queued: detail.queue.queued })}</span>
+            </p>
+          )}
           {failure && !closed && (
             <div role="alert" className="flex flex-col gap-1 rounded-xl border border-(--dsw-alias-state-error-primary) px-4 py-3 text-xs leading-5 text-(--dsw-alias-state-error-primary)">
               <span className="font-medium">{t('ticketExecutionFailedTitle')}</span>

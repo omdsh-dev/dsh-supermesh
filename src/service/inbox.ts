@@ -19,6 +19,7 @@ import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
 import { triggerRouting } from '@/service/trigger-routing'
+import { worker as workerService } from '@/service/worker'
 import { summarizeAuthorization } from '@/utils/authorization'
 import { isOpaqueIdentifier, sanitizeChatTitle } from '@/utils/display'
 import { repositoryOf } from '@/utils/repository'
@@ -431,7 +432,8 @@ export const inbox = defineService({
           continue
         }
         const refs = await references.load()
-        await resumeWorker(worker)
+        if (!(await resumeWorker(worker, message.answeredBy === 'user')))
+          continue
         await session.activate(worker.id)
         await session.send(worker.id, `[Answer ${refs.short('i', message.id)}] ${refs.text(message.answer)}`, 'reply', `supermesh:answer:${message.id}`)
         await db.inbox.finishAnswer(message.id, new Date().toISOString())
@@ -458,10 +460,10 @@ export const inbox = defineService({
  * 答案要送进一个 ended 的 Worker，光 send 不够：worker 记录不回到 running，
  * 这一轮结束时就没人收尾（observe 只认 running），票会一直停在原状态。
  */
-async function resumeWorker(worker: Selectable<DB['worker']>): Promise<void> {
+async function resumeWorker(worker: Selectable<DB['worker']>, human: boolean): Promise<boolean> {
   if (worker.status !== 'ended')
-    return
-  await db.worker.resume(worker.id, new Date().toISOString())
+    return true
+  return workerService.resume(worker.id, new Date().toISOString(), human ? { priority: 'human' } : {})
 }
 
 function isMeshGroup(threadId: string | null): boolean {

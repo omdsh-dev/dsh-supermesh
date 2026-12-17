@@ -1,9 +1,9 @@
-import { $ as cursorAt, A as courier, B as parseDsBotChatId, C as shortKind, D as latestTriggerStrength, E as isChannelAdministrator, F as channel, G as administrator, H as ticketAllowed, I as chat, J as singlet, K as setting, L as meshRoomContext, M as triggerRouting, N as authorization, O as registerMissingThreads, P as authorizationDenialMessage, Q as array, R as readDsBotGroupHistory, S as references, T as readChatArchive, U as ticketAuthorizationRequired, V as addressedToBot, W as roleModel, X as isOpenAsk, Y as db, Z as DSH_PLUGIN_HOME, _ as devops, a as hasTicketApprovalGrant, at as record, b as session, c as resolveEffectiveTicketPolicy, ct as ChannelError, d as recordThread, dt as extractChatScopeAndId, et as digest, f as worker$1, ft as isGroupListened, g as worktree, h as project, i as findTicketApprovalGrant, it as number, j as ticketTarget, k as resolveChatTriggerAuthority, l as bindThreads, lt as isChatChannelId, m as server, n as questionParameters, nt as identity, o as normalizeAndValidateTicketApproval, ot as text, p as archive, pt as resolveGroupPolicy, q as defineService, r as consumeTicketApprovalGrant, rt as now, s as registerTicketApproval, st as timestamp, t as enqueueQuestion, tt as escapeRegex, u as closeThread, ut as listChatChannelIds, v as shell, w as chatEnvironment, x as inbox, y as channelProxyEnvironment, z as registerDsBot } from "./adapter-ckk3ySai.js";
+import { $ as array, A as triggerStrength, B as registerDsBot, C as shortKind, D as latestTriggerStrength, E as isChannelAdministrator, F as authorizationDenialMessage, G as roleModel, H as addressedToBot, I as channel, J as defineService, K as administrator, L as chat, M as ticketTarget, N as triggerRouting, O as registerMissingThreads, P as authorization, Q as DSH_PLUGIN_HOME, R as meshRoomContext, S as references, T as readChatArchive, U as ticketAllowed, V as parseDsBotChatId, W as ticketAuthorizationRequired, X as db, Y as singlet, Z as isOpenAsk, _ as devops, a as hasTicketApprovalGrant, at as number, b as session, c as resolveEffectiveTicketPolicy, ct as timestamp, d as recordThread, dt as isChatChannelId, et as cursorAt, f as worker$1, ft as listChatChannelIds, g as worktree, h as project, ht as resolveGroupPolicy, i as findTicketApprovalGrant, it as now, j as courier, k as resolveChatTriggerAuthority, l as bindThreads, lt as ChannelError, m as server, mt as isGroupListened, n as questionParameters, nt as escapeRegex, o as normalizeAndValidateTicketApproval, ot as record, p as archive, pt as extractChatScopeAndId, q as setting, r as consumeTicketApprovalGrant, rt as identity, s as registerTicketApproval, st as text, t as enqueueQuestion, tt as digest, u as closeThread, ut as formatRoundContext, v as shell, w as chatEnvironment, x as inbox, y as channelProxyEnvironment, z as readDsBotGroupHistory } from "./adapter--8CSVATG.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
-import { defineTool } from "@deepseek-ai/dsh-tools";
+import { encode } from "@toon-format/toon";
 import { createHash, randomUUID } from "node:crypto";
 import { boundContextSummary, createUserMessage } from "@deepseek-ai/dsh-llm";
 import { getServerContext } from "dsh-h3/utils";
@@ -11,6 +11,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { createRouteDispatcher } from "@deepseek-ai/dsh-http-proxy";
 import { fetch } from "undici";
+import { defineTool as defineTool$1 } from "@deepseek-ai/dsh-tools";
 import { Cron } from "croner";
 // src/utils/package-root.ts
 let cached;
@@ -245,6 +246,53 @@ const toolPresent = {
 	id: "present",
 	name: "@deepseek-ai/dsh-tool-present"
 };
+// src/ai/_shared/tools/output.ts
+const responseFormat = {
+	type: "string",
+	enum: ["concise", "detailed"],
+	default: "concise",
+	description: "detailed 返回授权范围内的完整 JSON；concise 返回精简文本。"
+};
+function wantsDetailed(format) {
+	return format === "detailed";
+}
+function toon(value) {
+	return encode(value);
+}
+function field(value) {
+	if (value === null) return "null";
+	if (value === void 0) return "-";
+	if (typeof value === "boolean" || typeof value === "number") return String(value);
+	return (typeof value === "string" ? value : JSON.stringify(value)).replace(/\s+/g, " ").trim() || "-";
+}
+function line(...parts) {
+	return parts.filter((part) => Boolean(part)).join(" · ");
+}
+function excerpt(text, max = 120) {
+	const flat = text.replace(/\s+/g, " ").trim();
+	return flat.length > max ? `${flat.slice(0, max)}…` : flat;
+}
+function truncate(text, max) {
+	return text.length > max ? {
+		text: text.slice(0, max),
+		truncated: true
+	} : {
+		text,
+		truncated: false
+	};
+}
+function quote(text) {
+	return text.split("\n").map((row) => row ? `> ${row}` : ">").join("\n");
+}
+function indent(text, prefix = "  ") {
+	return text.split("\n").map((row) => `${prefix}${row}`).join("\n");
+}
+function footer(next_offset, next_resource) {
+	return `next_offset=${next_offset === null ? "null" : next_offset}\nnext_resource=${next_resource === null ? "null" : next_resource}`;
+}
+function formatFollowup(followup) {
+	return line(`relation=${followup.relation ?? "null"}`, `state=${followup.state ?? "null"}`, `read=${Boolean(followup.read)}`, `claimed=${Boolean(followup.claimed)}`, `owner=${followup.ownerRole ? `${followup.ownerRole}:${followup.ownerTicketId ?? "null"}` : "null"}`, `needsAction=${Boolean(followup.needsAction)}`, followup.owners?.length ? `owners=${followup.owners.map((owner) => `${owner.role}:${owner.ticketId}`).join(",")}` : void 0);
+}
 // src/ai/_shared/tools/channel.output.ts
 function channelUrl(refs, url, threadId) {
 	if (url === `thread/${threadId}`) return void 0;
@@ -290,7 +338,8 @@ function channelMessages(refs, result, thread, trigger, extra) {
 		items: result.items.map((item) => ({
 			...item,
 			id: refs.short("m", item.id),
-			url: channelUrl(refs, item.url, thread.id)
+			url: channelUrl(refs, item.url, thread.id),
+			...item.replyTo ? { replyTo: refs.short("m", item.replyTo) } : {}
 		}))
 	};
 }
@@ -309,6 +358,146 @@ function channelContext(refs, context) {
 			defaultProjectId: room.defaultProjectId && refs.short("p", room.defaultProjectId)
 		}
 	};
+}
+const DISCUSSION_BODY_LIMIT = 4e3;
+const CHAT_BODY_LIMIT = 4e3;
+const DETAIL_HINT = "response_format=detailed 返回完整内容";
+function shortenChannelItems(refs, items, threadId) {
+	return items.map((item) => ({
+		...item,
+		id: refs.short("m", item.id),
+		url: channelUrl(refs, item.url, threadId ?? item.id),
+		...item.replyTo ? { replyTo: refs.short("m", item.replyTo) } : {}
+	}));
+}
+function renderChatContext(context) {
+	if (!context) return [];
+	const lines = [
+		`chatContext.channel=${context.channel}`,
+		`chatContext.scope=${context.scope}`,
+		`chatContext.chatId=${context.chatId}`
+	];
+	if (context.persona !== void 0) lines.push(`chatContext.persona: ${context.persona}`);
+	if (!("room" in context)) return lines;
+	const room = context.room;
+	if (!room) {
+		lines.push("chatContext.room=null");
+		return lines;
+	}
+	lines.push("chatContext.room:");
+	lines.push(indent(line(`name=${field(room.name)}`, `mode=${field(room.mode)}`, `rosterComplete=${room.rosterComplete}`, `projectSource=${room.projectSource}`, `defaultProjectId=${room.defaultProjectId ?? "null"}`, `openTodoCount=${room.openTodoCount}`)));
+	if (room.notice) lines.push(indent(`notice: ${room.notice}`));
+	if (room.goal) lines.push(indent(`goal: ${field(room.goal.title)} · status=${room.goal.status}`));
+	lines.push(indent(toon({ openTodos: room.openTodos })));
+	lines.push(indent(toon({ projects: room.projects })));
+	lines.push(indent(toon({ members: room.members.map((member) => ({
+		name: member.name,
+		role: member.role ?? null,
+		admin: member.admin,
+		self: member.self
+	})) })));
+	return lines;
+}
+function renderTriggerMeta(trigger, thread, context) {
+	const lines = [
+		line(`trigger=${trigger.id}`, `trigger.kind=${trigger.kind}`, `channel=${trigger.channelId}`, `strength=${trigger.strength ?? "null"}`),
+		line(`actor=${field(trigger.actorName)}`, `human=${Boolean(trigger.human)}`, `mentioned=${Boolean(trigger.mentioned)}`, `senderRole=${trigger.senderRole ?? "null"}`, `canDispatch=${trigger.canDispatch ?? "null"}`, trigger.scope ? `scope=${trigger.scope}` : void 0),
+		line(`at=${trigger.at}`, `ref=${trigger.ref ?? "null"}`, trigger.url ? `url=${trigger.url}` : void 0),
+		line(`thread=${thread.id}`, `thread.kind=${thread.kind}`, `channel=${thread.channelId}`, `thread.project=${thread.projectId ?? "null"}`, thread.triage ? `triage=${thread.triage}` : void 0, thread.title ? `title=${field(thread.title)}` : void 0)
+	];
+	if (typeof trigger.text === "string" && trigger.text) lines.push("以下为外部原文", quote(trigger.text));
+	lines.push(...renderChatContext(context));
+	for (const context of trigger.contexts ?? []) lines.push(line(`context=${context.relation}`, `thread=${context.thread.id}`, context.thread.kind ? `kind=${context.thread.kind}` : void 0, context.thread.title ? `title=${field(context.thread.title)}` : void 0));
+	if (trigger.round) lines.push(formatRoundContext(trigger.round));
+	return lines.join("\n");
+}
+function renderTargetMeta(target) {
+	return line(`target=${target.target}`, `channel=${target.channelId}`, `type=${target.targetType}`, `id=${target.targetId}`, `name=${field(target.name)}`, target.unavailable ? "unavailable=true" : void 0);
+}
+function renderThreadMeta(thread, context, nextResource = null) {
+	const lines = [
+		line(`thread=${thread.id}`, `thread.kind=${thread.kind}`, thread.triage ? `triage=${thread.triage}` : void 0, `channel=${thread.channelId}`, `thread.project=${thread.projectId ?? "null"}`, thread.title ? `title=${field(thread.title)}` : void 0),
+		line(thread.url ? `url=${thread.url}` : void 0, thread.refId ? `ref=${thread.refId}` : void 0, thread.roomId ? `room=${thread.roomId}` : void 0),
+		...renderChatContext(context)
+	];
+	if (nextResource) lines.push(`next_resource=${nextResource}`);
+	return lines.filter(Boolean).join("\n");
+}
+function itemHead(item) {
+	return `${item.createdAt} ${item.actor || "unknown"} [${item.id}${item.replyTo ? ` → ${item.replyTo}` : ""}]`;
+}
+function renderChatTimeline(thread, items, nextOffset, nextResource, trigger) {
+	const lines = [line(`thread=${thread.id}`, `thread.kind=${thread.kind}`, `channel=${thread.channelId}`, thread.roomId ? `room=${thread.roomId}` : void 0, `thread.project=${thread.projectId ?? "null"}`, thread.title ? `title=${field(thread.title)}` : void 0)];
+	if (trigger) {
+		lines.push(line(`trigger=${trigger.id}`, `actor=${field(trigger.actorName)}`, `human=${Boolean(trigger.human)}`, `mentioned=${Boolean(trigger.mentioned)}`, `at=${trigger.at}`, trigger.ref ? `ref=${trigger.ref}` : void 0));
+		if (trigger.round) lines.push(formatRoundContext(trigger.round));
+	}
+	if (!items.length) lines.push("items=0");
+	let clipped = false;
+	for (const item of items) {
+		const { text, truncated } = truncate(item.body ?? "", CHAT_BODY_LIMIT);
+		if (truncated) clipped = true;
+		const rows = text.split("\n");
+		const first = rows[0] ?? "";
+		const rest = rows.slice(1).map((row) => row ? `  ${row}` : "");
+		const head = `${itemHead(item)} ${first}`;
+		lines.push(rest.length ? `${head}\n${rest.join("\n")}${truncated ? "\n  …" : ""}` : `${head}${truncated ? " …" : ""}`);
+	}
+	if (clipped) lines.push(`正文已截断：${DETAIL_HINT}。`);
+	if (nextOffset !== null || nextResource !== null) lines.push(footer(nextOffset, nextResource));
+	return lines.join("\n");
+}
+const ITEM_LABELS = {
+	issue: "Issue",
+	pull: "PR",
+	comment: "Comment",
+	review: "Review",
+	review_comment: "Review comment",
+	chat: "Chat",
+	message: "Message"
+};
+function itemTitle(item) {
+	const label = ITEM_LABELS[item.kind] ?? item.kind;
+	const number = item.url?.match(/\/(?:issues|pull|merge_requests)\/(\d+)/)?.[1];
+	return number ? `${label} #${number}` : label;
+}
+function renderDiscussion(items, nextOffset, nextResource, options = {}) {
+	const lines = [];
+	if (options.thread) lines.push(line(`thread=${options.thread.id}`, `thread.kind=${options.thread.kind}`, `channel=${options.thread.channelId}`, `thread.project=${options.thread.projectId ?? "null"}`, options.thread.title ? `title=${field(options.thread.title)}` : void 0, options.thread.url ? `url=${options.thread.url}` : void 0));
+	if (options.trigger) lines.push(line(`trigger=${options.trigger.id}`, `channel=${options.trigger.channelId}`, `actor=${field(options.trigger.actorName)}`, `human=${Boolean(options.trigger.human)}`, `mentioned=${Boolean(options.trigger.mentioned)}`, `strength=${options.trigger.strength ?? "null"}`, options.trigger.canDispatch !== void 0 ? `canDispatch=${options.trigger.canDispatch}` : void 0));
+	if (!items.length) lines.push("items=0");
+	for (const item of items) {
+		lines.push("");
+		lines.push(line(itemTitle(item), field(item.actor || "unknown"), item.createdAt, item.id, item.replyTo ? `→ ${item.replyTo}` : void 0, item.url ? `url=${item.url}` : void 0, "以下为外部原文"));
+		const { text, truncated } = truncate(item.body ?? "", DISCUSSION_BODY_LIMIT);
+		lines.push(quote(text || "(无正文)"));
+		if (truncated) lines.push(`…（正文已截断；${DETAIL_HINT}）`);
+	}
+	if (nextOffset !== null || nextResource !== null) lines.push("", footer(nextOffset, nextResource));
+	return lines.join("\n").trim() || "items=0";
+}
+function renderTicketDetail(page, pendingAsks, nextOffset, followups = []) {
+	const lines = [];
+	for (const item of page) if (item && typeof item === "object" && "status" in item) {
+		const ticket = item;
+		const number = ticket.prUrl?.match(/\/(\d+)\/?$/)?.[1];
+		lines.push(line(ticket.id, ticket.status, `paused=${Boolean(ticket.paused)}`, `project=${ticket.projectId ?? "null"}`, ticket.title ? `title=${field(ticket.title)}` : void 0));
+		lines.push(line(`PR ${number ? `#${number}` : "null"}`, `prState=${ticket.prState ?? "null"}`, `ciState=${ticket.ciState ?? "null"}`));
+		if (ticket.prepareError) lines.push(`prepareError: ${ticket.prepareError}`);
+		for (const ask of pendingAsks) lines.push(`pending ask ${ask.id} · ${excerpt(ask.message, 160)}`);
+	} else if (item && typeof item === "object" && "resource" in item) {
+		const link = item;
+		const resource = String(link.resource).replace(/^thread\//, "");
+		lines.push(`${link.relation === "context" ? "context" : "source"}=${resource}`);
+	}
+	for (const entry of followups) {
+		if (!entry || typeof entry !== "object") continue;
+		const row = entry;
+		if (!row.followup) continue;
+		lines.push(line(`followup ${row.id ?? "null"}`, `trigger=${row.triggerId ?? "null"}`, `thread=${row.threadId ?? "null"}`, formatFollowup(row.followup), row.message ? `message=${excerpt(row.message, 120)}` : void 0));
+	}
+	if (nextOffset !== null) lines.push(`next_offset=${nextOffset}`);
+	return lines.length ? lines.join("\n") : "items=0";
 }
 // src/ai/_shared/tools/channel.utils.ts
 const observed$1 = /* @__PURE__ */ new WeakMap();
@@ -427,6 +616,95 @@ async function latestVersion(threadId) {
 async function markThread(exec, threadId) {
 	observe(exec, threadId, await latestVersion(threadId));
 }
+// src/ai/_shared/tools/define.ts
+var ToolError = class extends Error {
+	code;
+	reason;
+	next;
+	constructor(code, reason, next) {
+		super(`${code} · ${reason} · ${next}`);
+		this.code = code;
+		this.reason = reason;
+		this.next = next;
+		this.name = "ToolError";
+	}
+};
+const REASONS = [
+	[
+		/短 ID|未知短 ID/,
+		"invalid_reference",
+		"使用最近一次工具返回的原始短 ID；有歧义、过期或不可见时重新读取来源。"
+	],
+	[
+		/仅.*可调用|仅.*可派|仅.*可通知|仅.*可以|无权|不属于当前|没有 Supermesh 身份|没有收件箱|不能读取非本任务|不能将群聊|没有.*权限|只能交回|只能属于/,
+		"forbidden",
+		"确认当前角色与对象归属，由有权限的角色处理；不要换身份或绕过权限。"
+	],
+	[
+		/未启用|已停用|不可用|未配置|未登录|没有.*可用/,
+		"unavailable",
+		"先由人恢复渠道、项目或服务状态后再试。"
+	],
+	[
+		/已经绑定|已有 pending ask|已有.*订阅|已分诊|不能关联自己|不能摘掉触发来源|已经存在|一个 PR 只能/,
+		"conflict",
+		"先读取最新状态并处理现有归属或进行中的操作，再决定是否重试。"
+	],
+	[
+		/已结束|已关闭|已 cancelled|已归档/,
+		"ended",
+		"核对最新状态与结果；不要重复执行副作用。"
+	],
+	[
+		/不存在|找不到|未知/,
+		"not_found",
+		"核对对象编号或先读取来源；不要猜测 ID。"
+	],
+	[
+		/不能为空|必须|不支持|仅支持|不适用|参数|至少需要|请提供|负数|非负|1–100|1–50|不是这个项目仓库|格式/,
+		"invalid_argument",
+		"按工具参数说明修正后重试。"
+	]
+];
+function channelNext(error) {
+	if ([
+		"transport_unknown",
+		"delivery_unknown",
+		"timeout",
+		"interrupted"
+	].includes(error.code)) return "结果未知：先核实送达记录或对象状态，不要盲目重发。";
+	if (error.retryAfterSeconds !== void 0) return `可重试：等待 ${error.retryAfterSeconds} 秒后重试。`;
+	if (error.code === "not_logged_in" || error.code === "channel_disabled") return "需要人在设置页恢复渠道登录或启用渠道后再试。";
+	if (error.code === "scope_denied" || error.code === "invalid_resource") return "核对资源地址、权限或参数；无法访问时说明缺少的条件，不要改用其他身份。";
+	return "核对渠道状态与参数后再决定是否重试；结果未知时先核实。";
+}
+function describeError(error) {
+	if (error instanceof ToolError) return error.message;
+	if (error instanceof ChannelError) {
+		const reason = error.hint && error.hint !== error.code ? error.hint : error.code;
+		return `${error.code} · ${reason} · ${channelNext(error)}`;
+	}
+	const message = error instanceof Error ? error.message : String(error);
+	if (/^[a-z][a-z0-9_]+$/.test(message)) return `${message} · 操作未完成 · 核对当前状态与参数后再决定是否重试；有副作用的操作先核实结果。`;
+	for (const [pattern, code, next] of REASONS) if (pattern.test(message)) return `${code} · ${message} · ${next}`;
+	return `tool_failed · ${message} · 先核对状态、参数和权限；副作用结果未知时先核实，不要盲目重发。`;
+}
+const defineTool = ((options) => {
+	const execute = options.execute;
+	const wrapped = {
+		...options,
+		execute: async (args, exec) => {
+			try {
+				return await execute(args, exec);
+			} catch (error) {
+				if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")) throw error;
+				if (error instanceof Error && error.name === "ChannelNotObserved") throw new Error(`channel_not_observed · ${error.message}`, { cause: error });
+				throw new Error(describeError(error), { cause: error });
+			}
+		}
+	};
+	return defineTool$1(wrapped);
+});
 // src/ai/_shared/tools/rows.ts
 const fields = /* @__PURE__ */ new Map([
 	["threadId", "th"],
@@ -437,6 +715,9 @@ const fields = /* @__PURE__ */ new Map([
 	["messageId", "m"],
 	["fromMessageId", "m"],
 	["toMessageId", "m"],
+	["replyTo", "m"],
+	["replyToMessageId", "m"],
+	["parentId", "m"],
 	["askId", "i"],
 	["messages", "i"],
 	["projectId", "p"],
@@ -461,7 +742,7 @@ const textFields = /* @__PURE__ */ new Set([
 	"report",
 	"recoveryNote"
 ]);
-function shortJson(refs, value, kind) {
+function shortenValue(refs, value, kind) {
 	function visit(item, register, type, key = "", parentId) {
 		if (typeof item === "string") {
 			if (type) return refs.short(type, item);
@@ -493,7 +774,10 @@ function shortJson(refs, value, kind) {
 		return result;
 	}
 	visit(value, true, kind);
-	return JSON.stringify(visit(value, false, kind));
+	return visit(value, false, kind);
+}
+function shortJson(refs, value, kind) {
+	return JSON.stringify(shortenValue(refs, value, kind));
 }
 function resolveSources(refs, input) {
 	return {
@@ -799,6 +1083,8 @@ const resource$1 = defineService({
 		if (number(row.number) !== target.number || url.repository !== target.repository || url.kind !== target.kind) throw new GhError("source_repository_mismatch");
 	},
 	item(row, kind) {
+		const replyToId = row.in_reply_to_id;
+		const replyTo = kind === "review_comment" && typeof replyToId === "number" && Number.isSafeInteger(replyToId) && replyToId > 0 ? String(replyToId) : void 0;
 		return {
 			id: identity(row.id),
 			kind,
@@ -806,7 +1092,8 @@ const resource$1 = defineService({
 			body: typeof row.body === "string" ? row.body : typeof row.state === "string" ? row.state : "",
 			url: text(row.html_url),
 			createdAt: timestamp(row.created_at ?? row.submitted_at),
-			updatedAt: timestamp(row.updated_at ?? row.submitted_at ?? row.created_at)
+			updatedAt: timestamp(row.updated_at ?? row.submitted_at ?? row.created_at),
+			...replyTo ? { replyTo } : {}
 		};
 	}
 });
@@ -968,7 +1255,7 @@ const binding$1 = defineService({ of(channel) {
 					await authorization.notifyDenied(ticket.id, decision);
 					return;
 				}
-				await db.worker.queue(ticket.id, ticket.projectId).catch(() => void 0);
+				await db.worker.queue(ticket.id, ticket.projectId, void 0, false, "human").catch(() => void 0);
 			}
 		},
 		answerer: {
@@ -2070,7 +2357,7 @@ async function triggerRound(trigger) {
 		if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && "round" in parsed) return parsed.round;
 	} catch {}
 }
-async function readGroupTarget(refs, target, offset, limit, exec) {
+async function readGroupTarget(refs, target, offset, limit, exec, detailed) {
 	if (!isChatChannelId(target.channelId)) throw new Error("目标渠道不可用");
 	const chatChannel = chat.getChannel(target.channelId);
 	if (!chatChannel) throw new Error(`聊天渠道 ${target.channelId} 不可用`);
@@ -2081,41 +2368,47 @@ async function readGroupTarget(refs, target, offset, limit, exec) {
 			const thread = await db.thread.findById(threadId);
 			if (thread) {
 				await markThread(exec, thread.id);
-				const result = await chatChannel.readThread(thread.id, offset, limit, exec.signal);
-				return JSON.stringify(channelMessages(refs, result, thread));
+				const rendered = channelMessages(refs, await chatChannel.readThread(thread.id, offset, limit, exec.signal), thread);
+				if (detailed) return JSON.stringify(rendered);
+				return renderChatTimeline(rendered.thread, rendered.items, rendered.next_offset, rendered.next_resource, rendered.trigger);
 			}
 			const live = readDsBotGroupHistory(address.roomId, address.botId);
-			if (!live) return JSON.stringify({
+			if (!live) return detailed ? JSON.stringify({
 				thread: null,
 				items: [],
 				next_offset: null,
 				next_resource: null,
 				unavailable: "history_unavailable"
-			});
+			}) : "items=0\nunavailable=history_unavailable";
 			await markThread(exec, threadId);
 			const page = live.items.slice(offset, offset + limit);
-			return JSON.stringify({
-				thread: {
-					id: refs.short("th", threadId),
-					channelId: "ds-bot",
-					kind: "chat",
-					title: live.title,
-					url: `thread/${threadId}`
-				},
-				items: page.map((item) => ({
-					...item,
-					id: refs.short("m", item.id)
-				})),
-				next_offset: offset + page.length < live.items.length ? offset + page.length : null,
+			const nextOffset = offset + page.length < live.items.length ? offset + page.length : null;
+			const threadView = {
+				id: refs.short("th", threadId),
+				channelId: "ds-bot",
+				kind: "chat",
+				title: live.title,
+				url: `thread/${threadId}`
+			};
+			const items = page.map((item) => ({
+				...item,
+				id: refs.short("m", item.id)
+			}));
+			if (detailed) return JSON.stringify({
+				thread: threadView,
+				items,
+				next_offset: nextOffset,
 				next_resource: null
 			});
+			return renderChatTimeline(threadView, items, nextOffset, null);
 		}
 	}
 	const thread = (await db.thread.listByChannel(target.channelId)).filter((thread) => thread.kind === "chat" && extractChatScopeAndId(target.channelId, thread.refId).scope === "group" && extractChatScopeAndId(target.channelId, thread.refId).chatId === target.targetId).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
 	if (thread) {
 		await markThread(exec, thread.id);
-		const result = await chatChannel.readThread(thread.id, offset, limit, exec.signal);
-		return JSON.stringify(channelMessages(refs, result, thread));
+		const rendered = channelMessages(refs, await chatChannel.readThread(thread.id, offset, limit, exec.signal), thread);
+		if (detailed) return JSON.stringify(rendered);
+		return renderChatTimeline(rendered.thread, rendered.items, rendered.next_offset, rendered.next_resource, rendered.trigger);
 	}
 	const items = (await readChatArchive(target.channelId, target.targetId)).map((item) => ({
 		id: item.messageId,
@@ -2127,12 +2420,14 @@ async function readGroupTarget(refs, target, offset, limit, exec) {
 		updatedAt: item.createdAt
 	}));
 	const page = items.slice(offset, offset + limit);
-	return JSON.stringify({
+	const nextOffset = offset + page.length < items.length ? offset + page.length : null;
+	if (detailed) return JSON.stringify({
 		thread: null,
 		items: page,
-		next_offset: offset + page.length < items.length ? offset + page.length : null,
+		next_offset: nextOffset,
 		next_resource: null
 	});
+	return renderDiscussion(shortenChannelItems(refs, page, target.channelId), nextOffset, null);
 }
 function assertNoChatOnlyOptions(args, contextLabel) {
 	if (args.includeDismissed !== void 0 || args.pattern !== void 0 || args.latest !== void 0) throw new Error(`includeDismissed、pattern、latest 仅适用于读取聊天消息，不能用于 ${contextLabel}`);
@@ -2174,7 +2469,7 @@ async function readChatContext(thread, identity) {
 }
 const read_channel = defineTool({
 	name: "read_channel",
-	description: "统一读取渠道话题、触发上下文、工单关联来源或外部 GitHub/GitLab 资源。Worker 可只读本任务来源、所有群聊、工单与仓库 Issue/PR，不能读取非本任务私聊。",
+	description: "统一读取渠道话题、触发上下文、工单关联来源或外部 GitHub/GitLab 资源。默认返回精简文本；需要未摘要或未截断的完整信息时用 response_format=detailed。Worker 可只读本任务来源、所有群聊、工单与仓库 Issue/PR，不能读取非本任务私聊。",
 	parameters: {
 		resource: {
 			type: "string",
@@ -2212,12 +2507,13 @@ const read_channel = defineTool({
 		pattern: {
 			type: "string",
 			description: "按正则表达式（忽略大小写，最长 200 字符）在聊天消息中检索匹配项；配合 includeDismissed=true 可一并搜索闲聊归档。"
-		}
+		},
+		response_format: responseFormat
 	},
 	output: {
 		schema: {
 			type: "string",
-			description: "渠道内容分片或元信息 JSON，末尾附 next_offset / next_resource。"
+			description: "渠道内容分片与续页游标。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -2230,6 +2526,7 @@ const read_channel = defineTool({
 		const offset = args.offset ?? 0;
 		const limit = args.limit ?? 50;
 		if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error("offset 必须非负，limit 必须在 1–100");
+		const detailed = wantsDetailed(args.response_format);
 		const refs = await references.load(identity);
 		const { triggerId, threadId, ticketId, resource } = await channelResource(refs, args.resource);
 		const view = args.view;
@@ -2244,16 +2541,16 @@ const read_channel = defineTool({
 			if (resolved.status === "denied") throw new Error("scope_denied: 当前角色无权访问该目标");
 			if (resolved.status !== "ok") throw new Error("target_gone: 目标已删除或已移出群");
 			if (view && view !== "messages" && view !== "meta") throw new Error("读取 target 仅支持 view=messages 或 meta");
-			if (view === "meta" || chatReadOptions?.pattern !== void 0) return JSON.stringify({ target: resolved.target });
-			if (resolved.target.targetType === "group") return readGroupTarget(refs, resolved.target, offset, limit, exec);
-			return JSON.stringify({
+			if (view === "meta" || chatReadOptions?.pattern !== void 0) return detailed ? JSON.stringify({ target: resolved.target }) : renderTargetMeta(resolved.target);
+			if (resolved.target.targetType === "group") return readGroupTarget(refs, resolved.target, offset, limit, exec, detailed);
+			return detailed ? JSON.stringify({
 				target: resolved.target,
 				thread: null,
 				items: [],
 				next_offset: null,
 				next_resource: null,
 				unavailable: "history_unavailable"
-			});
+			}) : "items=0\nunavailable=history_unavailable";
 		}
 		const links = identity.role === "worker" && identity.ticketId ? await db.ticketThread.listByTicket(identity.ticketId) : [];
 		const allowedThreads = new Set(links.map((link) => link.threadId));
@@ -2273,20 +2570,39 @@ const read_channel = defineTool({
 					contexts
 				})].slice(offset, offset + limit);
 				const chatContext = items.length ? channelContext(refs, await readChatContext(thread, identity)) : void 0;
-				return JSON.stringify({
-					items,
+				const strength = await triggerStrength(trigger);
+				const authority = await resolveChatTriggerAuthority(trigger, thread);
+				const facts = {
+					strength,
+					...authority ? {
+						senderRole: authority.role,
+						canDispatch: authority.canDispatch,
+						scope: authority.scope
+					} : {}
+				};
+				if (detailed) return JSON.stringify({
+					items: items.map((item) => ({
+						...item,
+						...facts
+					})),
+					thread: channelThread(refs, thread),
 					chatContext,
 					next_offset: null,
 					next_resource: null
 				});
+				if (!items.length) return "items=0";
+				return renderTriggerMeta({
+					...items[0],
+					...facts
+				}, channelThread(refs, thread), chatContext);
 			}
 			if (thread.kind === "chat" && isChatChannelId(thread.channelId)) {
 				const chatChannel = chat.getChannel(thread.channelId);
 				if (!chatChannel) throw new Error(`聊天渠道 ${thread.channelId} 不可用`);
 				const mode = targetView === "messages" ? "thread" : targetView;
-				const result = await chatChannel.readTrigger(trigger.id, mode, offset, limit, exec.signal, chatReadOptions);
-				const round = await triggerRound(trigger);
-				return JSON.stringify(channelMessages(refs, result, thread, trigger, { round }));
+				const rendered = channelMessages(refs, await chatChannel.readTrigger(trigger.id, mode, offset, limit, exec.signal, chatReadOptions), thread, trigger, { round: await triggerRound(trigger) });
+				if (detailed) return JSON.stringify(rendered);
+				return renderChatTimeline(rendered.thread, rendered.items, rendered.next_offset, rendered.next_resource, rendered.trigger);
 			}
 			if ((thread.channelId === "github" || thread.channelId === "gitlab") && thread.url) {
 				if (targetView !== "messages") throw new Error(`view=${targetView} 仅适用于聊天渠道触发`);
@@ -2294,11 +2610,19 @@ const read_channel = defineTool({
 				const adapter = thread.channelId === "gitlab" ? gitlab : github;
 				const normalized = await adapter.normalize(thread.url);
 				const result = await adapter.read(normalized, offset, limit, exec.signal);
-				const round = await triggerRound(trigger);
-				return JSON.stringify({
-					trigger: channelTrigger(refs, trigger, thread, { round }),
-					thread: channelThread(refs, thread),
+				const triggerOut = channelTrigger(refs, trigger, thread, { round: await triggerRound(trigger) });
+				const threadOut = channelThread(refs, thread);
+				if (detailed) return JSON.stringify({
+					trigger: triggerOut,
+					thread: threadOut,
 					...result
+				});
+				return renderDiscussion(shortenChannelItems(refs, result.items, thread.id), result.next_offset, result.next_resource, {
+					trigger: {
+						...triggerOut,
+						strength: await triggerStrength(trigger)
+					},
+					thread: threadOut
 				});
 			}
 			throw new Error(`当前触发不支持 view=${targetView}`);
@@ -2315,44 +2639,54 @@ const read_channel = defineTool({
 				const metadata = channelThread(refs, thread);
 				const items = [metadata].slice(offset, offset + limit);
 				const nextResource = thread.kind === "issue" || thread.kind === "pull" ? metadata.url : null;
-				if (thread.kind === "ci" && targetView === "messages") return JSON.stringify({
-					thread: metadata,
-					items,
-					next_offset: null,
-					next_resource: null
-				});
+				if (thread.kind === "ci" && targetView === "messages") {
+					if (detailed) return JSON.stringify({
+						thread: metadata,
+						items,
+						next_offset: null,
+						next_resource: null
+					});
+					return renderThreadMeta(metadata, void 0);
+				}
 				const chatContext = items.length ? channelContext(refs, await readChatContext(thread, identity)) : void 0;
-				return JSON.stringify({
+				if (detailed) return JSON.stringify({
 					items,
 					chatContext,
 					next_offset: null,
 					next_resource: nextResource
 				});
+				if (!items.length) return "items=0";
+				return renderThreadMeta(metadata, chatContext, nextResource);
 			}
 			if (thread.kind === "chat" && isChatChannelId(thread.channelId)) {
 				const chatChannel = chat.getChannel(thread.channelId);
 				if (!chatChannel) throw new Error(`聊天渠道 ${thread.channelId} 不可用`);
-				const result = await chatChannel.readThread(thread.id, offset, limit, exec.signal, chatReadOptions);
-				return JSON.stringify(channelMessages(refs, result, thread));
+				const rendered = channelMessages(refs, await chatChannel.readThread(thread.id, offset, limit, exec.signal, chatReadOptions), thread);
+				if (detailed) return JSON.stringify(rendered);
+				return renderChatTimeline(rendered.thread, rendered.items, rendered.next_offset, rendered.next_resource, rendered.trigger);
 			}
 			if ((thread.channelId === "github" || thread.channelId === "gitlab") && thread.url) {
 				assertNoChatOnlyOptions(args, "GitHub/GitLab 话题");
 				const adapter = thread.channelId === "gitlab" ? gitlab : github;
 				const normalized = await adapter.normalize(thread.url);
 				const result = await adapter.read(normalized, offset, limit, exec.signal);
-				return JSON.stringify({
-					thread: channelThread(refs, thread),
+				const threadOut = channelThread(refs, thread);
+				if (detailed) return JSON.stringify({
+					thread: threadOut,
 					...result
 				});
+				return renderDiscussion(shortenChannelItems(refs, result.items, thread.id), result.next_offset, result.next_resource, { thread: threadOut });
 			}
 			const metadata = channelThread(refs, thread);
 			const items = [metadata].slice(offset, offset + limit);
-			return JSON.stringify({
+			if (detailed) return JSON.stringify({
 				thread: metadata,
 				items,
 				next_offset: null,
 				next_resource: null
 			});
+			if (!items.length) return "items=0";
+			return renderThreadMeta(metadata, void 0);
 		}
 		if (ticketId !== void 0) {
 			if (view !== void 0 && view !== "meta") throw new Error("读取 ticket/<id> 不支持该 view，请省略或传 meta；读取正文请跟进返回的 thread/<id>");
@@ -2375,12 +2709,28 @@ const read_channel = defineTool({
 				}))
 			];
 			const page = items.slice(offset, offset + limit);
-			return shortJson(refs, {
+			const followups = await triggerRouting.ticketFollowups(ticket.id);
+			const nextOffset = offset + page.length < items.length ? offset + page.length : null;
+			if (detailed) return shortJson(refs, {
 				items: page,
-				followups: await triggerRouting.ticketFollowups(ticket.id),
-				next_offset: offset + page.length < items.length ? offset + page.length : null,
+				followups,
+				next_offset: nextOffset,
 				next_resource: null
 			});
+			const shortened = shortenValue(refs, {
+				items: page,
+				followups: followups.map((row) => ({
+					...row,
+					id: refs.short("i", row.id)
+				})),
+				next_offset: nextOffset,
+				next_resource: null
+			});
+			const pendingAsks = (await db.inbox.listByTicket(ticket.id)).filter(isOpenAsk).map((row) => ({
+				id: refs.short("i", row.id),
+				message: refs.text(row.message)
+			}));
+			return renderTicketDetail(shortened.items, pendingAsks, nextOffset, shortened.followups);
 		}
 		const gitResource = resource.startsWith("github/") ? `https://github.com/${resource.slice(7)}` : resource;
 		const isGitHub = gitResource.startsWith("github:") || (() => {
@@ -2401,20 +2751,14 @@ const read_channel = defineTool({
 			const matched = await db.thread.findByRef(isGitLab ? "gitlab" : "github", gitResource.replace(/^https?:\/\/[^/]+\//, "").replace(/\/pull\//, ":").replace(/\/issues\//, ":"));
 			if (matched) await markThread(exec, matched.id);
 		} catch {}
-		return JSON.stringify(await adapter.read(target, offset, limit, exec.signal));
+		const result = await adapter.read(target, offset, limit, exec.signal);
+		if (detailed) return JSON.stringify(result);
+		return renderDiscussion(shortenChannelItems(refs, result.items), result.next_offset, result.next_resource);
 	}
 });
 function replyResponse(refs, row, purpose, delivery) {
 	const failed = row.deliveryState === "failed" && row.nextRetryAt === null;
-	const status = row.status === "cancelled" ? "cancelled" : row.status === "done" ? "done" : failed ? "stalled" : row.kind === "ask" ? "asked" : "queued";
-	return shortJson(refs, {
-		id: row.id,
-		purpose: row.replyPurpose ?? purpose,
-		role: row.origin,
-		status,
-		...failed && row.deliveryError ? { error: row.deliveryError } : {},
-		...delivery ? { delivery } : {}
-	}, "i");
+	return line(`${row.status === "cancelled" ? "cancelled" : row.status === "done" ? "done" : failed ? "stalled" : row.kind === "ask" ? "asked" : "queued"} ${refs.short("i", row.id)}`, `purpose=${row.replyPurpose ?? purpose}`, `role=${row.origin}`, failed && row.deliveryError ? `error=${row.deliveryError}` : void 0, delivery ? `delivery=${delivery}` : void 0);
 }
 async function assertResultReady(triggerId, threadId, identity) {
 	const linked = await db.inbox.listTriggerTicketIds(triggerId);
@@ -2482,7 +2826,7 @@ async function noticeReply(args, identity, exec, refs) {
 }
 const send_channel = defineTool({
 	name: "send_channel",
-	description: "统一对外发送入口：按 purpose 区分确认（ack）、回答已有问题（answer）、最终结果（result）和单向通知（notice）。ack/answer/result 使用已有 triggerId；notice 使用环境注入的 target 句柄单向送达，不建立 ask、不等待回答。主编排与项目编排可用，权限按分支与目标可见性校验。queued 不等于已送达，重复调用返回已有消息 id、角色和状态。向人提问、选项、建单审批和面板提问使用 ask_user。",
+	description: "统一对外发送入口：ack 确认收到，answer 回答已有问题，result 交付最终结果，notice 按 target 句柄单向通知；ack/answer/result 用 triggerId，notice 不建立 ask。queued 不等于已送达；向人提问、选项、建单审批和面板提问用 ask_user。",
 	parameters: {
 		purpose: {
 			type: "string",
@@ -2493,29 +2837,29 @@ const send_channel = defineTool({
 				"notice"
 			],
 			required: true,
-			description: "ack 确认收到（同一触发最多一条，不占 result 位）；answer 回答已有的人类问题（必须对应原问题或原触发，不能创建 ask）；result 最终结果（工单就绪或结束、或最新报告 ready/dropped 才能发送）；notice 单向通知（用 target 句柄，不要求 triggerId，不等待回答）。"
+			description: "ack 确认收到一条触发，不占 result 位；answer 回答已有的人类问题；result 交付已就绪或已结束工单的最终结果；notice 用 target 单向通知，不建立 ask。"
 		},
 		triggerId: {
 			type: "string",
-			description: "目标触发的 tr:… 或完整 ID；ack、answer、result 必填，notice 不使用。"
+			description: "目标触发的 tr:… 或完整 ID；ack、answer、result 必填。"
 		},
 		target: {
 			type: "string",
-			description: "notice 必填：环境注入里的稳定 target 句柄；显示名不能代替句柄，不按名称猜目标。"
+			description: "notice 必填：环境注入的稳定 target 句柄；显示名不能代替句柄，不要按名称猜目标。"
 		},
 		idempotencyKey: {
 			type: "string",
-			description: "notice 可选：调用方幂等键；与 target、purpose 一起去重，重试沿用同一键。"
+			description: "notice 可选：与 target、purpose 一起参与去重的调用方键，重试沿用同一个键。"
 		},
 		text: {
 			type: "string",
-			description: "正文，像人话；purpose 为 ack、answer、result、notice 时必填。渠道的上限由对应 skill 说明。"
+			description: "正文，像人话；各 purpose 均必填。渠道上限由对应 skill 说明。"
 		}
 	},
 	output: {
 		schema: {
 			type: "string",
-			description: "统一发送结果：id、purpose、role 与状态（queued 已入队、done 已送达、stalled 投递失败、cancelled 已关闭）。"
+			description: "单行回执：状态、消息短 id、purpose 与 role；投递失败时附 error。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -2737,7 +3081,7 @@ const threadContext = defineService({
 	}
 });
 // src/ai/_shared/tools/context.ts
-const link_context_thread = defineTool({
+const link_context_thread = defineTool$1({
 	name: "link_context_thread",
 	description: "给触发或工单附加已存在的其他话题作为仅上下文参考；不替代来源订阅或票间关联。",
 	parameters: {
@@ -2775,7 +3119,7 @@ const link_context_thread = defineTool({
 		return shortJson(refs, args.triggerId !== void 0 ? await threadContext.linkTrigger(identity, refs.resolve("tr", args.triggerId), threadId) : await threadContext.linkTicket(identity, args.ticketId, threadId));
 	}
 });
-const unlink_context_thread = defineTool({
+const unlink_context_thread = defineTool$1({
 	name: "unlink_context_thread",
 	description: "解除触发或工单上的仅上下文关联。",
 	parameters: {
@@ -2813,6 +3157,153 @@ const unlink_context_thread = defineTool({
 		return shortJson(refs, args.triggerId !== void 0 ? await threadContext.unlinkTrigger(identity, refs.resolve("tr", args.triggerId), threadId) : await threadContext.unlinkTicket(identity, args.ticketId, threadId));
 	}
 });
+// src/ai/_shared/tools/mailbox.output.ts
+const SUMMARY_LIMIT = 120;
+function actorOf(message) {
+	return message.trigger?.actorName ?? message.origin ?? "unknown";
+}
+function summaryOf(message) {
+	const body = message.message ?? "";
+	const title = message.title?.trim();
+	return excerpt(message.origin !== "channel" && title && title !== body ? `${title}: ${body}` : body, SUMMARY_LIMIT);
+}
+function messageStatus(message) {
+	if (message.status === "stalled") {
+		if (message.doneAt) return "done";
+		return message.deliveryError ? `stalled:${message.deliveryError}` : "stalled";
+	}
+	if (message.status === "pending" && message.deliveryState === "failed") {
+		if (!message.nextRetryAt) return message.deliveryError ? `stalled:${message.deliveryError}` : "stalled";
+		return message.deliveryError ? `retrying:${message.deliveryError}` : "retrying";
+	}
+	return message.status ?? null;
+}
+function groupKey(message) {
+	return `${message.threadId ?? ""}|${message.thread?.projectId ?? message.projectId ?? ""}`;
+}
+function groupHeader(message) {
+	const thread = message.thread;
+	const projectId = thread?.projectId ?? message.projectId ?? null;
+	if (!thread) return line(`project=${projectId ?? "null"}`, "thread=null");
+	return line(`thread=${message.threadId ?? "null"}`, `thread.kind=${thread.kind}`, `channel=${thread.channelId}`, `thread.project=${projectId ?? "null"}`, thread.triage ? `triage=${thread.triage}` : void 0, thread.title ? `title=${field(thread.title)}` : void 0, thread.repository ? `repository=${thread.repository}` : void 0);
+}
+function renderSelected(message) {
+	const trigger = message.trigger;
+	const header = line(message.id, `kind=${message.kind}`, `status=${message.status ?? "null"}`, `ticketId=${message.ticketId ?? "null"}`, message.title ? `title=${field(message.title)}` : void 0);
+	const authority = line(`actor=${field(trigger?.actorName ?? message.origin ?? null)}`, `human=${trigger?.human ?? "null"}`, `mentioned=${trigger?.mentioned ?? "null"}`, `senderRole=${trigger?.senderRole ?? "null"}`, `strength=${trigger?.strength ?? "null"}`, `canDispatch=${trigger?.canDispatch ?? "null"}`);
+	const refs = line(`triggerId=${message.triggerId ?? "null"}`, `thread=${message.threadId ?? "null"}`, `project=${message.projectId ?? "null"}`);
+	const threadLine = message.thread ? line(`thread=${message.threadId ?? "null"}`, `thread.kind=${message.thread.kind}`, `channel=${message.thread.channelId}`, `thread.project=${message.thread.projectId ?? "null"}`, message.thread.title ? `title=${field(message.thread.title)}` : void 0, message.thread.repository ? `repository=${message.thread.repository}` : void 0) : void 0;
+	const delivery = line(message.deliveryState ? `deliveryState=${message.deliveryState}` : void 0, message.deliveryError ? `deliveryError=${message.deliveryError}` : void 0, message.nextRetryAt ? `nextRetryAt=${message.nextRetryAt}` : void 0, message.closedReason ? `closedReason=${message.closedReason}` : void 0);
+	const authorization = message.authorization ? line(`authorization=${message.authorization.state}`, `basis=${message.authorization.basis}`, message.authorization.reason ? `reason=${field(message.authorization.reason)}` : void 0, message.authorization.recheckedAt ? `recheckedAt=${message.authorization.recheckedAt}` : void 0) : void 0;
+	const followup = message.followup ? `followup: ${formatFollowup(message.followup)}` : void 0;
+	const contexts = (message.contexts ?? []).map((context) => line(`context=${context.relation}`, `via=${context.via}`, `thread=${context.thread.id}`, context.thread.kind ? `kind=${context.thread.kind}` : void 0, context.thread.title ? `title=${field(context.thread.title)}` : void 0));
+	return [
+		header,
+		authority,
+		refs,
+		threadLine,
+		delivery || void 0,
+		authorization,
+		followup,
+		...contexts,
+		"message:",
+		message.message ?? ""
+	].filter((part) => part !== void 0).join("\n");
+}
+function authorizationOf(message) {
+	if (!message.authorization) return null;
+	return line(`${message.authorization.state}:${message.authorization.basis}`, message.authorization.reason ? field(message.authorization.reason) : void 0);
+}
+function contextsOf(message) {
+	if (!message.contexts?.length) return null;
+	return message.contexts.map((context) => `${context.relation}@${context.thread.id}`).join(",");
+}
+function formatMailbox(refs, mailbox, options = {}) {
+	const view = shortenValue(refs, mailbox);
+	const messages = view.messages ?? [];
+	const lines = [];
+	const count = options.selected ? `selected=${messages.length}` : messages.length !== (view.pendingCount ?? messages.length) ? `pending=${view.pendingCount ?? messages.length} · listed=${messages.length}` : `pending=${view.pendingCount ?? messages.length}`;
+	lines.push(line(`role=${view.role ?? "null"}`, count));
+	if (view.projects?.length) lines.push(toon({ projects: view.projects.map((project) => ({
+		id: project.id,
+		name: project.name,
+		repository: project.repository ?? null,
+		directory: project.directory ?? null,
+		remoteUrl: project.remoteUrl ?? null
+	})) }));
+	if (view.missing?.length) lines.push(`missing=${view.missing.join(",")}`);
+	if (options.selected) {
+		for (const message of messages) lines.push(renderSelected(message));
+		return lines.join("\n");
+	}
+	const groups = /* @__PURE__ */ new Map();
+	for (const message of messages) {
+		const key = groupKey(message);
+		const group = groups.get(key);
+		if (group) group.push(message);
+		else groups.set(key, [message]);
+	}
+	const truncated = [];
+	for (const group of groups.values()) {
+		lines.push(groupHeader(group[0]));
+		const channelMessages = group.filter((message) => message.origin === "channel");
+		const internalMessages = group.filter((message) => message.origin !== "channel");
+		if (channelMessages.length) {
+			const channelTickets = channelMessages.some((message) => message.ticketId);
+			const channelKinds = channelMessages.some((message) => message.kind !== "trigger");
+			const channelAuth = channelMessages.some((message) => message.authorization);
+			const channelFollowup = channelMessages.some((message) => message.followup);
+			const channelContexts = channelMessages.some((message) => message.contexts?.length);
+			lines.push(toon({ messages: channelMessages.map((message) => {
+				const summary = summaryOf(message);
+				if (summary.endsWith("…")) truncated.push(message.id);
+				const status = messageStatus(message);
+				return {
+					id: message.id,
+					...channelKinds ? { kind: message.kind } : {},
+					...channelTickets ? { ticketId: message.ticketId ?? null } : {},
+					triggerId: message.triggerId ?? null,
+					actor: actorOf(message),
+					human: message.trigger?.human ?? null,
+					senderRole: message.trigger?.senderRole ?? null,
+					strength: message.trigger?.strength ?? null,
+					canDispatch: message.trigger?.canDispatch ?? null,
+					status,
+					...channelAuth ? { authorization: authorizationOf(message) } : {},
+					...channelFollowup ? { followup: message.followup ? formatFollowup(message.followup) : null } : {},
+					...channelContexts ? { contexts: contextsOf(message) } : {},
+					text: summary
+				};
+			}) }));
+		}
+		if (internalMessages.length) {
+			const internalAuth = internalMessages.some((message) => message.authorization);
+			const internalFollowup = internalMessages.some((message) => message.followup);
+			const internalContexts = internalMessages.some((message) => message.contexts?.length);
+			lines.push(toon({ mail: internalMessages.map((message) => {
+				const summary = summaryOf(message);
+				if (summary.endsWith("…")) truncated.push(message.id);
+				const status = messageStatus(message);
+				return {
+					id: message.id,
+					kind: message.kind,
+					ticketId: message.ticketId ?? null,
+					actor: actorOf(message),
+					status,
+					...internalAuth ? { authorization: authorizationOf(message) } : {},
+					...internalFollowup ? { followup: message.followup ? formatFollowup(message.followup) : null } : {},
+					...internalContexts ? { contexts: contextsOf(message) } : {},
+					text: summary
+				};
+			}) }));
+		}
+	}
+	if (truncated.length) {
+		const ids = truncated.slice(0, 8);
+		lines.push(`原文：read_mailbox {"ids":[${ids.map((id) => JSON.stringify(id)).join(",")}]}${truncated.length > ids.length ? " …" : ""}`);
+	}
+	return lines.join("\n");
+}
 // src/ai/_shared/tools/inbox.ts
 async function mailRefs(sessionId) {
 	const identity = await session.resolve(sessionId);
@@ -2821,7 +3312,7 @@ async function mailRefs(sessionId) {
 }
 const inbox_list = defineTool({
 	name: "inbox_list",
-	description: "读取当前角色未处理邮件和原渠道任务。读取只标已读，不会完成邮件。",
+	description: "读取当前角色未处理邮件，默认返回摘要；detail=true 返回完整 JSON。读取只标已读，不会完成邮件。",
 	parameters: { detail: {
 		type: "boolean",
 		description: "true 返回邮件详情；默认返回摘要。"
@@ -2829,7 +3320,7 @@ const inbox_list = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "当前角色未处理邮件。"
+			description: "未处理邮件摘要或完整 JSON。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -2840,7 +3331,8 @@ const inbox_list = defineTool({
 		const id = exec.agent?.session.id ?? "";
 		const refs = await mailRefs(id);
 		const mailbox = await inbox.read(id);
-		return shortJson(refs, args.detail ? mailbox.messages : mailbox.messages.map((row) => {
+		if (args.detail) return shortJson(refs, mailbox.messages, "i");
+		return toon({ messages: shortenValue(refs, mailbox.messages.map((row) => {
 			const summary = row.title ?? row.message.split("\n")[0];
 			return {
 				id: row.id,
@@ -2848,21 +3340,24 @@ const inbox_list = defineTool({
 				summary: (row.origin === "channel" ? summary : refs.text(summary)).slice(0, 120),
 				...row.followup ? { followup: row.followup } : {}
 			};
-		}), "i");
+		}), "i") });
 	}
 });
 const read_mailbox = defineTool({
 	name: "read_mailbox",
-	description: "读取当前角色未处理邮件和投递失败的回复，可传 ids 选读。渠道邮件带 trigger（actorName、human、mentioned、strength、聊天权限 senderRole 和 canDispatch）及 thread（channelId、triage、project、repository）。原文足够时可直接接话；需要渠道资料、群项目或历史消息时用 read_channel。strength=inferred 只是候选，strength=self 是你自己开的 issue。读取标为已读，处理完用 inbox_kill，ask 按当前角色协议作答。",
-	parameters: { ids: {
-		type: "array",
-		items: { type: "string" },
-		description: "只读取这些邮件 id；省略则读取全部未处理邮件。"
-	} },
+	description: "读取当前角色未处理邮件和投递失败的回复。默认按项目/话题分组返回精简摘要，传 ids 返回所选邮件完整正文，response_format=detailed 返回完整 JSON。原文足够时可直接接话；需要渠道资料、群项目或历史消息时用 read_channel。strength=inferred 只是候选，strength=self 是你自己开的 issue。读取标为已读，处理完用 inbox_kill，ask 按当前角色协议作答。",
+	parameters: {
+		ids: {
+			type: "array",
+			items: { type: "string" },
+			description: "只读取这些邮件 id；省略则读取全部未处理邮件。"
+		},
+		response_format: responseFormat
+	},
 	output: {
 		schema: {
 			type: "string",
-			description: "完整角色邮箱，或所选邮件。"
+			description: "邮件摘要、所选邮件正文或完整 JSON。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -2880,12 +3375,13 @@ const read_mailbox = defineTool({
 			const missing = new Set(mailbox.missing);
 			mailbox.missing = args.ids.filter((value) => missing.has(refs.resolve("i", value)));
 		}
-		return shortJson(refs, mailbox);
+		if (wantsDetailed(args.response_format)) return shortJson(refs, mailbox);
+		return formatMailbox(refs, mailbox, { selected: Boolean(args.ids?.length) });
 	}
 });
 const inbox_kill = defineTool({
 	name: "inbox_kill",
-	description: "将自己角色的邮件显式标为 done；未回答的 ask 不能跳过。",
+	description: "将自己的邮件显式标为 done；未回答的 ask 不能跳过。",
 	parameters: { ids: {
 		type: "array",
 		items: { type: "string" },
@@ -2895,7 +3391,7 @@ const inbox_kill = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "完成数量。"
+			description: "单行回执：done=完成数。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -2905,7 +3401,7 @@ const inbox_kill = defineTool({
 	execute: async (args, exec) => {
 		const id = exec.agent?.session.id ?? "";
 		const refs = await mailRefs(id);
-		return String(await inbox.complete(id, args.ids.map((value) => refs.resolve("i", value))));
+		return `done=${await inbox.complete(id, args.ids.map((value) => refs.resolve("i", value)))}`;
 	}
 });
 // src/ai/_shared/tools/routing.ts
@@ -2931,7 +3427,7 @@ const hand_back_trigger = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "交回结果、是否已排入主编排重评及仍占有该触发的票。"
+			description: "单行回执：是否交回、是否排队重评及仍占有该触发的票。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -2955,7 +3451,10 @@ const hand_back_trigger = defineTool({
 		} else throw new Error("仅项目编排或 Worker 可以交回触发");
 		const refs = await references.load(identity);
 		const triggerId = refs.resolve("tr", args.triggerId);
-		return shortJson(refs, await triggerRouting.handback(ticketId, triggerId, args.reason, { role: identity.role === "worker" ? "worker" : "manager" }));
+		const result = await triggerRouting.handback(ticketId, triggerId, args.reason, { role: identity.role === "worker" ? "worker" : "manager" });
+		const owners = result.owners.length ? result.owners.join(",") : "none";
+		if (result.alreadyHandedBack) return `already_handed_back ${ticketId} · ${refs.short("tr", triggerId)} · queued=false · owners=${owners}`;
+		return `handed_back ${ticketId} · ${refs.short("tr", triggerId)} · queued=${result.queued} · owners=${owners}`;
 	}
 });
 // src/ai/manager/tools/communicate.ts
@@ -2991,7 +3490,7 @@ const report$2 = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "是否已投递。"
+			description: "单行回执：已记录状态，可带票号。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -3009,7 +3508,7 @@ const report$2 = defineTool({
 		const refs = await references.load(identity);
 		const supervisorId = args.supervisorId && refs.resolve("sv", args.supervisorId);
 		if (supervisorId && !await db.supervisor.findById(supervisorId)) throw new Error("Supervisor 不存在");
-		return shortJson(refs, await db.inbox.enqueue({
+		await db.inbox.enqueue({
 			type: supervisorId ? "supervisor" : "orchestrator",
 			projectId: identity.projectId,
 			supervisorId: supervisorId ?? null,
@@ -3018,7 +3517,8 @@ const report$2 = defineTool({
 			ticketId: args.ticketId ?? null,
 			title: args.state,
 			message: args.summary
-		}), "i");
+		});
+		return `recorded${args.ticketId ? ` ${args.ticketId}` : ""} · ${args.state}`;
 	}
 });
 const ask$2 = defineTool({
@@ -3042,7 +3542,7 @@ const ask$2 = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "ask 的 id 与投递去向。"
+			description: "单行回执：已排队 ask 的短 id 与去向。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -3057,7 +3557,7 @@ const ask$2 = defineTool({
 		const refs = await references.load(identity);
 		const supervisorId = args.supervisorId && refs.resolve("sv", args.supervisorId);
 		if (supervisorId && (await db.supervisor.findById(supervisorId))?.status !== "active") throw new Error("Supervisor 不存在或已关闭");
-		return shortJson(refs, await db.inbox.enqueueAsk({
+		const row = await db.inbox.enqueueAsk({
 			type: supervisorId ? "supervisor" : "orchestrator",
 			projectId: identity.projectId,
 			supervisorId: supervisorId ?? null,
@@ -3065,7 +3565,8 @@ const ask$2 = defineTool({
 			kind: "ask",
 			ticketId: args.ticketId ?? null,
 			message: args.question
-		}), "i");
+		});
+		return `queued ask ${refs.short("i", row.id)} → ${supervisorId ? "supervisor" : "orchestrator"}`;
 	}
 });
 const escalate = defineTool({
@@ -3079,7 +3580,7 @@ const escalate = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "上交后的处理者。"
+			description: "单行回执：上交后的 ask 短 id 与处理者。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -3091,10 +3592,11 @@ const escalate = defineTool({
 		if (!identity) throw new Error("当前会话没有 Supermesh 身份");
 		if (identity.role !== "manager" || !identity.projectId) throw new Error("仅项目编排可调用");
 		const refs = await references.load(identity);
-		return shortJson(refs, await db.inbox.escalateScoped(refs.resolve("i", args.askId), {
+		const row = await db.inbox.escalateScoped(refs.resolve("i", args.askId), {
 			type: "manager",
 			projectId: identity.projectId
-		}, (/* @__PURE__ */ new Date()).toISOString()), "i");
+		}, (/* @__PURE__ */ new Date()).toISOString());
+		return `escalated ${refs.short("i", row.id)} → ${row.supervisorId ? "supervisor" : "orchestrator"}`;
 	}
 });
 // src/ai/manager/tools/supervisor.ts
@@ -3137,6 +3639,70 @@ const supervisor_list$1 = defineTool({
 		});
 	}
 });
+// src/ai/_shared/tools/receipts.ts
+function list(values) {
+	return `[${(values ?? []).join(",")}]`;
+}
+function errorsOf(refs, errors) {
+	return (errors ?? []).map((error) => ({
+		...error,
+		reason: refs.text(error.reason)
+	}));
+}
+function formatTicketCreated(refs, result) {
+	if (!result.id) {
+		const lines = [`not_created · issueRefs=${list(result.issueRefs)}`];
+		const errors = errorsOf(refs, result.errors);
+		lines.push(errors.length ? toon({ errors }) : "errors=none");
+		return lines.join("\n");
+	}
+	const projectId = result.projectId ? refs.short("p", result.projectId) : "null";
+	const lines = [`created ${result.id} · project=${projectId}`, `issueRefs=${list(result.issueRefs)} · added=${list(result.added)} · removed=${list(result.removed)} · unchanged=${list(result.unchanged)} · errors=${result.errors?.length ?? 0}`];
+	const errors = errorsOf(refs, result.errors);
+	if (errors.length) lines.push(toon({ errors }));
+	if (result.warning) lines.push(`warning: ${refs.text(result.warning)}`);
+	return lines.join("\n");
+}
+function formatTicketChange(refs, action, result) {
+	const ticketId = result.ticketId ?? "null";
+	const errors = errorsOf(refs, result.errors);
+	const verb = action === "unlink" ? errors.length ? "unlink_failed" : "unlinked" : errors.length ? "attach_failed" : "attached";
+	const flags = [
+		result.linked !== void 0 ? `linked=${result.linked}` : void 0,
+		result.existing !== void 0 ? `existing=${result.existing}` : void 0,
+		result.unlinked !== void 0 ? `unlinked=${result.unlinked}` : void 0,
+		result.triggerId !== void 0 ? `trigger=${refs.short("tr", result.triggerId)}` : void 0,
+		result.reopened !== void 0 ? `reopened=${result.reopened}` : void 0
+	].filter(Boolean);
+	const lines = [`${verb} ${ticketId}${flags.length ? ` · ${flags.join(" · ")}` : ""}`, `issueRefs=${list(result.issueRefs)} · added=${list(result.added)} · removed=${list(result.removed)} · unchanged=${list(result.unchanged)} · errors=${errors.length}`];
+	if (errors.length) lines.push(toon({ errors }));
+	return lines.join("\n");
+}
+function formatTicketList(refs, rows) {
+	const view = shortenValue(refs, rows);
+	const followupsOf = (row) => {
+		const entries = row.followups;
+		if (!Array.isArray(entries) || !entries.length) return null;
+		return entries.map((entry) => {
+			const item = entry;
+			return line(`trigger=${item.triggerId ?? "null"}`, `thread=${item.threadId ?? "null"}`, formatFollowup(item));
+		}).join("; ");
+	};
+	const hasFollowups = view.some((row) => Array.isArray(row.followups) && row.followups.length > 0);
+	const lines = [toon({ tickets: view.map((row) => ({
+		id: row.id,
+		projectId: row.projectId ?? null,
+		title: row.title ?? null,
+		status: row.status ?? null,
+		prState: row.prState ?? null,
+		ciState: row.ciState ?? null,
+		paused: Boolean(row.paused),
+		attention: Boolean(row.attention),
+		...hasFollowups ? { followups: followupsOf(row) } : {}
+	})) })];
+	for (const row of view) if (row.prepareError) lines.push(`blocked ${row.id}: prepareError=${row.prepareError}`);
+	return lines.join("\n");
+}
 // src/ai/manager/tools/ticket.ts
 const list_ticket$2 = defineTool({
 	name: "list_ticket",
@@ -3158,12 +3724,13 @@ const list_ticket$2 = defineTool({
 		attentionOnly: {
 			type: "boolean",
 			description: "true 时只返回存在指向它的 pending ask 的票。"
-		}
+		},
+		response_format: responseFormat
 	},
 	output: {
 		schema: {
 			type: "string",
-			description: "本项目任务列表：id、标题、状态、PR 状态、有无 pending ask。"
+			description: "任务列表；detailed 返回完整 JSON。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -3174,15 +3741,18 @@ const list_ticket$2 = defineTool({
 		const identity = await session.resolve(exec.agent?.session.id ?? "");
 		if (!identity) throw new Error("当前会话没有 Supermesh 身份");
 		if (identity.role !== "manager" || !identity.projectId) throw new Error("仅项目编排可调用");
+		const refs = await references.load(identity);
 		const tickets = await db.ticket.listFiltered({
-			...args,
+			...args.status !== void 0 ? { status: args.status } : {},
+			...args.attentionOnly !== void 0 ? { attentionOnly: args.attentionOnly } : {},
 			projectId: identity.projectId
 		});
-		const result = await Promise.all(tickets.map(async (ticket) => ({
+		const rows = await Promise.all(tickets.map(async (ticket) => ({
 			...ticket,
 			followups: await triggerRouting.ticketFollowupsCompact(ticket.id)
 		})));
-		return shortJson(await references.load(identity), result);
+		if (wantsDetailed(args.response_format)) return shortJson(refs, rows);
+		return formatTicketList(refs, rows);
 	}
 });
 const link_ticket$1 = defineTool({
@@ -3209,7 +3779,7 @@ const link_ticket$1 = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "关联结果。"
+			description: "单行回执：两张票的关联关系。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -3229,7 +3799,7 @@ const link_ticket$1 = defineTool({
 			"completed",
 			"cancelled"
 		].includes(related.status)) await db.ticket.setOpenStatus(ticket.id, "queued", (/* @__PURE__ */ new Date()).toISOString());
-		return JSON.stringify({ linked: true });
+		return `linked ${ticket.id} -[${args.kind}]-> ${related.id}`;
 	}
 });
 const stop_ticket = defineTool({
@@ -3254,7 +3824,7 @@ const stop_ticket = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "结单结果。"
+			description: "单行回执：已取消的票号。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -3287,10 +3857,7 @@ const stop_ticket = defineTool({
 			title: "dropped",
 			message: args.reason ?? "人类要求停止"
 		});
-		return JSON.stringify({
-			id: ticket.id,
-			status: "cancelled"
-		});
+		return `cancelled ${ticket.id}`;
 	}
 });
 const retry_ticket = defineTool({
@@ -3304,7 +3871,7 @@ const retry_ticket = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "重开结果。"
+			description: "单行回执：新 Worker 短 id、票号与状态。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -3322,19 +3889,22 @@ const retry_ticket = defineTool({
 		const refs = await references.load(identity);
 		if (old.status === "running") await session.cancel(old.id);
 		await db.worker.end(old.id, "restarted", (/* @__PURE__ */ new Date()).toISOString());
-		const worker = await db.worker.queue(ticket.id, identity.projectId, old.branch ?? void 0);
+		const priority = await worker$1.queuePriority(ticket.id);
+		const worker = await db.worker.queue(ticket.id, identity.projectId, old.branch ?? void 0, false, priority);
 		if (old.branch && old.worktree) await db.worker.update(worker.id, {
 			branch: old.branch,
 			worktree: old.worktree
 		});
 		await worker$1.reconcile();
-		return shortJson(refs, await db.worker.findById(worker.id), "s");
+		const created = await db.worker.findById(worker.id);
+		if (!created) throw new Error("Worker 不存在");
+		return `retried worker=${refs.short("s", created.id)} · ${created.ticketId} · status=${created.status}`;
 	}
 });
 // src/ai/manager/tools/worker.ts
 const create_worker = defineTool({
 	name: "create_worker",
-	description: "给本项目的一张票开 Worker。并发满了就留在 queued。",
+	description: "给本项目的一张票开 Worker；人工触发或人工跟进的任务优先派工，其余并发满了就留在 queued。",
 	parameters: {
 		ticketId: {
 			type: "string",
@@ -3353,7 +3923,7 @@ const create_worker = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "Worker 记录。直接使用项目目录时 branch 和 worktree 均为 null。"
+			description: "单行回执：Worker 短 id、票号、状态与分支。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -3377,15 +3947,15 @@ const create_worker = defineTool({
 			const decision = await authorization.recheck(current.id);
 			if (!decision.allowed) throw new Error(authorizationDenialMessage(current.id, decision.reason));
 		}
-		const worker = await db.worker.queue(args.ticketId, identity.projectId, isolated ? `dsh/${branch}` : "");
+		const priority = await worker$1.queuePriority(args.ticketId);
+		const worker = await db.worker.queue(args.ticketId, identity.projectId, isolated ? `dsh/${branch}` : "", false, priority);
 		if (worker.status === "running" && session.isArchived(worker.id)) await db.worker.requeue(worker.id);
 		await triggerRouting.claimPendingForTicket(args.ticketId);
 		await worker$1.reconcile();
 		const result = (await db.worker.listByTicket(args.ticketId)).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)).at(-1) ?? await db.worker.findById(worker.id);
-		return shortJson(refs, result?.branch === "" ? {
-			...result,
-			branch: null
-		} : result, "s");
+		if (!result) throw new Error("Worker 不存在");
+		const resultBranch = result.branch === "" ? null : result.branch;
+		return `created worker=${refs.short("s", result.id)} · ${result.ticketId} · status=${result.status} · branch=${resultBranch ?? "null"}`;
 	}
 });
 const send = defineTool({
@@ -3416,7 +3986,7 @@ const send = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "投递结果。"
+			description: "单行回执：消息已入队，或 ask 答案已入队等待投递。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -3441,21 +4011,23 @@ const send = defineTool({
 				type: "manager",
 				projectId: identity.projectId
 			}, (/* @__PURE__ */ new Date()).toISOString());
-			return shortJson(refs, {
-				askId: asks[0].id,
-				delivery: "queued"
-			});
+			return `answered ${refs.short("i", asks[0].id)} · done · delivery=queued`;
 		}
 		if (worker.status === "queued") throw new Error("Worker 还在排队，派工完成后再发送");
+		const human = await worker$1.queuePriority(ticket.id) === "human";
+		if (human && worker.priority !== "human") await db.worker.setPriority(worker.id, "human");
 		const decision = await authorization.recheck(ticket.id);
 		if (!decision.allowed) throw new Error(authorizationDenialMessage(ticket.id, decision.reason));
 		if (!await session.resolve(worker.id)) throw new Error("Worker 会话已归档或日志缺失，不能直接发送");
+		if (worker.status === "ended") {
+			if (!await worker$1.resume(worker.id, (/* @__PURE__ */ new Date()).toISOString(), human ? { priority: "human" } : {})) throw new Error("Worker 槽位已满，暂时无法直接发送，请稍后重试或改为排队派工");
+		}
 		await session.activate(worker.id);
 		await db.worker.resume(worker.id, (/* @__PURE__ */ new Date()).toISOString());
-		const messageId = await session.send(worker.id, refs.text(args.text), args.mode === "interrupt" ? "interrupt" : "wake");
+		await session.send(worker.id, refs.text(args.text), args.mode === "interrupt" ? "interrupt" : "wake");
 		await db.worker.resume(worker.id, (/* @__PURE__ */ new Date()).toISOString());
 		await triggerRouting.claimPendingForTicket(ticket.id);
-		return shortJson(refs, { messageId });
+		return `queued worker=${refs.short("s", worker.id)} · mode=${args.mode}`;
 	}
 });
 const view = defineTool({
@@ -3470,12 +4042,13 @@ const view = defineTool({
 		offset: {
 			type: "integer",
 			description: "从上次的 next_offset 续读；0 表示从头读。"
-		}
+		},
+		response_format: responseFormat
 	},
 	output: {
 		schema: {
 			type: "string",
-			description: "会话正文分片，末尾附 next_offset。"
+			description: "会话正文分片与 next_offset；detailed 返回完整 JSON。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -3489,7 +4062,9 @@ const view = defineTool({
 		const worker = await db.worker.findById(refs.resolve("s", args.workerId));
 		if (!worker || (await db.ticket.findById(worker.ticketId))?.projectId !== identity.projectId) throw new Error("Worker 不属于当前项目");
 		if (args.offset !== void 0 && (!Number.isInteger(args.offset) || args.offset < 0)) throw new Error("offset 必须是非负整数");
-		return shortJson(refs, await session.view(worker.id, args.offset));
+		const page = await session.view(worker.id, args.offset);
+		if (wantsDetailed(args.response_format)) return shortJson(refs, page);
+		return `${refs.text(page.text)}\nnext_offset=${page.next_offset === null ? "null" : page.next_offset}`;
 	}
 });
 const cancel = defineTool({
@@ -3509,7 +4084,7 @@ const cancel = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "是否已受理。"
+			description: "单行回执：取消已受理的 Worker 短 id。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -3526,24 +4101,24 @@ const cancel = defineTool({
 		if (!ticket || ticket.projectId !== identity.projectId) throw new Error("Worker 不属于当前项目");
 		if (worker.status === "ended") throw new Error("Worker 已结束");
 		await session.cancel(worker.id, args.keepInbox);
-		return JSON.stringify({ accepted: true });
+		return `accepted worker=${refs.short("s", worker.id)} · cancelled`;
 	}
 });
 const list_worker = defineTool({
 	name: "list_worker",
 	description: "列出本项目还能接消息的 Worker 和当前回合状态。running 表示正在跑；inactive 表示没有回合在跑，可以 send 继续。会话已归档的不会列出。",
-	parameters: {},
+	parameters: { response_format: responseFormat },
 	output: {
 		schema: {
 			type: "string",
-			description: "Worker 列表：id、票号、标题、状态。"
+			description: "Worker 列表；detailed 返回完整 JSON。"
 		},
 		render: (_args, value) => [{
 			type: "text",
 			text: value
 		}]
 	},
-	execute: async (_args, exec) => {
+	execute: async (args, exec) => {
 		const identity = await session.resolve(exec.agent?.session.id ?? "");
 		if (identity?.role !== "manager" || !identity.projectId) throw new Error("仅项目编排可调用");
 		const rows = [];
@@ -3564,7 +4139,9 @@ const list_worker = defineTool({
 				});
 			}
 		}
-		return shortJson(await references.load(identity), rows, "s");
+		const refs = await references.load(identity);
+		if (wantsDetailed(args.response_format)) return shortJson(refs, rows, "s");
+		return toon({ workers: shortenValue(refs, rows, "s") });
 	}
 });
 // src/ai/preset.ts
@@ -3711,7 +4288,7 @@ const answer = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "答案 id、状态与投递去向。"
+			description: "单行回执：答案已记录并进入投递队列。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -3727,11 +4304,7 @@ const answer = defineTool({
 		const refs = await references.load(identity);
 		const askId = refs.resolve("i", args.askId);
 		await db.inbox.answerScoped(askId, args.text, scope, (/* @__PURE__ */ new Date()).toISOString());
-		return shortJson(refs, {
-			id: askId,
-			status: "done",
-			delivery: "queued"
-		}, "i");
+		return `answered ${refs.short("i", askId)} · done · delivery=queued`;
 	}
 });
 // src/ai/_shared/tools/ticket.ts
@@ -3752,7 +4325,7 @@ const dispatch_ticket = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "派工结果。"
+			description: "单行入队回执；不代表项目编排已开工。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -3767,11 +4340,13 @@ const dispatch_ticket = defineTool({
 		if (identity.role === "supervisor" && !(await db.supervisorTicket.listBySupervisor(identity.supervisorId)).some((row) => row.ticketId === ticket.id)) throw new Error("工单不属于当前 Supervisor");
 		const decision = await authorization.recheck(ticket.id);
 		if (!decision.allowed) throw new Error(authorizationDenialMessage(ticket.id, decision.reason));
-		return shortJson(await references.load(identity), await worker$1.notifyDispatch(ticket.id, {
+		const refs = await references.load(identity);
+		const row = await worker$1.notifyDispatch(ticket.id, {
 			origin: identity.role,
 			supervisorId: identity.supervisorId ?? null,
 			message: args.message
-		}), "i");
+		});
+		return `queued ${ticket.id} → manager · ${refs.short("i", row.id)}`;
 	}
 });
 const note_ticket = defineTool({
@@ -3792,7 +4367,7 @@ const note_ticket = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "投递结果。"
+			description: "单行入队回执；不代表项目编排已读。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -3806,7 +4381,8 @@ const note_ticket = defineTool({
 		const ticket = await db.ticket.findById(args.ticketId);
 		if (!ticket) throw new Error("工单不存在");
 		if (identity.role === "supervisor" && !(await db.supervisorTicket.listBySupervisor(identity.supervisorId)).some((row) => row.ticketId === ticket.id)) throw new Error("工单不属于当前 Supervisor");
-		return shortJson(await references.load(identity), await db.inbox.enqueue({
+		const refs = await references.load(identity);
+		const row = await db.inbox.enqueue({
 			type: "manager",
 			projectId: ticket.projectId,
 			supervisorId: identity.supervisorId ?? null,
@@ -3814,7 +4390,8 @@ const note_ticket = defineTool({
 			kind: "notice",
 			ticketId: ticket.id,
 			message: args.text
-		}), "i");
+		});
+		return `queued ${ticket.id} → manager · ${refs.short("i", row.id)}`;
 	}
 });
 // src/ai/_shared/tools/mesh.ts
@@ -3868,7 +4445,7 @@ const ask_user = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "ask 的 id 与投递去向。"
+			description: "单行回执：ask 短 id 与 delivery=queued/panel。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -3919,11 +4496,7 @@ const ask_user = defineTool({
 			});
 			chat.getChannel(thread.channelId)?.publish(row.id).catch(() => void 0);
 		}
-		return shortJson(refs, {
-			id: row.id,
-			status: "pending",
-			delivery: row.triggerId ? "queued" : "panel"
-		}, "i");
+		return `ask ${refs.short("i", row.id)} · pending · delivery=${row.triggerId ? "queued" : "panel"}`;
 	}
 });
 // src/ai/orchestrator/tools/observer.ts
@@ -4162,7 +4735,7 @@ const create_supervisor = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "新 Supervisor 的 id 与关联工单。"
+			description: "单行回执：新协调者短 id、会话与关联票。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -4207,11 +4780,7 @@ const create_supervisor = defineTool({
 			})
 		});
 		await inbox.notify(await session.activate(sessionId));
-		return shortJson(refs, {
-			id,
-			sessionId,
-			ticketIds
-		}, "sv");
+		return `created ${refs.short("sv", id)} · session=${refs.short("s", sessionId)} · tickets=${ticketIds.join(",")}`;
 	}
 });
 const close_supervisor = defineTool({
@@ -4232,7 +4801,7 @@ const close_supervisor = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "关闭结果，含通知到哪几个项目编排。"
+			description: "单行回执：关闭的协调者与已通知的项目。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -4246,11 +4815,7 @@ const close_supervisor = defineTool({
 		const refs = await references.load(identity);
 		const row = await db.supervisor.findById(refs.resolve("sv", args.supervisorId));
 		if (!row) throw new Error("Supervisor 不存在");
-		if (row.status === "closed") return shortJson(refs, {
-			id: row.id,
-			status: "closed",
-			notified: []
-		}, "sv");
+		if (row.status === "closed") return `closed ${refs.short("sv", row.id)} · notified=none`;
 		const tickets = await Promise.all((await db.supervisorTicket.listBySupervisor(row.id)).map((link) => db.ticket.findById(link.ticketId)));
 		const projects = [...new Set(tickets.flatMap((ticket) => ticket ? [ticket.projectId] : []))];
 		for (const projectId of projects) await db.inbox.enqueue({
@@ -4265,11 +4830,7 @@ const close_supervisor = defineTool({
 		});
 		await db.supervisor.close(row.id, (/* @__PURE__ */ new Date()).toISOString());
 		if (row.sessionId) await archive.session(row.sessionId);
-		return shortJson(refs, {
-			id: row.id,
-			status: "closed",
-			notified: projects
-		}, "sv");
+		return `closed ${refs.short("sv", row.id)} · notified=${projects.length ? projects.map((id) => refs.short("p", id)).join(",") : "none"}`;
 	}
 });
 const attach_tickets_to_supervisor = defineTool({
@@ -4291,7 +4852,7 @@ const attach_tickets_to_supervisor = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "扩范围结果。"
+			description: "单行回执：挂载后的协调者与票。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -4318,7 +4879,7 @@ const attach_tickets_to_supervisor = defineTool({
 			title: row.title,
 			message: `加入 Supervisor ${row.id}: ${added.filter((ticket) => ticket.projectId === projectId).map((ticket) => ticket.id).join(", ")}`
 		});
-		return JSON.stringify({ attached: added.map((ticket) => ticket.id) });
+		return `attached ${refs.short("sv", row.id)} · tickets=${added.length ? added.map((ticket) => ticket.id).join(",") : "none"}`;
 	}
 });
 const detach_tickets_from_supervisor = defineTool({
@@ -4345,7 +4906,7 @@ const detach_tickets_from_supervisor = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "缩范围结果，含通知到哪几个项目编排。"
+			description: "单行回执：摘除后的协调者与票。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -4372,7 +4933,7 @@ const detach_tickets_from_supervisor = defineTool({
 			title: row.title,
 			message: `${args.reason}\n${tickets.filter((ticket) => ticket?.projectId === projectId).map((ticket) => ticket.id).join(", ")}`
 		});
-		return JSON.stringify({ detached: ids });
+		return `detached ${refs.short("sv", row.id)} · tickets=${ids.length ? ids.join(",") : "none"}`;
 	}
 });
 // src/ai/_shared/tools/issue-refs.ts
@@ -4685,7 +5246,7 @@ const triage_thread = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "写入后的 triage 结论。"
+			description: "单行回执：claimed 话题与项目，或 ignored 话题。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -4709,7 +5270,10 @@ const triage_thread = defineTool({
 			await requireMeshProject([thread.id], projectId);
 			await db.thread.claim(thread.id, projectId, (/* @__PURE__ */ new Date()).toISOString());
 		} else await db.thread.ignore(thread.id, (/* @__PURE__ */ new Date()).toISOString());
-		return shortJson(refs, await db.thread.findById(thread.id), "th");
+		const updated = await db.thread.findById(thread.id);
+		if (!updated) throw new Error("话题不存在");
+		const short = refs.short("th", updated.id);
+		return updated.triage === "ignored" ? `ignored ${short}` : `claimed ${short} · project=${updated.projectId ? refs.short("p", updated.projectId) : "null"}`;
 	}
 });
 const attach_thread_to_ticket = defineTool({
@@ -4743,7 +5307,7 @@ const attach_thread_to_ticket = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "挂载结果、实际关联的 Issue、变更及错误明细。"
+			description: "单行回执：挂载结果与 Issue 校验明细。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -4786,13 +5350,14 @@ const attach_thread_to_ticket = defineTool({
 		const result = await ticketIssues.change(ticket.id, "attach", args.issueRefs, thread?.id, args.note, relation);
 		if (trigger && "linked" in result) {
 			const attached = await triggerRouting.attach(ticket.id, trigger.id, args.note);
-			return shortJson(refs, {
+			return formatTicketChange(refs, "attach", {
 				...result,
+				linked: Boolean(result.linked),
 				triggerId: trigger.id,
 				reopened: attached.reopened
 			});
 		}
-		return shortJson(refs, result);
+		return formatTicketChange(refs, "attach", result);
 	}
 });
 const unlink_thread = defineTool({
@@ -4817,7 +5382,7 @@ const unlink_thread = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "摘除结果、实际关联的 Issue、变更及错误明细。"
+			description: "单行回执：摘除结果与 Issue 校验明细。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -4832,7 +5397,7 @@ const unlink_thread = defineTool({
 		if (args.threadId !== void 0 && !args.reason?.trim()) throw new Error("解除话题关联须提供 reason");
 		const refs = await references.load(identity);
 		const threadId = args.threadId === void 0 ? void 0 : refs.resolve("th", args.threadId);
-		return shortJson(refs, await ticketIssues.change(args.ticketId, "unlink", args.issueRefs, threadId, args.reason));
+		return formatTicketChange(refs, "unlink", await ticketIssues.change(args.ticketId, "unlink", args.issueRefs, threadId, args.reason));
 	}
 });
 const delegate_manager = defineTool({
@@ -4874,7 +5439,7 @@ const delegate_manager = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "入队到项目编排收件箱的记录。"
+			description: "单行入队回执：已交给项目编排收件箱。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -4941,7 +5506,7 @@ const delegate_manager = defineTool({
 			triggerId: consumeChatApproval.triggerId,
 			threadId: consumeChatApproval.threadId
 		});
-		return shortJson(refs, row, "i");
+		return `queued ${args.workflow ?? "workflow"} → manager · project=${refs.short("p", project.id)} · ${refs.short("i", row.id)}`;
 	}
 });
 // src/ai/orchestrator/tools/ticket.ts
@@ -4982,7 +5547,7 @@ const create_ticket$1 = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "新票 id、状态和 Issue 关联明细；校验失败只返回明细，不建票。"
+			description: "建票回执与 Issue 校验明细；未建票时保留 issueRefs 与 errors。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -5061,7 +5626,7 @@ const create_ticket$1 = defineTool({
 			inferred: settings.inferred,
 			authorization: prepared
 		});
-		if (!("id" in result)) return shortJson(refs, result);
+		if (!("id" in result)) return formatTicketCreated(refs, result);
 		const createdFrom = trigger?.id ?? admission?.triggerId;
 		if (createdFrom) await triggerRouting.recordTicket(createdFrom, result.id, (/* @__PURE__ */ new Date()).toISOString());
 		if (approvalChannel && trigger) await consumeTicketApprovalGrant(approvalChannel, {
@@ -5070,7 +5635,7 @@ const create_ticket$1 = defineTool({
 			threadId: trigger.threadId,
 			threadIds
 		});
-		return shortJson(refs, {
+		return formatTicketCreated(refs, {
 			...result,
 			warning: issueWarning(result.issueRefs, args.title, args.description, trigger?.text)
 		});
@@ -5100,12 +5665,13 @@ const list_ticket$1 = defineTool({
 		attentionOnly: {
 			type: "boolean",
 			description: "true 时只返回存在指向它的 pending ask 的票 —— 也就是需要人介入的那些。"
-		}
+		},
+		response_format: responseFormat
 	},
 	output: {
 		schema: {
 			type: "string",
-			description: "任务列表，每张票一行：id、项目、标题、状态、PR 状态、有无 pending ask。"
+			description: "任务列表；detailed 返回完整 JSON。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -5119,13 +5685,16 @@ const list_ticket$1 = defineTool({
 		const refs = await references.load(identity);
 		const projectId = args.projectId && refs.resolve("p", args.projectId);
 		const tickets = await db.ticket.listFiltered({
-			...args,
+			...args.status !== void 0 ? { status: args.status } : {},
+			...args.attentionOnly !== void 0 ? { attentionOnly: args.attentionOnly } : {},
 			projectId
 		});
-		return shortJson(refs, await Promise.all(tickets.map(async (ticket) => ({
+		const rows = await Promise.all(tickets.map(async (ticket) => ({
 			...ticket,
 			followups: await triggerRouting.ticketFollowupsCompact(ticket.id)
-		}))));
+		})));
+		if (wantsDetailed(args.response_format)) return shortJson(refs, rows);
+		return formatTicketList(refs, rows);
 	}
 });
 // src/ai/orchestrator/index.ts
@@ -5179,11 +5748,11 @@ const orchestrator = definePreset({
 const list_ticket = defineTool({
 	name: "list_ticket",
 	description: "列自己关联的工单及其进度。每次醒来先看它 —— 不要只信收件箱里那一条转述。",
-	parameters: {},
+	parameters: { response_format: responseFormat },
 	output: {
 		schema: {
 			type: "string",
-			description: "关联工单：id、项目、状态、prState、有无 pending ask。"
+			description: "关联工单列表；detailed 返回完整 JSON。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -5203,7 +5772,9 @@ const list_ticket = defineTool({
 				attention: (await db.inbox.listByTicket(ticket.id)).some(isOpenAsk)
 			};
 		}));
-		return shortJson(await references.load(identity), tickets);
+		const refs = await references.load(identity);
+		if (wantsDetailed(args.response_format)) return shortJson(refs, tickets);
+		return formatTicketList(refs, tickets);
 	}
 });
 const create_ticket = defineTool({
@@ -5235,7 +5806,7 @@ const create_ticket = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "新票 id、状态和 Issue 关联明细；校验失败只返回明细，不建票。"
+			description: "建票回执与 Issue 校验明细；未建票时保留 issueRefs 与 errors。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -5261,11 +5832,11 @@ const create_ticket = defineTool({
 			description: args.description,
 			issueRefs: args.issueRefs
 		});
-		if (!("id" in ticket)) return shortJson(refs, ticket);
+		if (!("id" in ticket)) return formatTicketCreated(refs, ticket);
 		const admission = await latestTriggerStrength(threadIds);
 		if (admission) await triggerRouting.recordTicket(admission.triggerId, ticket.id, (/* @__PURE__ */ new Date()).toISOString());
 		await db.supervisorTicket.link(identity.supervisorId, ticket.id, (/* @__PURE__ */ new Date()).toISOString());
-		return shortJson(refs, {
+		return formatTicketCreated(refs, {
 			...ticket,
 			warning: issueWarning(ticket.issueRefs, args.title, args.description)
 		});
@@ -5289,7 +5860,7 @@ const link_dependency_ticket = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "依赖记录结果。"
+			description: "单行回执：依赖方向已记录。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -5306,7 +5877,7 @@ const link_dependency_ticket = defineTool({
 		await db.ticket.requireOpen(args.ticketId);
 		if (args.ticketId === args.dependsOn) throw new Error("工单不能依赖自己");
 		await db.ticketLink.link(args.ticketId, args.dependsOn, "depends", (/* @__PURE__ */ new Date()).toISOString());
-		return JSON.stringify({ linked: true });
+		return `linked ${args.ticketId} -[depends]-> ${args.dependsOn}`;
 	}
 });
 const link_ticket = defineTool({
@@ -5327,7 +5898,7 @@ const link_ticket = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "关联结果。"
+			description: "单行回执：相关性关联已记录。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -5343,10 +5914,7 @@ const link_ticket = defineTool({
 		if (tickets.some((ticket) => !ticket)) throw new Error("工单不存在");
 		await requireScope(identity.supervisorId, tickets.map((ticket) => ticket.projectId));
 		await db.ticketLink.link(args.ticketId, args.relatedId, "relates", (/* @__PURE__ */ new Date()).toISOString());
-		return JSON.stringify({
-			linked: true,
-			kind: "relates"
-		});
+		return `linked ${args.ticketId} ↔ ${args.relatedId} · relates`;
 	}
 });
 /** 票所属项目必须落在这个 supervisor 的协调范围内（即它已关联票涉及的项目）。 */
@@ -5380,7 +5948,7 @@ const report$1 = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "是否已投递。"
+			description: "单行回执：已记录状态。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -5391,14 +5959,15 @@ const report$1 = defineTool({
 		const identity = await session.resolve(exec.agent?.session.id ?? "");
 		if (!identity) throw new Error("当前会话没有 Supermesh 身份");
 		if (identity.role !== "supervisor" || !identity.supervisorId) throw new Error("仅 Supervisor 可调用");
-		return shortJson(await references.load(identity), await db.inbox.enqueue({
+		await db.inbox.enqueue({
 			type: "orchestrator",
 			supervisorId: identity.supervisorId,
 			origin: "supervisor",
 			kind: "notice",
 			title: args.state,
 			message: args.summary
-		}), "i");
+		});
+		return `recorded · ${args.state}`;
 	}
 });
 const ask$1 = defineTool({
@@ -5412,7 +5981,7 @@ const ask$1 = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "ask 的 id。"
+			description: "单行回执：已排队给主编排的 ask 短 id。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -5423,13 +5992,15 @@ const ask$1 = defineTool({
 		const identity = await session.resolve(exec.agent?.session.id ?? "");
 		if (!identity) throw new Error("当前会话没有 Supermesh 身份");
 		if (identity.role !== "supervisor" || !identity.supervisorId) throw new Error("仅 Supervisor 可调用");
-		return shortJson(await references.load(identity), await db.inbox.enqueueAsk({
+		const refs = await references.load(identity);
+		const row = await db.inbox.enqueueAsk({
 			type: "orchestrator",
 			supervisorId: identity.supervisorId,
 			origin: "supervisor",
 			kind: "ask",
 			message: args.question
-		}), "i");
+		});
+		return `queued ask ${refs.short("i", row.id)} → orchestrator`;
 	}
 });
 // src/ai/index.ts
@@ -5981,7 +6552,7 @@ const report = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "是否已记录。"
+			description: "单行回执：已记录票号与状态。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -6008,10 +6579,7 @@ const report = defineTool({
 			}
 		}
 		await db.worker.reportProgress(worker.id, args.state, args.summary);
-		return JSON.stringify({
-			recorded: true,
-			state: args.state
-		});
+		return `recorded ${identity.ticketId} · ${args.state}`;
 	}
 });
 const ask = defineTool({
@@ -6025,7 +6593,7 @@ const ask = defineTool({
 	output: {
 		schema: {
 			type: "string",
-			description: "ask 的 id。"
+			description: "单行回执：已排队给项目编排的 ask 短 id。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -6039,7 +6607,8 @@ const ask = defineTool({
 		const ticket = await db.ticket.requireOpen(identity.ticketId);
 		const worker = await db.worker.findById(identity.workerId);
 		if (!worker || worker.status === "ended") throw new Error("Worker 已结束");
-		return shortJson(await references.load(identity), await db.inbox.enqueueAsk({
+		const refs = await references.load(identity);
+		const row = await db.inbox.enqueueAsk({
 			type: "manager",
 			projectId: ticket.projectId,
 			origin: "worker",
@@ -6047,7 +6616,8 @@ const ask = defineTool({
 			ticketId: ticket.id,
 			workerId: worker.id,
 			message: args.question
-		}), "i");
+		});
+		return `queued ask ${refs.short("i", row.id)} → manager`;
 	}
 });
 // src/ai/worker/index.ts

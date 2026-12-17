@@ -50,7 +50,7 @@ export const binding = defineService({
           await authorization.notifyDenied(ticket.id, decision)
           return
         }
-        await db.worker.queue(ticket.id, ticket.projectId).catch(() => undefined)
+        await db.worker.queue(ticket.id, ticket.projectId, undefined, false, 'human').catch(() => undefined)
       },
     }
     const delivery: DeliveryPort<Resource> = {

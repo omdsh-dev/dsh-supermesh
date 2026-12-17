@@ -9,10 +9,11 @@ import { useTranslation } from '@/client/hooks/use-translation'
 import { formatTicketTriggerSource, ticketStageMeta } from '@/client/pages/ticket/model'
 import { sanitizeChatTitle } from '@/utils/display'
 
-export function Row({ task, refreshedAt, className = '' }: {
+export function Row({ task, refreshedAt, className = '', queue }: {
   task: GetApiSupermeshTicketResponse['data'][number]
   refreshedAt: string | null
   className?: string
+  queue?: GetApiSupermeshTicketResponse['queue']
 }): ReactNode {
   const { t } = useTranslation()
   const { openTicket } = useActions()
@@ -71,6 +72,12 @@ export function Row({ task, refreshedAt, className = '' }: {
                         {source.text}
                       </span>
                     )}
+              </>
+            )}
+            {task.status === 'queued' && task.queuePosition !== null && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{`${t('ticketQueueWaiting')} · ${t('ticketQueuePosition', { position: task.queuePosition, queued: queue?.queued ?? task.queuePosition })}`}</span>
               </>
             )}
             {(duration || task.status === 'queued') && (

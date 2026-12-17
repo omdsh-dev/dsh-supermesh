@@ -14,6 +14,7 @@ model Worker {
   id          String           @id
   ticketId    String
   status      WorkerStatus
+  priority    WorkerPriority   @default(background)
   createdAt   String
   /// 会话真正开始跑的时间
   startedAt   String?
@@ -54,8 +55,13 @@ model Worker {
   inbox  Inbox[]
 
   @@index([ticketId, createdAt])
-  @@index([status])
+  @@index([status, priority, createdAt])
   @@map("worker")
+}
+
+enum WorkerPriority {
+  human
+  background
 }
 
 /// Worker 会话本身的存活状态。

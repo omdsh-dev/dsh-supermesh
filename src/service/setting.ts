@@ -9,6 +9,7 @@ const defaults: Settings = {
   administrators: [],
   inferred: 'observe',
   maxWorkers: 10,
+  humanReservedSlots: 1,
   backgroundLimitMinutes: 30,
   autoMerge: false,
   autoMergeMaxLines: 200,
@@ -21,6 +22,7 @@ const defaults: Settings = {
 }
 const limits = {
   maxWorkers: [1, 16],
+  humanReservedSlots: [0, 16],
   backgroundLimitMinutes: [1, 1440],
   autoMergeMaxLines: [1, 10000],
   deliveryMaxAttempts: [1, 20],

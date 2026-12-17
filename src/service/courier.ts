@@ -231,7 +231,7 @@ export const courier = defineService({
         }
         if (!(await db.ticket.revive(ticket.id, at)))
           continue
-        await db.worker.queue(ticket.id, ticket.projectId)
+        await db.worker.queue(ticket.id, ticket.projectId, undefined, false, 'human')
         offer(target, `发给工单 ${ticket.id} 的项目编排，并重新唤醒该工单`)
         pendingClaims.push(ticket.id)
       }

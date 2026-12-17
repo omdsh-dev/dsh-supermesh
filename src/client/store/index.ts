@@ -13,7 +13,7 @@ export type ChatDetailSubTab = 'messages' | 'observer' | 'rules'
 
 export const store = defineStore({
   init: () => {
-    const saved: RuntimeSettings = { administrators: [], inferred: 'observe', maxWorkers: 10, backgroundLimitMinutes: 30, autoMerge: false, autoMergeMaxLines: 200, autoArchiveWorkers: false, deliveryMaxAttempts: 3, deliveryRetryCeilingSeconds: 60 }
+    const saved: RuntimeSettings = { administrators: [], inferred: 'observe', maxWorkers: 10, humanReservedSlots: 1, backgroundLimitMinutes: 30, autoMerge: false, autoMergeMaxLines: 200, autoArchiveWorkers: false, deliveryMaxAttempts: 3, deliveryRetryCeilingSeconds: 60 }
     return ({
       navigation: { page: 'overview' as Page, ticketId: null as string | null, returnTo: 'overview' as 'overview' | 'ticket' | 'trigger' | 'trigger/detail' },
       channel: { selected: null as OverviewChannelKind | null },

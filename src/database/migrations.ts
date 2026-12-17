@@ -400,6 +400,17 @@ export const migrations: Record<string, string> = {
     CREATE INDEX "ticket_authorization_triggerId_idx" ON "ticket_authorization"("triggerId");
   `,
 
+  '20261217032356_worker_priority': `
+    -- AlterTable
+    ALTER TABLE "worker" ADD COLUMN "priority" TEXT NOT NULL DEFAULT 'background';
+
+    -- DropIndex
+    DROP INDEX "worker_status_idx";
+
+    -- CreateIndex
+    CREATE INDEX "worker_status_priority_createdAt_idx" ON "worker"("status", "priority", "createdAt");
+  `,
+
   '20261217032410_trigger_disposition_trace': `
     -- CreateTable
     CREATE TABLE "trigger_route" (

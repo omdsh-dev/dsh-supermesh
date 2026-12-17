@@ -7,6 +7,7 @@ export interface Settings {
   administrators: string[]
   inferred: InferredMode
   maxWorkers: number
+  humanReservedSlots: number
   backgroundLimitMinutes: number
   autoMerge: boolean
   autoMergeMaxLines: number
