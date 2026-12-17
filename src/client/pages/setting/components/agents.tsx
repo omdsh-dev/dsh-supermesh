@@ -120,11 +120,12 @@ export function Agents({ onNotice }: { onNotice: () => void }): ReactNode {
     }
   }
 
-  const error = models.error?.message ?? catalog.error?.message
-  if ((models.isLoading || catalog.isLoading || presets.isLoading) && !error)
+  const error = (!models.data ? models.error : null) ?? (!catalog.data ? catalog.error : null) ?? (!presets.data ? presets.error : null)
+  if (!draft || !baseline || !catalog.data || !presets.data) {
+    if (error)
+      return <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{t('settingAgentsCatalogError', { error: error.message })}</p>
     return <p role="status" className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('settingAgentsLoading')}</p>
-  if (!draft || !baseline || !catalog.data || !presets.data)
-    return <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{t('settingAgentsCatalogError', { error: error ?? '' })}</p>
+  }
 
   const catalogue = catalog.data
   const fallback = catalogue.default

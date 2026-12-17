@@ -1,4 +1,4 @@
-import { $ as record, A as triggerRouting, B as roleModel, C as chatEnvironment, D as registerMissingThreads, E as latestTriggerStrength, F as registerDsBot, G as DSH_PLUGIN_HOME, H as defineService, I as parseDsBotChatId, J as digest, K as array, L as addressedToBot, M as chat, N as meshRoomContext, O as resolveChatTriggerAuthority, P as readDsBotGroupHistory, Q as number, R as ticketAllowed, S as shortKind, T as isConfiguredAdministrator, U as singlet, V as setting, W as db, X as identity, Y as escapeRegex, Z as now, _ as shell, a as normalizeAndValidateTicketApproval, at as extractChatScopeAndId, b as inbox, c as bindThreads, d as worker$1, et as text, f as archive, g as devops, h as worktree, i as hasTicketApprovalGrant, it as listChatChannelIds, j as channel, k as courier, l as closeThread, m as project, n as questionParameters, nt as ChannelError, o as registerTicketApproval, ot as isGroupListened, p as server, q as cursorAt, r as consumeTicketApprovalGrant, rt as isChatChannelId, s as resolveEffectiveTicketPolicy, st as resolveGroupPolicy, t as enqueueQuestion, tt as timestamp, u as recordThread, v as channelProxyEnvironment, w as readChatArchive, x as references, y as session, z as ticketAuthorizationRequired } from "./adapter-CYaOt0CW.js";
+import { $ as number, A as ticketTarget, B as ticketAuthorizationRequired, C as chatEnvironment, D as registerMissingThreads, E as latestTriggerStrength, F as readDsBotGroupHistory, G as db, H as setting, I as registerDsBot, J as cursorAt, K as DSH_PLUGIN_HOME, L as parseDsBotChatId, M as channel, N as chat, O as resolveChatTriggerAuthority, P as meshRoomContext, Q as now, R as addressedToBot, S as shortKind, T as isConfiguredAdministrator, U as defineService, V as roleModel, W as singlet, X as escapeRegex, Y as digest, Z as identity, _ as shell, a as normalizeAndValidateTicketApproval, at as listChatChannelIds, b as inbox, c as bindThreads, ct as resolveGroupPolicy, d as worker$1, et as record, f as archive, g as devops, h as worktree, i as hasTicketApprovalGrant, it as isChatChannelId, j as triggerRouting, k as courier, l as closeThread, m as project, n as questionParameters, nt as timestamp, o as registerTicketApproval, ot as extractChatScopeAndId, p as server, q as array, r as consumeTicketApprovalGrant, rt as ChannelError, s as resolveEffectiveTicketPolicy, st as isGroupListened, t as enqueueQuestion, tt as text, u as recordThread, v as channelProxyEnvironment, w as readChatArchive, x as references, y as session, z as ticketAllowed } from "./adapter-Bf88VSrv.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -694,6 +694,7 @@ async function notifyBranchCi(input) {
 		updatedAt: now()
 	});
 	const triggerId = `${watch.id}:revision:${watch.revision}`;
+	const at = now();
 	await db.trigger.ingest({
 		id: triggerId,
 		channelId: input.channel,
@@ -704,9 +705,11 @@ async function notifyBranchCi(input) {
 		mentioned: 0,
 		text: input.message,
 		url: input.url,
-		at: now(),
+		at,
 		ref: input.head
 	});
+	await triggerRouting.recordAdmitted(triggerId, "分支 CI 检查结果变化，进入关联工单评估", at);
+	const deliveries = [];
 	for (const ticketId of await db.ticketThread.listTicketIds(threadId)) {
 		const ticket = await db.ticket.findById(ticketId);
 		if (!ticket || [
@@ -714,19 +717,19 @@ async function notifyBranchCi(input) {
 			"completed",
 			"cancelled"
 		].includes(ticket.status)) continue;
-		await db.inbox.enqueue({
-			id: `${triggerId}:ticket:${ticketId}`,
-			type: "manager",
+		deliveries.push({
+			target: ticketTarget(ticket),
+			inboxId: `${triggerId}:ticket:${ticketId}`,
 			origin: "system",
 			kind: "notice",
-			projectId: ticket.projectId,
-			ticketId,
-			triggerId,
-			threadId,
 			title: input.message,
-			message: input.message
+			message: input.message,
+			threadId,
+			reason: `发给工单 ${ticketId} 的项目编排`
 		});
 	}
+	if (deliveries.length) await triggerRouting.deliver(triggerId, deliveries, void 0, at);
+	else await triggerRouting.recordEvaluationSkipped(triggerId, "没有订阅该话题的活工单，仅记录 CI 变化", at);
 }
 // src/channel/github/service/resource.ts
 const resource$1 = defineService({
@@ -1035,38 +1038,45 @@ const pull = defineService({
 			});
 			const triggerId = `${watch.id}:revision:${watch.revision}`;
 			const message = `PR #${target.number}: ${state}, CI ${ciState}${ciError ? ` (${ciError})` : ""}`;
-			if (!await db.trigger.exists(triggerId)) await db.trigger.ingest({
-				id: triggerId,
-				channelId: "github",
-				threadId,
-				kind: "ci",
-				actorName: null,
-				human: 0,
-				mentioned: 0,
-				text: message,
-				url: thread.url,
-				at: now(),
-				ref: head
-			});
+			const at = now();
+			let created = false;
+			if (!await db.trigger.exists(triggerId)) {
+				await db.trigger.ingest({
+					id: triggerId,
+					channelId: "github",
+					threadId,
+					kind: "ci",
+					actorName: null,
+					human: 0,
+					mentioned: 0,
+					text: message,
+					url: thread.url,
+					at,
+					ref: head
+				});
+				await triggerRouting.recordAdmitted(triggerId, "PR 检查状态变化，进入关联工单评估", at);
+				created = true;
+			}
+			const deliveries = [];
 			for (const ticketId of subscriptions) {
 				const ticket = await db.ticket.findById(ticketId);
 				if (ticket?.projectId === projectId && ![
 					"done",
 					"completed",
 					"cancelled"
-				].includes(ticket.status)) await db.inbox.enqueue({
-					id: `${triggerId}:ticket:${ticketId}`,
-					type: "manager",
+				].includes(ticket.status)) deliveries.push({
+					target: ticketTarget(ticket),
+					inboxId: `${triggerId}:ticket:${ticketId}`,
 					origin: "system",
 					kind: "notice",
-					projectId,
-					ticketId,
-					triggerId,
-					threadId,
 					title: message,
-					message
+					message,
+					threadId,
+					reason: `发给工单 ${ticketId} 的项目编排`
 				});
 			}
+			if (deliveries.length) await triggerRouting.deliver(triggerId, deliveries, void 0, at);
+			else if (created) await triggerRouting.recordEvaluationSkipped(triggerId, "没有可接收该 CI 变化的工单", at);
 			return {
 				ok: !ciError,
 				...ciError ? {
@@ -4679,6 +4689,8 @@ const create_ticket$1 = defineTool({
 			inferred: settings.inferred
 		});
 		if (!("id" in result)) return shortJson(refs, result);
+		const createdFrom = trigger?.id ?? admission?.triggerId;
+		if (createdFrom) await triggerRouting.recordTicket(createdFrom, result.id, (/* @__PURE__ */ new Date()).toISOString());
 		if (approvalChannel && trigger) await consumeTicketApprovalGrant(approvalChannel, {
 			projectId,
 			triggerId: trigger.id,
@@ -4871,6 +4883,8 @@ const create_ticket = defineTool({
 			issueRefs: args.issueRefs
 		});
 		if (!("id" in ticket)) return shortJson(refs, ticket);
+		const admission = await latestTriggerStrength(threadIds);
+		if (admission) await triggerRouting.recordTicket(admission.triggerId, ticket.id, (/* @__PURE__ */ new Date()).toISOString());
 		await db.supervisorTicket.link(identity.supervisorId, ticket.id, (/* @__PURE__ */ new Date()).toISOString());
 		return shortJson(refs, {
 			...ticket,

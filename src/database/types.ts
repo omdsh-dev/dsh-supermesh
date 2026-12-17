@@ -89,6 +89,12 @@ export const TriggerKind = {
     push: "push"
 } as const;
 export type TriggerKind = (typeof TriggerKind)[keyof typeof TriggerKind];
+export const TriggerFanoutRole = {
+    follow: "follow",
+    revive: "revive",
+    attach: "attach"
+} as const;
+export type TriggerFanoutRole = (typeof TriggerFanoutRole)[keyof typeof TriggerFanoutRole];
 export const TicketLinkKind = {
     depends: "depends",
     relates: "relates"
@@ -514,6 +520,32 @@ export type Trigger = {
      */
     ref: string | null;
 };
+export type TriggerDisposition = {
+    id: string;
+    triggerId: string;
+    stage: string;
+    outcome: string;
+    reason: string;
+    at: string;
+    ticketId: string | null;
+};
+export type TriggerFanout = {
+    triggerId: string;
+    ticketId: string;
+    role: TriggerFanoutRole;
+    createdAt: string;
+};
+export type TriggerHandback = {
+    triggerId: string;
+    ticketId: string;
+    reason: string;
+    at: string;
+};
+export type TriggerRoute = {
+    triggerId: string;
+    requeuedAt: string | null;
+    createdAt: string;
+};
 export type Worker = {
     /**
      * DSH 会话 id，直接就是主键
@@ -576,5 +608,9 @@ export type DB = {
     ticket_link: TicketLink;
     ticket_thread: TicketThread;
     trigger: Trigger;
+    trigger_disposition: TriggerDisposition;
+    trigger_fanout: TriggerFanout;
+    trigger_handback: TriggerHandback;
+    trigger_route: TriggerRoute;
     worker: Worker;
 };
