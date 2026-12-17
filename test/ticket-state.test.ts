@@ -166,4 +166,32 @@ describe('这一轮结束后的 Worker 续跑', () => {
     expect(await worker.resume('w-3', later)).toBe(false)
     expect((await ticket.findById('T-003'))?.status).toBe('queued')
   })
+
+  it('未结单票的 ready 汇报与失败记录都可直接续跑，已结单票不可', async () => {
+    await connection.updateTable('ticket').set({ prUrl: 'https://github.com/owner/repo/pull/1', prState: 'open', ciState: 'failing' }).where('id', '=', 'T-003').execute()
+    await ended('w-review', 'T-003')
+    await connection.updateTable('worker').set({ reportState: 'ready', report: '完成', reportAt: later }).where('id', '=', 'w-review').execute()
+    await connection.updateTable('ticket').set({ status: 'review' }).where('id', '=', 'T-003').execute()
+    const current = await worker.findDirectExecution('w-review')
+    expect(current).toMatchObject({ id: 'w-review', ticketId: 'T-003', reportState: 'ready' })
+    const project = await connection.selectFrom('project').selectAll().where('id', '=', 'p1').executeTakeFirstOrThrow()
+    expect(current && await worker.resume('w-review', later, { current, project })).toBe(true)
+    expect(await worker.findById('w-review')).toMatchObject({ status: 'running', endedAt: null, endedReason: null, reportState: 'ready' })
+    expect(await ticket.findById('T-003')).toMatchObject({ status: 'running', ciState: 'failing' })
+
+    await connection.insertInto('ticket').values({ id: 'T-failed', projectId: 'p1', channelId: 'github', title: 'failed', description: null, status: 'idle', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null }).execute()
+    await ended('w-failed', 'T-failed')
+    await connection.updateTable('worker').set({ endedReason: 'failed', reportState: 'failed', report: '失败', reportAt: later }).where('id', '=', 'w-failed').execute()
+    expect(await worker.findDirectExecution('w-failed')).toMatchObject({ id: 'w-failed', endedReason: 'failed', reportState: 'failed' })
+
+    for (const status of ['done', 'completed', 'cancelled'] as const) {
+      const ticketId = `T-${status}`
+      const workerId = `w-${status}`
+      await connection.insertInto('ticket').values({ id: ticketId, projectId: 'p1', channelId: 'github', title: status, description: null, status: 'queued', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null }).execute()
+      await ended(workerId, ticketId)
+      await connection.updateTable('worker').set({ reportState: 'ready', report: '完成', reportAt: later }).where('id', '=', workerId).execute()
+      await connection.updateTable('ticket').set({ status }).where('id', '=', ticketId).execute()
+      expect(await worker.findDirectExecution(workerId)).toBeUndefined()
+    }
+  })
 })

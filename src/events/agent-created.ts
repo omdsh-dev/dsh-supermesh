@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { MessageSource } from '@deepseek-ai/dsh-llm'
 import type { AgentPreset } from '@/ai/preset'
+import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { agents } from '@/ai'
 import { worker } from '@/ai/worker'
 import { inbox } from '@/service/inbox'
@@ -11,12 +12,26 @@ import { setting } from '@/service/setting'
 import { skill } from '@/service/skill'
 import { worker as workerService } from '@/service/worker'
 
+declare module '@deepseek-ai/dsh-llm' {
+  interface MessageSourceMap {
+    'supermesh-worker': { kind: 'supermesh-worker', form: 'notice', summary: string }
+  }
+}
+
 function isOwnerPrompt(source: MessageSource): boolean {
   if (source.kind !== 'user' || !('rpcId' in source) || typeof source.rpcId !== 'string')
     return false
   const id = source.rpcId.trim()
   return !!id && !/^(?:supermesh|im|api):/.test(id) && !('principal' in source && source.principal !== undefined)
     && !('via' in source) && !('imOrigin' in source) && !('senderSessionId' in source)
+}
+
+function appendWorkerNotice(agent: Agent, text: string): void {
+  const message = createUserMessage({
+    content: [{ type: 'text', text }],
+    source: { kind: 'supermesh-worker', form: 'notice', summary: boundContextSummary(text) },
+  })
+  agent.session.append('user/message', message, { surfaceOp: 'append' })
 }
 
 export async function attachAgentSkills(ctx: Context, agent: Agent, role: NonNullable<Awaited<ReturnType<typeof session.attach>>>): Promise<void> {
@@ -38,11 +53,16 @@ export async function handleAgentCreated(ctx: Context, agent: Agent): Promise<un
       const disposers = [
         agent.ctx.on('agent/pre-step', async ({ messages, signal }, next) => {
           const step = await next()
-          if (step.kind === 'enter' && !signal.aborted && messages.some(({ id, source }) =>
-            isOwnerPrompt(source) && step.messages.some(message => message.id === id))) {
-            await workerService.resumeOnInput(agent, signal)
-          }
-          return step
+          if (step.kind !== 'enter' || signal.aborted)
+            return step
+          const owner = messages.some(({ id, source }) =>
+            isOwnerPrompt(source) && step.messages.some(message => message.id === id))
+          const admission = await workerService.resumeOnInput(agent, signal, owner)
+          if (admission.allowed)
+            return step
+          if (owner && admission.notice)
+            appendWorkerNotice(agent, admission.notice)
+          return { kind: 'reject' }
         }),
         ...worker.tools.map(tool => agent.ctx.tools.register(tool)),
         agent.ctx.systemPrompt.section({

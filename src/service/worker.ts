@@ -136,26 +136,66 @@ export const worker = defineService({
         await Promise.allSettled([singlet.drain(), ...[...eventQueues.values()]])
     }
   },
-  async resumeOnInput(agent: Agent, signal: AbortSignal): Promise<void> {
+  async resumeOnInput(agent: Agent, signal: AbortSignal, owner: boolean): Promise<{ allowed: boolean, notice?: string }> {
     const id = agent.session.id
     await eventQueues.get(id)
+    if (stopped || signal.aborted)
+      return { allowed: false }
+    const identity = await session.resolve(id)
+    if (identity?.role !== 'worker' || identity.workerId !== id || !identity.ticketId || !identity.projectId)
+      return { allowed: false, notice: owner ? '当前执行会话没有可继续的 Worker 身份；请让项目编排重新派工。' : undefined }
+    const ticket = await db.ticket.findById(identity.ticketId)
+    if (!ticket)
+      return { allowed: false, notice: owner ? '工单不存在，Worker 不能继续执行。' : undefined }
+    if (closed(ticket)) {
+      const status = ticket.status === 'cancelled' ? '已取消' : '已结束'
+      const next = ticket.status === 'cancelled'
+        ? '请在来源话题重新发起，由主编排重新分诊或让项目编排新建工单。'
+        : '请回到来源话题重新唤起工单，或让项目编排新建工单。'
+      return { allowed: false, notice: owner ? `工单 ${ticket.id} ${status}（${ticket.status}），Worker 不能继续执行或修改外部状态。${next}` : undefined }
+    }
+    const worker = await db.worker.findById(id)
+    if (!worker)
+      return { allowed: false, notice: owner ? `工单 ${ticket.id} 的 Worker 记录不存在；请让项目编排重新派工。` : undefined }
+    if (worker.status !== 'ended')
+      return { allowed: true }
+    if (!owner)
+      return { allowed: false }
     const current = await db.worker.findDirectExecution(id)
     if (!current)
-      return
-    const identity = await session.resolve(id)
-    if (identity?.role !== 'worker' || identity.workerId !== id || identity.ticketId !== current.ticketId || !identity.projectId)
-      return
+      return { allowed: false, notice: await directInputNotice(ticket, worker, identity.projectId) }
     const project = await db.project.findById(identity.projectId)
-    if (!project?.enabled || !(await session.workerWorkspace(project)).sessionIds.includes(id))
-      return
+    if (!project?.enabled)
+      return { allowed: false, notice: await directInputNotice(ticket, worker, identity.projectId) }
+    try {
+      if (!(await session.workerWorkspace(project)).sessionIds.includes(id))
+        return { allowed: false, notice: await directInputNotice(ticket, worker, identity.projectId) }
+    }
+    catch {
+      return { allowed: false, notice: `工单 ${ticket.id} 的项目工作区不可用；请修复工作区后再试，或让项目编排重新派工。` }
+    }
     const ctx = getServerContext<Context>(server)
-    if (current.worktree && current.branch)
-      await worktree.verify(project.directory, current.worktree, current.branch)
-    else if (current.branch !== PROJECT_CHECKOUT || current.worktree)
-      return
+    if (current.worktree && current.branch) {
+      try {
+        await worktree.verify(project.directory, current.worktree, current.branch)
+      }
+      catch {
+        return { allowed: false, notice: `工单 ${ticket.id} 的工作树或分支已变化，不能继续执行；请让项目编排重新派工。` }
+      }
+    }
+    else if (current.branch !== PROJECT_CHECKOUT || current.worktree) {
+      return { allowed: false, notice: `工单 ${ticket.id} 的执行环境不完整，不能继续执行；请让项目编排重新派工。` }
+    }
     if (stopped || signal.aborted || session.isArchived(id) || ctx.agents.get(id) !== agent || ctx.workingDirectory.get(agent.session) !== (current.worktree ?? project.directory))
-      return
-    await db.worker.resume(id, new Date().toISOString(), { current, project })
+      return { allowed: false, notice: owner ? `工单 ${ticket.id} 的执行会话状态已变化，不能继续执行；请让项目编排重新派工后再试。` : undefined }
+    if (!(await db.worker.resume(id, new Date().toISOString(), { current, project }))) {
+      const latest = await db.worker.findById(id)
+      const latestTicket = await db.ticket.findById(ticket.id)
+      if (latest?.status !== 'ended' && latestTicket && !closed(latestTicket))
+        return { allowed: true }
+      return { allowed: false, notice: await directInputNotice(ticket, worker, identity.projectId) }
+    }
+    return { allowed: true }
   },
   reconcile: singlet('worker:slots', async () => {
     const settings = await setting.load()
@@ -596,6 +636,34 @@ async function blockedByDependency(ticketId: string): Promise<boolean> {
     return true
   }
   return false
+}
+
+async function directInputNotice(ticket: Selectable<DB['ticket']>, worker: Selectable<DB['worker']>, projectId: string): Promise<string> {
+  const project = await db.project.findById(projectId)
+  if (!project?.enabled)
+    return `项目未启用，Worker 不能继续执行工单 ${ticket.id}；请先启用项目再重新发送消息。`
+  if (ticket.paused)
+    return `工单 ${ticket.id} 已暂停，Worker 不能开始这一轮；请先在工单面板解除暂停，再重新发送消息。`
+  if (ticket.prState === 'merged' || ticket.prState === 'closed')
+    return `工单 ${ticket.id} 的变更请求已${ticket.prState === 'merged' ? '合并' : '关闭'}，Worker 不能继续执行；请等待工单结单，或让项目编排新建工单。`
+  if (ticket.status !== 'idle' && ticket.status !== 'review')
+    return `工单 ${ticket.id} 当前状态为 ${ticket.status}，不能直接续跑；请等待当前调度完成，或让项目编排重新派工。`
+  if (ticket.prepareError)
+    return `工单 ${ticket.id} 准备失败（${ticket.prepareError}），Worker 不能继续执行；请让项目编排重新派工。`
+  if (await blockedByDependency(ticket.id))
+    return `工单 ${ticket.id} 有未完成的前置依赖，暂不能继续执行；请等待依赖完成后再试。`
+  const workers = await db.worker.listByTicket(ticket.id)
+  const latest = workers.reduce<Selectable<DB['worker']> | undefined>((current, row) => {
+    if (!current)
+      return row
+    const order = current.createdAt.localeCompare(row.createdAt)
+    return order < 0 || (order === 0 && current.id.localeCompare(row.id) < 0) ? row : current
+  }, undefined)
+  if (latest && latest.id !== worker.id)
+    return `这个执行会话已被新的 Worker（${latest.id}）取代，不能继续执行；请使用最新执行会话或让项目编排重新派工。`
+  if (workers.some(row => row.status !== 'ended' && row.id !== worker.id) || (worker.worktree && await db.worker.hasActiveWorktree(worker.worktree, worker.id)))
+    return `工单 ${ticket.id} 已有其他 Worker 在执行或排队，不能重复开始这一轮；请等待当前执行结束。`
+  return `工单 ${ticket.id} 当前执行状态不允许直接续跑；请让项目编排重新派工，或稍后重试。`
 }
 
 /**
