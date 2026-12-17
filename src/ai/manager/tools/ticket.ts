@@ -4,6 +4,7 @@ import { db } from '@/database'
 import { authorization, authorizationDenialMessage } from '@/service/authorization'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
+import { triggerRouting } from '@/service/trigger-routing'
 import { worker as workerService } from '@/service/worker'
 
 export const list_ticket = defineTool({
@@ -30,7 +31,9 @@ export const list_ticket = defineTool({
       throw new Error('当前会话没有 Supermesh 身份')
     if (identity.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
-    return shortJson(await references.load(identity), await db.ticket.listFiltered({ ...args, projectId: identity.projectId }))
+    const tickets = await db.ticket.listFiltered({ ...args, projectId: identity.projectId })
+    const result = await Promise.all(tickets.map(async ticket => ({ ...ticket, followups: await triggerRouting.ticketFollowupsCompact(ticket.id) })))
+    return shortJson(await references.load(identity), result)
   },
 })
 
@@ -108,7 +111,7 @@ export const stop_ticket = defineTool({
     const trigger = await db.trigger.findById(refs.resolve('tr', args.triggerId))
     if (!trigger || trigger.human !== 1)
       throw new Error('停止工单必须绑定 human=true 的触发')
-    if (!(await db.ticketThread.listByTicket(ticket.id)).some(row => row.threadId === trigger.threadId))
+    if (!(await db.ticketThread.listByTicket(ticket.id)).some(row => row.threadId === trigger.threadId && row.relation !== 'context'))
       throw new Error('停止触发不属于当前工单来源')
     // 先结单再收 Worker：反过来的话，收尾期间任何一次并发派工都能把还开着的票重新排队，
     // 结单结果随后被覆盖，票就再也停不下来了。

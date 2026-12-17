@@ -157,14 +157,15 @@ export const courier = defineService({
     const previous = await db.trigger.findById(id)
     const fresh = !previous || (previous.mentioned === 0 && mentioned)
     await db.trigger.ingest({ id, channelId: port.channel, threadId: thread.id, kind, actorName, human: Number(human), mentioned: Number(mentioned), text: body, url: port.url(row, sourceKind, thread), at, ref: port.ref(row) })
-    const subscriptions = await db.ticketThread.listTicketIds(thread.id)
+    const links = await db.ticketThread.listByThread(thread.id)
+    const subscriptions = links.filter(link => link.relation !== 'context').map(link => link.ticketId)
+    const relationByTicket = new Map(links.map(link => [link.ticketId, link.relation]))
     const historical = port.createdAt(row) < baseline
     const { inferred } = await setting.load()
     const admin = await administrator.isAdministrator(port.channel, actorName)
     const admission = { self, human, historical, subscribed: subscriptions.length > 0, admin, mentioned, kind, issue: thread.kind === 'issue', ignored: thread.triage === 'ignored', inferred }
     const strength = channelTriggerStrength(admission)
     if (!strength) {
-      // 白名单为空或没加这个人时，@bot 会被静默丢弃；这种「点名了却没反应」必须留痕。
       const rejection = channelTriggerRejection(admission) ?? 'rejected'
       await triggerRouting.recordRejected(id, rejection, now())
       if (mentioned && rejection === 'not_administrator')
@@ -182,9 +183,22 @@ export const courier = defineService({
           : '管理员新建话题，按自动分诊规则进入评估'
     await triggerRouting.recordAdmitted(id, passedReason, now())
     const deliveries = new Map<string, TriggerDeliveryEntry>()
-    const offer = (target: TriggerTarget, reason: string): void => {
+    const offer = (target: TriggerTarget, reason: string, extra?: { kind?: 'trigger' | 'notice', title?: string }): void => {
       if (!deliveries.has(target.key))
-        deliveries.set(target.key, { target, origin: 'channel', kind: 'trigger', message: body, title: thread.title, threadId: thread.id, reason })
+        deliveries.set(target.key, { target, origin: 'channel', kind: extra?.kind ?? 'trigger', message: body, title: extra?.title ?? thread.title, threadId: thread.id, reason })
+    }
+    const pendingClaims: string[] = []
+    const contextTickets: TicketRow[] = []
+    for (const link of links) {
+      if (link.relation !== 'context')
+        continue
+      const ticket = await db.ticket.findById(link.ticketId)
+      if (ticket && triggerRouting.isLiveTicket(ticket))
+        contextTickets.push(ticket)
+    }
+    const offerContext = (): void => {
+      for (const ticket of contextTickets)
+        offer(ticketTarget(ticket), `仅上下文投递：${ticket.id}`, { kind: 'notice', title: `仅上下文 · ${thread.title}` })
     }
     let requeued = false
     if (subscriptions.length) {
@@ -196,8 +210,9 @@ export const courier = defineService({
       requeued = Boolean(state?.requeued)
       if (!state) {
         const fanout = [
-          ...plan.revive.map(item => ({ ticketId: item.ticket.id, role: 'revive' as const })),
-          ...plan.follow.map(item => ({ ticketId: item.ticket.id, role: 'follow' as const })),
+          ...plan.revive.map(item => ({ ticketId: item.ticket.id, role: 'revive' as const, relation: relationByTicket.get(item.ticket.id) ?? 'followed' as const })),
+          ...plan.follow.map(item => ({ ticketId: item.ticket.id, role: 'follow' as const, relation: relationByTicket.get(item.ticket.id) ?? 'followed' as const })),
+          ...contextTickets.map(ticket => ({ ticketId: ticket.id, role: 'follow' as const, relation: 'context' as const })),
         ]
         if (fanout.length)
           await triggerRouting.recordFanout(id, fanout)
@@ -209,7 +224,6 @@ export const courier = defineService({
         return !state || (state.fanout.includes(ticketId) && !returned.has(ticketId))
       }
       for (const { ticket, target } of plan.revive.filter(item => allowed(item.ticket.id))) {
-        // 只有做完的票会被人新的 @ 唤醒（含编辑补上的 @）；人叫停的票保持结束，那里的新活要重新分诊。
         const decision = await authorization.recheck(ticket.id)
         if (!decision.allowed) {
           await authorization.notifyDenied(ticket.id, decision)
@@ -219,19 +233,29 @@ export const courier = defineService({
           continue
         await db.worker.queue(ticket.id, ticket.projectId)
         offer(target, `发给工单 ${ticket.id} 的项目编排，并重新唤醒该工单`)
+        pendingClaims.push(ticket.id)
       }
       for (const { ticket, target } of plan.follow.filter(item => allowed(item.ticket.id))) {
-        // 机器人消息只作上下文：重新开工必须是人说的，不能让 bot / CI 借订阅把票从 review 拉回队列。
-        // 重读同一条消息同样不算新意见：只有第一次读到、或编辑后补上 @ 的评论才重新派工。
-        if (fresh && human && kind === 'comment')
+        if (fresh && human && kind === 'comment') {
           await port.onSubscribedTicket?.(ticket)
+          if (ticket.status === 'review' && !ticket.paused)
+            pendingClaims.push(ticket.id)
+        }
         offer(target, `发给工单 ${ticket.id} 的项目编排`)
       }
       if (plan.fallback)
         offer(plan.fallback, '发给主编排评估归属')
+      if (!state)
+        offerContext()
     }
     else {
-      // self 是主编排自己开的活，收件人只能是主编排：话题已被采集侧写上 projectId 也不改投项目。
+      const current = await triggerRouting.state(id)
+      const state = current?.state
+      requeued = Boolean(state?.requeued)
+      if (!state && contextTickets.length) {
+        await triggerRouting.recordFanout(id, contextTickets.map(ticket => ({ ticketId: ticket.id, role: 'follow' as const, relation: 'context' as const })))
+        offerContext()
+      }
       const target: TriggerTarget = strength === 'self'
         ? { key: orchestratorDeliveryKey, type: 'orchestrator', projectId: thread.projectId, ticketId: null }
         : courier.route(thread, null)
@@ -241,6 +265,8 @@ export const courier = defineService({
     }
     if (deliveries.size) {
       await triggerRouting.deliver(id, [...deliveries.values()], undefined, now())
+      for (const ticketId of pendingClaims)
+        await triggerRouting.claim(ticketId, id)
     }
     else if (fresh) {
       await triggerRouting.recordEvaluationSkipped(id, requeued ? '该触发已交回重新评估，不再投递给原工单' : '没有可投递的目标，未进入评估', now())

@@ -36,6 +36,7 @@ import { chat } from '@/service/chat'
 import { chatEnvironment } from '@/service/chat-environment'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
+import { triggerRouting } from '@/service/trigger-routing'
 
 type ReadChannelView = 'messages' | 'meta' | 'message' | 'parent' | 'root' | 'around'
 
@@ -347,8 +348,10 @@ export const read_channel = defineTool({
         ...accessibleLinks.map(link => ({ resource: `thread/${refs.short('th', link.threadId)}` })),
       ]
       const page = items.slice(offset, offset + limit)
+      const followups = await triggerRouting.ticketFollowups(ticket.id)
       return shortJson(refs, {
         items: page,
+        followups,
         next_offset: offset + page.length < items.length ? offset + page.length : null,
         next_resource: null,
       })
@@ -542,7 +545,9 @@ export const send_channel = defineTool({
     requireObserved(exec, thread.id, 'reply')
 
     if (identity.role === 'manager' && thread.projectId !== identity.projectId) {
-      const tickets = await Promise.all((await db.ticketThread.listByThread(thread.id)).map(link => db.ticket.findById(link.ticketId)))
+      const tickets = await Promise.all((await db.ticketThread.listByThread(thread.id))
+        .filter(link => link.relation !== 'context')
+        .map(link => db.ticket.findById(link.ticketId)))
       const routed = identity.projectId ? await db.inbox.isRoutedToManager(identity.projectId, trigger.id) : false
       if (!routed && !tickets.some(ticket => ticket?.projectId === identity.projectId))
         throw new Error('触发不属于当前项目')
@@ -575,6 +580,8 @@ export const send_channel = defineTool({
       ticketId: null,
       message: args.text,
     })
+    if (identity.role === 'manager' && identity.projectId)
+      await triggerRouting.claimForReply(identity.projectId, trigger.id)
 
     if (row.status === 'pending' && thread.kind === 'chat' && isChatChannelId(thread.channelId))
       void chat.getChannel(thread.channelId)?.publish(row.id).catch(() => undefined)

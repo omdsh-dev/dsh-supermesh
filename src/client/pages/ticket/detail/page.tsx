@@ -12,6 +12,7 @@ import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { Arrivals } from '@/client/pages/ticket/detail/components/arrivals'
 import { Authorization } from '@/client/pages/ticket/detail/components/authorization'
+import { Followups } from '@/client/pages/ticket/detail/components/followups'
 import { Issues } from '@/client/pages/ticket/detail/components/issues'
 import { Metric } from '@/client/pages/ticket/detail/components/metric'
 import { PrStatus } from '@/client/pages/ticket/detail/components/pr-status'
@@ -157,6 +158,9 @@ export function TicketDetail(): ReactNode {
             <Metric label={t(task.status === 'queued' ? 'ticketWaitDuration' : 'ticketExecutionDuration')} icon={<ActivityIcon width={17} height={17} />}>{seconds !== null ? <span className="tabular-nums">{seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`}</span> : <Empty inline title={t('ticketDurationUnknown')} className="font-normal" />}</Metric>
             <Metric label={t('ticketExecutionBranch')} icon={<GitBranchIcon width={17} height={17} />}>{latest?.branch ? <span className="min-w-0 truncate font-mono text-xs" title={latest.branch}>{latest.branch}</span> : <Empty inline title={t('ticketBranchPending')} className="font-normal" />}</Metric>
           </dl>
+          <Section title={t('ticketFollowups')} meta={detail.followups.length > 0 && <span className="text-xs font-normal text-(--dsw-alias-label-tertiary)">{detail.followups.length}</span>}>
+            <Followups followups={detail.followups} />
+          </Section>
           <div className="grid min-w-0 gap-4 @min-[740px]:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
             <div className="flex min-w-0 flex-col gap-4">
               <Authorization key={task.id} ticketId={task.id} authorizations={detail.authorizations} closed={closed} />

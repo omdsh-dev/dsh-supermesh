@@ -5,6 +5,7 @@ import { useAsyncState } from '@reause/core'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useId, useState } from 'react'
 import { getApiSupermeshSessionIdMailbox, getApiSupermeshSessionRole } from '@/client/apis'
+import { FollowupStateBadge, FollowupSummary } from '@/client/components/followup'
 import { keys } from '@/client/config/query-keys'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useTranslation } from '@/client/hooks/use-translation'
@@ -100,12 +101,14 @@ export function Panel({ sessionId }: Pick<PropsRuntime<'conversation.input.dock'
                 : state === 'retrying' || state === 'read'
                   ? 'text-(--dsw-alias-state-warn-primary)'
                   : 'text-(--dsw-alias-state-business-primary)'
+              const showDeliveryState = !message.followup || state === 'failed' || state === 'retrying' || state === 'sending'
               return (
                 <li key={message.id} className="flex flex-col gap-0.5 min-w-0 text-[13px] leading-5 text-(--dsw-alias-label-secondary)">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="grid shrink-0 place-items-center size-4" role="img" aria-label={label}><span aria-hidden="true" className={`relative inline-block flex-none size-2.5 ${tone} after:content-[''] after:absolute after:inset-[20%] after:rounded-full after:[corner-shape:round] after:bg-current`} /></span>
+                    <span className="grid shrink-0 place-items-center size-4" {...showDeliveryState ? { 'role': 'img', 'aria-label': label } : { 'aria-hidden': true }}><span aria-hidden="true" className={`relative inline-block flex-none size-2.5 ${tone} after:content-[''] after:absolute after:inset-[20%] after:rounded-full after:[corner-shape:round] after:bg-current`} /></span>
                     <span className="min-w-0 flex-1 overflow-hidden truncate" title={message.message}>{message.title ?? message.message}</span>
-                    <span className={`shrink-0 text-[11px] leading-4 ${tone}`}>{label}</span>
+                    {message.followup && <FollowupStateBadge followup={message.followup} />}
+                    {showDeliveryState && <span className={`shrink-0 text-[11px] leading-4 ${tone}`}>{label}</span>}
                   </div>
                   {failed && (
                     <div className="flex flex-col gap-0.5 pl-6 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">
@@ -117,6 +120,7 @@ export function Panel({ sessionId }: Pick<PropsRuntime<'conversation.input.dock'
                       </span>
                     </div>
                   )}
+                  {message.followup && <div className="pl-6"><FollowupSummary followup={message.followup} /></div>}
                 </li>
               )
             })}

@@ -192,6 +192,7 @@ export const list_ticket = defineTool({
       throw new Error('仅主编排可调用')
     const refs = await references.load(identity)
     const projectId = args.projectId && refs.resolve('p', args.projectId)
-    return shortJson(refs, await db.ticket.listFiltered({ ...args, projectId }))
+    const tickets = await db.ticket.listFiltered({ ...args, projectId })
+    return shortJson(refs, await Promise.all(tickets.map(async ticket => ({ ...ticket, followups: await triggerRouting.ticketFollowupsCompact(ticket.id) }))))
   },
 })

@@ -2827,7 +2827,7 @@ const cases = {
     const triggerId = `${threadId}:msg:ownership-1`
     await db.trigger.ingest({ id: triggerId, channelId: 'ds-bot', threadId, kind: 'comment', actorName: 'alice', human: 1, mentioned: 1, text: 'Handle this as a new task', url: `thread/${threadId}`, at: now, ref: 'ownership-1' })
     const trigger = await db.trigger.findById(triggerId)
-    assert.equal(await triggerRouting.dispatchToSubscribedTickets(triggerId, thread, [first, second], thread.title, trigger.text), true)
+    assert.equal(await triggerRouting.dispatchToSubscribedTickets(triggerId, thread, thread.title, trigger.text), true)
     assert.equal((await db.inbox.listByTicket(first.id)).filter(row => row.triggerId === triggerId).length, 1)
     assert.equal((await db.inbox.listByTicket(second.id)).filter(row => row.triggerId === triggerId).length, 1)
 

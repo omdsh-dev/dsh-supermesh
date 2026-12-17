@@ -5,6 +5,7 @@ import { isOpenAsk } from '@/database/inbox-roles'
 import { authorization, authorizationDenialMessage } from '@/service/authorization'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
+import { triggerRouting } from '@/service/trigger-routing'
 import { worker as workerService } from '@/service/worker'
 import { PROJECT_CHECKOUT } from '@/utils/branch'
 
@@ -50,6 +51,7 @@ export const create_worker = defineTool({
     const worker = await db.worker.queue(args.ticketId, identity.projectId, isolated ? `dsh/${branch}` : PROJECT_CHECKOUT)
     if (worker.status === 'running' && session.isArchived(worker.id))
       await db.worker.requeue(worker.id)
+    await triggerRouting.claimPendingForTicket(args.ticketId)
     await workerService.reconcile()
     // 轮换会换掉 worker 记录：按 createdAt+id 确定性地取最新一条，同毫秒也不会漂。
     const latest = (await db.worker.listByTicket(args.ticketId))
@@ -120,6 +122,7 @@ export const send = defineTool({
     // send 与回合结束并发时，finish 可能刚好把记录写成 ended：再拉一次，
     // 别让续发的消息没有收尾方。
     await db.worker.resume(worker.id, new Date().toISOString())
+    await triggerRouting.claimPendingForTicket(ticket.id)
     return shortJson(refs, { messageId })
   },
 })

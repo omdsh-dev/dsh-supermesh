@@ -6852,6 +6852,28 @@ const dicts = {
 		mailboxPending: "待处理 {count}",
 		mailboxPendingStatus: "待处理",
 		mailboxStalled: "投递失败",
+		mailboxFollowupOwner: "归属",
+		mailboxFollowupNone: "暂无归属",
+		mailboxFollowupPendingOwner: "待认领",
+		mailboxFollowupRoleManager: "项目编排",
+		mailboxFollowupRoleOrchestrator: "主编排",
+		mailboxFollowupRead: "已读",
+		mailboxFollowupUnread: "未读",
+		mailboxFollowupClaimed: "已接手",
+		mailboxFollowupUnclaimed: "未接手",
+		mailboxFollowupNeedsAction: "需要本人处理",
+		mailboxFollowupNoAction: "无需处理",
+		mailboxFollowupStateDelivered: "已投递未读",
+		mailboxFollowupStateRead: "已读未处理",
+		mailboxFollowupStateClaimed: "已接手",
+		mailboxFollowupStateHandedBack: "已交回",
+		mailboxFollowupStateReleased: "已释放",
+		mailboxFollowupStateReturned: "已归还主编排",
+		mailboxFollowupStateContext: "仅上下文",
+		mailboxFollowupStateResolved: "已处理",
+		mailboxFollowupRelationSource: "来源订阅",
+		mailboxFollowupRelationFollowed: "跟进订阅",
+		mailboxFollowupRelationContext: "仅上下文",
 		mailboxReadPending: "已读未处理",
 		mailboxDeliveryFailed: "投递失败",
 		mailboxDeliveryRetrying: "投递失败 · 重试中",
@@ -7259,6 +7281,8 @@ const dicts = {
 		ticketSupervisorEmpty: "暂未指派独立代理。创建任务会话时，由全局集群分配资源、分析并派发任务。",
 		ticketArrivals: "到达记录",
 		ticketArrivalsEmpty: "暂无到达记录",
+		ticketFollowups: "跟进归属",
+		ticketFollowupsEmpty: "暂无跟进消息",
 		ticketArrivalResearch: "@bot 请以只读方式排查登录测试不稳定的原因",
 		ticketArrivalLinkedIssue: "已关联 GitHub Issue",
 		ticketArrivalProject: "已匹配项目路由",
@@ -7853,6 +7877,28 @@ const dicts = {
 		mailboxPending: "{count} pending",
 		mailboxPendingStatus: "Pending",
 		mailboxStalled: "Delivery failed",
+		mailboxFollowupOwner: "Owner",
+		mailboxFollowupNone: "Unassigned",
+		mailboxFollowupPendingOwner: "Pending claim",
+		mailboxFollowupRoleManager: "Manager",
+		mailboxFollowupRoleOrchestrator: "Orchestrator",
+		mailboxFollowupRead: "Read",
+		mailboxFollowupUnread: "Unread",
+		mailboxFollowupClaimed: "Claimed",
+		mailboxFollowupUnclaimed: "Unclaimed",
+		mailboxFollowupNeedsAction: "Needs your action",
+		mailboxFollowupNoAction: "No action needed",
+		mailboxFollowupStateDelivered: "Delivered, unread",
+		mailboxFollowupStateRead: "Read, unhandled",
+		mailboxFollowupStateClaimed: "Claimed",
+		mailboxFollowupStateHandedBack: "Handed back",
+		mailboxFollowupStateReleased: "Released",
+		mailboxFollowupStateReturned: "Returned to orchestrator",
+		mailboxFollowupStateContext: "Context only",
+		mailboxFollowupStateResolved: "Resolved",
+		mailboxFollowupRelationSource: "Source subscription",
+		mailboxFollowupRelationFollowed: "Follow-up subscription",
+		mailboxFollowupRelationContext: "Context only",
 		mailboxReadPending: "Read, not handled",
 		mailboxDeliveryFailed: "Delivery failed",
 		mailboxDeliveryRetrying: "Delivery failed · Retrying",
@@ -8260,6 +8306,8 @@ const dicts = {
 		ticketSupervisorEmpty: "No dedicated agent assigned. The shared pool allocates resources, analyzes the task, and dispatches it when a task session is created.",
 		ticketArrivals: "Arrival history",
 		ticketArrivalsEmpty: "No arrivals yet",
+		ticketFollowups: "Follow-up ownership",
+		ticketFollowupsEmpty: "No follow-up messages",
 		ticketArrivalResearch: "@bot Investigate unstable login tests in read-only mode",
 		ticketArrivalLinkedIssue: "Linked a GitHub issue",
 		ticketArrivalProject: "Matched a project route",
@@ -9039,7 +9087,7 @@ function ObserverTopicList(t0) {
 	const [draft, setDraft] = (0, react.useState)("");
 	const [draftError, setDraftError] = (0, react.useState)(false);
 	const inputRef = (0, react.useRef)(null);
-	const items = value.map(_temp$38).filter(Boolean);
+	const items = value.map(_temp$40).filter(Boolean);
 	let t1;
 	let t2;
 	if ($[0] !== adding) {
@@ -9200,7 +9248,7 @@ function _temp3$17(entry_0) {
 function _temp2$25(token) {
 	return token.trim();
 }
-function _temp$38(entry) {
+function _temp$40(entry) {
 	return entry.trim();
 }
 function InlineChoiceMenu(t0) {
@@ -10787,7 +10835,7 @@ function AdmissionNotice(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.administrator,
-			queryFn: _temp$37
+			queryFn: _temp$39
 		};
 		$[0] = t1;
 	} else t1 = $[0];
@@ -10850,7 +10898,7 @@ function AdmissionNotice(t0) {
 	} else t5 = $[14];
 	return t5;
 }
-function _temp$37() {
+function _temp$39() {
 	return getApiSupermeshAdministrator();
 }
 // src/client/config/channels.ts
@@ -11351,7 +11399,7 @@ function DsBotDetail(t0) {
 	if ($[0] !== t1) {
 		t2 = {
 			queryKey: keys.project,
-			queryFn: _temp$36,
+			queryFn: _temp$38,
 			enabled: t1
 		};
 		$[0] = t1;
@@ -12172,7 +12220,7 @@ function _temp2$24(t0) {
 	const { signal } = t0;
 	return getApiSupermeshChatMember({ channel: "ds-bot" }, { signal });
 }
-function _temp$36() {
+function _temp$38() {
 	return getApiSupermeshProject();
 }
 // src/client/pages/channel/detail/components/environment.tsx
@@ -12418,7 +12466,7 @@ function ChatDetail(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.channel,
-			queryFn: _temp$35,
+			queryFn: _temp$37,
 			refetchInterval: 8e3,
 			staleTime: 0,
 			gcTime: 0,
@@ -12466,7 +12514,7 @@ function ChatDetail(t0) {
 	} else t3 = $[12];
 	return t3;
 }
-function _temp$35(t0) {
+function _temp$37(t0) {
 	const { signal } = t0;
 	return getApiSupermeshChannel({ signal });
 }
@@ -15118,7 +15166,7 @@ function WechatQrLogin(t0) {
 	let t4;
 	if ($[5] !== t1 || $[6] !== t3) {
 		t4 = {
-			mutationFn: _temp$34,
+			mutationFn: _temp$36,
 			onSuccess: t1,
 			onError: t2,
 			onSettled: t3
@@ -15365,7 +15413,7 @@ function WechatQrLogin(t0) {
 	} else t22 = $[65];
 	return t22;
 }
-function _temp$34() {
+function _temp$36() {
 	return postApiSupermeshChannelIdAuthentication({ id: "wechat" }, {});
 }
 function WechatDetail() {
@@ -15757,7 +15805,7 @@ function ChannelDetail() {
 	const $ = (0, import_dist.c)(24);
 	const { t } = useTranslation();
 	const { go } = useActions();
-	const kind = useStore(_temp$33);
+	const kind = useStore(_temp$35);
 	let t0;
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ArrowLeftIcon, {
@@ -15887,7 +15935,7 @@ function ChannelDetail() {
 	} else t13 = $[23];
 	return t13;
 }
-function _temp$33(state) {
+function _temp$35(state) {
 	return state.channel.selected;
 }
 // src/client/pages/channel/components/card.tsx
@@ -16051,7 +16099,7 @@ function Channel() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.channel,
-			queryFn: _temp$32
+			queryFn: _temp$34
 		};
 		$[0] = t0;
 	} else t0 = $[0];
@@ -16150,7 +16198,7 @@ function Channel() {
 	} else t10 = $[25];
 	return t10;
 }
-function _temp$32() {
+function _temp$34() {
 	return getApiSupermeshChannel();
 }
 // src/client/hooks/use-debounced-value.ts
@@ -16940,7 +16988,7 @@ function ObserverHistory(t0) {
 							}),
 							run.keyQuotes && run.keyQuotes.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 								className: "flex flex-col gap-1 border-l-2 border-(--dsw-alias-border-l2) pl-2.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-								children: run.keyQuotes.map(_temp$31)
+								children: run.keyQuotes.map(_temp$33)
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 								className: "flex flex-wrap items-center gap-2 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
@@ -16980,7 +17028,7 @@ function ObserverHistory(t0) {
 	} else t31 = $[80];
 	return t31;
 }
-function _temp$31(quote) {
+function _temp$33(quote) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: `「${sanitizeChatText(quote)}」` }, quote);
 }
 // src/client/pages/chat/components/observer-rules.tsx
@@ -17048,7 +17096,7 @@ function ObserverRules(t0) {
 	let t3;
 	if ($[8] !== client) {
 		t3 = {
-			mutationFn: _temp$30,
+			mutationFn: _temp$32,
 			onSettled: () => {
 				client.invalidateQueries({ queryKey: keys.chat });
 				client.invalidateQueries({ queryKey: keys.channel });
@@ -17784,7 +17832,7 @@ function _temp3$13(item_0) {
 function _temp2$21(item) {
 	return item.trim();
 }
-function _temp$30(body) {
+function _temp$32(body) {
 	return patchApiSupermeshChatObserverCriteria(body);
 }
 // src/client/components/compact-id.tsx
@@ -18814,7 +18862,7 @@ function RoomDetailPane(t0) {
 function Chat() {
 	const $ = (0, import_dist.c)(76);
 	const { t } = useTranslation();
-	const chatState = useStore(_temp$29);
+	const chatState = useStore(_temp$31);
 	const { selectChatRoom, setChatFilters, go } = useActions();
 	const [mobileDetailOpen, setMobileDetailOpen] = (0, react.useState)(false);
 	let t0;
@@ -19119,7 +19167,7 @@ function Chat() {
 	} else t30 = $[75];
 	return t30;
 }
-function _temp$29(state) {
+function _temp$31(state) {
 	return state.chat;
 }
 // node_modules/.pnpm/clsx@2.1.1/node_modules/clsx/dist/clsx.js
@@ -69670,7 +69718,7 @@ function ActivityCard(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.trigger,
-			queryFn: _temp$28,
+			queryFn: _temp$30,
 			refetchInterval: 3e4
 		};
 		$[0] = t1;
@@ -69838,7 +69886,7 @@ function _temp3$12(trace) {
 function _temp2$20() {
 	return getApiSupermeshTriggerDisposition();
 }
-function _temp$28() {
+function _temp$30() {
 	return getApiSupermeshTrigger();
 }
 // src/client/pages/overview/components/ask-card.tsx
@@ -69851,7 +69899,7 @@ function AskCard() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.pending,
-			queryFn: _temp$27,
+			queryFn: _temp$29,
 			refetchInterval: 15e3
 		};
 		$[0] = t0;
@@ -70102,7 +70150,7 @@ function _temp3$11(message) {
 function _temp2$19(input) {
 	return postApiSupermeshAskIdAnswer({ id: encodeURIComponent(input.id) }, input.body);
 }
-function _temp$27() {
+function _temp$29() {
 	return getApiSupermeshPending();
 }
 // src/client/pages/overview/components/blocked-card.tsx
@@ -70154,7 +70202,7 @@ function BlockedCard() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.delivery,
-			queryFn: _temp$26,
+			queryFn: _temp$28,
 			refetchInterval: 15e3
 		};
 		$[0] = t0;
@@ -70399,7 +70447,7 @@ function _temp3$10(row) {
 function _temp2$18() {
 	return getApiSupermeshThread();
 }
-function _temp$26() {
+function _temp$28() {
 	return getApiSupermeshDelivery();
 }
 // src/client/pages/overview/components/channel-tile.tsx
@@ -70488,7 +70536,7 @@ function ChannelCard(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.channel,
-			queryFn: _temp$25
+			queryFn: _temp$27
 		};
 		$[0] = t1;
 	} else t1 = $[0];
@@ -70617,7 +70665,7 @@ function _temp2$17(channel) {
 		connected: channel.status === "online"
 	};
 }
-function _temp$25() {
+function _temp$27() {
 	return getApiSupermeshChannel();
 }
 // src/client/pages/overview/components/task-chart.tsx
@@ -70640,7 +70688,7 @@ function TaskChart(t0) {
 	} else t1 = $[2];
 	let t2;
 	if ($[5] !== segments) {
-		t2 = segments.some(_temp$24) ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(import_lib.ResponsiveContainer, {
+		t2 = segments.some(_temp$26) ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(import_lib.ResponsiveContainer, {
 			width: "100%",
 			height: "100%",
 			minWidth: 0,
@@ -70698,7 +70746,7 @@ function TaskChart(t0) {
 function _temp2$16(segment_0) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(import_lib.Cell, { fill: segment_0.color }, segment_0.name);
 }
-function _temp$24(segment_1) {
+function _temp$26(segment_1) {
 	return segment_1.value > 0;
 }
 // src/client/pages/overview/components/task-card.tsx
@@ -71953,7 +72001,7 @@ function GraphCanvas({ nodes, edges, groups, containers = [], onToggleExpand }) 
 function Graph() {
 	const $ = (0, import_dist.c)(31);
 	const { t } = useTranslation();
-	const fullscreen = useStore(_temp$23);
+	const fullscreen = useStore(_temp$25);
 	const [expanded, setExpanded] = (0, react.useState)(_temp2$15);
 	let t0;
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
@@ -72115,7 +72163,7 @@ function _temp3$8() {
 function _temp2$15() {
 	return /* @__PURE__ */ new Set();
 }
-function _temp$23(state) {
+function _temp$25(state) {
 	return state.graph.fullscreen;
 }
 // src/client/pages/overview/components/status-tag.tsx
@@ -72126,7 +72174,7 @@ function StatusTag() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.status,
-			queryFn: _temp$22,
+			queryFn: _temp$24,
 			refetchInterval: 1e4
 		};
 		$[0] = t0;
@@ -72194,7 +72242,7 @@ function StatusTag() {
 	} else t6 = $[16];
 	return t6;
 }
-function _temp$22() {
+function _temp$24() {
 	return getApiSupermeshStatus();
 }
 // src/client/pages/ticket/model.ts
@@ -72460,7 +72508,7 @@ function TaskList() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.ticketPage(1, 5),
-			queryFn: _temp$21,
+			queryFn: _temp$23,
 			refetchInterval: 15e3
 		};
 		$[0] = t0;
@@ -72577,7 +72625,7 @@ function TaskList() {
 	} else t10 = $[26];
 	return t10;
 }
-function _temp$21() {
+function _temp$23() {
 	return getApiSupermeshTicket({
 		page: "1",
 		pageSize: "5"
@@ -72588,7 +72636,7 @@ function TaskViewCard() {
 	const $ = (0, import_dist.c)(39);
 	const { t } = useTranslation();
 	const { setOverviewView } = useActions();
-	const view = useStore(_temp$20);
+	const view = useStore(_temp$22);
 	const t0 = (0, react.useId)();
 	let t1;
 	if ($[0] !== t0) {
@@ -72724,7 +72772,7 @@ function TaskViewCard() {
 	} else t20 = $[38];
 	return t20;
 }
-function _temp$20(state) {
+function _temp$22(state) {
 	return state.overview.view;
 }
 // src/client/pages/overview/page.tsx
@@ -73421,7 +73469,7 @@ function ChannelAdministratorRow(t0) {
 	const dirty = t1;
 	let t2;
 	if ($[3] !== value) {
-		t2 = value.length > 100 || value.some(_temp$19);
+		t2 = value.length > 100 || value.some(_temp$21);
 		$[3] = value;
 		$[4] = t2;
 	} else t2 = $[4];
@@ -73808,7 +73856,7 @@ function ChannelAdministratorRow(t0) {
 	} else t44 = $[107];
 	return t44;
 }
-function _temp$19(name) {
+function _temp$21(name) {
 	return !isValidChannelAdministrator(name);
 }
 // src/client/pages/setting/components/channel-administrators.tsx
@@ -73819,7 +73867,7 @@ function ChannelAdministrators() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.channel,
-			queryFn: _temp$18
+			queryFn: _temp$20
 		};
 		$[0] = t0;
 	} else t0 = $[0];
@@ -73964,7 +74012,7 @@ function _temp3$7() {
 function _temp2$14() {
 	return getApiSupermeshAdministrator();
 }
-function _temp$18() {
+function _temp$20() {
 	return getApiSupermeshChannel();
 }
 // src/client/pages/setting/components/chat-triggers.tsx
@@ -73983,7 +74031,7 @@ function ChatTriggerSettings() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.channel,
-			queryFn: _temp$17
+			queryFn: _temp$19
 		};
 		$[0] = t0;
 	} else t0 = $[0];
@@ -74392,7 +74440,7 @@ function ChatTriggerSettings() {
 function _temp2$13(input) {
 	return putApiSupermeshChannelIdConfiguration({ id: input.id }, { chatConfig: input.patch });
 }
-function _temp$17() {
+function _temp$19() {
 	return getApiSupermeshChannel();
 }
 // src/client/pages/setting/components/general.tsx
@@ -74419,7 +74467,7 @@ function General(t0) {
 	let names;
 	let t1;
 	if ($[0] !== value.administrators) {
-		names = value.administrators.map(_temp$16).filter(Boolean);
+		names = value.administrators.map(_temp$18).filter(Boolean);
 		t1 = names.length <= 100 && names.every(isValidAdministrator);
 		$[0] = value.administrators;
 		$[1] = names;
@@ -74937,7 +74985,7 @@ function General(t0) {
 function _temp2$12(open) {
 	return !open;
 }
-function _temp$16(name) {
+function _temp$18(name) {
 	return name.trim();
 }
 // src/utils/repository.ts
@@ -75868,7 +75916,7 @@ function numbersValid(value) {
 function Setting() {
 	const $ = (0, import_dist.c)(166);
 	const { t } = useTranslation();
-	const activeSection = useStore(_temp$15);
+	const activeSection = useStore(_temp$17);
 	const { setSettingSection } = useActions();
 	let t0;
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
@@ -76495,7 +76543,7 @@ function _temp3$6(input) {
 function _temp2$11() {
 	return getApiSupermeshSetting();
 }
-function _temp$15(state) {
+function _temp$17(state) {
 	return state.setting.section;
 }
 // src/client/pages/ticket/detail/components/arrivals.tsx
@@ -76514,7 +76562,7 @@ function Arrivals(t0) {
 				$[5] = triggers;
 				$[6] = t3;
 			} else t3 = $[6];
-			const arrivals = [...triggers.map(_temp$14), ...inbox.filter(t3).map(_temp2$10)].sort(_temp3$5);
+			const arrivals = [...triggers.map(_temp$16), ...inbox.filter(t3).map(_temp2$10)].sort(_temp3$5);
 			let t4;
 			if ($[7] !== t) {
 				t4 = (arrival) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
@@ -76619,7 +76667,7 @@ function _temp2$10(message_0) {
 		answer: message_0.answer
 	};
 }
-function _temp$14(trigger) {
+function _temp$16(trigger) {
 	return {
 		id: `trigger-${trigger.id}`,
 		message: sanitizeChatText(trigger.text),
@@ -76952,6 +77000,239 @@ function Authorization(t0) {
 		$[20] = t11;
 	} else t11 = $[20];
 	return t11;
+}
+// src/client/components/followup.tsx
+const STATE_KEYS = {
+	"delivered": "mailboxFollowupStateDelivered",
+	"read": "mailboxFollowupStateRead",
+	"claimed": "mailboxFollowupStateClaimed",
+	"handed-back": "mailboxFollowupStateHandedBack",
+	"released": "mailboxFollowupStateReleased",
+	"returned": "mailboxFollowupStateReturned",
+	"context": "mailboxFollowupStateContext",
+	"resolved": "mailboxFollowupStateResolved"
+};
+const RELATION_KEYS = {
+	source: "mailboxFollowupRelationSource",
+	followed: "mailboxFollowupRelationFollowed",
+	context: "mailboxFollowupRelationContext"
+};
+function FollowupStateBadge(t0) {
+	const $ = (0, import_dist.c)(6);
+	const { followup } = t0;
+	const { t } = useTranslation();
+	const t1 = `inline-flex shrink-0 items-center rounded-md border px-1.5 py-px text-[11px] leading-4 font-medium ${followup.needsAction ? "border-(--dsw-alias-state-warn-primary) text-(--dsw-alias-state-warn-primary)" : followup.state === "claimed" || followup.state === "read" ? "border-(--dsw-alias-state-business-primary) text-(--dsw-alias-state-business-primary)" : "border-(--dsw-alias-border-l2) text-(--dsw-alias-label-tertiary)"}`;
+	const t2 = STATE_KEYS[followup.state];
+	let t3;
+	if ($[0] !== t || $[1] !== t2) {
+		t3 = t(t2);
+		$[0] = t;
+		$[1] = t2;
+		$[2] = t3;
+	} else t3 = $[2];
+	let t4;
+	if ($[3] !== t1 || $[4] !== t3) {
+		t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: t1,
+			children: t3
+		});
+		$[3] = t1;
+		$[4] = t3;
+		$[5] = t4;
+	} else t4 = $[5];
+	return t4;
+}
+function FollowupSummary(t0) {
+	const $ = (0, import_dist.c)(42);
+	const { followup } = t0;
+	const { t } = useTranslation();
+	let t1;
+	if ($[0] !== followup.ownerRole || $[1] !== t) {
+		t1 = followup.ownerRole ? t(followup.ownerRole === "orchestrator" ? "mailboxFollowupRoleOrchestrator" : "mailboxFollowupRoleManager") : null;
+		$[0] = followup.ownerRole;
+		$[1] = t;
+		$[2] = t1;
+	} else t1 = $[2];
+	const role = t1;
+	let t2;
+	if ($[3] !== followup.owner || $[4] !== followup.owners || $[5] !== role || $[6] !== t) {
+		t2 = followup.owner?.role === "manager" && followup.owner.ticketId ? `${followup.owner.ticketId} · ${role}` : followup.owner ? role : followup.owners.length ? `${t("mailboxFollowupPendingOwner")} · ${followup.owners.map(_temp$15).join("、")}（${t("mailboxFollowupRoleManager")}）` : t("mailboxFollowupNone");
+		$[3] = followup.owner;
+		$[4] = followup.owners;
+		$[5] = role;
+		$[6] = t;
+		$[7] = t2;
+	} else t2 = $[7];
+	const owner = t2;
+	let t3;
+	if ($[8] !== t) {
+		t3 = t("mailboxFollowupOwner");
+		$[8] = t;
+		$[9] = t3;
+	} else t3 = $[9];
+	let t4;
+	if ($[10] !== t3) {
+		t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t3 });
+		$[10] = t3;
+		$[11] = t4;
+	} else t4 = $[11];
+	let t5;
+	if ($[12] !== owner) {
+		t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "font-medium text-(--dsw-alias-label-secondary) [overflow-wrap:anywhere]",
+			children: owner
+		});
+		$[12] = owner;
+		$[13] = t5;
+	} else t5 = $[13];
+	let t6;
+	if ($[14] !== t4 || $[15] !== t5) {
+		t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+			className: "inline-flex min-w-0 items-center gap-1 whitespace-nowrap",
+			children: [t4, t5]
+		});
+		$[14] = t4;
+		$[15] = t5;
+		$[16] = t6;
+	} else t6 = $[16];
+	const t7 = followup.read ? "mailboxFollowupRead" : "mailboxFollowupUnread";
+	let t8;
+	if ($[17] !== t || $[18] !== t7) {
+		t8 = t(t7);
+		$[17] = t;
+		$[18] = t7;
+		$[19] = t8;
+	} else t8 = $[19];
+	let t9;
+	if ($[20] !== t8) {
+		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "whitespace-nowrap",
+			children: t8
+		});
+		$[20] = t8;
+		$[21] = t9;
+	} else t9 = $[21];
+	const t10 = followup.claimed ? "mailboxFollowupClaimed" : "mailboxFollowupUnclaimed";
+	let t11;
+	if ($[22] !== t || $[23] !== t10) {
+		t11 = t(t10);
+		$[22] = t;
+		$[23] = t10;
+		$[24] = t11;
+	} else t11 = $[24];
+	let t12;
+	if ($[25] !== t11) {
+		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "whitespace-nowrap",
+			children: t11
+		});
+		$[25] = t11;
+		$[26] = t12;
+	} else t12 = $[26];
+	const t13 = `whitespace-nowrap ${followup.needsAction ? "font-medium text-(--dsw-alias-state-warn-primary)" : ""}`;
+	const t14 = followup.needsAction ? "mailboxFollowupNeedsAction" : "mailboxFollowupNoAction";
+	let t15;
+	if ($[27] !== t || $[28] !== t14) {
+		t15 = t(t14);
+		$[27] = t;
+		$[28] = t14;
+		$[29] = t15;
+	} else t15 = $[29];
+	let t16;
+	if ($[30] !== t13 || $[31] !== t15) {
+		t16 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: t13,
+			children: t15
+		});
+		$[30] = t13;
+		$[31] = t15;
+		$[32] = t16;
+	} else t16 = $[32];
+	let t17;
+	if ($[33] !== followup.relation || $[34] !== t) {
+		t17 = followup.relation && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "whitespace-nowrap",
+			children: t(RELATION_KEYS[followup.relation])
+		});
+		$[33] = followup.relation;
+		$[34] = t;
+		$[35] = t17;
+	} else t17 = $[35];
+	let t18;
+	if ($[36] !== t12 || $[37] !== t16 || $[38] !== t17 || $[39] !== t6 || $[40] !== t9) {
+		t18 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
+			children: [
+				t6,
+				t9,
+				t12,
+				t16,
+				t17
+			]
+		});
+		$[36] = t12;
+		$[37] = t16;
+		$[38] = t17;
+		$[39] = t6;
+		$[40] = t9;
+		$[41] = t18;
+	} else t18 = $[41];
+	return t18;
+}
+function _temp$15(item) {
+	return item.ticketId;
+}
+// src/client/pages/ticket/detail/components/followups.tsx
+function Followups(t0) {
+	const $ = (0, import_dist.c)(8);
+	const { followups } = t0;
+	const { t } = useTranslation();
+	if (!followups.length) {
+		let t1;
+		if ($[0] !== t) {
+			t1 = t("ticketFollowupsEmpty");
+			$[0] = t;
+			$[1] = t1;
+		} else t1 = $[1];
+		let t2;
+		if ($[2] !== t1) {
+			t2 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
+				inline: true,
+				title: t1
+			});
+			$[2] = t1;
+			$[3] = t2;
+		} else t2 = $[3];
+		return t2;
+	}
+	let t1;
+	if ($[4] !== followups) {
+		t1 = followups.map(_temp$14);
+		$[4] = followups;
+		$[5] = t1;
+	} else t1 = $[5];
+	let t2;
+	if ($[6] !== t1) {
+		t2 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+			className: "m-0 flex list-none flex-col gap-2 p-0",
+			children: t1
+		});
+		$[6] = t1;
+		$[7] = t2;
+	} else t2 = $[7];
+	return t2;
+}
+function _temp$14(item) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+		className: "flex min-w-0 flex-col gap-1.5 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-3 py-2.5",
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex min-w-0 items-start justify-between gap-3",
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				className: "line-clamp-2 min-w-0 flex-1 text-[13px] leading-5 text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]",
+				children: sanitizeChatText(item.message)
+			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(FollowupStateBadge, { followup: item.followup })]
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(FollowupSummary, { followup: item.followup })]
+	}, item.id);
 }
 // src/client/pages/trigger/model.ts
 const KINDS = {
@@ -77849,6 +78130,14 @@ function TicketDetail() {
 						})
 					})
 				]
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
+				title: t("ticketFollowups"),
+				meta: detail.followups.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: "text-xs font-normal text-(--dsw-alias-label-tertiary)",
+					children: detail.followups.length
+				}),
+				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Followups, { followups: detail.followups })
 			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: "grid min-w-0 gap-4 @min-[740px]:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]",
@@ -82967,41 +83256,52 @@ function Panel({ sessionId }) {
 					const state = failed ? retrying ? "retrying" : "failed" : message.deliveryState === "sending" ? "sending" : message.readAt ? "read" : "pending";
 					const label = t(state === "retrying" ? "mailboxDeliveryRetrying" : state === "failed" ? "mailboxDeliveryFailed" : state === "sending" ? "mailboxDeliverySending" : state === "read" ? "mailboxReadPending" : "mailboxPendingStatus");
 					const tone = state === "failed" ? "text-(--dsw-alias-state-error-primary)" : state === "retrying" || state === "read" ? "text-(--dsw-alias-state-warn-primary)" : "text-(--dsw-alias-state-business-primary)";
+					const showDeliveryState = !message.followup || state === "failed" || state === "retrying" || state === "sending";
 					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
 						className: "flex flex-col gap-0.5 min-w-0 text-[13px] leading-5 text-(--dsw-alias-label-secondary)",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "flex items-center gap-2.5 min-w-0",
-							children: [
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: "grid shrink-0 place-items-center size-4",
-									role: "img",
-									"aria-label": label,
-									children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										"aria-hidden": "true",
-										className: `relative inline-block flex-none size-2.5 ${tone} after:content-[''] after:absolute after:inset-[20%] after:rounded-full after:[corner-shape:round] after:bg-current`
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "flex items-center gap-2.5 min-w-0",
+								children: [
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+										className: "grid shrink-0 place-items-center size-4",
+										...showDeliveryState ? {
+											role: "img",
+											"aria-label": label
+										} : { "aria-hidden": true },
+										children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+											"aria-hidden": "true",
+											className: `relative inline-block flex-none size-2.5 ${tone} after:content-[''] after:absolute after:inset-[20%] after:rounded-full after:[corner-shape:round] after:bg-current`
+										})
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+										className: "min-w-0 flex-1 overflow-hidden truncate",
+										title: message.message,
+										children: message.title ?? message.message
+									}),
+									message.followup && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(FollowupStateBadge, { followup: message.followup }),
+									showDeliveryState && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+										className: `shrink-0 text-[11px] leading-4 ${tone}`,
+										children: label
 									})
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: "min-w-0 flex-1 overflow-hidden truncate",
-									title: message.message,
-									children: message.title ?? message.message
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: `shrink-0 text-[11px] leading-4 ${tone}`,
-									children: label
-								})
-							]
-						}), failed && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "flex flex-col gap-0.5 pl-6 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "break-all text-(--dsw-alias-state-error-primary)",
-								children: formatDeliveryError(message.deliveryError) ?? t("overviewDeliveryFailed")
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [
-								t("mailboxDeliveryAttempts", { count: message.deliveryAttempts }),
-								" · ",
-								retrying ? t("mailboxDeliveryRetryNext", { time: retryTime(message.nextRetryAt) }) : t("mailboxDeliveryAttention")
-							] })]
-						})]
+								]
+							}),
+							failed && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "flex flex-col gap-0.5 pl-6 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "break-all text-(--dsw-alias-state-error-primary)",
+									children: formatDeliveryError(message.deliveryError) ?? t("overviewDeliveryFailed")
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [
+									t("mailboxDeliveryAttempts", { count: message.deliveryAttempts }),
+									" · ",
+									retrying ? t("mailboxDeliveryRetryNext", { time: retryTime(message.nextRetryAt) }) : t("mailboxDeliveryAttention")
+								] })]
+							}),
+							message.followup && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+								className: "pl-6",
+								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(FollowupSummary, { followup: message.followup })
+							})
+						]
 					}, message.id);
 				})
 			})]
