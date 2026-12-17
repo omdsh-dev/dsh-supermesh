@@ -182,7 +182,7 @@ export const worker = defineService({
         await finishTicket(ticket.id, 'done', now, now)
         continue
       }
-      if (ticket.paused || ticket.prepareError)
+      if (ticket.paused)
         continue
       const activity = await session.activity(worker.id).catch(() => null)
       if (!activity || activity.running || activity.background || activity.queued)
@@ -340,12 +340,11 @@ export const worker = defineService({
         // 派工没成：结束这条 worker 记录，票退回 queued 并留下原因。不自动重试 ——
         // 每轮扫描重撞同一个失败只会刷屏，原因留在票面上，由编排 create_worker 显式重派。
         await db.worker.end(worker.id, 'failed', now)
-        await db.ticket.setPrepareError(ticket.id, reason, now)
         const latest = await db.ticket.findById(ticket.id)
         if (latest && latest.prState === 'merged' && !closed(latest))
           await finishTicket(latest.id, 'done', now, now)
-        else
-          await db.ticket.setOpenStatus(ticket.id, 'queued', now)
+        else if (await db.ticket.setOpenStatus(ticket.id, 'queued', now))
+          await db.ticket.setPrepareError(ticket.id, reason, now)
         await notifyDispatchFailure(ticket.id, reason, now)
         if (stopped)
           break
@@ -361,7 +360,7 @@ export const worker = defineService({
       if (!worker.backgroundUntil)
         continue
       const ticket = await db.ticket.findById(worker.ticketId)
-      if (!ticket || closed(ticket) || ticket.paused || ticket.prepareError || session.isArchived(worker.id))
+      if (!ticket || closed(ticket) || ticket.paused || session.isArchived(worker.id))
         continue
       const activity = await session.activity(worker.id)
       const expired = worker.backgroundUntil <= now
@@ -491,7 +490,10 @@ export const worker = defineService({
           await db.worker.end(worker.id, 'stopped', now)
           continue
         }
-        await db.ticket.setPrepareError(ticket.id, error instanceof Error ? error.message : String(error), now)
+        const current = await db.worker.findById(worker.id)
+        if (!current || current.status !== 'running' || !latest || closed(latest))
+          continue
+        await db.ticket.setPrepareError(ticket.id, error instanceof Error ? error.message : String(error), now, { workerId: worker.id })
       }
     }
     // 历史结单票的遗留工作树：启动补一次回收，规则与结单一致（已合并、已结单、已取消）。
