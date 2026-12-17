@@ -9,13 +9,14 @@ export default defineHandler(async (event) => {
   const ticket = await db.ticket.findById(id)
   if (!ticket)
     throw new HTTPError({ status: 404, message: 'not_found' })
-  const [project, executions, outgoing, incoming, subscriptions, inbox] = await Promise.all([
+  const [project, executions, outgoing, incoming, subscriptions, inbox, authorizations] = await Promise.all([
     db.project.findById(ticket.projectId),
     db.worker.listByTicket(id),
     db.ticketLink.listByTicket(id),
     db.ticketLink.listByRelated(id),
     db.ticketThread.listByTicket(id),
     db.inbox.listByTicket(id),
+    db.ticketAuthorization.listByTicket(id),
   ])
   const threads = (await Promise.all(subscriptions.map(link => db.thread.findById(link.threadId)))).filter(topic => topic !== undefined)
   const topics = await Promise.all(threads.map(async thread => ({ ...thread, issueState: await db.ticketThread.issueState(thread) })))
@@ -26,5 +27,5 @@ export default defineHandler(async (event) => {
     latestWorker: latestWorker(executions) ?? null,
     pendingAsk: inbox.some(message => message.kind === 'ask' && message.status === 'pending'),
   })
-  return { ticket: { ...ticket, prepareError: state.prepareError }, stage: state.stage, project: project ?? null, executions, dependencies, subscriptions, topics, triggers, inbox }
+  return { ticket: { ...ticket, prepareError: state.prepareError }, stage: state.stage, project: project ?? null, executions, dependencies, subscriptions, topics, triggers, inbox, authorizations }
 })

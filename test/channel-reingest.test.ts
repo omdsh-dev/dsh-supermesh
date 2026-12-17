@@ -1,9 +1,10 @@
 import type { ThreadRow } from '@/service/courier.types'
 import { randomUUID } from 'node:crypto'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { github } from '@/channel/github/channel'
 import { binding as githubBinding } from '@/channel/github/service/binding'
 import { db } from '@/database'
+import { authorization } from '@/service/authorization'
 import { courier } from '@/service/courier'
 
 const suffix = randomUUID().slice(0, 8)
@@ -13,6 +14,7 @@ const ticketId = `T-reingest-${suffix}`
 const threadId = `github:${repository}:7`
 const url = `https://github.com/${repository}/pull/7`
 const bot = `reingest-bot-${suffix}`
+const admin = `reingest-admin-${suffix}`
 const at = '2026-11-26T10:00:00.000Z'
 const later = '2026-11-26T10:10:00.000Z'
 const ingestor = githubBinding.of(github).ingestor
@@ -22,14 +24,23 @@ let thread: ThreadRow
 beforeAll(async () => {
   await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
   await db.insertInto('channel_account').values({ id: `github:${bot}`, channelId: 'github', role: 'bot', name: bot, avatar: null, status: 'online', createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
+  await db.insertInto('source_admin').values({ id: `github:${admin}`, channelId: 'github', identity: admin.toLowerCase(), name: admin, enabled: 1, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
   await db.insertInto('project').values({ id: projectId, name: projectId, workspaceId: `workspace-${suffix}`, directory: `/isolated/${suffix}`, remoteUrl: `https://github.com/${repository}`, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
   thread = await db.thread.record({ id: threadId, channelId: 'github', refId: `${repository}:7`, kind: 'pull', title: 'PR 7', url, createdAt: at, updatedAt: at, projectId, triage: 'claimed', triagedAt: at })
   await db.ticket.create({ id: ticketId, projectId, channelId: 'github', title: '修 PR', description: null, status: 'review', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: url, prState: 'open', ciState: 'passing', paused: 0, prepareError: null })
   await db.ticketThread.link(ticketId, threadId, at)
+  const triggerId = `${threadId}:comment:0`
+  await db.trigger.ingest({ id: triggerId, channelId: 'github', threadId, kind: 'comment', actorName: admin, human: 1, mentioned: 1, text: '开始处理', url, at, ref: null })
+  const prepared = await authorization.prepareGrant({ channelId: 'github', basis: 'admin_mention', projectId, threadIds: [threadId], triggerId, threadId, actorName: admin, actorId: admin })
+  await db.ticketAuthorization.append({ id: randomUUID(), ticketId, ...prepared, createdAt: at, recheckedAt: null, recheckResult: null, recheckReason: null, revokedAt: null })
+})
+
+afterAll(async () => {
+  await db.deleteFrom('source_admin').where('id', '=', `github:${admin}`).execute()
 })
 
 function comment(id: number, body: string) {
-  return { id, body, user: { login: 'hairyf', type: 'User' }, html_url: `${url}#issuecomment-${id}`, created_at: at, updated_at: at }
+  return { id, body, user: { login: admin, type: 'User' }, html_url: `${url}#issuecomment-${id}`, created_at: at, updated_at: at }
 }
 
 async function ingest(row: ReturnType<typeof comment>, kind: 'open' | 'comment' = 'comment'): Promise<void> {

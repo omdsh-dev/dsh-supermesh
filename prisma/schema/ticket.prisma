@@ -50,6 +50,7 @@ model Ticket {
   workers     Worker[]
   inbox       Inbox[]
   supervisors SupervisorTicket[]
+  authorizations TicketAuthorization[]
   triggerFanouts TriggerFanout[]
   triggerHandbacks TriggerHandback[]
   triggerDispositions TriggerDisposition[]

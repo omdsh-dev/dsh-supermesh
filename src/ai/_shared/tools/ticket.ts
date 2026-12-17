@@ -1,6 +1,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { shortJson } from '@/ai/_shared/tools/rows'
 import { db } from '@/database'
+import { authorization, authorizationDenialMessage } from '@/service/authorization'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { worker } from '@/service/worker'
@@ -32,6 +33,9 @@ export const dispatch_ticket = defineTool({
     const ticket = await db.ticket.requireOpen(args.ticketId)
     if (identity.role === 'supervisor' && !(await db.supervisorTicket.listBySupervisor(identity.supervisorId!)).some(row => row.ticketId === ticket.id))
       throw new Error('工单不属于当前 Supervisor')
+    const decision = await authorization.recheck(ticket.id)
+    if (!decision.allowed)
+      throw new Error(authorizationDenialMessage(ticket.id, decision.reason))
     const refs = await references.load(identity)
     const row = await worker.notifyDispatch(ticket.id, { origin: identity.role, supervisorId: identity.supervisorId ?? null, message: args.message })
     return shortJson(refs, row, 'i')

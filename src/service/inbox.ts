@@ -12,10 +12,12 @@ import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
 import { resolveChatTriggerAuthority, triggerStrength } from '@/service/admission'
+import { authorization, authorizationReasonLabel } from '@/service/authorization'
 import { chatEnvironment } from '@/service/chat-environment'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
+import { summarizeAuthorization } from '@/utils/authorization'
 import { isOpaqueIdentifier, sanitizeChatTitle } from '@/utils/display'
 import { repositoryOf } from '@/utils/repository'
 import { defineService } from '@/utils/service'
@@ -247,8 +249,23 @@ export const inbox = defineService({
       const owner = projectId ? await db.project.findById(projectId) : undefined
       threads.set(thread.id, { id: thread.id, channelId: thread.channelId, kind: thread.kind, refId: thread.refId, title: thread.title, url: thread.url, triage: thread.triage, projectId, repository: thread.channelId === 'github' || thread.channelId === 'gitlab' ? repositoryOf(thread.url) : null, project: owner ? { id: owner.id, name: owner.name, enabled: Boolean(owner.enabled) } : null })
     }
+    const authorizationByTicket = new Map<string, { state: 'pending' | 'allowed' | 'denied', basis: string, reason: string | null, recheckedAt?: string, policyDigest: string }>()
+    for (const ticketId of new Set(rows.map(message => message.ticketId).filter((id): id is string => Boolean(id)))) {
+      const records = await db.ticketAuthorization.listByTicket(ticketId)
+      const summary = summarizeAuthorization(records)
+      if (!summary.current)
+        continue
+      authorizationByTicket.set(ticketId, {
+        state: summary.state,
+        basis: summary.current.basis,
+        reason: summary.reason,
+        ...(summary.latestRecheck?.recheckedAt ? { recheckedAt: summary.latestRecheck.recheckedAt } : {}),
+        policyDigest: summary.latestRecheck?.policyDigest ?? summary.current.policyDigest,
+      })
+    }
     const enriched = rows.map(message => ({
       ...message,
+      ...(message.ticketId && authorizationByTicket.has(message.ticketId) ? { authorization: authorizationByTicket.get(message.ticketId)! } : {}),
       ...(message.triggerId && triggers.has(message.triggerId) ? { trigger: triggers.get(message.triggerId)! } : {}),
       ...(message.threadId && threads.has(message.threadId) ? { thread: threads.get(message.threadId)! } : {}),
       ...(scope.type === 'orchestrator' && message.kind === 'trigger' && isMeshGroup(message.threadId) ? { projectId: null } : {}),
@@ -359,6 +376,15 @@ export const inbox = defineService({
         // 还没派工的 Worker 先不收答案：等它跑起来的那一轮再送，别把记录直接改成 running。
         if (worker.status === 'queued')
           continue
+        const ticket = message.ticketId ? await db.ticket.findById(message.ticketId) : undefined
+        if (ticket && !['done', 'completed', 'cancelled'].includes(ticket.status)) {
+          const decision = await authorization.recheck(ticket.id, { dedupe: true })
+          if (!decision.allowed) {
+            await authorization.notifyDenied(ticket.id, decision)
+            await db.inbox.relayAnswer(message.id, `授权复核未通过（${authorizationReasonLabel(decision.reason)}），答案未送达 Worker`, new Date().toISOString())
+            continue
+          }
+        }
         // ended 只是「这一轮跑完了」，会话还在就还能续：把 Worker 重新拉起来把答案送回去。
         // 只有会话已经归档（resolve 不到）才改投项目编排，并说明退回原因。
         if (!(await session.resolve(worker.id))) {

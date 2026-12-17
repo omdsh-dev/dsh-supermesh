@@ -23,6 +23,8 @@ import { digest, identity, now, timestamp } from '@/channel/_shared/primitives'
 import { repositoryAnswers, repositoryQuestion, repositoryReplies } from '@/channel/_shared/repository-answers'
 import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
+import { administrator } from '@/service/administrator'
+import { authorization } from '@/service/authorization'
 import { setting } from '@/service/setting'
 import { ticketTarget, triggerRouting } from '@/service/trigger-routing'
 import { formatDeliveryError, formatDeliveryTarget } from '@/utils/display'
@@ -157,8 +159,8 @@ export const courier = defineService({
     await db.trigger.ingest({ id, channelId: port.channel, threadId: thread.id, kind, actorName, human: Number(human), mentioned: Number(mentioned), text: body, url: port.url(row, sourceKind, thread), at, ref: port.ref(row) })
     const subscriptions = await db.ticketThread.listTicketIds(thread.id)
     const historical = port.createdAt(row) < baseline
-    const { administrators, inferred } = await setting.load()
-    const admin = administrators.some(name => name.toLowerCase() === actorName.toLowerCase())
+    const { inferred } = await setting.load()
+    const admin = await administrator.isAdministrator(port.channel, actorName)
     const admission = { self, human, historical, subscribed: subscriptions.length > 0, admin, mentioned, kind, issue: thread.kind === 'issue', ignored: thread.triage === 'ignored', inferred }
     const strength = channelTriggerStrength(admission)
     if (!strength) {
@@ -208,6 +210,11 @@ export const courier = defineService({
       }
       for (const { ticket, target } of plan.revive.filter(item => allowed(item.ticket.id))) {
         // 只有做完的票会被人新的 @ 唤醒（含编辑补上的 @）；人叫停的票保持结束，那里的新活要重新分诊。
+        const decision = await authorization.recheck(ticket.id)
+        if (!decision.allowed) {
+          await authorization.notifyDenied(ticket.id, decision)
+          continue
+        }
         if (!(await db.ticket.revive(ticket.id, at)))
           continue
         await db.worker.queue(ticket.id, ticket.projectId)

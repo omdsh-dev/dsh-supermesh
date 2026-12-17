@@ -47,6 +47,7 @@ export interface TicketApprovalGrant {
   triggerId: string
   threadId: string
   approvedBy: string
+  approvedActorId?: string
   approvedOrigin: 'channel' | 'web'
   approvedAt: string
 }
@@ -334,16 +335,23 @@ async function matchesGrant(channelId: ChatChannelId, target: ApprovalGrantTarge
   return approval?.status === 'approved' && approval.projectId === target.projectId && approval.triggerId === grant.triggerId && approval.threadId === grant.threadId
 }
 
+export async function findTicketApprovalGrant(
+  channelId: ChatChannelId,
+  target: ApprovalGrantTarget,
+): Promise<TicketApprovalGrant | undefined> {
+  for (const key of grantCandidateKeys(target)) {
+    const row = await db.sourceState.find(channelId, key)
+    if (row && await matchesGrant(channelId, target, row.value))
+      return parseGrant(row.value)
+  }
+  return undefined
+}
+
 export async function hasTicketApprovalGrant(
   channelId: ChatChannelId,
   target: ApprovalGrantTarget,
 ): Promise<boolean> {
-  for (const key of grantCandidateKeys(target)) {
-    const row = await db.sourceState.find(channelId, key)
-    if (row && await matchesGrant(channelId, target, row.value))
-      return true
-  }
-  return false
+  return Boolean(await findTicketApprovalGrant(channelId, target))
 }
 
 export async function consumeTicketApprovalGrant(
@@ -375,13 +383,14 @@ export async function consumeTicketApprovalGrant(
   return consumed
 }
 
-async function writeApprovalGrant(summary: ChatApprovalSummary, decidedBy: string, origin: 'channel' | 'web', decidedAt: string): Promise<void> {
+async function writeApprovalGrant(summary: ChatApprovalSummary, decidedBy: string, origin: 'channel' | 'web', decidedAt: string, actorId?: string): Promise<void> {
   const grant: TicketApprovalGrant = {
     askId: summary.askId,
     channelId: summary.channelId,
     triggerId: summary.triggerId,
     threadId: summary.threadId,
     approvedBy: decidedBy,
+    approvedActorId: actorId ?? (origin === 'web' ? 'web' : undefined),
     approvedOrigin: origin,
     approvedAt: decidedAt,
   }
@@ -434,7 +443,7 @@ export async function decideTicketApproval(input: DecideTicketApprovalInput): Pr
       const parsedExisting = ask.answer ? parseApprovalTextReply(ask.answer) : null
       const syncedStatus = parsedExisting?.decision === 'approve' ? 'approved' : 'rejected'
       if (syncedStatus === 'approved')
-        await writeApprovalGrant(summary, summary.decidedBy ?? decidedBy, summary.decidedOrigin ?? input.origin, ask.answeredAt ?? decidedAt)
+        await writeApprovalGrant(summary, summary.decidedBy ?? decidedBy, summary.decidedOrigin ?? input.origin, ask.answeredAt ?? decidedAt, summary.decidedOrigin === 'web' || input.origin === 'web' ? 'web' : input.actorId)
       const synced: ChatApprovalSummary = {
         ...summary,
         status: syncedStatus,
@@ -451,7 +460,7 @@ export async function decideTicketApproval(input: DecideTicketApprovalInput): Pr
       : (input.answerText?.trim() || '已拒绝建单（忽略本次群聊触发），请勿创建工单并结束本条邮件。')
 
     if (input.decision === 'approve')
-      await writeApprovalGrant(summary, decidedBy, input.origin, decidedAt)
+      await writeApprovalGrant(summary, decidedBy, input.origin, decidedAt, input.origin === 'web' ? 'web' : input.actorId)
 
     await db.inbox.answerByUser(summary.askId, answer, decidedAt)
 
