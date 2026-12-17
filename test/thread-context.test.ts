@@ -161,6 +161,27 @@ describe('多话题关联只作上下文', () => {
     expect(await threadContext.unlinkTrigger({ role: 'manager', projectId }, triggerId, chat.id)).toMatchObject({ unlinked: true })
   })
 
+  it('仅上下文订阅不授予跨项目的上下文管理权限', async () => {
+    const otherSource = await db.thread.record({
+      id: `github:other/${suffix}:1`,
+      channelId: 'github',
+      projectId: otherProjectId,
+      refId: `other/${suffix}:1`,
+      kind: 'issue',
+      title: `其他项目来源 ${suffix}`,
+      url: `https://github.com/other/${suffix}/issues/1`,
+      createdAt: at,
+      updatedAt: at,
+      triage: 'claimed',
+      triagedAt: at,
+    })
+    threadIds.push(otherSource.id)
+    const otherTicket = await db.ticket.createWithThreads(otherProjectId, `其他项目任务 ${suffix}`, [otherSource.id])
+    await db.ticketThread.link(otherTicket.id, source.id, at, 'context')
+    await expect(threadContext.linkTrigger({ role: 'manager', projectId: otherProjectId }, triggerId, pr.id)).rejects.toThrow('触发不属于当前项目')
+    expect(await db.ticketContextThread.listByTicket(otherTicket.id)).toEqual([])
+  })
+
   it('pR 只是上下文时不认领归属、不订阅、不结单', async () => {
     await threadContext.linkTicket({ role: 'orchestrator' }, ticketId, pr.id)
     await threadContext.linkTrigger({ role: 'orchestrator' }, triggerId, pr.id)
