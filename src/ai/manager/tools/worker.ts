@@ -8,7 +8,7 @@ import { PROJECT_CHECKOUT } from '@/utils/branch'
 
 export const create_worker = defineTool({
   name: 'create_worker',
-  description: '给本项目的一张票开 Worker。并发满了就留在 queued。',
+  description: '给本项目的一张票开 Worker；人工触发或人工跟进的任务优先派工，其余并发满了就留在 queued。',
   parameters: {
     ticketId: {
       type: 'string',
@@ -39,7 +39,8 @@ export const create_worker = defineTool({
     if (!isolated && args.branch !== undefined)
       throw new Error('worktree 为 false 时使用项目当前分支，不要指定 branch')
     const refs = await references.load(identity)
-    const worker = await db.worker.queue(args.ticketId, identity.projectId, isolated ? `dsh/${branch}` : PROJECT_CHECKOUT)
+    const priority = await workerService.queuePriority(args.ticketId)
+    const worker = await db.worker.queue(args.ticketId, identity.projectId, isolated ? `dsh/${branch}` : PROJECT_CHECKOUT, false, priority)
     if (worker.status === 'running' && session.isArchived(worker.id))
       await db.worker.requeue(worker.id)
     await workerService.reconcile()
@@ -99,12 +100,19 @@ export const send = defineTool({
     }
     if (worker.status === 'queued')
       throw new Error('Worker 还在排队，派工完成后再发送')
+    const human = await workerService.queuePriority(ticket.id) === 'human'
+    if (human && worker.priority !== 'human')
+      await db.worker.setPriority(worker.id, 'human')
     // ended 只是「这一轮跑完了」，会话还在就还能续：记录回到 running，续发的一轮才有人收尾。
     // 只有会话已归档（resolve 不到）才是真的发不出去。
     if (!(await session.resolve(worker.id)))
       throw new Error('Worker 会话已归档或日志缺失，不能直接发送')
+    if (worker.status === 'ended') {
+      const resumed = await workerService.resume(worker.id, new Date().toISOString(), human ? { priority: 'human' } : {})
+      if (!resumed)
+        throw new Error('Worker 槽位已满，暂时无法直接发送，请稍后重试或改为排队派工')
+    }
     await session.activate(worker.id)
-    await db.worker.resume(worker.id, new Date().toISOString())
     const messageId = await session.send(worker.id, refs.text(args.text), args.mode === 'interrupt' ? 'interrupt' : 'wake')
     // send 与回合结束并发时，finish 可能刚好把记录写成 ended：再拉一次，
     // 别让续发的消息没有收尾方。

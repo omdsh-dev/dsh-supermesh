@@ -190,7 +190,7 @@ export const courier = defineService({
         // 只有做完的票会被人新的 @ 唤醒（含编辑补上的 @）；人叫停的票保持结束，那里的新活要重新分诊。
         if (!(await db.ticket.revive(ticket.id, at)))
           continue
-        await db.worker.queue(ticket.id, ticket.projectId)
+        await db.worker.queue(ticket.id, ticket.projectId, undefined, false, 'human')
         targets.set(target.key, target)
       }
       for (const { ticket, target } of plan.follow.filter(item => allowed(item.ticket.id))) {

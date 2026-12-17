@@ -16,6 +16,7 @@ interface NumericFieldSpec {
 
 const EXECUTION_FIELDS: readonly NumericFieldSpec[] = [
   { key: 'maxWorkers', label: 'settingMaxWorkers', help: 'settingMaxWorkersHelp', unit: 'settingWorkersUnit' },
+  { key: 'humanReservedSlots', label: 'settingHumanReservedSlots', help: 'settingHumanReservedSlotsHelp', unit: 'settingWorkersUnit' },
   { key: 'backgroundLimitMinutes', label: 'settingBackgroundLimit', help: 'settingBackgroundLimitHelp', unit: 'settingMinutesUnit' },
 ]
 

@@ -27,11 +27,11 @@ import { administratorSignature, GROUPS, LIMITS } from '@/client/store/setting'
 export type SettingNotice = 'saved' | 'refreshed' | 'project'
 type Failed = 'general' | 'execution' | 'delivery'
 
-const NUMERIC = ['maxWorkers', 'backgroundLimitMinutes', 'autoMerge', 'autoMergeMaxLines', 'autoArchiveWorkers', 'deliveryMaxAttempts', 'deliveryRetryCeilingSeconds'] as const
+const NUMERIC = ['maxWorkers', 'humanReservedSlots', 'backgroundLimitMinutes', 'autoMerge', 'autoMergeMaxLines', 'autoArchiveWorkers', 'deliveryMaxAttempts', 'deliveryRetryCeilingSeconds'] as const
 
-function toRuntime(value: { administrators: string[], inferred: InferredMode, maxWorkers: number, backgroundLimitMinutes: number, autoMerge: boolean, autoMergeMaxLines: number, autoArchiveWorkers: boolean, deliveryMaxAttempts: number, deliveryRetryCeilingSeconds: number }): RuntimeSettings {
-  const { administrators, inferred, maxWorkers, backgroundLimitMinutes, autoMerge, autoMergeMaxLines, autoArchiveWorkers, deliveryMaxAttempts, deliveryRetryCeilingSeconds } = value
-  return { administrators, inferred, maxWorkers, backgroundLimitMinutes, autoMerge, autoMergeMaxLines, autoArchiveWorkers, deliveryMaxAttempts, deliveryRetryCeilingSeconds }
+function toRuntime(value: { administrators: string[], inferred: InferredMode, maxWorkers: number, humanReservedSlots: number, backgroundLimitMinutes: number, autoMerge: boolean, autoMergeMaxLines: number, autoArchiveWorkers: boolean, deliveryMaxAttempts: number, deliveryRetryCeilingSeconds: number }): RuntimeSettings {
+  const { administrators, inferred, maxWorkers, humanReservedSlots, backgroundLimitMinutes, autoMerge, autoMergeMaxLines, autoArchiveWorkers, deliveryMaxAttempts, deliveryRetryCeilingSeconds } = value
+  return { administrators, inferred, maxWorkers, humanReservedSlots, backgroundLimitMinutes, autoMerge, autoMergeMaxLines, autoArchiveWorkers, deliveryMaxAttempts, deliveryRetryCeilingSeconds }
 }
 
 function sameSettings(left: RuntimeSettings, right: RuntimeSettings): boolean {

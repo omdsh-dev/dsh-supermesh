@@ -386,6 +386,20 @@ export class Inbox extends Model<DB, 'inbox'> {
     return rows.map(inboxRow)
   }
 
+  async hasPendingHumanTrigger(ticketId: string): Promise<boolean> {
+    const row = await this.db
+      .selectFrom('inbox')
+      .innerJoin('trigger', 'trigger.id', 'inbox.triggerId')
+      .select('inbox.id')
+      .where('inbox.ticketId', '=', ticketId)
+      .where('inbox.type', '=', storedRole.manager)
+      .where('inbox.kind', '=', 'trigger')
+      .where('inbox.status', '=', 'pending')
+      .where('trigger.human', '=', 1)
+      .executeTakeFirst()
+    return Boolean(row)
+  }
+
   async listOutgoing(): Promise<InboxRow[]> {
     const rows = await this.db.selectFrom('inbox').selectAll().where('type', '=', 'user').where('triggerId', 'is not', null).where('kind', 'in', ['notice', 'ask']).where('status', 'in', ['pending', 'stalled']).orderBy('seq').execute()
     return rows.map(inboxRow)

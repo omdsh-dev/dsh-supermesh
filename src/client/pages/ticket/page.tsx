@@ -46,6 +46,7 @@ export function Ticket(): ReactNode {
   })
   const tickets = ticket.data?.data ?? []
   const total = ticket.data?.total ?? 0
+  const queue = ticket.data?.queue
   const pageCount = Math.max(1, Math.ceil(total / TICKET_PAGE_SIZE))
   const current = Math.min(page, pageCount)
   const error = ticket.error
@@ -63,7 +64,7 @@ export function Ticket(): ReactNode {
   else if (total) {
     content = (
       <ul className="m-0 list-none p-0">
-        {tickets.map(task => <Row key={task.id} task={task} refreshedAt={refreshedAt} className="px-4" />)}
+        {tickets.map(task => <Row key={task.id} task={task} refreshedAt={refreshedAt} className="px-4" queue={queue} />)}
       </ul>
     )
   }
@@ -93,6 +94,11 @@ export function Ticket(): ReactNode {
         <Filters />
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-(--dsw-alias-label-tertiary)">
           <span role="status">{t('ticketResultCount', { count: tickets.length, total })}</span>
+          {queue && (
+            <span>
+              {`${t('ticketQueueOccupied', { running: queue.running, capacity: queue.capacity, reserved: queue.humanReservedSlots })} · ${t('ticketQueueLength', { queued: queue.queued })}`}
+            </span>
+          )}
         </div>
         <div className="overflow-hidden rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)">
           {content}

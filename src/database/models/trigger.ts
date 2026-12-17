@@ -65,6 +65,17 @@ export class Trigger extends Model<DB, 'trigger'> {
     return this.db.selectFrom('trigger').selectAll().where('threadId', '=', threadId).orderBy('at', 'desc').orderBy('id', 'desc').executeTakeFirst()
   }
 
+  async findLatestByTicket(ticketId: string): Promise<Selectable<DB['trigger']> | undefined> {
+    return this.db
+      .selectFrom('trigger')
+      .innerJoin('ticket_thread', 'ticket_thread.threadId', 'trigger.threadId')
+      .selectAll('trigger')
+      .where('ticket_thread.ticketId', '=', ticketId)
+      .orderBy('trigger.at', 'desc')
+      .orderBy('trigger.id', 'desc')
+      .executeTakeFirst()
+  }
+
   async listRecent(limit = 100): Promise<Selectable<DB['trigger']>[]> {
     return this.db.selectFrom('trigger').selectAll().orderBy('at', 'desc').orderBy('id').limit(Math.max(1, Math.min(1000, limit))).execute()
   }

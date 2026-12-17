@@ -105,6 +105,11 @@ export const CiState = {
     failing: "failing"
 } as const;
 export type CiState = (typeof CiState)[keyof typeof CiState];
+export const WorkerPriority = {
+    human: "human",
+    background: "background"
+} as const;
+export type WorkerPriority = (typeof WorkerPriority)[keyof typeof WorkerPriority];
 export const WorkerStatus = {
     queued: "queued",
     running: "running",
@@ -495,6 +500,10 @@ export type Worker = {
     id: string;
     ticketId: string;
     status: WorkerStatus;
+    /**
+     * 调度优先级：human 是人工请求/人工续做，可用保留槽位并优先派工；background 是后台、CI 与自动续跑。
+     */
+    priority: Generated<WorkerPriority>;
     createdAt: string;
     /**
      * 会话真正开始跑的时间

@@ -20,7 +20,7 @@ describe('supermesh in the official DSH shell', () => {
     openedUrl = (await commands.openDshPage()).url
   })
   afterEach(async () => {
-    const restored = await commands.supermeshRequest('/api/supermesh/setting', 'PATCH', { maxWorkers: 10, inboxPush: true })
+    const restored = await commands.supermeshRequest('/api/supermesh/setting', 'PATCH', { maxWorkers: 10, humanReservedSlots: 1, inboxPush: true })
     expect(restored.status).toBe(200)
     expect(restored.body).toMatchObject({ maxWorkers: 10, inboxPush: true })
   })
@@ -52,7 +52,7 @@ describe('supermesh in the official DSH shell', () => {
     expect(status.status).toBe(200)
     expect(status.body).toMatchObject({ state: 'idle', reason: null })
     expect(setting.status).toBe(200)
-    expect(setting.body).toMatchObject({ maxWorkers: 10, autoMerge: false, inboxPush: true })
+    expect(setting.body).toMatchObject({ maxWorkers: 10, humanReservedSlots: 1, autoMerge: false, inboxPush: true })
     expect(await commands.getDshErrors()).toEqual([])
   })
 
@@ -75,15 +75,18 @@ describe('supermesh in the official DSH shell', () => {
   })
 
   it('persists a safe settings change through real services and rejects invalid input without changing it', async () => {
-    const saved = await commands.supermeshRequest('/api/supermesh/setting', 'PATCH', { maxWorkers: 3 })
+    const saved = await commands.supermeshRequest('/api/supermesh/setting', 'PATCH', { maxWorkers: 3, humanReservedSlots: 2 })
     expect(saved.status).toBe(200)
-    expect(saved.body).toMatchObject({ maxWorkers: 3, autoMerge: false })
+    expect(saved.body).toMatchObject({ maxWorkers: 3, humanReservedSlots: 2, autoMerge: false })
     const invalid = await commands.supermeshRequest('/api/supermesh/setting', 'PATCH', { maxWorkers: 0 })
     expect(invalid.status).toBe(400)
     expect(invalid.body).toMatchObject({ message: 'invalid_config' })
+    const invalidReserved = await commands.supermeshRequest('/api/supermesh/setting', 'PATCH', { humanReservedSlots: 17 })
+    expect(invalidReserved.status).toBe(400)
+    expect(invalidReserved.body).toMatchObject({ message: 'invalid_config' })
     const setting = await commands.supermeshRequest('/api/supermesh/setting', 'GET')
     expect(setting.status).toBe(200)
-    expect(setting.body).toMatchObject({ maxWorkers: 3, autoMerge: false })
+    expect(setting.body).toMatchObject({ maxWorkers: 3, humanReservedSlots: 2, autoMerge: false })
   })
 
   it('persists the Inbox push switch through the real settings API', async () => {

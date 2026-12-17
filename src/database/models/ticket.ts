@@ -9,6 +9,7 @@ import { SourceState } from '@/database/models/source-state'
 import { Thread } from '@/database/models/thread'
 import { TicketThread } from '@/database/models/ticket-thread'
 import { formatChannelName } from '@/utils/display'
+import { queuedPositions } from '@/utils/worker-slots'
 
 const CLOSED_STATUS: readonly TicketStatus[] = ['done', 'completed', 'cancelled']
 const IN_PROGRESS_STATUS: readonly TicketStatus[] = ['running', 'queued', 'review']
@@ -37,6 +38,8 @@ export interface TicketListItem extends Selectable<DB['ticket']> {
   latestTriggerUrl: string | null
   latestThreadRef: string | null
   latestThreadKind: string | null
+  queuePosition: number | null
+  queuePriority: 'human' | 'background' | null
 }
 
 /** 列表里这张票自己的触发事实：正文里的 QQ 消息 ID、群 openid 不向外暴露，只有公开 URL。 */
@@ -291,10 +294,11 @@ export class Ticket extends Model<DB, 'ticket'> {
     const ticketIds = rows.map(row => row.id)
     const projectIds = [...new Set(rows.map(row => row.projectId))]
     const channelIds = [...new Set(rows.map(row => row.channelId))]
-    const [projects, channels, workers, directTriggers, linkedTriggers] = await Promise.all([
+    const [projects, channels, workers, queuedWorkers, directTriggers, linkedTriggers] = await Promise.all([
       this.db.selectFrom('project').select(['id', 'name']).where('id', 'in', projectIds).execute(),
       this.db.selectFrom('channel').select(['id', 'name']).where('id', 'in', channelIds).execute(),
       this.db.selectFrom('worker').select(['id', 'ticketId', 'status', 'createdAt']).where('ticketId', 'in', ticketIds).where('status', '=', 'running').orderBy('createdAt', 'desc').execute(),
+      this.db.selectFrom('worker').select(['id', 'ticketId', 'priority', 'createdAt']).where('status', '=', 'queued').execute(),
       this.db
         .selectFrom('inbox')
         .innerJoin('trigger', 'trigger.id', 'inbox.triggerId')
@@ -345,6 +349,7 @@ export class Ticket extends Model<DB, 'ticket'> {
       if (!workerByTicket.has(worker.ticketId))
         workerByTicket.set(worker.ticketId, { id: worker.id, status: worker.status })
     }
+    const queueByTicket = queuedPositions(queuedWorkers)
     const publicHttpUrl = (value: string | null | undefined): string | null => value && /^https?:\/\//i.test(value) ? value : null
     const triggerByTicket = new Map<string, TicketTriggerSummary>()
     for (const item of directTriggers) {
@@ -388,6 +393,7 @@ export class Ticket extends Model<DB, 'ticket'> {
     const data: TicketListItem[] = rows.map((row) => {
       const active = workerByTicket.get(row.id)
       const latestTrigger = triggerByTicket.get(row.id)
+      const queue = queueByTicket.get(row.id)
       return {
         ...row,
         channelName: channelById.get(row.channelId) ?? formatChannelName(row.channelId),
@@ -400,6 +406,8 @@ export class Ticket extends Model<DB, 'ticket'> {
         latestTriggerUrl: latestTrigger?.url ?? null,
         latestThreadRef: latestTrigger?.threadRef ?? null,
         latestThreadKind: latestTrigger?.threadKind ?? null,
+        queuePosition: queue?.position ?? null,
+        queuePriority: queue?.priority ?? null,
       }
     })
     return { data, total: Number(counted?.count ?? 0) }

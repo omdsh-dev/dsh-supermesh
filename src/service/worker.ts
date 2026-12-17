@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Selectable } from 'kysely'
-import type { DB } from '@/database/types'
+import type { DB, WorkerPriority } from '@/database/types'
 import { randomUUID } from 'node:crypto'
 import { joinAssistantStreamText } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -19,14 +19,105 @@ import { formatWorkerDispatchPrompt } from '@/service/worker.prompt'
 import { worktree } from '@/service/worktree'
 import { PROJECT_CHECKOUT, worktreeBranch } from '@/utils/branch'
 import { defineService } from '@/utils/service'
+import { canStartWorker, countWorkerSlots, normalizeWorkerPriority } from '@/utils/worker-slots'
 
 const eventQueues = new Map<string, Promise<void>>()
 let recoveryId = randomUUID()
 let stopped = false
 let observing = false
+let slotTail: Promise<void> = Promise.resolve()
+let slotActive = 0
 
 /** 终态：不再派工、不再投递、授权已收回。 */
 const closed = (ticket: Selectable<DB['ticket']>): boolean => ticket.status === 'done' || ticket.status === 'completed' || ticket.status === 'cancelled'
+
+async function withSlotLock<T>(work: () => Promise<T>): Promise<T> {
+  const previous = slotTail
+  let release!: () => void
+  slotTail = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  slotActive++
+  await previous
+  try {
+    return await work()
+  }
+  finally {
+    slotActive--
+    release()
+  }
+}
+
+/**
+ * 人工请求需要立即起跑、但总槽位已满时，让一个后台 Worker 让出普通槽位：
+ * 先中止当前回合、把记录退回 queued，保留会话和 worktree，等槽位释放后由派工循环恢复续跑。
+ */
+async function yieldBackgroundSlot(): Promise<boolean> {
+  const ctx = getServerContext<Context>(server)
+  const running = (await db.worker.listRunning())
+    .filter(worker => normalizeWorkerPriority(worker.priority) === 'background')
+    .sort((left, right) => {
+      const settledLeft = left.reportState === 'ready' || left.reportState === 'failed' ? 1 : 0
+      const settledRight = right.reportState === 'ready' || right.reportState === 'failed' ? 1 : 0
+      return settledLeft - settledRight
+        || (right.startedAt ?? right.createdAt).localeCompare(left.startedAt ?? left.createdAt)
+        || right.createdAt.localeCompare(left.createdAt)
+        || right.id.localeCompare(left.id)
+    })
+  for (const candidate of running) {
+    const now = new Date().toISOString()
+    const ticket = await db.ticket.findById(candidate.ticketId)
+    if (!ticket || closed(ticket)) {
+      await db.worker.end(candidate.id, 'stopped', now)
+      return true
+    }
+    let agent: Agent | null = null
+    try {
+      agent = await session.lookup(candidate.id)
+    }
+    catch {
+      agent = null
+    }
+    try {
+      if (agent) {
+        await session.cancel(candidate.id, false)
+        await agent.whenIdle()
+      }
+      await db.worker.requeue(candidate.id)
+      await db.ticket.setOpenStatus(ticket.id, 'queued', now)
+      ctx.logger.info('supermesh: worker %s yielded its slot for human priority (ticket=%s)', candidate.id, candidate.ticketId)
+      return true
+    }
+    catch (error) {
+      ctx.logger.warn('supermesh: unable to yield background worker %s: %s', candidate.id, error instanceof Error ? error.message : String(error))
+    }
+  }
+  return false
+}
+
+async function resumeWithPriority(
+  id: string,
+  at: string,
+  options: { priority?: WorkerPriority, direct?: { current: Selectable<DB['worker']>, project: Selectable<DB['project']> }, allowOverCap?: boolean } = {},
+): Promise<boolean> {
+  return withSlotLock(async () => {
+    const current = await db.worker.findById(id)
+    if (!current || current.status !== 'ended')
+      return false
+    const priority = options.priority ?? normalizeWorkerPriority(current.priority)
+    if (priority === 'human' && current.priority !== 'human')
+      await db.worker.setPriority(id, 'human')
+    const settings = await setting.load()
+    let running = await db.worker.listRunning()
+    if (!canStartWorker(priority, countWorkerSlots(running), settings) && priority === 'human' && running.some(worker => worker.id !== id && normalizeWorkerPriority(worker.priority) === 'background')) {
+      if (await yieldBackgroundSlot())
+        running = await db.worker.listRunning()
+    }
+    if (!canStartWorker(priority, countWorkerSlots(running), settings) && !options.allowOverCap)
+      return false
+    return db.worker.resume(id, at, options.direct)
+  })
+}
 
 /** 重派复用同一个会话时只发这句：完整派工指令已经在会话里，不要再铺一遍。 */
 const RESUME_NOTE = '恢复继续：会话里已有完整派工指令，不要重做已经做过的步骤。先核对目录、git 历史与渠道的当前事实，再决定下一步；不要重复开 PR 或发布评论。'
@@ -124,7 +215,7 @@ const finish = singlet(
 
 export const worker = defineService({
   start(): () => Promise<void> {
-    if (singlet.busy('worker:slots') || eventQueues.size)
+    if (singlet.busy('worker:slots') || eventQueues.size || slotActive > 0)
       throw new Error('worker_busy')
     stopped = false
     observing = true
@@ -132,8 +223,9 @@ export const worker = defineService({
     return async () => {
       stopped = true
       observing = false
-      while (singlet.keys().some(key => key.startsWith('worker:')) || eventQueues.size)
-        await Promise.allSettled([singlet.drain(), ...[...eventQueues.values()]])
+      const slotPending = (): boolean => slotActive > 0
+      while (singlet.keys().some(key => key.startsWith('worker:')) || eventQueues.size || slotPending())
+        await Promise.allSettled([singlet.drain(), slotTail, ...[...eventQueues.values()]])
     }
   },
   async resumeOnInput(agent: Agent, signal: AbortSignal): Promise<void> {
@@ -155,202 +247,235 @@ export const worker = defineService({
       return
     if (stopped || signal.aborted || session.isArchived(id) || ctx.agents.get(id) !== agent || ctx.workingDirectory.get(agent.session) !== (current.worktree ?? project.directory))
       return
-    await db.worker.resume(id, new Date().toISOString(), { current, project })
+    await resumeWithPriority(id, new Date().toISOString(), { priority: 'human', direct: { current, project }, allowOverCap: true })
+  },
+  async queuePriority(ticketId: string): Promise<WorkerPriority> {
+    if (await db.inbox.hasPendingHumanTrigger(ticketId))
+      return 'human'
+    const latestTrigger = await db.trigger.findLatestByTicket(ticketId)
+    if (!latestTrigger || latestTrigger.human !== 1)
+      return 'background'
+    const workers = await db.worker.listByTicket(ticketId)
+    if (!workers.length)
+      return 'human'
+    const latestWorker = [...workers].sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id))[0]!
+    const cutoff = latestWorker.endedAt ?? latestWorker.createdAt
+    return latestTrigger.at > cutoff ? 'human' : 'background'
+  },
+  async resume(id: string, at = new Date().toISOString(), options: { priority?: WorkerPriority, allowOverCap?: boolean } = {}): Promise<boolean> {
+    return resumeWithPriority(id, at, options)
   },
   reconcile: singlet('worker:slots', async () => {
-    const settings = await setting.load()
-    for (const worker of await db.worker.listRunning()) {
-      if (stopped)
-        break
-      const ticket = await db.ticket.findById(worker.ticketId)
-      if (!ticket) {
-        await db.worker.end(worker.id, 'stopped', new Date().toISOString())
-        continue
-      }
-      // 票进终态就是授权收回：必须结束它的 running Worker，否则它会一直占着槽位继续推代码。
-      if (closed(ticket)) {
-        // 冷会话没有可打断的回合：为它 resume 一个 Agent 只会留下一条永远等不到下一步的 steer。
-        if (await session.lookup(worker.id))
-          await session.send(worker.id, `票 ${ticket.id} 已${ticket.status === 'cancelled' ? '取消' : '完成'}，本次授权已收回：立即停手，不要再提交、推送或开 PR。`, 'interrupt').catch(() => undefined)
-        await db.worker.end(worker.id, 'stopped', new Date().toISOString())
-        await archiveEndedWorkers(ticket.id)
-        continue
-      }
-      if (ticket.prState === 'merged' || ticket.prState === 'closed') {
-        const now = new Date().toISOString()
-        await db.worker.end(worker.id, 'stopped', now)
-        await finishTicket(ticket.id, 'done', now, now)
-        continue
-      }
-      if (ticket.paused || ticket.prepareError)
-        continue
-      const activity = await session.activity(worker.id).catch(() => null)
-      if (!activity || activity.running || activity.background || activity.queued)
-        continue
-      // 本轮刚启动时，会话里可能还只有上一轮的事件，最后活动时间远早于 startedAt。
-      // 只按会话历史判活会让新一轮在若干毫秒内被判死，所以 startedAt 也给一段宽限。
-      const started = worker.startedAt ? Date.parse(worker.startedAt) : Number.NaN
-      if (Number.isFinite(started) && Date.now() - started < 120_000)
-        continue
-      const last = await session.lastActivity(worker.id)
-      if (last && Date.now() - last < 120_000)
-        continue
-      const now = new Date().toISOString()
-      await db.worker.end(worker.id, worker.reportState === 'ready' ? 'completed' : 'stopped', now)
-      if (worker.reportState === 'ready')
-        await settleReady(ticket, now)
-      else
-        await db.ticket.setOpenStatus(ticket.id, 'idle', now)
-    }
-    // 内部调度不建会话：可派工的 queued 票只通知项目编排一次，派工由它的 create_worker 发起。
-    // 被依赖卡住的票留在 queued 不发通知，依赖满足的那一刻才发。
-    for (const queued of await db.ticket.listFiltered({ status: 'queued' })) {
-      if (stopped)
-        break
-      await notifyDispatchable(queued)
-    }
-    let running = (await db.worker.listRunning()).length
-    // 只有显式排队的 Worker 会被派工：create_worker / retry_ticket / 渠道上的新事实。
-    // 按 id 去重，同一个 worker 派两次会重复投递 prompt。
-    const queueable = new Map<string, Selectable<DB['worker']>>()
-    for (const worker of await db.worker.listQueued())
-      queueable.set(worker.id, worker)
-    const rotated = new Set<string>()
-    for (const worker of queueable.values()) {
-      if (stopped || running >= settings.maxWorkers)
-        break
-      // 同一 tick 里前面的分支可能已经把它派出去，只派仍然在排队的。
-      const current = await db.worker.findById(worker.id)
-      if (!current || current.status !== 'queued')
-        continue
-      const ticket = await db.ticket.findById(worker.ticketId)
-      if (!ticket || closed(ticket)) {
-        await db.worker.end(worker.id, 'stopped', new Date().toISOString())
-        continue
-      }
-      if (ticket.prState === 'merged' || ticket.prState === 'closed') {
-        const now = new Date().toISOString()
-        await db.worker.end(worker.id, 'stopped', now)
-        await finishTicket(ticket.id, 'done', now, now)
-        continue
-      }
-      if (ticket.paused)
-        continue
-      if (await blockedByDependency(ticket.id))
-        continue
-      if ((await db.inbox.listByTicket(ticket.id)).some(message => message.kind === 'ask' && message.status === 'pending' && message.workerId === worker.id))
-        continue
-      const project = await db.project.findById(ticket.projectId)
-      if (!project) {
-        await db.ticket.setPrepareError(ticket.id, 'project_not_found', new Date().toISOString())
-        continue
-      }
-      const direct = worker.branch === PROJECT_CHECKOUT
-      if (direct && await db.worker.projectCheckoutBusy(project.id, worker.id))
-        continue
-      let started = false
-      let createdSession = false
-      try {
-        const workspace = await session.workerWorkspace(project)
-        if (!project.enabled)
-          continue
-        const existing = await session.resolve(worker.id)
-        if (!existing) {
-          if (session.isArchived(worker.id)) {
-            if (worker.worktree)
-              await worktree.waitForCleanup(SessionId(worker.id))
-            throw new Error('session_identity_conflict')
-          }
-          await session.create('worker', { sessionId: worker.id, ticketId: ticket.id, projectId: project.id })
-          createdSession = true
-          if (stopped)
-            throw new Error('worker_stopped')
-        }
-        // 复用同一 worker 时上一轮会话已 end-seed；prompt 的契约是「先显式恢复会话再投递」，
-        // 不在这里恢复，后面的 send 只会进空气，Worker 永远收不到这一轮的 prompt。
-        const agent = await session.activate(worker.id)
-        if (!workspace.sessionIds.includes(agent.session.id))
-          throw new Error('worker_workspace_conflict')
-        if (!direct && worker.worktree && worker.branch) {
-          await worktree.resume(agent, project.directory, worker.worktree, worker.branch, true)
-        }
-        else if (!direct) {
-          // 没有工作树就补建：绝不退回项目主 clone，一票一树的隔离不能靠降级实现。
-          const created = await worktree.create(agent, worker.branch ?? worktreeBranch(ticket.title, ticket.id))
-          await db.worker.update(worker.id, { branch: created.branch, worktree: created.worktree })
-        }
-        if (stopped)
-          throw new Error('worker_stopped')
-        const threads = await db.ticketThread.listByTicket(ticket.id)
-        const sources = await Promise.all(threads.map(async (link) => {
-          const [thread, latest] = await Promise.all([
-            db.thread.findById(link.threadId),
-            db.trigger.findLatestByThread(link.threadId),
-          ])
-          return { threadId: link.threadId, thread, latest }
-        }))
-        // 完整派工指令只在会话里还没有派工记录时发一次。重派（create_worker / retry_ticket /
-        // 渠道新事实 / 重启恢复）复用同一个会话，Worker 已经读过票号、标题、执行配置和来源，
-        // 再铺一遍只会让它重读范围，甚至把已经做过的外部动作再做一次。
-        const dispatched = Boolean(existing) && await session.dispatched(worker.id)
-        const prompt = formatWorkerDispatchPrompt({
-          ticket,
-          worktree: !direct,
-          settings,
-          sources,
-          dispatched,
-          recoveryNote: worker.recoveryNote,
-          resumeNote: RESUME_NOTE,
-        }, await references.load())
-        const now = new Date().toISOString()
-        if (!(await db.worker.start(worker.id, now)))
-          continue
-        await db.ticket.start(ticket.id, now, now)
-        running++
-        started = true
-        // requestId 必须每次派工唯一：会话控制器按 rpcId 去重（hasPromptRequest），
-        // 固定 id 会让重派工被静默吞掉，worker 置 running 却收不到任何 prompt。
-        await session.send(worker.id, prompt, 'queue', `supermesh:worker:${worker.id}:${randomUUID()}`)
-      }
-      catch (error) {
-        const reason = error instanceof Error ? error.message : String(error)
-        const now = new Date().toISOString()
-        // 会话相关的失败（已归档 / id 被占）只有换新 worker 记录才能恢复：
-        // 老 id 的会话归档后既激活不了、也建不了同 id。
-        if (reason === 'unknown_session' || reason === 'session_identity_conflict') {
-          await db.worker.end(worker.id, 'stopped', now)
-          const replacement = await db.worker.queue(ticket.id, ticket.projectId, worker.branch ?? undefined, true).catch(() => undefined)
-          if (replacement && !rotated.has(ticket.id)) {
-            rotated.add(ticket.id)
-            queueable.set(replacement.id, replacement)
-          }
-          if (stopped)
-            break
-          continue
-        }
-        if (started) {
-          await session.stop(worker.id).catch(() => undefined)
-          running--
-        }
-        const neverDispatched = createdSession
-          ? !(await session.dispatched(worker.id).catch(() => true))
-          : !started && !(await session.dispatched(worker.id).catch(() => true))
-        if (neverDispatched)
-          await archive.session(worker.id, { force: true }).catch(() => undefined)
-        // 派工没成：结束这条 worker 记录，票退回 queued 并留下原因。不自动重试 ——
-        // 每轮扫描重撞同一个失败只会刷屏，原因留在票面上，由编排 create_worker 显式重派。
-        await db.worker.end(worker.id, 'failed', now)
-        await db.ticket.setPrepareError(ticket.id, reason, now)
-        const latest = await db.ticket.findById(ticket.id)
-        if (latest && latest.prState === 'merged' && !closed(latest))
-          await finishTicket(latest.id, 'done', now, now)
-        else
-          await db.ticket.setOpenStatus(ticket.id, 'queued', now)
-        await notifyDispatchFailure(ticket.id, reason, now)
+    return withSlotLock(async () => {
+      const settings = await setting.load()
+      for (const worker of await db.worker.listRunning()) {
         if (stopped)
           break
+        const ticket = await db.ticket.findById(worker.ticketId)
+        if (!ticket) {
+          await db.worker.end(worker.id, 'stopped', new Date().toISOString())
+          continue
+        }
+        // 票进终态就是授权收回：必须结束它的 running Worker，否则它会一直占着槽位继续推代码。
+        if (closed(ticket)) {
+        // 冷会话没有可打断的回合：为它 resume 一个 Agent 只会留下一条永远等不到下一步的 steer。
+          if (await session.lookup(worker.id))
+            await session.send(worker.id, `票 ${ticket.id} 已${ticket.status === 'cancelled' ? '取消' : '完成'}，本次授权已收回：立即停手，不要再提交、推送或开 PR。`, 'interrupt').catch(() => undefined)
+          await db.worker.end(worker.id, 'stopped', new Date().toISOString())
+          await archiveEndedWorkers(ticket.id)
+          continue
+        }
+        if (ticket.prState === 'merged' || ticket.prState === 'closed') {
+          const now = new Date().toISOString()
+          await db.worker.end(worker.id, 'stopped', now)
+          await finishTicket(ticket.id, 'done', now, now)
+          continue
+        }
+        if (ticket.paused || ticket.prepareError)
+          continue
+        const activity = await session.activity(worker.id).catch(() => null)
+        if (!activity || activity.running || activity.background || activity.queued)
+          continue
+        // 本轮刚启动时，会话里可能还只有上一轮的事件，最后活动时间远早于 startedAt。
+        // 只按会话历史判活会让新一轮在若干毫秒内被判死，所以 startedAt 也给一段宽限。
+        const started = worker.startedAt ? Date.parse(worker.startedAt) : Number.NaN
+        if (Number.isFinite(started) && Date.now() - started < 120_000)
+          continue
+        const last = await session.lastActivity(worker.id)
+        if (last && Date.now() - last < 120_000)
+          continue
+        const now = new Date().toISOString()
+        await db.worker.end(worker.id, worker.reportState === 'ready' ? 'completed' : 'stopped', now)
+        if (worker.reportState === 'ready')
+          await settleReady(ticket, now)
+        else
+          await db.ticket.setOpenStatus(ticket.id, 'idle', now)
       }
-    }
+      // 内部调度不建会话：可派工的 queued 票只通知项目编排一次，派工由它的 create_worker 发起。
+      // 被依赖卡住的票留在 queued 不发通知，依赖满足的那一刻才发。
+      for (const queued of await db.ticket.listFiltered({ status: 'queued' })) {
+        if (stopped)
+          break
+        await notifyDispatchable(queued)
+      }
+      let counts = countWorkerSlots(await db.worker.listRunning())
+      // 只有显式排队的 Worker 会被派工：create_worker / retry_ticket / 渠道上的新事实。
+      // 按 id 去重，同一个 worker 派两次会重复投递 prompt。
+      const queueable = new Map<string, Selectable<DB['worker']>>()
+      for (const worker of await db.worker.listQueued())
+        queueable.set(worker.id, worker)
+      const rotated = new Set<string>()
+      for (const worker of queueable.values()) {
+        if (stopped)
+          break
+        // 同一 tick 里前面的分支可能已经把它派出去，只派仍然在排队的。
+        const current = await db.worker.findById(worker.id)
+        if (!current || current.status !== 'queued')
+          continue
+        const priority = normalizeWorkerPriority(current.priority)
+        const ticket = await db.ticket.findById(worker.ticketId)
+        if (!ticket || closed(ticket)) {
+          await db.worker.end(worker.id, 'stopped', new Date().toISOString())
+          continue
+        }
+        if (ticket.prState === 'merged' || ticket.prState === 'closed') {
+          const now = new Date().toISOString()
+          await db.worker.end(worker.id, 'stopped', now)
+          await finishTicket(ticket.id, 'done', now, now)
+          continue
+        }
+        if (ticket.paused)
+          continue
+        if (await blockedByDependency(ticket.id))
+          continue
+        if ((await db.inbox.listByTicket(ticket.id)).some(message => message.kind === 'ask' && message.status === 'pending' && message.workerId === worker.id))
+          continue
+        const project = await db.project.findById(ticket.projectId)
+        if (!project || !project.enabled) {
+          if (!project)
+            await db.ticket.setPrepareError(ticket.id, 'project_not_found', new Date().toISOString())
+          continue
+        }
+        const direct = worker.branch === PROJECT_CHECKOUT
+        if (direct && await db.worker.projectCheckoutBusy(project.id, worker.id))
+          continue
+        if (!canStartWorker(priority, counts, settings)) {
+          if (priority === 'human' && counts.backgroundRunning > 0 && await yieldBackgroundSlot())
+            counts = countWorkerSlots(await db.worker.listRunning())
+          if (!canStartWorker(priority, counts, settings))
+            continue
+        }
+        let started = false
+        let createdSession = false
+        try {
+          const workspace = await session.workerWorkspace(project)
+          const existing = await session.resolve(worker.id)
+          if (!existing) {
+            if (session.isArchived(worker.id)) {
+              if (worker.worktree)
+                await worktree.waitForCleanup(SessionId(worker.id))
+              throw new Error('session_identity_conflict')
+            }
+            await session.create('worker', { sessionId: worker.id, ticketId: ticket.id, projectId: project.id })
+            createdSession = true
+            if (stopped)
+              throw new Error('worker_stopped')
+          }
+          // 复用同一 worker 时上一轮会话已 end-seed；prompt 的契约是「先显式恢复会话再投递」，
+          // 不在这里恢复，后面的 send 只会进空气，Worker 永远收不到这一轮的 prompt。
+          const agent = await session.activate(worker.id)
+          if (!workspace.sessionIds.includes(agent.session.id))
+            throw new Error('worker_workspace_conflict')
+          if (!direct && worker.worktree && worker.branch) {
+            await worktree.resume(agent, project.directory, worker.worktree, worker.branch, true)
+          }
+          else if (!direct) {
+          // 没有工作树就补建：绝不退回项目主 clone，一票一树的隔离不能靠降级实现。
+            const created = await worktree.create(agent, worker.branch ?? worktreeBranch(ticket.title, ticket.id))
+            await db.worker.update(worker.id, { branch: created.branch, worktree: created.worktree })
+          }
+          if (stopped)
+            throw new Error('worker_stopped')
+          const threads = await db.ticketThread.listByTicket(ticket.id)
+          const sources = await Promise.all(threads.map(async (link) => {
+            const [thread, latest] = await Promise.all([
+              db.thread.findById(link.threadId),
+              db.trigger.findLatestByThread(link.threadId),
+            ])
+            return { threadId: link.threadId, thread, latest }
+          }))
+          // 完整派工指令只在会话里还没有派工记录时发一次。重派（create_worker / retry_ticket /
+          // 渠道新事实 / 重启恢复）复用同一个会话，Worker 已经读过票号、标题、执行配置和来源，
+          // 再铺一遍只会让它重读范围，甚至把已经做过的外部动作再做一次。
+          const dispatched = Boolean(existing) && await session.dispatched(worker.id)
+          const prompt = formatWorkerDispatchPrompt({
+            ticket,
+            worktree: !direct,
+            settings,
+            sources,
+            dispatched,
+            recoveryNote: worker.recoveryNote,
+            resumeNote: RESUME_NOTE,
+          }, await references.load())
+          const now = new Date().toISOString()
+          if (!(await db.worker.start(worker.id, now)))
+            continue
+          await db.ticket.start(ticket.id, now, now)
+          counts = priority === 'human'
+            ? { ...counts, humanRunning: counts.humanRunning + 1 }
+            : { ...counts, backgroundRunning: counts.backgroundRunning + 1 }
+          started = true
+          // requestId 必须每次派工唯一：会话控制器按 rpcId 去重（hasPromptRequest），
+          // 固定 id 会让重派工被静默吞掉，worker 置 running 却收不到任何 prompt。
+          await session.send(worker.id, prompt, 'queue', `supermesh:worker:${worker.id}:${randomUUID()}`)
+        }
+        catch (error) {
+          const reason = error instanceof Error ? error.message : String(error)
+          const now = new Date().toISOString()
+          // 会话相关的失败（已归档 / id 被占）只有换新 worker 记录才能恢复：
+          // 老 id 的会话归档后既激活不了、也建不了同 id。
+          if (reason === 'unknown_session' || reason === 'session_identity_conflict') {
+            if (started) {
+              counts = priority === 'human'
+                ? { ...counts, humanRunning: Math.max(0, counts.humanRunning - 1) }
+                : { ...counts, backgroundRunning: Math.max(0, counts.backgroundRunning - 1) }
+            }
+            await db.worker.end(worker.id, 'stopped', now)
+            const replacement = await db.worker.queue(ticket.id, ticket.projectId, worker.branch ?? undefined, true, priority).catch(() => undefined)
+            if (replacement && !rotated.has(ticket.id)) {
+              rotated.add(ticket.id)
+              queueable.set(replacement.id, replacement)
+            }
+            if (stopped)
+              break
+            continue
+          }
+          if (started) {
+            await session.stop(worker.id).catch(() => undefined)
+            counts = priority === 'human'
+              ? { ...counts, humanRunning: Math.max(0, counts.humanRunning - 1) }
+              : { ...counts, backgroundRunning: Math.max(0, counts.backgroundRunning - 1) }
+          }
+          const neverDispatched = createdSession
+            ? !(await session.dispatched(worker.id).catch(() => true))
+            : !started && !(await session.dispatched(worker.id).catch(() => true))
+          if (neverDispatched)
+            await archive.session(worker.id, { force: true }).catch(() => undefined)
+          // 派工没成：结束这条 worker 记录，票退回 queued 并留下原因。不自动重试 ——
+          // 每轮扫描重撞同一个失败只会刷屏，原因留在票面上，由编排 create_worker 显式重派。
+          await db.worker.end(worker.id, 'failed', now)
+          await db.ticket.setPrepareError(ticket.id, reason, now)
+          const latest = await db.ticket.findById(ticket.id)
+          if (latest && latest.prState === 'merged' && !closed(latest))
+            await finishTicket(latest.id, 'done', now, now)
+          else
+            await db.ticket.setOpenStatus(ticket.id, 'queued', now)
+          await notifyDispatchFailure(ticket.id, reason, now)
+          if (stopped)
+            break
+        }
+      }
+    })
   }),
 
   reconcileBackground: singlet('worker:background', async () => {

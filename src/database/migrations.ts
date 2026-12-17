@@ -355,4 +355,15 @@ export const migrations: Record<string, string> = {
     UPDATE "ticket" SET "status" = 'idle' WHERE "status" = 'waiting' AND EXISTS (SELECT 1 FROM "worker" WHERE "worker"."ticketId" = "ticket"."id");
     UPDATE "ticket" SET "status" = 'queued' WHERE "status" = 'waiting';
   `,
+
+  '20261217032356_worker_priority': `
+    -- AlterTable
+    ALTER TABLE "worker" ADD COLUMN "priority" TEXT NOT NULL DEFAULT 'background';
+
+    -- DropIndex
+    DROP INDEX "worker_status_idx";
+
+    -- CreateIndex
+    CREATE INDEX "worker_status_priority_createdAt_idx" ON "worker"("status", "priority", "createdAt");
+  `,
 }

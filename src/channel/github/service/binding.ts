@@ -44,7 +44,7 @@ export const binding = defineService({
       onSubscribedTicket: async (ticket) => {
         if (ticket.status !== 'review' || ticket.paused)
           return
-        await db.worker.queue(ticket.id, ticket.projectId).catch(() => undefined)
+        await db.worker.queue(ticket.id, ticket.projectId, undefined, false, 'human').catch(() => undefined)
       },
     }
     const delivery: DeliveryPort<Resource> = {

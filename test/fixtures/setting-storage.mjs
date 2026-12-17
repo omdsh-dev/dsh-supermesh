@@ -15,6 +15,12 @@ try {
   await storage.setItem('setting.json', { maxWorkers: 4 })
   assert.deepEqual((await setting.load()).administrators, [])
   assert.equal((await setting.load()).maxWorkers, 4)
+  assert.equal((await setting.load()).humanReservedSlots, 1)
+  assert.equal((await setting.save({ humanReservedSlots: 2 })).humanReservedSlots, 2)
+  for (const humanReservedSlots of [-1, 17, 0.5, '1']) {
+    await assert.rejects(setting.save({ humanReservedSlots }), { message: 'invalid_config' })
+  }
+  assert.equal((await setting.load()).humanReservedSlots, 2)
   const source = [' Owner ', 'owner', 'Team.Owner', 'other_user']
   const saving = setting.save({ administrators: source })
   source[0] = 'changed-after-save'

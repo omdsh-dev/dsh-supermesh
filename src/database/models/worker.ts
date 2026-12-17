@@ -1,5 +1,5 @@
 import type { Kysely, Selectable } from 'kysely'
-import type { DB, ReportState, WorkerEndReason } from '@/database/types'
+import type { DB, ReportState, WorkerEndReason, WorkerPriority } from '@/database/types'
 import { randomUUID } from 'node:crypto'
 import { Model } from 'kysely-model'
 import { Inbox } from '@/database/models/inbox'
@@ -236,14 +236,14 @@ export class Worker extends Model<DB, 'worker'> {
   }
 
   async listQueued(): Promise<Selectable<DB['worker']>[]> {
-    return this.db.selectFrom('worker').selectAll().where('status', '=', 'queued').orderBy('createdAt').execute()
+    return this.db.selectFrom('worker').selectAll().where('status', '=', 'queued').orderBy('priority', 'desc').orderBy('createdAt').orderBy('id').execute()
   }
 
   /**
    * 把票放进派工队列。`fresh` 为真时新建一个 worker 记录（沿用原分支与 worktree），
    * 用于旧会话已被归档、无法再激活的情形 —— 那时复用同一个 id 只会一直失败。
    */
-  async queue(ticketId: string, projectId: string, branch?: string, fresh = false): Promise<Selectable<DB['worker']>> {
+  async queue(ticketId: string, projectId: string, branch?: string, fresh = false, priority: WorkerPriority = 'background'): Promise<Selectable<DB['worker']>> {
     if (branch && !/^[\w./-]+$/.test(branch))
       throw new Error('分支名只能是 ASCII')
     return this.db.transaction().execute(async (trx) => {
@@ -266,8 +266,13 @@ export class Worker extends Model<DB, 'worker'> {
       const existing = await trx.selectFrom('worker').selectAll().where('ticketId', '=', ticketId).where('status', '!=', 'ended').executeTakeFirst()
       if (existing && branch !== undefined && (existing.branch === PROJECT_CHECKOUT) !== (branch === PROJECT_CHECKOUT))
         throw new Error('Worker 已排队或运行，不能切换工作目录模式')
-      if (existing)
+      if (existing) {
+        if (priority === 'human' && existing.priority !== 'human') {
+          await trx.updateTable('worker').set({ priority: 'human' }).where('id', '=', existing.id).execute()
+          return (await new Worker(trx).findById(existing.id))!
+        }
         return existing
+      }
       const previous = await trx.selectFrom('worker').selectAll().where('ticketId', '=', ticketId).orderBy('createdAt', 'desc').orderBy('id', 'desc').executeTakeFirst()
       const now = new Date(Math.max(Date.now(), previous ? Date.parse(previous.createdAt) + 1 : 0)).toISOString()
       // 分支与工作树必须来自同一轮：换了分支还沿用旧 checkout，派工核对不过就会再建一棵树。
@@ -289,13 +294,21 @@ export class Worker extends Model<DB, 'worker'> {
       // 起跑前就失败的 worker（如建树失败）其会话已被强制归档，必须新建记录而不是复用已归档的 id。
       if (previous && !fresh && !changedMode && !(previous.endedReason === 'failed' && !previous.startedAt)) {
         // 复用同一会话时保留原工作树：派工会先在旧 checkout 上切到新分支，不再另建一棵。
-        await trx.updateTable('worker').set({ status: 'queued', startedAt: null, endedAt: null, endedReason: null, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null, branch: nextBranch }).where('id', '=', previous.id).execute()
+        await trx.updateTable('worker').set({ status: 'queued', priority, startedAt: null, endedAt: null, endedReason: null, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null, branch: nextBranch }).where('id', '=', previous.id).execute()
         return (await new Worker(trx).findById(previous.id))!
       }
       const id = randomUUID()
-      await trx.insertInto('worker').values({ id, ticketId, status: 'queued', createdAt: now, startedAt: null, endedAt: null, title: ticket.title, endedReason: null, branch: nextBranch, worktree: nextWorktree, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null }).execute()
+      await trx.insertInto('worker').values({ id, ticketId, status: 'queued', priority, createdAt: now, startedAt: null, endedAt: null, title: ticket.title, endedReason: null, branch: nextBranch, worktree: nextWorktree, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null }).execute()
       return (await new Worker(trx).findById(id))!
     })
+  }
+
+  async setPriority(id: string, priority: WorkerPriority): Promise<void> {
+    await this.db
+      .updateTable('worker')
+      .set({ priority })
+      .where('id', '=', id)
+      .execute()
   }
 
   async requeue(id: string): Promise<void> {
