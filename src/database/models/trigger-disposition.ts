@@ -1,6 +1,7 @@
 import type { Kysely, Selectable } from 'kysely'
 import type { DB } from '@/database/types'
 import { randomUUID } from 'node:crypto'
+import { sql } from 'kysely'
 
 export interface TriggerDispositionInput {
   triggerId: string
@@ -65,7 +66,7 @@ export class TriggerDisposition {
       .where('triggerId', '=', triggerId)
       .where('stage', '=', stage)
       .orderBy('at', 'desc')
-      .orderBy('id', 'desc')
+      .orderBy(sql`rowid`, 'desc')
       .executeTakeFirst()
   }
 
@@ -75,7 +76,7 @@ export class TriggerDisposition {
       .selectAll()
       .where('triggerId', '=', triggerId)
       .orderBy('at', 'asc')
-      .orderBy('id', 'asc')
+      .orderBy(sql`rowid`, 'asc')
       .execute()
   }
 
@@ -87,7 +88,7 @@ export class TriggerDisposition {
         .selectAll()
         .where('triggerId', 'in', chunk)
         .orderBy('at', 'asc')
-        .orderBy('id', 'asc')
+        .orderBy(sql`rowid`, 'asc')
         .execute())
     }
     return rows
@@ -111,7 +112,7 @@ export class TriggerDisposition {
       .where('trigger_disposition.stage', '=', 'admission')
       .where('trigger_disposition.outcome', '!=', 'admitted')
       .orderBy('trigger_disposition.at', 'desc')
-      .orderBy('trigger_disposition.id', 'desc')
+      .orderBy(sql`"trigger_disposition"."rowid"`, 'desc')
       .executeTakeFirst()
     return row
   }
