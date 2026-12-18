@@ -4,6 +4,12 @@
 
 > 开发中，请谨慎使用。
 
+[![npm version][npm-version-src]][npm-version-href]
+[![npm downloads][npm-downloads-src]][npm-downloads-href]
+[![bundle][bundle-src]][bundle-href]
+[![JSDocs][jsdocs-src]][jsdocs-href]
+[![License][license-src]][license-href]
+
 受 DSH Superagent 启发的长期多仓库代理编排插件：把 GitHub / GitLab / 聊天渠道的触发交给多层代理协作交付。
 
 <p align="center">
@@ -12,7 +18,7 @@
 
 </div>
 
-## 设计参考
+## 🧩 设计参考
 
 领域模型参考官方 [Superagent 原型](https://github.com/deepseek-ai/dsh-superagent-prototype) 的话题、触发、任务、执行会话与收件箱，并按多仓库长期编排重做分层与状态归属。
 
@@ -27,21 +33,21 @@
 
 取舍理由见[数据模型](prisma/README.md)，流程见[跨代理流程](docs/flow.md)。
 
-## 安装
+## 📦 安装
 
 ```sh
 dsh plugin --profile <name> add dsh-supermesh
 ```
 
-## 特性
+## ✨ 特性
 
-- 多层协作：主编排定归属，项目编排管执行，跨项目协调者解依赖，Worker 写代码。
-- 全任务闭环：分诊派工、独立分支/Worktree、PR/MR 与 CI 同步、验收收尾。
-- 收件箱：消息排队后再处理，避免并发直推遗漏和重复。
-- 聊天环境与当前轮次：按角色注入可见聊天目录、稳定发送句柄与 DS Bot 本轮上下文。
-- 面板与本地存储：概览、任务、触发、渠道、设置五大分区，SQLite 本地持久化。
+- 🧭 **多层协作**：主编排定归属，项目编排管执行，跨项目协调者解依赖，Worker 写代码。
+- 🔁 **全任务闭环**：分诊派工、独立分支/Worktree、PR/MR 与 CI 同步、验收收尾。
+- 📥 **收件箱**：消息排队后再处理，避免并发直推遗漏和重复。
+- 💬 **聊天环境与当前轮次**：按角色注入可见聊天目录、稳定发送句柄与 DS Bot 本轮上下文。
+- 🖥️ **面板与本地存储**：概览、任务、触发、渠道、设置五大分区，SQLite 本地持久化。
 
-## 界面预览
+## 🖼️ 界面预览
 
 ### 概览与代理编排层级
 
@@ -59,7 +65,7 @@ dsh plugin --profile <name> add dsh-supermesh
 | --- | --- |
 | ![渠道配置](docs/screenshots/channels.png) | ![设置](docs/screenshots/settings.png) |
 
-## 快速开始
+## 🚀 快速开始
 
 1. 配置主编排模型，在 **项目范围** 选择工作区，开启 **Inbox 推送**。
 2. 在 **渠道** 接入机器人；外部渠道在 **设置 → 通用设置** 指定管理员。
@@ -75,14 +81,14 @@ dsh plugin --profile <name> add dsh-supermesh
 
 本人默认是管理员，拒绝名单优先；共用同一 DS Bot 身份的人也能派工和审批。
 
-## 文档
+## 📚 文档
 
 - [跨代理流程](docs/flow.md)
 - [代理与协作](docs/agents.md)
 - [数据模型](prisma/README.md)
 - [开发规范](docs/specs/devlopment.md)
 
-## 开发
+## 🛠️ 开发
 
 ```sh
 pnpm run lint --fix
@@ -101,6 +107,19 @@ node test/fixtures/mesh-bot.mjs
 node test/fixtures/mesh-bot.mjs --slow-reply
 ```
 
-## 许可证
+## 📜 许可证
 
 [Apache-2.0](./LICENSE) © [Oh My DSH](https://github.com/omdsh-dev)
+
+<!-- Badges -->
+
+[npm-version-src]: https://img.shields.io/npm/v/dsh-supermesh?style=flat&colorA=080f12&colorB=1fa669
+[npm-version-href]: https://npmx.dev/package/dsh-supermesh
+[npm-downloads-src]: https://img.shields.io/npm/dm/dsh-supermesh?style=flat&colorA=080f12&colorB=1fa669
+[npm-downloads-href]: https://npmx.dev/package/dsh-supermesh
+[bundle-src]: https://img.shields.io/bundlephobia/minzip/dsh-supermesh?style=flat&colorA=080f12&colorB=1fa669&label=minzip
+[bundle-href]: https://bundlephobia.com/result?p=dsh-supermesh
+[license-src]: https://img.shields.io/github/license/omdsh-dev/dsh-supermesh.svg?style=flat&colorA=080f12&colorB=1fa669
+[license-href]: https://github.com/omdsh-dev/dsh-supermesh/blob/main/LICENSE
+[jsdocs-src]: https://img.shields.io/badge/jsdocs-reference-080f12?style=flat&colorA=080f12&colorB=1fa669
+[jsdocs-href]: https://www.jsdocs.io/package/dsh-supermesh
