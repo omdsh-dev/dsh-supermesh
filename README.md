@@ -41,6 +41,24 @@ dsh plugin --profile <name> add dsh-supermesh
 - 聊天环境与当前轮次：按角色注入可见聊天目录、稳定发送句柄与 DS Bot 本轮上下文。
 - 面板与本地存储：概览、任务、触发、渠道、设置五大分区，SQLite 本地持久化。
 
+## 界面预览
+
+### 概览与代理编排层级
+
+![概览页](docs/screenshots/overview.png)
+
+![代理编排层级全屏](docs/screenshots/overview-hierarchy-fullscreen.png)
+
+### 任务、触发、渠道与设置
+
+| 任务列表 | 触发话题 |
+| --- | --- |
+| ![任务列表](docs/screenshots/tickets.png) | ![触发话题](docs/screenshots/triggers.png) |
+
+| 渠道配置 | 设置 |
+| --- | --- |
+| ![渠道配置](docs/screenshots/channels.png) | ![设置](docs/screenshots/settings.png) |
+
 ## 快速开始
 
 1. 配置主编排模型，在 **项目范围** 选择工作区，开启 **Inbox 推送**。
