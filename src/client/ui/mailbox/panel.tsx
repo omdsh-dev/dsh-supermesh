@@ -91,7 +91,7 @@ export function Panel({ sessionId }: Pick<PropsRuntime<'conversation.input.dock'
           </span>
         </button>
         {!collapsed && (
-          <ul id={listId} className="flex flex-col gap-2 m-0 p-0 list-none max-h-45 overflow-y-auto">
+          <ul id={listId} className="flex flex-col gap-2 m-0 p-0 pr-2 list-none max-h-45 overflow-y-auto [scrollbar-gutter:stable]">
             {mailbox.messages.map((message) => {
               const failed = isDeliveryFailed(message)
               const retrying = isDeliveryRetrying(message)
