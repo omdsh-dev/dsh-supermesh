@@ -2467,9 +2467,6 @@ var SourceAdmin = class {
 	async listEnabledIdentities(channelId) {
 		return (await this.db.selectFrom("source_admin").select("identity").where("channelId", "=", channelId).where("enabled", "=", 1).orderBy("identity").execute()).map((row) => row.identity);
 	}
-	async find(channelId, identity) {
-		return this.db.selectFrom("source_admin").selectAll().where("channelId", "=", channelId).where("identity", "=", identity).executeTakeFirst();
-	}
 	async replaceChannel(channelId, entries, at) {
 		await this.db.transaction().execute(async (trx) => {
 			const existing = await trx.selectFrom("source_admin").selectAll().where("channelId", "=", channelId).execute();
@@ -2495,36 +2492,6 @@ var SourceAdmin = class {
 				}).execute();
 			}
 		});
-	}
-	async importLegacy(channelId, names, at) {
-		const imported = [];
-		const skipped = [];
-		await this.db.transaction().execute(async (trx) => {
-			const existing = await trx.selectFrom("source_admin").select("identity").where("channelId", "=", channelId).execute();
-			const seen = new Set(existing.map((row) => row.identity));
-			for (const raw of names) {
-				const name = raw.trim();
-				const identity = normalizeIdentity(name);
-				if (!name || !identity || seen.has(identity)) {
-					if (name) skipped.push(name);
-					continue;
-				}
-				seen.add(identity);
-				await trx.insertInto("source_admin").values({
-					id: `${channelId}:${identity}`,
-					channelId,
-					identity,
-					name,
-					enabled: 1,
-					createdAt: at
-				}).execute();
-				imported.push(name);
-			}
-		});
-		return {
-			imported,
-			skipped
-		};
 	}
 };
 function normalizeIdentity(value) {
@@ -5094,6 +5061,16 @@ function normalizeEntries(identities) {
 		name
 	}));
 }
+async function effectiveIdentities(channelId) {
+	const [settings, channelIdentities] = await Promise.all([setting.load(), db.sourceAdmin.listEnabledIdentities(channelId)]);
+	const merged = /* @__PURE__ */ new Map();
+	for (const raw of [...settings.administrators, ...channelIdentities]) {
+		const name = raw.trim();
+		const identity = normalizeIdentity(name);
+		if (name && identity && !merged.has(identity)) merged.set(identity, name);
+	}
+	return [...merged.values()];
+}
 const administrator = defineService({
 	async list(channelId) {
 		return (channelId ? await db.sourceAdmin.listByChannel(channelId) : await db.sourceAdmin.listAll()).map((row) => ({
@@ -5110,49 +5087,17 @@ const administrator = defineService({
 			enabled: Boolean(row.enabled)
 		}));
 	},
-	async migrateLegacy(channelId, confirm) {
-		if (!validChannelId(channelId)) throw new TypeError("invalid_channel");
-		if (confirm !== true) throw new Error("confirmation_required");
-		const legacy = (await setting.load()).administrators;
-		const result = await db.sourceAdmin.importLegacy(channelId, legacy, (/* @__PURE__ */ new Date()).toISOString());
-		return {
-			channelId,
-			legacyCount: legacy.length,
-			...result
-		};
-	},
 	async identities(channelId) {
-		return db.sourceAdmin.listEnabledIdentities(channelId);
+		return effectiveIdentities(channelId);
 	},
 	async isAdministrator(channelId, actor) {
 		const normalized = normalizeIdentity(actor ?? "");
 		if (!normalized) return false;
-		return (await db.sourceAdmin.listEnabledIdentities(channelId)).includes(normalized);
+		return (await effectiveIdentities(channelId)).some((identity) => normalizeIdentity(identity) === normalized);
 	}
 });
 // src/server/routes/administrator.get.ts
 var administrator_get_default = defineHandler(async () => administrator.list());
-// src/server/routes/administrator.migrate.post.ts
-var administrator_migrate_post_default = defineHandler(async (event) => {
-	const body = await readBody(event);
-	if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.channelId !== "string" || body.confirm !== true || Object.keys(body).some((key) => key !== "channelId" && key !== "confirm")) throw new HTTPError({
-		status: 400,
-		message: "confirmation_required"
-	});
-	try {
-		return await administrator.migrateLegacy(body.channelId, body.confirm);
-	} catch (error) {
-		if (error instanceof TypeError) throw new HTTPError({
-			status: 400,
-			message: error.message
-		});
-		if (error instanceof Error && error.message === "confirmation_required") throw new HTTPError({
-			status: 400,
-			message: "confirmation_required"
-		});
-		throw error;
-	}
-});
 // src/service/model-catalog.ts
 const modelCatalog = defineService({ async list() {
 	const ctx = getServerContext(server);
@@ -5589,13 +5534,27 @@ function dsBotTurn(messages, claimed) {
 				id: message.id,
 				text
 			});
-		} else if (source.kind === "bot" && (source.role === "room" || source.role === "request")) inputs.push({
-			source,
-			id: message.id,
-			text: ""
-		});
+		} else if (source.kind === "bot" && (source.role === "room" || source.role === "request")) {
+			const text = source.role === "request" ? message.content.filter((block) => block.type === "text").map((block) => block.text).join("\n").trim() : "";
+			inputs.push({
+				source,
+				id: message.id,
+				text
+			});
+		}
 	}
 	return { inputs: inputs.reverse() };
+}
+function workDelegationText(rawText, goal) {
+	const rendered = rawText?.replace(/\r\n/g, "\n").trim();
+	if (rendered) {
+		const lineEnd = rendered.indexOf("\n");
+		if (lineEnd > 0 && /^\[Work[^\]]*\]$/.test(rendered.slice(0, lineEnd))) {
+			const body = rendered.slice(lineEnd + 1).trim();
+			if (body) return body;
+		} else if (!/^\[Work[^\]]*\]$/.test(rendered)) return rendered;
+	}
+	return goal?.trim() || void 0;
 }
 function localOrigin(value) {
 	return value.principal === void 0 && value.via === void 0 && value.imOrigin === void 0 && value.senderSessionId === void 0 && value.botId === void 0 && value.work === void 0 && value.askedBy === void 0 && value.resultRef === void 0 && value.taskId === void 0 && (value.rpcId === void 0 || typeof value.rpcId === "string" && !/^(?:im|api):/.test(value.rpcId.trim()));
@@ -6008,6 +5967,13 @@ function availableBot(rt, botId) {
 	if (rt.readOnly() !== void 0 || bot?.createdBy !== owner || bot.model !== modelRef || bot.private || bot.privacy || rt.localAgentOf(bot) || linkedToIm(rt, "botId", botId)) return;
 	return bot;
 }
+function botNoticeDelivered(result) {
+	if (typeof result === "string") return result.length > 0;
+	if (!result || typeof result !== "object") return false;
+	if ("delivered" in result) return result.delivered === true;
+	const exchangeId = result.exchangeId;
+	return typeof exchangeId === "string" && exchangeId.length > 0;
+}
 function isDsBotAvailable() {
 	return !!host && host.rt.readOnly() === void 0;
 }
@@ -6075,11 +6041,13 @@ function status(botId) {
 		lastError: "专属机器人不可用，请检查 DS Bot 设置。"
 	};
 }
-function delegatedMessage(rt, botId, sessionId, source) {
+function delegatedMessage(rt, botId, sessionId, source, rawText) {
 	const id = source.coordWorkId;
 	if (source.kind !== "bot" || source.role !== "request" || source.form !== "relay" || typeof id !== "string" || !id || /[:\s]/u.test(id) || source.work !== id || source.exchangeId !== id || source.roomId || source.imOrigin || source.principal || source.silent) return;
 	const work = rt.resolveWork(id)?.work;
-	if (!work || work.id !== id || work.to !== botId || work.toSession !== sessionId || work.kind !== "task" || work.originKind !== "bot" || work.status !== "running" || work.visibility !== "direct" || work.privacyScoped || work.room || work.imOrigin || work.apiRunId || !work.activeDeliveryKey || work.activeDeliveryKey !== source.coordDeliveryKey || !work.goal?.trim() || !work.from || work.from === botId || work.from !== source.senderSessionId) return;
+	if (!work || work.id !== id || work.to !== botId || work.toSession !== sessionId || work.kind !== "task" || work.originKind !== "bot" || work.status !== "running" || work.visibility !== "direct" || work.privacyScoped || work.room || work.imOrigin || work.apiRunId || !work.activeDeliveryKey || work.activeDeliveryKey !== source.coordDeliveryKey || !work.from || work.from === botId || work.from !== source.senderSessionId) return;
+	const text = workDelegationText(rawText, work.goal);
+	if (!text) return;
 	const sender = rt.botOf(work.from);
 	if (!sender || sender.private || linkedToIm(rt, "botId", sender.id)) return;
 	const chatId = `work:${botId}:${id}`;
@@ -6089,7 +6057,7 @@ function delegatedMessage(rt, botId, sessionId, source) {
 		messageId: chatId,
 		senderId: `ds-bot:${botId}:bot:${sender.id}`,
 		senderName: `DS Bot · ${sender.name}`,
-		text: work.goal.trim(),
+		text,
 		mentionedBot: false,
 		createdAt: now()
 	};
@@ -6455,7 +6423,7 @@ var MeshAdapter = class extends LlmAdapter {
 		if (!claimed) return yield* replyStream([]);
 		link.claimed.delete(sessionId);
 		const turn = dsBotTurn(options.messages, claimed);
-		const delegated = !room && turn.inputs.length === 1 ? delegatedMessage(rt, botId, sessionId, turn.inputs[0].source) : void 0;
+		const delegated = !room && turn.inputs.length === 1 ? delegatedMessage(rt, botId, sessionId, turn.inputs[0].source, turn.inputs[0].text) : void 0;
 		const request = room && turn.inputs.length === 1 ? roomRequest(rt, room, botId, sessionId, turn.inputs[0].source) : void 0;
 		const inbound = request ? [request.message] : delegated ? [delegated] : normalizeDsBotInbound(botId, turn, room && {
 			...room,
@@ -6769,16 +6737,15 @@ const dsBotDriver = {
 			const targetBot = rt.botOf(request.target.id);
 			if (!targetBot || targetBot.private || targetBot.privacy || typeof rt.deliver !== "function") throw new ChannelError("gone");
 			const key = `supermesh:notice:${request.inboxId}`;
-			const delivered = await rt.deliver({
+			if (!botNoticeDelivered(await rt.deliver({
 				fromId: appId,
 				toId: targetBot.id,
 				role: "note",
 				text: request.text,
-				wake: false,
+				wake: true,
 				recordExchange: false,
 				idempotencyKey: key
-			});
-			if (delivered === false || delivered && typeof delivered === "object" && "delivered" in delivered && delivered.delivered === false) throw new ChannelError("transport_unknown");
+			}))) throw new ChannelError("transport_unknown");
 			return { remoteId: `post:${key}` };
 		}
 		const target = parseDsBotChatId(request.chatId);
@@ -12320,7 +12287,7 @@ function authorizationReasonLabel(reason) {
 	return reason && reason in REASON_LABELS ? REASON_LABELS[reason] : "授权已失效";
 }
 function authorizationDenialMessage(ticketId, reason) {
-	return `工单 ${ticketId} 授权复核未通过：${authorizationReasonLabel(reason)}。请在工单详情页点击「重新确认授权」，或由对应渠道管理员重新确认后再继续。`;
+	return `工单 ${ticketId} 授权复核未通过：${authorizationReasonLabel(reason)}。请在工单详情页点击「重新确认授权」，或由管理员重新确认后再继续。`;
 }
 function canonical(value) {
 	if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
@@ -12350,12 +12317,13 @@ async function isMeshBotSender(channelId, userId) {
 	return channelId === "ds-bot" && /^ds-bot:[^:\s]+:bot:/i.test(userId.trim());
 }
 async function chatAdminsFor(channelId, senderId) {
+	const identities = await administrator.identities(channelId);
 	if (channelId === "ds-bot" && senderId) {
 		if (await isMeshBotSender(channelId, senderId)) return [];
 		const { appId } = await channel.meshBot();
-		if (appId && senderId === `ds-bot:${appId}:user`) return [senderId];
+		if (appId && senderId === `ds-bot:${appId}:user`) return [...identities, senderId];
 	}
-	return administrator.identities(channelId);
+	return identities;
 }
 async function effectiveTicketPolicy(channelId, threadId) {
 	const config = await loadChatConfig(channelId);
@@ -13971,7 +13939,7 @@ const CLOSED_TICKET_STATUS = /* @__PURE__ */ new Set([
 	"completed",
 	"cancelled"
 ]);
-/** 管理员身份按来源渠道隔离：同名登录名不会跨渠道生效。 */
+/** 有效管理员名单：全局管理员对所有渠道生效，渠道专属管理员只在该渠道追加。 */
 async function isChannelAdministrator(channelId, name) {
 	return administrator.isAdministrator(channelId, name);
 }
@@ -13981,12 +13949,13 @@ async function ownAccount(trigger) {
 	return name !== "" && (await db.channelAccount.findByChannel(trigger.channelId)).some((account) => account.role === "bot" && account.name.toLowerCase() === name);
 }
 async function chatAdministratorsFor(channelId, senderId) {
+	const identities = await administrator.identities(channelId);
 	if (channelId === "ds-bot" && senderId) {
 		if (isMeshBotSender$1(channelId, senderId)) return [];
 		const { appId } = await channel.meshBot();
-		if (appId && senderId === `ds-bot:${appId}:user`) return [senderId];
+		if (appId && senderId === `ds-bot:${appId}:user`) return [...identities, senderId];
 	}
-	return administrator.identities(channelId);
+	return identities;
 }
 async function resolveChatTriggerAuthority(trigger, thread) {
 	if (!isChatChannelId(trigger.channelId)) return null;
@@ -17094,7 +17063,7 @@ const devops = defineService({
 	save(kind, patch) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.saveConfig(kind, patch));
 		return channel.serialize(() => save(kind, patch)).then(async (view) => {
-			const { shell } = await import("./shell-KliFGkz9.js");
+			const { shell } = await import("./shell-CP8iTaj-.js");
 			await shell.refresh();
 			return view;
 		});
@@ -17102,7 +17071,7 @@ const devops = defineService({
 	removeCredentials(kind) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.removeCredentials(kind));
 		return channel.serialize(() => removeCredentials(kind)).then(async (view) => {
-			const { shell } = await import("./shell-KliFGkz9.js");
+			const { shell } = await import("./shell-CP8iTaj-.js");
 			await shell.refresh();
 			return view;
 		});
@@ -19396,7 +19365,6 @@ const server = defineWebServer((app) => {
 	app.post("/api/supermesh/ticket/:id/authorization", ticket__id__authorization_post_default);
 	app.patch("/api/supermesh/ticket/:id", ticket__id__patch_default);
 	app.get("/api/supermesh/administrator", administrator_get_default);
-	app.post("/api/supermesh/administrator/migrate", administrator_migrate_post_default);
 	app.post("/api/supermesh/ask/:id/answer", ask__id__answer_post_default);
 	app.get("/api/supermesh/worker", worker_get_default);
 	app.get("/api/supermesh/supervisor", supervisor_get_default);

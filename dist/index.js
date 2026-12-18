@@ -1,4 +1,4 @@
-import { $ as array, A as triggerStrength, B as registerDsBot, C as shortKind, D as latestTriggerStrength, E as isChannelAdministrator, F as authorizationDenialMessage, G as roleModel, H as addressedToBot, I as channel, J as defineService, K as administrator, L as chat, M as ticketTarget, N as triggerRouting, O as registerMissingThreads, P as authorization, Q as DSH_PLUGIN_HOME, R as meshRoomContext, S as references, T as readChatArchive, U as ticketAllowed, V as parseDsBotChatId, W as ticketAuthorizationRequired, X as db, Y as singlet, Z as isOpenAsk, _ as devops, a as hasTicketApprovalGrant, at as number, b as session, c as resolveEffectiveTicketPolicy, ct as timestamp, d as recordThread, dt as isChatChannelId, et as cursorAt, f as worker$1, ft as listChatChannelIds, g as worktree, h as project, ht as resolveGroupPolicy, i as findTicketApprovalGrant, it as now, j as courier, k as resolveChatTriggerAuthority, l as bindThreads, lt as ChannelError, m as server, mt as isGroupListened, n as questionParameters, nt as escapeRegex, o as normalizeAndValidateTicketApproval, ot as record, p as archive, pt as extractChatScopeAndId, q as setting, r as consumeTicketApprovalGrant, rt as identity, s as registerTicketApproval, st as text, t as enqueueQuestion, tt as digest, u as closeThread, ut as formatRoundContext, v as shell, w as chatEnvironment, x as inbox, y as channelProxyEnvironment, z as readDsBotGroupHistory } from "./adapter--8CSVATG.js";
+import { $ as array, A as triggerStrength, B as registerDsBot, C as shortKind, D as latestTriggerStrength, E as isChannelAdministrator, F as authorizationDenialMessage, G as roleModel, H as addressedToBot, I as channel, J as defineService, K as administrator, L as chat, M as ticketTarget, N as triggerRouting, O as registerMissingThreads, P as authorization, Q as DSH_PLUGIN_HOME, R as meshRoomContext, S as references, T as readChatArchive, U as ticketAllowed, V as parseDsBotChatId, W as ticketAuthorizationRequired, X as db, Y as singlet, Z as isOpenAsk, _ as devops, a as hasTicketApprovalGrant, at as number, b as session, c as resolveEffectiveTicketPolicy, ct as timestamp, d as recordThread, dt as isChatChannelId, et as cursorAt, f as worker$1, ft as listChatChannelIds, g as worktree, h as project, ht as resolveGroupPolicy, i as findTicketApprovalGrant, it as now, j as courier, k as resolveChatTriggerAuthority, l as bindThreads, lt as ChannelError, m as server, mt as isGroupListened, n as questionParameters, nt as escapeRegex, o as normalizeAndValidateTicketApproval, ot as record, p as archive, pt as extractChatScopeAndId, q as setting, r as consumeTicketApprovalGrant, rt as identity, s as registerTicketApproval, st as text, t as enqueueQuestion, tt as digest, u as closeThread, ut as formatRoundContext, v as shell, w as chatEnvironment, x as inbox, y as channelProxyEnvironment, z as readDsBotGroupHistory } from "./adapter-DMeZKZa0.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -2782,6 +2782,12 @@ async function assertResultReady(triggerId, threadId, identity) {
 	const summary = tickets.map((ticket) => `${ticket.id}(${ticket.status})`).join("、");
 	throw new Error(`result 只能在工单就绪或结束后发送：当前工单未就绪（${summary}）`);
 }
+function isDirectBotDelegation(thread) {
+	if (thread.channelId !== "ds-bot" || thread.kind !== "chat") return false;
+	const refId = thread.refId.startsWith("c2c:") ? thread.refId.slice(4) : thread.refId;
+	const address = parseDsBotChatId(refId);
+	return address?.scope === "direct" && Boolean(address.workId);
+}
 async function noticeReply(args, identity, exec, refs) {
 	const targetHandle = args.target?.trim();
 	if (!targetHandle) throw new Error("notice 必须提供环境注入的 target 句柄");
@@ -2826,7 +2832,7 @@ async function noticeReply(args, identity, exec, refs) {
 }
 const send_channel = defineTool({
 	name: "send_channel",
-	description: "统一对外发送入口：ack 确认收到，answer 回答已有问题，result 交付最终结果，notice 按 target 句柄单向通知；ack/answer/result 用 triggerId，notice 不建立 ask。queued 不等于已送达；向人提问、选项、建单审批和面板提问用 ask_user。",
+	description: "统一对外发送入口：ack 确认收到，answer 回答已有问题或回复 Bot 委托，result 交付最终结果或回复 Bot 委托，notice 按 target 句柄单向通知；ack/answer/result 用 triggerId，notice 不建立 ask。queued 不等于已送达；向人提问、选项、建单审批和面板提问用 ask_user。",
 	parameters: {
 		purpose: {
 			type: "string",
@@ -2837,7 +2843,7 @@ const send_channel = defineTool({
 				"notice"
 			],
 			required: true,
-			description: "ack 确认收到一条触发，不占 result 位；answer 回答已有的人类问题；result 交付已就绪或已结束工单的最终结果；notice 用 target 单向通知，不建立 ask。"
+			description: "ack 确认收到一条触发，不占 result 位；answer 回答已有问题（含 DS Bot Bot 委托）；result 交付已就绪或已结束工单的最终结果（DS Bot Bot 直接委托可直接最终回复）；notice 用 target 单向通知，不建立 ask。"
 		},
 		triggerId: {
 			type: "string",
@@ -2884,8 +2890,7 @@ const send_channel = defineTool({
 			const tickets = await Promise.all((await db.ticketThread.listByThread(thread.id)).filter((link) => link.relation !== "context").map((link) => db.ticket.findById(link.ticketId)));
 			if (!(identity.projectId ? await db.inbox.isRoutedToManager(identity.projectId, trigger.id) : false) && !tickets.some((ticket) => ticket?.projectId === identity.projectId)) throw new Error("触发不属于当前项目");
 		}
-		if (purpose === "answer" && !trigger.human) throw new Error("answer 只能回答已有的人类问题，必须对应原问题或原触发");
-		if (purpose === "result") await assertResultReady(trigger.id, thread.id, identity);
+		if (purpose === "result" && !isDirectBotDelegation(thread)) await assertResultReady(trigger.id, thread.id, identity);
 		const subscribed = await isThreadSubscribedForTrigger(thread.id, trigger.at);
 		if (!addressedToBot({
 			mentioned: Boolean(trigger.mentioned),
@@ -5569,7 +5574,7 @@ const create_ticket$1 = defineTool({
 		const thread = trigger ? await db.thread.findById(trigger.threadId) : threadIds[0] ? await db.thread.findById(threadIds[0]) : void 0;
 		const needsAuthorization = Boolean(admission) && ticketAuthorizationRequired(admission.strength, settings.inferred);
 		const authorized = needsAuthorization && args.authorizedBy !== void 0 ? await isChannelAdministrator(trigger?.channelId ?? thread?.channelId ?? "", args.authorizedBy) : false;
-		if (needsAuthorization && args.authorizedBy !== void 0 && !authorized) throw new Error(`authorizedBy "${args.authorizedBy}" 不是来源渠道的管理员，不能作为开工授权。请让人在 issue 上 @ bot 一次，或先把该身份加入对应渠道的管理员。`);
+		if (needsAuthorization && args.authorizedBy !== void 0 && !authorized) throw new Error(`authorizedBy "${args.authorizedBy}" 不是管理员，不能作为开工授权。请让人在 issue 上 @ bot 一次，或先把该身份加入管理员名单。`);
 		let approvalChannel;
 		let approvalGrant;
 		if (admission) {
