@@ -74,6 +74,8 @@ describe('pR 合并 / 关闭时的结单归属', () => {
     expect(await ticket.closeThread('github:owner/repo:7', 'merged', later)).toEqual(['T-001'])
     expect((await ticket.findById('T-001'))?.status).toBe('done')
     expect(await ticket.findById('T-002')).toMatchObject({ status: 'queued', prUrl: null, prState: null })
+    const merged = await connection.selectFrom('inbox').select('title').where('ticketId', '=', 'T-001').orderBy('type').execute()
+    expect(merged).toEqual([{ title: 'PR #7 merged · T-001' }, { title: 'PR #7 merged · T-001' }])
   })
 
   it('只看订阅到的 PR 话题不足以让 ready 的票结单', async () => {
@@ -86,6 +88,8 @@ describe('pR 合并 / 关闭时的结单归属', () => {
   it('从 PR 话题开出来的票仍然按那条 PR 结单', async () => {
     expect(await ticket.closeThread('github:owner/repo:8', 'closed', later)).toEqual(['T-003'])
     expect(await ticket.findById('T-003')).toMatchObject({ status: 'done', endedAt: later })
+    const closed = await connection.selectFrom('inbox').select('title').where('ticketId', '=', 'T-003').orderBy('type').execute()
+    expect(closed).toEqual([{ title: 'T-003 closed' }, { title: 'T-003 closed' }])
   })
 
   it('挂着别的 PR 的票不受这条话题影响', async () => {

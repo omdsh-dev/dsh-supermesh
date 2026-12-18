@@ -21,15 +21,35 @@ const RELATION_KEYS = {
   context: 'mailboxFollowupRelationContext',
 } as const satisfies Record<NonNullable<FollowupInfo['relation']>, string>
 
+function stateColor(followup: FollowupInfo): string {
+  return followup.needsAction
+    ? 'text-(--dsw-alias-state-warn-primary)'
+    : followup.state === 'claimed' || followup.state === 'read'
+      ? 'text-(--dsw-alias-state-business-primary)'
+      : 'text-(--dsw-alias-label-tertiary)'
+}
+
+function stateBorder(followup: FollowupInfo): string {
+  return followup.needsAction
+    ? 'border-(--dsw-alias-state-warn-primary)'
+    : followup.state === 'claimed' || followup.state === 'read'
+      ? 'border-(--dsw-alias-state-business-primary)'
+      : 'border-(--dsw-alias-border-l2)'
+}
+
 export function FollowupStateBadge({ followup }: { followup: FollowupInfo }): ReactNode {
   const { t } = useTranslation()
-  const tone = followup.needsAction
-    ? 'border-(--dsw-alias-state-warn-primary) text-(--dsw-alias-state-warn-primary)'
-    : followup.state === 'claimed' || followup.state === 'read'
-      ? 'border-(--dsw-alias-state-business-primary) text-(--dsw-alias-state-business-primary)'
-      : 'border-(--dsw-alias-border-l2) text-(--dsw-alias-label-tertiary)'
   return (
-    <span className={`inline-flex shrink-0 items-center rounded-md border px-1.5 py-px text-[11px] leading-4 font-medium ${tone}`}>
+    <span className={`inline-flex shrink-0 items-center rounded-md border px-1.5 py-px text-[11px] leading-4 font-medium ${stateBorder(followup)} ${stateColor(followup)}`}>
+      {t(STATE_KEYS[followup.state])}
+    </span>
+  )
+}
+
+export function FollowupStateText({ followup }: { followup: FollowupInfo }): ReactNode {
+  const { t } = useTranslation()
+  return (
+    <span className={`shrink-0 text-[11px] leading-4 ${stateColor(followup)}`}>
       {t(STATE_KEYS[followup.state])}
     </span>
   )

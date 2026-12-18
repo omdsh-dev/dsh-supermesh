@@ -259,6 +259,32 @@ export function formatThreadShortRef(input: {
   }
 }
 
+export function formatForgeOutcomeTitle(ticketId: string, outcome: 'merged' | 'closed', url?: string | null): string {
+  const target = parseThreadTarget({ url: url ?? null })
+  if (target.type === 'forge' && target.kind === 'pull')
+    return `${target.symbol === '!' ? 'MR' : 'PR'} ${target.symbol}${target.number} ${outcome} · ${ticketId}`
+  return `${ticketId} ${outcome}`
+}
+
+export function formatMailboxTitle(message: { title?: string | null, message: string, ticketId?: string | null }): string {
+  const title = message.title?.trim() ?? ''
+  const legacy = /^(?:PR|MR) (merged|closed)$/i.exec(title)
+  if (!legacy)
+    return title || message.message
+  const outcome = legacy[1]!.toLowerCase() as 'merged' | 'closed'
+  const body = message.message.trim()
+  const ticketId = message.ticketId?.trim() || /^([A-Z][\w-]*-\d+)\b/i.exec(body)?.[1] || ''
+  const url = /\bhttps?:\/\/\S+/u.exec(body)?.[0]
+  if (ticketId)
+    return formatForgeOutcomeTitle(ticketId, outcome, url)
+  if (url) {
+    const target = parseThreadTarget({ url })
+    if (target.type === 'forge' && target.kind === 'pull')
+      return `${target.symbol === '!' ? 'MR' : 'PR'} ${target.symbol}${target.number} ${outcome}`
+  }
+  return body || title
+}
+
 const CHANNEL_LABELS: Record<string, string> = { 'qq': 'QQ', 'feishu': '飞书', 'wechat': '微信', 'ds-bot': 'DS Bot', 'github': 'GitHub', 'gitlab': 'GitLab' }
 
 export function formatChannelName(channelId: string): string {

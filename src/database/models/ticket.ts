@@ -11,7 +11,7 @@ import { Thread } from '@/database/models/thread'
 import { TicketAuthorization } from '@/database/models/ticket-authorization'
 import { TicketThread } from '@/database/models/ticket-thread'
 import { TriggerRoute } from '@/database/models/trigger-route'
-import { formatChannelName } from '@/utils/display'
+import { formatChannelName, formatForgeOutcomeTitle } from '@/utils/display'
 import { deriveTicketState } from '@/utils/ticket-state'
 import { queuedPositions } from '@/utils/worker-slots'
 
@@ -631,8 +631,9 @@ export class Ticket extends Model<DB, 'ticket'> {
   private async end(ticket: Selectable<DB['ticket']>, outcome: 'merged' | 'closed', at: string): Promise<void> {
     await this.finish(ticket.id, 'done', at, new Date().toISOString())
     const message = `${ticket.id} 的变更请求已${outcome === 'merged' ? '合并' : '关闭'}：${ticket.prUrl ?? ticket.id}`
+    const title = formatForgeOutcomeTitle(ticket.id, outcome, ticket.prUrl)
     for (const type of ['manager', 'orchestrator'] as const)
-      await new Inbox(this.db).enqueue({ id: `supermesh:${outcome}:${ticket.id}:${storedRole[type]}`, type, origin: 'system', kind: 'notice', projectId: ticket.projectId, ticketId: ticket.id, title: outcome === 'merged' ? 'PR merged' : 'PR closed', message })
+      await new Inbox(this.db).enqueue({ id: `supermesh:${outcome}:${ticket.id}:${storedRole[type]}`, type, origin: 'system', kind: 'notice', projectId: ticket.projectId, ticketId: ticket.id, title, message })
   }
 
   private async threadClosed(thread: Selectable<DB['thread']>, outcome: 'merged' | 'closed', at: string): Promise<void> {

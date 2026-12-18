@@ -5,7 +5,7 @@ import { formatChatMessageSender, formatChatRoomPreview, formatChatRoomTitle } f
 import { formatTicketTriggerSource } from '@/client/pages/ticket/model'
 import { formatTriggerEventRef, formatTriggerThreadLabel } from '@/client/pages/trigger/model'
 import { formatWorkerDispatchPrompt, formatWorkerExecutionConfig, formatWorkerSourceLines } from '@/service/worker.prompt'
-import { formatActorDisplay, formatDeliveryError, formatDeliveryTarget, formatThreadShortRef, isOpaqueIdentifier, middleEllipsis, parseThreadTarget, sanitizeChatText, sanitizeChatTitle, stripQqMentions } from '@/utils/display'
+import { formatActorDisplay, formatDeliveryError, formatDeliveryTarget, formatForgeOutcomeTitle, formatMailboxTitle, formatThreadShortRef, isOpaqueIdentifier, middleEllipsis, parseThreadTarget, sanitizeChatText, sanitizeChatTitle, stripQqMentions } from '@/utils/display'
 import { ShortIds } from '@/utils/short-ids'
 
 const tZh: T = (key: DshSupermeshKey, params?: Record<string, unknown>) => {
@@ -18,6 +18,34 @@ const tZh: T = (key: DshSupermeshKey, params?: Record<string, unknown>) => {
 }
 
 describe('shared middleEllipsis and chat text/title sanitization utilities', () => {
+  it('formats PR/MR closure titles with the concrete change request and ticket fallback', () => {
+    expect(formatForgeOutcomeTitle('T-051', 'merged', 'https://github.com/omdsh-dev/dsh-supermesh/pull/1433')).toBe('PR #1433 merged · T-051')
+    expect(formatForgeOutcomeTitle('T-052', 'closed', 'https://gitlab.example.com/omdsh/dsh-ui/-/merge_requests/123')).toBe('MR !123 closed · T-052')
+    expect(formatForgeOutcomeTitle('T-053', 'merged', null)).toBe('T-053 merged')
+    expect(formatForgeOutcomeTitle('T-054', 'closed', 'https://example.invalid/change/7')).toBe('T-054 closed')
+    expect(formatMailboxTitle({
+      title: 'PR merged',
+      message: 'T-051 的变更请求已合并：https://github.com/omdsh-dev/dsh-supermesh/pull/1433',
+      ticketId: 'T-051',
+    })).toBe('PR #1433 merged · T-051')
+    expect(formatMailboxTitle({
+      title: 'PR closed',
+      message: 'T-052 的变更请求已关闭：https://gitlab.example.com/omdsh/dsh-ui/-/merge_requests/123',
+      ticketId: 'T-052',
+    })).toBe('MR !123 closed · T-052')
+    expect(formatMailboxTitle({
+      title: 'PR merged',
+      message: 'T-053 的变更请求已合并：T-053',
+      ticketId: 'T-053',
+    })).toBe('T-053 merged')
+    expect(formatMailboxTitle({
+      title: 'PR #1433 merged · T-051',
+      message: 'T-051 的变更请求已合并：https://github.com/omdsh-dev/dsh-supermesh/pull/1433',
+      ticketId: 'T-051',
+    })).toBe('PR #1433 merged · T-051')
+    expect(formatMailboxTitle({ title: null, message: '普通通知' })).toBe('普通通知')
+  })
+
   it('formats delivery targets and failures without raw QQ identifiers or API wrappers', () => {
     const groupId = '0AA47ACF54FCEF133435869D422E5214'
     expect(formatDeliveryTarget({ channelId: 'qq', kind: 'chat', refId: `group:${groupId}`, title: 'QQ群聊：DSH 最新版更新后页面长时间卡住' })).toBe('QQ 群聊 · DSH 最新版更新后页面长时间卡住')
