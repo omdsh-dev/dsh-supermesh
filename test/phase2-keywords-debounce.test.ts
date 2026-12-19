@@ -166,7 +166,7 @@ describe('phase 2: triggerKeywords, quiet hours, group persona & inbound debounc
     const chatId = `oc_deb_${randomUUID().slice(0, 8)}`
     const config: ChatChannelConfig = normalizeChatConfig({
       directEnabled: true,
-      inboundDebounceSeconds: 0.1,
+      inboundDebounceSeconds: 1,
       access: { allowUsers: ['ou_admin'], denyUsers: [] },
     })
 
