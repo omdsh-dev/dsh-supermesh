@@ -73,10 +73,11 @@ function context() {
 
 beforeAll(async () => {
   await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
-  await db.insertInto('project').values({ id: projectId, name: projectId, workspaceId: `workspace-${suffix}`, directory: `/isolated/${suffix}`, remoteUrl: `https://github.com/${repository}`, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+  await db.insertInto('project').values({ id: projectId, name: projectId, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+  await db.repository.createRepository({ id: `repo-${suffix}`, projectId, name: projectId, slug: suffix, workspaceId: `workspace-${suffix}`, directory: `/isolated/${suffix}`, remoteUrl: `https://github.com/${repository}`, defaultBranch: null, sourceKind: 'clone', enabled: 1, createdAt: at, updatedAt: at })
   await db.insertInto('channel_account').values({ id: `account-${suffix}`, channelId: 'github', role: 'bot', name: bot, avatar: null, status: 'online', createdAt: at }).execute()
   await db.thread.record({ id: threadId, channelId: 'github', refId: `${repository}:7`, kind: 'pull', title: 'PR 7', url: prUrl, createdAt: at, updatedAt: at, projectId, triage: 'claimed', triagedAt: at })
-  await db.ticket.create({ id: ticketId, projectId, channelId: 'github', title: '修 PR', description: null, status: 'review', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl, prState: 'open', ciState: 'pending', paused: 0, prepareError: null })
+  await db.ticket.create({ id: ticketId, projectId, channelId: 'github', title: '修 PR', description: null, status: 'ready', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl, prState: 'open', ciState: 'pending', paused: 0, prepareError: null })
   await db.ticketThread.link(ticketId, threadId, at)
   // 基线决定本轮增量的起点；review 的 submitted_at 必须在它之后才会推动游标。
   await courier.record('github', repository, 'baseline', at)

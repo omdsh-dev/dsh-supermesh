@@ -16,9 +16,9 @@ export function TaskList(): ReactNode {
     refetchInterval: 15_000,
   })
   if (ticket.error)
-    return <p role="alert" className="m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)">{ticket.error instanceof Error ? ticket.error.message : '任务列表加载失败'}</p>
+    return <p role="alert" className="m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)">{ticket.error instanceof Error ? ticket.error.message : t('commonError')}</p>
   if (ticket.isLoading)
-    return <p role="status" className="m-0 text-xs leading-5 text-(--dsw-alias-label-tertiary)">加载中…</p>
+    return <p role="status" className="m-0 text-xs leading-5 text-(--dsw-alias-label-tertiary)">{t('commonLoading')}</p>
   const list = ticket.data?.data ?? []
   const refreshedAt = ticket.dataUpdatedAt ? new Date(ticket.dataUpdatedAt).toISOString() : null
 

@@ -365,7 +365,7 @@ describe('worker dispatch prompt formatting', () => {
 
     const refs = new ShortIds()
     const initial = formatWorkerDispatchPrompt({
-      ticket: { id: 'T-146', title: '清理原始标识', description: '约束：不改数据库 schema' },
+      ticket: { id: 'T-146', title: '清理原始标识', description: '约束：不改数据库 schema', workspaceDir: null },
       settings: { autoMerge: false, autoMergeMaxLines: 200 },
       sources,
       dispatched: false,
@@ -386,7 +386,7 @@ describe('worker dispatch prompt formatting', () => {
     expect(initial).not.toContain('{"autoMerge"')
 
     const redispatch = formatWorkerDispatchPrompt({
-      ticket: { id: 'T-146', title: '清理原始标识', description: '约束：不改数据库 schema' },
+      ticket: { id: 'T-146', title: '清理原始标识', description: '约束：不改数据库 schema', workspaceDir: null },
       settings: { autoMerge: true, autoMergeMaxLines: 200 },
       sources,
       dispatched: true,

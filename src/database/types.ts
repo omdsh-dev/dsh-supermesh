@@ -27,8 +27,7 @@ export const InboxTarget = {
     user: "user",
     reception: "reception",
     main: "main",
-    project: "project",
-    supervisor: "supervisor"
+    project: "project"
 } as const;
 export type InboxTarget = (typeof InboxTarget)[keyof typeof InboxTarget];
 export const InboxOrigin = {
@@ -37,7 +36,6 @@ export const InboxOrigin = {
     main: "main",
     project: "project",
     worker: "worker",
-    supervisor: "supervisor",
     system: "system"
 } as const;
 export type InboxOrigin = (typeof InboxOrigin)[keyof typeof InboxOrigin];
@@ -68,7 +66,6 @@ export const InboxAnsweredBy = {
     reception: "reception",
     main: "main",
     project: "project",
-    supervisor: "supervisor",
     worker: "worker"
 } as const;
 export type InboxAnsweredBy = (typeof InboxAnsweredBy)[keyof typeof InboxAnsweredBy];
@@ -84,11 +81,12 @@ export const InboxReplyTarget = {
     group: "group"
 } as const;
 export type InboxReplyTarget = (typeof InboxReplyTarget)[keyof typeof InboxReplyTarget];
-export const SupervisorStatus = {
-    active: "active",
-    closed: "closed"
+export const RepositorySourceKind = {
+    local: "local",
+    clone: "clone",
+    init: "init"
 } as const;
-export type SupervisorStatus = (typeof SupervisorStatus)[keyof typeof SupervisorStatus];
+export type RepositorySourceKind = (typeof RepositorySourceKind)[keyof typeof RepositorySourceKind];
 export const ThreadKind = {
     issue: "issue",
     pull: "pull",
@@ -133,13 +131,19 @@ export const TicketThreadRelation = {
     context: "context"
 } as const;
 export type TicketThreadRelation = (typeof TicketThreadRelation)[keyof typeof TicketThreadRelation];
+export const TicketRepositoryStatus = {
+    pending: "pending",
+    ready: "ready",
+    merged: "merged",
+    closed: "closed",
+    rejected: "rejected"
+} as const;
+export type TicketRepositoryStatus = (typeof TicketRepositoryStatus)[keyof typeof TicketRepositoryStatus];
 export const TicketStatus = {
     queued: "queued",
     running: "running",
-    idle: "idle",
-    review: "review",
+    ready: "ready",
     done: "done",
-    completed: "completed",
     cancelled: "cancelled"
 } as const;
 export type TicketStatus = (typeof TicketStatus)[keyof typeof TicketStatus];
@@ -175,7 +179,6 @@ export const WorkerEndReason = {
 } as const;
 export type WorkerEndReason = (typeof WorkerEndReason)[keyof typeof WorkerEndReason];
 export const ReportState = {
-    progress: "progress",
     ready: "ready",
     failed: "failed",
     dropped: "dropped"
@@ -279,10 +282,6 @@ export type Inbox = {
      * 有值表示这条是某个项目升上来的（主编排据此知道该翻哪个项目的上下文）
      */
     projectId: string | null;
-    /**
-     * 临时 Supervisor；type = supervisor 时必填
-     */
-    supervisorId: string | null;
     origin: InboxOrigin;
     status: Generated<InboxStatus>;
     deliveryState: Generated<InboxDeliveryState>;
@@ -301,6 +300,15 @@ export type Inbox = {
     channelId: string | null;
     targetType: InboxReplyTarget | null;
     targetId: string | null;
+    /**
+     * 渠道侧消息 ID（如飞书结果卡片 message_id，用于原地刷新）
+     */
+    externalMessageId: string | null;
+    /**
+     * 结构化确认动作类型与载荷（如主编排新增/克隆/初始化仓库的人类确认）
+     */
+    actionKind: string | null;
+    actionPayload: string | null;
     /**
      * 一行摘要，列表展示用
      */
@@ -417,34 +425,24 @@ export type MainAgent = {
 };
 export type Project = {
     id: string;
-    /**
-     * 工作区显示名；同名工作区允许存在，不作为仓库身份。
-     */
     name: string;
-    /**
-     * 一个工作区最多对应一个项目。
-     */
-    workspaceId: string;
-    /**
-     * 本地 Git 工作区目录。
-     */
-    directory: string;
-    /**
-     * Git remote 地址；可空以兼容历史，自动发现候选须配置 remote。
-     */
-    remoteUrl: string | null;
-    /**
-     * 是否纳入 Supermesh 编排范围；工作区同步不得覆盖人工选择。
-     */
     enabled: Generated<number>;
-    /**
-     * 最近一次项目编排会话。
-     */
     orchestratorSessionId: string | null;
-    /**
-     * 可选默认归属主代理；为空时由 Git 自动分类器判断或回退默认主代理。
-     */
     defaultMainAgentId: string | null;
+    createdAt: string;
+    updatedAt: string;
+};
+export type Repository = {
+    id: string;
+    projectId: string;
+    name: string;
+    slug: string;
+    workspaceId: string | null;
+    directory: string;
+    remoteUrl: string | null;
+    defaultBranch: string | null;
+    sourceKind: Generated<RepositorySourceKind>;
+    enabled: Generated<number>;
     createdAt: string;
     updatedAt: string;
 };
@@ -477,29 +475,6 @@ export type SourceState = {
      * 最后一次推进的时间，用来发现「这个游标停了多久」
      */
     updatedAt: string;
-};
-export type Supervisor = {
-    id: string;
-    /**
-     * 它的 DSH 会话 id；还没起会话时为空
-     */
-    sessionId: string | null;
-    /**
-     * 一句话说明它在协调什么，例如「T-105 需要 B/x 配合」
-     */
-    title: string;
-    /**
-     * 为什么拉起来的；写清卡在哪，方便它自己和主编排事后回溯
-     */
-    reason: string;
-    status: Generated<SupervisorStatus>;
-    createdAt: string;
-    closedAt: string | null;
-};
-export type SupervisorTicket = {
-    supervisorId: string;
-    ticketId: string;
-    createdAt: string;
 };
 export type Thread = {
     /**
@@ -558,6 +533,8 @@ export type Ticket = {
      */
     description: string | null;
     status: TicketStatus;
+    resultSummary: string | null;
+    workspaceDir: string | null;
     createdAt: string;
     updatedAt: string;
     /**
@@ -603,16 +580,27 @@ export type TicketAuthorization = {
     recheckReason: string | null;
     revokedAt: string | null;
 };
-export type TicketContextThread = {
-    ticketId: string;
-    threadId: string;
-    createdAt: string;
-};
 export type TicketLink = {
     ticketId: string;
     relatedId: string;
     kind: TicketLinkKind;
     createdAt: string;
+};
+export type TicketRepository = {
+    ticketId: string;
+    repositoryId: string;
+    worktreePath: string | null;
+    branch: string | null;
+    baseBranch: string | null;
+    status: Generated<TicketRepositoryStatus>;
+    prUrl: string | null;
+    prState: PullRequestState | null;
+    ciState: CiState | null;
+    mergeMethod: string | null;
+    mergedAt: string | null;
+    mergeError: string | null;
+    createdAt: string;
+    updatedAt: string;
 };
 export type TicketThread = {
     ticketId: string;
@@ -712,10 +700,7 @@ export type Worker = {
      */
     title: string | null;
     endedReason: WorkerEndReason | null;
-    /**
-     * 它独占的那个 worktree：分支名 + 绝对路径。
-     * 还没建 worktree（status = queued）时这两个为空
-     */
+    workspaceDir: string | null;
     branch: string | null;
     worktree: string | null;
     /**
@@ -749,15 +734,14 @@ export type DB = {
     inbox: Inbox;
     main_agent: MainAgent;
     project: Project;
+    repository: Repository;
     source_admin: SourceAdmin;
     source_state: SourceState;
-    supervisor: Supervisor;
-    supervisor_ticket: SupervisorTicket;
     thread: Thread;
     ticket: Ticket;
     ticket_authorization: TicketAuthorization;
-    ticket_context_thread: TicketContextThread;
     ticket_link: TicketLink;
+    ticket_repository: TicketRepository;
     ticket_thread: TicketThread;
     trigger: Trigger;
     trigger_disposition: TriggerDisposition;

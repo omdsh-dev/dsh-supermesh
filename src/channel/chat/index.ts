@@ -198,6 +198,21 @@ export {
   registerChatDriver,
 } from '@/channel/chat/registry'
 export {
+  buildResultCardData,
+  formatPlainRepoAddPrompt,
+  formatPlainResultCard,
+  formatRepoActionSummaryLines,
+  isAbsoluteHttpUrl,
+  notifyTicketReady,
+  parseNaturalResultReply,
+  parseRepoActionPayload,
+  refreshResultCard,
+  REPO_SOURCE_KIND_LABELS,
+  REPO_STATUS_LABELS,
+  RESULT_STATUS_LABELS,
+} from '@/channel/chat/result-card'
+export type { ParsedNaturalResultReply } from '@/channel/chat/result-card'
+export {
   BoundedFifoSet,
   normalizeIsoTimestamp,
   sameCredentials,
@@ -247,6 +262,9 @@ export type {
   ChatReactionFacet,
   ChatReadMode,
   ChatReadOptions,
+  ChatRepoAddPrompt,
+  ChatResultCardData,
+  ChatResultCardRepo,
   ChatStreamingFacet,
   ChatThreadingFacet,
 } from '@/channel/chat/types'

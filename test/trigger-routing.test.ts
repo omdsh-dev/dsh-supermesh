@@ -20,7 +20,7 @@ beforeEach(async () => {
   threadId = `ds-bot:group:routing-${suffix}`
   triggerIds = []
   await db.insertInto('channel').values({ id: channelId, name: 'DS Bot', enabled: 1, host: null, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
-  await db.insertInto('project').values({ id: projectId, name: projectId, workspaceId: `routing-ws-${suffix}`, directory: `/routing/${suffix}`, remoteUrl: `https://github.com/org/${suffix}`, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+  await db.insertInto('project').values({ id: projectId, name: projectId, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
   thread = await db.thread.record({ id: threadId, channelId, projectId, refId: `group:routing-${suffix}`, kind: 'chat', title: `路由群 ${suffix}`, url: `thread/${threadId}`, createdAt: at, updatedAt: at, triage: 'claimed', triagedAt: at })
   ticketA = await db.ticket.createWithThreads(projectId, '任务 A', [threadId])
   ticketB = await db.ticket.createWithThreads(projectId, '任务 B', [threadId])

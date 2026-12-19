@@ -297,7 +297,7 @@ export const read_channel = defineTool({
         : 'items=0\nunavailable=history_unavailable'
     }
     const links = identity.role === 'worker' && identity.ticketId
-      ? await db.ticketThread.listByTicket(identity.ticketId)
+      ? await db.ticketThread.listSubscriptionsByTicket(identity.ticketId)
       : []
     const allowedThreads = new Set(links.map(link => link.threadId))
 
@@ -443,25 +443,33 @@ export const read_channel = defineTool({
       if (!ticket)
         throw new Error('工单不存在')
 
-      const ticketLinks = await db.ticketThread.listByTicket(ticket.id)
-      const accessibleLinks = await filterTicketThreadsForRole(
-        identity.role,
-        identity.ticketId,
-        ticket.id,
-        ticketLinks,
-        allowedThreads,
-      )
-      const accessibleContexts = await filterContextThreadsForRole(
-        identity.role,
-        await db.ticketContextThread.listByTicket(ticket.id),
-        allowedThreads,
-      )
+      const [subscriptionLinks, contextLinks, ticketRepos] = await Promise.all([
+        db.ticketThread.listSubscriptionsByTicket(ticket.id),
+        db.ticketThread.listContextByTicket(ticket.id),
+        db.ticketRepository.listWithRepositoryByTicket(ticket.id),
+      ])
+      const [accessibleLinks, accessibleContexts] = await Promise.all([
+        filterTicketThreadsForRole(
+          identity.role,
+          identity.ticketId,
+          ticket.id,
+          subscriptionLinks,
+          allowedThreads,
+        ),
+        filterContextThreadsForRole(
+          identity.role,
+          contextLinks,
+          allowedThreads,
+        ),
+      ])
       for (const link of accessibleLinks)
+        await markThread(exec, link.threadId)
+      for (const link of accessibleContexts)
         await markThread(exec, link.threadId)
 
       const items = [
-        ticket,
-        ...accessibleLinks.map(link => ({ relation: link.relation === 'context' ? 'context' : 'source', resource: `thread/${refs.short('th', link.threadId)}` })),
+        { ...ticket, repositories: ticketRepos },
+        ...accessibleLinks.map(link => ({ relation: 'source', resource: `thread/${refs.short('th', link.threadId)}` })),
         ...accessibleContexts.map(link => ({ relation: 'context', resource: `thread/${refs.short('th', link.threadId)}` })),
       ]
       const page = items.slice(offset, offset + limit)
@@ -551,7 +559,7 @@ async function assertResultReady(triggerId: string, threadId: string, identity: 
   for (const ticket of tickets) {
     if (ticket.status === 'cancelled')
       continue
-    if (['review', 'done', 'completed'].includes(ticket.status) || ticket.prState === 'merged')
+    if (['ready', 'done'].includes(ticket.status) || ticket.prState === 'merged')
       return
     const latest = (await db.worker.listByTicket(ticket.id))
       .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id))
@@ -606,7 +614,6 @@ async function noticeReply(args: ReplyArgs, identity: ChatEnvironmentIdentity, e
     targetId: target.targetId,
     mainAgentId: identity.mainAgentId ?? null,
     projectId: identity.projectId ?? null,
-    supervisorId: identity.supervisorId ?? null,
     workerId: null,
     triggerId: null,
     threadId: null,
@@ -719,7 +726,6 @@ export const send_channel = defineTool({
         origin: identity.role,
         mainAgentId: identity.mainAgentId ?? thread.mainAgentId ?? null,
         projectId: identity.projectId ?? thread.projectId,
-        supervisorId: identity.supervisorId ?? null,
         triggerId: trigger.id,
         threadId: thread.id,
         text: args.text,
@@ -739,7 +745,6 @@ export const send_channel = defineTool({
       dedupeKey: `${purpose}:${trigger.id}`,
       mainAgentId: identity.mainAgentId ?? thread.mainAgentId ?? null,
       projectId: identity.projectId ?? thread.projectId,
-      supervisorId: identity.supervisorId ?? null,
       workerId: null,
       triggerId: trigger.id,
       threadId: thread.id,

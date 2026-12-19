@@ -21,7 +21,7 @@ export function AnswerBox({ threadId }: { threadId: string }): ReactNode {
     onSettled: () => client.invalidateQueries({ queryKey: keys.pending }),
   })
   const [failure, setFailure] = useState<string | null>(null)
-  const ask = pending?.find(message => message.kind === 'ask' && message.threadId === threadId)
+  const ask = pending?.pendingAsks.find(message => message.kind === 'ask' && message.threadId === threadId)
   if (!ask)
     return null
 

@@ -19,7 +19,7 @@ export async function notifyBranchCi(input: { channel: ChannelId, projectId: str
   const deliveries: TriggerDeliveryEntry[] = []
   for (const ticketId of await db.ticketThread.listTicketIds(threadId)) {
     const ticket = await db.ticket.findById(ticketId)
-    if (!ticket || ['done', 'completed', 'cancelled'].includes(ticket.status))
+    if (!ticket || ['done', 'cancelled'].includes(ticket.status))
       continue
     deliveries.push({
       target: ticketTarget(ticket),

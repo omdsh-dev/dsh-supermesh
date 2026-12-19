@@ -41,14 +41,25 @@ async function setupForge(name: string, actorName = 'alice', mentioned = 1) {
   await db.insertInto('project').values({
     id: projectId,
     name: projectId,
-    workspaceId: `w-${suffix}`,
-    directory: `/${suffix}`,
-    remoteUrl: `https://github.com/org/${suffix}`,
     enabled: 1,
     orchestratorSessionId: null,
     createdAt: at,
     updatedAt: at,
   }).execute()
+  await db.repository.createRepository({
+    id: `repo-${suffix}`,
+    projectId,
+    name: projectId,
+    slug: suffix,
+    workspaceId: `w-${suffix}`,
+    directory: `/${suffix}`,
+    remoteUrl: `https://github.com/org/${suffix}`,
+    defaultBranch: null,
+    sourceKind: 'clone',
+    enabled: 1,
+    createdAt: at,
+    updatedAt: at,
+  })
   const threadId = `github:org/${suffix}:1`
   await db.insertInto('thread').values({
     id: threadId,
@@ -118,14 +129,25 @@ async function setupFeishuChat(input: {
   await db.insertInto('project').values({
     id: projectId,
     name: projectId,
-    workspaceId: `w-${suffix}`,
-    directory: `/${suffix}`,
-    remoteUrl: null,
     enabled: 1,
     orchestratorSessionId: null,
     createdAt: at,
     updatedAt: at,
   }).execute()
+  await db.repository.createRepository({
+    id: `repo-${suffix}`,
+    projectId,
+    name: projectId,
+    slug: suffix,
+    workspaceId: `w-${suffix}`,
+    directory: `/${suffix}`,
+    remoteUrl: null,
+    defaultBranch: null,
+    sourceKind: 'local',
+    enabled: 1,
+    createdAt: at,
+    updatedAt: at,
+  })
   const chatId = input.scope === 'direct' ? `chat-${suffix}` : `group-${suffix}`
   const refId = input.scope === 'direct' ? `dm:${chatId}` : `${chatId}:anchor`
   const threadId = `feishu:${refId}`

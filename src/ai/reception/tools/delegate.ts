@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { defineTool } from '@/ai/_shared/tools/define'
+import { isBotChannelId } from '@/channel/bot'
 import { isChatChannelId } from '@/channel/chat'
 import { db } from '@/database'
 import { resolveChatTriggerAuthority } from '@/service/admission'
@@ -58,7 +59,7 @@ export const delegate_to_orchestrator = defineTool({
     const rawThreadId = args.threadId?.trim()
     const threadId = (rawThreadId ? refs.resolve('th', rawThreadId) : '') || trigger?.threadId || null
     const thread = threadId ? await db.thread.findById(threadId) : null
-    if (trigger && thread?.kind === 'chat' && isChatChannelId(thread.channelId) && Boolean(trigger.mentioned)) {
+    if (trigger && thread?.kind === 'chat' && (isChatChannelId(thread.channelId) || isBotChannelId(thread.channelId)) && Boolean(trigger.mentioned)) {
       const authority = await resolveChatTriggerAuthority(trigger, thread)
       if (authority && !authority.canReadRepo && !authority.canPropose && !authority.canDispatch)
         throw new Error(`触发 ${trigger.id} 的发送者当前权限档位为仅聊天（canReadRepo=false, canPropose=false），不得委派后台查仓库或建单：请直接自然回复或婉拒。`)
@@ -70,13 +71,16 @@ export const delegate_to_orchestrator = defineTool({
     if (!title || !body)
       throw new Error('summary 和 details 不能为空')
 
+    const rawProjectId = args.projectId?.trim()
+    const projectId = (rawProjectId ? refs.resolve('p', rawProjectId) : '') || thread?.projectId || null
+
     const row = await db.inbox.enqueue({
       id: `supermesh:delegate:${trigger?.id ?? randomUUID()}`,
       type: 'orchestrator',
       origin: 'reception',
       kind: trigger ? 'trigger' : 'notice',
       mainAgentId,
-      projectId: args.projectId?.trim() || thread?.projectId || null,
+      projectId,
       ticketId: args.ticketId?.trim() || null,
       triggerId: trigger?.id ?? null,
       threadId,

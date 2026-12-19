@@ -38,6 +38,9 @@ import {
   buildFeishuApprovalDecisionCard,
   buildFeishuAskAnsweredCard,
   buildFeishuAskCard,
+  buildFeishuRepoAddCard,
+  buildFeishuRepoAddDecisionCard,
+  buildFeishuResultCard,
   buildFeishuRichReplyCard,
   parseFeishuCardAction,
   shouldUseFeishuRichCard,
@@ -124,6 +127,74 @@ export function buildFeishuCardCallbackResponse(
 ): FeishuCardCallbackResponse {
   const actor = result.summary?.decidedBy || action.senderName || action.senderId
 
+  if (action.decision === 'result_merge' || action.decision === 'result_dismiss') {
+    if (result.status === 'denied')
+      return { toast: { type: 'error', content: '当前账号无权执行该操作' } }
+    if (result.status === 'not_found')
+      return { toast: { type: 'warning', content: '未找到对应工单或已失效' } }
+    if (result.status === 'merged') {
+      const note = actor ? `已合入完成 · 操作人：${actor}` : '已合入完成'
+      return {
+        toast: { type: 'success', content: '已合入完成' },
+        ...(result.resultCard ? { card: { type: 'raw', data: buildFeishuResultCard(result.resultCard, { note }) } } : {}),
+      }
+    }
+    if (result.status === 'conflict') {
+      const files = result.conflictFiles?.length ? `（${result.conflictFiles.slice(0, 3).join(', ')}）` : ''
+      const note = `合入遇冲突${files}，请前往 Web 结果页解冲突或交回 Worker 处理`
+      return {
+        toast: { type: 'warning', content: '合入遇冲突，请前往 Web 结果页处理' },
+        ...(result.resultCard ? { card: { type: 'raw', data: buildFeishuResultCard(result.resultCard, { note }) } } : {}),
+      }
+    }
+    if (result.status === 'dismissed') {
+      const note = actor ? `已放弃工单 · 操作人：${actor}` : '已放弃工单'
+      return {
+        toast: { type: 'info', content: '已放弃该工单' },
+        ...(result.resultCard ? { card: { type: 'raw', data: buildFeishuResultCard(result.resultCard, { note }) } } : {}),
+      }
+    }
+    if (result.status === 'already_decided') {
+      return {
+        toast: { type: 'info', content: '该工单结果已处理' },
+        ...(result.resultCard ? { card: { type: 'raw', data: buildFeishuResultCard(result.resultCard) } } : {}),
+      }
+    }
+    return {
+      toast: { type: 'error', content: result.reason ? `操作失败：${result.reason}` : '结果操作失败' },
+      ...(result.resultCard ? { card: { type: 'raw', data: buildFeishuResultCard(result.resultCard, { note: result.reason }) } } : {}),
+    }
+  }
+
+  if (action.decision === 'repo_add_approve' || action.decision === 'repo_add_reject') {
+    if (result.status === 'denied')
+      return { toast: { type: 'error', content: '仅管理员可执行仓库变更确认' } }
+    if (result.status === 'not_found')
+      return { toast: { type: 'warning', content: '未找到对应的仓库确认单或已失效' } }
+    if (result.status === 'already_decided')
+      return { toast: { type: 'info', content: '该仓库确认单已处理' } }
+    if (result.status === 'approved') {
+      const repoLabel = result.repoAction?.repositoryName || result.repoPayload?.name || result.repoPayload?.directory || ''
+      const note = actor ? `已批准并完成仓库落地${repoLabel ? `（${repoLabel}）` : ''} · 操作人：${actor}` : '已批准并完成仓库落地'
+      return {
+        toast: { type: 'success', content: '已批准并完成仓库落地' },
+        ...(result.repoPayload ? { card: { type: 'raw', data: buildFeishuRepoAddDecisionCard(result.repoPayload, 'approved', note) } } : {}),
+      }
+    }
+    if (result.status === 'rejected') {
+      const note = actor ? `已拒绝仓库变更 · 操作人：${actor}` : '已拒绝仓库变更'
+      return {
+        toast: { type: 'info', content: '已拒绝仓库变更' },
+        ...(result.repoPayload ? { card: { type: 'raw', data: buildFeishuRepoAddDecisionCard(result.repoPayload, 'rejected', note) } } : {}),
+      }
+    }
+    const errText = result.repoAction?.error || result.reason || '执行失败'
+    return {
+      toast: { type: 'error', content: `仓库落地失败：${errText}` },
+      ...(result.repoPayload ? { card: { type: 'raw', data: buildFeishuRepoAddDecisionCard(result.repoPayload, 'failed', `执行失败：${errText}`) } } : {}),
+    }
+  }
+
   if (result.status === 'approved') {
     const summary: ChatApprovalSummary = result.summary ?? {
       askId: action.askId,
@@ -208,7 +279,15 @@ async function sendOutboundRequest(
 
   let msgType: 'text' | 'post' | 'interactive'
   let content: unknown
-  if (request.kind === 'approval' && request.approval) {
+  if (request.kind === 'result' && request.resultCard) {
+    msgType = 'interactive'
+    content = buildFeishuResultCard(request.resultCard)
+  }
+  else if (request.kind === 'repo_add' && request.repoAction) {
+    msgType = 'interactive'
+    content = buildFeishuRepoAddCard(request.repoAction)
+  }
+  else if (request.kind === 'approval' && request.approval) {
     msgType = 'interactive'
     content = buildFeishuApprovalCard(request.approval, request.rawMessage || request.approval.question)
   }
@@ -478,6 +557,12 @@ export const feishuDriver: ChatDriver = {
       buildApprovalDecisionCard(summary: ChatApprovalSummary, statusText: string): unknown {
         return buildFeishuApprovalDecisionCard(summary, statusText)
       },
+      buildResultCard(data, options): unknown {
+        return buildFeishuResultCard(data, options)
+      },
+      buildRepoAddDecisionCard(payload, status, note): unknown {
+        return buildFeishuRepoAddDecisionCard(payload, status, note)
+      },
     },
     reaction: {
       async add(
@@ -653,7 +738,11 @@ export const feishuDriver: ChatDriver = {
         if (!action)
           return undefined
         const outcome = await hooks.onInteraction(action)
-        return buildFeishuCardCallbackResponse(action, outcome)
+        const response = buildFeishuCardCallbackResponse(action, outcome)
+        if (action.messageId && response.card?.data && (action.decision === 'result_merge' || action.decision === 'result_dismiss' || action.decision === 'repo_add_approve' || action.decision === 'repo_add_reject')) {
+          void updateFeishuMessage(credentials, action.messageId, response.card.data).catch(() => undefined)
+        }
+        return response
       },
     })
 

@@ -1,20 +1,102 @@
 import type { InboxRow } from '@/database/inbox-roles'
+import type { TicketRepositoryWithRepo } from '@/database/models/ticket-repository'
+import type { CiState, PullRequestState } from '@/database/types'
+import type { RepoActionPayload } from '@/service/repository.types'
 import type { ChatApprovalSummary } from '@/types/chat'
 import { defineHandler } from 'h3'
-import { lookupTicketApproval } from '@/channel/chat'
+import { lookupTicketApproval, parseRepoActionPayload } from '@/channel/chat'
 import { db } from '@/database'
+import { result } from '@/service/result'
 
 export interface PendingInboxItem extends InboxRow {
   approval?: ChatApprovalSummary
+  repoAction?: RepoActionPayload | null
+  ticketTitle?: string | null
+  projectName?: string | null
 }
 
-export default defineHandler(async (): Promise<PendingInboxItem[]> => {
-  const [pending, openTickets] = await Promise.all([db.inbox.listPending('user'), db.ticket.listOpen()])
-  const visible = pending.filter(message => !message.ticketId || openTickets.some(ticket => ticket.id === message.ticketId))
-  return Promise.all(visible.map(async (message): Promise<PendingInboxItem> => {
-    if (message.kind !== 'ask')
-      return message
-    const approval = await lookupTicketApproval(message.id)
-    return approval ? { ...message, approval } : message
+export interface ReadyResultSummaryItem {
+  ticketId: string
+  projectId: string
+  projectName: string
+  channelId: string
+  title: string
+  resultSummary: string | null
+  resultUrl: string
+  prUrl: string | null
+  prState: PullRequestState | null
+  ciState: CiState | null
+  updatedAt: string
+  repositories: TicketRepositoryWithRepo[]
+  hasMergeError: boolean
+}
+
+export interface PendingActionCenterResponse {
+  pendingAsks: PendingInboxItem[]
+  readyResults: ReadyResultSummaryItem[]
+}
+
+export default defineHandler(async (event): Promise<PendingActionCenterResponse> => {
+  const [pending, openTickets, readyTickets, projects] = await Promise.all([
+    db.inbox.listPending('user'),
+    db.ticket.listOpen(),
+    db.ticket.listReady(),
+    db.project.listAll(),
+  ])
+  const openTicketById = new Map(openTickets.map(ticket => [ticket.id, ticket]))
+  const projectNameById = new Map(projects.map(item => [item.id, item.name]))
+  const visible = pending.filter(message => !message.ticketId || openTicketById.has(message.ticketId))
+
+  const readyIds = readyTickets.map(ticket => ticket.id)
+  const readyRepoLinks = await db.ticketRepository.listWithRepositoryByTickets(readyIds)
+  const reposByTicket = new Map<string, TicketRepositoryWithRepo[]>()
+  for (const link of readyRepoLinks) {
+    const list = reposByTicket.get(link.ticketId)
+    if (list)
+      list.push(link)
+    else
+      reposByTicket.set(link.ticketId, [link])
+  }
+
+  const origin = event.url.origin && event.url.origin !== 'null' ? event.url.origin : undefined
+
+  const pendingAsks = await Promise.all(visible.map(async (message): Promise<PendingInboxItem> => {
+    const ticket = message.ticketId ? openTicketById.get(message.ticketId) : undefined
+    const projectId = message.projectId ?? ticket?.projectId ?? null
+    const projectName = projectId ? (projectNameById.get(projectId) ?? null) : null
+    const ticketTitle = ticket?.title ?? null
+    const repoAction = message.actionKind === 'repo_add' ? parseRepoActionPayload(message.actionPayload) : null
+    const approval = message.kind === 'ask' ? await lookupTicketApproval(message.id) : undefined
+    return {
+      ...message,
+      ...(approval ? { approval } : {}),
+      ...(repoAction ? { repoAction } : {}),
+      ticketTitle,
+      projectName,
+    }
   }))
+
+  const readyResults: ReadyResultSummaryItem[] = readyTickets.map((ticket) => {
+    const repositories = reposByTicket.get(ticket.id) ?? []
+    return {
+      ticketId: ticket.id,
+      projectId: ticket.projectId,
+      projectName: projectNameById.get(ticket.projectId) ?? ticket.projectId,
+      channelId: ticket.channelId,
+      title: ticket.title,
+      resultSummary: ticket.resultSummary,
+      resultUrl: result.buildResultUrl(ticket.id, origin),
+      prUrl: ticket.prUrl,
+      prState: ticket.prState,
+      ciState: ticket.ciState,
+      updatedAt: ticket.updatedAt,
+      repositories,
+      hasMergeError: repositories.some(repo => Boolean(repo.mergeError)),
+    }
+  })
+
+  return {
+    pendingAsks,
+    readyResults,
+  }
 })

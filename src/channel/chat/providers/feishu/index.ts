@@ -43,7 +43,9 @@ export {
   buildFeishuApprovalDecisionCard,
   buildFeishuAskAnsweredCard,
   buildFeishuAskCard,
-  buildFeishuProgressCard,
+  buildFeishuRepoAddCard,
+  buildFeishuRepoAddDecisionCard,
+  buildFeishuResultCard,
   buildFeishuRichReplyCard,
   parseFeishuAskOptions,
   parseFeishuCardAction,
@@ -55,7 +57,6 @@ export type {
   FeishuCardCallbackResponse,
   FeishuInteractiveCard,
   FeishuParsedOption,
-  FeishuProgressCardInput,
 } from '@/channel/chat/providers/feishu/card'
 export {
   buildFeishuCardCallbackResponse,

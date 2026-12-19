@@ -257,7 +257,8 @@ export const request_group_preset_change = defineTool({
     if (identity.role !== 'orchestrator' && identity.role !== 'reception')
       throw new Error('仅前台接待或主编排可调用')
 
-    const trigger = await db.trigger.findById(args.triggerId.trim())
+    const refs = await references.load(identity)
+    const trigger = await db.trigger.findById(refs.resolve('tr', args.triggerId.trim()))
     if (!trigger)
       throw new Error('触发不存在')
     const thread = await db.thread.findById(trigger.threadId)

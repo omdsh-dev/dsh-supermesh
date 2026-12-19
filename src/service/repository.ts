@@ -1,0 +1,303 @@
+import type { Context } from '@deepseek-ai/cordis'
+import type {
+  AddLocalRepositoryInput,
+  CloneRemoteRepositoryInput,
+  InitLocalRepositoryInput,
+  ProjectRow,
+  RepoActionPayload,
+  RepositoryMutationResult,
+  RepositoryRow,
+  UpdateRepositoryInput,
+} from '@/service/repository.types'
+import { randomUUID } from 'node:crypto'
+import { basename, isAbsolute, relative, resolve } from 'node:path'
+import process from 'node:process'
+import { getServerContext } from 'dsh-h3/utils'
+import { DSH_TICKET_WORKSPACES_HOME, isForbiddenRepoPath, managedRepoDir } from '@/config/paths'
+import { db } from '@/database'
+import { normalizeRepositorySlug } from '@/database/models/repository'
+import { server } from '@/server'
+import { worktree } from '@/service/worktree'
+import { parseCloneRemote, tryParseGitRemote } from '@/utils/repository'
+import { defineService } from '@/utils/service'
+
+function validateDisplayName(value: string | undefined, fallback: string): string {
+  const name = (value ?? fallback).trim()
+  if (!name || name.length > 200 || [...name].some(ch => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127))
+    throw new Error('invalid_repository_name')
+  return name
+}
+
+function isInside(root: string, candidate: string): boolean {
+  const base = process.platform === 'win32' ? resolve(root).toLowerCase() : resolve(root)
+  const target = process.platform === 'win32' ? resolve(candidate).toLowerCase() : resolve(candidate)
+  const rel = relative(base, target)
+  return rel.length > 0 && !rel.startsWith('..') && !isAbsolute(rel)
+}
+
+async function gitlabChannelHost(): Promise<string | undefined> {
+  return (await db.channel.findById('gitlab'))?.host ?? undefined
+}
+
+async function resolveOrCreateProject(input: { projectId?: string, projectName?: string }, fallbackName: string): Promise<ProjectRow> {
+  const explicitId = input.projectId?.trim()
+  if (explicitId) {
+    const existing = await db.project.findById(explicitId)
+    if (!existing)
+      throw new Error('project_not_found')
+    return existing
+  }
+  const name = validateDisplayName(input.projectName, fallbackName)
+  const id = `proj_${randomUUID().replaceAll('-', '').slice(0, 12)}`
+  return db.project.createProject({ id, name })
+}
+
+async function allocateSlug(projectId: string, desired: string, excludeRepositoryId?: string): Promise<string> {
+  const base = normalizeRepositorySlug(desired, 'repo')
+  let candidate = base
+  let suffix = 2
+  while (true) {
+    const existing = await db.repository.findByProjectSlug(projectId, candidate)
+    if (!existing || existing.id === excludeRepositoryId)
+      return candidate
+    candidate = `${base}-${suffix}`
+    suffix++
+  }
+}
+
+async function registerWorkspaceIfAvailable(directory: string, title: string): Promise<string | null> {
+  try {
+    const ctx = getServerContext<Context>(server)
+    const registry = ctx.workspaceRegistry
+    if (!registry)
+      return null
+    const existing = registry.list().find(item => samePath(item.path, directory))
+    if (existing)
+      return existing.id
+    const created = await registry.create(directory, title)
+    return created.id
+  }
+  catch {
+    return null
+  }
+}
+
+function samePath(left: string, right: string): boolean {
+  return process.platform === 'win32' ? resolve(left).toLowerCase() === resolve(right).toLowerCase() : resolve(left) === resolve(right)
+}
+
+function normalizeRemoteUrl(raw: string | null | undefined, gitlabHost?: string): string | null {
+  const trimmed = raw?.trim()
+  if (!trimmed)
+    return null
+  return tryParseGitRemote(trimmed, gitlabHost)?.webUrl ?? trimmed
+}
+
+export const repository = defineService({
+  async list(projectId?: string): Promise<RepositoryRow[]> {
+    return projectId ? db.repository.listByProject(projectId) : db.repository.listAll()
+  },
+  async get(id: string): Promise<RepositoryRow | undefined> {
+    return db.repository.findById(id)
+  },
+  async addLocal(input: AddLocalRepositoryInput): Promise<RepositoryMutationResult> {
+    const rawDir = input.directory?.trim()
+    if (!rawDir || !isAbsolute(rawDir) || isForbiddenRepoPath(rawDir))
+      throw new Error('forbidden_repository_path')
+    if (isInside(DSH_TICKET_WORKSPACES_HOME, rawDir))
+      throw new Error('forbidden_repository_path')
+    const facts = await worktree.peek(rawDir).catch(() => null)
+    if (!facts)
+      throw new Error('not_a_git_repository')
+    if (facts.isWorktree && isInside(DSH_TICKET_WORKSPACES_HOME, facts.directory))
+      throw new Error('forbidden_repository_path')
+
+    const existing = await db.repository.findByDirectory(facts.directory)
+    if (existing) {
+      if (input.projectId && existing.projectId !== input.projectId)
+        throw new Error('repository_already_registered')
+      const owner = await db.project.findById(existing.projectId)
+      if (!owner)
+        throw new Error('project_not_found')
+      return { project: owner, repository: existing }
+    }
+
+    const gitlabHost = await gitlabChannelHost()
+    const repoName = validateDisplayName(input.name, basename(facts.directory))
+    const project = await resolveOrCreateProject(input, repoName)
+    const slug = await allocateSlug(project.id, input.slug || repoName)
+    const remoteUrl = normalizeRemoteUrl(facts.remoteUrl, gitlabHost)
+    const defaultBranch = input.defaultBranch?.trim() || facts.defaultBranch || await worktree.detectDefaultBranch(facts.directory)
+    const workspaceId = await registerWorkspaceIfAvailable(facts.directory, repoName)
+    const now = new Date().toISOString()
+    const created = await db.repository.createRepository({
+      id: `repo_${randomUUID().replaceAll('-', '').slice(0, 12)}`,
+      projectId: project.id,
+      name: repoName,
+      slug,
+      workspaceId,
+      directory: facts.directory,
+      remoteUrl,
+      defaultBranch,
+      sourceKind: 'local',
+      enabled: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+    return { project, repository: created }
+  },
+  async cloneRemote(input: CloneRemoteRepositoryInput, signal?: AbortSignal): Promise<RepositoryMutationResult> {
+    const rawUrl = input.url?.trim()
+    if (!rawUrl)
+      throw new Error('invalid_repository_remote')
+    const gitlabHost = await gitlabChannelHost()
+    const isFileUrl = /^file:\/\//i.test(rawUrl)
+    const parsed = isFileUrl ? null : parseCloneRemote(rawUrl, gitlabHost)
+    const fallbackName = parsed?.name ?? basename(rawUrl.replace(/\.git$/i, ''))
+    const repoName = validateDisplayName(input.name, fallbackName)
+    const project = await resolveOrCreateProject(input, repoName)
+    const slug = await allocateSlug(project.id, input.slug || repoName)
+
+    let targetDir: string
+    if (input.directory?.trim()) {
+      const candidate = resolve(input.directory.trim())
+      if (!isAbsolute(candidate) || isForbiddenRepoPath(candidate))
+        throw new Error('forbidden_repository_path')
+      targetDir = candidate
+    }
+    else {
+      targetDir = managedRepoDir(project.id, slug)
+    }
+
+    const cloned = await worktree.clone(rawUrl, targetDir, gitlabHost, signal)
+    const existing = await db.repository.findByDirectory(cloned.directory)
+    if (existing) {
+      if (existing.projectId !== project.id)
+        throw new Error('repository_already_registered')
+      return { project, repository: existing }
+    }
+
+    const remoteUrl = normalizeRemoteUrl(cloned.remoteUrl || rawUrl, gitlabHost)
+    const defaultBranch = input.defaultBranch?.trim() || cloned.defaultBranch || await worktree.detectDefaultBranch(cloned.directory)
+    const workspaceId = await registerWorkspaceIfAvailable(cloned.directory, repoName)
+    const now = new Date().toISOString()
+    const created = await db.repository.createRepository({
+      id: `repo_${randomUUID().replaceAll('-', '').slice(0, 12)}`,
+      projectId: project.id,
+      name: repoName,
+      slug,
+      workspaceId,
+      directory: cloned.directory,
+      remoteUrl,
+      defaultBranch,
+      sourceKind: 'clone',
+      enabled: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+    return { project, repository: created }
+  },
+  async initLocal(input: InitLocalRepositoryInput, signal?: AbortSignal): Promise<RepositoryMutationResult> {
+    const repoName = validateDisplayName(input.name, '')
+    const project = await resolveOrCreateProject(input, repoName)
+    const slug = await allocateSlug(project.id, input.slug || repoName)
+
+    let targetDir: string
+    if (input.directory?.trim()) {
+      const candidate = resolve(input.directory.trim())
+      if (!isAbsolute(candidate) || isForbiddenRepoPath(candidate))
+        throw new Error('forbidden_repository_path')
+      targetDir = candidate
+    }
+    else {
+      targetDir = managedRepoDir(project.id, slug)
+    }
+
+    const initialized = await worktree.init(targetDir, input.defaultBranch?.trim() || 'main', signal)
+    const workspaceId = await registerWorkspaceIfAvailable(initialized.directory, repoName)
+    const now = new Date().toISOString()
+    const created = await db.repository.createRepository({
+      id: `repo_${randomUUID().replaceAll('-', '').slice(0, 12)}`,
+      projectId: project.id,
+      name: repoName,
+      slug,
+      workspaceId,
+      directory: initialized.directory,
+      remoteUrl: null,
+      defaultBranch: initialized.defaultBranch,
+      sourceKind: 'init',
+      enabled: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+    return { project, repository: created }
+  },
+  async update(id: string, patch: UpdateRepositoryInput): Promise<RepositoryRow> {
+    const current = await db.repository.findById(id)
+    if (!current)
+      throw new Error('repository_not_found')
+    let nextProjectId = current.projectId
+    let nextSlug: string | undefined
+    if (patch.projectId !== undefined && patch.projectId !== current.projectId) {
+      const targetProject = await db.project.findById(patch.projectId)
+      if (!targetProject)
+        throw new Error('project_not_found')
+      nextProjectId = targetProject.id
+      nextSlug = await allocateSlug(targetProject.id, current.slug, current.id)
+    }
+    const updated = await db.repository.save(id, {
+      ...(patch.name !== undefined ? { name: validateDisplayName(patch.name, current.name) } : {}),
+      ...(patch.enabled !== undefined ? { enabled: patch.enabled ? 1 : 0 } : {}),
+      ...(patch.projectId !== undefined ? { projectId: nextProjectId } : {}),
+      ...(nextSlug !== undefined ? { slug: nextSlug } : {}),
+      ...(patch.defaultBranch !== undefined ? { defaultBranch: patch.defaultBranch?.trim() || null } : {}),
+    })
+    if (!updated)
+      throw new Error('repository_not_found')
+    return updated
+  },
+  async remove(id: string): Promise<boolean> {
+    return db.repository.remove(id)
+  },
+  async executeRepoAction(payload: RepoActionPayload): Promise<RepositoryMutationResult> {
+    if (payload.sourceKind === 'local') {
+      if (!payload.directory?.trim())
+        throw new Error('repository_directory_required')
+      return repository.addLocal({
+        projectId: payload.projectId,
+        projectName: payload.projectName,
+        directory: payload.directory,
+        name: payload.name,
+        slug: payload.slug,
+        defaultBranch: payload.defaultBranch,
+      })
+    }
+    if (payload.sourceKind === 'clone') {
+      if (!payload.url?.trim())
+        throw new Error('repository_url_required')
+      return repository.cloneRemote({
+        projectId: payload.projectId,
+        projectName: payload.projectName,
+        url: payload.url,
+        name: payload.name,
+        slug: payload.slug,
+        directory: payload.directory,
+        defaultBranch: payload.defaultBranch,
+      })
+    }
+    if (payload.sourceKind === 'init') {
+      const name = payload.name?.trim() || payload.projectName?.trim()
+      if (!name)
+        throw new Error('repository_name_required')
+      return repository.initLocal({
+        projectId: payload.projectId,
+        projectName: payload.projectName,
+        name,
+        slug: payload.slug,
+        directory: payload.directory,
+        defaultBranch: payload.defaultBranch,
+      })
+    }
+    throw new Error('invalid_repository_source_kind')
+  },
+})

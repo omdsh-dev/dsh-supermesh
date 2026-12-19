@@ -1,22 +1,59 @@
 import type { TicketFilters } from '@/client/pages/ticket/model'
 import type { Filters } from '@/client/pages/trigger/model'
+import type { ReturnPage } from '@/client/router/hash'
 import type { RuntimeSettings, Section } from '@/client/store/setting'
 import type { OverviewView } from '@/client/types'
 import type { MessagingChannelId } from '@/types/chat'
 import { defineStore } from '@deepseek-ai/dsh-client-store'
 import { AGENT_GRAPH } from '@/client/config/constants'
+import { parseLocationHash, syncBrowserHash } from '@/client/router/hash'
 import { GROUPS, validSettings } from '@/client/store/setting'
 
-export type TabKind = 'overview' | 'ticket' | 'trigger' | 'chat' | 'channel' | 'setting'
-export type Page = TabKind | 'channel/detail' | 'ticket/detail' | 'trigger/detail'
+export type TabKind = 'overview' | 'ticket' | 'project' | 'channel' | 'setting'
+export type Page = TabKind | 'trigger' | 'chat' | 'channel/detail' | 'ticket/detail' | 'result/detail' | 'trigger/detail'
 export type ChatDetailSubTab = 'messages' | 'observer' | 'rules'
+
+function initialRoute() {
+  if (typeof window !== 'undefined' && window.location.hash) {
+    const parsed = parseLocationHash(window.location.hash)
+    if (parsed)
+      return parsed
+  }
+  return { page: 'overview' as Page, ticketId: null as string | null, channelId: null as string | null, threadId: null as string | null }
+}
+
+function toReturnPage(page: Page): ReturnPage {
+  if (page === 'overview' || page === 'ticket' || page === 'project' || page === 'trigger' || page === 'trigger/detail')
+    return page
+  return 'ticket'
+}
 
 export const store = defineStore({
   init: () => {
-    const saved: RuntimeSettings = { administrators: [], inferred: 'observe', maxWorkers: 10, humanReservedSlots: 1, backgroundLimitMinutes: 30, autoMerge: false, autoMergeMaxLines: 200, autoArchiveWorkers: false, deliveryMaxAttempts: 3, deliveryRetryCeilingSeconds: 60, memoryMaxTotalChars: 8000, memoryMaxEntries: 40, memoryMaxEntryChars: 200 }
+    const saved: RuntimeSettings = {
+      administrators: [],
+      inferred: 'observe',
+      publicBaseUrl: '',
+      maxWorkers: 10,
+      humanReservedSlots: 1,
+      backgroundLimitMinutes: 30,
+      autoMerge: false,
+      autoMergeMaxLines: 200,
+      autoArchiveWorkers: false,
+      deliveryMaxAttempts: 3,
+      deliveryRetryCeilingSeconds: 60,
+      memoryMaxTotalChars: 8000,
+      memoryMaxEntries: 40,
+      memoryMaxEntryChars: 200,
+    }
+    const route = initialRoute()
     return ({
-      navigation: { page: 'overview' as Page, ticketId: null as string | null, returnTo: 'overview' as 'overview' | 'ticket' | 'trigger' | 'trigger/detail' },
-      channel: { selected: null as string | null },
+      navigation: {
+        page: route.page as Page,
+        ticketId: route.ticketId,
+        returnTo: 'overview' as ReturnPage,
+      },
+      channel: { selected: route.channelId },
       chat: {
         selected: null as { channelId: MessagingChannelId, chatId: string } | null,
         channelFilter: 'all' as 'all' | MessagingChannelId,
@@ -26,8 +63,11 @@ export const store = defineStore({
       },
       overview: { view: 'recent' as OverviewView },
       setting: { section: 'general' as Section, saved, draft: { ...saved }, notice: null as 'saved' | 'reset' | null, invalid: false },
-      ticket: { openFilter: null as 'channel' | 'projectId' | 'status' | null, filters: { query: '', channel: 'all', projectId: 'all', status: 'all', hasPrOnly: false } as TicketFilters },
-      trigger: { selectedId: null as string | null, focusTriggerId: null as string | null, openFilter: null as 'channel' | 'kind' | 'status' | null, filters: { query: '', channel: 'all', status: 'all', kind: 'all', mentionedOnly: false } as Filters },
+      ticket: {
+        openFilter: null as 'channel' | 'projectId' | null,
+        filters: { query: '', channel: 'all', projectId: 'all', showCancelled: false } as TicketFilters,
+      },
+      trigger: { selectedId: route.threadId, focusTriggerId: null as string | null, openFilter: null as 'channel' | 'kind' | 'status' | null, filters: { query: '', channel: 'all', status: 'all', kind: 'all', mentionedOnly: false } as Filters },
       graph: { zoom: 1, x: 0, y: 0, selectedId: null as string | null, fullscreen: false },
     })
   },
@@ -46,30 +86,58 @@ export const store = defineStore({
       draft.setting.invalid = false
       draft.setting.notice = 'saved'
     },
+    syncHash: (draft, hash: string) => {
+      const parsed = parseLocationHash(hash)
+      if (!parsed)
+        return
+      draft.navigation.page = parsed.page
+      draft.navigation.ticketId = parsed.ticketId
+      draft.channel.selected = parsed.channelId
+      if (parsed.threadId)
+        draft.trigger.selectedId = parsed.threadId
+      draft.graph.fullscreen = false
+    },
     go: (draft, page: Page) => {
       draft.navigation.page = page
       draft.ticket.openFilter = null
       draft.trigger.openFilter = null
       draft.trigger.focusTriggerId = null
       draft.graph.fullscreen = false
-      if (page !== 'ticket/detail')
+      if (page !== 'ticket/detail' && page !== 'result/detail')
         draft.navigation.ticketId = null
       if (page !== 'channel/detail')
         draft.channel.selected = null
+      syncBrowserHash({
+        page,
+        ticketId: draft.navigation.ticketId,
+        channelId: draft.channel.selected,
+        threadId: draft.trigger.selectedId,
+      })
     },
     openChannel: (draft, id: string) => {
       draft.channel.selected = id
       draft.navigation.ticketId = null
       draft.graph.fullscreen = false
       draft.navigation.page = 'channel/detail'
+      syncBrowserHash({ page: 'channel/detail', channelId: id })
     },
     openTicket: (draft, id: string) => {
-      if (draft.navigation.page !== 'ticket/detail')
-        draft.navigation.returnTo = draft.navigation.page === 'overview' || draft.navigation.page === 'trigger' || draft.navigation.page === 'trigger/detail' ? draft.navigation.page : 'ticket'
+      if (draft.navigation.page !== 'ticket/detail' && draft.navigation.page !== 'result/detail')
+        draft.navigation.returnTo = toReturnPage(draft.navigation.page)
       draft.navigation.ticketId = id
       draft.channel.selected = null
       draft.graph.fullscreen = false
       draft.navigation.page = 'ticket/detail'
+      syncBrowserHash({ page: 'ticket/detail', ticketId: id })
+    },
+    openResult: (draft, id: string) => {
+      if (draft.navigation.page !== 'ticket/detail' && draft.navigation.page !== 'result/detail')
+        draft.navigation.returnTo = toReturnPage(draft.navigation.page)
+      draft.navigation.ticketId = id
+      draft.channel.selected = null
+      draft.graph.fullscreen = false
+      draft.navigation.page = 'result/detail'
+      syncBrowserHash({ page: 'result/detail', ticketId: id })
     },
     openThread: (draft, id: string) => {
       draft.trigger.selectedId = id
@@ -78,8 +146,8 @@ export const store = defineStore({
       draft.channel.selected = null
       draft.graph.fullscreen = false
       draft.navigation.page = 'trigger/detail'
+      syncBrowserHash({ page: 'trigger/detail', threadId: id })
     },
-    /** 从概览的受阻投递跳过来：打开话题详情，并让详情定位那条失败投递。 */
     openTriggerDelivery: (draft, threadId: string, triggerId: string) => {
       draft.trigger.selectedId = threadId
       draft.trigger.focusTriggerId = triggerId
@@ -87,8 +155,9 @@ export const store = defineStore({
       draft.channel.selected = null
       draft.graph.fullscreen = false
       draft.navigation.page = 'trigger/detail'
+      syncBrowserHash({ page: 'trigger/detail', threadId })
     },
-    setTicketFilterMenu: (draft, filter: 'channel' | 'projectId' | 'status' | null) => {
+    setTicketFilterMenu: (draft, filter: 'channel' | 'projectId' | null) => {
       draft.ticket.openFilter = filter
     },
     setTicketFilters: (draft, filters: Partial<TicketFilters>) => {
@@ -97,7 +166,7 @@ export const store = defineStore({
     },
     resetTicketFilters: (draft) => {
       draft.ticket.openFilter = null
-      draft.ticket.filters = { query: '', channel: 'all', projectId: 'all', status: 'all', hasPrOnly: false }
+      draft.ticket.filters = { query: '', channel: 'all', projectId: 'all', showCancelled: false }
     },
     setTriggerFilterMenu: (draft, filter: 'channel' | 'kind' | 'status' | null) => {
       draft.trigger.openFilter = filter

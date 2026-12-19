@@ -240,10 +240,10 @@ async function writeAutoMergeDefaultShim(cli: string, shellPath: string): Promis
 
 async function refresh(): Promise<void> {
   const providers = listGitProviders()
-  const [channelRows, accountRows, projects] = await Promise.all([
+  const [channelRows, accountRows, repositories] = await Promise.all([
     db.channel.listAll(),
     db.channelAccount.listAll(),
-    db.project.listAll(),
+    db.repository.listAll(),
   ])
   const entries = await Promise.all(providers.map(async (provider) => {
     const [connection, view] = await Promise.all([
@@ -331,16 +331,16 @@ async function refresh(): Promise<void> {
     const resolved = await git.resolveForRemote(remoteUrl)
     return resolved?.provider.id ?? null
   }
-  for (const project of projects) {
-    if (!project.remoteUrl)
+  for (const repo of repositories) {
+    if (!repo.remoteUrl)
       continue
-    const providerId = await resolveProviderId(project.remoteUrl)
+    const providerId = await resolveProviderId(repo.remoteUrl)
     const metadata = providerId ? viewsById.get(providerId) : undefined
     if (!metadata?.commitName || !metadata.commitEmail)
       continue
-    const identity = join(directory, `${project.id}.gitconfig`)
+    const identity = join(directory, `${repo.id}.gitconfig`)
     await own(identity, `[user]\n\tname = ${gitQuote(metadata.commitName)}\n\temail = ${gitQuote(metadata.commitEmail)}\n`)
-    const repositoryGitdir = join(project.directory, '.git').replaceAll('\\', '/')
+    const repositoryGitdir = join(repo.directory, '.git').replaceAll('\\', '/')
     for (const pattern of [repositoryGitdir, `${repositoryGitdir}/`])
       lines.push(`[includeIf ${gitQuote(`gitdir/i:${pattern}`)}]`, `\tpath = ${gitQuote(identity)}`)
   }

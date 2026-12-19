@@ -16,7 +16,7 @@ export function Row({ task, refreshedAt, className = '', queue }: {
   queue?: GetApiSupermeshTicketResponse['queue']
 }): ReactNode {
   const { t } = useTranslation()
-  const { openTicket } = useActions()
+  const { openTicket, openResult } = useActions()
   const ctx = useDshContext()
   const stage = ticketStageMeta(task.stage)
   const sessionId = task.latestWorkerId ?? task.activeSessionId
@@ -32,7 +32,7 @@ export function Row({ task, refreshedAt, className = '', queue }: {
       <div className="flex min-w-0 items-start gap-3">
         <span className="mt-0.5 text-(--dsw-alias-label-tertiary)"><TasksIcon width={17} height={17} /></span>
         <div className="min-w-0">
-          <h3 className="text-[13px] leading-5 font-medium [overflow-wrap:anywhere] m-0">
+          <h3 className="m-0 text-[13px] leading-5 font-medium [overflow-wrap:anywhere]">
             <span className="mr-2 text-xs font-normal text-(--dsw-alias-label-tertiary)">{task.id}</span>
             {title}
           </h3>
@@ -92,7 +92,16 @@ export function Row({ task, refreshedAt, className = '', queue }: {
       <div className="flex shrink-0 flex-wrap items-center gap-2 pl-[29px] @min-[640px]:pl-0">
         {prUrl && <Button size="sm" variant="outline" onClick={() => window.open(prUrl, '_blank', 'noopener,noreferrer')}>{t('overviewOpenPr')}</Button>}
         {sessionId && <Button size="sm" variant="outline" onClick={() => ctx.uiWorkspace.openSession(sessionId as SessionId)}>{t('overviewOpenSession')}</Button>}
-        <Button size="sm" variant="primary" aria-label={`${t('overviewOpenDetails')} ${task.id}`} onClick={() => openTicket(task.id)}>{t('overviewOpenDetails')}</Button>
+        {task.status === 'ready'
+          ? (
+              <>
+                <Button size="sm" variant="primary" onClick={() => openResult(task.id)}>{t('actionCenterViewResultAndMerge')}</Button>
+                <Button size="sm" variant="outline" aria-label={`${t('overviewOpenDetails')} ${task.id}`} onClick={() => openTicket(task.id)}>{t('overviewOpenDetails')}</Button>
+              </>
+            )
+          : (
+              <Button size="sm" variant="primary" aria-label={`${t('overviewOpenDetails')} ${task.id}`} onClick={() => openTicket(task.id)}>{t('overviewOpenDetails')}</Button>
+            )}
       </div>
     </li>
   )

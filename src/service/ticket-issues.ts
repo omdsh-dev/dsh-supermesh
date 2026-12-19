@@ -36,7 +36,8 @@ async function validate(models: Models, projectId: string, batch: Prepared, unli
   if (!batch.issues.length)
     return
   const project = await models.project.findById(projectId)
-  if (!project?.enabled || project.remoteUrl !== batch.remoteUrl)
+  const repos = await models.repository.listEnabledByProject(projectId)
+  if (!project?.enabled || !repos.some(repo => repo.remoteUrl === batch.remoteUrl))
     throw new Error('项目已停用或仓库已更改，请重新核实')
   for (const { number, thread, state } of batch.issues) {
     const current = await models.thread.findById(thread.id)
@@ -59,8 +60,8 @@ function failure(error: unknown, refs?: number[]) {
 }
 
 export const ticketIssues = defineService({
-  async create(input: { projectId: string, title: string, threadIds: string[], description?: string, issueRefs?: number[], inferred?: InferredMode, authorization?: PreparedAuthorization, mainAgentId?: string | null }): Promise<ReturnType<typeof changes> | (ReturnType<typeof changes> & Selectable<DB['ticket']> & { ticketId: string })> {
-    const { projectId, title, threadIds, description, issueRefs: refs = [] } = input
+  async create(input: { projectId: string, title: string, threadIds: string[], description?: string, issueRefs?: number[], repositoryIds?: string[], inferred?: InferredMode, authorization?: PreparedAuthorization, mainAgentId?: string | null }): Promise<ReturnType<typeof changes> | (ReturnType<typeof changes> & Selectable<DB['ticket']> & { ticketId: string })> {
+    const { projectId, title, threadIds, description, issueRefs: refs = [], repositoryIds } = input
     if (!threadIds.length)
       throw new Error('至少需要一条来源话题')
     const batch = await issueRefs.prepare(projectId, refs)
@@ -82,7 +83,7 @@ export const ticketIssues = defineService({
         await validate(models, projectId, batch)
         await registerMissingThreads(threadIds, input.inferred ?? 'off', models.thread)
         const ids = [...threadIds, ...batch.issues.map(issue => issue.thread.id)]
-        const ticket = await models.ticket.createWithThreads(projectId, title, ids, description, input.mainAgentId ?? sourceThread?.mainAgentId ?? null)
+        const ticket = await models.ticket.createWithThreads(projectId, title, ids, description, input.mainAgentId ?? sourceThread?.mainAgentId ?? null, repositoryIds)
         await models.authorization.append({
           id: randomUUID(),
           ticketId: ticket.id,

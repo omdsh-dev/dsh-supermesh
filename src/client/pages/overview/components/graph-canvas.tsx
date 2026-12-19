@@ -156,8 +156,7 @@ export function GraphCanvas({
               <title>{group.label}</title>
               <rect x={group.x} y={group.y} width={group.width} height={group.height} rx={18} fill="var(--dsw-alias-state-business-primary)" fillOpacity={0.025} stroke="var(--dsw-alias-state-business-primary)" strokeOpacity={0.5} strokeDasharray="6 5" />
               <text x={group.x + 12} y={group.y - 10} fill="var(--dsw-alias-state-business-primary)" fontSize={13}>
-                {t('graphSupervisor')}
-                {boxes.length > 1 ? ` · ${group.label}` : ''}
+                {group.label}
               </text>
             </g>
           ))}
@@ -245,7 +244,7 @@ export function GraphCanvas({
               {t(selected.label)}
               {selected.subtitle ? ` · ${selected.subtitle}` : ''}
             </span>
-            <span className="text-(--dsw-alias-label-tertiary)">{t(selected.status === 'not_created' ? 'graphNotCreated' : selected.status === 'queued' ? 'graphQueued' : selected.status === 'running' ? 'graphRunning' : selected.status === 'background' ? 'graphBackground' : selected.status === 'done' ? 'graphDone' : selected.status === 'cancelled' ? 'graphCancelled' : selected.status === 'idle' ? 'ticketStatusIdle' : selected.status === 'review' ? 'overviewStatusReview' : selected.status === 'completed' ? 'graphDone' : selected.status === 'paused' ? 'ticketStatusPaused' : selected.status === 'error' ? 'overviewStatusIntervention' : selected.status === 'needs_human' ? 'ticketStageNeedsHuman' : selected.status === 'ended' ? 'ticketStageEnded' : 'graphIdle')}</span>
+            <span className="text-(--dsw-alias-label-tertiary)">{t(selected.status === 'not_created' ? 'graphNotCreated' : selected.status === 'queued' ? 'graphQueued' : selected.status === 'running' ? 'graphRunning' : selected.status === 'background' ? 'graphBackground' : selected.status === 'ready' ? 'ticketStatusReady' : selected.status === 'done' ? 'graphDone' : selected.status === 'cancelled' ? 'graphCancelled' : selected.status === 'paused' ? 'ticketStatusPaused' : selected.status === 'error' ? 'overviewStatusIntervention' : selected.status === 'needs_human' ? 'ticketStageNeedsHuman' : selected.status === 'ended' ? 'ticketStageEnded' : 'graphIdle')}</span>
             <div className="ml-auto flex items-center gap-2">
               {selected.sessionId && <Button size="sm" variant="outline" onClick={() => ctx.uiWorkspace.openSession(selected.sessionId as SessionId)}>{t('overviewOpenSession')}</Button>}
               {selected.taskId && (

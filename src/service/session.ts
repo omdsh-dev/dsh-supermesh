@@ -11,9 +11,9 @@ import { agentPresetProjectionDefinition } from '@deepseek-ai/dsh-agent-preset-r
 import { checkSessionLog, SessionId } from '@deepseek-ai/dsh-session'
 import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
 import { Session } from '@deepseek-ai/dsh-session-store'
-import { realpathNormalize, WorkspaceId } from '@deepseek-ai/dsh-workspace'
+import { realpathNormalize } from '@deepseek-ai/dsh-workspace'
 import { getServerContext } from 'dsh-h3/utils'
-import { DSH_PLUGIN_HOME, DSH_WORKSPACE_HOME } from '@/config/paths'
+import { DSH_PLUGIN_HOME, DSH_WORKSPACE_HOME, ticketWorkspaceDir } from '@/config/paths'
 import { db } from '@/database'
 import { DEFAULT_MAIN_AGENT_ID } from '@/database/models/main-agent'
 import { singlet } from '@/runtime/singlet'
@@ -34,10 +34,10 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-const presets = ['reception', 'orchestrator', 'manager', 'supervisor'] as const
+const presets = ['reception', 'orchestrator', 'manager'] as const
 const presetIds = new Set<string>(presets)
 type Role = typeof presets[number] | 'worker'
-interface Identity { role: Role, mainAgentId?: string, projectId?: string, supervisorId?: string, ticketId?: string, workerId?: string }
+interface Identity { role: Role, mainAgentId?: string, projectId?: string, ticketId?: string, workerId?: string }
 const workerExcludedPresets = new Set(['cordis'])
 
 const registered = new Set<string>()
@@ -169,16 +169,13 @@ export const session = defineService({
     }
     if (header.origin === 'subagent' || header.parentSession)
       return null
-    const [worker, project, supervisor, boundMain] = await Promise.all([
+    const [worker, project, boundMain] = await Promise.all([
       db.worker.findById(id),
       db.project.findBySession(id),
-      db.supervisor.findBySession(id),
       db.mainAgent.findBySession(id),
     ])
-    if ([worker, project, supervisor, boundMain].filter(Boolean).length > 1)
+    if ([worker, project, boundMain].filter(Boolean).length > 1)
       throw new Error('session_binding_conflict')
-    // 重启后会话日志还在、Agent 尚未 resume：这仍是同一个 Worker 会话，不能当成不存在。
-    // Worker 可自由继承任意非编排预设，身份以数据库记录为准，不再绑定固定预设名。
     if (worker) {
       const ticket = await db.ticket.findById(worker.ticketId)
       return ticket ? { role: 'worker', projectId: ticket.projectId, ticketId: ticket.id, workerId: worker.id } : null
@@ -187,8 +184,6 @@ export const session = defineService({
       return null
     if (project)
       return preset === 'manager' ? { role: preset, projectId: project.id } : null
-    if (supervisor)
-      return preset === 'supervisor' && supervisor.status === 'active' ? { role: preset, supervisorId: supervisor.id } : null
     if (boundMain) {
       if (boundMain.role === 'reception')
         return preset === 'reception' ? { role: 'reception', mainAgentId: boundMain.agent.id } : null
@@ -244,24 +239,14 @@ export const session = defineService({
     const identity = await session.resolve(id)
     return identity?.role === 'reception' && (identity.mainAgentId ?? DEFAULT_MAIN_AGENT_ID) === targetId ? id : null
   },
-  async workerWorkspace(project: { workspaceId: string, directory: string }) {
-    const registry = getServerContext<Context>(server).workspaceRegistry
-    const workspace = registry.get(WorkspaceId(project.workspaceId))
-    if (!workspace || await workspace.status() !== 'ok')
-      throw new Error('project_workspace_missing')
-    if (workspace.path !== await realpathNormalize(project.directory))
-      throw new Error('project_workspace_mismatch')
-    return workspace
-  },
   create: singlet(
-    (role, options) => `session:create:${role}:${role === 'worker' ? options.sessionId : role === 'manager' ? options.projectId : role === 'supervisor' ? options.supervisorId : (options.mainAgentId ?? DEFAULT_MAIN_AGENT_ID)}`,
-    async (role: Role, options: { sessionId?: string, mainAgentId?: string, projectId?: string, supervisorId?: string, ticketId?: string, directory?: string, title?: string, prompt?: string }): Promise<string> => {
+    (role, options) => `session:create:${role}:${role === 'worker' ? options.sessionId : role === 'manager' ? options.projectId : (options.mainAgentId ?? DEFAULT_MAIN_AGENT_ID)}`,
+    async (role: Role, options: { sessionId?: string, mainAgentId?: string, projectId?: string, ticketId?: string, directory?: string, title?: string, prompt?: string }): Promise<string> => {
       if (stopped)
         throw new Error('runtime_stopping')
 
       const ctx = getServerContext<Context>(server)
       const project = options.projectId ? await db.project.findById(options.projectId) : undefined
-      const supervisor = options.supervisorId ? await db.supervisor.findById(options.supervisorId) : undefined
       const targetMainAgentId = (options.mainAgentId ?? '').trim() || DEFAULT_MAIN_AGENT_ID
       const mainAgentRow = (role === 'orchestrator' || role === 'reception')
         ? (targetMainAgentId === DEFAULT_MAIN_AGENT_ID ? await mainAgent.ensureDefault() : await db.mainAgent.findById(targetMainAgentId))
@@ -270,8 +255,6 @@ export const session = defineService({
         throw new Error('main_agent_not_found')
       if (role === 'manager' && !project)
         throw new Error('project_not_found')
-      if (role === 'supervisor' && (!supervisor || supervisor.status !== 'active'))
-        throw new Error('supervisor_not_active')
       if (role === 'orchestrator') {
         const existing = await session.findOrchestrator(mainAgentRow!.id)
         if (existing) {
@@ -297,37 +280,34 @@ export const session = defineService({
         if (identity)
           throw new Error('session_binding_conflict')
       }
-      if (role === 'supervisor' && supervisor?.sessionId) {
-        const identity = await session.resolve(supervisor.sessionId)
-        if (identity?.role === 'supervisor' && identity.supervisorId === supervisor.id) {
-          await bindWorkspace(supervisor.sessionId)
-          return supervisor.sessionId
-        }
-        if (identity)
-          throw new Error('session_binding_conflict')
-      }
       const requestedId = options.sessionId ?? randomUUID()
-      let workspaceId: WorkspaceId
-      if (role === 'worker') {
-        const worker = await db.worker.findById(requestedId)
-        if (!worker || worker.ticketId !== options.ticketId || worker.status === 'ended' || !project || (await db.ticket.findById(worker.ticketId))?.projectId !== project.id)
-          throw new Error('worker_binding_required')
-        workspaceId = (await session.workerWorkspace(project)).id
-      }
-      else {
-        workspaceId = (await session.workspace()).id
-      }
       const rawWorkerPreset = role === 'worker' ? (await setting.load()).workerPreset : undefined
       const workerPreset = rawWorkerPreset && session.isWorkerPresetAllowed(rawWorkerPreset) ? rawWorkerPreset : undefined
       if (options.sessionId && ctx.workspaceRegistry.archivedSessionIds.includes(SessionId(requestedId)))
         throw new Error('session_identity_conflict')
-      const created = await ctx.sessionController.create({
-        sessionId: SessionId(requestedId),
-        workspaceId,
-        ...(role === 'worker'
-          ? (workerPreset ? { agentPreset: workerPreset } : {})
-          : { agentPreset: role }),
-      })
+
+      let created: { sessionId: SessionId }
+      if (role === 'worker') {
+        const worker = await db.worker.findById(requestedId)
+        const ticket = worker ? await db.ticket.findById(worker.ticketId) : undefined
+        if (!worker || !ticket || worker.ticketId !== options.ticketId || worker.status === 'ended' || !project || ticket.projectId !== project.id)
+          throw new Error('worker_binding_required')
+        const workerCwd = options.directory?.trim() || ticket.workspaceDir?.trim() || worker.workspaceDir?.trim() || ticketWorkspaceDir(ticket.id)
+        await mkdir(workerCwd, { recursive: true })
+        created = await ctx.sessionController.create({
+          sessionId: SessionId(requestedId),
+          cwd: workerCwd,
+          ...(workerPreset ? { agentPreset: workerPreset } : {}),
+        })
+      }
+      else {
+        const workspaceId = (await session.workspace()).id
+        created = await ctx.sessionController.create({
+          sessionId: SessionId(requestedId),
+          workspaceId,
+          agentPreset: role,
+        })
+      }
       const id = created.sessionId
       if (id !== requestedId) {
         await ctx.workspaceRegistry.archiveSession(id, { stopActivity: true }).catch(() => undefined)
@@ -342,17 +322,13 @@ export const session = defineService({
         await db.mainAgent.setReceptionSession(mainAgentRow.id, id)
       if (project && role === 'manager')
         await db.project.setManager(project.id, id, new Date().toISOString())
-      if (supervisor && role === 'supervisor')
-        await db.supervisor.attachSession(supervisor.id, id)
       const title = role === 'orchestrator'
         ? (mainAgentRow?.isDefault ? '[路由] 主编排' : `[路由] ${mainAgentRow!.name}`)
         : role === 'reception'
           ? (mainAgentRow?.isDefault ? '[前台] 前台接待' : `[前台] ${mainAgentRow!.name}`)
           : role === 'manager'
             ? `[路由] ${project!.name}`
-            : role === 'supervisor'
-              ? `[协调] ${supervisor!.title}`
-              : undefined
+            : options.title
       if (title)
         await ctx.sessionController.rename({ sessionId: id, title })
       if (role === 'orchestrator' || role === 'reception')

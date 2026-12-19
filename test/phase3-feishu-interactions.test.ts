@@ -14,7 +14,6 @@ import {
 import {
   buildFeishuAskCard,
   buildFeishuCardCallbackResponse,
-  buildFeishuProgressCard,
   buildFeishuRichReplyCard,
   expandFeishuMergeForward,
   FeishuNameCache,
@@ -79,19 +78,6 @@ describe('phase 3: Feishu interactive cards, reactions, mentions, names & file a
       tag: 'collapsible_panel',
       expanded: false,
     })
-  })
-
-  it('builds progress card with PR link button', () => {
-    const card = buildFeishuProgressCard({
-      title: '修复支付超时',
-      stage: '已提 PR 待审核',
-      detail: '已通过全部单元测试。',
-      ticketId: 'T-42',
-      prUrl: 'https://github.com/org/repo/pull/99',
-      template: 'green',
-    })
-    expect(card.header?.template).toBe('green')
-    expect(card.elements?.some(el => el.tag === 'action')).toBe(true)
   })
 
   it('parses answer card callback and builds answered card response', () => {

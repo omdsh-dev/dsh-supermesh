@@ -58,7 +58,7 @@ export interface TriggerReleaseResult {
   requeued: string[]
 }
 
-const CLOSED: readonly TicketStatus[] = ['done', 'completed', 'cancelled']
+const CLOSED: readonly TicketStatus[] = ['done', 'cancelled']
 const RELATIONS: readonly TicketThreadRelation[] = ['source', 'followed', 'context']
 const ROLES: readonly TriggerFanoutRole[] = ['follow', 'revive', 'attach']
 

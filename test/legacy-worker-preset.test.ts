@@ -7,8 +7,10 @@ describe('旧 Worker 会话的兼容预设', () => {
     expect(legacyWorkerPreset.id).toBe('worker')
   })
 
-  it('角色预设照常注册，兼容预设只隐藏不删除', () => {
-    expect(presets.map(preset => preset.id)).toEqual(expect.arrayContaining(['orchestrator', 'manager', 'supervisor', 'worker']))
+  it('角色预设照常注册且不再包含已移除的 supervisor，兼容预设只隐藏不删除', () => {
+    const ids = presets.map(preset => preset.id)
+    expect(ids).toEqual(expect.arrayContaining(['reception', 'orchestrator', 'manager', 'worker']))
+    expect(ids).not.toContain('supervisor')
   })
 
   it('沿用旧 Worker 的插件组合，恢复后仍有 shell、文件、PTC 与压缩能力', () => {
@@ -32,7 +34,7 @@ describe('旧 Worker 会话的兼容预设', () => {
     ])
   })
 
-  it.each(['manager', 'supervisor', 'worker'])('%s 引用宿主提供的 PTC 工具注册表', (id) => {
+  it.each(['manager', 'worker'])('%s 引用宿主提供的 PTC 工具注册表', (id) => {
     const preset = presets.find(item => item.id === id)
     expect(preset?.plugins).toContainEqual(expect.objectContaining({ id: 'tool-registry-ptc', name: '@deepseek-ai/dsh-tool-registry-ptc' }))
   })

@@ -120,6 +120,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     addTypingReaction: lifecycle.addTypingReaction,
     sendSystemReply: outbound.sendSystemReply,
     sendRejectionReply: outbound.sendRejectionReply,
+    updateCardMessage: outbound.updateCardMessage,
     observerRunner,
   })
 
@@ -138,6 +139,8 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     triggerManualObserver: observerRunner.triggerManualObserver,
     handleInbound: inboundRef.handleInbound,
     handleInteraction: inboundRef.handleInteraction,
+    updateMessage: outbound.updateMessage,
+    updateResultCard: outbound.updateResultCard,
     syncApprovalDecision: outbound.syncApprovalDecision,
     publish: outbound.publish,
     flush: outbound.flush,

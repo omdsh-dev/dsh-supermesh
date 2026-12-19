@@ -5,7 +5,7 @@ import type {
   ChatTriggerMeta,
   StoredAskMessageRef,
 } from '@/channel/chat/state'
-import type { ChatInboundMessage, ChatOutboundRequest, ChatOutboundResult } from '@/channel/chat/types'
+import type { ChatInboundMessage, ChatOutboundRequest, ChatOutboundResult, ChatRepoAddPrompt, ChatResultCardData } from '@/channel/chat/types'
 import type { ChatApprovalAdminNotice, ChatApprovalSummary, ChatScope } from '@/types/chat'
 import { questionReplyHint } from '@/channel/_shared/answers'
 import { ChannelError } from '@/channel/_shared/error'
@@ -18,6 +18,13 @@ import {
 } from '@/channel/chat/approval'
 import { recordChatArchiveMessage, recordChatRoomMeta } from '@/channel/chat/archive'
 import { checkUserAccess, extractChatScopeAndId } from '@/channel/chat/config'
+import { chatPlatformOf } from '@/channel/chat/registry'
+import {
+  buildResultCardData,
+  formatPlainRepoAddPrompt,
+  formatPlainResultCard,
+  parseRepoActionPayload,
+} from '@/channel/chat/result-card'
 import {
   ASK_MSG_PREFIX,
   FIFO_LIMIT,
@@ -135,16 +142,20 @@ export function createChatOutbound(
       if (!current || current.status !== 'pending' || current.type !== row.type || current.kind !== row.kind)
         return { ok: false, reason: 'delivery_superseded' }
       const targetType = current.targetType === 'bot' ? 'bot' : 'group'
+      const resultCard = current.replyPurpose === 'result' && current.ticketId
+        ? await buildResultCardData(current.ticketId)
+        : null
       const request: ChatOutboundRequest = {
         inboxId: current.id,
-        kind: 'notice',
+        kind: resultCard ? 'result' : 'notice',
         scope: targetType === 'bot' ? 'direct' : 'group',
-        chatId: targetType === 'bot' ? `dm:${current.targetId}` : String(current.targetId),
-        threadId: '',
+        chatId: String(current.targetId),
+        threadId: current.threadId ?? '',
         refId: '',
         triggerId: '',
-        text: current.message,
+        text: resultCard ? formatPlainResultCard(resultCard, { channelPlatform: chatPlatformOf(ctx.driver.id) ?? undefined }) : current.message,
         rawMessage: current.message,
+        ...(resultCard ? { resultCard } : {}),
         target: { type: targetType, id: String(current.targetId) },
       }
       await db.inbox.markSending(current.id)
@@ -153,6 +164,8 @@ export function createChatOutbound(
       const sent = handle?.send
         ? await handle.send(request, signal)
         : await ctx.driver.send(request, credentials, signal)
+      if (sent.remoteId && current.replyPurpose === 'result')
+        await db.inbox.setExternalMessageId(current.id, sent.remoteId)
       await courier.record(ctx.driver.id, receiptKey, `receipt:${current.id}`, { remoteId: sent.remoteId, url: sent.url, at: now() } satisfies ChatDeliveryReceipt)
       await db.inbox.resetDelivery(current.id, now())
       await db.inbox.markDone(current.id, now())
@@ -202,7 +215,7 @@ export function createChatOutbound(
         return { ok: true }
       if (row.status === 'cancelled')
         return { ok: false, reason: 'delivery_superseded' }
-      if (row.type === 'user' && row.kind === 'notice' && row.replyPurpose === 'notice' && !row.triggerId
+      if (row.type === 'user' && row.kind === 'notice' && (row.replyPurpose === 'notice' || row.replyPurpose === 'result') && !row.triggerId
         && row.channelId === ctx.driver.id && (row.targetType === 'bot' || row.targetType === 'group') && row.targetId) {
         return deliverTargetNotice(row, signal)
       }
@@ -225,7 +238,7 @@ export function createChatOutbound(
 
         if (row.ticketId) {
           const ticket = await db.ticket.findById(row.ticketId)
-          if (row.kind === 'ask' && ticket && ['done', 'completed', 'cancelled'].includes(ticket.status))
+          if (row.kind === 'ask' && ticket && ['done', 'cancelled'].includes(ticket.status))
             throw new ChannelError('delivery_superseded')
           if (!ticket)
             throw new ChannelError('scope_denied')
@@ -290,10 +303,27 @@ export function createChatOutbound(
           ).isAdmin,
         )
 
+        const isResultCard = current.replyPurpose === 'result' && Boolean(current.ticketId)
+        const resultCard = isResultCard ? await buildResultCardData(current.ticketId!) : null
+        const repoAddPayload = current.kind === 'ask' && current.actionKind === 'repo_add'
+          ? parseRepoActionPayload(current.actionPayload)
+          : null
+        const repoAction: ChatRepoAddPrompt | undefined = repoAddPayload
+          ? { askId: current.id, question: current.message, payload: repoAddPayload }
+          : undefined
+
         let outboundKind: ChatOutboundRequest['kind'] = 'notice'
         let text = current.message
         const reply = resolveReplyHint(scope)
-        if (approval) {
+        if (resultCard) {
+          outboundKind = 'result'
+          text = formatPlainResultCard(resultCard, { channelPlatform: chatPlatformOf(ctx.driver.id) ?? undefined })
+        }
+        else if (repoAction) {
+          outboundKind = 'repo_add'
+          text = formatPlainRepoAddPrompt(repoAction, reply)
+        }
+        else if (approval) {
           const requesterLine = approval.requesterName ? `发起人：${approval.requesterName}${scope === 'direct' ? '（私聊）' : ''}\n` : ''
           const titleLine = approval.title ? `【建单确认】${approval.title}` : '【建单确认】检测到可跟进事项'
           const bodyLine = approval.summary || current.message
@@ -332,6 +362,8 @@ export function createChatOutbound(
           ...(replyToMessageId ? { replyToMessageId } : {}),
           ...(rootId ? { rootId } : {}),
           ...(approval && !isMemberDirectApproval ? { approval } : {}),
+          ...(resultCard ? { resultCard } : {}),
+          ...(repoAction ? { repoAction } : {}),
           ...(ctx.driver.facets.mention?.supportsOutboundMention && replyMeta?.mentionUserIds?.length ? { mentionUserIds: replyMeta.mentionUserIds } : {}),
           ...(replyMeta?.cardMode ? { cardMode: replyMeta.cardMode } : {}),
         }
@@ -343,6 +375,9 @@ export function createChatOutbound(
         const sent = handle?.send
           ? await handle.send(request, signal)
           : await ctx.driver.send(request, credentials, signal)
+
+        if (sent.remoteId && (isResultCard || repoAction))
+          await db.inbox.setExternalMessageId(current.id, sent.remoteId)
 
         void clearTypingReaction(replyToMessageId)
 
@@ -411,7 +446,7 @@ export function createChatOutbound(
           senderName: botName,
           isBot: true,
           scope,
-          kind: outboundKind,
+          kind: outboundKind === 'result' ? 'notice' : outboundKind === 'repo_add' ? 'ask' : outboundKind,
           triggerId: trigger.id,
           text: current.message,
           createdAt: sentAt,
@@ -607,9 +642,41 @@ export function createChatOutbound(
     return results
   }
 
+  async function updateCardMessage(messageId: string, card: unknown, signal?: AbortSignal): Promise<void> {
+    if (!messageId.trim())
+      return
+    const handle = ctx.getActiveHandle()
+    if (handle?.updateMessage) {
+      await handle.updateMessage(messageId, card, signal)
+      return
+    }
+    const interactive = ctx.driver.facets.interactive
+    if (!interactive?.updatable || !interactive.updateMessage)
+      return
+    const credentials = await ctx.deps.loadCredentials().catch(() => null)
+    if (!credentials)
+      return
+    await interactive.updateMessage(messageId, card, credentials, signal)
+  }
+
+  async function updateMessage(messageId: string, card: unknown): Promise<void> {
+    await updateCardMessage(messageId, card)
+  }
+
+  async function updateResultCard(messageId: string, data: ChatResultCardData, options?: { note?: string }): Promise<void> {
+    const buildResult = ctx.driver.facets.interactive?.buildResultCard
+    if (!buildResult)
+      return
+    const card = buildResult(data, options)
+    await updateCardMessage(messageId, card)
+  }
+
   return {
     sendSystemReply,
     sendRejectionReply,
+    updateCardMessage,
+    updateMessage,
+    updateResultCard,
     publish,
     syncApprovalDecision,
     flush,

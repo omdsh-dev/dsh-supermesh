@@ -1,6 +1,6 @@
 import type { ResponseFormat } from '@/ai/_shared/tools/output'
 import { defineTool } from '@/ai/_shared/tools/define'
-import { responseFormat, toon, wantsDetailed } from '@/ai/_shared/tools/output'
+import { line, responseFormat, toon, wantsDetailed } from '@/ai/_shared/tools/output'
 import { shortenValue, shortJson } from '@/ai/_shared/tools/rows'
 import { db } from '@/database'
 import { isOpenAsk } from '@/database/inbox-roles'
@@ -11,26 +11,88 @@ import { triggerRouting } from '@/service/trigger-routing'
 import { worker as workerService } from '@/service/worker'
 import { PROJECT_CHECKOUT } from '@/utils/branch'
 
+function normalizeWorkerBranch(ticketId: string, rawBranch?: string): string {
+  const trimmed = rawBranch?.trim()
+  if (!trimmed)
+    return `supermesh/${ticketId}`
+  if (trimmed.startsWith('supermesh/') || trimmed.startsWith('dsh/'))
+    return trimmed
+  return `supermesh/${trimmed}`
+}
+
+async function resolveWorkerRepositories(
+  projectId: string,
+  ticketId: string,
+  requested?: readonly string[],
+): Promise<string[]> {
+  const projectRepos = await db.repository.listByProject(projectId)
+  if (requested?.length) {
+    const byId = new Map(projectRepos.map(repo => [repo.id, repo]))
+    const bySlug = new Map(projectRepos.map(repo => [repo.slug, repo]))
+    const selected: typeof projectRepos = []
+    const seen = new Set<string>()
+    for (const raw of requested) {
+      const key = raw.trim()
+      if (!key)
+        continue
+      const repo = byId.get(key) ?? bySlug.get(key)
+      if (!repo)
+        throw new Error(`仓库 "${key}" 不属于当前项目或不存在`)
+      if (!repo.enabled)
+        throw new Error(`仓库 "${repo.slug}" 已停用，不能挂载给 Worker`)
+      if (!seen.has(repo.id)) {
+        seen.add(repo.id)
+        selected.push(repo)
+      }
+    }
+    if (!selected.length)
+      throw new Error('repositoryIds 不能为空列表')
+    const existing = await db.ticketRepository.listByTicket(ticketId)
+    for (const row of existing) {
+      if (!seen.has(row.repositoryId) && !row.worktreePath && !row.prUrl && row.status === 'pending')
+        await db.ticketRepository.detach(ticketId, row.repositoryId)
+    }
+    await db.ticketRepository.attachMany(ticketId, selected.map(repo => repo.id))
+    return selected.map(repo => repo.slug)
+  }
+
+  const existing = await db.ticketRepository.listWithRepositoryByTicket(ticketId)
+  if (existing.length)
+    return existing.map(repo => repo.repositorySlug)
+
+  const enabled = projectRepos.filter(repo => repo.enabled === 1)
+  if (enabled.length) {
+    await db.ticketRepository.attachMany(ticketId, enabled.map(repo => repo.id))
+    return enabled.map(repo => repo.slug)
+  }
+  return []
+}
+
 export const create_worker = defineTool({
   name: 'create_worker',
-  description: '给本项目的一张票开 Worker；人工触发或人工跟进的任务优先派工，其余并发满了就留在 queued。',
+  description: '给本项目的一张票拉起单 Worker 进入共享工单工作区 <ticketId>/<repoSlug> 协同执行；支持指定本工单参与的 repositoryIds[]（默认复用工单已选仓库或本项目全部已启用仓库）。并发槽位满时自动排队。',
   parameters: {
     ticketId: {
       type: 'string',
       required: true,
       description: '要开跑的票，必须是本项目的。',
     },
+    repositoryIds: {
+      type: 'array',
+      items: { type: 'string' },
+      description: '可选本工单参与的仓库 ID 或 slug 列表（须属于本项目且已启用）。省略时优先复用工单已选仓库，否则默认挂载本项目全部已启用仓库。',
+    },
     worktree: {
       type: 'boolean',
-      description: '默认 true，使用独立工作树。发布版本或用户明确要求直接推送当前分支时可传 false，直接使用项目目录，不建树、不切分支。',
+      description: '默认 true，在共享工单目录 <ticketId>/<repoSlug> 下为参与仓库创建独立 worktree。仅在发布版本或用户明确要求直推当前分支时传 false。',
     },
     branch: {
       type: 'string',
-      description: '使用独立工作树时必填，传英文短语，自动加 dsh/ 前缀。worktree 为 false 时不传。',
+      description: '可选独立工作树分支名（省略时默认 supermesh/<ticketId>；传英文短语时自动加 supermesh/ 前缀）。worktree 为 false 时不传。',
     },
   },
   output: {
-    schema: { type: 'string', description: '单行回执：Worker 短 id、票号、状态与分支。' },
+    schema: { type: 'string', description: '单行回执：Worker 短 id、票号、状态、分支与参与仓库。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -38,33 +100,36 @@ export const create_worker = defineTool({
     if (identity?.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
     const isolated = args.worktree ?? true
-    const branch = args.branch?.trim()
-    if (isolated && !branch)
-      throw new Error('使用独立工作树时必须指定 branch')
     if (!isolated && args.branch !== undefined)
-      throw new Error('worktree 为 false 时使用项目当前分支，不要指定 branch')
+      throw new Error('worktree 为 false 时使用原仓库当前分支，不要指定 branch')
     const refs = await references.load(identity)
-    const current = await db.ticket.findById(args.ticketId)
-    if (current && current.projectId === identity.projectId && !['done', 'completed', 'cancelled'].includes(current.status)) {
-      const decision = await authorization.recheck(current.id)
-      if (!decision.allowed)
-        throw new Error(authorizationDenialMessage(current.id, decision.reason))
-    }
-    const priority = await workerService.queuePriority(args.ticketId)
-    const worker = await db.worker.queue(args.ticketId, identity.projectId, isolated ? `dsh/${branch}` : PROJECT_CHECKOUT, false, priority)
+    const current = await db.ticket.requireOpen(args.ticketId, identity.projectId)
+    const decision = await authorization.recheck(current.id)
+    if (!decision.allowed)
+      throw new Error(authorizationDenialMessage(current.id, decision.reason))
+
+    const repoSlugs = await resolveWorkerRepositories(identity.projectId, current.id, args.repositoryIds)
+    const priority = await workerService.queuePriority(current.id)
+    const targetBranch = isolated ? normalizeWorkerBranch(current.id, args.branch) : PROJECT_CHECKOUT
+    const worker = await db.worker.queue(current.id, identity.projectId, targetBranch, false, priority)
     if (worker.status === 'running' && session.isArchived(worker.id))
       await db.worker.requeue(worker.id)
-    await triggerRouting.claimPendingForTicket(args.ticketId)
+    await triggerRouting.claimPendingForTicket(current.id)
     await workerService.reconcile()
-    // 轮换会换掉 worker 记录：按 createdAt+id 确定性地取最新一条，同毫秒也不会漂。
-    const latest = (await db.worker.listByTicket(args.ticketId))
+    const latest = (await db.worker.listByTicket(current.id))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
       .at(-1)
     const result = latest ?? await db.worker.findById(worker.id)
     if (!result)
       throw new Error('Worker 不存在')
     const resultBranch = result.branch === PROJECT_CHECKOUT ? null : result.branch
-    return `created worker=${refs.short('s', result.id)} · ${result.ticketId} · status=${result.status} · branch=${resultBranch ?? 'null'}`
+    return line(
+      `created worker=${refs.short('s', result.id)}`,
+      result.ticketId,
+      `status=${result.status}`,
+      `branch=${resultBranch ?? 'null'}`,
+      repoSlugs.length ? `repos=[${repoSlugs.join(',')}]` : undefined,
+    )
   },
 })
 
@@ -104,8 +169,6 @@ export const send = defineTool({
     const ticket = await db.ticket.findById(worker.ticketId)
     if (!ticket || ticket.projectId !== identity.projectId)
       throw new Error('Worker 不属于当前项目')
-    // reply 只落答案：投递交给 inbox.deliverAnswers —— Worker 等答案时这一轮已经结束，
-    // 在这里判「已结束」就等于把答案丢掉。会话已归档时由投递侧改投项目编排。
     if (args.mode === 'reply') {
       const asks = (await db.inbox.listByTicket(ticket.id)).filter(row => row.workerId === worker.id && isOpenAsk(row))
       if (asks.length !== 1 || !db.inbox.owns(asks[0]!, { type: 'manager', projectId: identity.projectId }))
@@ -121,8 +184,6 @@ export const send = defineTool({
     const decision = await authorization.recheck(ticket.id)
     if (!decision.allowed)
       throw new Error(authorizationDenialMessage(ticket.id, decision.reason))
-    // ended 只是「这一轮跑完了」，会话还在就还能续：记录回到 running，续发的一轮才有人收尾。
-    // 只有会话已归档（resolve 不到）才是真的发不出去。
     if (!(await session.resolve(worker.id)))
       throw new Error('Worker 会话已归档或日志缺失，不能直接发送')
     if (worker.status === 'ended') {
@@ -133,8 +194,6 @@ export const send = defineTool({
     await session.activate(worker.id)
     await db.worker.resume(worker.id, new Date().toISOString())
     await session.send(worker.id, refs.text(args.text), args.mode === 'interrupt' ? 'interrupt' : 'wake')
-    // send 与回合结束并发时，finish 可能刚好把记录写成 ended：再拉一次，
-    // 别让续发的消息没有收尾方。
     await db.worker.resume(worker.id, new Date().toISOString())
     await triggerRouting.claimPendingForTicket(ticket.id)
     return `queued worker=${refs.short('s', worker.id)} · mode=${args.mode}`
@@ -143,7 +202,7 @@ export const send = defineTool({
 
 export const view = defineTool({
   name: 'view',
-  description: '读 Worker 会话正文，分片返回。这不是 report —— report 是结构化状态通道。',
+  description: '读 Worker 会话正文，分片返回。这不是 report —— report 是阶段收口通道。',
   parameters: {
     workerId: {
       type: 'string',
@@ -227,10 +286,9 @@ export const list_worker = defineTool({
       throw new Error('仅项目编排可调用')
     const rows = []
     for (const ticket of await db.ticket.listByProject(identity.projectId)) {
-      if (['done', 'completed', 'cancelled'].includes(ticket.status))
+      if (['done', 'cancelled'].includes(ticket.status))
         continue
       for (const worker of await db.worker.listByTicket(ticket.id)) {
-        // ended 只表示这一轮跑完了：会话还在就仍能 send 续上，不能从列表里消失。
         if (!(await session.resolve(worker.id)))
           continue
         const agent = await session.lookup(worker.id)

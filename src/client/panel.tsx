@@ -5,7 +5,7 @@ import type { Page, TabKind } from '@/client/store'
 import { Button, IconChevronDownOutlineRegular, Menu, SegmentedTabs, Switch as SwitchControl } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useAsyncFn } from '@reause/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Case, Switch } from 'react-if-lite'
 import { getApiSupermeshMainAgent, getApiSupermeshProject, getApiSupermeshSetting, patchApiSupermeshSetting, putApiSupermeshProjectIdSession, putApiSupermeshSessionOrchestrator } from '@/client/apis'
 import { keys } from '@/client/config/query-keys'
@@ -16,6 +16,8 @@ import { ChannelDetail } from '@/client/pages/channel/detail/page'
 import { Channel } from '@/client/pages/channel/page'
 import { Chat } from '@/client/pages/chat/page'
 import { Overview } from '@/client/pages/overview/page'
+import { Project } from '@/client/pages/project/page'
+import { ResultPage } from '@/client/pages/result/page'
 import { Setting } from '@/client/pages/setting/page'
 import { TicketDetail } from '@/client/pages/ticket/detail/page'
 import { Ticket } from '@/client/pages/ticket/page'
@@ -25,14 +27,21 @@ import { Trigger } from '@/client/pages/trigger/page'
 const TABS = [
   { kind: 'overview', label: 'tabOverview' },
   { kind: 'ticket', label: 'tabTickets' },
-  { kind: 'trigger', label: 'tabTriggers' },
-  { kind: 'chat', label: 'tabChats' },
+  { kind: 'project', label: 'tabProjects' },
   { kind: 'channel', label: 'tabChannels' },
   { kind: 'setting', label: 'tabSettings' },
 ] as const
 
 function tabOf(page: Page): TabKind {
-  return page.split('/')[0] as TabKind
+  if (page === 'ticket' || page === 'ticket/detail' || page === 'result/detail')
+    return 'ticket'
+  if (page === 'project')
+    return 'project'
+  if (page === 'channel' || page === 'channel/detail' || page === 'chat')
+    return 'channel'
+  if (page === 'setting')
+    return 'setting'
+  return 'overview'
 }
 
 export function Panel(): ReactNode {
@@ -88,10 +97,25 @@ export function Panel(): ReactNode {
   const page = useStore(state => state.navigation.page)
   const overviewView = useStore(state => state.overview.view)
   const graphFullscreen = useStore(state => state.graph.fullscreen) && page === 'overview' && overviewView === 'hierarchy'
-  const { go: navigate } = useActions()
+  const { go: navigate, syncHash } = useActions()
+
+  // keep:effect Synchronize browser URL hash deep links (such as #/result/:id) into panel navigation state.
+  useEffect(() => {
+    if (typeof window === 'undefined')
+      return
+    const applyHash = (): void => {
+      if (window.location.hash)
+        syncHash(window.location.hash)
+    }
+    applyHash()
+    window.addEventListener('hashchange', applyHash)
+    return () => window.removeEventListener('hashchange', applyHash)
+  }, [syncHash])
+
   const tabsId = useId().replaceAll(':', '')
   const items = TABS.map(tab => ({ value: tab.kind, label: t(tab.label), id: `${tabsId}-${tab.kind}`, panelId: `${tabsId}-${tab.kind}-panel` })) as [SegmentedTab<TabKind>, ...SegmentedTab<TabKind>[]]
   const tab = tabOf(page)
+
   return (
     <div className="relative flex h-full min-h-0 w-full min-w-0 flex-col">
       <section className={`box-border flex h-full min-h-0 w-full min-w-0 max-w-full flex-col items-center px-[clamp(20px,4vw,48px)] text-[13px] leading-5 text-(--dsw-alias-label-primary) [&_*]:box-border ${graphFullscreen ? 'overflow-hidden' : 'overflow-y-auto'}`} style={{ fontFamily: 'var(--dsw-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif)' }}>
@@ -179,6 +203,8 @@ export function Panel(): ReactNode {
             <Case cond="overview"><Overview /></Case>
             <Case cond="ticket"><Ticket /></Case>
             <Case cond="ticket/detail"><TicketDetail key={selectedTicketId ?? 'none'} /></Case>
+            <Case cond="result/detail"><ResultPage key={selectedTicketId ?? 'none'} /></Case>
+            <Case cond="project"><Project /></Case>
             <Case cond="trigger"><Trigger /></Case>
             <Case cond="trigger/detail"><TriggerDetail /></Case>
             <Case cond="chat"><Chat /></Case>

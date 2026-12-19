@@ -1,0 +1,28 @@
+enum RepositorySourceKind {
+  local
+  clone
+  init
+}
+
+model Repository {
+  id            String               @id
+  projectId     String
+  name          String
+  slug          String
+  workspaceId   String?              @unique
+  directory     String               @unique
+  remoteUrl     String?
+  defaultBranch String?
+  sourceKind    RepositorySourceKind @default(local)
+  enabled       Boolean              @default(true)
+  createdAt     String
+  updatedAt     String
+
+  project            Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  ticketRepositories TicketRepository[]
+
+  @@unique([projectId, slug])
+  @@index([projectId])
+  @@index([remoteUrl])
+  @@map("repository")
+}

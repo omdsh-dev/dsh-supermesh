@@ -24,9 +24,10 @@ beforeAll(async () => {
   await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
   await db.insertInto('channel_account').values({ id: `github:${bot}`, channelId: 'github', role: 'bot', name: bot, avatar: null, status: 'online', createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
   await db.insertInto('source_admin').values({ id: `github:${admin}`, channelId: 'github', identity: admin.toLowerCase(), name: admin, enabled: 1, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
-  await db.insertInto('project').values({ id: projectId, name: projectId, workspaceId: `workspace-${suffix}`, directory: `/isolated/${suffix}`, remoteUrl: `https://github.com/${repository}`, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+  await db.insertInto('project').values({ id: projectId, name: projectId, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+  await db.repository.createRepository({ id: `repo-${suffix}`, projectId, name: projectId, slug: suffix, workspaceId: `workspace-${suffix}`, directory: `/isolated/${suffix}`, remoteUrl: `https://github.com/${repository}`, defaultBranch: null, sourceKind: 'clone', enabled: 1, createdAt: at, updatedAt: at })
   thread = await db.thread.record({ id: threadId, channelId: 'github', refId: `${repository}:7`, kind: 'pull', title: 'PR 7', url, createdAt: at, updatedAt: at, projectId, triage: 'claimed', triagedAt: at })
-  await db.ticket.create({ id: ticketId, projectId, channelId: 'github', title: '修 PR', description: null, status: 'review', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: url, prState: 'open', ciState: 'passing', paused: 0, prepareError: null })
+  await db.ticket.create({ id: ticketId, projectId, channelId: 'github', title: '修 PR', description: null, status: 'ready', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: url, prState: 'open', ciState: 'passing', paused: 0, prepareError: null })
   await db.ticketThread.link(ticketId, threadId, at)
   const triggerId = `${threadId}:comment:0`
   await db.trigger.ingest({ id: triggerId, channelId: 'github', threadId, kind: 'comment', actorName: admin, human: 1, mentioned: 1, text: '开始处理', url, at, ref: null })
@@ -56,7 +57,7 @@ async function settleRound(): Promise<void> {
     if (worker.status !== 'ended')
       await db.worker.end(worker.id, 'completed', later)
   }
-  await db.ticket.setOpenStatus(ticketId, 'review', later)
+  await db.ticket.setOpenStatus(ticketId, 'ready', later)
 }
 
 describe('订阅话题上的消息按第一次读到算新消息', () => {
@@ -70,7 +71,7 @@ describe('订阅话题上的消息按第一次读到算新消息', () => {
 
     await settleRound()
     await ingest(row)
-    expect(await status()).toBe('review')
+    expect(await status()).toBe('ready')
     expect(await db.worker.listByTicket(ticketId)).toHaveLength(1)
   })
 
@@ -83,19 +84,19 @@ describe('订阅话题上的消息按第一次读到算新消息', () => {
   it('pR 自己的 open 行不算新意见', async () => {
     await settleRound()
     await courier.ingest(ingestor, thread, { ...comment(6585543657, 'PR 描述'), html_url: url }, 'open', at, 'open')
-    expect(await status()).toBe('review')
+    expect(await status()).toBe('ready')
   })
 
   it('已结束的票不会被同一条旧 @ 反复唤醒', async () => {
     const row = comment(7188115420, `@${bot} 再看一下`)
-    await db.ticket.finish(ticketId, 'completed', later, later)
+    await db.ticket.finish(ticketId, 'done', later, later)
     await ingest(row)
     expect(await status()).toBe('queued')
     expect(await db.worker.listByTicket(ticketId)).toMatchObject([{ status: 'queued', priority: 'human' }])
 
-    await db.ticket.finish(ticketId, 'completed', later, later)
+    await db.ticket.finish(ticketId, 'done', later, later)
     await ingest(row)
-    expect(await status()).toBe('completed')
+    expect(await status()).toBe('done')
   })
 
   // #78 的写法是「先发评论、再编辑补 @」：id 不变，但 mentioned 从 0 变 1 是语义变化。
@@ -105,14 +106,14 @@ describe('订阅话题上的消息按第一次读到算新消息', () => {
     await ingest(edited)
     expect(await status()).toBe('queued')
 
-    await db.ticket.finish(ticketId, 'completed', later, later)
+    await db.ticket.finish(ticketId, 'done', later, later)
     await ingest(edited)
-    expect(await status()).toBe('completed')
+    expect(await status()).toBe('done')
   })
 
   it('旧评论编辑补 @ 会把 review 的票重新派工', async () => {
     await settleRound()
-    await db.ticket.save(ticketId, { status: 'review', endedAt: null })
+    await db.ticket.save(ticketId, { status: 'ready', endedAt: null })
     await ingest(comment(7188115419, `@${bot} 还有一处`))
     expect(await status()).toBe('queued')
     expect(await db.worker.listByTicket(ticketId)).toMatchObject([{ status: 'queued' }])

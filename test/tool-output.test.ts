@@ -324,7 +324,7 @@ describe('read_channel 按内容类型输出', () => {
       {
         id: 'T-006',
         title: '修复菜单',
-        status: 'idle',
+        status: 'running',
         paused: 0,
         projectId: refs.short('p', projectId),
         prUrl: 'https://github.com/example/app/pull/1769',
@@ -334,7 +334,7 @@ describe('read_channel 按内容类型输出', () => {
       },
       { resource: `thread/${refs.short('th', threadId)}` },
     ], [{ id: refs.short('i', 'ask-1'), message: '是否允许修改测试？' }], 1)
-    expect(output.split('\n')[0]).toBe(`T-006 · idle · paused=false · project=${refs.short('p', projectId)} · title=修复菜单`)
+    expect(output.split('\n')[0]).toBe(`T-006 · running · paused=false · project=${refs.short('p', projectId)} · title=修复菜单`)
     expect(output).toContain('PR #1769 · prState=open · ciState=failing')
     expect(output).toContain('prepareError: macOS 运行器不足')
     expect(output).toContain(`pending ask ${refs.short('i', 'ask-1')} · 是否允许修改测试？`)
@@ -346,7 +346,7 @@ describe('read_channel 按内容类型输出', () => {
   it('工单详情保留仅上下文关联与跟进归属，任务列表保留未解决跟进', () => {
     const refs = new ShortIds()
     const detail = renderTicketDetail([
-      { id: 'T-006', status: 'idle', projectId: refs.short('p', projectId), prUrl: null, prState: null, ciState: null },
+      { id: 'T-006', status: 'running', projectId: refs.short('p', projectId), prUrl: null, prState: null, ciState: null },
       { relation: 'source', resource: `thread/${refs.short('th', threadId)}` },
       { relation: 'context', resource: `thread/${refs.short('th', 'context-thread')}` },
     ], [], null, [{
@@ -365,7 +365,7 @@ describe('read_channel 按内容类型输出', () => {
       id: 'T-006',
       projectId,
       title: '跨来源任务',
-      status: 'idle',
+      status: 'running',
       followups: [{ triggerId, threadId, relation: 'source', state: 'delivered', read: false, claimed: true, ownerRole: 'manager', ownerTicketId: 'T-006', owners: [{ ticketId: 'T-006', role: 'manager', read: false, claimed: true }], needsAction: true }],
     }])
     expect(list).toContain('followups')
@@ -425,7 +425,7 @@ describe('写操作回执与错误', () => {
       errors: [],
       warning: '标题提到 #193',
     })
-    expect(created.split('\n')[0]).toBe(`created T-006 · project=${refs.short('p', projectId)}`)
+    expect(created.split('\n')[0]).toBe(`dispatched T-006 · project=${refs.short('p', projectId)}`)
     expect(created).toContain('issueRefs=[191,192] · added=[191] · removed=[] · unchanged=[192] · errors=0')
     expect(created).toContain('warning: 标题提到 #193')
     const failed = formatTicketCreated(refs, { issueRefs: [191], errors: [{ issueRef: 191, reason: '仓库不匹配' }] })

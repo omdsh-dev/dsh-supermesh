@@ -16,15 +16,14 @@ import { Inbox } from '@/database/models/inbox'
 import { MainAgent } from '@/database/models/main-agent'
 import { Project } from '@/database/models/project'
 import { Reference } from '@/database/models/reference'
+import { Repository } from '@/database/models/repository'
 import { SourceAdmin } from '@/database/models/source-admin'
 import { SourceState } from '@/database/models/source-state'
-import { Supervisor } from '@/database/models/supervisor'
-import { SupervisorTicket } from '@/database/models/supervisor-ticket'
 import { Thread } from '@/database/models/thread'
 import { Ticket } from '@/database/models/ticket'
 import { TicketAuthorization } from '@/database/models/ticket-authorization'
-import { TicketContextThread } from '@/database/models/ticket-context-thread'
 import { TicketLink } from '@/database/models/ticket-link'
+import { TicketRepository } from '@/database/models/ticket-repository'
 import { TicketThread } from '@/database/models/ticket-thread'
 import { Trigger } from '@/database/models/trigger'
 import { TriggerDisposition } from '@/database/models/trigger-disposition'
@@ -35,8 +34,6 @@ import { MigrationProvider } from '@/database/utils/migration'
 
 const worker = process.env.VITEST_POOL_ID ?? process.env.VITEST_WORKER_ID
 const name = worker ? `data.worker-${worker}.db` : 'data.db'
-// 桌面版宿主的工作目录是应用依赖目录，应用一更新整目录会被替换，库跟着一起没了；
-// 生产库必须放在插件自己的目录。测试留在工作目录，不碰用户数据。
 const file = worker ? name : join(DSH_PLUGIN_HOME, name)
 if (!worker) {
   mkdirSync(DSH_PLUGIN_HOME, { recursive: true })
@@ -60,15 +57,14 @@ export const db = Object.assign(connection, {
   mainAgent: new MainAgent(connection),
   project: new Project(connection),
   reference: new Reference(connection),
+  repository: new Repository(connection),
   sourceState: new SourceState(connection),
   sourceAdmin: new SourceAdmin(connection),
-  supervisor: new Supervisor(connection),
-  supervisorTicket: new SupervisorTicket(connection),
   thread: new Thread(connection),
   ticket: new Ticket(connection),
-  ticketContextThread: new TicketContextThread(connection),
   ticketAuthorization: new TicketAuthorization(connection),
   ticketLink: new TicketLink(connection),
+  ticketRepository: new TicketRepository(connection),
   ticketThread: new TicketThread(connection),
   trigger: new Trigger(connection),
   triggerDisposition: new TriggerDisposition(connection),

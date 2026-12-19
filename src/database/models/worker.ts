@@ -1,11 +1,11 @@
 import type { Kysely, Selectable } from 'kysely'
-import type { DB, ReportState, WorkerEndReason, WorkerPriority } from '@/database/types'
+import type { DB, ReportState, TicketStatus, WorkerEndReason, WorkerPriority } from '@/database/types'
 import { randomUUID } from 'node:crypto'
 import { Model } from 'kysely-model'
-import { Inbox } from '@/database/models/inbox'
 import { Ticket } from '@/database/models/ticket'
 import { PROJECT_CHECKOUT } from '@/utils/branch'
 
+const CLOSED_STATUS: readonly TicketStatus[] = ['done', 'cancelled']
 const missingWorkingDirectory = 'cannot get property "workingDirectory" without inject'
 
 function endedExecutions(db: Kysely<DB>) {
@@ -25,15 +25,10 @@ function endedExecutions(db: Kysely<DB>) {
       .where(inner => inner.or([inner('active.ticketId', '=', inner.ref('ticket.id')), inner('active.worktree', '=', inner.ref('worker.worktree'))])))))
 }
 
-function idleExecutions(db: Kysely<DB>) {
-  return endedExecutions(db)
-    .where('ticket.status', '=', 'idle')
-    .where(eb => eb.or([eb('worker.reportState', 'is', null), eb('worker.reportState', '=', 'progress')]))
-}
-
-// 旧版恢复异常会同时写 idle、failed 和同一时间戳；派工失败则写 queued。
 function failedRestores(db: Kysely<DB>) {
-  return idleExecutions(db)
+  return endedExecutions(db)
+    .where('ticket.status', 'in', ['queued', 'running'])
+    .where(eb => eb.or([eb('worker.reportState', 'is', null), eb('worker.reportState', '=', 'ready')]))
     .where('ticket.prepareError', '=', missingWorkingDirectory)
     .where('worker.endedReason', '=', 'failed')
     .whereRef('worker.endedAt', '=', 'ticket.updatedAt')
@@ -46,11 +41,11 @@ function failedRestores(db: Kysely<DB>) {
 function directExecution(db: Kysely<DB>, id: string) {
   return endedExecutions(db)
     .where('worker.id', '=', id)
-    .where('ticket.status', 'in', ['idle', 'review'])
+    .where('ticket.status', 'in', ['running', 'ready'])
     .where('ticket.prepareError', 'is', null)
     .where(eb => eb.not(eb.exists(eb.selectFrom('ticket_link').innerJoin('ticket as upstream', 'upstream.id', 'ticket_link.relatedId')
       .select('upstream.id').whereRef('ticket_link.ticketId', '=', 'ticket.id').where('ticket_link.kind', '=', 'depends')
-      .where('upstream.status', 'not in', ['done', 'completed', 'cancelled']))))
+      .where('upstream.status', 'not in', [...CLOSED_STATUS]))))
 }
 
 export class Worker extends Model<DB, 'worker'> {
@@ -129,17 +124,11 @@ export class Worker extends Model<DB, 'worker'> {
     return Boolean(running)
   }
 
-  /**
-   * 已结束但会话还在：把记录拉回 running，让续发的一轮有人收尾。
-   * 票还在等答案或 review 意见时同样回到 running；票已终态就不再拉起。
-   */
   async resume(id: string, at: string, direct?: { current: Selectable<DB['worker']>, project: Selectable<DB['project']> }): Promise<boolean> {
     return this.db.transaction().execute(async (trx) => {
       const worker = direct
         ? await directExecution(trx, id)
             .where('project.id', '=', direct.project.id)
-            .where('project.workspaceId', '=', direct.project.workspaceId)
-            .where('project.directory', '=', direct.project.directory)
             .executeTakeFirst()
         : await new Worker(trx).findById(id)
       if (!worker || worker.status !== 'ended')
@@ -158,7 +147,7 @@ export class Worker extends Model<DB, 'worker'> {
         .where('id', '=', id)
         .where('status', '=', 'ended')
         .execute()
-      if (ticket && !['done', 'completed', 'cancelled'].includes(ticket.status))
+      if (ticket && !CLOSED_STATUS.includes(ticket.status))
         await new Ticket(trx).start(ticket.id, at, at)
       return true
     })
@@ -176,6 +165,14 @@ export class Worker extends Model<DB, 'worker'> {
     await this.db
       .updateTable('worker')
       .set({ reportState, report, reportAt })
+      .where('id', '=', id)
+      .execute()
+  }
+
+  async setWorkspaceDir(id: string, workspaceDir: string | null): Promise<void> {
+    await this.db
+      .updateTable('worker')
+      .set({ workspaceDir })
       .where('id', '=', id)
       .execute()
   }
@@ -205,7 +202,6 @@ export class Worker extends Model<DB, 'worker'> {
     return rows.map(row => row.id)
   }
 
-  /** 每张票只有最新一条 worker 记录是当前执行会话；更早的轮次折叠，不再作为 Worker 展示。 */
   async listCurrentSessionIds(): Promise<string[]> {
     const rows = await this.db.selectFrom('worker').select(['id', 'ticketId']).orderBy('createdAt').orderBy('id').execute()
     const current = new Map<string, string>()
@@ -214,7 +210,6 @@ export class Worker extends Model<DB, 'worker'> {
     return [...current.values()]
   }
 
-  /** 已结束但还记着工作树路径的记录：启动回收只扫这些票，避免每次启动遍历全部历史票。 */
   async listEndedWorktrees(): Promise<Selectable<DB['worker']>[]> {
     return this.db
       .selectFrom('worker')
@@ -224,7 +219,6 @@ export class Worker extends Model<DB, 'worker'> {
       .execute()
   }
 
-  /** 同一工作树可能被后来的轮次复用：回收前确认没有仍在跑的记录指着它。 */
   async hasActiveWorktree(path: string, exceptId: string): Promise<boolean> {
     const row = await this.db
       .selectFrom('worker')
@@ -240,28 +234,22 @@ export class Worker extends Model<DB, 'worker'> {
     return this.db.selectFrom('worker').selectAll().where('status', '=', 'queued').orderBy('priority', 'desc').orderBy('createdAt').orderBy('id').execute()
   }
 
-  /**
-   * 把票放进派工队列。`fresh` 为真时新建一个 worker 记录（沿用原分支与 worktree），
-   * 用于旧会话已被归档、无法再激活的情形 —— 那时复用同一个 id 只会一直失败。
-   */
   async queue(ticketId: string, projectId: string, branch?: string, fresh = false, priority: WorkerPriority = 'background'): Promise<Selectable<DB['worker']>> {
     if (branch && !/^[\w./-]+$/.test(branch))
       throw new Error('分支名只能是 ASCII')
     return this.db.transaction().execute(async (trx) => {
       const ticket = await trx.selectFrom('ticket').selectAll().where('id', '=', ticketId).where('projectId', '=', projectId).executeTakeFirst()
-      if (!ticket || ['done', 'completed', 'cancelled'].includes(ticket.status))
+      if (!ticket || CLOSED_STATUS.includes(ticket.status))
         throw new Error('工单不存在、已结束或不属于当前项目')
       if (ticket.paused)
         throw new Error('工单已暂停')
       const project = await trx.selectFrom('project').selectAll().where('id', '=', projectId).executeTakeFirst()
       if (!project?.enabled)
         throw new Error('项目未启用')
-      // 依赖约束在排队这一层统一拦：create_worker、派工循环、rescue 都走这里，
-      // 只在派工循环里检查会被其它入口绕过（前置还没做完，后继就开工了）。
       const depends = await trx.selectFrom('ticket_link').select('relatedId').where('ticketId', '=', ticketId).where('kind', '=', 'depends').execute()
       for (const link of depends) {
         const related = await trx.selectFrom('ticket').select(['id', 'status']).where('id', '=', link.relatedId).executeTakeFirst()
-        if (related && !['done', 'completed', 'cancelled'].includes(related.status))
+        if (related && !CLOSED_STATUS.includes(related.status))
           throw new Error(`依赖的 ${related.id} 还没完成`)
       }
       const existing = await trx.selectFrom('worker').selectAll().where('ticketId', '=', ticketId).where('status', '!=', 'ended').executeTakeFirst()
@@ -276,30 +264,24 @@ export class Worker extends Model<DB, 'worker'> {
       }
       const previous = await trx.selectFrom('worker').selectAll().where('ticketId', '=', ticketId).orderBy('createdAt', 'desc').orderBy('id', 'desc').executeTakeFirst()
       const now = new Date(Math.max(Date.now(), previous ? Date.parse(previous.createdAt) + 1 : 0)).toISOString()
-      // 分支与工作树必须来自同一轮：换了分支还沿用旧 checkout，派工核对不过就会再建一棵树。
-      // 新的渠道触发没有直接操作项目目录的授权；重试和轮换则显式传回原模式。
       const nextBranch = branch ?? (previous?.branch || null)
       const nextWorktree = nextBranch !== PROJECT_CHECKOUT && previous?.branch === nextBranch ? previous?.worktree ?? null : null
+      const nextWorkspaceDir = ticket.workspaceDir ?? previous?.workspaceDir ?? null
       const changedMode = (previous?.branch === PROJECT_CHECKOUT) !== (nextBranch === PROJECT_CHECKOUT)
-      // 票状态是派工的前置条件，而结单可能正好插在上面那次读之后：写入必须带终态守卫，
-      // 写不成就整笔回滚，绝不留下一个把已结单的票重新拉起的 worker 行。
       const queued = await trx
         .updateTable('ticket')
         .set({ status: 'queued', prepareError: null, updatedAt: now })
         .where('id', '=', ticketId)
-        .where('status', 'not in', ['done', 'completed', 'cancelled'])
+        .where('status', 'not in', [...CLOSED_STATUS])
         .executeTakeFirst()
       if (!Number(queued.numUpdatedRows ?? 0))
         throw new Error('工单已结束')
-      // 排队就是一次显式重派：上一次准备阶段的失败原因到此为止，失败本身已经另行通知过编排。
-      // 起跑前就失败的 worker（如建树失败）其会话已被强制归档，必须新建记录而不是复用已归档的 id。
       if (previous && !fresh && !changedMode && !(previous.endedReason === 'failed' && !previous.startedAt)) {
-        // 复用同一会话时保留原工作树：派工会先在旧 checkout 上切到新分支，不再另建一棵。
-        await trx.updateTable('worker').set({ status: 'queued', priority, startedAt: null, endedAt: null, endedReason: null, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null, branch: nextBranch }).where('id', '=', previous.id).execute()
+        await trx.updateTable('worker').set({ status: 'queued', priority, startedAt: null, endedAt: null, endedReason: null, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null, workspaceDir: nextWorkspaceDir, branch: nextBranch }).where('id', '=', previous.id).execute()
         return (await new Worker(trx).findById(previous.id))!
       }
       const id = randomUUID()
-      await trx.insertInto('worker').values({ id, ticketId, status: 'queued', priority, createdAt: now, startedAt: null, endedAt: null, title: ticket.title, endedReason: null, branch: nextBranch, worktree: nextWorktree, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null }).execute()
+      await trx.insertInto('worker').values({ id, ticketId, status: 'queued', priority, createdAt: now, startedAt: null, endedAt: null, title: ticket.title, endedReason: null, workspaceDir: nextWorkspaceDir, branch: nextBranch, worktree: nextWorktree, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null }).execute()
       return (await new Worker(trx).findById(id))!
     })
   }
@@ -326,22 +308,10 @@ export class Worker extends Model<DB, 'worker'> {
       if (!worker || worker.status === 'ended')
         throw new Error('Worker 已结束或不存在')
       const ticket = await trx.selectFrom('ticket').selectAll().where('id', '=', worker.ticketId).executeTakeFirst()
-      if (!ticket || ['done', 'completed', 'cancelled'].includes(ticket.status))
+      if (!ticket || CLOSED_STATUS.includes(ticket.status))
         throw new Error('工单已结束或不存在')
       const now = new Date().toISOString()
       await new Worker(trx).setReport(id, reportState, report, now)
-      if (reportState === 'progress' && worker.status === 'running') {
-        await new Inbox(trx).enqueue({
-          type: 'manager',
-          projectId: ticket.projectId,
-          origin: 'worker',
-          kind: 'notice',
-          ticketId: ticket.id,
-          workerId: id,
-          title: `${ticket.id} 执行中：${report.split('\n', 1)[0]}`,
-          message: ticket.prUrl && !report.includes(ticket.prUrl) ? `${report}\n${ticket.prUrl}` : report,
-        })
-      }
       if (reportState === 'ready')
         await new Ticket(trx).endOnReport(ticket.id, now)
     })

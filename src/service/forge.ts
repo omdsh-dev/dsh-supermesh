@@ -15,7 +15,7 @@ import { session } from '@/service/session'
 import { defineService } from '@/utils/service'
 
 type Ticket = Selectable<DB['ticket']>
-type Project = Selectable<DB['project']>
+type RepositoryRow = Selectable<DB['repository']>
 
 const reconciled = new Set<string>()
 const outsiders = new Set<string>()
@@ -37,15 +37,27 @@ export const forge = defineService({
         return
       }
       const ticket = await db.ticket.findById(worker.ticketId)
-      if (!ticket || ticket.prUrl || ['done', 'completed', 'cancelled'].includes(ticket.status))
+      if (!ticket || ['done', 'cancelled'].includes(ticket.status))
         return
       const project = await db.project.findById(ticket.projectId)
       if (!project?.enabled)
         return
+      const repos = await ticketRepositories(ticket)
+      const remoteRepos = repos.filter(repo => Boolean(repo.remoteUrl))
+      if (!remoteRepos.length)
+        return
       reconciled.add(ticket.id)
-      const bound = await attach(ticket, project, await evidenceOf(source, project, worker.branch ?? null, event.type === 'turn/end', true))
-      if (!bound.ok && bound.reason === 'owned')
-        getServerContext<Context>(server).logger.warn('supermesh: forge binding for %s refused: change request already owned by %s', ticket.id, bound.owner)
+      const settled = event.type === 'turn/end'
+      for (const item of remoteRepos) {
+        if (item.prUrl)
+          continue
+        const urls = await evidenceOf(source, item.repo, item.branch ?? worker.branch ?? null, settled, true)
+        if (!urls.length)
+          continue
+        const bound = await attachToRepository(ticket, item.repo, urls)
+        if (!bound.ok && bound.reason === 'owned')
+          getServerContext<Context>(server).logger.warn('supermesh: forge binding for %s refused: change request already owned by %s', ticket.id, bound.owner)
+      }
     }
     catch (error) {
       getServerContext<Context>(server).logger.warn('supermesh: forge binding failed for %s: %s', source.id, error instanceof Error ? error.message : String(error))
@@ -53,39 +65,50 @@ export const forge = defineService({
   },
   async reconcile(): Promise<void> {
     for (const ticket of await db.ticket.listOpen()) {
-      if (ticket.prUrl || reconciled.has(ticket.id))
+      if (reconciled.has(ticket.id))
         continue
-      if (ticket.status !== 'idle' && ticket.status !== 'review')
+      if (ticket.status !== 'running' && ticket.status !== 'ready')
         continue
       reconciled.add(ticket.id)
       const worker = (await db.worker.listByTicket(ticket.id)).at(-1)
       const project = await db.project.findById(ticket.projectId)
       if (!worker || !project?.enabled)
         continue
+      const repos = (await ticketRepositories(ticket)).filter(item => Boolean(item.repo.remoteUrl) && !item.prUrl)
+      if (!repos.length)
+        continue
       const source = await session.instance(worker.id)
       if (!source)
         continue
       try {
-        await attach(ticket, project, await evidenceOf(source, project, worker.branch ?? null, true, false))
+        for (const item of repos) {
+          const urls = await evidenceOf(source, item.repo, item.branch ?? worker.branch ?? null, true, false)
+          if (urls.length)
+            await attachToRepository(ticket, item.repo, urls)
+        }
       }
       catch (error) {
         getServerContext<Context>(server).logger.warn('supermesh: forge backfill failed for %s: %s', ticket.id, error instanceof Error ? error.message : String(error))
       }
     }
   },
-  async bind(ticketId: string, url: string): Promise<BindResult> {
+  async bind(ticketId: string, url: string, repositoryId?: string): Promise<BindResult> {
     const target = url.trim()
     if (!target)
       return { ok: false, reason: 'repository' }
     const ticket = await db.ticket.findById(ticketId)
-    if (!ticket || ['done', 'completed', 'cancelled'].includes(ticket.status))
+    if (!ticket || ['done', 'cancelled'].includes(ticket.status))
       return { ok: false, reason: 'closed' }
-    if (ticket.prUrl === target)
-      return { ok: true }
     const project = await db.project.findById(ticket.projectId)
-    if (!project?.enabled || !(await changeRequestOf(project, target)))
+    if (!project?.enabled)
       return { ok: false, reason: 'repository' }
-    return attach(ticket, project, [target])
+    const candidates = await candidateRepositories(ticket, repositoryId)
+    for (const repo of candidates) {
+      if (!(await changeRequestOf(repo, target)))
+        continue
+      return attachToRepository(ticket, repo, [target])
+    }
+    return { ok: false, reason: 'repository' }
   },
 })
 
@@ -96,8 +119,35 @@ export function ownedChangeRequestUrls(entries: readonly { url: string, origin: 
     .filter(url => repository !== null && githubRepositoryOf(url) === repository)
 }
 
-async function evidenceOf(source: Session, project: Project, branch: string | null, settled: boolean, live: boolean): Promise<string[]> {
-  const resolved = await git.resolveForRemote(project.remoteUrl)
+async function ticketRepositories(ticket: Ticket): Promise<Array<{ repo: RepositoryRow, branch: string | null, prUrl: string | null, remoteUrl: string | null }>> {
+  const attached = await db.ticketRepository.listWithRepositoryByTicket(ticket.id)
+  if (attached.length) {
+    const repos = await Promise.all(attached.map(async (row) => {
+      const repo = await db.repository.findById(row.repositoryId)
+      return repo ? { repo, branch: row.branch, prUrl: row.prUrl, remoteUrl: repo.remoteUrl } : undefined
+    }))
+    return repos.filter((item): item is NonNullable<typeof item> => item !== undefined)
+  }
+  const projectRepos = await db.repository.listEnabledByProject(ticket.projectId)
+  return projectRepos.map(repo => ({ repo, branch: null, prUrl: ticket.prUrl, remoteUrl: repo.remoteUrl }))
+}
+
+async function candidateRepositories(ticket: Ticket, repositoryId?: string): Promise<RepositoryRow[]> {
+  if (repositoryId) {
+    const repo = await db.repository.findById(repositoryId)
+    return repo && repo.projectId === ticket.projectId ? [repo] : []
+  }
+  const attached = await db.ticketRepository.listByTicket(ticket.id)
+  const projectRepos = await db.repository.listByProject(ticket.projectId)
+  const attachedIds = new Set(attached.map(item => item.repositoryId))
+  return [
+    ...projectRepos.filter(repo => attachedIds.has(repo.id)),
+    ...projectRepos.filter(repo => !attachedIds.has(repo.id)),
+  ]
+}
+
+async function evidenceOf(source: Session, repo: RepositoryRow, branch: string | null, settled: boolean, live: boolean): Promise<string[]> {
+  const resolved = await git.resolveForRemote(repo.remoteUrl)
   if (!resolved)
     return []
   const { provider, channel: gitChannel, target } = resolved
@@ -110,8 +160,8 @@ async function evidenceOf(source: Session, project: Project, branch: string | nu
     if (live && service) {
       for (const entry of evidence.branches)
         await service.discoverBranch(source, entry.remote, entry.branch)
-      if (evidence.pushed && branch && project.remoteUrl)
-        await service.discoverBranch(source, project.remoteUrl, branch)
+      if (evidence.pushed && branch && repo.remoteUrl)
+        await service.discoverBranch(source, repo.remoteUrl, branch)
     }
     const official = service
       ? ownedChangeRequestUrls(service.changeRequests(source), repository)
@@ -125,13 +175,13 @@ async function evidenceOf(source: Session, project: Project, branch: string | nu
         if (!head)
           continue
         const owner = head.repository.split('/')[0]!
-        for (const url of await provider.openChangeRequestsByHead(gitChannel, project, entry.branch, undefined, owner).catch(() => [])) {
+        for (const url of await provider.openChangeRequestsByHead(gitChannel, repo.remoteUrl, entry.branch, undefined, owner).catch(() => [])) {
           if (!urls.includes(url))
             urls.push(url)
         }
       }
       if (evidence.pushed && branch) {
-        for (const url of await provider.openChangeRequestsByHead(gitChannel, project, branch).catch(() => [])) {
+        for (const url of await provider.openChangeRequestsByHead(gitChannel, repo.remoteUrl, branch).catch(() => [])) {
           if (!urls.includes(url))
             urls.push(url)
         }
@@ -150,7 +200,7 @@ async function evidenceOf(source: Session, project: Project, branch: string | nu
     branches.add(branch)
   if (provider.openChangeRequestsByHead) {
     for (const name of branches) {
-      for (const url of await provider.openChangeRequestsByHead(gitChannel, project, name)) {
+      for (const url of await provider.openChangeRequestsByHead(gitChannel, repo.remoteUrl, name)) {
         if (!urls.includes(url))
           urls.push(url)
       }
@@ -179,38 +229,58 @@ function changeRequestScopeOf(provider: GitProvider, url: string, site: string):
   }
 }
 
-async function changeRequestOf(project: Project, url: string): Promise<boolean> {
-  const resolved = await git.resolveForRemote(project.remoteUrl)
+async function changeRequestOf(repo: RepositoryRow, url: string): Promise<boolean> {
+  const resolved = await git.resolveForRemote(repo.remoteUrl)
   if (!resolved)
     return false
   return changeRequestScopeOf(resolved.provider, url, resolved.target.site) === resolved.provider.source(resolved.target)
 }
 
-async function attach(ticket: Ticket, project: Project, urls: readonly string[]): Promise<BindResult> {
+async function attachToRepository(ticket: Ticket, repo: RepositoryRow, urls: readonly string[]): Promise<BindResult> {
   let refusal: BindResult = { ok: false, reason: 'repository' }
   for (const url of urls) {
     const current = await db.ticket.findById(ticket.id)
-    if (!current)
+    if (!current || ['done', 'cancelled'].includes(current.status))
       return { ok: false, reason: 'closed' }
-    if (current.prUrl)
-      return current.prUrl === url ? { ok: true } : { ok: false, reason: 'bound' }
-    if (!(await changeRequestOf(project, url))) {
+    const existingRepoRow = await db.ticketRepository.find(current.id, repo.id)
+    if (existingRepoRow?.prUrl)
+      return existingRepoRow.prUrl === url ? { ok: true } : { ok: false, reason: 'bound' }
+    if (!(await changeRequestOf(repo, url))) {
       refusal = { ok: false, reason: 'repository' }
       continue
     }
-    const threadId = await ensureThread(current, project, url)
+    const existingOwners = await db.ticketRepository.listByPullRequest(url)
+    for (const ownerRow of existingOwners) {
+      if (ownerRow.ticketId === current.id)
+        continue
+      const ownerTicket = await db.ticket.findById(ownerRow.ticketId)
+      if (ownerTicket && ownerTicket.status !== 'cancelled')
+        return { ok: false, reason: 'owned', owner: ownerTicket.id }
+    }
+    const threadId = await ensureThread(current, repo, url)
     if (!threadId)
       continue
-    const claim = await db.ticket.claimPullRequest(current.id, threadId, url, now())
-    if (claim.ok)
-      return claim
-    refusal = claim
+    const at = now()
+    if (!current.prUrl) {
+      const claim = await db.ticket.claimPullRequest(current.id, threadId, url, at)
+      if (!claim.ok) {
+        refusal = claim
+        continue
+      }
+    }
+    else {
+      await db.ticketThread.link(current.id, threadId, at, 'followed')
+    }
+    if (!existingRepoRow)
+      await db.ticketRepository.attachMany(current.id, [repo.id], at)
+    await db.ticketRepository.setPullRequest(current.id, repo.id, url, 'open', null, at)
+    return { ok: true }
   }
   return refusal
 }
 
-async function ensureThread(ticket: Ticket, project: Project, url: string): Promise<string | null> {
-  const resolved = await git.resolveForRemote(project.remoteUrl)
+async function ensureThread(ticket: Ticket, repo: RepositoryRow, url: string): Promise<string | null> {
+  const resolved = await git.resolveForRemote(repo.remoteUrl)
   if (!resolved)
     return null
   const { provider, target: remoteTarget } = resolved

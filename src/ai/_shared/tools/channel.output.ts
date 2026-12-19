@@ -376,6 +376,17 @@ export interface TicketDetailView {
   prState?: string | null
   ciState?: string | null
   prepareError?: string | null
+  resultSummary?: string | null
+  workspaceDir?: string | null
+  repositories?: {
+    repositoryId: string
+    repositoryName?: string
+    repositorySlug?: string
+    branch?: string | null
+    status?: string
+    prUrl?: string | null
+    mergeError?: string | null
+  }[]
 }
 
 export function renderTicketDetail(
@@ -401,6 +412,19 @@ export function renderTicketDetail(
         `prState=${ticket.prState ?? 'null'}`,
         `ciState=${ticket.ciState ?? 'null'}`,
       ))
+      if (ticket.repositories?.length) {
+        for (const repo of ticket.repositories) {
+          lines.push(line(
+            `repo=${repo.repositorySlug ?? repo.repositoryId}`,
+            repo.status ? `status=${repo.status}` : undefined,
+            repo.branch ? `branch=${repo.branch}` : undefined,
+            repo.prUrl ? `pr=${repo.prUrl}` : undefined,
+            repo.mergeError ? `mergeError=${excerpt(repo.mergeError, 80)}` : undefined,
+          ))
+        }
+      }
+      if (ticket.resultSummary)
+        lines.push(`resultSummary: ${excerpt(ticket.resultSummary, 240)}`)
       if (ticket.prepareError)
         lines.push(`prepareError: ${ticket.prepareError}`)
       for (const ask of pendingAsks)

@@ -8,7 +8,7 @@ const threadId = `ds-bot:group:${room}`
 const first = { id: `${threadId}:msg:1`, kind: 'comment' as const, actorName: null, ref: null }
 const followup = { ...first, id: `${threadId}:msg:2` }
 const dispatch = {
-  ticket: { id: 'T-187', title: '跟进 org/repo#187', description: `分诊来源 ${threadId} ${first.id}` },
+  ticket: { id: 'T-187', title: '跟进 org/repo#187', description: `分诊来源 ${threadId} ${first.id}`, workspaceDir: null },
   settings: { autoMerge: false, autoMergeMaxLines: 200 },
   sources: [{ threadId, latest: first }, { threadId, latest: first }, { threadId, latest: followup }],
   dispatched: false,
@@ -16,10 +16,11 @@ const dispatch = {
 }
 
 describe('编排引用', () => {
-  it.each(['orchestrator', 'manager', 'supervisor', 'worker'] as const)('%s 能根据同一份前缀说明传递工具引用', (role) => {
+  it.each(['reception', 'orchestrator', 'manager', 'worker'] as const)('%s 能根据同一份前缀说明传递工具引用且无 sv 前缀', (role) => {
     const prompt = composePrompt(role)
-    for (const prefix of ['th', 'tr', 'm', 'r', 'p', 's', 'i', 'sv'])
+    for (const prefix of ['th', 'tr', 'm', 'r', 'p', 's', 'i'])
       expect(prompt.split(`\`${prefix}:\``)).toHaveLength(2)
+    expect(prompt).not.toContain('`sv:`')
   })
 
   it('派工时压缩历史分诊正文，只追加同话题的新触发，重派仍能读到不同触发', () => {

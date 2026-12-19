@@ -64,10 +64,14 @@ export const threadContext = defineService({
     return { trigger, contexts }
   },
   async listTicketContexts(ticketId: string) {
-    const [ticket, contexts] = await Promise.all([db.ticket.findById(ticketId), db.ticketContextThread.listEntries(ticketId)])
+    const [ticket, links] = await Promise.all([db.ticket.findById(ticketId), db.ticketThread.listContextByTicket(ticketId)])
     if (!ticket)
       return undefined
-    return { ticket, contexts }
+    const threads = await Promise.all(links.map(async (link) => {
+      const thread = await db.thread.findById(link.threadId)
+      return thread ? { ticketId: link.ticketId, threadId: link.threadId, createdAt: link.createdAt, thread } : undefined
+    }))
+    return { ticket, contexts: threads.filter((item): item is NonNullable<typeof item> => item !== undefined) }
   },
   async linkTrigger(actor: ThreadContextActor, triggerId: string, threadId: string) {
     const trigger = await requireTriggerAccess(actor, triggerId)
@@ -98,26 +102,22 @@ export const threadContext = defineService({
   async linkTicket(actor: ThreadContextActor, ticketId: string, threadId: string) {
     await requireTicketAccess(actor, ticketId)
     await threadOf(threadId)
-    const subscriptions = await db.ticketThread.listByTicket(ticketId)
-    const subscription = subscriptions.find(link => link.threadId === threadId)
-    if (subscription)
-      return { target: 'ticket' as const, ticketId, threadId, relation: subscription.relation, linked: false, existing: true }
-    const existing = await db.ticketContextThread.find(ticketId, threadId)
+    const existing = await db.ticketThread.findRelation(ticketId, threadId)
     if (existing)
-      return { target: 'ticket' as const, ticketId, threadId, relation: 'context' as const, linked: false, existing: true }
-    const linked = await db.ticketContextThread.link(ticketId, threadId, new Date().toISOString())
+      return { target: 'ticket' as const, ticketId, threadId, relation: existing, linked: false, existing: true }
+    const linked = await db.ticketThread.link(ticketId, threadId, new Date().toISOString(), 'context')
     if (!linked) {
-      const raced = await db.ticketContextThread.find(ticketId, threadId)
-      return { target: 'ticket' as const, ticketId, threadId, relation: raced ? 'context' as const : 'source' as const, linked: false, existing: true }
+      const raced = await db.ticketThread.findRelation(ticketId, threadId)
+      return { target: 'ticket' as const, ticketId, threadId, relation: raced ?? ('context' as const), linked: false, existing: true }
     }
     return { target: 'ticket' as const, ticketId, threadId, relation: 'context' as const, linked: true, existing: false }
   },
   async unlinkTicket(actor: ThreadContextActor, ticketId: string, threadId: string) {
     await requireTicketAccess(actor, ticketId)
-    const existing = await db.ticketContextThread.find(ticketId, threadId)
-    if (!existing)
+    const existing = await db.ticketThread.findRelation(ticketId, threadId)
+    if (existing !== 'context')
       return { target: 'ticket' as const, ticketId, threadId, unlinked: false, existing: false }
-    const unlinked = await db.ticketContextThread.unlink(ticketId, threadId)
-    return { target: 'ticket' as const, ticketId, threadId, unlinked, existing: !unlinked }
+    await db.ticketThread.unlink(ticketId, threadId)
+    return { target: 'ticket' as const, ticketId, threadId, unlinked: true, existing: false }
   },
 })

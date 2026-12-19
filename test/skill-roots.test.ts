@@ -54,8 +54,15 @@ describe('两层编排提示词与工具装配', () => {
       expect(prompt).not.toContain('reply_channel')
     }
 
-    expect(orchestratorPrompt).toContain('delegate_manager')
-    expect(orchestrator.tools.some(tool => tool.name === 'delegate_manager')).toBe(true)
+    expect(orchestratorPrompt).toContain('dispatch_ticket')
+    expect(orchestratorPrompt).toContain('新增、克隆或初始化')
+    expect(orchestratorPrompt).not.toContain('delegate_manager')
+    expect(orchestratorPrompt).not.toContain('create_ticket')
+    expect(orchestrator.tools.some(tool => tool.name === 'dispatch_ticket')).toBe(true)
+    expect(orchestrator.tools.some(tool => tool.name === 'request_add_repository')).toBe(true)
+    expect(orchestrator.tools.some(tool => tool.name === 'delegate_manager')).toBe(false)
+    expect(orchestrator.tools.some(tool => tool.name === 'create_ticket')).toBe(false)
+    expect(orchestrator.tools.some(tool => tool.name === 'create_supervisor')).toBe(false)
 
     expect(managerPrompt).toContain('Triage 流程')
     expect(managerPrompt).toContain('在途 PR 运维策略')

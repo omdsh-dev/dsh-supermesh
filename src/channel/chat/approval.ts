@@ -575,7 +575,7 @@ export async function decideTicketApproval(input: DecideTicketApprovalInput): Pr
     const answer = input.decision === 'approve'
       ? (input.answerText?.trim() || (isPresetChange
           ? `已批准将本群场景预设切换为「${presetLabel}」，配置已即时生效。`
-          : (summary.title ? `已批准建单（${summary.title}），请立即调用 create_ticket 创建工单。` : '已批准建单，请立即调用 create_ticket 创建工单。')))
+          : (summary.title ? `已批准建单（${summary.title}），请立即调用 dispatch_ticket 派发工单。` : '已批准建单，请立即调用 dispatch_ticket 派发工单。')))
       : (input.answerText?.trim() || (isPresetChange
           ? '已拒绝切换本群场景预设，保持原配置不变。'
           : '已拒绝建单（忽略本次群聊触发），请勿创建工单并结束本条邮件。'))

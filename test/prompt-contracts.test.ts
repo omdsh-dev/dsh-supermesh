@@ -6,23 +6,63 @@ import { composePrompt } from '@/ai/_shared/compose-prompt'
 import { worker } from '@/ai/worker'
 
 describe('角色收到的操作指令', () => {
-  it.each(['orchestrator', 'manager', 'supervisor', 'worker'] as const)('%s 的渠道回复与答复工具和实际授权一致', (role) => {
+  it.each(['reception', 'orchestrator', 'manager', 'worker'] as const)('%s 的渠道回复与答复工具和实际授权一致', (role) => {
     const tools = role === 'worker' ? worker.tools : agents[role].tools
     const prompt = composePrompt(role)
     const replyTools = Array.from(prompt.matchAll(/`(send_channel|answer|send)`/g), match => match[1])
     expect(tools.map(tool => tool.name)).toEqual(expect.arrayContaining(replyTools))
   })
 
-  it('只移除旧 reply_channel，正式 ask_user 仅保留给主编排', () => {
-    for (const role of ['orchestrator', 'manager', 'supervisor', 'worker'] as const) {
+  it('只移除旧 reply_channel，正式 ask_user 仅保留给前台接待与主编排，不再包含 supervisor 角色', () => {
+    expect('supervisor' in agents).toBe(false)
+    for (const role of ['reception', 'orchestrator', 'manager', 'worker'] as const) {
       const tools = role === 'worker' ? worker.tools : agents[role].tools
+      const prompt = composePrompt(role)
       expect(tools.some(tool => tool.name === 'reply_channel')).toBe(false)
-      expect(tools.some(tool => tool.name === 'ask_user')).toBe(role === 'orchestrator')
-      expect(composePrompt(role)).not.toContain('reply_channel')
-      expect(tools.some(tool => tool.name === 'send_channel')).toBe(role === 'orchestrator' || role === 'manager')
+      expect(tools.some(tool => tool.name === 'ask_user')).toBe(role === 'reception' || role === 'orchestrator')
+      expect(prompt).not.toContain('reply_channel')
+      expect(prompt.toLowerCase()).not.toContain('supervisor')
+      expect(prompt).not.toContain('`sv:`')
+      expect(prompt).not.toContain('delegate_manager')
+      expect(prompt).not.toContain('create_ticket')
+      expect(tools.some(tool => tool.name === 'send_channel')).toBe(role !== 'worker')
     }
     expect(composePrompt('orchestrator')).toContain('ask_user')
     expect(composePrompt('manager')).toContain('ask_user')
+  })
+
+  it('四角色分层提示词隔离：reception 与 orchestrator 零 team/*、filter-branch、gh-default 与 create-pr 污染', () => {
+    for (const role of ['reception', 'orchestrator'] as const) {
+      const prompt = composePrompt(role)
+      expect(prompt, role).not.toContain('filter-branch')
+      expect(prompt, role).not.toContain('gh-default')
+      expect(prompt, role).not.toContain('create-pr')
+      expect(prompt, role).not.toContain('interpret-trailers')
+    }
+    expect(composePrompt('reception')).not.toContain('提问协议（query）')
+    expect(composePrompt('manager')).toContain('gh-default')
+    expect(composePrompt('worker')).toContain('filter-branch')
+    expect(composePrompt('worker')).toContain('create-pr')
+  })
+
+  it('提示词与技能无上游模板残留（antfu-query / simple-english / 旧署名）', () => {
+    const forbidden = ['antfu-query', 'simple-english', '🤖 *by agent on behalf of*']
+    for (const role of ['reception', 'orchestrator', 'manager', 'worker'] as const) {
+      const prompt = composePrompt(role)
+      for (const marker of forbidden)
+        expect(prompt, `${role} contains ${marker}`).not.toContain(marker)
+    }
+    for (const dir of ['skills', 'skills-manager', 'skills-worker']) {
+      const root = join(process.cwd(), 'assets', dir)
+      for (const entry of readdirSync(root, { withFileTypes: true })) {
+        if (!entry.isDirectory())
+          continue
+        const skillPath = join(root, entry.name, 'SKILL.md')
+        const content = readFileSync(skillPath, 'utf8')
+        for (const marker of forbidden)
+          expect(content, `${dir}/${entry.name}`).not.toContain(marker)
+      }
+    }
   })
 
   it('渠道 Skills 移除旧发送名并保留提问入口', () => {

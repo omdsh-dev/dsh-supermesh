@@ -14,7 +14,7 @@ import { session } from '@/service/session'
 
 export const ask_user = defineTool({
   name: 'ask_user',
-  description: '由主编排向用户提问。不支持选项卡片时显示文字，答案稍后送回。',
+  description: '向用户提问或发起建单审批确认（前台接待直接发出，主编排在聊天话题自动中继前台发声）。省略 triggerId 时仅留在 Web 行动中心。',
   parameters: {
     ...questionParameters,
     triggerId: {

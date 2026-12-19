@@ -1,6 +1,32 @@
 import type { InlineKeyboard, InteractionEvent } from '@tencent-connect/qqbot-nodejs'
-import type { ChatInteractionAction } from '@/channel/chat/types'
+import type { ChatInteractionAction, ChatRepoAddPrompt, ChatResultCardData } from '@/channel/chat/types'
 import type { ChatApprovalSummary } from '@/types/chat'
+import {
+  formatPlainRepoAddPrompt,
+  formatPlainResultCard,
+  formatRepoActionSummaryLines,
+  isAbsoluteHttpUrl,
+  REPO_SOURCE_KIND_LABELS,
+  REPO_STATUS_LABELS,
+  RESULT_STATUS_LABELS,
+} from '@/channel/chat/result-card'
+
+export type QqButtonPayload
+  = | {
+    t: 'approval'
+    a: 'approve' | 'reject'
+    id: string
+  }
+  | {
+    t: 'result'
+    a: 'merge' | 'dismiss'
+    id: string
+  }
+  | {
+    t: 'repo_add'
+    a: 'approve' | 'reject'
+    id: string
+  }
 
 export interface QqApprovalButtonPayload {
   t: 'approval'
@@ -117,6 +143,155 @@ export function formatQqApprovalFallbackText(approval: ChatApprovalSummary, ques
   return lines.join('\n')
 }
 
+export function buildQqResultKeyboard(data: ChatResultCardData): InlineKeyboard {
+  const buttons: NonNullable<InlineKeyboard['content']['rows'][number]['buttons']> = []
+  if (data.status === 'ready') {
+    const mergePayload: QqButtonPayload = { t: 'result', a: 'merge', id: data.ticketId }
+    const dismissPayload: QqButtonPayload = { t: 'result', a: 'dismiss', id: data.ticketId }
+    buttons.push(
+      {
+        id: 'result-merge',
+        render_data: {
+          label: data.repositories.length > 0 ? '一键合入' : '确认完成',
+          visited_label: '已处理',
+          style: 1,
+        },
+        action: {
+          type: 1,
+          permission: { type: 2 },
+          click_limit: 1,
+          data: JSON.stringify(mergePayload),
+        },
+        group_id: 'result',
+      },
+      {
+        id: 'result-dismiss',
+        render_data: {
+          label: '放弃',
+          visited_label: '已放弃',
+          style: 0,
+        },
+        action: {
+          type: 1,
+          permission: { type: 2 },
+          click_limit: 1,
+          data: JSON.stringify(dismissPayload),
+        },
+        group_id: 'result',
+      },
+    )
+  }
+  if (isAbsoluteHttpUrl(data.resultUrl)) {
+    buttons.push({
+      id: 'result-view',
+      render_data: {
+        label: '查看结果',
+        visited_label: '查看结果',
+        style: 0,
+      },
+      action: {
+        type: 0,
+        permission: { type: 2 },
+        data: data.resultUrl,
+      },
+      group_id: 'result',
+    })
+  }
+  return {
+    content: {
+      rows: buttons.length ? [{ buttons }] : [],
+    },
+  }
+}
+
+export function formatQqResultMarkdown(data: ChatResultCardData): string {
+  const badge = data.status === 'ready' ? '结果待验收' : (RESULT_STATUS_LABELS[data.status] ?? data.status)
+  const lines: string[] = [`**【${badge}】${data.ticketId} · ${data.title}**`]
+  if (data.projectName)
+    lines.push(`项目：${data.projectName}`)
+  if (data.summary)
+    lines.push('', data.summary.slice(0, 600))
+  if (data.repositories.length > 0) {
+    lines.push('')
+    for (const repo of data.repositories) {
+      const ref = repo.branch ? ` (\`${repo.branch}\`)` : ''
+      const stat = `+${repo.additions}/-${repo.deletions} · ${repo.filesChanged} 文件`
+      const status = REPO_STATUS_LABELS[repo.status] ?? repo.status
+      const pr = repo.prUrl ? ` · [PR](${repo.prUrl})` : ''
+      lines.push(`- **${repo.name}**${ref}：${stat} · ${status}${pr}`)
+    }
+  }
+  lines.push('')
+  lines.push(isAbsoluteHttpUrl(data.resultUrl) ? `[查看完整结果](${data.resultUrl})` : `结果页：\`${data.resultUrl}\``)
+  if (data.status === 'ready')
+    lines.push('> 可点击下方按钮操作，或回复「合入」「放弃」「修改：<意见>」。')
+  return lines.join('\n')
+}
+
+export function formatQqResultFallbackText(data: ChatResultCardData): string {
+  return formatPlainResultCard(data, { channelPlatform: 'qq' })
+}
+
+export function buildQqRepoAddKeyboard(prompt: ChatRepoAddPrompt): InlineKeyboard {
+  const approvePayload: QqButtonPayload = { t: 'repo_add', a: 'approve', id: prompt.askId }
+  const rejectPayload: QqButtonPayload = { t: 'repo_add', a: 'reject', id: prompt.askId }
+  return {
+    content: {
+      rows: [
+        {
+          buttons: [
+            {
+              id: 'repo-add-approve',
+              render_data: {
+                label: '批准执行',
+                visited_label: '已批准',
+                style: 1,
+              },
+              action: {
+                type: 1,
+                permission: { type: 2 },
+                click_limit: 1,
+                data: JSON.stringify(approvePayload),
+              },
+              group_id: 'repo_add',
+            },
+            {
+              id: 'repo-add-reject',
+              render_data: {
+                label: '拒绝',
+                visited_label: '已拒绝',
+                style: 0,
+              },
+              action: {
+                type: 1,
+                permission: { type: 2 },
+                click_limit: 1,
+                data: JSON.stringify(rejectPayload),
+              },
+              group_id: 'repo_add',
+            },
+          ],
+        },
+      ],
+    },
+  }
+}
+
+export function formatQqRepoAddMarkdown(prompt: ChatRepoAddPrompt): string {
+  const lines: string[] = [
+    `**【仓库变更确认】${REPO_SOURCE_KIND_LABELS[prompt.payload.sourceKind]}**`,
+    ...formatRepoActionSummaryLines(prompt.payload),
+  ]
+  if (prompt.question.trim())
+    lines.push('', prompt.question.trim())
+  lines.push('', '> 仅管理员可操作，请点击下方按钮或引用回复「批准」/「拒绝」。')
+  return lines.join('\n')
+}
+
+export function formatQqRepoAddFallbackText(prompt: ChatRepoAddPrompt): string {
+  return formatPlainRepoAddPrompt(prompt, '请引用本消息')
+}
+
 export function parseQqInteractionAction(event: QqInteractionEventLike): ChatInteractionAction | null {
   const rawData = nonEmpty(event?.data?.resolved?.button_data)
   if (!rawData)
@@ -134,9 +309,19 @@ export function parseQqInteractionAction(event: QqInteractionEventLike): ChatInt
     return null
 
   const record = parsed as Record<string, unknown>
-  if (record.t !== 'approval')
-    return null
-  if (record.a !== 'approve' && record.a !== 'reject')
+  let decision: ChatInteractionAction['decision'] | null = null
+  let ticketId: string | undefined
+  if (record.t === 'approval' && (record.a === 'approve' || record.a === 'reject')) {
+    decision = record.a
+  }
+  else if (record.t === 'result' && (record.a === 'merge' || record.a === 'dismiss')) {
+    decision = record.a === 'merge' ? 'result_merge' : 'result_dismiss'
+    ticketId = nonEmpty(record.id)
+  }
+  else if (record.t === 'repo_add' && (record.a === 'approve' || record.a === 'reject')) {
+    decision = record.a === 'approve' ? 'repo_add_approve' : 'repo_add_reject'
+  }
+  if (!decision)
     return null
   const askId = nonEmpty(record.id)
   if (!askId)
@@ -159,7 +344,8 @@ export function parseQqInteractionAction(event: QqInteractionEventLike): ChatInt
   return {
     ...(actionId ? { actionId } : {}),
     askId,
-    decision: record.a,
+    ...(ticketId ? { ticketId } : {}),
+    decision,
     senderId,
     ...(chatId ? { chatId } : {}),
     ...(messageId ? { messageId } : {}),

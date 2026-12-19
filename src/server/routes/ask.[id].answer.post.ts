@@ -1,7 +1,10 @@
+import type { InboxRow } from '@/database/inbox-roles'
+import type { RepoActionOutcome } from '@/service/repository.types'
 import { defineHandler, getRouterParam, HTTPError, readBody } from 'h3'
-import { decideTicketApproval, lookupTicketApproval, parseApprovalTextReply } from '@/channel/chat'
+import { decideTicketApproval, isChatChannelId, lookupTicketApproval, parseApprovalTextReply, parseRepoActionPayload } from '@/channel/chat'
 import { db } from '@/database'
 import { isOpenAsk } from '@/database/inbox-roles'
+import { chat } from '@/service/chat'
 import { inbox } from '@/service/inbox'
 
 interface AnswerBody {
@@ -9,7 +12,11 @@ interface AnswerBody {
   decision?: 'approve' | 'reject'
 }
 
-export default defineHandler(async (event) => {
+export type AnswerAskResponse = InboxRow & {
+  repoAction?: RepoActionOutcome
+}
+
+export default defineHandler(async (event): Promise<AnswerAskResponse> => {
   const id = getRouterParam(event, 'id', { decode: true })
   const body = await readBody<AnswerBody>(event)
   const validDecision = body?.decision === undefined || body?.decision === 'approve' || body?.decision === 'reject'
@@ -33,10 +40,46 @@ export default defineHandler(async (event) => {
     throw new HTTPError({ status: 404, message: 'not_found' })
   if (current.type !== 'user' || current.kind !== 'ask')
     throw new HTTPError({ status: 403, message: 'scope_denied' })
-  if (!['worker', 'manager', 'supervisor', 'orchestrator', 'reception'].includes(current.origin))
+  if (!['worker', 'manager', 'orchestrator', 'reception'].includes(current.origin))
     throw new HTTPError({ status: 409, message: 'unsupported_reply_target' })
   if (!isOpenAsk(current))
     throw new HTTPError({ status: 409, message: 'already_answered' })
+
+  if (current.actionKind === 'repo_add') {
+    const decision = body.decision ?? parseApprovalTextReply(rawAnswer)?.decision
+    const resolvedAnswer = rawAnswer || (decision === 'approve' ? '批准' : decision === 'reject' ? '拒绝' : '')
+    if (!resolvedAnswer)
+      throw new HTTPError({ status: 400, message: 'answer_required' })
+    const answered = await inbox.answerAskByUser(id, resolvedAnswer, new Date().toISOString())
+    if (!answered)
+      throw new HTTPError({ status: 409, message: 'already_answered' })
+    const payload = parseRepoActionPayload(current.actionPayload)
+    if (payload && current.externalMessageId && current.channelId && isChatChannelId(current.channelId)) {
+      const channelInstance = chat.getChannel(current.channelId)
+      const buildRepoDecision = channelInstance?.driver.facets.interactive?.buildRepoAddDecisionCard
+      if (buildRepoDecision && channelInstance?.updateMessage) {
+        const status = decision === 'reject'
+          ? 'rejected'
+          : answered.repoAction?.ok === false
+            ? 'failed'
+            : 'approved'
+        const note = status === 'approved'
+          ? '已在 Web 面板批准并完成仓库落地'
+          : status === 'rejected'
+            ? '已在 Web 面板拒绝仓库变更'
+            : `仓库落地失败：${answered.repoAction?.error ?? '未知错误'}`
+        await channelInstance.updateMessage(
+          current.externalMessageId,
+          buildRepoDecision(payload, status, note),
+        ).catch(() => undefined)
+      }
+    }
+    await inbox.deliverAnswers()
+    return {
+      ...answered.inbox,
+      ...(answered.repoAction ? { repoAction: answered.repoAction } : {}),
+    }
+  }
 
   const approval = await lookupTicketApproval(id)
   if (approval && approval.status === 'pending') {
@@ -59,9 +102,12 @@ export default defineHandler(async (event) => {
   if (!rawAnswer)
     throw new HTTPError({ status: 400, message: 'answer_required' })
 
-  const answer = await db.inbox.answerByUser(id, rawAnswer, new Date().toISOString())
-  if (!answer)
+  const answered = await inbox.answerAskByUser(id, rawAnswer, new Date().toISOString())
+  if (!answered)
     throw new HTTPError({ status: 409, message: 'already_answered' })
   await inbox.deliverAnswers()
-  return answer
+  return {
+    ...answered.inbox,
+    ...(answered.repoAction ? { repoAction: answered.repoAction } : {}),
+  }
 })

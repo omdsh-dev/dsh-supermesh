@@ -1,6 +1,6 @@
 import type { FollowupLike } from '@/ai/_shared/tools/output'
 import type { ShortIds } from '@/utils/short-ids'
-import { formatFollowup, line, toon } from '@/ai/_shared/tools/output'
+import { excerpt, formatFollowup, line, toon } from '@/ai/_shared/tools/output'
 import { shortenValue } from '@/ai/_shared/tools/rows'
 
 interface IssueError {
@@ -12,6 +12,9 @@ export interface TicketIssueResult {
   ticketId?: string
   id?: string
   projectId?: string
+  repositories?: string[]
+  dependsOn?: string[]
+  dispatched?: string
   issueRefs?: number[]
   added?: number[]
   removed?: number[]
@@ -41,8 +44,15 @@ export function formatTicketCreated(refs: ShortIds, result: TicketIssueResult): 
     return lines.join('\n')
   }
   const projectId = result.projectId ? refs.short('p', result.projectId) : 'null'
+  const head = line(
+    `dispatched ${result.id}`,
+    `project=${projectId}`,
+    result.repositories?.length ? `repos=[${result.repositories.join(',')}]` : undefined,
+    result.dependsOn?.length ? `dependsOn=[${result.dependsOn.join(',')}]` : undefined,
+    result.dispatched ? `mail=${result.dispatched}` : undefined,
+  )
   const lines = [
-    `created ${result.id} · project=${projectId}`,
+    head,
     `issueRefs=${list(result.issueRefs)} · added=${list(result.added)} · removed=${list(result.removed)} · unchanged=${list(result.unchanged)} · errors=${result.errors?.length ?? 0}`,
   ]
   const errors = errorsOf(refs, result.errors)
@@ -90,7 +100,19 @@ export function formatTicketList(refs: ShortIds, rows: readonly unknown[]): stri
       )
     }).join('; ')
   }
+  const reposOf = (row: Record<string, unknown>): string | null => {
+    const entries = row.repositories
+    if (!Array.isArray(entries) || !entries.length)
+      return null
+    return entries.map((entry) => {
+      const item = entry as { repositorySlug?: string, slug?: string, status?: string }
+      const slug = item.repositorySlug ?? item.slug ?? 'repo'
+      return item.status ? `${slug}:${item.status}` : slug
+    }).join(',')
+  }
   const hasFollowups = view.some(row => Array.isArray(row.followups) && row.followups.length > 0)
+  const hasRepos = view.some(row => Array.isArray(row.repositories) && row.repositories.length > 0)
+  const hasSummary = view.some(row => typeof row.resultSummary === 'string' && row.resultSummary.trim().length > 0)
   const lines = [
     toon({
       tickets: view.map(row => ({
@@ -98,10 +120,12 @@ export function formatTicketList(refs: ShortIds, rows: readonly unknown[]): stri
         projectId: row.projectId ?? null,
         title: row.title ?? null,
         status: row.status ?? null,
+        ...(hasRepos ? { repositories: reposOf(row) } : {}),
         prState: row.prState ?? null,
         ciState: row.ciState ?? null,
         paused: Boolean(row.paused),
         attention: Boolean(row.attention),
+        ...(hasSummary ? { resultSummary: typeof row.resultSummary === 'string' && row.resultSummary.trim() ? excerpt(row.resultSummary, 100) : null } : {}),
         ...(hasFollowups ? { followups: followupsOf(row) } : {}),
       })),
     }),

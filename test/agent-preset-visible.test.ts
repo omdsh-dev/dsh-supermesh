@@ -7,8 +7,8 @@ function preset(id: string, extra: Partial<AgentPresetRow> = {}): AgentPresetRow
 }
 
 describe('新会话选择器的预设可见性', () => {
-  it('隐藏 manager / supervisor / worker，保留 orchestrator 与官方预设', () => {
-    const rows = [preset('standard', { isDefault: true }), preset('orchestrator'), preset('manager'), preset('supervisor'), preset('worker')]
+  it('隐藏 manager / worker，保留 orchestrator 与官方预设', () => {
+    const rows = [preset('standard', { isDefault: true }), preset('orchestrator'), preset('manager'), preset('worker')]
     expect(selectablePresets(rows, true).map(row => row.id)).toEqual(['standard', 'orchestrator'])
   })
   it('coding Tools 关闭时与官方一致地撤下 PTC 与 Minimal', () => {
@@ -29,8 +29,8 @@ describe('新会话选择器的预设可见性', () => {
 describe('空白会话预设对齐（reconcileBlankSessionPreset）', () => {
   const options = [preset('standard', { isDefault: true }), preset('orchestrator')]
 
-  it('遇到内部角色预设 manager / supervisor / worker 时直接锁定，不回退到 standard', () => {
-    for (const internal of ['manager', 'supervisor', 'worker'] as const) {
+  it('遇到内部角色预设 manager / worker 时直接锁定，不回退到 standard', () => {
+    for (const internal of ['manager', 'worker'] as const) {
       expect(isInternalPreset(internal)).toBe(true)
       expect(reconcileBlankSessionPreset({
         blank: true,
@@ -102,7 +102,7 @@ describe('新会话预设展示模式（resolveSeatPresentation）', () => {
   const orchestrator = preset('orchestrator')
   const options = [standard, orchestrator]
 
-  it('内部角色预设 manager / supervisor / worker 渲染只读角色标签，即使预设列表尚未加载也不闪烁标准模式', () => {
+  it('内部角色预设 manager / worker 渲染只读角色标签，即使预设列表尚未加载也不闪烁标准模式', () => {
     expect(resolveSeatPresentation({
       sessionPreset: 'manager',
       lockedPreset: null,
@@ -110,14 +110,6 @@ describe('新会话预设展示模式（resolveSeatPresentation）', () => {
       options: [],
       current: '',
     })).toEqual({ kind: 'readonly', role: 'manager' })
-
-    expect(resolveSeatPresentation({
-      sessionPreset: 'supervisor',
-      lockedPreset: null,
-      sessionRole: null,
-      options,
-      current: 'standard',
-    })).toEqual({ kind: 'readonly', role: 'supervisor' })
 
     expect(resolveSeatPresentation({
       sessionPreset: 'worker',

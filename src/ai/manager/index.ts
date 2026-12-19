@@ -5,7 +5,7 @@ import * as contextTools from '@/ai/_shared/tools/context'
 import * as inbox from '@/ai/_shared/tools/inbox'
 import * as routingTools from '@/ai/_shared/tools/routing'
 import * as communicateTools from '@/ai/manager/tools/communicate'
-import * as supervisorTools from '@/ai/manager/tools/supervisor'
+import * as repositoryTools from '@/ai/manager/tools/repository'
 import * as ticketTools from '@/ai/manager/tools/ticket'
 import * as workerTools from '@/ai/manager/tools/worker'
 import { definePreset } from '@/ai/preset'
@@ -14,7 +14,7 @@ import { skill } from '@/service/skill'
 export const manager = definePreset({
   id: 'manager',
   name: '项目编排',
-  description: '一个仓库一个：派 Worker、看汇报、收尾，任务走到哪一步由它推。不写代码。',
+  description: '一个项目一个（管理绑定的 1..N 个仓库）：派单 Worker 进共享工单工作区协同执行、看 Timeline 与汇报、收尾交付。不写代码。',
   instruction: composePrompt('manager'),
   order: 5,
   tools: [
@@ -30,7 +30,7 @@ export const manager = definePreset({
     communicateTools.escalate,
     routingTools.hand_back_trigger,
 
-    supervisorTools.supervisor_list,
+    repositoryTools.list_repositories,
 
     ticketTools.list_ticket,
     ticketTools.link_ticket,
@@ -67,6 +67,5 @@ export const manager = definePreset({
     plugins.toolSkill,
     plugins.toolTodo,
     plugins.toolWeb,
-
   ],
 })

@@ -5,7 +5,6 @@ import { randomUUID } from 'node:crypto'
 import { Model } from 'kysely-model'
 import { inboxRow, storedRole } from '@/database/inbox-roles'
 import { DeliveryAck } from '@/database/models/delivery-ack'
-
 import { DEFAULT_MAIN_AGENT_ID } from '@/database/models/main-agent'
 
 type NewMessage = Pick<InboxRow, 'type' | 'origin' | 'message'> & Partial<InboxRow>
@@ -14,7 +13,6 @@ export type InboxScope
   = | { type: 'orchestrator', mainAgentId?: string | null }
     | { type: 'reception', mainAgentId?: string | null }
     | { type: 'manager', projectId: string }
-    | { type: 'supervisor', supervisorId: string }
 
 function isDefaultMainScope(mainAgentId?: string | null): boolean {
   return !mainAgentId || mainAgentId === DEFAULT_MAIN_AGENT_ID
@@ -25,6 +23,7 @@ function matchesMainAgent(rowMainAgentId: string | null | undefined, scopeMainAg
     return !rowMainAgentId || rowMainAgentId === DEFAULT_MAIN_AGENT_ID
   return rowMainAgentId === scopeMainAgentId
 }
+
 export class Inbox extends Model<DB, 'inbox'> {
   constructor(db: Kysely<DB>) {
     super(db, 'inbox', 'id')
@@ -96,6 +95,45 @@ export class Inbox extends Model<DB, 'inbox'> {
     await this.db
       .updateTable('inbox')
       .set({ answer, answeredBy: storedRole[answeredBy], answeredAt, status: 'done', doneAt: answeredAt })
+      .where('id', '=', id)
+      .execute()
+  }
+
+  async setExternalMessageId(id: string, externalMessageId: string | null): Promise<void> {
+    await this.db
+      .updateTable('inbox')
+      .set({ externalMessageId })
+      .where('id', '=', id)
+      .execute()
+  }
+
+  async findByExternalMessageId(externalMessageId: string): Promise<InboxRow | undefined> {
+    const row = await this.db
+      .selectFrom('inbox')
+      .selectAll()
+      .where('externalMessageId', '=', externalMessageId)
+      .orderBy('createdAt', 'desc')
+      .executeTakeFirst()
+    return row && inboxRow(row)
+  }
+
+  async findLatestResultByTicket(ticketId: string, channelId?: string): Promise<InboxRow | undefined> {
+    let query = this.db
+      .selectFrom('inbox')
+      .selectAll()
+      .where('ticketId', '=', ticketId)
+      .where('type', '=', 'user')
+      .where('replyPurpose', '=', 'result')
+    if (channelId)
+      query = query.where('channelId', '=', channelId)
+    const row = await query.orderBy('createdAt', 'desc').orderBy('seq', 'desc').executeTakeFirst()
+    return row && inboxRow(row)
+  }
+
+  async setActionPayload(id: string, actionPayload: string | null): Promise<void> {
+    await this.db
+      .updateTable('inbox')
+      .set({ actionPayload })
       .where('id', '=', id)
       .execute()
   }
@@ -183,7 +221,7 @@ export class Inbox extends Model<DB, 'inbox'> {
       .execute()
   }
 
-  async reassign(id: string, type: InboxTarget, refs: { projectId?: string | null, supervisorId?: string | null } = {}): Promise<void> {
+  async reassign(id: string, type: InboxTarget, refs: { projectId?: string | null } = {}): Promise<void> {
     await this.db
       .updateTable('inbox')
       .set({ type: storedRole[type], ...refs })
@@ -214,7 +252,7 @@ export class Inbox extends Model<DB, 'inbox'> {
   }
 
   async enqueue(value: NewMessage & Pick<InboxRow, 'kind'>): Promise<InboxRow> {
-    if (!['user', 'reception', 'orchestrator', 'manager', 'supervisor'].includes(value.type))
+    if (!['user', 'reception', 'orchestrator', 'manager'].includes(value.type))
       throw new Error('invalid_inbox_recipient')
     const insert = async (trx: Kysely<DB>) => {
       const model = new Inbox(trx)
@@ -222,7 +260,6 @@ export class Inbox extends Model<DB, 'inbox'> {
         const existing = await model.findById(value.id)
         if (existing)
           return existing
-        // 迁移保留原邮件 ID；重读评论时不能因收件项目换了 ID 再派一次。
         if (value.origin === 'channel' && value.type === 'manager' && value.kind === 'trigger' && value.triggerId) {
           const prior = value.ticketId
             ? await trx.selectFrom('inbox').selectAll().where('triggerId', '=', value.triggerId).where('ticketId', '=', value.ticketId).where('origin', '=', 'channel').where('type', '=', storedRole.manager).where('kind', '=', 'trigger').executeTakeFirst()
@@ -240,7 +277,9 @@ export class Inbox extends Model<DB, 'inbox'> {
         createdAt: new Date().toISOString(),
         mainAgentId: null,
         projectId: null,
-        supervisorId: null,
+        externalMessageId: null,
+        actionKind: null,
+        actionPayload: null,
         title: null,
         doneAt: null,
         closedAt: null,
@@ -348,7 +387,7 @@ export class Inbox extends Model<DB, 'inbox'> {
     return rows.flatMap(row => row.ticketId ? [row.ticketId] : [])
   }
 
-  async rewriteTicketNotice(id: string, value: { origin: InboxOrigin, projectId: string, supervisorId: string | null, ticketId: string, title: string | null, message: string }): Promise<InboxRow | undefined> {
+  async rewriteTicketNotice(id: string, value: { origin: InboxOrigin, projectId: string, ticketId: string, title: string | null, message: string }): Promise<InboxRow | undefined> {
     await this.db
       .updateTable('inbox')
       .set({
@@ -356,7 +395,6 @@ export class Inbox extends Model<DB, 'inbox'> {
         origin: storedRole[value.origin],
         kind: 'ticket',
         projectId: value.projectId,
-        supervisorId: value.supervisorId,
         ticketId: value.ticketId,
         title: value.title,
         message: value.message,
@@ -392,7 +430,7 @@ export class Inbox extends Model<DB, 'inbox'> {
   }
 
   async listScoped(scope: InboxScope): Promise<InboxRow[]> {
-    if (!['reception', 'orchestrator', 'manager', 'supervisor'].includes(scope.type))
+    if (!['reception', 'orchestrator', 'manager'].includes(scope.type))
       throw new Error('invalid_inbox_recipient')
     const base = () => this.db.selectFrom('inbox').selectAll().where('status', '=', 'pending')
     const incoming = base().where('type', '=', storedRole[scope.type])
@@ -404,35 +442,29 @@ export class Inbox extends Model<DB, 'inbox'> {
     const [own, failed] = await Promise.all([
       scope.type === 'manager'
         ? incoming.where('projectId', '=', scope.projectId).execute()
-        : scope.type === 'supervisor'
-          ? incoming.where('supervisorId', '=', scope.supervisorId).execute()
-          : scopeMain(incoming, scope.mainAgentId).execute(),
+        : scopeMain(incoming, scope.mainAgentId).execute(),
       scope.type === 'manager'
         ? undelivered.where('projectId', '=', scope.projectId).execute()
-        : scope.type === 'supervisor'
-          ? undelivered.where('supervisorId', '=', scope.supervisorId).execute()
-          : scope.type === 'reception'
-            ? scopeMain(undelivered.where('origin', '=', 'reception').where('projectId', 'is', null).where('supervisorId', 'is', null), scope.mainAgentId).execute()
-            : scopeMain(undelivered.where('origin', '!=', 'reception').where('projectId', 'is', null).where('supervisorId', 'is', null), scope.mainAgentId).execute(),
+        : scope.type === 'reception'
+          ? scopeMain(undelivered.where('origin', '=', 'reception').where('projectId', 'is', null), scope.mainAgentId).execute()
+          : scopeMain(undelivered.where('origin', '!=', 'reception').where('projectId', 'is', null), scope.mainAgentId).execute(),
     ])
     return [...own, ...failed].map(inboxRow).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.seq - b.seq)
   }
 
-  owns(row: Pick<InboxRow, 'type' | 'origin' | 'kind' | 'status' | 'deliveryState' | 'nextRetryAt' | 'mainAgentId' | 'projectId' | 'supervisorId'>, scope: InboxScope): boolean {
-    if (!['reception', 'orchestrator', 'manager', 'supervisor'].includes(scope.type))
+  owns(row: Pick<InboxRow, 'type' | 'origin' | 'kind' | 'status' | 'deliveryState' | 'nextRetryAt' | 'mainAgentId' | 'projectId'>, scope: InboxScope): boolean {
+    if (!['reception', 'orchestrator', 'manager'].includes(scope.type))
       return false
     const scoped = scope.type === 'manager'
       ? row.projectId === scope.projectId
-      : scope.type === 'supervisor'
-        ? row.supervisorId === scope.supervisorId
-        : matchesMainAgent(row.mainAgentId, scope.mainAgentId)
+      : matchesMainAgent(row.mainAgentId, scope.mainAgentId)
     if (row.type === scope.type)
       return scoped
     if (row.type === 'user' && row.kind === 'notice' && row.status === 'pending' && row.deliveryState === 'failed' && row.nextRetryAt === null && scoped) {
       if (scope.type === 'reception')
-        return row.origin === 'reception' && row.projectId === null && row.supervisorId === null
+        return row.origin === 'reception' && row.projectId === null
       if (scope.type === 'orchestrator')
-        return row.origin !== 'reception' && row.projectId === null && row.supervisorId === null
+        return row.origin !== 'reception' && row.projectId === null
       return true
     }
     return false
@@ -472,12 +504,9 @@ export class Inbox extends Model<DB, 'inbox'> {
         throw new Error('只能升级指向当前身份的 pending ask')
       if (scope.type === 'orchestrator' || scope.type === 'reception')
         throw new Error('主编排应通过 ask_user 询问人，不能自动升级')
-      const supervisor = scope.type === 'manager' && row.ticketId
-        ? await trx.selectFrom('supervisor_ticket').innerJoin('supervisor', 'supervisor.id', 'supervisor_ticket.supervisorId').select('supervisor.id').where('ticketId', '=', row.ticketId).where('supervisor.status', '=', 'active').orderBy('supervisor.createdAt').executeTakeFirst()
-        : undefined
       const ticketMainAgentId = row.mainAgentId
         ?? (row.ticketId ? (await trx.selectFrom('ticket').select('mainAgentId').where('id', '=', row.ticketId).executeTakeFirst())?.mainAgentId ?? null : null)
-      await trx.updateTable('inbox').set(eb => ({ type: supervisor ? 'supervisor' : storedRole.orchestrator, mainAgentId: ticketMainAgentId, supervisorId: supervisor?.id ?? (row.origin === 'supervisor' ? row.supervisorId : null), escalations: eb('escalations', '+', 1), lastEscalatedAt: now, readAt: null, deliveryState: 'queued', deliveryAttempts: 0, deliveredAt: null, deliveryError: null, nextRetryAt: null })).where('id', '=', id).execute()
+      await trx.updateTable('inbox').set(eb => ({ type: storedRole.orchestrator, mainAgentId: ticketMainAgentId, escalations: eb('escalations', '+', 1), lastEscalatedAt: now, readAt: null, deliveryState: 'queued', deliveryAttempts: 0, deliveredAt: null, deliveryError: null, nextRetryAt: null })).where('id', '=', id).execute()
       return (await model.findById(id))!
     })
   }
@@ -488,19 +517,12 @@ export class Inbox extends Model<DB, 'inbox'> {
   }
 
   async enqueueAnswer(row: InboxRow): Promise<void> {
-    if (!row.answer || !row.answeredBy || (row.origin !== 'reception' && row.origin !== 'orchestrator' && row.origin !== 'manager' && row.origin !== 'supervisor'))
+    if (!row.answer || !row.answeredBy || (row.origin !== 'reception' && row.origin !== 'orchestrator' && row.origin !== 'manager'))
       return
-    // 人回答的 ask 没有对应的 InboxOrigin：人只在渠道上说话，按 channel 记来源。
     const origin = row.answeredBy === 'user' ? 'channel' : row.answeredBy
-    await this.enqueue({ id: `supermesh:answer:${row.id}`, type: row.origin, origin, kind: 'notice', title: row.title, message: row.answer, mainAgentId: row.mainAgentId, projectId: row.projectId, supervisorId: row.supervisorId, ticketId: row.ticketId, workerId: row.workerId, threadId: row.threadId, triggerId: row.triggerId })
+    await this.enqueue({ id: `supermesh:answer:${row.id}`, type: row.origin, origin, kind: 'notice', title: row.title, message: row.answer, mainAgentId: row.mainAgentId, projectId: row.projectId, ticketId: row.ticketId, workerId: row.workerId, threadId: row.threadId, triggerId: row.triggerId })
   }
 
-  /**
-   * 还没交出去的答案。
-   *
-   * 判据是 `answerRelayedAt` 为空，不是「有没有 answer」：答案一写下就已经 done，
-   * 按 answer 扫会把历史上所有答过的 ask 每一轮都捞出来重投一遍。
-   */
   async listAnswered(): Promise<InboxRow[]> {
     const rows = await this.db.selectFrom('inbox').selectAll().where('kind', '=', 'ask').where('answer', 'is not', null).where('answerRelayedAt', 'is', null).where('status', '=', 'done').orderBy('seq').execute()
     return rows.map(inboxRow)
@@ -510,7 +532,6 @@ export class Inbox extends Model<DB, 'inbox'> {
     await this.db.transaction().execute(async (trx) => {
       const model = new Inbox(trx)
       const row = await model.findById(id)
-      // 已经交出去过的答案不再改投：重复改投只会让编排反复看到同一条历史答案。
       if (!row?.answer || row.answerRelayedAt)
         return
       await model.enqueue({
@@ -543,7 +564,7 @@ export class Inbox extends Model<DB, 'inbox'> {
   }
 
   async listDelivery(): Promise<InboxRow[]> {
-    const rows = await this.db.selectFrom('inbox').selectAll().where('type', 'in', [storedRole.reception, storedRole.orchestrator, storedRole.manager, 'supervisor']).where('status', '=', 'pending').orderBy('seq').execute()
+    const rows = await this.db.selectFrom('inbox').selectAll().where('type', 'in', [storedRole.reception, storedRole.orchestrator, storedRole.manager]).where('status', '=', 'pending').orderBy('seq').execute()
     return rows.map(inboxRow)
   }
 
@@ -566,7 +587,7 @@ export class Inbox extends Model<DB, 'inbox'> {
       .selectFrom('inbox')
       .selectAll()
       .where('type', '=', 'user')
-      .where(eb => eb.or([eb('triggerId', 'is not', null), eb('replyPurpose', '=', 'notice')]))
+      .where(eb => eb.or([eb('triggerId', 'is not', null), eb('replyPurpose', '=', 'notice'), eb('replyPurpose', '=', 'result')]))
       .where('kind', 'in', ['notice', 'ask'])
       .where('status', '=', 'pending')
       .orderBy('seq')
@@ -581,7 +602,7 @@ export class Inbox extends Model<DB, 'inbox'> {
         query = query.where('workerId', '=', value.workerId)
       else if (value.origin === 'manager' && value.ticketId)
         query = query.where('projectId', value.projectId ? '=' : 'is', value.projectId ?? null).where('ticketId', '=', value.ticketId)
-      else query = query.where('projectId', value.projectId ? '=' : 'is', value.projectId ?? null).where('supervisorId', value.supervisorId ? '=' : 'is', value.supervisorId ?? null).where('triggerId', value.triggerId ? '=' : 'is', value.triggerId ?? null).where('message', '=', value.message)
+      else query = query.where('projectId', value.projectId ? '=' : 'is', value.projectId ?? null).where('triggerId', value.triggerId ? '=' : 'is', value.triggerId ?? null).where('message', '=', value.message)
       const pending = await query.executeTakeFirst()
       if (pending) {
         if (pending.message !== value.message)

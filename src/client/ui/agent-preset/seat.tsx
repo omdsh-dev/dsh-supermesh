@@ -13,7 +13,7 @@ import { IconAgentPresetOutlineRegular, IconChevronDownOutlineRegular, IconWarni
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { getApiSupermeshSessionRole } from '@/client/apis'
-import { AgentIcon, GitForkIcon, Layers2Icon, UsersRoundIcon } from '@/client/components/icons'
+import { AgentIcon, GitForkIcon, Layers2Icon } from '@/client/components/icons'
 import { keys } from '@/client/config/query-keys'
 import { fallbackPreset, isInternalPreset, reconcileBlankSessionPreset, resolveSeatPresentation, selectablePresets } from '@/client/ui/agent-preset/presets'
 import { resolveSessionRole, sessionRoleCopy } from '@/client/ui/session-role/role'
@@ -41,8 +41,6 @@ function RoleGlyph({ role }: { role: SessionRole }) {
     return <GitForkIcon width={14} height={14} className="shrink-0" />
   if (role === 'manager')
     return <Layers2Icon width={14} height={14} className="shrink-0" />
-  if (role === 'supervisor')
-    return <UsersRoundIcon width={14} height={14} className="shrink-0" />
   return <AgentIcon width={14} height={14} className="shrink-0" />
 }
 

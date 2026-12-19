@@ -12,7 +12,7 @@ export function ChannelCard({ onMore }: { onMore: () => void }): ReactNode {
   const { t } = useTranslation()
   const { data: channels, isLoading, error } = useQuery({ queryKey: keys.channel, queryFn: () => getApiSupermeshChannel() })
   const items = (channels ?? [])
-    .map(channel => ({ kind: channel.kind, name: channel.name, connected: channel.status === 'online' }))
+    .map(channel => ({ id: channel.id, kind: channel.kind, name: channel.name, connected: channel.status === 'online' }))
     .sort((left, right) => Number(right.connected) - Number(left.connected))
   const displayed = items.slice(0, 3)
   return (
@@ -22,7 +22,7 @@ export function ChannelCard({ onMore }: { onMore: () => void }): ReactNode {
         : isLoading
           ? <p role="status" className="mt-auto text-xs leading-5 text-(--dsw-alias-label-tertiary)">加载中…</p>
           : items.length
-            ? <div className="mt-auto grid min-h-[83px] grid-cols-3 gap-2">{displayed.map(channel => <ChannelTile key={channel.kind} channel={channel} />)}</div>
+            ? <div className="mt-auto grid min-h-[83px] grid-cols-3 gap-2">{displayed.map(channel => <ChannelTile key={channel.id} channel={channel} />)}</div>
             : <Empty title={t('overviewChannelsEmpty')} description={t('overviewChannelsEmptyDescription')} icon={<ChannelsIcon width={24} height={24} />} />}
       <p className="mt-auto pt-3 text-xs leading-5 text-(--dsw-alias-label-tertiary)">{t('overviewOtherChannel')}</p>
     </SummaryCard>

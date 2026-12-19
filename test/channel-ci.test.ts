@@ -12,7 +12,8 @@ const at = new Date().toISOString()
 
 beforeAll(async () => {
   await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
-  await db.insertInto('project').values({ id: projectId, name: 'CI 采集', workspaceId: `ci-workspace-${suffix}`, directory: `/tmp/ci-${suffix}`, remoteUrl: `https://github.com/${repository}`, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+  await db.insertInto('project').values({ id: projectId, name: 'CI 采集', enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+  await db.repository.createRepository({ id: `ci-repo-${suffix}`, projectId, name: 'CI 采集', slug: suffix, workspaceId: `ci-workspace-${suffix}`, directory: `/tmp/ci-${suffix}`, remoteUrl: `https://github.com/${repository}`, defaultBranch: null, sourceKind: 'clone', enabled: 1, createdAt: at, updatedAt: at })
 })
 
 function notify(fingerprint: string): Promise<void> {

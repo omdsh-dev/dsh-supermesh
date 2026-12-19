@@ -26,8 +26,14 @@ import { ChannelError, sanitizePlatformText } from '@/channel/_shared/error'
 import { resolveQqGroupNameCached } from './groups'
 import {
   buildQqApprovalKeyboard,
+  buildQqRepoAddKeyboard,
+  buildQqResultKeyboard,
   formatQqApprovalFallbackText,
   formatQqApprovalMarkdown,
+  formatQqRepoAddFallbackText,
+  formatQqRepoAddMarkdown,
+  formatQqResultFallbackText,
+  formatQqResultMarkdown,
   parseQqInteractionAction,
 } from './keyboard'
 import { normalizeQqMessage, normalizeQqOutboundResult, sanitizeQqPlainText } from './normalize'
@@ -217,15 +223,17 @@ async function sendWithBotInner(
   })
   const { target, extra } = toSdkReplyTarget(resolved)
 
-  if (request.kind === 'approval' && request.approval) {
-    const markdownContent = formatQqApprovalMarkdown(request.approval, request.rawMessage || request.text)
-    const keyboard = buildQqApprovalKeyboard(request.approval)
+  async function sendMarkdownWithFallback(
+    markdownContent: string,
+    keyboard: ReturnType<typeof buildQqApprovalKeyboard>,
+    fallbackText: string,
+  ): Promise<ChatOutboundResult> {
     try {
       const response = await bot.send({
         target,
         msgType: MsgType.MARKDOWN,
         markdown: { content: markdownContent },
-        keyboard,
+        ...(keyboard.content.rows.length > 0 ? { keyboard } : {}),
         ...(extra ? { extra } : {}),
       })
       return recordOutboundMessage(response, appId, markdownContent)
@@ -235,7 +243,6 @@ async function sendWithBotInner(
       if (!shouldFallbackApprovalToText(error))
         throw error
 
-      const fallbackText = formatQqApprovalFallbackText(request.approval, request.rawMessage || request.text)
       const retryResolved = resolveReplyTarget({
         scope: qqScope,
         targetId: request.chatId,
@@ -247,7 +254,7 @@ async function sendWithBotInner(
       const fallbackResponse = await bot.send({
         target: retry.target,
         msgType: MsgType.TEXT,
-        content: fallbackText,
+        content: sanitizeQqPlainText(fallbackText),
         ...(retry.extra ? { extra: retry.extra } : {}),
       })
       return {
@@ -255,6 +262,30 @@ async function sendWithBotInner(
         usedFallback: true,
       }
     }
+  }
+
+  if (request.kind === 'result' && request.resultCard) {
+    return sendMarkdownWithFallback(
+      formatQqResultMarkdown(request.resultCard),
+      buildQqResultKeyboard(request.resultCard),
+      formatQqResultFallbackText(request.resultCard),
+    )
+  }
+
+  if (request.kind === 'repo_add' && request.repoAction) {
+    return sendMarkdownWithFallback(
+      formatQqRepoAddMarkdown(request.repoAction),
+      buildQqRepoAddKeyboard(request.repoAction),
+      formatQqRepoAddFallbackText(request.repoAction),
+    )
+  }
+
+  if (request.kind === 'approval' && request.approval) {
+    return sendMarkdownWithFallback(
+      formatQqApprovalMarkdown(request.approval, request.rawMessage || request.text),
+      buildQqApprovalKeyboard(request.approval),
+      formatQqApprovalFallbackText(request.approval, request.rawMessage || request.text),
+    )
   }
 
   const content = sanitizeQqPlainText(request.text)

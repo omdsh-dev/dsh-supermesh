@@ -1,9 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { getServerContext } from 'dsh-h3/utils'
-import { db } from '@/database'
 import { scheduler } from '@/runtime/scheduler'
 import { server } from '@/server'
-import { archive } from '@/service/archive'
 import { bot } from '@/service/bot'
 import { channel } from '@/service/channel'
 import { chat } from '@/service/chat'
@@ -38,24 +36,6 @@ export const runtime = defineService({
   },
 })
 
-async function closeFinishedSupervisors(): Promise<void> {
-  for (const supervisor of await db.supervisor.listActive()) {
-    const tickets = await Promise.all((await db.supervisorTicket.listBySupervisor(supervisor.id)).map(link => db.ticket.findById(link.ticketId)))
-    if (!tickets.length || tickets.some(ticket => !ticket || !['done', 'completed', 'cancelled'].includes(ticket.status)))
-      continue
-    // 手上还有没处理完的消息就先不收：那可能是等待中的协调任务，
-    // 直接关掉会让整条跨项目链路静默停在这里。
-    const pending = await db.inbox.listPending('supervisor', null)
-    if (pending.some(message => message.supervisorId === supervisor.id))
-      continue
-    await db.supervisor.close(supervisor.id, new Date().toISOString())
-    if (supervisor.sessionId) {
-      await session.stop(supervisor.sessionId).catch(() => undefined)
-      await archive.session(supervisor.sessionId)
-    }
-  }
-}
-
 async function activate(): Promise<() => Promise<void>> {
   const controller = new AbortController()
   const pending = new Set<Promise<unknown>>()
@@ -88,6 +68,7 @@ async function activate(): Promise<() => Promise<void>> {
     stops.push(() => channel.cleanup())
     stops.push(session.start(), worktree.start(), project.start(), inbox.start(), worker.start())
     await scheduler.ready()
+    await setting.load().catch(() => undefined)
     await session.workspace()
     if (await session.findOrchestrator())
       await session.create('orchestrator', {})
@@ -105,7 +86,6 @@ async function activate(): Promise<() => Promise<void>> {
       await inbox.deliver()
       await worker.reconcile()
       await forge.reconcile()
-      await closeFinishedSupervisors()
       const active = getServerContext<Context>(server).agents.list()
       const entries = []
       for (const agent of active) {

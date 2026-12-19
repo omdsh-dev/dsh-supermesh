@@ -1,4 +1,4 @@
-# antfu create-pr
+# create-pr
 
 Open a reviewable GitHub pull request from the current branch: Conventional Commits title,
 concise evidence-based body, and before/after screenshots attached with `gh --attach` for

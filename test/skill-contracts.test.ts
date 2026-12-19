@@ -15,7 +15,7 @@ it('各角色的渠道索引与可发现的技能一致，本人账号命令仍�
     const catalog = await provider.list({})
     const skills = Array.isArray(catalog) ? catalog : catalog.candidates
     const channels = skills.filter(item => item.name.startsWith('supermesh-channel-')).map(item => item.name).sort()
-    for (const role of ['orchestrator', 'manager', 'supervisor', 'worker'] as const) {
+    for (const role of ['reception', 'orchestrator', 'manager', 'worker'] as const) {
       const listed = Array.from(composePrompt(role).matchAll(/`(supermesh-channel-[a-z-]+)`/g), match => match[1]).sort()
       expect(listed, role).toEqual(channels)
     }

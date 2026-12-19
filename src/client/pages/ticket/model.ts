@@ -7,12 +7,13 @@ import { isOpaqueIdentifier, middleEllipsis, parseThreadTarget } from '@/utils/d
 
 export type { TicketStatusFilter }
 
+export type TicketBoardStatus = 'queued' | 'running' | 'ready' | 'done' | 'cancelled'
+
 export interface TicketFilters {
   query: string
   channel: 'all' | OverviewChannelKind
   projectId: 'all' | string
-  status: TicketStatusFilter
-  hasPrOnly: boolean
+  showCancelled: boolean
 }
 
 export interface FormattedTicketTriggerSource {
@@ -35,23 +36,20 @@ const PR_STATE_KEYS: Record<string, DshSupermeshKey> = {
   closed: 'ticketPrClosed',
 }
 
-export const TICKET_STATUS_OPTIONS = [
-  { id: 'all', label: 'ticketAllStatuses' },
-  { id: 'in_progress', label: 'overviewInProgress' },
-  { id: 'blocked', label: 'overviewBlocked' },
-  { id: 'queued', label: 'ticketStatusQueued' },
-  { id: 'running', label: 'overviewStatusRunning' },
-  { id: 'review', label: 'overviewStatusReview' },
-  { id: 'completed', label: 'ticketStageEnded' },
-  { id: 'cancelled', label: 'ticketStatusCancelled' },
-] as const satisfies readonly { id: TicketStatusFilter, label: DshSupermeshKey }[]
+export const TICKET_STATUS_META: Record<TicketBoardStatus, { label: DshSupermeshKey, tone: 'info' | 'warning' | 'success' | 'quiet' | 'danger' }> = {
+  queued: { label: 'ticketStatusQueued', tone: 'quiet' },
+  running: { label: 'ticketStatusRunning', tone: 'info' },
+  ready: { label: 'ticketStatusReady', tone: 'warning' },
+  done: { label: 'ticketStatusDone', tone: 'success' },
+  cancelled: { label: 'ticketStatusCancelled', tone: 'quiet' },
+}
 
 export const TICKET_STAGE_META: Record<TicketStage, { label: DshSupermeshKey, tone: 'info' | 'warning' | 'success' | 'quiet' | 'danger' }> = {
   needs_human: { label: 'ticketStageNeedsHuman', tone: 'warning' },
-  running: { label: 'overviewStatusRunning', tone: 'info' },
+  running: { label: 'ticketStatusRunning', tone: 'info' },
   queued: { label: 'ticketStatusQueued', tone: 'quiet' },
-  review: { label: 'overviewStatusReview', tone: 'warning' },
-  ended: { label: 'ticketStageEnded', tone: 'success' },
+  review: { label: 'ticketStatusReady', tone: 'warning' },
+  ended: { label: 'ticketStatusDone', tone: 'success' },
   cancelled: { label: 'ticketStatusCancelled', tone: 'quiet' },
 }
 
@@ -67,7 +65,7 @@ export interface TicketExecutionFailure {
 interface ExecutionLike {
   id?: string
   createdAt: string
-  reportState?: 'failed' | 'progress' | 'ready' | 'dropped' | null
+  reportState?: 'failed' | 'ready' | 'dropped' | null
   report?: string | null
   reportAt?: string | null
   endedReason?: 'completed' | 'stopped' | 'failed' | 'restarted' | null

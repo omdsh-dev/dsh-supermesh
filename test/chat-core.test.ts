@@ -1434,11 +1434,22 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
     await db.project.create({
       id: projectId,
       name: 'Issue 127 Project',
+      enabled: 1,
+      orchestratorSessionId: null,
+      createdAt: baseIso,
+      updatedAt: baseIso,
+    })
+    await db.repository.createRepository({
+      id: `repo-127-${suffix}`,
+      projectId,
+      name: 'Issue 127 Project',
+      slug: `issue-127-${suffix}`,
       workspaceId: `ws-127-${suffix}`,
       directory: `/isolated/127-${suffix}`,
       remoteUrl: `https://github.com/org/127-${suffix}.git`,
+      defaultBranch: null,
+      sourceKind: 'clone',
       enabled: 1,
-      orchestratorSessionId: null,
       createdAt: baseIso,
       updatedAt: baseIso,
     })
@@ -2032,11 +2043,22 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
       await db.project.create({
         id: projectId,
         name: 'Closed Ticket Regression',
+        enabled: 1,
+        orchestratorSessionId: null,
+        createdAt: baseIso,
+        updatedAt: baseIso,
+      })
+      await db.repository.createRepository({
+        id: `repo-closed-${suffix}`,
+        projectId,
+        name: 'Closed Ticket Regression',
+        slug: `closed-${suffix}`,
         workspaceId: `ws-closed-${suffix}`,
         directory: `/isolated/closed-${suffix}`,
         remoteUrl: `https://github.com/org/closed-${suffix}.git`,
+        defaultBranch: null,
+        sourceKind: 'clone',
         enabled: 1,
-        orchestratorSessionId: null,
         createdAt: baseIso,
         updatedAt: baseIso,
       })
@@ -2059,7 +2081,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
         channelId: 'qq',
         title: '历史已完成工单',
         description: null,
-        status: 'completed',
+        status: 'done',
         createdAt: baseIso,
         updatedAt: baseIso,
         startedAt: baseIso,
@@ -2135,7 +2157,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
         threadId,
       })
       expect(await db.inbox.findById(`${msg2.triggerId}:inbox:${projectId}`)).toBeUndefined()
-      expect(await db.ticket.findById(completedTicketId)).toMatchObject({ status: 'completed' })
+      expect(await db.ticket.findById(completedTicketId)).toMatchObject({ status: 'done' })
 
       const batchTrigger = await db.trigger.findById(msg2.triggerId!)
       expect(await triggerStrength(batchTrigger!)).toBe('inferred')
@@ -2157,7 +2179,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
         createdAt: new Date(nowMs + 5_000).toISOString(),
       })
       expect(explicitMention.action).toBe('triggered')
-      expect(await db.ticket.findById(completedTicketId)).toMatchObject({ status: 'completed' })
+      expect(await db.ticket.findById(completedTicketId)).toMatchObject({ status: 'done' })
       expect(await db.inbox.findById(`${explicitMention.triggerId}:inbox:main`)).toMatchObject({
         type: 'orchestrator',
         projectId,

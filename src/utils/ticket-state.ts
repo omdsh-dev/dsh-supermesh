@@ -23,7 +23,7 @@ export interface TicketDerivedState {
   pendingAsk: boolean
 }
 
-const CLOSED_STATUS: readonly TicketStatus[] = ['done', 'completed', 'cancelled']
+const CLOSED_STATUS: readonly TicketStatus[] = ['done', 'cancelled']
 
 export function isTicketClosed(status: TicketStatus): boolean {
   return CLOSED_STATUS.includes(status)
@@ -48,7 +48,7 @@ function deriveStage(
 ): TicketStage {
   if (ticket.status === 'cancelled')
     return 'cancelled'
-  if (ticket.status === 'done' || ticket.status === 'completed')
+  if (ticket.status === 'done')
     return 'ended'
   if (pendingAsk)
     return 'needs_human'
@@ -57,7 +57,7 @@ function deriveStage(
       return 'queued'
     if (ticket.status === 'running')
       return 'running'
-    if (ticket.status === 'review')
+    if (ticket.status === 'ready')
       return 'review'
     return 'ended'
   }
@@ -67,14 +67,14 @@ function deriveStage(
     return 'running'
   if (worker.status === 'queued')
     return 'queued'
-  if (worker.reportState === 'ready') {
-    const reviewablePr = Boolean(ticket.prUrl) && ticket.prState !== 'merged' && ticket.prState !== 'closed'
-    return ticket.status === 'review' || reviewablePr ? 'review' : 'ended'
-  }
-  if (ticket.status === 'review' && worker.endedReason !== 'failed')
+  if (ticket.status === 'ready' || worker.reportState === 'ready')
     return 'review'
   if (worker.endedReason === 'failed')
     return 'needs_human'
+  if (ticket.status === 'queued')
+    return 'queued'
+  if (ticket.status === 'running')
+    return 'running'
   return 'ended'
 }
 

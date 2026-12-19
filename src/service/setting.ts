@@ -17,12 +17,12 @@ const defaults: Settings = {
     reception: { ...DEFAULT_OFF_EFFORT_MODEL },
     orchestrator: null,
     manager: null,
-    supervisor: null,
     worker: null,
     observer: { ...DEFAULT_OFF_EFFORT_MODEL },
   },
   memoryLimits: { ...DEFAULT_MEMORY_LIMITS },
   workerPreset: null,
+  publicBaseUrl: null,
   administrators: [],
   inferred: 'observe',
   maxWorkers: 10,
@@ -47,13 +47,18 @@ const limits = {
   collectIntervalSeconds: [60, 3600],
 } as const
 const roles = Object.keys(defaults.models) as (keyof RoleModels)[]
-const storedRoles = [...roles, 'main', 'project']
+const storedRoles = [...roles, 'main', 'project', 'supervisor']
 let writing: Promise<void> = Promise.resolve()
+let cachedPublicBaseUrl: string | null = null
 
 export const setting = defineService({
+  publicBaseUrl(): string | null {
+    return cachedPublicBaseUrl
+  },
   async load(): Promise<Settings> {
     const value: unknown = await storage.getItem('setting.json')
     if (value === null) {
+      cachedPublicBaseUrl = null
       return {
         ...defaults,
         administrators: [],
@@ -67,11 +72,14 @@ export const setting = defineService({
     const { updatedAt, ...patch } = value as Record<string, unknown>
     if ((updatedAt !== undefined && typeof updatedAt !== 'string') || !valid(patch, true))
       throw new Error('invalid_stored_settings')
+    const publicBaseUrl = normalizePublicBaseUrl(patch.publicBaseUrl)
+    cachedPublicBaseUrl = publicBaseUrl
     return {
       ...defaults,
       ...patch,
       defaultModel: normalizeDefaultModel(patch.defaultModel),
       workerPreset: normalizeWorkerPreset(patch.workerPreset),
+      publicBaseUrl,
       administrators: normalizeAdministrators((patch.administrators ?? []) as string[]),
       models: normalizeModels(patch.models),
       memoryLimits: normalizeMemoryLimits(patch.memoryLimits, DEFAULT_MEMORY_LIMITS),
@@ -86,11 +94,13 @@ export const setting = defineService({
       models: rawModels,
       defaultModel: rawDefaultModel,
       workerPreset: rawWorkerPreset,
+      publicBaseUrl: rawPublicBaseUrl,
       administrators: rawAdmins,
       ...rest
     } = patch
     const snapshotDefaultModel = rawDefaultModel === undefined ? undefined : normalizeDefaultModel(rawDefaultModel)
     const snapshotWorkerPreset = rawWorkerPreset === undefined ? undefined : normalizeWorkerPreset(rawWorkerPreset)
+    const snapshotPublicBaseUrl = rawPublicBaseUrl === undefined ? undefined : normalizePublicBaseUrl(rawPublicBaseUrl)
     const snapshotAdmins = rawAdmins === undefined ? undefined : normalizeAdministrators(rawAdmins)
     const snapshotModels = rawModels === undefined ? undefined : { ...rawModels }
     const snapshotMemoryLimits = rawMemoryLimits === undefined ? undefined : { ...rawMemoryLimits }
@@ -101,12 +111,14 @@ export const setting = defineService({
         ...rest,
         defaultModel: snapshotDefaultModel === undefined ? current.defaultModel : snapshotDefaultModel,
         workerPreset: snapshotWorkerPreset === undefined ? current.workerPreset : snapshotWorkerPreset,
+        publicBaseUrl: snapshotPublicBaseUrl === undefined ? current.publicBaseUrl : snapshotPublicBaseUrl,
         administrators: snapshotAdmins === undefined ? current.administrators : snapshotAdmins,
         models: snapshotModels === undefined ? current.models : normalizeModels(snapshotModels, current.models),
         memoryLimits: snapshotMemoryLimits === undefined ? current.memoryLimits : normalizeMemoryLimits(snapshotMemoryLimits, current.memoryLimits),
         updatedAt: new Date().toISOString(),
       }
       await storage.setItem('setting.json', next)
+      cachedPublicBaseUrl = next.publicBaseUrl
       return next
     })
     writing = operation.then(() => undefined, () => undefined)
@@ -135,6 +147,8 @@ function valid(value: unknown, allowEmpty = false): value is SettingsPatch {
       return validMemoryLimits(entry)
     if (key === 'workerPreset')
       return entry === null || (typeof entry === 'string' && entry.trim().length > 0)
+    if (key === 'publicBaseUrl')
+      return validPublicBaseUrl(entry)
     if (!Object.hasOwn(limits, key))
       return false
     const [min, max] = limits[key as keyof typeof limits]
@@ -201,7 +215,6 @@ function cloneDefaultModels(): RoleModels {
     reception: { ...DEFAULT_OFF_EFFORT_MODEL },
     orchestrator: null,
     manager: null,
-    supervisor: null,
     worker: null,
     observer: { ...DEFAULT_OFF_EFFORT_MODEL },
   }
@@ -260,6 +273,30 @@ function normalizeMemoryLimits(value: unknown, base: MemoryLimits): MemoryLimits
     maxEntryChars: clamp(obj.maxEntryChars, base.maxEntryChars, MEMORY_LIMIT_BOUNDS.maxEntryChars),
     maxTotalChars: clamp(obj.maxTotalChars, base.maxTotalChars, MEMORY_LIMIT_BOUNDS.maxTotalChars),
   }
+}
+
+function validPublicBaseUrl(value: unknown): value is string | null {
+  if (value === null)
+    return true
+  if (typeof value !== 'string')
+    return false
+  const trimmed = value.trim()
+  if (!trimmed)
+    return true
+  try {
+    const parsed = new URL(trimmed)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+  }
+  catch {
+    return false
+  }
+}
+
+function normalizePublicBaseUrl(value: unknown): string | null {
+  if (typeof value !== 'string')
+    return null
+  const trimmed = value.trim().replace(/\/+$/, '')
+  return trimmed.length > 0 ? trimmed : null
 }
 
 function normalizeWorkerPreset(value: unknown): string | null {

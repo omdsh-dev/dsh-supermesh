@@ -1,6 +1,14 @@
-import type { ChatInteractionAction } from '@/channel/chat/types'
+import type { ChatInteractionAction, ChatRepoAddPrompt, ChatResultCardData } from '@/channel/chat/types'
+import type { RepoActionPayload } from '@/service/repository.types'
 import type { ChatApprovalSummary } from '@/types/chat'
 import { CHAT_SCENARIO_PRESET_LABELS } from '@/channel/chat/config'
+import {
+  formatRepoActionSummaryLines,
+  isAbsoluteHttpUrl,
+  REPO_SOURCE_KIND_LABELS,
+  REPO_STATUS_LABELS,
+  RESULT_STATUS_LABELS,
+} from '@/channel/chat/result-card'
 
 export type FeishuCardActionValue
   = | {
@@ -14,20 +22,21 @@ export type FeishuCardActionValue
     optionText: string
     channelId: 'feishu'
   }
+  | {
+    action: 'result_merge' | 'result_dismiss'
+    ticketId: string
+    channelId: 'feishu'
+  }
+  | {
+    action: 'repo_add_approve' | 'repo_add_reject'
+    askId: string
+    channelId: 'feishu'
+  }
 
 export interface FeishuParsedOption {
   label: string
   value: string
   recommended: boolean
-}
-
-export interface FeishuProgressCardInput {
-  title: string
-  stage: string
-  detail: string
-  ticketId?: string
-  prUrl?: string
-  template?: 'blue' | 'green' | 'grey' | 'orange' | 'red'
 }
 
 export interface FeishuCardButton {
@@ -398,12 +407,63 @@ export function buildFeishuAskAnsweredCard(
   }
 }
 
-export function buildFeishuProgressCard(input: FeishuProgressCardInput): FeishuV1Card {
-  const lines: string[] = [`**当前阶段：** ${input.stage}`]
-  if (input.ticketId?.trim())
-    lines.push(`**关联工单：** \`${input.ticketId.trim()}\``)
-  if (input.detail.trim())
-    lines.push('', input.detail.trim())
+function v2ButtonColumn(button: Record<string, unknown>): Record<string, unknown> {
+  return {
+    tag: 'column',
+    width: 'auto',
+    elements: [button],
+  }
+}
+
+export function buildFeishuResultCard(
+  data: ChatResultCardData,
+  options?: { note?: string },
+): FeishuV2Card {
+  const isReady = data.status === 'ready'
+  const isDone = data.status === 'done'
+  const isCancelled = data.status === 'cancelled'
+  const isRunning = data.status === 'running'
+  const template: 'blue' | 'green' | 'grey' | 'orange' | 'red' = isDone
+    ? 'green'
+    : isCancelled
+      ? 'grey'
+      : data.hasConflicts || isRunning
+        ? 'orange'
+        : 'blue'
+  const headerPrefix = isDone
+    ? '已合入完成'
+    : isCancelled
+      ? '已放弃'
+      : isRunning
+        ? '已打回修改'
+        : data.hasConflicts
+          ? '合入遇冲突'
+          : (RESULT_STATUS_LABELS[data.status] || '结果待验收')
+  const headerTitle = `${headerPrefix} · ${data.ticketId} ${data.title}`.slice(0, 80)
+
+  const lines: string[] = []
+  if (data.projectName)
+    lines.push(`**所属项目：** ${data.projectName}`)
+  if (data.summary)
+    lines.push('', data.summary.slice(0, 1200))
+  else
+    lines.push('', '已完成执行，请查看结果详情。')
+
+  if (data.repositories.length > 0) {
+    lines.push('', '**仓库改动：**')
+    for (const repo of data.repositories) {
+      const ref = repo.branch ? ` (\`${repo.branch}\`)` : ''
+      const stat = `+${repo.additions}/-${repo.deletions} · ${repo.filesChanged} 个文件`
+      const status = REPO_STATUS_LABELS[repo.status] ?? repo.status
+      const pr = repo.prUrl ? ` · [查看 PR](${repo.prUrl})` : ''
+      const err = repo.mergeError ? ` · **冲突/错误：** ${repo.mergeError}` : ''
+      lines.push(`- **${repo.name}**${ref}：${stat} · ${status}${pr}${err}`)
+    }
+  }
+
+  const hasHttpUrl = isAbsoluteHttpUrl(data.resultUrl)
+  if (!hasHttpUrl && data.resultUrl)
+    lines.push('', `**结果页路径：** \`${data.resultUrl}\``)
 
   const elements: Record<string, unknown>[] = [
     {
@@ -411,20 +471,79 @@ export function buildFeishuProgressCard(input: FeishuProgressCardInput): FeishuV
       content: lines.join('\n'),
     },
   ]
-  if (input.prUrl?.trim()) {
-    elements.push({
-      tag: 'action',
-      actions: [
+
+  const actionColumns: Record<string, unknown>[] = []
+  if (hasHttpUrl) {
+    actionColumns.push(v2ButtonColumn({
+      tag: 'button',
+      text: { tag: 'plain_text', content: '查看结果' },
+      type: isReady ? 'default' : 'primary',
+      behaviors: [{ type: 'open_url', default_url: data.resultUrl }],
+    }))
+  }
+  if (isReady) {
+    actionColumns.push(v2ButtonColumn({
+      tag: 'button',
+      text: { tag: 'plain_text', content: data.repositories.length > 0 ? '一键合入' : '确认完成' },
+      type: 'primary',
+      behaviors: [
         {
-          tag: 'button',
-          text: { tag: 'plain_text', content: '查看 PR / 变更' },
-          type: 'primary',
-          url: input.prUrl.trim(),
+          type: 'callback',
+          value: {
+            action: 'result_merge',
+            ticketId: data.ticketId,
+            channelId: 'feishu',
+          } satisfies FeishuCardActionValue,
         },
       ],
-    })
+    }))
+    actionColumns.push(v2ButtonColumn({
+      tag: 'button',
+      text: { tag: 'plain_text', content: '放弃' },
+      type: 'danger',
+      behaviors: [
+        {
+          type: 'callback',
+          value: {
+            action: 'result_dismiss',
+            ticketId: data.ticketId,
+            channelId: 'feishu',
+          } satisfies FeishuCardActionValue,
+        },
+      ],
+    }))
   }
+
+  if (actionColumns.length > 0) {
+    elements.push(
+      { tag: 'hr' },
+      {
+        tag: 'column_set',
+        flex_mode: 'none',
+        horizontal_spacing: 'small',
+        columns: actionColumns,
+      },
+    )
+  }
+
+  const footerNote = options?.note?.trim()
+    || (isDone
+      ? `工单 ${data.ticketId} 已完成收口`
+      : isCancelled
+        ? `工单 ${data.ticketId} 已放弃并清理工作区`
+        : isRunning
+          ? `工单 ${data.ticketId} 已打回 Worker 继续修改`
+          : data.hasConflicts
+            ? '检测到合入冲突，请前往 Web 结果页解冲突或交回 Worker 处理'
+            : '也可引用回复「修改：<意见>」打回继续修改')
+  elements.push({
+    tag: 'markdown',
+    content: `<font color="grey">${footerNote}</font>`,
+    text_size: 'notation',
+  })
+
   return {
+    schema: '2.0',
     config: {
       wide_screen_mode: true,
       update_multi: true,
@@ -432,11 +551,133 @@ export function buildFeishuProgressCard(input: FeishuProgressCardInput): FeishuV
     header: {
       title: {
         tag: 'plain_text',
-        content: input.title.trim().slice(0, 80) || '任务进展更新',
+        content: headerTitle,
       },
-      template: input.template ?? 'blue',
+      template,
     },
-    elements,
+    body: {
+      elements,
+    },
+  }
+}
+
+export function buildFeishuRepoAddCard(prompt: ChatRepoAddPrompt): FeishuV2Card {
+  const kindLabel = REPO_SOURCE_KIND_LABELS[prompt.payload.sourceKind]
+  const lines = [
+    ...formatRepoActionSummaryLines(prompt.payload).map((line) => {
+      const idx = line.indexOf('：')
+      return idx > 0 ? `**${line.slice(0, idx + 1)}** ${line.slice(idx + 1)}` : line
+    }),
+  ]
+  if (prompt.question.trim())
+    lines.push('', prompt.question.trim())
+
+  return {
+    schema: '2.0',
+    config: {
+      wide_screen_mode: true,
+      update_multi: true,
+    },
+    header: {
+      title: {
+        tag: 'plain_text',
+        content: `仓库变更确认 · ${kindLabel}`.slice(0, 80),
+      },
+      template: 'orange',
+    },
+    body: {
+      elements: [
+        {
+          tag: 'markdown',
+          content: lines.join('\n'),
+        },
+        { tag: 'hr' },
+        {
+          tag: 'column_set',
+          flex_mode: 'none',
+          horizontal_spacing: 'small',
+          columns: [
+            v2ButtonColumn({
+              tag: 'button',
+              text: { tag: 'plain_text', content: '批准执行' },
+              type: 'primary',
+              behaviors: [
+                {
+                  type: 'callback',
+                  value: {
+                    action: 'repo_add_approve',
+                    askId: prompt.askId,
+                    channelId: 'feishu',
+                  } satisfies FeishuCardActionValue,
+                },
+              ],
+            }),
+            v2ButtonColumn({
+              tag: 'button',
+              text: { tag: 'plain_text', content: '拒绝' },
+              type: 'danger',
+              behaviors: [
+                {
+                  type: 'callback',
+                  value: {
+                    action: 'repo_add_reject',
+                    askId: prompt.askId,
+                    channelId: 'feishu',
+                  } satisfies FeishuCardActionValue,
+                },
+              ],
+            }),
+          ],
+        },
+        {
+          tag: 'markdown',
+          content: `<font color="grey">仅管理员可批准；也可引用回复「批准」或「拒绝」（ID: ${prompt.askId}）</font>`,
+          text_size: 'notation',
+        },
+      ],
+    },
+  }
+}
+
+export function buildFeishuRepoAddDecisionCard(
+  payload: RepoActionPayload,
+  status: 'approved' | 'rejected' | 'failed',
+  note: string,
+): FeishuV2Card {
+  const kindLabel = REPO_SOURCE_KIND_LABELS[payload.sourceKind]
+  const titlePrefix = status === 'approved' ? '已批准仓库变更' : status === 'rejected' ? '已拒绝仓库变更' : '仓库变更执行失败'
+  const template = status === 'approved' ? 'green' : status === 'rejected' ? 'grey' : 'red'
+  const lines = formatRepoActionSummaryLines(payload).map((line) => {
+    const idx = line.indexOf('：')
+    return idx > 0 ? `**${line.slice(0, idx + 1)}** ${line.slice(idx + 1)}` : line
+  })
+  return {
+    schema: '2.0',
+    config: {
+      wide_screen_mode: true,
+      update_multi: true,
+    },
+    header: {
+      title: {
+        tag: 'plain_text',
+        content: `${titlePrefix} · ${kindLabel}`.slice(0, 80),
+      },
+      template,
+    },
+    body: {
+      elements: [
+        {
+          tag: 'markdown',
+          content: lines.join('\n'),
+        },
+        { tag: 'hr' },
+        {
+          tag: 'markdown',
+          content: `<font color="grey">${note}</font>`,
+          text_size: 'notation',
+        },
+      ],
+    },
   }
 }
 
@@ -539,18 +780,30 @@ export function parseFeishuCardAction(event: unknown): ChatInteractionAction | n
     ? value.action.trim().toLowerCase()
     : (typeof value.decision === 'string' ? value.decision.trim().toLowerCase() : '')
 
-  let decision: 'approve' | 'reject' | 'answer' | null = null
+  let decision: ChatInteractionAction['decision'] | null = null
   if (rawAction === 'approve' || rawAction === 'approved')
     decision = 'approve'
   else if (rawAction === 'reject' || rawAction === 'rejected' || rawAction === 'ignore')
     decision = 'reject'
   else if (rawAction === 'answer' || rawAction === 'select')
     decision = 'answer'
+  else if (rawAction === 'result_merge')
+    decision = 'result_merge'
+  else if (rawAction === 'result_dismiss')
+    decision = 'result_dismiss'
+  else if (rawAction === 'repo_add_approve')
+    decision = 'repo_add_approve'
+  else if (rawAction === 'repo_add_reject')
+    decision = 'repo_add_reject'
 
   if (!decision)
     return null
 
-  const askId = typeof value.askId === 'string' ? value.askId.trim() : ''
+  const isResultAction = decision === 'result_merge' || decision === 'result_dismiss'
+  const ticketId = typeof value.ticketId === 'string' ? value.ticketId.trim() : ''
+  const askId = isResultAction
+    ? ticketId
+    : (typeof value.askId === 'string' ? value.askId.trim() : '')
   if (!askId)
     return null
 
@@ -602,6 +855,7 @@ export function parseFeishuCardAction(event: unknown): ChatInteractionAction | n
   return {
     ...(actionId ? { actionId } : {}),
     askId,
+    ...(ticketId ? { ticketId } : {}),
     decision,
     ...(answerText ? { answerText } : {}),
     senderId,

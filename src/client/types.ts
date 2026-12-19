@@ -32,7 +32,6 @@ export interface AgentGraphNode {
   x: number
   y: number
   waiting?: boolean
-  group?: 'supervisor'
   taskId?: string
   stackKey?: string
   stackTarget?: 'task' | 'session' | 'channel'

@@ -46,14 +46,12 @@ function ticketRank(status: string): number {
     return 0
   if (status === 'needs_human' || status === 'error' || status === 'paused')
     return 1
-  if (status === 'review')
+  if (status === 'ready')
     return 2
   if (status === 'queued')
     return 3
-  if (status === 'idle')
+  if (status === 'done' || status === 'ended')
     return 4
-  if (status === 'ended')
-    return 5
   return 5
 }
 

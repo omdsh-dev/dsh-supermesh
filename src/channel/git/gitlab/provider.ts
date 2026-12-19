@@ -1,4 +1,4 @@
-import type { ChannelRow, ProjectRow } from '@/channel/_shared/types'
+import type { ChannelRow } from '@/channel/_shared/types'
 import type {
   GitBindingPorts,
   GitCapability,
@@ -193,8 +193,11 @@ export const gitlabProvider: GitProvider = {
   async collectProject(remote: GitRemotePort, context: CollectContext, ports: GitBindingPorts, signal?: AbortSignal): Promise<void> {
     const site = await remote.site()
     const scope = context.scope
-    const project = await remote.project(context.projectId)
-    const target = gitlabResource.remote(project.remoteUrl, site)
+    const { repos } = await remote.repositories(context.projectId)
+    const target = repos
+      .map(repo => gitlabResource.remote(repo.remoteUrl, site))
+      .find((item): item is NonNullable<typeof item> => Boolean(item && gitlabResource.source(item) === scope))
+      ?? repos.map(repo => gitlabResource.remote(repo.remoteUrl, site)).find((item): item is NonNullable<typeof item> => Boolean(item))
     if (!target)
       throw new ChannelError('unknown_repository')
     const repository = target.repository
@@ -258,9 +261,9 @@ export const gitlabProvider: GitProvider = {
   async closeIssue(remote, target, signal) {
     await remote.request(target.site, gitlabResource.apiRoot(target), signal, 'PUT', { state_event: 'close' })
   },
-  async openChangeRequestsByHead(remote: GitRemotePort, project: ProjectRow, branch: string, signal?: AbortSignal): Promise<string[]> {
+  async openChangeRequestsByHead(remote: GitRemotePort, remoteUrl: string | null, branch: string, signal?: AbortSignal): Promise<string[]> {
     const site = await remote.site()
-    const target = gitlabResource.remote(project.remoteUrl, site)
+    const target = gitlabResource.remote(remoteUrl, site)
     if (!target)
       return []
     const scope = gitlabResource.source(target)

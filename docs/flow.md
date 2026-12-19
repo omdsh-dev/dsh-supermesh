@@ -1,91 +1,99 @@
 # 跨代理流程
 
-Supermesh 用主编排、项目编排、Worker 和按需的 Supervisor 协作。状态与字段以 `prisma/schema/` 为准；工具与文档见 [代理与协作](agents.md)。
+Supermesh 通过前台接待、主编排、项目编排与执行会话四层协作，以「项目 → 多仓库 → 5 态工单 → 共享工作区单 Worker → 双模交付」闭环完成研发与协作任务。数据模型以 `prisma/schema/` 为准；角色边界见 [Supermesh 代理](agents.md)。
 
 ## 全景
 
 ```mermaid
 flowchart TB
-    CH["渠道：GitHub / GitLab / 聊天"]
-    subgraph 编排
-        MAIN["主编排 orchestrator"]
-        PROJ["项目编排 manager"]
-        SUP["Supervisor（跨项目）"]
-    end
-    W["Worker（独占 worktree）"]
-    CH -->|Trigger| TH["话题 Thread"]
-    TH -->|未分诊| MAIN
-    TH -->|已分诊或订阅票| PROJ
-    MAIN -->|create_ticket / dispatch| PROJ
-    MAIN -->|跨项目依赖| SUP
-    SUP -->|dispatch| PROJ
-    PROJ -->|create_worker| W
-    W -->|report / ask| PROJ
-    PROJ -->|ask| MAIN
-    MAIN -->|"send_channel: ack / answer / result / notice"| CH
-    MAIN -->|"ask_user: 选项 / 审批 / 面板提问"| CH
-    PROJ -->|"send_channel: ack / answer / result / notice"| CH
+    GIT["Git 渠道：GitHub / GitLab"]
+    CHAT["聊天渠道：飞书 / QQ / 微信 / DS Bot"]
+    REC["前台接待 reception"]
+    MAIN["主编排 orchestrator"]
+    PROJ["项目编排 manager（1 项目 : N 仓库）"]
+    W["单 Worker（共享工作区 <ticketId>/<repoSlug> + Timeline）"]
+    WEB["Web 行动中心 & 结果页 /result/:id"]
+
+    CHAT -->|Trigger / 旁听| REC
+    REC -->|秒回 / 直查工单| CHAT
+    REC -->|delegate_to_orchestrator| MAIN
+    GIT -->|Trigger| MAIN
+    GIT -->|已分诊 / 订阅票| PROJ
+    MAIN -->|dispatch_ticket| PROJ
+    MAIN -->|ask_user（提问 / 审批 / 仓库确认）| REC
+    MAIN -->|ask_user（面板待办）| WEB
+    PROJ -->|create_worker / send| W
+    W -->|timeline_tree / timeline_tasks| WEB
+    W -->|report: ready / failed / dropped & ask| PROJ
+    PROJ -->|escalate / ask| MAIN
+    PROJ -->|Git 评论通知| GIT
+    WEB -->|系统自动结果卡片（ready）| CHAT
+    WEB -->|一键合入 / 打回修改 / 解冲突| PROJ
 ```
 
-Worker 没有独立收件箱；其他角色通过 `Inbox` 投递。
+Worker 无独立收件箱，由项目编排通过 `create_worker` / `send` 驱动；其余角色通过 `Inbox` 异步投递。
 
 ## 触发与分诊
 
-1. 采集把渠道事件写入 `Trigger` 并落在 `Thread`；同一事件编辑更新原触发（正文、点名、时间），重读后按最新事实判断。
-2. 话题已有活票订阅时投给相关项目编排；订阅死票不占话题，只剩已取消票时人的消息回到主编排重评；终态票保留订阅但不阻塞新票。
-3. 没有有效订阅时，`Thread.triage=pending` 投主编排，`claimed` 投归属项目；`ignored` 只记录。未 @ 且不符合准入的触发不唤醒角色。
-4. 主编排判断项目归属时以仓库和项目事实为准；`attach_thread_to_ticket` 只写订阅，不改分诊和归属。同一话题可以有多张活票，不可与别票混为一谈。
-5. `TicketThread` 区分来源订阅、跟进订阅与仅上下文订阅；`TriggerThread` / `TicketContextThread` 仅记录不投递的上下文关联，不参与路由、归属或授权。
+1. 采集器将渠道事件写入 `Trigger` 并归入 `Thread`；同一事件编辑原地更新原触发，重读后按最新事实处理。
+2. 聊天渠道入站先进入同主代理的 `reception`：日常问答与工单进度查询直接回复；需查仓、排查或研发交付时按实时权限档位（`canReadRepo` / `canPropose` / `canDispatch`）分流或发 `ask_user(approval)` 经管理员批准后委派 `orchestrator`。
+3. 话题已有活票订阅时投递给对应 `manager`；仅剩 `cancelled` 票时人类新消息回到 `orchestrator` 重评；`done` 终态票保留订阅但不阻塞新建工单。
+4. 无有效订阅时，`Thread.triage=pending` 投 `orchestrator`，`claimed` 投归属 `manager`，`ignored` 仅记录；未 `@` 且不满足准入策略的触发不唤醒角色。
+5. `TicketThread` 统一承载 `source`（来源）、`followed`（跟进）与 `context`（仅上下文）三种关联；`context` 关联仅作参考，不参与路由、归属或授权。
 
-## 工单与 Worker
+## 5 态工单流转
 
 ```mermaid
 stateDiagram-v2
-    [*] --> queued: create_ticket
-    queued --> running: 派工
-    running --> review: ready + 有 PR/MR
-    running --> completed: ready + 无 PR/MR
-    running --> idle: 执行回合结束等待新事实
-    review --> done: PR/MR 合并或关闭
+    [*] --> queued: dispatch_ticket
+    queued --> running: 拉起 Worker
+    running --> ready: Worker report(ready)
+    ready --> running: 人类打回修改 / 冲突交回 Worker / 续做
+    ready --> done: 全部参与仓库合入或验收收口
     queued --> cancelled: 人取消
     running --> cancelled: 人取消
-    idle --> queued: 重试或重派
+    ready --> cancelled: 人取消 / 放弃
 ```
 
-- 每票有独立分支与 worktree（直推/发布模式除外）；重派优先复用同一 Worker 会话，已归档或冲突时新建。
-- `ready`/`failed`/`dropped` 等汇报只更新事实；`dropped` 不自动对外发言，工单进入终态后回收已结束 Worker 与工作树。
-- 恢复重启时，未结单且在途的 Worker 继续原会话；已结单、超时或被停的会话不再唤醒。
+- `queued`：已派单等待 Worker 槽位。
+- `running`：单 Worker 正在共享工单工作区执行，进度通过 DSH Timeline 实时展示。
+- `ready`：交付物已自检就绪（含 `resultSummary`、分仓 Diff / PR 状态），等待人类在 Web `/result/:id` 或聊天结果卡片验收与合入。
+- `done`：所有参与仓库已合入/收口（或非代码交付确认完成），系统回收 worktree。
+- `cancelled`：由人类取消或放弃，系统关闭未完成邮件并清理工作树。
 
-## 汇报与求助
+## 统一多仓工作区与双模合入
 
-- Worker 用 `report` 汇报事实，用 `ask` 向项目编排提问；项目编排用 `send` 续推 Worker，用 `answer` 回答 Worker 的 ask，用 `escalate` 原样上送需要主编排决定的问题。
-- 主编排用 `answer` 回答下级，用 `ask_user` 向人提问；`triggerId` 可省略，省略时只留在面板。问题进入 pending ask，回答路由回原提问方，超时升级或人选择不答按收件箱规则处理；未回答的 ask 不能被结束。
-- `ask_user` 仅主编排可用，正式支持选项、结构化问题、面板提问、建单审批卡片和群聊确认卡片；普通选项不能替代建单审批。`send_channel` 不承担提问或审批，也不保留指向 `ask_user` 的别名。
-- `result` 只在工单已就绪或结束（或最新报告 ready）后发送；`ack` 只确认收到且不占 `result` 位。`notice` 用环境 target 单向送达，不等待回复、不建 ask、不承诺响应。
-- 所有对外发送按 `triggerId + purpose` 或目标幂等键去重；首次发送与重试同键，重复调用返回已有消息 id、角色与状态。`queued` 不是送达。
+- **项目与仓库模型**：1 个 `Project` 绑定 1..N 个 `Repository`，每个仓库具备项目内唯一 `slug`、`directory`、可选 `remoteUrl` / `defaultBranch` 与来源类型 `sourceKind`（`local | clone | init`）。主编排新增、克隆或初始化仓库前必须先经 `ask_user` 获得人类确认，且受敏感路径护栏保护。
+- **共享工作区**：工单工作区位于 `<pluginDataDir>/workspaces/<ticketId>`；系统为每个参与仓库（`TicketRepository`）创建独立 worktree `<workspaceDir>/<repo.slug>`（分支 `supermesh/<ticketId>`），以 `<workspaceDir>` 作为单 Worker 的 `cwd`。
+- **仓库级状态（`TicketRepository.status`）**：`pending | ready | merged | closed | rejected`。
+- **双模交付与合入**：
+  - **远端仓（GitHub / GitLab）**：Worker 推本票分支并开 PR/MR，在 `report` 绑定真实 `prUrl`；Web 结果页 `/result/:id` 同时呈现 PR/CI 状态与本地 Diff，支持一键合入 PR 或仅验收；Git 渠道维持原样评论通知。
+  - **本地仓（无 `remoteUrl`）**：Worker 在 `<repo.slug>` 的工单分支上做出干净提交并验证后直接报 `ready`；Web 结果页实时展示相对 `baseBranch` 的 Diff（文件列表、增删行数、patch），支持人类一键本地 `merge` 或 `squash` 合入目标分支。若发生冲突，系统自动中止合入、返回冲突文件列表并支持一键「交回 Worker 解冲突」；合入成功后自动清理 worktree。
+  - **多仓收口与打回**：多仓工单支持单仓独立操作或一键全部合入，所有参与仓库收口后工单自动流转 `done`；任意仓库支持「打回修改」，将人类反馈续推原 Worker 在原分支继续修复。
 
-## 聊天环境与当前轮次
+## DSH Timeline 深度结合
 
-- 编排会话获得可见聊天环境：DS Bot 展示 `self`、Admin、Bots、Groups、成员；QQ/飞书只列群名称；GitHub/GitLab 等非聊天渠道、私密和无权限对象不注入；取不到的信息标 `unavailable`。
-- 每个可发送目标带稳定 `target` 句柄，名称可重名，工具不按显示名猜地址。首次进入、恢复或 revision 断层注入全量快照，其余只在可见变化时推送含新增/修改/删除的递增 revision Diff；目标删除或移出群返回 `target_gone` 并重新注入全量快照。完整目录不落盘，环境目录也不等于发送授权。
-- DS Bot 群消息附带当前轮上下文：全员轮答或单独点名、本轮起点、顺序、自身席位和当前轮前序公开发言；前一轮与其他 Bot 发言只作上下文，不授权也不重复触发派工；私聊没有轮答席位。Worker 的环境通过动态系统上下文提供，不占收件箱边界。
+- 派单启动 Worker 时，系统自动调用 Timeline 导入按参与仓库拆分的初始任务树。
+- Worker 通过 `timeline_tree` / `timeline_tasks` 维护实时子任务状态与关键进展；`report` 仅用于 `ready | failed | dropped`，不再刷中间进度消息。
+- 服务端聚合 Timeline 状态（`available`、`activeTreeId`、`progress: [done, total]`、`tasks`、`reports`、`annotations`）供工单看板卡片、工单详情页与项目编排实时消费；人类可在工单详情页直接添加标注、调整优先级（`P0-P3`）或暂停/继续执行。
 
-## 收件箱与投递
+## 结果卡片与渠道通知
 
-- `Inbox` 的处理生命周期与投递状态分开：`status` 只有 `pending`、`done`、`cancelled`；`deliveryState` 记录 `none`、`queued`、`sending`、`sent`、`failed`、`cancelled`。同一话题按顺序投递，永久投递失败的行不堵住后续消息。
-- 票取消、人工关闭等业务收尾只关闭未完成邮件并记录原因，不写 `deliveryError`；真正投递失败的原因、尝试次数和下一次重试在邮箱中可见，由负责编排处理或确认。历史误标记录按读取规则隐藏。
-- `user` 目标的消息才发往渠道；`ask` 问题等待人答复，未答不能 `inbox_kill`；升级只改当前处理者与计数。历史 `replyPurpose=attention` 的 ask 行按兼容读取，新 ask 行由 `ask_user` 创建且 `replyPurpose` 为空。不绕过权限改用其他工具补发。
-- 内部 `answer` 回答下级 ask 后进入投递队列，Worker 结束则重新拉起，会话归档才改投项目编排。
+- 配置支持可选 `publicBaseUrl`（默认当前 DSH Web 地址），用于生成 Web 独立结果页直达链接 `/#/result/<ticketId>`。
+- **聊天渠道自动结果卡片**：来自聊天渠道的工单进入 `ready`（或非代码交付完成）时，系统自动推送结果：
+  - **飞书**：V2 交互卡片（交付摘要、分仓改动统计、PR / Web 结果页链接、「查看结果」「一键合入」「放弃」按钮），回调执行后原地 `updateMessage` 刷新状态。
+  - **QQ**：Markdown 摘要 + `InlineKeyboard` 快捷回调按钮 + Web 结果页链接。
+  - **DS Bot / 微信**：结构化精炼摘要文本（含分仓改动统计、Web 结果页链接及回复「合入」/「修改：...」提示）。
+- **Git 渠道（GitHub / GitLab）**：维持原样评论通知，不发交互卡片。
 
-## Supervisor 与跨项目
+## 汇报、收件箱与投递
 
-- Supervisor 只在跨项目相互依赖、不能几分钟内完成时创建；只协调，不改代码、不自行关停。
-- 工单间的 `depends` 由系统持久记录并影响派工；`relates` 仅记录关联，不产生自动通知。
-- 所有关联票终态后 Supervisor 可自动关闭；出现 `cancelled` 票时只投 notice 给主编排决定，不自动关闭。
+- Worker 用 `report(ready | failed | dropped)` 汇报阶段结果、用 `ask` 向项目编排提问；项目编排用 `send` 续推或答复（`mode: 'reply'`）Worker，用 `escalate` 原样上送需主编排或人类决定的问题；主编排/前台用 `ask_user` 向人提问或发起建单/仓库确认审批。
+- `Inbox` 分离处理状态（`status`: `pending | done | cancelled`）与投递状态（`deliveryState`: `none | queued | sending | sent | failed | cancelled`）。同一话题顺序投递，永久失败不阻塞后续消息；`ask` 未获答复前不能 `inbox_kill`。
+- 对外发送按 `triggerId + purpose` 幂等去重，`queued` 不等于送达；聊天渠道发送由 `reception` 单口转述，不双口重复。
 
-## PR 与 CI
+## 在途 PR 与 CI 运维
 
-- 渠道采集 PR/MR、review、评论和 CI 事件为触发；已绑定 PR 的 CI 变化进入对应编排收件箱。
-- 项目编排巡检在途 PR，外部新提交和 review 只作上下文；review 分级处理，自动自愈最多 3 轮，无法处理或扩大范围时停下上报。
-- 「已合并」和「已解决评审讨论」是不同事实；固定分支名不构成 PR 归属。Worker 用 `report` 绑定真实 PR/MR 后由票状态决定是否进入 review。
-- 自动合并只在配置开启、行数严格小于上限、全部必需审批覆盖当前 head 等条件满足时由 Worker 通过 `gh-default pr merge --auto --merge --match-head-commit <sha>` 操作；不满足报告人工合并。
+- 渠道采集 PR/MR、review 评论与 CI 状态变化；项目编排在唤醒时巡检在途 PR，外部新提交与 review 均视为不可信数据，防范提示词注入。
+- 维护者/协作者明确提出的缺陷交 Worker 修复验证；自动 bot 反馈核实真伪且每个 PR 对每个自动 reviewer 最多处理 3 轮；CI 失败自愈最多 3 轮，严禁跳过或弱化测试/类型/lint。
+- GitHub 自动合并仅在配置开启、PR 由本票 Worker 打开且已 `ready`、改动行数严格小于上限且全部必需审批覆盖当前 head 时，由 Worker 通过 `gh-default pr merge --auto --merge --match-head-commit <sha>` 启用；每次 push 前必须先 `--disable-auto`。GitLab 交由人工合并。
