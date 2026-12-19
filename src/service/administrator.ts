@@ -1,14 +1,20 @@
+import { listBotChannelIds } from '@/channel/bot'
+import { listChatChannelIds } from '@/channel/chat'
+import { listGitChannelIds } from '@/channel/git'
 import { db } from '@/database'
 import { normalizeIdentity } from '@/database/models/source-admin'
 import { setting } from '@/service/setting'
 import { defineService } from '@/utils/service'
 
-const CHANNEL_IDS = new Set(['github', 'gitlab', 'feishu', 'qq', 'wechat', 'ds-bot'])
 const MAX_ADMINISTRATORS = 100
 const MAX_IDENTITY_LENGTH = 256
 
 function validChannelId(channelId: string): boolean {
-  return CHANNEL_IDS.has(channelId)
+  return new Set<string>([
+    ...listGitChannelIds(),
+    ...listChatChannelIds(),
+    ...listBotChannelIds(),
+  ]).has(channelId)
 }
 
 function normalizeEntries(identities: readonly string[]): { identity: string, name: string }[] {

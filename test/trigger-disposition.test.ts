@@ -17,7 +17,7 @@ const baseline = '2026-12-16T01:00:00.000Z'
 
 let db: typeof import('@/database').db
 let courier: typeof import('@/service/courier').courier
-let ingestor: ReturnType<typeof import('@/channel/github/service/binding').binding.of>['ingestor']
+let ingestor: ReturnType<typeof import('@/channel/git').createGitBinding>['ingestor']
 let recordThread: typeof import('@/channel/_shared/thread').recordThread
 let administrator: typeof import('@/service/administrator').administrator
 let triggerRouting: typeof import('@/service/trigger-routing').triggerRouting
@@ -33,18 +33,17 @@ beforeAll(async () => {
   tempHome = await mkdtemp(join(root, 'trigger-disposition-'))
   previousHome = process.env.DSH_HOME
   process.env.DSH_HOME = tempHome
-  const [{ db: connection }, { courier: courierService }, { github }, { binding }, { recordThread: record }, { administrator: administratorService }, { triggerRouting: routing }] = await Promise.all([
+  const [{ db: connection }, { courier: courierService }, { createGitBinding, github, githubProvider }, { recordThread: record }, { administrator: administratorService }, { triggerRouting: routing }] = await Promise.all([
     import('@/database'),
     import('@/service/courier'),
-    import('@/channel/github/channel'),
-    import('@/channel/github/service/binding'),
+    import('@/channel/git'),
     import('@/channel/_shared/thread'),
     import('@/service/administrator'),
     import('@/service/trigger-routing'),
   ])
   db = connection
   courier = courierService
-  ingestor = binding.of(github).ingestor
+  ingestor = createGitBinding(githubProvider, github).ingestor
   recordThread = record
   administrator = administratorService
   triggerRouting = routing

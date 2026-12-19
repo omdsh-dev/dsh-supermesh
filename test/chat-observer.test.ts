@@ -107,16 +107,65 @@ interface PlainDriverHarness {
 
 function createPlainDriver(
   id: ChatChannelId,
-  capabilities: readonly ChatCapability[] = ['text', 'mention', 'quote', 'thread', 'history', 'interactive_card', 'image_attachment'],
+  capabilities: readonly ChatCapability[] = ['text', 'group', 'mention', 'quote', 'thread', 'history', 'interactive_card', 'image_attachment'],
 ): PlainDriverHarness {
   const sent: ChatOutboundRequest[] = []
   const historyItems: ChatHistoryItem[] = []
   let seq = 0
+  const capSet = new Set(capabilities)
+  const isFeishu = id === 'feishu' || id.startsWith('feishu:')
 
   const driver: ChatDriver = {
     id,
-    name: id === 'feishu' ? '飞书' : 'QQ',
-    capabilities,
+    name: isFeishu ? '飞书' : 'QQ',
+    category: 'chat',
+    credentialKeys: {
+      appId: isFeishu ? 'SUPERMESH_FEISHU_APP_ID' : 'SUPERMESH_QQ_APP_ID',
+      appSecret: isFeishu ? 'SUPERMESH_FEISHU_APP_SECRET' : 'SUPERMESH_QQ_APP_SECRET',
+    },
+    facets: {
+      ...(!capSet.has('private_only') ? { group: { supported: true, passiveSupported: true } } : {}),
+      threading: isFeishu
+        ? {
+            perMessageRoot: capSet.has('thread'),
+            parseRef(refId: string) {
+              if (refId.startsWith('dm:'))
+                return { scope: 'direct', chatId: refId.slice(3) }
+              const sep = refId.indexOf(':')
+              return sep >= 0
+                ? { scope: 'group', chatId: refId.slice(0, sep), rootId: refId.slice(sep + 1) || undefined }
+                : { scope: 'group', chatId: refId }
+            },
+            formatDirectRef: chatId => `dm:${chatId}`,
+            formatGroupRef: (chatId, rootId) => rootId ? `${chatId}:${rootId}` : chatId,
+          }
+        : {
+            perMessageRoot: capSet.has('thread'),
+            parseRef(refId: string) {
+              if (refId.startsWith('c2c:'))
+                return { scope: 'direct', chatId: refId.slice(4) }
+              if (refId.startsWith('group:'))
+                return { scope: 'group', chatId: refId.slice(6) }
+              return { scope: 'group', chatId: refId }
+            },
+            formatDirectRef: chatId => `c2c:${chatId}`,
+            formatGroupRef: chatId => `group:${chatId}`,
+          },
+      ...(capSet.has('mention') ? { mention: { supportsOutboundMention: isFeishu } } : {}),
+      ...(capSet.has('quote') ? { quote: {} } : {}),
+      ...(capSet.has('history')
+        ? {
+            history: {
+              async fetch(query: ChatHistoryQuery): Promise<ChatHistoryItem[]> {
+                if (query.mode === 'message' && query.messageId)
+                  return historyItems.filter(item => item.messageId === query.messageId)
+                return [...historyItems]
+              },
+            },
+          }
+        : {}),
+      ...(capSet.has('interactive_card') ? { interactive: { kind: 'card' as const, updatable: capSet.has('card_update') } } : {}),
+    },
     async probe(_credentials: ChatCredentials) {
       return {
         botId: `bot-obs-${id}-${suffix}`,
@@ -142,11 +191,6 @@ function createPlainDriver(
         remoteId: `remote-obs-${id}-${suffix}-${seq}`,
         url: `${id}/msg/${seq}`,
       }
-    },
-    async fetchHistory(query: ChatHistoryQuery): Promise<ChatHistoryItem[]> {
-      if (query.mode === 'message' && query.messageId)
-        return historyItems.filter(item => item.messageId === query.messageId)
-      return [...historyItems]
     },
   }
 

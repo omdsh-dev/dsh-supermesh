@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { ApiError } from '@tencent-connect/qqbot-nodejs'
 import { describe, expect, it } from 'vitest'
-import { readChatRoomMeta, recordChatRoomMeta } from '@/channel/chat'
-import { FeishuApiError, FeishuGroupCache, FeishuNameCache } from '@/channel/feishu'
-import { QqGroupNameCache } from '@/channel/qq'
+import { readChatRoomMeta, recordChatRoomMeta } from '@/channel/chat/archive'
+import { FeishuApiError, FeishuGroupCache, FeishuNameCache } from '@/channel/chat/providers/feishu'
+import { QqGroupNameCache } from '@/channel/chat/providers/qq'
 import { db } from '@/database'
 import { isSyntheticChatTitle } from '@/utils/display'
 

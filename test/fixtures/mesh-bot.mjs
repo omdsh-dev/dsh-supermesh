@@ -166,21 +166,20 @@ try {
     return next()
   })
   await import('tsx')
-  const { registerDsBot, meshWorkspaceDirectories } = await import('../../src/channel/ds-bot/driver.ts')
+  const { registerDsBot, meshWorkspaceDirectories } = await import('../../src/channel/bot/ds-bot/driver.ts')
   const mesh = ctx.inject(['dsBotPlugins', 'llm'], registerDsBot)
   fibers.unshift(mesh)
   await mesh.await()
   await rt.reconcilePlugins()
   const { db } = await import('../../src/database/index.ts')
-  const { enqueueQuestion } = await import('../../src/channel/chat/question.ts')
-  const { chat } = await import('../../src/service/chat.ts')
-  const { devops } = await import('../../src/service/devops.ts')
+  const { enqueueQuestion } = await import('../../src/channel/bot/ds-bot/question.ts')
+  const { bot: botService } = await import('../../src/service/bot.ts')
   const { channel } = await import('../../src/service/channel.ts')
   const { project: projects } = await import('../../src/service/project.ts')
   const { server } = await import('../../src/server/index.ts')
   releaseServer = server(ctx, { admit: event => ctx.connection.admit({ headers: event.req.headers }) })
   stopProjects = projects.start()
-  const instance = chat.getChannel('ds-bot')
+  const instance = botService.getChannel('ds-bot')
   const events = []
   ctx.on('session/event', (session, event) => {
     events.push({ ...event, id: session.id })
@@ -189,7 +188,7 @@ try {
     if (frame.type === 'start')
       events.push({ id: agent.id, type: 'attempt' })
   })
-  const create = meshBotName => devops.save('ds-bot', { createMeshBot: true, enabled: true, meshBotName })
+  const create = meshBotName => channel.save('ds-bot', { createMeshBot: true, enabled: true, meshBotName })
   const send = (sessionId, text) => rt.sendUser({ sessionId, ownerComposer: true, requestId: randomUUID(), content: [{ type: 'text', text }] })
   const triggers = () => db.trigger.listByChannelSince('ds-bot', '')
   const receive = text => until(async () => {
@@ -230,7 +229,7 @@ try {
       assert.equal((await channel.list('ds-bot'))[0].meshRooms, undefined)
     }
     if (!fresh)
-      await chat.reconcile('ds-bot')
+      await botService.reconcile('ds-bot')
     const state = fresh ? await create(custom ? '我的助手' : undefined) : (await channel.list('ds-bot'))[0]
     assert.equal(state.status, 'online')
     if (fresh)
@@ -263,10 +262,10 @@ try {
     assert.equal((await create()).appId, id)
     if (!fresh) {
       assert.ok((await rt.chatPage(id)).items.some(item => item.text === 'first notification'))
-      await devops.save('ds-bot', { enabled: false })
+      await channel.save('ds-bot', { enabled: false })
       await send(sid, 'while disabled')
       await agent.whenIdle()
-      assert.equal((await devops.save('ds-bot', { enabled: true })).appId, id)
+      assert.equal((await channel.save('ds-bot', { enabled: true })).appId, id)
     }
     await rt.syncModels()
     const before = await triggers()
@@ -524,7 +523,7 @@ try {
         assert.equal(answers.length, 1)
         assert.ok(rt.ledger.isPersisted(book, answers[0]))
         assert.equal(receipts[i], `room:${id}:${room.id}:${answers[0].seq}`)
-        const detail = await chat.getRoomDetail('ds-bot', `room:${id}:${room.id}`)
+        const detail = await botService.getRoomDetail('ds-bot', `room:${id}:${room.id}`)
         const pair = detail.messages.filter(item => item.triggerId === messages[i].triggerId)
         assert.equal(pair.length, 2)
         assert.ok(pair.every(item => item.threadId === messages[i].threadId))
@@ -586,7 +585,7 @@ try {
           process.stdout.write('Mesh group still running after 125s without a reply\n')
         }
         const question = await db.inbox.enqueueAsk({ type: 'user', origin: 'orchestrator', message: '要整理哪个项目？', threadId: triage.threadId, triggerId: triage.triggerId })
-        const sent = (await chat.flushAll()).find(outcome => outcome.id === question.id)
+        const sent = (await botService.flushAll()).find(outcome => outcome.id === question.id)
         assert.equal(sent?.ok, true, JSON.stringify(sent))
         await idle(adminRoom)
         const questions = records(adminRoom).filter(row => row.seq > since && row.botId === id && row.text?.startsWith(question.message))
@@ -676,7 +675,7 @@ try {
         await rt.updateRoom(memberRoom.id, { mode: 'admin' })
       }
       const chatId = `room:${id}:${rooms[1].id}`
-      await devops.save('ds-bot', { chatConfig: {
+      await channel.save('ds-bot', { chatConfig: {
         observer: { enabled: false, quietSeconds: 0 },
         groups: [{ chatId, passiveGroupEnabled: true, passiveMessageCount: 1, passiveTicketPolicy: 'auto_create' }],
       } })
@@ -692,9 +691,9 @@ try {
       checkTurns(memberRoom.sessions[id], passiveStart, 0)
       if (!fresh) {
         const otherId = rooms[1].admin
-        await assert.rejects(chat.deleteMeshBot(otherId), /mesh_bot_changed/)
+        await assert.rejects(botService.deleteRole(otherId), /mesh_bot_changed/)
         assert.equal((await channel.list('ds-bot'))[0].status, 'online')
-        const deleted = await chat.deleteMeshBot(state.providerId)
+        const deleted = await botService.deleteRole(state.providerId)
         assert.equal(deleted.status, 'unconfigured')
         assert.equal(deleted.configured, false)
         assert.equal(deleted.enabled, false)
@@ -713,13 +712,13 @@ try {
       const ordinary = rt.findBot('Mesh')
       await rt.setMain(ordinary.id, true)
       await rt.setMain(id, true)
-      await assert.rejects(chat.deleteMeshBot(id), /mesh_bot_main/)
+      await assert.rejects(botService.deleteRole(id), /mesh_bot_main/)
       assert.equal((await channel.list('ds-bot'))[0].status, 'online')
       await rt.setMain(id, false)
-      await devops.save('ds-bot', { enabled: false })
-      const removed = chat.deleteMeshBot(id)
+      await channel.save('ds-bot', { enabled: false })
+      const removed = botService.deleteRole(id)
       const replacement = create('我的助手')
-      const stale = assert.rejects(chat.deleteMeshBot(id), /mesh_bot_changed/)
+      const stale = assert.rejects(botService.deleteRole(id), /mesh_bot_changed/)
       const [deleted, next] = await Promise.all([removed, replacement, stale])
       assert.equal(deleted.configured, false)
       assert.notEqual(next.providerId, id)
@@ -736,7 +735,7 @@ try {
   finally {
     await stopProjects?.()
     releaseServer?.()
-    await chat.stop()
+    await botService.stop()
     await rt.ledger.flush()
     await db.destroy()
   }

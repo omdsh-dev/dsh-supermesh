@@ -31,11 +31,13 @@ export function ChatAdminBind({
   channelId,
   administrators,
   disabled = false,
+  flat = false,
   onBound,
 }: {
   channelId?: ChatChannelId
   administrators?: readonly string[]
   disabled?: boolean
+  flat?: boolean
   onBound?: (bound: { boundSenderId?: string, account?: string }) => void
 }): ReactNode {
   const { t } = useTranslation()
@@ -135,7 +137,7 @@ export function ChatAdminBind({
   const recentUsedTokens = tokens.filter(item => item.status === 'used' && item.id !== created?.id).slice(0, 3)
 
   return (
-    <div className="flex flex-col gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) p-3.5">
+    <div className={flat ? 'flex flex-col gap-3' : 'flex flex-col gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) p-3.5'}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">

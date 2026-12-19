@@ -2,6 +2,7 @@ import type { ChatApprovalSummary } from '@/types/chat'
 import { Buffer } from 'node:buffer'
 import { ApiError, MemoryRefIndexStore } from '@tencent-connect/qqbot-nodejs'
 import { describe, expect, it } from 'vitest'
+import { deriveDriverCapabilities } from '@/channel/chat/capabilities'
 import {
   buildQqApprovalKeyboard,
   DEFAULT_REPLY_LIMIT,
@@ -20,8 +21,8 @@ import {
   sanitizeQqPlainText,
   TTL_C2C_MS,
   TTL_GROUP_MS,
-} from '@/channel/qq'
-import { normalizeQqOutboundResult } from '@/channel/qq/normalize'
+} from '@/channel/chat/providers/qq'
+import { normalizeQqOutboundResult } from '@/channel/chat/providers/qq/normalize'
 
 describe('qq passive reply budget cache, limiter, and 3-tier target resolution', () => {
   it('enforces 5min group TTL, 30min C2C TTL, max-10 eviction, and msgId/eventId tracking in MsgIdCache', () => {
@@ -670,8 +671,8 @@ describe('qq approval keyboard, markdown/text formatting, interaction parser, go
     expect(isQqGoneError(new Error('connection reset'))).toBe(false)
 
     expect(qqDriver.id).toBe('qq')
-    expect([...qqDriver.capabilities]).toEqual(expect.arrayContaining(['inline_keyboard', 'qr_bind', 'image_attachment', 'file_attachment']))
-    expect(qqDriver.resolveThreadRef?.({
+    expect(deriveDriverCapabilities(qqDriver)).toEqual(expect.arrayContaining(['inline_keyboard', 'qr_bind', 'image_attachment', 'file_attachment']))
+    expect(qqDriver.facets.threading?.resolveThreadRef?.({
       messageId: 'm1',
       scope: 'direct',
       chatId: 'u_open_1',
@@ -681,7 +682,7 @@ describe('qq approval keyboard, markdown/text formatting, interaction parser, go
       text: 'hi',
       createdAt: '2026-12-04T12:00:00.000Z',
     })).toEqual({ refId: 'c2c:u_open_1' })
-    expect(qqDriver.resolveThreadRef?.({
+    expect(qqDriver.facets.threading?.resolveThreadRef?.({
       messageId: 'm2',
       scope: 'group',
       chatId: 'grp_open_2',

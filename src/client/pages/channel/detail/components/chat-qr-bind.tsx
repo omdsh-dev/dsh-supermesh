@@ -12,20 +12,23 @@ export function ChatQrBind({
   kind,
   disabled,
   primary = false,
+  relogin = false,
   onBound,
 }: {
   kind: ChatChannelId
   disabled: boolean
   primary?: boolean
+  relogin?: boolean
   onBound?: (botName?: string) => void
 }): ReactNode {
   const { t } = useTranslation()
   const client = useQueryClient()
   const [session, setSession] = useState<PostApiSupermeshChannelidAuthenticationResponse | null>(null)
   const [startError, setStartError] = useState<string | null>(null)
+  const encodedId = encodeURIComponent(kind)
 
   const startAuth = useMutation({
-    mutationFn: () => postApiSupermeshChannelIdAuthentication({ id: kind }, {}),
+    mutationFn: () => postApiSupermeshChannelIdAuthentication({ id: encodedId }, {}),
     onSuccess: (data) => {
       setStartError(null)
       if (data.status === 'succeeded') {
@@ -45,7 +48,10 @@ export function ChatQrBind({
   const poll = useQuery({
     queryKey: keys.channelAuthentication(kind, authId),
     queryFn: async ({ signal }) => {
-      const next = await getApiSupermeshChannelIdAuthenticationAuthenticationId({ id: kind, authenticationId: authId }, { signal })
+      const next = await getApiSupermeshChannelIdAuthenticationAuthenticationId(
+        { id: encodedId, authenticationId: authId },
+        { signal },
+      )
       if (next.status === 'succeeded') {
         setSession(null)
         await client.invalidateQueries({ queryKey: keys.channel })
@@ -61,6 +67,7 @@ export function ChatQrBind({
   const current = session ? (poll.data ?? session) : null
   const safeQrDataUrl = current?.qrCodeDataUrl?.startsWith('data:image/') ? current.qrCodeDataUrl : null
   const isPending = startAuth.isPending || current?.status === 'pending'
+  const isScanned = current?.status === 'pending' && current.qrStatus === 'scanned'
 
   const handleRefresh = (): void => {
     setStartError(null)
@@ -81,19 +88,19 @@ export function ChatQrBind({
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0 flex-1 basis-52">
-          <h4 className="m-0 text-xs font-medium text-(--dsw-alias-label-primary)">{t('channelQqQrSectionTitle')}</h4>
-          <p className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelQqQrSectionHelp')}</p>
+          <h4 className="m-0 text-xs font-medium text-(--dsw-alias-label-primary)">{t('channelChatQrTitle')}</h4>
+          <p className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelChatQrHelp')}</p>
         </div>
         {!current && (
           <Button size="sm" variant={primary ? 'primary' : 'outline'} disabled={disabled || startAuth.isPending} onClick={() => startAuth.mutate()}>
-            {t(startAuth.isPending ? 'channelQqQrGenerating' : 'channelQqQrBind')}
+            {t(startAuth.isPending ? 'channelChatQrGenerating' : relogin ? 'channelChatQrRelogin' : 'channelChatQrBind')}
           </Button>
         )}
       </div>
 
       {startError && (
         <p role="alert" className="m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)">
-          {t('channelQqQrFailed', { error: startError })}
+          {t('channelChatQrFailed', { error: startError })}
         </p>
       )}
 
@@ -102,7 +109,7 @@ export function ChatQrBind({
           {safeQrDataUrl && current.status === 'pending' && (
             <img
               src={safeQrDataUrl}
-              alt={t('channelQqQrAlt')}
+              alt={t('channelChatQrAlt')}
               className="size-40 shrink-0 rounded-xl border border-(--dsw-alias-border-l3) bg-white p-2"
             />
           )}
@@ -110,17 +117,25 @@ export function ChatQrBind({
             {current.status === 'pending' && (
               <p role="status" className="m-0 inline-flex items-center gap-2 text-xs leading-5 text-(--dsw-alias-label-primary)">
                 <StateDot state="ongoing" size={12} />
-                <span>{t(safeQrDataUrl ? 'channelQqQrScanHint' : 'channelQqQrGenerating')}</span>
+                <span>
+                  {t(
+                    isScanned
+                      ? 'channelChatQrScannedHint'
+                      : safeQrDataUrl
+                        ? 'channelChatQrScanHint'
+                        : 'channelChatQrGenerating',
+                  )}
+                </span>
               </p>
             )}
             {current.status === 'failed' && (
               <p role="alert" className="m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)">
-                {current.error === 'qr_expired' ? t('channelQqQrExpired') : t('channelQqQrFailed', { error: current.error || current.output })}
+                {current.error === 'qr_expired' ? t('channelQqQrExpired') : t('channelChatQrFailed', { error: current.error || current.output })}
               </p>
             )}
             {poll.error && (
               <p role="alert" className="m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)">
-                {t('channelQqQrFailed', { error: poll.error instanceof Error ? poll.error.message : 'poll_failed' })}
+                {t('channelChatQrFailed', { error: poll.error instanceof Error ? poll.error.message : 'poll_failed' })}
               </p>
             )}
             <div className="flex flex-wrap items-center gap-2">

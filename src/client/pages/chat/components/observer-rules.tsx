@@ -4,6 +4,7 @@ import type { ChatRoomDetailData } from '@/client/pages/chat/model'
 import { Button, IconChevronDownOutlineRegular, Input, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
+import { isChatChannelId } from '@/channel/chat/registry'
 import { patchApiSupermeshChatObserverCriteria } from '@/client/apis'
 import { keys } from '@/client/config/query-keys'
 import { useTranslation } from '@/client/hooks/use-translation'
@@ -96,7 +97,7 @@ export function ObserverRules({
     setNotice(null)
     setErrorMessage(null)
     const body: PatchApiSupermeshChatObserverCriteriaBody = {
-      channelId: room.channelId,
+      ...(isChatChannelId(room.channelId) ? { channelId: room.channelId } : {}),
       ...(scope === 'group' ? { chatId: room.chatId, scope: 'group' } : { scope: 'channel' }),
       instructions: draft.instructions.trim(),
       replaceFocusTopics: draft.focusTopics.map(item => item.trim()).filter(Boolean),

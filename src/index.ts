@@ -9,7 +9,7 @@ import type { } from '@deepseek-ai/dsh-shell-env'
 import type { } from '@deepseek-ai/dsh-workspace'
 
 import { presets } from '@/ai/presets'
-import { registerDsBot } from '@/channel/ds-bot/driver'
+import { registerDsBot } from '@/channel/bot/ds-bot/driver'
 import { attachAgentSkills, handleAgentCreated } from '@/events/agent-created'
 import { handleSessionEvent } from '@/events/session-event'
 import { server } from '@/server'

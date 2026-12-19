@@ -25,7 +25,7 @@ import {
   parseFeishuCardAction,
   replyFeishuMessage,
   sendFeishuMessage,
-} from '@/channel/feishu'
+} from '@/channel/chat/providers/feishu'
 
 const PNG_BYTES = new Uint8Array([
   0x89,
@@ -781,7 +781,7 @@ describe('feishu Open API HTTP client against local node:http server', () => {
     const fileBytes = new Uint8Array(Buffer.from('# feishu file\n'))
     expect(await downloadFeishuAttachment(creds(), 'om_file_1', 'file_key_1', undefined, 'file')).toEqual(fileBytes)
     expect(recordedRequests.some(r => r.url === '/open-apis/im/v1/messages/om_file_1/resources/file_key_1?type=file')).toBe(true)
-    const driverFile = await feishuDriver.downloadAttachment!(
+    const driverFile = await feishuDriver.facets.media!.download(
       { kind: 'file', fileKey: 'file_key_1', messageId: 'om_file_1', fileName: 'report.md' },
       creds(),
     )

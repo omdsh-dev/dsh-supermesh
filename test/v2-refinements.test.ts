@@ -13,7 +13,7 @@ import {
   resolveEffectivePersona,
   resolveGroupPolicy,
 } from '@/channel/chat'
-import { buildFeishuApprovalCard, buildFeishuApprovalDecisionCard } from '@/channel/feishu/card'
+import { buildFeishuApprovalCard, buildFeishuApprovalDecisionCard } from '@/channel/chat/providers/feishu/card'
 import { db } from '@/database'
 import { DEFAULT_MAIN_AGENT_ID } from '@/database/models/main-agent'
 import { chat } from '@/service/chat'

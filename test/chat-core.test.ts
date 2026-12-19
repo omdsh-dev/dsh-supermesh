@@ -56,15 +56,14 @@ import {
   normalizeChatConfig,
   resolveBoundAccount,
   resolveGroupPolicy,
-  sanitizeDsBotConfig,
 } from '@/channel/chat/config'
 import { formatAttachmentLines, landChatAttachments, landChatImages, sniffImageMagicBytes } from '@/channel/chat/media'
 import {
+  deriveDriverCapabilities,
   getChatDriver,
   hasDriverCapability,
   isChatChannelId,
   listChatDrivers,
-  listDriverCapabilities,
   registerChatDriver,
 } from '@/channel/chat/registry'
 import { db } from '@/database'
@@ -248,7 +247,7 @@ interface MemoryDriverHarness {
 
 function createMemoryDriver(
   id: ChatChannelId,
-  capabilities: readonly ChatCapability[] = ['text', 'mention', 'quote', 'thread', 'history', 'interactive_card', 'image_attachment'],
+  capabilities: readonly ChatCapability[] = ['text', 'group', 'mention', 'quote', 'thread', 'history', 'interactive_card', 'image_attachment'],
 ): MemoryDriverHarness {
   const sent: ChatOutboundRequest[] = []
   const historyQueries: ChatHistoryQuery[] = []
@@ -256,11 +255,92 @@ function createMemoryDriver(
   const attachmentBytes = new Map<string, Uint8Array>()
   let nextSendError: Error | null = null
   let remoteCounter = 0
+  const capSet = new Set(capabilities)
+  const isFeishu = id === 'feishu' || id.startsWith('feishu:')
 
   const driver: ChatDriver = {
     id,
-    name: id === 'feishu' ? '飞书' : 'QQ',
-    capabilities,
+    name: isFeishu ? '飞书' : 'QQ',
+    category: 'chat',
+    credentialKeys: {
+      appId: isFeishu ? 'SUPERMESH_FEISHU_APP_ID' : 'SUPERMESH_QQ_APP_ID',
+      appSecret: isFeishu ? 'SUPERMESH_FEISHU_APP_SECRET' : 'SUPERMESH_QQ_APP_SECRET',
+    },
+    facets: {
+      auth: {
+        modes: isFeishu ? ['credentials'] : ['qr', 'credentials'],
+        customHost: true,
+      },
+      ...(!capSet.has('private_only') ? { group: { supported: true, passiveSupported: true } } : {}),
+      threading: isFeishu
+        ? {
+            perMessageRoot: capSet.has('thread'),
+            parseRef(refId: string) {
+              if (refId.startsWith('dm:'))
+                return { scope: 'direct', chatId: refId.slice(3) }
+              const sep = refId.indexOf(':')
+              return sep >= 0
+                ? { scope: 'group', chatId: refId.slice(0, sep), rootId: refId.slice(sep + 1) || undefined }
+                : { scope: 'group', chatId: refId }
+            },
+            formatDirectRef: chatId => `dm:${chatId}`,
+            formatGroupRef: (chatId, rootId) => rootId ? `${chatId}:${rootId}` : chatId,
+          }
+        : {
+            perMessageRoot: capSet.has('thread'),
+            parseRef(refId: string) {
+              if (refId.startsWith('c2c:'))
+                return { scope: 'direct', chatId: refId.slice(4) }
+              if (refId.startsWith('dm:'))
+                return { scope: 'direct', chatId: refId.slice(3) }
+              if (refId.startsWith('group:'))
+                return { scope: 'group', chatId: refId.slice(6) }
+              return { scope: 'group', chatId: refId }
+            },
+            formatDirectRef: chatId => `c2c:${chatId}`,
+            formatGroupRef: chatId => `group:${chatId}`,
+          },
+      ...(capSet.has('mention') ? { mention: { supportsOutboundMention: isFeishu } } : {}),
+      ...(capSet.has('quote')
+        ? {
+            quote: isFeishu
+              ? {}
+              : {
+                  replyHint: {
+                    direct: '请点击「回复」引用这条消息',
+                    group: '请点击「回复」引用这条消息',
+                  },
+                },
+          }
+        : {}),
+      ...(capSet.has('history')
+        ? {
+            history: {
+              async fetch(query: ChatHistoryQuery): Promise<ChatHistoryItem[]> {
+                historyQueries.push(query)
+                if (query.mode === 'message' && query.messageId)
+                  return historyItems.filter(item => item.messageId === query.messageId)
+                return [...historyItems]
+              },
+            },
+          }
+        : {}),
+      ...(capSet.has('interactive_card') ? { interactive: { kind: 'card' as const, updatable: capSet.has('card_update') } } : {}),
+      ...(capSet.has('inline_keyboard') ? { interactive: { kind: 'inline_keyboard' as const } } : {}),
+      ...(capSet.has('image_attachment') || capSet.has('file_attachment')
+        ? {
+            media: {
+              async download(attachment: ChatAttachment): Promise<Uint8Array> {
+                const key = attachment.fileKey ?? attachment.url ?? ''
+                const found = attachmentBytes.get(key)
+                if (!found)
+                  throw new Error(`missing_attachment:${key}`)
+                return found
+              },
+            },
+          }
+        : {}),
+    },
     async probe(_credentials: ChatCredentials) {
       return {
         botId: `bot-${id}-${suffix}`,
@@ -291,19 +371,6 @@ function createMemoryDriver(
         remoteId: `remote-${id}-${suffix}-${remoteCounter}`,
         url: `${id}/msg/${remoteCounter}`,
       }
-    },
-    async downloadAttachment(attachment: ChatAttachment): Promise<Uint8Array> {
-      const key = attachment.fileKey ?? attachment.url ?? ''
-      const found = attachmentBytes.get(key)
-      if (!found)
-        throw new Error(`missing_attachment:${key}`)
-      return found
-    },
-    async fetchHistory(query: ChatHistoryQuery): Promise<ChatHistoryItem[]> {
-      historyQueries.push(query)
-      if (query.mode === 'message' && query.messageId)
-        return historyItems.filter(item => item.messageId === query.messageId)
-      return [...historyItems]
     },
     isGoneError(error: unknown): boolean {
       return error instanceof Error && error.message.startsWith('chat_gone:')
@@ -407,48 +474,6 @@ describe('chat channel config and access policy', () => {
       observer: DEFAULT_CHAT_CONFIG.observer,
       updatedAt: '2026-12-04T12:00:00.000Z',
     })
-  })
-
-  it('strips DS Bot passive, observer and auto-ticket settings while keeping persona and access', () => {
-    const sanitized = sanitizeDsBotConfig(normalizeChatConfig({
-      directEnabled: true,
-      publicGroupChatEnabled: false,
-      chatPersona: '  群聊短句风格  ',
-      passiveGroupEnabled: true,
-      passiveIntervalSeconds: 120,
-      passiveMessageCount: 5,
-      passiveTicketPolicy: 'auto_create',
-      groupListenMode: 'allowlist',
-      groups: [{
-        chatId: 'room:bot:one',
-        name: '研发群',
-        enabled: false,
-        directEnabled: false,
-        publicGroupChatEnabled: false,
-        passiveGroupEnabled: true,
-        passiveIntervalSeconds: 60,
-        passiveMessageCount: 2,
-        passiveTicketPolicy: 'auto_create',
-        observerCriteria: { instructions: '旁听', focusTopics: ['构建'] },
-        defaultProjectId: 'p1',
-      }],
-      access: { allowUsers: ['ds-bot:bot:bot:chief'], denyUsers: ['ds-bot:bot:user:blocked'] },
-    }))
-    expect(sanitized).toMatchObject({
-      directEnabled: true,
-      publicGroupChatEnabled: false,
-      chatPersona: '群聊短句风格',
-      passiveGroupEnabled: false,
-      passiveTicketPolicy: 'require_approval',
-      groupListenMode: 'all',
-      groups: [{ chatId: 'room:bot:one', name: '研发群', enabled: false, defaultProjectId: 'p1' }],
-      access: { allowUsers: ['ds-bot:bot:bot:chief'], denyUsers: ['ds-bot:bot:user:blocked'] },
-    })
-    expect(sanitized.groups[0]).not.toHaveProperty('passiveGroupEnabled')
-    expect(sanitized.groups[0]).not.toHaveProperty('observerCriteria')
-    expect(sanitized.groups[0]).not.toHaveProperty('directEnabled')
-    expect(sanitized.groups[0]).not.toHaveProperty('publicGroupChatEnabled')
-    expect(sanitized.observer).toMatchObject({ enabled: false, criteria: { instructions: '', focusTopics: [], ignoreTopics: [] } })
   })
 
   it('merges per-group trigger overrides onto channel defaults and checks listen mode', () => {
@@ -690,14 +715,14 @@ describe('chat channel config and access policy', () => {
     expect(isChatChannelId('qq')).toBe(true)
     expect(isChatChannelId('github')).toBe(false)
 
-    const { driver } = createMemoryDriver('feishu', ['text', 'interactive_card'])
+    const { driver } = createMemoryDriver('feishu', ['text', 'group', 'interactive_card'])
     registerChatDriver(driver)
     expect(getChatDriver('feishu')).toBe(driver)
     expect(getChatDriver('github')).toBeUndefined()
     expect(listChatDrivers().some(item => item.id === 'feishu')).toBe(true)
-    expect(hasDriverCapability(driver.capabilities, 'interactive_card')).toBe(true)
+    expect(hasDriverCapability(driver, 'interactive_card')).toBe(true)
     expect(hasDriverCapability(new Set(['text']), 'quote')).toBe(false)
-    expect(listDriverCapabilities(driver)).toEqual(['text', 'interactive_card'])
+    expect(deriveDriverCapabilities(driver)).toEqual(['text', 'group', 'interactive_card'])
   })
 })
 

@@ -1,6 +1,6 @@
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tool-registry-ptc/types'
-import { resource as githubResource } from '@/channel/github/service/resource'
+import { githubResource } from '@/channel/git/github/resource'
 
 /** 直接把命令交给 shell 的工具；程序模式下 `run_code` 里也可能直跑子进程，同样留证据。 */
 const SHELL_TOOLS = new Set(['bash', 'pwsh'])

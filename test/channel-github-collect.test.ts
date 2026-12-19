@@ -1,7 +1,7 @@
-import type { GhRequest, GhRunner } from '@/channel/github/types'
+import type { GitRequest, GitRunner } from '@/channel/git'
 import { randomUUID } from 'node:crypto'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { GitHubChannel } from '@/channel/github/channel'
+import { createGitChannel, githubProvider } from '@/channel/git'
 import { db } from '@/database'
 
 const suffix = randomUUID().slice(0, 8)
@@ -15,9 +15,9 @@ const ciThreadId = `github:${repository}:branch:main`
 
 let issueUpdatedAt = at
 let version = 1
-const requests: GhRequest[] = []
+const requests: GitRequest[] = []
 
-const runner: GhRunner = {
+const runner: GitRunner = {
   async request(request) {
     requests.push({ ...request, headers: request.headers ? { ...request.headers } : undefined })
     const { path, headers } = request
@@ -54,7 +54,7 @@ const runner: GhRunner = {
   },
 }
 
-const channel = new GitHubChannel(runner)
+const channel = createGitChannel(githubProvider, runner)
 const errors: string[] = []
 function context() {
   return {

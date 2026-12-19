@@ -23,7 +23,7 @@ export function channelStatus(channel?: Channel) {
     return statuses.unsupported
   if (channel.hasCredential && !channel.enabled)
     return statuses.disabled
-  if (channel.category === 'forge')
+  if (channel.category === 'git')
     return channel.hasCredential ? statuses.configured : statuses.unconfigured
   return statuses[channel.connectionStatus ?? 'disconnected']
 }
@@ -38,7 +38,9 @@ export function DetailHeader({ kind, channel, busy, onDelete, onToggle }: {
   const { t } = useTranslation()
   const { icon: Icon, label } = CHANNELS[kind]
   const status = channelStatus(channel)
-  const canDelete = kind !== 'ds-bot' || Boolean(channel?.dsBotAvailable && channel.providerId)
+  const isBot = channel?.category === 'bot' || CHANNELS[kind].category === 'bot'
+  const isPrivateOnly = Boolean(channel?.capabilities?.includes('private_only'))
+  const canDelete = !isBot || Boolean(channel?.dsBotAvailable && channel.providerId)
   return (
     <header className="flex flex-wrap items-center gap-3">
       <span className="flex size-11 items-center justify-center rounded-xl bg-(--dsw-alias-card-fill)"><Icon width={27} height={27} /></span>
@@ -48,7 +50,7 @@ export function DetailHeader({ kind, channel, busy, onDelete, onToggle }: {
       </div>
       {channel && (
         <div className="ml-auto flex flex-wrap items-center gap-2.5">
-          {kind === 'wechat' && <Tag tone="quiet">{t('channelWechatPrivateBadge')}</Tag>}
+          {isPrivateOnly && <Tag tone="quiet">{t('channelWechatPrivateBadge')}</Tag>}
           <Tag tone={status.tone}>
             <span className="inline-flex items-center gap-1.5">
               <StateDot state={status.dot} size={status.dot === 'ongoing' ? 12 : 7} />
@@ -65,7 +67,7 @@ export function DetailHeader({ kind, channel, busy, onDelete, onToggle }: {
                   disabled={busy || !canDelete}
                   onClick={onDelete}
                 >
-                  {t(kind === 'ds-bot' ? 'channelDsBotDelete' : 'channelChatClearCredentials')}
+                  {t(isBot ? 'channelDsBotDelete' : 'channelChatClearCredentials')}
                 </Button>
               )}
               <Switch checked={channel.enabled} disabled={busy} label={t('channelChatEnableSwitch')} onChange={onToggle} />

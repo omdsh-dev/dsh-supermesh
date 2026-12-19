@@ -1,4 +1,5 @@
 import type { ShortIds } from '@/utils/short-ids'
+import { extractBotScopeAndId, isBotChannelId } from '@/channel/bot'
 import { extractChatScopeAndId } from '@/channel/chat/config'
 import { isChatChannelId } from '@/channel/chat/registry'
 
@@ -57,8 +58,10 @@ export function shortenValue(refs: ShortIds, value: unknown, kind?: Kind): unkno
         result[name] = visit(child, register, 'r')
         continue
       }
-      if (name === 'refId' && type === 'th' && typeof child === 'string' && 'channelId' in item && typeof item.channelId === 'string' && isChatChannelId(item.channelId)) {
-        const { scope, chatId } = extractChatScopeAndId(item.channelId, child)
+      if (name === 'refId' && type === 'th' && typeof child === 'string' && 'channelId' in item && typeof item.channelId === 'string' && (isChatChannelId(item.channelId) || isBotChannelId(item.channelId))) {
+        const { scope, chatId } = isBotChannelId(item.channelId)
+          ? extractBotScopeAndId(item.channelId, child)
+          : extractChatScopeAndId(item.channelId, child)
         if (scope === 'group')
           result.roomId = visit(chatId, register, 'r')
         continue

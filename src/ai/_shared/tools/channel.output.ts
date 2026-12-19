@@ -1,13 +1,13 @@
 import type { readChatContext } from '@/ai/_shared/tools/channel'
 import type { FollowupLike } from '@/ai/_shared/tools/output'
 import type { ChannelItem, ResourceReaded, ThreadRow, TriggerRow } from '@/channel/_shared/types'
-import type { ChatRoundContext } from '@/channel/chat/types'
+import type { ChatRoundContext } from '@/channel/bot/types'
 import type { ChatEnvironmentTarget } from '@/service/chat-environment.types'
 import type { ShortIds } from '@/utils/short-ids'
 import { excerpt, field, footer, formatFollowup, indent, line, quote, toon, truncate } from '@/ai/_shared/tools/output'
+import { extractBotScopeAndId, formatRoundContext, isBotChannelId } from '@/channel/bot'
 import { extractChatScopeAndId } from '@/channel/chat/config'
 import { isChatChannelId } from '@/channel/chat/registry'
-import { formatRoundContext } from '@/channel/chat/round'
 
 function channelUrl(refs: ShortIds, url: string | null, threadId: string) {
   if (url === `thread/${threadId}`)
@@ -21,7 +21,13 @@ function channelUrl(refs: ShortIds, url: string | null, threadId: string) {
 
 export function channelThread(refs: ShortIds, thread: ThreadRow) {
   const group = thread.id.startsWith('ds-bot:group:')
-  const address = thread.kind === 'chat' && isChatChannelId(thread.channelId) ? extractChatScopeAndId(thread.channelId, thread.refId) : undefined
+  const address = thread.kind !== 'chat'
+    ? undefined
+    : isBotChannelId(thread.channelId)
+      ? extractBotScopeAndId(thread.channelId, thread.refId)
+      : isChatChannelId(thread.channelId)
+        ? extractChatScopeAndId(thread.channelId, thread.refId)
+        : undefined
   return {
     ...thread,
     id: refs.short('th', thread.id),

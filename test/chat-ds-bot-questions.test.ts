@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { describe, expect, it } from 'vitest'
 import { formatQuestion } from '@/channel/_shared/question'
-import { dsBotTurn, normalizeDsBotInbound } from '@/channel/ds-bot/inbound'
-import { questionCall, questionReceipt, questionStream } from '@/channel/ds-bot/questions'
+import { dsBotTurn, normalizeDsBotInbound } from '@/channel/bot/ds-bot/inbound'
+import { questionCall, questionReceipt, questionStream } from '@/channel/bot/ds-bot/questions'
 
 const prompt = {
   question: '选择主题色',

@@ -3,6 +3,7 @@ import type { ChatMessageFilterStatus, ChatRoomDetailData } from '@/client/pages
 import { Button, Input, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { Empty } from '@/client/components/empty'
 import { ActivityIcon } from '@/client/components/icons'
+import { channelKindOf, CHANNELS } from '@/client/config/channels'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { formatChatMessageSender, formatShortTime, messageStatusMeta } from '@/client/pages/chat/model'
 import { sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
@@ -39,7 +40,7 @@ export function MessageStream({
   onOpenThread: (threadId: string) => void
 }): ReactNode {
   const { t } = useTranslation()
-  const filters = detail.room.channelId === 'ds-bot' ? DIRECT_FILTERS : STATUS_FILTERS
+  const filters = CHANNELS[channelKindOf(detail.room.channelId)].category === 'bot' ? DIRECT_FILTERS : STATUS_FILTERS
 
   return (
     <div className="flex min-w-0 flex-col">

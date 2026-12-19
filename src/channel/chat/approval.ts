@@ -3,14 +3,15 @@ import type {
   ChatApprovalPayload,
   ChatApprovalSummary,
   ChatChannelConfig,
-  ChatChannelId,
   ChatScope,
+  MessagingChannelId,
   PassiveTicketPolicy,
 } from '@/types/chat'
 import { answerLines } from '@/channel/_shared/answers'
 import { now } from '@/channel/_shared/primitives'
-import { CHAT_SCENARIO_PRESET_LABELS, checkUserAccess, extractChatScopeAndId, isMeshBotSender, resolveBoundAccount, resolveGroupPolicy } from '@/channel/chat/config'
-import { chatPlatformOf, isChatChannelId, listChatChannelIds } from '@/channel/chat/registry'
+import { isBotChannelId } from '@/channel/bot/registry'
+import { CHAT_SCENARIO_PRESET_LABELS, checkUserAccess, extractChatScopeAndId, resolveBoundAccount, resolveGroupPolicy } from '@/channel/chat/config'
+import { getChatDriver, isChatChannelId, listChatChannelIds } from '@/channel/chat/registry'
 import { db } from '@/database'
 import { isOpenAsk } from '@/database/inbox-roles'
 import { chatAdministratorsFor } from '@/service/admission'
@@ -43,7 +44,7 @@ export function setApprovalDecisionListener(listener: ApprovalDecisionListener |
 
 export interface RegisterTicketApprovalInput {
   askId: string
-  channelId: ChatChannelId
+  channelId: MessagingChannelId
   threadId: string
   triggerId: string
   scope?: ChatScope
@@ -65,7 +66,7 @@ export interface ParsedApprovalReply {
 
 export interface TicketApprovalGrant {
   askId: string
-  channelId: ChatChannelId
+  channelId: MessagingChannelId
   triggerId: string
   threadId: string
   approvedBy: string
@@ -78,7 +79,7 @@ export interface DecideTicketApprovalInput {
   askId: string
   decision: 'approve' | 'reject'
   origin: 'channel' | 'web'
-  channelId?: ChatChannelId
+  channelId?: MessagingChannelId
   actorId?: string
   actorName?: string
   config?: ChatChannelConfig
@@ -112,7 +113,7 @@ function parseStoredApproval(raw: string): ChatApprovalSummary | undefined {
     if (
       typeof obj.askId !== 'string'
       || typeof obj.channelId !== 'string'
-      || !isChatChannelId(obj.channelId)
+      || !obj.channelId.trim()
       || typeof obj.threadId !== 'string'
       || typeof obj.triggerId !== 'string'
       || typeof obj.question !== 'string'
@@ -222,12 +223,12 @@ export async function normalizeAndValidateTicketApproval(params: {
   const projectId = params.approval.projectId?.trim() || undefined
   const summary = params.approval.summary?.trim() || undefined
 
-  if (!params.trigger || !params.thread || params.thread.kind !== 'chat' || !isChatChannelId(params.thread.channelId))
+  if (!params.trigger || !params.thread || params.thread.kind !== 'chat' || !params.thread.channelId.trim())
     throw new Error('附带 approval 发起建单确认时，必须提供聊天渠道触发的 triggerId')
   if (!title)
     throw new Error('approval.title 不能为空，请写清拟创建的工单标题')
   if (projectId && !(await db.project.findById(projectId)))
-    throw new Error(`approval.projectId "${projectId}" 不存在，请通过 ${params.thread.channelId === 'ds-bot' && params.thread.id.startsWith('ds-bot:group:') ? 'read_channel 的 meta 视图' : 'read_mailbox'} 核对可用项目 ID`)
+    throw new Error(`approval.projectId "${projectId}" 不存在，请通过 read_mailbox 或 read_channel 核对可用项目 ID`)
 
   return {
     title,
@@ -237,7 +238,7 @@ export async function normalizeAndValidateTicketApproval(params: {
 }
 
 export function collectReachableAdminIds(
-  channelId: ChatChannelId,
+  channelId: MessagingChannelId,
   config: ChatChannelConfig,
   administrators: readonly string[] = [],
 ): string[] {
@@ -262,16 +263,14 @@ export function collectReachableAdminIds(
       }
     }
   }
-  const platform = chatPlatformOf(channelId)
+  const isValidAdminId = getChatDriver(channelId)?.facets.auth?.isValidAdminId
   const seen = new Set<string>()
   const result: string[] = []
   for (const id of candidates) {
     const key = id.toLowerCase()
-    if (seen.has(key) || denySet.has(key) || isMeshBotSender(channelId, id))
+    if (seen.has(key) || denySet.has(key))
       continue
-    if (platform === 'feishu' && !/^o[un]_[\w-]+$/i.test(id))
-      continue
-    if (platform === 'qq' && !/^[0-9a-f]{32}$/i.test(id))
+    if (isValidAdminId && !isValidAdminId(id))
       continue
     seen.add(key)
     result.push(id)
@@ -332,7 +331,7 @@ export async function registerTicketApproval(input: RegisterTicketApprovalInput)
 }
 
 export async function attachApprovalRemoteMessage(
-  channelId: ChatChannelId,
+  channelId: MessagingChannelId,
   askId: string,
   remoteMessageId: string,
 ): Promise<void> {
@@ -344,7 +343,7 @@ export async function attachApprovalRemoteMessage(
 }
 
 export async function attachApprovalAdminNotices(
-  channelId: ChatChannelId,
+  channelId: MessagingChannelId,
   askId: string,
   adminNotices: ChatApprovalAdminNotice[],
 ): Promise<void> {
@@ -363,7 +362,7 @@ export async function attachApprovalAdminNotices(
 
 export async function lookupTicketApproval(
   askId: string,
-  channelId?: ChatChannelId,
+  channelId?: MessagingChannelId,
 ): Promise<ChatApprovalSummary | undefined> {
   if (!askId.trim())
     return undefined
@@ -374,7 +373,7 @@ export async function lookupTicketApproval(
   }
   const matches = await db.sourceState.listBySuffix(askId.trim())
   for (const row of matches) {
-    if (row.name !== key || !isChatChannelId(row.channelId))
+    if (row.name !== key || !row.channelId.trim())
       continue
     const parsed = parseStoredApproval(row.value)
     if (parsed)
@@ -383,8 +382,10 @@ export async function lookupTicketApproval(
   return undefined
 }
 
-export async function listPendingApprovals(channelId?: ChatChannelId): Promise<ChatApprovalSummary[]> {
-  const channels = channelId ? [channelId] : listChatChannelIds()
+export async function listPendingApprovals(channelId?: MessagingChannelId): Promise<ChatApprovalSummary[]> {
+  const channels = channelId
+    ? [channelId]
+    : [...new Set<string>([...listChatChannelIds(), ...(await db.channel.listAll()).map(row => row.id)])]
   const pending: ChatApprovalSummary[] = []
   for (const ch of channels) {
     const rows = await db.sourceState.listByChannel(ch)
@@ -437,18 +438,24 @@ function parseGrant(raw: string): TicketApprovalGrant | undefined {
   }
 }
 
-async function matchesGrant(channelId: ChatChannelId, target: ApprovalGrantTarget, value: string) {
-  if (channelId !== 'ds-bot' || typeof target === 'string' || !target.threadId?.startsWith('ds-bot:group:') || !target.projectId)
+async function matchesGrant(channelId: MessagingChannelId, target: ApprovalGrantTarget, value: string): Promise<boolean> {
+  if (typeof target === 'string' || !target.projectId || !target.threadId?.includes(':group:'))
     return true
   const grant = parseGrant(value)
-  if (!grant || grant.triggerId !== target.triggerId || grant.threadId !== target.threadId)
+  if (!grant)
     return false
   const approval = await lookupTicketApproval(grant.askId, channelId)
-  return approval?.status === 'approved' && approval.projectId === target.projectId && approval.triggerId === grant.triggerId && approval.threadId === grant.threadId
+  if (!approval?.projectId)
+    return true
+  if (target.triggerId && grant.triggerId !== target.triggerId)
+    return false
+  if (grant.threadId !== target.threadId)
+    return false
+  return approval.status === 'approved' && approval.projectId === target.projectId && approval.triggerId === grant.triggerId
 }
 
 export async function findTicketApprovalGrant(
-  channelId: ChatChannelId,
+  channelId: MessagingChannelId,
   target: ApprovalGrantTarget,
 ): Promise<TicketApprovalGrant | undefined> {
   for (const key of grantCandidateKeys(target)) {
@@ -460,14 +467,14 @@ export async function findTicketApprovalGrant(
 }
 
 export async function hasTicketApprovalGrant(
-  channelId: ChatChannelId,
+  channelId: MessagingChannelId,
   target: ApprovalGrantTarget,
 ): Promise<boolean> {
   return Boolean(await findTicketApprovalGrant(channelId, target))
 }
 
 export async function consumeTicketApprovalGrant(
-  channelId: ChatChannelId,
+  channelId: MessagingChannelId,
   target: ApprovalGrantTarget,
 ): Promise<boolean> {
   const keys = grantCandidateKeys(target)
@@ -484,11 +491,9 @@ export async function consumeTicketApprovalGrant(
     for (const alias of grantCandidateKeys(grant)) {
       if (alias === key)
         continue
-      if (channelId === 'ds-bot' && grant.threadId.startsWith('ds-bot:group:')) {
-        const peer = await db.sourceState.find(channelId, alias)
-        if (peer?.value !== row.value)
-          continue
-      }
+      const peer = await db.sourceState.find(channelId, alias)
+      if (peer?.value !== row.value)
+        continue
       await db.sourceState.remove(channelId, alias)
     }
   }
@@ -522,14 +527,12 @@ export async function decideTicketApproval(input: DecideTicketApprovalInput): Pr
     if (!summary)
       return { ok: false, status: 'not_found', reason: 'approval_not_found' }
 
-    if (input.origin === 'channel' && isMeshBotSender(summary.channelId, input.actorId ?? '')) {
-      await triggerRouting.recordApprovalDenied(summary.triggerId, 'user_not_allowed', input.actorName || input.actorId || 'Mesh Bot', now())
-      return { ok: false, status: 'denied', summary, reason: 'user_not_allowed' }
-    }
     if (input.origin === 'channel' && input.config) {
       const actorId = input.actorId ?? ''
       const administrators = await chatAdministratorsFor(summary.channelId, actorId)
-      const check = checkUserAccess(input.config, actorId, administrators, summary.channelId)
+      const check = isBotChannelId(summary.channelId)
+        ? (await import('@/service/bot')).bot.checkAccess(input.config, actorId, administrators, summary.channelId)
+        : checkUserAccess(input.config, actorId, administrators, summary.channelId)
       if (!check.isAdmin) {
         await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? 'user_not_allowed', check.account || input.actorName || actorId || 'unknown', now())
         return { ok: false, status: 'denied', summary, reason: check.reason ?? 'user_not_allowed' }
@@ -582,7 +585,7 @@ export async function decideTicketApproval(input: DecideTicketApprovalInput): Pr
         if (groupPresetApprovalExecutor) {
           await groupPresetApprovalExecutor(summary, decidedBy)
         }
-        else if (summary.chatId && summary.targetPreset) {
+        else if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
           const { chat } = await import('@/service/chat')
           await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
             actor: 'reception',
@@ -611,9 +614,13 @@ export async function decideTicketApproval(input: DecideTicketApprovalInput): Pr
     if (approvalDecisionListener) {
       await approvalDecisionListener(updated, syncOptions).catch(() => undefined)
     }
-    else {
+    else if (isChatChannelId(summary.channelId)) {
       const { chat } = await import('@/service/chat')
       await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => undefined)
+    }
+    else if (isBotChannelId(summary.channelId)) {
+      const { bot } = await import('@/service/bot')
+      await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => undefined)
     }
 
     if (input.wakeAnswers) {
@@ -643,9 +650,9 @@ export async function decideTicketApproval(input: DecideTicketApprovalInput): Pr
 }
 
 export async function resolveEffectiveTicketPolicy(
-  channelId: ChatChannelId,
+  channelId: MessagingChannelId,
   threadId: string,
-  loadConfig: (channelId: ChatChannelId) => Promise<ChatChannelConfig> | ChatChannelConfig,
+  loadConfig: (channelId: MessagingChannelId) => Promise<ChatChannelConfig> | ChatChannelConfig,
 ): Promise<PassiveTicketPolicy> {
   const config = await loadConfig(channelId)
   const { scope, chatId } = extractChatScopeAndId(channelId, threadId)

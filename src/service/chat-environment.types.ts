@@ -1,8 +1,8 @@
-import type { ChatChannelId } from '@/types/chat'
+import type { MessagingChannelId } from '@/types/chat'
 
 export interface ChatEnvironmentTarget {
   target: string
-  channelId: ChatChannelId
+  channelId: MessagingChannelId
   targetType: 'bot' | 'group'
   targetId: string
   name: string
@@ -45,7 +45,7 @@ export interface ChatEnvironmentDsBot {
 }
 
 export interface ChatEnvironmentChannel {
-  id: ChatChannelId
+  id: MessagingChannelId
   name: string
   enabled: boolean
   privateOnly?: boolean

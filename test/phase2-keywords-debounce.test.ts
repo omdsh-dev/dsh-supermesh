@@ -14,10 +14,33 @@ import { db } from '@/database'
 import { chat } from '@/service/chat'
 
 function makeTestDriver(id: 'feishu' | 'qq' = 'feishu'): ChatDriver {
+  const isFeishu = id === 'feishu'
   return {
     id,
-    name: id === 'feishu' ? '飞书' : 'QQ',
-    capabilities: ['text', 'mention', 'quote', 'thread', 'history'],
+    name: isFeishu ? '飞书' : 'QQ',
+    category: 'chat',
+    credentialKeys: {
+      appId: isFeishu ? 'SUPERMESH_FEISHU_APP_ID' : 'SUPERMESH_QQ_APP_ID',
+      appSecret: isFeishu ? 'SUPERMESH_FEISHU_APP_SECRET' : 'SUPERMESH_QQ_APP_SECRET',
+    },
+    facets: {
+      group: { supported: true, passiveSupported: true },
+      threading: isFeishu
+        ? {
+            perMessageRoot: true,
+            parseRef: refId => refId.startsWith('dm:') ? { scope: 'direct', chatId: refId.slice(3) } : { scope: 'group', chatId: refId.split(':')[0] ?? refId, rootId: refId.includes(':') ? refId.slice(refId.indexOf(':') + 1) : undefined },
+            formatDirectRef: chatId => `dm:${chatId}`,
+            formatGroupRef: (chatId, rootId) => rootId ? `${chatId}:${rootId}` : chatId,
+          }
+        : {
+            perMessageRoot: false,
+            parseRef: refId => refId.startsWith('c2c:') ? { scope: 'direct', chatId: refId.slice(4) } : { scope: 'group', chatId: refId.startsWith('group:') ? refId.slice(6) : refId },
+            formatDirectRef: chatId => `c2c:${chatId}`,
+            formatGroupRef: chatId => `group:${chatId}`,
+          },
+      mention: { supportsOutboundMention: isFeishu },
+      quote: {},
+    },
     async probe() {
       return { botId: 'bot-1', botName: 'TestBot' }
     },

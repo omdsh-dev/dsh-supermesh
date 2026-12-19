@@ -61,7 +61,7 @@ export function General({ value, baseline, pending, failed, onChange, onDiscard,
           <h3 id={`${id}-title`} className="m-0 text-sm font-medium text-(--dsw-alias-label-primary)">{t('settingGeneral')}</h3>
           <p className="m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('settingGeneralDescription')}</p>
         </header>
-        <div className="flex flex-col gap-2.5 border-t border-(--dsw-alias-border-l3) px-5 py-4">
+        <div className="flex flex-col gap-3 border-t border-(--dsw-alias-border-l3) px-5 py-4">
           <div className="min-w-0">
             <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('settingAdministrators')}</h4>
             <p id={`${id}-help`} className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('settingAdministratorsHelp')}</p>
@@ -73,7 +73,9 @@ export function General({ value, baseline, pending, failed, onChange, onDiscard,
             describedBy={`${id}-help`}
             onChange={administrators => onChange({ administrators })}
           />
-          <ChatAdminBind administrators={names} disabled={pending} />
+          <div className="border-t border-(--dsw-alias-border-l3) pt-3.5">
+            <ChatAdminBind administrators={names} disabled={pending} flat />
+          </div>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) px-5 py-4">
           <div className="min-w-0 flex-1 basis-56">

@@ -1,6 +1,21 @@
-import type { ChatAccessPolicy, ChatCapability, ChatChannelConfig, ChatConnectionStatus, ChatObserverConfig, ChatObserverCriteria, ChatPlatformId } from '@/types/chat'
+import type { ChannelCategory } from '@/channel/_shared/types'
+import type { BotCapability, BotPlatformId } from '@/types/bot'
+import type {
+  ChatAccessPolicy,
+  ChatCapability,
+  ChatChannelConfig,
+  ChatConnectionStatus,
+  ChatObserverConfig,
+  ChatObserverCriteria,
+  ChatPlatformId,
+} from '@/types/chat'
+import type { ChannelGitCapabilities, GitPlatformId } from '@/types/git'
 
-export type ChannelKind = 'github' | 'gitlab' | ChatPlatformId
+export type { ChannelCategory, ChannelGitCapabilities }
+
+export type ChannelKind = GitPlatformId | ChatPlatformId | BotPlatformId
+
+export type ChannelAuthMethod = 'device' | 'token' | 'qr' | 'app_secret' | 'native'
 
 export interface ChannelConnection {
   readonly host: string | null
@@ -48,7 +63,7 @@ export interface ChannelMeshRoom {
 export interface ChannelView {
   id: string
   kind: ChannelKind
-  category: 'forge' | 'chat'
+  category: ChannelCategory
   mainAgentId?: string | null
   name: string
   host: string | null
@@ -64,7 +79,12 @@ export interface ChannelView {
   providerId: string
   lastDrop: ChannelDrop | null
   accounts: { id: string, channelId: string, role: 'bot' | 'admin', name: string, avatar: string | null, status: 'online' | 'offline', createdAt: string }[]
-  capabilities?: ChatCapability[]
+  capabilities?: (ChatCapability | BotCapability)[]
+  authMethods?: ChannelAuthMethod[]
+  defaultHost?: string | null
+  supportsMultiInstance?: boolean
+  gitCapabilities?: ChannelGitCapabilities
+  proactiveNote?: string | null
   appId?: string
   dsBotAvailable?: boolean
   meshRooms?: ChannelMeshRoom[]

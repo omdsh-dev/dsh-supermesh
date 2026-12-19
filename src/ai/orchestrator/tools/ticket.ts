@@ -8,6 +8,7 @@ import { responseFormat, wantsDetailed } from '@/ai/_shared/tools/output'
 import { formatTicketCreated, formatTicketList } from '@/ai/_shared/tools/receipts'
 import { resolveSources, shortJson } from '@/ai/_shared/tools/rows'
 import { ticketAllowed, ticketAuthorizationRequired } from '@/channel/_shared/admission'
+import { isBotChannelId } from '@/channel/bot'
 import {
   consumeTicketApprovalGrant,
   findTicketApprovalGrant,
@@ -17,6 +18,7 @@ import {
 import { db } from '@/database'
 import { isChannelAdministrator, latestTriggerStrength, resolveChatTriggerAuthority } from '@/service/admission'
 import { authorization } from '@/service/authorization'
+import { bot } from '@/service/bot'
 import { chat } from '@/service/chat'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
@@ -91,7 +93,7 @@ export const create_ticket = defineTool({
     let approvalGrant: TicketApprovalGrant | undefined
     if (admission) {
       const source = refs.short('tr', admission.triggerId)
-      if (thread?.kind === 'chat' && isChatChannelId(thread.channelId)) {
+      if (thread?.kind === 'chat' && (isChatChannelId(thread.channelId) || isBotChannelId(thread.channelId))) {
         if (Boolean(trigger?.mentioned) && admission.strength !== 'self') {
           if (admission.strength !== 'explicit') {
             approvalGrant = await findTicketApprovalGrant(thread.channelId, {
@@ -110,7 +112,7 @@ export const create_ticket = defineTool({
           }
         }
         else if (admission.strength !== 'self') {
-          const policy = await resolveEffectiveTicketPolicy(thread.channelId, thread.id, id => chat.loadConfig(id))
+          const policy = await resolveEffectiveTicketPolicy(thread.channelId, thread.id, id => isBotChannelId(id) ? bot.loadConfig(id) : chat.loadConfig(id))
           if (policy === 'require_approval') {
             approvalGrant = await findTicketApprovalGrant(thread.channelId, {
               projectId,

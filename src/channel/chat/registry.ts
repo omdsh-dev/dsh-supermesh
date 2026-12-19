@@ -1,9 +1,17 @@
 import type { ChatDriver } from '@/channel/chat/types'
 import type { ChatCapability, ChatChannelId, ChatPlatformId } from '@/types/chat'
+import {
+  deriveDriverAuthMethods,
+  deriveDriverCapabilities,
+  hasCapability,
+  isPrivateOnly,
+} from '@/channel/chat/capabilities'
 
 const drivers = new Map<string, ChatDriver>()
-const builtinIds: ChatPlatformId[] = ['feishu', 'qq', 'wechat', 'ds-bot']
+const builtinIds: ChatPlatformId[] = ['feishu', 'qq', 'wechat']
 const builtinNames = new Set<string>(builtinIds)
+
+export { deriveDriverAuthMethods, deriveDriverCapabilities }
 
 export function chatPlatformOf(value: string): ChatPlatformId | null {
   const trimmed = value.trim()
@@ -48,9 +56,7 @@ export function isChatChannelId(value: string): value is ChatChannelId {
 
 export function isPrivateChatChannel(id: ChatChannelId): boolean {
   const driver = getChatDriver(id)
-  if (driver)
-    return hasDriverCapability(driver.capabilities, 'private_only')
-  return chatPlatformOf(id) === 'wechat'
+  return driver ? isPrivateOnly(driver) : false
 }
 
 export function listCollaborativeChatChannelIds(): ChatPlatformId[] {
@@ -58,14 +64,12 @@ export function listCollaborativeChatChannelIds(): ChatPlatformId[] {
 }
 
 export function hasDriverCapability(
-  capabilities: ReadonlySet<ChatCapability> | readonly ChatCapability[],
+  source: ChatDriver | ReadonlySet<ChatCapability> | readonly ChatCapability[],
   capability: ChatCapability,
 ): boolean {
-  if (capabilities instanceof Set)
-    return capabilities.has(capability)
-  return (capabilities as readonly ChatCapability[]).includes(capability)
-}
-
-export function listDriverCapabilities(driver: ChatDriver): ChatCapability[] {
-  return [...driver.capabilities]
+  if (source instanceof Set)
+    return source.has(capability)
+  if (Array.isArray(source))
+    return source.includes(capability)
+  return hasCapability(source as ChatDriver, capability)
 }

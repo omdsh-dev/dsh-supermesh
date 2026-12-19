@@ -2,10 +2,11 @@ import { relayChatAskToReception } from '@/ai/_shared/tools/channel.utils'
 import { defineTool } from '@/ai/_shared/tools/define'
 import { currentRoom, requireMeshProject } from '@/ai/_shared/tools/mesh'
 import { questionParameters } from '@/channel/_shared/question'
+import { enqueueQuestion, isBotChannelId } from '@/channel/bot'
 import { isChatChannelId, normalizeAndValidateTicketApproval, registerTicketApproval } from '@/channel/chat'
-import { enqueueQuestion } from '@/channel/chat/question'
 import { db } from '@/database'
 import { resolveChatTriggerAuthority } from '@/service/admission'
+import { bot } from '@/service/bot'
 import { chat } from '@/service/chat'
 import { inbox } from '@/service/inbox'
 import { references } from '@/service/references'
@@ -62,11 +63,12 @@ export const ask_user = defineTool({
     if (trigger && (!thread || thread.kind === 'ci' || (thread.kind !== 'chat' && !thread.url)))
       throw new Error('该触发没有可回复地址')
 
-    const triggerAuthority = trigger && thread?.kind === 'chat' && isChatChannelId(thread.channelId)
+    const isMessagingChannel = Boolean(thread && (isChatChannelId(thread.channelId) || isBotChannelId(thread.channelId)))
+    const triggerAuthority = trigger && thread?.kind === 'chat' && isMessagingChannel
       ? await resolveChatTriggerAuthority(trigger, thread)
       : null
 
-    if (request && trigger && thread?.kind === 'chat' && isChatChannelId(thread.channelId) && Boolean(trigger.mentioned)) {
+    if (request && trigger && thread?.kind === 'chat' && isMessagingChannel && Boolean(trigger.mentioned)) {
       if (triggerAuthority && !triggerAuthority.canPropose) {
         throw new Error(`触发 ${refs.short('tr', trigger.id)} 的发送者当前权限档位不允许发起建单审批提案（canPropose=false）：请直接用 send_channel 自然婉拒，提示由管理员亲自 @ 发起任务。`)
       }
@@ -110,7 +112,7 @@ export const ask_user = defineTool({
       projectId,
     }, approval ? { question: args.question } : args)
 
-    if (approval && trigger && thread?.kind === 'chat' && isChatChannelId(thread.channelId)) {
+    if (approval && trigger && thread?.kind === 'chat' && (isChatChannelId(thread.channelId) || isBotChannelId(thread.channelId))) {
       try {
         await registerTicketApproval({
           askId: row.id,
@@ -130,10 +132,16 @@ export const ask_user = defineTool({
         await db.inbox.markDone(row.id, new Date().toISOString()).catch(() => undefined)
         throw error
       }
-      void chat.getChannel(thread.channelId)?.publish(row.id).catch(() => undefined)
+      const publisher = isBotChannelId(thread.channelId)
+        ? bot.getChannel(thread.channelId)
+        : chat.getChannel(thread.channelId)
+      void publisher?.publish(row.id).catch(() => undefined)
     }
-    else if (trigger && thread?.kind === 'chat' && isChatChannelId(thread.channelId)) {
-      void chat.getChannel(thread.channelId)?.publish(row.id).catch(() => undefined)
+    else if (trigger && thread?.kind === 'chat' && (isChatChannelId(thread.channelId) || isBotChannelId(thread.channelId))) {
+      const publisher = isBotChannelId(thread.channelId)
+        ? bot.getChannel(thread.channelId)
+        : chat.getChannel(thread.channelId)
+      void publisher?.publish(row.id).catch(() => undefined)
     }
 
     return `ask ${refs.short('i', row.id)} · pending · delivery=${row.triggerId ? 'queued' : 'panel'}`

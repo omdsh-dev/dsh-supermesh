@@ -4,8 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { H3 } from 'h3'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { isThreadSubscribedForTrigger } from '@/ai/_shared/tools/channel.utils'
-import { github } from '@/channel/github/channel'
-import { binding as githubBinding } from '@/channel/github/service/binding'
+import { createGitBinding, github, githubProvider } from '@/channel/git'
 import { db } from '@/database'
 import { migrations } from '@/database/migrations'
 import ticketDetail from '@/server/routes/ticket.[id].get'
@@ -133,7 +132,7 @@ describe('订阅关系区分来源、跟进与仅上下文', () => {
 
     const thread = (await db.thread.findById(issue))!
     const row = { id: 101, body: '上下文消息', html_url: `https://github.com/${repository}/issues/1#issuecomment-101`, user: { login: `outsider-${suffix}`, type: 'User' }, created_at: at, updated_at: at }
-    await courier.ingest(githubBinding.of(github).ingestor, thread, row, 'comment', baseline, 'comment')
+    await courier.ingest(createGitBinding(githubProvider, github).ingestor, thread, row, 'comment', baseline, 'comment')
     const triggerId = `${issue}:comment:101`
     triggerIds.push(triggerId)
 
@@ -169,7 +168,7 @@ describe('订阅关系区分来源、跟进与仅上下文', () => {
 
     const thread = (await db.thread.findById(issue))!
     const row = { id: 102, body: '没有 @ 的普通评论', html_url: `https://github.com/${repository}/issues/1#issuecomment-102`, user: { login: `outsider-${suffix}`, type: 'User' }, created_at: at, updated_at: at }
-    await courier.ingest(githubBinding.of(github).ingestor, thread, row, 'comment', baseline, 'comment')
+    await courier.ingest(createGitBinding(githubProvider, github).ingestor, thread, row, 'comment', baseline, 'comment')
     const triggerId = `${issue}:comment:102`
     triggerIds.push(triggerId)
     expect(await triggerMail(contextTicket, triggerId, 'trigger')).toBeUndefined()
