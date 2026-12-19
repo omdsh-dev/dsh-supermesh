@@ -3247,9 +3247,11 @@ const cases = {
   },
   async workerSkillAccess() {
     await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
-    const p = await project('worker-skills')
-    await initRepository(p.directory)
-    await git('git', ['remote', 'add', 'origin', 'https://github.com/example/worker-skills.git'], { cwd: p.directory })
+    const directory = join(process.cwd(), 'worker-skills')
+    await mkdir(directory, { recursive: true })
+    await initRepository(directory)
+    await git('git', ['remote', 'add', 'origin', 'https://github.com/example/worker-skills.git'], { cwd: directory })
+    const p = await project('worker-skills', true, 'https://github.com/example/worker-skills.git')
     const ticketId = 'worker-skills-ticket'
     await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: ticketId, status: 'queued', createdAt: now, updatedAt: now })
     const { id } = await db.worker.queue(ticketId, p.id, 'dsh/worker-skills')
