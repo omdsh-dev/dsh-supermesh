@@ -75,8 +75,11 @@ export const openSupermeshOrchestratorSession: BrowserCommand<[], { sessionId: s
   await page.getByRole('button', { name: 'Supermesh', exact: true }).click()
   const openOrchestrator = page.getByRole('button', { name: /^(?:打开主会话|Open orchestrator session)$/u })
   await openOrchestrator.waitFor({ state: 'visible' })
-  const created = page.waitForResponse(response => new URL(response.url()).pathname === '/api/supermesh/session/orchestrator' && response.request().method() === 'PUT')
   await openOrchestrator.click()
+  const menu = page.getByRole('menu')
+  await menu.waitFor({ state: 'visible' })
+  const created = page.waitForResponse(response => new URL(response.url()).pathname === '/api/supermesh/session/orchestrator' && response.request().method() === 'PUT')
+  await menu.getByRole('menuitem', { name: /^(?:打开主会话|Open orchestrator session)$/u }).click()
   const response = await created
   if (response.status() !== 200)
     throw new Error(`orchestrator session creation failed: ${await response.text()}`)
