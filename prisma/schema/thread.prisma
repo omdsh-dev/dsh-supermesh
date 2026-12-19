@@ -61,6 +61,8 @@ model Thread {
   /// PR 的 CI 和 PR 本身共用一条话题；分支 CI 是独立话题（`github:ci:main`）
   id        String     @id
   channelId String
+  /// 归属主代理；聊天话题由来源渠道决定，Git 话题由自动分流器写入
+  mainAgentId String?
   /// 归哪个项目；triage = claimed 时必填
   projectId String?
   /// 渠道里的原始标识：issue 号、PR 号、飞书话题 id、或 `ci:<分支>`
@@ -78,16 +80,18 @@ model Thread {
   /// 分诊时间；还是 pending 时为空
   triagedAt String?
 
-  channel  Channel        @relation(fields: [channelId], references: [id])
-  project  Project?       @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  triggers TriggerThread[]
-  tickets  TicketThread[]
+  channel        Channel               @relation(fields: [channelId], references: [id])
+  mainAgent      MainAgent?            @relation(fields: [mainAgentId], references: [id], onDelete: SetNull)
+  project        Project?              @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  triggers       TriggerThread[]
+  tickets        TicketThread[]
   ticketContexts TicketContextThread[]
-  inbox    Inbox[]
+  inbox          Inbox[]
 
   @@unique([channelId, refId])
   @@index([updatedAt])
   @@index([projectId])
+  @@index([mainAgentId])
   @@index([triage])
   @@map("thread")
 }

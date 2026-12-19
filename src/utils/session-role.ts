@@ -1,11 +1,13 @@
 export type SessionRoleCandidate
-  = | { readonly sessionId: string, readonly role: 'orchestrator' }
+  = | { readonly sessionId: string, readonly role: 'reception', readonly mainAgentId?: string }
+    | { readonly sessionId: string, readonly role: 'orchestrator', readonly mainAgentId?: string }
     | { readonly sessionId: string, readonly role: 'manager', readonly projectId: string }
     | { readonly sessionId: string, readonly role: 'supervisor', readonly supervisorId: string }
     | { readonly sessionId: string, readonly role: 'worker', readonly workerId: string }
 
 export interface ResolvedSessionIdentity {
   readonly role: SessionRoleCandidate['role']
+  readonly mainAgentId?: string
   readonly projectId?: string
   readonly supervisorId?: string
   readonly ticketId?: string
@@ -13,7 +15,8 @@ export interface ResolvedSessionIdentity {
 }
 
 export type VerifiedSessionRole
-  = | { sessionId: string, role: 'orchestrator' }
+  = | { sessionId: string, role: 'reception', mainAgentId?: string }
+    | { sessionId: string, role: 'orchestrator', mainAgentId?: string }
     | { sessionId: string, role: 'manager' }
     | { sessionId: string, role: 'supervisor' }
     | { sessionId: string, role: 'worker' }
@@ -21,6 +24,8 @@ export type VerifiedSessionRole
 function matchesSessionRole(candidate: SessionRoleCandidate, identity: ResolvedSessionIdentity | null): boolean {
   if (!identity || identity.role !== candidate.role)
     return false
+  if (candidate.role === 'reception' || candidate.role === 'orchestrator')
+    return !candidate.mainAgentId || identity.mainAgentId === candidate.mainAgentId
   if (candidate.role === 'manager')
     return identity.projectId === candidate.projectId
   if (candidate.role === 'supervisor')
@@ -46,7 +51,9 @@ export async function resolveVerifiedSessionRoles(
       const identity = await resolve(candidate.sessionId)
       if (!matchesSessionRole(candidate, identity))
         return null
-      return { sessionId: candidate.sessionId, role: candidate.role }
+      return (candidate.role === 'orchestrator' || candidate.role === 'reception') && identity?.mainAgentId && identity.mainAgentId !== 'default'
+        ? { sessionId: candidate.sessionId, role: candidate.role, mainAgentId: identity.mainAgentId }
+        : { sessionId: candidate.sessionId, role: candidate.role }
     }
     catch (error) {
       if (error instanceof Error && error.message === 'session_binding_conflict')

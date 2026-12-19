@@ -17,6 +17,8 @@ model Ticket {
   projectId   String
   /// 触发它的渠道，对应详情页的「触发渠道」。可以和项目的渠道不同（飞书上报，GitHub 干活）
   channelId   String
+  /// 归属主代理；升级提问与状态回推按此回到对应主代理
+  mainAgentId String?
   title       String
   /// 需求正文
   description String?
@@ -44,6 +46,7 @@ model Ticket {
 
   project     Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
   channel     Channel            @relation(fields: [channelId], references: [id])
+  mainAgent   MainAgent?         @relation(fields: [mainAgentId], references: [id], onDelete: SetNull)
   threads     TicketThread[]
   contexts    TicketContextThread[]
   links       TicketLink[]       @relation("LinkOwner")
@@ -57,6 +60,7 @@ model Ticket {
   triggerDispositions TriggerDisposition[]
 
   @@index([projectId, status])
+  @@index([mainAgentId, status])
   @@index([status, updatedAt])
   @@map("ticket")
 }

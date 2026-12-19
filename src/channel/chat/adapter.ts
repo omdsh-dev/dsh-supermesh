@@ -32,14 +32,25 @@ import type {
   ChatReadOptions,
   ChatRoundContext,
 } from '@/channel/chat/types'
-import type { ChatActorRole, ChatObserverRunRecord, ChatObserverTriggerReason, ChatObserverUrgency, ChatScope } from '@/types/chat'
+import type {
+  ChatActorRole,
+  ChatApprovalAdminNotice,
+  ChatApprovalSummary,
+  ChatObserverRunRecord,
+  ChatObserverTriggerReason,
+  ChatObserverUrgency,
+  ChatScope,
+} from '@/types/chat'
 import { createHash, randomUUID } from 'node:crypto'
 import { questionReplyHint, resolveQuestionReply } from '@/channel/_shared/answers'
 import { ChannelError } from '@/channel/_shared/error'
 import { now } from '@/channel/_shared/primitives'
 import { recordThread } from '@/channel/_shared/thread'
+import { extractAdminBindCode } from '@/channel/chat/admin-bind'
 import {
+  attachApprovalAdminNotices,
   attachApprovalRemoteMessage,
+  collectReachableAdminIds,
   decideTicketApproval,
   listPendingApprovals,
   lookupTicketApproval,
@@ -72,16 +83,19 @@ import {
 } from '@/channel/chat/buffer'
 import {
   checkUserAccess,
+  DEFAULT_KEYWORD_COALESCE_SECONDS,
   evaluateChatAccess,
   extractChatScopeAndId,
   isGroupListened,
   isMeshBotSender,
+  isWithinQuietHours,
+  matchTriggerKeywords,
   resolveGroupPolicy,
 } from '@/channel/chat/config'
 import { formatAttachmentLines, formatAttachmentPreview, formatLandedImageLines, landChatAttachments } from '@/channel/chat/media'
 import { formatObserverProposalCard, HourlyBudgetTracker } from '@/channel/chat/observer'
 import { loadQuestion } from '@/channel/chat/question'
-import { hasDriverCapability } from '@/channel/chat/registry'
+import { chatPlatformOf, hasDriverCapability } from '@/channel/chat/registry'
 import { formatRoundContext } from '@/channel/chat/round'
 import { dsBotQuoteKey, parseDsBotChatId } from '@/channel/ds-bot/inbound'
 import { db } from '@/database'
@@ -104,6 +118,15 @@ const OBSERVER_LAST_ERROR_PREFIX = 'observer_last_error:'
 const MAX_CHAINED_OBSERVER_STEPS = 5
 const BUDGET_SKIP_RUN_DEDUP_MS = 5 * 60_000
 const REJECTION_REPLY_COOLDOWN_MS = 10_000
+const INBOUND_DEBOUNCE_MAX_WINDOW_MS = 6_000
+
+interface PendingInboundDebounce {
+  messages: ChatInboundMessage[]
+  firstAtMs: number
+  timer: ReturnType<typeof setTimeout>
+  resolve: (outcome: ChatInboundOutcome) => void
+  reject: (error: unknown) => void
+}
 
 interface ChatTriggerMeta {
   messageId?: string
@@ -241,6 +264,8 @@ class BoundedFifoSet {
 }
 
 export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): ChatChannelInstance {
+  const platform = chatPlatformOf(driver.id) ?? driver.id
+  const targetRole: 'reception' | 'orchestrator' = deps.targetRole ?? 'orchestrator'
   const isPrivateOnly = hasDriverCapability(driver.capabilities, 'private_only')
   const ownMessageIds = new BoundedFifoSet(driver.id, OWN_MESSAGES_STATE_KEY, FIFO_LIMIT)
   const seenInboundIds = new BoundedFifoSet(driver.id, SEEN_INBOUND_STATE_KEY, FIFO_LIMIT)
@@ -252,6 +277,9 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
   const directTriggerEpoch = new Map<string, number>()
   const publishLocks = new Map<string, Promise<void>>()
   const lastRejectionReplyMs = new Map<string, number>()
+  const keywordCoalesceTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  const inboundDebounceGroups = new Map<string, PendingInboundDebounce>()
+  const pendingTypingReactions = new Map<string, string>()
 
   let activeHandle: ChatDriverHandle | null = null
   let activeCredentials: ChatCredentials | null = null
@@ -259,9 +287,97 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
   let connectController: AbortController | null = null
   let statusState: ChatDriverStatus = { status: 'disconnected' }
 
+  async function reactMessage(
+    messageId: string,
+    emojiType: string,
+    signal?: AbortSignal,
+  ): Promise<string | null> {
+    const trimmedId = messageId.trim()
+    const trimmedEmoji = emojiType.trim()
+    if (!trimmedId || !trimmedEmoji)
+      return null
+    if (!hasDriverCapability(driver.capabilities, 'reaction'))
+      return null
+    if (activeHandle?.addReaction)
+      return activeHandle.addReaction(trimmedId, trimmedEmoji, signal)
+    if (!driver.addReaction)
+      return null
+    const credentials = await deps.loadCredentials()
+    if (!credentials)
+      return null
+    return driver.addReaction(trimmedId, trimmedEmoji, credentials, signal)
+  }
+
+  async function addTypingReaction(messageId: string): Promise<void> {
+    if (!messageId || !hasDriverCapability(driver.capabilities, 'reaction'))
+      return
+    try {
+      const reactionId = await reactMessage(messageId, 'Typing')
+      if (!reactionId)
+        return
+      if (pendingTypingReactions.size >= FIFO_LIMIT) {
+        const oldest = pendingTypingReactions.keys().next().value
+        if (oldest !== undefined)
+          pendingTypingReactions.delete(oldest)
+      }
+      pendingTypingReactions.set(messageId, reactionId)
+    }
+    catch {}
+  }
+
+  async function clearTypingReaction(messageId: string | undefined): Promise<void> {
+    if (!messageId)
+      return
+    const reactionId = pendingTypingReactions.get(messageId)
+    if (!reactionId)
+      return
+    pendingTypingReactions.delete(messageId)
+    try {
+      if (activeHandle?.removeReaction) {
+        await activeHandle.removeReaction(messageId, reactionId)
+        return
+      }
+      if (!driver.removeReaction)
+        return
+      const credentials = await deps.loadCredentials()
+      if (!credentials)
+        return
+      await driver.removeReaction(messageId, reactionId, credentials)
+    }
+    catch {}
+  }
+
+  function clearKeywordTimer(chatId: string): void {
+    const existing = keywordCoalesceTimers.get(chatId)
+    if (existing !== undefined) {
+      clearTimeout(existing)
+      keywordCoalesceTimers.delete(chatId)
+    }
+  }
+
+  function scheduleKeywordFlush(chatId: string, delayMs: number): void {
+    clearKeywordTimer(chatId)
+    const timer = setTimeout(() => {
+      keywordCoalesceTimers.delete(chatId)
+      if (!inFlightObserver.has(chatId))
+        void runSingleFlightObserver(chatId, Date.now()).catch(() => undefined)
+    }, Math.max(0, delayMs))
+    timer.unref?.()
+    keywordCoalesceTimers.set(chatId, timer)
+  }
+
   function updateStatus(next: ChatDriverStatus): void {
     statusState = { ...statusState, ...next }
     deps.onStatusChange?.(statusState)
+  }
+
+  async function resolveMainAgentId(): Promise<string | null> {
+    if (deps.resolveMainAgentId)
+      return deps.resolveMainAgentId()
+    if (deps.mainAgentId !== undefined)
+      return deps.mainAgentId
+    const row = await db.channel.findById(driver.id)
+    return row?.mainAgentId ?? null
   }
 
   async function isEnabled(): Promise<boolean> {
@@ -312,7 +428,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         url: message.url,
       }
     }
-    if (driver.id === 'feishu') {
+    if (platform === 'feishu') {
       if (message.scope === 'direct') {
         return {
           refId: `dm:${message.chatId}`,
@@ -396,33 +512,16 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     await triggerRouting.recordRejected(triggerId, reason, now())
   }
 
-  async function sendRejectionReply(
+  async function sendSystemReply(
     message: ChatInboundMessage,
     refId: string,
     threadId: string,
-    reason: 'user_denied' | 'user_not_allowed',
+    inboxId: string,
+    text: string,
     signal?: AbortSignal,
   ): Promise<void> {
-    const key = `${message.chatId}:${message.senderId.toLowerCase()}`
-    const nowMs = Date.now()
-    const prevMs = lastRejectionReplyMs.get(key)
-    if (prevMs !== undefined && nowMs - prevMs < REJECTION_REPLY_COOLDOWN_MS)
-      return
-    lastRejectionReplyMs.set(key, nowMs)
-    if (lastRejectionReplyMs.size > FIFO_LIMIT) {
-      const oldest = lastRejectionReplyMs.keys().next().value
-      if (oldest !== undefined)
-        lastRejectionReplyMs.delete(oldest)
-    }
-
-    const text = reason === 'user_denied'
-      ? '当前账号无权触发此机器人（已被加入黑名单）。'
-      : driver.id === 'ds-bot'
-        ? '当前账号不在允许名单中，无法触发此机器人。请联系管理员检查渠道权限。'
-        : `当前账号不在允许名单中，无法触发此机器人（标识：${message.senderId}）。请联系管理员在渠道设置中添加白名单或绑定账号。`
-
     const request: ChatOutboundRequest = {
-      inboxId: `drop:${message.messageId}`,
+      inboxId,
       kind: 'notice',
       scope: message.scope,
       chatId: message.chatId,
@@ -449,6 +548,34 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         await ownMessageIds.add(sent.remoteId)
     }
     catch {}
+  }
+
+  async function sendRejectionReply(
+    message: ChatInboundMessage,
+    refId: string,
+    threadId: string,
+    reason: 'user_denied' | 'user_not_allowed',
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const key = `${message.chatId}:${message.senderId.toLowerCase()}`
+    const nowMs = Date.now()
+    const prevMs = lastRejectionReplyMs.get(key)
+    if (prevMs !== undefined && nowMs - prevMs < REJECTION_REPLY_COOLDOWN_MS)
+      return
+    lastRejectionReplyMs.set(key, nowMs)
+    if (lastRejectionReplyMs.size > FIFO_LIMIT) {
+      const oldest = lastRejectionReplyMs.keys().next().value
+      if (oldest !== undefined)
+        lastRejectionReplyMs.delete(oldest)
+    }
+
+    const text = reason === 'user_denied'
+      ? '当前账号无权触发此机器人（已被加入黑名单）。'
+      : platform === 'ds-bot'
+        ? '当前账号不在允许名单中，无法触发此机器人。请联系管理员检查渠道权限。'
+        : `当前账号不在允许名单中，无法触发此机器人（标识：${message.senderId}）。请联系管理员在面板生成一次性绑定密钥发给我，或在渠道设置中添加白名单。`
+
+    await sendSystemReply(message, refId, threadId, `drop:${message.messageId}`, text, signal)
   }
 
   async function lookupAskMessageRef(remoteIds: readonly string[]): Promise<StoredAskMessageRef | undefined> {
@@ -506,14 +633,19 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     if (!ask || ask.type !== 'user' || !isOpenAsk(ask))
       return null
     const target = ask.threadId ?? (ask.triggerId && (await db.trigger.findById(ask.triggerId))?.threadId)
-    if (target !== threadId)
-      return { action: 'ignored', reason: 'wrong_thread', threadId }
     const approval = await lookupTicketApproval(askId, driver.id)
+    const crossThreadAdminApproval = Boolean(
+      approval
+      && canDispatch
+      && (quotedRef?.askId === approval.askId || parsed?.askId === approval.askId),
+    )
+    if (target !== threadId && !crossThreadAdminApproval)
+      return { action: 'ignored', reason: 'wrong_thread', threadId }
     if (approval) {
       if (message.nativeAnswer)
         return null
       const decision = !/[\r\n]/.test(answer) && parseApprovalTextReply(answer)?.decision
-      if (!decision || approval.threadId !== threadId)
+      if (!decision || (approval.threadId !== threadId && !crossThreadAdminApproval))
         return null
       const decided = await decideTicketApproval({
         askId,
@@ -529,12 +661,18 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         return { action: 'dropped', reason: decided.reason ?? 'user_not_allowed', askId, threadId }
       return { action: decision === 'approve' ? 'approved' : 'rejected', askId, threadId, triggerId: approval.triggerId }
     }
-    if (!canDispatch || quotedRef?.kind === 'approval')
+    if (quotedRef?.kind === 'approval')
       return null
+    if (!canDispatch) {
+      const askMeta = ask.triggerId ? await courier.state<ChatTriggerMeta>(driver.id, 'trigger_meta', ask.triggerId) : undefined
+      const isRequester = Boolean(askMeta?.senderId && askMeta.senderId.trim().toLowerCase() === message.senderId.trim().toLowerCase())
+      if (!isRequester)
+        return null
+    }
     if (!await db.inbox.answerByUser(askId, answer, now()))
       return { action: 'ignored', reason: 'already_answered', threadId }
     await wakeAnswerMailboxes()
-    return { action: 'answered', askId, threadId, ...(driver.id === 'ds-bot' && ask.triggerId ? { triggerId: ask.triggerId } : {}) }
+    return { action: 'answered', askId, threadId, ...(platform === 'ds-bot' && ask.triggerId ? { triggerId: ask.triggerId } : {}) }
   }
 
   async function resolveEffectiveProjectId(
@@ -592,7 +730,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     newInboxId: string,
     doneAt: string,
   ): Promise<void> {
-    const pending = await db.inbox.listPending('orchestrator')
+    const pending = await db.inbox.listPending(targetRole)
     for (const prior of pending) {
       if (prior.id === newInboxId || prior.kind !== 'trigger' || prior.readAt !== null)
         continue
@@ -640,13 +778,14 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       return
     }
 
-    const inboxId = `${triggerId}:inbox:main`
+    const mainAgentId = thread.mainAgentId ?? await resolveMainAgentId()
+    const inboxId = `${triggerId}:inbox:${targetRole === 'orchestrator' ? 'main' : targetRole}`
     if (isPassiveBatch)
       await coalesceUnreadPassiveOrchestratorInbox(thread.id, chatId ?? '', inboxId, createdAt)
 
     const projectId = driver.id === 'ds-bot' && chatId?.startsWith('room:') ? null : thread.projectId
     await triggerRouting.deliver(triggerId, [{
-      target: { key: 'main', type: 'orchestrator', projectId, ticketId: null },
+      target: { key: targetRole === 'orchestrator' ? 'main' : targetRole, type: targetRole, ...(mainAgentId ? { mainAgentId } : {}), projectId, ticketId: null },
       inboxId,
       origin: 'channel',
       kind: 'trigger',
@@ -668,7 +807,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       return null
 
     const lastMsg = state.messages.at(-1)!
-    const refId = driver.id === 'feishu'
+    const refId = platform === 'feishu'
       ? (state.anchorRootId ? `${state.chatId}:${state.anchorRootId}` : state.chatId)
       : `group:${state.chatId}`
     const canonicalThreadId = `${driver.id}:${refId}`
@@ -680,6 +819,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     const url = `thread/${canonicalThreadId}`
     const projectId = await resolveEffectiveProjectId(existingThread?.projectId, policy.defaultProjectId)
 
+    const mainAgentId = existingThread?.mainAgentId ?? await resolveMainAgentId()
     const thread = await recordThread({
       channel: driver.id,
       refId,
@@ -689,6 +829,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       createdAt: existingThread?.createdAt ?? normalizeIsoTimestamp(state.messages[0]!.createdAt),
       updatedAt: createdAt,
       projectId,
+      mainAgentId,
     })
 
     const triggerId = await chatTriggerId(thread.id, 'batch', lastMsg.messageId)
@@ -832,9 +973,11 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
             const readiness = evaluateBufferReadiness(filteredBuffer, policy, effectiveNowMs)
             if (!readiness.ready)
               return null
-            triggerReason = (['count', 'interval', 'force_count', 'force_wait'].includes(readiness.reason)
+            triggerReason = (['keyword', 'count', 'interval', 'force_count', 'force_wait'].includes(readiness.reason)
               ? readiness.reason
               : 'count') as ChatObserverTriggerReason
+            if (triggerReason !== 'keyword' && isWithinQuietHours(policy.quietHours, new Date(effectiveNowMs)))
+              return null
           }
 
           await budgetTracker.hydrate(effectiveNowMs)
@@ -933,6 +1076,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
               chatId,
               ...(snapshot.chatTitle ? { chatTitle: snapshot.chatTitle } : {}),
               criteria: policy.observer.criteria,
+              ...(snapshot.matchedKeywords?.length ? { matchedKeywords: snapshot.matchedKeywords } : {}),
               ...(watermark?.tail?.length ? { tailContext: watermark.tail.slice(-2) } : {}),
               messages: snapshot.messages,
               ...(policy.defaultProjectId ? { defaultProjectId: policy.defaultProjectId } : {}),
@@ -1041,10 +1185,12 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
           }
 
           const isUrgent = decision.urgency === 'urgent'
+          const keywordBypass = triggerReason === 'keyword' && policy.observer.keywordBypassCooldown !== false
           const lastSpeak = await readObserverLastSpeak(chatId)
           if (
             !manual
             && !isUrgent
+            && !keywordBypass
             && policy.observer.cooldownSeconds > 0
             && lastSpeak
             && effectiveNowMs - lastSpeak.atMs < policy.observer.cooldownSeconds * 1000
@@ -1383,7 +1529,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       throw new ChannelError('not_found')
     const fallbackUrl = thread.url ?? `thread/${thread.id}`
     const { scope, chatId } = extractChatScopeAndId(driver.id, thread.refId)
-    const rootId = driver.id === 'feishu' && scope === 'group' && thread.refId.includes(':')
+    const rootId = platform === 'feishu' && scope === 'group' && thread.refId.includes(':')
       ? thread.refId.slice(thread.refId.indexOf(':') + 1)
       : undefined
     const items = await collectAndRenderChatHistory({
@@ -1418,7 +1564,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     const meta = await courier.state<ChatTriggerMeta>(driver.id, 'trigger_meta', trigger.id)
     const { scope, chatId } = meta ? { scope: meta.scope, chatId: meta.chatId } : extractChatScopeAndId(driver.id, thread.refId)
     const messageId = meta?.messageId ?? (trigger.ref && trigger.ref !== 'passive_batch' ? trigger.ref : undefined)
-    const rootId = meta?.rootId ?? (driver.id === 'feishu' && scope === 'group' && thread.refId.includes(':') ? thread.refId.slice(thread.refId.indexOf(':') + 1) : undefined)
+    const rootId = meta?.rootId ?? (platform === 'feishu' && scope === 'group' && thread.refId.includes(':') ? thread.refId.slice(thread.refId.indexOf(':') + 1) : undefined)
     const parentId = meta?.parentId ?? meta?.replyToMessageId
 
     if (driver.id === 'ds-bot' && thread.refId.startsWith('group:')) {
@@ -1577,10 +1723,11 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       }
     }
     const config = isPrivateOnly ? undefined : await deps.loadConfig()
+    let userAccess: ChatAccessDecision = { allowed: true, denied: false, isAdmin: true }
+    if (action.senderId && config) {
+      userAccess = checkUserAccess(config, action.senderId, await chatAdministratorsFor(driver.id, action.senderId))
+    }
     if (action.senderId && action.chatId) {
-      const access: ChatAccessDecision = config
-        ? checkUserAccess(config, action.senderId, await chatAdministratorsFor(driver.id, action.senderId))
-        : { allowed: true, denied: false, isAdmin: true }
       const extracted = action.threadId ? extractChatScopeAndId(driver.id, action.threadId) : undefined
       await recordChatKnownMember(driver.id, {
         senderId: action.senderId,
@@ -1588,8 +1735,30 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         scope: extracted?.scope ?? (isPrivateOnly ? 'direct' : 'group'),
         chatId: action.chatId,
         lastSeenAt: normalizeIsoTimestamp(action.createdAt),
-        ...(!access.allowed ? { lastDroppedReason: access.reason ?? 'user_not_allowed' } : {}),
+        ...(!userAccess.allowed ? { lastDroppedReason: userAccess.reason ?? 'user_not_allowed' } : {}),
       })
+    }
+    if (action.decision === 'answer') {
+      const ask = await db.inbox.findById(action.askId)
+      if (!ask || ask.type !== 'user' || ask.kind !== 'ask')
+        return { ok: false, status: 'not_found' }
+      if (!userAccess.isAdmin) {
+        if (userAccess.denied)
+          return { ok: false, status: 'denied', reason: 'user_denied' }
+        const askMeta = ask.triggerId ? await courier.state<ChatTriggerMeta>(driver.id, 'trigger_meta', ask.triggerId) : undefined
+        const isRequester = Boolean(askMeta?.senderId && action.senderId && askMeta.senderId.trim().toLowerCase() === action.senderId.trim().toLowerCase())
+        if (!isRequester)
+          return { ok: false, status: 'denied', reason: userAccess.reason ?? 'user_not_allowed' }
+      }
+      if (ask.status !== 'pending')
+        return { ok: true, status: 'already_decided', question: ask.message }
+      const answerText = action.answerText?.trim() ?? ''
+      if (!answerText)
+        return { ok: false, status: 'not_found' }
+      if (!await db.inbox.answerByUser(ask.id, answerText, now()))
+        return { ok: true, status: 'already_decided', question: ask.message }
+      await wakeAnswerMailboxes()
+      return { ok: true, status: 'answered', answerText, question: ask.message }
     }
     return decideTicketApproval({
       askId: action.askId,
@@ -1599,6 +1768,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       actorId: action.senderId,
       actorName: action.senderName,
       config,
+      ...(action.messageId ? { excludeMessageId: action.messageId } : {}),
       wakeAnswers: wakeAnswerMailboxes,
     })
   }
@@ -1655,22 +1825,91 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       return { action: 'ignored', reason: 'group_unsupported' }
 
     const config = await deps.loadConfig()
-    if (!isPrivateOnly && message.scope === 'group' && !isGroupListened(config, message.chatId))
-      return { action: 'ignored', reason: 'group_not_listened' }
-
     const quotedIds = [message.replyToMessageId, message.parentId].filter((id): id is string => Boolean(id))
     const quotedBot = quotedIds.some(id => ownMessageIds.has(id))
     const quotedAskRef = quotedIds.length > 0 ? await lookupAskMessageRef(quotedIds) : undefined
     // 引用 bot 不单独算点名：同时在 @ 别人时，这条消息是在找别人。
     const quotedBotAddressed = !message.mentionedOthers
     const effectiveMentioned = message.scope === 'direct' || message.mentionedBot || (quotedBotAddressed && (quotedBot || Boolean(quotedAskRef)))
-    if (driver.id === 'ds-bot' && !effectiveMentioned && !resolveGroupPolicy(config, message.chatId).passiveGroupEnabled)
+
+    if (!isPrivateOnly && !message.isBot && effectiveMentioned && deps.redeemAdminBind) {
+      const bindCode = extractAdminBindCode(message.text)
+      if (bindCode) {
+        const resolvedBindRef = defaultThreadRef(message)
+        const bindThreadId = `${driver.id}:${resolvedBindRef.refId}`
+        const seenAt = normalizeIsoTimestamp(message.createdAt)
+        const baseCheck = evaluateChatAccess(config, {
+          channelId: driver.id,
+          userId: message.senderId,
+          scope: message.scope,
+          chatId: message.chatId,
+          administrators: await chatAdministratorsFor(driver.id, message.senderId),
+        })
+        await recordChatKnownMember(driver.id, {
+          senderId: message.senderId,
+          senderName: message.senderName || message.senderId,
+          scope: message.scope,
+          chatId: message.chatId,
+          ...(message.chatTitle ? { chatTitle: message.chatTitle } : {}),
+          lastSeenAt: seenAt,
+          ...(baseCheck.denied ? { lastDroppedReason: 'user_denied' } : {}),
+        })
+        if (baseCheck.denied) {
+          await sendRejectionReply(message, resolvedBindRef.refId, bindThreadId, 'user_denied', signal)
+          return { action: 'dropped', reason: 'user_denied', threadId: bindThreadId }
+        }
+        const outcome = await deps.redeemAdminBind({
+          code: bindCode,
+          channelId: driver.id,
+          senderId: message.senderId,
+          senderName: message.senderName || message.senderId,
+          scope: message.scope,
+          chatId: message.chatId,
+          ...(message.chatTitle ? { chatTitle: message.chatTitle } : {}),
+        })
+        if (outcome.status === 'bound') {
+          const boundLabel = outcome.token.account
+            ? `${outcome.token.boundSenderName || message.senderName || message.senderId} → 账号 ${outcome.token.account}`
+            : (outcome.token.boundSenderName || message.senderName || message.senderId)
+          await sendSystemReply(
+            message,
+            resolvedBindRef.refId,
+            bindThreadId,
+            `bind:${message.messageId}`,
+            `已成功绑定为管理员（${boundLabel}），现在可以直接 @ 我建单、派活和审批。`,
+            signal,
+          )
+          return { action: 'answered', reason: 'admin_bound', threadId: bindThreadId }
+        }
+        const errorText = outcome.status === 'expired'
+          ? '该管理员绑定密钥已过期，请在面板重新生成。'
+          : outcome.status === 'used'
+            ? '该管理员绑定密钥已被使用，每次绑定需在面板生成新的密钥。'
+            : outcome.status === 'wrong_channel'
+              ? '该管理员绑定密钥仅限指定渠道使用，请向对应机器人发送或在面板重新生成。'
+              : '该管理员绑定密钥无效或已撤销，请在面板重新生成。'
+        await sendSystemReply(
+          message,
+          resolvedBindRef.refId,
+          bindThreadId,
+          `bind-err:${message.messageId}`,
+          errorText,
+          signal,
+        )
+        return { action: 'ignored', reason: `admin_bind_${outcome.status}`, threadId: bindThreadId }
+      }
+    }
+
+    if (!isPrivateOnly && message.scope === 'group' && !isGroupListened(config, message.chatId))
+      return { action: 'ignored', reason: 'group_not_listened' }
+
+    if (platform === 'ds-bot' && !effectiveMentioned && !resolveGroupPolicy(config, message.chatId).passiveGroupEnabled)
       return { action: 'ignored', reason: 'passive_disabled' }
 
     const resolvedRef = defaultThreadRef(message)
     const threadId = `${driver.id}:${resolvedRef.refId}`
     const access: ChatInboundAccessDecision = isPrivateOnly
-      ? { allowed: true, denied: false, role: 'admin', canDispatch: true }
+      ? { allowed: true, denied: false, role: 'admin', permission: 'admin', canReadRepo: true, canPropose: true, canDispatch: true }
       : evaluateChatAccess(config, {
           channelId: driver.id,
           userId: message.senderId,
@@ -1743,113 +1982,183 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         return { action: 'ignored', reason: 'direct_disabled', threadId }
       }
 
-      const landed = await landAttachments(message, signal)
-      const parts = [message.text.trim(), formatInboundAttachmentLines(landed)].filter(Boolean)
-      const fullText = parts.join('\n')
-      if (!fullText)
-        return { action: 'ignored', reason: 'empty_message', threadId }
+      const debounceSec = config.inboundDebounceSeconds ?? deps.defaultInboundDebounceSeconds ?? 0
+      const debounceMs = Math.round(Math.max(0, debounceSec) * 1000)
 
-      const createdAt = normalizeIsoTimestamp(message.createdAt)
-      const directTriggerId = await chatTriggerId(threadId, 'msg', message.messageId)
-      await recordChatArchiveMessage(driver.id, message.chatId, {
-        messageId: message.messageId,
-        senderId: message.senderId,
-        senderName: actorLabel,
-        scope: message.scope,
-        mentionedBot: effectiveMentioned,
-        triggerId: directTriggerId,
-        ...(message.isBot ? { isBot: true } : {}),
-        ...(driver.id === 'ds-bot' ? { threadId } : {}),
-        text: message.text,
-        createdAt,
-        ...(message.replyToMessageId ? { replyToMessageId: message.replyToMessageId } : {}),
-        ...(message.rootId ? { rootId: message.rootId } : {}),
-        ...(message.parentId ? { parentId: message.parentId } : {}),
-        ...(message.url ? { url: message.url } : {}),
-        ...(landed.imagePaths.length > 0 ? { imagePaths: landed.imagePaths } : {}),
-        ...(landed.files.length > 0 ? { attachments: landed.files } : {}),
-      })
-      await recordChatRoomMeta(driver.id, {
-        chatId: message.chatId,
-        scope: message.scope,
-        ...(message.chatTitle ? { title: message.chatTitle } : {}),
-        lastMessageAt: createdAt,
-        lastMessagePreview: fullText,
-        lastSenderName: actorLabel,
-      })
+      const executeDirectMessage = async (effectiveMessage: ChatInboundMessage): Promise<ChatInboundOutcome> => {
+        const landed = await landAttachments(effectiveMessage, signal)
+        const parts = [
+          effectiveMessage.text.trim(),
+          formatInboundAttachmentLines(landed),
+        ].filter(Boolean)
+        const fullText = parts.join('\n')
+        if (!fullText)
+          return { action: 'ignored', reason: 'empty_message', threadId }
 
-      if (message.scope === 'group' && !message.isBot) {
-        directTriggerEpoch.set(message.chatId, (directTriggerEpoch.get(message.chatId) ?? 0) + 1)
-        await serializeChatFlush(message.chatId, async () => {
-          const pendingBuf = await readPassiveBuffer(driver.id, message.chatId)
-          const directBufferedItem: BufferedChatMessage = {
-            messageId: message.messageId,
-            senderId: message.senderId,
-            senderName: actorLabel,
-            text: message.text,
-            createdAt,
-            ...(message.rootId ? { rootId: message.rootId } : {}),
-            ...(message.replyToMessageId ? { replyToMessageId: message.replyToMessageId } : {}),
-            ...(landed.imagePaths.length > 0 ? { imagePaths: landed.imagePaths } : {}),
-            ...(landed.files.length > 0 ? { attachments: landed.files } : {}),
-          }
-          await advanceObserverWatermark(driver.id, message.chatId, [
-            ...(pendingBuf?.messages ?? []),
-            directBufferedItem,
-          ])
-          await clearPassiveBuffer(driver.id, message.chatId)
+        void addTypingReaction(effectiveMessage.messageId)
+
+        const createdAt = normalizeIsoTimestamp(effectiveMessage.createdAt)
+        const directTriggerId = await chatTriggerId(threadId, 'msg', effectiveMessage.messageId)
+        await recordChatArchiveMessage(driver.id, effectiveMessage.chatId, {
+          messageId: effectiveMessage.messageId,
+          senderId: effectiveMessage.senderId,
+          senderName: actorLabel,
+          scope: effectiveMessage.scope,
+          mentionedBot: effectiveMentioned,
+          triggerId: directTriggerId,
+          ...(effectiveMessage.isBot ? { isBot: true } : {}),
+          ...(driver.id === 'ds-bot' ? { threadId } : {}),
+          text: effectiveMessage.text,
+          createdAt,
+          ...(effectiveMessage.replyToMessageId ? { replyToMessageId: effectiveMessage.replyToMessageId } : {}),
+          ...(effectiveMessage.rootId ? { rootId: effectiveMessage.rootId } : {}),
+          ...(effectiveMessage.parentId ? { parentId: effectiveMessage.parentId } : {}),
+          ...(effectiveMessage.url ? { url: effectiveMessage.url } : {}),
+          ...(landed.imagePaths.length > 0 ? { imagePaths: landed.imagePaths } : {}),
+          ...(landed.files.length > 0 ? { attachments: landed.files } : {}),
         })
+        await recordChatRoomMeta(driver.id, {
+          chatId: effectiveMessage.chatId,
+          scope: effectiveMessage.scope,
+          ...(effectiveMessage.chatTitle ? { title: effectiveMessage.chatTitle } : {}),
+          lastMessageAt: createdAt,
+          lastMessagePreview: fullText,
+          lastSenderName: actorLabel,
+        })
+
+        if (effectiveMessage.scope === 'group' && !effectiveMessage.isBot) {
+          clearKeywordTimer(effectiveMessage.chatId)
+          directTriggerEpoch.set(effectiveMessage.chatId, (directTriggerEpoch.get(effectiveMessage.chatId) ?? 0) + 1)
+          await serializeChatFlush(effectiveMessage.chatId, async () => {
+            const pendingBuf = await readPassiveBuffer(driver.id, effectiveMessage.chatId)
+            const directBufferedItem: BufferedChatMessage = {
+              messageId: effectiveMessage.messageId,
+              senderId: effectiveMessage.senderId,
+              senderName: actorLabel,
+              text: effectiveMessage.text,
+              createdAt,
+              ...(effectiveMessage.rootId ? { rootId: effectiveMessage.rootId } : {}),
+              ...(effectiveMessage.replyToMessageId ? { replyToMessageId: effectiveMessage.replyToMessageId } : {}),
+              ...(landed.imagePaths.length > 0 ? { imagePaths: landed.imagePaths } : {}),
+              ...(landed.files.length > 0 ? { attachments: landed.files } : {}),
+            }
+            await advanceObserverWatermark(driver.id, effectiveMessage.chatId, [
+              ...(pendingBuf?.messages ?? []),
+              directBufferedItem,
+            ])
+            await clearPassiveBuffer(driver.id, effectiveMessage.chatId)
+          })
+        }
+
+        const existingThread = await db.thread.findByRef(driver.id, resolvedRef.refId)
+        const url = resolvedRef.url ?? `thread/${threadId}`
+        const projectId = await resolveEffectiveProjectId(
+          existingThread?.projectId,
+          groupPolicy?.defaultProjectId,
+        )
+        const cleanExistingTitle = existingThread?.title ? sanitizeChatTitle(existingThread.title) : ''
+        const mainAgentId = existingThread?.mainAgentId ?? await resolveMainAgentId()
+        const thread = await recordThread({
+          channel: driver.id,
+          refId: resolvedRef.refId,
+          kind: 'chat',
+          title: cleanExistingTitle || resolvedRef.title,
+          url,
+          createdAt: existingThread?.createdAt ?? createdAt,
+          updatedAt: createdAt,
+          projectId,
+          mainAgentId,
+        })
+
+        const triggerId = thread.id === threadId ? directTriggerId : await chatTriggerId(thread.id, 'msg', effectiveMessage.messageId)
+
+        await db.trigger.ingest({
+          id: triggerId,
+          channelId: driver.id,
+          threadId: thread.id,
+          kind: existingThread ? 'comment' : 'open',
+          actorName: actorLabel,
+          human: effectiveMessage.isBot ? 0 : 1,
+          mentioned: Number(effectiveMentioned),
+          text: fullText,
+          url: thread.url ?? url,
+          at: createdAt,
+          ref: effectiveMessage.messageId,
+        })
+
+        const meta: ChatTriggerMeta = {
+          messageId: effectiveMessage.messageId,
+          rootId: effectiveMessage.rootId ?? (platform === 'feishu' && effectiveMessage.scope === 'group' ? effectiveMessage.messageId : undefined),
+          parentId: effectiveMessage.parentId,
+          replyToMessageId: effectiveMessage.replyToMessageId,
+          chatId: effectiveMessage.chatId,
+          scope: effectiveMessage.scope,
+          senderId: effectiveMessage.senderId,
+          senderRole: access.role,
+          ...(effectiveMessage.round ? { round: effectiveMessage.round } : {}),
+        }
+        await courier.record(driver.id, 'trigger_meta', triggerId, meta)
+        const inboxText = effectiveMessage.round ? `${fullText}\n\n${formatRoundContext(effectiveMessage.round)}` : fullText
+        await dispatchTriggerToInbox(
+          thread,
+          triggerId,
+          inboxText,
+          createdAt,
+          effectiveMentioned,
+          false,
+          effectiveMessage.chatId,
+          effectiveMessage.scope === 'direct' ? '私聊消息，通过渠道准入' : '群聊 @ 提及，通过渠道准入',
+        )
+
+        return { action: 'triggered', triggerId, threadId: thread.id }
       }
 
-      const existingThread = await db.thread.findByRef(driver.id, resolvedRef.refId)
-      const url = resolvedRef.url ?? `thread/${threadId}`
-      const projectId = await resolveEffectiveProjectId(
-        existingThread?.projectId,
-        groupPolicy?.defaultProjectId,
-      )
-      const cleanExistingTitle = existingThread?.title ? sanitizeChatTitle(existingThread.title) : ''
-      const thread = await recordThread({
-        channel: driver.id,
-        refId: resolvedRef.refId,
-        kind: 'chat',
-        title: cleanExistingTitle || resolvedRef.title,
-        url,
-        createdAt: existingThread?.createdAt ?? createdAt,
-        updatedAt: createdAt,
-        projectId,
-      })
+      if (debounceMs <= 0)
+        return executeDirectMessage(message)
 
-      const triggerId = thread.id === threadId ? directTriggerId : await chatTriggerId(thread.id, 'msg', message.messageId)
-      await db.trigger.ingest({
-        id: triggerId,
-        channelId: driver.id,
-        threadId: thread.id,
-        kind: existingThread ? 'comment' : 'open',
-        actorName: actorLabel,
-        human: message.isBot ? 0 : 1,
-        mentioned: Number(effectiveMentioned),
-        text: fullText,
-        url: thread.url ?? url,
-        at: createdAt,
-        ref: message.messageId,
-      })
-
-      const meta: ChatTriggerMeta = {
-        messageId: message.messageId,
-        rootId: message.rootId ?? (driver.id === 'feishu' && message.scope === 'group' ? message.messageId : undefined),
-        parentId: message.parentId,
-        replyToMessageId: message.replyToMessageId,
-        chatId: message.chatId,
-        scope: message.scope,
-        senderId: message.senderId,
-        senderRole: access.role,
-        ...(message.round ? { round: message.round } : {}),
+      const debounceKey = `${message.chatId}:${message.senderId.toLowerCase()}`
+      const mergeMessages = (items: ChatInboundMessage[]): ChatInboundMessage => {
+        const latest = items.at(-1)!
+        const first = items[0]!
+        const mergedText = items.map(item => item.text.trim()).filter(Boolean).join('\n')
+        const mergedAttachments = items.flatMap(item => item.attachments ?? [])
+        return {
+          ...latest,
+          text: mergedText,
+          ...(mergedAttachments.length > 0 ? { attachments: mergedAttachments } : {}),
+          ...(first.rootId && !latest.rootId ? { rootId: first.rootId } : {}),
+          ...(first.replyToMessageId && !latest.replyToMessageId ? { replyToMessageId: first.replyToMessageId } : {}),
+        }
       }
-      await courier.record(driver.id, 'trigger_meta', triggerId, meta)
-      const inboxText = message.round ? `${fullText}\n\n${formatRoundContext(message.round)}` : fullText
-      await dispatchTriggerToInbox(thread, triggerId, inboxText, createdAt, effectiveMentioned, false, message.chatId, message.scope === 'direct' ? '私聊消息，通过渠道准入' : '群聊 @ 提及，通过渠道准入')
 
-      return { action: 'triggered', triggerId, threadId: thread.id }
+      const existingBatch = inboundDebounceGroups.get(debounceKey)
+      if (existingBatch) {
+        existingBatch.messages.push(message)
+        clearTimeout(existingBatch.timer)
+        const elapsed = Date.now() - existingBatch.firstAtMs
+        const remainingDelay = Math.max(0, Math.min(debounceMs, INBOUND_DEBOUNCE_MAX_WINDOW_MS - elapsed))
+        existingBatch.timer = setTimeout(() => {
+          inboundDebounceGroups.delete(debounceKey)
+          void executeDirectMessage(mergeMessages(existingBatch.messages)).then(existingBatch.resolve, existingBatch.reject)
+        }, remainingDelay)
+        existingBatch.timer.unref?.()
+        return { action: 'buffered', reason: 'inbound_debounce', threadId }
+      }
+
+      return new Promise<ChatInboundOutcome>((resolve, reject) => {
+        const entry: PendingInboundDebounce = {
+          messages: [message],
+          firstAtMs: Date.now(),
+          resolve,
+          reject,
+          timer: setTimeout(() => {
+            inboundDebounceGroups.delete(debounceKey)
+            void executeDirectMessage(mergeMessages(entry.messages)).then(resolve, reject)
+          }, debounceMs),
+        }
+        entry.timer.unref?.()
+        inboundDebounceGroups.set(debounceKey, entry)
+      })
     }
 
     if (message.scope !== 'group') {
@@ -1913,7 +2222,8 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     }
 
     const landed = await landAttachments(message, signal)
-    if (!message.text.trim() && landed.imagePaths.length === 0 && landed.files.length === 0)
+    const passiveText = [message.text.trim(), formatInboundAttachmentLines(landed)].filter(Boolean).join('\n')
+    if (!passiveText && landed.imagePaths.length === 0 && landed.files.length === 0)
       return { action: 'ignored', reason: 'empty_message' }
 
     const createdAt = normalizeIsoTimestamp(message.createdAt)
@@ -1922,7 +2232,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       senderId: message.senderId,
       senderName: actorLabel,
       scope: 'group',
-      text: message.text,
+      text: passiveText,
       createdAt,
       ...(message.replyToMessageId ? { replyToMessageId: message.replyToMessageId } : {}),
       ...(message.rootId ? { rootId: message.rootId } : {}),
@@ -1942,16 +2252,17 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
       lastSenderName: actorLabel,
     })
 
-    const defaultGroupThreadId = `${driver.id}:${driver.id === 'feishu' ? message.chatId : `group:${message.chatId}`}`
+    const defaultGroupThreadId = `${driver.id}:${platform === 'feishu' ? message.chatId : `group:${message.chatId}`}`
+    const matchedKeywords = matchTriggerKeywords(passiveText, policy.observer.criteria.triggerKeywords)
     const bufferedStep = await serializeChatFlush(message.chatId, async () => {
       const current = await readPassiveBuffer(driver.id, message.chatId)
-      const next = appendBufferedMessage(
+      const appended = appendBufferedMessage(
         current ? { ...current, chatId: message.chatId } : { chatId: message.chatId, firstAtMs: 0, lastAtMs: 0, anchorMessageId: message.messageId, messages: [] },
         {
           messageId: message.messageId,
           senderId: message.senderId,
           senderName: actorLabel,
-          text: message.text,
+          text: passiveText,
           createdAt,
           rootId: message.rootId,
           replyToMessageId: message.replyToMessageId,
@@ -1960,14 +2271,30 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         },
         { chatTitle: message.chatTitle },
       )
+      const mergedKeywords = matchedKeywords.length > 0
+        ? [...new Set([...(appended.matchedKeywords ?? []), ...matchedKeywords])]
+        : appended.matchedKeywords
+      const next: PassiveGroupBufferState = {
+        ...appended,
+        ...(matchedKeywords.length > 0 && appended.keywordMatchedAtMs === undefined ? { keywordMatchedAtMs: appended.lastAtMs } : {}),
+        ...(mergedKeywords?.length ? { matchedKeywords: mergedKeywords } : {}),
+      }
       await writePassiveBuffer(driver.id, message.chatId, next)
       const effectiveNowMs = next.lastAtMs
       const readiness = evaluateBufferReadiness(next, policy, effectiveNowMs)
       return { next, effectiveNowMs, readiness }
     })
 
-    if (!bufferedStep.readiness.ready)
-      return { action: 'buffered', threadId: defaultGroupThreadId }
+    if (!bufferedStep.readiness.ready) {
+      if (bufferedStep.readiness.reason === 'keyword_coalesce' && policy.observer.enabled && deps.evaluateObserver) {
+        const coalesceMs = (policy.observer.keywordCoalesceSeconds ?? DEFAULT_KEYWORD_COALESCE_SECONDS) * 1000
+        const firstHitMs = bufferedStep.next.keywordMatchedAtMs ?? Date.now()
+        const maxRemainingMs = Math.max(0, Math.max(coalesceMs, 8_000) - (Date.now() - firstHitMs))
+        scheduleKeywordFlush(message.chatId, Math.min(coalesceMs, maxRemainingMs))
+      }
+      return { action: 'buffered', ...(bufferedStep.readiness.reason === 'keyword_coalesce' ? { reason: 'keyword_coalesce' } : {}), threadId: defaultGroupThreadId }
+    }
+    clearKeywordTimer(message.chatId)
 
     const useObserver = policy.observer.enabled && Boolean(deps.evaluateObserver)
     if (useObserver) {
@@ -2170,25 +2497,52 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
         const meta = await courier.state<ChatTriggerMeta>(driver.id, 'trigger_meta', trigger.id)
         const { scope, chatId } = meta ? { scope: meta.scope, chatId: meta.chatId } : extractChatScopeAndId(driver.id, thread.refId)
         const replyToMessageId = meta?.messageId ?? (trigger.ref && trigger.ref !== 'passive_batch' ? trigger.ref : undefined)
-        const rootId = meta?.rootId ?? (driver.id === 'feishu' && scope === 'group' && thread.refId.includes(':') ? thread.refId.slice(thread.refId.indexOf(':') + 1) : undefined)
+        const rootId = meta?.rootId ?? (platform === 'feishu' && scope === 'group' && thread.refId.includes(':') ? thread.refId.slice(thread.refId.indexOf(':') + 1) : undefined)
+
+        const config = isPrivateOnly ? undefined : await deps.loadConfig().catch(() => undefined)
+        const isMemberDirectApproval = Boolean(
+          approval
+          && scope === 'direct'
+          && approval.requesterId
+          && config
+          && !checkUserAccess(
+            config,
+            approval.requesterId,
+            await chatAdministratorsFor(driver.id, approval.requesterId),
+            driver.id,
+          ).isAdmin,
+        )
 
         let outboundKind: ChatOutboundRequest['kind'] = 'notice'
         let text = current.message
-        const reply = driver.id === 'ds-bot' && scope === 'group'
+        const reply = platform === 'ds-bot' && scope === 'group'
           ? `请点击「回复」引用这条消息，或直接 @${activeHandle?.status?.().botName || statusState.botName || 'Mesh'} `
-          : driver.id === 'ds-bot' || driver.id === 'qq' ? '请点击「回复」引用这条消息' : hasDriverCapability(driver.capabilities, 'quote') ? '请引用这条消息' : '请直接'
+          : platform === 'ds-bot' || platform === 'qq' ? '请点击「回复」引用这条消息' : hasDriverCapability(driver.capabilities, 'quote') ? '请引用这条消息' : '请直接'
         if (approval) {
-          outboundKind = 'approval'
+          const requesterLine = approval.requesterName ? `发起人：${approval.requesterName}${scope === 'direct' ? '（私聊）' : ''}\n` : ''
           const titleLine = approval.title ? `【建单确认】${approval.title}` : '【建单确认】检测到可跟进事项'
           const bodyLine = approval.summary || current.message
-          text = `${titleLine}\n${bodyLine}\n\n${reply}回复「同意」确认建单，或回复「忽略」取消。`
+          const approvalCardText = `${titleLine}\n${requesterLine}${bodyLine}\n\n${reply}回复「同意」确认建单，或回复「忽略」取消。`
+          if (isMemberDirectApproval) {
+            outboundKind = 'notice'
+            text = `已收到你的提案「${approval.title || '待确认事项'}」，已整理并发送给管理员审批，批复后会第一时间通知你。`
+          }
+          else {
+            outboundKind = 'approval'
+            text = approvalCardText
+          }
         }
         else if (current.kind === 'ask') {
           outboundKind = 'ask'
           text = `${current.message}\n\n${reply}回答即可。`
         }
-        if (current.kind === 'ask' && (await db.inbox.listPendingAsk()).some(ask => ask.threadId === thread.id && ask.id !== current.id))
+        if (current.kind === 'ask' && !isMemberDirectApproval && (await db.inbox.listPendingAsk()).some(ask => ask.threadId === thread.id && ask.id !== current.id))
           text += questionReplyHint
+
+        const replyMeta = await courier.state<{
+          mentionUserIds?: string[]
+          cardMode?: 'auto' | 'text' | 'card'
+        }>(driver.id, 'reply_meta', current.id)
 
         const request: ChatOutboundRequest = {
           inboxId: current.id,
@@ -2199,11 +2553,13 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
           refId: thread.refId,
           triggerId: trigger.id,
           text,
-          rawMessage: current.message,
+          rawMessage: isMemberDirectApproval ? text : current.message,
           ...(replyToMessageId ? { replyToMessageId } : {}),
           ...(rootId ? { rootId } : {}),
-          ...(approval ? { approval } : {}),
+          ...(approval && !isMemberDirectApproval ? { approval } : {}),
           ...(driver.id === 'ds-bot' && scope === 'direct' && outboundKind === 'ask' ? { question: await loadQuestion(current.id) } : {}),
+          ...(replyMeta?.mentionUserIds?.length ? { mentionUserIds: replyMeta.mentionUserIds } : {}),
+          ...(replyMeta?.cardMode ? { cardMode: replyMeta.cardMode } : {}),
         }
 
         await db.inbox.markSending(current.id)
@@ -2213,10 +2569,65 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
           ? await activeHandle.send(request, signal)
           : await driver.send(request, credentials, signal)
 
+        void clearTypingReaction(replyToMessageId)
+
+        if (isMemberDirectApproval && approval && config) {
+          const globalAdmins = await chatAdministratorsFor(driver.id)
+          const adminIds = collectReachableAdminIds(driver.id, config, globalAdmins)
+          const requesterLine = approval.requesterName ? `发起人：${approval.requesterName}（私聊）\n` : ''
+          const titleLine = approval.title ? `【建单确认】${approval.title}` : '【建单确认】检测到可跟进事项'
+          const bodyLine = approval.summary || current.message
+          const adminText = `${titleLine}\n${requesterLine}${bodyLine}\n\n${reply}回复「同意」确认建单，或回复「忽略」取消。`
+          const adminNotices: ChatApprovalAdminNotice[] = []
+          for (const adminId of adminIds) {
+            if (adminId.toLowerCase() === chatId.toLowerCase())
+              continue
+            const adminRefId = platform === 'feishu' ? `dm:${adminId}` : `c2c:${adminId}`
+            const adminThreadId = `${driver.id}:${adminRefId}`
+            const adminRequest: ChatOutboundRequest = {
+              inboxId: `${current.id}:admin:${adminId}`,
+              kind: 'approval',
+              scope: 'direct',
+              chatId: adminId,
+              threadId: adminThreadId,
+              refId: adminRefId,
+              triggerId: trigger.id,
+              text: adminText,
+              rawMessage: current.message,
+              approval,
+            }
+            try {
+              const adminSent = activeHandle?.send
+                ? await activeHandle.send(adminRequest, signal)
+                : await driver.send(adminRequest, credentials, signal)
+              const adminRemoteIds = [adminSent.remoteId, ...adminSent.remoteIdAliases ?? []].filter(Boolean)
+              for (const rid of adminRemoteIds)
+                await ownMessageIds.add(rid)
+              if (adminSent.remoteId) {
+                adminNotices.push({ userId: adminId, remoteMessageId: adminSent.remoteId })
+                const adminAskRef: StoredAskMessageRef = {
+                  askId: current.id,
+                  kind: 'approval',
+                  threadId: adminThreadId,
+                  triggerId: trigger.id,
+                  createdAt: now(),
+                }
+                for (const rid of adminRemoteIds)
+                  await db.sourceState.set(driver.id, `${ASK_MSG_PREFIX}${rid}`, JSON.stringify(adminAskRef), now())
+              }
+            }
+            catch {
+              // 单个管理员主动私信失败不阻断其他管理员与面板待办
+            }
+          }
+          if (adminNotices.length > 0)
+            await attachApprovalAdminNotices(driver.id, current.id, adminNotices)
+        }
+
         const remoteIds = [sent.remoteId, ...sent.remoteIdAliases ?? []].filter(Boolean)
         const nativeQuestion = driver.id === 'ds-bot' && sent.remoteId?.startsWith('question:')
         const rememberAsk = async () => {
-          if (current.kind !== 'ask' || !sent.remoteId)
+          if (current.kind !== 'ask' || !sent.remoteId || isMemberDirectApproval)
             return
           const askRef: StoredAskMessageRef = {
             askId: current.id,
@@ -2391,6 +2802,16 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
   }
 
   async function stopInternal(): Promise<void> {
+    for (const timer of keywordCoalesceTimers.values())
+      clearTimeout(timer)
+    keywordCoalesceTimers.clear()
+    for (const batch of inboundDebounceGroups.values()) {
+      clearTimeout(batch.timer)
+      batch.resolve({ action: 'ignored', reason: 'channel_stopped' })
+    }
+    inboundDebounceGroups.clear()
+    pendingTypingReactions.clear()
+
     const controller = connectController
     connectController = null
     controller?.abort(new Error('chat_channel_stopped'))
@@ -2507,6 +2928,78 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
 
     handleInteraction,
     handleInbound,
+    reactMessage,
+
+    async syncApprovalDecision(summary: ChatApprovalSummary, options?: { excludeMessageId?: string }): Promise<void> {
+      const credentials = await deps.loadCredentials().catch(() => null)
+      if (!credentials)
+        return
+      const exclude = options?.excludeMessageId?.trim() || ''
+      const statusText = summary.status === 'approved'
+        ? (summary.decidedBy ? `已允许建单 · 操作人：${summary.decidedBy}` : '已允许建单')
+        : (summary.decidedBy ? `已忽略建单请求 · 操作人：${summary.decidedBy}` : '已忽略建单请求')
+
+      const updater = activeHandle?.updateMessage
+        ? (messageId: string, card: unknown) => activeHandle!.updateMessage!(messageId, card)
+        : (driver.updateMessage ? (messageId: string, card: unknown) => driver.updateMessage!(messageId, card, credentials) : null)
+
+      if (updater && driver.buildApprovalDecisionCard) {
+        const card = driver.buildApprovalDecisionCard(summary, statusText)
+        const messageIds = new Set<string>()
+        if (summary.remoteMessageId?.trim())
+          messageIds.add(summary.remoteMessageId.trim())
+        for (const notice of summary.adminNotices ?? []) {
+          if (notice.remoteMessageId?.trim())
+            messageIds.add(notice.remoteMessageId.trim())
+        }
+        if (exclude)
+          messageIds.delete(exclude)
+        for (const messageId of messageIds) {
+          try {
+            await updater(messageId, card)
+          }
+          catch {
+            // 卡片同步失败不影响审批落盘
+          }
+        }
+      }
+
+      if (summary.scope === 'direct' && summary.chatId && summary.requesterId && (summary.adminNotices?.length || summary.decidedBy)) {
+        const config = isPrivateOnly ? undefined : await deps.loadConfig().catch(() => undefined)
+        const requesterIsAdmin = config
+          ? checkUserAccess(config, summary.requesterId, await chatAdministratorsFor(driver.id, summary.requesterId), driver.id).isAdmin
+          : false
+        if (!requesterIsAdmin) {
+          const title = summary.title?.trim() || '待确认事项'
+          const actor = summary.decidedBy?.trim() || '管理员'
+          const noticeText = summary.status === 'approved'
+            ? `管理员（${actor}）已批准你的提案「${title}」，正在安排处理。`
+            : `管理员（${actor}）已暂缓/忽略你的提案「${title}」。`
+          const refId = platform === 'feishu' ? `dm:${summary.chatId}` : `c2c:${summary.chatId}`
+          const notifyReq: ChatOutboundRequest = {
+            inboxId: `approval-decision:${summary.askId}`,
+            kind: 'notice',
+            scope: 'direct',
+            chatId: summary.chatId,
+            threadId: summary.threadId,
+            refId,
+            triggerId: summary.triggerId,
+            text: noticeText,
+            rawMessage: noticeText,
+          }
+          try {
+            const sent = activeHandle?.send
+              ? await activeHandle.send(notifyReq)
+              : await driver.send(notifyReq, credentials)
+            if (sent.remoteId)
+              await ownMessageIds.add(sent.remoteId)
+          }
+          catch {
+            // 通知原发起人失败不影响审批状态
+          }
+        }
+      }
+    },
 
     async probe(_projectId: string, signal?: AbortSignal): Promise<ChannelIdentity> {
       if (!(await isEnabled()))

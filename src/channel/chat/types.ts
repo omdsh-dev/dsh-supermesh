@@ -1,5 +1,6 @@
 import type { UserQuestion } from '@/channel/_shared/question'
 import type { ChannelAdapter, ResourceReaded } from '@/channel/_shared/types'
+import type { RedeemAdminBindOutcome, RedeemAdminBindTokenInput } from '@/channel/chat/admin-bind'
 import type { BufferedChatMessage } from '@/channel/chat/buffer'
 import type {
   ChatApprovalSummary,
@@ -96,7 +97,8 @@ export interface ChatRoundContext {
 export interface ChatInteractionAction {
   actionId?: string
   askId: string
-  decision: 'approve' | 'reject'
+  decision: 'approve' | 'reject' | 'answer'
+  answerText?: string
   senderId: string
   senderName?: string
   chatId?: string
@@ -108,8 +110,10 @@ export interface ChatInteractionAction {
 
 export interface ChatInteractionResult {
   ok: boolean
-  status: 'approved' | 'rejected' | 'already_decided' | 'denied' | 'not_found'
+  status: 'approved' | 'rejected' | 'answered' | 'already_decided' | 'denied' | 'not_found'
   summary?: ChatApprovalSummary
+  answerText?: string
+  question?: string
   reason?: string
 }
 
@@ -128,6 +132,8 @@ export interface ChatOutboundRequest {
   rootId?: string
   approval?: ChatApprovalSummary
   target?: { type: 'bot' | 'group', id: string }
+  mentionUserIds?: string[]
+  cardMode?: 'auto' | 'text' | 'card'
 }
 
 export interface ChatOutboundResult {
@@ -170,6 +176,7 @@ export interface ChatObserverInput {
   chatId: string
   chatTitle?: string
   criteria: ChatObserverCriteria
+  matchedKeywords?: string[]
   tailContext?: BufferedChatMessage[]
   messages: BufferedChatMessage[]
   defaultProjectId?: string
@@ -230,6 +237,11 @@ export interface ChatBotProfile {
   botAvatar?: string | null
 }
 
+export interface ChatGroupInfo {
+  chatId: string
+  name: string
+}
+
 export interface ChatDriverHooks {
   onMessage: (message: ChatInboundMessage) => Promise<ChatInboundOutcome | void>
   onInteraction: (action: ChatInteractionAction) => Promise<ChatInteractionResult>
@@ -240,6 +252,9 @@ export interface ChatDriverHandle {
   stop: () => Promise<void>
   status?: () => ChatDriverStatus
   send?: (request: ChatOutboundRequest, signal?: AbortSignal) => Promise<ChatOutboundResult>
+  addReaction?: (messageId: string, emojiType: string, signal?: AbortSignal) => Promise<string | null>
+  removeReaction?: (messageId: string, reactionId: string, signal?: AbortSignal) => Promise<void>
+  updateMessage?: (messageId: string, card: unknown, signal?: AbortSignal) => Promise<void>
 }
 
 export interface ChatDriver {
@@ -249,6 +264,25 @@ export interface ChatDriver {
   probe: (credentials: ChatCredentials, signal?: AbortSignal) => Promise<ChatBotProfile>
   connect: (credentials: ChatCredentials, hooks: ChatDriverHooks, signal?: AbortSignal) => Promise<ChatDriverHandle>
   send: (request: ChatOutboundRequest, credentials: ChatCredentials, signal?: AbortSignal) => Promise<ChatOutboundResult>
+  addReaction?: (
+    messageId: string,
+    emojiType: string,
+    credentials: ChatCredentials,
+    signal?: AbortSignal,
+  ) => Promise<string | null>
+  removeReaction?: (
+    messageId: string,
+    reactionId: string,
+    credentials: ChatCredentials,
+    signal?: AbortSignal,
+  ) => Promise<void>
+  updateMessage?: (
+    messageId: string,
+    card: unknown,
+    credentials: ChatCredentials,
+    signal?: AbortSignal,
+  ) => Promise<void>
+  buildApprovalDecisionCard?: (summary: ChatApprovalSummary, statusText: string) => unknown
   downloadAttachment?: (
     attachment: ChatAttachment,
     credentials: ChatCredentials,
@@ -259,6 +293,21 @@ export interface ChatDriver {
     credentials: ChatCredentials,
     signal?: AbortSignal,
   ) => Promise<ChatHistoryItem[]>
+  fetchGroupInfo?: (
+    chatId: string,
+    credentials: ChatCredentials,
+    signal?: AbortSignal,
+  ) => Promise<ChatGroupInfo | null>
+  listGroups?: (
+    credentials: ChatCredentials,
+    signal?: AbortSignal,
+  ) => Promise<ChatGroupInfo[]>
+  fetchUserName?: (
+    userId: string,
+    credentials: ChatCredentials,
+    options?: { chatId?: string },
+    signal?: AbortSignal,
+  ) => Promise<string | null>
   isGoneError?: (error: unknown) => boolean
   resolveThreadRef?: (message: ChatInboundMessage) => { refId: string, title?: string, url?: string }
 }
@@ -268,9 +317,14 @@ export interface ChatChannelDeps {
   loadConfig: () => Promise<ChatChannelConfig>
   isEnabled?: () => Promise<boolean>
   uploadDir?: string
+  mainAgentId?: string | null
+  resolveMainAgentId?: () => Promise<string | null>
+  targetRole?: 'reception' | 'orchestrator'
+  defaultInboundDebounceSeconds?: number
   onStatusChange?: (status: ChatDriverStatus) => void
   wakeInbox?: () => Promise<void>
   evaluateObserver?: ChatObserverEvaluator
+  redeemAdminBind?: (input: RedeemAdminBindTokenInput) => Promise<RedeemAdminBindOutcome>
 }
 
 export interface ChatInboundOutcome {
@@ -293,6 +347,8 @@ export interface ChatChannelInstance extends ChannelAdapter {
   connectionStatus: () => ChatDriverStatus
   handleInbound: (message: ChatInboundMessage, signal?: AbortSignal) => Promise<ChatInboundOutcome>
   handleInteraction: (action: ChatInteractionAction) => Promise<ChatInteractionResult>
+  syncApprovalDecision?: (summary: ChatApprovalSummary, options?: { excludeMessageId?: string }) => Promise<void>
+  reactMessage?: (messageId: string, emojiType: string, signal?: AbortSignal) => Promise<string | null>
   read: (
     resource: string,
     offset?: number,

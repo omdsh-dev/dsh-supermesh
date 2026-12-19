@@ -5,7 +5,7 @@ import { formatTicketChange } from '@/ai/_shared/tools/receipts'
 import { ticketAllowed } from '@/channel/_shared/admission'
 import { consumeTicketApprovalGrant, hasTicketApprovalGrant, isChatChannelId, resolveEffectiveTicketPolicy } from '@/channel/chat'
 import { db } from '@/database'
-import { latestTriggerStrength } from '@/service/admission'
+import { latestTriggerStrength, resolveChatTriggerAuthority } from '@/service/admission'
 import { chat } from '@/service/chat'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
@@ -143,6 +143,10 @@ export const attach_thread_to_ticket = defineTool({
             threadId: thread.id,
           })
           if (!granted) {
+            const authority = trigger ? await resolveChatTriggerAuthority(trigger, thread) : null
+            if (authority?.canPropose) {
+              throw new Error(`触发 ${refs.short('tr', admission.triggerId)} 的发送者为普通成员，将群聊话题挂载到工单需先经管理员批准：请先调用 ask_user（附 triggerId 与 approval）发起确认。`)
+            }
             throw new Error(`触发 ${refs.short('tr', admission.triggerId)} 的发送者不是管理员，不能将群聊话题挂载到工单或驱动既有任务。`)
           }
         }
@@ -200,7 +204,7 @@ export const unlink_thread = defineTool({
 
 export const delegate_manager = defineTool({
   name: 'delegate_manager',
-  description: '把仓库级整理（triage）、PR 评审（review）、改动简化（simplify）等既有工作流请求直接路由给目标项目编排，不额外建票。须核实项目已启用并遵守与建票相同的准入与权限边界。',
+  description: '把只读查询（query：查仓库代码/issue/PR/日志，无副作用，允许有只读权限的普通成员触发）或仓库级写工作流（triage/review/simplify 及一般项目级请求，须遵守管理员或审批准入边界）路由给目标项目编排，不额外建票。',
   parameters: {
     projectId: {
       type: 'string',
@@ -209,8 +213,8 @@ export const delegate_manager = defineTool({
     },
     workflow: {
       type: 'string',
-      enum: ['triage', 'review', 'simplify'],
-      description: '建议项目编排执行的内置工作流；省略表示一般项目级请求。',
+      enum: ['query', 'triage', 'review', 'simplify'],
+      description: '建议项目编排执行的内置工作流：query 表示严格只读查询（查代码、查 issue/PR、排障答疑，不建票、不派 Worker、不改动代码与远端状态）；triage/review/simplify 为仓库级写/评审工作流；省略表示一般项目级请求。',
     },
     title: {
       type: 'string',
@@ -263,6 +267,7 @@ export const delegate_manager = defineTool({
     if (thread)
       await requireMeshProject([thread.id], project.id)
 
+    const isReadOnlyQuery = args.workflow === 'query'
     let consumeChatApproval: { channelId: Parameters<typeof consumeTicketApprovalGrant>[0], triggerId: string, threadId: string } | null = null
     if (trigger || thread) {
       const admission = await latestTriggerStrength(thread ? [thread.id] : [], trigger?.id)
@@ -274,9 +279,31 @@ export const delegate_manager = defineTool({
           : thread
 
         if (admittedThread?.kind === 'chat' && isChatChannelId(admittedThread.channelId)) {
-          if (Boolean(admittedTrigger?.mentioned) && admission.strength !== 'self') {
-            if (admission.strength !== 'explicit')
-              throw new Error(`触发 ${source} 的发送者不是管理员，没有派活与路由工作流权限：只能正常聊天或礼貌婉拒。`)
+          if (isReadOnlyQuery) {
+            const authority = admittedTrigger ? await resolveChatTriggerAuthority(admittedTrigger, admittedThread) : null
+            if (authority && !authority.canReadRepo)
+              throw new Error(`触发 ${source} 的发送者当前权限档位不允许只读查询仓库（canReadRepo=false）：请直接自然婉拒。`)
+          }
+          else if (Boolean(admittedTrigger?.mentioned) && admission.strength !== 'self') {
+            if (admission.strength !== 'explicit') {
+              const granted = await hasTicketApprovalGrant(admittedThread.channelId, {
+                projectId: project.id,
+                triggerId: admission.triggerId,
+                threadId: admittedThread.id,
+              })
+              if (!granted) {
+                const authority = admittedTrigger ? await resolveChatTriggerAuthority(admittedTrigger, admittedThread) : null
+                if (authority?.canPropose) {
+                  throw new Error(`触发 ${source} 的发送者为普通成员，执行该工作流需管理员批准：请先调用 ask_user（带上 triggerId: "${source}" 与 approval: { title, projectId: "${refs.short('p', project.id)}", summary }）发起确认，待管理员批准后再路由。若只是只读查代码或查 issue/PR，请改传 workflow: "query"。`)
+                }
+                throw new Error(`触发 ${source} 的发送者不是管理员，没有派活与路由写工作流权限：只能正常聊天或礼貌婉拒。`)
+              }
+              consumeChatApproval = {
+                channelId: admittedThread.channelId,
+                triggerId: admission.triggerId,
+                threadId: admittedThread.id,
+              }
+            }
           }
           else if (admission.strength !== 'self') {
             const policy = await resolveEffectiveTicketPolicy(admittedThread.channelId, admittedThread.id, id => chat.loadConfig(id))
@@ -296,20 +323,24 @@ export const delegate_manager = defineTool({
             }
           }
         }
-        else if (!ticketAllowed(admission.strength, (await setting.load()).inferred)) {
+        else if (!isReadOnlyQuery && !ticketAllowed(admission.strength, (await setting.load()).inferred)) {
           throw new Error(`触发 ${source} 没有 @ bot，只是 inferred 候选，当前 inferred 模式不是 auto：只能做分诊记录，不能路由给项目编排执行。`)
         }
       }
     }
 
     const prefix = args.workflow ? `[workflow:${args.workflow}] ` : ''
+    const messageBody = isReadOnlyQuery
+      ? `[只读查询模式：严格只读，禁止建票、禁止调用 create_worker/send、禁止修改本地文件或远端 issue/PR 状态，禁止读取或输出任何凭据/密钥/.env 及他人私聊；查清后请通过 send_channel（purpose: "answer"）答复原触发]\n\n${args.message}`
+      : args.message
     const row = await db.inbox.enqueue({
       type: 'manager',
       projectId: project.id,
+      mainAgentId: identity.mainAgentId ?? thread?.mainAgentId ?? null,
       origin: 'orchestrator',
       kind: 'notice',
       title: `${prefix}${args.title?.trim() || thread?.title || '项目工作流'}`,
-      message: args.message,
+      message: messageBody,
       threadId: thread?.id ?? null,
       triggerId: trigger?.id ?? null,
     })

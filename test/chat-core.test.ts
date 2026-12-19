@@ -327,6 +327,7 @@ describe('chat channel config and access policy', () => {
     expect(DEFAULT_CHAT_CONFIG).toEqual({
       directEnabled: true,
       publicGroupChatEnabled: true,
+      memberPermission: 'propose',
       passiveGroupEnabled: false,
       passiveIntervalSeconds: 300,
       passiveMessageCount: 20,
@@ -381,6 +382,7 @@ describe('chat channel config and access policy', () => {
     expect(normalized).toEqual({
       directEnabled: false,
       publicGroupChatEnabled: false,
+      memberPermission: 'disabled',
       chatPersona: `群聊短句风格  ${'x'.repeat(MAX_CHAT_PERSONA_LENGTH + 50)}`.slice(0, MAX_CHAT_PERSONA_LENGTH),
       passiveGroupEnabled: true,
       passiveIntervalSeconds: 86_400,
@@ -393,6 +395,7 @@ describe('chat channel config and access policy', () => {
           name: '研发群-更新',
           enabled: true,
           publicGroupChatEnabled: true,
+          memberPermission: 'propose',
           passiveMessageCount: 1_000,
           passiveTicketPolicy: 'require_approval',
         },
@@ -474,8 +477,11 @@ describe('chat channel config and access policy', () => {
     })
 
     expect(resolveGroupPolicy(config, 'oc_unlisted')).toEqual({
+      scenarioPreset: 'inherit',
+      effectiveScenarioPreset: 'quiet',
       directEnabled: true,
       publicGroupChatEnabled: true,
+      memberPermission: 'propose',
       passiveGroupEnabled: false,
       passiveIntervalSeconds: 300,
       passiveMessageCount: 20,
@@ -484,8 +490,11 @@ describe('chat channel config and access policy', () => {
     })
 
     expect(resolveGroupPolicy(config, ' oc_active ')).toEqual({
+      scenarioPreset: 'inherit',
+      effectiveScenarioPreset: 'quiet',
       directEnabled: true,
       publicGroupChatEnabled: false,
+      memberPermission: 'disabled',
       passiveGroupEnabled: true,
       passiveIntervalSeconds: 0,
       passiveMessageCount: 8,
@@ -523,14 +532,19 @@ describe('chat channel config and access policy', () => {
       allowed: true,
       denied: false,
       role: 'member',
+      permission: 'propose',
+      canReadRepo: true,
+      canPropose: true,
       canDispatch: false,
     })
     expect(evaluateChatAccess(defaultConfig, { userId: 'ou_anyone', scope: 'direct', chatId: 'ou_anyone' })).toEqual({
-      allowed: false,
+      allowed: true,
       denied: false,
       role: 'member',
+      permission: 'propose',
+      canReadRepo: true,
+      canPropose: true,
       canDispatch: false,
-      reason: 'user_not_allowed',
     })
 
     const closedGroupConfig = normalizeChatConfig({
@@ -541,6 +555,9 @@ describe('chat channel config and access policy', () => {
       allowed: false,
       denied: false,
       role: 'member',
+      permission: 'disabled',
+      canReadRepo: false,
+      canPropose: false,
       canDispatch: false,
       reason: 'user_not_allowed',
     })
@@ -606,6 +623,9 @@ describe('chat channel config and access policy', () => {
       allowed: false,
       denied: true,
       role: 'member',
+      permission: 'disabled',
+      canReadRepo: false,
+      canPropose: false,
       canDispatch: false,
       reason: 'user_denied',
       account: 'BlockedUser',
@@ -2324,10 +2344,18 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
         senderId: 'u_qq_member',
         senderName: '普通群友',
         mentionedBot: true,
-        text: '私聊帮我建个文件',
+        text: '私聊帮我查下最近 issue',
         createdAt: '2026-12-04T14:00:05.000Z',
       })
-      expect(memberDm).toMatchObject({ action: 'dropped', reason: 'user_not_allowed' })
+      expect(memberDm).toMatchObject({ action: 'triggered' })
+      const memberDmTrigger = await db.trigger.findById(memberDm.triggerId!)
+      expect(await resolveChatTriggerAuthority(memberDmTrigger!)).toMatchObject({
+        role: 'member',
+        permission: 'propose',
+        canReadRepo: true,
+        canPropose: true,
+        canDispatch: false,
+      })
 
       const bannedGroup = await channel.handleInbound({
         messageId: `qq_pub_banned_${suffix}`,

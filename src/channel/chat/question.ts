@@ -10,21 +10,31 @@ import { SourceState } from '@/database/models/source-state'
 const prefix = 'ask_question:'
 
 export async function enqueueQuestion(
-  target: Pick<InboxRow, 'threadId' | 'triggerId' | 'projectId'>,
+  target: Pick<InboxRow, 'threadId' | 'triggerId' | 'projectId'> & { origin?: 'orchestrator' | 'reception', mainAgentId?: string | null },
   { question, detail, options, multiSelect, allowCustom }: UserQuestion,
 ) {
+  const origin = target.origin ?? 'orchestrator'
   const prompt = { question, detail, options, multiSelect, allowCustom }
   const message = formatQuestion(prompt)
   const group = target.threadId?.startsWith('ds-bot:group:')
-  const dedupeKey = `ask:${digest([target.triggerId, group ? target.projectId : null, message])}`
+  const dedupeKey = `ask:${digest([origin, target.triggerId, group ? target.projectId : null, message])}`
   try {
     return await db.transaction().execute(async (trx) => {
       const inbox = new Inbox(trx)
-      const existing = (await inbox.listPendingAsk()).find(row => row.origin === 'orchestrator' && row.message === message
+      const existing = (await inbox.listPendingAsk()).find(row => row.origin === origin && row.message === message
         && row.triggerId === target.triggerId && (!group || row.projectId === target.projectId))
       if (existing)
         return existing
-      const row = await inbox.enqueueAsk({ ...target, type: 'user', origin: 'orchestrator', message, dedupeKey })
+      const row = await inbox.enqueueAsk({
+        threadId: target.threadId,
+        triggerId: target.triggerId,
+        projectId: target.projectId,
+        mainAgentId: target.mainAgentId ?? null,
+        type: 'user',
+        origin,
+        message,
+        dedupeKey,
+      })
       if (options?.length && target.threadId?.startsWith('ds-bot:') && !group)
         await new SourceState(trx).set('ds-bot', `${prefix}${row.id}`, JSON.stringify(prompt), row.createdAt)
       return row

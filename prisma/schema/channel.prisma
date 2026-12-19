@@ -17,6 +17,8 @@ model Channel {
   /// 例如 `github` → `assets/skills/supermesh-channel-github/SKILL.md`。
   /// 一个渠道一份 skill，不搞别名。
   id      String  @id
+  /// 平台类型：'github' | 'gitlab' | 'feishu' | 'qq' | 'wechat' | 'ds-bot'；缺省时按 id 推断
+  kind    String?
   /// 展示名
   name    String
   /// 是否开启监听；关掉的渠道不会再产生触发
@@ -25,15 +27,20 @@ model Channel {
   /// 自建 GitLab 的站点地址。仅 gitlab 使用，SaaS 留空即 `gitlab.com`。
   host String?
 
+  /// 归属主代理 ID；聊天渠道按主代理多实例隔离，GitHub/GitLab 留空表示全局共享
+  mainAgentId String?
+
   createdAt String
 
-  accounts ChannelAccount[]
-  threads  Thread[]
-  triggers Trigger[]
-  tickets  Ticket[]
-  ciWatch  CiWatch[]
-  states   SourceState[]
+  mainAgent MainAgent?       @relation(fields: [mainAgentId], references: [id], onDelete: SetNull)
+  accounts  ChannelAccount[]
+  threads   Thread[]
+  triggers  Trigger[]
+  tickets   Ticket[]
+  ciWatch   CiWatch[]
+  states    SourceState[]
 
+  @@index([mainAgentId])
   @@map("channel")
 }
 

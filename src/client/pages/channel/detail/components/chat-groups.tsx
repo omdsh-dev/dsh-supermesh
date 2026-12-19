@@ -1,6 +1,14 @@
 import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ReactNode } from 'react'
-import type { ChatChannelId, ChatGroupListenMode, ChatGroupOverride, PassiveTicketPolicy } from '@/types/chat'
+import type {
+  ChatChannelId,
+  ChatGroupListenMode,
+  ChatGroupMemberPermission,
+  ChatGroupOverride,
+  ChatGroupScenarioPreset,
+  ChatPersonaMode,
+  PassiveTicketPolicy,
+} from '@/types/chat'
 import {
   Button,
   IconChevronDownOutlineRegular,
@@ -8,12 +16,15 @@ import {
   IconPlusOutlineRegular,
   Input,
   Menu,
+  Modal,
   Switch,
   Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useEffect, useId, useRef, useState } from 'react'
+import { chatPlatformOf } from '@/channel/chat/registry'
 import { Empty } from '@/client/components/empty'
 import { useTranslation } from '@/client/hooks/use-translation'
+import { middleEllipsis } from '@/utils/display'
 
 export type TriStateChoice = 'inherit' | 'on' | 'off'
 export type PolicyChoice = 'inherit' | PassiveTicketPolicy
@@ -28,16 +39,23 @@ export interface ChatGroupDraft {
   chatId: string
   name: string
   enabled: boolean
+  scenarioPreset: ChatGroupScenarioPreset
   directEnabled: TriStateChoice
-  publicGroupChatEnabled: TriStateChoice
+  memberPermission: ChatGroupMemberPermission
   passiveGroupEnabled: TriStateChoice
   passiveIntervalSeconds: string
   passiveMessageCount: string
   passiveTicketPolicy: PolicyChoice
   defaultProjectId: string
+  chatPersonaMode: ChatPersonaMode
+  chatPersona: string
+  quietHoursEnabled: boolean
+  quietHoursStart: string
+  quietHoursEnd: string
   observerInstructions: string
   observerFocusTopics: string[]
   observerIgnoreTopics: string[]
+  observerTriggerKeywords: string[]
 }
 
 export const MAX_CHAT_INTERVAL_SECONDS = 86_400
@@ -70,17 +88,32 @@ export function toGroupDrafts(groups: readonly ChatGroupOverride[]): ChatGroupDr
     chatId: group.chatId,
     name: group.name ?? '',
     enabled: group.enabled !== false,
+    scenarioPreset: group.scenarioPreset ?? (group.passiveGroupEnabled !== undefined || group.passiveIntervalSeconds !== undefined || group.passiveMessageCount !== undefined ? 'custom' : 'inherit'),
     directEnabled: group.directEnabled === undefined ? 'inherit' : group.directEnabled ? 'on' : 'off',
-    publicGroupChatEnabled: group.publicGroupChatEnabled === undefined ? 'inherit' : group.publicGroupChatEnabled ? 'on' : 'off',
+    memberPermission: group.memberPermission ?? (group.publicGroupChatEnabled === undefined ? 'inherit' : group.publicGroupChatEnabled ? 'propose' : 'disabled'),
     passiveGroupEnabled: group.passiveGroupEnabled === undefined ? 'inherit' : group.passiveGroupEnabled ? 'on' : 'off',
     passiveIntervalSeconds: group.passiveIntervalSeconds !== undefined ? String(group.passiveIntervalSeconds) : '',
     passiveMessageCount: group.passiveMessageCount !== undefined ? String(group.passiveMessageCount) : '',
     passiveTicketPolicy: group.passiveTicketPolicy ?? 'inherit',
     defaultProjectId: group.defaultProjectId ?? '',
+    chatPersonaMode: group.chatPersonaMode ?? (group.chatPersona?.trim() ? 'override' : 'inherit'),
+    chatPersona: group.chatPersona ?? '',
+    quietHoursEnabled: Boolean(group.quietHours?.enabled),
+    quietHoursStart: group.quietHours?.start ?? '22:00',
+    quietHoursEnd: group.quietHours?.end ?? '09:00',
     observerInstructions: group.observerCriteria?.instructions ?? '',
     observerFocusTopics: [...(group.observerCriteria?.focusTopics ?? [])],
     observerIgnoreTopics: [...(group.observerCriteria?.ignoreTopics ?? [])],
+    observerTriggerKeywords: [...(group.observerCriteria?.triggerKeywords ?? [])],
   }))
+}
+
+const HHMM_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/
+
+export function isQuietHoursValid(enabled: boolean, start: string, end: string): boolean {
+  if (!enabled)
+    return true
+  return HHMM_RE.test(start.trim()) && HHMM_RE.test(end.trim())
 }
 
 function isOptionalWholeNumberInRange(raw: string, max: number): boolean {
@@ -99,10 +132,19 @@ export function isGroupDraftValid(row: ChatGroupDraft): boolean {
     return false
   if (row.defaultProjectId.trim().length > 256)
     return false
+  if (row.chatPersona.trim().length > MAX_CHAT_PERSONA_LENGTH)
+    return false
+  if (!isQuietHoursValid(row.quietHoursEnabled, row.quietHoursStart, row.quietHoursEnd))
+    return false
   if (row.observerInstructions.trim().length > MAX_OBSERVER_INSTRUCTIONS_LENGTH)
     return false
-  if (!isTopicListValid(row.observerFocusTopics) || !isTopicListValid(row.observerIgnoreTopics))
+  if (
+    !isTopicListValid(row.observerFocusTopics)
+    || !isTopicListValid(row.observerIgnoreTopics)
+    || !isTopicListValid(row.observerTriggerKeywords)
+  ) {
     return false
+  }
   return isOptionalWholeNumberInRange(row.passiveIntervalSeconds, MAX_CHAT_INTERVAL_SECONDS)
     && isOptionalWholeNumberInRange(row.passiveMessageCount, MAX_CHAT_MESSAGE_COUNT)
 }
@@ -128,28 +170,48 @@ export function fromGroupDrafts(rows: readonly ChatGroupDraft[]): ChatGroupOverr
     }
     if (row.name.trim())
       out.name = row.name.trim()
+    if (row.scenarioPreset !== 'inherit')
+      out.scenarioPreset = row.scenarioPreset
     if (row.directEnabled !== 'inherit')
       out.directEnabled = row.directEnabled === 'on'
-    if (row.publicGroupChatEnabled !== 'inherit')
-      out.publicGroupChatEnabled = row.publicGroupChatEnabled === 'on'
+    if (row.memberPermission !== 'inherit') {
+      out.memberPermission = row.memberPermission
+      out.publicGroupChatEnabled = row.memberPermission !== 'disabled'
+    }
     if (row.defaultProjectId.trim())
       out.defaultProjectId = row.defaultProjectId.trim()
-    if (row.passiveGroupEnabled !== 'inherit')
-      out.passiveGroupEnabled = row.passiveGroupEnabled === 'on'
-    if (row.passiveIntervalSeconds.trim() !== '')
-      out.passiveIntervalSeconds = Number(row.passiveIntervalSeconds.trim())
-    if (row.passiveMessageCount.trim() !== '')
-      out.passiveMessageCount = Number(row.passiveMessageCount.trim())
+    if (row.scenarioPreset === 'custom') {
+      if (row.passiveGroupEnabled !== 'inherit')
+        out.passiveGroupEnabled = row.passiveGroupEnabled === 'on'
+      if (row.passiveIntervalSeconds.trim() !== '')
+        out.passiveIntervalSeconds = Number(row.passiveIntervalSeconds.trim())
+      if (row.passiveMessageCount.trim() !== '')
+        out.passiveMessageCount = Number(row.passiveMessageCount.trim())
+    }
     if (row.passiveTicketPolicy !== 'inherit')
       out.passiveTicketPolicy = row.passiveTicketPolicy
+    if (row.chatPersonaMode !== 'inherit') {
+      out.chatPersonaMode = row.chatPersonaMode
+      if (row.chatPersona.trim())
+        out.chatPersona = row.chatPersona.trim()
+    }
+    if (row.quietHoursEnabled && isQuietHoursValid(true, row.quietHoursStart, row.quietHoursEnd)) {
+      out.quietHours = {
+        enabled: true,
+        start: row.quietHoursStart.trim(),
+        end: row.quietHoursEnd.trim(),
+      }
+    }
     const instructions = row.observerInstructions.trim()
     const focusTopics = row.observerFocusTopics.map(item => item.trim()).filter(Boolean)
     const ignoreTopics = row.observerIgnoreTopics.map(item => item.trim()).filter(Boolean)
-    if (instructions || focusTopics.length > 0 || ignoreTopics.length > 0) {
+    const triggerKeywords = row.observerTriggerKeywords.map(item => item.trim()).filter(Boolean)
+    if (instructions || focusTopics.length > 0 || ignoreTopics.length > 0 || triggerKeywords.length > 0) {
       out.observerCriteria = {
         ...(instructions ? { instructions } : {}),
         ...(focusTopics.length > 0 ? { focusTopics } : {}),
         ...(ignoreTopics.length > 0 ? { ignoreTopics } : {}),
+        ...(triggerKeywords.length > 0 ? { triggerKeywords } : {}),
       }
     }
     return out
@@ -368,7 +430,24 @@ export function ChatGroupOverrides({
 }): ReactNode {
   const { t } = useTranslation()
   const baseId = useId()
-  const [openCriteria, setOpenCriteria] = useState<Record<string, boolean>>({})
+  const platform = chatPlatformOf(kind)
+  const [activeCriteriaKey, setActiveCriteriaKey] = useState<string | null>(null)
+  const [openAdvanced, setOpenAdvanced] = useState<Record<string, boolean>>({})
+  const [knownPickerOpen, setKnownPickerOpen] = useState(false)
+
+  const presetOptions: readonly { id: ChatGroupScenarioPreset, label: string }[] = [
+    { id: 'inherit', label: t('channelChatGroupPresetInherit') },
+    { id: 'quiet', label: t('channelPresetQuiet') },
+    { id: 'smart', label: t('channelPresetSmart') },
+    { id: 'active', label: t('channelPresetActive') },
+    { id: 'custom', label: t('channelPresetCustom') },
+  ]
+
+  const personaModeOptions: readonly { id: ChatPersonaMode, label: string }[] = [
+    { id: 'inherit', label: t('channelPersonaModeInherit') },
+    { id: 'append', label: t('channelPersonaModeAppend') },
+    { id: 'override', label: t('channelPersonaModeOverride') },
+  ]
 
   const triOptions: readonly { id: TriStateChoice, label: string }[] = [
     { id: 'inherit', label: t('channelChatGroupInherit') },
@@ -381,25 +460,39 @@ export function ChatGroupOverrides({
     { id: 'require_approval', label: t('channelChatPolicyRequireApproval') },
     { id: 'auto_create', label: t('channelChatPolicyAutoCreate') },
   ]
+  const memberPermissionOptions: readonly { id: ChatGroupMemberPermission, label: string }[] = [
+    { id: 'inherit', label: t('channelChatGroupInherit') },
+    { id: 'disabled', label: t('channelChatMemberPermissionDisabled') },
+    { id: 'chat_only', label: t('channelChatMemberPermissionChatOnly') },
+    { id: 'readonly', label: t('channelChatMemberPermissionReadonly') },
+    { id: 'propose', label: t('channelChatMemberPermissionPropose') },
+  ]
 
-  const addRow = (): void => {
+  const addRow = (initial?: { chatId?: string, name?: string }): void => {
     onChange([
       ...rows,
       {
         key: nextRowKey(),
-        chatId: '',
-        name: '',
+        chatId: initial?.chatId ?? '',
+        name: initial?.name ?? '',
         enabled: true,
+        scenarioPreset: 'inherit',
         directEnabled: 'inherit',
-        publicGroupChatEnabled: 'inherit',
+        memberPermission: 'inherit',
         passiveGroupEnabled: 'inherit',
         passiveIntervalSeconds: '',
         passiveMessageCount: '',
         passiveTicketPolicy: 'inherit',
         defaultProjectId: '',
+        chatPersonaMode: 'inherit',
+        chatPersona: '',
+        quietHoursEnabled: false,
+        quietHoursStart: '22:00',
+        quietHoursEnd: '09:00',
         observerInstructions: '',
         observerFocusTopics: [],
         observerIgnoreTopics: [],
+        observerTriggerKeywords: [],
       },
     ])
   }
@@ -408,8 +501,10 @@ export function ChatGroupOverrides({
     onChange(rows.map(row => row.key === key ? { ...row, ...patch } : row))
   }
 
-  const updateRowCriteria = (key: string, patch: Partial<Pick<ChatGroupDraft, 'observerInstructions' | 'observerFocusTopics' | 'observerIgnoreTopics'>>): void => {
-    setOpenCriteria(prev => prev[key] === true ? prev : { ...prev, [key]: true })
+  const updateRowCriteria = (
+    key: string,
+    patch: Partial<Pick<ChatGroupDraft, 'observerInstructions' | 'observerFocusTopics' | 'observerIgnoreTopics' | 'observerTriggerKeywords'>>,
+  ): void => {
     updateRow(key, patch)
   }
 
@@ -424,10 +519,55 @@ export function ChatGroupOverrides({
       idCounts.set(trimmed, (idCounts.get(trimmed) ?? 0) + 1)
   }
 
+  const availableKnownRooms = platform !== 'ds-bot'
+    ? rooms.filter(room => room.chatId.trim() && !idCounts.has(room.chatId.trim()))
+    : []
+  const knownPickerItems: MenuEntry[] = availableKnownRooms.map(room => ({
+    id: room.chatId,
+    label: (
+      <span className="flex max-w-72 flex-col gap-0.5 py-0.5">
+        <span className="truncate text-xs leading-4 font-medium text-(--dsw-alias-label-primary)">{room.name}</span>
+        <span className="truncate font-mono text-[11px] leading-3.5 text-(--dsw-alias-label-tertiary)">
+          {middleEllipsis(room.chatId, { head: 8, tail: 6 })}
+        </span>
+      </span>
+    ),
+  }))
+
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex justify-end">
-        <Button size="sm" variant="outline" icon={<IconPlusOutlineRegular size={14} />} disabled={disabled} onClick={addRow}>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {knownPickerItems.length > 0 && (
+          <Menu
+            open={knownPickerOpen}
+            onClose={() => setKnownPickerOpen(false)}
+            items={knownPickerItems}
+            onSelect={(chatId) => {
+              setKnownPickerOpen(false)
+              addRow({ chatId })
+            }}
+            align="end"
+            side="bottom"
+            portal
+            dense
+            anchor={(
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={disabled}
+                aria-haspopup="menu"
+                aria-expanded={knownPickerOpen}
+                onClick={() => setKnownPickerOpen(prev => !prev)}
+              >
+                <span className="inline-flex items-center gap-1">
+                  <span>{t('channelChatGroupPickKnown')}</span>
+                  <IconChevronDownOutlineRegular size={13} className={`transition-transform duration-120 ${knownPickerOpen ? 'rotate-180' : ''}`} />
+                </span>
+              </Button>
+            )}
+          />
+        )}
+        <Button size="sm" variant="outline" icon={<IconPlusOutlineRegular size={14} />} disabled={disabled} onClick={() => addRow()}>
           {t('channelChatGroupAdd')}
         </Button>
       </div>
@@ -452,7 +592,6 @@ export function ChatGroupOverrides({
                 const idInvalid = !trimmedId || /\s/.test(trimmedId) || (idCounts.get(trimmedId) ?? 0) > 1
                 const intervalInvalid = !isOptionalWholeNumberInRange(row.passiveIntervalSeconds, MAX_CHAT_INTERVAL_SECONDS)
                 const countInvalid = !isOptionalWholeNumberInRange(row.passiveMessageCount, MAX_CHAT_MESSAGE_COUNT)
-                const instructionsInvalid = row.observerInstructions.trim().length > MAX_OBSERVER_INSTRUCTIONS_LENGTH
                 const selectedProjectId = row.defaultProjectId.trim()
                 const projectOptions: readonly { id: string, label: string }[] = [
                   { id: '', label: t('channelChatGroupProjectUnbound') },
@@ -464,9 +603,18 @@ export function ChatGroupOverrides({
                 const hasCustomObserver = Boolean(
                   row.observerInstructions.trim()
                   || row.observerFocusTopics.some(item => item.trim().length > 0)
-                  || row.observerIgnoreTopics.some(item => item.trim().length > 0),
+                  || row.observerIgnoreTopics.some(item => item.trim().length > 0)
+                  || row.observerTriggerKeywords.some(item => item.trim().length > 0),
                 )
-                const criteriaOpen = openCriteria[row.key] ?? hasCustomObserver
+                const hasCustomAdvanced = Boolean(
+                  row.quietHoursEnabled
+                  || row.directEnabled !== 'inherit'
+                  || row.memberPermission !== 'inherit'
+                  || row.scenarioPreset === 'custom'
+                  || row.passiveIntervalSeconds.trim() !== ''
+                  || row.passiveMessageCount.trim() !== '',
+                )
+                const advancedOpen = openAdvanced[row.key] ?? false
                 const rowPrefix = `${baseId}-${index}`
                 return (
                   <li key={row.key} className="flex flex-col gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) p-3.5">
@@ -492,13 +640,20 @@ export function ChatGroupOverrides({
                         : (
                             <>
                               <div className="flex min-w-44 flex-1 flex-col gap-1.5">
-                                <label htmlFor={`${rowPrefix}-chat-id`} className="text-xs font-medium text-(--dsw-alias-label-primary)">{t('channelChatGroupIdLabel')}</label>
+                                <div className="flex items-center gap-1.5">
+                                  <label htmlFor={`${rowPrefix}-chat-id`} className="text-xs font-medium text-(--dsw-alias-label-primary)">{t('channelChatGroupIdLabel')}</label>
+                                  {roomName && roomName !== trimmedId && (
+                                    <span title={roomName} className="max-w-40 truncate rounded bg-(--dsw-alias-bg-layer-1) px-1.5 py-0.5 text-[11px] leading-3.5 text-(--dsw-alias-label-secondary)">
+                                      {roomName}
+                                    </span>
+                                  )}
+                                </div>
                                 <Input
                                   id={`${rowPrefix}-chat-id`}
                                   value={row.chatId}
                                   disabled={disabled}
                                   aria-invalid={idInvalid}
-                                  placeholder={t(kind === 'feishu' ? 'channelChatGroupIdPlaceholderFeishu' : 'channelChatGroupIdPlaceholderQq')}
+                                  placeholder={t(platform === 'feishu' ? 'channelChatGroupIdPlaceholderFeishu' : 'channelChatGroupIdPlaceholderQq')}
                                   autoComplete="off"
                                   spellCheck={false}
                                   className="font-mono !text-xs"
@@ -511,7 +666,7 @@ export function ChatGroupOverrides({
                                   id={`${rowPrefix}-name`}
                                   value={row.name}
                                   disabled={disabled}
-                                  placeholder={t('channelChatGroupNamePlaceholder')}
+                                  placeholder={roomName && roomName !== trimmedId ? t('channelChatGroupNameResolvedPlaceholder', { name: roomName }) : t('channelChatGroupNamePlaceholder')}
                                   autoComplete="off"
                                   maxLength={120}
                                   className="!text-xs"
@@ -534,35 +689,19 @@ export function ChatGroupOverrides({
                       </div>
                     </div>
 
-                    <div className="grid gap-2.5 border-t border-(--dsw-alias-border-l3) pt-3 @min-[540px]:grid-cols-2 @min-[760px]:grid-cols-3">
+                    <div className="grid gap-2.5 border-t border-(--dsw-alias-border-l3) pt-3 @min-[540px]:grid-cols-3">
                       <div className="flex flex-col gap-1">
-                        <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatDirectEnabled')}</span>
+                        <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatGroupPresetLabel')}</span>
                         <InlineChoiceMenu
-                          label={t('channelChatDirectEnabled')}
-                          value={row.directEnabled}
-                          options={triOptions}
+                          label={t('channelChatGroupPresetLabel')}
+                          value={row.scenarioPreset}
+                          options={presetOptions}
                           disabled={disabled}
-                          onChange={directEnabled => updateRow(row.key, { directEnabled })}
-                        />
-                      </div>
-                      <div className="flex flex-col gap-1">
-                        <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatGroupPublicGroupChat')}</span>
-                        <InlineChoiceMenu
-                          label={t('channelChatGroupPublicGroupChat')}
-                          value={row.publicGroupChatEnabled}
-                          options={triOptions}
-                          disabled={disabled}
-                          onChange={publicGroupChatEnabled => updateRow(row.key, { publicGroupChatEnabled })}
-                        />
-                      </div>
-                      <div className="flex flex-col gap-1">
-                        <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatPassiveEnabled')}</span>
-                        <InlineChoiceMenu
-                          label={t('channelChatPassiveEnabled')}
-                          value={row.passiveGroupEnabled}
-                          options={triOptions}
-                          disabled={disabled}
-                          onChange={passiveGroupEnabled => updateRow(row.key, { passiveGroupEnabled })}
+                          onChange={(scenarioPreset) => {
+                            if (scenarioPreset === 'custom')
+                              setOpenAdvanced(prev => ({ ...prev, [row.key]: true }))
+                            updateRow(row.key, { scenarioPreset })
+                          }}
                         />
                       </div>
                       <div className="flex flex-col gap-1">
@@ -573,38 +712,6 @@ export function ChatGroupOverrides({
                           options={policyOptions}
                           disabled={disabled}
                           onChange={passiveTicketPolicy => updateRow(row.key, { passiveTicketPolicy })}
-                        />
-                      </div>
-                      <div className="flex flex-col gap-1">
-                        <label htmlFor={`${rowPrefix}-interval`} className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{`${t('channelChatPassiveInterval')} (${t('settingSecondsUnit')})`}</label>
-                        <Input
-                          id={`${rowPrefix}-interval`}
-                          type="number"
-                          min={0}
-                          max={MAX_CHAT_INTERVAL_SECONDS}
-                          step={1}
-                          value={row.passiveIntervalSeconds}
-                          disabled={disabled}
-                          aria-invalid={intervalInvalid}
-                          placeholder={t('channelChatGroupInherit')}
-                          className="tabular-nums !text-xs"
-                          onChange={event => updateRow(row.key, { passiveIntervalSeconds: event.target.value })}
-                        />
-                      </div>
-                      <div className="flex flex-col gap-1">
-                        <label htmlFor={`${rowPrefix}-count`} className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{`${t('channelChatPassiveCount')} (${t('channelChatMessagesUnit')})`}</label>
-                        <Input
-                          id={`${rowPrefix}-count`}
-                          type="number"
-                          min={0}
-                          max={MAX_CHAT_MESSAGE_COUNT}
-                          step={1}
-                          value={row.passiveMessageCount}
-                          disabled={disabled}
-                          aria-invalid={countInvalid}
-                          placeholder={t('channelChatGroupInherit')}
-                          className="tabular-nums !text-xs"
-                          onChange={event => updateRow(row.key, { passiveMessageCount: event.target.value })}
                         />
                       </div>
                       <div className="flex flex-col gap-1">
@@ -619,80 +726,260 @@ export function ChatGroupOverrides({
                       </div>
                     </div>
 
-                    <div className="flex flex-col gap-2.5 border-t border-(--dsw-alias-border-l3) pt-2.5">
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label htmlFor={`${rowPrefix}-persona`} className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">
+                          {t('channelChatGroupPersona')}
+                        </label>
+                        <div className="w-36">
+                          <InlineChoiceMenu
+                            label={t('channelPersonaModeLabel')}
+                            value={row.chatPersonaMode}
+                            options={personaModeOptions}
+                            disabled={disabled}
+                            onChange={chatPersonaMode => updateRow(row.key, { chatPersonaMode })}
+                          />
+                        </div>
+                      </div>
+                      {row.chatPersonaMode === 'inherit'
+                        ? (
+                            <p className="m-0 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">{t('channelPersonaInheritHint')}</p>
+                          )
+                        : (
+                            <Input
+                              id={`${rowPrefix}-persona`}
+                              value={row.chatPersona}
+                              disabled={disabled}
+                              maxLength={MAX_CHAT_PERSONA_LENGTH}
+                              placeholder={t('channelChatGroupPersonaPlaceholder')}
+                              className="!text-xs"
+                              onChange={event => updateRow(row.key, { chatPersona: event.target.value })}
+                            />
+                          )}
+                    </div>
+
+                    <div className="flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-2">
                       <button
                         type="button"
-                        aria-expanded={criteriaOpen}
-                        aria-controls={`${rowPrefix}-observer`}
-                        onClick={() => setOpenCriteria(prev => ({ ...prev, [row.key]: !criteriaOpen }))}
-                        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border-0 bg-transparent px-1 py-1 text-left outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) focus-visible:ring-2 focus-visible:ring-(--dsw-alias-state-business-primary)"
+                        aria-expanded={advancedOpen}
+                        onClick={() => setOpenAdvanced(prev => ({ ...prev, [row.key]: !advancedOpen }))}
+                        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border-0 bg-transparent px-1 py-1 text-left outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover)"
                       >
-                        <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-medium text-(--dsw-alias-label-primary)">
-                          <IconChevronDownOutlineRegular size={14} className={`flex-none text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${criteriaOpen ? '' : '-rotate-90'}`} />
-                          <span className="truncate">{t('channelChatGroupObserverTitle')}</span>
-                          {hasCustomObserver && <Tag tone="info">{t('channelChatGroupObserverCustomized')}</Tag>}
-                        </span>
-                        <span className="shrink-0 text-[11px] text-(--dsw-alias-label-tertiary)">
-                          {t('channelChatGroupObserverInheritHint')}
+                        <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-medium text-(--dsw-alias-label-secondary)">
+                          <IconChevronDownOutlineRegular size={14} className={`flex-none text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${advancedOpen ? '' : '-rotate-90'}`} />
+                          <span className="truncate">{t('channelChatGroupAdvancedTitle')}</span>
+                          {hasCustomAdvanced && <Tag tone="info">{t('channelChatGroupObserverCustomized')}</Tag>}
                         </span>
                       </button>
-
-                      {criteriaOpen && (
-                        <div id={`${rowPrefix}-observer`} className="flex flex-col gap-3 px-1 pb-0.5">
-                          <p id={`${rowPrefix}-observer-help`} className="m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)">
-                            {t('channelChatGroupObserverHelp')}
-                          </p>
-                          <div className="flex flex-col gap-1.5">
-                            <label htmlFor={`${rowPrefix}-observer-instructions`} className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">
-                              {t('channelChatObserverInstructions')}
-                            </label>
-                            <textarea
-                              id={`${rowPrefix}-observer-instructions`}
-                              rows={2}
-                              maxLength={MAX_OBSERVER_INSTRUCTIONS_LENGTH}
-                              value={row.observerInstructions}
-                              disabled={disabled}
-                              aria-invalid={instructionsInvalid}
-                              aria-describedby={`${rowPrefix}-observer-help`}
-                              placeholder={t('channelChatGroupObserverInstructionsPlaceholder')}
-                              onChange={event => updateRowCriteria(row.key, { observerInstructions: event.target.value })}
-                              className="min-h-[54px] w-full resize-y rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 py-1.5 font-[inherit] text-xs leading-5 text-(--dsw-alias-label-primary) outline-none transition-colors placeholder:text-(--dsw-alias-label-dimmed) focus:border-(--dsw-alias-state-business-primary) aria-[invalid=true]:border-(--dsw-alias-state-error-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)"
-                            />
+                      {advancedOpen && (
+                        <div className="flex flex-col gap-3 px-1 pb-1">
+                          <div className="grid gap-2.5 @min-[540px]:grid-cols-2 @min-[760px]:grid-cols-4">
+                            <div className="flex flex-col gap-1">
+                              <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatDirectEnabled')}</span>
+                              <InlineChoiceMenu
+                                label={t('channelChatDirectEnabled')}
+                                value={row.directEnabled}
+                                options={triOptions}
+                                disabled={disabled}
+                                onChange={directEnabled => updateRow(row.key, { directEnabled })}
+                              />
+                            </div>
+                            <div className="flex flex-col gap-1">
+                              <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatGroupMemberPermission')}</span>
+                              <InlineChoiceMenu
+                                label={t('channelChatGroupMemberPermission')}
+                                value={row.memberPermission}
+                                options={memberPermissionOptions}
+                                disabled={disabled}
+                                onChange={memberPermission => updateRow(row.key, { memberPermission })}
+                              />
+                            </div>
+                            <div className="flex flex-col gap-1">
+                              <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatPassiveEnabled')}</span>
+                              <InlineChoiceMenu
+                                label={t('channelChatPassiveEnabled')}
+                                value={row.passiveGroupEnabled}
+                                options={triOptions}
+                                disabled={disabled}
+                                onChange={passiveGroupEnabled => updateRow(row.key, { passiveGroupEnabled, scenarioPreset: 'custom' })}
+                              />
+                            </div>
+                            <div className="flex flex-col gap-1">
+                              <label htmlFor={`${rowPrefix}-interval`} className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{`${t('channelChatPassiveInterval')} (${t('settingSecondsUnit')})`}</label>
+                              <Input
+                                id={`${rowPrefix}-interval`}
+                                type="number"
+                                min={0}
+                                max={MAX_CHAT_INTERVAL_SECONDS}
+                                step={1}
+                                value={row.passiveIntervalSeconds}
+                                disabled={disabled}
+                                aria-invalid={intervalInvalid}
+                                placeholder={t('channelChatGroupInherit')}
+                                className="tabular-nums !text-xs"
+                                onChange={event => updateRow(row.key, { passiveIntervalSeconds: event.target.value, scenarioPreset: 'custom' })}
+                              />
+                            </div>
+                            <div className="flex flex-col gap-1">
+                              <label htmlFor={`${rowPrefix}-count`} className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{`${t('channelChatPassiveCount')} (${t('channelChatMessagesUnit')})`}</label>
+                              <Input
+                                id={`${rowPrefix}-count`}
+                                type="number"
+                                min={0}
+                                max={MAX_CHAT_MESSAGE_COUNT}
+                                step={1}
+                                value={row.passiveMessageCount}
+                                disabled={disabled}
+                                aria-invalid={countInvalid}
+                                placeholder={t('channelChatGroupInherit')}
+                                className="tabular-nums !text-xs"
+                                onChange={event => updateRow(row.key, { passiveMessageCount: event.target.value, scenarioPreset: 'custom' })}
+                              />
+                            </div>
                           </div>
-                          <div className="grid gap-3 @min-[540px]:grid-cols-2">
-                            <div className="flex flex-col gap-1.5">
-                              <span id={`${rowPrefix}-focus-label`} className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">
-                                {t('channelChatObserverFocusTopics')}
-                              </span>
-                              <ObserverTopicList
-                                id={`${rowPrefix}-focus-topics`}
-                                value={row.observerFocusTopics}
-                                disabled={disabled}
-                                describedBy={`${rowPrefix}-focus-label`}
-                                onChange={observerFocusTopics => updateRowCriteria(row.key, { observerFocusTopics })}
-                              />
-                            </div>
-                            <div className="flex flex-col gap-1.5">
-                              <span id={`${rowPrefix}-ignore-label`} className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">
-                                {t('channelChatObserverIgnoreTopics')}
-                              </span>
-                              <ObserverTopicList
-                                id={`${rowPrefix}-ignore-topics`}
-                                value={row.observerIgnoreTopics}
-                                disabled={disabled}
-                                describedBy={`${rowPrefix}-ignore-label`}
-                                onChange={observerIgnoreTopics => updateRowCriteria(row.key, { observerIgnoreTopics })}
-                              />
-                            </div>
+                          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-3 py-2">
+                            <span className="text-[11px] font-medium text-(--dsw-alias-label-primary)">{t('channelChatQuietHours')}</span>
+                            <Switch
+                              checked={row.quietHoursEnabled}
+                              disabled={disabled}
+                              label={t('channelChatQuietHours')}
+                              onChange={quietHoursEnabled => updateRow(row.key, { quietHoursEnabled })}
+                            />
+                            {row.quietHoursEnabled && (
+                              <div className="flex items-center gap-1.5">
+                                <Input
+                                  value={row.quietHoursStart}
+                                  disabled={disabled}
+                                  placeholder="22:00"
+                                  className="w-20 font-mono !text-xs"
+                                  onChange={event => updateRow(row.key, { quietHoursStart: event.target.value })}
+                                />
+                                <span className="text-xs text-(--dsw-alias-label-tertiary)">–</span>
+                                <Input
+                                  value={row.quietHoursEnd}
+                                  disabled={disabled}
+                                  placeholder="09:00"
+                                  className="w-20 font-mono !text-xs"
+                                  onChange={event => updateRow(row.key, { quietHoursEnd: event.target.value })}
+                                />
+                              </div>
+                            )}
                           </div>
                         </div>
                       )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-(--dsw-alias-border-l3) pt-2.5">
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-medium text-(--dsw-alias-label-primary)">{t('channelChatGroupObserverManage')}</span>
+                        <Tag tone="info">{t('settingAgentMaintainedBadge')}</Tag>
+                        {hasCustomObserver
+                          ? (
+                              <span className="text-[11px] text-(--dsw-alias-label-secondary)">
+                                {t('channelChatGroupObserverSummary', {
+                                  keywords: row.observerTriggerKeywords.length,
+                                  focus: row.observerFocusTopics.length,
+                                  ignore: row.observerIgnoreTopics.length,
+                                })}
+                              </span>
+                            )
+                          : (
+                              <span className="text-[11px] text-(--dsw-alias-label-tertiary)">{t('channelChatGroupObserverInheritHint')}</span>
+                            )}
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={disabled}
+                        onClick={() => setActiveCriteriaKey(row.key)}
+                      >
+                        {t('channelObserverRulesManage')}
+                      </Button>
                     </div>
                   </li>
                 )
               })}
             </ul>
           )}
+
+      {(() => {
+        const activeRow = activeCriteriaKey ? rows.find(item => item.key === activeCriteriaKey) : undefined
+        if (!activeRow)
+          return null
+        const activeInvalid = activeRow.observerInstructions.trim().length > MAX_OBSERVER_INSTRUCTIONS_LENGTH
+        return (
+          <Modal
+            open
+            onClose={() => setActiveCriteriaKey(null)}
+            title={`${activeRow.name || activeRow.chatId || t('channelChatGroupNamePlaceholder')} · ${t('channelChatGroupObserverManage')}`}
+            description={t('channelChatGroupObserverHelp')}
+            closeLabel={t('modalDone')}
+            footer={(
+              <Button type="button" size="sm" variant="primary" onClick={() => setActiveCriteriaKey(null)}>
+                {t('modalDone')}
+              </Button>
+            )}
+          >
+            <div className="flex max-h-[65vh] min-w-0 flex-col gap-3.5 overflow-y-auto pr-1">
+              <div className="flex flex-col gap-1.5">
+                <span id={`${baseId}-modal-kw-label`} className="text-xs font-medium text-(--dsw-alias-label-primary)">
+                  {t('channelChatTriggerKeywords')}
+                </span>
+                <ObserverTopicList
+                  id={`${baseId}-modal-trigger-keywords`}
+                  value={activeRow.observerTriggerKeywords}
+                  disabled={disabled}
+                  describedBy={`${baseId}-modal-kw-label`}
+                  onChange={observerTriggerKeywords => updateRowCriteria(activeRow.key, { observerTriggerKeywords })}
+                />
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="flex flex-col gap-1.5">
+                  <span id={`${baseId}-modal-focus-label`} className="text-xs font-medium text-(--dsw-alias-label-primary)">
+                    {t('channelChatObserverFocusTopics')}
+                  </span>
+                  <ObserverTopicList
+                    id={`${baseId}-modal-focus-topics`}
+                    value={activeRow.observerFocusTopics}
+                    disabled={disabled}
+                    describedBy={`${baseId}-modal-focus-label`}
+                    onChange={observerFocusTopics => updateRowCriteria(activeRow.key, { observerFocusTopics })}
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <span id={`${baseId}-modal-ignore-label`} className="text-xs font-medium text-(--dsw-alias-label-primary)">
+                    {t('channelChatObserverIgnoreTopics')}
+                  </span>
+                  <ObserverTopicList
+                    id={`${baseId}-modal-ignore-topics`}
+                    value={activeRow.observerIgnoreTopics}
+                    disabled={disabled}
+                    describedBy={`${baseId}-modal-ignore-label`}
+                    onChange={observerIgnoreTopics => updateRowCriteria(activeRow.key, { observerIgnoreTopics })}
+                  />
+                </div>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor={`${baseId}-modal-instructions`} className="text-xs font-medium text-(--dsw-alias-label-primary)">
+                  {t('channelChatObserverInstructions')}
+                </label>
+                <textarea
+                  id={`${baseId}-modal-instructions`}
+                  rows={3}
+                  maxLength={MAX_OBSERVER_INSTRUCTIONS_LENGTH}
+                  value={activeRow.observerInstructions}
+                  disabled={disabled}
+                  aria-invalid={activeInvalid}
+                  placeholder={t('channelChatGroupObserverInstructionsPlaceholder')}
+                  onChange={event => updateRowCriteria(activeRow.key, { observerInstructions: event.target.value })}
+                  className="min-h-[64px] w-full resize-y rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 py-1.5 font-[inherit] text-xs leading-5 text-(--dsw-alias-label-primary) outline-none transition-colors placeholder:text-(--dsw-alias-label-dimmed) focus:border-(--dsw-alias-state-business-primary) aria-[invalid=true]:border-(--dsw-alias-state-error-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)"
+                />
+              </div>
+            </div>
+          </Modal>
+        )
+      })()}
     </div>
   )
 }

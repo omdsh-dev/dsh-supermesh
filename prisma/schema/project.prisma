@@ -13,12 +13,16 @@ model Project {
   enabled               Boolean @default(true)
   /// 最近一次项目编排会话。
   orchestratorSessionId String?
+  /// 可选默认归属主代理；为空时由 Git 自动分类器判断或回退默认主代理。
+  defaultMainAgentId    String?
   createdAt             String
   updatedAt             String
 
-  threads Thread[]
-  tickets Ticket[]
-  inbox   Inbox[]
+  defaultMainAgent MainAgent? @relation(fields: [defaultMainAgentId], references: [id], onDelete: SetNull)
+  threads          Thread[]
+  tickets          Ticket[]
+  inbox            Inbox[]
 
+  @@index([defaultMainAgentId])
   @@map("project")
 }

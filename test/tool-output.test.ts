@@ -41,6 +41,7 @@ function thread(overrides: Partial<ThreadRow> = {}): ThreadRow {
     id: threadId,
     channelId: 'github',
     kind: 'issue',
+    mainAgentId: null,
     projectId,
     refId: 'example/app:191',
     title: '修复切换菜单',

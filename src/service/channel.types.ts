@@ -1,14 +1,6 @@
-import type { ChannelId } from '@/channel/_shared/types'
-import type {
-  ChatAccessPolicy,
-  ChatCapability,
-  ChatChannelConfig,
-  ChatConnectionStatus,
-  ChatObserverConfig,
-  ChatObserverCriteria,
-} from '@/types/chat'
+import type { ChatAccessPolicy, ChatCapability, ChatChannelConfig, ChatConnectionStatus, ChatObserverConfig, ChatObserverCriteria, ChatPlatformId } from '@/types/chat'
 
-export type ChannelKind = ChannelId
+export type ChannelKind = 'github' | 'gitlab' | ChatPlatformId
 
 export interface ChannelConnection {
   readonly host: string | null
@@ -57,6 +49,7 @@ export interface ChannelView {
   id: string
   kind: ChannelKind
   category: 'forge' | 'chat'
+  mainAgentId?: string | null
   name: string
   host: string | null
   enabled: boolean
@@ -75,6 +68,7 @@ export interface ChannelView {
   appId?: string
   dsBotAvailable?: boolean
   meshRooms?: ChannelMeshRoom[]
+  knownRooms?: { chatId: string, name: string }[]
   chatConfig?: ChatChannelConfig
   connectionStatus?: ChatConnectionStatus
   connectionError?: string | null

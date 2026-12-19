@@ -1,4 +1,4 @@
-import type { ChatBotProfile, ChatCredentials } from '@/channel/chat/types'
+import type { ChatBotProfile, ChatCredentials, ChatGroupInfo } from '@/channel/chat/types'
 import { createHash } from 'node:crypto'
 import { ChannelError } from '@/channel/_shared/error'
 import { CHAT_FILE_MAX_BYTES, CHAT_FILE_TIMEOUT_MS, CHAT_IMAGE_MAX_BYTES, CHAT_IMAGE_TIMEOUT_MS } from '@/channel/chat/media'
@@ -491,23 +491,208 @@ export async function fetchBotInfo(credentials: ChatCredentials, signal?: AbortS
   }
 }
 
-export function formatFeishuTextOrPost(text: string): { msgType: 'text' | 'post', content: Record<string, unknown> } {
+export function formatFeishuTextOrPost(
+  text: string,
+  mentionUserIds?: readonly string[],
+): { msgType: 'text' | 'post', content: Record<string, unknown> } {
+  const uniqueMentions = [...new Set((mentionUserIds ?? []).map(id => id.trim()).filter(Boolean))]
+  const mentionPrefix = uniqueMentions.map(id => `<at user_id="${id}"></at>`).join(' ')
+  const composed = mentionPrefix ? `${mentionPrefix} ${text}` : text
   const hasMarkdown = /```|`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]]+\]\(https?:\/\/[^)]+\)|^#{1,6}\s|^[-*]\s/m.test(text)
   if (hasMarkdown) {
+    const mdText = uniqueMentions.length > 0
+      ? `${uniqueMentions.map(id => `<at id="${id}"></at>`).join(' ')}\n${text}`
+      : text
     return {
       msgType: 'post',
       content: {
         zh_cn: {
           title: '',
-          content: [[{ tag: 'md', text }]],
+          content: [[{ tag: 'md', text: mdText }]],
         },
       },
     }
   }
   return {
     msgType: 'text',
-    content: { text },
+    content: { text: composed },
   }
+}
+
+export async function updateFeishuMessage(
+  credentials: ChatCredentials,
+  messageId: string,
+  card: unknown,
+  signal?: AbortSignal,
+): Promise<void> {
+  const path = `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}`
+  const serializedContent = typeof card === 'string' ? card : JSON.stringify(card)
+  await requestJson<FeishuEnvelope>(
+    credentials,
+    'PATCH',
+    path,
+    { content: serializedContent },
+    signal,
+  )
+}
+
+export async function addFeishuReaction(
+  credentials: ChatCredentials,
+  messageId: string,
+  emojiType: string,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  const path = `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/reactions`
+  const answer = await requestJson<FeishuEnvelope & { data?: { reaction_id?: string } }>(
+    credentials,
+    'POST',
+    path,
+    { reaction_type: { emoji_type: emojiType } },
+    signal,
+  )
+  return answer.data?.reaction_id?.trim() || null
+}
+
+export async function deleteFeishuReaction(
+  credentials: ChatCredentials,
+  messageId: string,
+  reactionId: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const path = `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/reactions/${encodeURIComponent(reactionId)}`
+  await requestJson<FeishuEnvelope>(credentials, 'DELETE', path, undefined, signal)
+}
+
+export interface FeishuChatMemberInfo {
+  memberId: string
+  name: string
+}
+
+const FEISHU_INVALID_CHAT_ID_CODE = 99992356
+
+export async function fetchFeishuChatInfo(
+  credentials: ChatCredentials,
+  chatId: string,
+  signal?: AbortSignal,
+): Promise<ChatGroupInfo | null> {
+  const trimmedId = chatId.trim()
+  if (!trimmedId)
+    return null
+  const path = `/open-apis/im/v1/chats/${encodeURIComponent(trimmedId)}`
+  try {
+    const answer = await requestJson<FeishuEnvelope & {
+      data?: {
+        name?: string
+      }
+    }>(credentials, 'GET', path, undefined, signal)
+    const name = answer.data?.name?.trim() ?? ''
+    return name ? { chatId: trimmedId, name } : null
+  }
+  catch (error) {
+    if (
+      isFeishuGoneError(error)
+      || (error instanceof FeishuApiError && (error.httpStatus === 404 || error.feishuCode === FEISHU_INVALID_CHAT_ID_CODE))
+    ) {
+      return null
+    }
+    throw error
+  }
+}
+
+export async function fetchFeishuChats(
+  credentials: ChatCredentials,
+  signal?: AbortSignal,
+): Promise<ChatGroupInfo[]> {
+  const chats: ChatGroupInfo[] = []
+  const seen = new Set<string>()
+  let pageToken = ''
+  for (let page = 0; page < 5; page++) {
+    const params = new URLSearchParams({ page_size: '100' })
+    if (pageToken)
+      params.set('page_token', pageToken)
+    const path = `/open-apis/im/v1/chats?${params.toString()}`
+    const answer = await requestJson<FeishuEnvelope & {
+      data?: {
+        items?: { chat_id?: string, name?: string }[]
+        has_more?: boolean
+        page_token?: string
+      }
+    }>(credentials, 'GET', path, undefined, signal)
+    for (const item of answer.data?.items ?? []) {
+      const chatId = item.chat_id?.trim() ?? ''
+      const name = item.name?.trim() ?? ''
+      if (!chatId || !name || seen.has(chatId))
+        continue
+      seen.add(chatId)
+      chats.push({ chatId, name })
+    }
+    if (!answer.data?.has_more || !answer.data.page_token)
+      break
+    pageToken = answer.data.page_token
+  }
+  return chats
+}
+
+export async function fetchFeishuUserName(
+  credentials: ChatCredentials,
+  userId: string,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  const trimmedId = userId.trim()
+  if (!trimmedId || !trimmedId.startsWith('ou_'))
+    return null
+  const path = `/open-apis/contact/v3/users/${encodeURIComponent(trimmedId)}?user_id_type=open_id`
+  try {
+    const answer = await requestJson<FeishuEnvelope & {
+      data?: {
+        user?: {
+          name?: string
+          nickname?: string
+          en_name?: string
+        }
+      }
+    }>(credentials, 'GET', path, undefined, signal)
+    const user = answer.data?.user
+    const resolved = user?.name?.trim() || user?.nickname?.trim() || user?.en_name?.trim() || ''
+    return resolved || null
+  }
+  catch (error) {
+    if (isFeishuGoneError(error) || (error instanceof FeishuApiError && error.httpStatus === 404))
+      return null
+    throw error
+  }
+}
+
+export async function fetchFeishuChatMembers(
+  credentials: ChatCredentials,
+  chatId: string,
+  signal?: AbortSignal,
+): Promise<FeishuChatMemberInfo[]> {
+  const members: FeishuChatMemberInfo[] = []
+  let pageToken = ''
+  for (let page = 0; page < 3; page++) {
+    const params = new URLSearchParams({ member_id_type: 'open_id', page_size: '100' })
+    if (pageToken)
+      params.set('page_token', pageToken)
+    const path = `/open-apis/im/v1/chats/${encodeURIComponent(chatId)}/members?${params.toString()}`
+    const answer = await requestJson<FeishuEnvelope & {
+      data?: {
+        items?: { member_id?: string, name?: string }[]
+        has_more?: boolean
+        page_token?: string
+      }
+    }>(credentials, 'GET', path, undefined, signal)
+    for (const item of answer.data?.items ?? []) {
+      const memberId = item.member_id?.trim() ?? ''
+      const name = item.name?.trim() ?? ''
+      if (memberId && name)
+        members.push({ memberId, name })
+    }
+    if (!answer.data?.has_more || !answer.data.page_token)
+      break
+    pageToken = answer.data.page_token
+  }
+  return members
 }
 
 export async function sendFeishuMessage(
@@ -718,17 +903,19 @@ async function readBoundedBytes(response: Response, maxBytes: number): Promise<U
   return out
 }
 
-export async function downloadFeishuAttachment(
+export const FEISHU_FILE_MAX_BYTES = CHAT_FILE_MAX_BYTES
+
+export async function downloadFeishuResource(
   credentials: ChatCredentials,
   messageId: string,
   fileKey: string,
+  type: 'image' | 'file' = 'image',
+  maxBytes = type === 'image' ? CHAT_IMAGE_MAX_BYTES : FEISHU_FILE_MAX_BYTES,
   signal?: AbortSignal,
-  resourceType: 'image' | 'file' = 'image',
 ): Promise<Uint8Array> {
   const baseUrl = resolveFeishuBaseUrl(credentials.domain)
-  const path = `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/resources/${encodeURIComponent(fileKey)}?type=${resourceType}`
-  const maxBytes = resourceType === 'image' ? CHAT_IMAGE_MAX_BYTES : CHAT_FILE_MAX_BYTES
-  const timeoutMs = resourceType === 'image' ? CHAT_IMAGE_TIMEOUT_MS : CHAT_FILE_TIMEOUT_MS
+  const path = `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/resources/${encodeURIComponent(fileKey)}?type=${encodeURIComponent(type)}`
+  const timeoutMs = type === 'image' ? CHAT_IMAGE_TIMEOUT_MS : CHAT_FILE_TIMEOUT_MS
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const token = await getTenantAccessToken(credentials, signal)
@@ -762,7 +949,7 @@ export async function downloadFeishuAttachment(
     }
 
     const contentType = (response.headers.get('content-type') ?? '').toLowerCase()
-    if (!response.ok || contentType.includes('application/json')) {
+    if (!response.ok || (type === 'image' && contentType.includes('application/json'))) {
       try {
         await unwrapEnvelope(path, response)
       }
@@ -773,11 +960,122 @@ export async function downloadFeishuAttachment(
         }
         throw error
       }
-      throw new FeishuApiError(path, 0, response.status, 'unexpected json response for attachment download', 'remote_rejected')
+      throw new FeishuApiError(path, 0, response.status, `unexpected json response for ${type} download`, 'remote_rejected')
     }
 
     return readBoundedBytes(response, maxBytes)
   }
 
+  throw new FeishuApiError(path, -1, 401, 'token_refresh_exhausted', 'not_logged_in')
+}
+
+export async function downloadFeishuAttachment(
+  credentials: ChatCredentials,
+  messageId: string,
+  fileKey: string,
+  signal?: AbortSignal,
+  resourceType: 'image' | 'file' = 'image',
+): Promise<Uint8Array> {
+  return downloadFeishuResource(credentials, messageId, fileKey, resourceType, undefined, signal)
+}
+
+export async function downloadFeishuImage(
+  credentials: ChatCredentials,
+  messageId: string,
+  fileKey: string,
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
+  return downloadFeishuResource(credentials, messageId, fileKey, 'image', CHAT_IMAGE_MAX_BYTES, signal)
+}
+
+export async function uploadFeishuFile(
+  credentials: ChatCredentials,
+  options: { fileName: string, data: Uint8Array, fileType?: 'opus' | 'mp4' | 'pdf' | 'doc' | 'xls' | 'ppt' | 'stream' },
+  signal?: AbortSignal,
+): Promise<string> {
+  const baseUrl = resolveFeishuBaseUrl(credentials.domain)
+  const path = '/open-apis/im/v1/files'
+  const fileType = options.fileType ?? 'stream'
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const token = await getTenantAccessToken(credentials, signal)
+    const form = new FormData()
+    form.set('file_type', fileType)
+    form.set('file_name', options.fileName)
+    const copy = new Uint8Array(options.data.byteLength)
+    copy.set(options.data)
+    form.set('file', new Blob([copy]), options.fileName)
+
+    const response = await rawFetch(
+      baseUrl,
+      path,
+      {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}` },
+        body: form,
+      },
+      CHAT_IMAGE_TIMEOUT_MS,
+      signal,
+    )
+    try {
+      const answer = await unwrapEnvelope<FeishuEnvelope & { data?: { file_key?: string } }>(path, response)
+      const fileKey = answer.data?.file_key?.trim() ?? ''
+      if (!fileKey)
+        throw new FeishuApiError(path, -1, 200, 'missing file_key in upload response', 'remote_rejected')
+      return fileKey
+    }
+    catch (error) {
+      if (attempt === 0 && error instanceof FeishuApiError && TOKEN_INVALID_CODES.has(error.feishuCode)) {
+        invalidateTenantAccessToken(credentials)
+        continue
+      }
+      throw error
+    }
+  }
+  throw new FeishuApiError(path, -1, 401, 'token_refresh_exhausted', 'not_logged_in')
+}
+
+export async function uploadFeishuImage(
+  credentials: ChatCredentials,
+  data: Uint8Array,
+  signal?: AbortSignal,
+): Promise<string> {
+  const baseUrl = resolveFeishuBaseUrl(credentials.domain)
+  const path = '/open-apis/im/v1/images'
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const token = await getTenantAccessToken(credentials, signal)
+    const form = new FormData()
+    form.set('image_type', 'message')
+    const copy = new Uint8Array(data.byteLength)
+    copy.set(data)
+    form.set('image', new Blob([copy]), 'image.png')
+
+    const response = await rawFetch(
+      baseUrl,
+      path,
+      {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}` },
+        body: form,
+      },
+      CHAT_IMAGE_TIMEOUT_MS,
+      signal,
+    )
+    try {
+      const answer = await unwrapEnvelope<FeishuEnvelope & { data?: { image_key?: string } }>(path, response)
+      const imageKey = answer.data?.image_key?.trim() ?? ''
+      if (!imageKey)
+        throw new FeishuApiError(path, -1, 200, 'missing image_key in upload response', 'remote_rejected')
+      return imageKey
+    }
+    catch (error) {
+      if (attempt === 0 && error instanceof FeishuApiError && TOKEN_INVALID_CODES.has(error.feishuCode)) {
+        invalidateTenantAccessToken(credentials)
+        continue
+      }
+      throw error
+    }
+  }
   throw new FeishuApiError(path, -1, 401, 'token_refresh_exhausted', 'not_logged_in')
 }

@@ -102,7 +102,7 @@ function makeTarget(channelId: ChatChannelId, type: 'bot' | 'group', id: string,
 }
 
 function identityKey(identity: ChatEnvironmentIdentity): string {
-  return [identity.role, identity.projectId ?? '', identity.ticketId ?? '', identity.supervisorId ?? ''].join(':')
+  return [identity.role, identity.mainAgentId ?? '', identity.projectId ?? '', identity.ticketId ?? '', identity.supervisorId ?? ''].join(':')
 }
 
 async function readChatConfig(id: ChatChannelId) {
@@ -429,7 +429,7 @@ function bumpRevision(): number {
 }
 
 async function visibilityScope(identity: ChatEnvironmentIdentity): Promise<{ projects?: Set<string>, threads?: Set<string> }> {
-  if (identity.role === 'orchestrator')
+  if (identity.role === 'orchestrator' || identity.role === 'reception')
     return {}
   if (identity.role === 'manager')
     return identity.projectId ? { projects: new Set([identity.projectId]) } : { projects: new Set() }
@@ -447,7 +447,7 @@ async function visibilityScope(identity: ChatEnvironmentIdentity): Promise<{ pro
 }
 
 function visibleGroup(group: FullGroup, identity: ChatEnvironmentIdentity, scope: { projects?: Set<string>, threads?: Set<string> }): boolean {
-  if (identity.role === 'orchestrator')
+  if (identity.role === 'orchestrator' || identity.role === 'reception')
     return true
   if (scope.threads)
     return [...group.threadIds].some(threadId => scope.threads!.has(threadId))
@@ -513,7 +513,7 @@ async function visibleEnvironment(full: FullEnvironment, identity: ChatEnvironme
       }
       const bots: ChatEnvironmentBot[] = []
       for (const bot of channel.dsBot.bots.values()) {
-        const visible = identity.role === 'orchestrator' || bot.self || [...bot.memberGroupKeys].some(key => visibleKeys.has(key))
+        const visible = identity.role === 'orchestrator' || identity.role === 'reception' || bot.self || [...bot.memberGroupKeys].some(key => visibleKeys.has(key))
         if (!visible)
           continue
         const copy: ChatEnvironmentBot = {
@@ -532,7 +532,7 @@ async function visibleEnvironment(full: FullEnvironment, identity: ChatEnvironme
         targets.push(copy)
       }
       const adminNames = [...new Set(groups.flatMap(group => group.adminName ? [group.adminName] : []))]
-      const admin = identity.role === 'orchestrator' ? channel.dsBot.admin : (adminNames.length ? adminNames.join('、') : null)
+      const admin = identity.role === 'orchestrator' || identity.role === 'reception' ? channel.dsBot.admin : (adminNames.length ? adminNames.join('、') : null)
       channels.push({
         id: channel.id,
         name: channel.name,

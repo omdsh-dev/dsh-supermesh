@@ -7,6 +7,8 @@ import { formatActorDisplay, middleEllipsis, sanitizeChatText, sanitizeChatTitle
 
 const BUFFER_KEY_PREFIX = 'passive_buffer:'
 const DEFAULT_MAX_BUFFER_SIZE = 200
+const DEFAULT_KEYWORD_COALESCE_SECONDS = 3
+const KEYWORD_MAX_WAIT_MS = 8_000
 
 export interface BufferedChatMessage {
   messageId: string
@@ -27,22 +29,27 @@ export interface PassiveGroupBufferState {
   lastAtMs: number
   anchorMessageId: string
   anchorRootId?: string
+  keywordMatchedAtMs?: number
+  matchedKeywords?: string[]
   messages: BufferedChatMessage[]
 }
 
 export interface BufferReadinessPolicy {
   passiveIntervalSeconds: number
   passiveMessageCount: number
-  observer?: Partial<Pick<ChatObserverConfig, 'quietSeconds' | 'forceMessageCount' | 'forceWaitSeconds'>>
+  observer?: Partial<Pick<ChatObserverConfig, 'quietSeconds' | 'forceMessageCount' | 'forceWaitSeconds' | 'keywordCoalesceSeconds'>>
   quietSeconds?: number
   forceMessageCount?: number
   forceWaitSeconds?: number
+  keywordCoalesceSeconds?: number
 }
 
 export type BufferReadinessReason
   = | 'empty'
     | 'below_threshold'
     | 'quiet_debounce'
+    | 'keyword_coalesce'
+    | 'keyword'
     | 'count'
     | 'interval'
     | 'force_count'
@@ -95,6 +102,8 @@ export function appendBufferedMessage(
     lastAtMs: Math.max(state.lastAtMs, msgMs),
     anchorMessageId: message.messageId,
     anchorRootId: message.rootId ?? state.anchorRootId,
+    ...(state.keywordMatchedAtMs !== undefined ? { keywordMatchedAtMs: state.keywordMatchedAtMs } : {}),
+    ...(state.matchedKeywords?.length ? { matchedKeywords: [...state.matchedKeywords] } : {}),
     messages: trimmed,
   }
 }
@@ -124,6 +133,15 @@ export function evaluateBufferReadiness(
   const quietSeconds = policy.observer?.quietSeconds ?? policy.quietSeconds ?? 0
   const forceMessageCount = policy.observer?.forceMessageCount ?? policy.forceMessageCount ?? 0
   const forceWaitSeconds = policy.observer?.forceWaitSeconds ?? policy.forceWaitSeconds ?? 0
+  const keywordCoalesceSeconds = policy.observer?.keywordCoalesceSeconds ?? policy.keywordCoalesceSeconds ?? DEFAULT_KEYWORD_COALESCE_SECONDS
+
+  if (state.keywordMatchedAtMs !== undefined) {
+    const coalesceMs = Math.max(0, keywordCoalesceSeconds) * 1000
+    const maxWaitMs = Math.max(coalesceMs, KEYWORD_MAX_WAIT_MS)
+    if (coalesceMs === 0 || nowMs - state.lastAtMs >= coalesceMs || nowMs - state.keywordMatchedAtMs >= maxWaitMs)
+      return { ready: true, forced: true, reason: 'keyword' }
+    return { ready: false, forced: false, reason: 'keyword_coalesce' }
+  }
 
   if (forceMessageCount > 0 && count >= forceMessageCount)
     return { ready: true, forced: true, reason: 'force_count' }
@@ -237,6 +255,10 @@ function parseStoredBuffer(raw: string, fallbackChatId: string): PassiveGroupBuf
       lastAtMs: typeof obj.lastAtMs === 'number' ? obj.lastAtMs : obj.firstAtMs,
       anchorMessageId: obj.anchorMessageId,
       ...(typeof obj.anchorRootId === 'string' && obj.anchorRootId ? { anchorRootId: obj.anchorRootId } : {}),
+      ...(typeof obj.keywordMatchedAtMs === 'number' && Number.isFinite(obj.keywordMatchedAtMs) ? { keywordMatchedAtMs: obj.keywordMatchedAtMs } : {}),
+      ...(Array.isArray(obj.matchedKeywords) && obj.matchedKeywords.length > 0
+        ? { matchedKeywords: obj.matchedKeywords.filter((item): item is string => typeof item === 'string' && item.trim().length > 0) }
+        : {}),
       messages: obj.messages as BufferedChatMessage[],
     }
   }

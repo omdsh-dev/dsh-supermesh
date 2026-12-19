@@ -1,5 +1,11 @@
 export { isQqGoneError, qqDriver } from './driver'
 export {
+  createQqBotGroupInfoFetcher,
+  type QqGroupInfoFetcher,
+  QqGroupNameCache,
+  resolveQqGroupNameCached,
+} from './groups'
+export {
   buildQqApprovalKeyboard,
   formatQqApprovalFallbackText,
   formatQqApprovalMarkdown,

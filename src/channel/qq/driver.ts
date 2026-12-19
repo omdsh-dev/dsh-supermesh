@@ -23,6 +23,7 @@ import {
   quoteRef,
 } from '@tencent-connect/qqbot-nodejs'
 import { ChannelError, sanitizePlatformText } from '@/channel/_shared/error'
+import { resolveQqGroupNameCached } from './groups'
 import {
   buildQqApprovalKeyboard,
   formatQqApprovalFallbackText,
@@ -75,6 +76,7 @@ interface ActiveBotRuntime {
 }
 
 let activeRuntime: ActiveBotRuntime | null = null
+const restBotsByKey = new Map<string, QQBot>()
 
 function resolveBaseUrls(credentials: ChatCredentials): { baseUrl?: string, tokenBaseUrl: string } {
   const customDomain = credentials.domain?.trim().replace(/\/+$/, '')
@@ -115,7 +117,18 @@ function getBotForSend(credentials: ChatCredentials): QQBot {
   ) {
     return activeRuntime.bot
   }
-  return createBotInstance(credentials)
+  const key = `${domain}\0${appId}\0${appSecret}`
+  let cached = restBotsByKey.get(key)
+  if (!cached) {
+    if (restBotsByKey.size >= 16) {
+      const oldest = restBotsByKey.keys().next().value
+      if (oldest !== undefined)
+        restBotsByKey.delete(oldest)
+    }
+    cached = createBotInstance(credentials)
+    restBotsByKey.set(key, cached)
+  }
+  return cached
 }
 
 export function isQqGoneError(error: unknown): boolean {
@@ -395,6 +408,11 @@ export const qqDriver: ChatDriver = {
       })
       if (!normalized)
         return
+      if (normalized.scope === 'group' && !normalized.chatTitle) {
+        const resolvedName = await resolveQqGroupNameCached(bot, credentials, normalized.chatId).catch(() => undefined)
+        if (resolvedName)
+          normalized.chatTitle = resolvedName
+      }
       await hooks.onMessage(normalized)
     })
 
@@ -550,6 +568,15 @@ export const qqDriver: ChatDriver = {
     const appId = credentials.appId.trim()
     const bot = getBotForSend(credentials)
     return sendWithBot(bot, appId, request, signal)
+  },
+
+  async fetchGroupInfo(chatId: string, credentials: ChatCredentials) {
+    const trimmed = chatId.trim()
+    if (!trimmed)
+      return null
+    const bot = getBotForSend(credentials)
+    const name = await resolveQqGroupNameCached(bot, credentials, trimmed)
+    return name ? { chatId: trimmed, name } : null
   },
 
   isGoneError: isQqGoneError,

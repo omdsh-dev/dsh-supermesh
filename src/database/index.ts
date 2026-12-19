@@ -13,6 +13,7 @@ import { ChannelAccount } from '@/database/models/channel-account'
 import { CiWatch } from '@/database/models/ci-watch'
 import { DeliveryAck } from '@/database/models/delivery-ack'
 import { Inbox } from '@/database/models/inbox'
+import { MainAgent } from '@/database/models/main-agent'
 import { Project } from '@/database/models/project'
 import { Reference } from '@/database/models/reference'
 import { SourceAdmin } from '@/database/models/source-admin'
@@ -56,6 +57,7 @@ export const db = Object.assign(connection, {
   ciWatch: new CiWatch(connection),
   deliveryAck: new DeliveryAck(connection),
   inbox: new Inbox(connection),
+  mainAgent: new MainAgent(connection),
   project: new Project(connection),
   reference: new Reference(connection),
   sourceState: new SourceState(connection),

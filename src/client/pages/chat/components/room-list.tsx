@@ -6,9 +6,10 @@ import { Button, Input, SegmentedTabs, StateDot, Tag } from '@deepseek-ai/dsh-cl
 import { useId } from 'react'
 import { Empty } from '@/client/components/empty'
 import { UsersRoundIcon } from '@/client/components/icons'
-import { CHANNELS } from '@/client/config/channels'
+import { channelMeta } from '@/client/config/channels'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { formatChatRoomPreview, formatChatRoomTitle, formatShortTime, phaseMeta } from '@/client/pages/chat/model'
+import { middleEllipsis } from '@/utils/display'
 
 export function RoomList({
   rooms,
@@ -114,7 +115,7 @@ export function RoomList({
                   <ul className="m-0 flex list-none flex-col p-0" role="listbox" aria-label={t('chatTitle')}>
                     {rooms.map((room) => {
                       const active = selected?.channelId === room.channelId && selected?.chatId === room.chatId
-                      const Icon = CHANNELS[room.channelId].icon
+                      const Icon = channelMeta(room.channelId).icon
                       const roomTitle = formatChatRoomTitle(room, t)
                       const preview = formatChatRoomPreview(room)
                       const phase = phaseMeta(room.live.phase, room.live.bufferedCount, t)
@@ -134,7 +135,10 @@ export function RoomList({
                             <div className="flex items-center justify-between gap-2">
                               <span className="inline-flex min-w-0 items-center gap-1.5">
                                 <Icon width={14} height={14} className="shrink-0" />
-                                <span title={roomTitle.title} className="truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">
+                                <span
+                                  title={roomTitle.title && roomTitle.title !== room.chatId ? `${roomTitle.title} (${room.chatId})` : (roomTitle.title ?? room.chatId)}
+                                  className="truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)"
+                                >
                                   {roomTitle.text}
                                 </span>
                               </span>
@@ -160,11 +164,17 @@ export function RoomList({
                               </span>
                             </div>
 
-                            {preview && (
-                              <p title={preview} className="m-0 truncate text-xs leading-4 text-(--dsw-alias-label-secondary)">
-                                {preview}
-                              </p>
-                            )}
+                            {preview
+                              ? (
+                                  <p title={preview} className="m-0 truncate text-xs leading-4 text-(--dsw-alias-label-secondary)">
+                                    {preview}
+                                  </p>
+                                )
+                              : (
+                                  <p title={room.chatId} className="m-0 truncate font-mono text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">
+                                    {middleEllipsis(room.chatId, { head: 8, tail: 7 })}
+                                  </p>
+                                )}
                           </button>
                         </li>
                       )

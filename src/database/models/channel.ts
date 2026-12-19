@@ -7,12 +7,14 @@ export class Channel extends Model<DB, 'channel'> {
     super(db, 'channel', 'id')
   }
 
-  async saveConfiguration(id: string, name: string, host: string | null, enabled: boolean, metadata: { commitName: string, commitEmail: string, providerId?: string, meshBot?: true }, account?: { name: string, avatar: string | null, providerId?: string }, hostChanged = false): Promise<void> {
+  async saveConfiguration(id: string, name: string, host: string | null, enabled: boolean, metadata: { commitName: string, commitEmail: string, providerId?: string, meshBot?: true }, account?: { name: string, avatar: string | null, providerId?: string }, hostChanged = false, extra?: { kind?: string | null, mainAgentId?: string | null }): Promise<void> {
     const now = new Date().toISOString()
     await this.db.transaction().execute(async (trx) => {
       const previous = await trx.selectFrom('channel').selectAll().where('id', '=', id).executeTakeFirst()
       const activation = await trx.selectFrom('source_state').select('name').where('channelId', '=', id).where('name', '=', 'activation').executeTakeFirst()
-      await trx.insertInto('channel').values({ id, name, host, enabled: enabled ? 1 : 0, createdAt: now }).onConflict(oc => oc.column('id').doUpdateSet({ name, host, enabled: enabled ? 1 : 0 })).execute()
+      const resolvedKind = extra?.kind ?? previous?.kind ?? (id.includes(':') ? id.slice(0, id.indexOf(':')) : id)
+      const resolvedMainAgentId = extra && 'mainAgentId' in extra ? (extra.mainAgentId ?? null) : (previous?.mainAgentId ?? null)
+      await trx.insertInto('channel').values({ id, kind: resolvedKind, name, host, enabled: enabled ? 1 : 0, mainAgentId: resolvedMainAgentId, createdAt: now }).onConflict(oc => oc.column('id').doUpdateSet({ kind: resolvedKind, name, host, enabled: enabled ? 1 : 0, ...(extra && 'mainAgentId' in extra ? { mainAgentId: resolvedMainAgentId } : {}) })).execute()
       if (enabled && (!previous?.enabled || hostChanged || !activation)) {
         const observedAt = previous?.enabled && !hostChanged ? previous.createdAt : now
         await trx.insertInto('source_state').values({ channelId: id, name: 'activation', value: JSON.stringify(observedAt), updatedAt: now }).onConflict(oc => oc.columns(['channelId', 'name']).doUpdateSet({ value: JSON.stringify(observedAt), updatedAt: now })).execute()
@@ -68,5 +70,40 @@ export class Channel extends Model<DB, 'channel'> {
 
   async listAll(): Promise<Selectable<DB['channel']>[]> {
     return this.db.selectFrom('channel').selectAll().orderBy('id').execute()
+  }
+
+  async listByMainAgent(mainAgentId: string): Promise<Selectable<DB['channel']>[]> {
+    return this.db
+      .selectFrom('channel')
+      .selectAll()
+      .where('mainAgentId', '=', mainAgentId)
+      .orderBy('id')
+      .execute()
+  }
+
+  async createInstance(value: { id: string, kind: string, name: string, mainAgentId: string, host?: string | null, enabled?: boolean }): Promise<Selectable<DB['channel']>> {
+    const now = new Date().toISOString()
+    await this.db
+      .insertInto('channel')
+      .values({
+        id: value.id,
+        kind: value.kind,
+        name: value.name,
+        host: value.host ?? null,
+        enabled: value.enabled ? 1 : 0,
+        mainAgentId: value.mainAgentId,
+        createdAt: now,
+      })
+      .execute()
+    return (await this.findById(value.id))!
+  }
+
+  async removeInstance(id: string): Promise<boolean> {
+    const result = await this.db.deleteFrom('channel').where('id', '=', id).executeTakeFirst()
+    return Number(result.numDeletedRows ?? 0) > 0
+  }
+
+  async setMainAgent(id: string, mainAgentId: string | null): Promise<void> {
+    await this.db.updateTable('channel').set({ mainAgentId }).where('id', '=', id).execute()
   }
 }

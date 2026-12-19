@@ -59,7 +59,7 @@ function failure(error: unknown, refs?: number[]) {
 }
 
 export const ticketIssues = defineService({
-  async create(input: { projectId: string, title: string, threadIds: string[], description?: string, issueRefs?: number[], inferred?: InferredMode, authorization?: PreparedAuthorization }): Promise<ReturnType<typeof changes> | (ReturnType<typeof changes> & Selectable<DB['ticket']> & { ticketId: string })> {
+  async create(input: { projectId: string, title: string, threadIds: string[], description?: string, issueRefs?: number[], inferred?: InferredMode, authorization?: PreparedAuthorization, mainAgentId?: string | null }): Promise<ReturnType<typeof changes> | (ReturnType<typeof changes> & Selectable<DB['ticket']> & { ticketId: string })> {
     const { projectId, title, threadIds, description, issueRefs: refs = [] } = input
     if (!threadIds.length)
       throw new Error('至少需要一条来源话题')
@@ -82,7 +82,7 @@ export const ticketIssues = defineService({
         await validate(models, projectId, batch)
         await registerMissingThreads(threadIds, input.inferred ?? 'off', models.thread)
         const ids = [...threadIds, ...batch.issues.map(issue => issue.thread.id)]
-        const ticket = await models.ticket.createWithThreads(projectId, title, ids, description)
+        const ticket = await models.ticket.createWithThreads(projectId, title, ids, description, input.mainAgentId ?? sourceThread?.mainAgentId ?? null)
         await models.authorization.append({
           id: randomUUID(),
           ticketId: ticket.id,

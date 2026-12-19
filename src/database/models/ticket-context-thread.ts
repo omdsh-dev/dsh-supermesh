@@ -58,6 +58,7 @@ export class TicketContextThread {
       thread: {
         id: row.threadId,
         channelId: row.channelId,
+        mainAgentId: row.mainAgentId,
         projectId: row.projectId,
         refId: row.refId,
         kind: row.kind,
@@ -86,6 +87,7 @@ export class TicketContextThread {
       thread: {
         id: row.threadId,
         channelId: row.channelId,
+        mainAgentId: row.mainAgentId,
         projectId: row.projectId,
         refId: row.refId,
         kind: row.kind,
@@ -108,6 +110,7 @@ export class TicketContextThread {
         'ticket_context_thread.threadId as threadId',
         'ticket_context_thread.createdAt as linkCreatedAt',
         'thread.channelId as channelId',
+        'thread.mainAgentId as mainAgentId',
         'thread.projectId as projectId',
         'thread.refId as refId',
         'thread.kind as kind',

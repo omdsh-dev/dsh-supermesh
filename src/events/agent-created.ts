@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { Agent, SessionStartSource } from '@deepseek-ai/dsh-agent'
 import type { MessageSource } from '@deepseek-ai/dsh-llm'
 import type { AgentPreset } from '@/ai/preset'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -7,9 +7,9 @@ import { agents } from '@/ai'
 import { worker } from '@/ai/worker'
 import { chatEnvironment } from '@/service/chat-environment'
 import { inbox } from '@/service/inbox'
+import { memory } from '@/service/memory'
 import { roleModel } from '@/service/role-model'
 import { session } from '@/service/session'
-import { setting } from '@/service/setting'
 import { skill } from '@/service/skill'
 import { worker as workerService } from '@/service/worker'
 
@@ -47,7 +47,21 @@ export async function attachAgentSkills(ctx: Context, agent: Agent, role: NonNul
   }, 'supermesh:agent-skills')
 }
 
-export async function handleAgentCreated(ctx: Context, agent: Agent): Promise<undefined> {
+export async function injectMainAgentMemory(agent: Agent, mainAgentId?: string): Promise<void> {
+  const text = await memory.buildInjectionText(mainAgentId)
+  if (!text)
+    return
+  agent.inject(createUserMessage({
+    content: [{ type: 'text', text }],
+    source: {
+      kind: 'supermesh-memory',
+      form: 'context',
+      summary: boundContextSummary('已注入主代理持久记忆（MEMORY.md）'),
+    },
+  }))
+}
+
+export async function handleAgentCreated(ctx: Context, agent: Agent, source?: SessionStartSource): Promise<undefined> {
   const role = await session.attach(agent)
   if (role === 'worker') {
     ctx.effect(() => agent.ctx.effect(() => {
@@ -92,7 +106,7 @@ export async function handleAgentCreated(ctx: Context, agent: Agent): Promise<un
   const identity = await session.resolve(agent.id)
   if (identity)
     await chatEnvironment.attach(agent, identity)
-  const configured = (await setting.load()).models[role]
+  const configured = await roleModel.resolveEffective(role, { mainAgentId: identity?.mainAgentId })
   if (configured) {
     await roleModel.initialize(agent, configured).catch((error: unknown) => {
       ctx.logger.warn('supermesh: role model init failed for %s: %s', role, error instanceof Error ? error.message : String(error))
@@ -100,6 +114,11 @@ export async function handleAgentCreated(ctx: Context, agent: Agent): Promise<un
   }
   if (role === 'worker')
     return
+  if ((role === 'orchestrator' || role === 'reception') && (!source || source === 'startup' || source === 'clear' || source === 'compact')) {
+    await injectMainAgentMemory(agent, identity?.mainAgentId).catch((error: unknown) => {
+      ctx.logger.warn('supermesh: memory injection failed for %s: %s', role, error instanceof Error ? error.message : String(error))
+    })
+  }
   ctx.effect(() => agent.ctx.on('agent/status', ({ status }) => {
     if (status === 'idle')
       void inbox.notify(agent).catch(error => ctx.logger.error(error))

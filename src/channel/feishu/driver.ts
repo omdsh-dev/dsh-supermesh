@@ -13,10 +13,13 @@ import type {
   ChatOutboundRequest,
   ChatOutboundResult,
 } from '@/channel/chat/types'
+import type { FeishuApiMessage } from '@/channel/feishu/api'
 import type { FeishuCardCallbackResponse } from '@/channel/feishu/card'
 import type { ChatApprovalSummary, ChatCapability } from '@/types/chat'
 import { ChannelError } from '@/channel/_shared/error'
 import {
+  addFeishuReaction,
+  deleteFeishuReaction,
   downloadFeishuAttachment,
   FeishuApiError,
   fetchBotInfo,
@@ -28,12 +31,18 @@ import {
   replyFeishuMessage,
   resolveFeishuBaseUrl,
   sendFeishuMessage,
+  updateFeishuMessage,
 } from '@/channel/feishu/api'
 import {
   buildFeishuApprovalCard,
   buildFeishuApprovalDecisionCard,
+  buildFeishuAskAnsweredCard,
+  buildFeishuAskCard,
+  buildFeishuRichReplyCard,
   parseFeishuCardAction,
+  shouldUseFeishuRichCard,
 } from '@/channel/feishu/card'
+import { getFeishuNameCache, listFeishuChatsCached, resolveFeishuChatName, resolveFeishuMemberNameCached } from '@/channel/feishu/names'
 import {
   normalizeFeishuHistoryItem,
   normalizeFeishuMessage,
@@ -53,28 +62,68 @@ const FEISHU_CAPABILITIES: readonly ChatCapability[] = [
   'thread',
   'history',
   'interactive_card',
+  'card_update',
+  'reaction',
   'image_attachment',
   'file_attachment',
 ]
 
+const MERGE_FORWARD_MAX_ITEMS = 30
+const MERGE_FORWARD_MAX_CHARS = 4000
+
+export function expandFeishuMergeForward(
+  parentMessageId: string,
+  items: readonly FeishuApiMessage[],
+  resolveName?: (userId: string) => string | undefined,
+): string {
+  const parent = items.find(item => item.message_id === parentMessageId) ?? items[0]
+  if (!parent)
+    return '[合并转发]'
+  const children = items
+    .filter(item => item.message_id !== parentMessageId && !item.deleted)
+    .slice(0, MERGE_FORWARD_MAX_ITEMS)
+  if (children.length === 0)
+    return '[合并转发]'
+  const lines: string[] = []
+  let totalChars = 0
+  for (const child of children) {
+    const normalized = normalizeFeishuHistoryItem(child)
+    if (!normalized?.text)
+      continue
+    const displayName = resolveName?.(normalized.senderId) || normalized.senderName || normalized.senderId
+    const line = `${displayName}: ${normalized.text}`
+    if (totalChars + line.length > MERGE_FORWARD_MAX_CHARS) {
+      lines.push('…（合并转发内容过长已截断）')
+      break
+    }
+    lines.push(line)
+    totalChars += line.length + 1
+  }
+  return lines.length > 0 ? `[合并转发]\n${lines.join('\n')}` : '[合并转发]'
+}
+
 const ownMessageIds = new Set<string>()
 
-export function rememberFeishuOwnMessage(messageId: string): void {
+function rememberInSet(target: Set<string>, messageId: string): void {
   const trimmed = messageId.trim()
   if (!trimmed)
     return
-  if (ownMessageIds.has(trimmed)) {
-    ownMessageIds.delete(trimmed)
-    ownMessageIds.add(trimmed)
+  if (target.has(trimmed)) {
+    target.delete(trimmed)
+    target.add(trimmed)
     return
   }
-  while (ownMessageIds.size >= OWN_MESSAGE_FIFO_LIMIT) {
-    const oldest = ownMessageIds.values().next().value
+  while (target.size >= OWN_MESSAGE_FIFO_LIMIT) {
+    const oldest = target.values().next().value
     if (oldest === undefined)
       break
-    ownMessageIds.delete(oldest)
+    target.delete(oldest)
   }
-  ownMessageIds.add(trimmed)
+  target.add(trimmed)
+}
+
+export function rememberFeishuOwnMessage(messageId: string): void {
+  rememberInSet(ownMessageIds, messageId)
 }
 
 export function getFeishuOwnMessageIds(): ReadonlySet<string> {
@@ -125,7 +174,20 @@ export function buildFeishuCardCallbackResponse(
     }
   }
 
+  if (result.status === 'answered') {
+    const selected = result.answerText || action.answerText || '已确认'
+    return {
+      toast: { type: 'success', content: '已记录你的选择' },
+      card: { type: 'raw', data: buildFeishuAskAnsweredCard(result.question || '', selected, actor) },
+    }
+  }
+
   if (result.status === 'already_decided') {
+    if (action.decision === 'answer') {
+      return {
+        toast: { type: 'info', content: '该问题已作答' },
+      }
+    }
     const statusText = result.summary?.status === 'approved'
       ? '该建单请求已允许'
       : (result.summary?.status === 'rejected' ? '该建单请求已忽略' : '该建单请求已处理')
@@ -162,8 +224,27 @@ async function sendOutboundRequest(
     msgType = 'interactive'
     content = buildFeishuApprovalCard(request.approval, request.rawMessage || request.approval.question)
   }
+  else if (request.kind === 'ask') {
+    const askCard = buildFeishuAskCard(request.inboxId, request.rawMessage || request.text)
+    if (askCard) {
+      msgType = 'interactive'
+      content = askCard
+    }
+    else {
+      const formatted = formatFeishuTextOrPost(request.text, request.mentionUserIds)
+      msgType = formatted.msgType
+      content = formatted.content
+    }
+  }
+  else if (
+    request.cardMode === 'card'
+    || (request.cardMode !== 'text' && shouldUseFeishuRichCard(request.text))
+  ) {
+    msgType = 'interactive'
+    content = buildFeishuRichReplyCard(request.text, { mentionUserIds: request.mentionUserIds })
+  }
   else {
-    const formatted = formatFeishuTextOrPost(request.text)
+    const formatted = formatFeishuTextOrPost(request.text, request.mentionUserIds)
     msgType = formatted.msgType
     content = formatted.content
   }
@@ -380,6 +461,8 @@ export const feishuDriver: ChatDriver = {
     signal?.throwIfAborted()
 
     let stopped = false
+    const localOwnMessageIds = new Set<string>()
+    const nameCache = getFeishuNameCache(credentials)
     let currentStatus: ChatDriverStatus = {
       status: 'connecting',
       botId: botProfile.botId,
@@ -403,13 +486,34 @@ export const feishuDriver: ChatDriver = {
         const normalized = normalizeFeishuMessage(data, {
           botOpenId: botProfile.botId,
           botAppId: appId,
-          ownMessageIds,
+          ownMessageIds: localOwnMessageIds,
         })
         if (!normalized)
           return
         if (normalized.isSelf && normalized.messageId) {
+          rememberInSet(localOwnMessageIds, normalized.messageId)
           rememberFeishuOwnMessage(normalized.messageId)
           return
+        }
+        if (normalized.senderName === normalized.senderId && normalized.senderId.startsWith('ou_')) {
+          const resolvedName = await nameCache
+            .resolveMemberName(credentials, normalized.chatId, normalized.senderId, signal)
+            .catch(() => undefined)
+          if (resolvedName)
+            normalized.senderName = resolvedName
+        }
+        else if (normalized.senderName && normalized.senderId.startsWith('ou_')) {
+          nameCache.set(normalized.senderId, normalized.senderName)
+        }
+        if (normalized.scope === 'group' && !normalized.chatTitle) {
+          const resolvedChatTitle = await resolveFeishuChatName(credentials, normalized.chatId, signal).catch(() => undefined)
+          if (resolvedChatTitle)
+            normalized.chatTitle = resolvedChatTitle
+        }
+        if (normalized.text === '[合并转发]' && normalized.messageId) {
+          const items = await fetchFeishuMessageItems(credentials, normalized.messageId, signal).catch(() => [])
+          if (items.length > 1)
+            normalized.text = expandFeishuMergeForward(normalized.messageId, items, id => nameCache.get(id))
         }
         await hooks.onMessage(normalized)
       },
@@ -552,7 +656,33 @@ export const feishuDriver: ChatDriver = {
         return { ...currentStatus }
       },
       async send(request: ChatOutboundRequest, sendSignal?: AbortSignal): Promise<ChatOutboundResult> {
-        return sendOutboundRequest(request, credentials, sendSignal)
+        const result = await sendOutboundRequest(request, credentials, sendSignal)
+        if (result.remoteId)
+          rememberInSet(localOwnMessageIds, result.remoteId)
+        return result
+      },
+      async addReaction(messageId: string, emojiType: string, reactSignal?: AbortSignal): Promise<string | null> {
+        try {
+          return await addFeishuReaction(credentials, messageId, emojiType, reactSignal)
+        }
+        catch (error) {
+          if (error instanceof FeishuApiError && (error.code === 'forbidden' || error.httpStatus === 403))
+            return null
+          throw error
+        }
+      },
+      async removeReaction(messageId: string, reactionId: string, reactSignal?: AbortSignal): Promise<void> {
+        try {
+          await deleteFeishuReaction(credentials, messageId, reactionId, reactSignal)
+        }
+        catch (error) {
+          if (error instanceof FeishuApiError && (error.code === 'forbidden' || error.httpStatus === 403))
+            return
+          throw error
+        }
+      },
+      async updateMessage(messageId: string, card: unknown, updateSignal?: AbortSignal): Promise<void> {
+        await updateFeishuMessage(credentials, messageId, card, updateSignal)
       },
       async stop(): Promise<void> {
         if (stopped)
@@ -578,6 +708,51 @@ export const feishuDriver: ChatDriver = {
     return sendOutboundRequest(request, credentials, signal)
   },
 
+  async addReaction(
+    messageId: string,
+    emojiType: string,
+    credentials: ChatCredentials,
+    signal?: AbortSignal,
+  ): Promise<string | null> {
+    try {
+      return await addFeishuReaction(credentials, messageId, emojiType, signal)
+    }
+    catch (error) {
+      if (error instanceof FeishuApiError && (error.code === 'forbidden' || error.httpStatus === 403))
+        return null
+      throw error
+    }
+  },
+
+  async removeReaction(
+    messageId: string,
+    reactionId: string,
+    credentials: ChatCredentials,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    try {
+      await deleteFeishuReaction(credentials, messageId, reactionId, signal)
+    }
+    catch (error) {
+      if (error instanceof FeishuApiError && (error.code === 'forbidden' || error.httpStatus === 403))
+        return
+      throw error
+    }
+  },
+
+  async updateMessage(
+    messageId: string,
+    card: unknown,
+    credentials: ChatCredentials,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    await updateFeishuMessage(credentials, messageId, card, signal)
+  },
+
+  buildApprovalDecisionCard(summary: ChatApprovalSummary, statusText: string): unknown {
+    return buildFeishuApprovalDecisionCard(summary, statusText)
+  },
+
   async downloadAttachment(
     attachment: ChatAttachment,
     credentials: ChatCredentials,
@@ -594,7 +769,8 @@ export const feishuDriver: ChatDriver = {
         'remote_rejected',
       )
     }
-    return downloadFeishuAttachment(credentials, messageId, fileKey, signal, attachment.kind === 'image' ? 'image' : 'file')
+    const resourceType = attachment.kind === 'image' ? 'image' : 'file'
+    return downloadFeishuAttachment(credentials, messageId, fileKey, signal, resourceType)
   },
 
   async fetchHistory(
@@ -603,6 +779,32 @@ export const feishuDriver: ChatDriver = {
     signal?: AbortSignal,
   ): Promise<ChatHistoryItem[]> {
     return fetchFeishuHistory(query, credentials, signal)
+  },
+
+  async fetchGroupInfo(
+    chatId: string,
+    credentials: ChatCredentials,
+    signal?: AbortSignal,
+  ) {
+    const name = await resolveFeishuChatName(credentials, chatId, signal)
+    return name ? { chatId: chatId.trim(), name } : null
+  },
+
+  async listGroups(
+    credentials: ChatCredentials,
+    signal?: AbortSignal,
+  ) {
+    return listFeishuChatsCached(credentials, signal)
+  },
+
+  async fetchUserName(
+    userId: string,
+    credentials: ChatCredentials,
+    options?: { chatId?: string },
+    signal?: AbortSignal,
+  ) {
+    const resolved = await resolveFeishuMemberNameCached(credentials, userId, options?.chatId ?? '', signal)
+    return resolved ?? null
   },
 
   isGoneError: isFeishuGoneError,

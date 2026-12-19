@@ -15,7 +15,7 @@ import { ChannelError } from '@/channel/_shared/error'
 import { now } from '@/channel/_shared/primitives'
 import { formatAttachmentLines } from '@/channel/chat/media'
 import { db } from '@/database'
-import { sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
+import { isSyntheticChatTitle, sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
 
 export const MAX_CHAT_ARCHIVE_MESSAGES = 400
 export const MAX_WATERMARK_TAIL = 2
@@ -286,10 +286,13 @@ export async function recordChatRoomMeta(channelId: ChatChannelId, meta: ChatRoo
     const preview = meta.lastMessagePreview ? sanitizeChatText(meta.lastMessagePreview).replace(/\s+/g, ' ').trim().slice(0, MAX_PREVIEW_LENGTH) : undefined
     const incomingTitle = meta.title ? sanitizeChatTitle(meta.title) : ''
     const existingTitle = existing?.title ? sanitizeChatTitle(existing.title) : ''
+    const mergedTitle = incomingTitle && (!isSyntheticChatTitle(incomingTitle) || isSyntheticChatTitle(existingTitle))
+      ? incomingTitle
+      : (existingTitle || incomingTitle)
     const merged: ChatRoomMeta = {
       chatId,
       scope: meta.scope ?? existing?.scope ?? 'group',
-      ...(incomingTitle || existingTitle ? { title: incomingTitle || existingTitle } : {}),
+      ...(mergedTitle ? { title: mergedTitle } : {}),
       ...(keepIncomingMessage
         ? {
             lastMessageAt: incomingAt,
@@ -444,7 +447,7 @@ function parseCriteriaChangeArray(raw: string): ChatObserverCriteriaChangeRecord
         channelId: obj.channelId as ChatChannelId,
         ...(typeof obj.chatId === 'string' && obj.chatId ? { chatId: obj.chatId } : {}),
         scope: obj.scope === 'group' ? 'group' : 'channel',
-        actor: obj.actor === 'orchestrator' || obj.actor === 'main' ? 'orchestrator' : 'human',
+        actor: obj.actor === 'reception' ? 'reception' : (obj.actor === 'orchestrator' || obj.actor === 'main' ? 'orchestrator' : 'human'),
         reason: typeof obj.reason === 'string' ? obj.reason : '',
         at: obj.at,
         before: parsePartialCriteria(obj.before),

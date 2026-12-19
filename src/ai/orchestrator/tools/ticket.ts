@@ -15,7 +15,7 @@ import {
   resolveEffectiveTicketPolicy,
 } from '@/channel/chat'
 import { db } from '@/database'
-import { isChannelAdministrator, latestTriggerStrength } from '@/service/admission'
+import { isChannelAdministrator, latestTriggerStrength, resolveChatTriggerAuthority } from '@/service/admission'
 import { authorization } from '@/service/authorization'
 import { chat } from '@/service/chat'
 import { references } from '@/service/references'
@@ -94,7 +94,19 @@ export const create_ticket = defineTool({
       if (thread?.kind === 'chat' && isChatChannelId(thread.channelId)) {
         if (Boolean(trigger?.mentioned) && admission.strength !== 'self') {
           if (admission.strength !== 'explicit') {
-            throw new Error(`触发 ${source} 的发送者不是管理员，没有建单与派活权限：只能正常聊天或礼貌婉拒，不得建票，也不要发起建单审批卡片。如需干活，请提示由管理员亲自 @ 发起。`)
+            approvalGrant = await findTicketApprovalGrant(thread.channelId, {
+              projectId,
+              triggerId: admission.triggerId,
+              threadId: thread.id,
+              threadIds,
+            })
+            if (!approvalGrant) {
+              const authority = trigger ? await resolveChatTriggerAuthority(trigger, thread) : null
+              if (authority?.canPropose) {
+                throw new Error(`触发 ${source} 的发送者为普通成员，需管理员批准后才能建单派活。请先调用 ask_user（带上 triggerId: "${source}" 与 approval: { title, projectId, summary }）发起审批确认，待管理员批准后再调用 create_ticket。`)
+              }
+              throw new Error(`触发 ${source} 的发送者不是管理员且当前权限档位不允许发起建单提案：只能正常聊天或礼貌婉拒，不得建票，也不要发起建单审批卡片。如需干活，请提示由管理员亲自 @ 发起。`)
+            }
           }
         }
         else if (admission.strength !== 'self') {
@@ -153,7 +165,7 @@ export const create_ticket = defineTool({
       actorId,
     })
 
-    const result = await ticketIssues.create({ projectId, title: args.title, threadIds, description: args.description, issueRefs: args.issueRefs, inferred: settings.inferred, authorization: prepared })
+    const result = await ticketIssues.create({ projectId, title: args.title, threadIds, description: args.description, issueRefs: args.issueRefs, inferred: settings.inferred, authorization: prepared, mainAgentId: identity.mainAgentId })
     if (!('id' in result))
       return formatTicketCreated(refs, result)
     const createdFrom = trigger?.id ?? admission?.triggerId
@@ -192,13 +204,14 @@ export const list_ticket = defineTool({
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (!identity)
       throw new Error('当前会话没有 Supermesh 身份')
-    if (identity.role !== 'orchestrator')
-      throw new Error('仅主编排可调用')
+    if (identity.role !== 'orchestrator' && identity.role !== 'reception')
+      throw new Error('仅前台接待或主编排可调用')
     const refs = await references.load(identity)
     const projectId = args.projectId && refs.resolve('p', args.projectId)
     const tickets = await db.ticket.listFiltered({
       ...(args.status !== undefined ? { status: args.status } : {}),
       ...(args.attentionOnly !== undefined ? { attentionOnly: args.attentionOnly } : {}),
+      ...(identity.mainAgentId ? { mainAgentId: identity.mainAgentId } : {}),
       projectId,
     })
     const rows = await Promise.all(tickets.map(async ticket => ({ ...ticket, followups: await triggerRouting.ticketFollowupsCompact(ticket.id) })))

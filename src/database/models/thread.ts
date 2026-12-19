@@ -66,6 +66,23 @@ export class Thread extends Model<DB, 'thread'> {
       .execute()
   }
 
+  async bindMainAgent(id: string, mainAgentId: string): Promise<void> {
+    await this.db
+      .updateTable('thread')
+      .set({ mainAgentId })
+      .where('id', '=', id)
+      .where('mainAgentId', 'is', null)
+      .execute()
+  }
+
+  async setMainAgent(id: string, mainAgentId: string | null): Promise<void> {
+    await this.db
+      .updateTable('thread')
+      .set({ mainAgentId })
+      .where('id', '=', id)
+      .execute()
+  }
+
   async ignore(id: string, triagedAt: string): Promise<void> {
     await this.db
       .updateTable('thread')

@@ -1,9 +1,11 @@
 import type { Context } from '@deepseek-ai/cordis'
+import type { ChannelId } from '@/channel/_shared/types'
 import type { LatestRejectedTrigger } from '@/database/models/trigger-disposition'
 import type { ChannelConnection, ChannelDrop, ChannelKind, ChannelView } from '@/service/channel.types'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { getServerContext } from 'dsh-h3/utils'
 import {
+  chatPlatformOf,
   getChatDriver,
   isChatChannelId,
   listDriverCapabilities,
@@ -13,6 +15,7 @@ import {
 import { isDsBotAvailable, listDsBots, listMeshRooms } from '@/channel/ds-bot/driver'
 import { meshRoomProject } from '@/channel/ds-bot/room'
 import { db } from '@/database'
+import { DEFAULT_MAIN_AGENT_ID } from '@/database/models/main-agent'
 import { server } from '@/server'
 import { chat } from '@/service/chat'
 import { noreplyEmail } from '@/utils/git-identity'
@@ -30,31 +33,44 @@ const presets = [
 let writing: Promise<unknown> = Promise.resolve()
 
 export const channel = defineService({
-  async list(only?: ChannelKind): Promise<ChannelView[]> {
+  async list(only?: ChannelId | string, mainAgentId?: string): Promise<ChannelView[]> {
     const [rows, accounts] = await Promise.all([db.channel.listAll(), db.channelAccount.listAll()])
-    const selected = only ? presets.filter(item => item.id === only) : presets
-    return Promise.all(selected.map(async (preset): Promise<ChannelView> => {
-      const row = rows.find(item => item.id === preset.id)
+    const presetIds = new Set<string>(presets.map(item => item.id))
+    const customChatRows = rows.filter(row => !presetIds.has(row.id) && isChatChannelId(row.id))
+    const allTargets: { id: string, kind: ChannelKind, name: string }[] = [
+      ...presets.map(item => ({ id: item.id, kind: item.id as ChannelKind, name: item.name })),
+      ...customChatRows.map((row) => {
+        const kind = (row.kind && isChatChannelId(row.kind) ? row.kind : chatPlatformOf(row.id)) as ChannelKind
+        return { id: row.id, kind, name: row.name }
+      }),
+    ]
+    const selected = only ? allTargets.filter(item => item.id === only) : allTargets
+    const views = await Promise.all(selected.map(async (target): Promise<ChannelView> => {
+      const row = rows.find(item => item.id === target.id)
       const members = accounts
-        .filter(account => account.channelId === preset.id)
+        .filter(account => account.channelId === target.id)
         .map(({ id, channelId, role, name, avatar, status, createdAt }) => ({ id, channelId, role, name, avatar, status, createdAt }))
 
-      if (isChatChannelId(preset.id)) {
-        const native = preset.id === 'ds-bot'
+      if (isChatChannelId(target.id)) {
+        const platform = chatPlatformOf(target.id)!
+        const native = platform === 'ds-bot'
         const mesh = native ? await channel.meshBot() : undefined
         const [credSummary, chatConfig, stored, rejected] = await Promise.all([
-          mesh ?? chat.getCredentialsSummary(preset.id),
-          chat.loadConfig(preset.id).catch(() => normalizeChatConfig(null)),
-          native ? undefined : db.sourceState.find(preset.id, 'configuration'),
-          db.triggerDisposition.latestRejected(preset.id),
+          mesh ?? chat.getCredentialsSummary(target.id),
+          chat.loadConfig(target.id).catch(() => normalizeChatConfig(null)),
+          native ? undefined : db.sourceState.find(target.id, 'configuration'),
+          db.triggerDisposition.latestRejected(target.id),
         ])
-        const driverStatus = chat.statusOf(preset.id)
-        const driver = getChatDriver(preset.id)
+        const knownRooms = !native && credSummary.hasCredential
+          ? await chat.listKnownGroups(target.id).catch(() => [])
+          : []
+        const driverStatus = chat.statusOf(target.id)
+        const driver = getChatDriver(target.id)
         const enabled = Boolean(row?.enabled) && (!mesh || mesh.hasCredential)
         const configured = mesh?.configured ?? (credSummary.hasCredential || members.length > 0 || Boolean(stored))
         const metadata = readMetadata(stored?.value)
         const isOnline = driverStatus.status === 'connected' || (!native && members.some(account => account.role === 'bot' && account.status === 'online'))
-        const lastDrop = await dropOf(preset.id, rejected)
+        const lastDrop = await dropOf(target.id, rejected)
         const chatAccounts = mesh
           ? members.filter(member => mesh.hasCredential && member.role === 'bot').map(member => ({ ...member, name: mesh.botName ?? member.name }))
           : members
@@ -70,10 +86,11 @@ export const channel = defineService({
             )))).flatMap(room => room ? [room] : [])
           : undefined
         return {
-          id: preset.id,
-          kind: preset.id,
+          id: target.id,
+          kind: platform,
           category: 'chat',
-          name: row?.name ?? preset.name,
+          mainAgentId: row?.mainAgentId ?? DEFAULT_MAIN_AGENT_ID,
+          name: row?.name ?? target.name,
           host: row?.host ?? null,
           enabled,
           createdAt: row?.createdAt ?? '',
@@ -91,13 +108,14 @@ export const channel = defineService({
           appId: credSummary.appId,
           ...(mesh ? { dsBotAvailable: mesh.dsBotAvailable } : {}),
           ...(meshRooms ? { meshRooms } : {}),
+          ...(knownRooms.length > 0 ? { knownRooms } : {}),
           chatConfig,
           connectionStatus: mesh && !enabled ? 'disconnected' : driverStatus.status,
           connectionError: mesh && !enabled ? null : driverStatus.lastError ?? null,
         }
       }
 
-      const forgeId = preset.id
+      const forgeId = target.kind as 'github' | 'gitlab'
       const [hasCredential, stored, rejected] = await Promise.all([
         credentials().resolve(ref(forgeId)).then(async current => Boolean(current?.value?.trim() || (await credentials().resolve(legacyRef(forgeId)))?.value?.trim())),
         db.sourceState.find(forgeId, 'configuration'),
@@ -107,13 +125,14 @@ export const channel = defineService({
       const configured = hasCredential || members.length > 0 || Boolean(stored)
       const metadata = readMetadata(stored?.value)
       const bot = members.find(account => account.role === 'bot')
-      const suggestion = bot ? noreplyEmail(preset.id, bot.name, metadata.providerId, row?.host ?? (preset.id === 'gitlab' ? 'https://gitlab.com' : 'https://github.com')) : ''
+      const suggestion = bot ? noreplyEmail(forgeId, bot.name, metadata.providerId, row?.host ?? (forgeId === 'gitlab' ? 'https://gitlab.com' : 'https://github.com')) : ''
       return {
-        id: preset.id,
-        kind: preset.id,
+        id: target.id,
+        kind: forgeId,
         category: 'forge',
-        name: row?.name ?? preset.name,
-        host: row?.host ?? (preset.id === 'gitlab' ? 'https://gitlab.com' : null),
+        mainAgentId: null,
+        name: row?.name ?? target.name,
+        host: row?.host ?? (forgeId === 'gitlab' ? 'https://gitlab.com' : null),
         enabled,
         createdAt: row?.createdAt ?? '',
         accounts: members,
@@ -128,6 +147,9 @@ export const channel = defineService({
         lastDrop: await dropOf(forgeId, rejected),
       }
     }))
+    if (!mainAgentId)
+      return views
+    return views.filter(item => item.category === 'forge' || item.mainAgentId === mainAgentId)
   },
   async meshBot() {
     const stored = await db.sourceState.find('ds-bot', 'configuration')

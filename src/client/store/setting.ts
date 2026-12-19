@@ -11,13 +11,42 @@ export interface RuntimeSettings {
   autoArchiveWorkers: boolean
   deliveryMaxAttempts: number
   deliveryRetryCeilingSeconds: number
+  memoryMaxTotalChars: number
+  memoryMaxEntries: number
+  memoryMaxEntryChars: number
 }
 
-export type Section = 'general' | 'chat' | 'projects' | 'agents' | 'execution' | 'delivery'
+export type Section = 'general' | 'mainAgents' | 'projects' | 'agents' | 'runtime'
 
 export const GROUPS = {
+  runtime: [
+    'maxWorkers',
+    'humanReservedSlots',
+    'backgroundLimitMinutes',
+    'autoMerge',
+    'autoMergeMaxLines',
+    'deliveryMaxAttempts',
+    'deliveryRetryCeilingSeconds',
+    'memoryMaxTotalChars',
+    'memoryMaxEntries',
+    'memoryMaxEntryChars',
+  ],
   execution: ['maxWorkers', 'humanReservedSlots', 'backgroundLimitMinutes', 'autoMerge', 'autoMergeMaxLines'],
   delivery: ['deliveryMaxAttempts', 'deliveryRetryCeilingSeconds'],
+  memory: ['memoryMaxTotalChars', 'memoryMaxEntries', 'memoryMaxEntryChars'],
+} as const
+
+export const RECOMMENDED_RUNTIME_DEFAULTS = {
+  maxWorkers: 10,
+  humanReservedSlots: 1,
+  backgroundLimitMinutes: 30,
+  autoMerge: false,
+  autoMergeMaxLines: 200,
+  deliveryMaxAttempts: 3,
+  deliveryRetryCeilingSeconds: 60,
+  memoryMaxTotalChars: 8000,
+  memoryMaxEntries: 40,
+  memoryMaxEntryChars: 200,
 } as const
 
 export const LIMITS = {
@@ -27,6 +56,9 @@ export const LIMITS = {
   autoMergeMaxLines: { min: 1, max: 10000 },
   deliveryMaxAttempts: { min: 1, max: 20 },
   deliveryRetryCeilingSeconds: { min: 2, max: 3600 },
+  memoryMaxTotalChars: { min: 1000, max: 32000 },
+  memoryMaxEntries: { min: 5, max: 200 },
+  memoryMaxEntryChars: { min: 50, max: 500 },
 } as const
 
 export const INFERRED_MODES = ['off', 'observe', 'auto'] as const

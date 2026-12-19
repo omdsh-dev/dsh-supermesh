@@ -4144,7 +4144,7 @@ const cases = {
     const createWorkerSession = (ticketId, id) => session.create('worker', { sessionId: id, ticketId, projectId: p.id, directory: p.directory })
 
     await registerModel()
-    assert.deepEqual((await patchWorkerModel(oldModel)).worker, oldModel)
+    assert.deepEqual((await patchWorkerModel(oldModel)).models.worker, oldModel)
     const running = await createWorker('model-running')
     await createWorkerSession('model-running', running.id)
     await db.worker.start(running.id, now)
@@ -4166,7 +4166,7 @@ const cases = {
     await registerModel()
     assert.equal(runtime.ctx.agents.list().length, 0, '重启后所有已有 Worker 会话都必须先处于冷态')
 
-    assert.deepEqual((await patchWorkerModel(nextModel)).worker, nextModel)
+    assert.deepEqual((await patchWorkerModel(nextModel)).models.worker, nextModel)
     const live = new Set(runtime.ctx.agents.list().map(agent => agent.id))
     assert.deepEqual(live, new Set([running.id, queued.id, ended.id]), '保存必须恢复并更新 running、排队且已有日志、已结束但仍保留的 Worker 会话')
     for (const id of [running.id, queued.id, ended.id]) {

@@ -25,7 +25,7 @@ export class Reference extends Model<DB, 'trigger'> {
       this.db.selectFrom('supervisor').select(['id', 'sessionId']).execute(),
       this.db.selectFrom('supervisor_ticket').innerJoin('ticket', 'ticket.id', 'supervisor_ticket.ticketId').select(['supervisorId', 'projectId']).execute(),
       this.db.selectFrom('inbox').select(['id', cursor.as('cursor')]).where(cursor, '>', afterMail).execute(),
-      this.db.selectFrom('inbox').select(['id', 'type', 'kind', 'status', 'deliveryState', 'nextRetryAt', 'projectId', 'supervisorId']).where('status', '=', 'pending').execute(),
+      this.db.selectFrom('inbox').select(['id', 'type', 'origin', 'kind', 'status', 'deliveryState', 'nextRetryAt', 'mainAgentId', 'projectId', 'supervisorId']).where('status', '=', 'pending').execute(),
     ])
     return { threads, triggers, projects, workers, supervisors, assignments, mail, pending }
   }

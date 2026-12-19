@@ -33,7 +33,7 @@ export default defineHandler(async (event) => {
     throw new HTTPError({ status: 404, message: 'not_found' })
   if (current.type !== 'user' || current.kind !== 'ask')
     throw new HTTPError({ status: 403, message: 'scope_denied' })
-  if (!['worker', 'manager', 'supervisor', 'orchestrator'].includes(current.origin))
+  if (!['worker', 'manager', 'supervisor', 'orchestrator', 'reception'].includes(current.origin))
     throw new HTTPError({ status: 409, message: 'unsupported_reply_target' })
   if (!isOpenAsk(current))
     throw new HTTPError({ status: 409, message: 'already_answered' })

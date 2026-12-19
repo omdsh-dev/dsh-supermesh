@@ -4,6 +4,7 @@ import type { DB, InboxReplyPurpose } from '@/database/types'
 type StoredInbox = Selectable<DB['inbox']>
 
 export const roles = {
+  reception: 'reception',
   main: 'orchestrator',
   project: 'manager',
   supervisor: 'supervisor',
@@ -24,6 +25,7 @@ export type InboxRow = Omit<StoredInbox, 'type' | 'origin' | 'answeredBy' | 'rep
 }
 
 export const storedRole = {
+  reception: 'reception',
   orchestrator: 'main',
   manager: 'project',
   supervisor: 'supervisor',

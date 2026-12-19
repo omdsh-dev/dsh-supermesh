@@ -15,6 +15,18 @@ export function isChannelKind(id: string): id is OverviewChannelKind {
   return Object.hasOwn(CHANNELS, id)
 }
 
+export function channelKindOf(id: string): OverviewChannelKind {
+  if (isChannelKind(id))
+    return id
+  const sep = id.indexOf(':')
+  const prefix = sep > 0 ? id.slice(0, sep) : id
+  return isChannelKind(prefix) ? prefix : 'feishu'
+}
+
+export function channelMeta(id: string) {
+  return CHANNELS[channelKindOf(id)]
+}
+
 export const channelKinds = Object.keys(CHANNELS).filter(isChannelKind)
 
 export function channelFilterItems(t: T): { id: string, label: string }[] {

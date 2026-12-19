@@ -21,7 +21,7 @@ interface BlockedGroup {
   targets: Delivery[]
 }
 
-const TARGET_LABELS = { orchestrator: 'graphOrchestrator', manager: 'triggerManagerAgent', supervisor: 'graphSupervisor', user: 'triggerUser' } as const
+const TARGET_LABELS = { reception: 'graphReception', orchestrator: 'graphOrchestrator', manager: 'triggerManagerAgent', supervisor: 'graphSupervisor', user: 'triggerUser' } as const
 
 function retryTime(value: string | null): string {
   if (!value)

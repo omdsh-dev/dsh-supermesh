@@ -6,10 +6,15 @@ import type {
   ChatCredentials,
   ChatDriver,
   ChatDriverStatus,
+  ChatGroupInfo,
   PassiveGroupBufferState,
 } from '@/channel/chat'
 import type { ChannelConfiguration, ChannelView } from '@/service/channel.types'
 import type {
+  ChatAdminBindCreateInput,
+  ChatAdminBindCreateResult,
+  ChatAdminBindListResult,
+  ChatAdminBindRevokeResult,
   ChatChannelObserverRules,
   ChatChannelOverview,
   ChatConfigSavePatch,
@@ -36,25 +41,32 @@ import type {
   ChatChannelConfig,
   ChatChannelId,
   ChatGroupOverride,
+  ChatGroupScenarioPreset,
   ChatMessageStatus,
   ChatObserverCriteria,
   ChatObserverCriteriaChangeRecord,
   ChatObserverRunRecord,
   ChatScope,
 } from '@/types/chat'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { getServerContext } from 'dsh-h3/utils'
 import { ChannelError } from '@/channel/_shared/error'
 import { now } from '@/channel/_shared/primitives'
 import {
+  applyAdminBindToConfig,
+  CHAT_SCENARIO_PRESET_LABELS,
+  chatPlatformOf,
+  createAdminBindToken,
   createChatChannel,
   createDshLlmObserverEvaluator,
   evaluateBufferReadiness,
   extractChatScopeAndId,
+  getChatDriver,
   isChatChannelId,
   isGroupListened,
   isPrivateChatChannel,
+  listAdminBindTokens,
   listArchivedChatIds,
   listBufferedChats,
   listChatDrivers,
@@ -72,9 +84,11 @@ import {
   readObserverRuns,
   readPassiveBuffer,
   recordObserverCriteriaChange,
+  redeemAdminBindToken,
   registerChatDriver,
   resolveBoundAccount,
   resolveGroupPolicy,
+  revokeAdminBindToken,
   sanitizeDsBotConfig,
 } from '@/channel/chat'
 import { createMeshBot, deleteMeshBot, dsBotDriver } from '@/channel/ds-bot/driver'
@@ -82,11 +96,13 @@ import { feishuDriver } from '@/channel/feishu'
 import { qqDriver, startQqQrBind } from '@/channel/qq'
 import { startWechatQrBind, wechatDriver } from '@/channel/wechat'
 import { db } from '@/database'
+import { DEFAULT_MAIN_AGENT_ID } from '@/database/models/main-agent'
 import { server } from '@/server'
 import { channel } from '@/service/channel'
 import { inbox } from '@/service/inbox'
+import { mainAgent } from '@/service/main-agent'
 import { storage } from '@/storage'
-import { formatChannelName, sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
+import { formatChannelName, isOpaqueIdentifier, isSyntheticChatTitle, sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
 import { defineService } from '@/utils/service'
 
 interface ChatAuthSession {
@@ -115,14 +131,34 @@ function ensureBooted(): void {
   registerChatDriver(dsBotDriver)
   for (const driver of listChatDrivers()) {
     if (!instances.has(driver.id))
-      instances.set(driver.id, buildChannelInstance(driver))
+      instances.set(driver.id, buildChannelInstance(driver, driver.id))
   }
   booted = true
 }
 
-type CredentialChannelId = Exclude<ChatChannelId, 'ds-bot'>
+function ensureInstance(id: ChatChannelId): ChatChannelInstance | undefined {
+  ensureBooted()
+  const existing = instances.get(id)
+  if (existing)
+    return existing
+  const driver = getChatDriver(id)
+  if (!driver)
+    return undefined
+  const instance = buildChannelInstance(driver, id)
+  instances.set(id, instance)
+  return instance
+}
 
-function credentialKeys(id: CredentialChannelId) {
+async function syncCustomInstancesFromDb(): Promise<void> {
+  ensureBooted()
+  const rows = await db.channel.listAll()
+  for (const row of rows) {
+    if (isChatChannelId(row.id) && !instances.has(row.id))
+      ensureInstance(row.id)
+  }
+}
+
+function credentialKeys(id: ChatChannelId) {
   if (id === 'feishu') {
     return {
       appId: credentialRef('SUPERMESH_FEISHU_APP_ID'),
@@ -135,9 +171,16 @@ function credentialKeys(id: CredentialChannelId) {
       appSecret: credentialRef('SUPERMESH_WECHAT_BOT_TOKEN'),
     }
   }
+  if (id === 'qq') {
+    return {
+      appId: credentialRef('SUPERMESH_QQ_APP_ID'),
+      appSecret: credentialRef('SUPERMESH_QQ_APP_SECRET'),
+    }
+  }
+  const slug = id.toUpperCase().replace(/[^A-Z0-9]+/g, '_')
   return {
-    appId: credentialRef('SUPERMESH_QQ_APP_ID'),
-    appSecret: credentialRef('SUPERMESH_QQ_APP_SECRET'),
+    appId: credentialRef(`SUPERMESH_CHAT_${slug}_APP_ID`),
+    appSecret: credentialRef(`SUPERMESH_CHAT_${slug}_APP_SECRET`),
   }
 }
 
@@ -155,7 +198,7 @@ function requireCredentials() {
 }
 
 async function configStorageKey(id: ChatChannelId): Promise<string> {
-  if (id === 'ds-bot') {
+  if (chatPlatformOf(id) === 'ds-bot') {
     const { appId } = await channel.meshBot()
     return `chat-config:${id}:${encodeURIComponent(appId)}.json`
   }
@@ -185,7 +228,7 @@ function serializeAccountSync(id: ChatChannelId, fn: () => Promise<void>): Promi
 }
 
 async function resolveStoredCredentials(id: ChatChannelId): Promise<ChatCredentials | null> {
-  if (id === 'ds-bot') {
+  if (chatPlatformOf(id) === 'ds-bot') {
     const { appId } = await channel.meshBot()
     return appId ? { appId, appSecret: '' } : null
   }
@@ -227,7 +270,7 @@ async function syncBotAccountStatus(driver: ChatDriver, status: ChatDriverStatus
       }
       return
     }
-    if (driver.id !== 'ds-bot' && online && status.botName) {
+    if (chatPlatformOf(driver.id) !== 'ds-bot' && online && status.botName) {
       await db.channelAccount.create({
         id: `${driver.id}:bot`,
         channelId: driver.id,
@@ -243,22 +286,41 @@ async function syncBotAccountStatus(driver: ChatDriver, status: ChatDriverStatus
 
 async function channelEnabled(id: ChatChannelId): Promise<boolean> {
   const row = await db.channel.findById(id)
-  return Boolean(row?.enabled) && (id !== 'ds-bot' || (await channel.meshBot()).hasCredential)
+  return Boolean(row?.enabled) && (chatPlatformOf(id) !== 'ds-bot' || (await channel.meshBot()).hasCredential)
 }
 
-function buildChannelInstance(driver: ChatDriver): ChatChannelInstance {
-  return createChatChannel(driver, {
-    loadCredentials: () => resolveStoredCredentials(driver.id),
-    loadConfig: () => loadStoredConfig(driver.id),
-    isEnabled: () => channelEnabled(driver.id),
+function buildChannelInstance(driver: ChatDriver, instanceId: ChatChannelId): ChatChannelInstance {
+  const boundDriver: ChatDriver = instanceId === driver.id ? driver : { ...driver, id: instanceId }
+  return createChatChannel(boundDriver, {
+    loadCredentials: () => resolveStoredCredentials(instanceId),
+    loadConfig: () => loadStoredConfig(instanceId),
+    isEnabled: () => channelEnabled(instanceId),
+    targetRole: 'reception',
+    defaultInboundDebounceSeconds: chatPlatformOf(instanceId) === 'ds-bot' ? 0 : 1.8,
+    resolveMainAgentId: () => mainAgent.resolveChannelOwner(instanceId),
     onStatusChange: (status) => {
-      void syncBotAccountStatus(driver, status)
+      void syncBotAccountStatus(boundDriver, status)
     },
     wakeInbox: async () => {
       await inbox.deliverAnswers().catch(() => undefined)
       await inbox.deliver().catch(() => undefined)
     },
     evaluateObserver: createDshLlmObserverEvaluator(),
+    redeemAdminBind: async (input) => {
+      const outcome = await redeemAdminBindToken(input)
+      if (outcome.status !== 'bound')
+        return outcome
+      await channel.serialize(async () => {
+        const key = await configStorageKey(input.channelId)
+        const current = await loadStoredConfig(input.channelId, key)
+        const updated = applyAdminBindToConfig(current, {
+          senderId: input.senderId,
+          account: outcome.token.account,
+        })
+        await storage.setItem(key, updated)
+      })
+      return outcome
+    },
   })
 }
 
@@ -503,8 +565,122 @@ function criteriaEqual(left: Partial<ChatObserverCriteria> | undefined, right: P
     instructions: (value?.instructions ?? '').trim(),
     focusTopics: (value?.focusTopics ?? []).map(item => item.trim()).filter(Boolean),
     ignoreTopics: (value?.ignoreTopics ?? []).map(item => item.trim()).filter(Boolean),
+    triggerKeywords: (value?.triggerKeywords ?? []).map(item => item.trim()).filter(Boolean),
   })
   return JSON.stringify(normalize(left)) === JSON.stringify(normalize(right))
+}
+
+const MAX_GROUP_INFO_LOOKUPS = 20
+const GROUP_INFO_CONCURRENCY = 5
+
+function pickBestRoomTitle(candidates: {
+  overrideName?: string
+  platformName?: string
+  metaTitle?: string
+  bufferTitle?: string
+  threadTitle?: string
+}): string {
+  const override = candidates.overrideName ? sanitizeChatTitle(candidates.overrideName) : ''
+  if (override)
+    return override
+  const platform = candidates.platformName ? sanitizeChatTitle(candidates.platformName) : ''
+  if (platform && !isOpaqueIdentifier(platform))
+    return platform
+  const stored = [candidates.metaTitle, candidates.bufferTitle, candidates.threadTitle]
+    .map(value => (value ? sanitizeChatTitle(value) : ''))
+    .filter(Boolean)
+  const realStored = stored.find(value => !isOpaqueIdentifier(value) && !isSyntheticChatTitle(value))
+  if (realStored)
+    return realStored
+  return stored[0] ?? ''
+}
+
+async function resolvePlatformGroupNames(
+  id: ChatChannelId,
+  groupChatIds: readonly string[],
+  options?: { includeListed?: boolean },
+): Promise<{ names: Map<string, string>, listed: ChatGroupInfo[] }> {
+  const names = new Map<string, string>()
+  const driver = instances.get(id)?.driver ?? getChatDriver(id)
+  if (!driver || (!driver.listGroups && !driver.fetchGroupInfo))
+    return { names, listed: [] }
+
+  const credentials = await resolveStoredCredentials(id).catch(() => null)
+  if (!credentials)
+    return { names, listed: [] }
+
+  let listed: ChatGroupInfo[] = []
+  if (driver.listGroups) {
+    listed = await driver.listGroups(credentials).catch(() => [])
+    for (const item of listed) {
+      const chatId = item.chatId.trim()
+      const name = item.name.trim()
+      if (chatId && name)
+        names.set(chatId, name)
+    }
+  }
+
+  if (driver.fetchGroupInfo) {
+    const missing = [...new Set(groupChatIds.map(chatId => chatId.trim()).filter(chatId => chatId && !names.has(chatId)))]
+      .slice(0, MAX_GROUP_INFO_LOOKUPS)
+    for (let i = 0; i < missing.length; i += GROUP_INFO_CONCURRENCY) {
+      const batch = missing.slice(i, i + GROUP_INFO_CONCURRENCY)
+      const resolved = await Promise.all(
+        batch.map(chatId => driver.fetchGroupInfo!(chatId, credentials).catch(() => null)),
+      )
+      for (const item of resolved) {
+        if (item?.chatId?.trim() && item.name?.trim())
+          names.set(item.chatId.trim(), item.name.trim())
+      }
+    }
+  }
+
+  return {
+    names,
+    listed: options?.includeListed === false ? [] : listed,
+  }
+}
+
+const MAX_USER_NAME_LOOKUPS = 30
+
+async function resolvePlatformUserNames(
+  id: ChatChannelId,
+  entries: readonly { userId: string, chatId?: string }[],
+): Promise<Map<string, string>> {
+  const names = new Map<string, string>()
+  const driver = instances.get(id)?.driver ?? getChatDriver(id)
+  if (!driver?.fetchUserName || entries.length === 0)
+    return names
+
+  const credentials = await resolveStoredCredentials(id).catch(() => null)
+  if (!credentials)
+    return names
+
+  const unique = new Map<string, string | undefined>()
+  for (const entry of entries) {
+    const uid = entry.userId.trim()
+    if (!uid || !isOpaqueIdentifier(uid) || unique.has(uid))
+      continue
+    unique.set(uid, entry.chatId)
+    if (unique.size >= MAX_USER_NAME_LOOKUPS)
+      break
+  }
+
+  const list = [...unique.entries()]
+  for (let i = 0; i < list.length; i += GROUP_INFO_CONCURRENCY) {
+    const batch = list.slice(i, i + GROUP_INFO_CONCURRENCY)
+    const resolved = await Promise.all(
+      batch.map(async ([userId, chatId]) => ({
+        userId,
+        name: await driver.fetchUserName!(userId, credentials, chatId ? { chatId } : undefined).catch(() => null),
+      })),
+    )
+    for (const item of resolved) {
+      if (item.name?.trim())
+        names.set(item.userId, item.name.trim())
+    }
+  }
+  return names
 }
 
 function normalizeScopeFromRef(channelId: ChatChannelId, refId: string): { scope: ChatScope, chatId: string } {
@@ -526,7 +702,7 @@ async function buildChannelOverviewAndRooms(
     db.thread.listByChannel(id),
   ])
   const runtimeState = await getRuntimeStateSafe(id, config, nowMs)
-  const channelEnabled = Boolean(row?.enabled) && (id !== 'ds-bot' || (await channel.meshBot()).hasCredential)
+  const channelEnabled = Boolean(row?.enabled) && (chatPlatformOf(id) !== 'ds-bot' || (await channel.meshBot()).hasCredential)
   const connectionStatus = instances.get(id)?.connectionStatus().status ?? 'disconnected'
 
   const overview: ChatChannelOverview = {
@@ -534,14 +710,15 @@ async function buildChannelOverviewAndRooms(
     name: row?.name ?? driver?.name ?? formatChannelName(id),
     enabled: channelEnabled,
     connectionStatus,
-    observerEnabled: id !== 'ds-bot' && config.observer.enabled,
-    budget: id === 'ds-bot' ? { used: 0, limit: 0, remaining: null, windowResetAt: null } : runtimeState.budget,
-    criteria: id === 'ds-bot'
+    observerEnabled: chatPlatformOf(id) !== 'ds-bot' && config.observer.enabled,
+    budget: chatPlatformOf(id) === 'ds-bot' ? { used: 0, limit: 0, remaining: null, windowResetAt: null } : runtimeState.budget,
+    criteria: chatPlatformOf(id) === 'ds-bot'
       ? { instructions: '', focusTopics: [], ignoreTopics: [] }
       : {
           instructions: config.observer.criteria.instructions,
           focusTopics: [...config.observer.criteria.focusTopics],
           ignoreTopics: [...config.observer.criteria.ignoreTopics],
+          ...(config.observer.criteria.triggerKeywords?.length ? { triggerKeywords: [...config.observer.criteria.triggerKeywords] } : {}),
         },
   }
 
@@ -574,6 +751,16 @@ async function buildChannelOverviewAndRooms(
     }
   }
 
+  const candidateGroupIds = new Set<string>([
+    ...groupMap.keys(),
+    ...[...metaMap.values()].filter(meta => meta.scope === 'group').map(meta => meta.chatId),
+    ...bufferMap.keys(),
+    ...archivedIds.filter(chatId => metaMap.get(chatId)?.scope !== 'direct' && threadMetaByChat.get(chatId)?.scope !== 'direct'),
+    ...[...threadMetaByChat.entries()].filter(([, info]) => info.scope === 'group').map(([chatId]) => chatId),
+    ...Object.keys(runtimeState.evaluating),
+  ])
+  const { names: platformGroupNames, listed: listedPlatformGroups } = await resolvePlatformGroupNames(id, [...candidateGroupIds])
+
   const allChatIds = new Set<string>([
     ...groupMap.keys(),
     ...metaMap.keys(),
@@ -581,6 +768,7 @@ async function buildChannelOverviewAndRooms(
     ...archivedIds,
     ...threadMetaByChat.keys(),
     ...Object.keys(runtimeState.evaluating),
+    ...listedPlatformGroups.map(item => item.chatId),
   ])
 
   const rooms = await Promise.all([...allChatIds].map(async (chatId): Promise<ChatRoomSummary> => {
@@ -599,12 +787,13 @@ async function buildChannelOverviewAndRooms(
       : meta?.scope ?? threadInfo?.scope ?? lastArchived?.scope ?? 'group'
     const policy = resolveGroupPolicy(config, chatId)
     const listened = scope === 'group' ? isGroupListened(config, chatId) : true
-    const rawTitle = override?.name
-      || meta?.title
-      || buffer?.chatTitle
-      || threadInfo?.title
-      || ''
-    const title = sanitizeChatTitle(rawTitle) || chatId
+    const title = pickBestRoomTitle({
+      overrideName: override?.name,
+      platformName: scope === 'group' ? platformGroupNames.get(chatId) : undefined,
+      metaTitle: meta?.title,
+      bufferTitle: buffer?.chatTitle,
+      threadTitle: threadInfo?.title,
+    }) || chatId
     const lastMessageAt = meta?.lastMessageAt
       || lastArchived?.createdAt
       || (buffer?.lastAtMs ? new Date(buffer.lastAtMs).toISOString() : undefined)
@@ -657,6 +846,17 @@ async function buildChannelOverviewAndRooms(
       return bTime.localeCompare(aTime)
     return a.chatId.localeCompare(b.chatId)
   })
+
+  const opaqueLastSenders = rooms
+    .filter(room => room.lastSenderName && isOpaqueIdentifier(room.lastSenderName))
+    .map(room => ({ userId: room.lastSenderName!, chatId: room.chatId }))
+  if (opaqueLastSenders.length > 0) {
+    const resolvedSenders = await resolvePlatformUserNames(id, opaqueLastSenders)
+    for (const room of rooms) {
+      if (room.lastSenderName && resolvedSenders.has(room.lastSenderName))
+        room.lastSenderName = resolvedSenders.get(room.lastSenderName)
+    }
+  }
 
   return { overview, config, rooms }
 }
@@ -821,13 +1021,13 @@ function normalizeOptionalHost(id: ChatChannelId, rawHost: string | undefined, c
   }
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash || parsed.pathname !== '/')
     throw new TypeError('invalid_channel_host')
-  if (id === 'qq')
+  if (chatPlatformOf(id) === 'qq')
     return null
   return parsed.origin
 }
 
 async function storeCredentialPair(
-  id: CredentialChannelId,
+  id: ChatChannelId,
   appId: string,
   appSecret: string,
 ): Promise<{ previousAppId?: string, previousAppSecret?: string }> {
@@ -846,7 +1046,7 @@ async function storeCredentialPair(
 }
 
 async function restoreCredentialPair(
-  id: CredentialChannelId,
+  id: ChatChannelId,
   backup: { previousAppId?: string, previousAppSecret?: string },
 ): Promise<void> {
   const creds = requireCredentials()
@@ -864,7 +1064,7 @@ async function restoreCredentialPair(
 
 export const chat = defineService({
   async start(signal?: AbortSignal): Promise<() => Promise<void>> {
-    ensureBooted()
+    await syncCustomInstancesFromDb()
     await Promise.allSettled([...instances.values()].map(item => item.start(signal)))
     return async () => {
       await chat.stop()
@@ -913,8 +1113,7 @@ export const chat = defineService({
   },
 
   getChannel(id: string): ChatChannelInstance | undefined {
-    ensureBooted()
-    return isChatChannelId(id) ? instances.get(id) : undefined
+    return isChatChannelId(id) ? ensureInstance(id) : undefined
   },
 
   listChannels(): ChatChannelInstance[] {
@@ -922,8 +1121,80 @@ export const chat = defineService({
     return [...instances.values()]
   },
 
+  async createInstance(input: { platform: 'feishu' | 'qq' | 'wechat', name?: string, mainAgentId: string }): Promise<ChannelView> {
+    ensureBooted()
+    if (!['feishu', 'qq', 'wechat'].includes(input.platform))
+      throw new TypeError('channel_unsupported')
+    const owner = await db.mainAgent.findById(input.mainAgentId)
+    if (!owner)
+      throw new Error('main_agent_not_found')
+    const driver = getChatDriver(input.platform)
+    if (!driver)
+      throw new TypeError('channel_unsupported')
+    const suffix = randomBytes(3).toString('hex')
+    const id = `${input.platform}:${suffix}` as ChatChannelId
+    const displayName = input.name?.trim() || `${driver.name} (${owner.name})`
+    await db.channel.createInstance({
+      id,
+      kind: input.platform,
+      name: displayName,
+      mainAgentId: owner.id,
+      enabled: false,
+    })
+    ensureInstance(id)
+    const listed = await channel.list(id)
+    return listed[0]!
+  },
+
+  async deleteInstance(id: ChatChannelId): Promise<boolean> {
+    ensureBooted()
+    if (!isChatChannelId(id) || !id.includes(':'))
+      throw new TypeError('cannot_delete_builtin_channel')
+    const instance = instances.get(id)
+    if (instance) {
+      await instance.stop().catch(() => undefined)
+      instances.delete(id)
+    }
+    const creds = tryCredentials()
+    if (creds) {
+      const keys = credentialKeys(id)
+      await creds.unset(keys.appId).catch(() => undefined)
+      await creds.unset(keys.appSecret).catch(() => undefined)
+    }
+    await storage.removeItem(await configStorageKey(id)).catch(() => undefined)
+    return db.channel.removeInstance(id)
+  },
+
   async loadConfig(id: ChatChannelId): Promise<ChatChannelConfig> {
     return loadStoredConfig(id)
+  },
+
+  async listAdminBindTokens(channelId?: ChatChannelId): Promise<ChatAdminBindListResult> {
+    if (channelId !== undefined && (!isChatChannelId(channelId) || isPrivateChatChannel(channelId)))
+      throw new TypeError('channel_unsupported')
+    const tokens = await listAdminBindTokens(channelId)
+    return { tokens }
+  },
+
+  async createAdminBindToken(input: ChatAdminBindCreateInput = {}): Promise<ChatAdminBindCreateResult> {
+    if (input.channelId !== undefined && (!isChatChannelId(input.channelId) || isPrivateChatChannel(input.channelId)))
+      throw new TypeError('channel_unsupported')
+    const account = input.account?.trim()
+    if (account && (account.length > 100 || /\s/.test(account)))
+      throw new TypeError('invalid_account')
+    return createAdminBindToken({
+      ...(input.channelId ? { channelId: input.channelId } : {}),
+      ...(account ? { account } : {}),
+      ...(input.ttlSeconds !== undefined ? { ttlSeconds: input.ttlSeconds } : {}),
+    })
+  },
+
+  async revokeAdminBindToken(id: string): Promise<ChatAdminBindRevokeResult> {
+    const trimmed = id.trim()
+    if (!trimmed)
+      throw new TypeError('invalid_token_id')
+    const ok = await revokeAdminBindToken(trimmed)
+    return { ok }
   },
 
   async listMembers(id: ChatChannelId): Promise<ChatMemberListResult> {
@@ -934,7 +1205,7 @@ export const chat = defineService({
       loadStoredConfig(id),
       readChatKnownMembers(id),
       listChatRoomMetas(id),
-      id === 'ds-bot' ? channel.meshBot() : undefined,
+      chatPlatformOf(id) === 'ds-bot' ? channel.meshBot() : undefined,
     ])
     const groupNames = new Map<string, string>()
     for (const group of config.groups) {
@@ -947,17 +1218,70 @@ export const chat = defineService({
         metaTitles.set(meta.chatId, meta.title.trim())
     }
     const currentMembers = mesh ? rawMembers.filter(item => item.senderId === `ds-bot:${mesh.appId}:user` || item.senderId.startsWith(`ds-bot:${mesh.appId}:bot:`)) : rawMembers
+    const groupIds = currentMembers.filter(item => item.scope === 'group').map(item => item.chatId)
+    const opaqueUsers = currentMembers
+      .filter(item => !item.senderName || item.senderName === item.senderId || isOpaqueIdentifier(item.senderName))
+      .map(item => ({ userId: item.senderId, chatId: item.chatId }))
+    const [{ names: platformNames }, resolvedUserNames] = await Promise.all([
+      groupIds.length > 0
+        ? resolvePlatformGroupNames(id, groupIds, { includeListed: false })
+        : Promise.resolve({ names: new Map<string, string>(), listed: [] }),
+      opaqueUsers.length > 0
+        ? resolvePlatformUserNames(id, opaqueUsers)
+        : Promise.resolve(new Map<string, string>()),
+    ])
     const members: ChatMemberView[] = currentMembers.map((item) => {
-      const rawChatTitle = groupNames.get(item.chatId) || metaTitles.get(item.chatId) || item.chatTitle
-      const chatTitle = rawChatTitle ? sanitizeChatTitle(rawChatTitle) : undefined
+      const chatTitle = pickBestRoomTitle({
+        overrideName: groupNames.get(item.chatId),
+        platformName: item.scope === 'group' ? platformNames.get(item.chatId) : undefined,
+        metaTitle: metaTitles.get(item.chatId),
+        bufferTitle: item.chatTitle,
+      }) || undefined
+      const resolvedSenderName = (!item.senderName || item.senderName === item.senderId || isOpaqueIdentifier(item.senderName))
+        ? (resolvedUserNames.get(item.senderId) ?? item.senderName)
+        : item.senderName
       const boundAccount = resolveBoundAccount(config, item.senderId)
       return {
         ...item,
+        senderName: resolvedSenderName,
         ...(chatTitle ? { chatTitle } : {}),
         ...(boundAccount ? { boundAccount } : {}),
       }
     })
     return { channelId: id, members }
+  },
+
+  async listKnownGroups(id: ChatChannelId): Promise<ChatGroupInfo[]> {
+    if (!isChatChannelId(id) || isPrivateChatChannel(id) || chatPlatformOf(id) === 'ds-bot')
+      return []
+    const [config, metas, archivedIds] = await Promise.all([
+      loadStoredConfig(id).catch(() => normalizeChatConfig(null)),
+      listChatRoomMetas(id).catch(() => []),
+      listArchivedChatIds(id).catch(() => []),
+    ])
+    const metaById = new Map(metas.map(meta => [meta.chatId, meta]))
+    const overrideById = new Map(config.groups.map(group => [group.chatId, group]))
+    const groupIds = new Set<string>([
+      ...config.groups.map(group => group.chatId),
+      ...metas.filter(meta => meta.scope === 'group').map(meta => meta.chatId),
+      ...archivedIds.filter(chatId => metaById.get(chatId)?.scope !== 'direct'),
+    ])
+    const { names: platformNames, listed } = await resolvePlatformGroupNames(id, [...groupIds])
+    for (const item of listed)
+      groupIds.add(item.chatId)
+
+    const result: ChatGroupInfo[] = []
+    for (const chatId of groupIds) {
+      const name = pickBestRoomTitle({
+        overrideName: overrideById.get(chatId)?.name,
+        platformName: platformNames.get(chatId),
+        metaTitle: metaById.get(chatId)?.title,
+      })
+      if (name && !isOpaqueIdentifier(name) && !isSyntheticChatTitle(name))
+        result.push({ chatId, name })
+    }
+    result.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN') || a.chatId.localeCompare(b.chatId))
+    return result
   },
 
   async getObserverRules(query?: ChatObserverRulesQuery | ChatChannelId, legacyChatId?: string): Promise<ChatObserverRulesResult> {
@@ -1003,12 +1327,16 @@ export const chat = defineService({
       'instructions',
       'focusTopics',
       'ignoreTopics',
+      'triggerKeywords',
       'addFocusTopics',
       'removeFocusTopics',
       'replaceFocusTopics',
       'addIgnoreTopics',
       'removeIgnoreTopics',
       'replaceIgnoreTopics',
+      'addTriggerKeywords',
+      'removeTriggerKeywords',
+      'replaceTriggerKeywords',
       'actor',
       'reason',
     ])
@@ -1024,7 +1352,7 @@ export const chat = defineService({
       throw new TypeError('invalid_observer_criteria')
     if (input.instructions !== undefined && typeof input.instructions !== 'string')
       throw new TypeError('invalid_observer_criteria')
-    if (input.actor !== undefined && input.actor !== 'human' && input.actor !== 'orchestrator')
+    if (input.actor !== undefined && input.actor !== 'human' && input.actor !== 'orchestrator' && input.actor !== 'reception')
       throw new TypeError('invalid_observer_criteria')
     if (input.reason !== undefined && typeof input.reason !== 'string')
       throw new TypeError('invalid_observer_criteria')
@@ -1035,6 +1363,9 @@ export const chat = defineService({
     const replaceIgnoreTopics = validateOptionalStringArray(input.replaceIgnoreTopics ?? input.ignoreTopics)
     const addIgnoreTopics = validateOptionalStringArray(input.addIgnoreTopics)
     const removeIgnoreTopics = validateOptionalStringArray(input.removeIgnoreTopics)
+    const replaceTriggerKeywords = validateOptionalStringArray(input.replaceTriggerKeywords ?? input.triggerKeywords)
+    const addTriggerKeywords = validateOptionalStringArray(input.addTriggerKeywords)
+    const removeTriggerKeywords = validateOptionalStringArray(input.removeTriggerKeywords)
 
     const hasMutation = input.instructions !== undefined
       || replaceFocusTopics !== undefined
@@ -1043,6 +1374,9 @@ export const chat = defineService({
       || replaceIgnoreTopics !== undefined
       || addIgnoreTopics !== undefined
       || removeIgnoreTopics !== undefined
+      || replaceTriggerKeywords !== undefined
+      || addTriggerKeywords !== undefined
+      || removeTriggerKeywords !== undefined
     if (!hasMutation)
       throw new TypeError('invalid_observer_criteria')
 
@@ -1078,6 +1412,7 @@ export const chat = defineService({
           ...(priorCriteria.instructions !== undefined ? { instructions: priorCriteria.instructions } : {}),
           ...(priorCriteria.focusTopics !== undefined ? { focusTopics: [...priorCriteria.focusTopics] } : {}),
           ...(priorCriteria.ignoreTopics !== undefined ? { ignoreTopics: [...priorCriteria.ignoreTopics] } : {}),
+          ...(priorCriteria.triggerKeywords !== undefined ? { triggerKeywords: [...priorCriteria.triggerKeywords] } : {}),
         }
 
         const focusResult = (replaceFocusTopics !== undefined || addFocusTopics !== undefined || removeFocusTopics !== undefined)
@@ -1100,17 +1435,30 @@ export const chat = defineService({
               label: '忽略主题',
             })
           : null
+        const keywordResult = (replaceTriggerKeywords !== undefined || addTriggerKeywords !== undefined || removeTriggerKeywords !== undefined)
+          ? applyTopicPatch({
+              existing: priorCriteria.triggerKeywords ?? [],
+              add: addTriggerKeywords,
+              remove: removeTriggerKeywords,
+              replace: replaceTriggerKeywords,
+              inherited: current.observer.criteria.triggerKeywords ?? [],
+              label: '立即触发关键词',
+            })
+          : null
 
         if (focusResult)
           notes.push(...focusResult.notes)
         if (ignoreResult)
           notes.push(...ignoreResult.notes)
+        if (keywordResult)
+          notes.push(...keywordResult.notes)
 
         const mergedGroupCriteria: Partial<ChatObserverCriteria> = {
           ...priorCriteria,
           ...(input.instructions !== undefined ? { instructions: input.instructions } : {}),
           ...(focusResult ? { focusTopics: focusResult.next } : {}),
           ...(ignoreResult ? { ignoreTopics: ignoreResult.next } : {}),
+          ...(keywordResult ? { triggerKeywords: keywordResult.next } : {}),
         }
 
         if (idx >= 0) {
@@ -1138,6 +1486,7 @@ export const chat = defineService({
           instructions: current.observer.criteria.instructions,
           focusTopics: [...current.observer.criteria.focusTopics],
           ignoreTopics: [...current.observer.criteria.ignoreTopics],
+          ...(current.observer.criteria.triggerKeywords?.length ? { triggerKeywords: [...current.observer.criteria.triggerKeywords] } : {}),
         }
         const focusResult = (replaceFocusTopics !== undefined || addFocusTopics !== undefined || removeFocusTopics !== undefined)
           ? applyTopicPatch({
@@ -1157,6 +1506,15 @@ export const chat = defineService({
               label: '忽略主题',
             })
           : null
+        const keywordResult = (replaceTriggerKeywords !== undefined || addTriggerKeywords !== undefined || removeTriggerKeywords !== undefined)
+          ? applyTopicPatch({
+              existing: current.observer.criteria.triggerKeywords ?? [],
+              add: addTriggerKeywords,
+              remove: removeTriggerKeywords,
+              replace: replaceTriggerKeywords,
+              label: '立即触发关键词',
+            })
+          : null
 
         updatedRaw = normalizeChatConfig({
           ...current,
@@ -1166,6 +1524,7 @@ export const chat = defineService({
               instructions: input.instructions !== undefined ? input.instructions : current.observer.criteria.instructions,
               focusTopics: focusResult ? focusResult.next : current.observer.criteria.focusTopics,
               ignoreTopics: ignoreResult ? ignoreResult.next : current.observer.criteria.ignoreTopics,
+              triggerKeywords: keywordResult ? keywordResult.next : (current.observer.criteria.triggerKeywords ?? []),
             },
           },
           updatedAt: now(),
@@ -1174,6 +1533,7 @@ export const chat = defineService({
           instructions: updatedRaw.observer.criteria.instructions,
           focusTopics: [...updatedRaw.observer.criteria.focusTopics],
           ignoreTopics: [...updatedRaw.observer.criteria.ignoreTopics],
+          ...(updatedRaw.observer.criteria.triggerKeywords?.length ? { triggerKeywords: [...updatedRaw.observer.criteria.triggerKeywords] } : {}),
         }
       }
 
@@ -1187,7 +1547,7 @@ export const chat = defineService({
       ...(targetChatId ? { chatId: targetChatId } : {}),
       scope: targetChatId ? 'group' : 'channel',
       actor: input.actor ?? 'human',
-      reason: (input.reason?.trim() || (input.actor === 'orchestrator' ? '主编排自主调优旁听规则' : '人工更新旁听规则')).slice(0, 300),
+      reason: (input.reason?.trim() || (input.actor === 'orchestrator' || input.actor === 'reception' ? '代理自主调优旁听规则' : '人工更新旁听规则')).slice(0, 300),
       at: now(),
       before: beforeSnapshot,
       after: afterSnapshot,
@@ -1287,12 +1647,19 @@ export const chat = defineService({
     const existingRoom = rooms.find(item => item.chatId === targetChatId)
     const scope: ChatScope = existingRoom?.scope ?? roomMeta?.scope ?? (groupOverride ? 'group' : 'group')
     const listened = scope === 'group' ? isGroupListened(config, targetChatId) : true
+    const fallbackPlatformNames = !existingRoom && scope === 'group'
+      ? (await resolvePlatformGroupNames(channelId, [targetChatId], { includeListed: false })).names
+      : new Map<string, string>()
 
     const room: ChatRoomSummary = existingRoom ?? {
       channelId,
       chatId: targetChatId,
       scope,
-      title: sanitizeChatTitle(groupOverride?.name || roomMeta?.title || '') || targetChatId,
+      title: pickBestRoomTitle({
+        overrideName: groupOverride?.name,
+        platformName: fallbackPlatformNames.get(targetChatId),
+        metaTitle: roomMeta?.title,
+      }) || targetChatId,
       configured: Boolean(groupOverride),
       listened,
       passiveGroupEnabled: scope === 'group' ? policy.passiveGroupEnabled : false,
@@ -1333,6 +1700,13 @@ export const chat = defineService({
       }
     }
 
+    const opaqueMsgSenders = archived
+      .filter(msg => !msg.isBot && (!msg.senderName || msg.senderName === msg.senderId || isOpaqueIdentifier(msg.senderName)))
+      .map(msg => ({ userId: msg.senderId, chatId: targetChatId }))
+    const resolvedMsgUserNames = opaqueMsgSenders.length > 0
+      ? await resolvePlatformUserNames(channelId, opaqueMsgSenders)
+      : new Map<string, string>()
+
     let dismissedCount = 0
     const allMessages: ChatRoomMessageItem[] = archived.map((msg, index) => {
       const dismissed = dismissedByIndex.get(index)
@@ -1359,11 +1733,15 @@ export const chat = defineService({
 
       const resolvedTriggerId = msg.triggerId ?? notifyRun?.triggerId
       const resolvedThreadId = msg.threadId ?? notifyRun?.threadId ?? (resolvedTriggerId ? resolvedTriggerId.split(':msg:')[0]?.split(':batch:')[0] : undefined)
+      const rawSenderName = msg.senderName || msg.senderId
+      const resolvedSenderName = !msg.isBot && (!msg.senderName || msg.senderName === msg.senderId || isOpaqueIdentifier(msg.senderName))
+        ? (resolvedMsgUserNames.get(msg.senderId) ?? rawSenderName)
+        : rawSenderName
 
       return {
         messageId: msg.messageId,
         senderId: msg.senderId,
-        senderName: msg.senderName || msg.senderId,
+        senderName: resolvedSenderName,
         isBot: Boolean(msg.isBot),
         text: msg.text,
         createdAt: msg.createdAt,
@@ -1401,10 +1779,13 @@ export const chat = defineService({
 
     const ownFocusTopics = [...(groupOverride?.observerCriteria?.focusTopics ?? [])]
     const ownIgnoreTopics = [...(groupOverride?.observerCriteria?.ignoreTopics ?? [])]
+    const ownTriggerKeywords = [...(groupOverride?.observerCriteria?.triggerKeywords ?? [])]
     const ownFocusKeys = new Set(ownFocusTopics.map(item => item.toLowerCase()))
     const ownIgnoreKeys = new Set(ownIgnoreTopics.map(item => item.toLowerCase()))
+    const ownKeywordKeys = new Set(ownTriggerKeywords.map(item => item.toLowerCase()))
     const inheritedFocusTopics = config.observer.criteria.focusTopics.filter(item => !ownFocusKeys.has(item.toLowerCase()) && !ownIgnoreKeys.has(item.toLowerCase()))
     const inheritedIgnoreTopics = config.observer.criteria.ignoreTopics.filter(item => !ownIgnoreKeys.has(item.toLowerCase()) && !ownFocusKeys.has(item.toLowerCase()))
+    const inheritedTriggerKeywords = (config.observer.criteria.triggerKeywords ?? []).filter(item => !ownKeywordKeys.has(item.toLowerCase()))
 
     return {
       room,
@@ -1430,12 +1811,14 @@ export const chat = defineService({
           instructions: config.observer.criteria.instructions,
           focusTopics: [...config.observer.criteria.focusTopics],
           ignoreTopics: [...config.observer.criteria.ignoreTopics],
+          ...(config.observer.criteria.triggerKeywords?.length ? { triggerKeywords: [...config.observer.criteria.triggerKeywords] } : {}),
         },
         groupCriteria: groupOverride?.observerCriteria
           ? {
               ...(groupOverride.observerCriteria.instructions !== undefined ? { instructions: groupOverride.observerCriteria.instructions } : {}),
               ...(groupOverride.observerCriteria.focusTopics !== undefined ? { focusTopics: [...groupOverride.observerCriteria.focusTopics] } : {}),
               ...(groupOverride.observerCriteria.ignoreTopics !== undefined ? { ignoreTopics: [...groupOverride.observerCriteria.ignoreTopics] } : {}),
+              ...(groupOverride.observerCriteria.triggerKeywords !== undefined ? { triggerKeywords: [...groupOverride.observerCriteria.triggerKeywords] } : {}),
             }
           : {},
         effectiveCriteria: policy.observer.criteria,
@@ -1443,6 +1826,8 @@ export const chat = defineService({
         ownFocusTopics,
         inheritedIgnoreTopics,
         ownIgnoreTopics,
+        inheritedTriggerKeywords,
+        ownTriggerKeywords,
         changes,
       },
       totalMessages: allMessages.length,
@@ -1501,7 +1886,7 @@ export const chat = defineService({
     if (!patch || typeof patch !== 'object' || Array.isArray(patch))
       throw new TypeError('invalid_channel_config')
 
-    const native = id === 'ds-bot'
+    const native = chatPlatformOf(id) === 'ds-bot'
     const allowedKeys = new Set(native
       ? ['enabled', 'createMeshBot', 'meshBotName', 'chatConfig']
       : ['host', 'enabled', 'appId', 'appSecret', 'chatConfig', 'commitName', 'commitEmail'])
@@ -1525,8 +1910,10 @@ export const chat = defineService({
 
     if (native && patch.enabled === false && patch.chatConfig === undefined)
       return chat.removeCredentials(id)
-    const instance = instances.get(id)!
+    const instance = ensureInstance(id)!
     const existingRow = await db.channel.findById(id)
+    const platformKind = chatPlatformOf(id) ?? id
+    const ownerMainAgentId = existingRow?.mainAgentId ?? DEFAULT_MAIN_AGENT_ID
     const storedCreds = await resolveStoredCredentials(id)
     const nextHost = native ? null : normalizeOptionalHost(id, patch.host, existingRow?.host ?? null)
     const hostChanged = (existingRow?.host ?? null) !== nextHost
@@ -1595,6 +1982,7 @@ export const chat = defineService({
         { commitName: '', commitEmail: '', providerId, ...(native ? { meshBot: true as const } : {}) },
         botAccount,
         hostChanged,
+        { kind: platformKind, mainAgentId: ownerMainAgentId },
       )
       if (native && !enabled)
         await instance.stop()
@@ -1680,8 +2068,8 @@ export const chat = defineService({
     ensureBooted()
     if (!isChatChannelId(id))
       throw new TypeError('channel_unsupported')
-    const instance = instances.get(id)!
-    if (id === 'ds-bot') {
+    const instance = ensureInstance(id)!
+    if (chatPlatformOf(id) === 'ds-bot') {
       await db.channel.removeCredentials(id)
       await instance.stop()
       await accountLocks.get(id)
@@ -1704,14 +2092,15 @@ export const chat = defineService({
       await restoreCredentialPair(id, { previousAppId: prevId?.value, previousAppSecret: prevSecret?.value }).catch(() => undefined)
       throw new Error('channel_credentials_delete_failed')
     }
-    if (id === 'wechat')
+    if (chatPlatformOf(id) === 'wechat')
       await wechatDriver.stateStore.clearSessionData().catch(() => undefined)
     return (await channel.list(id))[0]!
   },
 
   async startAuth(id: ChatChannelId): Promise<ChannelAuthentication> {
     ensureBooted()
-    if (id !== 'qq' && id !== 'wechat')
+    const platform = chatPlatformOf(id)
+    if (platform !== 'qq' && platform !== 'wechat')
       throw new TypeError('channel_unsupported')
 
     const existing = activeAuthByChannel.get(id)
@@ -1725,7 +2114,7 @@ export const chat = defineService({
         id: randomUUID(),
         channelId: id,
         status: 'pending',
-        output: id === 'wechat' ? '正在生成微信扫码登录二维码…' : 'Generating QQ Bot QR code...',
+        output: platform === 'wechat' ? '正在生成微信扫码登录二维码…' : 'Generating QQ Bot QR code...',
       },
       controller: new AbortController(),
     }
@@ -1747,7 +2136,7 @@ export const chat = defineService({
       settleFirstEvent?.()
     }
 
-    if (id === 'wechat') {
+    if (platform === 'wechat') {
       session.stopQr = startWechatQrBind(
         {
           onQr: ({ qrUrl, qrCodeDataUrl }) => {
@@ -1944,6 +2333,66 @@ export const chat = defineService({
     pruneAuthSessions()
     const session = authById.get(authId)
     return session?.view.channelId === id ? snapshotAuth(session) : null
+  },
+
+  async updateGroupPreset(
+    channelId: ChatChannelId,
+    chatId: string,
+    targetPreset: ChatGroupScenarioPreset,
+    options?: { actor?: 'human' | 'orchestrator' | 'reception', reason?: string, chatName?: string },
+  ): Promise<ChatChannelConfig> {
+    if (!isChatChannelId(channelId))
+      throw new TypeError('channel_unsupported')
+    const trimmedChatId = chatId.trim()
+    if (!trimmedChatId)
+      throw new TypeError('invalid_group_target')
+    if (!['inherit', 'quiet', 'smart', 'active', 'custom'].includes(targetPreset))
+      throw new TypeError('invalid_scenario_preset')
+
+    const key = await configStorageKey(channelId)
+    return serializeConfigWrite(channelId, async () => {
+      const current = await loadStoredConfig(channelId, key)
+      const existing = current.groups.find(item => item.chatId === trimmedChatId)
+      const nextGroup: ChatGroupOverride = existing
+        ? { ...existing }
+        : { chatId: trimmedChatId, ...(options?.chatName?.trim() ? { name: options.chatName.trim() } : {}) }
+      if (targetPreset === 'inherit') {
+        delete nextGroup.scenarioPreset
+        delete nextGroup.passiveGroupEnabled
+        delete nextGroup.passiveIntervalSeconds
+        delete nextGroup.passiveMessageCount
+      }
+      else {
+        nextGroup.scenarioPreset = targetPreset
+        if (targetPreset !== 'custom') {
+          delete nextGroup.passiveGroupEnabled
+          delete nextGroup.passiveIntervalSeconds
+          delete nextGroup.passiveMessageCount
+        }
+      }
+      const nextGroups = existing
+        ? current.groups.map(item => item.chatId === trimmedChatId ? nextGroup : item)
+        : [...current.groups, nextGroup]
+      const updated = normalizeChatConfig({
+        ...current,
+        groups: nextGroups,
+        updatedAt: now(),
+      })
+      await storage.setItem(key, updated)
+      const label = CHAT_SCENARIO_PRESET_LABELS[targetPreset]
+      await recordObserverCriteriaChange(channelId, {
+        id: randomUUID(),
+        channelId,
+        chatId: trimmedChatId,
+        scope: 'group',
+        actor: options?.actor ?? 'reception',
+        reason: (options?.reason?.trim() || `群聊场景预设已切换为「${label}」`).slice(0, 300),
+        at: now(),
+        before: {},
+        after: {},
+      }).catch(() => undefined)
+      return updated
+    })
   },
 
   async cancelAuth(id: ChatChannelId): Promise<void> {

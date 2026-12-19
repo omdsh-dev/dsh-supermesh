@@ -19,6 +19,7 @@ const GIT_SHA_RE = /^[0-9a-f]{40}$/i
 const FEISHU_ID_RE = /^(?:oc|ou|om|on|cli)_[a-z0-9]{12,}$/i
 const INTERNAL_PREFIX_RE = /^(github|gitlab|qq|feishu|wechat|ds-bot):/i
 const OPAQUE_TOKEN_RE = /^(?=.*\d)[\w.-]{28,}$/
+const SYNTHETIC_CHAT_TITLE_RE = /^(?:QQ|飞书|微信|DS Bot)\s*(?:群聊|私聊)(?:\s*[：:(（]|$)/i
 const GITHUB_URL_RE = /^https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(pull|issues)\/([1-9]\d*)(?:[/?#]|$)/i
 const GITLAB_URL_RE = /^https?:\/\/[^/\s]+\/(.+?)(?:\/-)?\/(merge_requests|issues)\/([1-9]\d*)(?:[/?#]|$)/i
 const GITHUB_COLON_REF_RE = /^([\w.-]+\/[\w.-]+):([1-9]\d*)$/
@@ -109,6 +110,11 @@ export function sanitizeChatTitle(title: string, fallback = ''): string {
     .replace(/^((?:QQ|飞书|微信|DS Bot)\s*(?:群聊|私聊))\s*[：:]\s*$/, '$1')
     .trim()
   return stripped || fallback
+}
+
+export function isSyntheticChatTitle(title: string | null | undefined): boolean {
+  const trimmed = title?.trim() ?? ''
+  return !trimmed || SYNTHETIC_CHAT_TITLE_RE.test(trimmed)
 }
 
 export function formatActorDisplay(actorName?: string | null, fallbackId?: string | null): string {

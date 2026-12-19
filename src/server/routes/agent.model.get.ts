@@ -1,4 +1,5 @@
+import type { AgentModelState } from '@/service/role-model.types'
 import { defineHandler } from 'h3'
-import { setting } from '@/service/setting'
+import { roleModel } from '@/service/role-model'
 
-export default defineHandler(async () => (await setting.load()).models)
+export default defineHandler(async (): Promise<AgentModelState> => roleModel.getState())

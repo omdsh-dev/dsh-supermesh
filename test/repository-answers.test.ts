@@ -48,7 +48,7 @@ describe('仓库评论回答', () => {
     const port: AnswerPort = { channel, admin: async row => row.admin === true, scope: async () => scope }
     const environment = { login: 'mesh.bot', providerId: '1', repositoryId: '2' }
     await db.insertInto('channel').values({ id: channel, name: channel, enabled: 1, host: null, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
-    const thread: ThreadRow = { id: randomUUID(), channelId: channel, projectId: null, refId: scope, kind: 'issue', title: 'Issue', url: null, createdAt: at, updatedAt: at, triage: 'pending', triagedAt: null }
+    const thread: ThreadRow = { id: randomUUID(), channelId: channel, mainAgentId: null, projectId: null, refId: scope, kind: 'issue', title: 'Issue', url: null, createdAt: at, updatedAt: at, triage: 'pending', triagedAt: null }
     await db.thread.record(thread)
     const triggerId = randomUUID()
     await db.trigger.ingest({ id: triggerId, channelId: channel, threadId: thread.id, kind: 'open', actorName: 'admin', human: 1, mentioned: 0, text: 'issue', url: 'https://example.org', at, ref: null })

@@ -4,6 +4,7 @@ import * as channel from '@/ai/_shared/tools/channel'
 import * as sharedCommunicate from '@/ai/_shared/tools/communicate'
 import * as contextTools from '@/ai/_shared/tools/context'
 import * as inbox from '@/ai/_shared/tools/inbox'
+import * as memoryTools from '@/ai/_shared/tools/memory'
 import * as sharedTicket from '@/ai/_shared/tools/ticket'
 import * as communicateTools from '@/ai/orchestrator/tools/communicate'
 import * as observerTools from '@/ai/orchestrator/tools/observer'
@@ -20,6 +21,7 @@ export const orchestrator = definePreset({
   tools: [
     channel.read_channel,
     channel.send_channel,
+    channel.react_channel,
 
     sharedCommunicate.answer,
 
@@ -30,6 +32,11 @@ export const orchestrator = definePreset({
     communicateTools.ask_user,
     observerTools.get_chat_observer,
     observerTools.update_chat_observer,
+    observerTools.request_group_preset_change,
+
+    memoryTools.memory_list,
+    memoryTools.memory_upsert,
+    memoryTools.memory_delete,
 
     supervisorTools.supervisor_list,
     supervisorTools.create_supervisor,
