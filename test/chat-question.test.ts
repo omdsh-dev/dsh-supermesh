@@ -3,7 +3,7 @@ import { validateArgs } from '@deepseek-ai/dsh-tools'
 import { sql } from 'kysely'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { questionParameters } from '@/channel/_shared/question'
-import { enqueueQuestion, loadQuestion } from '@/channel/chat/question'
+import { enqueueQuestion, loadQuestion } from '@/channel/bot/ds-bot/question'
 import { db } from '@/database'
 
 const id = randomUUID()

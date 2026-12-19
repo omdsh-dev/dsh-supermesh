@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { ChatMessageFilterStatus } from '@/client/pages/chat/model'
-import type { ChatChannelId } from '@/types/chat'
+import type { MessagingChannelId } from '@/types/chat'
 import { StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -11,7 +11,7 @@ import {
 } from '@/client/apis'
 import { Empty } from '@/client/components/empty'
 import { UsersRoundIcon } from '@/client/components/icons'
-import { channelMeta } from '@/client/config/channels'
+import { channelKindOf, channelMeta, CHANNELS } from '@/client/config/channels'
 import { keys } from '@/client/config/query-keys'
 import { useDebouncedValue } from '@/client/hooks/use-debounced-value'
 import { useActions, useStore } from '@/client/hooks/use-store'
@@ -28,13 +28,14 @@ function RoomDetailPane({
   chatId,
   onBack,
 }: {
-  channelId: ChatChannelId
+  channelId: MessagingChannelId
   chatId: string
   onBack: () => void
 }): ReactNode {
   const { t } = useTranslation()
   const client = useQueryClient()
-  const subTab = useStore(state => channelId === 'ds-bot' ? 'messages' : state.chat.subTab)
+  const isBotChannel = CHANNELS[channelKindOf(channelId)].category === 'bot'
+  const subTab = useStore(state => isBotChannel ? 'messages' : state.chat.subTab)
   const { setChatSubTab, openThread } = useActions()
 
   const [msgQuery, setMsgQuery] = useState('')
@@ -213,7 +214,7 @@ export function Chat(): ReactNode {
                   <Icon width={14} height={14} className="shrink-0" />
                   <span className="font-medium text-(--dsw-alias-label-primary)">{ch.name}</span>
                   <StateDot state={dotState} size={dotState === 'ongoing' ? 10 : 6} />
-                  {ch.channelId !== 'ds-bot' && (
+                  {CHANNELS[channelKindOf(ch.channelId)].category !== 'bot' && (
                     <span className="text-[11px] text-(--dsw-alias-label-secondary) tabular-nums">
                       {`${t('chatBudgetLabel')} ${budgetText}`}
                     </span>

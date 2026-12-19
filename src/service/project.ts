@@ -4,10 +4,10 @@ import type { DB } from '@/database/types'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import process from 'node:process'
 import { getServerContext } from 'dsh-h3/utils'
-import { meshWorkspaceDirectories } from '@/channel/ds-bot/driver'
 import { DSH_PLUGIN_HOME } from '@/config/paths'
 import { db } from '@/database'
 import { server } from '@/server'
+import { bot } from '@/service/bot'
 import { worktree } from '@/service/worktree'
 import { parseGitRemote } from '@/utils/repository'
 import { defineService } from '@/utils/service'
@@ -129,7 +129,7 @@ async function synchronize(): Promise<Selectable<DB['project']>[]> {
   factsCache.clear()
   const registry = getServerContext<Context>(server).workspaceRegistry
   const gitlabHost = await gitlabChannelHost()
-  await registerMeshWorkspaces(meshWorkspaceDirectories(), registry, gitlabHost)
+  await registerMeshWorkspaces(bot.workspaceDirectories(), registry, gitlabHost)
   // 同步会给每个宿主工作区（含派工 worktree）upsert 一行项目；保留谁必须先看同步前的启用状态，之后才不会被新行盖掉。
   const previouslyEnabled = (await db.project.listAll()).filter(row => row.enabled).map(row => row.id)
   const available: string[] = []

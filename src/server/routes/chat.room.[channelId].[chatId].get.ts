@@ -1,7 +1,9 @@
 import type { ChatRoomDetailResult } from '@/service/chat.types'
 import type { ChatMessageStatus } from '@/types/chat'
 import { defineHandler, getQuery, getRouterParam, HTTPError } from 'h3'
+import { isBotChannelId } from '@/channel/bot'
 import { isChatChannelId, isPrivateChatChannel } from '@/channel/chat'
+import { bot } from '@/service/bot'
 import { chat } from '@/service/chat'
 
 const MESSAGE_STATUSES = new Set<string>(['all', 'buffered', 'dismissed', 'notified', 'direct', 'followed', 'bot', 'archived'])
@@ -16,7 +18,8 @@ export default defineHandler(async (event): Promise<ChatRoomDetailResult> => {
   catch {
     chatId = rawChatId.trim()
   }
-  if (!isChatChannelId(channelId) || isPrivateChatChannel(channelId))
+  const isBot = isBotChannelId(channelId)
+  if (!isBot && (!isChatChannelId(channelId) || isPrivateChatChannel(channelId)))
     throw new HTTPError({ status: 400, message: 'channel_unsupported' })
   if (!chatId)
     throw new HTTPError({ status: 400, message: 'invalid_chat_id' })
@@ -26,10 +29,13 @@ export default defineHandler(async (event): Promise<ChatRoomDetailResult> => {
     ? query.status as 'all' | ChatMessageStatus
     : 'all'
   const includeDismissed = query.includeDismissed !== 'false'
-
-  return chat.getRoomDetail(channelId, chatId, {
+  const detailQuery = {
     ...(query.query ? { query: query.query } : {}),
     status,
     includeDismissed,
-  })
+  }
+
+  return isBot
+    ? bot.getRoomDetail(channelId, chatId, detailQuery)
+    : chat.getRoomDetail(channelId, chatId, detailQuery)
 })

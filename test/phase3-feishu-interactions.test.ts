@@ -22,7 +22,7 @@ import {
   parseFeishuAskOptions,
   parseFeishuCardAction,
   shouldUseFeishuRichCard,
-} from '@/channel/feishu'
+} from '@/channel/chat/providers/feishu'
 import { db } from '@/database'
 import { courier } from '@/service/courier'
 
@@ -202,7 +202,29 @@ describe('phase 3: Feishu interactive cards, reactions, mentions, names & file a
     const driver: ChatDriver = {
       id: 'feishu',
       name: '飞书',
-      capabilities: ['text', 'mention', 'quote', 'thread', 'history', 'interactive_card', 'reaction', 'file_attachment'],
+      category: 'chat',
+      credentialKeys: { appId: 'SUPERMESH_FEISHU_APP_ID', appSecret: 'SUPERMESH_FEISHU_APP_SECRET' },
+      facets: {
+        group: { supported: true, passiveSupported: true },
+        threading: {
+          perMessageRoot: true,
+          parseRef: refId => refId.startsWith('dm:') ? { scope: 'direct', chatId: refId.slice(3) } : { scope: 'group', chatId: refId.split(':')[0] ?? refId, rootId: refId.includes(':') ? refId.slice(refId.indexOf(':') + 1) : undefined },
+          formatDirectRef: chatId => `dm:${chatId}`,
+          formatGroupRef: (chatId, rootId) => rootId ? `${chatId}:${rootId}` : chatId,
+        },
+        mention: { supportsOutboundMention: true },
+        quote: {},
+        interactive: { kind: 'card', updatable: true },
+        reaction: {
+          async add(messageId, emojiType) {
+            addedReactions.push({ messageId, emojiType })
+            return `rx_${messageId}_${emojiType}`
+          },
+          async remove(messageId, reactionId) {
+            removedReactions.push({ messageId, reactionId })
+          },
+        },
+      },
       async probe() {
         return { botId: 'bot-1', botName: 'TestBot' }
       },
@@ -212,13 +234,6 @@ describe('phase 3: Feishu interactive cards, reactions, mentions, names & file a
       async send(req) {
         sentRequests.push(req)
         return { remoteId: `om_out_${randomUUID()}` }
-      },
-      async addReaction(messageId, emojiType) {
-        addedReactions.push({ messageId, emojiType })
-        return `rx_${messageId}_${emojiType}`
-      },
-      async removeReaction(messageId, reactionId) {
-        removedReactions.push({ messageId, reactionId })
       },
     }
 

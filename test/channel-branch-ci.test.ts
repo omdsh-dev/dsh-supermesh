@@ -1,9 +1,9 @@
 import type { Selectable } from 'kysely'
-import type { RemotePort } from '@/channel/github/service/ci.types'
+import type { GitHubCiRemote } from '@/channel/git'
 import type { DB } from '@/database/types'
 import { randomUUID } from 'node:crypto'
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { ci } from '@/channel/github/service/ci'
+import { githubCi as ci } from '@/channel/git'
 import { db } from '@/database'
 
 const suffix = randomUUID().slice(0, 8)
@@ -18,10 +18,10 @@ const head = 'cf85275ad410509c3177a2fbb0d44f15e9aac067'
 let project: Selectable<DB['project']>
 const requests: string[] = []
 
-const remote: RemotePort = {
+const remote: GitHubCiRemote = {
   project: async () => project,
   probe: async () => ({ providerId: '1', login: 'gate-bot', repositoryId: '2', defaultBranch: 'main' }),
-  request: async (path) => {
+  request: async (_site, path) => {
     requests.push(path)
     if (path.includes('/check-runs?'))
       return { check_runs: [] }

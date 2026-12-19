@@ -174,7 +174,7 @@ export function Projects({ onNotice }: { onNotice: (notice: SettingNotice | null
                         : t('settingCollectionFailed', { reasons: failure.map(code => collectionReason(t, code)).join('、'), time: new Date(project.collection.collectedAt).toLocaleTimeString() }))
                     : null
                   return (
-                    <li key={project.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-(--dsw-alias-border-l3) px-5 py-3.5">
+                    <li key={project.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-(--dsw-alias-border-l3) px-5 py-3">
                       <div className="min-w-0 flex-1 basis-52">
                         <div className="truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{project.name}</div>
                         <a
@@ -188,8 +188,16 @@ export function Projects({ onNotice }: { onNotice: (notice: SettingNotice | null
                           <span className="truncate font-mono">{`${project.repository!.platform}:${project.repository!.owner}/${project.repository!.name}`}</span>
                           <IconRightUpOutlineRegular size={12} className="shrink-0" />
                         </a>
+                        {status && (
+                          <div
+                            title={status}
+                            className={`mt-0.5 truncate text-[11px] leading-4 ${project.collection?.ok ? 'text-(--dsw-alias-label-tertiary)' : 'text-(--dsw-alias-state-error-primary)'}`}
+                          >
+                            {status}
+                          </div>
+                        )}
                       </div>
-                      <div className="flex shrink-0 items-center gap-3">
+                      <div className="flex shrink-0 items-center gap-2.5">
                         {showMainAgentPicker && (
                           <Menu
                             open={openAgentMenuId === project.id}
@@ -223,14 +231,6 @@ export function Projects({ onNotice }: { onNotice: (notice: SettingNotice | null
                               </button>
                             )}
                           />
-                        )}
-                        {status && (
-                          <span
-                            title={status}
-                            className={`max-w-72 truncate text-right text-xs leading-4 ${project.collection?.ok ? 'text-(--dsw-alias-label-tertiary)' : 'text-(--dsw-alias-state-error-primary)'}`}
-                          >
-                            {status}
-                          </span>
                         )}
                         <Switch
                           disabled={saving || refreshing || (!project.remoteUrl && !project.enabled)}

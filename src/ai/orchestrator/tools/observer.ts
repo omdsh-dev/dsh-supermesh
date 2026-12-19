@@ -3,6 +3,7 @@ import type { ChatGroupScenarioPreset } from '@/types/chat'
 import type { ShortIds } from '@/utils/short-ids'
 import { defineTool } from '@/ai/_shared/tools/define'
 import { shortJson } from '@/ai/_shared/tools/rows'
+import { enqueueQuestion } from '@/channel/bot'
 import {
   CHAT_SCENARIO_PRESET_LABELS,
   extractChatScopeAndId,
@@ -10,7 +11,6 @@ import {
   listChatChannelIds,
   registerTicketApproval,
 } from '@/channel/chat'
-import { enqueueQuestion } from '@/channel/chat/question'
 import { db } from '@/database'
 import { chat } from '@/service/chat'
 import { references } from '@/service/references'

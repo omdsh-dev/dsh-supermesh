@@ -19,6 +19,7 @@ import type {
   ChatObserverCriteriaChangeRecord,
   ChatObserverRunRecord,
   ChatScope,
+  MessagingChannelId,
   PassiveTicketPolicy,
 } from '@/types/chat'
 
@@ -45,7 +46,7 @@ export interface ChatMemberView extends ChatKnownMember {
 }
 
 export interface ChatMemberListResult {
-  channelId: ChatChannelId
+  channelId: MessagingChannelId
   members: ChatMemberView[]
 }
 
@@ -69,7 +70,7 @@ export interface ChatRoomLiveState {
 }
 
 export interface ChatRoomSummary {
-  channelId: ChatChannelId
+  channelId: MessagingChannelId
   chatId: string
   scope: ChatScope
   title: string
@@ -86,7 +87,7 @@ export interface ChatRoomSummary {
 }
 
 export interface ChatChannelOverview {
-  channelId: ChatChannelId
+  channelId: MessagingChannelId
   name: string
   enabled: boolean
   connectionStatus: ChatConnectionStatus

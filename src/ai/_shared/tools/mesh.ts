@@ -1,10 +1,7 @@
-import { resolveGroupPolicy } from '@/channel/chat/config'
-import { meshRoomContext } from '@/channel/ds-bot/room'
-import { chat } from '@/service/chat'
+import { bot } from '@/service/bot'
 
 export async function currentRoom(chatId: string) {
-  const policy = resolveGroupPolicy(await chat.loadConfig('ds-bot'), chatId)
-  return meshRoomContext(chatId, policy.defaultProjectId)
+  return bot.roomContext(chatId)
 }
 
 const prefix = 'ds-bot:group:'

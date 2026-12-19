@@ -273,7 +273,7 @@ export function Agents({ onNotice }: { onNotice: () => void }): ReactNode {
           )}
         </header>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-5 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-5 py-3.5">
           <div className="min-w-56 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('settingAgentsDefaultTitle')}</h4>
@@ -335,7 +335,7 @@ export function Agents({ onNotice }: { onNotice: () => void }): ReactNode {
           }
 
           return (
-            <div key={role} className="flex flex-wrap items-center justify-between gap-3 border-t border-(--dsw-alias-border-l3) px-5 py-4">
+            <div key={role} className="flex flex-wrap items-center justify-between gap-3 border-t border-(--dsw-alias-border-l3) px-5 py-3.5">
               <div className="flex min-w-56 flex-1 items-start gap-2.5">
                 <span className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-(--dsw-alias-card-fill) text-(--dsw-alias-label-secondary)">
                   <Icon width={14} height={14} />

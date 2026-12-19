@@ -45,7 +45,7 @@ describe('report 带上的变更请求地址', () => {
   })
 
   it('dS Bot 来源的票也能挂项目仓库的 GitLab MR', async () => {
-    const { gitlab } = await import('@/channel/gitlab/channel')
+    const { gitlab } = await import('@/channel/git')
     const site = await gitlab.site()
     const mrUrl = `${site}/omdsh-dev/dsh-supermesh/-/merge_requests/4242`
     await db.updateTable('project').set({ remoteUrl: `${site}/omdsh-dev/dsh-supermesh.git` }).where('id', '=', projectId).execute()

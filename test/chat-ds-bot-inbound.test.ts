@@ -1,7 +1,7 @@
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { describe, expect, it } from 'vitest'
-import { formatRoundContext } from '@/channel/chat/round'
-import { dsBotTurn, normalizeDsBotInbound, observeDsBotLine, parseDsBotChatId, workDelegationText } from '@/channel/ds-bot/inbound'
+import { dsBotTurn, normalizeDsBotInbound, observeDsBotLine, parseDsBotChatId, workDelegationText } from '@/channel/bot/ds-bot/inbound'
+import { formatRoundContext } from '@/channel/bot/ds-bot/round'
 
 const botId = 'mesh'
 const room = { id: 'alpha', name: '研发', members: [botId, 'other'], mode: 'admin' as const, admin: 'other' }

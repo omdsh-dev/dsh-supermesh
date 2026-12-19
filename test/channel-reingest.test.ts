@@ -1,8 +1,7 @@
 import type { ThreadRow } from '@/service/courier.types'
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { github } from '@/channel/github/channel'
-import { binding as githubBinding } from '@/channel/github/service/binding'
+import { createGitBinding, github, githubProvider } from '@/channel/git'
 import { db } from '@/database'
 import { authorization } from '@/service/authorization'
 import { courier } from '@/service/courier'
@@ -17,7 +16,7 @@ const bot = `reingest-bot-${suffix}`
 const admin = `reingest-admin-${suffix}`
 const at = '2026-11-26T10:00:00.000Z'
 const later = '2026-11-26T10:10:00.000Z'
-const ingestor = githubBinding.of(github).ingestor
+const ingestor = createGitBinding(githubProvider, github).ingestor
 
 let thread: ThreadRow
 

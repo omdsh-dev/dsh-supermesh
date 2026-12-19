@@ -28,7 +28,7 @@ import {
   WECHAT_CONTEXT_TOKEN_TTL_MS,
   wechatDriver,
   WechatStateStore,
-} from '@/channel/wechat'
+} from '@/channel/chat/providers/wechat'
 import { db } from '@/database'
 
 const PNG_1X1 = Buffer.from(
@@ -593,7 +593,7 @@ describe('wechat driver end-to-end against local iLink HTTP server (zero mocks)'
       channelId: 'wechat',
       attachments: normalized.attachments!,
       uploadDir,
-      downloadAttachment: (att, sig) => driver.downloadAttachment!(att, creds, sig),
+      downloadAttachment: (att, sig) => driver.facets.media!.download(att, creds, sig),
     })
 
     expect(landed).toHaveLength(1)

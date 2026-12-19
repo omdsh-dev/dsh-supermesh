@@ -1,15 +1,18 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-shell-env'
 import type {} from '@deepseek-ai/dsh-tools'
+import type { GitProvider } from '@/channel/git'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { access, mkdir, rename, writeFile } from 'node:fs/promises'
 import { delimiter, join, resolve } from 'node:path'
 import process from 'node:process'
 import { getServerContext } from 'dsh-h3/utils'
+import { escapeRegex } from '@/channel/_shared/primitives'
+import { hasGitCapability, listGitProviders } from '@/channel/git'
 import { DSH_PLUGIN_HOME } from '@/config/paths'
 import { db } from '@/database'
 import { server } from '@/server'
-import { channel } from '@/service/channel'
+import { git } from '@/service/git'
 import { session } from '@/service/session'
 import { defineService } from '@/utils/service'
 
@@ -45,13 +48,16 @@ const cleared = [
   'GIT_COMMITTER_NAME',
   'GIT_COMMITTER_EMAIL',
 ]
-/** 角色会话标记：由 `ctx.shellEnv` 按调用会话注入，shim 只在这个变量存在时才切到 bot 身份。 */
 const ROLE_MARKER = 'DSH_SUPERMESH_ROLE'
-/** `gh-default` 只接受自动合并的两条命令，其它子命令一律拒绝。 */
 const AUTO_MERGE_REJECT = 'gh-default only allows auto-merge: pr merge --auto --merge --match-head-commit SHA --repo OWNER/REPO, or pr merge --disable-auto. Publish with the bot gh.'
 let restore: (() => void) | undefined
 let writing: Promise<unknown> = Promise.resolve()
 let basePath = ''
+
+function cliNamesPattern(): string {
+  const names = listGitProviders().map(provider => escapeRegex(provider.cliName))
+  return names.length ? names.join('|') : 'gh|glab'
+}
 
 export const shell = defineService({
   async start(): Promise<() => Promise<void>> {
@@ -80,7 +86,8 @@ export const shell = defineService({
         if ((name !== 'pwsh' && name !== 'bash' && name !== 'run_code') || !agent || !session.roleOf(agent))
           return
         if (name === 'run_code') {
-          if (args && typeof args === 'object' && 'code' in args && typeof args.code === 'string' && /\b(?:execFile|spawn)(?:Sync)?\s*\(\s*['"`](?:git|gh|glab)(?:\.exe)?['"`]/i.test(args.code))
+          const spawnPattern = new RegExp(`\\b(?:execFile|spawn)(?:Sync)?\\s*\\(\\s*['"\`](?:git|${cliNamesPattern()})(?:\\.exe)?['"\`]`, 'i')
+          if (args && typeof args === 'object' && 'code' in args && typeof args.code === 'string' && spawnPattern.test(args.code))
             return '请通过本机 Shell 工具执行 Git 和平台 CLI，直接启动子进程没有机器人环境。'
           return
         }
@@ -96,7 +103,6 @@ export const shell = defineService({
           return active.run(name, next)
         return next()
       }))
-      // shellEnv 仅接受 DSH_*，普通变量在官方工具解析本次请求时交给执行器，保留原有沙箱与任务生命周期。
       disposers.push(ctx.on('internal/get', (_ctx, key, _error, next) => {
         const dialect = key === 'shell' && active.getStore()
         if (!dialect)
@@ -133,6 +139,12 @@ function roleShell(executor: Context['shell'], dialect: 'pwsh' | 'bash'): Contex
   const resolveRequest: Context['shell']['resolve'] = (request) => {
     if (!request.dshEnv?.DSH_SUPERMESH_ROLE)
       return executor.resolve(request)
+    const providerEnv: Record<string, string> = {}
+    for (const provider of listGitProviders()) {
+      providerEnv[provider.cliEnv.configEnv] = join(directory, provider.cliName)
+      for (const [key, value] of Object.entries(provider.cliEnv.keyringEnv ?? {}))
+        providerEnv[key] = value
+    }
     return executor.resolve({
       ...request,
       command: initialization(dialect) + request.command,
@@ -143,9 +155,7 @@ function roleShell(executor: Context['shell'], dialect: 'pwsh' | 'bash'): Contex
         GIT_CONFIG_NOSYSTEM: '1',
         GIT_ASKPASS: '',
         GIT_TERMINAL_PROMPT: '0',
-        GH_CONFIG_DIR: join(directory, 'gh'),
-        GLAB_CONFIG_DIR: join(directory, 'glab'),
-        GLAB_USE_KEYRING: 'false',
+        ...providerEnv,
       },
     })
   }
@@ -161,13 +171,14 @@ function roleShell(executor: Context['shell'], dialect: 'pwsh' | 'bash'): Contex
 }
 
 function writesAuthentication(command: string): boolean {
+  const cliAuthPattern = new RegExp(`\\b(?:${cliNamesPattern()})(?:\\.exe|\\.cmd)?\\s+auth\\s+(?:setup-git|login|logout|switch|refresh)\\b`, 'i')
   return command.replaceAll(/["'`]/g, '').split(/[;&|\n]/).some((part) => {
-    if (/\b(?:gh|glab)(?:\.exe|\.cmd)?\s+auth\s+(?:setup-git|login|logout|switch|refresh)\b/i.test(part))
+    if (cliAuthPattern.test(part))
       return true
     const words = part.toLowerCase().trim().split(/\s+/)
-    const git = words.findIndex(word => /(?:^|[\\/])git(?:\.exe)?$/.test(word))
-    const config = words.indexOf('config', git + 1)
-    if (git < 0 || config < 0)
+    const gitIndex = words.findIndex(word => /(?:^|[\\/])git(?:\.exe)?$/.test(word))
+    const config = words.indexOf('config', gitIndex + 1)
+    if (gitIndex < 0 || config < 0)
       return false
     for (const word of words.slice(config + 1)) {
       if (/^(?:--get(?:-all|-regexp|-urlmatch)?|--list|get|list)$/.test(word))
@@ -179,52 +190,10 @@ function writesAuthentication(command: string): boolean {
   })
 }
 
-async function refresh(): Promise<void> {
-  const [github, gitlab, views, projects] = await Promise.all([channel.connection('github'), channel.connection('gitlab'), channel.list(), db.project.listAll()])
-  await Promise.all([bin, join(directory, 'gh'), join(directory, 'glab')].map(path => mkdir(path, { recursive: true, mode: 0o700 })))
-  const gitlabSite = new URL(gitlab.host ?? 'https://gitlab.com')
-  const gitlabHost = gitlabSite.host
-  const bot = (kind: string) => views.find(view => view.id === kind)?.accounts.find(account => account.role === 'bot')?.name ?? ''
-  await own(join(directory, 'gh', 'hosts.yml'), JSON.stringify(github.enabled && github.token ? { 'github.com': { oauth_token: github.token, user: bot('github'), git_protocol: 'https' } } : {}))
-  // glab 的 git_protocol 只接受 ssh|https，纯 HTTP 站点靠下面的 gitconfig insteadOf 落到实际协议。
-  await own(join(directory, 'glab', 'config.yml'), JSON.stringify({ git_protocol: 'https', hosts: gitlab.enabled && gitlab.token ? { [gitlabHost]: { token: gitlab.token, user: bot('gitlab'), api_protocol: gitlabSite.protocol.slice(0, -1), git_protocol: 'https' } } : {} }))
-  const shellPath = shellPathOf(basePath)
-  for (const cli of ['gh', 'glab'] as const) {
-    const connection = cli === 'gh' ? github : gitlab
-    if (!connection.enabled || !connection.token) {
-      await own(join(bin, cli), `#!/bin/sh\necho '${cli} bot is disabled' >&2\nexit 1\n`, 0o700)
-      await own(join(bin, `${cli}.cmd`), `@echo off\r\necho ${cli} bot is disabled 1>&2\r\nexit /b 1\r\n`, 0o700)
-      continue
-    }
-    const executable = await nativeCli(cli)
-    const configKey = cli === 'gh' ? 'GH_CONFIG_DIR' : 'GLAB_CONFIG_DIR'
-    const hostKey = cli === 'gh' ? 'GH_HOST' : 'GITLAB_HOST'
-    const host = cli === 'gh' ? 'github.com' : gitlabHost
-    // glab 的 keyring 不理会 GLAB_CONFIG_DIR，会读到系统里的个人 token；
-    // 强制文件存储，保证包装器只认本目录下这份 bot 凭据。
-    const keyringKeys = cli === 'glab' ? ['GLAB_USE_KEYRING'] : []
-    const botEnv = [
-      ...tokens.map(key => `unset ${key}`),
-      `export PATH=${quote(shellPath)}`,
-      `export ${configKey}=${quote(join(directory, cli).replaceAll('\\', '/'))}`,
-      `export ${hostKey}=${quote(host)}`,
-      ...keyringKeys.map(key => `export ${key}=false`),
-    ]
-    await own(join(bin, cli), ['#!/bin/sh', `if [ -z "$${ROLE_MARKER}" ]; then exec ${executable ? quote(executable.replaceAll('\\', '/')) : 'exit 127'} "$@"; fi`, ...botEnv, executable ? `exec ${quote(executable.replaceAll('\\', '/'))} "$@"` : `echo '${cli} is not installed' >&2; exit 127`, ''].join('\n'), 0o700)
-    const cmd = (value: string) => value.replaceAll('%', '%%')
-    const botCmd = [
-      ...tokens.map(key => `set "${key}="`),
-      `set "PATH=${cmd(basePath)}"`,
-      `set "${configKey}=${cmd(join(directory, cli))}"`,
-      `set "${hostKey}=${host}"`,
-      ...keyringKeys.map(key => `set "${key}=false"`),
-    ]
-    await own(join(bin, `${cli}.cmd`), ['@echo off', 'setlocal', `if not defined ${ROLE_MARKER} goto plain`, ...botCmd, executable ? `"${cmd(executable)}" %*` : `echo ${cli} is not installed 1>&2 & exit /b 127`, 'exit /b %errorlevel%', ':plain', executable ? `"${cmd(executable)}" %*` : `echo ${cli} is not installed 1>&2 & exit /b 127`, 'exit /b %errorlevel%', ''].join('\r\n'), 0o700)
-  }
-  const nativeGh = await nativeCli('gh')
+async function writeAutoMergeDefaultShim(cli: string, shellPath: string): Promise<void> {
+  const native = await nativeCli(cli)
   const escaping = ['GH_CONFIG_DIR', 'GH_HOST', ...tokens]
-  // 自动合并是唯一允许走宿主默认登录的入口：其它子命令（pr create、repo fork、auth 等）
-  // 在这里就拒绝，Worker 不会因为一次误用就把人类账号带进发布链。
+  // Only allow auto-merge commands on the host default login so Worker never publishes under a human account.
   const shGuard = [
     'gh_allowed=',
     'if [ "$1" = pr ] && [ "$2" = merge ]; then',
@@ -264,8 +233,64 @@ async function refresh(): Promise<void> {
     'exit /b 1',
     ':allow',
   ]
-  await own(join(bin, 'gh-default'), ['#!/bin/sh', `if [ -z "$${ROLE_MARKER}" ]; then exec ${nativeGh ? quote(nativeGh.replaceAll('\\', '/')) : 'exit 127'} "$@"; fi`, ...shGuard, ...escaping.map(key => `unset ${key}`), `export PATH=${quote(shellPath)}`, nativeGh ? `exec ${quote(nativeGh.replaceAll('\\', '/'))} "$@"` : 'echo gh is not installed >&2; exit 127', ''].join('\n'), 0o700)
-  await own(join(bin, 'gh-default.cmd'), ['@echo off', 'setlocal', `if not defined ${ROLE_MARKER} goto plain`, ...cmdGuard, ...escaping.map(key => `set "${key}="`), `set "PATH=${basePath.replaceAll('%', '%%')}"`, nativeGh ? `"${nativeGh.replaceAll('%', '%%')}" %*` : 'echo gh is not installed 1>&2 & exit /b 127', 'exit /b %errorlevel%', ':plain', nativeGh ? `"${nativeGh.replaceAll('%', '%%')}" %*` : 'echo gh is not installed 1>&2 & exit /b 127', 'exit /b %errorlevel%', ''].join('\r\n'), 0o700)
+  const shim = `${cli}-default`
+  await own(join(bin, shim), ['#!/bin/sh', `if [ -z "$${ROLE_MARKER}" ]; then exec ${native ? quote(native.replaceAll('\\', '/')) : 'exit 127'} "$@"; fi`, ...shGuard, ...escaping.map(key => `unset ${key}`), `export PATH=${quote(shellPath)}`, native ? `exec ${quote(native.replaceAll('\\', '/'))} "$@"` : `echo ${cli} is not installed >&2; exit 127`, ''].join('\n'), 0o700)
+  await own(join(bin, `${shim}.cmd`), ['@echo off', 'setlocal', `if not defined ${ROLE_MARKER} goto plain`, ...cmdGuard, ...escaping.map(key => `set "${key}="`), `set "PATH=${basePath.replaceAll('%', '%%')}"`, native ? `"${native.replaceAll('%', '%%')}" %*` : `echo ${cli} is not installed 1>&2 & exit /b 127`, 'exit /b %errorlevel%', ':plain', native ? `"${native.replaceAll('%', '%%')}" %*` : `echo ${cli} is not installed 1>&2 & exit /b 127`, 'exit /b %errorlevel%', ''].join('\r\n'), 0o700)
+}
+
+async function refresh(): Promise<void> {
+  const providers = listGitProviders()
+  const [channelRows, accountRows, projects] = await Promise.all([
+    db.channel.listAll(),
+    db.channelAccount.listAll(),
+    db.project.listAll(),
+  ])
+  const entries = await Promise.all(providers.map(async (provider) => {
+    const [connection, view] = await Promise.all([
+      git.connection(provider.id),
+      git.buildChannelView(provider.id, channelRows, accountRows),
+    ])
+    const site = provider.normalizeSite(connection.host ?? provider.defaultHost)
+    return { provider, connection, view, site, host: new URL(site).host }
+  }))
+  await Promise.all([bin, ...providers.map(provider => join(directory, provider.cliName))].map(path => mkdir(path, { recursive: true, mode: 0o700 })))
+  const shellPath = shellPathOf(basePath)
+  const cmd = (value: string) => value.replaceAll('%', '%%')
+  for (const { provider, connection, view, site, host } of entries) {
+    const bot = view.accounts.find(account => account.role === 'bot')?.name ?? ''
+    if (provider.hostsConfig) {
+      const configFile = provider.cliConfigFile ?? 'config.yml'
+      const activeToken = connection.enabled && connection.token ? connection.token : ''
+      await own(join(directory, provider.cliName, configFile), provider.hostsConfig(site, activeToken, bot))
+    }
+    const cli = provider.cliName
+    if (!connection.enabled || !connection.token) {
+      await own(join(bin, cli), `#!/bin/sh\necho '${cli} bot is disabled' >&2\nexit 1\n`, 0o700)
+      await own(join(bin, `${cli}.cmd`), `@echo off\r\necho ${cli} bot is disabled 1>&2\r\nexit /b 1\r\n`, 0o700)
+    }
+    else {
+      const executable = await nativeCli(cli)
+      const keyringEntries = Object.entries(provider.cliEnv.keyringEnv ?? {})
+      const botEnv = [
+        ...tokens.map(key => `unset ${key}`),
+        `export PATH=${quote(shellPath)}`,
+        `export ${provider.cliEnv.configEnv}=${quote(join(directory, cli).replaceAll('\\', '/'))}`,
+        ...(provider.cliEnv.hostEnv ? [`export ${provider.cliEnv.hostEnv}=${quote(host)}`] : []),
+        ...keyringEntries.map(([key, value]) => `export ${key}=${value}`),
+      ]
+      await own(join(bin, cli), ['#!/bin/sh', `if [ -z "$${ROLE_MARKER}" ]; then exec ${executable ? quote(executable.replaceAll('\\', '/')) : 'exit 127'} "$@"; fi`, ...botEnv, executable ? `exec ${quote(executable.replaceAll('\\', '/'))} "$@"` : `echo '${cli} is not installed' >&2; exit 127`, ''].join('\n'), 0o700)
+      const botCmd = [
+        ...tokens.map(key => `set "${key}="`),
+        `set "PATH=${cmd(basePath)}"`,
+        `set "${provider.cliEnv.configEnv}=${cmd(join(directory, cli))}"`,
+        ...(provider.cliEnv.hostEnv ? [`set "${provider.cliEnv.hostEnv}=${host}"`] : []),
+        ...keyringEntries.map(([key, value]) => `set "${key}=${value}"`),
+      ]
+      await own(join(bin, `${cli}.cmd`), ['@echo off', 'setlocal', `if not defined ${ROLE_MARKER} goto plain`, ...botCmd, executable ? `"${cmd(executable)}" %*` : `echo ${cli} is not installed 1>&2 & exit /b 127`, 'exit /b %errorlevel%', ':plain', executable ? `"${cmd(executable)}" %*` : `echo ${cli} is not installed 1>&2 & exit /b 127`, 'exit /b %errorlevel%', ''].join('\r\n'), 0o700)
+    }
+    if (hasGitCapability(provider.capabilities, 'auto_merge_default_cli'))
+      await writeAutoMergeDefaultShim(cli, shellPath)
+  }
   const gitQuote = (value: string) => JSON.stringify(value)
   const cliPath = (cli: string) => quote(join(bin, cli).replaceAll('\\', '/'))
   const lines = [
@@ -273,26 +298,44 @@ async function refresh(): Promise<void> {
     '\tuseConfigOnly = true',
     '[credential]',
     '\thelper =',
-    '[credential "https://github.com"]',
-    `\thelper = ${gitQuote(`!${cliPath('gh')} auth git-credential`)}`,
-    `[credential "${gitlabSite.origin}"]`,
-    `\thelper = ${gitQuote(`!f() { if test "$1" = get; then token=$( ${cliPath('glab')} config get token --host ${quote(gitlabHost)} ) || exit; test -n "$token" || exit; printf 'username=oauth2\\npassword=%s\\n' "$token"; fi; }; f`)}`,
-    '[url "https://github.com/"]',
-    '\tinsteadOf = git@github.com:',
-    '\tinsteadOf = ssh://git@github.com/',
-    `[url "${gitlabSite.origin}/"]`,
-    `\tinsteadOf = git@${gitlabHost}:`,
-    `\tinsteadOf = ssh://git@${gitlabHost}/`,
+  ]
+  for (const { provider, site } of entries) {
+    if (provider.gitCredentialHelper) {
+      lines.push(
+        `[credential "${site}"]`,
+        `\thelper = ${gitQuote(provider.gitCredentialHelper(site, cliPath(provider.cliName)))}`,
+      )
+    }
+  }
+  for (const { provider, site } of entries) {
+    const rules = provider.gitInsteadOf?.(site) ?? []
+    const grouped = new Map<string, string[]>()
+    for (const [targetUrl, sourceUrl] of rules) {
+      const list = grouped.get(targetUrl) ?? []
+      list.push(sourceUrl)
+      grouped.set(targetUrl, list)
+    }
+    for (const [targetUrl, sources] of grouped) {
+      lines.push(`[url "${targetUrl}"]`, ...sources.map(sourceUrl => `\tinsteadOf = ${sourceUrl}`))
+    }
+  }
+  lines.push(
     '[filter "lfs"]',
     '\tclean = git-lfs clean -- %f',
     '\tsmudge = git-lfs smudge -- %f',
     '\tprocess = git-lfs filter-process',
     '\trequired = true',
-  ]
+  )
+  const viewsById = new Map(entries.map(entry => [entry.provider.id, entry.view]))
+  const resolveProviderId = async (remoteUrl: string): Promise<GitProvider['id'] | null> => {
+    const resolved = await git.resolveForRemote(remoteUrl)
+    return resolved?.provider.id ?? null
+  }
   for (const project of projects) {
     if (!project.remoteUrl)
       continue
-    const metadata = views.find(view => view.id === (/github\.com[:/]/i.test(project.remoteUrl!) ? 'github' : 'gitlab'))
+    const providerId = await resolveProviderId(project.remoteUrl)
+    const metadata = providerId ? viewsById.get(providerId) : undefined
     if (!metadata?.commitName || !metadata.commitEmail)
       continue
     const identity = join(directory, `${project.id}.gitconfig`)

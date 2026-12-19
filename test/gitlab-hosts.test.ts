@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { hosts } from '@/channel/gitlab/service/hosts'
-import { resource } from '@/channel/gitlab/service/resource'
+import { gitlabHosts as hosts } from '@/channel/git/gitlab/hosts'
+import { gitlabResource as resource } from '@/channel/git/gitlab/resource'
 import { db } from '@/database'
 
 describe('gitLab 自建实例的网页 host 别名', () => {

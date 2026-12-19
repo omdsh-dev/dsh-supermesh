@@ -1,8 +1,9 @@
 import type { ThreadRow, TriggerRow } from '@/channel/_shared/types'
 import type { InferredMode, TriggerStrength } from '@/types/admission'
-import type { ChatActorRole, ChatChannelId, ChatMemberPermission, ChatScope } from '@/types/chat'
+import type { ChatActorRole, ChatMemberPermission, ChatScope, MessagingChannelId } from '@/types/chat'
 import { latestTrigger, triggerStrengthOf } from '@/channel/_shared/admission'
 import { placeholderThread } from '@/channel/_shared/thread-id'
+import { extractBotScopeAndId, isBotChannelId } from '@/channel/bot'
 import {
   evaluateChatAccess,
   extractChatScopeAndId,
@@ -10,10 +11,9 @@ import {
   isPrivateChatChannel,
   normalizeChatConfig,
 } from '@/channel/chat'
-import { isMeshBotSender } from '@/channel/chat/config'
 import { db } from '@/database'
 import { administrator } from '@/service/administrator'
-import { channel } from '@/service/channel'
+import { bot } from '@/service/bot'
 import { chat } from '@/service/chat'
 import { courier } from '@/service/courier'
 
@@ -31,47 +31,45 @@ export interface ChatTriggerAuthority {
   account?: string
 }
 
-/** 有效管理员名单：全局管理员对所有渠道生效，渠道专属管理员只在该渠道追加。 */
 export async function isChannelAdministrator(channelId: string, name: string | null | undefined): Promise<boolean> {
   return administrator.isAdministrator(channelId, name)
 }
 
-/** 触发作者是不是我们在该渠道的 bot 账号；读取时现查账号表，不额外存 self 列。 */
 async function ownAccount(trigger: TriggerRow): Promise<boolean> {
   const name = (trigger.actorName ?? '').toLowerCase()
   return name !== '' && (await db.channelAccount.findByChannel(trigger.channelId)).some(account => account.role === 'bot' && account.name.toLowerCase() === name)
 }
 
-export async function chatAdministratorsFor(channelId: ChatChannelId, senderId?: string): Promise<string[]> {
-  const identities = await administrator.identities(channelId)
-  if (channelId === 'ds-bot' && senderId) {
-    if (isMeshBotSender(channelId, senderId))
-      return []
-    const { appId } = await channel.meshBot()
-    if (appId && senderId === `ds-bot:${appId}:user`)
-      return [...identities, senderId]
-  }
-  return identities
+export async function chatAdministratorsFor(channelId: MessagingChannelId, senderId?: string): Promise<string[]> {
+  if (isBotChannelId(channelId))
+    return bot.administratorsFor(channelId, senderId)
+  return administrator.identities(channelId)
 }
 
 export async function resolveChatTriggerAuthority(
   trigger: TriggerRow,
   thread?: ThreadRow,
 ): Promise<ChatTriggerAuthority | null> {
-  if (!isChatChannelId(trigger.channelId))
+  const isChat = isChatChannelId(trigger.channelId)
+  const isBot = !isChat && isBotChannelId(trigger.channelId)
+  if (!isChat && !isBot)
     return null
+  const channelId = trigger.channelId as MessagingChannelId
   const resolvedThread = thread ?? await db.thread.findById(trigger.threadId)
   const [meta, config] = await Promise.all([
-    courier.state<{ senderId?: string, chatId?: string, scope?: ChatScope }>(trigger.channelId, 'trigger_meta', trigger.id),
-    chat.loadConfig(trigger.channelId).catch(() => trigger.channelId === 'ds-bot' ? null : normalizeChatConfig(null)),
+    courier.state<{ senderId?: string, chatId?: string, scope?: ChatScope }>(channelId, 'trigger_meta', trigger.id),
+    isBot
+      ? bot.loadConfig(channelId as Parameters<typeof bot.loadConfig>[0]).catch(() => null)
+      : chat.loadConfig(channelId as Parameters<typeof chat.loadConfig>[0]).catch(() => normalizeChatConfig(null)),
   ])
-  const extracted = resolvedThread
-    ? extractChatScopeAndId(trigger.channelId, resolvedThread.refId)
-    : extractChatScopeAndId(trigger.channelId, trigger.threadId)
+  const refInput = resolvedThread ? resolvedThread.refId : trigger.threadId
+  const extracted = isBot
+    ? extractBotScopeAndId(channelId as Parameters<typeof extractBotScopeAndId>[0], refInput)
+    : extractChatScopeAndId(channelId, refInput)
   const scope = meta?.scope ?? extracted.scope
   const chatId = meta?.chatId ?? extracted.chatId
   const senderId = meta?.senderId || trigger.actorName || ''
-  if (isPrivateChatChannel(trigger.channelId)) {
+  if (isChat && isPrivateChatChannel(channelId as Parameters<typeof isPrivateChatChannel>[0])) {
     return {
       role: 'admin',
       permission: 'admin',
@@ -83,7 +81,7 @@ export async function resolveChatTriggerAuthority(
       senderId,
     }
   }
-  if (!config || (trigger.channelId === 'ds-bot' && !trigger.human)) {
+  if (!config || (isBot && !trigger.human)) {
     return {
       role: 'member',
       permission: 'chat_only',
@@ -95,13 +93,22 @@ export async function resolveChatTriggerAuthority(
       senderId,
     }
   }
-  const decision = evaluateChatAccess(config, {
-    channelId: trigger.channelId,
-    userId: senderId,
-    scope,
-    chatId,
-    administrators: await chatAdministratorsFor(trigger.channelId, meta?.senderId),
-  })
+  const administrators = await chatAdministratorsFor(channelId, meta?.senderId)
+  const decision = isBot
+    ? bot.evaluateAccess(config, {
+        channelId: channelId as Parameters<typeof bot.evaluateAccess>[1]['channelId'],
+        userId: senderId,
+        scope,
+        chatId,
+        administrators,
+      })
+    : evaluateChatAccess(config, {
+        channelId,
+        userId: senderId,
+        scope,
+        chatId,
+        administrators,
+      })
   return {
     role: decision.role,
     permission: decision.permission,
@@ -115,10 +122,9 @@ export async function resolveChatTriggerAuthority(
   }
 }
 
-/** 按触发自身的点名事实和话题订阅判强度；订阅状态每次现查，票可能在建票之后才挂上。 */
 export async function triggerStrength(trigger: TriggerRow): Promise<TriggerStrength> {
   const thread = await db.thread.findById(trigger.threadId)
-  if (isChatChannelId(trigger.channelId)) {
+  if (isChatChannelId(trigger.channelId) || isBotChannelId(trigger.channelId)) {
     const [authority, followers, self] = await Promise.all([
       resolveChatTriggerAuthority(trigger, thread ?? undefined),
       db.ticketThread.listFollowers(trigger.threadId),
@@ -149,10 +155,6 @@ export async function triggerStrength(trigger: TriggerRow): Promise<TriggerStren
   })
 }
 
-/**
- * 建票前的来源话题登记：auto 模式下把本地还没有记录、但形式合法的来源话题补成占位，
- * 主编排不必等人到那条话题上补一句话。非 auto 保持原样，仍由建票侧拒绝未入库话题。
- */
 export async function registerMissingThreads(threadIds: string[], inferred: InferredMode, threads = db.thread): Promise<void> {
   if (inferred !== 'auto')
     return
@@ -173,7 +175,7 @@ export async function latestTriggerStrength(threadIds: string[], triggerId?: str
     trigger = latestTrigger(rows)
     // 不让同一话题里的新委派借用先前人类消息的授权。
     for (const row of rows) {
-      if (row.channelId === 'ds-bot' && !row.human && (!trigger || row.at >= trigger.at))
+      if (isBotChannelId(row.channelId) && !row.human && (!trigger || row.at >= trigger.at))
         trigger = row
     }
   }

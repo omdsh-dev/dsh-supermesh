@@ -1,5 +1,6 @@
 import type { InboxScope } from '@/database/models/inbox'
 import type { session } from '@/service/session'
+import { extractBotScopeAndId, isBotChannelId } from '@/channel/bot'
 import { extractChatScopeAndId } from '@/channel/chat/config'
 import { isChatChannelId } from '@/channel/chat/registry'
 import { db } from '@/database'
@@ -45,9 +46,11 @@ export const references = defineService({
       return true
     })
     for (const thread of threads) {
-      if (thread.kind === 'chat' && isChatChannelId(thread.channelId)) {
+      if (thread.kind === 'chat' && (isChatChannelId(thread.channelId) || isBotChannelId(thread.channelId))) {
         chats.add(thread.id)
-        const { scope, chatId } = extractChatScopeAndId(thread.channelId, thread.refId)
+        const { scope, chatId } = isBotChannelId(thread.channelId)
+          ? extractBotScopeAndId(thread.channelId, thread.refId)
+          : extractChatScopeAndId(thread.channelId, thread.refId)
         if (identity?.role === 'worker' && scope === 'direct' && !linked.has(thread.id))
           hidden.add(thread.id)
         refs.add('r', chatId, !hidden.has(thread.id))

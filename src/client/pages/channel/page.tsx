@@ -1,15 +1,35 @@
 import type { ReactNode } from 'react'
+import type { GetApiSupermeshChannelResponse } from '@/client/apis/index.type'
+import type { ChannelCategory } from '@/client/config/channels'
+import type { DshSupermeshKey } from '@/client/locale'
+import type { OverviewChannelKind } from '@/client/types'
+import type { ChatPlatformId } from '@/types/chat'
 import { Button, IconPlusOutlineRegular, Input } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
+import { isChatPlatformId } from '@/channel/chat/registry'
 import { getApiSupermeshChannel, getApiSupermeshMainAgent, postApiSupermeshChannel } from '@/client/apis'
-import { channelKindOf, channelKinds } from '@/client/config/channels'
+import { channelKindOf, channelKinds, CHANNELS } from '@/client/config/channels'
 import { keys } from '@/client/config/query-keys'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { Card } from '@/client/pages/channel/components/card'
 
-const EXTRA_PLATFORMS = ['feishu', 'qq', 'wechat'] as const
+type ChannelItem = GetApiSupermeshChannelResponse[number]
+
+const CATEGORY_SECTIONS: readonly { category: ChannelCategory, label: DshSupermeshKey }[] = [
+  { category: 'chat', label: 'channelCategoryChat' },
+  { category: 'git', label: 'channelCategoryGit' },
+  { category: 'bot', label: 'channelCategoryBot' },
+]
+
+interface CardEntry {
+  key: string
+  kind: OverviewChannelKind
+  channelId: string
+  channel?: ChannelItem
+  mainAgentName: string | null
+}
 
 export function Channel(): ReactNode {
   const { t } = useTranslation()
@@ -22,18 +42,32 @@ export function Channel(): ReactNode {
 
   const [agentFilter, setAgentFilter] = useState<string>('all')
   const [creating, setCreating] = useState(false)
-  const [platform, setPlatform] = useState<'feishu' | 'qq' | 'wechat'>('feishu')
+  const [selectedPlatform, setSelectedPlatform] = useState<ChatPlatformId | null>(null)
   const [instanceName, setInstanceName] = useState('')
   const [targetMainAgentId, setTargetMainAgentId] = useState<string>('')
   const [createError, setCreateError] = useState<string | null>(null)
 
   const createMutation = useMutation({
-    mutationFn: (body: { platform: 'feishu' | 'qq' | 'wechat', name?: string, mainAgentId: string }) => postApiSupermeshChannel(body),
+    mutationFn: (body: { platform: ChatPlatformId, name?: string, mainAgentId: string }) => postApiSupermeshChannel(body),
     onSettled: () => {
       void client.invalidateQueries({ queryKey: keys.channel })
       void client.invalidateQueries({ queryKey: keys.mainAgent })
     },
   })
+
+  const channelList = channels ?? []
+  const dynamicPlatforms: ChatPlatformId[] = []
+  for (const item of channelList) {
+    if (item.category === 'chat' && item.supportsMultiInstance && isChatPlatformId(item.kind) && !dynamicPlatforms.includes(item.kind))
+      dynamicPlatforms.push(item.kind)
+  }
+  const availablePlatforms: ChatPlatformId[] = dynamicPlatforms.length > 0
+    ? dynamicPlatforms
+    : channelKinds.filter((kind): kind is ChatPlatformId => CHANNELS[kind].category === 'chat' && isChatPlatformId(kind))
+
+  const platform: ChatPlatformId = selectedPlatform && availablePlatforms.includes(selectedPlatform)
+    ? selectedPlatform
+    : (availablePlatforms[0] ?? 'feishu')
 
   const effectiveTargetAgent = targetMainAgentId || mainAgents.find(a => !a.isDefault)?.id || mainAgents[0]?.id || 'default'
 
@@ -60,21 +94,38 @@ export function Channel(): ReactNode {
   }
 
   const agentNameById = new Map(mainAgents.map(agent => [agent.id, agent.name]))
-  const channelList = channels ?? []
-  const customChannels = channelList.filter(item => item.id.includes(':'))
 
-  const visibleBuiltinKinds = channelKinds.filter((kind) => {
-    if (!hasMultiAgents || agentFilter === 'all')
-      return true
-    const matched = channelList.find(item => item.id === kind)
-    if (!matched || matched.category === 'forge')
-      return true
-    return (matched.mainAgentId ?? 'default') === agentFilter
-  })
+  const entriesByCategory = (category: ChannelCategory): CardEntry[] => {
+    if (channelList.length === 0) {
+      return channelKinds
+        .filter(kind => CHANNELS[kind].category === category)
+        .map(kind => ({
+          key: kind,
+          kind,
+          channelId: kind,
+          channel: undefined,
+          mainAgentName: null,
+        }))
+    }
 
-  const visibleCustomChannels = customChannels.filter(item =>
-    !hasMultiAgents || agentFilter === 'all' || (item.mainAgentId ?? 'default') === agentFilter,
-  )
+    return channelList
+      .filter((item) => {
+        if (item.category !== category)
+          return false
+        if (category === 'git' || !hasMultiAgents || agentFilter === 'all')
+          return true
+        return (item.mainAgentId ?? 'default') === agentFilter
+      })
+      .map(item => ({
+        key: item.id,
+        kind: item.kind ?? channelKindOf(item.id),
+        channelId: item.id,
+        channel: item,
+        mainAgentName: hasMultiAgents && category !== 'git'
+          ? (agentNameById.get(item.mainAgentId ?? 'default') ?? null)
+          : null,
+      }))
+  }
 
   return (
     <section className="@container flex flex-col gap-5 pb-10">
@@ -83,7 +134,7 @@ export function Channel(): ReactNode {
           <h2 className="m-0 text-base font-medium">{t('tabChannels')}</h2>
           <p className="m-0 text-[13px] leading-5 text-(--dsw-alias-label-secondary)">{t('channelDescription')}</p>
         </div>
-        {hasMultiAgents && (
+        {hasMultiAgents && availablePlatforms.length > 0 && (
           <Button size="sm" variant="outline" icon={<IconPlusOutlineRegular size={14} />} onClick={() => setCreating(prev => !prev)}>
             {t(creating ? 'settingCancel' : 'channelAddInstance')}
           </Button>
@@ -112,21 +163,21 @@ export function Channel(): ReactNode {
         </div>
       )}
 
-      {creating && hasMultiAgents && (
+      {creating && hasMultiAgents && availablePlatforms.length > 0 && (
         <div className="flex flex-col gap-3 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) p-4">
           <h3 className="m-0 text-xs font-medium text-(--dsw-alias-label-primary)">{t('channelAddInstanceTitle')}</h3>
           <div className="grid gap-3 @min-[600px]:grid-cols-3">
             <div className="flex flex-col gap-1">
               <span className="text-xs text-(--dsw-alias-label-secondary)">{t('channelAddInstancePlatform')}</span>
-              <div className="flex gap-1.5">
-                {EXTRA_PLATFORMS.map(item => (
+              <div className="flex flex-wrap gap-1.5">
+                {availablePlatforms.map(item => (
                   <button
                     key={item}
                     type="button"
-                    onClick={() => setPlatform(item)}
+                    onClick={() => setSelectedPlatform(item)}
                     className={`flex-1 cursor-pointer rounded-lg border px-2.5 py-1.5 font-[inherit] text-xs transition-colors ${platform === item ? 'border-(--dsw-alias-state-business-primary) bg-(--dsw-alias-bg-layer-1) font-medium text-(--dsw-alias-label-primary)' : 'border-(--dsw-alias-border-l3) bg-transparent text-(--dsw-alias-label-secondary)'}`}
                   >
-                    {item === 'feishu' ? '飞书' : item === 'qq' ? 'QQ' : '微信'}
+                    {t(CHANNELS[item].label)}
                   </button>
                 ))}
               </div>
@@ -164,42 +215,34 @@ export function Channel(): ReactNode {
         </div>
       )}
 
-      <div className="grid gap-4 @min-[500px]:grid-cols-2 @min-[880px]:grid-cols-3">
-        {visibleBuiltinKinds.map((kind) => {
-          const item = channelList.find(entry => entry.id === kind)
-          const agentLabel = hasMultiAgents && item?.category === 'chat'
-            ? agentNameById.get(item.mainAgentId ?? 'default') ?? null
-            : null
+      <div className="flex flex-col gap-6">
+        {CATEGORY_SECTIONS.map(({ category, label }) => {
+          const entries = entriesByCategory(category)
+          if (entries.length === 0)
+            return null
           return (
-            <Card
-              key={kind}
-              kind={kind}
-              channelId={kind}
-              mainAgentName={agentLabel}
-              channel={item}
-              isLoading={isLoading}
-              error={error}
-            />
-          )
-        })}
-        {visibleCustomChannels.map((item) => {
-          const kind = channelKindOf(item.id)
-          const agentLabel = hasMultiAgents
-            ? agentNameById.get(item.mainAgentId ?? 'default') ?? null
-            : null
-          return (
-            <Card
-              key={item.id}
-              kind={kind}
-              channelId={item.id}
-              mainAgentName={agentLabel}
-              channel={item}
-              isLoading={isLoading}
-              error={error}
-            />
+            <div key={category} className="flex flex-col gap-2.5">
+              <h3 className="m-0 text-xs font-medium tracking-wide text-(--dsw-alias-label-secondary)">
+                {t(label)}
+              </h3>
+              <div className="grid gap-4 @min-[500px]:grid-cols-2 @min-[880px]:grid-cols-3">
+                {entries.map(entry => (
+                  <Card
+                    key={entry.key}
+                    kind={entry.kind}
+                    channelId={entry.channelId}
+                    mainAgentName={entry.mainAgentName}
+                    channel={entry.channel}
+                    isLoading={isLoading}
+                    error={error}
+                  />
+                ))}
+              </div>
+            </div>
           )
         })}
       </div>
+
       <p className="m-0 text-xs leading-5 text-(--dsw-alias-label-tertiary)">{t('channelSingleAccount')}</p>
     </section>
   )

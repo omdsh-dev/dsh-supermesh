@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { resource as githubResource } from '@/channel/github/service/resource'
-import { resource as gitlabResource } from '@/channel/gitlab/service/resource'
+import { GITHUB_SITE, githubResource } from '@/channel/git/github/resource'
+import { gitlabResource } from '@/channel/git/gitlab/resource'
 
 describe('gitHub 资源解析', () => {
   it('识别 https 与 ssh 两种远端，忽略大小写与 .git 后缀', () => {
@@ -18,9 +18,11 @@ describe('gitHub 资源解析', () => {
   })
   it('短格式与网页地址解析成同一目标', () => {
     const short = githubResource.parse('github:owner/repo:pull:42')
+    const slash = githubResource.parse('github/owner/repo/pull/42')
     const web = githubResource.parse('https://github.com/owner/repo/pull/42')
     expect(short).toEqual(web)
-    expect(short).toEqual({ repository: 'owner/repo', kind: 'pull', number: 42 })
+    expect(slash).toEqual(web)
+    expect(short).toEqual({ site: GITHUB_SITE, repository: 'owner/repo', kind: 'pull', number: 42 })
   })
   it('拒绝非 https、非本域与编号为零的地址', () => {
     for (const value of ['https://gitlab.com/owner/repo/issues/1', 'http://github.com/owner/repo/issues/1', 'https://github.com/owner/repo/issues/0', 'https://github.com/owner/repo'])
