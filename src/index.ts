@@ -29,7 +29,7 @@ export async function apply(ctx: Context): Promise<void> {
   }, 'supermesh:presets')
 
   const existing = ctx.agents.list()
-  ctx.on('agent/created', ({ agent }) => handleAgentCreated(ctx, agent))
+  ctx.on('agent/created', ({ agent, source }) => handleAgentCreated(ctx, agent, source))
 
   ctx.on('session/event', handleSessionEvent)
   ctx.inject(['dsBotPlugins', 'llm'], registerDsBot)

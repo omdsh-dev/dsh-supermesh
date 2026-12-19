@@ -193,7 +193,7 @@ try {
   const send = (sessionId, text) => rt.sendUser({ sessionId, ownerComposer: true, requestId: randomUUID(), content: [{ type: 'text', text }] })
   const triggers = () => db.trigger.listByChannelSince('ds-bot', '')
   const receive = text => until(async () => {
-    const rows = (await db.inbox.listPending('orchestrator')).filter(row => row.origin === 'channel' && row.message === text)
+    const rows = (await db.inbox.listPending('reception')).filter(row => row.origin === 'channel' && row.message === text)
     if (rows.length)
       assert.equal(rows.length, 1, text)
     return rows[0]

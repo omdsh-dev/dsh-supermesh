@@ -5,15 +5,19 @@ import type { ChatRoundContext } from '@/channel/chat/types'
 import type { InboxRow as Message } from '@/database/inbox-roles'
 import type { DB, ThreadKind, ThreadTriage } from '@/database/types'
 import type { TriggerStrength } from '@/types/admission'
-import type { ChatActorRole, ChatScope } from '@/types/chat'
+import type { ChatActorRole, ChatChannelConfig, ChatChannelId, ChatMemberPermission, ChatScope } from '@/types/chat'
 import type {} from '@/types/mailbox'
 import type { TriggerDispositionView, TriggerFanoutView, TriggerHandbackView } from '@/types/trigger-trace'
 import type { ShortIds } from '@/utils/short-ids'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { markThread } from '@/ai/_shared/tools/channel.utils'
+import { chatPlatformOf, isChatChannelId, normalizeChatConfig, readChatArchive, resolveEffectivePersona } from '@/channel/chat'
 import { db } from '@/database'
+import { DEFAULT_MAIN_AGENT_ID } from '@/database/models/main-agent'
 import { singlet } from '@/runtime/singlet'
 import { resolveChatTriggerAuthority, triggerStrength } from '@/service/admission'
 import { authorization, authorizationReasonLabel } from '@/service/authorization'
+import { chat } from '@/service/chat'
 import { chatEnvironment } from '@/service/chat-environment'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
@@ -27,6 +31,8 @@ import { defineService } from '@/utils/service'
 
 const MAX_TRACKED_EXPLICIT_TRIGGERS = 256
 const MAX_HIGHLIGHTED_PASSIVE_PROPOSALS = 3
+const MAX_CHAT_CONTEXT_MESSAGES = 8
+const MAX_CHAT_CONTEXT_TEXT_LENGTH = 300
 const remindedExplicitChatTriggers = new Set<string>()
 let stopped = false
 
@@ -92,7 +98,7 @@ export const inbox = defineService({
       }
 
       if (hasNoticeRevision(revision)) {
-        if (mailbox.role !== 'orchestrator' || queuedMessages.some(message => message.source.kind === 'supermesh-mailbox'))
+        if ((mailbox.role !== 'orchestrator' && mailbox.role !== 'reception') || queuedMessages.some(message => message.source.kind === 'supermesh-mailbox'))
           return
 
         const candidates = pendingChat.filter(msg => msg.trigger?.mentioned && !remindedExplicitChatTriggers.has(msg.triggerId!))
@@ -141,6 +147,83 @@ export const inbox = defineService({
 
       const headline = `你有${mailbox.pendingCount}个未处理邮件。用 read_mailbox 读取邮件和项目上下文，处理完成后显式完成邮件。`
       const textParts: string[] = [headline]
+
+      if (mailbox.role === 'reception' && mailbox.messages.length > 0 && mailbox.messages.length <= 3) {
+        const nowIso = new Date().toISOString()
+        const unreadIds = mailbox.messages.filter(item => !item.readAt).map(item => item.id)
+        if (unreadIds.length > 0)
+          await db.inbox.markRead(unreadIds, nowIso).catch(() => undefined)
+        const inlineParts: string[] = [
+          `你有 ${mailbox.pendingCount} 条待处理聊天/协作消息（已内联全文与近期上下文，可直接 send_channel / delegate_to_orchestrator / inbox_kill，无需额外调 read_mailbox）：`,
+        ]
+        for (const item of mailbox.messages) {
+          if (item.thread?.kind === 'chat' && item.threadId)
+            await markThread({ agent }, item.threadId).catch(() => undefined)
+          const meta: string[] = [
+            `inboxId=${item.id}`,
+            `kind=${item.kind}`,
+            `origin=${item.origin}`,
+          ]
+          if (item.triggerId)
+            meta.push(`triggerId=${item.triggerId}`)
+          if (item.threadId)
+            meta.push(`threadId=${item.threadId}`)
+          if (item.trigger?.senderRole)
+            meta.push(`senderRole=${item.trigger.senderRole}`)
+          if (item.trigger?.permission)
+            meta.push(`permission=${item.trigger.permission}`)
+          if (item.trigger?.canReadRepo !== undefined)
+            meta.push(`canReadRepo=${item.trigger.canReadRepo}`)
+          if (item.trigger?.canPropose !== undefined)
+            meta.push(`canPropose=${item.trigger.canPropose}`)
+          if (item.trigger?.canDispatch !== undefined)
+            meta.push(`canDispatch=${item.trigger.canDispatch}`)
+          if (item.trigger?.actorName)
+            meta.push(`actor=${item.trigger.actorName}`)
+          if (item.thread?.title)
+            meta.push(`title=${item.thread.title}`)
+          inlineParts.push('', `--- [${meta.join(' | ')}] ---`)
+          if (item.trigger?.senderRole === 'admin' || item.trigger?.canDispatch === true) {
+            if (item.trigger?.mentioned || item.trigger?.scope === 'direct') {
+              inlineParts.push('[实时权限校验] 发送者当前为管理员（canDispatch=true，显式点名/私聊），具备查询、建单、派活与审批权限；请严格以本条实时校验为准，勿沿用历史对话中该成员曾为普通成员的旧记录。')
+            }
+            else {
+              inlineParts.push('[实时权限校验] 发送者当前为管理员，但本条来自群聊旁听（未 @ 机器人）；只读查询可直接响应，如需建单、改代码或执行写操作，请先发审批确认卡片由管理员确认后再开工。')
+            }
+          }
+          else if (item.trigger?.senderRole === 'member' || item.trigger?.canDispatch === false) {
+            if (item.trigger?.canPropose) {
+              inlineParts.push('[实时权限校验] 发送者当前为普通成员（权限档位：只读+提议待批，canReadRepo=true, canPropose=true, canDispatch=false）。聊天、工单进度与只读查代码/查 issue 可直接响应或委派后台只读排查；若对方要求改代码、建单、建 issue 或执行写操作，请先向发起人问清关键细节，再发审批确认卡片（ask_user approval）请管理员批复后执行，严禁跳过审批直接建单或派工。')
+            }
+            else if (item.trigger?.canReadRepo) {
+              inlineParts.push('[实时权限校验] 发送者当前为普通成员（权限档位：只读查询，canReadRepo=true, canPropose=false, canDispatch=false）。聊天、工单进度与只读查代码/查 issue 可直接响应或委派后台只读排查；若对方要求改代码、建单或执行写操作，请自然婉拒并请管理员亲自 @ 发起，不得发审批卡片。')
+            }
+            else {
+              inlineParts.push('[实时权限校验] 发送者当前为普通成员（权限档位：仅聊天，canReadRepo=false, canPropose=false, canDispatch=false）。仅可闲聊、普通问答与查工单摘要；不得查仓库/查代码、不得委派后台、不得建单或发审批卡片。')
+            }
+          }
+          if (item.chatContext?.persona)
+            inlineParts.push(`[生效人设] ${item.chatContext.persona}`)
+          if (item.chatContext?.replyBudgetHint)
+            inlineParts.push(`[渠道约束] ${item.chatContext.replyBudgetHint}`)
+          if (item.chatContext?.recentMessages.length) {
+            inlineParts.push(
+              '[近期聊天上下文]',
+              ...item.chatContext.recentMessages.slice(-6).map(m => `${m.isBot ? '[bot] ' : ''}${m.senderName}: ${m.text}`),
+            )
+          }
+          inlineParts.push('[当前消息]', item.message)
+        }
+        const inlineText = inlineParts.join('\n')
+        const inlineMsg = createUserMessage({
+          content: [{ type: 'text', text: inlineText }],
+          source: { kind: 'supermesh-mailbox', form: 'notice', summary: boundContextSummary(`已内联 ${mailbox.pendingCount} 条待处理聊天消息`), revision },
+        })
+        if (stopped || !(await session.resolve(agent.session.id)))
+          return
+        agent.followup(inlineMsg)
+        return
+      }
 
       if (pendingChat.length) {
         const refs = await references.load()
@@ -193,17 +276,30 @@ export const inbox = defineService({
       mentioned: boolean
       strength: TriggerStrength
       senderRole?: ChatActorRole
+      permission?: 'admin' | ChatMemberPermission
+      canReadRepo?: boolean
+      canPropose?: boolean
       canDispatch?: boolean
       scope?: ChatScope
       round?: ChatRoundContext
       dispositions?: TriggerDispositionView[]
       route?: { requeued: boolean, requeuedAt: string | null, fanout: TriggerFanoutView[], handbacks: TriggerHandbackView[] }
     }>()
+    const chatContexts = new Map<string, {
+      channel: ChatChannelId
+      scope: ChatScope
+      chatId: string
+      recentMessages: { senderName: string, isBot: boolean, text: string, createdAt: string }[]
+      persona?: string
+      replyBudgetHint?: string
+    }>()
+    const chatConfigCache = new Map<ChatChannelId, ChatChannelConfig>()
+    const chatArchiveCache = new Map<string, Awaited<ReturnType<typeof readChatArchive>>>()
     const passiveTriggerIds = new Set<string>()
     for (const triggerId of new Set(rows.map(message => message.triggerId).filter(Boolean) as string[])) {
       const trigger = await db.trigger.findById(triggerId)
       if (trigger) {
-        const authority = await resolveChatTriggerAuthority(trigger)
+        const authority = isChatChannelId(trigger.channelId) ? await resolveChatTriggerAuthority(trigger) : null
         const meta = await db.sourceState.find(trigger.channelId, `trigger_meta:${trigger.id}`)
         let round: ChatRoundContext | undefined
         if (meta) {
@@ -214,7 +310,8 @@ export const inbox = defineService({
           }
           catch {}
         }
-        const [dispositions, route] = await Promise.all([
+        const [strength, dispositions, route] = await Promise.all([
+          triggerStrength(trigger),
           db.triggerDisposition.listByTrigger(trigger.id),
           db.triggerRoute.find(trigger.id),
         ])
@@ -223,9 +320,18 @@ export const inbox = defineService({
           actorName: trigger.actorName,
           human: Boolean(trigger.human),
           mentioned: Boolean(trigger.mentioned),
-          strength: await triggerStrength(trigger),
+          strength,
           ...(round ? { round } : {}),
-          ...(authority ? { senderRole: authority.role, canDispatch: authority.canDispatch, scope: authority.scope } : {}),
+          ...(authority
+            ? {
+                senderRole: authority.role,
+                permission: authority.permission,
+                canReadRepo: authority.canReadRepo,
+                canPropose: authority.canPropose,
+                canDispatch: authority.canDispatch,
+                scope: authority.scope,
+              }
+            : {}),
           ...(dispositions.length ? { dispositions } : {}),
           ...(route
             ? {
@@ -238,6 +344,47 @@ export const inbox = defineService({
               }
             : {}),
         })
+        if (scope.type === 'reception' && authority && isChatChannelId(trigger.channelId)) {
+          let channelConfig = chatConfigCache.get(trigger.channelId)
+          if (!channelConfig) {
+            channelConfig = await chat.loadConfig(trigger.channelId).catch(() => normalizeChatConfig(null))
+            chatConfigCache.set(trigger.channelId, channelConfig)
+          }
+          const archiveKey = `${trigger.channelId}:${authority.chatId}`
+          let archive = chatArchiveCache.get(archiveKey)
+          if (!archive) {
+            archive = await readChatArchive(trigger.channelId, authority.chatId).catch(() => [])
+            chatArchiveCache.set(archiveKey, archive)
+          }
+          const recentMessages = archive
+            .filter(item => item.triggerId !== trigger.id && item.messageId !== trigger.ref && item.text.trim().length > 0)
+            .slice(-MAX_CHAT_CONTEXT_MESSAGES)
+            .map(item => ({
+              senderName: item.senderName || item.senderId || (item.isBot ? 'bot' : 'user'),
+              isBot: Boolean(item.isBot),
+              text: item.text.replace(/\s+/g, ' ').trim().slice(0, MAX_CHAT_CONTEXT_TEXT_LENGTH),
+              createdAt: item.createdAt,
+            }))
+          const groupOverride = authority.scope === 'group'
+            ? channelConfig.groups.find(g => g.chatId === authority.chatId)
+            : undefined
+          const ownerAgent = identity.mainAgentId ? await db.mainAgent.findById(identity.mainAgentId) : undefined
+          const effectivePersona = resolveEffectivePersona({
+            mainAgentPersona: ownerAgent?.persona,
+            channelPersona: channelConfig.chatPersona,
+            channelPersonaMode: channelConfig.chatPersonaMode,
+            groupPersona: groupOverride?.chatPersona,
+            groupPersonaMode: groupOverride?.chatPersonaMode,
+          })
+          chatContexts.set(triggerId, {
+            channel: trigger.channelId,
+            scope: authority.scope,
+            chatId: authority.chatId,
+            recentMessages,
+            ...(effectivePersona ? { persona: effectivePersona } : {}),
+            ...(chatPlatformOf(trigger.channelId) === 'qq' ? { replyBudgetHint: 'QQ 官方单条消息 5 分钟内最多回复 4 条，请发纯文本短句，避免刷屏与 Markdown' } : {}),
+          })
+        }
         if (trigger.ref === 'passive_batch')
           passiveTriggerIds.add(triggerId)
       }
@@ -282,7 +429,7 @@ export const inbox = defineService({
       })
     }
     const enriched = await Promise.all(rows.map(async (message) => {
-      const followup = message.triggerId ? await triggerRouting.followup(message, scope.type) : undefined
+      const followup = message.triggerId && scope.type !== 'reception' ? await triggerRouting.followup(message, scope.type) : undefined
       const seen = new Set<string>()
       const contexts: { relation: string, via: 'trigger' | 'ticket', thread: Awaited<ReturnType<typeof threadInfo>> }[] = []
       for (const item of [...(message.triggerId ? triggerContexts.get(message.triggerId) ?? [] : []), ...(message.ticketId ? ticketContexts.get(message.ticketId) ?? [] : [])]) {
@@ -296,17 +443,18 @@ export const inbox = defineService({
         ...(message.ticketId && authorizationByTicket.has(message.ticketId) ? { authorization: authorizationByTicket.get(message.ticketId)! } : {}),
         ...(message.triggerId && triggers.has(message.triggerId) ? { trigger: triggers.get(message.triggerId)! } : {}),
         ...(message.threadId && threads.has(message.threadId) ? { thread: threads.get(message.threadId)! } : {}),
+        ...(message.triggerId && chatContexts.has(message.triggerId) ? { chatContext: chatContexts.get(message.triggerId)! } : {}),
         ...(contexts.length ? { contexts } : {}),
-        ...(scope.type === 'orchestrator' && message.kind === 'trigger' && isMeshGroup(message.threadId) ? { projectId: null } : {}),
+        ...((scope.type === 'orchestrator' || scope.type === 'reception') && message.kind === 'trigger' && isMeshGroup(message.threadId) ? { projectId: null } : {}),
         ...(followup ? { followup } : {}),
       }
     }))
-    const messages = scope.type === 'orchestrator'
+    const messages = (scope.type === 'orchestrator' || scope.type === 'reception')
       ? [...enriched].sort((a, b) => orchestratorMessagePriority(a, passiveTriggerIds) - orchestratorMessagePriority(b, passiveTriggerIds) || a.createdAt.localeCompare(b.createdAt) || a.seq - b.seq)
       : enriched
-    const projects = scope.type === 'orchestrator' && rows.some(row => isMeshGroup(row.threadId))
+    const projects = (scope.type === 'orchestrator' || scope.type === 'reception') && rows.some(row => isMeshGroup(row.threadId))
       ? []
-      : (await db.project.listAll()).filter(project => project.enabled && (identity.role === 'orchestrator' || project.id === identity.projectId)).map(({ id, name, directory, remoteUrl }) => ({ id, name, directory, remoteUrl, repository: repositoryOf(remoteUrl) }))
+      : (await db.project.listAll()).filter(project => project.enabled && (identity.role === 'orchestrator' || identity.role === 'reception' || project.id === identity.projectId)).map(({ id, name, directory, remoteUrl }) => ({ id, name, directory, remoteUrl, repository: repositoryOf(remoteUrl) }))
     return { sessionId: id, role: scope.type, projects, pendingCount: pending.length, messages }
   },
   async read(id: string, ids?: string[]) {
@@ -352,7 +500,7 @@ export const inbox = defineService({
     for (const message of await db.inbox.listDelivery()) {
       if (stopped)
         break
-      const key = [message.type, message.projectId, message.supervisorId, message.ticketId].join(':')
+      const key = [message.type, message.mainAgentId ?? DEFAULT_MAIN_AGENT_ID, message.projectId, message.supervisorId, message.ticketId].join(':')
       if (message.ticketId && (await db.ticket.findById(message.ticketId))?.paused)
         continue
       if (message.type === 'manager' && message.projectId && !(await db.project.findById(message.projectId))?.enabled)
@@ -471,8 +619,10 @@ function isMeshGroup(threadId: string | null): boolean {
 }
 
 async function recipient(message: Message): Promise<string> {
+  if (message.type === 'reception')
+    return session.create('reception', { mainAgentId: message.mainAgentId ?? DEFAULT_MAIN_AGENT_ID })
   if (message.type === 'orchestrator')
-    return session.create('orchestrator', {})
+    return session.create('orchestrator', { mainAgentId: message.mainAgentId ?? DEFAULT_MAIN_AGENT_ID })
   if (message.type === 'manager' && message.projectId)
     return session.create('manager', { projectId: message.projectId })
   if (message.type === 'supervisor' && message.supervisorId)

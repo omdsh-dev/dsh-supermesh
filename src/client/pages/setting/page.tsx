@@ -6,7 +6,6 @@ import {
   IconAgentPresetOutlineRegular,
   IconBranchOutlineRegular,
   IconNewChatOutlineRegular,
-  IconSendOutlineRegular,
   IconSettingsOutlineRegular,
   IconSlidersTwoOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -18,20 +17,46 @@ import { keys } from '@/client/config/query-keys'
 import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { Agents } from '@/client/pages/setting/components/agents'
-import { ChatTriggerSettings } from '@/client/pages/setting/components/chat-triggers'
 import { General } from '@/client/pages/setting/components/general'
+import { MainAgents } from '@/client/pages/setting/components/main-agents'
 import { Projects } from '@/client/pages/setting/components/projects'
 import { Runtime } from '@/client/pages/setting/components/runtime'
 import { administratorSignature, GROUPS, LIMITS } from '@/client/store/setting'
 
 export type SettingNotice = 'saved' | 'refreshed' | 'project'
-type Failed = 'general' | 'execution' | 'delivery'
+type Failed = 'general' | 'runtime'
 
-const NUMERIC = ['maxWorkers', 'humanReservedSlots', 'backgroundLimitMinutes', 'autoMerge', 'autoMergeMaxLines', 'autoArchiveWorkers', 'deliveryMaxAttempts', 'deliveryRetryCeilingSeconds'] as const
+const NUMERIC = ['maxWorkers', 'humanReservedSlots', 'backgroundLimitMinutes', 'autoMerge', 'autoMergeMaxLines', 'autoArchiveWorkers', 'deliveryMaxAttempts', 'deliveryRetryCeilingSeconds', 'memoryMaxTotalChars', 'memoryMaxEntries', 'memoryMaxEntryChars'] as const
 
-function toRuntime(value: { administrators: string[], inferred: InferredMode, maxWorkers: number, humanReservedSlots: number, backgroundLimitMinutes: number, autoMerge: boolean, autoMergeMaxLines: number, autoArchiveWorkers: boolean, deliveryMaxAttempts: number, deliveryRetryCeilingSeconds: number }): RuntimeSettings {
-  const { administrators, inferred, maxWorkers, humanReservedSlots, backgroundLimitMinutes, autoMerge, autoMergeMaxLines, autoArchiveWorkers, deliveryMaxAttempts, deliveryRetryCeilingSeconds } = value
-  return { administrators, inferred, maxWorkers, humanReservedSlots, backgroundLimitMinutes, autoMerge, autoMergeMaxLines, autoArchiveWorkers, deliveryMaxAttempts, deliveryRetryCeilingSeconds }
+function toRuntime(value: {
+  administrators: string[]
+  inferred: InferredMode
+  maxWorkers: number
+  humanReservedSlots: number
+  backgroundLimitMinutes: number
+  autoMerge: boolean
+  autoMergeMaxLines: number
+  autoArchiveWorkers: boolean
+  deliveryMaxAttempts: number
+  deliveryRetryCeilingSeconds: number
+  memoryLimits?: { maxTotalChars: number, maxEntries: number, maxEntryChars: number }
+}): RuntimeSettings {
+  const { administrators, inferred, maxWorkers, humanReservedSlots, backgroundLimitMinutes, autoMerge, autoMergeMaxLines, autoArchiveWorkers, deliveryMaxAttempts, deliveryRetryCeilingSeconds, memoryLimits } = value
+  return {
+    administrators,
+    inferred,
+    maxWorkers,
+    humanReservedSlots,
+    backgroundLimitMinutes,
+    autoMerge,
+    autoMergeMaxLines,
+    autoArchiveWorkers,
+    deliveryMaxAttempts,
+    deliveryRetryCeilingSeconds,
+    memoryMaxTotalChars: memoryLimits?.maxTotalChars ?? 8000,
+    memoryMaxEntries: memoryLimits?.maxEntries ?? 40,
+    memoryMaxEntryChars: memoryLimits?.maxEntryChars ?? 200,
+  }
 }
 
 function sameSettings(left: RuntimeSettings, right: RuntimeSettings): boolean {
@@ -80,12 +105,12 @@ export function Setting(): ReactNode {
     setNotice(null)
     setFailed(null)
   }
-  const discard = (section: 'general' | 'execution' | 'delivery'): void => {
+  const discard = (section: 'general' | 'runtime'): void => {
     if (!baseline)
       return
     setDraft(current => current && (section === 'general'
       ? { ...current, administrators: [...baseline.administrators], inferred: baseline.inferred, autoArchiveWorkers: baseline.autoArchiveWorkers }
-      : { ...current, ...Object.fromEntries(GROUPS[section].map(key => [key, baseline[key]])) }))
+      : { ...current, ...Object.fromEntries(GROUPS.runtime.map(key => [key, baseline[key]])) }))
     setNotice(null)
     setFailed(null)
   }
@@ -100,21 +125,18 @@ export function Setting(): ReactNode {
       setFailed(section)
     }
   }
-  const dirtyOf = (scope: 'execution' | 'delivery'): boolean => draft !== null && baseline !== null && GROUPS[scope].some(key => draft[key] !== baseline[key])
   const generalDirty = draft !== null && baseline !== null && (administratorSignature(draft.administrators) !== administratorSignature(baseline.administrators) || draft.inferred !== baseline.inferred || draft.autoArchiveWorkers !== baseline.autoArchiveWorkers)
-  const executionDirty = dirtyOf('execution')
-  const deliveryDirty = dirtyOf('delivery')
+  const runtimeDirty = draft !== null && baseline !== null && GROUPS.runtime.some(key => draft[key] !== baseline[key])
   const id = useId()
   const notices = { saved: 'settingSaved', refreshed: 'settingRefreshed', project: 'settingProjectSaved' } as const
   const sections = [
     { value: 'general', label: 'settingGeneral', icon: IconSettingsOutlineRegular },
-    { value: 'chat', label: 'settingChat', icon: IconNewChatOutlineRegular },
+    { value: 'mainAgents', label: 'settingMainAgents', icon: IconNewChatOutlineRegular },
     { value: 'projects', label: 'settingProjects', icon: IconBranchOutlineRegular },
     { value: 'agents', label: 'settingAgents', icon: IconAgentPresetOutlineRegular },
-    { value: 'execution', label: 'settingExecution', icon: IconSlidersTwoOutlineRegular },
-    { value: 'delivery', label: 'settingDelivery', icon: IconSendOutlineRegular },
+    { value: 'runtime', label: 'settingRuntime', icon: IconSlidersTwoOutlineRegular },
   ] as const
-  const dirty = { general: generalDirty, chat: false, projects: false, agents: false, execution: executionDirty, delivery: deliveryDirty }
+  const dirty = { general: generalDirty, mainAgents: false, projects: false, agents: false, runtime: runtimeDirty }
 
   let content: ReactNode
   if (activeSection === 'projects') {
@@ -123,8 +145,8 @@ export function Setting(): ReactNode {
   else if (activeSection === 'agents') {
     content = <Agents onNotice={() => setNotice('saved')} />
   }
-  else if (activeSection === 'chat') {
-    content = <ChatTriggerSettings />
+  else if (activeSection === 'mainAgents') {
+    content = <MainAgents onNotice={() => setNotice('saved')} />
   }
   else if (setting.error) {
     content = <p role="alert" className="m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)">{setting.error.message || '设置加载失败'}</p>
@@ -135,11 +157,8 @@ export function Setting(): ReactNode {
   else {
     content = (
       <Switch value={activeSection}>
-        <Case cond="general">
-          <General value={draft} baseline={baseline} pending={saveSetting.isPending} failed={failed === 'general'} onChange={change} onDiscard={() => discard('general')} onSave={patch => save(patch, 'general')} />
-        </Case>
-        <Case cond="execution"><Runtime key="execution" section="execution" value={draft} baseline={baseline} pending={saveSetting.isPending} failed={failed === 'execution'} onChange={change} onDiscard={() => discard('execution')} onSave={patch => save(patch, 'execution')} /></Case>
-        <Case cond="delivery"><Runtime key="delivery" section="delivery" value={draft} baseline={baseline} pending={saveSetting.isPending} failed={failed === 'delivery'} onChange={change} onDiscard={() => discard('delivery')} onSave={patch => save(patch, 'delivery')} /></Case>
+        <Case cond="general"><General value={draft} baseline={baseline} pending={saveSetting.isPending} failed={failed === 'general'} onChange={change} onDiscard={() => discard('general')} onSave={patch => save(patch, 'general')} /></Case>
+        <Case cond="runtime"><Runtime value={draft} baseline={baseline} pending={saveSetting.isPending} failed={failed === 'runtime'} onChange={change} onDiscard={() => discard('runtime')} onSave={patch => save(patch, 'runtime')} /></Case>
       </Switch>
     )
   }

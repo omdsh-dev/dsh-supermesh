@@ -25,9 +25,11 @@ import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
 import { administrator } from '@/service/administrator'
 import { authorization } from '@/service/authorization'
+import { mainAgent } from '@/service/main-agent'
 import { setting } from '@/service/setting'
 import { ticketTarget, triggerRouting } from '@/service/trigger-routing'
 import { formatDeliveryError, formatDeliveryTarget } from '@/utils/display'
+import { repositoryOf } from '@/utils/repository'
 import { defineService } from '@/utils/service'
 
 /** 没有活票的话题，最后一次活动超过这个时长就不再轮询（官方 POLL_HORIZON_MS）。 */
@@ -102,11 +104,13 @@ export const courier = defineService({
    * 触发邮件的收件人：有票跟着就投给票所在项目；没有票时按话题分诊结论投给主编排或项目。
    * 无论投给谁，都把话题已匹配的项目一起带上 —— 主编排据此知道该翻哪个项目的上下文，不必拿仓库名猜。
    */
-  route(thread: ThreadRow, ticket: Pick<TicketRow, 'id' | 'projectId'> | null): TriggerTarget {
-    if (ticket)
-      return ticketTarget(ticket)
+  route(thread: ThreadRow, ticket: (Pick<TicketRow, 'id' | 'projectId'> & { mainAgentId?: string | null }) | null): TriggerTarget {
+    if (ticket) {
+      const owner = ticket.mainAgentId ?? thread.mainAgentId
+      return { ...ticketTarget(ticket), ...(owner ? { mainAgentId: owner } : {}) }
+    }
     const claimed = thread.triage === 'claimed' ? thread.projectId : null
-    return { key: claimed ?? orchestratorDeliveryKey, type: claimed ? 'manager' : 'orchestrator', projectId: thread.projectId, ticketId: null }
+    return { key: claimed ?? orchestratorDeliveryKey, type: claimed ? 'manager' : 'orchestrator', ...(thread.mainAgentId ? { mainAgentId: thread.mainAgentId } : {}), projectId: thread.projectId, ticketId: null }
   },
   /**
    * 一条触发在订阅里该投给谁。
@@ -138,7 +142,7 @@ export const courier = defineService({
       return { revive, follow, fallback: null }
     // 判过 ignore 的话题不再打扰主编排，除非有人又 @ 了我们 —— 与未订阅话题的准入规则一致。
     const ignored = input.thread.triage === 'ignored' && !input.mentioned
-    return { revive, follow, fallback: input.fresh && input.human && !ignored ? { key: orchestratorDeliveryKey, type: 'orchestrator', projectId: input.thread.projectId, ticketId: null } : null }
+    return { revive, follow, fallback: input.fresh && input.human && !ignored ? { key: orchestratorDeliveryKey, type: 'orchestrator', ...(input.thread.mainAgentId ? { mainAgentId: input.thread.mainAgentId } : {}), projectId: input.thread.projectId, ticketId: null } : null }
   },
   async ingest(port: IngestPort, thread: ThreadRow, row: ChannelRow, kind: 'open' | 'comment' | 'close', baseline: string, sourceKind: string): Promise<void> {
     const bots = await port.bots()
@@ -182,10 +186,24 @@ export const courier = defineService({
           ? '管理员 @ 提及，进入评估'
           : '管理员新建话题，按自动分诊规则进入评估'
     await triggerRouting.recordAdmitted(id, passedReason, now())
+    let resolvedMainAgentId = thread.mainAgentId ?? null
+    if (!resolvedMainAgentId && (port.channel === 'github' || port.channel === 'gitlab')) {
+      const boundProject = thread.projectId ? await db.project.findById(thread.projectId) : undefined
+      const classified = await mainAgent.classifyGitTrigger({
+        projectId: thread.projectId,
+        projectName: boundProject?.name ?? null,
+        repository: repositoryOf(thread.url ?? boundProject?.remoteUrl ?? null),
+        threadTitle: thread.title,
+        body,
+      })
+      resolvedMainAgentId = classified.mainAgentId
+      await db.thread.bindMainAgent(thread.id, resolvedMainAgentId)
+      thread = { ...thread, mainAgentId: resolvedMainAgentId }
+    }
     const deliveries = new Map<string, TriggerDeliveryEntry>()
     const offer = (target: TriggerTarget, reason: string, extra?: { kind?: 'trigger' | 'notice', title?: string }): void => {
       if (!deliveries.has(target.key))
-        deliveries.set(target.key, { target, origin: 'channel', kind: extra?.kind ?? 'trigger', message: body, title: extra?.title ?? thread.title, threadId: thread.id, reason })
+        deliveries.set(target.key, { target: { ...target, ...(target.mainAgentId ?? resolvedMainAgentId ? { mainAgentId: target.mainAgentId ?? resolvedMainAgentId } : {}) }, origin: 'channel', kind: extra?.kind ?? 'trigger', message: body, title: extra?.title ?? thread.title, threadId: thread.id, reason })
     }
     const pendingClaims: string[] = []
     const contextTickets: TicketRow[] = []
@@ -257,7 +275,7 @@ export const courier = defineService({
         offerContext()
       }
       const target: TriggerTarget = strength === 'self'
-        ? { key: orchestratorDeliveryKey, type: 'orchestrator', projectId: thread.projectId, ticketId: null }
+        ? { key: orchestratorDeliveryKey, type: 'orchestrator', mainAgentId: resolvedMainAgentId, projectId: thread.projectId, ticketId: null }
         : courier.route(thread, null)
       offer(target, strength === 'self'
         ? '发给主编排（自己创建的 Issue）'
@@ -463,9 +481,11 @@ export const courier = defineService({
     if (row.type !== 'user')
       return
     const target = await deliveryTargetSuffix(row)
+    const stallTarget = row.origin === 'reception' && !row.projectId ? 'reception' : (row.projectId ? 'manager' : 'orchestrator')
     await db.inbox.enqueue({
       id: `supermesh:reply-failed:${row.id}`,
-      type: row.projectId ? 'manager' : 'orchestrator',
+      type: stallTarget,
+      mainAgentId: row.mainAgentId,
       projectId: row.projectId,
       supervisorId: row.supervisorId,
       origin: 'system',

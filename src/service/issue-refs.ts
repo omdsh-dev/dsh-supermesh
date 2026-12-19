@@ -57,6 +57,7 @@ async function resolve(projectId: string, repo: Repository, number: number, sign
   const thread: ThreadRow = {
     id: existing?.id ?? `${channelId}:${refId}`,
     channelId,
+    mainAgentId: existing?.mainAgentId ?? null,
     projectId,
     refId,
     kind: 'issue',

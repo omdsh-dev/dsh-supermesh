@@ -1,14 +1,16 @@
 import type {
+  ChatApprovalAdminNotice,
   ChatApprovalPayload,
   ChatApprovalSummary,
   ChatChannelConfig,
   ChatChannelId,
+  ChatScope,
   PassiveTicketPolicy,
 } from '@/types/chat'
 import { answerLines } from '@/channel/_shared/answers'
 import { now } from '@/channel/_shared/primitives'
-import { checkUserAccess, extractChatScopeAndId, isMeshBotSender, resolveBoundAccount, resolveGroupPolicy } from '@/channel/chat/config'
-import { isChatChannelId, listChatChannelIds } from '@/channel/chat/registry'
+import { CHAT_SCENARIO_PRESET_LABELS, checkUserAccess, extractChatScopeAndId, isMeshBotSender, resolveBoundAccount, resolveGroupPolicy } from '@/channel/chat/config'
+import { chatPlatformOf, isChatChannelId, listChatChannelIds } from '@/channel/chat/registry'
 import { db } from '@/database'
 import { isOpenAsk } from '@/database/inbox-roles'
 import { chatAdministratorsFor } from '@/service/admission'
@@ -17,21 +19,41 @@ import { triggerRouting } from '@/service/trigger-routing'
 
 const APPROVAL_KEY_PREFIX = 'approval:'
 const GRANT_KEY_PREFIX = 'approval_grant:'
+export const MAX_PENDING_APPROVALS_PER_REQUESTER = 3
+export const MAX_PENDING_APPROVALS_PER_CHAT = 5
 
-const APPROVE_KEYWORDS = /^(?:同意|允许(?:建单)?|确认(?:建单)?|批准(?:建单)?|建单|approve|approved|yes)$/i
-const REJECT_KEYWORDS = /^(?:拒绝|不同意|不允许|忽略|取消|不建单|reject|rejected|ignore|ignored|cancel|no)$/i
+const APPROVE_KEYWORDS = /^(?:同意|允许(?:建单|切换)?|确认(?:建单|切换)?|批准(?:建单|切换)?|建单|切换|approve|approved|yes)$/i
+const REJECT_KEYWORDS = /^(?:拒绝|不同意|不允许|忽略|取消|不建单|不切换|保持不变|reject|rejected|ignore|ignored|cancel|no)$/i
 
 const deciding = new Map<string, Promise<unknown>>()
+
+export type GroupPresetApprovalExecutor = (summary: ChatApprovalSummary, decidedBy: string) => Promise<void>
+let groupPresetApprovalExecutor: GroupPresetApprovalExecutor | null = null
+
+export function setGroupPresetApprovalExecutor(executor: GroupPresetApprovalExecutor | null): void {
+  groupPresetApprovalExecutor = executor
+}
+
+export type ApprovalDecisionListener = (summary: ChatApprovalSummary, options?: { excludeMessageId?: string }) => Promise<void>
+let approvalDecisionListener: ApprovalDecisionListener | null = null
+
+export function setApprovalDecisionListener(listener: ApprovalDecisionListener | null): void {
+  approvalDecisionListener = listener
+}
 
 export interface RegisterTicketApprovalInput {
   askId: string
   channelId: ChatChannelId
   threadId: string
   triggerId: string
+  scope?: ChatScope
   chatId?: string
+  requesterId?: string
+  requesterName?: string
   question: string
   payload?: ChatApprovalPayload
   createdAt?: string
+  skipRateLimit?: boolean
 }
 
 export interface ParsedApprovalReply {
@@ -61,6 +83,7 @@ export interface DecideTicketApprovalInput {
   actorName?: string
   config?: ChatChannelConfig
   answerText?: string
+  excludeMessageId?: string
   wakeAnswers?: () => Promise<void>
 }
 
@@ -213,6 +236,49 @@ export async function normalizeAndValidateTicketApproval(params: {
   }
 }
 
+export function collectReachableAdminIds(
+  channelId: ChatChannelId,
+  config: ChatChannelConfig,
+  administrators: readonly string[] = [],
+): string[] {
+  const denySet = new Set(config.access.denyUsers.map(entry => entry.trim().toLowerCase()).filter(Boolean))
+  const globalAdmins = new Set(administrators.map(entry => entry.trim().toLowerCase()).filter(Boolean))
+  const allowSet = new Set(config.access.allowUsers.map(entry => entry.trim().toLowerCase()).filter(Boolean))
+  const candidates: string[] = []
+  for (const id of config.access.allowUsers) {
+    const trimmed = id.trim()
+    if (trimmed)
+      candidates.push(trimmed)
+  }
+  for (const binding of config.access.bindings ?? []) {
+    const account = binding.account.trim().toLowerCase()
+    if (!account || denySet.has(account))
+      continue
+    if (allowSet.has(account) || globalAdmins.has(account)) {
+      for (const userId of binding.userIds) {
+        const trimmed = userId.trim()
+        if (trimmed)
+          candidates.push(trimmed)
+      }
+    }
+  }
+  const platform = chatPlatformOf(channelId)
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const id of candidates) {
+    const key = id.toLowerCase()
+    if (seen.has(key) || denySet.has(key) || isMeshBotSender(channelId, id))
+      continue
+    if (platform === 'feishu' && !/^o[un]_[\w-]+$/i.test(id))
+      continue
+    if (platform === 'qq' && !/^[0-9a-f]{32}$/i.test(id))
+      continue
+    seen.add(key)
+    result.push(id)
+  }
+  return result
+}
+
 export async function registerTicketApproval(input: RegisterTicketApprovalInput): Promise<ChatApprovalSummary> {
   const existing = await lookupTicketApproval(input.askId, input.channelId)
   if (existing)
@@ -220,12 +286,40 @@ export async function registerTicketApproval(input: RegisterTicketApprovalInput)
 
   const createdAt = input.createdAt ?? now()
   const resolvedScope = extractChatScopeAndId(input.channelId, input.threadId)
+  const scope = input.scope ?? resolvedScope.scope
+  const chatId = input.chatId ?? resolvedScope.chatId
+  const requesterId = input.requesterId?.trim() || undefined
+  const requesterName = input.requesterName?.trim() || undefined
+
+  if (!input.skipRateLimit && input.payload?.kind !== 'group_preset') {
+    const pending = await listPendingApprovals(input.channelId)
+    if (requesterId) {
+      const requesterPending = pending.filter(item =>
+        item.kind !== 'group_preset'
+        && item.requesterId?.trim().toLowerCase() === requesterId.toLowerCase(),
+      ).length
+      if (requesterPending >= MAX_PENDING_APPROVALS_PER_REQUESTER)
+        throw new Error(`当前发起人已有 ${requesterPending} 条待审批提案（上限 ${MAX_PENDING_APPROVALS_PER_REQUESTER} 条），请等待管理员批复后再提交新提案。`)
+    }
+    if (scope === 'group' && chatId) {
+      const chatPending = pending.filter(item => item.kind !== 'group_preset' && item.chatId === chatId).length
+      if (chatPending >= MAX_PENDING_APPROVALS_PER_CHAT)
+        throw new Error(`本群当前已有 ${chatPending} 条待审批提案（上限 ${MAX_PENDING_APPROVALS_PER_CHAT} 条），请等待管理员批复后再发起新审批。`)
+    }
+  }
+
   const summary: ChatApprovalSummary = {
     askId: input.askId,
+    ...(input.payload?.kind ? { kind: input.payload.kind } : {}),
     channelId: input.channelId,
     threadId: input.threadId,
     triggerId: input.triggerId,
-    chatId: input.chatId ?? resolvedScope.chatId,
+    scope,
+    chatId,
+    ...(requesterId ? { requesterId } : {}),
+    ...(requesterName ? { requesterName } : {}),
+    ...(input.payload?.chatName?.trim() ? { chatName: input.payload.chatName.trim() } : {}),
+    ...(input.payload?.targetPreset ? { targetPreset: input.payload.targetPreset } : {}),
     question: input.question,
     ...(input.payload?.title?.trim() ? { title: input.payload.title.trim() } : {}),
     ...(input.payload?.projectId?.trim() ? { projectId: input.payload.projectId.trim() } : {}),
@@ -246,6 +340,24 @@ export async function attachApprovalRemoteMessage(
   if (!current)
     return
   const updated: ChatApprovalSummary = { ...current, remoteMessageId }
+  await db.sourceState.set(channelId, `${APPROVAL_KEY_PREFIX}${askId}`, JSON.stringify(updated), now())
+}
+
+export async function attachApprovalAdminNotices(
+  channelId: ChatChannelId,
+  askId: string,
+  adminNotices: ChatApprovalAdminNotice[],
+): Promise<void> {
+  const current = await lookupTicketApproval(askId, channelId)
+  if (!current || adminNotices.length === 0)
+    return
+  const existing = current.adminNotices ?? []
+  const merged = [...existing]
+  for (const notice of adminNotices) {
+    if (!merged.some(item => item.remoteMessageId === notice.remoteMessageId))
+      merged.push(notice)
+  }
+  const updated: ChatApprovalSummary = { ...current, adminNotices: merged }
   await db.sourceState.set(channelId, `${APPROVAL_KEY_PREFIX}${askId}`, JSON.stringify(updated), now())
 }
 
@@ -455,12 +567,34 @@ export async function decideTicketApproval(input: DecideTicketApprovalInput): Pr
       return { ok: true, status: 'already_decided', summary: synced }
     }
 
+    const isPresetChange = summary.kind === 'group_preset'
+    const presetLabel = summary.targetPreset ? CHAT_SCENARIO_PRESET_LABELS[summary.targetPreset] : '自定义'
     const answer = input.decision === 'approve'
-      ? (input.answerText?.trim() || (summary.title ? `已批准建单（${summary.title}），请立即调用 create_ticket 创建工单。` : '已批准建单，请立即调用 create_ticket 创建工单。'))
-      : (input.answerText?.trim() || '已拒绝建单（忽略本次群聊触发），请勿创建工单并结束本条邮件。')
+      ? (input.answerText?.trim() || (isPresetChange
+          ? `已批准将本群场景预设切换为「${presetLabel}」，配置已即时生效。`
+          : (summary.title ? `已批准建单（${summary.title}），请立即调用 create_ticket 创建工单。` : '已批准建单，请立即调用 create_ticket 创建工单。')))
+      : (input.answerText?.trim() || (isPresetChange
+          ? '已拒绝切换本群场景预设，保持原配置不变。'
+          : '已拒绝建单（忽略本次群聊触发），请勿创建工单并结束本条邮件。'))
 
-    if (input.decision === 'approve')
-      await writeApprovalGrant(summary, decidedBy, input.origin, decidedAt, input.origin === 'web' ? 'web' : input.actorId)
+    if (input.decision === 'approve') {
+      if (isPresetChange) {
+        if (groupPresetApprovalExecutor) {
+          await groupPresetApprovalExecutor(summary, decidedBy)
+        }
+        else if (summary.chatId && summary.targetPreset) {
+          const { chat } = await import('@/service/chat')
+          await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
+            actor: 'reception',
+            chatName: summary.chatName,
+            reason: `管理员（${decidedBy}）批准切换预设为「${presetLabel}」${summary.summary ? `：${summary.summary}` : ''}`,
+          })
+        }
+      }
+      else {
+        await writeApprovalGrant(summary, decidedBy, input.origin, decidedAt, input.origin === 'web' ? 'web' : input.actorId)
+      }
+    }
 
     await db.inbox.answerByUser(summary.askId, answer, decidedAt)
 
@@ -472,6 +606,15 @@ export async function decideTicketApproval(input: DecideTicketApprovalInput): Pr
       decidedAt,
     }
     await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt)
+
+    const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : undefined
+    if (approvalDecisionListener) {
+      await approvalDecisionListener(updated, syncOptions).catch(() => undefined)
+    }
+    else {
+      const { chat } = await import('@/service/chat')
+      await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => undefined)
+    }
 
     if (input.wakeAnswers) {
       await input.wakeAnswers()

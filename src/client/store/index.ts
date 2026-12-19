@@ -1,7 +1,7 @@
 import type { TicketFilters } from '@/client/pages/ticket/model'
 import type { Filters } from '@/client/pages/trigger/model'
 import type { RuntimeSettings, Section } from '@/client/store/setting'
-import type { OverviewChannelKind, OverviewView } from '@/client/types'
+import type { OverviewView } from '@/client/types'
 import type { ChatChannelId } from '@/types/chat'
 import { defineStore } from '@deepseek-ai/dsh-client-store'
 import { AGENT_GRAPH } from '@/client/config/constants'
@@ -13,10 +13,10 @@ export type ChatDetailSubTab = 'messages' | 'observer' | 'rules'
 
 export const store = defineStore({
   init: () => {
-    const saved: RuntimeSettings = { administrators: [], inferred: 'observe', maxWorkers: 10, humanReservedSlots: 1, backgroundLimitMinutes: 30, autoMerge: false, autoMergeMaxLines: 200, autoArchiveWorkers: false, deliveryMaxAttempts: 3, deliveryRetryCeilingSeconds: 60 }
+    const saved: RuntimeSettings = { administrators: [], inferred: 'observe', maxWorkers: 10, humanReservedSlots: 1, backgroundLimitMinutes: 30, autoMerge: false, autoMergeMaxLines: 200, autoArchiveWorkers: false, deliveryMaxAttempts: 3, deliveryRetryCeilingSeconds: 60, memoryMaxTotalChars: 8000, memoryMaxEntries: 40, memoryMaxEntryChars: 200 }
     return ({
       navigation: { page: 'overview' as Page, ticketId: null as string | null, returnTo: 'overview' as 'overview' | 'ticket' | 'trigger' | 'trigger/detail' },
-      channel: { selected: null as OverviewChannelKind | null },
+      channel: { selected: null as string | null },
       chat: {
         selected: null as { channelId: ChatChannelId, chatId: string } | null,
         channelFilter: 'all' as 'all' | ChatChannelId,
@@ -38,7 +38,7 @@ export const store = defineStore({
       draft.setting.invalid = false
       draft.setting.notice = 'saved'
     },
-    receiveSettings: (draft, value: RuntimeSettings, section: 'execution' | 'delivery') => {
+    receiveSettings: (draft, value: RuntimeSettings, section: 'runtime' | 'execution' | 'delivery') => {
       draft.setting.saved = value
       for (const key of GROUPS[section])
         Object.assign(draft.setting.draft, { [key]: value[key] })
@@ -57,8 +57,8 @@ export const store = defineStore({
       if (page !== 'channel/detail')
         draft.channel.selected = null
     },
-    openChannel: (draft, kind: OverviewChannelKind) => {
-      draft.channel.selected = kind
+    openChannel: (draft, id: string) => {
+      draft.channel.selected = id
       draft.navigation.ticketId = null
       draft.graph.fullscreen = false
       draft.navigation.page = 'channel/detail'
@@ -125,7 +125,7 @@ export const store = defineStore({
       draft.setting.invalid = false
       draft.setting.notice = null
     },
-    resetSettings: (draft, section: 'execution' | 'delivery') => {
+    resetSettings: (draft, section: 'runtime' | 'execution' | 'delivery') => {
       for (const key of GROUPS[section])
         Object.assign(draft.setting.draft, { [key]: draft.setting.saved[key] })
       draft.setting.invalid = false

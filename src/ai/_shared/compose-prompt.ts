@@ -1,6 +1,6 @@
 import { promptFile } from '@/ai/_shared/prompt-file'
 
-export type AgentRole = 'orchestrator' | 'manager' | 'worker' | 'supervisor'
+export type AgentRole = 'reception' | 'orchestrator' | 'manager' | 'worker' | 'supervisor'
 
 /** 所有角色都读：职责划分 + 渠道技能索引 + 话题订阅 + 回复规则。 */
 function common(): string[] {
@@ -25,7 +25,7 @@ export function composePrompt(role: AgentRole): string {
   return [
     ...common(),
     promptFile(role),
-    role === 'orchestrator' || role === 'manager' ? promptFile('query') : '',
+    role === 'reception' || role === 'orchestrator' || role === 'manager' ? promptFile('query') : '',
     ...teamSections(),
     role === 'worker' ? promptFile('work') : '',
     ...channelNotes(),

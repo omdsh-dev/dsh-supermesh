@@ -1,8 +1,16 @@
 import type { ChatObserverRulesQuery } from '@/service/chat.types'
+import type { ChatGroupScenarioPreset } from '@/types/chat'
 import type { ShortIds } from '@/utils/short-ids'
 import { defineTool } from '@/ai/_shared/tools/define'
 import { shortJson } from '@/ai/_shared/tools/rows'
-import { extractChatScopeAndId, isChatChannelId, listChatChannelIds } from '@/channel/chat'
+import {
+  CHAT_SCENARIO_PRESET_LABELS,
+  extractChatScopeAndId,
+  isChatChannelId,
+  listChatChannelIds,
+  registerTicketApproval,
+} from '@/channel/chat'
+import { enqueueQuestion } from '@/channel/chat/question'
 import { db } from '@/database'
 import { chat } from '@/service/chat'
 import { references } from '@/service/references'
@@ -35,7 +43,7 @@ async function observerTarget(refs: ShortIds, args: ChatObserverRulesQuery) {
 
 export const get_chat_observer = defineTool({
   name: 'get_chat_observer',
-  description: '查看聊天渠道的群聊旁听语义规则（关注主题、忽略主题、补充指令）、已发现活跃群列表、实时缓冲/冷却/小时预算状态、近期旁听评估历史与规则变更记录。仅主编排可调用，不暴露凭据或用户黑白名单。',
+  description: '查看聊天渠道的群聊旁听语义规则（关注主题、忽略主题、立即触发关键词、补充指令）、已发现活跃群列表、实时缓冲/冷却/小时预算状态、近期旁听评估历史与规则变更记录。前台接待与主编排可调用，不暴露凭据或用户黑白名单。',
   parameters: {
     threadId: {
       type: 'string',
@@ -66,8 +74,8 @@ export const get_chat_observer = defineTool({
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (!identity)
       throw new Error('当前会话没有 Supermesh 身份')
-    if (identity.role !== 'orchestrator')
-      throw new Error('仅主编排可调用')
+    if (identity.role !== 'orchestrator' && identity.role !== 'reception')
+      throw new Error('仅前台接待或主编排可调用')
     if (args.channelId !== undefined && !isChatChannelId(args.channelId))
       throw new Error(`不支持的聊天渠道，可用聊天渠道：${listChatChannelIds().join('、')}`)
     if (args.runLimit !== undefined && (!Number.isInteger(args.runLimit) || args.runLimit < 1 || args.runLimit > 50))
@@ -85,7 +93,7 @@ export const get_chat_observer = defineTool({
 
 export const update_chat_observer = defineTool({
   name: 'update_chat_observer',
-  description: '自主调优聊天渠道全局或单群的旁听语义规则（关注主题、忽略闲聊主题、补充指令）。支持增量增删（优先使用，防止误删已有主题）与全量替换；每次修改都会记录变更日志。仅主编排可调用，不能修改凭据、用户黑白名单、建单审批策略或渠道开关。',
+  description: '自主调优聊天渠道全局或单群的旁听语义规则（关注主题、忽略闲聊主题、立即触发关键词、补充指令）。支持增量增删（优先使用，防止误删已有主题/关键词）与全量替换；每次修改都会记录变更日志。前台接待与主编排可调用，不能修改凭据、用户黑白名单、建单审批策略或渠道开关。',
   parameters: {
     threadId: {
       type: 'string',
@@ -138,6 +146,21 @@ export const update_chat_observer = defineTool({
       items: { type: 'string' },
       description: '全量替换忽略主题词列表（与 addIgnoreTopics / removeIgnoreTopics 互斥）。',
     },
+    addTriggerKeywords: {
+      type: 'array',
+      items: { type: 'string' },
+      description: '增量添加立即触发旁听关键词（支持普通子串或 /正则/，命中后跳过常规等待立即触发旁听）。',
+    },
+    removeTriggerKeywords: {
+      type: 'array',
+      items: { type: 'string' },
+      description: '增量移除立即触发旁听关键词。',
+    },
+    replaceTriggerKeywords: {
+      type: 'array',
+      items: { type: 'string' },
+      description: '全量替换立即触发旁听关键词列表（与 addTriggerKeywords / removeTriggerKeywords 互斥）。',
+    },
     reason: {
       type: 'string',
       required: true,
@@ -152,8 +175,8 @@ export const update_chat_observer = defineTool({
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (!identity)
       throw new Error('当前会话没有 Supermesh 身份')
-    if (identity.role !== 'orchestrator')
-      throw new Error('仅主编排可调用')
+    if (identity.role !== 'orchestrator' && identity.role !== 'reception')
+      throw new Error('仅前台接待或主编排可调用')
     if (!args.threadId?.trim() && !args.channelId?.trim())
       throw new Error('必须提供 threadId 或 channelId 之一')
     if (args.channelId !== undefined && !isChatChannelId(args.channelId))
@@ -165,6 +188,8 @@ export const update_chat_observer = defineTool({
       throw new Error('replaceFocusTopics 不能与 addFocusTopics 或 removeFocusTopics 同时传入')
     if (args.replaceIgnoreTopics !== undefined && (args.addIgnoreTopics !== undefined || args.removeIgnoreTopics !== undefined))
       throw new Error('replaceIgnoreTopics 不能与 addIgnoreTopics 或 removeIgnoreTopics 同时传入')
+    if (args.replaceTriggerKeywords !== undefined && (args.addTriggerKeywords !== undefined || args.removeTriggerKeywords !== undefined))
+      throw new Error('replaceTriggerKeywords 不能与 addTriggerKeywords 或 removeTriggerKeywords 同时传入')
 
     const hasMutation = args.instructions !== undefined
       || args.addFocusTopics !== undefined
@@ -173,8 +198,11 @@ export const update_chat_observer = defineTool({
       || args.addIgnoreTopics !== undefined
       || args.removeIgnoreTopics !== undefined
       || args.replaceIgnoreTopics !== undefined
+      || args.addTriggerKeywords !== undefined
+      || args.removeTriggerKeywords !== undefined
+      || args.replaceTriggerKeywords !== undefined
     if (!hasMutation)
-      throw new Error('至少需要提供 instructions 或一项 focusTopics / ignoreTopics 修改参数')
+      throw new Error('至少需要提供 instructions 或一项 focusTopics / ignoreTopics / triggerKeywords 修改参数')
 
     const refs = await references.load(identity)
     const updated = await chat.updateObserverCriteria({
@@ -187,9 +215,103 @@ export const update_chat_observer = defineTool({
       ...(args.addIgnoreTopics !== undefined ? { addIgnoreTopics: args.addIgnoreTopics } : {}),
       ...(args.removeIgnoreTopics !== undefined ? { removeIgnoreTopics: args.removeIgnoreTopics } : {}),
       ...(args.replaceIgnoreTopics !== undefined ? { replaceIgnoreTopics: args.replaceIgnoreTopics } : {}),
-      actor: 'orchestrator',
+      ...(args.addTriggerKeywords !== undefined ? { addTriggerKeywords: args.addTriggerKeywords } : {}),
+      ...(args.removeTriggerKeywords !== undefined ? { removeTriggerKeywords: args.removeTriggerKeywords } : {}),
+      ...(args.replaceTriggerKeywords !== undefined ? { replaceTriggerKeywords: args.replaceTriggerKeywords } : {}),
+      actor: identity.role,
       reason,
     })
     return shortJson(refs, updated)
+  },
+})
+
+export const request_group_preset_change = defineTool({
+  name: 'request_group_preset_change',
+  description: '向群管理员发起「切换本群旁听场景预设」的审批确认（发送飞书/渠道确认卡片与面板待办）。仅在管理员同意后生效，未获批不改配置。前台接待与主编排可调用。',
+  parameters: {
+    triggerId: {
+      type: 'string',
+      required: true,
+      description: '当前群聊消息的触发 ID（来自邮箱 triggerId）。',
+    },
+    preset: {
+      type: 'string',
+      required: true,
+      enum: ['inherit', 'quiet', 'smart', 'active'],
+      description: '拟切换的场景预设：inherit（跟随渠道全局）、quiet（安静助手，仅响应 @ 与私聊）、smart（智能旁听，推荐）、active（活跃值守，高频快速响应）。',
+    },
+    reason: {
+      type: 'string',
+      required: true,
+      description: '向管理员说明为什么建议切换该群预设的简短理由。',
+    },
+  },
+  output: {
+    schema: { type: 'string', description: '预设切换审批单 ID 与投递状态 JSON。' },
+    render: (_args, value) => [{ type: 'text', text: value }],
+  },
+  execute: async (args, exec) => {
+    const identity = await session.resolve(exec.agent?.session.id ?? '')
+    if (!identity)
+      throw new Error('当前会话没有 Supermesh 身份')
+    if (identity.role !== 'orchestrator' && identity.role !== 'reception')
+      throw new Error('仅前台接待或主编排可调用')
+
+    const trigger = await db.trigger.findById(args.triggerId.trim())
+    if (!trigger)
+      throw new Error('触发不存在')
+    const thread = await db.thread.findById(trigger.threadId)
+    if (!thread || thread.kind !== 'chat' || !isChatChannelId(thread.channelId))
+      throw new Error('仅聊天渠道群聊支持切换场景预设')
+
+    const { scope, chatId } = extractChatScopeAndId(thread.channelId, thread.refId)
+    if (scope !== 'group' || !chatId)
+      throw new Error('私聊不支持切换群聊场景预设，请在目标群聊中发起')
+
+    const preset = args.preset as ChatGroupScenarioPreset
+    if (!['inherit', 'quiet', 'smart', 'active'].includes(preset))
+      throw new Error('preset 必须是 inherit / quiet / smart / active 之一')
+
+    const reason = args.reason.trim()
+    if (!reason)
+      throw new Error('reason 不能为空，请写清切换预设的理由')
+
+    const presetLabel = CHAT_SCENARIO_PRESET_LABELS[preset]
+    const chatName = thread.title?.trim() || chatId
+    const question = `申请将群「${chatName}」的场景预设切换为「${presetLabel}」。\n原因：${reason}\n请管理员确认是否同意切换？`
+
+    const row = await enqueueQuestion({
+      origin: identity.role,
+      mainAgentId: identity.mainAgentId ?? thread.mainAgentId ?? null,
+      triggerId: trigger.id,
+      threadId: thread.id,
+      projectId: thread.projectId ?? null,
+    }, { question })
+
+    await registerTicketApproval({
+      askId: row.id,
+      channelId: thread.channelId,
+      threadId: thread.id,
+      triggerId: trigger.id,
+      chatId,
+      question,
+      payload: {
+        kind: 'group_preset',
+        targetPreset: preset,
+        chatName,
+        title: `切换群预设为「${presetLabel}」`,
+        summary: reason,
+      },
+    })
+    void chat.getChannel(thread.channelId)?.publish(row.id).catch(() => undefined)
+
+    return JSON.stringify({
+      id: row.id,
+      status: 'pending_approval',
+      channelId: thread.channelId,
+      chatId,
+      targetPreset: preset,
+      presetLabel,
+    })
   },
 })

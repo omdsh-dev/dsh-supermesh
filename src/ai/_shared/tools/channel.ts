@@ -27,6 +27,7 @@ import {
   filterTicketThreadsForRole,
   isThreadSubscribedForTrigger,
   markThread,
+  relayChatReplyToReception,
   replyKey,
   requireObserved,
 } from '@/ai/_shared/tools/channel.utils'
@@ -38,6 +39,7 @@ import {
   extractChatScopeAndId,
   isChatChannelId,
   isGroupListened,
+  resolveEffectivePersona,
   resolveGroupPolicy,
 } from '@/channel/chat'
 import { readChatArchive } from '@/channel/chat/archive'
@@ -51,6 +53,8 @@ import { isOpenAsk } from '@/database/inbox-roles'
 import { resolveChatTriggerAuthority, triggerStrength } from '@/service/admission'
 import { chat } from '@/service/chat'
 import { chatEnvironment } from '@/service/chat-environment'
+import { courier } from '@/service/courier'
+import { inbox } from '@/service/inbox'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { triggerRouting } from '@/service/trigger-routing'
@@ -166,13 +170,23 @@ function buildChatReadOptions(args: { includeDismissed?: boolean, pattern?: stri
   }
 }
 
-export async function readChatContext(thread: ThreadRow, identity: { role: string, projectId?: string }) {
+export async function readChatContext(thread: ThreadRow, identity: { role: string, projectId?: string, mainAgentId?: string }) {
   const channel = thread.channelId
   if (thread.kind !== 'chat' || !isChatChannelId(channel))
     return
   const { scope, chatId } = extractChatScopeAndId(channel, thread.refId)
   const config = await chat.loadConfig(channel)
-  const context = { channel, scope, chatId, ...(config.chatPersona && { persona: config.chatPersona }) }
+  const ownerAgentId = identity.mainAgentId ?? thread.mainAgentId
+  const ownerAgent = ownerAgentId ? await db.mainAgent.findById(ownerAgentId) : undefined
+  const groupOverride = scope === 'group' ? config.groups.find(g => g.chatId === chatId) : undefined
+  const effectivePersona = resolveEffectivePersona({
+    mainAgentPersona: ownerAgent?.persona,
+    channelPersona: config.chatPersona,
+    channelPersonaMode: config.chatPersonaMode,
+    groupPersona: groupOverride?.chatPersona,
+    groupPersonaMode: groupOverride?.chatPersonaMode,
+  })
+  const context = { channel, scope, chatId, ...(effectivePersona && { persona: effectivePersona }) }
   if (channel !== 'ds-bot' || scope !== 'group')
     return context
   const facts = isGroupListened(config, chatId) && thread.id === `ds-bot:group:${chatId}`
@@ -180,7 +194,7 @@ export async function readChatContext(thread: ThreadRow, identity: { role: strin
     : undefined
   if (!facts)
     return { ...context, room: null }
-  const projects = facts.projects.filter(project => identity.role === 'orchestrator' || project.id === identity.projectId)
+  const projects = facts.projects.filter(project => identity.role === 'orchestrator' || identity.role === 'reception' || project.id === identity.projectId)
   return { ...context, room: { ...facts, projects, defaultProjectId: projects.find(p => p.id === facts.defaultProjectId)?.id } }
 }
 
@@ -285,7 +299,19 @@ export const read_channel = defineTool({
         const chatContext = items.length ? channelContext(refs, await readChatContext(thread, identity)) : undefined
         const strength = await triggerStrength(trigger)
         const authority = await resolveChatTriggerAuthority(trigger, thread)
-        const facts = { strength, ...(authority ? { senderRole: authority.role, canDispatch: authority.canDispatch, scope: authority.scope } : {}) }
+        const facts = {
+          strength,
+          ...(authority
+            ? {
+                senderRole: authority.role,
+                permission: authority.permission,
+                canReadRepo: authority.canReadRepo,
+                canPropose: authority.canPropose,
+                canDispatch: authority.canDispatch,
+                scope: authority.scope,
+              }
+            : {}),
+        }
         if (detailed)
           return JSON.stringify({ items: items.map(item => ({ ...item, ...facts })), thread: channelThread(refs, thread), chatContext, next_offset: null, next_resource: null })
         if (!items.length)
@@ -481,6 +507,8 @@ interface ReplyArgs {
   target?: string
   idempotencyKey?: string
   text?: string
+  mentionUserIds?: string[]
+  cardMode?: 'auto' | 'text' | 'card'
 }
 
 function replyResponse(refs: ShortIds, row: InboxRow, purpose: ReplyPurpose, delivery?: 'queued' | 'panel'): string {
@@ -568,6 +596,7 @@ async function noticeReply(args: ReplyArgs, identity: ChatEnvironmentIdentity, e
     channelId: target.channelId,
     targetType: target.targetType,
     targetId: target.targetId,
+    mainAgentId: identity.mainAgentId ?? null,
     projectId: identity.projectId ?? null,
     supervisorId: identity.supervisorId ?? null,
     workerId: null,
@@ -583,7 +612,7 @@ async function noticeReply(args: ReplyArgs, identity: ChatEnvironmentIdentity, e
 
 export const send_channel = defineTool({
   name: 'send_channel',
-  description: '统一对外发送入口：ack 确认收到，answer 回答已有问题或回复 Bot 委托，result 交付最终结果或回复 Bot 委托，notice 按 target 句柄单向通知；ack/answer/result 用 triggerId，notice 不建立 ask。queued 不等于已送达；向人提问、选项、建单审批和面板提问用 ask_user。',
+  description: '统一对外发送入口：ack 确认收到，answer 回答已有问题或回复 Bot 委托，result 交付最终结果或回复 Bot 委托，notice 按 target 句柄单向通知；ack/answer/result 用 triggerId，notice 不建立 ask。前台接待（reception）对聊天渠道直接发声；主编排（orchestrator）与项目编排（manager）在 Git 渠道直接发言，在普通聊天渠道自动中继给前台接待统一转述。queued 不等于已送达；向人提问、选项、建单审批和面板提问用 ask_user。',
   parameters: {
     purpose: {
       type: 'string',
@@ -607,6 +636,16 @@ export const send_channel = defineTool({
       type: 'string',
       description: '正文，像人话；各 purpose 均必填。渠道上限由对应 skill 说明。',
     },
+    mentionUserIds: {
+      type: 'array',
+      items: { type: 'string' },
+      description: '可选，定向 @ 提醒的成员 ID 列表（如飞书 open_id），仅在支持 @ 的聊天渠道生效。',
+    },
+    cardMode: {
+      type: 'string',
+      enum: ['auto', 'text', 'card'],
+      description: '可选，飞书卡片呈现模式：auto（默认，长文本/代码块/表格自动卡片）、text（强制纯文本/富文本）、card（强制卡片）。',
+    },
   },
   output: {
     schema: { type: 'string', description: '单行回执：状态、消息短 id、purpose 与 role；投递失败时附 error。' },
@@ -616,8 +655,8 @@ export const send_channel = defineTool({
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (!identity)
       throw new Error('当前会话没有 Supermesh 身份')
-    if (identity.role !== 'orchestrator' && identity.role !== 'manager')
-      throw new Error('仅主编排或项目编排可调用')
+    if (identity.role !== 'reception' && identity.role !== 'orchestrator' && identity.role !== 'manager')
+      throw new Error('仅前台接待、主编排或项目编排可调用')
 
     const refs = await references.load(identity)
     const purpose = args.purpose
@@ -647,12 +686,40 @@ export const send_channel = defineTool({
 
     if (purpose === 'result' && !isDirectBotDelegation(thread))
       await assertResultReady(trigger.id, thread.id, identity)
-
     const subscribed = await isThreadSubscribedForTrigger(thread.id, trigger.at)
     if (!addressedToBot({ mentioned: Boolean(trigger.mentioned), subscribed })) {
       if (thread.kind === 'chat')
         throw new Error('这条群聊消息没有 @ bot，也没有对应建单订阅，不能直接对外发言：若需人工确认建单请调用 ask_user（附 triggerId 与 approval），无需跟进则保持静默并结束邮件')
       throw new Error('这条消息没有 @ bot，也不是已订阅话题上的跟进：只做分诊记录，不对外发言')
+    }
+
+    const mentionUserIds = Array.isArray(args.mentionUserIds)
+      ? args.mentionUserIds.map(id => id.trim()).filter(Boolean)
+      : []
+    const cardMode = args.cardMode === 'auto' || args.cardMode === 'text' || args.cardMode === 'card'
+      ? args.cardMode
+      : undefined
+
+    const targetMainAgentId = identity.mainAgentId ?? thread.mainAgentId ?? undefined
+    if (
+      thread.kind === 'chat'
+      && (identity.role === 'orchestrator' || identity.role === 'manager')
+      && !isDirectBotDelegation(thread)
+      && await session.findReception(targetMainAgentId)
+    ) {
+      const { row, mainAgentId } = await relayChatReplyToReception({
+        origin: identity.role,
+        mainAgentId: identity.mainAgentId ?? thread.mainAgentId ?? null,
+        projectId: identity.projectId ?? thread.projectId,
+        supervisorId: identity.supervisorId ?? null,
+        triggerId: trigger.id,
+        threadId: thread.id,
+        text: args.text,
+        mentionUserIds,
+        cardMode,
+      })
+      void inbox.deliver().catch(() => undefined)
+      return line(`relayed_to_reception ${refs.short('i', row.id)}`, `purpose=${purpose}`, `target=reception`, `mainAgentId=${mainAgentId}`)
     }
 
     const row = await db.inbox.enqueueReply({
@@ -662,6 +729,7 @@ export const send_channel = defineTool({
       kind: 'notice',
       replyPurpose: purpose,
       dedupeKey: `${purpose}:${trigger.id}`,
+      mainAgentId: identity.mainAgentId ?? thread.mainAgentId ?? null,
       projectId: identity.projectId ?? thread.projectId,
       supervisorId: identity.supervisorId ?? null,
       workerId: null,
@@ -673,9 +741,67 @@ export const send_channel = defineTool({
     if (identity.role === 'manager' && identity.projectId)
       await triggerRouting.claimForReply(identity.projectId, trigger.id)
 
-    if (row.status === 'pending' && thread.kind === 'chat' && isChatChannelId(thread.channelId))
+    if (row.status === 'pending' && thread.kind === 'chat' && isChatChannelId(thread.channelId)) {
+      if (mentionUserIds.length > 0 || cardMode) {
+        await courier.record(thread.channelId, 'reply_meta', row.id, {
+          ...(mentionUserIds.length > 0 ? { mentionUserIds } : {}),
+          ...(cardMode ? { cardMode } : {}),
+        })
+      }
       void chat.getChannel(thread.channelId)?.publish(row.id).catch(() => undefined)
+    }
 
     return replyResponse(refs, row, purpose)
+  },
+})
+
+export const react_channel = defineTool({
+  name: 'react_channel',
+  description: '对聊天渠道的某条触发消息添加轻量表情回应（如 THUMBSUP、OK、DONE、SMILE、HEART），无需发文字刷屏。仅在支持表情回应的渠道（如飞书）生效。',
+  parameters: {
+    triggerId: {
+      type: 'string',
+      required: true,
+      description: '要添加表情回应的触发 id。',
+    },
+    emojiType: {
+      type: 'string',
+      required: true,
+      description: '飞书表情类型编码，如 THUMBSUP、OK、DONE、SMILE、HEART、MUSCLE、APPLAUSE。',
+    },
+  },
+  output: {
+    schema: { type: 'string', description: '添加结果 JSON。' },
+    render: (_args, value) => [{ type: 'text', text: value }],
+  },
+  execute: async (args, exec) => {
+    const identity = await session.resolve(exec.agent?.session.id ?? '')
+    if (!identity)
+      throw new Error('当前会话没有 Supermesh 身份')
+    if (identity.role !== 'reception' && identity.role !== 'orchestrator' && identity.role !== 'manager')
+      throw new Error('仅前台接待、主编排或项目编排可调用')
+
+    const refs = await references.load(identity)
+    const trigger = await db.trigger.findById(refs.resolve('tr', args.triggerId.trim()))
+    if (!trigger)
+      throw new Error('触发不存在')
+    const thread = await db.thread.findById(trigger.threadId)
+    if (!thread || thread.kind !== 'chat' || !isChatChannelId(thread.channelId))
+      throw new Error('仅聊天渠道触发支持表情回应')
+
+    const chatChannel = chat.getChannel(thread.channelId)
+    if (!chatChannel?.reactMessage)
+      return JSON.stringify({ status: 'unsupported' })
+
+    const meta = await courier.state<{ messageId?: string }>(thread.channelId, 'trigger_meta', trigger.id)
+    const messageId = meta?.messageId ?? (trigger.ref && trigger.ref !== 'passive_batch' ? trigger.ref : undefined)
+    if (!messageId)
+      throw new Error('找不到对应的原始消息 ID')
+
+    const reactionId = await chatChannel.reactMessage(messageId, args.emojiType, exec.signal)
+    return JSON.stringify({
+      status: reactionId ? 'reacted' : 'ignored',
+      ...(reactionId ? { reactionId } : {}),
+    })
   },
 })

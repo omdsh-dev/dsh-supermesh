@@ -15,7 +15,7 @@ import { now } from '@/channel/_shared/primitives'
 import { formatAttachmentLines } from '@/channel/chat/media'
 import { db } from '@/database'
 import { server } from '@/server'
-import { setting } from '@/service/setting'
+import { roleModel } from '@/service/role-model'
 import { formatActorDisplay, middleEllipsis, sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
 
 const HOUR_WINDOW_MS = 3_600_000
@@ -155,6 +155,8 @@ export function buildObserverPrompt(input: ChatObserverInput): { system: string,
     systemSections.push(`[自定义旁听规则]\n${input.criteria.instructions.trim()}`)
   if (input.criteria.focusTopics.length > 0)
     systemSections.push(`[重点关注主题] ${input.criteria.focusTopics.join('、')}`)
+  if (input.criteria.triggerKeywords?.length)
+    systemSections.push(`[立即触发关键词] ${input.criteria.triggerKeywords.join('、')}`)
   if (input.criteria.ignoreTopics.length > 0)
     systemSections.push(`[明确忽略主题] ${input.criteria.ignoreTopics.join('、')}`)
 
@@ -167,6 +169,8 @@ export function buildObserverPrompt(input: ChatObserverInput): { system: string,
   const userSections: string[] = [
     `渠道: ${input.channelId} | 群聊: ${groupLabel}${input.defaultProjectId ? ` | 默认项目: ${input.defaultProjectId}` : ''}`,
   ]
+  if (input.matchedKeywords?.length)
+    userSections.push(`[本批命中立即触发关键词] ${input.matchedKeywords.join('、')}（请重点核实是否需要立即介入；若仅为闲聊顺口提及仍返回 ignore）`)
 
   const tail = input.tailContext?.slice(-2) ?? []
   if (tail.length > 0) {
@@ -326,18 +330,12 @@ async function resolveObserverRoute(
     }
   }
   else {
-    const { models } = await setting.load()
-    if (models.observer?.provider && models.observer.model) {
+    const resolved = await roleModel.resolveEffective('observer').catch(() => null)
+    if (resolved?.provider && resolved.model) {
       return {
-        provider: models.observer.provider,
-        model: models.observer.model,
-        ...(models.observer.reasoningEffort ? { explicitObserverEffort: models.observer.reasoningEffort } : {}),
-      }
-    }
-    if (models.orchestrator?.provider && models.orchestrator.model) {
-      return {
-        provider: models.orchestrator.provider,
-        model: models.orchestrator.model,
+        provider: resolved.provider,
+        model: resolved.model,
+        ...(resolved.reasoningEffort ? { explicitObserverEffort: resolved.reasoningEffort } : {}),
       }
     }
   }

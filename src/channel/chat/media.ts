@@ -10,11 +10,46 @@ export const CHAT_IMAGE_MAX_BYTES = 10 * 1024 * 1024
 export const CHAT_IMAGE_TIMEOUT_MS = 15_000
 export const CHAT_FILE_MAX_BYTES = 25 * 1024 * 1024
 export const CHAT_FILE_TIMEOUT_MS = 30_000
+export const CHAT_FILE_PREVIEW_CHARS = 3_000
 
 const INVALID_FILENAME_CHARS_RE = /[<>:"/\\|?*]/
 const WINDOWS_RESERVED_NAME_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i
 const SAFE_EXTENSION_RE = /^\.[A-Z0-9]{1,16}$/i
 const DISPLAY_FILENAME_MAX_LENGTH = 160
+const SAFE_EXT_RE = /^\.[a-z0-9]{1,10}$/i
+const TEXT_PREVIEW_EXTENSIONS = new Set([
+  '.txt',
+  '.log',
+  '.md',
+  '.markdown',
+  '.json',
+  '.ts',
+  '.tsx',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.cjs',
+  '.py',
+  '.yaml',
+  '.yml',
+  '.csv',
+  '.xml',
+  '.ini',
+  '.conf',
+  '.sh',
+  '.sql',
+  '.html',
+  '.css',
+])
+
+export interface LandedChatFile {
+  localPath: string
+  fileName: string
+  originalName: string
+  size: number
+  sha256Prefix: string
+  textPreview?: string
+}
 
 export interface SniffedImageFormat {
   mimeType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'
@@ -534,4 +569,95 @@ export function formatAttachmentPreview(records: readonly ChatAttachmentRecord[]
   if (first.localPath)
     return `[${attachmentKindLabel(first.kind, true)}x${records.length}]`
   return sanitizeDisplayName(formatAttachmentLine(first)).slice(0, 140)
+}
+
+function isLikelyTextBytes(bytes: Uint8Array): boolean {
+  const sampleLen = Math.min(bytes.byteLength, 4096)
+  for (let i = 0; i < sampleLen; i++) {
+    if (bytes[i] === 0)
+      return false
+  }
+  return true
+}
+
+export async function landChatFiles(options: LandChatImagesOptions): Promise<LandedChatFile[]> {
+  const files = options.attachments.filter(item => item.kind === 'file')
+  if (files.length === 0)
+    return []
+
+  const dir = options.uploadDir ?? join(DSH_PLUGIN_HOME, 'uploads', options.channelId)
+  const maxBytes = options.maxBytes ?? CHAT_FILE_MAX_BYTES
+  const timeoutMs = options.timeoutMs ?? CHAT_FILE_TIMEOUT_MS
+  const landed: LandedChatFile[] = []
+
+  for (const attachment of files) {
+    options.signal?.throwIfAborted()
+    if (attachment.size !== undefined && attachment.size > maxBytes)
+      continue
+
+    const timeoutSignal = AbortSignal.timeout(timeoutMs)
+    const combinedSignal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal
+
+    try {
+      let bytes: Uint8Array
+      if (options.downloadAttachment && (attachment.fileKey || !attachment.url)) {
+        bytes = toUint8Array(await options.downloadAttachment(attachment, combinedSignal))
+      }
+      else if (attachment.url) {
+        bytes = await fetchAttachmentFromUrl(attachment.url, maxBytes, combinedSignal)
+      }
+      else if (options.downloadAttachment) {
+        bytes = toUint8Array(await options.downloadAttachment(attachment, combinedSignal))
+      }
+      else {
+        continue
+      }
+
+      if (bytes.byteLength === 0 || bytes.byteLength > maxBytes)
+        continue
+
+      const originalName = attachment.fileName?.trim() || 'attachment.bin'
+      const rawExt = extname(originalName).toLowerCase()
+      const safeExt = SAFE_EXT_RE.test(rawExt) ? rawExt : '.bin'
+      const sha256Prefix = createHash('sha256').update(bytes).digest('hex').slice(0, 16)
+      const fileName = `${sha256Prefix}${safeExt}`
+      const localPath = await persistAttachmentFile(dir, fileName, bytes)
+
+      let textPreview: string | undefined
+      if (TEXT_PREVIEW_EXTENSIONS.has(safeExt) && isLikelyTextBytes(bytes)) {
+        const decoded = new TextDecoder('utf-8', { fatal: false }).decode(bytes).trim()
+        if (decoded) {
+          textPreview = decoded.length > CHAT_FILE_PREVIEW_CHARS
+            ? `${decoded.slice(0, CHAT_FILE_PREVIEW_CHARS)}\n…（文件内容已截断，完整内容请读取本地路径）`
+            : decoded
+        }
+      }
+
+      landed.push({
+        localPath,
+        fileName,
+        originalName,
+        size: bytes.byteLength,
+        sha256Prefix,
+        ...(textPreview ? { textPreview } : {}),
+      })
+    }
+    catch (error) {
+      if (options.signal?.aborted)
+        throw error
+    }
+  }
+
+  return landed
+}
+
+export function formatLandedFileLines(files: readonly LandedChatFile[]): string {
+  return files
+    .map((file) => {
+      const header = `[文件附件: ${file.originalName} (${file.localPath})]`
+      if (!file.textPreview)
+        return header
+      return `${header}\n\`\`\`\n${file.textPreview}\n\`\`\``
+    })
+    .join('\n')
 }

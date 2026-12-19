@@ -1,10 +1,11 @@
+import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ReactNode } from 'react'
 import type { T } from '@/client/locale'
 import type { SettingNotice } from '@/client/pages/setting/page'
-import { Button, IconRefreshOutlineRegular, IconRightUpOutlineRegular, Input, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronDownOutlineRegular, IconRefreshOutlineRegular, IconRightUpOutlineRegular, Input, Menu, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
-import { getApiSupermeshChannel, getApiSupermeshProject, patchApiSupermeshProjectId, postApiSupermeshProject } from '@/client/apis'
+import { getApiSupermeshChannel, getApiSupermeshMainAgent, getApiSupermeshProject, patchApiSupermeshProjectId, postApiSupermeshProject } from '@/client/apis'
 import { Empty } from '@/client/components/empty'
 import { keys } from '@/client/config/query-keys'
 import { useTranslation } from '@/client/hooks/use-translation'
@@ -49,10 +50,19 @@ export function Projects({ onNotice }: { onNotice: (notice: SettingNotice | null
   const client = useQueryClient()
   const projects = useQuery({ queryKey: keys.project, queryFn: () => getApiSupermeshProject() })
   const channels = useQuery({ queryKey: keys.channel, queryFn: () => getApiSupermeshChannel() })
+  const mainAgents = useQuery({ queryKey: keys.mainAgent, queryFn: () => getApiSupermeshMainAgent() })
   const toggleProject = useMutation({
-    mutationFn: (input: { id: string, enabled: boolean }) => patchApiSupermeshProjectId({ id: encodeURIComponent(input.id) }, { enabled: input.enabled }),
+    mutationFn: (input: { id: string, enabled?: boolean, defaultMainAgentId?: string | null }) =>
+      patchApiSupermeshProjectId(
+        { id: encodeURIComponent(input.id) },
+        {
+          ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+          ...(input.defaultMainAgentId !== undefined ? { defaultMainAgentId: input.defaultMainAgentId } : {}),
+        },
+      ),
     onSettled: () => client.invalidateQueries({ queryKey: keys.project }),
   })
+  const [openAgentMenuId, setOpenAgentMenuId] = useState<string | null>(null)
   const refreshProject = useMutation({
     mutationFn: () => postApiSupermeshProject(),
     onSettled: () => client.invalidateQueries({ queryKey: keys.project }),
@@ -74,6 +84,20 @@ export function Projects({ onNotice }: { onNotice: (notice: SettingNotice | null
     }
     catch (reason) {
       setError(reason instanceof Error ? reason.message : '项目设置保存失败')
+    }
+  }
+
+  const assignMainAgent = async (projectId: string, defaultMainAgentId: string | null): Promise<void> => {
+    onNotice(null)
+    setError('')
+    try {
+      const updated = await toggleProject.mutateAsync({ id: projectId, defaultMainAgentId })
+      if (!updated || updated.id !== projectId)
+        throw new Error(t('settingSaveFailed'))
+      onNotice('project')
+    }
+    catch (reason) {
+      setError(reason instanceof Error ? reason.message : t('settingSaveFailed'))
     }
   }
 
@@ -104,6 +128,12 @@ export function Projects({ onNotice }: { onNotice: (notice: SettingNotice | null
   const visible = candidates.filter(project => !normalized || [project.name, project.repository!.platform, project.repository!.owner, project.repository!.name].join(' ').toLocaleLowerCase().includes(normalized))
   const enabled = candidates.filter(project => Boolean(project.enabled)).length
   const loadError = projects.error ?? channels.error
+  const agentList = mainAgents.data ?? []
+  const showMainAgentPicker = agentList.length >= 2
+  const agentMenuItems: MenuEntry[] = [
+    { id: '__auto__', label: t('settingProjectMainAgentAuto') },
+    ...agentList.map(agent => ({ id: agent.id, label: agent.name })),
+  ]
 
   return (
     <section className="overflow-hidden rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)" aria-labelledby={id}>
@@ -160,6 +190,40 @@ export function Projects({ onNotice }: { onNotice: (notice: SettingNotice | null
                         </a>
                       </div>
                       <div className="flex shrink-0 items-center gap-3">
+                        {showMainAgentPicker && (
+                          <Menu
+                            open={openAgentMenuId === project.id}
+                            onClose={() => setOpenAgentMenuId(null)}
+                            items={agentMenuItems}
+                            selectedId={project.defaultMainAgentId ?? '__auto__'}
+                            onSelect={(selected) => {
+                              setOpenAgentMenuId(null)
+                              void assignMainAgent(project.id, selected === '__auto__' ? null : selected)
+                            }}
+                            align="end"
+                            side="bottom"
+                            portal
+                            dense
+                            anchor={(
+                              <button
+                                type="button"
+                                disabled={saving || refreshing}
+                                aria-haspopup="menu"
+                                aria-expanded={openAgentMenuId === project.id}
+                                aria-label={t('settingProjectMainAgent')}
+                                onClick={() => setOpenAgentMenuId(prev => prev === project.id ? null : project.id)}
+                                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2) px-2 text-[11px] leading-4 text-(--dsw-alias-label-secondary) outline-none hover:bg-(--dsw-alias-interactive-bg-hover)"
+                              >
+                                <span className="max-w-28 truncate">
+                                  {project.defaultMainAgentId
+                                    ? (agentList.find(item => item.id === project.defaultMainAgentId)?.name ?? project.defaultMainAgentId)
+                                    : t('settingProjectMainAgentAuto')}
+                                </span>
+                                <IconChevronDownOutlineRegular size={12} />
+                              </button>
+                            )}
+                          />
+                        )}
                         {status && (
                           <span
                             title={status}

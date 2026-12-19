@@ -87,6 +87,8 @@ export function formatQqApprovalMarkdown(approval: ChatApprovalSummary, question
   const lines: string[] = [
     approval.title ? `**【建单确认】${approval.title}**` : '**【建单确认】检测到可跟进事项**',
   ]
+  if (approval.requesterName?.trim())
+    lines.push(`发起人：${approval.requesterName.trim()}${approval.scope === 'direct' ? '（私聊）' : ''}`)
   if (approval.projectId)
     lines.push(`项目：\`${approval.projectId}\``)
   const detail = nonEmpty(approval.summary) ?? nonEmpty(question)
@@ -103,6 +105,8 @@ export function formatQqApprovalFallbackText(approval: ChatApprovalSummary, ques
   const lines: string[] = [
     approval.title ? `【建单确认】${approval.title}` : '【建单确认】检测到可跟进事项',
   ]
+  if (approval.requesterName?.trim())
+    lines.push(`发起人：${approval.requesterName.trim()}${approval.scope === 'direct' ? '（私聊）' : ''}`)
   if (approval.projectId)
     lines.push(`项目：${approval.projectId}`)
   const detail = nonEmpty(approval.summary) ?? nonEmpty(question)

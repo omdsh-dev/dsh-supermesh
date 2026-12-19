@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { basename, delimiter, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { NodeSqliteDialect } from "@fileshed/kysely-node-sqlite";
 import { Kysely, sql } from "kysely";
@@ -34,7 +34,119 @@ import { promisify, stripVTControlCharacters } from "node:util";
 import { createRouteDispatcher, proxyEnvironmentForChild } from "@deepseek-ai/dsh-http-proxy";
 import { fetch as fetch$1 } from "undici";
 import { validateArgs } from "@deepseek-ai/dsh-tools";
-// src/channel/chat/config.ts
+// src/channel/chat/registry.ts
+const drivers = /* @__PURE__ */ new Map();
+const builtinIds = [
+	"feishu",
+	"qq",
+	"wechat",
+	"ds-bot"
+];
+const builtinNames = new Set(builtinIds);
+function chatPlatformOf(value) {
+	const trimmed = value.trim();
+	if (!trimmed) return null;
+	const sep = trimmed.indexOf(":");
+	const prefix = sep > 0 ? trimmed.slice(0, sep) : trimmed;
+	if (builtinNames.has(prefix) || drivers.has(prefix)) return prefix;
+	return null;
+}
+function registerChatDriver(driver) {
+	drivers.set(driver.id, driver);
+}
+function getChatDriver(id) {
+	const direct = drivers.get(id);
+	if (direct) return direct;
+	const platform = chatPlatformOf(id);
+	return platform ? drivers.get(platform) : void 0;
+}
+function listChatDrivers() {
+	return [...drivers.values()];
+}
+function listChatChannelIds() {
+	if (drivers.size > 0) return listChatDrivers().map((driver) => driver.id);
+	return [...builtinIds];
+}
+function isChatChannelId(value) {
+	return chatPlatformOf(value) !== null;
+}
+function isPrivateChatChannel(id) {
+	const driver = getChatDriver(id);
+	if (driver) return hasDriverCapability(driver.capabilities, "private_only");
+	return chatPlatformOf(id) === "wechat";
+}
+function listCollaborativeChatChannelIds() {
+	return listChatChannelIds().filter((id) => !isPrivateChatChannel(id));
+}
+function hasDriverCapability(capabilities, capability) {
+	if (capabilities instanceof Set) return capabilities.has(capability);
+	return capabilities.includes(capability);
+}
+function listDriverCapabilities(driver) {
+	return [...driver.capabilities];
+}
+const CHAT_SCENARIO_PRESET_SPECS = {
+	quiet: {
+		directEnabled: true,
+		publicGroupChatEnabled: true,
+		passiveGroupEnabled: false,
+		passiveIntervalSeconds: 300,
+		passiveMessageCount: 20,
+		passiveTicketPolicy: "require_approval",
+		observer: {
+			enabled: false,
+			quietSeconds: 20,
+			forceMessageCount: 40,
+			forceWaitSeconds: 90,
+			cooldownSeconds: 300,
+			hourlyBudget: 60
+		}
+	},
+	smart: {
+		directEnabled: true,
+		publicGroupChatEnabled: true,
+		passiveGroupEnabled: true,
+		passiveIntervalSeconds: 300,
+		passiveMessageCount: 15,
+		passiveTicketPolicy: "require_approval",
+		observer: {
+			enabled: true,
+			quietSeconds: 15,
+			forceMessageCount: 25,
+			forceWaitSeconds: 60,
+			cooldownSeconds: 300,
+			hourlyBudget: 120,
+			keywordCoalesceSeconds: 3,
+			keywordBypassCooldown: true
+		}
+	},
+	active: {
+		directEnabled: true,
+		publicGroupChatEnabled: true,
+		passiveGroupEnabled: true,
+		passiveIntervalSeconds: 120,
+		passiveMessageCount: 8,
+		passiveTicketPolicy: "require_approval",
+		observer: {
+			enabled: true,
+			quietSeconds: 8,
+			forceMessageCount: 15,
+			forceWaitSeconds: 30,
+			cooldownSeconds: 120,
+			hourlyBudget: 180,
+			keywordCoalesceSeconds: 2,
+			keywordBypassCooldown: true
+		}
+	}
+};
+const DEFAULT_MEMBER_PERMISSION = "propose";
+const CHAT_SCENARIO_PRESET_LABELS = {
+	inherit: "跟随渠道全局",
+	quiet: "安静助手",
+	smart: "智能旁听",
+	active: "活跃值守",
+	custom: "自定义"
+};
 const DEFAULT_OBSERVER_CRITERIA = {
 	instructions: "",
 	focusTopics: [],
@@ -56,6 +168,7 @@ const DEFAULT_OBSERVER_CONFIG = {
 const DEFAULT_CHAT_CONFIG = {
 	directEnabled: true,
 	publicGroupChatEnabled: true,
+	memberPermission: DEFAULT_MEMBER_PERMISSION,
 	passiveGroupEnabled: false,
 	passiveIntervalSeconds: 300,
 	passiveMessageCount: 20,
@@ -177,6 +290,87 @@ function normalizeChatPersona(value) {
 	if (typeof value !== "string") return void 0;
 	return value.trim().slice(0, 2e3) || void 0;
 }
+function normalizePersonaMode(value) {
+	if (value === "inherit" || value === "append" || value === "override") return value;
+}
+function normalizeChannelScenarioPreset(value) {
+	if (value === "quiet" || value === "smart" || value === "active" || value === "custom") return value;
+}
+function normalizeGroupScenarioPreset(value) {
+	if (value === "inherit" || value === "quiet" || value === "smart" || value === "active" || value === "custom") return value;
+}
+function applyPersonaLayer(parent, local, mode) {
+	const cleanParent = parent?.trim() || void 0;
+	const cleanLocal = local?.trim() || void 0;
+	const effectiveMode = mode ?? (cleanLocal ? "override" : "inherit");
+	if (effectiveMode === "inherit") return cleanParent;
+	if (effectiveMode === "override") return cleanLocal ?? cleanParent;
+	if (!cleanLocal) return cleanParent;
+	if (!cleanParent) return cleanLocal;
+	return cleanParent === cleanLocal ? cleanParent : `${cleanParent}\n${cleanLocal}`;
+}
+function resolveEffectivePersona(input) {
+	return applyPersonaLayer(applyPersonaLayer(input.mainAgentPersona ?? void 0, input.channelPersona ?? void 0, input.channelPersonaMode), input.groupPersona ?? void 0, input.groupPersonaMode);
+}
+const QUIET_TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+function normalizeQuietHours(value) {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return void 0;
+	const src = value;
+	const start = typeof src.start === "string" ? src.start.trim() : "";
+	const end = typeof src.end === "string" ? src.end.trim() : "";
+	if (!QUIET_TIME_RE.test(start) || !QUIET_TIME_RE.test(end)) return void 0;
+	return {
+		enabled: Boolean(src.enabled),
+		start,
+		end
+	};
+}
+function normalizeInboundDebounceSeconds(value) {
+	if (typeof value !== "number" || !Number.isFinite(value)) return void 0;
+	if (value <= 0) return 0;
+	return Math.min(Math.round(value * 10) / 10, 5);
+}
+function parseClockMinutes(hhmm) {
+	const [h, m] = hhmm.split(":").map(Number);
+	return (h ?? 0) * 60 + (m ?? 0);
+}
+function isWithinQuietHours(quietHours, nowDate = /* @__PURE__ */ new Date()) {
+	if (!quietHours?.enabled) return false;
+	if (!QUIET_TIME_RE.test(quietHours.start) || !QUIET_TIME_RE.test(quietHours.end)) return false;
+	const startMin = parseClockMinutes(quietHours.start);
+	const endMin = parseClockMinutes(quietHours.end);
+	if (startMin === endMin) return false;
+	const currentMin = nowDate.getHours() * 60 + nowDate.getMinutes();
+	if (startMin < endMin) return currentMin >= startMin && currentMin < endMin;
+	return currentMin >= startMin || currentMin < endMin;
+}
+function matchTriggerKeywords(text, keywords) {
+	const normalizedText = text.trim();
+	if (!normalizedText || !keywords?.length) return [];
+	const lowerText = normalizedText.toLowerCase();
+	const matched = [];
+	for (const raw of keywords) {
+		const keyword = raw.trim();
+		if (!keyword) continue;
+		if (keyword.length >= 3 && keyword.startsWith("/")) {
+			const lastSlash = keyword.lastIndexOf("/");
+			if (lastSlash > 1) {
+				const body = keyword.slice(1, lastSlash);
+				const flags = keyword.slice(lastSlash + 1);
+				if (/^[gimsuy]*$/.test(flags)) {
+					try {
+						if (body.length <= MAX_OBSERVER_TOPIC_LENGTH) {
+							if (new RegExp(body, "iu").test(normalizedText)) matched.push(keyword);
+						}
+					} catch {}
+					continue;
+				}
+			}
+		}
+		if (lowerText.includes(keyword.toLowerCase())) matched.push(keyword);
+	}
+	return matched;
+}
 function normalizeObserverCriteria(value) {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return {
 		instructions: "",
@@ -184,10 +378,12 @@ function normalizeObserverCriteria(value) {
 		ignoreTopics: []
 	};
 	const src = value;
+	const triggerKeywords = Array.isArray(src.triggerKeywords) ? normalizeTopicList(src.triggerKeywords) : void 0;
 	return {
 		instructions: normalizeInstructions(src.instructions),
 		focusTopics: normalizeTopicList(src.focusTopics),
-		ignoreTopics: normalizeTopicList(src.ignoreTopics)
+		ignoreTopics: normalizeTopicList(src.ignoreTopics),
+		...triggerKeywords && triggerKeywords.length > 0 ? { triggerKeywords } : {}
 	};
 }
 function normalizePartialObserverCriteria(value) {
@@ -197,6 +393,7 @@ function normalizePartialObserverCriteria(value) {
 	if (typeof src.instructions === "string") result.instructions = normalizeInstructions(src.instructions);
 	if (Array.isArray(src.focusTopics)) result.focusTopics = normalizeTopicList(src.focusTopics);
 	if (Array.isArray(src.ignoreTopics)) result.ignoreTopics = normalizeTopicList(src.ignoreTopics);
+	if (Array.isArray(src.triggerKeywords)) result.triggerKeywords = normalizeTopicList(src.triggerKeywords);
 	return Object.keys(result).length > 0 ? result : void 0;
 }
 function normalizeObserverConfig(value) {
@@ -209,6 +406,8 @@ function normalizeObserverConfig(value) {
 		}
 	};
 	const src = value;
+	const keywordCoalesceSeconds = typeof src.keywordCoalesceSeconds === "number" && Number.isFinite(src.keywordCoalesceSeconds) ? normalizeNonNegativeInt(src.keywordCoalesceSeconds, 3, 15) : void 0;
+	const keywordBypassCooldown = typeof src.keywordBypassCooldown === "boolean" ? src.keywordBypassCooldown : void 0;
 	return {
 		enabled: typeof src.enabled === "boolean" ? src.enabled : DEFAULT_OBSERVER_CONFIG.enabled,
 		quietSeconds: normalizeNonNegativeInt(src.quietSeconds, DEFAULT_OBSERVER_CONFIG.quietSeconds, MAX_OBSERVER_QUIET_SECONDS),
@@ -216,8 +415,53 @@ function normalizeObserverConfig(value) {
 		forceWaitSeconds: normalizeNonNegativeInt(src.forceWaitSeconds, DEFAULT_OBSERVER_CONFIG.forceWaitSeconds, MAX_OBSERVER_FORCE_WAIT_SECONDS),
 		cooldownSeconds: normalizeNonNegativeInt(src.cooldownSeconds, DEFAULT_OBSERVER_CONFIG.cooldownSeconds, MAX_OBSERVER_COOLDOWN_SECONDS),
 		hourlyBudget: normalizeNonNegativeInt(src.hourlyBudget, DEFAULT_OBSERVER_CONFIG.hourlyBudget, MAX_OBSERVER_HOURLY_BUDGET),
+		...keywordCoalesceSeconds !== void 0 ? { keywordCoalesceSeconds } : {},
+		...keywordBypassCooldown !== void 0 ? { keywordBypassCooldown } : {},
 		criteria: normalizeObserverCriteria(src.criteria)
 	};
+}
+function normalizeMemberPermission(value) {
+	if (value === "disabled" || value === "chat_only" || value === "readonly" || value === "propose") return value;
+}
+function normalizeGroupMemberPermission(value) {
+	if (value === "inherit") return value;
+	return normalizeMemberPermission(value);
+}
+function memberPermissionCapabilities(permission) {
+	if (permission === "admin") return {
+		canReadRepo: true,
+		canPropose: true,
+		canDispatch: true
+	};
+	if (permission === "propose") return {
+		canReadRepo: true,
+		canPropose: true,
+		canDispatch: false
+	};
+	if (permission === "readonly") return {
+		canReadRepo: true,
+		canPropose: false,
+		canDispatch: false
+	};
+	return {
+		canReadRepo: false,
+		canPropose: false,
+		canDispatch: false
+	};
+}
+function resolveEffectiveMemberPermission(config, scope, chatId) {
+	const normalizedChannel = normalizeMemberPermission(config.memberPermission);
+	const basePerm = config.publicGroupChatEnabled === false ? normalizedChannel && normalizedChannel !== "propose" ? normalizedChannel : "disabled" : normalizedChannel ?? "propose";
+	if (scope === "group" && chatId) {
+		const override = config.groups.find((group) => group.chatId === chatId.trim());
+		if (override) {
+			const overridePerm = normalizeGroupMemberPermission(override.memberPermission);
+			if (override.publicGroupChatEnabled === false && (!overridePerm || overridePerm === "inherit" || overridePerm === "propose")) return "disabled";
+			if (overridePerm && overridePerm !== "inherit") return overridePerm;
+			if (typeof override.publicGroupChatEnabled === "boolean") return override.publicGroupChatEnabled ? DEFAULT_MEMBER_PERMISSION : "disabled";
+		}
+	}
+	return basePerm;
 }
 function normalizeGroups(value) {
 	if (!Array.isArray(value)) return [];
@@ -230,13 +474,28 @@ function normalizeGroups(value) {
 		const override = { chatId };
 		if (typeof item.name === "string" && item.name.trim()) override.name = item.name.trim();
 		if (typeof item.enabled === "boolean") override.enabled = item.enabled;
+		const scenarioPreset = normalizeGroupScenarioPreset(item.scenarioPreset);
+		if (scenarioPreset && scenarioPreset !== "inherit") override.scenarioPreset = scenarioPreset;
 		if (typeof item.directEnabled === "boolean") override.directEnabled = item.directEnabled;
-		if (typeof item.publicGroupChatEnabled === "boolean") override.publicGroupChatEnabled = item.publicGroupChatEnabled;
+		const groupMemberPermission = normalizeGroupMemberPermission(item.memberPermission);
+		if (groupMemberPermission && groupMemberPermission !== "inherit") {
+			override.memberPermission = groupMemberPermission;
+			override.publicGroupChatEnabled = groupMemberPermission !== "disabled";
+		} else if (typeof item.publicGroupChatEnabled === "boolean") {
+			override.publicGroupChatEnabled = item.publicGroupChatEnabled;
+			override.memberPermission = item.publicGroupChatEnabled ? DEFAULT_MEMBER_PERMISSION : "disabled";
+		}
 		if (typeof item.passiveGroupEnabled === "boolean") override.passiveGroupEnabled = item.passiveGroupEnabled;
 		if (typeof item.passiveIntervalSeconds === "number" && Number.isFinite(item.passiveIntervalSeconds)) override.passiveIntervalSeconds = normalizeNonNegativeInt(item.passiveIntervalSeconds, DEFAULT_CHAT_CONFIG.passiveIntervalSeconds, MAX_PASSIVE_INTERVAL_SECONDS);
 		if (typeof item.passiveMessageCount === "number" && Number.isFinite(item.passiveMessageCount)) override.passiveMessageCount = normalizeNonNegativeInt(item.passiveMessageCount, DEFAULT_CHAT_CONFIG.passiveMessageCount, MAX_PASSIVE_MESSAGE_COUNT);
 		if (item.passiveTicketPolicy === "auto_create" || item.passiveTicketPolicy === "require_approval") override.passiveTicketPolicy = item.passiveTicketPolicy;
 		if (typeof item.defaultProjectId === "string" && item.defaultProjectId.trim()) override.defaultProjectId = item.defaultProjectId.trim();
+		const groupPersonaMode = normalizePersonaMode(item.chatPersonaMode);
+		if (groupPersonaMode) override.chatPersonaMode = groupPersonaMode;
+		const groupPersona = normalizeChatPersona(item.chatPersona);
+		if (groupPersona) override.chatPersona = groupPersona;
+		const groupQuietHours = normalizeQuietHours(item.quietHours);
+		if (groupQuietHours) override.quietHours = groupQuietHours;
 		const observerCriteria = normalizePartialObserverCriteria(item.observerCriteria);
 		if (observerCriteria) override.observerCriteria = observerCriteria;
 		byId.set(chatId, override);
@@ -254,10 +513,12 @@ function mergeObserverCriteria(base, override) {
 	const groupIgnoreKeys = new Set(groupIgnore.map((item) => item.toLowerCase()));
 	const mergedFocus = normalizeTopicList([...base.focusTopics.filter((item) => !groupIgnoreKeys.has(item.toLowerCase())), ...groupFocus]);
 	const mergedIgnore = normalizeTopicList([...base.ignoreTopics.filter((item) => !groupFocusKeys.has(item.toLowerCase())), ...groupIgnore]);
+	const mergedKeywords = normalizeTopicList([...base.triggerKeywords ?? [], ...override?.triggerKeywords ?? []]);
 	return {
 		instructions,
 		focusTopics: mergedFocus,
-		ignoreTopics: mergedIgnore
+		ignoreTopics: mergedIgnore,
+		...mergedKeywords.length > 0 ? { triggerKeywords: mergedKeywords } : {}
 	};
 }
 function normalizeChatConfig(raw) {
@@ -281,10 +542,18 @@ function normalizeChatConfig(raw) {
 	const src = raw;
 	const accessRaw = src.access && typeof src.access === "object" && !Array.isArray(src.access) ? src.access : {};
 	const bindings = normalizeUserBindings(accessRaw.bindings);
+	const scenarioPreset = normalizeChannelScenarioPreset(src.scenarioPreset);
+	const chatPersonaMode = normalizePersonaMode(src.chatPersonaMode);
 	const chatPersona = normalizeChatPersona(src.chatPersona);
+	const inboundDebounceSeconds = normalizeInboundDebounceSeconds(src.inboundDebounceSeconds);
+	const quietHours = normalizeQuietHours(src.quietHours);
+	const memberPermission = normalizeMemberPermission(src.memberPermission) ?? (typeof src.publicGroupChatEnabled === "boolean" ? src.publicGroupChatEnabled ? "propose" : "disabled" : "propose");
+	const publicGroupChatEnabled = memberPermission !== "disabled";
 	return {
+		...scenarioPreset ? { scenarioPreset } : {},
 		directEnabled: typeof src.directEnabled === "boolean" ? src.directEnabled : DEFAULT_CHAT_CONFIG.directEnabled,
-		publicGroupChatEnabled: typeof src.publicGroupChatEnabled === "boolean" ? src.publicGroupChatEnabled : DEFAULT_CHAT_CONFIG.publicGroupChatEnabled,
+		publicGroupChatEnabled,
+		memberPermission,
 		passiveGroupEnabled: typeof src.passiveGroupEnabled === "boolean" ? src.passiveGroupEnabled : DEFAULT_CHAT_CONFIG.passiveGroupEnabled,
 		passiveIntervalSeconds: normalizeNonNegativeInt(src.passiveIntervalSeconds, DEFAULT_CHAT_CONFIG.passiveIntervalSeconds, MAX_PASSIVE_INTERVAL_SECONDS),
 		passiveMessageCount: normalizeNonNegativeInt(src.passiveMessageCount, DEFAULT_CHAT_CONFIG.passiveMessageCount, MAX_PASSIVE_MESSAGE_COUNT),
@@ -297,14 +566,19 @@ function normalizeChatConfig(raw) {
 			...bindings.length > 0 ? { bindings } : {}
 		},
 		observer: normalizeObserverConfig(src.observer),
+		...chatPersonaMode ? { chatPersonaMode } : {},
 		...chatPersona ? { chatPersona } : {},
+		...inboundDebounceSeconds !== void 0 ? { inboundDebounceSeconds } : {},
+		...quietHours ? { quietHours } : {},
 		...typeof src.updatedAt === "string" && src.updatedAt ? { updatedAt: src.updatedAt } : {}
 	};
 }
 function sanitizeDsBotConfig(config) {
+	const memberPermission = resolveEffectiveMemberPermission(config, "group");
 	return {
 		directEnabled: config.directEnabled,
-		publicGroupChatEnabled: config.publicGroupChatEnabled,
+		publicGroupChatEnabled: memberPermission !== "disabled",
+		memberPermission,
 		passiveGroupEnabled: false,
 		passiveIntervalSeconds: 0,
 		passiveMessageCount: 0,
@@ -333,25 +607,65 @@ function sanitizeDsBotConfig(config) {
 				ignoreTopics: []
 			}
 		},
+		...config.chatPersonaMode ? { chatPersonaMode: config.chatPersonaMode } : {},
 		...config.chatPersona ? { chatPersona: config.chatPersona } : {},
 		...config.updatedAt ? { updatedAt: config.updatedAt } : {}
 	};
 }
-function resolveGroupPolicy(config, chatId) {
+function resolveGroupPolicy(config, chatId, mainAgentPersona) {
 	const normalizedId = chatId.trim();
 	const override = config.groups.find((group) => group.chatId === normalizedId);
 	const baseObserver = config.observer ?? DEFAULT_OBSERVER_CONFIG;
-	return {
-		directEnabled: override?.directEnabled ?? config.directEnabled,
-		publicGroupChatEnabled: override?.publicGroupChatEnabled ?? config.publicGroupChatEnabled,
-		passiveGroupEnabled: override?.passiveGroupEnabled ?? config.passiveGroupEnabled,
-		passiveIntervalSeconds: override?.passiveIntervalSeconds ?? config.passiveIntervalSeconds,
-		passiveMessageCount: override?.passiveMessageCount ?? config.passiveMessageCount,
-		passiveTicketPolicy: override?.passiveTicketPolicy ?? config.passiveTicketPolicy,
+	const channelPreset = config.scenarioPreset ?? (config.passiveGroupEnabled ? "custom" : "quiet");
+	const groupPreset = override?.scenarioPreset ?? "inherit";
+	const effectiveScenarioPreset = groupPreset === "inherit" ? channelPreset : groupPreset;
+	const linkedSpec = groupPreset !== "inherit" && groupPreset !== "custom" ? CHAT_SCENARIO_PRESET_SPECS[groupPreset] : groupPreset === "inherit" && config.scenarioPreset && config.scenarioPreset !== "custom" ? CHAT_SCENARIO_PRESET_SPECS[config.scenarioPreset] : null;
+	const effectivePersona = resolveEffectivePersona({
+		mainAgentPersona,
+		channelPersona: config.chatPersona,
+		channelPersonaMode: config.chatPersonaMode,
+		groupPersona: override?.chatPersona,
+		groupPersonaMode: override?.chatPersonaMode
+	});
+	const effectiveQuietHours = override?.quietHours ?? config.quietHours;
+	const mergedCriteria = mergeObserverCriteria(baseObserver.criteria ?? DEFAULT_OBSERVER_CRITERIA, override?.observerCriteria);
+	const effectiveMemberPermission = resolveEffectiveMemberPermission(config, "group", normalizedId);
+	if (linkedSpec && groupPreset !== "inherit") return {
+		scenarioPreset: groupPreset,
+		effectiveScenarioPreset,
+		directEnabled: override?.directEnabled ?? linkedSpec.directEnabled,
+		publicGroupChatEnabled: effectiveMemberPermission !== "disabled",
+		memberPermission: effectiveMemberPermission,
+		passiveGroupEnabled: linkedSpec.passiveGroupEnabled,
+		passiveIntervalSeconds: linkedSpec.passiveIntervalSeconds,
+		passiveMessageCount: linkedSpec.passiveMessageCount,
+		passiveTicketPolicy: override?.passiveTicketPolicy ?? linkedSpec.passiveTicketPolicy,
 		...override?.defaultProjectId ? { defaultProjectId: override.defaultProjectId } : {},
+		...effectivePersona ? { chatPersona: effectivePersona } : {},
+		...effectiveQuietHours ? { quietHours: effectiveQuietHours } : {},
 		observer: {
 			...baseObserver,
-			criteria: mergeObserverCriteria(baseObserver.criteria ?? DEFAULT_OBSERVER_CRITERIA, override?.observerCriteria)
+			...linkedSpec.observer,
+			criteria: mergedCriteria
+		}
+	};
+	return {
+		scenarioPreset: groupPreset,
+		effectiveScenarioPreset,
+		directEnabled: override?.directEnabled ?? config.directEnabled,
+		publicGroupChatEnabled: effectiveMemberPermission !== "disabled",
+		memberPermission: effectiveMemberPermission,
+		passiveGroupEnabled: override?.passiveGroupEnabled ?? (linkedSpec ? linkedSpec.passiveGroupEnabled : config.passiveGroupEnabled),
+		passiveIntervalSeconds: override?.passiveIntervalSeconds ?? (linkedSpec ? linkedSpec.passiveIntervalSeconds : config.passiveIntervalSeconds),
+		passiveMessageCount: override?.passiveMessageCount ?? (linkedSpec ? linkedSpec.passiveMessageCount : config.passiveMessageCount),
+		passiveTicketPolicy: override?.passiveTicketPolicy ?? config.passiveTicketPolicy,
+		...override?.defaultProjectId ? { defaultProjectId: override.defaultProjectId } : {},
+		...effectivePersona ? { chatPersona: effectivePersona } : {},
+		...effectiveQuietHours ? { quietHours: effectiveQuietHours } : {},
+		observer: {
+			...baseObserver,
+			...linkedSpec ? linkedSpec.observer : {},
+			criteria: mergedCriteria
 		}
 	};
 }
@@ -408,6 +722,9 @@ function evaluateChatAccess(config, input) {
 		allowed: false,
 		denied: true,
 		role: "member",
+		permission: "disabled",
+		canReadRepo: false,
+		canPropose: false,
 		canDispatch: false,
 		reason: "user_denied",
 		...base.account ? { account: base.account } : {}
@@ -416,21 +733,45 @@ function evaluateChatAccess(config, input) {
 		allowed: true,
 		denied: false,
 		role: "admin",
+		permission: "admin",
+		canReadRepo: true,
+		canPropose: true,
 		canDispatch: true,
 		...base.account ? { account: base.account } : {}
 	};
-	const meshBot = input.channelId === "ds-bot" && isMeshBotSender$1(input.channelId, input.userId);
-	if (input.scope === "direct" ? input.channelId === "ds-bot" : input.channelId === "ds-bot" ? meshBot ? config.access.allowUsers.some((entry) => entry.trim().toLowerCase() === input.userId.trim().toLowerCase()) || (input.chatId ? resolveGroupPolicy(config, input.chatId) : config).publicGroupChatEnabled : true : (input.chatId ? resolveGroupPolicy(config, input.chatId) : config).publicGroupChatEnabled) return {
+	const effectivePermission = resolveEffectiveMemberPermission(config, input.scope, input.chatId);
+	const isDsBot = Boolean(input.channelId && chatPlatformOf(input.channelId) === "ds-bot");
+	const isDsBotDirect = input.scope === "direct" && isDsBot;
+	if (isMeshBotSender$1(input.channelId, input.userId)) {
+		const allowed = isDsBotDirect || config.access.allowUsers.some((entry) => entry.trim().toLowerCase() === input.userId.trim().toLowerCase()) || effectivePermission !== "disabled";
+		return {
+			allowed,
+			denied: false,
+			role: "member",
+			permission: allowed ? "chat_only" : "disabled",
+			canReadRepo: false,
+			canPropose: false,
+			canDispatch: false,
+			...!allowed ? { reason: "user_not_allowed" } : {},
+			...base.account ? { account: base.account } : {}
+		};
+	}
+	const resolvedPermission = isDsBot && effectivePermission === "disabled" ? "chat_only" : effectivePermission;
+	if (resolvedPermission !== "disabled") return {
 		allowed: true,
 		denied: false,
 		role: "member",
-		canDispatch: false,
+		permission: resolvedPermission,
+		...memberPermissionCapabilities(resolvedPermission),
 		...base.account ? { account: base.account } : {}
 	};
 	return {
 		allowed: false,
 		denied: false,
 		role: "member",
+		permission: "disabled",
+		canReadRepo: false,
+		canPropose: false,
 		canDispatch: false,
 		reason: "user_not_allowed",
 		...base.account ? { account: base.account } : {}
@@ -446,7 +787,7 @@ function isGroupListened(config, chatId) {
 function extractChatScopeAndId(channelId, threadIdOrRefId) {
 	const prefix = `${channelId}:`;
 	const refId = threadIdOrRefId.startsWith(prefix) ? threadIdOrRefId.slice(prefix.length) : threadIdOrRefId;
-	if (channelId === "feishu") {
+	if (chatPlatformOf(channelId) === "feishu") {
 		if (refId.startsWith("dm:")) return {
 			scope: "direct",
 			chatId: refId.slice(3)
@@ -474,46 +815,6 @@ function extractChatScopeAndId(channelId, threadIdOrRefId) {
 		chatId: refId
 	};
 }
-// src/channel/chat/registry.ts
-const drivers = /* @__PURE__ */ new Map();
-const builtinIds = [
-	"feishu",
-	"qq",
-	"wechat",
-	"ds-bot"
-];
-const builtinNames = new Set(builtinIds);
-function registerChatDriver(driver) {
-	drivers.set(driver.id, driver);
-}
-function getChatDriver(id) {
-	return drivers.get(id);
-}
-function listChatDrivers() {
-	return [...drivers.values()];
-}
-function listChatChannelIds() {
-	if (drivers.size > 0) return listChatDrivers().map((driver) => driver.id);
-	return [...builtinIds];
-}
-function isChatChannelId(value) {
-	return drivers.has(value) || builtinNames.has(value);
-}
-function isPrivateChatChannel(id) {
-	const driver = drivers.get(id);
-	if (driver) return hasDriverCapability(driver.capabilities, "private_only");
-	return id === "wechat";
-}
-function listCollaborativeChatChannelIds() {
-	return listChatChannelIds().filter((id) => !isPrivateChatChannel(id));
-}
-function hasDriverCapability(capabilities, capability) {
-	if (capabilities instanceof Set) return capabilities.has(capability);
-	return capabilities.includes(capability);
-}
-function listDriverCapabilities(driver) {
-	return [...driver.capabilities];
-}
 // src/channel/chat/round.ts
 function formatRoundContext(round) {
 	const lines = [
@@ -528,6 +829,53 @@ function formatRoundContext(round) {
 	if (round.messages.length === 0) lines.push("（暂无）");
 	else for (const [index, message] of round.messages.entries()) lines.push(`${index + 1}. [seq ${message.seq}] ${message.speaker}${message.self ? "（你）" : ""}：${message.text}`);
 	return lines.join("\n");
+}
+// src/channel/_shared/question.ts
+const questionParameters = {
+	question: {
+		type: "string",
+		required: true,
+		description: "用一句话提问，选项放在 options，不在问题中编号。"
+	},
+	options: {
+		type: "array",
+		description: "涉及范围、验收或取舍时给出 2–4 个选项，推荐项的标签加 (Recommended)。开放问题省略。",
+		items: {
+			type: "object",
+			additionalProperties: false,
+			properties: {
+				label: {
+					type: "string",
+					required: true,
+					description: "简短、互不重复的选项名称。"
+				},
+				description: {
+					type: "string",
+					description: "一句话说明取舍。"
+				}
+			}
+		}
+	},
+	detail: {
+		type: "string",
+		description: "问题的补充背景。"
+	},
+	multiSelect: {
+		type: "boolean",
+		description: "允许多选，默认单选。"
+	},
+	allowCustom: {
+		type: "boolean",
+		description: "允许在选项之外自行填写答案。"
+	}
+};
+function formatQuestion({ question, detail, options, multiSelect, allowCustom }) {
+	const lines = [question, detail];
+	if (options?.length) {
+		lines.push(`${multiSelect ? "可多选" : "单选"}${allowCustom ? "，也可自填" : ""}：`);
+		for (const [index, { label, description }] of options.entries()) lines.push(`${index + 1}. ${label}${description ? `：${description}` : ""}`);
+	}
+	return lines.filter(Boolean).join("\n");
 }
 // src/channel/_shared/answers.ts
 const questionReplyHint = "有多个问题时，请用「关于“问题关键词”：你的回答」。";
@@ -1502,6 +1850,45 @@ const migrations = {
 
     -- CreateIndex
     CREATE INDEX "ticket_context_thread_threadId_idx" ON "ticket_context_thread"("threadId");
+  `,
+	"20261219000000_multi_main_agent_and_reception": `
+    -- 多主代理与前台接待双会话隔离：新增 main_agent 表与关联列
+    CREATE TABLE "main_agent" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "name" TEXT NOT NULL,
+        "description" TEXT NOT NULL DEFAULT '',
+        "isDefault" BOOLEAN NOT NULL DEFAULT false,
+        "enabled" BOOLEAN NOT NULL DEFAULT true,
+        "persona" TEXT NOT NULL DEFAULT '',
+        "orchestratorSessionId" TEXT,
+        "receptionSessionId" TEXT,
+        "modelOverrides" TEXT,
+        "createdAt" TEXT NOT NULL,
+        "updatedAt" TEXT NOT NULL
+    );
+
+    INSERT OR IGNORE INTO "main_agent" ("id", "name", "description", "isDefault", "createdAt", "updatedAt")
+    VALUES ('default', '默认主代理', '默认全局主代理，承接未单独分配的渠道与项目。', true, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+
+    ALTER TABLE "channel" ADD COLUMN "kind" TEXT;
+    ALTER TABLE "channel" ADD COLUMN "mainAgentId" TEXT REFERENCES "main_agent" ("id") ON DELETE SET NULL ON UPDATE CASCADE;
+    CREATE INDEX "channel_mainAgentId_idx" ON "channel"("mainAgentId");
+
+    ALTER TABLE "inbox" ADD COLUMN "mainAgentId" TEXT REFERENCES "main_agent" ("id") ON DELETE SET NULL ON UPDATE CASCADE;
+    CREATE INDEX "inbox_type_mainAgentId_status_idx" ON "inbox"("type", "mainAgentId", "status");
+
+    ALTER TABLE "project" ADD COLUMN "defaultMainAgentId" TEXT REFERENCES "main_agent" ("id") ON DELETE SET NULL ON UPDATE CASCADE;
+    CREATE INDEX "project_defaultMainAgentId_idx" ON "project"("defaultMainAgentId");
+
+    ALTER TABLE "thread" ADD COLUMN "mainAgentId" TEXT REFERENCES "main_agent" ("id") ON DELETE SET NULL ON UPDATE CASCADE;
+    CREATE INDEX "thread_mainAgentId_idx" ON "thread"("mainAgentId");
+
+    ALTER TABLE "ticket" ADD COLUMN "mainAgentId" TEXT REFERENCES "main_agent" ("id") ON DELETE SET NULL ON UPDATE CASCADE;
+    CREATE INDEX "ticket_mainAgentId_idx" ON "ticket"("mainAgentId");
+    CREATE INDEX "ticket_mainAgentId_status_idx" ON "ticket"("mainAgentId", "status");
+
+    UPDATE "channel" SET "kind" = "id" WHERE "kind" IS NULL;
+    UPDATE "channel" SET "mainAgentId" = 'default' WHERE "mainAgentId" IS NULL AND "id" IN ('feishu', 'qq', 'wechat', 'ds-bot');
   `
 };
 // src/database/models/channel.ts
@@ -1509,21 +1896,27 @@ var Channel = class extends Model {
 	constructor(db) {
 		super(db, "channel", "id");
 	}
-	async saveConfiguration(id, name, host, enabled, metadata, account, hostChanged = false) {
+	async saveConfiguration(id, name, host, enabled, metadata, account, hostChanged = false, extra) {
 		const now = (/* @__PURE__ */ new Date()).toISOString();
 		await this.db.transaction().execute(async (trx) => {
 			const previous = await trx.selectFrom("channel").selectAll().where("id", "=", id).executeTakeFirst();
 			const activation = await trx.selectFrom("source_state").select("name").where("channelId", "=", id).where("name", "=", "activation").executeTakeFirst();
+			const resolvedKind = extra?.kind ?? previous?.kind ?? (id.includes(":") ? id.slice(0, id.indexOf(":")) : id);
+			const resolvedMainAgentId = extra && "mainAgentId" in extra ? extra.mainAgentId ?? null : previous?.mainAgentId ?? null;
 			await trx.insertInto("channel").values({
 				id,
+				kind: resolvedKind,
 				name,
 				host,
 				enabled: enabled ? 1 : 0,
+				mainAgentId: resolvedMainAgentId,
 				createdAt: now
 			}).onConflict((oc) => oc.column("id").doUpdateSet({
+				kind: resolvedKind,
 				name,
 				host,
-				enabled: enabled ? 1 : 0
+				enabled: enabled ? 1 : 0,
+				...extra && "mainAgentId" in extra ? { mainAgentId: resolvedMainAgentId } : {}
 			})).execute();
 			if (enabled && (!previous?.enabled || hostChanged || !activation)) {
 				const observedAt = previous?.enabled && !hostChanged ? previous.createdAt : now;
@@ -1589,6 +1982,29 @@ var Channel = class extends Model {
 	}
 	async listAll() {
 		return this.db.selectFrom("channel").selectAll().orderBy("id").execute();
+	}
+	async listByMainAgent(mainAgentId) {
+		return this.db.selectFrom("channel").selectAll().where("mainAgentId", "=", mainAgentId).orderBy("id").execute();
+	}
+	async createInstance(value) {
+		const now = (/* @__PURE__ */ new Date()).toISOString();
+		await this.db.insertInto("channel").values({
+			id: value.id,
+			kind: value.kind,
+			name: value.name,
+			host: value.host ?? null,
+			enabled: value.enabled ? 1 : 0,
+			mainAgentId: value.mainAgentId,
+			createdAt: now
+		}).execute();
+		return await this.findById(value.id);
+	}
+	async removeInstance(id) {
+		const result = await this.db.deleteFrom("channel").where("id", "=", id).executeTakeFirst();
+		return Number(result.numDeletedRows ?? 0) > 0;
+	}
+	async setMainAgent(id, mainAgentId) {
+		await this.db.updateTable("channel").set({ mainAgentId }).where("id", "=", id).execute();
 	}
 };
 // src/database/models/channel-account.ts
@@ -1712,6 +2128,7 @@ var DeliveryAck = class {
 };
 // src/database/inbox-roles.ts
 const roles$2 = {
+	reception: "reception",
 	main: "orchestrator",
 	project: "manager",
 	supervisor: "supervisor",
@@ -1721,6 +2138,7 @@ const roles$2 = {
 	system: "system"
 };
 const storedRole = {
+	reception: "reception",
 	orchestrator: "main",
 	manager: "project",
 	supervisor: "supervisor",
@@ -1743,7 +2161,112 @@ function isPermanentDeliveryFailure(row) {
 function isOpenAsk(row) {
 	return row.kind === "ask" && row.status === "pending" && !isPermanentDeliveryFailure(row);
 }
+// src/database/models/main-agent.ts
+const DEFAULT_MAIN_AGENT_ID = "default";
+const DEFAULT_MAIN_AGENT_NAME = "默认主代理";
+var MainAgent = class extends Model {
+	constructor(db) {
+		super(db, "main_agent", "id");
+	}
+	async ensureDefault() {
+		const existing = await this.findDefault();
+		if (existing) return existing;
+		const now = (/* @__PURE__ */ new Date()).toISOString();
+		await this.db.insertInto("main_agent").values({
+			id: DEFAULT_MAIN_AGENT_ID,
+			name: DEFAULT_MAIN_AGENT_NAME,
+			description: "",
+			isDefault: 1,
+			enabled: 1,
+			persona: "",
+			orchestratorSessionId: null,
+			receptionSessionId: null,
+			modelOverrides: null,
+			createdAt: now,
+			updatedAt: now
+		}).onConflict((oc) => oc.column("id").doUpdateSet({
+			isDefault: 1,
+			enabled: 1,
+			updatedAt: now
+		})).execute();
+		return await this.findById(DEFAULT_MAIN_AGENT_ID);
+	}
+	async findDefault() {
+		const flagged = await this.db.selectFrom("main_agent").selectAll().where("isDefault", "=", 1).orderBy("createdAt").executeTakeFirst();
+		if (flagged) return flagged;
+		return this.findById(DEFAULT_MAIN_AGENT_ID);
+	}
+	async findById(id) {
+		return this.db.selectFrom("main_agent").selectAll().where("id", "=", id).executeTakeFirst();
+	}
+	async listAll() {
+		return this.db.selectFrom("main_agent").selectAll().orderBy("isDefault", "desc").orderBy("createdAt", "asc").orderBy("id", "asc").execute();
+	}
+	async listEnabled() {
+		return this.db.selectFrom("main_agent").selectAll().where("enabled", "=", 1).orderBy("isDefault", "desc").orderBy("createdAt", "asc").orderBy("id", "asc").execute();
+	}
+	async findBySession(sessionId) {
+		const rows = await this.db.selectFrom("main_agent").selectAll().where((eb) => eb.or([eb("orchestratorSessionId", "=", sessionId), eb("receptionSessionId", "=", sessionId)])).limit(2).execute();
+		if (rows.length > 1) throw new Error("session_binding_conflict");
+		const row = rows[0];
+		if (!row) return void 0;
+		if (row.orchestratorSessionId === sessionId && row.receptionSessionId === sessionId) throw new Error("session_binding_conflict");
+		return {
+			agent: row,
+			role: row.receptionSessionId === sessionId ? "reception" : "orchestrator"
+		};
+	}
+	async createAgent(value) {
+		const now = (/* @__PURE__ */ new Date()).toISOString();
+		await this.db.insertInto("main_agent").values({
+			description: "",
+			isDefault: 0,
+			enabled: 1,
+			persona: "",
+			orchestratorSessionId: null,
+			receptionSessionId: null,
+			modelOverrides: null,
+			createdAt: now,
+			updatedAt: now,
+			...value
+		}).execute();
+		return await this.findById(value.id);
+	}
+	async save(id, patch) {
+		return this.db.updateTable("main_agent").set({
+			...patch,
+			updatedAt: patch.updatedAt ?? (/* @__PURE__ */ new Date()).toISOString()
+		}).where("id", "=", id).returningAll().executeTakeFirst();
+	}
+	async setOrchestratorSession(id, orchestratorSessionId, updatedAt = (/* @__PURE__ */ new Date()).toISOString()) {
+		await this.db.updateTable("main_agent").set({
+			orchestratorSessionId,
+			updatedAt
+		}).where("id", "=", id).execute();
+	}
+	async setReceptionSession(id, receptionSessionId, updatedAt = (/* @__PURE__ */ new Date()).toISOString()) {
+		await this.db.updateTable("main_agent").set({
+			receptionSessionId,
+			updatedAt
+		}).where("id", "=", id).execute();
+	}
+	async removeAgent(id) {
+		if (id === "default") throw new Error("cannot_delete_default_main_agent");
+		const row = await this.findById(id);
+		if (!row) return false;
+		if (row.isDefault) throw new Error("cannot_delete_default_main_agent");
+		const result = await this.db.deleteFrom("main_agent").where("id", "=", id).executeTakeFirst();
+		return Number(result.numDeletedRows ?? 0) > 0;
+	}
+};
 // src/database/models/inbox.ts
+function isDefaultMainScope(mainAgentId) {
+	return !mainAgentId || mainAgentId === "default";
+}
+function matchesMainAgent(rowMainAgentId, scopeMainAgentId) {
+	if (isDefaultMainScope(scopeMainAgentId)) return !rowMainAgentId || rowMainAgentId === "default";
+	return rowMainAgentId === scopeMainAgentId;
+}
 var Inbox = class Inbox extends Model {
 	constructor(db) {
 		super(db, "inbox", "id");
@@ -1880,6 +2403,7 @@ var Inbox = class Inbox extends Model {
 	async enqueue(value) {
 		if (![
 			"user",
+			"reception",
 			"orchestrator",
 			"manager",
 			"supervisor"
@@ -1901,6 +2425,7 @@ var Inbox = class Inbox extends Model {
 				status: "pending",
 				deliveryState: "queued",
 				createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+				mainAgentId: null,
 				projectId: null,
 				supervisorId: null,
 				title: null,
@@ -2031,6 +2556,7 @@ var Inbox = class Inbox extends Model {
 	}
 	async listScoped(scope) {
 		if (![
+			"reception",
 			"orchestrator",
 			"manager",
 			"supervisor"
@@ -2038,18 +2564,25 @@ var Inbox = class Inbox extends Model {
 		const base = () => this.db.selectFrom("inbox").selectAll().where("status", "=", "pending");
 		const incoming = base().where("type", "=", storedRole[scope.type]);
 		const undelivered = base().where("type", "=", "user").where("kind", "=", "notice").where("deliveryState", "=", "failed").where("nextRetryAt", "is", null);
-		const [own, failed] = await Promise.all([scope.type === "manager" ? incoming.where("projectId", "=", scope.projectId).execute() : scope.type === "supervisor" ? incoming.where("supervisorId", "=", scope.supervisorId).execute() : incoming.execute(), scope.type === "manager" ? undelivered.where("projectId", "=", scope.projectId).execute() : scope.type === "supervisor" ? undelivered.where("supervisorId", "=", scope.supervisorId).execute() : undelivered.where("projectId", "is", null).where("supervisorId", "is", null).execute()]);
+		const scopeMain = (q, mainAgentId) => isDefaultMainScope(mainAgentId) ? q.where((eb) => eb.or([eb("mainAgentId", "is", null), eb("mainAgentId", "=", DEFAULT_MAIN_AGENT_ID)])) : q.where("mainAgentId", "=", mainAgentId);
+		const [own, failed] = await Promise.all([scope.type === "manager" ? incoming.where("projectId", "=", scope.projectId).execute() : scope.type === "supervisor" ? incoming.where("supervisorId", "=", scope.supervisorId).execute() : scopeMain(incoming, scope.mainAgentId).execute(), scope.type === "manager" ? undelivered.where("projectId", "=", scope.projectId).execute() : scope.type === "supervisor" ? undelivered.where("supervisorId", "=", scope.supervisorId).execute() : scope.type === "reception" ? scopeMain(undelivered.where("origin", "=", "reception").where("projectId", "is", null).where("supervisorId", "is", null), scope.mainAgentId).execute() : scopeMain(undelivered.where("origin", "!=", "reception").where("projectId", "is", null).where("supervisorId", "is", null), scope.mainAgentId).execute()]);
 		return [...own, ...failed].map(inboxRow).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.seq - b.seq);
 	}
 	owns(row, scope) {
 		if (![
+			"reception",
 			"orchestrator",
 			"manager",
 			"supervisor"
 		].includes(scope.type)) return false;
-		const scoped = scope.type === "manager" ? row.projectId === scope.projectId : scope.type === "supervisor" ? row.supervisorId === scope.supervisorId : true;
+		const scoped = scope.type === "manager" ? row.projectId === scope.projectId : scope.type === "supervisor" ? row.supervisorId === scope.supervisorId : matchesMainAgent(row.mainAgentId, scope.mainAgentId);
 		if (row.type === scope.type) return scoped;
-		return row.type === "user" && row.kind === "notice" && row.status === "pending" && row.deliveryState === "failed" && row.nextRetryAt === null && scoped && (scope.type !== "orchestrator" || row.projectId === null && row.supervisorId === null);
+		if (row.type === "user" && row.kind === "notice" && row.status === "pending" && row.deliveryState === "failed" && row.nextRetryAt === null && scoped) {
+			if (scope.type === "reception") return row.origin === "reception" && row.projectId === null && row.supervisorId === null;
+			if (scope.type === "orchestrator") return row.origin !== "reception" && row.projectId === null && row.supervisorId === null;
+			return true;
+		}
+		return false;
 	}
 	async completeScoped(ids, scope, now) {
 		if (!ids.length) return 0;
@@ -2079,10 +2612,12 @@ var Inbox = class Inbox extends Model {
 			const model = new Inbox(trx);
 			const row = await model.findById(id);
 			if (!row || !model.owns(row, scope) || row.kind !== "ask" || row.status !== "pending") throw new Error("只能升级指向当前身份的 pending ask");
-			if (scope.type === "orchestrator") throw new Error("主编排应通过 ask_user 询问人，不能自动升级");
+			if (scope.type === "orchestrator" || scope.type === "reception") throw new Error("主编排应通过 ask_user 询问人，不能自动升级");
 			const supervisor = scope.type === "manager" && row.ticketId ? await trx.selectFrom("supervisor_ticket").innerJoin("supervisor", "supervisor.id", "supervisor_ticket.supervisorId").select("supervisor.id").where("ticketId", "=", row.ticketId).where("supervisor.status", "=", "active").orderBy("supervisor.createdAt").executeTakeFirst() : void 0;
+			const ticketMainAgentId = row.mainAgentId ?? (row.ticketId ? (await trx.selectFrom("ticket").select("mainAgentId").where("id", "=", row.ticketId).executeTakeFirst())?.mainAgentId ?? null : null);
 			await trx.updateTable("inbox").set((eb) => ({
 				type: supervisor ? "supervisor" : storedRole.orchestrator,
+				mainAgentId: ticketMainAgentId,
 				supervisorId: supervisor?.id ?? (row.origin === "supervisor" ? row.supervisorId : null),
 				escalations: eb("escalations", "+", 1),
 				lastEscalatedAt: now,
@@ -2107,7 +2642,7 @@ var Inbox = class Inbox extends Model {
 		return row && inboxRow(row);
 	}
 	async enqueueAnswer(row) {
-		if (!row.answer || !row.answeredBy || row.origin !== "orchestrator" && row.origin !== "manager" && row.origin !== "supervisor") return;
+		if (!row.answer || !row.answeredBy || row.origin !== "reception" && row.origin !== "orchestrator" && row.origin !== "manager" && row.origin !== "supervisor") return;
 		const origin = row.answeredBy === "user" ? "channel" : row.answeredBy;
 		await this.enqueue({
 			id: `supermesh:answer:${row.id}`,
@@ -2116,6 +2651,7 @@ var Inbox = class Inbox extends Model {
 			kind: "notice",
 			title: row.title,
 			message: row.answer,
+			mainAgentId: row.mainAgentId,
 			projectId: row.projectId,
 			supervisorId: row.supervisorId,
 			ticketId: row.ticketId,
@@ -2141,6 +2677,7 @@ var Inbox = class Inbox extends Model {
 			await model.enqueue({
 				id: `supermesh:answer-relay:${row.id}`,
 				type: row.projectId ? "manager" : "orchestrator",
+				mainAgentId: row.mainAgentId,
 				projectId: row.projectId,
 				origin: "system",
 				kind: "notice",
@@ -2176,6 +2713,7 @@ var Inbox = class Inbox extends Model {
 	}
 	async listDelivery() {
 		return (await this.db.selectFrom("inbox").selectAll().where("type", "in", [
+			storedRole.reception,
 			storedRole.orchestrator,
 			storedRole.manager,
 			"supervisor"
@@ -2324,6 +2862,12 @@ var Project = class Project extends Model {
 			updatedAt
 		}).where("id", "=", id).execute();
 	}
+	async setDefaultMainAgent(id, defaultMainAgentId, updatedAt = (/* @__PURE__ */ new Date()).toISOString()) {
+		return this.db.updateTable("project").set({
+			defaultMainAgentId,
+			updatedAt
+		}).where("id", "=", id).returningAll().executeTakeFirst();
+	}
 	async disableUnavailable(workspaceIds, updatedAt) {
 		let query = this.db.updateTable("project").set({
 			enabled: 0,
@@ -2432,10 +2976,12 @@ var Reference = class extends Model {
 			this.db.selectFrom("inbox").select([
 				"id",
 				"type",
+				"origin",
 				"kind",
 				"status",
 				"deliveryState",
 				"nextRetryAt",
+				"mainAgentId",
 				"projectId",
 				"supervisorId"
 			]).where("status", "=", "pending").execute()
@@ -2638,6 +3184,12 @@ var Thread = class extends Model {
 	/** 采集侧按仓库补归属：只填还没有归属的话题，不覆盖主编排已经写下的结论。 */
 	async bindProject(id, projectId) {
 		await this.db.updateTable("thread").set({ projectId }).where("id", "=", id).where("projectId", "is", null).execute();
+	}
+	async bindMainAgent(id, mainAgentId) {
+		await this.db.updateTable("thread").set({ mainAgentId }).where("id", "=", id).where("mainAgentId", "is", null).execute();
+	}
+	async setMainAgent(id, mainAgentId) {
+		await this.db.updateTable("thread").set({ mainAgentId }).where("id", "=", id).execute();
 	}
 	async ignore(id, triagedAt) {
 		await this.db.updateTable("thread").set({
@@ -3212,6 +3764,7 @@ const GIT_SHA_RE = /^[0-9a-f]{40}$/i;
 const FEISHU_ID_RE = /^(?:oc|ou|om|on|cli)_[a-z0-9]{12,}$/i;
 const INTERNAL_PREFIX_RE = /^(github|gitlab|qq|feishu|wechat|ds-bot):/i;
 const OPAQUE_TOKEN_RE = /^(?=.*\d)[\w.-]{28,}$/;
+const SYNTHETIC_CHAT_TITLE_RE = /^(?:QQ|飞书|微信|DS Bot)\s*(?:群聊|私聊)(?:\s*[：:(（]|$)/i;
 const GITHUB_URL_RE = /^https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(pull|issues)\/([1-9]\d*)(?:[/?#]|$)/i;
 const GITLAB_URL_RE = /^https?:\/\/[^/\s]+\/(.+?)(?:\/-)?\/(merge_requests|issues)\/([1-9]\d*)(?:[/?#]|$)/i;
 const GITHUB_COLON_REF_RE = /^([\w.-]+\/[\w.-]+):([1-9]\d*)$/;
@@ -3272,6 +3825,10 @@ function sanitizeChatText(text) {
 function sanitizeChatTitle(title, fallback = "") {
 	if (!title) return fallback;
 	return stripQqMentions(title).replace(/\s+/g, " ").replace(/^((?:QQ|飞书|微信|DS Bot)\s*(?:群聊|私聊))\s*([：:])\s*/, (_, prefix, sep) => sep === ":" ? `${prefix}: ` : `${prefix}：`).replace(/^((?:QQ|飞书|微信|DS Bot)\s*(?:群聊|私聊))\s*[：:]\s*$/, "$1").trim() || fallback;
+}
+function isSyntheticChatTitle(title) {
+	const trimmed = title?.trim() ?? "";
+	return !trimmed || SYNTHETIC_CHAT_TITLE_RE.test(trimmed);
 }
 function formatActorDisplay(actorName, fallbackId) {
 	const name = actorName?.trim() ?? "";
@@ -3367,6 +3924,11 @@ function parseThreadTarget(input) {
 		type: "raw",
 		value: rawRef || input.threadId?.trim() || ""
 	};
+}
+function formatForgeOutcomeTitle(ticketId, outcome, url) {
+	const target = parseThreadTarget({ url: url ?? null });
+	if (target.type === "forge" && target.kind === "pull") return `${target.symbol === "!" ? "MR" : "PR"} ${target.symbol}${target.number} ${outcome} · ${ticketId}`;
+	return `${ticketId} ${outcome}`;
 }
 const CHANNEL_LABELS = {
 	"qq": "QQ",
@@ -3747,6 +4309,10 @@ var Ticket = class Ticket extends Model {
 		let query = this.db.selectFrom("ticket");
 		if (filters.channel && filters.channel !== "all") query = query.where("ticket.channelId", "=", filters.channel);
 		if (filters.projectId && filters.projectId !== "all") query = query.where("ticket.projectId", "=", filters.projectId);
+		if (filters.mainAgentId && filters.mainAgentId !== "all") {
+			if (filters.mainAgentId === "default") query = query.where((eb) => eb.or([eb("ticket.mainAgentId", "is", null), eb("ticket.mainAgentId", "=", DEFAULT_MAIN_AGENT_ID)]));
+			else query = query.where("ticket.mainAgentId", "=", filters.mainAgentId);
+		}
 		if (filters.hasPrOnly) query = query.where("ticket.prUrl", "is not", null).where("ticket.prUrl", "!=", "");
 		const search = (filters.query ?? "").trim().toLowerCase();
 		if (search) {
@@ -3925,6 +4491,10 @@ var Ticket = class Ticket extends Model {
 	async listFiltered(filters = {}) {
 		let query = this.db.selectFrom("ticket").selectAll("ticket").select((eb) => eb.exists(eb.selectFrom("inbox").select("id").whereRef("inbox.ticketId", "=", "ticket.id").where("kind", "=", "ask").where("inbox.status", "=", "pending").where((inner) => inner.or([inner("inbox.deliveryState", "!=", "failed"), inner("inbox.nextRetryAt", "is not", null)]))).as("attention"));
 		if (filters.projectId) query = query.where("ticket.projectId", "=", filters.projectId);
+		if (filters.mainAgentId) {
+			if (filters.mainAgentId === "default") query = query.where((eb) => eb.or([eb("ticket.mainAgentId", "is", null), eb("ticket.mainAgentId", "=", DEFAULT_MAIN_AGENT_ID)]));
+			else query = query.where("ticket.mainAgentId", "=", filters.mainAgentId);
+		}
 		if (filters.status) query = query.where("ticket.status", "=", filters.status);
 		else query = query.where("ticket.status", "not in", [...CLOSED_STATUS$2]);
 		if (filters.attentionOnly) query = query.where((eb) => eb.exists(eb.selectFrom("inbox").select("id").whereRef("inbox.ticketId", "=", "ticket.id").where("kind", "=", "ask").where("inbox.status", "=", "pending").where((inner) => inner.or([inner("inbox.deliveryState", "!=", "failed"), inner("inbox.nextRetryAt", "is not", null)]))));
@@ -3954,11 +4524,12 @@ var Ticket = class Ticket extends Model {
 		creation$1 = operation.catch(() => void 0);
 		return operation;
 	}
-	async createWithThreads(projectId, title, threadIds, description) {
+	async createWithThreads(projectId, title, threadIds, description, mainAgentId) {
 		if (!threadIds.length) throw new Error("至少需要一条来源话题");
-		if (!this.db.isTransaction) return this.withThreads(({ ticket }) => ticket.createWithThreads(projectId, title, threadIds, description));
+		if (!this.db.isTransaction) return this.withThreads(({ ticket }) => ticket.createWithThreads(projectId, title, threadIds, description, mainAgentId));
 		const trx = this.db;
-		if (!await trx.selectFrom("project").selectAll().where("id", "=", projectId).executeTakeFirst()) throw new Error("项目不存在");
+		const project = await trx.selectFrom("project").selectAll().where("id", "=", projectId).executeTakeFirst();
+		if (!project) throw new Error("项目不存在");
 		const ids = [...new Set(threadIds)];
 		const threads = await trx.selectFrom("thread").selectAll().where("id", "in", ids).execute();
 		if (threads.length !== ids.length) throw new Error("来源话题不存在");
@@ -3972,10 +4543,13 @@ var Ticket = class Ticket extends Model {
 			sequence++;
 			id = `T-${String(sequence + 1).padStart(3, "0")}`;
 		}
+		const primaryThread = threads.find((row) => row.id === ids[0]);
+		const resolvedMainAgentId = mainAgentId ?? primaryThread.mainAgentId ?? project.defaultMainAgentId ?? null;
 		const row = {
 			id,
 			projectId,
-			channelId: threads.find((row) => row.id === ids[0]).channelId,
+			channelId: primaryThread.channelId,
+			mainAgentId: resolvedMainAgentId,
 			title,
 			description: description ?? null,
 			status: "queued",
@@ -3992,7 +4566,8 @@ var Ticket = class Ticket extends Model {
 		await trx.updateTable("thread").set({
 			projectId,
 			triage: "claimed",
-			triagedAt: now
+			triagedAt: now,
+			...resolvedMainAgentId ? { mainAgentId: resolvedMainAgentId } : {}
 		}).where("id", "in", ids).where("triage", "=", "pending").execute();
 		for (const [index, threadId] of ids.entries()) await trx.insertInto("ticket_thread").values({
 			ticketId: id,
@@ -4052,14 +4627,16 @@ var Ticket = class Ticket extends Model {
 	async end(ticket, outcome, at) {
 		await this.finish(ticket.id, "done", at, (/* @__PURE__ */ new Date()).toISOString());
 		const message = `${ticket.id} 的变更请求已${outcome === "merged" ? "合并" : "关闭"}：${ticket.prUrl ?? ticket.id}`;
+		const title = formatForgeOutcomeTitle(ticket.id, outcome, ticket.prUrl);
 		for (const type of ["manager", "orchestrator"]) await new Inbox(this.db).enqueue({
 			id: `supermesh:${outcome}:${ticket.id}:${storedRole[type]}`,
 			type,
 			origin: "system",
 			kind: "notice",
+			mainAgentId: ticket.mainAgentId,
 			projectId: ticket.projectId,
 			ticketId: ticket.id,
-			title: outcome === "merged" ? "PR merged" : "PR closed",
+			title,
 			message
 		});
 	}
@@ -4154,6 +4731,7 @@ var TicketContextThread = class {
 			thread: {
 				id: row.threadId,
 				channelId: row.channelId,
+				mainAgentId: row.mainAgentId,
 				projectId: row.projectId,
 				refId: row.refId,
 				kind: row.kind,
@@ -4175,6 +4753,7 @@ var TicketContextThread = class {
 			thread: {
 				id: row.threadId,
 				channelId: row.channelId,
+				mainAgentId: row.mainAgentId,
 				projectId: row.projectId,
 				refId: row.refId,
 				kind: row.kind,
@@ -4193,6 +4772,7 @@ var TicketContextThread = class {
 			"ticket_context_thread.threadId as threadId",
 			"ticket_context_thread.createdAt as linkCreatedAt",
 			"thread.channelId as channelId",
+			"thread.mainAgentId as mainAgentId",
 			"thread.projectId as projectId",
 			"thread.refId as refId",
 			"thread.kind as kind",
@@ -4402,6 +4982,7 @@ var TriggerThread = class {
 			"trigger_thread.createdAt as linkCreatedAt",
 			"thread.id as id",
 			"thread.channelId as channelId",
+			"thread.mainAgentId as mainAgentId",
 			"thread.projectId as projectId",
 			"thread.refId as refId",
 			"thread.kind as kind",
@@ -4439,6 +5020,7 @@ function toContextThread(row) {
 		thread: {
 			id: row.id,
 			channelId: row.channelId,
+			mainAgentId: row.mainAgentId,
 			projectId: row.projectId,
 			refId: row.refId,
 			kind: row.kind,
@@ -4794,6 +5376,7 @@ const db = Object.assign(connection, {
 	ciWatch: new CiWatch(connection),
 	deliveryAck: new DeliveryAck(connection),
 	inbox: new Inbox(connection),
+	mainAgent: new MainAgent(connection),
 	project: new Project(connection),
 	reference: new Reference(connection),
 	sourceState: new SourceState(connection),
@@ -4884,6 +5467,17 @@ singlet.stale = function stale() {
 singlet.drain = async function drain() {
 	while (pending.size) await Promise.allSettled([...pending.values()].map((record) => record.promise));
 };
+// src/service/memory.types.ts
+const DEFAULT_MEMORY_LIMITS = {
+	maxEntries: 40,
+	maxEntryChars: 200,
+	maxTotalChars: 8e3
+};
+const MEMORY_LIMIT_BOUNDS = {
+	maxEntries: [5, 200],
+	maxEntryChars: [50, 500],
+	maxTotalChars: [1e3, 32e3]
+};
 // src/storage/index.ts
 const storage = createStorage({ driver: fs({
 	atomic: true,
@@ -4894,14 +5488,22 @@ function defineService(service) {
 	return service;
 }
 // src/service/setting.ts
+const DEFAULT_OFF_EFFORT_MODEL = {
+	provider: "",
+	model: "",
+	reasoningEffort: "off"
+};
 const defaults = {
+	defaultModel: null,
 	models: {
+		reception: { ...DEFAULT_OFF_EFFORT_MODEL },
 		orchestrator: null,
 		manager: null,
 		supervisor: null,
 		worker: null,
-		observer: null
+		observer: { ...DEFAULT_OFF_EFFORT_MODEL }
 	},
+	memoryLimits: { ...DEFAULT_MEMORY_LIMITS },
 	workerPreset: null,
 	administrators: [],
 	inferred: "observe",
@@ -4939,7 +5541,9 @@ const setting = defineService({
 		if (value === null) return {
 			...defaults,
 			administrators: [],
-			models: { ...defaults.models }
+			defaultModel: null,
+			models: cloneDefaultModels(),
+			memoryLimits: { ...DEFAULT_MEMORY_LIMITS }
 		};
 		if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("invalid_stored_settings");
 		const { updatedAt, ...patch } = value;
@@ -4947,24 +5551,32 @@ const setting = defineService({
 		return {
 			...defaults,
 			...patch,
+			defaultModel: normalizeDefaultModel(patch.defaultModel),
 			workerPreset: normalizeWorkerPreset(patch.workerPreset),
 			administrators: normalizeAdministrators(patch.administrators ?? []),
 			models: normalizeModels(patch.models),
+			memoryLimits: normalizeMemoryLimits(patch.memoryLimits, DEFAULT_MEMORY_LIMITS),
 			...updatedAt === void 0 ? {} : { updatedAt }
 		};
 	},
 	save(patch) {
 		if (!valid(patch)) return Promise.reject(/* @__PURE__ */ new TypeError("invalid_config"));
-		const updates = {
-			...patch,
-			...patch.workerPreset === void 0 ? {} : { workerPreset: normalizeWorkerPreset(patch.workerPreset) },
-			...patch.administrators === void 0 ? {} : { administrators: normalizeAdministrators(patch.administrators) },
-			...patch.models === void 0 ? {} : { models: normalizeModels(patch.models) }
-		};
+		const { memoryLimits: rawMemoryLimits, models: rawModels, defaultModel: rawDefaultModel, workerPreset: rawWorkerPreset, administrators: rawAdmins, ...rest } = patch;
+		const snapshotDefaultModel = rawDefaultModel === void 0 ? void 0 : normalizeDefaultModel(rawDefaultModel);
+		const snapshotWorkerPreset = rawWorkerPreset === void 0 ? void 0 : normalizeWorkerPreset(rawWorkerPreset);
+		const snapshotAdmins = rawAdmins === void 0 ? void 0 : normalizeAdministrators(rawAdmins);
+		const snapshotModels = rawModels === void 0 ? void 0 : { ...rawModels };
+		const snapshotMemoryLimits = rawMemoryLimits === void 0 ? void 0 : { ...rawMemoryLimits };
 		const operation = writing$2.then(async () => {
+			const current = await setting.load();
 			const next = {
-				...await setting.load(),
-				...updates,
+				...current,
+				...rest,
+				defaultModel: snapshotDefaultModel === void 0 ? current.defaultModel : snapshotDefaultModel,
+				workerPreset: snapshotWorkerPreset === void 0 ? current.workerPreset : snapshotWorkerPreset,
+				administrators: snapshotAdmins === void 0 ? current.administrators : snapshotAdmins,
+				models: snapshotModels === void 0 ? current.models : normalizeModels(snapshotModels, current.models),
+				memoryLimits: snapshotMemoryLimits === void 0 ? current.memoryLimits : normalizeMemoryLimits(snapshotMemoryLimits, current.memoryLimits),
 				updatedAt: (/* @__PURE__ */ new Date()).toISOString()
 			};
 			await storage.setItem("setting.json", next);
@@ -4982,7 +5594,9 @@ function valid(value, allowEmpty = false) {
 		if (key === "administrators") return Array.isArray(entry) && entry.length <= 100 && entry.every((name) => typeof name === "string" && /^[a-z0-9][\w.-]{0,254}$/i.test(name.trim()));
 		if (key === "autoMerge" || key === "autoArchiveWorkers" || key === "inboxPush") return typeof entry === "boolean";
 		if (key === "inferred") return entry === "off" || entry === "observe" || entry === "auto";
+		if (key === "defaultModel") return validDefaultModel(entry);
 		if (key === "models") return validModels(entry, allowEmpty);
+		if (key === "memoryLimits") return validMemoryLimits(entry);
 		if (key === "workerPreset") return entry === null || typeof entry === "string" && entry.trim().length > 0;
 		if (!Object.hasOwn(limits, key)) return false;
 		const [min, max] = limits[key];
@@ -4995,28 +5609,99 @@ function validModels(value, allowLegacy = false) {
 	const accepted = allowLegacy ? storedRoles : roles$1;
 	return (allowLegacy || entries.length > 0) && entries.every(([role, model]) => accepted.includes(role) && validModel(model));
 }
-function validModel(value) {
+function validDefaultModel(value) {
 	if (value === null) return true;
 	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
 	const { provider, model, reasoningEffort } = value;
 	return Object.keys(value).every((key) => key === "provider" || key === "model" || key === "reasoningEffort") && typeof provider === "string" && provider.trim().length > 0 && typeof model === "string" && model.trim().length > 0 && (reasoningEffort === void 0 || typeof reasoningEffort === "string" && reasoningEffort.trim().length > 0);
 }
-function normalizeModels(value) {
+function validModel(value) {
+	if (value === null) return true;
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const { provider, model, reasoningEffort } = value;
+	if (!Object.keys(value).every((key) => key === "provider" || key === "model" || key === "reasoningEffort")) return false;
+	if (typeof provider !== "string" || typeof model !== "string") return false;
+	const hasProvider = provider.trim().length > 0;
+	const hasModel = model.trim().length > 0;
+	const hasEffort = typeof reasoningEffort === "string" && reasoningEffort.trim().length > 0;
+	if (reasoningEffort !== void 0 && !hasEffort) return false;
+	if (hasProvider && hasModel) return true;
+	return !hasProvider && !hasModel && hasEffort;
+}
+function validMemoryLimits(value) {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const entries = Object.entries(value);
+	if (entries.length === 0) return false;
+	return entries.every(([key, entry]) => {
+		if (!Object.hasOwn(MEMORY_LIMIT_BOUNDS, key)) return false;
+		const [min, max] = MEMORY_LIMIT_BOUNDS[key];
+		return typeof entry === "number" && Number.isInteger(entry) && entry >= min && entry <= max;
+	});
+}
+function cloneDefaultModels() {
+	return {
+		reception: { ...DEFAULT_OFF_EFFORT_MODEL },
+		orchestrator: null,
+		manager: null,
+		supervisor: null,
+		worker: null,
+		observer: { ...DEFAULT_OFF_EFFORT_MODEL }
+	};
+}
+function normalizeDefaultModel(value) {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+	const { provider, model, reasoningEffort } = value;
+	const p = provider?.trim() ?? "";
+	const m = model?.trim() ?? "";
+	if (!p || !m) return null;
+	const effort = reasoningEffort?.trim();
+	return {
+		provider: p,
+		model: m,
+		...effort ? { reasoningEffort: effort } : {}
+	};
+}
+function normalizeRoleModelEntry(model) {
+	if (!model) return null;
+	const provider = model.provider?.trim() ?? "";
+	const name = model.model?.trim() ?? "";
+	const effort = model.reasoningEffort?.trim();
+	if (provider && name) return {
+		provider,
+		model: name,
+		...effort ? { reasoningEffort: effort } : {}
+	};
+	if (!provider && !name && effort) return {
+		provider: "",
+		model: "",
+		reasoningEffort: effort
+	};
+	return null;
+}
+function normalizeModels(value, base) {
 	const source = value ?? {};
-	const { orchestrator = source.main, manager = source.project } = source;
-	const models = {
+	const fallback = base ?? cloneDefaultModels();
+	const resolvedSource = {
 		...source,
-		orchestrator,
-		manager
+		...source.orchestrator === void 0 && source.main !== void 0 ? { orchestrator: source.main } : {},
+		...source.manager === void 0 && source.project !== void 0 ? { manager: source.project } : {}
 	};
 	return Object.fromEntries(roles$1.map((role) => {
-		const model = models[role];
-		return [role, model ? {
-			provider: model.provider,
-			model: model.model,
-			...model.reasoningEffort ? { reasoningEffort: model.reasoningEffort } : {}
-		} : null];
+		return [role, normalizeRoleModelEntry(Object.hasOwn(resolvedSource, role) ? resolvedSource[role] : fallback[role])];
 	}));
+}
+function normalizeMemoryLimits(value, base) {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return { ...base };
+	const obj = value;
+	const clamp = (raw, fallback, [min, max]) => {
+		if (typeof raw !== "number" || !Number.isInteger(raw)) return fallback;
+		return Math.max(min, Math.min(max, raw));
+	};
+	return {
+		maxEntries: clamp(obj.maxEntries, base.maxEntries, MEMORY_LIMIT_BOUNDS.maxEntries),
+		maxEntryChars: clamp(obj.maxEntryChars, base.maxEntryChars, MEMORY_LIMIT_BOUNDS.maxEntryChars),
+		maxTotalChars: clamp(obj.maxTotalChars, base.maxTotalChars, MEMORY_LIMIT_BOUNDS.maxTotalChars)
+	};
 }
 function normalizeWorkerPreset(value) {
 	if (typeof value !== "string") return null;
@@ -5147,8 +5832,6 @@ const modelCatalog = defineService({ async list() {
 } });
 // src/server/routes/agent.model.catalog.get.ts
 var agent_model_catalog_get_default = defineHandler(async () => modelCatalog.list());
-// src/server/routes/agent.model.get.ts
-var agent_model_get_default = defineHandler(async () => (await setting.load()).models);
 // src/storage/orchestrator.ts
 let access = Promise.resolve();
 /** 主编排会话 ID 只有一个键：并发的原子写入在 Windows 上会互相撞 rename，串行化它的读写。 */
@@ -5158,7 +5841,164 @@ function orchestratorId(operation) {
 	return result;
 }
 // src/service/role-model.ts
+const OFF_EFFORT_IDS = /* @__PURE__ */ new Set([
+	"off",
+	"none",
+	"disabled",
+	"minimal",
+	"0"
+]);
+const ALL_ROLES = [
+	"reception",
+	"orchestrator",
+	"manager",
+	"supervisor",
+	"worker",
+	"observer"
+];
+function isEffortOnlyRoleModel(value) {
+	return Boolean(value && !value.provider.trim() && !value.model.trim() && value.reasoningEffort?.trim());
+}
+function findCatalogModel(catalog, provider, modelId) {
+	if (!catalog) return void 0;
+	return catalog.groups.find((group) => group.id === provider)?.models.find((item) => item.id === modelId);
+}
+function resolveEffortForCatalogModel(modelInfo, desiredEffort) {
+	const effort = desiredEffort?.trim();
+	if (!effort) return void 0;
+	const efforts = modelInfo?.reasoning?.efforts;
+	if (!efforts || efforts.length === 0) return modelInfo ? void 0 : OFF_EFFORT_IDS.has(effort.toLowerCase()) ? effort : effort;
+	const lower = effort.toLowerCase();
+	const exact = efforts.find((item) => item.id.toLowerCase() === lower);
+	if (exact) return exact.id;
+	if (OFF_EFFORT_IDS.has(lower)) return efforts.find((item) => OFF_EFFORT_IDS.has(item.id.toLowerCase()))?.id ?? efforts[0]?.id;
+	if (lower === "max") return efforts.at(-1)?.id;
+}
+function findAutoDeepseekFlash(catalog) {
+	if (!catalog?.groups?.length) return null;
+	const matches = [];
+	for (const group of catalog.groups) for (const model of group.models) {
+		const idLower = model.id.toLowerCase();
+		const nameLower = model.name.toLowerCase();
+		const exactId = idLower === "deepseek-flash" || idLower.endsWith("/deepseek-flash");
+		const looseMatch = !exactId && (idLower.includes("deepseek-flash") || nameLower.includes("deepseek-flash"));
+		if (!exactId && !looseMatch) continue;
+		const providerBonus = group.id.toLowerCase().includes("deepseek") ? 2 : 0;
+		const score = (exactId ? 10 : 5) + providerBonus;
+		matches.push({
+			provider: group.id,
+			model,
+			score
+		});
+	}
+	if (matches.length === 0) return null;
+	matches.sort((a, b) => b.score - a.score);
+	const best = matches[0];
+	const effort = resolveEffortForCatalogModel(best.model, "max");
+	return {
+		provider: best.provider,
+		model: best.model.id,
+		...effort ? { reasoningEffort: effort } : {}
+	};
+}
+function resolveDefaultModel(configuredDefault, catalog) {
+	if (configuredDefault?.provider && configuredDefault.model) {
+		const info = findCatalogModel(catalog, configuredDefault.provider, configuredDefault.model);
+		const effort = configuredDefault.reasoningEffort ? info ? resolveEffortForCatalogModel(info, configuredDefault.reasoningEffort) : configuredDefault.reasoningEffort : void 0;
+		return {
+			model: {
+				provider: configuredDefault.provider,
+				model: configuredDefault.model,
+				...effort ? { reasoningEffort: effort } : {}
+			},
+			source: "configured"
+		};
+	}
+	const autoFlash = findAutoDeepseekFlash(catalog);
+	if (autoFlash) return {
+		model: autoFlash,
+		source: "auto_deepseek_flash"
+	};
+	const dshDefault = catalog?.default;
+	if (dshDefault?.provider && dshDefault.model) return {
+		model: {
+			provider: dshDefault.provider,
+			model: dshDefault.model,
+			...dshDefault.reasoningEffort ? { reasoningEffort: dshDefault.reasoningEffort } : {}
+		},
+		source: "dsh_default"
+	};
+	return {
+		model: null,
+		source: "none"
+	};
+}
+function resolveEffectiveRoleModel(input) {
+	const { model: baseDefault } = resolveDefaultModel(input.configuredDefault, input.catalog);
+	const applyEntry = (entry) => {
+		if (!entry) return baseDefault;
+		if (entry.provider && entry.model) {
+			const info = findCatalogModel(input.catalog, entry.provider, entry.model);
+			const effort = entry.reasoningEffort ? info ? resolveEffortForCatalogModel(info, entry.reasoningEffort) : entry.reasoningEffort : void 0;
+			return {
+				provider: entry.provider,
+				model: entry.model,
+				...effort ? { reasoningEffort: effort } : {}
+			};
+		}
+		if (entry.reasoningEffort && baseDefault) {
+			const info = findCatalogModel(input.catalog, baseDefault.provider, baseDefault.model);
+			const effort = info ? resolveEffortForCatalogModel(info, entry.reasoningEffort) : entry.reasoningEffort;
+			return {
+				provider: baseDefault.provider,
+				model: baseDefault.model,
+				...effort ? { reasoningEffort: effort } : {}
+			};
+		}
+		return baseDefault;
+	};
+	if (input.overrideEntry !== void 0 && input.overrideEntry !== null) return applyEntry(input.overrideEntry);
+	return applyEntry(input.roleEntry);
+}
 const roleModel = defineService({
+	async getState(catalogOverride) {
+		const current = await setting.load();
+		const catalog = catalogOverride !== void 0 ? catalogOverride : await modelCatalog.list().catch(() => null);
+		const { model: resolvedDefault, source: defaultSource } = resolveDefaultModel(current.defaultModel, catalog);
+		const effectiveModels = Object.fromEntries(ALL_ROLES.map((role) => [role, resolveEffectiveRoleModel({
+			role,
+			configuredDefault: current.defaultModel,
+			roleEntry: current.models[role],
+			catalog
+		})]));
+		return {
+			defaultModel: current.defaultModel,
+			resolvedDefault,
+			defaultSource,
+			models: current.models,
+			effectiveModels
+		};
+	},
+	async resolveEffective(role, options) {
+		const current = await setting.load();
+		const catalog = options?.catalog !== void 0 ? options.catalog : await modelCatalog.list().catch(() => null);
+		let overrideEntry;
+		if (role === "reception" || role === "orchestrator") {
+			const targetId = (options?.mainAgentId ?? "").trim() || "default";
+			const agentRow = await db.mainAgent.findById(targetId).catch(() => void 0);
+			if (agentRow?.modelOverrides) try {
+				const parsed = JSON.parse(agentRow.modelOverrides);
+				overrideEntry = role === "orchestrator" ? parsed.orchestrator !== void 0 ? parsed.orchestrator : parsed.main : parsed.reception;
+			} catch {}
+		}
+		return resolveEffectiveRoleModel({
+			role,
+			configuredDefault: current.defaultModel,
+			roleEntry: current.models[role],
+			overrideEntry,
+			catalog
+		});
+	},
 	async resolve(model) {
 		const llm = getServerContext(server).get("llm");
 		if (!llm) throw new Error("llm_unavailable");
@@ -5214,9 +6054,10 @@ const roleModel = defineService({
 		await getServerContext(server).get("sessionPersistence")?.flush();
 	},
 	async apply(role, model) {
-		if (!model) return;
+		const effective = model && model.provider && model.model ? model : await roleModel.resolveEffective(role);
+		if (!effective) return;
 		const ctx = getServerContext(server);
-		const selected = await roleModel.resolve(model);
+		const selected = await roleModel.resolve(effective);
 		let changed = false;
 		for (const id of await roleSessionIds(role)) {
 			const sessionId = SessionId(id);
@@ -5237,20 +6078,51 @@ const roleModel = defineService({
 			}
 		}
 		if (changed) await ctx.get("sessionPersistence")?.flush();
+	},
+	async applyDefault() {
+		const current = await setting.load();
+		for (const role of ALL_ROLES) {
+			if (role === "observer") continue;
+			const entry = current.models[role];
+			if (!entry || isEffortOnlyRoleModel(entry)) await roleModel.apply(role, null).catch(() => void 0);
+		}
 	}
 });
 async function roleSessionIds(role) {
 	if (role === "observer") return [];
+	if (role === "reception") {
+		const agents = await db.mainAgent.listAll();
+		const ids = [];
+		for (const item of agents) {
+			if (!item.receptionSessionId) continue;
+			if ((item.modelOverrides ? JSON.parse(item.modelOverrides) : void 0)?.reception) continue;
+			ids.push(item.receptionSessionId);
+		}
+		return ids;
+	}
 	if (role === "orchestrator") {
-		const id = await orchestratorId(() => storage.getItem("orchestrator.id"));
-		return id ? [id] : [];
+		const agents = await db.mainAgent.listAll();
+		const ids = /* @__PURE__ */ new Set();
+		for (const item of agents) {
+			if (!item.orchestratorSessionId) continue;
+			const overrides = item.modelOverrides ? JSON.parse(item.modelOverrides) : void 0;
+			if (overrides?.orchestrator || overrides?.main) continue;
+			ids.add(item.orchestratorSessionId);
+		}
+		const legacy = await orchestratorId(() => storage.getItem("orchestrator.id"));
+		if (legacy) ids.add(legacy);
+		return [...ids];
 	}
 	if (role === "manager") return (await db.project.listAll()).flatMap((project) => project.orchestratorSessionId ? [project.orchestratorSessionId] : []);
 	if (role === "supervisor") return (await db.supervisor.listActive()).flatMap((supervisor) => supervisor.sessionId ? [supervisor.sessionId] : []);
 	return db.worker.listCurrentSessionIds();
 }
+// src/server/routes/agent.model.get.ts
+var agent_model_get_default = defineHandler(async () => roleModel.getState());
 // src/server/routes/agent.model.patch.ts
 const roles = [
+	"default",
+	"reception",
 	"orchestrator",
 	"manager",
 	"supervisor",
@@ -5271,16 +6143,44 @@ var agent_model_patch_default = defineHandler(async (event) => {
 	const provider = body.provider.trim();
 	const name = body.model.trim();
 	const effort = body.reasoningEffort?.trim() ?? "";
-	if ((provider || name || effort) && !(provider && name)) throw new HTTPError({
+	if (body.role === "default") {
+		if ((provider || name || effort) && !(provider && name)) throw new HTTPError({
+			status: 400,
+			message: "invalid_agent_model"
+		});
+		const entry = provider && name ? {
+			provider,
+			model: name,
+			...effort ? { reasoningEffort: effort } : {}
+		} : null;
+		if (entry) try {
+			await roleModel.resolve(entry);
+		} catch (error) {
+			throw new HTTPError({
+				status: 400,
+				message: `unresolved_agent_model: ${error instanceof Error ? error.message : String(error)}`
+			});
+		}
+		await setting.save({ defaultModel: entry });
+		await roleModel.applyDefault().catch(() => void 0);
+		return roleModel.getState();
+	}
+	const hasProvider = provider.length > 0;
+	const hasModel = name.length > 0;
+	if (hasProvider !== hasModel) throw new HTTPError({
 		status: 400,
 		message: "invalid_agent_model"
 	});
-	const entry = provider && name ? {
+	const entry = hasProvider && hasModel ? {
 		provider,
 		model: name,
 		...effort ? { reasoningEffort: effort } : {}
+	} : effort ? {
+		provider: "",
+		model: "",
+		reasoningEffort: effort
 	} : null;
-	if (entry) try {
+	if (entry && entry.provider && entry.model) try {
 		await roleModel.resolve(entry);
 	} catch (error) {
 		throw new HTTPError({
@@ -5292,9 +6192,9 @@ var agent_model_patch_default = defineHandler(async (event) => {
 		...(await setting.load()).models,
 		[body.role]: entry
 	};
-	const saved = await setting.save({ models });
+	await setting.save({ models });
 	await roleModel.apply(body.role, entry).catch(() => void 0);
-	return saved.models;
+	return roleModel.getState();
 });
 // src/channel/_shared/admission.ts
 /**
@@ -5908,7 +6808,7 @@ async function* relayStream(stream) {
 	} else yield chunk;
 }
 // src/channel/ds-bot/driver.ts
-const owner = "dsh-supermesh";
+const owner$1 = "dsh-supermesh";
 const route = {
 	provider: "supermesh",
 	model: "mesh"
@@ -5964,7 +6864,7 @@ function linkedToIm(rt, target, id) {
 }
 function availableBot(rt, botId) {
 	const bot = rt.botOf(botId);
-	if (rt.readOnly() !== void 0 || bot?.createdBy !== owner || bot.model !== modelRef || bot.private || bot.privacy || rt.localAgentOf(bot) || linkedToIm(rt, "botId", botId)) return;
+	if (rt.readOnly() !== void 0 || bot?.createdBy !== owner$1 || bot.model !== modelRef || bot.private || bot.privacy || rt.localAgentOf(bot) || linkedToIm(rt, "botId", botId)) return;
 	return bot;
 }
 function botNoticeDelivered(result) {
@@ -5981,13 +6881,13 @@ async function createMeshBot(name = "Mesh") {
 	const current = host;
 	if (!current || current.rt.readOnly() !== void 0) throw new ChannelError("not_logged_in");
 	const { rt } = current;
-	let bot = Object.values(rt.state.bots).find((bot) => bot.createdBy === owner);
+	let bot = Object.values(rt.state.bots).find((bot) => bot.createdBy === owner$1);
 	if (!bot || creating) {
 		if (!creating && rt.findBot(name)) throw new ChannelError("bot_name_taken");
 		creating ??= creation.run(current, () => rt.createBot({
 			name,
 			...meshProfile,
-			createdBy: owner,
+			createdBy: owner$1,
 			model: modelRef,
 			effort: null,
 			agentPreset: null
@@ -6415,7 +7315,7 @@ var MeshAdapter = class extends LlmAdapter {
 		const sessionId = rt.originalSessionId(options) ?? options.sessionId;
 		if (!sessionId || rt.ownRequest(options) || rt.taskOwners.has(sessionId)) return yield* replyStream([]);
 		const { botId, roomId } = current.resolveSessionContext(sessionId);
-		if (!botId || rt.botOf(botId)?.createdBy !== owner) throw new LlmError("该路由仅供 Supermesh 专属机器人使用。", "INVALID_REQUEST");
+		if (!botId || rt.botOf(botId)?.createdBy !== owner$1) throw new LlmError("该路由仅供 Supermesh 专属机器人使用。", "INVALID_REQUEST");
 		if (!link || botId !== link.botId || !availableBot(rt, botId)) return yield* replyStream([]);
 		const room = roomId ? memberRoom(rt, roomId, botId) : void 0;
 		if (roomId ? room?.sessions?.[botId] !== sessionId : !directSession(rt, sessionId, botId)) return yield* replyStream([]);
@@ -6544,7 +7444,7 @@ function exposeMeshRoute({ rt }) {
 	const original = rt.cachedCatalog;
 	const cachedCatalog = () => {
 		const entries = original.call(rt);
-		if (!Object.values(rt.state.bots).some((bot) => bot.createdBy === owner && bot.model === modelRef) || entries.some((entry) => entry.ref === modelRef)) return entries;
+		if (!Object.values(rt.state.bots).some((bot) => bot.createdBy === owner$1 && bot.model === modelRef) || entries.some((entry) => entry.ref === modelRef)) return entries;
 		return [...entries, {
 			ref: modelRef,
 			provider: route.provider,
@@ -6579,7 +7479,7 @@ function registerDsBot(ctx) {
 			}
 		};
 		const unregister = ctx.dsBotPlugins.registerPlugin({
-			id: owner,
+			id: owner$1,
 			name: "Supermesh",
 			supportsPerBot: false,
 			async mount(next) {
@@ -6618,7 +7518,7 @@ function registerDsBot(ctx) {
 		const sessionId = agent.session.id;
 		const { botId } = host.resolveSessionContext(sessionId);
 		const bot = botId && host.rt.botOf(botId);
-		if (!bot || bot.createdBy !== owner || bot.model !== modelRef) return;
+		if (!bot || bot.createdBy !== owner$1 || bot.model !== modelRef) return;
 		const selection = agent.model.current();
 		if (selection?.provider !== route.provider || selection.model !== route.model || selection.reasoningEffort !== void 0) agent.model.select(route);
 		if (binding?.botId === botId) {
@@ -6637,7 +7537,7 @@ function registerDsBot(ctx) {
 		}
 		const { botId } = host.resolveSessionContext(sessionId);
 		const bot = botId && rt.botOf(botId);
-		if (!bot || bot.createdBy !== owner || bot.model !== modelRef) return next();
+		if (!bot || bot.createdBy !== owner$1 || bot.model !== modelRef) return next();
 		if (options.provider !== route.provider || options.model !== route.model || !isAgentLoopRequest(options) || options.purpose !== void 0) return replyStream([]);
 		return adapter.stream(options);
 	}, { prepend: true });
@@ -7504,21 +8404,107 @@ async function fetchBotInfo(credentials, signal) {
 		botAvatar: bot?.avatar_url?.trim() || null
 	};
 }
-function formatFeishuTextOrPost(text) {
+function formatFeishuTextOrPost(text, mentionUserIds) {
+	const uniqueMentions = [...new Set((mentionUserIds ?? []).map((id) => id.trim()).filter(Boolean))];
+	const mentionPrefix = uniqueMentions.map((id) => `<at user_id="${id}"></at>`).join(" ");
+	const composed = mentionPrefix ? `${mentionPrefix} ${text}` : text;
 	if (/```|`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]]+\]\(https?:\/\/[^)]+\)|^#{1,6}\s|^[-*]\s/m.test(text)) return {
 		msgType: "post",
 		content: { zh_cn: {
 			title: "",
 			content: [[{
 				tag: "md",
-				text
+				text: uniqueMentions.length > 0 ? `${uniqueMentions.map((id) => `<at id="${id}"></at>`).join(" ")}\n${text}` : text
 			}]]
 		} }
 	};
 	return {
 		msgType: "text",
-		content: { text }
+		content: { text: composed }
 	};
+}
+async function updateFeishuMessage(credentials, messageId, card, signal) {
+	await requestJson(credentials, "PATCH", `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}`, { content: typeof card === "string" ? card : JSON.stringify(card) }, signal);
+}
+async function addFeishuReaction(credentials, messageId, emojiType, signal) {
+	return (await requestJson(credentials, "POST", `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/reactions`, { reaction_type: { emoji_type: emojiType } }, signal)).data?.reaction_id?.trim() || null;
+}
+async function deleteFeishuReaction(credentials, messageId, reactionId, signal) {
+	await requestJson(credentials, "DELETE", `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/reactions/${encodeURIComponent(reactionId)}`, void 0, signal);
+}
+const FEISHU_INVALID_CHAT_ID_CODE = 99992356;
+async function fetchFeishuChatInfo(credentials, chatId, signal) {
+	const trimmedId = chatId.trim();
+	if (!trimmedId) return null;
+	const path = `/open-apis/im/v1/chats/${encodeURIComponent(trimmedId)}`;
+	try {
+		const name = (await requestJson(credentials, "GET", path, void 0, signal)).data?.name?.trim() ?? "";
+		return name ? {
+			chatId: trimmedId,
+			name
+		} : null;
+	} catch (error) {
+		if (isFeishuGoneError(error) || error instanceof FeishuApiError && (error.httpStatus === 404 || error.feishuCode === FEISHU_INVALID_CHAT_ID_CODE)) return null;
+		throw error;
+	}
+}
+async function fetchFeishuChats(credentials, signal) {
+	const chats = [];
+	const seen = /* @__PURE__ */ new Set();
+	let pageToken = "";
+	for (let page = 0; page < 5; page++) {
+		const params = new URLSearchParams({ page_size: "100" });
+		if (pageToken) params.set("page_token", pageToken);
+		const answer = await requestJson(credentials, "GET", `/open-apis/im/v1/chats?${params.toString()}`, void 0, signal);
+		for (const item of answer.data?.items ?? []) {
+			const chatId = item.chat_id?.trim() ?? "";
+			const name = item.name?.trim() ?? "";
+			if (!chatId || !name || seen.has(chatId)) continue;
+			seen.add(chatId);
+			chats.push({
+				chatId,
+				name
+			});
+		}
+		if (!answer.data?.has_more || !answer.data.page_token) break;
+		pageToken = answer.data.page_token;
+	}
+	return chats;
+}
+async function fetchFeishuUserName(credentials, userId, signal) {
+	const trimmedId = userId.trim();
+	if (!trimmedId || !trimmedId.startsWith("ou_")) return null;
+	const path = `/open-apis/contact/v3/users/${encodeURIComponent(trimmedId)}?user_id_type=open_id`;
+	try {
+		const user = (await requestJson(credentials, "GET", path, void 0, signal)).data?.user;
+		return user?.name?.trim() || user?.nickname?.trim() || user?.en_name?.trim() || null;
+	} catch (error) {
+		if (isFeishuGoneError(error) || error instanceof FeishuApiError && error.httpStatus === 404) return null;
+		throw error;
+	}
+}
+async function fetchFeishuChatMembers(credentials, chatId, signal) {
+	const members = [];
+	let pageToken = "";
+	for (let page = 0; page < 3; page++) {
+		const params = new URLSearchParams({
+			member_id_type: "open_id",
+			page_size: "100"
+		});
+		if (pageToken) params.set("page_token", pageToken);
+		const answer = await requestJson(credentials, "GET", `/open-apis/im/v1/chats/${encodeURIComponent(chatId)}/members?${params.toString()}`, void 0, signal);
+		for (const item of answer.data?.items ?? []) {
+			const memberId = item.member_id?.trim() ?? "";
+			const name = item.name?.trim() ?? "";
+			if (memberId && name) members.push({
+				memberId,
+				name
+			});
+		}
+		if (!answer.data?.has_more || !answer.data.page_token) break;
+		pageToken = answer.data.page_token;
+	}
+	return members;
 }
 async function sendFeishuMessage(credentials, options, signal) {
 	const receiveIdType = options.receiveIdType ?? inferReceiveIdType(options.chatId);
@@ -7634,11 +8620,11 @@ async function readBoundedBytes(response, maxBytes) {
 	}
 	return out;
 }
-async function downloadFeishuAttachment(credentials, messageId, fileKey, signal, resourceType = "image") {
+const FEISHU_FILE_MAX_BYTES = CHAT_FILE_MAX_BYTES;
+async function downloadFeishuResource(credentials, messageId, fileKey, type = "image", maxBytes = type === "image" ? CHAT_IMAGE_MAX_BYTES : FEISHU_FILE_MAX_BYTES, signal) {
 	const baseUrl = resolveFeishuBaseUrl(credentials.domain);
-	const path = `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/resources/${encodeURIComponent(fileKey)}?type=${resourceType}`;
-	const maxBytes = resourceType === "image" ? CHAT_IMAGE_MAX_BYTES : CHAT_FILE_MAX_BYTES;
-	const timeoutMs = resourceType === "image" ? CHAT_IMAGE_TIMEOUT_MS : CHAT_FILE_TIMEOUT_MS;
+	const path = `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/resources/${encodeURIComponent(fileKey)}?type=${encodeURIComponent(type)}`;
+	const timeoutMs = type === "image" ? CHAT_IMAGE_TIMEOUT_MS : CHAT_FILE_TIMEOUT_MS;
 	for (let attempt = 0; attempt < 2; attempt++) {
 		let response = await rawFetch(baseUrl, path, {
 			method: "GET",
@@ -7662,7 +8648,7 @@ async function downloadFeishuAttachment(credentials, messageId, fileKey, signal,
 			}
 		}
 		const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
-		if (!response.ok || contentType.includes("application/json")) {
+		if (!response.ok || type === "image" && contentType.includes("application/json")) {
 			try {
 				await unwrapEnvelope(path, response);
 			} catch (error) {
@@ -7672,11 +8658,14 @@ async function downloadFeishuAttachment(credentials, messageId, fileKey, signal,
 				}
 				throw error;
 			}
-			throw new FeishuApiError(path, 0, response.status, "unexpected json response for attachment download", "remote_rejected");
+			throw new FeishuApiError(path, 0, response.status, `unexpected json response for ${type} download`, "remote_rejected");
 		}
 		return readBoundedBytes(response, maxBytes);
 	}
 	throw new FeishuApiError(path, -1, 401, "token_refresh_exhausted", "not_logged_in");
+}
+async function downloadFeishuAttachment(credentials, messageId, fileKey, signal, resourceType = "image") {
+	return downloadFeishuResource(credentials, messageId, fileKey, resourceType, void 0, signal);
 }
 // src/channel/feishu/card.ts
 function isRecord$1(value) {
@@ -7694,7 +8683,16 @@ function parseValueRecord(raw) {
 }
 function buildApprovalBodyMarkdown(approval, question) {
 	const lines = [];
+	if (approval.kind === "group_preset") {
+		const presetLabel = approval.targetPreset ? CHAT_SCENARIO_PRESET_LABELS[approval.targetPreset] : "自定义";
+		if (approval.chatName?.trim()) lines.push(`**目标群聊：** ${approval.chatName.trim()}`);
+		lines.push(`**拟切换预设：** ${presetLabel}`);
+		const detail = approval.summary?.trim() || question?.trim() || approval.question.trim();
+		if (detail) lines.push("", detail);
+		return lines.join("\n");
+	}
 	if (approval.title?.trim()) lines.push(`**拟建工单：** ${approval.title.trim()}`);
+	if (approval.requesterName?.trim()) lines.push(`**发起人：** ${approval.requesterName.trim()}${approval.scope === "direct" ? "（私聊）" : ""}`);
 	if (approval.projectId?.trim()) lines.push(`**所属项目：** \`${approval.projectId.trim()}\``);
 	const detail = approval.summary?.trim() || question?.trim() || approval.question.trim();
 	if (detail) {
@@ -7704,13 +8702,15 @@ function buildApprovalBodyMarkdown(approval, question) {
 	return lines.join("\n") || "检测到可跟进事项，请确认是否创建工单。";
 }
 function buildFeishuApprovalCard(approval, question) {
-	const headerTitle = approval.title?.trim() ? `建单确认 · ${approval.title.trim()}` : "建单确认";
+	const isPreset = approval.kind === "group_preset";
+	const presetLabel = approval.targetPreset ? CHAT_SCENARIO_PRESET_LABELS[approval.targetPreset] : "自定义";
+	const headerTitle = isPreset ? `群聊预设切换确认 · ${presetLabel}` : approval.title?.trim() ? `建单确认 · ${approval.title.trim()}` : "建单确认";
 	const markdown = buildApprovalBodyMarkdown(approval, question);
 	const actions = [{
 		tag: "button",
 		text: {
 			tag: "plain_text",
-			content: "允许建单"
+			content: isPreset ? "同意切换" : "允许建单"
 		},
 		type: "primary",
 		value: {
@@ -7722,7 +8722,7 @@ function buildFeishuApprovalCard(approval, question) {
 		tag: "button",
 		text: {
 			tag: "plain_text",
-			content: "忽略"
+			content: isPreset ? "保持不变" : "忽略"
 		},
 		type: "danger",
 		value: {
@@ -7757,7 +8757,7 @@ function buildFeishuApprovalCard(approval, question) {
 				tag: "note",
 				elements: [{
 					tag: "plain_text",
-					content: `也可引用回复「同意」或「忽略」（ID: ${approval.askId}）`
+					content: isPreset ? `仅管理员可操作；也可引用回复「同意」或「保持不变」（ID: ${approval.askId}）` : `也可引用回复「同意」或「忽略」（ID: ${approval.askId}）`
 				}]
 			}
 		]
@@ -7766,9 +8766,11 @@ function buildFeishuApprovalCard(approval, question) {
 function buildFeishuApprovalDecisionCard(summary, statusText) {
 	const isApproved = summary.status === "approved";
 	const isRejected = summary.status === "rejected";
+	const isPreset = summary.kind === "group_preset";
+	const presetLabel = summary.targetPreset ? CHAT_SCENARIO_PRESET_LABELS[summary.targetPreset] : "自定义";
 	const template = isApproved ? "green" : isRejected ? "grey" : "blue";
-	const titlePrefix = isApproved ? "已允许建单" : isRejected ? "已忽略建单" : "建单确认";
-	const headerTitle = summary.title?.trim() ? `${titlePrefix} · ${summary.title.trim()}` : titlePrefix;
+	const titlePrefix = isPreset ? isApproved ? `已切换群聊预设 · ${presetLabel}` : isRejected ? "已保持原预设" : "群聊预设切换确认" : isApproved ? "已允许建单" : isRejected ? "已忽略建单" : "建单确认";
+	const headerTitle = isPreset ? titlePrefix : summary.title?.trim() ? `${titlePrefix} · ${summary.title.trim()}` : titlePrefix;
 	const markdown = buildApprovalBodyMarkdown(summary);
 	const noteParts = [statusText.trim() || titlePrefix];
 	if (summary.decidedBy?.trim() && !noteParts[0].includes(summary.decidedBy.trim())) noteParts.push(`操作人：${summary.decidedBy.trim()}`);
@@ -7800,6 +8802,177 @@ function buildFeishuApprovalDecisionCard(summary, statusText) {
 		]
 	};
 }
+const OPTION_LINE_RE = /^\s*(?:\d+[.)、]|[A-D][.)、]|[-*]\s*\[?\d+\]?)\s+(\S.*)$/i;
+const RECOMMENDED_MARKER_RE = /\((?:recommended|推荐)\)|（推荐）|【推荐】/i;
+/**
+* 从 ask_user 提问正文中提取 2–4 个结构化选项（兼容编号 1./2.、字母 A./B. 与推荐标记），
+* 用于在飞书直接渲染可点击选项按钮卡片。
+*/
+function parseFeishuAskOptions(question) {
+	const lines = question.split(/\r?\n/);
+	const options = [];
+	const promptLines = [];
+	for (const rawLine of lines) {
+		const match = OPTION_LINE_RE.exec(rawLine);
+		if (match && options.length < 4) {
+			const text = match[1].trim();
+			const recommended = RECOMMENDED_MARKER_RE.test(text);
+			const labelSource = text.replace(RECOMMENDED_MARKER_RE, "").replace(/\s+/g, " ").trim() || text;
+			const shortLabel = labelSource.length > 24 ? `${labelSource.slice(0, 23)}…` : labelSource;
+			options.push({
+				label: recommended ? `${shortLabel} (推荐)` : shortLabel,
+				value: labelSource,
+				recommended
+			});
+			continue;
+		}
+		promptLines.push(rawLine);
+	}
+	if (options.length < 2) return {
+		prompt: question.trim(),
+		options: []
+	};
+	return {
+		prompt: promptLines.join("\n").trim() || question.trim(),
+		options
+	};
+}
+function buildFeishuAskCard(askId, question, explicitOptions) {
+	const parsed = explicitOptions?.length ? {
+		prompt: question.trim(),
+		options: [...explicitOptions]
+	} : parseFeishuAskOptions(question);
+	if (parsed.options.length < 2) return null;
+	const actions = parsed.options.slice(0, 4).map((opt) => ({
+		tag: "button",
+		text: {
+			tag: "plain_text",
+			content: opt.label
+		},
+		type: opt.recommended ? "primary" : "default",
+		value: {
+			action: "answer",
+			askId,
+			optionText: opt.value,
+			channelId: "feishu"
+		}
+	}));
+	return {
+		config: {
+			wide_screen_mode: true,
+			update_multi: true
+		},
+		header: {
+			title: {
+				tag: "plain_text",
+				content: "需要你确认选择"
+			},
+			template: "blue"
+		},
+		elements: [
+			{
+				tag: "markdown",
+				content: question.trim()
+			},
+			{ tag: "hr" },
+			{
+				tag: "action",
+				actions
+			},
+			{
+				tag: "note",
+				elements: [{
+					tag: "plain_text",
+					content: `点击上方按钮快速作答，也可引用本卡片自由补充（ID: ${askId}）`
+				}]
+			}
+		]
+	};
+}
+function buildFeishuAskAnsweredCard(question, selectedText, actor) {
+	const noteParts = [`已选择：${selectedText}`];
+	if (actor?.trim()) noteParts.push(`操作人：${actor.trim()}`);
+	return {
+		config: {
+			wide_screen_mode: true,
+			update_multi: true
+		},
+		header: {
+			title: {
+				tag: "plain_text",
+				content: "已确认选择"
+			},
+			template: "green"
+		},
+		elements: [
+			{
+				tag: "markdown",
+				content: question.trim() || `已确认：${selectedText}`
+			},
+			{ tag: "hr" },
+			{
+				tag: "note",
+				elements: [{
+					tag: "plain_text",
+					content: noteParts.join(" · ")
+				}]
+			}
+		]
+	};
+}
+const LONG_CARD_THRESHOLD_CHARS = 800;
+const COLLAPSE_DETAIL_THRESHOLD_CHARS = 1500;
+function shouldUseFeishuRichCard(text) {
+	if (text.length >= LONG_CARD_THRESHOLD_CHARS) return true;
+	if (/```[\s\S]*```/.test(text) && text.length >= 300) return true;
+	if (/^\|.+\|\n\|[-:| ]+\|/m.test(text)) return true;
+	return false;
+}
+function buildFeishuRichReplyCard(text, options) {
+	const mentions = [...new Set((options?.mentionUserIds ?? []).map((id) => id.trim()).filter(Boolean))];
+	const mentionLine = mentions.length > 0 ? `${mentions.map((id) => `<at id="${id}"></at>`).join(" ")}\n\n` : "";
+	const elements = [];
+	if (text.length > COLLAPSE_DETAIL_THRESHOLD_CHARS) {
+		const splitAt = text.indexOf("\n\n", 400);
+		const cut = splitAt > 0 && splitAt < 900 ? splitAt : 600;
+		const summaryPart = `${mentionLine}${text.slice(0, cut).trim()}`;
+		const detailPart = text.slice(cut).trim();
+		elements.push({
+			tag: "markdown",
+			content: summaryPart
+		});
+		if (detailPart) elements.push({
+			tag: "collapsible_panel",
+			expanded: false,
+			header: { title: {
+				tag: "plain_text",
+				content: "展开完整详情"
+			} },
+			elements: [{
+				tag: "markdown",
+				content: detailPart.slice(0, 12e3)
+			}]
+		});
+	} else elements.push({
+		tag: "markdown",
+		content: `${mentionLine}${text}`
+	});
+	return {
+		schema: "2.0",
+		config: {
+			wide_screen_mode: true,
+			update_multi: true
+		},
+		...options?.title?.trim() ? { header: {
+			title: {
+				tag: "plain_text",
+				content: options.title.trim().slice(0, 80)
+			},
+			template: "blue"
+		} } : {},
+		body: { elements }
+	};
+}
 function parseFeishuCardAction(event) {
 	if (!isRecord$1(event)) return null;
 	const header = isRecord$1(event.header) ? event.header : void 0;
@@ -7813,9 +8986,12 @@ function parseFeishuCardAction(event) {
 	let decision = null;
 	if (rawAction === "approve" || rawAction === "approved") decision = "approve";
 	else if (rawAction === "reject" || rawAction === "rejected" || rawAction === "ignore") decision = "reject";
+	else if (rawAction === "answer" || rawAction === "select") decision = "answer";
 	if (!decision) return null;
 	const askId = typeof value.askId === "string" ? value.askId.trim() : "";
 	if (!askId) return null;
+	const answerText = decision === "answer" && typeof value.optionText === "string" ? value.optionText.trim() : void 0;
+	if (decision === "answer" && !answerText) return null;
 	const operator = isRecord$1(body.operator) ? body.operator : isRecord$1(event.operator) ? event.operator : void 0;
 	const senderId = typeof operator?.open_id === "string" && operator.open_id.trim() || typeof operator?.user_id === "string" && operator.user_id.trim() || typeof operator?.union_id === "string" && operator.union_id.trim() || typeof body.open_id === "string" && body.open_id.trim() || typeof body.user_id === "string" && body.user_id.trim() || "";
 	if (!senderId) return null;
@@ -7830,6 +9006,7 @@ function parseFeishuCardAction(event) {
 		...actionId ? { actionId } : {},
 		askId,
 		decision,
+		...answerText ? { answerText } : {},
 		senderId,
 		...senderName ? { senderName } : {},
 		...chatId ? { chatId } : {},
@@ -7837,6 +9014,268 @@ function parseFeishuCardAction(event) {
 		...triggerId ? { triggerId } : {},
 		...threadId ? { threadId } : {}
 	};
+}
+// src/channel/feishu/names.ts
+const NAME_TTL_MS = 864e5;
+const GROUP_NAME_TTL_MS$1 = 36e5;
+const GROUP_LIST_TTL_MS = 3e5;
+const NEGATIVE_TTL_MS$1 = 18e5;
+const TRANSIENT_NEGATIVE_TTL_MS$1 = 3e5;
+const MAX_ENTRIES$1 = 2e3;
+/**
+* 飞书成员昵称缓存（按 appId 隔离）：
+* 飞书事件回调的 sender 经常只带 open_id（ou_xxx）而省略姓名，通过群成员列表接口
+* 批量预热真实昵称，遇到权限不足（403 / 99991672）时缓存负结果优雅降级。
+*/
+var FeishuNameCache = class {
+	names = /* @__PURE__ */ new Map();
+	syncedChats = /* @__PURE__ */ new Map();
+	inFlightChats = /* @__PURE__ */ new Map();
+	negativeUsers = /* @__PURE__ */ new Map();
+	inFlightUsers = /* @__PURE__ */ new Map();
+	contactScopeBlockedUntil = 0;
+	get(userId, nowMs = Date.now()) {
+		const entry = this.names.get(userId);
+		if (!entry) return void 0;
+		if (entry.expiresAt <= nowMs) {
+			this.names.delete(userId);
+			return;
+		}
+		return entry.name;
+	}
+	set(userId, name, nowMs = Date.now()) {
+		const trimmedId = userId.trim();
+		const trimmedName = name.trim();
+		if (!trimmedId || !trimmedName || trimmedName === trimmedId) return;
+		this.negativeUsers.delete(trimmedId);
+		if (this.names.size >= MAX_ENTRIES$1 && !this.names.has(trimmedId)) {
+			const oldest = this.names.keys().next().value;
+			if (oldest !== void 0) this.names.delete(oldest);
+		}
+		this.names.set(trimmedId, {
+			name: trimmedName,
+			expiresAt: nowMs + NAME_TTL_MS
+		});
+	}
+	async resolveUserName(credentials, userId, signal, fetcher = fetchFeishuUserName) {
+		const trimmedId = userId.trim();
+		if (!trimmedId || !trimmedId.startsWith("ou_")) return void 0;
+		const cached = this.get(trimmedId);
+		if (cached) return cached;
+		const nowMs = Date.now();
+		if (this.contactScopeBlockedUntil > nowMs) return void 0;
+		const negUntil = this.negativeUsers.get(trimmedId);
+		if (negUntil !== void 0) {
+			if (negUntil > nowMs) return void 0;
+			this.negativeUsers.delete(trimmedId);
+		}
+		let pending = this.inFlightUsers.get(trimmedId);
+		if (!pending) {
+			pending = (async () => {
+				try {
+					const name = await fetcher(credentials, trimmedId, signal);
+					const resolvedAt = Date.now();
+					if (name?.trim()) {
+						this.set(trimmedId, name, resolvedAt);
+						return name.trim();
+					}
+					this.negativeUsers.set(trimmedId, resolvedAt + NEGATIVE_TTL_MS$1);
+					return;
+				} catch (error) {
+					const failedAt = Date.now();
+					if (error instanceof FeishuApiError && (error.code === "forbidden" || error.httpStatus === 403 || error.feishuCode === 99991672)) {
+						this.contactScopeBlockedUntil = failedAt + NEGATIVE_TTL_MS$1;
+						return;
+					}
+					this.negativeUsers.set(trimmedId, failedAt + TRANSIENT_NEGATIVE_TTL_MS$1);
+					return;
+				}
+			})().finally(() => {
+				this.inFlightUsers.delete(trimmedId);
+			});
+			this.inFlightUsers.set(trimmedId, pending);
+		}
+		return pending;
+	}
+	async resolveMemberName(credentials, chatId, userId, signal, options) {
+		const cached = this.get(userId);
+		if (cached) return cached;
+		if (!userId.startsWith("ou_")) return void 0;
+		if (chatId && chatId.startsWith("oc_")) {
+			const nowMs = Date.now();
+			const lastSync = this.syncedChats.get(chatId);
+			if (lastSync === void 0 || lastSync <= nowMs) {
+				let pending = this.inFlightChats.get(chatId);
+				if (!pending) {
+					const membersFetcher = options?.fetchMembers ?? fetchFeishuChatMembers;
+					pending = (async () => {
+						try {
+							const members = await membersFetcher(credentials, chatId, signal);
+							const syncedAt = Date.now();
+							for (const member of members) this.set(member.memberId, member.name, syncedAt);
+							this.syncedChats.set(chatId, syncedAt + NAME_TTL_MS);
+						} catch (error) {
+							const ttl = error instanceof FeishuApiError && (error.code === "forbidden" || error.httpStatus === 403 || error.feishuCode === 99991672) ? NEGATIVE_TTL_MS$1 : TRANSIENT_NEGATIVE_TTL_MS$1;
+							this.syncedChats.set(chatId, Date.now() + ttl);
+						}
+					})().finally(() => {
+						this.inFlightChats.delete(chatId);
+					});
+					this.inFlightChats.set(chatId, pending);
+				}
+				await pending.catch(() => void 0);
+			}
+			const fromMembers = this.get(userId);
+			if (fromMembers) return fromMembers;
+		}
+		return this.resolveUserName(credentials, userId, signal, options?.fetchUser);
+	}
+};
+var FeishuGroupCache = class {
+	names = /* @__PURE__ */ new Map();
+	negativeUntil = /* @__PURE__ */ new Map();
+	inFlightChats = /* @__PURE__ */ new Map();
+	listCache = null;
+	listNegativeUntil = 0;
+	inFlightList = null;
+	get(chatId, nowMs = Date.now()) {
+		const trimmed = chatId.trim();
+		if (!trimmed) return void 0;
+		const entry = this.names.get(trimmed);
+		if (!entry) return void 0;
+		if (entry.expiresAt <= nowMs) {
+			this.names.delete(trimmed);
+			return;
+		}
+		return entry.name;
+	}
+	set(chatId, name, nowMs = Date.now()) {
+		const trimmedId = chatId.trim();
+		const trimmedName = name.trim();
+		if (!trimmedId || !trimmedName || trimmedName === trimmedId) return;
+		this.negativeUntil.delete(trimmedId);
+		if (this.names.size >= MAX_ENTRIES$1 && !this.names.has(trimmedId)) {
+			const oldest = this.names.keys().next().value;
+			if (oldest !== void 0) this.names.delete(oldest);
+		}
+		this.names.set(trimmedId, {
+			name: trimmedName,
+			expiresAt: nowMs + GROUP_NAME_TTL_MS$1
+		});
+	}
+	markNegative(chatId, ttlMs = NEGATIVE_TTL_MS$1, nowMs = Date.now()) {
+		const trimmedId = chatId.trim();
+		if (!trimmedId) return;
+		if (this.negativeUntil.size >= MAX_ENTRIES$1 && !this.negativeUntil.has(trimmedId)) {
+			const oldest = this.negativeUntil.keys().next().value;
+			if (oldest !== void 0) this.negativeUntil.delete(oldest);
+		}
+		this.negativeUntil.set(trimmedId, nowMs + ttlMs);
+	}
+	isNegativelyCached(chatId, nowMs = Date.now()) {
+		const until = this.negativeUntil.get(chatId.trim());
+		if (until === void 0) return false;
+		if (until <= nowMs) {
+			this.negativeUntil.delete(chatId.trim());
+			return false;
+		}
+		return true;
+	}
+	async resolveChatName(credentials, chatId, signal, fetcher = fetchFeishuChatInfo) {
+		const trimmedId = chatId.trim();
+		if (!trimmedId) return void 0;
+		const cached = this.get(trimmedId);
+		if (cached) return cached;
+		if (this.isNegativelyCached(trimmedId)) return void 0;
+		let pending = this.inFlightChats.get(trimmedId);
+		if (!pending) {
+			pending = (async () => {
+				try {
+					const info = await fetcher(credentials, trimmedId, signal);
+					const nowMs = Date.now();
+					if (info?.name?.trim()) {
+						this.set(trimmedId, info.name, nowMs);
+						return info.name.trim();
+					}
+					this.markNegative(trimmedId, NEGATIVE_TTL_MS$1, nowMs);
+					return;
+				} catch (error) {
+					const isPermanent = error instanceof FeishuApiError && (error.code === "forbidden" || error.httpStatus === 403 || error.httpStatus === 400 || error.httpStatus === 404);
+					this.markNegative(trimmedId, isPermanent ? NEGATIVE_TTL_MS$1 : TRANSIENT_NEGATIVE_TTL_MS$1);
+					return;
+				}
+			})().finally(() => {
+				this.inFlightChats.delete(trimmedId);
+			});
+			this.inFlightChats.set(trimmedId, pending);
+		}
+		return pending;
+	}
+	async listChats(credentials, signal, fetcher = fetchFeishuChats) {
+		const nowMs = Date.now();
+		if (this.listCache && this.listCache.expiresAt > nowMs) return [...this.listCache.items];
+		if (this.listNegativeUntil > nowMs) return [];
+		if (!this.inFlightList) this.inFlightList = (async () => {
+			try {
+				const items = await fetcher(credentials, signal);
+				const syncedAt = Date.now();
+				for (const item of items) this.set(item.chatId, item.name, syncedAt);
+				this.listCache = {
+					items: [...items],
+					expiresAt: syncedAt + GROUP_LIST_TTL_MS
+				};
+				this.listNegativeUntil = 0;
+				return items;
+			} catch (error) {
+				const isPermanent = error instanceof FeishuApiError && (error.code === "forbidden" || error.httpStatus === 403);
+				this.listNegativeUntil = Date.now() + (isPermanent ? NEGATIVE_TTL_MS$1 : TRANSIENT_NEGATIVE_TTL_MS$1);
+				return [];
+			}
+		})().finally(() => {
+			this.inFlightList = null;
+		});
+		return [...await this.inFlightList];
+	}
+};
+const groupCachesByApp = /* @__PURE__ */ new Map();
+const nameCachesByApp = /* @__PURE__ */ new Map();
+function nameCacheFor(credentials) {
+	const key = `${credentials.domain?.trim() ?? ""}\0${credentials.appId.trim()}`;
+	let cache = nameCachesByApp.get(key);
+	if (!cache) {
+		if (nameCachesByApp.size >= 32) {
+			const oldest = nameCachesByApp.keys().next().value;
+			if (oldest !== void 0) nameCachesByApp.delete(oldest);
+		}
+		cache = new FeishuNameCache();
+		nameCachesByApp.set(key, cache);
+	}
+	return cache;
+}
+function getFeishuNameCache(credentials) {
+	return nameCacheFor(credentials);
+}
+function resolveFeishuMemberNameCached(credentials, userId, chatId = "", signal) {
+	return nameCacheFor(credentials).resolveMemberName(credentials, chatId, userId, signal);
+}
+function groupCacheFor(credentials) {
+	const key = `${credentials.domain?.trim() ?? ""}\0${credentials.appId.trim()}`;
+	let cache = groupCachesByApp.get(key);
+	if (!cache) {
+		if (groupCachesByApp.size >= 32) {
+			const oldest = groupCachesByApp.keys().next().value;
+			if (oldest !== void 0) groupCachesByApp.delete(oldest);
+		}
+		cache = new FeishuGroupCache();
+		groupCachesByApp.set(key, cache);
+	}
+	return cache;
+}
+function resolveFeishuChatName(credentials, chatId, signal) {
+	return groupCacheFor(credentials).resolveChatName(credentials, chatId, signal);
+}
+function listFeishuChatsCached(credentials, signal) {
+	return groupCacheFor(credentials).listChats(credentials, signal);
 }
 // src/channel/feishu/normalize.ts
 const MENTION_PLACEHOLDER_RE = /@_user_\d+/g;
@@ -8289,24 +9728,50 @@ const FEISHU_CAPABILITIES = [
 	"thread",
 	"history",
 	"interactive_card",
+	"card_update",
+	"reaction",
 	"image_attachment",
 	"file_attachment"
 ];
+const MERGE_FORWARD_MAX_ITEMS = 30;
+const MERGE_FORWARD_MAX_CHARS = 4e3;
+function expandFeishuMergeForward(parentMessageId, items, resolveName) {
+	if (!(items.find((item) => item.message_id === parentMessageId) ?? items[0])) return "[合并转发]";
+	const children = items.filter((item) => item.message_id !== parentMessageId && !item.deleted).slice(0, MERGE_FORWARD_MAX_ITEMS);
+	if (children.length === 0) return "[合并转发]";
+	const lines = [];
+	let totalChars = 0;
+	for (const child of children) {
+		const normalized = normalizeFeishuHistoryItem(child);
+		if (!normalized?.text) continue;
+		const line = `${resolveName?.(normalized.senderId) || normalized.senderName || normalized.senderId}: ${normalized.text}`;
+		if (totalChars + line.length > MERGE_FORWARD_MAX_CHARS) {
+			lines.push("…（合并转发内容过长已截断）");
+			break;
+		}
+		lines.push(line);
+		totalChars += line.length + 1;
+	}
+	return lines.length > 0 ? `[合并转发]\n${lines.join("\n")}` : "[合并转发]";
+}
 const ownMessageIds$1 = /* @__PURE__ */ new Set();
-function rememberFeishuOwnMessage(messageId) {
+function rememberInSet(target, messageId) {
 	const trimmed = messageId.trim();
 	if (!trimmed) return;
-	if (ownMessageIds$1.has(trimmed)) {
-		ownMessageIds$1.delete(trimmed);
-		ownMessageIds$1.add(trimmed);
+	if (target.has(trimmed)) {
+		target.delete(trimmed);
+		target.add(trimmed);
 		return;
 	}
-	while (ownMessageIds$1.size >= OWN_MESSAGE_FIFO_LIMIT) {
-		const oldest = ownMessageIds$1.values().next().value;
+	while (target.size >= OWN_MESSAGE_FIFO_LIMIT) {
+		const oldest = target.values().next().value;
 		if (oldest === void 0) break;
-		ownMessageIds$1.delete(oldest);
+		target.delete(oldest);
 	}
-	ownMessageIds$1.add(trimmed);
+	target.add(trimmed);
+}
+function rememberFeishuOwnMessage(messageId) {
+	rememberInSet(ownMessageIds$1, messageId);
 }
 function buildFeishuCardCallbackResponse(action, result) {
 	const actor = result.summary?.decidedBy || action.senderName || action.senderId;
@@ -8350,7 +9815,24 @@ function buildFeishuCardCallbackResponse(action, result) {
 			}, actor ? `已忽略建单请求 · 操作人：${actor}` : "已忽略建单请求")
 		}
 	};
+	if (result.status === "answered") {
+		const selected = result.answerText || action.answerText || "已确认";
+		return {
+			toast: {
+				type: "success",
+				content: "已记录你的选择"
+			},
+			card: {
+				type: "raw",
+				data: buildFeishuAskAnsweredCard(result.question || "", selected, actor)
+			}
+		};
+	}
 	if (result.status === "already_decided") {
+		if (action.decision === "answer") return { toast: {
+			type: "info",
+			content: "该问题已作答"
+		} };
 		const statusText = result.summary?.status === "approved" ? "该建单请求已允许" : result.summary?.status === "rejected" ? "该建单请求已忽略" : "该建单请求已处理";
 		return {
 			toast: {
@@ -8380,8 +9862,21 @@ async function sendOutboundRequest(request, credentials, signal) {
 	if (request.kind === "approval" && request.approval) {
 		msgType = "interactive";
 		content = buildFeishuApprovalCard(request.approval, request.rawMessage || request.approval.question);
+	} else if (request.kind === "ask") {
+		const askCard = buildFeishuAskCard(request.inboxId, request.rawMessage || request.text);
+		if (askCard) {
+			msgType = "interactive";
+			content = askCard;
+		} else {
+			const formatted = formatFeishuTextOrPost(request.text, request.mentionUserIds);
+			msgType = formatted.msgType;
+			content = formatted.content;
+		}
+	} else if (request.cardMode === "card" || request.cardMode !== "text" && shouldUseFeishuRichCard(request.text)) {
+		msgType = "interactive";
+		content = buildFeishuRichReplyCard(request.text, { mentionUserIds: request.mentionUserIds });
 	} else {
-		const formatted = formatFeishuTextOrPost(request.text);
+		const formatted = formatFeishuTextOrPost(request.text, request.mentionUserIds);
 		msgType = formatted.msgType;
 		content = formatted.content;
 	}
@@ -8500,6 +9995,8 @@ const feishuDriver = {
 		const botProfile = await fetchBotInfo(credentials, signal);
 		signal?.throwIfAborted();
 		let stopped = false;
+		const localOwnMessageIds = /* @__PURE__ */ new Set();
+		const nameCache = getFeishuNameCache(credentials);
 		let currentStatus = {
 			status: "connecting",
 			botId: botProfile.botId,
@@ -8517,12 +10014,25 @@ const feishuDriver = {
 				const normalized = normalizeFeishuMessage(data, {
 					botOpenId: botProfile.botId,
 					botAppId: appId,
-					ownMessageIds: ownMessageIds$1
+					ownMessageIds: localOwnMessageIds
 				});
 				if (!normalized) return;
 				if (normalized.isSelf && normalized.messageId) {
+					rememberInSet(localOwnMessageIds, normalized.messageId);
 					rememberFeishuOwnMessage(normalized.messageId);
 					return;
+				}
+				if (normalized.senderName === normalized.senderId && normalized.senderId.startsWith("ou_")) {
+					const resolvedName = await nameCache.resolveMemberName(credentials, normalized.chatId, normalized.senderId, signal).catch(() => void 0);
+					if (resolvedName) normalized.senderName = resolvedName;
+				} else if (normalized.senderName && normalized.senderId.startsWith("ou_")) nameCache.set(normalized.senderId, normalized.senderName);
+				if (normalized.scope === "group" && !normalized.chatTitle) {
+					const resolvedChatTitle = await resolveFeishuChatName(credentials, normalized.chatId, signal).catch(() => void 0);
+					if (resolvedChatTitle) normalized.chatTitle = resolvedChatTitle;
+				}
+				if (normalized.text === "[合并转发]" && normalized.messageId) {
+					const items = await fetchFeishuMessageItems(credentials, normalized.messageId, signal).catch(() => []);
+					if (items.length > 1) normalized.text = expandFeishuMergeForward(normalized.messageId, items, (id) => nameCache.get(id));
 				}
 				await hooks.onMessage(normalized);
 			},
@@ -8646,7 +10156,28 @@ const feishuDriver = {
 				return { ...currentStatus };
 			},
 			async send(request, sendSignal) {
-				return sendOutboundRequest(request, credentials, sendSignal);
+				const result = await sendOutboundRequest(request, credentials, sendSignal);
+				if (result.remoteId) rememberInSet(localOwnMessageIds, result.remoteId);
+				return result;
+			},
+			async addReaction(messageId, emojiType, reactSignal) {
+				try {
+					return await addFeishuReaction(credentials, messageId, emojiType, reactSignal);
+				} catch (error) {
+					if (error instanceof FeishuApiError && (error.code === "forbidden" || error.httpStatus === 403)) return null;
+					throw error;
+				}
+			},
+			async removeReaction(messageId, reactionId, reactSignal) {
+				try {
+					await deleteFeishuReaction(credentials, messageId, reactionId, reactSignal);
+				} catch (error) {
+					if (error instanceof FeishuApiError && (error.code === "forbidden" || error.httpStatus === 403)) return;
+					throw error;
+				}
+			},
+			async updateMessage(messageId, card, updateSignal) {
+				await updateFeishuMessage(credentials, messageId, card, updateSignal);
 			},
 			async stop() {
 				if (stopped) return;
@@ -8665,6 +10196,28 @@ const feishuDriver = {
 	async send(request, credentials, signal) {
 		return sendOutboundRequest(request, credentials, signal);
 	},
+	async addReaction(messageId, emojiType, credentials, signal) {
+		try {
+			return await addFeishuReaction(credentials, messageId, emojiType, signal);
+		} catch (error) {
+			if (error instanceof FeishuApiError && (error.code === "forbidden" || error.httpStatus === 403)) return null;
+			throw error;
+		}
+	},
+	async removeReaction(messageId, reactionId, credentials, signal) {
+		try {
+			await deleteFeishuReaction(credentials, messageId, reactionId, signal);
+		} catch (error) {
+			if (error instanceof FeishuApiError && (error.code === "forbidden" || error.httpStatus === 403)) return;
+			throw error;
+		}
+	},
+	async updateMessage(messageId, card, credentials, signal) {
+		await updateFeishuMessage(credentials, messageId, card, signal);
+	},
+	buildApprovalDecisionCard(summary, statusText) {
+		return buildFeishuApprovalDecisionCard(summary, statusText);
+	},
 	async downloadAttachment(attachment, credentials, signal) {
 		const fileKey = attachment.fileKey?.trim() ?? "";
 		const messageId = attachment.messageId?.trim() ?? "";
@@ -8673,6 +10226,19 @@ const feishuDriver = {
 	},
 	async fetchHistory(query, credentials, signal) {
 		return fetchFeishuHistory(query, credentials, signal);
+	},
+	async fetchGroupInfo(chatId, credentials, signal) {
+		const name = await resolveFeishuChatName(credentials, chatId, signal);
+		return name ? {
+			chatId: chatId.trim(),
+			name
+		} : null;
+	},
+	async listGroups(credentials, signal) {
+		return listFeishuChatsCached(credentials, signal);
+	},
+	async fetchUserName(userId, credentials, options, signal) {
+		return await resolveFeishuMemberNameCached(credentials, userId, options?.chatId ?? "", signal) ?? null;
 	},
 	isGoneError: isFeishuGoneError,
 	resolveThreadRef(message) {
@@ -8683,6 +10249,122 @@ const feishuDriver = {
 		};
 	}
 };
+// src/channel/qq/groups.ts
+const GROUP_NAME_TTL_MS = 36e5;
+const NEGATIVE_TTL_MS = 18e5;
+const TRANSIENT_NEGATIVE_TTL_MS = 3e5;
+const MAX_ENTRIES = 2e3;
+const QQ_NO_PERMISSION_CODE = 11253;
+function createQqBotGroupInfoFetcher(bot) {
+	return async (groupOpenid) => {
+		const data = await bot.api.get(`/v2/groups/${encodeURIComponent(groupOpenid)}/info`);
+		return data && typeof data === "object" ? data : null;
+	};
+}
+function isPermanentQqGroupError(error) {
+	if (error instanceof ApiError) {
+		if (error.httpStatus === 400 || error.httpStatus === 403 || error.httpStatus === 404) return true;
+		if (error.bizCode === QQ_NO_PERMISSION_CODE) return true;
+	}
+	const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+	return message.includes("11253") || message.includes("not in group") || message.includes("permission");
+}
+var QqGroupNameCache = class {
+	names = /* @__PURE__ */ new Map();
+	negativeUntil = /* @__PURE__ */ new Map();
+	inFlight = /* @__PURE__ */ new Map();
+	get(groupOpenid, nowMs = Date.now()) {
+		const trimmed = groupOpenid.trim();
+		if (!trimmed) return void 0;
+		const entry = this.names.get(trimmed);
+		if (!entry) return void 0;
+		if (entry.expiresAt <= nowMs) {
+			this.names.delete(trimmed);
+			return;
+		}
+		return entry.name;
+	}
+	set(groupOpenid, name, nowMs = Date.now()) {
+		const trimmedId = groupOpenid.trim();
+		const trimmedName = name.trim();
+		if (!trimmedId || !trimmedName || trimmedName === trimmedId) return;
+		this.negativeUntil.delete(trimmedId);
+		if (this.names.size >= MAX_ENTRIES && !this.names.has(trimmedId)) {
+			const oldest = this.names.keys().next().value;
+			if (oldest !== void 0) this.names.delete(oldest);
+		}
+		this.names.set(trimmedId, {
+			name: trimmedName,
+			expiresAt: nowMs + GROUP_NAME_TTL_MS
+		});
+	}
+	markNegative(groupOpenid, ttlMs = NEGATIVE_TTL_MS, nowMs = Date.now()) {
+		const trimmedId = groupOpenid.trim();
+		if (!trimmedId) return;
+		if (this.negativeUntil.size >= MAX_ENTRIES && !this.negativeUntil.has(trimmedId)) {
+			const oldest = this.negativeUntil.keys().next().value;
+			if (oldest !== void 0) this.negativeUntil.delete(oldest);
+		}
+		this.negativeUntil.set(trimmedId, nowMs + ttlMs);
+	}
+	isNegativelyCached(groupOpenid, nowMs = Date.now()) {
+		const trimmedId = groupOpenid.trim();
+		const until = this.negativeUntil.get(trimmedId);
+		if (until === void 0) return false;
+		if (until <= nowMs) {
+			this.negativeUntil.delete(trimmedId);
+			return false;
+		}
+		return true;
+	}
+	async resolveGroupName(groupOpenid, fetcher) {
+		const trimmedId = groupOpenid.trim();
+		if (!trimmedId || /\s/.test(trimmedId)) return void 0;
+		const cached = this.get(trimmedId);
+		if (cached) return cached;
+		if (this.isNegativelyCached(trimmedId)) return void 0;
+		let pending = this.inFlight.get(trimmedId);
+		if (!pending) {
+			pending = (async () => {
+				try {
+					const payload = await fetcher(trimmedId);
+					const name = typeof payload?.group_name === "string" ? payload.group_name.trim() : "";
+					const nowMs = Date.now();
+					if (name) {
+						this.set(trimmedId, name, nowMs);
+						return name;
+					}
+					this.markNegative(trimmedId, NEGATIVE_TTL_MS, nowMs);
+					return;
+				} catch (error) {
+					this.markNegative(trimmedId, isPermanentQqGroupError(error) ? NEGATIVE_TTL_MS : TRANSIENT_NEGATIVE_TTL_MS);
+					return;
+				}
+			})().finally(() => {
+				this.inFlight.delete(trimmedId);
+			});
+			this.inFlight.set(trimmedId, pending);
+		}
+		return pending;
+	}
+};
+const cachesByApp = /* @__PURE__ */ new Map();
+function cacheFor(credentials) {
+	const key = `${credentials.domain?.trim() ?? ""}\0${credentials.appId.trim()}`;
+	let cache = cachesByApp.get(key);
+	if (!cache) {
+		if (cachesByApp.size >= 32) {
+			const oldest = cachesByApp.keys().next().value;
+			if (oldest !== void 0) cachesByApp.delete(oldest);
+		}
+		cache = new QqGroupNameCache();
+		cachesByApp.set(key, cache);
+	}
+	return cache;
+}
+function resolveQqGroupNameCached(bot, credentials, groupOpenid) {
+	return cacheFor(credentials).resolveGroupName(groupOpenid, createQqBotGroupInfoFetcher(bot));
+}
 // src/channel/qq/keyboard.ts
 function nonEmpty$2(value) {
 	if (typeof value !== "string") return void 0;
@@ -8731,6 +10413,7 @@ function buildQqApprovalKeyboard(approval) {
 }
 function formatQqApprovalMarkdown(approval, question) {
 	const lines = [approval.title ? `**【建单确认】${approval.title}**` : "**【建单确认】检测到可跟进事项**"];
+	if (approval.requesterName?.trim()) lines.push(`发起人：${approval.requesterName.trim()}${approval.scope === "direct" ? "（私聊）" : ""}`);
 	if (approval.projectId) lines.push(`项目：\`${approval.projectId}\``);
 	const detail = nonEmpty$2(approval.summary) ?? nonEmpty$2(question);
 	if (detail) {
@@ -8743,6 +10426,7 @@ function formatQqApprovalMarkdown(approval, question) {
 }
 function formatQqApprovalFallbackText(approval, question) {
 	const lines = [approval.title ? `【建单确认】${approval.title}` : "【建单确认】检测到可跟进事项"];
+	if (approval.requesterName?.trim()) lines.push(`发起人：${approval.requesterName.trim()}${approval.scope === "direct" ? "（私聊）" : ""}`);
 	if (approval.projectId) lines.push(`项目：${approval.projectId}`);
 	const detail = nonEmpty$2(approval.summary) ?? nonEmpty$2(question);
 	if (detail) lines.push(detail);
@@ -9178,6 +10862,7 @@ function addOwnMessageId(id) {
 	}
 }
 let activeRuntime = null;
+const restBotsByKey = /* @__PURE__ */ new Map();
 function resolveBaseUrls(credentials) {
 	const customDomain = credentials.domain?.trim().replace(/\/+$/, "");
 	const envBaseUrl = process.env.QQBOT_BASE_URL?.trim().replace(/\/+$/, "");
@@ -9208,7 +10893,17 @@ function getBotForSend(credentials) {
 	const appSecret = credentials.appSecret.trim();
 	const domain = credentials.domain?.trim() ?? "";
 	if (activeRuntime && activeRuntime.appId === appId && activeRuntime.appSecret === appSecret && activeRuntime.domain === domain) return activeRuntime.bot;
-	return createBotInstance(credentials);
+	const key = `${domain}\0${appId}\0${appSecret}`;
+	let cached = restBotsByKey.get(key);
+	if (!cached) {
+		if (restBotsByKey.size >= 16) {
+			const oldest = restBotsByKey.keys().next().value;
+			if (oldest !== void 0) restBotsByKey.delete(oldest);
+		}
+		cached = createBotInstance(credentials);
+		restBotsByKey.set(key, cached);
+	}
+	return cached;
 }
 function isQqGoneError(error) {
 	const target = error instanceof ChannelError && error.cause !== void 0 ? error.cause : error;
@@ -9410,6 +11105,10 @@ const qqDriver = {
 				botAppId: appId
 			});
 			if (!normalized) return;
+			if (normalized.scope === "group" && !normalized.chatTitle) {
+				const resolvedName = await resolveQqGroupNameCached(bot, credentials, normalized.chatId).catch(() => void 0);
+				if (resolvedName) normalized.chatTitle = resolvedName;
+			}
 			await hooks.onMessage(normalized);
 		});
 		bot.on("interaction", async (iCtx, event) => {
@@ -9536,6 +11235,15 @@ const qqDriver = {
 	async send(request, credentials, signal) {
 		const appId = credentials.appId.trim();
 		return sendWithBot(getBotForSend(credentials), appId, request, signal);
+	},
+	async fetchGroupInfo(chatId, credentials) {
+		const trimmed = chatId.trim();
+		if (!trimmed) return null;
+		const name = await resolveQqGroupNameCached(getBotForSend(credentials), credentials, trimmed);
+		return name ? {
+			chatId: trimmed,
+			name
+		} : null;
 	},
 	isGoneError: isQqGoneError,
 	resolveThreadRef(message) {
@@ -10499,6 +12207,294 @@ function startWechatQrBind(callbacks, options) {
 		bot.stop();
 	};
 }
+// src/service/main-agent.ts
+const MAIN_AGENT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
+const MAX_NAME_LENGTH = 80;
+const MAX_DESCRIPTION_LENGTH = 1e3;
+const MAX_PERSONA_LENGTH = 2e3;
+const CLASSIFIER_MAX_TOKENS = 256;
+function parseModelOverrides(raw) {
+	if (!raw) return {};
+	try {
+		const parsed = JSON.parse(raw);
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+		const obj = parsed;
+		const result = {};
+		const readEntry = (candidate) => {
+			if (candidate === null) return null;
+			if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
+				const modelObj = candidate;
+				if (typeof modelObj.provider === "string" && modelObj.provider.trim() && typeof modelObj.model === "string" && modelObj.model.trim()) return {
+					provider: modelObj.provider.trim(),
+					model: modelObj.model.trim(),
+					...typeof modelObj.reasoningEffort === "string" && modelObj.reasoningEffort.trim() ? { reasoningEffort: modelObj.reasoningEffort.trim() } : {}
+				};
+			}
+		};
+		const reception = readEntry(obj.reception);
+		if (reception !== void 0) result.reception = reception;
+		const orchestrator = readEntry(obj.orchestrator !== void 0 ? obj.orchestrator : obj.main);
+		if (orchestrator !== void 0) result.orchestrator = orchestrator;
+		return result;
+	} catch {
+		return {};
+	}
+}
+function serializeModelOverrides(value) {
+	if (!value) return null;
+	const normalized = {};
+	for (const key of ["reception", "orchestrator"]) {
+		const entry = value[key];
+		if (entry === void 0) continue;
+		if (entry === null) {
+			normalized[key] = null;
+			continue;
+		}
+		const provider = entry.provider.trim();
+		const model = entry.model.trim();
+		if (!provider || !model) throw new TypeError("invalid_model_override");
+		normalized[key] = {
+			provider,
+			model,
+			...entry.reasoningEffort?.trim() ? { reasoningEffort: entry.reasoningEffort.trim() } : {}
+		};
+	}
+	return Object.keys(normalized).length > 0 ? JSON.stringify(normalized) : null;
+}
+function slugifyId(name) {
+	const ascii = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24);
+	const suffix = randomBytes(3).toString("hex");
+	return ascii ? `${ascii}-${suffix}` : `agent-${suffix}`;
+}
+function toView$1(row, channelIds) {
+	return {
+		id: row.id,
+		name: row.name,
+		description: row.description,
+		isDefault: Boolean(row.isDefault),
+		enabled: Boolean(row.enabled),
+		persona: row.persona,
+		orchestratorSessionId: row.orchestratorSessionId,
+		receptionSessionId: row.receptionSessionId,
+		modelOverrides: parseModelOverrides(row.modelOverrides),
+		channelIds,
+		createdAt: row.createdAt,
+		updatedAt: row.updatedAt
+	};
+}
+async function syncLegacyOrchestratorId(defaultAgent) {
+	if (defaultAgent.orchestratorSessionId) return defaultAgent;
+	const legacyId = await orchestratorId(() => storage.getItem("orchestrator.id")).catch(() => null);
+	if (!legacyId) return defaultAgent;
+	await db.mainAgent.setOrchestratorSession(defaultAgent.id, legacyId);
+	return await db.mainAgent.findById(defaultAgent.id) ?? defaultAgent;
+}
+function extractJson(raw) {
+	const trimmed = raw.trim();
+	if (!trimmed) return null;
+	const first = trimmed.indexOf("{");
+	const last = trimmed.lastIndexOf("}");
+	const candidate = first >= 0 && last > first ? trimmed.slice(first, last + 1) : trimmed;
+	try {
+		const parsed = JSON.parse(candidate);
+		return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+	} catch {
+		return null;
+	}
+}
+const mainAgent = defineService({
+	async ensureDefault() {
+		return syncLegacyOrchestratorId(await db.mainAgent.ensureDefault());
+	},
+	async list() {
+		await mainAgent.ensureDefault();
+		const [rows, channels] = await Promise.all([db.mainAgent.listAll(), db.channel.listAll()]);
+		const channelsByAgent = /* @__PURE__ */ new Map();
+		for (const ch of channels) {
+			if (!ch.mainAgentId) continue;
+			const list = channelsByAgent.get(ch.mainAgentId) ?? [];
+			list.push(ch.id);
+			channelsByAgent.set(ch.mainAgentId, list);
+		}
+		return rows.map((row) => toView$1(row, channelsByAgent.get(row.id) ?? []));
+	},
+	async find(id) {
+		const targetId = (id ?? "").trim() || "default";
+		if (targetId === "default") await mainAgent.ensureDefault();
+		const row = await db.mainAgent.findById(targetId);
+		if (!row) return null;
+		return toView$1(row, (await db.channel.listByMainAgent(row.id)).map((item) => item.id));
+	},
+	async create(input) {
+		await mainAgent.ensureDefault();
+		const name = input.name.trim();
+		if (!name || name.length > MAX_NAME_LENGTH) throw new TypeError("invalid_main_agent_name");
+		const id = input.id?.trim() ? input.id.trim().toLowerCase() : slugifyId(name);
+		if (!MAIN_AGENT_ID_RE.test(id)) throw new TypeError("invalid_main_agent_id");
+		if (await db.mainAgent.findById(id)) throw new Error("main_agent_already_exists");
+		const description = (input.description ?? "").trim().slice(0, MAX_DESCRIPTION_LENGTH);
+		const persona = (input.persona ?? "").trim().slice(0, MAX_PERSONA_LENGTH);
+		const modelOverrides = serializeModelOverrides(input.modelOverrides);
+		return toView$1(await db.mainAgent.createAgent({
+			id,
+			name,
+			description,
+			persona,
+			enabled: input.enabled === false ? 0 : 1,
+			modelOverrides
+		}), []);
+	},
+	async update(id, input) {
+		if (id === "default") await mainAgent.ensureDefault();
+		const existing = await db.mainAgent.findById(id);
+		if (!existing) throw new Error("main_agent_not_found");
+		if (existing.isDefault && input.enabled === false) throw new Error("cannot_disable_default_main_agent");
+		const patch = {};
+		if (input.name !== void 0) {
+			const name = input.name.trim();
+			if (!name || name.length > MAX_NAME_LENGTH) throw new TypeError("invalid_main_agent_name");
+			patch.name = name;
+		}
+		if (input.description !== void 0) patch.description = input.description.trim().slice(0, MAX_DESCRIPTION_LENGTH);
+		if (input.persona !== void 0) patch.persona = input.persona.trim().slice(0, MAX_PERSONA_LENGTH);
+		if (input.enabled !== void 0) patch.enabled = input.enabled ? 1 : 0;
+		if (input.modelOverrides !== void 0) patch.modelOverrides = serializeModelOverrides({
+			...parseModelOverrides(existing.modelOverrides),
+			...input.modelOverrides
+		});
+		const updated = await db.mainAgent.save(id, patch);
+		const channels = await db.channel.listByMainAgent(id);
+		return toView$1(updated ?? existing, channels.map((item) => item.id));
+	},
+	async remove(id) {
+		await mainAgent.ensureDefault();
+		if ((await db.channel.listByMainAgent(id)).length > 0) throw new Error("main_agent_has_channels");
+		return db.mainAgent.removeAgent(id);
+	},
+	async resolveEffectiveModel(role, mainAgentId) {
+		return roleModel.resolveEffective(role, { mainAgentId });
+	},
+	async resolveChannelOwner(channelId) {
+		const row = await db.channel.findById(channelId);
+		if (row?.mainAgentId) return row.mainAgentId;
+		return (await mainAgent.ensureDefault()).id;
+	},
+	/**
+	* Git 渠道（GitHub / GitLab）新事件自动归属分类器：
+	* 1. 项目显式绑定 defaultMainAgentId → 直通；
+	* 2. 仅存在 1 个启用主代理 → 零 LLM 开销直通；
+	* 3. 多个主代理并存 → 用轻量无状态 LLM 按主代理职责说明分类，失败回退默认主代理。
+	*/
+	async classifyGitTrigger(input) {
+		const defaultRow = await mainAgent.ensureDefault();
+		if (input.projectId) {
+			const proj = await db.project.findById(input.projectId);
+			if (proj?.defaultMainAgentId) {
+				const bound = await db.mainAgent.findById(proj.defaultMainAgentId);
+				if (bound?.enabled) return {
+					mainAgentId: bound.id,
+					source: "project_default",
+					reason: `项目 ${proj.name} 已绑定默认主代理 ${bound.name}`
+				};
+			}
+		}
+		const candidates = await db.mainAgent.listEnabled();
+		if (candidates.length <= 1) return {
+			mainAgentId: candidates[0]?.id ?? defaultRow.id,
+			source: "single",
+			reason: "仅有一个启用的主代理"
+		};
+		let ctx;
+		try {
+			ctx = getServerContext(server);
+		} catch {
+			return {
+				mainAgentId: defaultRow.id,
+				source: "fallback",
+				reason: "宿主 LLM 上下文不可用，回退默认主代理"
+			};
+		}
+		const llm = ctx.get("llm");
+		if (!llm) return {
+			mainAgentId: defaultRow.id,
+			source: "fallback",
+			reason: "LLM 服务不可用，回退默认主代理"
+		};
+		const pickedModel = await roleModel.resolveEffective("observer").catch(() => null);
+		const fallbackSel = ctx.get("agentDefaultModel")?.currentSelection();
+		const route = pickedModel?.provider && pickedModel.model ? {
+			provider: pickedModel.provider,
+			model: pickedModel.model,
+			effort: pickedModel.reasoningEffort
+		} : fallbackSel?.provider && fallbackSel.model ? {
+			provider: fallbackSel.provider,
+			model: fallbackSel.model
+		} : null;
+		if (!route) return {
+			mainAgentId: defaultRow.id,
+			source: "fallback",
+			reason: "未配置分类模型，回退默认主代理"
+		};
+		const configure = (controls, modelInfo) => {
+			const efforts = modelInfo.reasoning?.efforts;
+			const explicit = route.effort ? ReasoningEffortId(route.effort) : void 0;
+			const selectedEffort = explicit && efforts?.some((item) => item.id === explicit) ? explicit : efforts?.[0]?.id;
+			return {
+				...controls,
+				...selectedEffort === void 0 ? {} : { reasoningEffort: selectedEffort },
+				maxTokens: CLASSIFIER_MAX_TOKENS
+			};
+		};
+		const system = [
+			"你是 Supermesh 的无状态业务主代理路由器。",
+			"根据候选主代理的职责说明与当前 Git 事件内容，选择最匹配的一位主代理负责该话题。",
+			"若无法明确区分，返回默认主代理 id。",
+			"严格只输出 JSON：{\"mainAgentId\":\"<id>\",\"reason\":\"简短理由\"}"
+		].join("\n");
+		const user = [
+			"[候选主代理]",
+			...candidates.map((item) => `- id=${item.id} | 名称=${item.name}${item.isDefault ? " (默认)" : ""} | 职责=${item.description || "未填写"}`),
+			"",
+			"[Git 事件]",
+			`仓库: ${input.repository ?? "未知"} | 项目: ${input.projectName ?? "未知"}`,
+			`标题: ${input.threadTitle.slice(0, 200)}`,
+			`摘要: ${input.body.replace(/\s+/g, " ").trim().slice(0, 600)}`
+		].join("\n");
+		try {
+			const prepared = await llm.prepareCall({
+				provider: route.provider,
+				model: route.model
+			}, input.signal, configure);
+			let rawText = "";
+			for await (const chunk of prepared.stream({
+				...prepared.config,
+				system,
+				messages: [{
+					role: "user",
+					content: [{
+						type: "text",
+						text: user
+					}]
+				}],
+				...input.signal ? { signal: input.signal } : {}
+			})) if (chunk.type === "text-delta") rawText += chunk.text;
+			else if (chunk.type === "finish" && (chunk.reason.kind === "error" || chunk.reason.kind === "aborted")) throw LlmError.fromFailure(chunk.reason.failure);
+			const parsed = extractJson(rawText);
+			const chosenId = typeof parsed?.mainAgentId === "string" ? parsed.mainAgentId.trim() : "";
+			const matched = candidates.find((item) => item.id === chosenId);
+			if (matched) return {
+				mainAgentId: matched.id,
+				source: "classifier",
+				reason: typeof parsed?.reason === "string" && parsed.reason.trim() ? parsed.reason.trim() : `自动归属至 ${matched.name}`
+			};
+		} catch {}
+		return {
+			mainAgentId: defaultRow.id,
+			source: "fallback",
+			reason: "自动分类未命中，回退默认主代理"
+		};
+	}
+});
 // src/service/chat.ts
 const AUTH_RETENTION_MS = 6e5;
 const INITIAL_QR_WAIT_MS = 4e3;
@@ -10514,8 +12510,23 @@ function ensureBooted() {
 	registerChatDriver(qqDriver);
 	registerChatDriver(wechatDriver);
 	registerChatDriver(dsBotDriver);
-	for (const driver of listChatDrivers()) if (!instances.has(driver.id)) instances.set(driver.id, buildChannelInstance(driver));
+	for (const driver of listChatDrivers()) if (!instances.has(driver.id)) instances.set(driver.id, buildChannelInstance(driver, driver.id));
 	booted = true;
+}
+function ensureInstance(id) {
+	ensureBooted();
+	const existing = instances.get(id);
+	if (existing) return existing;
+	const driver = getChatDriver(id);
+	if (!driver) return void 0;
+	const instance = buildChannelInstance(driver, id);
+	instances.set(id, instance);
+	return instance;
+}
+async function syncCustomInstancesFromDb() {
+	ensureBooted();
+	const rows = await db.channel.listAll();
+	for (const row of rows) if (isChatChannelId(row.id) && !instances.has(row.id)) ensureInstance(row.id);
 }
 function credentialKeys(id) {
 	if (id === "feishu") return {
@@ -10526,9 +12537,14 @@ function credentialKeys(id) {
 		appId: credentialRef("SUPERMESH_WECHAT_ACCOUNT_ID"),
 		appSecret: credentialRef("SUPERMESH_WECHAT_BOT_TOKEN")
 	};
-	return {
+	if (id === "qq") return {
 		appId: credentialRef("SUPERMESH_QQ_APP_ID"),
 		appSecret: credentialRef("SUPERMESH_QQ_APP_SECRET")
+	};
+	const slug = id.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
+	return {
+		appId: credentialRef(`SUPERMESH_CHAT_${slug}_APP_ID`),
+		appSecret: credentialRef(`SUPERMESH_CHAT_${slug}_APP_SECRET`)
 	};
 }
 function tryCredentials() {
@@ -10542,7 +12558,7 @@ function requireCredentials() {
 	return getServerContext(server).credentials;
 }
 async function configStorageKey(id) {
-	if (id === "ds-bot") {
+	if (chatPlatformOf(id) === "ds-bot") {
 		const { appId } = await channel.meshBot();
 		return `chat-config:${id}:${encodeURIComponent(appId)}.json`;
 	}
@@ -10565,7 +12581,7 @@ function serializeAccountSync(id, fn) {
 	});
 }
 async function resolveStoredCredentials(id) {
-	if (id === "ds-bot") {
+	if (chatPlatformOf(id) === "ds-bot") {
 		const { appId } = await channel.meshBot();
 		return appId ? {
 			appId,
@@ -10603,7 +12619,7 @@ async function syncBotAccountStatus(driver, status) {
 			else if (existing.status !== nextStatus) await db.channelAccount.setStatus(existing.id, nextStatus);
 			return;
 		}
-		if (driver.id !== "ds-bot" && online && status.botName) await db.channelAccount.create({
+		if (chatPlatformOf(driver.id) !== "ds-bot" && online && status.botName) await db.channelAccount.create({
 			id: `${driver.id}:bot`,
 			channelId: driver.id,
 			role: "bot",
@@ -10616,21 +12632,41 @@ async function syncBotAccountStatus(driver, status) {
 }
 async function channelEnabled(id) {
 	const row = await db.channel.findById(id);
-	return Boolean(row?.enabled) && (id !== "ds-bot" || (await channel.meshBot()).hasCredential);
+	return Boolean(row?.enabled) && (chatPlatformOf(id) !== "ds-bot" || (await channel.meshBot()).hasCredential);
 }
-function buildChannelInstance(driver) {
-	return createChatChannel(driver, {
-		loadCredentials: () => resolveStoredCredentials(driver.id),
-		loadConfig: () => loadStoredConfig(driver.id),
-		isEnabled: () => channelEnabled(driver.id),
+function buildChannelInstance(driver, instanceId) {
+	const boundDriver = instanceId === driver.id ? driver : {
+		...driver,
+		id: instanceId
+	};
+	return createChatChannel(boundDriver, {
+		loadCredentials: () => resolveStoredCredentials(instanceId),
+		loadConfig: () => loadStoredConfig(instanceId),
+		isEnabled: () => channelEnabled(instanceId),
+		targetRole: "reception",
+		defaultInboundDebounceSeconds: chatPlatformOf(instanceId) === "ds-bot" ? 0 : 1.8,
+		resolveMainAgentId: () => mainAgent.resolveChannelOwner(instanceId),
 		onStatusChange: (status) => {
-			syncBotAccountStatus(driver, status);
+			syncBotAccountStatus(boundDriver, status);
 		},
 		wakeInbox: async () => {
 			await inbox.deliverAnswers().catch(() => void 0);
 			await inbox.deliver().catch(() => void 0);
 		},
-		evaluateObserver: createDshLlmObserverEvaluator()
+		evaluateObserver: createDshLlmObserverEvaluator(),
+		redeemAdminBind: async (input) => {
+			const outcome = await redeemAdminBindToken(input);
+			if (outcome.status !== "bound") return outcome;
+			await channel.serialize(async () => {
+				const key = await configStorageKey(input.channelId);
+				const updated = applyAdminBindToConfig(await loadStoredConfig(input.channelId, key), {
+					senderId: input.senderId,
+					account: outcome.token.account
+				});
+				await storage.setItem(key, updated);
+			});
+			return outcome;
+		}
 	});
 }
 const OBSERVER_LAST_SPEAK_PREFIX$1 = "observer_last_speak:";
@@ -10791,9 +12827,85 @@ function criteriaEqual(left, right) {
 	const normalize = (value) => ({
 		instructions: (value?.instructions ?? "").trim(),
 		focusTopics: (value?.focusTopics ?? []).map((item) => item.trim()).filter(Boolean),
-		ignoreTopics: (value?.ignoreTopics ?? []).map((item) => item.trim()).filter(Boolean)
+		ignoreTopics: (value?.ignoreTopics ?? []).map((item) => item.trim()).filter(Boolean),
+		triggerKeywords: (value?.triggerKeywords ?? []).map((item) => item.trim()).filter(Boolean)
 	});
 	return JSON.stringify(normalize(left)) === JSON.stringify(normalize(right));
+}
+const MAX_GROUP_INFO_LOOKUPS = 20;
+const GROUP_INFO_CONCURRENCY = 5;
+function pickBestRoomTitle(candidates) {
+	const override = candidates.overrideName ? sanitizeChatTitle(candidates.overrideName) : "";
+	if (override) return override;
+	const platform = candidates.platformName ? sanitizeChatTitle(candidates.platformName) : "";
+	if (platform && !isOpaqueIdentifier(platform)) return platform;
+	const stored = [
+		candidates.metaTitle,
+		candidates.bufferTitle,
+		candidates.threadTitle
+	].map((value) => value ? sanitizeChatTitle(value) : "").filter(Boolean);
+	const realStored = stored.find((value) => !isOpaqueIdentifier(value) && !isSyntheticChatTitle(value));
+	if (realStored) return realStored;
+	return stored[0] ?? "";
+}
+async function resolvePlatformGroupNames(id, groupChatIds, options) {
+	const names = /* @__PURE__ */ new Map();
+	const driver = instances.get(id)?.driver ?? getChatDriver(id);
+	if (!driver || !driver.listGroups && !driver.fetchGroupInfo) return {
+		names,
+		listed: []
+	};
+	const credentials = await resolveStoredCredentials(id).catch(() => null);
+	if (!credentials) return {
+		names,
+		listed: []
+	};
+	let listed = [];
+	if (driver.listGroups) {
+		listed = await driver.listGroups(credentials).catch(() => []);
+		for (const item of listed) {
+			const chatId = item.chatId.trim();
+			const name = item.name.trim();
+			if (chatId && name) names.set(chatId, name);
+		}
+	}
+	if (driver.fetchGroupInfo) {
+		const missing = [...new Set(groupChatIds.map((chatId) => chatId.trim()).filter((chatId) => chatId && !names.has(chatId)))].slice(0, MAX_GROUP_INFO_LOOKUPS);
+		for (let i = 0; i < missing.length; i += GROUP_INFO_CONCURRENCY) {
+			const batch = missing.slice(i, i + GROUP_INFO_CONCURRENCY);
+			const resolved = await Promise.all(batch.map((chatId) => driver.fetchGroupInfo(chatId, credentials).catch(() => null)));
+			for (const item of resolved) if (item?.chatId?.trim() && item.name?.trim()) names.set(item.chatId.trim(), item.name.trim());
+		}
+	}
+	return {
+		names,
+		listed: options?.includeListed === false ? [] : listed
+	};
+}
+const MAX_USER_NAME_LOOKUPS = 30;
+async function resolvePlatformUserNames(id, entries) {
+	const names = /* @__PURE__ */ new Map();
+	const driver = instances.get(id)?.driver ?? getChatDriver(id);
+	if (!driver?.fetchUserName || entries.length === 0) return names;
+	const credentials = await resolveStoredCredentials(id).catch(() => null);
+	if (!credentials) return names;
+	const unique = /* @__PURE__ */ new Map();
+	for (const entry of entries) {
+		const uid = entry.userId.trim();
+		if (!uid || !isOpaqueIdentifier(uid) || unique.has(uid)) continue;
+		unique.set(uid, entry.chatId);
+		if (unique.size >= MAX_USER_NAME_LOOKUPS) break;
+	}
+	const list = [...unique.entries()];
+	for (let i = 0; i < list.length; i += GROUP_INFO_CONCURRENCY) {
+		const batch = list.slice(i, i + GROUP_INFO_CONCURRENCY);
+		const resolved = await Promise.all(batch.map(async ([userId, chatId]) => ({
+			userId,
+			name: await driver.fetchUserName(userId, credentials, chatId ? { chatId } : void 0).catch(() => null)
+		})));
+		for (const item of resolved) if (item.name?.trim()) names.set(item.userId, item.name.trim());
+	}
+	return names;
 }
 function normalizeScopeFromRef(channelId, refId) {
 	return extractChatScopeAndId(channelId, refId);
@@ -10810,28 +12922,29 @@ async function buildChannelOverviewAndRooms(id, nowMs) {
 		db.thread.listByChannel(id)
 	]);
 	const runtimeState = await getRuntimeStateSafe(id, config, nowMs);
-	const channelEnabled = Boolean(row?.enabled) && (id !== "ds-bot" || (await channel.meshBot()).hasCredential);
+	const channelEnabled = Boolean(row?.enabled) && (chatPlatformOf(id) !== "ds-bot" || (await channel.meshBot()).hasCredential);
 	const connectionStatus = instances.get(id)?.connectionStatus().status ?? "disconnected";
 	const overview = {
 		channelId: id,
 		name: row?.name ?? driver?.name ?? formatChannelName(id),
 		enabled: channelEnabled,
 		connectionStatus,
-		observerEnabled: id !== "ds-bot" && config.observer.enabled,
-		budget: id === "ds-bot" ? {
+		observerEnabled: chatPlatformOf(id) !== "ds-bot" && config.observer.enabled,
+		budget: chatPlatformOf(id) === "ds-bot" ? {
 			used: 0,
 			limit: 0,
 			remaining: null,
 			windowResetAt: null
 		} : runtimeState.budget,
-		criteria: id === "ds-bot" ? {
+		criteria: chatPlatformOf(id) === "ds-bot" ? {
 			instructions: "",
 			focusTopics: [],
 			ignoreTopics: []
 		} : {
 			instructions: config.observer.criteria.instructions,
 			focusTopics: [...config.observer.criteria.focusTopics],
-			ignoreTopics: [...config.observer.criteria.ignoreTopics]
+			ignoreTopics: [...config.observer.criteria.ignoreTopics],
+			...config.observer.criteria.triggerKeywords?.length ? { triggerKeywords: [...config.observer.criteria.triggerKeywords] } : {}
 		}
 	};
 	const groupMap = /* @__PURE__ */ new Map();
@@ -10852,13 +12965,22 @@ async function buildChannelOverviewAndRooms(id, nowMs) {
 			updatedAt: thread.updatedAt
 		});
 	}
+	const { names: platformGroupNames, listed: listedPlatformGroups } = await resolvePlatformGroupNames(id, [.../* @__PURE__ */ new Set([
+		...groupMap.keys(),
+		...[...metaMap.values()].filter((meta) => meta.scope === "group").map((meta) => meta.chatId),
+		...bufferMap.keys(),
+		...archivedIds.filter((chatId) => metaMap.get(chatId)?.scope !== "direct" && threadMetaByChat.get(chatId)?.scope !== "direct"),
+		...[...threadMetaByChat.entries()].filter(([, info]) => info.scope === "group").map(([chatId]) => chatId),
+		...Object.keys(runtimeState.evaluating)
+	])]);
 	const allChatIds = /* @__PURE__ */ new Set([
 		...groupMap.keys(),
 		...metaMap.keys(),
 		...bufferMap.keys(),
 		...archivedIds,
 		...threadMetaByChat.keys(),
-		...Object.keys(runtimeState.evaluating)
+		...Object.keys(runtimeState.evaluating),
+		...listedPlatformGroups.map((item) => item.chatId)
 	]);
 	const rooms = await Promise.all([...allChatIds].map(async (chatId) => {
 		const override = groupMap.get(chatId);
@@ -10874,7 +12996,13 @@ async function buildChannelOverviewAndRooms(id, nowMs) {
 		const scope = override ? "group" : meta?.scope ?? threadInfo?.scope ?? lastArchived?.scope ?? "group";
 		const policy = resolveGroupPolicy(config, chatId);
 		const listened = scope === "group" ? isGroupListened(config, chatId) : true;
-		const title = sanitizeChatTitle(override?.name || meta?.title || buffer?.chatTitle || threadInfo?.title || "") || chatId;
+		const title = pickBestRoomTitle({
+			overrideName: override?.name,
+			platformName: scope === "group" ? platformGroupNames.get(chatId) : void 0,
+			metaTitle: meta?.title,
+			bufferTitle: buffer?.chatTitle,
+			threadTitle: threadInfo?.title
+		}) || chatId;
 		const lastMessageAt = meta?.lastMessageAt || lastArchived?.createdAt || (buffer?.lastAtMs ? new Date(buffer.lastAtMs).toISOString() : void 0) || threadInfo?.updatedAt;
 		const lastMessagePreview = sanitizeChatText(meta?.lastMessagePreview || lastArchived?.text || buffer?.messages.at(-1)?.text || "").replace(/\s+/g, " ").trim().slice(0, 140) || void 0;
 		const lastSenderName = meta?.lastSenderName || lastArchived?.senderName || buffer?.messages.at(-1)?.senderName;
@@ -10914,6 +13042,14 @@ async function buildChannelOverviewAndRooms(id, nowMs) {
 		if (aTime !== bTime) return bTime.localeCompare(aTime);
 		return a.chatId.localeCompare(b.chatId);
 	});
+	const opaqueLastSenders = rooms.filter((room) => room.lastSenderName && isOpaqueIdentifier(room.lastSenderName)).map((room) => ({
+		userId: room.lastSenderName,
+		chatId: room.chatId
+	}));
+	if (opaqueLastSenders.length > 0) {
+		const resolvedSenders = await resolvePlatformUserNames(id, opaqueLastSenders);
+		for (const room of rooms) if (room.lastSenderName && resolvedSenders.has(room.lastSenderName)) room.lastSenderName = resolvedSenders.get(room.lastSenderName);
+	}
 	return {
 		overview,
 		config,
@@ -11040,7 +13176,7 @@ function normalizeOptionalHost(id, rawHost, currentHost) {
 		throw new TypeError("invalid_channel_host");
 	}
 	if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.search || parsed.hash || parsed.pathname !== "/") throw new TypeError("invalid_channel_host");
-	if (id === "qq") return null;
+	if (chatPlatformOf(id) === "qq") return null;
 	return parsed.origin;
 }
 async function storeCredentialPair(id, appId, appSecret) {
@@ -11064,7 +13200,7 @@ async function restoreCredentialPair(id, backup) {
 }
 const chat = defineService({
 	async start(signal) {
-		ensureBooted();
+		await syncCustomInstancesFromDb();
 		await Promise.allSettled([...instances.values()].map((item) => item.start(signal)));
 		return async () => {
 			await chat.stop();
@@ -11108,15 +13244,74 @@ const chat = defineService({
 		return triggered;
 	},
 	getChannel(id) {
-		ensureBooted();
-		return isChatChannelId(id) ? instances.get(id) : void 0;
+		return isChatChannelId(id) ? ensureInstance(id) : void 0;
 	},
 	listChannels() {
 		ensureBooted();
 		return [...instances.values()];
 	},
+	async createInstance(input) {
+		ensureBooted();
+		if (![
+			"feishu",
+			"qq",
+			"wechat"
+		].includes(input.platform)) throw new TypeError("channel_unsupported");
+		const owner = await db.mainAgent.findById(input.mainAgentId);
+		if (!owner) throw new Error("main_agent_not_found");
+		const driver = getChatDriver(input.platform);
+		if (!driver) throw new TypeError("channel_unsupported");
+		const suffix = randomBytes(3).toString("hex");
+		const id = `${input.platform}:${suffix}`;
+		const displayName = input.name?.trim() || `${driver.name} (${owner.name})`;
+		await db.channel.createInstance({
+			id,
+			kind: input.platform,
+			name: displayName,
+			mainAgentId: owner.id,
+			enabled: false
+		});
+		ensureInstance(id);
+		return (await channel.list(id))[0];
+	},
+	async deleteInstance(id) {
+		ensureBooted();
+		if (!isChatChannelId(id) || !id.includes(":")) throw new TypeError("cannot_delete_builtin_channel");
+		const instance = instances.get(id);
+		if (instance) {
+			await instance.stop().catch(() => void 0);
+			instances.delete(id);
+		}
+		const creds = tryCredentials();
+		if (creds) {
+			const keys = credentialKeys(id);
+			await creds.unset(keys.appId).catch(() => void 0);
+			await creds.unset(keys.appSecret).catch(() => void 0);
+		}
+		await storage.removeItem(await configStorageKey(id)).catch(() => void 0);
+		return db.channel.removeInstance(id);
+	},
 	async loadConfig(id) {
 		return loadStoredConfig(id);
+	},
+	async listAdminBindTokens(channelId) {
+		if (channelId !== void 0 && (!isChatChannelId(channelId) || isPrivateChatChannel(channelId))) throw new TypeError("channel_unsupported");
+		return { tokens: await listAdminBindTokens(channelId) };
+	},
+	async createAdminBindToken(input = {}) {
+		if (input.channelId !== void 0 && (!isChatChannelId(input.channelId) || isPrivateChatChannel(input.channelId))) throw new TypeError("channel_unsupported");
+		const account = input.account?.trim();
+		if (account && (account.length > 100 || /\s/.test(account))) throw new TypeError("invalid_account");
+		return createAdminBindToken({
+			...input.channelId ? { channelId: input.channelId } : {},
+			...account ? { account } : {},
+			...input.ttlSeconds !== void 0 ? { ttlSeconds: input.ttlSeconds } : {}
+		});
+	},
+	async revokeAdminBindToken(id) {
+		const trimmed = id.trim();
+		if (!trimmed) throw new TypeError("invalid_token_id");
+		return { ok: await revokeAdminBindToken(trimmed) };
 	},
 	async listMembers(id) {
 		ensureBooted();
@@ -11125,25 +13320,72 @@ const chat = defineService({
 			loadStoredConfig(id),
 			readChatKnownMembers(id),
 			listChatRoomMetas(id),
-			id === "ds-bot" ? channel.meshBot() : void 0
+			chatPlatformOf(id) === "ds-bot" ? channel.meshBot() : void 0
 		]);
 		const groupNames = /* @__PURE__ */ new Map();
 		for (const group of config.groups) if (group.name?.trim()) groupNames.set(group.chatId, group.name.trim());
 		const metaTitles = /* @__PURE__ */ new Map();
 		for (const meta of metas) if (meta.title?.trim()) metaTitles.set(meta.chatId, meta.title.trim());
+		const currentMembers = mesh ? rawMembers.filter((item) => item.senderId === `ds-bot:${mesh.appId}:user` || item.senderId.startsWith(`ds-bot:${mesh.appId}:bot:`)) : rawMembers;
+		const groupIds = currentMembers.filter((item) => item.scope === "group").map((item) => item.chatId);
+		const opaqueUsers = currentMembers.filter((item) => !item.senderName || item.senderName === item.senderId || isOpaqueIdentifier(item.senderName)).map((item) => ({
+			userId: item.senderId,
+			chatId: item.chatId
+		}));
+		const [{ names: platformNames }, resolvedUserNames] = await Promise.all([groupIds.length > 0 ? resolvePlatformGroupNames(id, groupIds, { includeListed: false }) : Promise.resolve({
+			names: /* @__PURE__ */ new Map(),
+			listed: []
+		}), opaqueUsers.length > 0 ? resolvePlatformUserNames(id, opaqueUsers) : Promise.resolve(/* @__PURE__ */ new Map())]);
 		return {
 			channelId: id,
-			members: (mesh ? rawMembers.filter((item) => item.senderId === `ds-bot:${mesh.appId}:user` || item.senderId.startsWith(`ds-bot:${mesh.appId}:bot:`)) : rawMembers).map((item) => {
-				const rawChatTitle = groupNames.get(item.chatId) || metaTitles.get(item.chatId) || item.chatTitle;
-				const chatTitle = rawChatTitle ? sanitizeChatTitle(rawChatTitle) : void 0;
+			members: currentMembers.map((item) => {
+				const chatTitle = pickBestRoomTitle({
+					overrideName: groupNames.get(item.chatId),
+					platformName: item.scope === "group" ? platformNames.get(item.chatId) : void 0,
+					metaTitle: metaTitles.get(item.chatId),
+					bufferTitle: item.chatTitle
+				}) || void 0;
+				const resolvedSenderName = !item.senderName || item.senderName === item.senderId || isOpaqueIdentifier(item.senderName) ? resolvedUserNames.get(item.senderId) ?? item.senderName : item.senderName;
 				const boundAccount = resolveBoundAccount(config, item.senderId);
 				return {
 					...item,
+					senderName: resolvedSenderName,
 					...chatTitle ? { chatTitle } : {},
 					...boundAccount ? { boundAccount } : {}
 				};
 			})
 		};
+	},
+	async listKnownGroups(id) {
+		if (!isChatChannelId(id) || isPrivateChatChannel(id) || chatPlatformOf(id) === "ds-bot") return [];
+		const [config, metas, archivedIds] = await Promise.all([
+			loadStoredConfig(id).catch(() => normalizeChatConfig(null)),
+			listChatRoomMetas(id).catch(() => []),
+			listArchivedChatIds(id).catch(() => [])
+		]);
+		const metaById = new Map(metas.map((meta) => [meta.chatId, meta]));
+		const overrideById = new Map(config.groups.map((group) => [group.chatId, group]));
+		const groupIds = /* @__PURE__ */ new Set([
+			...config.groups.map((group) => group.chatId),
+			...metas.filter((meta) => meta.scope === "group").map((meta) => meta.chatId),
+			...archivedIds.filter((chatId) => metaById.get(chatId)?.scope !== "direct")
+		]);
+		const { names: platformNames, listed } = await resolvePlatformGroupNames(id, [...groupIds]);
+		for (const item of listed) groupIds.add(item.chatId);
+		const result = [];
+		for (const chatId of groupIds) {
+			const name = pickBestRoomTitle({
+				overrideName: overrideById.get(chatId)?.name,
+				platformName: platformNames.get(chatId),
+				metaTitle: metaById.get(chatId)?.title
+			});
+			if (name && !isOpaqueIdentifier(name) && !isSyntheticChatTitle(name)) result.push({
+				chatId,
+				name
+			});
+		}
+		result.sort((a, b) => a.name.localeCompare(b.name, "zh-CN") || a.chatId.localeCompare(b.chatId));
+		return result;
 	},
 	async getObserverRules(query, legacyChatId) {
 		ensureBooted();
@@ -11191,12 +13433,16 @@ const chat = defineService({
 			"instructions",
 			"focusTopics",
 			"ignoreTopics",
+			"triggerKeywords",
 			"addFocusTopics",
 			"removeFocusTopics",
 			"replaceFocusTopics",
 			"addIgnoreTopics",
 			"removeIgnoreTopics",
 			"replaceIgnoreTopics",
+			"addTriggerKeywords",
+			"removeTriggerKeywords",
+			"replaceTriggerKeywords",
 			"actor",
 			"reason"
 		]);
@@ -11206,7 +13452,7 @@ const chat = defineService({
 		if (input.chatId !== void 0 && typeof input.chatId !== "string") throw new TypeError("invalid_observer_criteria");
 		if (input.scope !== void 0 && input.scope !== "channel" && input.scope !== "group") throw new TypeError("invalid_observer_criteria");
 		if (input.instructions !== void 0 && typeof input.instructions !== "string") throw new TypeError("invalid_observer_criteria");
-		if (input.actor !== void 0 && input.actor !== "human" && input.actor !== "orchestrator") throw new TypeError("invalid_observer_criteria");
+		if (input.actor !== void 0 && input.actor !== "human" && input.actor !== "orchestrator" && input.actor !== "reception") throw new TypeError("invalid_observer_criteria");
 		if (input.reason !== void 0 && typeof input.reason !== "string") throw new TypeError("invalid_observer_criteria");
 		const replaceFocusTopics = validateOptionalStringArray(input.replaceFocusTopics ?? input.focusTopics);
 		const addFocusTopics = validateOptionalStringArray(input.addFocusTopics);
@@ -11214,7 +13460,10 @@ const chat = defineService({
 		const replaceIgnoreTopics = validateOptionalStringArray(input.replaceIgnoreTopics ?? input.ignoreTopics);
 		const addIgnoreTopics = validateOptionalStringArray(input.addIgnoreTopics);
 		const removeIgnoreTopics = validateOptionalStringArray(input.removeIgnoreTopics);
-		if (!(input.instructions !== void 0 || replaceFocusTopics !== void 0 || addFocusTopics !== void 0 || removeFocusTopics !== void 0 || replaceIgnoreTopics !== void 0 || addIgnoreTopics !== void 0 || removeIgnoreTopics !== void 0)) throw new TypeError("invalid_observer_criteria");
+		const replaceTriggerKeywords = validateOptionalStringArray(input.replaceTriggerKeywords ?? input.triggerKeywords);
+		const addTriggerKeywords = validateOptionalStringArray(input.addTriggerKeywords);
+		const removeTriggerKeywords = validateOptionalStringArray(input.removeTriggerKeywords);
+		if (!(input.instructions !== void 0 || replaceFocusTopics !== void 0 || addFocusTopics !== void 0 || removeFocusTopics !== void 0 || replaceIgnoreTopics !== void 0 || addIgnoreTopics !== void 0 || removeIgnoreTopics !== void 0 || replaceTriggerKeywords !== void 0 || addTriggerKeywords !== void 0 || removeTriggerKeywords !== void 0)) throw new TypeError("invalid_observer_criteria");
 		const resolved = await resolveChatTarget({
 			threadId: input.threadId,
 			channelId: input.channelId,
@@ -11239,7 +13488,8 @@ const chat = defineService({
 				beforeSnapshot = {
 					...priorCriteria.instructions !== void 0 ? { instructions: priorCriteria.instructions } : {},
 					...priorCriteria.focusTopics !== void 0 ? { focusTopics: [...priorCriteria.focusTopics] } : {},
-					...priorCriteria.ignoreTopics !== void 0 ? { ignoreTopics: [...priorCriteria.ignoreTopics] } : {}
+					...priorCriteria.ignoreTopics !== void 0 ? { ignoreTopics: [...priorCriteria.ignoreTopics] } : {},
+					...priorCriteria.triggerKeywords !== void 0 ? { triggerKeywords: [...priorCriteria.triggerKeywords] } : {}
 				};
 				const focusResult = replaceFocusTopics !== void 0 || addFocusTopics !== void 0 || removeFocusTopics !== void 0 ? applyTopicPatch({
 					existing: priorCriteria.focusTopics ?? [],
@@ -11257,13 +13507,23 @@ const chat = defineService({
 					inherited: current.observer.criteria.ignoreTopics,
 					label: "忽略主题"
 				}) : null;
+				const keywordResult = replaceTriggerKeywords !== void 0 || addTriggerKeywords !== void 0 || removeTriggerKeywords !== void 0 ? applyTopicPatch({
+					existing: priorCriteria.triggerKeywords ?? [],
+					add: addTriggerKeywords,
+					remove: removeTriggerKeywords,
+					replace: replaceTriggerKeywords,
+					inherited: current.observer.criteria.triggerKeywords ?? [],
+					label: "立即触发关键词"
+				}) : null;
 				if (focusResult) notes.push(...focusResult.notes);
 				if (ignoreResult) notes.push(...ignoreResult.notes);
+				if (keywordResult) notes.push(...keywordResult.notes);
 				const mergedGroupCriteria = {
 					...priorCriteria,
 					...input.instructions !== void 0 ? { instructions: input.instructions } : {},
 					...focusResult ? { focusTopics: focusResult.next } : {},
-					...ignoreResult ? { ignoreTopics: ignoreResult.next } : {}
+					...ignoreResult ? { ignoreTopics: ignoreResult.next } : {},
+					...keywordResult ? { triggerKeywords: keywordResult.next } : {}
 				};
 				if (idx >= 0) nextGroups[idx] = {
 					...nextGroups[idx],
@@ -11284,7 +13544,8 @@ const chat = defineService({
 				beforeSnapshot = {
 					instructions: current.observer.criteria.instructions,
 					focusTopics: [...current.observer.criteria.focusTopics],
-					ignoreTopics: [...current.observer.criteria.ignoreTopics]
+					ignoreTopics: [...current.observer.criteria.ignoreTopics],
+					...current.observer.criteria.triggerKeywords?.length ? { triggerKeywords: [...current.observer.criteria.triggerKeywords] } : {}
 				};
 				const focusResult = replaceFocusTopics !== void 0 || addFocusTopics !== void 0 || removeFocusTopics !== void 0 ? applyTopicPatch({
 					existing: current.observer.criteria.focusTopics,
@@ -11300,6 +13561,13 @@ const chat = defineService({
 					replace: replaceIgnoreTopics,
 					label: "忽略主题"
 				}) : null;
+				const keywordResult = replaceTriggerKeywords !== void 0 || addTriggerKeywords !== void 0 || removeTriggerKeywords !== void 0 ? applyTopicPatch({
+					existing: current.observer.criteria.triggerKeywords ?? [],
+					add: addTriggerKeywords,
+					remove: removeTriggerKeywords,
+					replace: replaceTriggerKeywords,
+					label: "立即触发关键词"
+				}) : null;
 				updatedRaw = normalizeChatConfig({
 					...current,
 					observer: {
@@ -11307,7 +13575,8 @@ const chat = defineService({
 						criteria: {
 							instructions: input.instructions !== void 0 ? input.instructions : current.observer.criteria.instructions,
 							focusTopics: focusResult ? focusResult.next : current.observer.criteria.focusTopics,
-							ignoreTopics: ignoreResult ? ignoreResult.next : current.observer.criteria.ignoreTopics
+							ignoreTopics: ignoreResult ? ignoreResult.next : current.observer.criteria.ignoreTopics,
+							triggerKeywords: keywordResult ? keywordResult.next : current.observer.criteria.triggerKeywords ?? []
 						}
 					},
 					updatedAt: now()
@@ -11315,7 +13584,8 @@ const chat = defineService({
 				afterSnapshot = {
 					instructions: updatedRaw.observer.criteria.instructions,
 					focusTopics: [...updatedRaw.observer.criteria.focusTopics],
-					ignoreTopics: [...updatedRaw.observer.criteria.ignoreTopics]
+					ignoreTopics: [...updatedRaw.observer.criteria.ignoreTopics],
+					...updatedRaw.observer.criteria.triggerKeywords?.length ? { triggerKeywords: [...updatedRaw.observer.criteria.triggerKeywords] } : {}
 				};
 			}
 			await storage.setItem(key, updatedRaw);
@@ -11327,7 +13597,7 @@ const chat = defineService({
 			...targetChatId ? { chatId: targetChatId } : {},
 			scope: targetChatId ? "group" : "channel",
 			actor: input.actor ?? "human",
-			reason: (input.reason?.trim() || (input.actor === "orchestrator" ? "主编排自主调优旁听规则" : "人工更新旁听规则")).slice(0, 300),
+			reason: (input.reason?.trim() || (input.actor === "orchestrator" || input.actor === "reception" ? "代理自主调优旁听规则" : "人工更新旁听规则")).slice(0, 300),
 			at: now(),
 			before: beforeSnapshot,
 			after: afterSnapshot
@@ -11393,11 +13663,16 @@ const chat = defineService({
 		const existingRoom = rooms.find((item) => item.chatId === targetChatId);
 		const scope = existingRoom?.scope ?? roomMeta?.scope ?? (groupOverride ? "group" : "group");
 		const listened = scope === "group" ? isGroupListened(config, targetChatId) : true;
+		const fallbackPlatformNames = !existingRoom && scope === "group" ? (await resolvePlatformGroupNames(channelId, [targetChatId], { includeListed: false })).names : /* @__PURE__ */ new Map();
 		const room = existingRoom ?? {
 			channelId,
 			chatId: targetChatId,
 			scope,
-			title: sanitizeChatTitle(groupOverride?.name || roomMeta?.title || "") || targetChatId,
+			title: pickBestRoomTitle({
+				overrideName: groupOverride?.name,
+				platformName: fallbackPlatformNames.get(targetChatId),
+				metaTitle: roomMeta?.title
+			}) || targetChatId,
 			configured: Boolean(groupOverride),
 			listened,
 			passiveGroupEnabled: scope === "group" ? policy.passiveGroupEnabled : false,
@@ -11432,6 +13707,11 @@ const chat = defineService({
 				for (let i = start; i <= end; i++) if (!notifiedByIndex.has(i)) notifiedByIndex.set(i, run);
 			}
 		}
+		const opaqueMsgSenders = archived.filter((msg) => !msg.isBot && (!msg.senderName || msg.senderName === msg.senderId || isOpaqueIdentifier(msg.senderName))).map((msg) => ({
+			userId: msg.senderId,
+			chatId: targetChatId
+		}));
+		const resolvedMsgUserNames = opaqueMsgSenders.length > 0 ? await resolvePlatformUserNames(channelId, opaqueMsgSenders) : /* @__PURE__ */ new Map();
 		let dismissedCount = 0;
 		const allMessages = archived.map((msg, index) => {
 			const dismissed = dismissedByIndex.get(index);
@@ -11448,10 +13728,12 @@ const chat = defineService({
 			if (status === "dismissed") dismissedCount += 1;
 			const resolvedTriggerId = msg.triggerId ?? notifyRun?.triggerId;
 			const resolvedThreadId = msg.threadId ?? notifyRun?.threadId ?? (resolvedTriggerId ? resolvedTriggerId.split(":msg:")[0]?.split(":batch:")[0] : void 0);
+			const rawSenderName = msg.senderName || msg.senderId;
+			const resolvedSenderName = !msg.isBot && (!msg.senderName || msg.senderName === msg.senderId || isOpaqueIdentifier(msg.senderName)) ? resolvedMsgUserNames.get(msg.senderId) ?? rawSenderName : rawSenderName;
 			return {
 				messageId: msg.messageId,
 				senderId: msg.senderId,
-				senderName: msg.senderName || msg.senderId,
+				senderName: resolvedSenderName,
 				isBot: Boolean(msg.isBot),
 				text: msg.text,
 				createdAt: msg.createdAt,
@@ -11487,10 +13769,13 @@ const chat = defineService({
 		});
 		const ownFocusTopics = [...groupOverride?.observerCriteria?.focusTopics ?? []];
 		const ownIgnoreTopics = [...groupOverride?.observerCriteria?.ignoreTopics ?? []];
+		const ownTriggerKeywords = [...groupOverride?.observerCriteria?.triggerKeywords ?? []];
 		const ownFocusKeys = new Set(ownFocusTopics.map((item) => item.toLowerCase()));
 		const ownIgnoreKeys = new Set(ownIgnoreTopics.map((item) => item.toLowerCase()));
+		const ownKeywordKeys = new Set(ownTriggerKeywords.map((item) => item.toLowerCase()));
 		const inheritedFocusTopics = config.observer.criteria.focusTopics.filter((item) => !ownFocusKeys.has(item.toLowerCase()) && !ownIgnoreKeys.has(item.toLowerCase()));
 		const inheritedIgnoreTopics = config.observer.criteria.ignoreTopics.filter((item) => !ownIgnoreKeys.has(item.toLowerCase()) && !ownFocusKeys.has(item.toLowerCase()));
+		const inheritedTriggerKeywords = (config.observer.criteria.triggerKeywords ?? []).filter((item) => !ownKeywordKeys.has(item.toLowerCase()));
 		return {
 			room,
 			channel: overview,
@@ -11514,18 +13799,22 @@ const chat = defineService({
 				channelCriteria: {
 					instructions: config.observer.criteria.instructions,
 					focusTopics: [...config.observer.criteria.focusTopics],
-					ignoreTopics: [...config.observer.criteria.ignoreTopics]
+					ignoreTopics: [...config.observer.criteria.ignoreTopics],
+					...config.observer.criteria.triggerKeywords?.length ? { triggerKeywords: [...config.observer.criteria.triggerKeywords] } : {}
 				},
 				groupCriteria: groupOverride?.observerCriteria ? {
 					...groupOverride.observerCriteria.instructions !== void 0 ? { instructions: groupOverride.observerCriteria.instructions } : {},
 					...groupOverride.observerCriteria.focusTopics !== void 0 ? { focusTopics: [...groupOverride.observerCriteria.focusTopics] } : {},
-					...groupOverride.observerCriteria.ignoreTopics !== void 0 ? { ignoreTopics: [...groupOverride.observerCriteria.ignoreTopics] } : {}
+					...groupOverride.observerCriteria.ignoreTopics !== void 0 ? { ignoreTopics: [...groupOverride.observerCriteria.ignoreTopics] } : {},
+					...groupOverride.observerCriteria.triggerKeywords !== void 0 ? { triggerKeywords: [...groupOverride.observerCriteria.triggerKeywords] } : {}
 				} : {},
 				effectiveCriteria: policy.observer.criteria,
 				inheritedFocusTopics,
 				ownFocusTopics,
 				inheritedIgnoreTopics,
 				ownIgnoreTopics,
+				inheritedTriggerKeywords,
+				ownTriggerKeywords,
 				changes
 			},
 			totalMessages: allMessages.length,
@@ -11572,7 +13861,7 @@ const chat = defineService({
 		ensureBooted();
 		if (!isChatChannelId(id)) throw new TypeError("channel_unsupported");
 		if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new TypeError("invalid_channel_config");
-		const native = id === "ds-bot";
+		const native = chatPlatformOf(id) === "ds-bot";
 		const allowedKeys = new Set(native ? [
 			"enabled",
 			"createMeshBot",
@@ -11604,8 +13893,10 @@ const chat = defineService({
 		if (patch.appId !== void 0 && typeof patch.appId !== "string") throw new TypeError("invalid_channel_config");
 		if (patch.appSecret !== void 0 && typeof patch.appSecret !== "string") throw new TypeError("invalid_channel_config");
 		if (native && patch.enabled === false && patch.chatConfig === void 0) return chat.removeCredentials(id);
-		const instance = instances.get(id);
+		const instance = ensureInstance(id);
 		const existingRow = await db.channel.findById(id);
+		const platformKind = chatPlatformOf(id) ?? id;
+		const ownerMainAgentId = existingRow?.mainAgentId ?? "default";
 		const storedCreds = await resolveStoredCredentials(id);
 		const nextHost = native ? null : normalizeOptionalHost(id, patch.host, existingRow?.host ?? null);
 		const hostChanged = (existingRow?.host ?? null) !== nextHost;
@@ -11661,7 +13952,10 @@ const chat = defineService({
 				commitEmail: "",
 				providerId,
 				...native ? { meshBot: true } : {}
-			}, botAccount, hostChanged);
+			}, botAccount, hostChanged, {
+				kind: platformKind,
+				mainAgentId: ownerMainAgentId
+			});
 			if (native && !enabled) await instance.stop();
 			if (chatConfigPatch !== void 0) {
 				const recordedChanges = [];
@@ -11726,8 +14020,8 @@ const chat = defineService({
 	async removeCredentials(id) {
 		ensureBooted();
 		if (!isChatChannelId(id)) throw new TypeError("channel_unsupported");
-		const instance = instances.get(id);
-		if (id === "ds-bot") {
+		const instance = ensureInstance(id);
+		if (chatPlatformOf(id) === "ds-bot") {
 			await db.channel.removeCredentials(id);
 			await instance.stop();
 			await accountLocks.get(id);
@@ -11748,12 +14042,13 @@ const chat = defineService({
 			}).catch(() => void 0);
 			throw new Error("channel_credentials_delete_failed");
 		}
-		if (id === "wechat") await wechatDriver.stateStore.clearSessionData().catch(() => void 0);
+		if (chatPlatformOf(id) === "wechat") await wechatDriver.stateStore.clearSessionData().catch(() => void 0);
 		return (await channel.list(id))[0];
 	},
 	async startAuth(id) {
 		ensureBooted();
-		if (id !== "qq" && id !== "wechat") throw new TypeError("channel_unsupported");
+		const platform = chatPlatformOf(id);
+		if (platform !== "qq" && platform !== "wechat") throw new TypeError("channel_unsupported");
 		const existing = activeAuthByChannel.get(id);
 		if (existing) cancelAuthSession(existing);
 		pruneAuthSessions();
@@ -11763,7 +14058,7 @@ const chat = defineService({
 				id: randomUUID(),
 				channelId: id,
 				status: "pending",
-				output: id === "wechat" ? "正在生成微信扫码登录二维码…" : "Generating QQ Bot QR code..."
+				output: platform === "wechat" ? "正在生成微信扫码登录二维码…" : "Generating QQ Bot QR code..."
 			},
 			controller: new AbortController()
 		};
@@ -11780,7 +14075,7 @@ const chat = defineService({
 			disposeEffect();
 			settleFirstEvent?.();
 		};
-		if (id === "wechat") session.stopQr = startWechatQrBind({
+		if (platform === "wechat") session.stopQr = startWechatQrBind({
 			onQr: ({ qrUrl, qrCodeDataUrl }) => {
 				if (session.controller.signal.aborted || session.view.status !== "pending") return;
 				session.view = {
@@ -11953,6 +14248,60 @@ const chat = defineService({
 		const session = authById.get(authId);
 		return session?.view.channelId === id ? snapshotAuth(session) : null;
 	},
+	async updateGroupPreset(channelId, chatId, targetPreset, options) {
+		if (!isChatChannelId(channelId)) throw new TypeError("channel_unsupported");
+		const trimmedChatId = chatId.trim();
+		if (!trimmedChatId) throw new TypeError("invalid_group_target");
+		if (![
+			"inherit",
+			"quiet",
+			"smart",
+			"active",
+			"custom"
+		].includes(targetPreset)) throw new TypeError("invalid_scenario_preset");
+		const key = await configStorageKey(channelId);
+		return serializeConfigWrite(channelId, async () => {
+			const current = await loadStoredConfig(channelId, key);
+			const existing = current.groups.find((item) => item.chatId === trimmedChatId);
+			const nextGroup = existing ? { ...existing } : {
+				chatId: trimmedChatId,
+				...options?.chatName?.trim() ? { name: options.chatName.trim() } : {}
+			};
+			if (targetPreset === "inherit") {
+				delete nextGroup.scenarioPreset;
+				delete nextGroup.passiveGroupEnabled;
+				delete nextGroup.passiveIntervalSeconds;
+				delete nextGroup.passiveMessageCount;
+			} else {
+				nextGroup.scenarioPreset = targetPreset;
+				if (targetPreset !== "custom") {
+					delete nextGroup.passiveGroupEnabled;
+					delete nextGroup.passiveIntervalSeconds;
+					delete nextGroup.passiveMessageCount;
+				}
+			}
+			const nextGroups = existing ? current.groups.map((item) => item.chatId === trimmedChatId ? nextGroup : item) : [...current.groups, nextGroup];
+			const updated = normalizeChatConfig({
+				...current,
+				groups: nextGroups,
+				updatedAt: now()
+			});
+			await storage.setItem(key, updated);
+			const label = CHAT_SCENARIO_PRESET_LABELS[targetPreset];
+			await recordObserverCriteriaChange(channelId, {
+				id: randomUUID(),
+				channelId,
+				chatId: trimmedChatId,
+				scope: "group",
+				actor: options?.actor ?? "reception",
+				reason: (options?.reason?.trim() || `群聊场景预设已切换为「${label}」`).slice(0, 300),
+				at: now(),
+				before: {},
+				after: {}
+			}).catch(() => void 0);
+			return updated;
+		});
+	},
 	async cancelAuth(id) {
 		if (!isChatChannelId(id)) throw new TypeError("channel_unsupported");
 		const session = activeAuthByChannel.get(id);
@@ -12006,12 +14355,26 @@ const presets$1 = [
 ];
 let writing$1 = Promise.resolve();
 const channel = defineService({
-	async list(only) {
+	async list(only, mainAgentId) {
 		const [rows, accounts] = await Promise.all([db.channel.listAll(), db.channelAccount.listAll()]);
-		const selected = only ? presets$1.filter((item) => item.id === only) : presets$1;
-		return Promise.all(selected.map(async (preset) => {
-			const row = rows.find((item) => item.id === preset.id);
-			const members = accounts.filter((account) => account.channelId === preset.id).map(({ id, channelId, role, name, avatar, status, createdAt }) => ({
+		const presetIds = new Set(presets$1.map((item) => item.id));
+		const customChatRows = rows.filter((row) => !presetIds.has(row.id) && isChatChannelId(row.id));
+		const allTargets = [...presets$1.map((item) => ({
+			id: item.id,
+			kind: item.id,
+			name: item.name
+		})), ...customChatRows.map((row) => {
+			const kind = row.kind && isChatChannelId(row.kind) ? row.kind : chatPlatformOf(row.id);
+			return {
+				id: row.id,
+				kind,
+				name: row.name
+			};
+		})];
+		const selected = only ? allTargets.filter((item) => item.id === only) : allTargets;
+		const views = await Promise.all(selected.map(async (target) => {
+			const row = rows.find((item) => item.id === target.id);
+			const members = accounts.filter((account) => account.channelId === target.id).map(({ id, channelId, role, name, avatar, status, createdAt }) => ({
 				id,
 				channelId,
 				role,
@@ -12020,22 +14383,24 @@ const channel = defineService({
 				status,
 				createdAt
 			}));
-			if (isChatChannelId(preset.id)) {
-				const native = preset.id === "ds-bot";
+			if (isChatChannelId(target.id)) {
+				const platform = chatPlatformOf(target.id);
+				const native = platform === "ds-bot";
 				const mesh = native ? await channel.meshBot() : void 0;
 				const [credSummary, chatConfig, stored, rejected] = await Promise.all([
-					mesh ?? chat.getCredentialsSummary(preset.id),
-					chat.loadConfig(preset.id).catch(() => normalizeChatConfig(null)),
-					native ? void 0 : db.sourceState.find(preset.id, "configuration"),
-					db.triggerDisposition.latestRejected(preset.id)
+					mesh ?? chat.getCredentialsSummary(target.id),
+					chat.loadConfig(target.id).catch(() => normalizeChatConfig(null)),
+					native ? void 0 : db.sourceState.find(target.id, "configuration"),
+					db.triggerDisposition.latestRejected(target.id)
 				]);
-				const driverStatus = chat.statusOf(preset.id);
-				const driver = getChatDriver(preset.id);
+				const knownRooms = !native && credSummary.hasCredential ? await chat.listKnownGroups(target.id).catch(() => []) : [];
+				const driverStatus = chat.statusOf(target.id);
+				const driver = getChatDriver(target.id);
 				const enabled = Boolean(row?.enabled) && (!mesh || mesh.hasCredential);
 				const configured = mesh?.configured ?? (credSummary.hasCredential || members.length > 0 || Boolean(stored));
 				const metadata = readMetadata(stored?.value);
 				const isOnline = driverStatus.status === "connected" || !native && members.some((account) => account.role === "bot" && account.status === "online");
-				const lastDrop = await dropOf(preset.id, rejected);
+				const lastDrop = await dropOf(target.id, rejected);
 				const chatAccounts = mesh ? members.filter((member) => mesh.hasCredential && member.role === "bot").map((member) => ({
 					...member,
 					name: mesh.botName ?? member.name
@@ -12044,10 +14409,11 @@ const channel = defineService({
 				const workspaceDirectories = meshRoomList?.length ? getServerContext(server).workspaceRegistry.list().map((item) => item.path) : [];
 				const meshRooms = meshRoomList ? (await Promise.all(meshRoomList.map(async (room) => meshRoomProject(room.chatId, resolveGroupPolicy(chatConfig, room.chatId).defaultProjectId, workspaceDirectories)))).flatMap((room) => room ? [room] : []) : void 0;
 				return {
-					id: preset.id,
-					kind: preset.id,
+					id: target.id,
+					kind: platform,
 					category: "chat",
-					name: row?.name ?? preset.name,
+					mainAgentId: row?.mainAgentId ?? "default",
+					name: row?.name ?? target.name,
 					host: row?.host ?? null,
 					enabled,
 					createdAt: row?.createdAt ?? "",
@@ -12065,12 +14431,13 @@ const channel = defineService({
 					appId: credSummary.appId,
 					...mesh ? { dsBotAvailable: mesh.dsBotAvailable } : {},
 					...meshRooms ? { meshRooms } : {},
+					...knownRooms.length > 0 ? { knownRooms } : {},
 					chatConfig,
 					connectionStatus: mesh && !enabled ? "disconnected" : driverStatus.status,
 					connectionError: mesh && !enabled ? null : driverStatus.lastError ?? null
 				};
 			}
-			const forgeId = preset.id;
+			const forgeId = target.kind;
 			const [hasCredential, stored, rejected] = await Promise.all([
 				credentials().resolve(ref(forgeId)).then(async (current) => Boolean(current?.value?.trim() || (await credentials().resolve(legacyRef(forgeId)))?.value?.trim())),
 				db.sourceState.find(forgeId, "configuration"),
@@ -12080,13 +14447,14 @@ const channel = defineService({
 			const configured = hasCredential || members.length > 0 || Boolean(stored);
 			const metadata = readMetadata(stored?.value);
 			const bot = members.find((account) => account.role === "bot");
-			const suggestion = bot ? noreplyEmail(preset.id, bot.name, metadata.providerId, row?.host ?? (preset.id === "gitlab" ? "https://gitlab.com" : "https://github.com")) : "";
+			const suggestion = bot ? noreplyEmail(forgeId, bot.name, metadata.providerId, row?.host ?? (forgeId === "gitlab" ? "https://gitlab.com" : "https://github.com")) : "";
 			return {
-				id: preset.id,
-				kind: preset.id,
+				id: target.id,
+				kind: forgeId,
 				category: "forge",
-				name: row?.name ?? preset.name,
-				host: row?.host ?? (preset.id === "gitlab" ? "https://gitlab.com" : null),
+				mainAgentId: null,
+				name: row?.name ?? target.name,
+				host: row?.host ?? (forgeId === "gitlab" ? "https://gitlab.com" : null),
 				enabled,
 				createdAt: row?.createdAt ?? "",
 				accounts: members,
@@ -12101,6 +14469,8 @@ const channel = defineService({
 				lastDrop: await dropOf(forgeId, rejected)
 			};
 		}));
+		if (!mainAgentId) return views;
+		return views.filter((item) => item.category === "forge" || item.mainAgentId === mainAgentId);
 	},
 	async meshBot() {
 		const metadata = readMetadata((await db.sourceState.find("ds-bot", "configuration"))?.value);
@@ -12800,6 +15170,7 @@ async function deliverWithin(m, triggerId, entries, evaluationReason, at) {
 			type: entry.target.type,
 			origin: entry.origin,
 			kind: entry.kind,
+			mainAgentId: entry.target.mainAgentId ?? null,
 			message: entry.message,
 			title: entry.title ?? null,
 			projectId: entry.target.projectId,
@@ -13343,11 +15714,18 @@ const courier = defineService({
 	* 无论投给谁，都把话题已匹配的项目一起带上 —— 主编排据此知道该翻哪个项目的上下文，不必拿仓库名猜。
 	*/
 	route(thread, ticket) {
-		if (ticket) return ticketTarget(ticket);
+		if (ticket) {
+			const owner = ticket.mainAgentId ?? thread.mainAgentId;
+			return {
+				...ticketTarget(ticket),
+				...owner ? { mainAgentId: owner } : {}
+			};
+		}
 		const claimed = thread.triage === "claimed" ? thread.projectId : null;
 		return {
 			key: claimed ?? orchestratorDeliveryKey,
 			type: claimed ? "manager" : "orchestrator",
+			...thread.mainAgentId ? { mainAgentId: thread.mainAgentId } : {},
 			projectId: thread.projectId,
 			ticketId: null
 		};
@@ -13394,6 +15772,7 @@ const courier = defineService({
 			fallback: input.fresh && input.human && !ignored ? {
 				key: orchestratorDeliveryKey,
 				type: "orchestrator",
+				...input.thread.mainAgentId ? { mainAgentId: input.thread.mainAgentId } : {},
 				projectId: input.thread.projectId,
 				ticketId: null
 			} : null
@@ -13450,10 +15829,29 @@ const courier = defineService({
 		}
 		const passedReason = admission.self ? "自己新建的 Issue，回到主编排处理" : admission.subscribed ? admission.human && admission.admin ? admission.mentioned ? "已订阅话题上的管理员 @ 提及跟进" : "已订阅话题上的管理员跟进" : admission.mentioned ? "已订阅话题上的 @ 提及跟进" : "已订阅话题上的消息跟进" : mentioned && admin ? "管理员 @ 提及，进入评估" : "管理员新建话题，按自动分诊规则进入评估";
 		await triggerRouting.recordAdmitted(id, passedReason, now());
+		let resolvedMainAgentId = thread.mainAgentId ?? null;
+		if (!resolvedMainAgentId && (port.channel === "github" || port.channel === "gitlab")) {
+			const boundProject = thread.projectId ? await db.project.findById(thread.projectId) : void 0;
+			resolvedMainAgentId = (await mainAgent.classifyGitTrigger({
+				projectId: thread.projectId,
+				projectName: boundProject?.name ?? null,
+				repository: repositoryOf(thread.url ?? boundProject?.remoteUrl ?? null),
+				threadTitle: thread.title,
+				body
+			})).mainAgentId;
+			await db.thread.bindMainAgent(thread.id, resolvedMainAgentId);
+			thread = {
+				...thread,
+				mainAgentId: resolvedMainAgentId
+			};
+		}
 		const deliveries = /* @__PURE__ */ new Map();
 		const offer = (target, reason, extra) => {
 			if (!deliveries.has(target.key)) deliveries.set(target.key, {
-				target,
+				target: {
+					...target,
+					...target.mainAgentId ?? resolvedMainAgentId ? { mainAgentId: target.mainAgentId ?? resolvedMainAgentId } : {}
+				},
 				origin: "channel",
 				kind: extra?.kind ?? "trigger",
 				message: body,
@@ -13546,6 +15944,7 @@ const courier = defineService({
 			const target = strength === "self" ? {
 				key: orchestratorDeliveryKey,
 				type: "orchestrator",
+				mainAgentId: resolvedMainAgentId,
 				projectId: thread.projectId,
 				ticketId: null
 			} : courier.route(thread, null);
@@ -13758,9 +16157,11 @@ const courier = defineService({
 		await db.inbox.markStalled(row.id, reason);
 		if (row.type !== "user") return;
 		const target = await deliveryTargetSuffix(row);
+		const stallTarget = row.origin === "reception" && !row.projectId ? "reception" : row.projectId ? "manager" : "orchestrator";
 		await db.inbox.enqueue({
 			id: `supermesh:reply-failed:${row.id}`,
-			type: row.projectId ? "manager" : "orchestrator",
+			type: stallTarget,
+			mainAgentId: row.mainAgentId,
 			projectId: row.projectId,
 			supervisorId: row.supervisorId,
 			origin: "system",
@@ -13967,6 +16368,9 @@ async function resolveChatTriggerAuthority(trigger, thread) {
 	const senderId = meta?.senderId || trigger.actorName || "";
 	if (isPrivateChatChannel(trigger.channelId)) return {
 		role: "admin",
+		permission: "admin",
+		canReadRepo: true,
+		canPropose: true,
 		canDispatch: true,
 		scope: "direct",
 		chatId,
@@ -13974,15 +16378,27 @@ async function resolveChatTriggerAuthority(trigger, thread) {
 	};
 	if (!config || trigger.channelId === "ds-bot" && !trigger.human) return {
 		role: "member",
+		permission: "chat_only",
+		canReadRepo: false,
+		canPropose: false,
 		canDispatch: false,
 		scope,
 		chatId,
 		senderId
 	};
-	const decision = checkUserAccess(config, senderId, await chatAdministratorsFor(trigger.channelId, meta?.senderId), trigger.channelId);
+	const decision = evaluateChatAccess(config, {
+		channelId: trigger.channelId,
+		userId: senderId,
+		scope,
+		chatId,
+		administrators: await chatAdministratorsFor(trigger.channelId, meta?.senderId)
+	});
 	return {
-		role: decision.isAdmin ? "admin" : "member",
-		canDispatch: decision.isAdmin,
+		role: decision.role,
+		permission: decision.permission,
+		canReadRepo: decision.canReadRepo,
+		canPropose: decision.canPropose,
+		canDispatch: decision.canDispatch,
 		scope,
 		chatId,
 		senderId,
@@ -14220,10 +16636,11 @@ async function recordChatRoomMeta(channelId, meta) {
 		const preview = meta.lastMessagePreview ? sanitizeChatText(meta.lastMessagePreview).replace(/\s+/g, " ").trim().slice(0, MAX_PREVIEW_LENGTH) : void 0;
 		const incomingTitle = meta.title ? sanitizeChatTitle(meta.title) : "";
 		const existingTitle = existing?.title ? sanitizeChatTitle(existing.title) : "";
+		const mergedTitle = incomingTitle && (!isSyntheticChatTitle(incomingTitle) || isSyntheticChatTitle(existingTitle)) ? incomingTitle : existingTitle || incomingTitle;
 		const merged = {
 			chatId,
 			scope: meta.scope ?? existing?.scope ?? "group",
-			...incomingTitle || existingTitle ? { title: incomingTitle || existingTitle } : {},
+			...mergedTitle ? { title: mergedTitle } : {},
 			...keepIncomingMessage ? {
 				lastMessageAt: incomingAt,
 				...preview ? { lastMessagePreview: preview } : existing?.lastMessagePreview ? { lastMessagePreview: existing.lastMessagePreview } : {},
@@ -14341,7 +16758,7 @@ function parseCriteriaChangeArray(raw) {
 				channelId: obj.channelId,
 				...typeof obj.chatId === "string" && obj.chatId ? { chatId: obj.chatId } : {},
 				scope: obj.scope === "group" ? "group" : "channel",
-				actor: obj.actor === "orchestrator" || obj.actor === "main" ? "orchestrator" : "human",
+				actor: obj.actor === "reception" ? "reception" : obj.actor === "orchestrator" || obj.actor === "main" ? "orchestrator" : "human",
 				reason: typeof obj.reason === "string" ? obj.reason : "",
 				at: obj.at,
 				before: parsePartialCriteria(obj.before),
@@ -14770,6 +17187,7 @@ function makeTarget(channelId, type, id, name, unavailable = false) {
 function identityKey(identity) {
 	return [
 		identity.role,
+		identity.mainAgentId ?? "",
 		identity.projectId ?? "",
 		identity.ticketId ?? "",
 		identity.supervisorId ?? ""
@@ -15076,7 +17494,7 @@ function bumpRevision() {
 	return revision;
 }
 async function visibilityScope(identity) {
-	if (identity.role === "orchestrator") return {};
+	if (identity.role === "orchestrator" || identity.role === "reception") return {};
 	if (identity.role === "manager") return identity.projectId ? { projects: /* @__PURE__ */ new Set([identity.projectId]) } : { projects: /* @__PURE__ */ new Set() };
 	if (identity.role === "worker") return identity.ticketId ? { threads: new Set((await db.ticketThread.listByTicket(identity.ticketId)).map((link) => link.threadId)) } : { threads: /* @__PURE__ */ new Set() };
 	if (identity.role === "supervisor" && identity.supervisorId) {
@@ -15090,7 +17508,7 @@ async function visibilityScope(identity) {
 	};
 }
 function visibleGroup(group, identity, scope) {
-	if (identity.role === "orchestrator") return true;
+	if (identity.role === "orchestrator" || identity.role === "reception") return true;
 	if (scope.threads) return [...group.threadIds].some((threadId) => scope.threads.has(threadId));
 	if (scope.projects) return [...group.projectIds].some((projectId) => scope.projects.has(projectId));
 	return false;
@@ -15157,7 +17575,7 @@ async function visibleEnvironment(full, identity, currentRevision) {
 			}
 			const bots = [];
 			for (const bot of channel.dsBot.bots.values()) {
-				if (!(identity.role === "orchestrator" || bot.self || [...bot.memberGroupKeys].some((key) => visibleKeys.has(key)))) continue;
+				if (!(identity.role === "orchestrator" || identity.role === "reception" || bot.self || [...bot.memberGroupKeys].some((key) => visibleKeys.has(key)))) continue;
 				const copy = {
 					target: bot.target,
 					channelId: bot.channelId,
@@ -15174,7 +17592,7 @@ async function visibleEnvironment(full, identity, currentRevision) {
 				targets.push(copy);
 			}
 			const adminNames = [...new Set(groups.flatMap((group) => group.adminName ? [group.adminName] : []))];
-			const admin = identity.role === "orchestrator" ? channel.dsBot.admin : adminNames.length ? adminNames.join("、") : null;
+			const admin = identity.role === "orchestrator" || identity.role === "reception" ? channel.dsBot.admin : adminNames.length ? adminNames.join("、") : null;
 			channels.push({
 				id: channel.id,
 				name: channel.name,
@@ -15581,7 +17999,14 @@ let triggerCursor = 0;
 let mailCursor = 0;
 const references = defineService({
 	scope(identity) {
-		if (identity.role === "orchestrator") return { type: "orchestrator" };
+		if (identity.role === "reception") return {
+			type: "reception",
+			mainAgentId: identity.mainAgentId ?? "default"
+		};
+		if (identity.role === "orchestrator") return {
+			type: "orchestrator",
+			mainAgentId: identity.mainAgentId ?? "default"
+		};
 		if (identity.role === "manager" && identity.projectId) return {
 			type: "manager",
 			projectId: identity.projectId
@@ -15600,7 +18025,8 @@ const references = defineService({
 		const scope = identity && references.scope(identity);
 		const owned = new Set(pending.filter((row) => scope && db.inbox.owns({
 			...row,
-			type: roles$2[row.type]
+			type: roles$2[row.type],
+			origin: roles$2[row.origin]
 		}, scope)).map((row) => row.id));
 		const refs = new ShortIds(history, (kind, id) => {
 			if (kind === "i") return !identity || owned.has(id);
@@ -15625,7 +18051,7 @@ const references = defineService({
 			}
 			triggerCursor = Math.max(triggerCursor, trigger.cursor);
 		}
-		const global = !identity || identity.role === "orchestrator";
+		const global = !identity || identity.role === "orchestrator" || identity.role === "reception";
 		for (const project of projects) {
 			const own = global || project.id === identity?.projectId;
 			refs.add("p", project.id, own || identity?.role === "supervisor");
@@ -15648,6 +18074,7 @@ const references = defineService({
 // src/service/inbox.ts
 const MAX_TRACKED_EXPLICIT_TRIGGERS = 256;
 const MAX_HIGHLIGHTED_PASSIVE_PROPOSALS = 3;
+const MAX_CHAT_CONTEXT_TEXT_LENGTH = 300;
 const remindedExplicitChatTriggers = /* @__PURE__ */ new Set();
 let stopped$3 = false;
 function chatNotices(items, refs, seen) {
@@ -15692,7 +18119,7 @@ const inbox = defineService({
 			return events.some((event) => (event.type === "user/message" ? [event.data] : event.type === "agent/inbox/spliced" ? event.data.inserted : []).some((message) => message.source.kind === "supermesh-mailbox" && message.source.revision === targetRevision));
 		};
 		if (hasNoticeRevision(revision)) {
-			if (mailbox.role !== "orchestrator" || queuedMessages.some((message) => message.source.kind === "supermesh-mailbox")) return;
+			if (mailbox.role !== "orchestrator" && mailbox.role !== "reception" || queuedMessages.some((message) => message.source.kind === "supermesh-mailbox")) return;
 			const candidates = pendingChat.filter((msg) => msg.trigger?.mentioned && !remindedExplicitChatTriggers.has(msg.triggerId));
 			if (candidates.length === 0) return;
 			const recentRows = await db.inbox.listRecent(200);
@@ -15730,6 +18157,58 @@ const inbox = defineService({
 		}
 		const headline = `你有${mailbox.pendingCount}个未处理邮件。用 read_mailbox 读取邮件和项目上下文，处理完成后显式完成邮件。`;
 		const textParts = [headline];
+		if (mailbox.role === "reception" && mailbox.messages.length > 0 && mailbox.messages.length <= 3) {
+			const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+			const unreadIds = mailbox.messages.filter((item) => !item.readAt).map((item) => item.id);
+			if (unreadIds.length > 0) await db.inbox.markRead(unreadIds, nowIso).catch(() => void 0);
+			const inlineParts = [`你有 ${mailbox.pendingCount} 条待处理聊天/协作消息（已内联全文与近期上下文，可直接 send_channel / delegate_to_orchestrator / inbox_kill，无需额外调 read_mailbox）：`];
+			for (const item of mailbox.messages) {
+				if (item.thread?.kind === "chat" && item.threadId) await markThread({ agent }, item.threadId).catch(() => void 0);
+				const meta = [
+					`inboxId=${item.id}`,
+					`kind=${item.kind}`,
+					`origin=${item.origin}`
+				];
+				if (item.triggerId) meta.push(`triggerId=${item.triggerId}`);
+				if (item.threadId) meta.push(`threadId=${item.threadId}`);
+				if (item.trigger?.senderRole) meta.push(`senderRole=${item.trigger.senderRole}`);
+				if (item.trigger?.permission) meta.push(`permission=${item.trigger.permission}`);
+				if (item.trigger?.canReadRepo !== void 0) meta.push(`canReadRepo=${item.trigger.canReadRepo}`);
+				if (item.trigger?.canPropose !== void 0) meta.push(`canPropose=${item.trigger.canPropose}`);
+				if (item.trigger?.canDispatch !== void 0) meta.push(`canDispatch=${item.trigger.canDispatch}`);
+				if (item.trigger?.actorName) meta.push(`actor=${item.trigger.actorName}`);
+				if (item.thread?.title) meta.push(`title=${item.thread.title}`);
+				inlineParts.push("", `--- [${meta.join(" | ")}] ---`);
+				if (item.trigger?.senderRole === "admin" || item.trigger?.canDispatch === true) {
+					if (item.trigger?.mentioned || item.trigger?.scope === "direct") inlineParts.push("[实时权限校验] 发送者当前为管理员（canDispatch=true，显式点名/私聊），具备查询、建单、派活与审批权限；请严格以本条实时校验为准，勿沿用历史对话中该成员曾为普通成员的旧记录。");
+					else inlineParts.push("[实时权限校验] 发送者当前为管理员，但本条来自群聊旁听（未 @ 机器人）；只读查询可直接响应，如需建单、改代码或执行写操作，请先发审批确认卡片由管理员确认后再开工。");
+				} else if (item.trigger?.senderRole === "member" || item.trigger?.canDispatch === false) {
+					if (item.trigger?.canPropose) inlineParts.push("[实时权限校验] 发送者当前为普通成员（权限档位：只读+提议待批，canReadRepo=true, canPropose=true, canDispatch=false）。聊天、工单进度与只读查代码/查 issue 可直接响应或委派后台只读排查；若对方要求改代码、建单、建 issue 或执行写操作，请先向发起人问清关键细节，再发审批确认卡片（ask_user approval）请管理员批复后执行，严禁跳过审批直接建单或派工。");
+					else if (item.trigger?.canReadRepo) inlineParts.push("[实时权限校验] 发送者当前为普通成员（权限档位：只读查询，canReadRepo=true, canPropose=false, canDispatch=false）。聊天、工单进度与只读查代码/查 issue 可直接响应或委派后台只读排查；若对方要求改代码、建单或执行写操作，请自然婉拒并请管理员亲自 @ 发起，不得发审批卡片。");
+					else inlineParts.push("[实时权限校验] 发送者当前为普通成员（权限档位：仅聊天，canReadRepo=false, canPropose=false, canDispatch=false）。仅可闲聊、普通问答与查工单摘要；不得查仓库/查代码、不得委派后台、不得建单或发审批卡片。");
+				}
+				if (item.chatContext?.persona) inlineParts.push(`[生效人设] ${item.chatContext.persona}`);
+				if (item.chatContext?.replyBudgetHint) inlineParts.push(`[渠道约束] ${item.chatContext.replyBudgetHint}`);
+				if (item.chatContext?.recentMessages.length) inlineParts.push("[近期聊天上下文]", ...item.chatContext.recentMessages.slice(-6).map((m) => `${m.isBot ? "[bot] " : ""}${m.senderName}: ${m.text}`));
+				inlineParts.push("[当前消息]", item.message);
+			}
+			const inlineText = inlineParts.join("\n");
+			const inlineMsg = createUserMessage({
+				content: [{
+					type: "text",
+					text: inlineText
+				}],
+				source: {
+					kind: "supermesh-mailbox",
+					form: "notice",
+					summary: boundContextSummary(`已内联 ${mailbox.pendingCount} 条待处理聊天消息`),
+					revision
+				}
+			});
+			if (stopped$3 || !await session.resolve(agent.session.id)) return;
+			agent.followup(inlineMsg);
+			return;
+		}
 		if (pendingChat.length) {
 			const refs = await references.load();
 			const seen = /* @__PURE__ */ new Set();
@@ -15766,27 +18245,37 @@ const inbox = defineService({
 		const pending = await db.inbox.listScoped(scope);
 		const rows = ids?.length ? pending.filter((row) => ids.includes(row.id)) : pending;
 		const triggers = /* @__PURE__ */ new Map();
+		const chatContexts = /* @__PURE__ */ new Map();
+		const chatConfigCache = /* @__PURE__ */ new Map();
+		const chatArchiveCache = /* @__PURE__ */ new Map();
 		const passiveTriggerIds = /* @__PURE__ */ new Set();
 		for (const triggerId of new Set(rows.map((message) => message.triggerId).filter(Boolean))) {
 			const trigger = await db.trigger.findById(triggerId);
 			if (trigger) {
-				const authority = await resolveChatTriggerAuthority(trigger);
+				const authority = isChatChannelId(trigger.channelId) ? await resolveChatTriggerAuthority(trigger) : null;
 				const meta = await db.sourceState.find(trigger.channelId, `trigger_meta:${trigger.id}`);
 				let round;
 				if (meta) try {
 					const parsed = JSON.parse(meta.value);
 					if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && "round" in parsed) round = parsed.round;
 				} catch {}
-				const [dispositions, route] = await Promise.all([db.triggerDisposition.listByTrigger(trigger.id), db.triggerRoute.find(trigger.id)]);
+				const [strength, dispositions, route] = await Promise.all([
+					triggerStrength(trigger),
+					db.triggerDisposition.listByTrigger(trigger.id),
+					db.triggerRoute.find(trigger.id)
+				]);
 				triggers.set(triggerId, {
 					kind: trigger.kind,
 					actorName: trigger.actorName,
 					human: Boolean(trigger.human),
 					mentioned: Boolean(trigger.mentioned),
-					strength: await triggerStrength(trigger),
+					strength,
 					...round ? { round } : {},
 					...authority ? {
 						senderRole: authority.role,
+						permission: authority.permission,
+						canReadRepo: authority.canReadRepo,
+						canPropose: authority.canPropose,
 						canDispatch: authority.canDispatch,
 						scope: authority.scope
 					} : {},
@@ -15798,6 +18287,41 @@ const inbox = defineService({
 						handbacks: route.handbacks
 					} } : {}
 				});
+				if (scope.type === "reception" && authority && isChatChannelId(trigger.channelId)) {
+					let channelConfig = chatConfigCache.get(trigger.channelId);
+					if (!channelConfig) {
+						channelConfig = await chat.loadConfig(trigger.channelId).catch(() => normalizeChatConfig(null));
+						chatConfigCache.set(trigger.channelId, channelConfig);
+					}
+					const archiveKey = `${trigger.channelId}:${authority.chatId}`;
+					let archive = chatArchiveCache.get(archiveKey);
+					if (!archive) {
+						archive = await readChatArchive(trigger.channelId, authority.chatId).catch(() => []);
+						chatArchiveCache.set(archiveKey, archive);
+					}
+					const recentMessages = archive.filter((item) => item.triggerId !== trigger.id && item.messageId !== trigger.ref && item.text.trim().length > 0).slice(-8).map((item) => ({
+						senderName: item.senderName || item.senderId || (item.isBot ? "bot" : "user"),
+						isBot: Boolean(item.isBot),
+						text: item.text.replace(/\s+/g, " ").trim().slice(0, MAX_CHAT_CONTEXT_TEXT_LENGTH),
+						createdAt: item.createdAt
+					}));
+					const groupOverride = authority.scope === "group" ? channelConfig.groups.find((g) => g.chatId === authority.chatId) : void 0;
+					const effectivePersona = resolveEffectivePersona({
+						mainAgentPersona: (identity.mainAgentId ? await db.mainAgent.findById(identity.mainAgentId) : void 0)?.persona,
+						channelPersona: channelConfig.chatPersona,
+						channelPersonaMode: channelConfig.chatPersonaMode,
+						groupPersona: groupOverride?.chatPersona,
+						groupPersonaMode: groupOverride?.chatPersonaMode
+					});
+					chatContexts.set(triggerId, {
+						channel: trigger.channelId,
+						scope: authority.scope,
+						chatId: authority.chatId,
+						recentMessages,
+						...effectivePersona ? { persona: effectivePersona } : {},
+						...chatPlatformOf(trigger.channelId) === "qq" ? { replyBudgetHint: "QQ 官方单条消息 5 分钟内最多回复 4 条，请发纯文本短句，避免刷屏与 Markdown" } : {}
+					});
+				}
 				if (trigger.ref === "passive_batch") passiveTriggerIds.add(triggerId);
 			}
 		}
@@ -15860,7 +18384,7 @@ const inbox = defineService({
 			});
 		}
 		const enriched = await Promise.all(rows.map(async (message) => {
-			const followup = message.triggerId ? await triggerRouting.followup(message, scope.type) : void 0;
+			const followup = message.triggerId && scope.type !== "reception" ? await triggerRouting.followup(message, scope.type) : void 0;
 			const seen = /* @__PURE__ */ new Set();
 			const contexts = [];
 			for (const item of [...message.triggerId ? triggerContexts.get(message.triggerId) ?? [] : [], ...message.ticketId ? ticketContexts.get(message.ticketId) ?? [] : []]) {
@@ -15873,13 +18397,14 @@ const inbox = defineService({
 				...message.ticketId && authorizationByTicket.has(message.ticketId) ? { authorization: authorizationByTicket.get(message.ticketId) } : {},
 				...message.triggerId && triggers.has(message.triggerId) ? { trigger: triggers.get(message.triggerId) } : {},
 				...message.threadId && threads.has(message.threadId) ? { thread: threads.get(message.threadId) } : {},
+				...message.triggerId && chatContexts.has(message.triggerId) ? { chatContext: chatContexts.get(message.triggerId) } : {},
 				...contexts.length ? { contexts } : {},
-				...scope.type === "orchestrator" && message.kind === "trigger" && isMeshGroup(message.threadId) ? { projectId: null } : {},
+				...(scope.type === "orchestrator" || scope.type === "reception") && message.kind === "trigger" && isMeshGroup(message.threadId) ? { projectId: null } : {},
 				...followup ? { followup } : {}
 			};
 		}));
-		const messages = scope.type === "orchestrator" ? [...enriched].sort((a, b) => orchestratorMessagePriority(a, passiveTriggerIds) - orchestratorMessagePriority(b, passiveTriggerIds) || a.createdAt.localeCompare(b.createdAt) || a.seq - b.seq) : enriched;
-		const projects = scope.type === "orchestrator" && rows.some((row) => isMeshGroup(row.threadId)) ? [] : (await db.project.listAll()).filter((project) => project.enabled && (identity.role === "orchestrator" || project.id === identity.projectId)).map(({ id, name, directory, remoteUrl }) => ({
+		const messages = scope.type === "orchestrator" || scope.type === "reception" ? [...enriched].sort((a, b) => orchestratorMessagePriority(a, passiveTriggerIds) - orchestratorMessagePriority(b, passiveTriggerIds) || a.createdAt.localeCompare(b.createdAt) || a.seq - b.seq) : enriched;
+		const projects = (scope.type === "orchestrator" || scope.type === "reception") && rows.some((row) => isMeshGroup(row.threadId)) ? [] : (await db.project.listAll()).filter((project) => project.enabled && (identity.role === "orchestrator" || identity.role === "reception" || project.id === identity.projectId)).map(({ id, name, directory, remoteUrl }) => ({
 			id,
 			name,
 			directory,
@@ -15933,6 +18458,7 @@ const inbox = defineService({
 			if (stopped$3) break;
 			const key = [
 				message.type,
+				message.mainAgentId ?? "default",
 				message.projectId,
 				message.supervisorId,
 				message.ticketId
@@ -16029,7 +18555,8 @@ function isMeshGroup(threadId) {
 	return threadId?.startsWith("ds-bot:group:") ?? false;
 }
 async function recipient(message) {
-	if (message.type === "orchestrator") return session.create("orchestrator", {});
+	if (message.type === "reception") return session.create("reception", { mainAgentId: message.mainAgentId ?? "default" });
+	if (message.type === "orchestrator") return session.create("orchestrator", { mainAgentId: message.mainAgentId ?? "default" });
 	if (message.type === "manager" && message.projectId) return session.create("manager", { projectId: message.projectId });
 	if (message.type === "supervisor" && message.supervisorId) return session.create("supervisor", { supervisorId: message.supervisorId });
 	throw new Error("invalid_inbox_recipient");
@@ -16043,6 +18570,7 @@ function orchestratorMessagePriority(message, passiveTriggerIds) {
 }
 // src/service/session.ts
 const presets = [
+	"reception",
 	"orchestrator",
 	"manager",
 	"supervisor"
@@ -16097,12 +18625,25 @@ const session = defineService({
 		if (!preset || !registered.has(preset)) return null;
 		const role = presets.find((role) => role === preset);
 		if (!role) return null;
-		if (role === "orchestrator") {
-			const current = await session.findOrchestrator();
-			if (current && current !== agent.session.id) throw new Error("ambiguous_orchestrator_session");
+		if (role === "orchestrator" || role === "reception") {
+			const bound = await db.mainAgent.findBySession(agent.session.id);
+			if (bound) {
+				if (bound.role !== role) throw new Error("session_binding_conflict");
+				await bindWorkspace(agent.session.id, agent.session.header.cwd);
+				if (role === "orchestrator" && bound.agent.isDefault) await orchestratorId(() => storage.setItem("orchestrator.id", agent.session.id));
+				return role;
+			}
+			const defaultRow = await mainAgent.ensureDefault();
+			const current = role === "orchestrator" ? await session.findOrchestrator(defaultRow.id) : await session.findReception(defaultRow.id);
+			if (current && current !== agent.session.id) throw new Error(role === "orchestrator" ? "ambiguous_orchestrator_session" : "ambiguous_reception_session");
+			await bindWorkspace(agent.session.id, agent.session.header.cwd);
+			if (role === "orchestrator") {
+				await db.mainAgent.setOrchestratorSession(defaultRow.id, agent.session.id);
+				await orchestratorId(() => storage.setItem("orchestrator.id", agent.session.id));
+			} else await db.mainAgent.setReceptionSession(defaultRow.id, agent.session.id);
+			return role;
 		}
 		await bindWorkspace(agent.session.id, agent.session.header.cwd);
-		if (role === "orchestrator") await orchestratorId(() => storage.setItem("orchestrator.id", agent.session.id));
 		return role;
 	},
 	start() {
@@ -16147,15 +18688,17 @@ const session = defineService({
 			}
 		}
 		if (header.origin === "subagent" || header.parentSession) return null;
-		const [worker, project, supervisor] = await Promise.all([
+		const [worker, project, supervisor, boundMain] = await Promise.all([
 			db.worker.findById(id),
 			db.project.findBySession(id),
-			db.supervisor.findBySession(id)
+			db.supervisor.findBySession(id),
+			db.mainAgent.findBySession(id)
 		]);
 		if ([
 			worker,
 			project,
-			supervisor
+			supervisor,
+			boundMain
 		].filter(Boolean).length > 1) throw new Error("session_binding_conflict");
 		if (worker) {
 			const ticket = await db.ticket.findById(worker.ticketId);
@@ -16175,7 +18718,23 @@ const session = defineService({
 			role: preset,
 			supervisorId: supervisor.id
 		} : null;
-		return preset === "orchestrator" && await orchestratorId(() => storage.getItem("orchestrator.id")) === id ? { role: preset } : null;
+		if (boundMain) {
+			if (boundMain.role === "reception") return preset === "reception" ? {
+				role: "reception",
+				mainAgentId: boundMain.agent.id
+			} : null;
+			if (boundMain.agent.isDefault) {
+				if (await orchestratorId(() => storage.getItem("orchestrator.id")) !== id) return null;
+			}
+			return preset === "orchestrator" ? {
+				role: "orchestrator",
+				mainAgentId: boundMain.agent.id
+			} : null;
+		}
+		return preset === "orchestrator" && await orchestratorId(() => storage.getItem("orchestrator.id")) === id ? {
+			role: "orchestrator",
+			mainAgentId: DEFAULT_MAIN_AGENT_ID
+		} : null;
 	},
 	/**
 	* 按会话日志重建一个 Session 实例。没有活动 Agent 的票（Worker 已结束）也要能读
@@ -16191,9 +18750,20 @@ const session = defineService({
 			return null;
 		}
 	},
-	async findOrchestrator() {
-		const id = await orchestratorId(() => storage.getItem("orchestrator.id"));
-		return id && (await session.resolve(id))?.role === "orchestrator" ? id : null;
+	async findOrchestrator(mainAgentId) {
+		const targetId = (mainAgentId ?? "").trim() || "default";
+		const row = targetId === "default" ? await mainAgent.ensureDefault() : await db.mainAgent.findById(targetId);
+		const id = targetId === "default" ? await orchestratorId(() => storage.getItem("orchestrator.id")) : row?.orchestratorSessionId ?? null;
+		if (!id) return null;
+		const identity = await session.resolve(id);
+		return identity?.role === "orchestrator" && (identity.mainAgentId ?? "default") === targetId ? id : null;
+	},
+	async findReception(mainAgentId) {
+		const targetId = (mainAgentId ?? "").trim() || "default";
+		const id = (targetId === "default" ? await mainAgent.ensureDefault() : await db.mainAgent.findById(targetId))?.receptionSessionId;
+		if (!id) return null;
+		const identity = await session.resolve(id);
+		return identity?.role === "reception" && (identity.mainAgentId ?? "default") === targetId ? id : null;
 	},
 	async workerWorkspace(project) {
 		const workspace = getServerContext(server).workspaceRegistry.get(WorkspaceId(project.workspaceId));
@@ -16201,15 +18771,26 @@ const session = defineService({
 		if (workspace.path !== await realpathNormalize(project.directory)) throw new Error("project_workspace_mismatch");
 		return workspace;
 	},
-	create: singlet((role, options) => `session:create:${role}:${role === "worker" ? options.sessionId : role === "manager" ? options.projectId : role === "supervisor" ? options.supervisorId : "orchestrator"}`, async (role, options) => {
+	create: singlet((role, options) => `session:create:${role}:${role === "worker" ? options.sessionId : role === "manager" ? options.projectId : role === "supervisor" ? options.supervisorId : options.mainAgentId ?? "default"}`, async (role, options) => {
 		if (stopped$2) throw new Error("runtime_stopping");
 		const ctx = getServerContext(server);
 		const project = options.projectId ? await db.project.findById(options.projectId) : void 0;
 		const supervisor = options.supervisorId ? await db.supervisor.findById(options.supervisorId) : void 0;
+		const targetMainAgentId = (options.mainAgentId ?? "").trim() || "default";
+		const mainAgentRow = role === "orchestrator" || role === "reception" ? targetMainAgentId === "default" ? await mainAgent.ensureDefault() : await db.mainAgent.findById(targetMainAgentId) : void 0;
+		if ((role === "orchestrator" || role === "reception") && !mainAgentRow) throw new Error("main_agent_not_found");
 		if (role === "manager" && !project) throw new Error("project_not_found");
 		if (role === "supervisor" && (!supervisor || supervisor.status !== "active")) throw new Error("supervisor_not_active");
 		if (role === "orchestrator") {
-			const existing = await session.findOrchestrator();
+			const existing = await session.findOrchestrator(mainAgentRow.id);
+			if (existing) {
+				await bindWorkspace(existing);
+				await ctx.workspaceRegistry.pinSession(SessionId(existing)).catch(() => void 0);
+				return existing;
+			}
+		}
+		if (role === "reception") {
+			const existing = await session.findReception(mainAgentRow.id);
 			if (existing) {
 				await bindWorkspace(existing);
 				await ctx.workspaceRegistry.pinSession(SessionId(existing)).catch(() => void 0);
@@ -16251,15 +18832,19 @@ const session = defineService({
 			await ctx.workspaceRegistry.archiveSession(id, { stopActivity: true }).catch(() => void 0);
 			throw new Error("session_identity_conflict");
 		}
-		if (role === "orchestrator") await orchestratorId(() => storage.setItem("orchestrator.id", id));
+		if (role === "orchestrator" && mainAgentRow) {
+			await db.mainAgent.setOrchestratorSession(mainAgentRow.id, id);
+			if (mainAgentRow.isDefault) await orchestratorId(() => storage.setItem("orchestrator.id", id));
+		}
+		if (role === "reception" && mainAgentRow) await db.mainAgent.setReceptionSession(mainAgentRow.id, id);
 		if (project && role === "manager") await db.project.setManager(project.id, id, (/* @__PURE__ */ new Date()).toISOString());
 		if (supervisor && role === "supervisor") await db.supervisor.attachSession(supervisor.id, id);
-		const title = role === "orchestrator" ? "[路由] 主编排" : role === "manager" ? `[路由] ${project.name}` : role === "supervisor" ? `[协调] ${supervisor.title}` : void 0;
+		const title = role === "orchestrator" ? mainAgentRow?.isDefault ? "[路由] 主编排" : `[路由] ${mainAgentRow.name}` : role === "reception" ? mainAgentRow?.isDefault ? "[前台] 前台接待" : `[前台] ${mainAgentRow.name}` : role === "manager" ? `[路由] ${project.name}` : role === "supervisor" ? `[协调] ${supervisor.title}` : void 0;
 		if (title) await ctx.sessionController.rename({
 			sessionId: id,
 			title
 		});
-		if (role === "orchestrator") await ctx.workspaceRegistry.pinSession(SessionId(id)).catch(() => void 0);
+		if (role === "orchestrator" || role === "reception") await ctx.workspaceRegistry.pinSession(SessionId(id)).catch(() => void 0);
 		if (role !== "worker") await inbox.notify(await resolveAgent(id));
 		if (options.prompt) await session.send(id, (await references.load()).text(options.prompt));
 		return id;
@@ -16533,7 +19118,8 @@ var ask__id__answer_post_default = defineHandler(async (event) => {
 		"worker",
 		"manager",
 		"supervisor",
-		"orchestrator"
+		"orchestrator",
+		"reception"
 	].includes(current.origin)) throw new HTTPError({
 		status: 409,
 		message: "unsupported_reply_target"
@@ -17063,7 +19649,7 @@ const devops = defineService({
 	save(kind, patch) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.saveConfig(kind, patch));
 		return channel.serialize(() => save(kind, patch)).then(async (view) => {
-			const { shell } = await import("./shell-CP8iTaj-.js");
+			const { shell } = await import("./shell-Bw5HAYKw.js");
 			await shell.refresh();
 			return view;
 		});
@@ -17071,7 +19657,7 @@ const devops = defineService({
 	removeCredentials(kind) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.removeCredentials(kind));
 		return channel.serialize(() => removeCredentials(kind)).then(async (view) => {
-			const { shell } = await import("./shell-CP8iTaj-.js");
+			const { shell } = await import("./shell-Bw5HAYKw.js");
 			await shell.refresh();
 			return view;
 		});
@@ -17508,6 +20094,29 @@ var channel__id__credential_delete_default = defineHandler(async (event) => {
 		});
 	}
 });
+// src/server/routes/channel.[id].delete.ts
+var channel__id__delete_default = defineHandler(async (event) => {
+	const id = getRouterParam(event, "id", { decode: true });
+	if (!id?.trim() || !isChatChannelId(id)) throw new HTTPError({
+		status: 400,
+		message: "channel_unsupported"
+	});
+	try {
+		const removed = await chat.deleteInstance(id);
+		if (!removed) throw new HTTPError({
+			status: 404,
+			message: "channel_not_found"
+		});
+		return { removed };
+	} catch (error) {
+		if (error instanceof HTTPError) throw error;
+		const message = error instanceof Error ? error.message : "channel_delete_failed";
+		throw new HTTPError({
+			status: error instanceof TypeError ? 400 : 500,
+			message
+		});
+	}
+});
 // src/server/routes/channel.ds-bot.role.[botId].delete.ts
 var channel_ds_bot_role__botId__delete_default = defineHandler(async (event) => {
 	const botId = getRouterParam(event, "botId");
@@ -17535,7 +20144,77 @@ var channel_ds_bot_role__botId__delete_default = defineHandler(async (event) => 
 	}
 });
 // src/server/routes/channel.get.ts
-var channel_get_default = defineHandler(async () => channel.list());
+var channel_get_default = defineHandler(async (event) => {
+	const query = getQuery(event);
+	const mainAgentId = typeof query.mainAgentId === "string" && query.mainAgentId.trim() ? query.mainAgentId.trim() : void 0;
+	return channel.list(void 0, mainAgentId);
+});
+// src/server/routes/channel.post.ts
+var channel_post_default = defineHandler(async (event) => {
+	const body = await readBody(event);
+	if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.platform !== "string" || typeof body.mainAgentId !== "string") throw new HTTPError({
+		status: 400,
+		message: "invalid_channel_instance"
+	});
+	try {
+		return { channel: await chat.createInstance(body) };
+	} catch (error) {
+		const message = error instanceof Error ? error.message : "channel_create_failed";
+		throw new HTTPError({
+			status: error instanceof TypeError ? 400 : message === "main_agent_not_found" ? 404 : 500,
+			message
+		});
+	}
+});
+// src/server/routes/chat.admin-bind.[id].delete.ts
+var chat_admin_bind__id__delete_default = defineHandler(async (event) => {
+	const id = getRouterParam(event, "id")?.trim() ?? "";
+	if (!id) throw new HTTPError({
+		status: 400,
+		message: "invalid_token_id"
+	});
+	return chat.revokeAdminBindToken(id);
+});
+// src/server/routes/chat.admin-bind.get.ts
+var chat_admin_bind_get_default = defineHandler(async (event) => {
+	const rawChannel = getQuery(event).channel?.trim();
+	if (rawChannel !== void 0 && rawChannel !== "") {
+		if (!isChatChannelId(rawChannel) || isPrivateChatChannel(rawChannel)) throw new HTTPError({
+			status: 400,
+			message: "channel_unsupported"
+		});
+		return chat.listAdminBindTokens(rawChannel);
+	}
+	return chat.listAdminBindTokens();
+});
+// src/server/routes/chat.admin-bind.post.ts
+var chat_admin_bind_post_default = defineHandler(async (event) => {
+	const body = await readBody(event).catch(() => void 0);
+	if (body !== void 0 && (typeof body !== "object" || Array.isArray(body))) throw new HTTPError({
+		status: 400,
+		message: "invalid_body"
+	});
+	const rawChannel = typeof body?.channelId === "string" ? body.channelId.trim() : "";
+	let channelId;
+	if (rawChannel) {
+		if (!isChatChannelId(rawChannel) || isPrivateChatChannel(rawChannel)) throw new HTTPError({
+			status: 400,
+			message: "channel_unsupported"
+		});
+		channelId = rawChannel;
+	}
+	const account = typeof body?.account === "string" ? body.account.trim() : void 0;
+	if (account && (account.length > 100 || /\s/.test(account))) throw new HTTPError({
+		status: 400,
+		message: "invalid_account"
+	});
+	const ttlSeconds = typeof body?.ttlSeconds === "number" && Number.isFinite(body.ttlSeconds) ? body.ttlSeconds : void 0;
+	return chat.createAdminBindToken({
+		...channelId ? { channelId } : {},
+		...account ? { account } : {},
+		...ttlSeconds !== void 0 ? { ttlSeconds } : {}
+	});
+});
 // src/server/routes/chat.member.get.ts
 var chat_member_get_default = defineHandler(async (event) => {
 	const channelId = getQuery(event).channel?.trim() ?? "";
@@ -17772,6 +20451,447 @@ var group_get_default = defineHandler(async () => {
 		}))]
 	})).filter((group) => group.nodeIds.length);
 });
+// src/server/routes/main-agent.[id].delete.ts
+var main_agent__id__delete_default = defineHandler(async (event) => {
+	const id = getRouterParam(event, "id", { decode: true });
+	if (!id?.trim()) throw new HTTPError({
+		status: 400,
+		message: "invalid_main_agent_id"
+	});
+	try {
+		const removed = await mainAgent.remove(id);
+		if (!removed) throw new HTTPError({
+			status: 404,
+			message: "main_agent_not_found"
+		});
+		return { removed };
+	} catch (error) {
+		if (error instanceof HTTPError) throw error;
+		const message = error instanceof Error ? error.message : "main_agent_delete_failed";
+		throw new HTTPError({
+			status: message === "cannot_delete_default_main_agent" || message === "main_agent_has_channels" ? 409 : 500,
+			message
+		});
+	}
+});
+// src/service/memory.ts
+const SECTION_ORDER = [
+	"facts",
+	"people",
+	"groups",
+	"decisions"
+];
+const SECTION_TITLES = {
+	facts: "业务事实",
+	people: "人物与偏好",
+	groups: "群聊约定",
+	decisions: "近期决策"
+};
+const TITLE_TO_SECTION = {
+	业务事实: "facts",
+	facts: "facts",
+	人物与偏好: "people",
+	人物偏好: "people",
+	people: "people",
+	群聊约定: "groups",
+	群约定: "groups",
+	groups: "groups",
+	近期决策: "decisions",
+	decisions: "decisions"
+};
+const ENTRY_LINE_RE = /^-\s+\[([\w-]{2,32})\]\s+\((\d{4}-\d{2}-\d{2})\)\s+(\S.*)$/;
+const MAIN_AGENT_ID_SAFE_RE = /^[\w-]{1,64}$/;
+const writeLocks = /* @__PURE__ */ new Map();
+function memoryRoot(customRoot) {
+	if (customRoot) return customRoot;
+	const worker = process.env.VITEST_POOL_ID ?? process.env.VITEST_WORKER_ID;
+	if (worker) return join(process.cwd(), ".temp", `memory-worker-${worker}`);
+	return join(DSH_PLUGIN_HOME, "memory");
+}
+function sanitizeAgentId(mainAgentId) {
+	const trimmed = (mainAgentId ?? "").trim() || "default";
+	if (!MAIN_AGENT_ID_SAFE_RE.test(trimmed)) throw new TypeError("invalid_main_agent_id");
+	return trimmed;
+}
+function memoryFilePath(mainAgentId, customRoot) {
+	return join(memoryRoot(customRoot), mainAgentId, "MEMORY.md");
+}
+function serializeWrite(key, fn) {
+	const task = (writeLocks.get(key) ?? Promise.resolve()).then(fn);
+	const barrier = task.then(() => void 0, () => void 0);
+	writeLocks.set(key, barrier);
+	return task.finally(() => {
+		if (writeLocks.get(key) === barrier) writeLocks.delete(key);
+	});
+}
+function todayDate() {
+	return (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+}
+function generateEntryId(existing) {
+	const used = new Set(existing.map((item) => item.id));
+	for (let i = 0; i < 8; i++) {
+		const candidate = `m-${randomBytes(3).toString("hex")}`;
+		if (!used.has(candidate)) return candidate;
+	}
+	return `m-${randomBytes(6).toString("hex")}`;
+}
+function normalizeContent(raw) {
+	return raw.replace(/\r?\n+/g, " ").replace(/\s+/g, " ").trim();
+}
+function isMemorySection(value) {
+	return value === "facts" || value === "people" || value === "groups" || value === "decisions";
+}
+function parseMemoryMarkdown(markdown) {
+	const entries = [];
+	const seen = /* @__PURE__ */ new Set();
+	let currentSection = "facts";
+	for (const rawLine of markdown.split(/\r?\n/)) {
+		const line = rawLine.trim();
+		if (!line) continue;
+		if (line.startsWith("## ")) {
+			const heading = line.slice(3).trim().toLowerCase();
+			const matched = TITLE_TO_SECTION[line.slice(3).trim()] ?? TITLE_TO_SECTION[heading];
+			if (matched) currentSection = matched;
+			continue;
+		}
+		if (!line.startsWith("- ")) continue;
+		const structured = ENTRY_LINE_RE.exec(line);
+		if (structured) {
+			const id = structured[1].trim();
+			const updatedAt = structured[2];
+			const content = normalizeContent(structured[3]);
+			if (!content || seen.has(id)) continue;
+			seen.add(id);
+			entries.push({
+				id,
+				section: currentSection,
+				content,
+				updatedAt
+			});
+			continue;
+		}
+		const plain = normalizeContent(line.slice(2));
+		if (!plain) continue;
+		const id = generateEntryId(entries);
+		seen.add(id);
+		entries.push({
+			id,
+			section: currentSection,
+			content: plain,
+			updatedAt: todayDate()
+		});
+	}
+	return entries;
+}
+function renderMemoryMarkdown(mainAgentId, entries, limits = DEFAULT_MEMORY_LIMITS) {
+	const lines = [`# 主代理记忆 · ${mainAgentId}`, `<!-- supermesh-memory v1 | maxEntries=${limits.maxEntries} | maxEntryChars=${limits.maxEntryChars} | maxTotalChars=${limits.maxTotalChars} -->`];
+	for (const section of SECTION_ORDER) {
+		const group = entries.filter((item) => item.section === section);
+		lines.push("", `## ${SECTION_TITLES[section]}`);
+		for (const entry of group) lines.push(`- [${entry.id}] (${entry.updatedAt}) ${entry.content}`);
+	}
+	return `${lines.join("\n").trimEnd()}\n`;
+}
+function buildQuota(entries, markdown, limits) {
+	return {
+		entries: entries.length,
+		maxEntries: limits.maxEntries,
+		totalChars: markdown.length,
+		maxTotalChars: limits.maxTotalChars,
+		maxEntryChars: limits.maxEntryChars
+	};
+}
+async function readRawMemory(filePath) {
+	try {
+		return await readFile(filePath, "utf8");
+	} catch (error) {
+		if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") return null;
+		throw error;
+	}
+}
+async function writeAtomic(filePath, content) {
+	await mkdir(dirname(filePath), { recursive: true });
+	const tempPath = `${filePath}.${randomBytes(4).toString("hex")}.tmp`;
+	await writeFile(tempPath, content, "utf8");
+	await rename(tempPath, filePath);
+}
+function validateEntries(mainAgentId, entries, limits) {
+	if (entries.length > limits.maxEntries) throw new Error(`memory_entries_limit_exceeded: 最多保存 ${limits.maxEntries} 条记忆，当前已有 ${entries.length} 条；请先合并更新（memory_upsert 带 id）或删除过时记忆（memory_delete）`);
+	for (const entry of entries) {
+		if (!entry.content) throw new Error("memory_content_empty");
+		if (entry.content.length > limits.maxEntryChars) throw new Error(`memory_entry_too_long: 单条记忆最长 ${limits.maxEntryChars} 字，当前 ${entry.content.length} 字，请精简后再保存`);
+	}
+	const markdown = renderMemoryMarkdown(mainAgentId, entries, limits);
+	if (markdown.length > limits.maxTotalChars) throw new Error(`memory_total_chars_exceeded: 记忆总长度上限 ${limits.maxTotalChars} 字，当前将达到 ${markdown.length} 字；请先精简或淘汰旧记忆`);
+	return markdown;
+}
+function memoryLimitsStorageKey(mainAgentId) {
+	return `memory-limits:${mainAgentId}.json`;
+}
+function validateMemoryLimitsPatch(patch) {
+	const result = {};
+	const entries = Object.entries(patch);
+	if (entries.length === 0) throw new TypeError("invalid_memory_limits");
+	for (const [key, value] of entries) {
+		if (!Object.hasOwn(MEMORY_LIMIT_BOUNDS, key)) throw new TypeError("invalid_memory_limits");
+		const [min, max] = MEMORY_LIMIT_BOUNDS[key];
+		if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) throw new TypeError(`invalid_memory_limits: ${key} must be an integer between ${min} and ${max}`);
+		result[key] = value;
+	}
+	return result;
+}
+async function resolveEffectiveLimits(mainAgentId, explicitLimits) {
+	if (explicitLimits) return {
+		limits: explicitLimits,
+		limitsSource: "override"
+	};
+	const globalLimits = (await setting.load().catch(() => null))?.memoryLimits ?? DEFAULT_MEMORY_LIMITS;
+	const stored = await storage.getItem(memoryLimitsStorageKey(mainAgentId)).catch(() => null);
+	if (stored && typeof stored === "object" && !Array.isArray(stored) && Object.keys(stored).length > 0) {
+		const clamp = (raw, fallback, [min, max]) => typeof raw === "number" && Number.isInteger(raw) ? Math.max(min, Math.min(max, raw)) : fallback;
+		return {
+			limits: {
+				maxEntries: clamp(stored.maxEntries, globalLimits.maxEntries, MEMORY_LIMIT_BOUNDS.maxEntries),
+				maxEntryChars: clamp(stored.maxEntryChars, globalLimits.maxEntryChars, MEMORY_LIMIT_BOUNDS.maxEntryChars),
+				maxTotalChars: clamp(stored.maxTotalChars, globalLimits.maxTotalChars, MEMORY_LIMIT_BOUNDS.maxTotalChars)
+			},
+			limitsSource: "override"
+		};
+	}
+	return {
+		limits: { ...globalLimits },
+		limitsSource: "global"
+	};
+}
+const memory = defineService({
+	async getLimits(mainAgentId) {
+		return resolveEffectiveLimits(sanitizeAgentId(mainAgentId));
+	},
+	async setLimits(mainAgentId, patch) {
+		const id = sanitizeAgentId(mainAgentId);
+		const key = memoryLimitsStorageKey(id);
+		if (patch === null) {
+			await storage.removeItem(key);
+			return resolveEffectiveLimits(id);
+		}
+		const validated = validateMemoryLimitsPatch(patch);
+		const existing = await storage.getItem(key).catch(() => null);
+		const next = {
+			...existing && typeof existing === "object" ? existing : {},
+			...validated
+		};
+		await storage.setItem(key, next);
+		return resolveEffectiveLimits(id);
+	},
+	async read(mainAgentId, options) {
+		const id = sanitizeAgentId(mainAgentId);
+		const { limits, limitsSource } = await resolveEffectiveLimits(id, options?.limits);
+		const filePath = memoryFilePath(id, options?.rootDir);
+		const raw = await readRawMemory(filePath);
+		const entries = raw === null ? [] : parseMemoryMarkdown(raw);
+		const markdown = raw === null ? renderMemoryMarkdown(id, [], limits) : renderMemoryMarkdown(id, entries, limits);
+		return {
+			mainAgentId: id,
+			filePath,
+			markdown,
+			entries,
+			quota: buildQuota(entries, markdown, limits),
+			limitsSource
+		};
+	},
+	async upsert(mainAgentId, input, options) {
+		const id = sanitizeAgentId(mainAgentId);
+		const { limits, limitsSource } = await resolveEffectiveLimits(id, options?.limits);
+		if (!isMemorySection(input.section)) throw new TypeError("invalid_memory_section");
+		const content = normalizeContent(input.content);
+		if (!content) throw new TypeError("memory_content_empty");
+		if (content.length > limits.maxEntryChars) throw new Error(`memory_entry_too_long: 单条记忆最长 ${limits.maxEntryChars} 字，当前 ${content.length} 字，请精简后再保存`);
+		const filePath = memoryFilePath(id, options?.rootDir);
+		return serializeWrite(filePath, async () => {
+			const raw = await readRawMemory(filePath);
+			const existing = raw === null ? [] : parseMemoryMarkdown(raw);
+			const date = todayDate();
+			const requestedId = input.id?.trim();
+			const idx = requestedId ? existing.findIndex((item) => item.id === requestedId) : -1;
+			let entry;
+			let next;
+			if (idx >= 0) {
+				entry = {
+					id: existing[idx].id,
+					section: input.section,
+					content,
+					updatedAt: date
+				};
+				next = existing.map((item, i) => i === idx ? entry : item);
+			} else {
+				entry = {
+					id: requestedId && /^[\w-]{2,32}$/.test(requestedId) ? requestedId : generateEntryId(existing),
+					section: input.section,
+					content,
+					updatedAt: date
+				};
+				next = [...existing, entry];
+			}
+			const markdown = validateEntries(id, next, limits);
+			await writeAtomic(filePath, markdown);
+			return {
+				entry,
+				snapshot: {
+					mainAgentId: id,
+					filePath,
+					markdown,
+					entries: next,
+					quota: buildQuota(next, markdown, limits),
+					limitsSource
+				}
+			};
+		});
+	},
+	async remove(mainAgentId, entryId, options) {
+		const id = sanitizeAgentId(mainAgentId);
+		const { limits, limitsSource } = await resolveEffectiveLimits(id, options?.limits);
+		const targetId = entryId.trim();
+		if (!targetId) throw new TypeError("invalid_memory_entry_id");
+		const filePath = memoryFilePath(id, options?.rootDir);
+		return serializeWrite(filePath, async () => {
+			const raw = await readRawMemory(filePath);
+			const existing = raw === null ? [] : parseMemoryMarkdown(raw);
+			const next = existing.filter((item) => item.id !== targetId);
+			const removed = next.length !== existing.length;
+			const markdown = renderMemoryMarkdown(id, next, limits);
+			if (removed) await writeAtomic(filePath, markdown);
+			return {
+				removed,
+				snapshot: {
+					mainAgentId: id,
+					filePath,
+					markdown,
+					entries: next,
+					quota: buildQuota(next, markdown, limits),
+					limitsSource
+				}
+			};
+		});
+	},
+	async replaceMarkdown(mainAgentId, rawMarkdown, options) {
+		const id = sanitizeAgentId(mainAgentId);
+		const { limits, limitsSource } = await resolveEffectiveLimits(id, options?.limits);
+		const filePath = memoryFilePath(id, options?.rootDir);
+		return serializeWrite(filePath, async () => {
+			const entries = parseMemoryMarkdown(rawMarkdown);
+			const markdown = validateEntries(id, entries, limits);
+			await writeAtomic(filePath, markdown);
+			return {
+				mainAgentId: id,
+				filePath,
+				markdown,
+				entries,
+				quota: buildQuota(entries, markdown, limits),
+				limitsSource
+			};
+		});
+	},
+	async clear(mainAgentId, options) {
+		const filePath = memoryFilePath(sanitizeAgentId(mainAgentId), options?.rootDir);
+		await serializeWrite(filePath, async () => {
+			await rm(filePath, { force: true });
+		});
+	},
+	async buildInjectionText(mainAgentId, options) {
+		const snapshot = await memory.read(mainAgentId, options);
+		if (snapshot.entries.length === 0) return null;
+		return `${`[持久记忆 · 主代理 ${snapshot.mainAgentId}（${snapshot.quota.entries}/${snapshot.quota.maxEntries} 条，${snapshot.quota.totalChars}/${snapshot.quota.maxTotalChars} 字）]`}\n${snapshot.markdown.trim()}\n\n以上为跨会话持久记忆（不含向量检索），请作为长期事实与约定参考；如有变更请通过 memory_upsert / memory_delete 精简维护。`;
+	}
+});
+// src/server/routes/main-agent.[id].memory.get.ts
+var main_agent__id__memory_get_default = defineHandler(async (event) => {
+	const id = getRouterParam(event, "id", { decode: true });
+	if (!id?.trim()) throw new HTTPError({
+		status: 400,
+		message: "invalid_main_agent_id"
+	});
+	const found = await mainAgent.find(id);
+	if (!found) throw new HTTPError({
+		status: 404,
+		message: "main_agent_not_found"
+	});
+	return memory.read(found.id);
+});
+// src/server/routes/main-agent.[id].memory.put.ts
+var main_agent__id__memory_put_default = defineHandler(async (event) => {
+	const id = getRouterParam(event, "id", { decode: true });
+	const body = await readBody(event);
+	if (!id?.trim() || !body || typeof body !== "object" || Array.isArray(body)) throw new HTTPError({
+		status: 400,
+		message: "invalid_memory_payload"
+	});
+	const found = await mainAgent.find(id);
+	if (!found) throw new HTTPError({
+		status: 404,
+		message: "main_agent_not_found"
+	});
+	try {
+		let handled = false;
+		if (body.limits !== void 0) {
+			await memory.setLimits(found.id, body.limits);
+			handled = true;
+		}
+		if (typeof body.markdown === "string") return await memory.replaceMarkdown(found.id, body.markdown);
+		if (body.deleteId !== void 0) {
+			if (typeof body.deleteId !== "string" || !body.deleteId.trim()) throw new TypeError("invalid_memory_entry_id");
+			return (await memory.remove(found.id, body.deleteId)).snapshot;
+		}
+		if (body.upsert && typeof body.upsert === "object") {
+			if (!isMemorySection(body.upsert.section) || typeof body.upsert.content !== "string") throw new TypeError("invalid_memory_payload");
+			return (await memory.upsert(found.id, body.upsert)).snapshot;
+		}
+		if (handled) return await memory.read(found.id);
+		throw new TypeError("invalid_memory_payload");
+	} catch (error) {
+		const message = error instanceof Error ? error.message : "memory_save_failed";
+		throw new HTTPError({
+			status: 400,
+			message
+		});
+	}
+});
+// src/server/routes/main-agent.[id].patch.ts
+var main_agent__id__patch_default = defineHandler(async (event) => {
+	const id = getRouterParam(event, "id", { decode: true });
+	const body = await readBody(event);
+	if (!id?.trim() || !body || typeof body !== "object" || Array.isArray(body)) throw new HTTPError({
+		status: 400,
+		message: "invalid_main_agent"
+	});
+	try {
+		return await mainAgent.update(id, body);
+	} catch (error) {
+		const message = error instanceof Error ? error.message : "main_agent_update_failed";
+		throw new HTTPError({
+			status: error instanceof TypeError ? 400 : message === "main_agent_not_found" ? 404 : message === "cannot_disable_default_main_agent" ? 409 : 500,
+			message
+		});
+	}
+});
+// src/server/routes/main-agent.get.ts
+var main_agent_get_default = defineHandler(async () => mainAgent.list());
+// src/server/routes/main-agent.post.ts
+var main_agent_post_default = defineHandler(async (event) => {
+	const body = await readBody(event);
+	if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.name !== "string") throw new HTTPError({
+		status: 400,
+		message: "invalid_main_agent"
+	});
+	try {
+		return await mainAgent.create(body);
+	} catch (error) {
+		const message = error instanceof Error ? error.message : "main_agent_create_failed";
+		throw new HTTPError({
+			status: error instanceof TypeError ? 400 : message === "main_agent_already_exists" ? 409 : 500,
+			message
+		});
+	}
+});
 // src/server/routes/message.get.ts
 var message_get_default = defineHandler(async () => db.inbox.listRecent());
 // src/server/routes/node.get.ts
@@ -17906,7 +21026,7 @@ var pending_get_default = defineHandler(async () => {
 var project__id__patch_default = defineHandler(async (event) => {
 	const id = getRouterParam(event, "id", { decode: true });
 	const body = await readBody(event);
-	if (!id?.trim() || !body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((key) => key !== "enabled") || typeof body.enabled !== "boolean") throw new HTTPError({
+	if (!id?.trim() || !body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length === 0 || Object.keys(body).some((key) => key !== "enabled" && key !== "defaultMainAgentId") || body.enabled !== void 0 && typeof body.enabled !== "boolean" || body.defaultMainAgentId !== void 0 && body.defaultMainAgentId !== null && typeof body.defaultMainAgentId !== "string") throw new HTTPError({
 		status: 400,
 		message: "invalid_enabled"
 	});
@@ -17915,15 +21035,29 @@ var project__id__patch_default = defineHandler(async (event) => {
 		status: 404,
 		message: "not_found"
 	});
-	if (body.enabled && !current.remoteUrl?.trim()) throw new HTTPError({
-		status: 409,
-		message: "repository_identity_unverified"
-	});
-	const project = await db.project.setEnabled(id, body.enabled, (/* @__PURE__ */ new Date()).toISOString());
-	if (!project) throw new HTTPError({
-		status: 409,
-		message: "project_unavailable"
-	});
+	const now = (/* @__PURE__ */ new Date()).toISOString();
+	let project = current;
+	if (body.enabled !== void 0) {
+		if (body.enabled && !current.remoteUrl?.trim()) throw new HTTPError({
+			status: 409,
+			message: "repository_identity_unverified"
+		});
+		const updated = await db.project.setEnabled(id, body.enabled, now);
+		if (!updated) throw new HTTPError({
+			status: 409,
+			message: "project_unavailable"
+		});
+		project = updated;
+	}
+	if (body.defaultMainAgentId !== void 0) {
+		const targetId = body.defaultMainAgentId?.trim() || null;
+		if (targetId && !await db.mainAgent.findById(targetId)) throw new HTTPError({
+			status: 404,
+			message: "main_agent_not_found"
+		});
+		const updated = await db.project.setDefaultMainAgent(id, targetId, now);
+		if (updated) project = updated;
+	}
 	return project;
 });
 // src/server/routes/project.[id].session.put.ts
@@ -18797,13 +21931,16 @@ var session__id__mailbox_get_default = defineHandler(async (event) => {
 	return { mailbox: await inbox.peek(id) };
 });
 // src/server/routes/session.orchestrator.put.ts
-var session_orchestrator_put_default = defineHandler(async () => {
+var session_orchestrator_put_default = defineHandler(async (event) => {
+	const body = await readBody(event).catch(() => void 0);
+	const role = body?.role === "reception" ? "reception" : "orchestrator";
+	const mainAgentId = typeof body?.mainAgentId === "string" && body.mainAgentId.trim() ? body.mainAgentId.trim() : void 0;
 	try {
-		return { sessionId: await session.create("orchestrator", {}) };
+		return { sessionId: await session.create(role, { ...mainAgentId ? { mainAgentId } : {} }) };
 	} catch (error) {
 		const message = error instanceof Error ? error.message : "session_open_failed";
 		throw new HTTPError({
-			status: message === "ambiguous_orchestrator_session" ? 409 : message === "runtime_stopping" ? 503 : 502,
+			status: message === "ambiguous_orchestrator_session" || message === "ambiguous_reception_session" ? 409 : message === "main_agent_not_found" ? 404 : message === "runtime_stopping" ? 503 : 502,
 			message
 		});
 	}
@@ -18811,6 +21948,7 @@ var session_orchestrator_put_default = defineHandler(async () => {
 // src/utils/session-role.ts
 function matchesSessionRole(candidate, identity) {
 	if (!identity || identity.role !== candidate.role) return false;
+	if (candidate.role === "reception" || candidate.role === "orchestrator") return !candidate.mainAgentId || identity.mainAgentId === candidate.mainAgentId;
 	if (candidate.role === "manager") return identity.projectId === candidate.projectId;
 	if (candidate.role === "supervisor") return identity.supervisorId === candidate.supervisorId;
 	if (candidate.role === "worker") return identity.workerId === candidate.workerId;
@@ -18825,8 +21963,13 @@ async function resolveVerifiedSessionRoles(candidates, resolve) {
 	});
 	return (await Promise.all(unique.map(async (candidate) => {
 		try {
-			if (!matchesSessionRole(candidate, await resolve(candidate.sessionId))) return null;
-			return {
+			const identity = await resolve(candidate.sessionId);
+			if (!matchesSessionRole(candidate, identity)) return null;
+			return (candidate.role === "orchestrator" || candidate.role === "reception") && identity?.mainAgentId && identity.mainAgentId !== "default" ? {
+				sessionId: candidate.sessionId,
+				role: candidate.role,
+				mainAgentId: identity.mainAgentId
+			} : {
 				sessionId: candidate.sessionId,
 				role: candidate.role
 			};
@@ -18838,8 +21981,9 @@ async function resolveVerifiedSessionRoles(candidates, resolve) {
 }
 // src/server/routes/session.role.get.ts
 var session_role_get_default = defineHandler(async () => {
-	const [orchestratorSessionId, projects, supervisors, workerSessionIds] = await Promise.all([
+	const [orchestratorSessionId, mainAgents, projects, supervisors, workerSessionIds] = await Promise.all([
 		orchestratorId(() => storage.getItem("orchestrator.id")),
+		db.mainAgent.listAll(),
 		db.project.listAll(),
 		db.supervisor.listByStatus("active"),
 		db.worker.listCurrentSessionIds()
@@ -18849,6 +21993,20 @@ var session_role_get_default = defineHandler(async () => {
 			sessionId: orchestratorSessionId,
 			role: "orchestrator"
 		}] : [],
+		...mainAgents.flatMap((agent) => {
+			const list = [];
+			if (agent.orchestratorSessionId) list.push({
+				sessionId: agent.orchestratorSessionId,
+				role: "orchestrator",
+				mainAgentId: agent.id
+			});
+			if (agent.receptionSessionId) list.push({
+				sessionId: agent.receptionSessionId,
+				role: "reception",
+				mainAgentId: agent.id
+			});
+			return list;
+		}),
 		...projects.flatMap((project) => project.orchestratorSessionId ? [{
 			sessionId: project.orchestratorSessionId,
 			role: "manager",
@@ -19384,12 +22542,17 @@ const server = defineWebServer((app) => {
 	app.get("/api/supermesh/topic/count", topic_count_get_default);
 	app.get("/api/supermesh/subscription", subscription_get_default);
 	app.get("/api/supermesh/channel", channel_get_default);
+	app.post("/api/supermesh/channel", channel_post_default);
+	app.delete("/api/supermesh/channel/:id", channel__id__delete_default);
 	app.put("/api/supermesh/channel/:id/configuration", channel__id__configuration_put_default);
 	app.put("/api/supermesh/channel/:id/administrators", channel__id__administrators_put_default);
 	app.delete("/api/supermesh/channel/:id/credential", channel__id__credential_delete_default);
 	app.delete("/api/supermesh/channel/ds-bot/role/:botId", channel_ds_bot_role__botId__delete_default);
 	app.post("/api/supermesh/channel/:id/authentication", channel__id__authentication_post_default);
 	app.get("/api/supermesh/channel/:id/authentication/:authenticationId", channel__id__authentication__authenticationId__get_default);
+	app.get("/api/supermesh/chat/admin-bind", chat_admin_bind_get_default);
+	app.post("/api/supermesh/chat/admin-bind", chat_admin_bind_post_default);
+	app.delete("/api/supermesh/chat/admin-bind/:id", chat_admin_bind__id__delete_default);
 	app.get("/api/supermesh/chat/member", chat_member_get_default);
 	app.get("/api/supermesh/chat/room", chat_room_get_default);
 	app.get("/api/supermesh/chat/room/:channelId/:chatId", chat_room__channelId___chatId__get_default);
@@ -19397,6 +22560,12 @@ const server = defineWebServer((app) => {
 	app.patch("/api/supermesh/chat/observer/criteria", chat_observer_criteria_patch_default);
 	app.get("/api/supermesh/setting", setting_get_default);
 	app.patch("/api/supermesh/setting", setting_patch_default);
+	app.get("/api/supermesh/main-agent", main_agent_get_default);
+	app.post("/api/supermesh/main-agent", main_agent_post_default);
+	app.patch("/api/supermesh/main-agent/:id", main_agent__id__patch_default);
+	app.delete("/api/supermesh/main-agent/:id", main_agent__id__delete_default);
+	app.get("/api/supermesh/main-agent/:id/memory", main_agent__id__memory_get_default);
+	app.put("/api/supermesh/main-agent/:id/memory", main_agent__id__memory_put_default);
 	app.get("/api/supermesh/agent/model", agent_model_get_default);
 	app.patch("/api/supermesh/agent/model", agent_model_patch_default);
 	app.get("/api/supermesh/agent/model/catalog", agent_model_catalog_get_default);
@@ -20337,12 +23506,20 @@ async function recordThread(input) {
 		createdAt: input.createdAt,
 		updatedAt: input.updatedAt,
 		projectId: input.projectId ?? null,
+		mainAgentId: input.mainAgentId ?? existing?.mainAgentId ?? null,
 		triage: "pending",
 		triagedAt: null
 	});
-	if (row.projectId || !input.projectId) return row;
-	await db.thread.bindProject(row.id, input.projectId);
-	return await db.thread.findById(row.id);
+	let changed = false;
+	if (!row.projectId && input.projectId) {
+		await db.thread.bindProject(row.id, input.projectId);
+		changed = true;
+	}
+	if (!row.mainAgentId && input.mainAgentId) {
+		await db.thread.bindMainAgent(row.id, input.mainAgentId);
+		changed = true;
+	}
+	return changed ? await db.thread.findById(row.id) : row;
 }
 /** 同一仓库下已经记录、但还没有归属的话题补上项目；只写 projectId，不动分诊结论。 */
 async function bindThreads(input) {
@@ -20362,11 +23539,247 @@ async function closeThread(input) {
 		await input.closeIssue(source.url).catch(() => void 0);
 	}
 }
+const ADMIN_BIND_MAX_TTL_SECONDS = 3600;
+const ADMIN_BIND_RETENTION_MS = 864e5;
+const ADMIN_BIND_MAX_RECORDS = 50;
+const ADMIN_BIND_STORAGE_KEY = "admin-bind-tokens.json";
+const CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+const CODE_REGEX = /^(?:(?:\/?(?:bind|admin)|绑定)\s+)?(SM-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4})$/i;
+let tokenLock = Promise.resolve();
+function serializeTokenOp(fn) {
+	const next = tokenLock.then(fn);
+	tokenLock = next.then(() => void 0, () => void 0);
+	return next;
+}
+function generateAdminBindCode() {
+	const bytes = randomBytes(12);
+	let raw = "";
+	for (let i = 0; i < 12; i++) raw += CODE_ALPHABET[bytes[i] % 32];
+	return `SM-${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
+}
+function normalizeAdminBindCode(raw) {
+	return raw.trim().toUpperCase();
+}
+function hashAdminBindCode(code) {
+	return createHash("sha256").update(normalizeAdminBindCode(code)).digest("hex");
+}
+function formatAdminBindCodeHint(code) {
+	const parts = normalizeAdminBindCode(code).split("-");
+	if (parts.length !== 4) return "SM-••••-••••-••••";
+	return `${parts[0]}-${parts[1]}-••••-${parts[3]}`;
+}
+function extractAdminBindCode(text) {
+	if (!text) return null;
+	let cleaned = text.trim();
+	cleaned = cleaned.replace(/^(?:@\S+\s+)+/, "").trim();
+	cleaned = cleaned.replace(/^[`"'「『【]+|[`"'」』】]+$/g, "").trim();
+	const match = CODE_REGEX.exec(cleaned);
+	return match?.[1] ? normalizeAdminBindCode(match[1]) : null;
+}
+function toView(record) {
+	return {
+		id: record.id,
+		codeHint: record.codeHint,
+		...record.channelId ? { channelId: record.channelId } : {},
+		...record.account ? { account: record.account } : {},
+		status: record.status,
+		createdAt: record.createdAt,
+		expiresAt: record.expiresAt,
+		...record.usedAt ? { usedAt: record.usedAt } : {},
+		...record.boundChannelId ? { boundChannelId: record.boundChannelId } : {},
+		...record.boundSenderId ? { boundSenderId: record.boundSenderId } : {},
+		...record.boundSenderName ? { boundSenderName: record.boundSenderName } : {}
+	};
+}
+function parseStoredTokens(raw) {
+	if (!Array.isArray(raw)) return [];
+	const items = [];
+	for (const entry of raw) {
+		if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+		const obj = entry;
+		if (typeof obj.id !== "string" || typeof obj.tokenHash !== "string" || typeof obj.codeHint !== "string" || typeof obj.createdAt !== "string" || typeof obj.expiresAt !== "string") continue;
+		const status = obj.status === "used" || obj.status === "expired" || obj.status === "revoked" ? obj.status : "pending";
+		items.push({
+			id: obj.id,
+			tokenHash: obj.tokenHash,
+			codeHint: obj.codeHint,
+			...typeof obj.channelId === "string" && obj.channelId ? { channelId: obj.channelId } : {},
+			...typeof obj.account === "string" && obj.account ? { account: obj.account } : {},
+			status,
+			createdAt: obj.createdAt,
+			expiresAt: obj.expiresAt,
+			...typeof obj.usedAt === "string" && obj.usedAt ? { usedAt: obj.usedAt } : {},
+			...typeof obj.boundChannelId === "string" && obj.boundChannelId ? { boundChannelId: obj.boundChannelId } : {},
+			...typeof obj.boundSenderId === "string" && obj.boundSenderId ? { boundSenderId: obj.boundSenderId } : {},
+			...typeof obj.boundSenderName === "string" && obj.boundSenderName ? { boundSenderName: obj.boundSenderName } : {}
+		});
+	}
+	return items;
+}
+function refreshAndPrune(items, nowMs) {
+	let changed = false;
+	const cutoffMs = nowMs - ADMIN_BIND_RETENTION_MS;
+	const next = [];
+	for (const item of items) {
+		const expiresMs = Date.parse(item.expiresAt);
+		const createdMs = Date.parse(item.createdAt);
+		let record = item;
+		if (record.status === "pending" && Number.isFinite(expiresMs) && expiresMs <= nowMs) {
+			record = {
+				...record,
+				status: "expired"
+			};
+			changed = true;
+		}
+		const referenceMs = record.usedAt ? Date.parse(record.usedAt) : Number.isFinite(expiresMs) ? expiresMs : createdMs;
+		if (record.status !== "pending" && Number.isFinite(referenceMs) && referenceMs < cutoffMs) {
+			changed = true;
+			continue;
+		}
+		next.push(record);
+	}
+	next.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+	if (next.length > ADMIN_BIND_MAX_RECORDS) {
+		changed = true;
+		next.length = ADMIN_BIND_MAX_RECORDS;
+	}
+	return {
+		list: next,
+		changed
+	};
+}
+async function readTokensUnlocked() {
+	return parseStoredTokens(await storage.getItem(ADMIN_BIND_STORAGE_KEY));
+}
+async function writeTokensUnlocked(items) {
+	await storage.setItem(ADMIN_BIND_STORAGE_KEY, items);
+}
+async function createAdminBindToken(input = {}, nowMs = Date.now()) {
+	const rawTtl = input.ttlSeconds ?? 600;
+	const ttlSeconds = Number.isFinite(rawTtl) ? Math.max(60, Math.min(ADMIN_BIND_MAX_TTL_SECONDS, Math.trunc(rawTtl))) : 600;
+	const account = input.account?.trim() || void 0;
+	const code = generateAdminBindCode();
+	const createdAt = new Date(nowMs).toISOString();
+	const expiresAt = new Date(nowMs + ttlSeconds * 1e3).toISOString();
+	const record = {
+		id: randomUUID(),
+		tokenHash: hashAdminBindCode(code),
+		codeHint: formatAdminBindCodeHint(code),
+		...input.channelId ? { channelId: input.channelId } : {},
+		...account ? { account } : {},
+		status: "pending",
+		createdAt,
+		expiresAt
+	};
+	await serializeTokenOp(async () => {
+		const existing = await readTokensUnlocked();
+		const { list } = refreshAndPrune([record, ...existing], nowMs);
+		await writeTokensUnlocked(list);
+	});
+	return {
+		token: toView(record),
+		code
+	};
+}
+async function listAdminBindTokens(channelId, nowMs = Date.now()) {
+	const { list } = refreshAndPrune(await readTokensUnlocked(), nowMs);
+	return (channelId ? list.filter((item) => !item.channelId || item.channelId === channelId || item.boundChannelId === channelId) : list).map(toView);
+}
+async function revokeAdminBindToken(id, nowMs = Date.now()) {
+	const trimmed = id.trim();
+	if (!trimmed) return false;
+	return serializeTokenOp(async () => {
+		const { list } = refreshAndPrune(await readTokensUnlocked(), nowMs);
+		const idx = list.findIndex((item) => item.id === trimmed);
+		if (idx < 0) return false;
+		if (list[idx].status !== "pending") return false;
+		list[idx] = {
+			...list[idx],
+			status: "revoked"
+		};
+		await writeTokensUnlocked(list);
+		return true;
+	});
+}
+async function redeemAdminBindToken(input, nowMs = Date.now()) {
+	const normalized = normalizeAdminBindCode(input.code);
+	if (!normalized) return { status: "invalid" };
+	const targetHash = hashAdminBindCode(normalized);
+	return serializeTokenOp(async () => {
+		const { list, changed } = refreshAndPrune(await readTokensUnlocked(), nowMs);
+		const idx = list.findIndex((item) => item.tokenHash === targetHash);
+		if (idx < 0) {
+			if (changed) await writeTokensUnlocked(list);
+			return { status: "invalid" };
+		}
+		const found = list[idx];
+		if (found.status === "used") return { status: "used" };
+		if (found.status === "revoked") return { status: "revoked" };
+		if (found.status === "expired" || Date.parse(found.expiresAt) <= nowMs) {
+			list[idx] = {
+				...found,
+				status: "expired"
+			};
+			await writeTokensUnlocked(list);
+			return { status: "expired" };
+		}
+		if (found.channelId && found.channelId !== input.channelId) return { status: "wrong_channel" };
+		const updated = {
+			...found,
+			status: "used",
+			usedAt: new Date(nowMs).toISOString(),
+			boundChannelId: input.channelId,
+			boundSenderId: input.senderId.trim(),
+			boundSenderName: input.senderName.trim() || input.senderId.trim()
+		};
+		list[idx] = updated;
+		await writeTokensUnlocked(list);
+		return {
+			status: "bound",
+			token: toView(updated)
+		};
+	});
+}
+function applyAdminBindToConfig(config, input) {
+	const senderId = input.senderId.trim();
+	if (!senderId) return config;
+	const senderKey = senderId.toLowerCase();
+	const account = input.account?.trim();
+	const allowUsers = [...config.access.allowUsers];
+	let bindings = (config.access.bindings ?? []).map((binding) => ({
+		account: binding.account,
+		userIds: [...binding.userIds]
+	}));
+	if (account) {
+		const accountKey = account.toLowerCase();
+		bindings = bindings.map((binding) => ({
+			account: binding.account,
+			userIds: binding.account.toLowerCase() === accountKey ? binding.userIds : binding.userIds.filter((id) => id.trim().toLowerCase() !== senderKey)
+		})).filter((binding) => binding.userIds.length > 0 || binding.account.toLowerCase() === accountKey);
+		const existingBinding = bindings.find((binding) => binding.account.toLowerCase() === accountKey);
+		if (existingBinding) {
+			if (!existingBinding.userIds.some((id) => id.trim().toLowerCase() === senderKey)) existingBinding.userIds.push(senderId);
+		} else bindings.push({
+			account,
+			userIds: [senderId]
+		});
+		if (!allowUsers.some((entry) => entry.trim().toLowerCase() === accountKey)) allowUsers.push(account);
+	} else if (!allowUsers.some((entry) => entry.trim().toLowerCase() === senderKey)) allowUsers.push(senderId);
+	return normalizeChatConfig({
+		...config,
+		access: {
+			...config.access,
+			allowUsers,
+			...bindings.length > 0 ? { bindings } : {}
+		},
+		updatedAt: now()
+	});
+}
 // src/channel/chat/approval.ts
 const APPROVAL_KEY_PREFIX = "approval:";
 const GRANT_KEY_PREFIX = "approval_grant:";
-const APPROVE_KEYWORDS = /^(?:同意|允许(?:建单)?|确认(?:建单)?|批准(?:建单)?|建单|approve|approved|yes)$/i;
-const REJECT_KEYWORDS = /^(?:拒绝|不同意|不允许|忽略|取消|不建单|reject|rejected|ignore|ignored|cancel|no)$/i;
+const APPROVE_KEYWORDS = /^(?:同意|允许(?:建单|切换)?|确认(?:建单|切换)?|批准(?:建单|切换)?|建单|切换|approve|approved|yes)$/i;
+const REJECT_KEYWORDS = /^(?:拒绝|不同意|不允许|忽略|取消|不建单|不切换|保持不变|reject|rejected|ignore|ignored|cancel|no)$/i;
 const deciding = /* @__PURE__ */ new Map();
 function parseStoredApproval(raw) {
 	try {
@@ -20452,17 +23865,68 @@ async function normalizeAndValidateTicketApproval(params) {
 		...summary ? { summary } : {}
 	};
 }
+function collectReachableAdminIds(channelId, config, administrators = []) {
+	const denySet = new Set(config.access.denyUsers.map((entry) => entry.trim().toLowerCase()).filter(Boolean));
+	const globalAdmins = new Set(administrators.map((entry) => entry.trim().toLowerCase()).filter(Boolean));
+	const allowSet = new Set(config.access.allowUsers.map((entry) => entry.trim().toLowerCase()).filter(Boolean));
+	const candidates = [];
+	for (const id of config.access.allowUsers) {
+		const trimmed = id.trim();
+		if (trimmed) candidates.push(trimmed);
+	}
+	for (const binding of config.access.bindings ?? []) {
+		const account = binding.account.trim().toLowerCase();
+		if (!account || denySet.has(account)) continue;
+		if (allowSet.has(account) || globalAdmins.has(account)) for (const userId of binding.userIds) {
+			const trimmed = userId.trim();
+			if (trimmed) candidates.push(trimmed);
+		}
+	}
+	const platform = chatPlatformOf(channelId);
+	const seen = /* @__PURE__ */ new Set();
+	const result = [];
+	for (const id of candidates) {
+		const key = id.toLowerCase();
+		if (seen.has(key) || denySet.has(key) || isMeshBotSender$1(channelId, id)) continue;
+		if (platform === "feishu" && !/^o[un]_[\w-]+$/i.test(id)) continue;
+		if (platform === "qq" && !/^[0-9a-f]{32}$/i.test(id)) continue;
+		seen.add(key);
+		result.push(id);
+	}
+	return result;
+}
 async function registerTicketApproval(input) {
 	const existing = await lookupTicketApproval(input.askId, input.channelId);
 	if (existing) return existing;
 	const createdAt = input.createdAt ?? now();
 	const resolvedScope = extractChatScopeAndId(input.channelId, input.threadId);
+	const scope = input.scope ?? resolvedScope.scope;
+	const chatId = input.chatId ?? resolvedScope.chatId;
+	const requesterId = input.requesterId?.trim() || void 0;
+	const requesterName = input.requesterName?.trim() || void 0;
+	if (!input.skipRateLimit && input.payload?.kind !== "group_preset") {
+		const pending = await listPendingApprovals(input.channelId);
+		if (requesterId) {
+			const requesterPending = pending.filter((item) => item.kind !== "group_preset" && item.requesterId?.trim().toLowerCase() === requesterId.toLowerCase()).length;
+			if (requesterPending >= 3) throw new Error(`当前发起人已有 ${requesterPending} 条待审批提案（上限 3 条），请等待管理员批复后再提交新提案。`);
+		}
+		if (scope === "group" && chatId) {
+			const chatPending = pending.filter((item) => item.kind !== "group_preset" && item.chatId === chatId).length;
+			if (chatPending >= 5) throw new Error(`本群当前已有 ${chatPending} 条待审批提案（上限 5 条），请等待管理员批复后再发起新审批。`);
+		}
+	}
 	const summary = {
 		askId: input.askId,
+		...input.payload?.kind ? { kind: input.payload.kind } : {},
 		channelId: input.channelId,
 		threadId: input.threadId,
 		triggerId: input.triggerId,
-		chatId: input.chatId ?? resolvedScope.chatId,
+		scope,
+		chatId,
+		...requesterId ? { requesterId } : {},
+		...requesterName ? { requesterName } : {},
+		...input.payload?.chatName?.trim() ? { chatName: input.payload.chatName.trim() } : {},
+		...input.payload?.targetPreset ? { targetPreset: input.payload.targetPreset } : {},
 		question: input.question,
 		...input.payload?.title?.trim() ? { title: input.payload.title.trim() } : {},
 		...input.payload?.projectId?.trim() ? { projectId: input.payload.projectId.trim() } : {},
@@ -20479,6 +23943,17 @@ async function attachApprovalRemoteMessage(channelId, askId, remoteMessageId) {
 	const updated = {
 		...current,
 		remoteMessageId
+	};
+	await db.sourceState.set(channelId, `${APPROVAL_KEY_PREFIX}${askId}`, JSON.stringify(updated), now());
+}
+async function attachApprovalAdminNotices(channelId, askId, adminNotices) {
+	const current = await lookupTicketApproval(askId, channelId);
+	if (!current || adminNotices.length === 0) return;
+	const merged = [...current.adminNotices ?? []];
+	for (const notice of adminNotices) if (!merged.some((item) => item.remoteMessageId === notice.remoteMessageId)) merged.push(notice);
+	const updated = {
+		...current,
+		adminNotices: merged
 	};
 	await db.sourceState.set(channelId, `${APPROVAL_KEY_PREFIX}${askId}`, JSON.stringify(updated), now());
 }
@@ -20655,8 +24130,21 @@ async function decideTicketApproval(input) {
 				summary: synced
 			};
 		}
-		const answer = input.decision === "approve" ? input.answerText?.trim() || (summary.title ? `已批准建单（${summary.title}），请立即调用 create_ticket 创建工单。` : "已批准建单，请立即调用 create_ticket 创建工单。") : input.answerText?.trim() || "已拒绝建单（忽略本次群聊触发），请勿创建工单并结束本条邮件。";
-		if (input.decision === "approve") await writeApprovalGrant(summary, decidedBy, input.origin, decidedAt, input.origin === "web" ? "web" : input.actorId);
+		const isPresetChange = summary.kind === "group_preset";
+		const presetLabel = summary.targetPreset ? CHAT_SCENARIO_PRESET_LABELS[summary.targetPreset] : "自定义";
+		const answer = input.decision === "approve" ? input.answerText?.trim() || (isPresetChange ? `已批准将本群场景预设切换为「${presetLabel}」，配置已即时生效。` : summary.title ? `已批准建单（${summary.title}），请立即调用 create_ticket 创建工单。` : "已批准建单，请立即调用 create_ticket 创建工单。") : input.answerText?.trim() || (isPresetChange ? "已拒绝切换本群场景预设，保持原配置不变。" : "已拒绝建单（忽略本次群聊触发），请勿创建工单并结束本条邮件。");
+		if (input.decision === "approve") {
+			if (isPresetChange) {
+				if (summary.chatId && summary.targetPreset) {
+					const { chat } = await import("./chat-DEKMkJFI.js");
+					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
+						actor: "reception",
+						chatName: summary.chatName,
+						reason: `管理员（${decidedBy}）批准切换预设为「${presetLabel}」${summary.summary ? `：${summary.summary}` : ""}`
+					});
+				}
+			} else await writeApprovalGrant(summary, decidedBy, input.origin, decidedAt, input.origin === "web" ? "web" : input.actorId);
+		}
 		await db.inbox.answerByUser(summary.askId, answer, decidedAt);
 		const updated = {
 			...summary,
@@ -20666,6 +24154,11 @@ async function decideTicketApproval(input) {
 			decidedAt
 		};
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
+		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
+		{
+			const { chat } = await import("./chat-DEKMkJFI.js");
+			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
+		}
 		if (input.wakeAnswers) await input.wakeAnswers();
 		else {
 			await inbox.deliverAnswers().catch(() => void 0);
@@ -20694,6 +24187,8 @@ async function resolveEffectiveTicketPolicy(channelId, threadId, loadConfig) {
 // src/channel/chat/buffer.ts
 const BUFFER_KEY_PREFIX = "passive_buffer:";
 const DEFAULT_MAX_BUFFER_SIZE = 200;
+const DEFAULT_KEYWORD_COALESCE_SECONDS = 3;
+const KEYWORD_MAX_WAIT_MS = 8e3;
 function parseAtMs(iso) {
 	const parsed = Date.parse(iso);
 	return Number.isFinite(parsed) ? parsed : Date.now();
@@ -20723,6 +24218,8 @@ function appendBufferedMessage(state, message, options) {
 		lastAtMs: Math.max(state.lastAtMs, msgMs),
 		anchorMessageId: message.messageId,
 		anchorRootId: message.rootId ?? state.anchorRootId,
+		...state.keywordMatchedAtMs !== void 0 ? { keywordMatchedAtMs: state.keywordMatchedAtMs } : {},
+		...state.matchedKeywords?.length ? { matchedKeywords: [...state.matchedKeywords] } : {},
 		messages: trimmed
 	};
 }
@@ -20736,6 +24233,21 @@ function evaluateBufferReadiness(state, policy, nowMs = Date.now()) {
 	const quietSeconds = policy.observer?.quietSeconds ?? policy.quietSeconds ?? 0;
 	const forceMessageCount = policy.observer?.forceMessageCount ?? policy.forceMessageCount ?? 0;
 	const forceWaitSeconds = policy.observer?.forceWaitSeconds ?? policy.forceWaitSeconds ?? 0;
+	const keywordCoalesceSeconds = policy.observer?.keywordCoalesceSeconds ?? policy.keywordCoalesceSeconds ?? DEFAULT_KEYWORD_COALESCE_SECONDS;
+	if (state.keywordMatchedAtMs !== void 0) {
+		const coalesceMs = Math.max(0, keywordCoalesceSeconds) * 1e3;
+		const maxWaitMs = Math.max(coalesceMs, KEYWORD_MAX_WAIT_MS);
+		if (coalesceMs === 0 || nowMs - state.lastAtMs >= coalesceMs || nowMs - state.keywordMatchedAtMs >= maxWaitMs) return {
+			ready: true,
+			forced: true,
+			reason: "keyword"
+		};
+		return {
+			ready: false,
+			forced: false,
+			reason: "keyword_coalesce"
+		};
+	}
 	if (forceMessageCount > 0 && count >= forceMessageCount) return {
 		ready: true,
 		forced: true,
@@ -20830,6 +24342,8 @@ function parseStoredBuffer(raw, fallbackChatId) {
 			lastAtMs: typeof obj.lastAtMs === "number" ? obj.lastAtMs : obj.firstAtMs,
 			anchorMessageId: obj.anchorMessageId,
 			...typeof obj.anchorRootId === "string" && obj.anchorRootId ? { anchorRootId: obj.anchorRootId } : {},
+			...typeof obj.keywordMatchedAtMs === "number" && Number.isFinite(obj.keywordMatchedAtMs) ? { keywordMatchedAtMs: obj.keywordMatchedAtMs } : {},
+			...Array.isArray(obj.matchedKeywords) && obj.matchedKeywords.length > 0 ? { matchedKeywords: obj.matchedKeywords.filter((item) => typeof item === "string" && item.trim().length > 0) } : {},
 			messages: obj.messages
 		};
 	} catch {
@@ -20961,10 +24475,12 @@ function buildObserverPrompt(input) {
 	];
 	if (input.criteria.instructions.trim()) systemSections.push(`[自定义旁听规则]\n${input.criteria.instructions.trim()}`);
 	if (input.criteria.focusTopics.length > 0) systemSections.push(`[重点关注主题] ${input.criteria.focusTopics.join("、")}`);
+	if (input.criteria.triggerKeywords?.length) systemSections.push(`[立即触发关键词] ${input.criteria.triggerKeywords.join("、")}`);
 	if (input.criteria.ignoreTopics.length > 0) systemSections.push(`[明确忽略主题] ${input.criteria.ignoreTopics.join("、")}`);
 	systemSections.push("请严格只输出一个合法 JSON 对象，禁止输出 Markdown 解释或多余文本，字段格式如下：", "{\"verdict\":\"ignore\"|\"notify\",\"urgency\":\"normal\"|\"urgent\",\"title\":\"简短议题标题\",\"summary\":\"一两句话概括核心问题\",\"keyQuotes\":[\"关键原话1\",\"关键原话2\"],\"reason\":\"简短判定原因\"}");
 	const groupLabel = input.chatTitle ? `${input.chatTitle} (${input.chatId})` : input.chatId;
 	const userSections = [`渠道: ${input.channelId} | 群聊: ${groupLabel}${input.defaultProjectId ? ` | 默认项目: ${input.defaultProjectId}` : ""}`];
+	if (input.matchedKeywords?.length) userSections.push(`[本批命中立即触发关键词] ${input.matchedKeywords.join("、")}（请重点核实是否需要立即介入；若仅为闲聊顺口提及仍返回 ignore）`);
 	const tail = input.tailContext?.slice(-2) ?? [];
 	if (tail.length > 0) userSections.push("[上文衔接（已处理，仅供语境参考）]", ...tail.map(formatObserverMessageLine));
 	userSections.push(`[待评估新消息（共 ${input.messages.length} 条）]`, ...input.messages.map(formatObserverMessageLine));
@@ -21065,15 +24581,11 @@ async function resolveObserverRoute(ctx, resolveModel) {
 			...selected.reasoningEffort ? { explicitObserverEffort: selected.reasoningEffort } : {}
 		};
 	} else {
-		const { models } = await setting.load();
-		if (models.observer?.provider && models.observer.model) return {
-			provider: models.observer.provider,
-			model: models.observer.model,
-			...models.observer.reasoningEffort ? { explicitObserverEffort: models.observer.reasoningEffort } : {}
-		};
-		if (models.orchestrator?.provider && models.orchestrator.model) return {
-			provider: models.orchestrator.provider,
-			model: models.orchestrator.model
+		const resolved = await roleModel.resolveEffective("observer").catch(() => null);
+		if (resolved?.provider && resolved.model) return {
+			provider: resolved.provider,
+			model: resolved.model,
+			...resolved.reasoningEffort ? { explicitObserverEffort: resolved.reasoningEffort } : {}
 		};
 	}
 	const defaultSel = ctx.get("agentDefaultModel")?.currentSelection();
@@ -21124,56 +24636,10 @@ function createDshLlmObserverEvaluator(resolveModel) {
 		};
 	};
 }
-// src/channel/_shared/question.ts
-const questionParameters = {
-	question: {
-		type: "string",
-		required: true,
-		description: "用一句话提问，选项放在 options，不在问题中编号。"
-	},
-	options: {
-		type: "array",
-		description: "涉及范围、验收或取舍时给出 2–4 个选项，推荐项的标签加 (Recommended)。开放问题省略。",
-		items: {
-			type: "object",
-			additionalProperties: false,
-			properties: {
-				label: {
-					type: "string",
-					required: true,
-					description: "简短、互不重复的选项名称。"
-				},
-				description: {
-					type: "string",
-					description: "一句话说明取舍。"
-				}
-			}
-		}
-	},
-	detail: {
-		type: "string",
-		description: "问题的补充背景。"
-	},
-	multiSelect: {
-		type: "boolean",
-		description: "允许多选，默认单选。"
-	},
-	allowCustom: {
-		type: "boolean",
-		description: "允许在选项之外自行填写答案。"
-	}
-};
-function formatQuestion({ question, detail, options, multiSelect, allowCustom }) {
-	const lines = [question, detail];
-	if (options?.length) {
-		lines.push(`${multiSelect ? "可多选" : "单选"}${allowCustom ? "，也可自填" : ""}：`);
-		for (const [index, { label, description }] of options.entries()) lines.push(`${index + 1}. ${label}${description ? `：${description}` : ""}`);
-	}
-	return lines.filter(Boolean).join("\n");
-}
 // src/channel/chat/question.ts
 const prefix = "ask_question:";
 async function enqueueQuestion(target, { question, detail, options, multiSelect, allowCustom }) {
+	const origin = target.origin ?? "orchestrator";
 	const prompt = {
 		question,
 		detail,
@@ -21184,6 +24650,7 @@ async function enqueueQuestion(target, { question, detail, options, multiSelect,
 	const message = formatQuestion(prompt);
 	const group = target.threadId?.startsWith("ds-bot:group:");
 	const dedupeKey = `ask:${digest([
+		origin,
 		target.triggerId,
 		group ? target.projectId : null,
 		message
@@ -21191,12 +24658,15 @@ async function enqueueQuestion(target, { question, detail, options, multiSelect,
 	try {
 		return await db.transaction().execute(async (trx) => {
 			const inbox = new Inbox(trx);
-			const existing = (await inbox.listPendingAsk()).find((row) => row.origin === "orchestrator" && row.message === message && row.triggerId === target.triggerId && (!group || row.projectId === target.projectId));
+			const existing = (await inbox.listPendingAsk()).find((row) => row.origin === origin && row.message === message && row.triggerId === target.triggerId && (!group || row.projectId === target.projectId));
 			if (existing) return existing;
 			const row = await inbox.enqueueAsk({
-				...target,
+				threadId: target.threadId,
+				triggerId: target.triggerId,
+				projectId: target.projectId,
+				mainAgentId: target.mainAgentId ?? null,
 				type: "user",
-				origin: "orchestrator",
+				origin,
 				message,
 				dedupeKey
 			});
@@ -21233,6 +24703,7 @@ const OBSERVER_LAST_ERROR_PREFIX = "observer_last_error:";
 const MAX_CHAINED_OBSERVER_STEPS = 5;
 const BUDGET_SKIP_RUN_DEDUP_MS = 3e5;
 const REJECTION_REPLY_COOLDOWN_MS = 1e4;
+const INBOUND_DEBOUNCE_MAX_WINDOW_MS = 6e3;
 function normalizeIsoTimestamp(value) {
 	if (!value) return now();
 	const numeric = Number(value);
@@ -21302,6 +24773,8 @@ var BoundedFifoSet = class {
 	}
 };
 function createChatChannel(driver, deps) {
+	const platform = chatPlatformOf(driver.id) ?? driver.id;
+	const targetRole = deps.targetRole ?? "orchestrator";
 	const isPrivateOnly = hasDriverCapability(driver.capabilities, "private_only");
 	const ownMessageIds = new BoundedFifoSet(driver.id, OWN_MESSAGES_STATE_KEY, FIFO_LIMIT);
 	const seenInboundIds = new BoundedFifoSet(driver.id, SEEN_INBOUND_STATE_KEY, FIFO_LIMIT);
@@ -21316,17 +24789,80 @@ function createChatChannel(driver, deps) {
 	const directTriggerEpoch = /* @__PURE__ */ new Map();
 	const publishLocks = /* @__PURE__ */ new Map();
 	const lastRejectionReplyMs = /* @__PURE__ */ new Map();
+	const keywordCoalesceTimers = /* @__PURE__ */ new Map();
+	const inboundDebounceGroups = /* @__PURE__ */ new Map();
+	const pendingTypingReactions = /* @__PURE__ */ new Map();
 	let activeHandle = null;
 	let activeCredentials = null;
 	let lifecycleLock = Promise.resolve();
 	let connectController = null;
 	let statusState = { status: "disconnected" };
+	async function reactMessage(messageId, emojiType, signal) {
+		const trimmedId = messageId.trim();
+		const trimmedEmoji = emojiType.trim();
+		if (!trimmedId || !trimmedEmoji) return null;
+		if (!hasDriverCapability(driver.capabilities, "reaction")) return null;
+		if (activeHandle?.addReaction) return activeHandle.addReaction(trimmedId, trimmedEmoji, signal);
+		if (!driver.addReaction) return null;
+		const credentials = await deps.loadCredentials();
+		if (!credentials) return null;
+		return driver.addReaction(trimmedId, trimmedEmoji, credentials, signal);
+	}
+	async function addTypingReaction(messageId) {
+		if (!messageId || !hasDriverCapability(driver.capabilities, "reaction")) return;
+		try {
+			const reactionId = await reactMessage(messageId, "Typing");
+			if (!reactionId) return;
+			if (pendingTypingReactions.size >= FIFO_LIMIT) {
+				const oldest = pendingTypingReactions.keys().next().value;
+				if (oldest !== void 0) pendingTypingReactions.delete(oldest);
+			}
+			pendingTypingReactions.set(messageId, reactionId);
+		} catch {}
+	}
+	async function clearTypingReaction(messageId) {
+		if (!messageId) return;
+		const reactionId = pendingTypingReactions.get(messageId);
+		if (!reactionId) return;
+		pendingTypingReactions.delete(messageId);
+		try {
+			if (activeHandle?.removeReaction) {
+				await activeHandle.removeReaction(messageId, reactionId);
+				return;
+			}
+			if (!driver.removeReaction) return;
+			const credentials = await deps.loadCredentials();
+			if (!credentials) return;
+			await driver.removeReaction(messageId, reactionId, credentials);
+		} catch {}
+	}
+	function clearKeywordTimer(chatId) {
+		const existing = keywordCoalesceTimers.get(chatId);
+		if (existing !== void 0) {
+			clearTimeout(existing);
+			keywordCoalesceTimers.delete(chatId);
+		}
+	}
+	function scheduleKeywordFlush(chatId, delayMs) {
+		clearKeywordTimer(chatId);
+		const timer = setTimeout(() => {
+			keywordCoalesceTimers.delete(chatId);
+			if (!inFlightObserver.has(chatId)) runSingleFlightObserver(chatId, Date.now()).catch(() => void 0);
+		}, Math.max(0, delayMs));
+		timer.unref?.();
+		keywordCoalesceTimers.set(chatId, timer);
+	}
 	function updateStatus(next) {
 		statusState = {
 			...statusState,
 			...next
 		};
 		deps.onStatusChange?.(statusState);
+	}
+	async function resolveMainAgentId() {
+		if (deps.resolveMainAgentId) return deps.resolveMainAgentId();
+		if (deps.mainAgentId !== void 0) return deps.mainAgentId;
+		return (await db.channel.findById(driver.id))?.mainAgentId ?? null;
 	}
 	async function isEnabled() {
 		if (deps.isEnabled) return deps.isEnabled();
@@ -21367,7 +24903,7 @@ function createChatChannel(driver, deps) {
 			title: cleanChatTitle || defaultTitle(message.scope, message.senderName || message.chatId, message.text),
 			url: message.url
 		};
-		if (driver.id === "feishu") {
+		if (platform === "feishu") {
 			if (message.scope === "direct") return {
 				refId: `dm:${message.chatId}`,
 				title: cleanChatTitle || defaultTitle("direct", message.senderName || message.chatId, message.text),
@@ -21436,19 +24972,9 @@ function createChatChannel(driver, deps) {
 		await courier.record(driver.id, "trigger_meta", triggerId, meta);
 		await triggerRouting.recordRejected(triggerId, reason, now());
 	}
-	async function sendRejectionReply(message, refId, threadId, reason, signal) {
-		const key = `${message.chatId}:${message.senderId.toLowerCase()}`;
-		const nowMs = Date.now();
-		const prevMs = lastRejectionReplyMs.get(key);
-		if (prevMs !== void 0 && nowMs - prevMs < REJECTION_REPLY_COOLDOWN_MS) return;
-		lastRejectionReplyMs.set(key, nowMs);
-		if (lastRejectionReplyMs.size > FIFO_LIMIT) {
-			const oldest = lastRejectionReplyMs.keys().next().value;
-			if (oldest !== void 0) lastRejectionReplyMs.delete(oldest);
-		}
-		const text = reason === "user_denied" ? "当前账号无权触发此机器人（已被加入黑名单）。" : driver.id === "ds-bot" ? "当前账号不在允许名单中，无法触发此机器人。请联系管理员检查渠道权限。" : `当前账号不在允许名单中，无法触发此机器人（标识：${message.senderId}）。请联系管理员在渠道设置中添加白名单或绑定账号。`;
+	async function sendSystemReply(message, refId, threadId, inboxId, text, signal) {
 		const request = {
-			inboxId: `drop:${message.messageId}`,
+			inboxId,
 			kind: "notice",
 			scope: message.scope,
 			chatId: message.chatId,
@@ -21469,6 +24995,19 @@ function createChatChannel(driver, deps) {
 			}
 			if (sent?.remoteId) await ownMessageIds.add(sent.remoteId);
 		} catch {}
+	}
+	async function sendRejectionReply(message, refId, threadId, reason, signal) {
+		const key = `${message.chatId}:${message.senderId.toLowerCase()}`;
+		const nowMs = Date.now();
+		const prevMs = lastRejectionReplyMs.get(key);
+		if (prevMs !== void 0 && nowMs - prevMs < REJECTION_REPLY_COOLDOWN_MS) return;
+		lastRejectionReplyMs.set(key, nowMs);
+		if (lastRejectionReplyMs.size > FIFO_LIMIT) {
+			const oldest = lastRejectionReplyMs.keys().next().value;
+			if (oldest !== void 0) lastRejectionReplyMs.delete(oldest);
+		}
+		const text = reason === "user_denied" ? "当前账号无权触发此机器人（已被加入黑名单）。" : platform === "ds-bot" ? "当前账号不在允许名单中，无法触发此机器人。请联系管理员检查渠道权限。" : `当前账号不在允许名单中，无法触发此机器人（标识：${message.senderId}）。请联系管理员在面板生成一次性绑定密钥发给我，或在渠道设置中添加白名单。`;
+		await sendSystemReply(message, refId, threadId, `drop:${message.messageId}`, text, signal);
 	}
 	async function lookupAskMessageRef(remoteIds) {
 		for (const remoteId of remoteIds) {
@@ -21505,16 +25044,18 @@ function createChatChannel(driver, deps) {
 		}
 		const ask = await db.inbox.findById(askId);
 		if (!ask || ask.type !== "user" || !isOpenAsk(ask)) return null;
-		if ((ask.threadId ?? (ask.triggerId && (await db.trigger.findById(ask.triggerId))?.threadId)) !== threadId) return {
+		const target = ask.threadId ?? (ask.triggerId && (await db.trigger.findById(ask.triggerId))?.threadId);
+		const approval = await lookupTicketApproval(askId, driver.id);
+		const crossThreadAdminApproval = Boolean(approval && canDispatch && (quotedRef?.askId === approval.askId || parsed?.askId === approval.askId));
+		if (target !== threadId && !crossThreadAdminApproval) return {
 			action: "ignored",
 			reason: "wrong_thread",
 			threadId
 		};
-		const approval = await lookupTicketApproval(askId, driver.id);
 		if (approval) {
 			if (message.nativeAnswer) return null;
 			const decision = !/[\r\n]/.test(answer) && parseApprovalTextReply(answer)?.decision;
-			if (!decision || approval.threadId !== threadId) return null;
+			if (!decision || approval.threadId !== threadId && !crossThreadAdminApproval) return null;
 			const decided = await decideTicketApproval({
 				askId,
 				decision,
@@ -21538,7 +25079,11 @@ function createChatChannel(driver, deps) {
 				triggerId: approval.triggerId
 			};
 		}
-		if (!canDispatch || quotedRef?.kind === "approval") return null;
+		if (quotedRef?.kind === "approval") return null;
+		if (!canDispatch) {
+			const askMeta = ask.triggerId ? await courier.state(driver.id, "trigger_meta", ask.triggerId) : void 0;
+			if (!Boolean(askMeta?.senderId && askMeta.senderId.trim().toLowerCase() === message.senderId.trim().toLowerCase())) return null;
+		}
 		if (!await db.inbox.answerByUser(askId, answer, now())) return {
 			action: "ignored",
 			reason: "already_answered",
@@ -21549,7 +25094,7 @@ function createChatChannel(driver, deps) {
 			action: "answered",
 			askId,
 			threadId,
-			...driver.id === "ds-bot" && ask.triggerId ? { triggerId: ask.triggerId } : {}
+			...platform === "ds-bot" && ask.triggerId ? { triggerId: ask.triggerId } : {}
 		};
 	}
 	async function resolveEffectiveProjectId(existingProjectId, defaultProjectId) {
@@ -21588,7 +25133,7 @@ function createChatChannel(driver, deps) {
 		}), now());
 	}
 	async function coalesceUnreadPassiveOrchestratorInbox(threadId, chatId, newInboxId, doneAt) {
-		const pending = await db.inbox.listPending("orchestrator");
+		const pending = await db.inbox.listPending(targetRole);
 		for (const prior of pending) {
 			if (prior.id === newInboxId || prior.kind !== "trigger" || prior.readAt !== null) continue;
 			const sameThread = prior.threadId === threadId;
@@ -21620,13 +25165,15 @@ function createChatChannel(driver, deps) {
 			await wakeMailboxes();
 			return;
 		}
-		const inboxId = `${triggerId}:inbox:main`;
+		const mainAgentId = thread.mainAgentId ?? await resolveMainAgentId();
+		const inboxId = `${triggerId}:inbox:${targetRole === "orchestrator" ? "main" : targetRole}`;
 		if (isPassiveBatch) await coalesceUnreadPassiveOrchestratorInbox(thread.id, chatId ?? "", inboxId, createdAt);
 		const projectId = driver.id === "ds-bot" && chatId?.startsWith("room:") ? null : thread.projectId;
 		await triggerRouting.deliver(triggerId, [{
 			target: {
-				key: "main",
-				type: "orchestrator",
+				key: targetRole === "orchestrator" ? "main" : targetRole,
+				type: targetRole,
+				...mainAgentId ? { mainAgentId } : {},
 				projectId,
 				ticketId: null
 			},
@@ -21643,7 +25190,7 @@ function createChatChannel(driver, deps) {
 	async function emitPassiveTrigger(state, policy, decision) {
 		if (state.messages.length === 0) return null;
 		const lastMsg = state.messages.at(-1);
-		const refId = driver.id === "feishu" ? state.anchorRootId ? `${state.chatId}:${state.anchorRootId}` : state.chatId : `group:${state.chatId}`;
+		const refId = platform === "feishu" ? state.anchorRootId ? `${state.chatId}:${state.anchorRootId}` : state.chatId : `group:${state.chatId}`;
 		const canonicalThreadId = `${driver.id}:${refId}`;
 		const existingThread = await db.thread.findByRef(driver.id, refId);
 		const createdAt = normalizeIsoTimestamp(lastMsg.createdAt);
@@ -21652,6 +25199,7 @@ function createChatChannel(driver, deps) {
 		const title = cleanStateTitle || cleanExistingTitle || defaultTitle("group", state.chatId, decision?.title ?? lastMsg.text);
 		const url = `thread/${canonicalThreadId}`;
 		const projectId = await resolveEffectiveProjectId(existingThread?.projectId, policy.defaultProjectId);
+		const mainAgentId = existingThread?.mainAgentId ?? await resolveMainAgentId();
 		const thread = await recordThread({
 			channel: driver.id,
 			refId,
@@ -21660,7 +25208,8 @@ function createChatChannel(driver, deps) {
 			url,
 			createdAt: existingThread?.createdAt ?? normalizeIsoTimestamp(state.messages[0].createdAt),
 			updatedAt: createdAt,
-			projectId
+			projectId,
+			mainAgentId
 		});
 		const triggerId = await chatTriggerId(thread.id, "batch", lastMsg.messageId);
 		const bodyText = decision ? formatObserverProposalCard(state, decision) : formatPassiveBatchText(state);
@@ -21759,11 +25308,13 @@ function createChatChannel(driver, deps) {
 						const readiness = evaluateBufferReadiness(filteredBuffer, policy, effectiveNowMs);
 						if (!readiness.ready) return null;
 						triggerReason = [
+							"keyword",
 							"count",
 							"interval",
 							"force_count",
 							"force_wait"
 						].includes(readiness.reason) ? readiness.reason : "count";
+						if (triggerReason !== "keyword" && isWithinQuietHours(policy.quietHours, new Date(effectiveNowMs))) return null;
 					}
 					await budgetTracker.hydrate(effectiveNowMs);
 					if (!budgetTracker.available(policy.observer.hourlyBudget, effectiveNowMs)) {
@@ -21858,6 +25409,7 @@ function createChatChannel(driver, deps) {
 						chatId,
 						...snapshot.chatTitle ? { chatTitle: snapshot.chatTitle } : {},
 						criteria: policy.observer.criteria,
+						...snapshot.matchedKeywords?.length ? { matchedKeywords: snapshot.matchedKeywords } : {},
 						...watermark?.tail?.length ? { tailContext: watermark.tail.slice(-2) } : {},
 						messages: snapshot.messages,
 						...policy.defaultProjectId ? { defaultProjectId: policy.defaultProjectId } : {}
@@ -21971,8 +25523,9 @@ function createChatChannel(driver, deps) {
 						};
 					}
 					const isUrgent = decision.urgency === "urgent";
+					const keywordBypass = triggerReason === "keyword" && policy.observer.keywordBypassCooldown !== false;
 					const lastSpeak = await readObserverLastSpeak(chatId);
-					if (!manual && !isUrgent && policy.observer.cooldownSeconds > 0 && lastSpeak && effectiveNowMs - lastSpeak.atMs < policy.observer.cooldownSeconds * 1e3) {
+					if (!manual && !isUrgent && !keywordBypass && policy.observer.cooldownSeconds > 0 && lastSpeak && effectiveNowMs - lastSpeak.atMs < policy.observer.cooldownSeconds * 1e3) {
 						await recordObserverSkip(chatId, "speak_cooldown", {
 							lastTriggerId: lastSpeak.triggerId,
 							title: decision.title
@@ -22252,7 +25805,7 @@ function createChatChannel(driver, deps) {
 				chatId,
 				thread,
 				fallbackUrl,
-				rootId: driver.id === "feishu" && scope === "group" && thread.refId.includes(":") ? thread.refId.slice(thread.refId.indexOf(":") + 1) : void 0,
+				rootId: platform === "feishu" && scope === "group" && thread.refId.includes(":") ? thread.refId.slice(thread.refId.indexOf(":") + 1) : void 0,
 				signal,
 				options
 			}), offset, limit, options?.latest),
@@ -22271,7 +25824,7 @@ function createChatChannel(driver, deps) {
 			chatId: meta.chatId
 		} : extractChatScopeAndId(driver.id, thread.refId);
 		const messageId = meta?.messageId ?? (trigger.ref && trigger.ref !== "passive_batch" ? trigger.ref : void 0);
-		const rootId = meta?.rootId ?? (driver.id === "feishu" && scope === "group" && thread.refId.includes(":") ? thread.refId.slice(thread.refId.indexOf(":") + 1) : void 0);
+		const rootId = meta?.rootId ?? (platform === "feishu" && scope === "group" && thread.refId.includes(":") ? thread.refId.slice(thread.refId.indexOf(":") + 1) : void 0);
 		const parentId = meta?.parentId ?? meta?.replyToMessageId;
 		if (driver.id === "ds-bot" && thread.refId.startsWith("group:")) {
 			if (scope !== "group" || thread.refId !== `group:${chatId}`) throw new ChannelError("scope_denied");
@@ -22468,12 +26021,13 @@ function createChatChannel(driver, deps) {
 			};
 		}
 		const config = isPrivateOnly ? void 0 : await deps.loadConfig();
+		let userAccess = {
+			allowed: true,
+			denied: false,
+			isAdmin: true
+		};
+		if (action.senderId && config) userAccess = checkUserAccess(config, action.senderId, await chatAdministratorsFor(driver.id, action.senderId));
 		if (action.senderId && action.chatId) {
-			const access = config ? checkUserAccess(config, action.senderId, await chatAdministratorsFor(driver.id, action.senderId)) : {
-				allowed: true,
-				denied: false,
-				isAdmin: true
-			};
 			const extracted = action.threadId ? extractChatScopeAndId(driver.id, action.threadId) : void 0;
 			await recordChatKnownMember(driver.id, {
 				senderId: action.senderId,
@@ -22481,8 +26035,50 @@ function createChatChannel(driver, deps) {
 				scope: extracted?.scope ?? (isPrivateOnly ? "direct" : "group"),
 				chatId: action.chatId,
 				lastSeenAt: normalizeIsoTimestamp(action.createdAt),
-				...!access.allowed ? { lastDroppedReason: access.reason ?? "user_not_allowed" } : {}
+				...!userAccess.allowed ? { lastDroppedReason: userAccess.reason ?? "user_not_allowed" } : {}
 			});
+		}
+		if (action.decision === "answer") {
+			const ask = await db.inbox.findById(action.askId);
+			if (!ask || ask.type !== "user" || ask.kind !== "ask") return {
+				ok: false,
+				status: "not_found"
+			};
+			if (!userAccess.isAdmin) {
+				if (userAccess.denied) return {
+					ok: false,
+					status: "denied",
+					reason: "user_denied"
+				};
+				const askMeta = ask.triggerId ? await courier.state(driver.id, "trigger_meta", ask.triggerId) : void 0;
+				if (!Boolean(askMeta?.senderId && action.senderId && askMeta.senderId.trim().toLowerCase() === action.senderId.trim().toLowerCase())) return {
+					ok: false,
+					status: "denied",
+					reason: userAccess.reason ?? "user_not_allowed"
+				};
+			}
+			if (ask.status !== "pending") return {
+				ok: true,
+				status: "already_decided",
+				question: ask.message
+			};
+			const answerText = action.answerText?.trim() ?? "";
+			if (!answerText) return {
+				ok: false,
+				status: "not_found"
+			};
+			if (!await db.inbox.answerByUser(ask.id, answerText, now())) return {
+				ok: true,
+				status: "already_decided",
+				question: ask.message
+			};
+			await wakeAnswerMailboxes();
+			return {
+				ok: true,
+				status: "answered",
+				answerText,
+				question: ask.message
+			};
 		}
 		return decideTicketApproval({
 			askId: action.askId,
@@ -22492,6 +26088,7 @@ function createChatChannel(driver, deps) {
 			actorId: action.senderId,
 			actorName: action.senderName,
 			config,
+			...action.messageId ? { excludeMessageId: action.messageId } : {},
 			wakeAnswers: wakeAnswerMailboxes
 		});
 	}
@@ -22553,16 +26150,73 @@ function createChatChannel(driver, deps) {
 			reason: "group_unsupported"
 		};
 		const config = await deps.loadConfig();
-		if (!isPrivateOnly && message.scope === "group" && !isGroupListened(config, message.chatId)) return {
-			action: "ignored",
-			reason: "group_not_listened"
-		};
 		const quotedIds = [message.replyToMessageId, message.parentId].filter((id) => Boolean(id));
 		const quotedBot = quotedIds.some((id) => ownMessageIds.has(id));
 		const quotedAskRef = quotedIds.length > 0 ? await lookupAskMessageRef(quotedIds) : void 0;
 		const quotedBotAddressed = !message.mentionedOthers;
 		const effectiveMentioned = message.scope === "direct" || message.mentionedBot || quotedBotAddressed && (quotedBot || Boolean(quotedAskRef));
-		if (driver.id === "ds-bot" && !effectiveMentioned && !resolveGroupPolicy(config, message.chatId).passiveGroupEnabled) return {
+		if (!isPrivateOnly && !message.isBot && effectiveMentioned && deps.redeemAdminBind) {
+			const bindCode = extractAdminBindCode(message.text);
+			if (bindCode) {
+				const resolvedBindRef = defaultThreadRef(message);
+				const bindThreadId = `${driver.id}:${resolvedBindRef.refId}`;
+				const seenAt = normalizeIsoTimestamp(message.createdAt);
+				const baseCheck = evaluateChatAccess(config, {
+					channelId: driver.id,
+					userId: message.senderId,
+					scope: message.scope,
+					chatId: message.chatId,
+					administrators: await chatAdministratorsFor(driver.id, message.senderId)
+				});
+				await recordChatKnownMember(driver.id, {
+					senderId: message.senderId,
+					senderName: message.senderName || message.senderId,
+					scope: message.scope,
+					chatId: message.chatId,
+					...message.chatTitle ? { chatTitle: message.chatTitle } : {},
+					lastSeenAt: seenAt,
+					...baseCheck.denied ? { lastDroppedReason: "user_denied" } : {}
+				});
+				if (baseCheck.denied) {
+					await sendRejectionReply(message, resolvedBindRef.refId, bindThreadId, "user_denied", signal);
+					return {
+						action: "dropped",
+						reason: "user_denied",
+						threadId: bindThreadId
+					};
+				}
+				const outcome = await deps.redeemAdminBind({
+					code: bindCode,
+					channelId: driver.id,
+					senderId: message.senderId,
+					senderName: message.senderName || message.senderId,
+					scope: message.scope,
+					chatId: message.chatId,
+					...message.chatTitle ? { chatTitle: message.chatTitle } : {}
+				});
+				if (outcome.status === "bound") {
+					const boundLabel = outcome.token.account ? `${outcome.token.boundSenderName || message.senderName || message.senderId} → 账号 ${outcome.token.account}` : outcome.token.boundSenderName || message.senderName || message.senderId;
+					await sendSystemReply(message, resolvedBindRef.refId, bindThreadId, `bind:${message.messageId}`, `已成功绑定为管理员（${boundLabel}），现在可以直接 @ 我建单、派活和审批。`, signal);
+					return {
+						action: "answered",
+						reason: "admin_bound",
+						threadId: bindThreadId
+					};
+				}
+				const errorText = outcome.status === "expired" ? "该管理员绑定密钥已过期，请在面板重新生成。" : outcome.status === "used" ? "该管理员绑定密钥已被使用，每次绑定需在面板生成新的密钥。" : outcome.status === "wrong_channel" ? "该管理员绑定密钥仅限指定渠道使用，请向对应机器人发送或在面板重新生成。" : "该管理员绑定密钥无效或已撤销，请在面板重新生成。";
+				await sendSystemReply(message, resolvedBindRef.refId, bindThreadId, `bind-err:${message.messageId}`, errorText, signal);
+				return {
+					action: "ignored",
+					reason: `admin_bind_${outcome.status}`,
+					threadId: bindThreadId
+				};
+			}
+		}
+		if (!isPrivateOnly && message.scope === "group" && !isGroupListened(config, message.chatId)) return {
+			action: "ignored",
+			reason: "group_not_listened"
+		};
+		if (platform === "ds-bot" && !effectiveMentioned && !resolveGroupPolicy(config, message.chatId).passiveGroupEnabled) return {
 			action: "ignored",
 			reason: "passive_disabled"
 		};
@@ -22572,6 +26226,9 @@ function createChatChannel(driver, deps) {
 			allowed: true,
 			denied: false,
 			role: "admin",
+			permission: "admin",
+			canReadRepo: true,
+			canPropose: true,
 			canDispatch: true
 		} : evaluateChatAccess(config, {
 			channelId: driver.id,
@@ -22644,106 +26301,160 @@ function createChatChannel(driver, deps) {
 					threadId
 				};
 			}
-			const landed = await landAttachments(message, signal);
-			const fullText = [message.text.trim(), formatInboundAttachmentLines(landed)].filter(Boolean).join("\n");
-			if (!fullText) return {
-				action: "ignored",
-				reason: "empty_message",
-				threadId
-			};
-			const createdAt = normalizeIsoTimestamp(message.createdAt);
-			const directTriggerId = await chatTriggerId(threadId, "msg", message.messageId);
-			await recordChatArchiveMessage(driver.id, message.chatId, {
-				messageId: message.messageId,
-				senderId: message.senderId,
-				senderName: actorLabel,
-				scope: message.scope,
-				mentionedBot: effectiveMentioned,
-				triggerId: directTriggerId,
-				...message.isBot ? { isBot: true } : {},
-				...driver.id === "ds-bot" ? { threadId } : {},
-				text: message.text,
-				createdAt,
-				...message.replyToMessageId ? { replyToMessageId: message.replyToMessageId } : {},
-				...message.rootId ? { rootId: message.rootId } : {},
-				...message.parentId ? { parentId: message.parentId } : {},
-				...message.url ? { url: message.url } : {},
-				...landed.imagePaths.length > 0 ? { imagePaths: landed.imagePaths } : {},
-				...landed.files.length > 0 ? { attachments: landed.files } : {}
-			});
-			await recordChatRoomMeta(driver.id, {
-				chatId: message.chatId,
-				scope: message.scope,
-				...message.chatTitle ? { title: message.chatTitle } : {},
-				lastMessageAt: createdAt,
-				lastMessagePreview: fullText,
-				lastSenderName: actorLabel
-			});
-			if (message.scope === "group" && !message.isBot) {
-				directTriggerEpoch.set(message.chatId, (directTriggerEpoch.get(message.chatId) ?? 0) + 1);
-				await serializeChatFlush(message.chatId, async () => {
-					const pendingBuf = await readPassiveBuffer(driver.id, message.chatId);
-					const directBufferedItem = {
-						messageId: message.messageId,
-						senderId: message.senderId,
-						senderName: actorLabel,
-						text: message.text,
-						createdAt,
-						...message.rootId ? { rootId: message.rootId } : {},
-						...message.replyToMessageId ? { replyToMessageId: message.replyToMessageId } : {},
-						...landed.imagePaths.length > 0 ? { imagePaths: landed.imagePaths } : {},
-						...landed.files.length > 0 ? { attachments: landed.files } : {}
-					};
-					await advanceObserverWatermark(driver.id, message.chatId, [...pendingBuf?.messages ?? [], directBufferedItem]);
-					await clearPassiveBuffer(driver.id, message.chatId);
+			const debounceSec = config.inboundDebounceSeconds ?? deps.defaultInboundDebounceSeconds ?? 0;
+			const debounceMs = Math.round(Math.max(0, debounceSec) * 1e3);
+			const executeDirectMessage = async (effectiveMessage) => {
+				const landed = await landAttachments(effectiveMessage, signal);
+				const fullText = [effectiveMessage.text.trim(), formatInboundAttachmentLines(landed)].filter(Boolean).join("\n");
+				if (!fullText) return {
+					action: "ignored",
+					reason: "empty_message",
+					threadId
+				};
+				addTypingReaction(effectiveMessage.messageId);
+				const createdAt = normalizeIsoTimestamp(effectiveMessage.createdAt);
+				const directTriggerId = await chatTriggerId(threadId, "msg", effectiveMessage.messageId);
+				await recordChatArchiveMessage(driver.id, effectiveMessage.chatId, {
+					messageId: effectiveMessage.messageId,
+					senderId: effectiveMessage.senderId,
+					senderName: actorLabel,
+					scope: effectiveMessage.scope,
+					mentionedBot: effectiveMentioned,
+					triggerId: directTriggerId,
+					...effectiveMessage.isBot ? { isBot: true } : {},
+					...driver.id === "ds-bot" ? { threadId } : {},
+					text: effectiveMessage.text,
+					createdAt,
+					...effectiveMessage.replyToMessageId ? { replyToMessageId: effectiveMessage.replyToMessageId } : {},
+					...effectiveMessage.rootId ? { rootId: effectiveMessage.rootId } : {},
+					...effectiveMessage.parentId ? { parentId: effectiveMessage.parentId } : {},
+					...effectiveMessage.url ? { url: effectiveMessage.url } : {},
+					...landed.imagePaths.length > 0 ? { imagePaths: landed.imagePaths } : {},
+					...landed.files.length > 0 ? { attachments: landed.files } : {}
 				});
+				await recordChatRoomMeta(driver.id, {
+					chatId: effectiveMessage.chatId,
+					scope: effectiveMessage.scope,
+					...effectiveMessage.chatTitle ? { title: effectiveMessage.chatTitle } : {},
+					lastMessageAt: createdAt,
+					lastMessagePreview: fullText,
+					lastSenderName: actorLabel
+				});
+				if (effectiveMessage.scope === "group" && !effectiveMessage.isBot) {
+					clearKeywordTimer(effectiveMessage.chatId);
+					directTriggerEpoch.set(effectiveMessage.chatId, (directTriggerEpoch.get(effectiveMessage.chatId) ?? 0) + 1);
+					await serializeChatFlush(effectiveMessage.chatId, async () => {
+						const pendingBuf = await readPassiveBuffer(driver.id, effectiveMessage.chatId);
+						const directBufferedItem = {
+							messageId: effectiveMessage.messageId,
+							senderId: effectiveMessage.senderId,
+							senderName: actorLabel,
+							text: effectiveMessage.text,
+							createdAt,
+							...effectiveMessage.rootId ? { rootId: effectiveMessage.rootId } : {},
+							...effectiveMessage.replyToMessageId ? { replyToMessageId: effectiveMessage.replyToMessageId } : {},
+							...landed.imagePaths.length > 0 ? { imagePaths: landed.imagePaths } : {},
+							...landed.files.length > 0 ? { attachments: landed.files } : {}
+						};
+						await advanceObserverWatermark(driver.id, effectiveMessage.chatId, [...pendingBuf?.messages ?? [], directBufferedItem]);
+						await clearPassiveBuffer(driver.id, effectiveMessage.chatId);
+					});
+				}
+				const existingThread = await db.thread.findByRef(driver.id, resolvedRef.refId);
+				const url = resolvedRef.url ?? `thread/${threadId}`;
+				const projectId = await resolveEffectiveProjectId(existingThread?.projectId, groupPolicy?.defaultProjectId);
+				const cleanExistingTitle = existingThread?.title ? sanitizeChatTitle(existingThread.title) : "";
+				const mainAgentId = existingThread?.mainAgentId ?? await resolveMainAgentId();
+				const thread = await recordThread({
+					channel: driver.id,
+					refId: resolvedRef.refId,
+					kind: "chat",
+					title: cleanExistingTitle || resolvedRef.title,
+					url,
+					createdAt: existingThread?.createdAt ?? createdAt,
+					updatedAt: createdAt,
+					projectId,
+					mainAgentId
+				});
+				const triggerId = thread.id === threadId ? directTriggerId : await chatTriggerId(thread.id, "msg", effectiveMessage.messageId);
+				await db.trigger.ingest({
+					id: triggerId,
+					channelId: driver.id,
+					threadId: thread.id,
+					kind: existingThread ? "comment" : "open",
+					actorName: actorLabel,
+					human: effectiveMessage.isBot ? 0 : 1,
+					mentioned: Number(effectiveMentioned),
+					text: fullText,
+					url: thread.url ?? url,
+					at: createdAt,
+					ref: effectiveMessage.messageId
+				});
+				const meta = {
+					messageId: effectiveMessage.messageId,
+					rootId: effectiveMessage.rootId ?? (platform === "feishu" && effectiveMessage.scope === "group" ? effectiveMessage.messageId : void 0),
+					parentId: effectiveMessage.parentId,
+					replyToMessageId: effectiveMessage.replyToMessageId,
+					chatId: effectiveMessage.chatId,
+					scope: effectiveMessage.scope,
+					senderId: effectiveMessage.senderId,
+					senderRole: access.role,
+					...effectiveMessage.round ? { round: effectiveMessage.round } : {}
+				};
+				await courier.record(driver.id, "trigger_meta", triggerId, meta);
+				await dispatchTriggerToInbox(thread, triggerId, effectiveMessage.round ? `${fullText}\n\n${formatRoundContext(effectiveMessage.round)}` : fullText, createdAt, effectiveMentioned, false, effectiveMessage.chatId, effectiveMessage.scope === "direct" ? "私聊消息，通过渠道准入" : "群聊 @ 提及，通过渠道准入");
+				return {
+					action: "triggered",
+					triggerId,
+					threadId: thread.id
+				};
+			};
+			if (debounceMs <= 0) return executeDirectMessage(message);
+			const debounceKey = `${message.chatId}:${message.senderId.toLowerCase()}`;
+			const mergeMessages = (items) => {
+				const latest = items.at(-1);
+				const first = items[0];
+				const mergedText = items.map((item) => item.text.trim()).filter(Boolean).join("\n");
+				const mergedAttachments = items.flatMap((item) => item.attachments ?? []);
+				return {
+					...latest,
+					text: mergedText,
+					...mergedAttachments.length > 0 ? { attachments: mergedAttachments } : {},
+					...first.rootId && !latest.rootId ? { rootId: first.rootId } : {},
+					...first.replyToMessageId && !latest.replyToMessageId ? { replyToMessageId: first.replyToMessageId } : {}
+				};
+			};
+			const existingBatch = inboundDebounceGroups.get(debounceKey);
+			if (existingBatch) {
+				existingBatch.messages.push(message);
+				clearTimeout(existingBatch.timer);
+				const elapsed = Date.now() - existingBatch.firstAtMs;
+				const remainingDelay = Math.max(0, Math.min(debounceMs, INBOUND_DEBOUNCE_MAX_WINDOW_MS - elapsed));
+				existingBatch.timer = setTimeout(() => {
+					inboundDebounceGroups.delete(debounceKey);
+					executeDirectMessage(mergeMessages(existingBatch.messages)).then(existingBatch.resolve, existingBatch.reject);
+				}, remainingDelay);
+				existingBatch.timer.unref?.();
+				return {
+					action: "buffered",
+					reason: "inbound_debounce",
+					threadId
+				};
 			}
-			const existingThread = await db.thread.findByRef(driver.id, resolvedRef.refId);
-			const url = resolvedRef.url ?? `thread/${threadId}`;
-			const projectId = await resolveEffectiveProjectId(existingThread?.projectId, groupPolicy?.defaultProjectId);
-			const cleanExistingTitle = existingThread?.title ? sanitizeChatTitle(existingThread.title) : "";
-			const thread = await recordThread({
-				channel: driver.id,
-				refId: resolvedRef.refId,
-				kind: "chat",
-				title: cleanExistingTitle || resolvedRef.title,
-				url,
-				createdAt: existingThread?.createdAt ?? createdAt,
-				updatedAt: createdAt,
-				projectId
+			return new Promise((resolve, reject) => {
+				const entry = {
+					messages: [message],
+					firstAtMs: Date.now(),
+					resolve,
+					reject,
+					timer: setTimeout(() => {
+						inboundDebounceGroups.delete(debounceKey);
+						executeDirectMessage(mergeMessages(entry.messages)).then(resolve, reject);
+					}, debounceMs)
+				};
+				entry.timer.unref?.();
+				inboundDebounceGroups.set(debounceKey, entry);
 			});
-			const triggerId = thread.id === threadId ? directTriggerId : await chatTriggerId(thread.id, "msg", message.messageId);
-			await db.trigger.ingest({
-				id: triggerId,
-				channelId: driver.id,
-				threadId: thread.id,
-				kind: existingThread ? "comment" : "open",
-				actorName: actorLabel,
-				human: message.isBot ? 0 : 1,
-				mentioned: Number(effectiveMentioned),
-				text: fullText,
-				url: thread.url ?? url,
-				at: createdAt,
-				ref: message.messageId
-			});
-			const meta = {
-				messageId: message.messageId,
-				rootId: message.rootId ?? (driver.id === "feishu" && message.scope === "group" ? message.messageId : void 0),
-				parentId: message.parentId,
-				replyToMessageId: message.replyToMessageId,
-				chatId: message.chatId,
-				scope: message.scope,
-				senderId: message.senderId,
-				senderRole: access.role,
-				...message.round ? { round: message.round } : {}
-			};
-			await courier.record(driver.id, "trigger_meta", triggerId, meta);
-			await dispatchTriggerToInbox(thread, triggerId, message.round ? `${fullText}\n\n${formatRoundContext(message.round)}` : fullText, createdAt, effectiveMentioned, false, message.chatId, message.scope === "direct" ? "私聊消息，通过渠道准入" : "群聊 @ 提及，通过渠道准入");
-			return {
-				action: "triggered",
-				triggerId,
-				threadId: thread.id
-			};
 		}
 		if (message.scope !== "group") {
 			if (message.text.trim()) {
@@ -22808,7 +26519,8 @@ function createChatChannel(driver, deps) {
 			};
 		}
 		const landed = await landAttachments(message, signal);
-		if (!message.text.trim() && landed.imagePaths.length === 0 && landed.files.length === 0) return {
+		const passiveText = [message.text.trim(), formatInboundAttachmentLines(landed)].filter(Boolean).join("\n");
+		if (!passiveText && landed.imagePaths.length === 0 && landed.files.length === 0) return {
 			action: "ignored",
 			reason: "empty_message"
 		};
@@ -22818,7 +26530,7 @@ function createChatChannel(driver, deps) {
 			senderId: message.senderId,
 			senderName: actorLabel,
 			scope: "group",
-			text: message.text,
+			text: passiveText,
 			createdAt,
 			...message.replyToMessageId ? { replyToMessageId: message.replyToMessageId } : {},
 			...message.rootId ? { rootId: message.rootId } : {},
@@ -22835,10 +26547,11 @@ function createChatChannel(driver, deps) {
 			lastMessagePreview: message.text.trim() ? message.text : formatAttachmentPreview(landed.files, landed.imagePaths.length) || formatInboundAttachmentLines(landed),
 			lastSenderName: actorLabel
 		});
-		const defaultGroupThreadId = `${driver.id}:${driver.id === "feishu" ? message.chatId : `group:${message.chatId}`}`;
+		const defaultGroupThreadId = `${driver.id}:${platform === "feishu" ? message.chatId : `group:${message.chatId}`}`;
+		const matchedKeywords = matchTriggerKeywords(passiveText, policy.observer.criteria.triggerKeywords);
 		const bufferedStep = await serializeChatFlush(message.chatId, async () => {
 			const current = await readPassiveBuffer(driver.id, message.chatId);
-			const next = appendBufferedMessage(current ? {
+			const appended = appendBufferedMessage(current ? {
 				...current,
 				chatId: message.chatId
 			} : {
@@ -22851,13 +26564,19 @@ function createChatChannel(driver, deps) {
 				messageId: message.messageId,
 				senderId: message.senderId,
 				senderName: actorLabel,
-				text: message.text,
+				text: passiveText,
 				createdAt,
 				rootId: message.rootId,
 				replyToMessageId: message.replyToMessageId,
 				...landed.imagePaths.length > 0 ? { imagePaths: landed.imagePaths } : {},
 				...landed.files.length > 0 ? { attachments: landed.files } : {}
 			}, { chatTitle: message.chatTitle });
+			const mergedKeywords = matchedKeywords.length > 0 ? [.../* @__PURE__ */ new Set([...appended.matchedKeywords ?? [], ...matchedKeywords])] : appended.matchedKeywords;
+			const next = {
+				...appended,
+				...matchedKeywords.length > 0 && appended.keywordMatchedAtMs === void 0 ? { keywordMatchedAtMs: appended.lastAtMs } : {},
+				...mergedKeywords?.length ? { matchedKeywords: mergedKeywords } : {}
+			};
 			await writePassiveBuffer(driver.id, message.chatId, next);
 			const effectiveNowMs = next.lastAtMs;
 			return {
@@ -22866,10 +26585,20 @@ function createChatChannel(driver, deps) {
 				readiness: evaluateBufferReadiness(next, policy, effectiveNowMs)
 			};
 		});
-		if (!bufferedStep.readiness.ready) return {
-			action: "buffered",
-			threadId: defaultGroupThreadId
-		};
+		if (!bufferedStep.readiness.ready) {
+			if (bufferedStep.readiness.reason === "keyword_coalesce" && policy.observer.enabled && deps.evaluateObserver) {
+				const coalesceMs = (policy.observer.keywordCoalesceSeconds ?? 3) * 1e3;
+				const firstHitMs = bufferedStep.next.keywordMatchedAtMs ?? Date.now();
+				const maxRemainingMs = Math.max(0, Math.max(coalesceMs, 8e3) - (Date.now() - firstHitMs));
+				scheduleKeywordFlush(message.chatId, Math.min(coalesceMs, maxRemainingMs));
+			}
+			return {
+				action: "buffered",
+				...bufferedStep.readiness.reason === "keyword_coalesce" ? { reason: "keyword_coalesce" } : {},
+				threadId: defaultGroupThreadId
+			};
+		}
+		clearKeywordTimer(message.chatId);
 		if (policy.observer.enabled && Boolean(deps.evaluateObserver)) {
 			if (inFlightObserver.has(message.chatId)) return {
 				action: "buffered",
@@ -23115,18 +26844,28 @@ function createChatChannel(driver, deps) {
 					chatId: meta.chatId
 				} : extractChatScopeAndId(driver.id, thread.refId);
 				const replyToMessageId = meta?.messageId ?? (trigger.ref && trigger.ref !== "passive_batch" ? trigger.ref : void 0);
-				const rootId = meta?.rootId ?? (driver.id === "feishu" && scope === "group" && thread.refId.includes(":") ? thread.refId.slice(thread.refId.indexOf(":") + 1) : void 0);
+				const rootId = meta?.rootId ?? (platform === "feishu" && scope === "group" && thread.refId.includes(":") ? thread.refId.slice(thread.refId.indexOf(":") + 1) : void 0);
+				const config = isPrivateOnly ? void 0 : await deps.loadConfig().catch(() => void 0);
+				const isMemberDirectApproval = Boolean(approval && scope === "direct" && approval.requesterId && config && !checkUserAccess(config, approval.requesterId, await chatAdministratorsFor(driver.id, approval.requesterId), driver.id).isAdmin);
 				let outboundKind = "notice";
 				let text = current.message;
-				const reply = driver.id === "ds-bot" && scope === "group" ? `请点击「回复」引用这条消息，或直接 @${activeHandle?.status?.().botName || statusState.botName || "Mesh"} ` : driver.id === "ds-bot" || driver.id === "qq" ? "请点击「回复」引用这条消息" : hasDriverCapability(driver.capabilities, "quote") ? "请引用这条消息" : "请直接";
+				const reply = platform === "ds-bot" && scope === "group" ? `请点击「回复」引用这条消息，或直接 @${activeHandle?.status?.().botName || statusState.botName || "Mesh"} ` : platform === "ds-bot" || platform === "qq" ? "请点击「回复」引用这条消息" : hasDriverCapability(driver.capabilities, "quote") ? "请引用这条消息" : "请直接";
 				if (approval) {
-					outboundKind = "approval";
-					text = `${approval.title ? `【建单确认】${approval.title}` : "【建单确认】检测到可跟进事项"}\n${approval.summary || current.message}\n\n${reply}回复「同意」确认建单，或回复「忽略」取消。`;
+					const requesterLine = approval.requesterName ? `发起人：${approval.requesterName}${scope === "direct" ? "（私聊）" : ""}\n` : "";
+					const approvalCardText = `${approval.title ? `【建单确认】${approval.title}` : "【建单确认】检测到可跟进事项"}\n${requesterLine}${approval.summary || current.message}\n\n${reply}回复「同意」确认建单，或回复「忽略」取消。`;
+					if (isMemberDirectApproval) {
+						outboundKind = "notice";
+						text = `已收到你的提案「${approval.title || "待确认事项"}」，已整理并发送给管理员审批，批复后会第一时间通知你。`;
+					} else {
+						outboundKind = "approval";
+						text = approvalCardText;
+					}
 				} else if (current.kind === "ask") {
 					outboundKind = "ask";
 					text = `${current.message}\n\n${reply}回答即可。`;
 				}
-				if (current.kind === "ask" && (await db.inbox.listPendingAsk()).some((ask) => ask.threadId === thread.id && ask.id !== current.id)) text += questionReplyHint;
+				if (current.kind === "ask" && !isMemberDirectApproval && (await db.inbox.listPendingAsk()).some((ask) => ask.threadId === thread.id && ask.id !== current.id)) text += questionReplyHint;
+				const replyMeta = await courier.state(driver.id, "reply_meta", current.id);
 				const request = {
 					inboxId: current.id,
 					kind: outboundKind,
@@ -23136,19 +26875,66 @@ function createChatChannel(driver, deps) {
 					refId: thread.refId,
 					triggerId: trigger.id,
 					text,
-					rawMessage: current.message,
+					rawMessage: isMemberDirectApproval ? text : current.message,
 					...replyToMessageId ? { replyToMessageId } : {},
 					...rootId ? { rootId } : {},
-					...approval ? { approval } : {},
-					...driver.id === "ds-bot" && scope === "direct" && outboundKind === "ask" ? { question: await loadQuestion(current.id) } : {}
+					...approval && !isMemberDirectApproval ? { approval } : {},
+					...driver.id === "ds-bot" && scope === "direct" && outboundKind === "ask" ? { question: await loadQuestion(current.id) } : {},
+					...replyMeta?.mentionUserIds?.length ? { mentionUserIds: replyMeta.mentionUserIds } : {},
+					...replyMeta?.cardMode ? { cardMode: replyMeta.cardMode } : {}
 				};
 				await db.inbox.markSending(current.id);
 				posting = true;
 				const sent = activeHandle?.send ? await activeHandle.send(request, signal) : await driver.send(request, credentials, signal);
+				clearTypingReaction(replyToMessageId);
+				if (isMemberDirectApproval && approval && config) {
+					const globalAdmins = await chatAdministratorsFor(driver.id);
+					const adminIds = collectReachableAdminIds(driver.id, config, globalAdmins);
+					const requesterLine = approval.requesterName ? `发起人：${approval.requesterName}（私聊）\n` : "";
+					const adminText = `${approval.title ? `【建单确认】${approval.title}` : "【建单确认】检测到可跟进事项"}\n${requesterLine}${approval.summary || current.message}\n\n${reply}回复「同意」确认建单，或回复「忽略」取消。`;
+					const adminNotices = [];
+					for (const adminId of adminIds) {
+						if (adminId.toLowerCase() === chatId.toLowerCase()) continue;
+						const adminRefId = platform === "feishu" ? `dm:${adminId}` : `c2c:${adminId}`;
+						const adminThreadId = `${driver.id}:${adminRefId}`;
+						const adminRequest = {
+							inboxId: `${current.id}:admin:${adminId}`,
+							kind: "approval",
+							scope: "direct",
+							chatId: adminId,
+							threadId: adminThreadId,
+							refId: adminRefId,
+							triggerId: trigger.id,
+							text: adminText,
+							rawMessage: current.message,
+							approval
+						};
+						try {
+							const adminSent = activeHandle?.send ? await activeHandle.send(adminRequest, signal) : await driver.send(adminRequest, credentials, signal);
+							const adminRemoteIds = [adminSent.remoteId, ...adminSent.remoteIdAliases ?? []].filter(Boolean);
+							for (const rid of adminRemoteIds) await ownMessageIds.add(rid);
+							if (adminSent.remoteId) {
+								adminNotices.push({
+									userId: adminId,
+									remoteMessageId: adminSent.remoteId
+								});
+								const adminAskRef = {
+									askId: current.id,
+									kind: "approval",
+									threadId: adminThreadId,
+									triggerId: trigger.id,
+									createdAt: now()
+								};
+								for (const rid of adminRemoteIds) await db.sourceState.set(driver.id, `${ASK_MSG_PREFIX}${rid}`, JSON.stringify(adminAskRef), now());
+							}
+						} catch {}
+					}
+					if (adminNotices.length > 0) await attachApprovalAdminNotices(driver.id, current.id, adminNotices);
+				}
 				const remoteIds = [sent.remoteId, ...sent.remoteIdAliases ?? []].filter(Boolean);
 				const nativeQuestion = driver.id === "ds-bot" && sent.remoteId?.startsWith("question:");
 				const rememberAsk = async () => {
-					if (current.kind !== "ask" || !sent.remoteId) return;
+					if (current.kind !== "ask" || !sent.remoteId || isMemberDirectApproval) return;
 					const askRef = {
 						askId: current.id,
 						kind: outboundKind === "approval" ? "approval" : "ask",
@@ -23311,6 +27097,17 @@ function createChatChannel(driver, deps) {
 		}
 	}
 	async function stopInternal() {
+		for (const timer of keywordCoalesceTimers.values()) clearTimeout(timer);
+		keywordCoalesceTimers.clear();
+		for (const batch of inboundDebounceGroups.values()) {
+			clearTimeout(batch.timer);
+			batch.resolve({
+				action: "ignored",
+				reason: "channel_stopped"
+			});
+		}
+		inboundDebounceGroups.clear();
+		pendingTypingReactions.clear();
 		const controller = connectController;
 		connectController = null;
 		controller?.abort(/* @__PURE__ */ new Error("chat_channel_stopped"));
@@ -23408,6 +27205,48 @@ function createChatChannel(driver, deps) {
 		},
 		handleInteraction,
 		handleInbound,
+		reactMessage,
+		async syncApprovalDecision(summary, options) {
+			const credentials = await deps.loadCredentials().catch(() => null);
+			if (!credentials) return;
+			const exclude = options?.excludeMessageId?.trim() || "";
+			const statusText = summary.status === "approved" ? summary.decidedBy ? `已允许建单 · 操作人：${summary.decidedBy}` : "已允许建单" : summary.decidedBy ? `已忽略建单请求 · 操作人：${summary.decidedBy}` : "已忽略建单请求";
+			const updater = activeHandle?.updateMessage ? (messageId, card) => activeHandle.updateMessage(messageId, card) : driver.updateMessage ? (messageId, card) => driver.updateMessage(messageId, card, credentials) : null;
+			if (updater && driver.buildApprovalDecisionCard) {
+				const card = driver.buildApprovalDecisionCard(summary, statusText);
+				const messageIds = /* @__PURE__ */ new Set();
+				if (summary.remoteMessageId?.trim()) messageIds.add(summary.remoteMessageId.trim());
+				for (const notice of summary.adminNotices ?? []) if (notice.remoteMessageId?.trim()) messageIds.add(notice.remoteMessageId.trim());
+				if (exclude) messageIds.delete(exclude);
+				for (const messageId of messageIds) try {
+					await updater(messageId, card);
+				} catch {}
+			}
+			if (summary.scope === "direct" && summary.chatId && summary.requesterId && (summary.adminNotices?.length || summary.decidedBy)) {
+				const config = isPrivateOnly ? void 0 : await deps.loadConfig().catch(() => void 0);
+				if (!(config ? checkUserAccess(config, summary.requesterId, await chatAdministratorsFor(driver.id, summary.requesterId), driver.id).isAdmin : false)) {
+					const title = summary.title?.trim() || "待确认事项";
+					const actor = summary.decidedBy?.trim() || "管理员";
+					const noticeText = summary.status === "approved" ? `管理员（${actor}）已批准你的提案「${title}」，正在安排处理。` : `管理员（${actor}）已暂缓/忽略你的提案「${title}」。`;
+					const refId = platform === "feishu" ? `dm:${summary.chatId}` : `c2c:${summary.chatId}`;
+					const notifyReq = {
+						inboxId: `approval-decision:${summary.askId}`,
+						kind: "notice",
+						scope: "direct",
+						chatId: summary.chatId,
+						threadId: summary.threadId,
+						refId,
+						triggerId: summary.triggerId,
+						text: noticeText,
+						rawMessage: noticeText
+					};
+					try {
+						const sent = activeHandle?.send ? await activeHandle.send(notifyReq) : await driver.send(notifyReq, credentials);
+						if (sent.remoteId) await ownMessageIds.add(sent.remoteId);
+					} catch {}
+				}
+			}
+		},
 		async probe(_projectId, signal) {
 			if (!await isEnabled()) throw new ChannelError("channel_disabled");
 			const credentials = await deps.loadCredentials();
@@ -23458,4 +27297,186 @@ function createChatChannel(driver, deps) {
 		}
 	};
 }
-export { array as $, triggerStrength as A, registerDsBot as B, shortKind as C, latestTriggerStrength as D, isChannelAdministrator as E, authorizationDenialMessage as F, roleModel as G, addressedToBot as H, channel as I, defineService as J, administrator as K, chat as L, ticketTarget as M, triggerRouting as N, registerMissingThreads as O, authorization as P, DSH_PLUGIN_HOME as Q, meshRoomContext as R, references as S, readChatArchive as T, ticketAllowed as U, parseDsBotChatId as V, ticketAuthorizationRequired as W, db as X, singlet as Y, isOpenAsk as Z, devops as _, hasTicketApprovalGrant as a, number as at, session as b, resolveEffectiveTicketPolicy as c, timestamp as ct, recordThread as d, isChatChannelId as dt, cursorAt as et, worker as f, listChatChannelIds as ft, worktree as g, project as h, resolveGroupPolicy as ht, findTicketApprovalGrant as i, now as it, courier as j, resolveChatTriggerAuthority as k, bindThreads as l, ChannelError as lt, server as m, isGroupListened as mt, questionParameters as n, escapeRegex$1 as nt, normalizeAndValidateTicketApproval as o, record$2 as ot, archive as p, extractChatScopeAndId as pt, setting as q, consumeTicketApprovalGrant as r, identity as rt, registerTicketApproval as s, text as st, enqueueQuestion as t, digest as tt, closeThread as u, formatRoundContext as ut, shell as v, chatEnvironment as w, inbox as x, channelProxyEnvironment as y, readDsBotGroupHistory as z };
+// src/ai/_shared/tools/channel.utils.ts
+const observed = /* @__PURE__ */ new WeakMap();
+function owner(exec) {
+	return exec.agent?.session;
+}
+/** 同一条触发的同一回复目的只入队一次；首次发送和重试复用同一个幂等键。 */
+function replyKey(triggerId, purpose) {
+	return `reply:${createHash("sha256").update(JSON.stringify([triggerId, purpose])).digest("hex").slice(0, 32)}`;
+}
+function isBareChannelKey(value) {
+	const trimmed = value.trim();
+	if (!trimmed || !trimmed.includes(":")) return false;
+	if (/\s/.test(trimmed) || /^https?:\/\//i.test(trimmed)) return false;
+	return !trimmed.startsWith("/");
+}
+async function isThreadId(value) {
+	if (!isBareChannelKey(value)) return false;
+	return Boolean(await db.thread.findById(value.trim()));
+}
+async function isTriggerId(value) {
+	if (!isBareChannelKey(value)) return false;
+	return Boolean(await db.trigger.findById(value.trim()));
+}
+async function channelResource(refs, value) {
+	const resource = value.trim();
+	const kind = shortKind(resource);
+	if (kind === "tr") return { triggerId: refs.resolve("tr", resource) };
+	if (kind === "th") return { threadId: refs.resolve("th", resource) };
+	if (kind) throw new Error("读取渠道需要话题 th: 或触发 tr: 短 ID");
+	if (resource.startsWith("trigger/")) return { triggerId: refs.resolve("tr", resource.slice(8).trim()) };
+	if (resource.startsWith("thread/")) return { threadId: refs.resolve("th", resource.slice(7).trim()) };
+	if (resource.startsWith("ticket/")) {
+		const ticketId = resource.slice(7).trim();
+		if (shortKind(ticketId)) throw new Error("ticket/ 需要工单编号");
+		return { ticketId };
+	}
+	if (await isTriggerId(resource)) return { triggerId: resource };
+	if (await isThreadId(resource)) return { threadId: resource };
+	return { resource };
+}
+function isPrivateChatThread(thread) {
+	if (thread.kind !== "chat" || !isChatChannelId(thread.channelId)) return false;
+	return extractChatScopeAndId(thread.channelId, thread.refId).scope === "direct";
+}
+function assertRoleCanReadThread(role, thread, allowedThreads) {
+	if (role === "worker" && isPrivateChatThread(thread) && !allowedThreads.has(thread.id)) throw new Error("Worker 不能读取非本任务的私聊内容");
+}
+async function filterTicketThreadsForRole(role, ownTicketId, targetTicketId, links, allowedThreads) {
+	if (role !== "worker" || targetTicketId === ownTicketId) return [...links];
+	const accessible = [];
+	for (const link of links) {
+		if (allowedThreads.has(link.threadId)) {
+			accessible.push(link);
+			continue;
+		}
+		const thread = await db.thread.findById(link.threadId);
+		if (thread && !isPrivateChatThread(thread)) accessible.push(link);
+	}
+	return accessible;
+}
+async function filterContextThreadsForRole(role, links, allowedThreads) {
+	if (role !== "worker") return [...links];
+	const accessible = [];
+	for (const link of links) {
+		if (allowedThreads.has(link.threadId)) {
+			accessible.push(link);
+			continue;
+		}
+		const thread = await db.thread.findById(link.threadId);
+		if (thread && !isPrivateChatThread(thread)) accessible.push(link);
+	}
+	return accessible;
+}
+async function isThreadSubscribedForTrigger(threadId, triggerAt) {
+	const followers = await db.ticketThread.listFollowers(threadId);
+	if (followers.some((row) => ![
+		"done",
+		"completed",
+		"cancelled"
+	].includes(row.status))) return true;
+	for (const row of followers) {
+		if (row.status !== "done" && row.status !== "completed") continue;
+		const ticket = await db.ticket.findById(row.ticketId);
+		if (!ticket) continue;
+		if (triggerAt <= (ticket.endedAt ?? ticket.updatedAt)) return true;
+	}
+	return false;
+}
+function observe(exec, threadId, version) {
+	const holder = owner(exec);
+	if (!holder) return;
+	let byTarget = observed.get(holder);
+	if (!byTarget) {
+		byTarget = /* @__PURE__ */ new Map();
+		observed.set(holder, byTarget);
+	}
+	byTarget.set(threadId, { version });
+}
+/** 与官方 `requirePresent` 同义：没读过就抛出带错误码的拒绝。 */
+function requireObserved(exec, threadId, verb) {
+	const holder = owner(exec);
+	const prior = holder ? observed.get(holder)?.get(threadId) : void 0;
+	if (!prior) {
+		const error = /* @__PURE__ */ new Error(`${verb} 需要先读过这个话题：调用 read_channel，resource 用 thread/<id> 或 trigger/<triggerId>`);
+		error.name = "ChannelNotObserved";
+		throw error;
+	}
+	return prior;
+}
+/** 话题的最新消息 id，用于判定「读的是哪一版」。 */
+async function latestVersion(threadId) {
+	return (await db.trigger.listRecent(1e3)).filter((item) => item.threadId === threadId).sort((a, b) => b.at.localeCompare(a.at))[0]?.id ?? "empty";
+}
+/** 记下「这个会话读过这个话题」，并把读到的那一版留下来。 */
+async function markThread(exec, threadId) {
+	observe(exec, threadId, await latestVersion(threadId));
+}
+/**
+* 聊天渠道单口出声中继：后台主编排 / 项目编排对聊天话题的对外发言不直接发往平台，
+* 而是中继给同一主代理的前台接待（reception），由前台按单群人设与近期上下文统一转述，
+* 彻底杜绝前台与后台各自回复一句造成口吻割裂或刷屏。
+*/
+async function relayChatReplyToReception(input) {
+	const mainAgentId = (input.mainAgentId ?? "").trim() || "default";
+	const hints = [];
+	if (input.mentionUserIds?.length) hints.push(`建议定向 @：${input.mentionUserIds.join(", ")}`);
+	if (input.cardMode) hints.push(`卡片模式：${input.cardMode}`);
+	const body = [
+		`[后台中继待转述] 来源：${input.origin === "manager" ? "项目编排" : "后台主编排"}`,
+		...hints.length ? [hints.join(" · ")] : [],
+		"请结合近期聊天上下文与当前生效人设，用统一自然口吻通过 send_channel 向群/私聊转述以下内容（避免原样泄露内部仓库名或重复寒暄）：",
+		"",
+		input.text
+	].join("\n");
+	return {
+		row: await db.inbox.enqueue({
+			id: `supermesh:relay:${replyKey(input.triggerId, input.text)}`,
+			type: "reception",
+			origin: input.origin,
+			kind: "notice",
+			mainAgentId,
+			projectId: input.projectId ?? null,
+			supervisorId: input.supervisorId ?? null,
+			workerId: null,
+			triggerId: input.triggerId,
+			threadId: input.threadId,
+			ticketId: null,
+			title: "后台进展待转述",
+			message: body
+		}),
+		mainAgentId
+	};
+}
+async function relayChatAskToReception(input) {
+	const mainAgentId = (input.mainAgentId ?? "").trim() || "default";
+	const formatted = input.approval ? input.question : formatQuestion({
+		question: input.question,
+		detail: input.detail,
+		options: input.options,
+		multiSelect: input.multiSelect,
+		allowCustom: input.allowCustom
+	});
+	const lines = [
+		`[后台提问待转交] 请以统一口吻向用户确认；若你已从上下文或记忆中确知答案可直接 answer(askId)，否则调用 ask_user(triggerId="${input.triggerId}") 向用户提问并在收到答复后 answer(askId) 回传后台。`,
+		...input.approval ? [`[建单审批信息] ${JSON.stringify(input.approval)}`] : [],
+		"",
+		formatted
+	];
+	return {
+		row: await db.inbox.enqueueAsk({
+			type: "reception",
+			origin: input.origin,
+			mainAgentId,
+			projectId: input.projectId ?? null,
+			triggerId: input.triggerId,
+			threadId: input.threadId,
+			title: input.approval ? "后台建单确认待转交" : "后台提问待转交",
+			message: lines.join("\n")
+		}),
+		mainAgentId
+	};
+}
+export { addressedToBot as $, channelProxyEnvironment as A, resolveChatTriggerAuthority as B, server as C, CHAT_SCENARIO_PRESET_LABELS as Ct, memory as D, resolveGroupPolicy as Dt, isMemorySection as E, resolveEffectivePersona as Et, chatEnvironment as F, authorization as G, courier as H, readChatArchive as I, chat as J, authorizationDenialMessage as K, isChannelAdministrator as L, inbox as M, references as N, devops as O, isChatChannelId as Ot, shortKind as P, parseDsBotChatId as Q, latestTriggerStrength as R, archive as S, formatRoundContext as St, worktree as T, isGroupListened as Tt, ticketTarget as U, triggerStrength as V, triggerRouting as W, readDsBotGroupHistory as X, meshRoomContext as Y, registerDsBot as Z, resolveEffectiveTicketPolicy as _, record$2 as _t, isThreadSubscribedForTrigger as a, defineService as at, recordThread as b, ChannelError as bt, relayChatReplyToReception as c, isOpenAsk as ct, enqueueQuestion as d, cursorAt as dt, ticketAllowed as et, consumeTicketApprovalGrant as f, digest as ft, registerTicketApproval as g, number as gt, normalizeAndValidateTicketApproval as h, now as ht, filterTicketThreadsForRole as i, setting as it, session as j, shell as k, listChatChannelIds as kt, replyKey as l, DSH_PLUGIN_HOME as lt, hasTicketApprovalGrant as m, identity as mt, channelResource as n, roleModel as nt, markThread as o, singlet as ot, findTicketApprovalGrant as p, escapeRegex$1 as pt, channel as q, filterContextThreadsForRole as r, administrator as rt, relayChatAskToReception as s, db as st, assertRoleCanReadThread as t, ticketAuthorizationRequired as tt, requireObserved as u, array as ut, bindThreads as v, text as vt, project as w, extractChatScopeAndId as wt, worker as x, questionParameters as xt, closeThread as y, timestamp as yt, registerMissingThreads as z };

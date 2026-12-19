@@ -69,6 +69,7 @@ export class TriggerThread {
         'trigger_thread.createdAt as linkCreatedAt',
         'thread.id as id',
         'thread.channelId as channelId',
+        'thread.mainAgentId as mainAgentId',
         'thread.projectId as projectId',
         'thread.refId as refId',
         'thread.kind as kind',
@@ -118,6 +119,7 @@ function toContextThread(row: {
   linkCreatedAt: string
   id: string
   channelId: string
+  mainAgentId: string | null
   projectId: string | null
   refId: string
   kind: ThreadKind
@@ -136,6 +138,7 @@ function toContextThread(row: {
     thread: {
       id: row.id,
       channelId: row.channelId,
+      mainAgentId: row.mainAgentId,
       projectId: row.projectId,
       refId: row.refId,
       kind: row.kind,

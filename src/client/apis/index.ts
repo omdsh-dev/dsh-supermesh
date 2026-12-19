@@ -309,6 +309,28 @@ export async function getApiSupermeshChannel(config?: RequestInit) {
   return response.json() as Promise<Types.GetApiSupermeshChannelResponse>;
 }
 
+/** @method post */
+export async function postApiSupermeshChannel(body: Types.PostApiSupermeshChannelBody, config?: RequestInit) {
+  const response = await fetch("/api/supermesh/channel", {
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+    body: JSON.stringify(body),
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.PostApiSupermeshChannelResponse>;
+}
+
+/** @method delete */
+export async function deleteApiSupermeshChannelId(paths: Types.DeleteApiSupermeshChannelidPath, config?: RequestInit) {
+  const response = await fetch(`/api/supermesh/channel/${paths.id}`, {
+    method: "DELETE",
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.DeleteApiSupermeshChannelidResponse>;
+}
+
 /** @method put */
 export async function putApiSupermeshChannelIdConfiguration(paths: Types.PutApiSupermeshChannelidConfigurationPath, body: Types.PutApiSupermeshChannelidConfigurationBody, config?: RequestInit) {
   const response = await fetch(`/api/supermesh/channel/${paths.id}/configuration`, {
@@ -372,6 +394,38 @@ export async function getApiSupermeshChannelIdAuthenticationAuthenticationId(pat
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
   return response.json() as Promise<Types.GetApiSupermeshChannelidAuthenticationauthenticationIdResponse>;
+}
+
+/** @method get */
+export async function getApiSupermeshChatAdminBind(query?: Types.GetApiSupermeshChatAdminBindQuery, config?: RequestInit) {
+  const querystr = new URLSearchParams(Object.entries(query || {}));
+  const response = await fetch(`/api/supermesh/chat/admin-bind?${querystr}`, {
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.GetApiSupermeshChatAdminBindResponse>;
+}
+
+/** @method post */
+export async function postApiSupermeshChatAdminBind(body: Types.PostApiSupermeshChatAdminBindBody, config?: RequestInit) {
+  const response = await fetch("/api/supermesh/chat/admin-bind", {
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+    body: JSON.stringify(body),
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.PostApiSupermeshChatAdminBindResponse>;
+}
+
+/** @method delete */
+export async function deleteApiSupermeshChatAdminBindId(paths: Types.DeleteApiSupermeshChatAdminBindidPath, config?: RequestInit) {
+  const response = await fetch(`/api/supermesh/chat/admin-bind/${paths.id}`, {
+    method: "DELETE",
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.DeleteApiSupermeshChatAdminBindidResponse>;
 }
 
 /** @method get */
@@ -448,6 +502,70 @@ export async function patchApiSupermeshSetting(body: Types.PatchApiSupermeshSett
 }
 
 /** @method get */
+export async function getApiSupermeshMainAgent(config?: RequestInit) {
+  const response = await fetch("/api/supermesh/main-agent", {
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.GetApiSupermeshMainAgentResponse>;
+}
+
+/** @method post */
+export async function postApiSupermeshMainAgent(body: Types.PostApiSupermeshMainAgentBody, config?: RequestInit) {
+  const response = await fetch("/api/supermesh/main-agent", {
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+    body: JSON.stringify(body),
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.PostApiSupermeshMainAgentResponse>;
+}
+
+/** @method delete */
+export async function deleteApiSupermeshMainAgentId(paths: Types.DeleteApiSupermeshMainAgentidPath, config?: RequestInit) {
+  const response = await fetch(`/api/supermesh/main-agent/${paths.id}`, {
+    method: "DELETE",
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.DeleteApiSupermeshMainAgentidResponse>;
+}
+
+/** @method patch */
+export async function patchApiSupermeshMainAgentId(paths: Types.PatchApiSupermeshMainAgentidPath, body: Types.PatchApiSupermeshMainAgentidBody, config?: RequestInit) {
+  const response = await fetch(`/api/supermesh/main-agent/${paths.id}`, {
+    headers: { "Content-Type": "application/json" },
+    method: "PATCH",
+    body: JSON.stringify(body),
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.PatchApiSupermeshMainAgentidResponse>;
+}
+
+/** @method get */
+export async function getApiSupermeshMainAgentIdMemory(paths: Types.GetApiSupermeshMainAgentidMemoryPath, config?: RequestInit) {
+  const response = await fetch(`/api/supermesh/main-agent/${paths.id}/memory`, {
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.GetApiSupermeshMainAgentidMemoryResponse>;
+}
+
+/** @method put */
+export async function putApiSupermeshMainAgentIdMemory(paths: Types.PutApiSupermeshMainAgentidMemoryPath, body: Types.PutApiSupermeshMainAgentidMemoryBody, config?: RequestInit) {
+  const response = await fetch(`/api/supermesh/main-agent/${paths.id}/memory`, {
+    headers: { "Content-Type": "application/json" },
+    method: "PUT",
+    body: JSON.stringify(body),
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.PutApiSupermeshMainAgentidMemoryResponse>;
+}
+
+/** @method get */
 export async function getApiSupermeshAgentModel(config?: RequestInit) {
   const response = await fetch("/api/supermesh/agent/model", {
     ...config,
@@ -499,9 +617,11 @@ export async function patchApiSupermeshAgentPreset(body: Types.PatchApiSupermesh
 }
 
 /** @method put */
-export async function putApiSupermeshSessionOrchestrator(config?: RequestInit) {
+export async function putApiSupermeshSessionOrchestrator(body: Types.PutApiSupermeshSessionOrchestratorBody, config?: RequestInit) {
   const response = await fetch("/api/supermesh/session/orchestrator", {
+    headers: { "Content-Type": "application/json" },
     method: "PUT",
+    body: JSON.stringify(body),
     ...config,
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);

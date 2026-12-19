@@ -1,7 +1,10 @@
+import type { ChatApprovalPayload } from '@/types/chat'
 import type { ShortIds } from '@/utils/short-ids'
 import { createHash } from 'node:crypto'
+import { formatQuestion } from '@/channel/_shared/question'
 import { extractChatScopeAndId, isChatChannelId } from '@/channel/chat'
 import { db } from '@/database'
+import { DEFAULT_MAIN_AGENT_ID } from '@/database/models/main-agent'
 import { shortKind } from '@/utils/short-ids'
 
 /**
@@ -184,4 +187,95 @@ export async function latestVersion(threadId: string): Promise<string> {
 /** 记下「这个会话读过这个话题」，并把读到的那一版留下来。 */
 export async function markThread(exec: { agent?: { session?: object } }, threadId: string): Promise<void> {
   observe(exec, threadId, await latestVersion(threadId))
+}
+
+/**
+ * 聊天渠道单口出声中继：后台主编排 / 项目编排对聊天话题的对外发言不直接发往平台，
+ * 而是中继给同一主代理的前台接待（reception），由前台按单群人设与近期上下文统一转述，
+ * 彻底杜绝前台与后台各自回复一句造成口吻割裂或刷屏。
+ */
+export async function relayChatReplyToReception(input: {
+  origin: 'orchestrator' | 'manager'
+  mainAgentId?: string | null
+  projectId?: string | null
+  supervisorId?: string | null
+  triggerId: string
+  threadId: string
+  text: string
+  mentionUserIds?: string[]
+  cardMode?: 'auto' | 'text' | 'card'
+}) {
+  const mainAgentId = (input.mainAgentId ?? '').trim() || DEFAULT_MAIN_AGENT_ID
+  const hints: string[] = []
+  if (input.mentionUserIds?.length)
+    hints.push(`建议定向 @：${input.mentionUserIds.join(', ')}`)
+  if (input.cardMode)
+    hints.push(`卡片模式：${input.cardMode}`)
+  const body = [
+    `[后台中继待转述] 来源：${input.origin === 'manager' ? '项目编排' : '后台主编排'}`,
+    ...(hints.length ? [hints.join(' · ')] : []),
+    '请结合近期聊天上下文与当前生效人设，用统一自然口吻通过 send_channel 向群/私聊转述以下内容（避免原样泄露内部仓库名或重复寒暄）：',
+    '',
+    input.text,
+  ].join('\n')
+  const row = await db.inbox.enqueue({
+    id: `supermesh:relay:${replyKey(input.triggerId, input.text)}`,
+    type: 'reception',
+    origin: input.origin,
+    kind: 'notice',
+    mainAgentId,
+    projectId: input.projectId ?? null,
+    supervisorId: input.supervisorId ?? null,
+    workerId: null,
+    triggerId: input.triggerId,
+    threadId: input.threadId,
+    ticketId: null,
+    title: '后台进展待转述',
+    message: body,
+  })
+  return { row, mainAgentId }
+}
+
+export async function relayChatAskToReception(input: {
+  origin: 'orchestrator'
+  mainAgentId?: string | null
+  projectId?: string | null
+  triggerId: string
+  threadId: string
+  question: string
+  detail?: string
+  options?: { label: string, description?: string }[]
+  multiSelect?: boolean
+  allowCustom?: boolean
+  approval?: ChatApprovalPayload
+}) {
+  const mainAgentId = (input.mainAgentId ?? '').trim() || DEFAULT_MAIN_AGENT_ID
+  const formatted = input.approval
+    ? input.question
+    : formatQuestion({
+        question: input.question,
+        detail: input.detail,
+        options: input.options,
+        multiSelect: input.multiSelect,
+        allowCustom: input.allowCustom,
+      })
+  const lines = [
+    `[后台提问待转交] 请以统一口吻向用户确认；若你已从上下文或记忆中确知答案可直接 answer(askId)，否则调用 ask_user(triggerId="${input.triggerId}") 向用户提问并在收到答复后 answer(askId) 回传后台。`,
+    ...(input.approval
+      ? [`[建单审批信息] ${JSON.stringify(input.approval)}`]
+      : []),
+    '',
+    formatted,
+  ]
+  const row = await db.inbox.enqueueAsk({
+    type: 'reception',
+    origin: input.origin,
+    mainAgentId,
+    projectId: input.projectId ?? null,
+    triggerId: input.triggerId,
+    threadId: input.threadId,
+    title: input.approval ? '后台建单确认待转交' : '后台提问待转交',
+    message: lines.join('\n'),
+  })
+  return { row, mainAgentId }
 }

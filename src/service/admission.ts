@@ -1,10 +1,10 @@
 import type { ThreadRow, TriggerRow } from '@/channel/_shared/types'
 import type { InferredMode, TriggerStrength } from '@/types/admission'
-import type { ChatActorRole, ChatChannelId, ChatScope } from '@/types/chat'
+import type { ChatActorRole, ChatChannelId, ChatMemberPermission, ChatScope } from '@/types/chat'
 import { latestTrigger, triggerStrengthOf } from '@/channel/_shared/admission'
 import { placeholderThread } from '@/channel/_shared/thread-id'
 import {
-  checkUserAccess,
+  evaluateChatAccess,
   extractChatScopeAndId,
   isChatChannelId,
   isPrivateChatChannel,
@@ -21,6 +21,9 @@ const CLOSED_TICKET_STATUS = new Set(['done', 'completed', 'cancelled'])
 
 export interface ChatTriggerAuthority {
   role: ChatActorRole
+  permission: 'admin' | ChatMemberPermission
+  canReadRepo: boolean
+  canPropose: boolean
   canDispatch: boolean
   scope: ChatScope
   chatId: string
@@ -71,18 +74,40 @@ export async function resolveChatTriggerAuthority(
   if (isPrivateChatChannel(trigger.channelId)) {
     return {
       role: 'admin',
+      permission: 'admin',
+      canReadRepo: true,
+      canPropose: true,
       canDispatch: true,
       scope: 'direct',
       chatId,
       senderId,
     }
   }
-  if (!config || (trigger.channelId === 'ds-bot' && !trigger.human))
-    return { role: 'member', canDispatch: false, scope, chatId, senderId }
-  const decision = checkUserAccess(config, senderId, await chatAdministratorsFor(trigger.channelId, meta?.senderId), trigger.channelId)
+  if (!config || (trigger.channelId === 'ds-bot' && !trigger.human)) {
+    return {
+      role: 'member',
+      permission: 'chat_only',
+      canReadRepo: false,
+      canPropose: false,
+      canDispatch: false,
+      scope,
+      chatId,
+      senderId,
+    }
+  }
+  const decision = evaluateChatAccess(config, {
+    channelId: trigger.channelId,
+    userId: senderId,
+    scope,
+    chatId,
+    administrators: await chatAdministratorsFor(trigger.channelId, meta?.senderId),
+  })
   return {
-    role: decision.isAdmin ? 'admin' : 'member',
-    canDispatch: decision.isAdmin,
+    role: decision.role,
+    permission: decision.permission,
+    canReadRepo: decision.canReadRepo,
+    canPropose: decision.canPropose,
+    canDispatch: decision.canDispatch,
     scope,
     chatId,
     senderId,

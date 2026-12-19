@@ -11,7 +11,7 @@ import {
 } from '@/client/apis'
 import { Empty } from '@/client/components/empty'
 import { UsersRoundIcon } from '@/client/components/icons'
-import { CHANNELS } from '@/client/config/channels'
+import { channelMeta } from '@/client/config/channels'
 import { keys } from '@/client/config/query-keys'
 import { useDebouncedValue } from '@/client/hooks/use-debounced-value'
 import { useActions, useStore } from '@/client/hooks/use-store'
@@ -194,7 +194,7 @@ export function Chat(): ReactNode {
         {channels.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
             {channels.map((ch) => {
-              const Icon = CHANNELS[ch.channelId].icon
+              const Icon = channelMeta(ch.channelId).icon
               const dotState = ch.connectionStatus === 'connected'
                 ? 'done'
                 : ch.connectionStatus === 'connecting'

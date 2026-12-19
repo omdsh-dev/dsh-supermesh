@@ -25,6 +25,7 @@ export const AccountStatus = {
 export type AccountStatus = (typeof AccountStatus)[keyof typeof AccountStatus];
 export const InboxTarget = {
     user: "user",
+    reception: "reception",
     main: "main",
     project: "project",
     supervisor: "supervisor"
@@ -32,6 +33,7 @@ export const InboxTarget = {
 export type InboxTarget = (typeof InboxTarget)[keyof typeof InboxTarget];
 export const InboxOrigin = {
     channel: "channel",
+    reception: "reception",
     main: "main",
     project: "project",
     worker: "worker",
@@ -63,6 +65,7 @@ export const InboxKind = {
 export type InboxKind = (typeof InboxKind)[keyof typeof InboxKind];
 export const InboxAnsweredBy = {
     user: "user",
+    reception: "reception",
     main: "main",
     project: "project",
     supervisor: "supervisor",
@@ -189,6 +192,10 @@ export type Channel = {
      */
     id: string;
     /**
+     * 平台类型：'github' | 'gitlab' | 'feishu' | 'qq' | 'wechat' | 'ds-bot'；缺省时按 id 推断
+     */
+    kind: string | null;
+    /**
      * 展示名
      */
     name: string;
@@ -200,6 +207,10 @@ export type Channel = {
      * 自建 GitLab 的站点地址。仅 gitlab 使用，SaaS 留空即 `gitlab.com`。
      */
     host: string | null;
+    /**
+     * 归属主代理 ID；聊天渠道按主代理多实例隔离，GitHub/GitLab 留空表示全局共享
+     */
+    mainAgentId: string | null;
     createdAt: string;
 };
 export type ChannelAccount = {
@@ -259,6 +270,10 @@ export type Inbox = {
      * 此刻轮到谁处理。
      */
     type: InboxTarget;
+    /**
+     * 归属主代理（type = main | reception 时按此分流；为空表示默认主代理）
+     */
+    mainAgentId: string | null;
     /**
      * 关于哪个项目。type = project 时必填；type = main 时为空表示全局事务，
      * 有值表示这条是某个项目升上来的（主编排据此知道该翻哪个项目的上下文）
@@ -363,6 +378,43 @@ export type Inbox = {
     ticketId: string | null;
     workerId: string | null;
 };
+export type MainAgent = {
+    id: string;
+    /**
+     * 展示名，例如「默认主代理」「AA 业务」「BB 业务」
+     */
+    name: string;
+    /**
+     * 业务职责描述，供 Git 渠道自动归属分类器判断
+     */
+    description: Generated<string>;
+    /**
+     * 默认主代理标记（全局有且仅有一条，承接旧单实例数据与兜底路由）
+     */
+    isDefault: Generated<number>;
+    /**
+     * 是否启用
+     */
+    enabled: Generated<number>;
+    /**
+     * 主代理级默认聊天人设（可被渠道或单群覆盖）
+     */
+    persona: Generated<string>;
+    /**
+     * 后台主编排会话 ID
+     */
+    orchestratorSessionId: string | null;
+    /**
+     * 前台接待会话 ID（非思考快速响应）
+     */
+    receptionSessionId: string | null;
+    /**
+     * 可选专属模型覆盖 JSON（{ reception?: RoleModel | null, main?: RoleModel | null }）
+     */
+    modelOverrides: string | null;
+    createdAt: string;
+    updatedAt: string;
+};
 export type Project = {
     id: string;
     /**
@@ -389,6 +441,10 @@ export type Project = {
      * 最近一次项目编排会话。
      */
     orchestratorSessionId: string | null;
+    /**
+     * 可选默认归属主代理；为空时由 Git 自动分类器判断或回退默认主代理。
+     */
+    defaultMainAgentId: string | null;
     createdAt: string;
     updatedAt: string;
 };
@@ -453,6 +509,10 @@ export type Thread = {
     id: string;
     channelId: string;
     /**
+     * 归属主代理；聊天话题由来源渠道决定，Git 话题由自动分流器写入
+     */
+    mainAgentId: string | null;
+    /**
      * 归哪个项目；triage = claimed 时必填
      */
     projectId: string | null;
@@ -488,6 +548,10 @@ export type Ticket = {
      * 触发它的渠道，对应详情页的「触发渠道」。可以和项目的渠道不同（飞书上报，GitHub 干活）
      */
     channelId: string;
+    /**
+     * 归属主代理；升级提问与状态回推按此回到对应主代理
+     */
+    mainAgentId: string | null;
     title: string;
     /**
      * 需求正文
@@ -683,6 +747,7 @@ export type DB = {
     channel_account: ChannelAccount;
     ci_watch: CiWatch;
     inbox: Inbox;
+    main_agent: MainAgent;
     project: Project;
     source_admin: SourceAdmin;
     source_state: SourceState;

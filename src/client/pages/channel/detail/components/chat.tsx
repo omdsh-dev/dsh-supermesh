@@ -7,27 +7,37 @@ import type {
   ChatChannelConfig,
   ChatChannelId,
   ChatGroupListenMode,
+  ChatMemberPermission,
   ChatObserverConfig,
   ChatObserverCriteria,
+  ChatPersonaMode,
+  ChatScenarioPreset,
   PassiveTicketPolicy,
 } from '@/types/chat'
-import { Button, IconChevronDownOutlineRegular, Input, Menu, SegmentedTabs, StateDot, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronDownOutlineRegular, Input, Menu, Modal, SegmentedTabs, StateDot, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
+import { CHAT_SCENARIO_PRESET_SPECS } from '@/channel/chat/config'
+import { chatPlatformOf } from '@/channel/chat/registry'
 import {
   deleteApiSupermeshChannelDsBotRoleBotId,
+  deleteApiSupermeshChannelId,
   deleteApiSupermeshChannelIdCredential,
   getApiSupermeshChannel,
   getApiSupermeshChatMember,
   getApiSupermeshProject,
   putApiSupermeshChannelIdConfiguration,
 } from '@/client/apis'
+import { ChatAdminBind } from '@/client/components/chat-admin-bind'
+import { StickySaveBar } from '@/client/components/sticky-save-bar'
 import { keys } from '@/client/config/query-keys'
+import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 import {
   areGroupDraftsValid,
   ChatGroupOverrides,
   fromGroupDrafts,
+  isQuietHoursValid,
   isTopicListValid,
   MAX_CHAT_INTERVAL_SECONDS,
   MAX_CHAT_MESSAGE_COUNT,
@@ -58,11 +68,18 @@ import { Section } from '@/client/pages/channel/detail/components/section'
 import { formatActorDisplay, middleEllipsis } from '@/utils/display'
 
 type CredentialMethod = 'qr' | 'manual'
+type ScenarioPresetId = 'quiet' | 'smart' | 'active'
 
 interface ChatConfigFormDraft {
+  scenarioPreset: ChatScenarioPreset
   directEnabled: boolean
-  publicGroupChatEnabled: boolean
+  memberPermission: ChatMemberPermission
+  chatPersonaMode: ChatPersonaMode
   chatPersona: string
+  inboundDebounceSeconds: number
+  quietHoursEnabled: boolean
+  quietHoursStart: string
+  quietHoursEnd: string
   passiveGroupEnabled: boolean
   passiveIntervalSeconds: number
   passiveMessageCount: number
@@ -83,18 +100,27 @@ function createDefaultObserverDraft(): ChatObserverConfig {
     forceWaitSeconds: 60,
     cooldownSeconds: 300,
     hourlyBudget: 120,
+    keywordCoalesceSeconds: 3,
+    keywordBypassCooldown: true,
     criteria: {
       instructions: '',
       focusTopics: [],
       ignoreTopics: [],
+      triggerKeywords: [],
     },
   }
 }
 
 const DEFAULT_CHAT_FORM: Omit<ChatConfigFormDraft, 'groups' | 'observer' | 'bindings'> = {
+  scenarioPreset: 'quiet',
   directEnabled: true,
-  publicGroupChatEnabled: true,
+  memberPermission: 'propose',
+  chatPersonaMode: 'inherit',
   chatPersona: '',
+  inboundDebounceSeconds: 1.8,
+  quietHoursEnabled: false,
+  quietHoursStart: '22:00',
+  quietHoursEnd: '09:00',
   passiveGroupEnabled: false,
   passiveIntervalSeconds: 300,
   passiveMessageCount: 20,
@@ -106,6 +132,10 @@ const DEFAULT_CHAT_FORM: Omit<ChatConfigFormDraft, 'groups' | 'observer' | 'bind
 
 function isWholeNumberInRange(value: number, max: number): boolean {
   return Number.isInteger(value) && value >= 0 && value <= max
+}
+
+function isNumberInRange(value: number, max: number): boolean {
+  return Number.isFinite(value) && value >= 0 && value <= max
 }
 
 function toFormDraft(config?: ChatChannelConfig): ChatConfigFormDraft {
@@ -120,10 +150,20 @@ function toFormDraft(config?: ChatChannelConfig): ChatConfigFormDraft {
     }
   }
   const observer = config.observer
+  const inferredPreset: ChatScenarioPreset = config.scenarioPreset
+    ?? (!config.passiveGroupEnabled ? 'quiet' : (observer?.cooldownSeconds <= 150 && observer?.quietSeconds <= 10) ? 'active' : 'smart')
+  const memberPermission: ChatMemberPermission = config.memberPermission
+    ?? (config.publicGroupChatEnabled === false ? 'disabled' : 'propose')
   return {
+    scenarioPreset: inferredPreset,
     directEnabled: config.directEnabled,
-    publicGroupChatEnabled: config.publicGroupChatEnabled ?? true,
+    memberPermission,
+    chatPersonaMode: config.chatPersonaMode ?? (config.chatPersona?.trim() ? 'override' : 'inherit'),
     chatPersona: config.chatPersona ?? '',
+    inboundDebounceSeconds: config.inboundDebounceSeconds ?? 1.8,
+    quietHoursEnabled: Boolean(config.quietHours?.enabled),
+    quietHoursStart: config.quietHours?.start ?? '22:00',
+    quietHoursEnd: config.quietHours?.end ?? '09:00',
     passiveGroupEnabled: config.passiveGroupEnabled,
     passiveIntervalSeconds: config.passiveIntervalSeconds,
     passiveMessageCount: config.passiveMessageCount,
@@ -140,10 +180,13 @@ function toFormDraft(config?: ChatChannelConfig): ChatConfigFormDraft {
           forceWaitSeconds: observer.forceWaitSeconds,
           cooldownSeconds: observer.cooldownSeconds,
           hourlyBudget: observer.hourlyBudget,
+          keywordCoalesceSeconds: observer.keywordCoalesceSeconds ?? 3,
+          keywordBypassCooldown: observer.keywordBypassCooldown ?? true,
           criteria: {
             instructions: observer.criteria.instructions,
             focusTopics: [...observer.criteria.focusTopics],
             ignoreTopics: [...observer.criteria.ignoreTopics],
+            triggerKeywords: [...(observer.criteria.triggerKeywords ?? [])],
           },
         }
       : createDefaultObserverDraft(),
@@ -153,9 +196,15 @@ function toFormDraft(config?: ChatChannelConfig): ChatConfigFormDraft {
 
 function serializeDraftSignature(form: ChatConfigFormDraft): string {
   return JSON.stringify({
+    scenarioPreset: form.scenarioPreset,
     directEnabled: form.directEnabled,
-    publicGroupChatEnabled: form.publicGroupChatEnabled,
+    memberPermission: form.memberPermission,
+    chatPersonaMode: form.chatPersonaMode,
     chatPersona: form.chatPersona.trim(),
+    inboundDebounceSeconds: form.inboundDebounceSeconds,
+    quietHoursEnabled: form.quietHoursEnabled,
+    quietHoursStart: form.quietHoursStart.trim(),
+    quietHoursEnd: form.quietHoursEnd.trim(),
     passiveGroupEnabled: form.passiveGroupEnabled,
     passiveIntervalSeconds: form.passiveIntervalSeconds,
     passiveMessageCount: form.passiveMessageCount,
@@ -174,26 +223,36 @@ function serializeDraftSignature(form: ChatConfigFormDraft): string {
       forceWaitSeconds: form.observer.forceWaitSeconds,
       cooldownSeconds: form.observer.cooldownSeconds,
       hourlyBudget: form.observer.hourlyBudget,
+      keywordCoalesceSeconds: form.observer.keywordCoalesceSeconds ?? 3,
+      keywordBypassCooldown: form.observer.keywordBypassCooldown ?? true,
       criteria: {
         instructions: form.observer.criteria.instructions.trim(),
         focusTopics: form.observer.criteria.focusTopics.map(item => item.trim()).filter(Boolean),
         ignoreTopics: form.observer.criteria.ignoreTopics.map(item => item.trim()).filter(Boolean),
+        triggerKeywords: (form.observer.criteria.triggerKeywords ?? []).map(item => item.trim()).filter(Boolean),
       },
     },
     groups: form.groups.map(group => ({
       chatId: group.chatId.trim(),
       name: group.name.trim(),
       enabled: group.enabled,
+      scenarioPreset: group.scenarioPreset,
       directEnabled: group.directEnabled,
-      publicGroupChatEnabled: group.publicGroupChatEnabled,
+      memberPermission: group.memberPermission,
       passiveGroupEnabled: group.passiveGroupEnabled,
       passiveIntervalSeconds: group.passiveIntervalSeconds.trim(),
       passiveMessageCount: group.passiveMessageCount.trim(),
       passiveTicketPolicy: group.passiveTicketPolicy,
       defaultProjectId: group.defaultProjectId.trim(),
+      chatPersonaMode: group.chatPersonaMode,
+      chatPersona: group.chatPersona.trim(),
+      quietHoursEnabled: group.quietHoursEnabled,
+      quietHoursStart: group.quietHoursStart.trim(),
+      quietHoursEnd: group.quietHoursEnd.trim(),
       observerInstructions: group.observerInstructions.trim(),
       observerFocusTopics: group.observerFocusTopics.map(item => item.trim()).filter(Boolean),
       observerIgnoreTopics: group.observerIgnoreTopics.map(item => item.trim()).filter(Boolean),
+      observerTriggerKeywords: group.observerTriggerKeywords.map(item => item.trim()).filter(Boolean),
     })),
   })
 }
@@ -233,10 +292,14 @@ function ChatDetailForm({ kind, channel, loading, loadError }: {
   loadError: Error | null
 }): ReactNode {
   const { t } = useTranslation()
+  const { go } = useActions()
   const client = useQueryClient()
   const id = useId()
+  const platform = chatPlatformOf(kind)
+  const isCustomInstance = kind.includes(':')
   const hasCredential = Boolean(channel?.hasCredential)
-  const isDsBot = kind === 'ds-bot'
+  const isDsBot = platform === 'ds-bot'
+  const isFeishu = platform === 'feishu'
   const groupError = isDsBot ? 'channelDsBotGroupInvalid' : 'channelChatGroupInvalid'
   const projects = useQuery({
     queryKey: keys.project,
@@ -254,10 +317,14 @@ function ChatDetailForm({ kind, channel, loading, loadError }: {
     .filter(project => project.available !== false)
     .map(project => ({ id: project.id, name: project.name }))
   const baseline = toFormDraft(channel?.chatConfig)
-  const supportsQrBind = Boolean(channel?.capabilities?.includes('qr_bind') || kind === 'qq')
+  const supportsQrBind = Boolean(channel?.capabilities?.includes('qr_bind') || platform === 'qq')
 
-  const [bindMethod, setBindMethod] = useState<CredentialMethod>(kind === 'qq' ? 'qr' : 'manual')
+  const [bindMethod, setBindMethod] = useState<CredentialMethod>(platform === 'qq' ? 'qr' : 'manual')
   const [editingCredentials, setEditingCredentials] = useState(false)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [rulesModalOpen, setRulesModalOpen] = useState(false)
+  const [personaModeMenuOpen, setPersonaModeMenuOpen] = useState(false)
+  const [memberPermissionMenuOpen, setMemberPermissionMenuOpen] = useState(false)
   const [appIdDraft, setAppIdDraft] = useState<string | null>(null)
   const [appSecret, setAppSecret] = useState('')
   const [formDraft, setFormDraft] = useState<ChatConfigFormDraft | null>(null)
@@ -272,7 +339,8 @@ function ChatDetailForm({ kind, channel, loading, loadError }: {
     client.invalidateQueries({ queryKey: keys.chatMembers(kind) }),
   ])
   const saveMutation = useMutation({
-    mutationFn: (body: PutApiSupermeshChannelidConfigurationBody) => putApiSupermeshChannelIdConfiguration({ id: kind }, body),
+    mutationFn: (body: PutApiSupermeshChannelidConfigurationBody) =>
+      putApiSupermeshChannelIdConfiguration({ id: encodeURIComponent(kind) }, body),
     onSettled: refreshChannel,
   })
 
@@ -281,9 +349,18 @@ function ChatDetailForm({ kind, channel, loading, loadError }: {
       if (botId)
         await deleteApiSupermeshChannelDsBotRoleBotId({ botId })
       else
-        await deleteApiSupermeshChannelIdCredential({ id: kind })
+        await deleteApiSupermeshChannelIdCredential({ id: encodeURIComponent(kind) })
     },
     onSettled: refreshChannel,
+  })
+
+  const deleteInstanceMutation = useMutation({
+    mutationFn: () => deleteApiSupermeshChannelId({ id: encodeURIComponent(kind) }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: keys.channel })
+      void client.invalidateQueries({ queryKey: keys.mainAgent })
+      go('channel')
+    },
   })
 
   const effectiveMethod: CredentialMethod = supportsQrBind ? bindMethod : 'manual'
@@ -299,20 +376,25 @@ function ChatDetailForm({ kind, channel, loading, loadError }: {
 
   const intervalValid = isWholeNumberInRange(effectiveForm.passiveIntervalSeconds, MAX_CHAT_INTERVAL_SECONDS)
   const countValid = isWholeNumberInRange(effectiveForm.passiveMessageCount, MAX_CHAT_MESSAGE_COUNT)
+  const debounceValid = isNumberInRange(effectiveForm.inboundDebounceSeconds, 10)
+  const quietHoursValid = isQuietHoursValid(effectiveForm.quietHoursEnabled, effectiveForm.quietHoursStart, effectiveForm.quietHoursEnd)
   const personaValid = effectiveForm.chatPersona.trim().length <= MAX_CHAT_PERSONA_LENGTH
   const quietValid = isWholeNumberInRange(effectiveForm.observer.quietSeconds, MAX_OBSERVER_QUIET_SECONDS)
   const forceCountValid = isWholeNumberInRange(effectiveForm.observer.forceMessageCount, MAX_OBSERVER_FORCE_MESSAGE_COUNT)
   const forceWaitValid = isWholeNumberInRange(effectiveForm.observer.forceWaitSeconds, MAX_OBSERVER_FORCE_WAIT_SECONDS)
   const cooldownValid = isWholeNumberInRange(effectiveForm.observer.cooldownSeconds, MAX_OBSERVER_COOLDOWN_SECONDS)
   const budgetValid = isWholeNumberInRange(effectiveForm.observer.hourlyBudget, MAX_OBSERVER_HOURLY_BUDGET)
+  const coalesceValid = isNumberInRange(effectiveForm.observer.keywordCoalesceSeconds ?? 3, 15)
   const instructionsValid = effectiveForm.observer.criteria.instructions.trim().length <= MAX_OBSERVER_INSTRUCTIONS_LENGTH
   const observerTopicsValid = isTopicListValid(effectiveForm.observer.criteria.focusTopics)
     && isTopicListValid(effectiveForm.observer.criteria.ignoreTopics)
+    && isTopicListValid(effectiveForm.observer.criteria.triggerKeywords ?? [])
   const observerValid = quietValid
     && forceCountValid
     && forceWaitValid
     && cooldownValid
     && budgetValid
+    && coalesceValid
     && instructionsValid
     && observerTopicsValid
   const groupsValid = areGroupDraftsValid(effectiveForm.groups)
@@ -320,8 +402,34 @@ function ChatDetailForm({ kind, channel, loading, loadError }: {
   const effectiveBindings = fromBindingDrafts(effectiveForm.bindings)
   const configDirty = formDraft !== null && serializeDraftSignature(formDraft) !== serializeDraftSignature(baseline)
   const dirty = credentialsDirty || configDirty
-  const formValid = credentialsValid && intervalValid && countValid && personaValid && observerValid && bindingsValid && groupsValid
-  const busy = saveMutation.isPending || clearMutation.isPending
+  const formValid = credentialsValid && intervalValid && countValid && debounceValid && quietHoursValid && personaValid && observerValid && bindingsValid && groupsValid
+  const busy = saveMutation.isPending || clearMutation.isPending || deleteInstanceMutation.isPending
+
+  const applyPreset = (preset: ScenarioPresetId): void => {
+    const spec = CHAT_SCENARIO_PRESET_SPECS[preset]
+    setFormDraft((prev) => {
+      const current = prev ?? baseline
+      return {
+        ...current,
+        scenarioPreset: preset,
+        directEnabled: spec.directEnabled,
+        passiveGroupEnabled: spec.passiveGroupEnabled,
+        passiveIntervalSeconds: spec.passiveIntervalSeconds,
+        passiveMessageCount: spec.passiveMessageCount,
+        passiveTicketPolicy: spec.passiveTicketPolicy,
+        inboundDebounceSeconds: isDsBot ? 0 : (preset === 'active' ? 1.5 : 1.8),
+        observer: {
+          ...current.observer,
+          ...spec.observer,
+          criteria: current.observer.criteria,
+        },
+      }
+    })
+    setNotice(null)
+    setErrorMessage(null)
+  }
+
+  const activePreset = effectiveForm.scenarioPreset
 
   const editForm = (patch: Partial<ChatConfigFormDraft>): void => {
     setFormDraft(prev => ({ ...(prev ?? baseline), ...patch }))
@@ -334,6 +442,7 @@ function ChatDetailForm({ kind, channel, loading, loadError }: {
       const current = prev ?? baseline
       return {
         ...current,
+        scenarioPreset: 'custom',
         observer: {
           ...current.observer,
           ...patch,
@@ -426,11 +535,24 @@ function ChatDetailForm({ kind, channel, loading, loadError }: {
         setErrorMessage(t(groupError))
         return
       }
-      const trimmedPersona = effectiveForm.chatPersona.trim()
+      const trimmedPersona = effectiveForm.chatPersonaMode === 'inherit' ? '' : effectiveForm.chatPersona.trim()
       body.chatConfig = {
+        scenarioPreset: effectiveForm.scenarioPreset,
         directEnabled: effectiveForm.directEnabled,
-        publicGroupChatEnabled: effectiveForm.publicGroupChatEnabled,
+        publicGroupChatEnabled: effectiveForm.memberPermission !== 'disabled',
+        memberPermission: effectiveForm.memberPermission,
+        chatPersonaMode: effectiveForm.chatPersonaMode,
         chatPersona: trimmedPersona,
+        inboundDebounceSeconds: effectiveForm.inboundDebounceSeconds,
+        ...(effectiveForm.quietHoursEnabled
+          ? {
+              quietHours: {
+                enabled: true,
+                start: effectiveForm.quietHoursStart.trim(),
+                end: effectiveForm.quietHoursEnd.trim(),
+              },
+            }
+          : { quietHours: { enabled: false, start: effectiveForm.quietHoursStart.trim() || '22:00', end: effectiveForm.quietHoursEnd.trim() || '09:00' } }),
         groupListenMode: effectiveForm.groupListenMode,
         groups: fromGroupDrafts(effectiveForm.groups),
         access: {
@@ -449,10 +571,13 @@ function ChatDetailForm({ kind, channel, loading, loadError }: {
           forceWaitSeconds: effectiveForm.observer.forceWaitSeconds,
           cooldownSeconds: effectiveForm.observer.cooldownSeconds,
           hourlyBudget: effectiveForm.observer.hourlyBudget,
+          keywordCoalesceSeconds: effectiveForm.observer.keywordCoalesceSeconds ?? 3,
+          keywordBypassCooldown: effectiveForm.observer.keywordBypassCooldown ?? true,
           criteria: {
             instructions: effectiveForm.observer.criteria.instructions.trim(),
             focusTopics: effectiveForm.observer.criteria.focusTopics.map(item => item.trim()).filter(Boolean),
             ignoreTopics: effectiveForm.observer.criteria.ignoreTopics.map(item => item.trim()).filter(Boolean),
+            triggerKeywords: (effectiveForm.observer.criteria.triggerKeywords ?? []).map(item => item.trim()).filter(Boolean),
           },
         },
       }
@@ -574,7 +699,7 @@ function ChatDetailForm({ kind, channel, loading, loadError }: {
             id={`${id}-app-id`}
             value={effectiveAppId}
             disabled={!channel || busy}
-            placeholder={kind === 'feishu' ? 'cli_xxxxxxxxxxxxxxxx' : '1020xxxxxxxx'}
+            placeholder={isFeishu ? 'cli_xxxxxxxxxxxxxxxx' : '1020xxxxxxxx'}
             autoComplete="off"
             spellCheck={false}
             maxLength={512}
@@ -624,7 +749,7 @@ function ChatDetailForm({ kind, channel, loading, loadError }: {
   return (
     <>
       <DetailHeader
-        kind={kind}
+        kind={channel?.kind ?? chatPlatformOf(kind) ?? 'feishu'}
         channel={channel}
         busy={busy}
         onDelete={() => setConfirmingDelete(true)}
@@ -632,7 +757,7 @@ function ChatDetailForm({ kind, channel, loading, loadError }: {
       />
 
       <p className="m-0 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-4 py-3 text-xs leading-5 text-(--dsw-alias-label-secondary)">
-        {t(isDsBot ? 'channelDsBotAvailability' : kind === 'feishu' ? 'channelFeishuAvailability' : 'channelQqAvailability')}
+        {t(isDsBot ? 'channelDsBotAvailability' : isFeishu ? 'channelFeishuAvailability' : 'channelQqAvailability')}
       </p>
 
       {loading && (
@@ -732,7 +857,7 @@ function ChatDetailForm({ kind, channel, loading, loadError }: {
 
             {!isDsBot && !hasCredential && (
               <div className="rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-3.5 py-3 text-xs leading-5 whitespace-pre-line text-(--dsw-alias-label-secondary)">
-                {t(kind === 'feishu' ? 'channelFeishuSetupSteps' : 'channelQqSetupSteps')}
+                {t(isFeishu ? 'channelFeishuSetupSteps' : 'channelQqSetupSteps')}
               </div>
             )}
 
@@ -775,6 +900,29 @@ function ChatDetailForm({ kind, channel, loading, loadError }: {
 
           {hasCredential && (
             <>
+              <Section title={t('channelPresetTitle')} description={t('channelPresetDescription')}>
+                <div className="grid gap-2.5 @min-[540px]:grid-cols-3">
+                  {(
+                    [
+                      { id: 'quiet', title: 'channelPresetQuiet', desc: 'channelPresetQuietDesc' },
+                      { id: 'smart', title: 'channelPresetSmart', desc: 'channelPresetSmartDesc' },
+                      { id: 'active', title: 'channelPresetActive', desc: 'channelPresetActiveDesc' },
+                    ] as const
+                  ).map(preset => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      disabled={!channel || busy}
+                      onClick={() => applyPreset(preset.id)}
+                      className={`flex cursor-pointer flex-col gap-1 rounded-xl border p-3 text-left font-[inherit] transition-colors ${activePreset === preset.id ? 'border-(--dsw-alias-state-business-primary) bg-(--dsw-alias-card-fill)' : 'border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) hover:bg-(--dsw-alias-card-fill)'}`}
+                    >
+                      <span className="text-xs font-medium text-(--dsw-alias-label-primary)">{t(preset.title)}</span>
+                      <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t(preset.desc)}</span>
+                    </button>
+                  ))}
+                </div>
+              </Section>
+
               <Section title={t('channelChatTriggerTitle')} description={t(isDsBot ? 'channelDsBotTriggerDescription' : 'channelChatTriggerDescription')}>
                 <div className="flex items-center justify-between gap-4">
                   <div className="min-w-0">
@@ -789,38 +937,119 @@ function ChatDetailForm({ kind, channel, loading, loadError }: {
                   />
                 </div>
 
-                <div className="flex items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) pt-4">
-                  <div className="min-w-0">
-                    <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('channelChatPublicGroupChat')}</h4>
-                    <p className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t(isDsBot ? 'channelDsBotPublicGroupChatHelp' : 'channelChatPublicGroupChatHelp')}</p>
+                <div className="flex flex-wrap items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) pt-4">
+                  <div className="min-w-0 flex-1">
+                    <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('channelChatMemberPermission')}</h4>
+                    <p className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t(isDsBot ? 'channelDsBotPublicGroupChatHelp' : 'channelChatMemberPermissionHelp')}</p>
                   </div>
-                  <Switch
-                    checked={effectiveForm.publicGroupChatEnabled}
-                    disabled={!channel || busy}
-                    label={t('channelChatPublicGroupChat')}
-                    onChange={publicGroupChatEnabled => editForm({ publicGroupChatEnabled })}
+                  <Menu
+                    open={memberPermissionMenuOpen}
+                    onClose={() => setMemberPermissionMenuOpen(false)}
+                    items={[
+                      { id: 'disabled', label: t('channelChatMemberPermissionDisabled') },
+                      { id: 'chat_only', label: t('channelChatMemberPermissionChatOnly') },
+                      { id: 'readonly', label: t('channelChatMemberPermissionReadonly') },
+                      { id: 'propose', label: t('channelChatMemberPermissionPropose') },
+                    ]}
+                    selectedId={effectiveForm.memberPermission}
+                    onSelect={(selected) => {
+                      setMemberPermissionMenuOpen(false)
+                      if (selected === 'disabled' || selected === 'chat_only' || selected === 'readonly' || selected === 'propose')
+                        editForm({ memberPermission: selected })
+                    }}
+                    align="end"
+                    side="bottom"
+                    portal
+                    dense
+                    anchor={(
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!channel || busy}
+                        aria-haspopup="menu"
+                        aria-expanded={memberPermissionMenuOpen}
+                        onClick={() => setMemberPermissionMenuOpen(prev => !prev)}
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <span>
+                            {effectiveForm.memberPermission === 'disabled'
+                              ? t('channelChatMemberPermissionDisabled')
+                              : effectiveForm.memberPermission === 'chat_only'
+                                ? t('channelChatMemberPermissionChatOnly')
+                                : effectiveForm.memberPermission === 'readonly'
+                                  ? t('channelChatMemberPermissionReadonly')
+                                  : t('channelChatMemberPermissionPropose')}
+                          </span>
+                          <IconChevronDownOutlineRegular size={13} className={`transition-transform duration-120 ${memberPermissionMenuOpen ? 'rotate-180' : ''}`} />
+                        </span>
+                      </Button>
+                    )}
                   />
                 </div>
 
-                <div className="flex flex-col gap-1.5 border-t border-(--dsw-alias-border-l3) pt-4">
-                  <label htmlFor={`${id}-chat-persona`} className="text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">
-                    {t('channelChatPersona')}
-                  </label>
-                  <textarea
-                    id={`${id}-chat-persona`}
-                    rows={3}
-                    maxLength={MAX_CHAT_PERSONA_LENGTH}
-                    disabled={!channel || busy}
-                    aria-invalid={!personaValid}
-                    aria-describedby={`${id}-chat-persona-help`}
-                    placeholder={t('channelChatPersonaPlaceholder')}
-                    value={effectiveForm.chatPersona}
-                    onChange={event => editForm({ chatPersona: event.target.value })}
-                    className="min-h-[68px] w-full resize-y rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 py-2 font-[inherit] text-xs leading-5 text-(--dsw-alias-label-primary) outline-none transition-colors placeholder:text-(--dsw-alias-label-dimmed) focus:border-(--dsw-alias-state-business-primary) aria-[invalid=true]:border-(--dsw-alias-state-error-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)"
-                  />
-                  <p id={`${id}-chat-persona-help`} className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">
-                    {t('channelChatPersonaHelp')}
-                  </p>
+                <div className="flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <label htmlFor={`${id}-chat-persona`} className="text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">
+                        {t('channelChatPersona')}
+                      </label>
+                      <p id={`${id}-chat-persona-help`} className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">
+                        {t('channelChatPersonaHelp')}
+                      </p>
+                    </div>
+                    <Menu
+                      open={personaModeMenuOpen}
+                      onClose={() => setPersonaModeMenuOpen(false)}
+                      items={[
+                        { id: 'inherit', label: t('channelPersonaModeInherit') },
+                        { id: 'append', label: t('channelPersonaModeAppend') },
+                        { id: 'override', label: t('channelPersonaModeOverride') },
+                      ]}
+                      selectedId={effectiveForm.chatPersonaMode}
+                      onSelect={(selected) => {
+                        setPersonaModeMenuOpen(false)
+                        editForm({ chatPersonaMode: selected as ChatPersonaMode })
+                      }}
+                      align="end"
+                      side="bottom"
+                      portal
+                      dense
+                      anchor={(
+                        <button
+                          type="button"
+                          disabled={!channel || busy}
+                          aria-haspopup="menu"
+                          aria-expanded={personaModeMenuOpen}
+                          aria-label={t('channelPersonaModeLabel')}
+                          onClick={() => setPersonaModeMenuOpen(open => !open)}
+                          className="inline-flex h-8 min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2) pr-2 pl-2.5 text-xs leading-4 font-normal text-(--dsw-alias-label-primary) outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) focus-visible:ring-2 focus-visible:ring-(--dsw-alias-state-business-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)"
+                        >
+                          <span className="truncate">
+                            {t(effectiveForm.chatPersonaMode === 'append' ? 'channelPersonaModeAppend' : effectiveForm.chatPersonaMode === 'override' ? 'channelPersonaModeOverride' : 'channelPersonaModeInherit')}
+                          </span>
+                          <IconChevronDownOutlineRegular size={14} className={`flex-none text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${personaModeMenuOpen ? 'rotate-180' : ''}`} />
+                        </button>
+                      )}
+                    />
+                  </div>
+                  {effectiveForm.chatPersonaMode === 'inherit'
+                    ? (
+                        <p className="m-0 text-xs text-(--dsw-alias-label-tertiary)">{t('channelPersonaInheritHint')}</p>
+                      )
+                    : (
+                        <textarea
+                          id={`${id}-chat-persona`}
+                          rows={3}
+                          maxLength={MAX_CHAT_PERSONA_LENGTH}
+                          disabled={!channel || busy}
+                          aria-invalid={!personaValid}
+                          aria-describedby={`${id}-chat-persona-help`}
+                          placeholder={t('channelChatPersonaPlaceholder')}
+                          value={effectiveForm.chatPersona}
+                          onChange={event => editForm({ chatPersona: event.target.value })}
+                          className="min-h-[68px] w-full resize-y rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 py-2 font-[inherit] text-xs leading-5 text-(--dsw-alias-label-primary) outline-none transition-colors placeholder:text-(--dsw-alias-label-dimmed) focus:border-(--dsw-alias-state-business-primary) aria-[invalid=true]:border-(--dsw-alias-state-error-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)"
+                        />
+                      )}
                 </div>
 
                 <div className="flex items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) pt-4">
@@ -832,50 +1061,8 @@ function ChatDetailForm({ kind, channel, loading, loadError }: {
                     checked={effectiveForm.passiveGroupEnabled}
                     disabled={!channel || busy}
                     label={t('channelChatPassiveEnabled')}
-                    onChange={passiveGroupEnabled => editForm({ passiveGroupEnabled })}
+                    onChange={passiveGroupEnabled => editForm({ passiveGroupEnabled, scenarioPreset: 'custom' })}
                   />
-                </div>
-
-                <div className="grid gap-3 border-t border-(--dsw-alias-border-l3) pt-4 @min-[540px]:grid-cols-2">
-                  <div className="flex flex-col gap-1.5">
-                    <label htmlFor={`${id}-passive-interval`} className="text-xs font-medium text-(--dsw-alias-label-primary)">
-                      {`${t('channelChatPassiveInterval')} (${t('settingSecondsUnit')})`}
-                    </label>
-                    <Input
-                      id={`${id}-passive-interval`}
-                      type="number"
-                      min={0}
-                      max={MAX_CHAT_INTERVAL_SECONDS}
-                      step={1}
-                      disabled={!channel || busy}
-                      aria-invalid={!intervalValid}
-                      aria-describedby={`${id}-passive-interval-help`}
-                      value={Number.isFinite(effectiveForm.passiveIntervalSeconds) ? String(effectiveForm.passiveIntervalSeconds) : ''}
-                      className="tabular-nums !text-xs"
-                      onChange={event => editForm({ passiveIntervalSeconds: event.target.value === '' ? Number.NaN : Number(event.target.value) })}
-                    />
-                    <p id={`${id}-passive-interval-help`} className="m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatPassiveIntervalHelp')}</p>
-                  </div>
-
-                  <div className="flex flex-col gap-1.5">
-                    <label htmlFor={`${id}-passive-count`} className="text-xs font-medium text-(--dsw-alias-label-primary)">
-                      {`${t('channelChatPassiveCount')} (${t('channelChatMessagesUnit')})`}
-                    </label>
-                    <Input
-                      id={`${id}-passive-count`}
-                      type="number"
-                      min={0}
-                      max={MAX_CHAT_MESSAGE_COUNT}
-                      step={1}
-                      disabled={!channel || busy}
-                      aria-invalid={!countValid}
-                      aria-describedby={`${id}-passive-count-help`}
-                      value={Number.isFinite(effectiveForm.passiveMessageCount) ? String(effectiveForm.passiveMessageCount) : ''}
-                      className="tabular-nums !text-xs"
-                      onChange={event => editForm({ passiveMessageCount: event.target.value === '' ? Number.NaN : Number(event.target.value) })}
-                    />
-                    <p id={`${id}-passive-count-help`} className="m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatPassiveCountHelp')}</p>
-                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) pt-4">
@@ -916,177 +1103,404 @@ function ChatDetailForm({ kind, channel, loading, loadError }: {
               </Section>
 
               <Section title={t('channelChatObserverTitle')} description={t('channelChatObserverDescription')}>
-                <div className="flex items-center justify-between gap-4">
-                  <div className="min-w-0">
-                    <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('channelChatObserverEnabled')}</h4>
-                    <p className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelChatObserverEnabledHelp')}</p>
-                  </div>
-                  <Switch
-                    checked={effectiveForm.observer.enabled}
-                    disabled={!channel || busy}
-                    label={t('channelChatObserverEnabled')}
-                    onChange={enabled => editObserver({ enabled })}
-                  />
-                </div>
-
-                <div className="grid gap-3 border-t border-(--dsw-alias-border-l3) pt-4 @min-[540px]:grid-cols-2">
-                  <div className="flex flex-col gap-1.5">
-                    <label htmlFor={`${id}-observer-quiet`} className="text-xs font-medium text-(--dsw-alias-label-primary)">
-                      {`${t('channelChatObserverQuietSeconds')} (${t('settingSecondsUnit')})`}
-                    </label>
-                    <Input
-                      id={`${id}-observer-quiet`}
-                      type="number"
-                      min={0}
-                      max={MAX_OBSERVER_QUIET_SECONDS}
-                      step={1}
-                      disabled={!channel || busy}
-                      aria-invalid={!quietValid}
-                      aria-describedby={`${id}-observer-quiet-help`}
-                      value={Number.isFinite(effectiveForm.observer.quietSeconds) ? String(effectiveForm.observer.quietSeconds) : ''}
-                      className="tabular-nums !text-xs"
-                      onChange={event => editObserver({ quietSeconds: event.target.value === '' ? Number.NaN : Number(event.target.value) })}
-                    />
-                    <p id={`${id}-observer-quiet-help`} className="m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatObserverQuietSecondsHelp')}</p>
-                  </div>
-
-                  <div className="flex flex-col gap-1.5">
-                    <label htmlFor={`${id}-observer-force-count`} className="text-xs font-medium text-(--dsw-alias-label-primary)">
-                      {`${t('channelChatObserverForceCount')} (${t('channelChatMessagesUnit')})`}
-                    </label>
-                    <Input
-                      id={`${id}-observer-force-count`}
-                      type="number"
-                      min={0}
-                      max={MAX_OBSERVER_FORCE_MESSAGE_COUNT}
-                      step={1}
-                      disabled={!channel || busy}
-                      aria-invalid={!forceCountValid}
-                      aria-describedby={`${id}-observer-force-count-help`}
-                      value={Number.isFinite(effectiveForm.observer.forceMessageCount) ? String(effectiveForm.observer.forceMessageCount) : ''}
-                      className="tabular-nums !text-xs"
-                      onChange={event => editObserver({ forceMessageCount: event.target.value === '' ? Number.NaN : Number(event.target.value) })}
-                    />
-                    <p id={`${id}-observer-force-count-help`} className="m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatObserverForceCountHelp')}</p>
-                  </div>
-
-                  <div className="flex flex-col gap-1.5">
-                    <label htmlFor={`${id}-observer-force-wait`} className="text-xs font-medium text-(--dsw-alias-label-primary)">
-                      {`${t('channelChatObserverForceWait')} (${t('settingSecondsUnit')})`}
-                    </label>
-                    <Input
-                      id={`${id}-observer-force-wait`}
-                      type="number"
-                      min={0}
-                      max={MAX_OBSERVER_FORCE_WAIT_SECONDS}
-                      step={1}
-                      disabled={!channel || busy}
-                      aria-invalid={!forceWaitValid}
-                      aria-describedby={`${id}-observer-force-wait-help`}
-                      value={Number.isFinite(effectiveForm.observer.forceWaitSeconds) ? String(effectiveForm.observer.forceWaitSeconds) : ''}
-                      className="tabular-nums !text-xs"
-                      onChange={event => editObserver({ forceWaitSeconds: event.target.value === '' ? Number.NaN : Number(event.target.value) })}
-                    />
-                    <p id={`${id}-observer-force-wait-help`} className="m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatObserverForceWaitHelp')}</p>
-                  </div>
-
-                  <div className="flex flex-col gap-1.5">
-                    <label htmlFor={`${id}-observer-cooldown`} className="text-xs font-medium text-(--dsw-alias-label-primary)">
-                      {`${t('channelChatObserverCooldown')} (${t('settingSecondsUnit')})`}
-                    </label>
-                    <Input
-                      id={`${id}-observer-cooldown`}
-                      type="number"
-                      min={0}
-                      max={MAX_OBSERVER_COOLDOWN_SECONDS}
-                      step={1}
-                      disabled={!channel || busy}
-                      aria-invalid={!cooldownValid}
-                      aria-describedby={`${id}-observer-cooldown-help`}
-                      value={Number.isFinite(effectiveForm.observer.cooldownSeconds) ? String(effectiveForm.observer.cooldownSeconds) : ''}
-                      className="tabular-nums !text-xs"
-                      onChange={event => editObserver({ cooldownSeconds: event.target.value === '' ? Number.NaN : Number(event.target.value) })}
-                    />
-                    <p id={`${id}-observer-cooldown-help`} className="m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatObserverCooldownHelp')}</p>
-                  </div>
-
-                  <div className="flex flex-col gap-1.5 @min-[540px]:col-span-2">
-                    <label htmlFor={`${id}-observer-budget`} className="text-xs font-medium text-(--dsw-alias-label-primary)">
-                      {`${t('channelChatObserverBudget')} (${t('channelChatObserverCallsUnit')})`}
-                    </label>
-                    <Input
-                      id={`${id}-observer-budget`}
-                      type="number"
-                      min={0}
-                      max={MAX_OBSERVER_HOURLY_BUDGET}
-                      step={1}
-                      disabled={!channel || busy}
-                      aria-invalid={!budgetValid}
-                      aria-describedby={`${id}-observer-budget-help`}
-                      value={Number.isFinite(effectiveForm.observer.hourlyBudget) ? String(effectiveForm.observer.hourlyBudget) : ''}
-                      className="tabular-nums !text-xs @min-[540px]:max-w-64"
-                      onChange={event => editObserver({ hourlyBudget: event.target.value === '' ? Number.NaN : Number(event.target.value) })}
-                    />
-                    <p id={`${id}-observer-budget-help`} className="m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatObserverBudgetHelp')}</p>
-                  </div>
-                </div>
-
-                <div className="flex flex-col gap-3 border-t border-(--dsw-alias-border-l3) pt-4">
-                  <div className="flex flex-col gap-1.5">
-                    <label htmlFor={`${id}-observer-instructions`} className="text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">
-                      {t('channelChatObserverInstructions')}
-                    </label>
-                    <textarea
-                      id={`${id}-observer-instructions`}
-                      rows={3}
-                      maxLength={MAX_OBSERVER_INSTRUCTIONS_LENGTH}
-                      disabled={!channel || busy}
-                      aria-invalid={!instructionsValid}
-                      aria-describedby={`${id}-observer-instructions-help`}
-                      placeholder={t('channelChatObserverInstructionsPlaceholder')}
-                      value={effectiveForm.observer.criteria.instructions}
-                      onChange={event => editObserverCriteria({ instructions: event.target.value })}
-                      className="min-h-[68px] w-full resize-y rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 py-2 font-[inherit] text-xs leading-5 text-(--dsw-alias-label-primary) outline-none transition-colors placeholder:text-(--dsw-alias-label-dimmed) focus:border-(--dsw-alias-state-business-primary) aria-[invalid=true]:border-(--dsw-alias-state-error-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)"
-                    />
-                    <p id={`${id}-observer-instructions-help`} className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">
-                      {t('channelChatObserverInstructionsHelp')}
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-4 py-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('channelObserverRulesRowTitle')}</h4>
+                      <Tag tone="info">{t('settingAgentMaintainedBadge')}</Tag>
+                    </div>
+                    <p className="m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">
+                      {t('channelObserverRulesSummary', {
+                        keywords: (effectiveForm.observer.criteria.triggerKeywords ?? []).length,
+                        focus: effectiveForm.observer.criteria.focusTopics.length,
+                        ignore: effectiveForm.observer.criteria.ignoreTopics.length,
+                        instructions: t(effectiveForm.observer.criteria.instructions.trim() ? 'channelObserverRulesInstSet' : 'channelObserverRulesInstEmpty'),
+                      })}
                     </p>
                   </div>
+                  <Button type="button" size="sm" variant="outline" disabled={!channel || busy} onClick={() => setRulesModalOpen(true)}>
+                    {t('channelObserverRulesManage')}
+                  </Button>
+                </div>
 
-                  <div className="flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-4">
-                    <div>
-                      <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('channelChatObserverFocusTopics')}</h4>
-                      <p id={`${id}-focus-topics-help`} className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelChatObserverFocusTopicsHelp')}</p>
+                <Modal
+                  open={rulesModalOpen}
+                  onClose={() => setRulesModalOpen(false)}
+                  title={t('channelObserverRulesRowTitle')}
+                  description={t('channelChatObserverDescription')}
+                  closeLabel={t('modalDone')}
+                  footer={(
+                    <Button type="button" size="sm" variant="primary" onClick={() => setRulesModalOpen(false)}>
+                      {t('modalDone')}
+                    </Button>
+                  )}
+                >
+                  <div className="flex max-h-[65vh] min-w-0 flex-col gap-4 overflow-y-auto pr-1">
+                    <div className="flex flex-col gap-2">
+                      <div>
+                        <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('channelChatTriggerKeywords')}</h4>
+                        <p id={`${id}-trigger-keywords-help`} className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelChatTriggerKeywordsHelp')}</p>
+                      </div>
+                      <ObserverTopicList
+                        id={`${id}-trigger-keywords`}
+                        value={effectiveForm.observer.criteria.triggerKeywords ?? []}
+                        disabled={!channel || busy}
+                        describedBy={`${id}-trigger-keywords-help`}
+                        onChange={triggerKeywords => editObserverCriteria({ triggerKeywords })}
+                      />
                     </div>
-                    <ObserverTopicList
-                      id={`${id}-focus-topics`}
-                      value={effectiveForm.observer.criteria.focusTopics}
-                      disabled={!channel || busy}
-                      describedBy={`${id}-focus-topics-help`}
-                      onChange={focusTopics => editObserverCriteria({ focusTopics })}
-                    />
-                  </div>
 
-                  <div className="flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-4">
-                    <div>
-                      <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('channelChatObserverIgnoreTopics')}</h4>
-                      <p id={`${id}-ignore-topics-help`} className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelChatObserverIgnoreTopicsHelp')}</p>
+                    <div className="grid gap-3 border-t border-(--dsw-alias-border-l3) pt-3 sm:grid-cols-2">
+                      <div className="flex flex-col gap-2">
+                        <div>
+                          <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('channelChatObserverFocusTopics')}</h4>
+                          <p id={`${id}-focus-topics-help`} className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelChatObserverFocusTopicsHelp')}</p>
+                        </div>
+                        <ObserverTopicList
+                          id={`${id}-focus-topics`}
+                          value={effectiveForm.observer.criteria.focusTopics}
+                          disabled={!channel || busy}
+                          describedBy={`${id}-focus-topics-help`}
+                          onChange={focusTopics => editObserverCriteria({ focusTopics })}
+                        />
+                      </div>
+
+                      <div className="flex flex-col gap-2">
+                        <div>
+                          <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('channelChatObserverIgnoreTopics')}</h4>
+                          <p id={`${id}-ignore-topics-help`} className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelChatObserverIgnoreTopicsHelp')}</p>
+                        </div>
+                        <ObserverTopicList
+                          id={`${id}-ignore-topics`}
+                          value={effectiveForm.observer.criteria.ignoreTopics}
+                          disabled={!channel || busy}
+                          describedBy={`${id}-ignore-topics-help`}
+                          onChange={ignoreTopics => editObserverCriteria({ ignoreTopics })}
+                        />
+                      </div>
                     </div>
-                    <ObserverTopicList
-                      id={`${id}-ignore-topics`}
-                      value={effectiveForm.observer.criteria.ignoreTopics}
-                      disabled={!channel || busy}
-                      describedBy={`${id}-ignore-topics-help`}
-                      onChange={ignoreTopics => editObserverCriteria({ ignoreTopics })}
-                    />
+
+                    <div className="flex flex-col gap-1.5 border-t border-(--dsw-alias-border-l3) pt-3">
+                      <label htmlFor={`${id}-observer-instructions`} className="text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">
+                        {t('channelChatObserverInstructions')}
+                      </label>
+                      <textarea
+                        id={`${id}-observer-instructions`}
+                        rows={3}
+                        maxLength={MAX_OBSERVER_INSTRUCTIONS_LENGTH}
+                        disabled={!channel || busy}
+                        aria-invalid={!instructionsValid}
+                        aria-describedby={`${id}-observer-instructions-help`}
+                        placeholder={t('channelChatObserverInstructionsPlaceholder')}
+                        value={effectiveForm.observer.criteria.instructions}
+                        onChange={event => editObserverCriteria({ instructions: event.target.value })}
+                        className="min-h-[68px] w-full resize-y rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 py-2 font-[inherit] text-xs leading-5 text-(--dsw-alias-label-primary) outline-none transition-colors placeholder:text-(--dsw-alias-label-dimmed) focus:border-(--dsw-alias-state-business-primary) aria-[invalid=true]:border-(--dsw-alias-state-error-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)"
+                      />
+                      <p id={`${id}-observer-instructions-help`} className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">
+                        {t('channelChatObserverInstructionsHelp')}
+                      </p>
+                    </div>
                   </div>
+                </Modal>
+
+                <div className="flex flex-col gap-3 border-t border-(--dsw-alias-border-l3) pt-3">
+                  <button
+                    type="button"
+                    aria-expanded={advancedOpen}
+                    onClick={() => setAdvancedOpen(prev => !prev)}
+                    className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border-0 bg-transparent px-1 py-1 text-left font-[inherit] text-[13px] font-medium text-(--dsw-alias-label-primary) outline-none hover:bg-(--dsw-alias-card-fill)"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <IconChevronDownOutlineRegular size={14} className={`text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${advancedOpen ? '' : '-rotate-90'}`} />
+                      <span>{t('channelChatAdvancedTitle')}</span>
+                    </span>
+                    <span className="text-[11px] font-normal text-(--dsw-alias-label-tertiary)">{t('channelChatAdvancedHint')}</span>
+                  </button>
+
+                  {advancedOpen && (
+                    <div className="flex flex-col gap-4 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) p-4">
+                      <div className="flex items-center justify-between gap-4">
+                        <div className="min-w-0">
+                          <h4 className="m-0 text-xs font-medium text-(--dsw-alias-label-primary)">{t('channelChatObserverEnabled')}</h4>
+                          <p className="m-0 mt-0.5 text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatObserverEnabledHelp')}</p>
+                        </div>
+                        <Switch
+                          checked={effectiveForm.observer.enabled}
+                          disabled={!channel || busy}
+                          label={t('channelChatObserverEnabled')}
+                          onChange={enabled => editObserver({ enabled })}
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) pt-3">
+                        <div className="min-w-0">
+                          <h4 className="m-0 text-xs font-medium text-(--dsw-alias-label-primary)">{t('channelChatKeywordBypassCooldown')}</h4>
+                          <p className="m-0 mt-0.5 text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatKeywordBypassCooldownHelp')}</p>
+                        </div>
+                        <Switch
+                          checked={effectiveForm.observer.keywordBypassCooldown ?? true}
+                          disabled={!channel || busy}
+                          label={t('channelChatKeywordBypassCooldown')}
+                          onChange={keywordBypassCooldown => editObserver({ keywordBypassCooldown })}
+                        />
+                      </div>
+
+                      <div className="flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-3">
+                        <div className="flex items-center justify-between gap-4">
+                          <div className="min-w-0">
+                            <h4 className="m-0 text-xs font-medium text-(--dsw-alias-label-primary)">{t('channelChatQuietHours')}</h4>
+                            <p className="m-0 mt-0.5 text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatQuietHoursHelp')}</p>
+                          </div>
+                          <Switch
+                            checked={effectiveForm.quietHoursEnabled}
+                            disabled={!channel || busy}
+                            label={t('channelChatQuietHours')}
+                            onChange={quietHoursEnabled => editForm({ quietHoursEnabled })}
+                          />
+                        </div>
+                        {effectiveForm.quietHoursEnabled && (
+                          <div className="flex items-center gap-2">
+                            <Input
+                              value={effectiveForm.quietHoursStart}
+                              disabled={!channel || busy}
+                              placeholder="22:00"
+                              className="w-24 font-mono !text-xs"
+                              onChange={event => editForm({ quietHoursStart: event.target.value })}
+                            />
+                            <span className="text-xs text-(--dsw-alias-label-tertiary)">–</span>
+                            <Input
+                              value={effectiveForm.quietHoursEnd}
+                              disabled={!channel || busy}
+                              placeholder="09:00"
+                              className="w-24 font-mono !text-xs"
+                              onChange={event => editForm({ quietHoursEnd: event.target.value })}
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="grid gap-3 border-t border-(--dsw-alias-border-l3) pt-3 @min-[540px]:grid-cols-2">
+                        <div className="flex flex-col gap-1">
+                          <label htmlFor={`${id}-inbound-debounce`} className="text-xs font-medium text-(--dsw-alias-label-primary)">
+                            {`${t('channelChatInboundDebounce')} (${t('settingSecondsUnit')})`}
+                          </label>
+                          <Input
+                            id={`${id}-inbound-debounce`}
+                            type="number"
+                            min={0}
+                            max={10}
+                            step={0.1}
+                            disabled={!channel || busy}
+                            aria-invalid={!debounceValid}
+                            value={Number.isFinite(effectiveForm.inboundDebounceSeconds) ? String(effectiveForm.inboundDebounceSeconds) : ''}
+                            className="tabular-nums !text-xs"
+                            onChange={event => editForm({ inboundDebounceSeconds: event.target.value === '' ? Number.NaN : Number(event.target.value) })}
+                          />
+                          <p className="m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatInboundDebounceHelp')}</p>
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                          <label htmlFor={`${id}-keyword-coalesce`} className="text-xs font-medium text-(--dsw-alias-label-primary)">
+                            {`${t('channelChatKeywordCoalesce')} (${t('settingSecondsUnit')})`}
+                          </label>
+                          <Input
+                            id={`${id}-keyword-coalesce`}
+                            type="number"
+                            min={0}
+                            max={15}
+                            step={1}
+                            disabled={!channel || busy}
+                            aria-invalid={!coalesceValid}
+                            value={Number.isFinite(effectiveForm.observer.keywordCoalesceSeconds ?? 3) ? String(effectiveForm.observer.keywordCoalesceSeconds ?? 3) : ''}
+                            className="tabular-nums !text-xs"
+                            onChange={event => editObserver({ keywordCoalesceSeconds: event.target.value === '' ? Number.NaN : Number(event.target.value) })}
+                          />
+                          <p className="m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatKeywordCoalesceHelp')}</p>
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                          <label htmlFor={`${id}-passive-interval`} className="text-xs font-medium text-(--dsw-alias-label-primary)">
+                            {`${t('channelChatPassiveInterval')} (${t('settingSecondsUnit')})`}
+                          </label>
+                          <Input
+                            id={`${id}-passive-interval`}
+                            type="number"
+                            min={0}
+                            max={MAX_CHAT_INTERVAL_SECONDS}
+                            step={1}
+                            disabled={!channel || busy}
+                            aria-invalid={!intervalValid}
+                            value={Number.isFinite(effectiveForm.passiveIntervalSeconds) ? String(effectiveForm.passiveIntervalSeconds) : ''}
+                            className="tabular-nums !text-xs"
+                            onChange={event => editForm({ passiveIntervalSeconds: event.target.value === '' ? Number.NaN : Number(event.target.value) })}
+                          />
+                          <p className="m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatPassiveIntervalHelp')}</p>
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                          <label htmlFor={`${id}-passive-count`} className="text-xs font-medium text-(--dsw-alias-label-primary)">
+                            {`${t('channelChatPassiveCount')} (${t('channelChatMessagesUnit')})`}
+                          </label>
+                          <Input
+                            id={`${id}-passive-count`}
+                            type="number"
+                            min={0}
+                            max={MAX_CHAT_MESSAGE_COUNT}
+                            step={1}
+                            disabled={!channel || busy}
+                            aria-invalid={!countValid}
+                            value={Number.isFinite(effectiveForm.passiveMessageCount) ? String(effectiveForm.passiveMessageCount) : ''}
+                            className="tabular-nums !text-xs"
+                            onChange={event => editForm({ passiveMessageCount: event.target.value === '' ? Number.NaN : Number(event.target.value) })}
+                          />
+                          <p className="m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatPassiveCountHelp')}</p>
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                          <label htmlFor={`${id}-observer-quiet`} className="text-xs font-medium text-(--dsw-alias-label-primary)">
+                            {`${t('channelChatObserverQuietSeconds')} (${t('settingSecondsUnit')})`}
+                          </label>
+                          <Input
+                            id={`${id}-observer-quiet`}
+                            type="number"
+                            min={0}
+                            max={MAX_OBSERVER_QUIET_SECONDS}
+                            step={1}
+                            disabled={!channel || busy}
+                            aria-invalid={!quietValid}
+                            value={Number.isFinite(effectiveForm.observer.quietSeconds) ? String(effectiveForm.observer.quietSeconds) : ''}
+                            className="tabular-nums !text-xs"
+                            onChange={event => editObserver({ quietSeconds: event.target.value === '' ? Number.NaN : Number(event.target.value) })}
+                          />
+                          <p className="m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatObserverQuietSecondsHelp')}</p>
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                          <label htmlFor={`${id}-observer-force-count`} className="text-xs font-medium text-(--dsw-alias-label-primary)">
+                            {`${t('channelChatObserverForceCount')} (${t('channelChatMessagesUnit')})`}
+                          </label>
+                          <Input
+                            id={`${id}-observer-force-count`}
+                            type="number"
+                            min={0}
+                            max={MAX_OBSERVER_FORCE_MESSAGE_COUNT}
+                            step={1}
+                            disabled={!channel || busy}
+                            aria-invalid={!forceCountValid}
+                            value={Number.isFinite(effectiveForm.observer.forceMessageCount) ? String(effectiveForm.observer.forceMessageCount) : ''}
+                            className="tabular-nums !text-xs"
+                            onChange={event => editObserver({ forceMessageCount: event.target.value === '' ? Number.NaN : Number(event.target.value) })}
+                          />
+                          <p className="m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatObserverForceCountHelp')}</p>
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                          <label htmlFor={`${id}-observer-force-wait`} className="text-xs font-medium text-(--dsw-alias-label-primary)">
+                            {`${t('channelChatObserverForceWait')} (${t('settingSecondsUnit')})`}
+                          </label>
+                          <Input
+                            id={`${id}-observer-force-wait`}
+                            type="number"
+                            min={0}
+                            max={MAX_OBSERVER_FORCE_WAIT_SECONDS}
+                            step={1}
+                            disabled={!channel || busy}
+                            aria-invalid={!forceWaitValid}
+                            value={Number.isFinite(effectiveForm.observer.forceWaitSeconds) ? String(effectiveForm.observer.forceWaitSeconds) : ''}
+                            className="tabular-nums !text-xs"
+                            onChange={event => editObserver({ forceWaitSeconds: event.target.value === '' ? Number.NaN : Number(event.target.value) })}
+                          />
+                          <p className="m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatObserverForceWaitHelp')}</p>
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                          <label htmlFor={`${id}-observer-cooldown`} className="text-xs font-medium text-(--dsw-alias-label-primary)">
+                            {`${t('channelChatObserverCooldown')} (${t('settingSecondsUnit')})`}
+                          </label>
+                          <Input
+                            id={`${id}-observer-cooldown`}
+                            type="number"
+                            min={0}
+                            max={MAX_OBSERVER_COOLDOWN_SECONDS}
+                            step={1}
+                            disabled={!channel || busy}
+                            aria-invalid={!cooldownValid}
+                            value={Number.isFinite(effectiveForm.observer.cooldownSeconds) ? String(effectiveForm.observer.cooldownSeconds) : ''}
+                            className="tabular-nums !text-xs"
+                            onChange={event => editObserver({ cooldownSeconds: event.target.value === '' ? Number.NaN : Number(event.target.value) })}
+                          />
+                          <p className="m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatObserverCooldownHelp')}</p>
+                        </div>
+
+                        <div className="flex flex-col gap-1 @min-[540px]:col-span-2">
+                          <label htmlFor={`${id}-observer-budget`} className="text-xs font-medium text-(--dsw-alias-label-primary)">
+                            {`${t('channelChatObserverBudget')} (${t('channelChatObserverCallsUnit')})`}
+                          </label>
+                          <Input
+                            id={`${id}-observer-budget`}
+                            type="number"
+                            min={0}
+                            max={MAX_OBSERVER_HOURLY_BUDGET}
+                            step={1}
+                            disabled={!channel || busy}
+                            aria-invalid={!budgetValid}
+                            value={Number.isFinite(effectiveForm.observer.hourlyBudget) ? String(effectiveForm.observer.hourlyBudget) : ''}
+                            className="tabular-nums !text-xs @min-[540px]:max-w-64"
+                            onChange={event => editObserver({ hourlyBudget: event.target.value === '' ? Number.NaN : Number(event.target.value) })}
+                          />
+                          <p className="m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatObserverBudgetHelp')}</p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </Section>
 
               <Section title={t(isDsBot ? 'channelDsBotAccessTitle' : 'channelChatAccessTitle')} description={t(isDsBot ? 'channelDsBotAccessDescription' : 'channelChatAccessDescription')}>
                 {!isDsBot && (
                   <>
-                    <div className="flex flex-col gap-2">
+                    <ChatAdminBind
+                      channelId={kind}
+                      disabled={!channel || busy}
+                      onBound={({ boundSenderId, account }) => {
+                        const senderId = boundSenderId?.trim()
+                        if (!senderId)
+                          return
+                        setFormDraft((prev) => {
+                          if (!prev)
+                            return prev
+                          const senderKey = senderId.toLowerCase()
+                          const allowUsers = [...prev.allowUsers]
+                          let bindings = prev.bindings.map(item => ({ ...item, userIds: [...item.userIds] }))
+                          const accountName = account?.trim()
+                          if (accountName) {
+                            const accountKey = accountName.toLowerCase()
+                            bindings = bindings.map(item => ({
+                              ...item,
+                              userIds: item.account.trim().toLowerCase() === accountKey
+                                ? item.userIds
+                                : item.userIds.filter(id => id.trim().toLowerCase() !== senderKey),
+                            }))
+                            const matched = bindings.find(item => item.account.trim().toLowerCase() === accountKey)
+                            if (matched) {
+                              if (!matched.userIds.some(id => id.trim().toLowerCase() === senderKey))
+                                matched.userIds.push(senderId)
+                            }
+                            else {
+                              bindings.push({ key: `bound-${Date.now()}-${senderId}`, account: accountName, userIds: [senderId] })
+                            }
+                            if (!allowUsers.some(entry => entry.trim().toLowerCase() === accountKey))
+                              allowUsers.push(accountName)
+                          }
+                          else if (!allowUsers.some(entry => entry.trim().toLowerCase() === senderKey)) {
+                            allowUsers.push(senderId)
+                          }
+                          return { ...prev, allowUsers, bindings }
+                        })
+                      }}
+                    />
+
+                    <div className="flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-4">
                       <span className="text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('channelChatGroupListenMode')}</span>
                       <div className="max-w-full overflow-x-auto">
                         <SegmentedTabs
@@ -1150,7 +1564,7 @@ function ChatDetailForm({ kind, channel, loading, loadError }: {
               <Section title={t('channelChatGroupsTitle')} description={t(isDsBot ? 'channelDsBotGroupsHelp' : 'channelChatGroupsDescription')}>
                 <ChatGroupOverrides
                   kind={kind}
-                  rooms={channel?.meshRooms}
+                  rooms={isDsBot ? channel?.meshRooms : channel?.knownRooms}
                   listenMode={effectiveForm.groupListenMode}
                   rows={effectiveForm.groups}
                   projects={projectOptions}
@@ -1159,12 +1573,14 @@ function ChatDetailForm({ kind, channel, loading, loadError }: {
                 />
               </Section>
 
-              <div className="flex flex-wrap items-center justify-end gap-2 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-5 py-3.5">
-                {notice && <p role="status" className="m-0 mr-auto text-xs leading-5 text-(--dsw-alias-label-secondary)">{notice}</p>}
-                {errorMessage && <p role="alert" className="m-0 mr-auto text-xs leading-5 text-(--dsw-alias-state-error-primary)">{errorMessage}</p>}
-                {!errorMessage && dirty && !formValid && (
-                  <p role="alert" className="m-0 mr-auto text-xs leading-5 text-(--dsw-alias-state-error-primary)">
-                    {t(
+              <StickySaveBar
+                dirty={dirty}
+                valid={Boolean(channel) && formValid}
+                pending={busy}
+                saveLabel={t('channelSaveConfiguration')}
+                notice={notice}
+                error={errorMessage ?? (!errorMessage && dirty && !formValid
+                  ? t(
                       !credentialsValid
                         ? 'channelChatCredentialBothRequired'
                         : !intervalValid || !countValid
@@ -1176,25 +1592,38 @@ function ChatDetailForm({ kind, channel, loading, loadError }: {
                                     : !bindingsValid
                                         ? 'channelChatBindingInvalid'
                                         : groupError,
-                    )}
-                  </p>
-                )}
-                <Button type="button" size="sm" variant="ghost" disabled={busy || !dirty} onClick={discardDraft}>{t('settingDiscard')}</Button>
-                <Button type="button" size="sm" variant="primary" disabled={!channel || busy || !dirty || !formValid} onClick={() => handleSave('all')}>
-                  {t(saveMutation.isPending ? 'channelSaving' : 'channelSaveConfiguration')}
-                </Button>
-              </div>
+                    )
+                  : null)}
+                onDiscard={discardDraft}
+                onSave={() => handleSave('all')}
+              />
             </>
           )}
         </div>
 
-        {isDsBot
-          ? (
-              <Section title={t('channelDsBotIdentity')} description={t('channelDsBotIdentityHelp')}>
-                <p className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelDsBotAccessHelp')}</p>
-              </Section>
-            )
-          : <Environment description={t(kind === 'feishu' ? 'channelFeishuEnvironment' : 'channelQqEnvironment')} />}
+        <div className="flex flex-col gap-4">
+          {isDsBot
+            ? (
+                <Section title={t('channelDsBotIdentity')} description={t('channelDsBotIdentityHelp')}>
+                  <p className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelDsBotAccessHelp')}</p>
+                </Section>
+              )
+            : <Environment description={t(isFeishu ? 'channelFeishuEnvironment' : 'channelQqEnvironment')} />}
+          {isCustomInstance && (
+            <div className="flex justify-end">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="text-(--dsw-alias-state-error-primary)!"
+                disabled={busy}
+                onClick={() => deleteInstanceMutation.mutate()}
+              >
+                {t('channelDeleteInstance')}
+              </Button>
+            </div>
+          )}
+        </div>
       </div>
 
       <DeleteConfirmation

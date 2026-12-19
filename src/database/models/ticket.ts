@@ -5,6 +5,7 @@ import { sql } from 'kysely'
 import { Model } from 'kysely-model'
 import { storedRole } from '@/database/inbox-roles'
 import { Inbox } from '@/database/models/inbox'
+import { DEFAULT_MAIN_AGENT_ID } from '@/database/models/main-agent'
 import { Project } from '@/database/models/project'
 import { SourceState } from '@/database/models/source-state'
 import { Thread } from '@/database/models/thread'
@@ -25,6 +26,7 @@ export interface TicketListFilters {
   query?: string
   channel?: string
   projectId?: string
+  mainAgentId?: string
   status?: TicketStatusFilter
   hasPrOnly?: boolean
 }
@@ -292,6 +294,12 @@ export class Ticket extends Model<DB, 'ticket'> {
       query = query.where('ticket.channelId', '=', filters.channel)
     if (filters.projectId && filters.projectId !== 'all')
       query = query.where('ticket.projectId', '=', filters.projectId)
+    if (filters.mainAgentId && filters.mainAgentId !== 'all') {
+      if (filters.mainAgentId === DEFAULT_MAIN_AGENT_ID)
+        query = query.where(eb => eb.or([eb('ticket.mainAgentId', 'is', null), eb('ticket.mainAgentId', '=', DEFAULT_MAIN_AGENT_ID)]))
+      else
+        query = query.where('ticket.mainAgentId', '=', filters.mainAgentId)
+    }
     if (filters.hasPrOnly)
       query = query.where('ticket.prUrl', 'is not', null).where('ticket.prUrl', '!=', '')
     const search = (filters.query ?? '').trim().toLowerCase()
@@ -498,10 +506,16 @@ export class Ticket extends Model<DB, 'ticket'> {
     return this.findManyQuery().execute()
   }
 
-  async listFiltered(filters: { projectId?: string, status?: TicketStatus, attentionOnly?: boolean, supervisorId?: string } = {}): Promise<(Selectable<DB['ticket']> & { attention: boolean, stage: TicketStage })[]> {
+  async listFiltered(filters: { projectId?: string, mainAgentId?: string, status?: TicketStatus, attentionOnly?: boolean, supervisorId?: string } = {}): Promise<(Selectable<DB['ticket']> & { attention: boolean, stage: TicketStage })[]> {
     let query = this.db.selectFrom('ticket').selectAll('ticket').select(eb => eb.exists(eb.selectFrom('inbox').select('id').whereRef('inbox.ticketId', '=', 'ticket.id').where('kind', '=', 'ask').where('inbox.status', '=', 'pending').where(inner => inner.or([inner('inbox.deliveryState', '!=', 'failed'), inner('inbox.nextRetryAt', 'is not', null)]))).as('attention'))
     if (filters.projectId)
       query = query.where('ticket.projectId', '=', filters.projectId)
+    if (filters.mainAgentId) {
+      if (filters.mainAgentId === DEFAULT_MAIN_AGENT_ID)
+        query = query.where(eb => eb.or([eb('ticket.mainAgentId', 'is', null), eb('ticket.mainAgentId', '=', DEFAULT_MAIN_AGENT_ID)]))
+      else
+        query = query.where('ticket.mainAgentId', '=', filters.mainAgentId)
+    }
     if (filters.status)
       query = query.where('ticket.status', '=', filters.status)
     else query = query.where('ticket.status', 'not in', [...CLOSED_STATUS])
@@ -531,11 +545,11 @@ export class Ticket extends Model<DB, 'ticket'> {
     return operation
   }
 
-  async createWithThreads(projectId: string, title: string, threadIds: string[], description?: string): Promise<Selectable<DB['ticket']>> {
+  async createWithThreads(projectId: string, title: string, threadIds: string[], description?: string, mainAgentId?: string | null): Promise<Selectable<DB['ticket']>> {
     if (!threadIds.length)
       throw new Error('至少需要一条来源话题')
     if (!this.db.isTransaction)
-      return this.withThreads(({ ticket }) => ticket.createWithThreads(projectId, title, threadIds, description))
+      return this.withThreads(({ ticket }) => ticket.createWithThreads(projectId, title, threadIds, description, mainAgentId))
     const trx = this.db
     const project = await trx.selectFrom('project').selectAll().where('id', '=', projectId).executeTakeFirst()
     if (!project)
@@ -556,11 +570,13 @@ export class Ticket extends Model<DB, 'ticket'> {
       sequence++
       id = `T-${String(sequence + 1).padStart(3, '0')}`
     }
-    const row: Insertable<DB['ticket']> = { id, projectId, channelId: threads.find(row => row.id === ids[0])!.channelId, title, description: description ?? null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, prepareError: null }
+    const primaryThread = threads.find(row => row.id === ids[0])!
+    const resolvedMainAgentId = mainAgentId ?? primaryThread.mainAgentId ?? project.defaultMainAgentId ?? null
+    const row: Insertable<DB['ticket']> = { id, projectId, channelId: primaryThread.channelId, mainAgentId: resolvedMainAgentId, title, description: description ?? null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, prepareError: null }
     await trx.insertInto('ticket').values(row).execute()
     // 建票即确定归属：话题若还停在 pending，投递给项目编排时就绕过了主编排的 claim，
     // 界面会一直显示"未分诊"。这里补上归属，与 flow.md 的 triage=claimed 对齐。
-    await trx.updateTable('thread').set({ projectId, triage: 'claimed', triagedAt: now }).where('id', 'in', ids).where('triage', '=', 'pending').execute()
+    await trx.updateTable('thread').set({ projectId, triage: 'claimed', triagedAt: now, ...(resolvedMainAgentId ? { mainAgentId: resolvedMainAgentId } : {}) }).where('id', 'in', ids).where('triage', '=', 'pending').execute()
     for (const [index, threadId] of ids.entries())
       await trx.insertInto('ticket_thread').values({ ticketId: id, threadId, relation: index === 0 ? 'source' : 'followed', createdAt: new Date(Date.parse(now) + index).toISOString() }).execute()
     return (await new Ticket(trx).findById(id))!
@@ -633,7 +649,7 @@ export class Ticket extends Model<DB, 'ticket'> {
     const message = `${ticket.id} 的变更请求已${outcome === 'merged' ? '合并' : '关闭'}：${ticket.prUrl ?? ticket.id}`
     const title = formatForgeOutcomeTitle(ticket.id, outcome, ticket.prUrl)
     for (const type of ['manager', 'orchestrator'] as const)
-      await new Inbox(this.db).enqueue({ id: `supermesh:${outcome}:${ticket.id}:${storedRole[type]}`, type, origin: 'system', kind: 'notice', projectId: ticket.projectId, ticketId: ticket.id, title, message })
+      await new Inbox(this.db).enqueue({ id: `supermesh:${outcome}:${ticket.id}:${storedRole[type]}`, type, origin: 'system', kind: 'notice', mainAgentId: ticket.mainAgentId, projectId: ticket.projectId, ticketId: ticket.id, title, message })
   }
 
   private async threadClosed(thread: Selectable<DB['thread']>, outcome: 'merged' | 'closed', at: string): Promise<void> {

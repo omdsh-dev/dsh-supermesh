@@ -1540,7 +1540,8 @@ try {
   })
 
   const loadedLegacy = await setting.load()
-  assert.equal(loadedLegacy.models.observer, null)
+  assert.deepEqual(loadedLegacy.models.observer, { provider: '', model: '', reasoningEffort: 'off' })
+  assert.deepEqual(loadedLegacy.models.reception, { provider: '', model: '', reasoningEffort: 'off' })
   assert.deepEqual(loadedLegacy.models.orchestrator, { provider: 'deepseek-official', model: 'deepseek-chat' })
   assert.equal(loadedLegacy.maxWorkers, 6)
 

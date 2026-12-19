@@ -14,6 +14,7 @@ const thread: ThreadRow = {
   id: threadId,
   channelId: 'ds-bot',
   kind: 'chat',
+  mainAgentId: null,
   projectId,
   title: '内部群名',
   refId: `group:${chatId}`,

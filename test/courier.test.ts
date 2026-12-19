@@ -6,11 +6,11 @@ import { courier } from '@/service/courier'
 const at = '2026-01-01T00:00:00.000Z'
 
 function thread(projectId: string | null, triage: 'pending' | 'claimed' | 'ignored'): ThreadRow {
-  return { id: 'github:owner/repo:1', channelId: 'github', projectId, refId: 'owner/repo:1', kind: 'issue', title: 'Issue', url: 'https://github.com/owner/repo/issues/1', createdAt: at, updatedAt: at, triage, triagedAt: null }
+  return { id: 'github:owner/repo:1', channelId: 'github', mainAgentId: null, projectId, refId: 'owner/repo:1', kind: 'issue', title: 'Issue', url: 'https://github.com/owner/repo/issues/1', createdAt: at, updatedAt: at, triage, triagedAt: null }
 }
 
 function ticket(id: string, projectId: string, status: TicketRow['status']): TicketRow {
-  return { id, projectId, channelId: 'github', title: id, description: null, status, createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null }
+  return { id, projectId, channelId: 'github', mainAgentId: null, title: id, description: null, status, createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null }
 }
 
 describe('渠道分页切片', () => {

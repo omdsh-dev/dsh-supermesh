@@ -7,13 +7,19 @@ import { worker } from '@/service/worker'
  * 记录话题。采集侧已经知道仓库属于哪个项目时一并写入归属，触发邮件就不必让主编排拿仓库名去猜；
  * 分诊结论仍然是 pending，投递路由不变。
  */
-export async function recordThread(input: { channel: ChannelId, refId: string, kind: ThreadKind, title: string, url: string, createdAt: string, updatedAt: string, projectId?: string | null }): Promise<ThreadRow> {
+export async function recordThread(input: { channel: ChannelId, refId: string, kind: ThreadKind, title: string, url: string, createdAt: string, updatedAt: string, projectId?: string | null, mainAgentId?: string | null }): Promise<ThreadRow> {
   const existing = await db.thread.findByRef(input.channel, input.refId)
-  const row = await db.thread.record({ id: existing?.id ?? `${input.channel}:${input.refId}`, channelId: input.channel, refId: input.refId, kind: input.kind, title: input.title, url: input.url, createdAt: input.createdAt, updatedAt: input.updatedAt, projectId: input.projectId ?? null, triage: 'pending', triagedAt: null })
-  if (row.projectId || !input.projectId)
-    return row
-  await db.thread.bindProject(row.id, input.projectId)
-  return (await db.thread.findById(row.id))!
+  const row = await db.thread.record({ id: existing?.id ?? `${input.channel}:${input.refId}`, channelId: input.channel, refId: input.refId, kind: input.kind, title: input.title, url: input.url, createdAt: input.createdAt, updatedAt: input.updatedAt, projectId: input.projectId ?? null, mainAgentId: input.mainAgentId ?? existing?.mainAgentId ?? null, triage: 'pending', triagedAt: null })
+  let changed = false
+  if (!row.projectId && input.projectId) {
+    await db.thread.bindProject(row.id, input.projectId)
+    changed = true
+  }
+  if (!row.mainAgentId && input.mainAgentId) {
+    await db.thread.bindMainAgent(row.id, input.mainAgentId)
+    changed = true
+  }
+  return changed ? (await db.thread.findById(row.id))! : row
 }
 
 /** 同一仓库下已经记录、但还没有归属的话题补上项目；只写 projectId，不动分诊结论。 */

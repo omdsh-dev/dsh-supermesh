@@ -7,7 +7,7 @@ import { useAsyncFn } from '@reause/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { Case, Switch } from 'react-if-lite'
-import { getApiSupermeshProject, getApiSupermeshSetting, patchApiSupermeshSetting, putApiSupermeshProjectIdSession, putApiSupermeshSessionOrchestrator } from '@/client/apis'
+import { getApiSupermeshMainAgent, getApiSupermeshProject, getApiSupermeshSetting, patchApiSupermeshSetting, putApiSupermeshProjectIdSession, putApiSupermeshSessionOrchestrator } from '@/client/apis'
 import { keys } from '@/client/config/query-keys'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useActions, useStore } from '@/client/hooks/use-store'
@@ -39,17 +39,29 @@ export function Panel(): ReactNode {
   const { t } = useTranslation()
   const ctx = useDshContext()
   const client = useQueryClient()
-  const [opening, openOrchestrator] = useAsyncFn(async () => {
+  const [opening, openOrchestrator] = useAsyncFn(async (input?: { mainAgentId?: string, role?: 'reception' | 'orchestrator' }) => {
     const navigation = ctx.layout.beginNavigation()
-    const result = await putApiSupermeshSessionOrchestrator()
+    const result = await putApiSupermeshSessionOrchestrator(input ?? {})
     if (!result || typeof result.sessionId !== 'string' || !result.sessionId.trim())
       throw new Error(result && 'message' in result && typeof result.message === 'string' ? result.message : t('openOrchestratorSessionFailed'))
     void client.invalidateQueries({ queryKey: keys.sessionRole })
     if (!navigation.aborted)
       ctx.uiWorkspace.openSession(result.sessionId as SessionId)
   })
+  const [mainMenuOpen, setMainMenuOpen] = useState(false)
   const [projectMenuOpen, setProjectMenuOpen] = useState(false)
+  const mainAgents = useQuery({ queryKey: keys.mainAgent, queryFn: () => getApiSupermeshMainAgent() })
   const projects = useQuery({ queryKey: keys.project, queryFn: () => getApiSupermeshProject() })
+  const activeMainAgents = (mainAgents.data ?? []).filter(agent => agent.enabled)
+  const mainSessionItems: MenuEntry[] = activeMainAgents.length > 1
+    ? activeMainAgents.flatMap(agent => [
+        { id: `${agent.id}:reception`, label: `${agent.name} · ${t('sessionRoleReception')}` },
+        { id: `${agent.id}:orchestrator`, label: `${agent.name} · ${t('sessionRoleOrchestrator')}` },
+      ])
+    : [
+        { id: 'default:reception', label: t('openReceptionSession') },
+        { id: 'default:orchestrator', label: t('openOrchestratorSession') },
+      ]
   const [openingManager, openManager] = useAsyncFn(async (projectId: string) => {
     const navigation = ctx.layout.beginNavigation()
     const result = await putApiSupermeshProjectIdSession({ id: encodeURIComponent(projectId) })
@@ -92,7 +104,36 @@ export function Panel(): ReactNode {
             <div className="flex items-center gap-2">
               <span className="text-[13px] leading-5 text-(--dsw-alias-label-secondary)">{t('inboxPush')}</span>
               <SwitchControl checked={settings.data?.inboxPush ?? true} disabled={!settings.data || togglePush.isPending} label={t('inboxPush')} onChange={inboxPush => togglePush.mutate(inboxPush)} />
-              <Button variant="outline" size="sm" disabled={opening.loading} onClick={() => void openOrchestrator()}>{t('openOrchestratorSession')}</Button>
+              <Menu
+                open={mainMenuOpen}
+                align="end"
+                portal
+                items={mainSessionItems}
+                onClose={() => setMainMenuOpen(false)}
+                onSelect={(selected) => {
+                  setMainMenuOpen(false)
+                  const idx = selected.lastIndexOf(':')
+                  const agentId = idx > 0 ? selected.slice(0, idx) : undefined
+                  const role = (idx > 0 ? selected.slice(idx + 1) : 'orchestrator') as 'reception' | 'orchestrator'
+                  void openOrchestrator({
+                    ...(agentId && agentId !== 'default' ? { mainAgentId: agentId } : {}),
+                    role,
+                  })
+                }}
+                anchor={(
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={opening.loading}
+                    aria-haspopup="menu"
+                    aria-expanded={mainMenuOpen}
+                    onClick={() => setMainMenuOpen(open => !open)}
+                  >
+                    <span>{t('openOrchestratorSession')}</span>
+                    <IconChevronDownOutlineRegular size={14} className={`flex-none text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${mainMenuOpen ? 'rotate-180' : ''}`} />
+                  </Button>
+                )}
+              />
               <Menu
                 open={projectMenuOpen}
                 align="end"

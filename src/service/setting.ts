@@ -1,10 +1,27 @@
+import type { MemoryLimits } from '@/service/memory.types'
 import type { RoleModel, RoleModels } from '@/service/role-model.types'
 import type { Settings, SettingsPatch } from '@/service/setting.types'
+import { DEFAULT_MEMORY_LIMITS, MEMORY_LIMIT_BOUNDS } from '@/service/memory.types'
 import { storage } from '@/storage'
 import { defineService } from '@/utils/service'
 
+export const DEFAULT_OFF_EFFORT_MODEL: RoleModel = {
+  provider: '',
+  model: '',
+  reasoningEffort: 'off',
+}
+
 const defaults: Settings = {
-  models: { orchestrator: null, manager: null, supervisor: null, worker: null, observer: null },
+  defaultModel: null,
+  models: {
+    reception: { ...DEFAULT_OFF_EFFORT_MODEL },
+    orchestrator: null,
+    manager: null,
+    supervisor: null,
+    worker: null,
+    observer: { ...DEFAULT_OFF_EFFORT_MODEL },
+  },
+  memoryLimits: { ...DEFAULT_MEMORY_LIMITS },
   workerPreset: null,
   administrators: [],
   inferred: 'observe',
@@ -36,8 +53,15 @@ let writing: Promise<void> = Promise.resolve()
 export const setting = defineService({
   async load(): Promise<Settings> {
     const value: unknown = await storage.getItem('setting.json')
-    if (value === null)
-      return { ...defaults, administrators: [], models: { ...defaults.models } }
+    if (value === null) {
+      return {
+        ...defaults,
+        administrators: [],
+        defaultModel: null,
+        models: cloneDefaultModels(),
+        memoryLimits: { ...DEFAULT_MEMORY_LIMITS },
+      }
+    }
     if (!value || typeof value !== 'object' || Array.isArray(value))
       throw new Error('invalid_stored_settings')
     const { updatedAt, ...patch } = value as Record<string, unknown>
@@ -46,23 +70,42 @@ export const setting = defineService({
     return {
       ...defaults,
       ...patch,
+      defaultModel: normalizeDefaultModel(patch.defaultModel),
       workerPreset: normalizeWorkerPreset(patch.workerPreset),
       administrators: normalizeAdministrators((patch.administrators ?? []) as string[]),
       models: normalizeModels(patch.models),
+      memoryLimits: normalizeMemoryLimits(patch.memoryLimits, DEFAULT_MEMORY_LIMITS),
       ...(updatedAt === undefined ? {} : { updatedAt }),
     } as Settings
   },
   save(patch: SettingsPatch): Promise<Settings> {
     if (!valid(patch))
       return Promise.reject(new TypeError('invalid_config'))
-    const updates = {
-      ...patch,
-      ...(patch.workerPreset === undefined ? {} : { workerPreset: normalizeWorkerPreset(patch.workerPreset) }),
-      ...(patch.administrators === undefined ? {} : { administrators: normalizeAdministrators(patch.administrators) }),
-      ...(patch.models === undefined ? {} : { models: normalizeModels(patch.models) }),
-    }
-    const operation = writing.then(async () => {
-      const next = { ...await setting.load(), ...updates, updatedAt: new Date().toISOString() }
+    const {
+      memoryLimits: rawMemoryLimits,
+      models: rawModels,
+      defaultModel: rawDefaultModel,
+      workerPreset: rawWorkerPreset,
+      administrators: rawAdmins,
+      ...rest
+    } = patch
+    const snapshotDefaultModel = rawDefaultModel === undefined ? undefined : normalizeDefaultModel(rawDefaultModel)
+    const snapshotWorkerPreset = rawWorkerPreset === undefined ? undefined : normalizeWorkerPreset(rawWorkerPreset)
+    const snapshotAdmins = rawAdmins === undefined ? undefined : normalizeAdministrators(rawAdmins)
+    const snapshotModels = rawModels === undefined ? undefined : { ...rawModels }
+    const snapshotMemoryLimits = rawMemoryLimits === undefined ? undefined : { ...rawMemoryLimits }
+    const operation = writing.then(async (): Promise<Settings> => {
+      const current = await setting.load()
+      const next: Settings = {
+        ...current,
+        ...rest,
+        defaultModel: snapshotDefaultModel === undefined ? current.defaultModel : snapshotDefaultModel,
+        workerPreset: snapshotWorkerPreset === undefined ? current.workerPreset : snapshotWorkerPreset,
+        administrators: snapshotAdmins === undefined ? current.administrators : snapshotAdmins,
+        models: snapshotModels === undefined ? current.models : normalizeModels(snapshotModels, current.models),
+        memoryLimits: snapshotMemoryLimits === undefined ? current.memoryLimits : normalizeMemoryLimits(snapshotMemoryLimits, current.memoryLimits),
+        updatedAt: new Date().toISOString(),
+      }
       await storage.setItem('setting.json', next)
       return next
     })
@@ -84,8 +127,12 @@ function valid(value: unknown, allowEmpty = false): value is SettingsPatch {
       return typeof entry === 'boolean'
     if (key === 'inferred')
       return entry === 'off' || entry === 'observe' || entry === 'auto'
+    if (key === 'defaultModel')
+      return validDefaultModel(entry)
     if (key === 'models')
       return validModels(entry, allowEmpty)
+    if (key === 'memoryLimits')
+      return validMemoryLimits(entry)
     if (key === 'workerPreset')
       return entry === null || (typeof entry === 'string' && entry.trim().length > 0)
     if (!Object.hasOwn(limits, key))
@@ -103,7 +150,7 @@ function validModels(value: unknown, allowLegacy = false): value is RoleModels {
   return (allowLegacy || entries.length > 0) && entries.every(([role, model]) => accepted.includes(role) && validModel(model))
 }
 
-function validModel(value: unknown): value is RoleModel | null {
+function validDefaultModel(value: unknown): value is RoleModel | null {
   if (value === null)
     return true
   if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -115,14 +162,104 @@ function validModel(value: unknown): value is RoleModel | null {
     && (reasoningEffort === undefined || (typeof reasoningEffort === 'string' && reasoningEffort.trim().length > 0))
 }
 
-function normalizeModels(value: unknown): RoleModels {
+function validModel(value: unknown): value is RoleModel | null {
+  if (value === null)
+    return true
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    return false
+  const { provider, model, reasoningEffort } = value as Record<string, unknown>
+  if (!Object.keys(value).every(key => key === 'provider' || key === 'model' || key === 'reasoningEffort'))
+    return false
+  if (typeof provider !== 'string' || typeof model !== 'string')
+    return false
+  const hasProvider = provider.trim().length > 0
+  const hasModel = model.trim().length > 0
+  const hasEffort = typeof reasoningEffort === 'string' && reasoningEffort.trim().length > 0
+  if (reasoningEffort !== undefined && !hasEffort)
+    return false
+  if (hasProvider && hasModel)
+    return true
+  return !hasProvider && !hasModel && hasEffort
+}
+
+function validMemoryLimits(value: unknown): value is Partial<MemoryLimits> {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    return false
+  const entries = Object.entries(value)
+  if (entries.length === 0)
+    return false
+  return entries.every(([key, entry]) => {
+    if (!Object.hasOwn(MEMORY_LIMIT_BOUNDS, key))
+      return false
+    const [min, max] = MEMORY_LIMIT_BOUNDS[key as keyof typeof MEMORY_LIMIT_BOUNDS]
+    return typeof entry === 'number' && Number.isInteger(entry) && entry >= min && entry <= max
+  })
+}
+
+function cloneDefaultModels(): RoleModels {
+  return {
+    reception: { ...DEFAULT_OFF_EFFORT_MODEL },
+    orchestrator: null,
+    manager: null,
+    supervisor: null,
+    worker: null,
+    observer: { ...DEFAULT_OFF_EFFORT_MODEL },
+  }
+}
+
+function normalizeDefaultModel(value: unknown): RoleModel | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    return null
+  const { provider, model, reasoningEffort } = value as RoleModel
+  const p = provider?.trim() ?? ''
+  const m = model?.trim() ?? ''
+  if (!p || !m)
+    return null
+  const effort = reasoningEffort?.trim()
+  return { provider: p, model: m, ...(effort ? { reasoningEffort: effort } : {}) }
+}
+
+function normalizeRoleModelEntry(model: RoleModel | null | undefined): RoleModel | null {
+  if (!model)
+    return null
+  const provider = model.provider?.trim() ?? ''
+  const name = model.model?.trim() ?? ''
+  const effort = model.reasoningEffort?.trim()
+  if (provider && name)
+    return { provider, model: name, ...(effort ? { reasoningEffort: effort } : {}) }
+  if (!provider && !name && effort)
+    return { provider: '', model: '', reasoningEffort: effort }
+  return null
+}
+
+function normalizeModels(value: unknown, base?: RoleModels): RoleModels {
   const source = (value ?? {}) as Partial<Record<keyof RoleModels | 'main' | 'project', RoleModel | null>>
-  const { orchestrator = source.main, manager = source.project } = source
-  const models = { ...source, orchestrator, manager }
+  const fallback = base ?? cloneDefaultModels()
+  const resolvedSource: Partial<Record<keyof RoleModels, RoleModel | null>> = {
+    ...source,
+    ...(source.orchestrator === undefined && source.main !== undefined ? { orchestrator: source.main } : {}),
+    ...(source.manager === undefined && source.project !== undefined ? { manager: source.project } : {}),
+  }
   return Object.fromEntries(roles.map((role) => {
-    const model = models[role]
-    return [role, model ? { provider: model.provider, model: model.model, ...(model.reasoningEffort ? { reasoningEffort: model.reasoningEffort } : {}) } : null]
+    const raw = Object.hasOwn(resolvedSource, role) ? resolvedSource[role] : fallback[role]
+    return [role, normalizeRoleModelEntry(raw)]
   })) as RoleModels
+}
+
+function normalizeMemoryLimits(value: unknown, base: MemoryLimits): MemoryLimits {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    return { ...base }
+  const obj = value as Partial<MemoryLimits>
+  const clamp = (raw: unknown, fallback: number, [min, max]: readonly [number, number]): number => {
+    if (typeof raw !== 'number' || !Number.isInteger(raw))
+      return fallback
+    return Math.max(min, Math.min(max, raw))
+  }
+  return {
+    maxEntries: clamp(obj.maxEntries, base.maxEntries, MEMORY_LIMIT_BOUNDS.maxEntries),
+    maxEntryChars: clamp(obj.maxEntryChars, base.maxEntryChars, MEMORY_LIMIT_BOUNDS.maxEntryChars),
+    maxTotalChars: clamp(obj.maxTotalChars, base.maxTotalChars, MEMORY_LIMIT_BOUNDS.maxTotalChars),
+  }
 }
 
 function normalizeWorkerPreset(value: unknown): string | null {

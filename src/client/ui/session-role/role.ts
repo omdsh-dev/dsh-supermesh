@@ -11,6 +11,7 @@ export interface SessionRoleCopy {
 }
 
 const ROLE_COPY: Record<SessionRole, SessionRoleCopy> = {
+  reception: { labelKey: 'sessionRoleReception', hintKey: 'sessionRoleReceptionHint', tone: 'info' },
   orchestrator: { labelKey: 'sessionRoleOrchestrator', hintKey: 'sessionRoleOrchestratorHint', tone: 'info' },
   manager: { labelKey: 'sessionRoleManager', hintKey: 'sessionRoleManagerHint', tone: 'info' },
   supervisor: { labelKey: 'sessionRoleSupervisor', hintKey: 'sessionRoleSupervisorHint', tone: 'info' },
@@ -32,5 +33,5 @@ export function resolveSessionRole(
     if (matched)
       return matched.role
   }
-  return sessionPreset === 'manager' || sessionPreset === 'supervisor' || sessionPreset === 'worker' ? sessionPreset : null
+  return sessionPreset === 'reception' || sessionPreset === 'manager' || sessionPreset === 'supervisor' || sessionPreset === 'worker' ? sessionPreset : null
 }

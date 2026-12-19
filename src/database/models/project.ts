@@ -59,6 +59,15 @@ export class Project extends Model<DB, 'project'> {
       .execute()
   }
 
+  async setDefaultMainAgent(id: string, defaultMainAgentId: string | null, updatedAt = new Date().toISOString()): Promise<Selectable<DB['project']> | undefined> {
+    return this.db
+      .updateTable('project')
+      .set({ defaultMainAgentId, updatedAt })
+      .where('id', '=', id)
+      .returningAll()
+      .executeTakeFirst()
+  }
+
   async disableUnavailable(workspaceIds: string[], updatedAt: string): Promise<void> {
     let query = this.db.updateTable('project').set({ enabled: 0, updatedAt }).where('enabled', '=', 1)
     if (workspaceIds.length)

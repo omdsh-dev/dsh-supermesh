@@ -109,6 +109,7 @@ async function deliverWithin(
       type: entry.target.type,
       origin: entry.origin,
       kind: entry.kind,
+      mainAgentId: entry.target.mainAgentId ?? null,
       message: entry.message,
       title: entry.title ?? null,
       projectId: entry.target.projectId,

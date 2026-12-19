@@ -18,6 +18,7 @@ interface CriteriaDraft {
   instructions: string
   focusTopics: string[]
   ignoreTopics: string[]
+  triggerKeywords: string[]
   reason: string
 }
 
@@ -26,10 +27,12 @@ function sameDraft(left: Omit<CriteriaDraft, 'reason'>, right: Omit<CriteriaDraf
     instructions: left.instructions.trim(),
     focusTopics: left.focusTopics.map(item => item.trim()).filter(Boolean),
     ignoreTopics: left.ignoreTopics.map(item => item.trim()).filter(Boolean),
+    triggerKeywords: left.triggerKeywords.map(item => item.trim()).filter(Boolean),
   }) === JSON.stringify({
     instructions: right.instructions.trim(),
     focusTopics: right.focusTopics.map(item => item.trim()).filter(Boolean),
     ignoreTopics: right.ignoreTopics.map(item => item.trim()).filter(Boolean),
+    triggerKeywords: right.triggerKeywords.map(item => item.trim()).filter(Boolean),
   })
 }
 
@@ -47,11 +50,13 @@ export function ObserverRules({
     instructions: rules.groupCriteria.instructions ?? '',
     focusTopics: [...(rules.groupCriteria.focusTopics ?? [])],
     ignoreTopics: [...(rules.groupCriteria.ignoreTopics ?? [])],
+    triggerKeywords: [...(rules.groupCriteria.triggerKeywords ?? [])],
   }
   const channelBaseline: Omit<CriteriaDraft, 'reason'> = {
     instructions: rules.channelCriteria.instructions,
     focusTopics: [...rules.channelCriteria.focusTopics],
     ignoreTopics: [...rules.channelCriteria.ignoreTopics],
+    triggerKeywords: [...(rules.channelCriteria.triggerKeywords ?? [])],
   }
 
   const [groupDraft, setGroupDraft] = useState<CriteriaDraft | null>(null)
@@ -69,9 +74,11 @@ export function ObserverRules({
   const groupValid = effectiveGroup.instructions.trim().length <= MAX_OBSERVER_INSTRUCTIONS_LENGTH
     && isTopicListValid(effectiveGroup.focusTopics)
     && isTopicListValid(effectiveGroup.ignoreTopics)
+    && isTopicListValid(effectiveGroup.triggerKeywords)
   const channelValid = effectiveChannel.instructions.trim().length <= MAX_OBSERVER_INSTRUCTIONS_LENGTH
     && isTopicListValid(effectiveChannel.focusTopics)
     && isTopicListValid(effectiveChannel.ignoreTopics)
+    && isTopicListValid(effectiveChannel.triggerKeywords)
 
   const saveMutation = useMutation({
     mutationFn: (body: PatchApiSupermeshChatObserverCriteriaBody) => patchApiSupermeshChatObserverCriteria(body),
@@ -94,6 +101,7 @@ export function ObserverRules({
       instructions: draft.instructions.trim(),
       replaceFocusTopics: draft.focusTopics.map(item => item.trim()).filter(Boolean),
       replaceIgnoreTopics: draft.ignoreTopics.map(item => item.trim()).filter(Boolean),
+      replaceTriggerKeywords: draft.triggerKeywords.map(item => item.trim()).filter(Boolean),
       ...(draft.reason.trim() ? { reason: draft.reason.trim() } : {}),
     }
     saveMutation.mutate(body, {
@@ -171,6 +179,22 @@ export function ObserverRules({
           </div>
         </div>
 
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[11px] leading-4 font-medium text-(--dsw-alias-label-secondary)">
+            {t('channelChatTriggerKeywords')}
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(rules.effectiveCriteria.triggerKeywords ?? []).map(keyword => (
+              <span key={`eff-kw-${keyword}`} className="inline-flex items-center gap-1 rounded-md border border-(--dsw-alias-state-business-primary) bg-(--dsw-alias-card-fill) px-2 py-0.5 text-xs text-(--dsw-alias-label-primary)">
+                <span>{keyword}</span>
+              </span>
+            ))}
+            {(rules.effectiveCriteria.triggerKeywords ?? []).length === 0 && (
+              <span className="text-xs text-(--dsw-alias-label-tertiary)">{t('chatRulesEmptyList')}</span>
+            )}
+          </div>
+        </div>
+
         {rules.effectiveCriteria.instructions && (
           <p className="m-0 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-3 py-2 text-xs leading-5 whitespace-pre-wrap text-(--dsw-alias-label-secondary)">
             {rules.effectiveCriteria.instructions}
@@ -226,6 +250,19 @@ export function ObserverRules({
                 onChange={ignoreTopics => setGroupDraft({ ...effectiveGroup, ignoreTopics })}
               />
             </div>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <span id={`${baseId}-g-kw-label`} className="text-xs font-medium text-(--dsw-alias-label-primary)">
+              {t('channelChatTriggerKeywords')}
+            </span>
+            <ObserverTopicList
+              id={`${baseId}-g-kw`}
+              value={effectiveGroup.triggerKeywords}
+              disabled={saveMutation.isPending}
+              describedBy={`${baseId}-g-kw-label`}
+              onChange={triggerKeywords => setGroupDraft({ ...effectiveGroup, triggerKeywords })}
+            />
           </div>
 
           <div className="flex flex-col gap-1.5">
@@ -327,6 +364,19 @@ export function ObserverRules({
             </div>
 
             <div className="flex flex-col gap-1.5">
+              <span id={`${baseId}-c-kw-label`} className="text-xs font-medium text-(--dsw-alias-label-primary)">
+                {t('channelChatTriggerKeywords')}
+              </span>
+              <ObserverTopicList
+                id={`${baseId}-c-kw`}
+                value={effectiveChannel.triggerKeywords}
+                disabled={saveMutation.isPending}
+                describedBy={`${baseId}-c-kw-label`}
+                onChange={triggerKeywords => setChannelDraft({ ...effectiveChannel, triggerKeywords })}
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
               <label htmlFor={`${baseId}-c-inst`} className="text-xs font-medium text-(--dsw-alias-label-primary)">
                 {t('channelChatObserverInstructions')}
               </label>
@@ -390,8 +440,8 @@ export function ObserverRules({
                   <li key={change.id} className="flex flex-col gap-1 px-3 py-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <Tag tone={change.actor === 'orchestrator' ? 'info' : 'neutral'}>
-                          {t(change.actor === 'orchestrator' ? 'chatRulesActorOrchestrator' : 'chatRulesActorHuman')}
+                        <Tag tone={change.actor === 'human' ? 'neutral' : 'info'}>
+                          {t(change.actor === 'orchestrator' ? 'chatRulesActorOrchestrator' : change.actor === 'reception' ? 'chatRulesActorReception' : 'chatRulesActorHuman')}
                         </Tag>
                         <Tag tone="quiet">
                           {t(change.scope === 'group' ? 'chatRulesScopeGroup' : 'chatRulesScopeChannel')}
@@ -410,6 +460,9 @@ export function ObserverRules({
                       )}
                       {change.after.ignoreTopics && (
                         <span>{`${t('channelChatObserverIgnoreTopics')}：${change.after.ignoreTopics.join('、') || t('chatRulesEmptyList')}`}</span>
+                      )}
+                      {change.after.triggerKeywords && (
+                        <span>{`${t('channelChatTriggerKeywords')}：${change.after.triggerKeywords.join('、') || t('chatRulesEmptyList')}`}</span>
                       )}
                     </div>
                   </li>

@@ -15,9 +15,11 @@ import { realpathNormalize, WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { getServerContext } from 'dsh-h3/utils'
 import { DSH_PLUGIN_HOME, DSH_WORKSPACE_HOME } from '@/config/paths'
 import { db } from '@/database'
+import { DEFAULT_MAIN_AGENT_ID } from '@/database/models/main-agent'
 import { singlet } from '@/runtime/singlet'
 import { server } from '@/server'
 import { inbox } from '@/service/inbox'
+import { mainAgent } from '@/service/main-agent'
 import { references } from '@/service/references'
 import { setting } from '@/service/setting'
 import { storage } from '@/storage'
@@ -32,10 +34,10 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-const presets = ['orchestrator', 'manager', 'supervisor'] as const
+const presets = ['reception', 'orchestrator', 'manager', 'supervisor'] as const
 const presetIds = new Set<string>(presets)
 type Role = typeof presets[number] | 'worker'
-interface Identity { role: Role, projectId?: string, supervisorId?: string, ticketId?: string, workerId?: string }
+interface Identity { role: Role, mainAgentId?: string, projectId?: string, supervisorId?: string, ticketId?: string, workerId?: string }
 const workerExcludedPresets = new Set(['cordis'])
 
 const registered = new Set<string>()
@@ -91,14 +93,33 @@ export const session = defineService({
     const role = presets.find(role => role === preset)
     if (!role)
       return null
-    if (role === 'orchestrator') {
-      const current = await session.findOrchestrator()
+    if (role === 'orchestrator' || role === 'reception') {
+      const bound = await db.mainAgent.findBySession(agent.session.id)
+      if (bound) {
+        if (bound.role !== role)
+          throw new Error('session_binding_conflict')
+        await bindWorkspace(agent.session.id, agent.session.header.cwd)
+        if (role === 'orchestrator' && bound.agent.isDefault)
+          await orchestratorId(() => storage.setItem('orchestrator.id', agent.session.id))
+        return role
+      }
+      const defaultRow = await mainAgent.ensureDefault()
+      const current = role === 'orchestrator'
+        ? await session.findOrchestrator(defaultRow.id)
+        : await session.findReception(defaultRow.id)
       if (current && current !== agent.session.id)
-        throw new Error('ambiguous_orchestrator_session')
+        throw new Error(role === 'orchestrator' ? 'ambiguous_orchestrator_session' : 'ambiguous_reception_session')
+      await bindWorkspace(agent.session.id, agent.session.header.cwd)
+      if (role === 'orchestrator') {
+        await db.mainAgent.setOrchestratorSession(defaultRow.id, agent.session.id)
+        await orchestratorId(() => storage.setItem('orchestrator.id', agent.session.id))
+      }
+      else {
+        await db.mainAgent.setReceptionSession(defaultRow.id, agent.session.id)
+      }
+      return role
     }
     await bindWorkspace(agent.session.id, agent.session.header.cwd)
-    if (role === 'orchestrator')
-      await orchestratorId(() => storage.setItem('orchestrator.id', agent.session.id))
     return role
   },
   start(): () => Promise<void> {
@@ -148,12 +169,13 @@ export const session = defineService({
     }
     if (header.origin === 'subagent' || header.parentSession)
       return null
-    const [worker, project, supervisor] = await Promise.all([
+    const [worker, project, supervisor, boundMain] = await Promise.all([
       db.worker.findById(id),
       db.project.findBySession(id),
       db.supervisor.findBySession(id),
+      db.mainAgent.findBySession(id),
     ])
-    if ([worker, project, supervisor].filter(Boolean).length > 1)
+    if ([worker, project, supervisor, boundMain].filter(Boolean).length > 1)
       throw new Error('session_binding_conflict')
     // 重启后会话日志还在、Agent 尚未 resume：这仍是同一个 Worker 会话，不能当成不存在。
     // Worker 可自由继承任意非编排预设，身份以数据库记录为准，不再绑定固定预设名。
@@ -167,7 +189,19 @@ export const session = defineService({
       return preset === 'manager' ? { role: preset, projectId: project.id } : null
     if (supervisor)
       return preset === 'supervisor' && supervisor.status === 'active' ? { role: preset, supervisorId: supervisor.id } : null
-    return preset === 'orchestrator' && await orchestratorId(() => storage.getItem<string>('orchestrator.id')) === id ? { role: preset } : null
+    if (boundMain) {
+      if (boundMain.role === 'reception')
+        return preset === 'reception' ? { role: 'reception', mainAgentId: boundMain.agent.id } : null
+      if (boundMain.agent.isDefault) {
+        const canonical = await orchestratorId(() => storage.getItem<string>('orchestrator.id'))
+        if (canonical !== id)
+          return null
+      }
+      return preset === 'orchestrator' ? { role: 'orchestrator', mainAgentId: boundMain.agent.id } : null
+    }
+    return preset === 'orchestrator' && await orchestratorId(() => storage.getItem<string>('orchestrator.id')) === id
+      ? { role: 'orchestrator', mainAgentId: DEFAULT_MAIN_AGENT_ID }
+      : null
   },
   /**
    * 按会话日志重建一个 Session 实例。没有活动 Agent 的票（Worker 已结束）也要能读
@@ -186,9 +220,29 @@ export const session = defineService({
       return null
     }
   },
-  async findOrchestrator(): Promise<string | null> {
-    const id = await orchestratorId(() => storage.getItem<string>('orchestrator.id'))
-    return id && (await session.resolve(id))?.role === 'orchestrator' ? id : null
+  async findOrchestrator(mainAgentId?: string): Promise<string | null> {
+    const targetId = (mainAgentId ?? '').trim() || DEFAULT_MAIN_AGENT_ID
+    const row = targetId === DEFAULT_MAIN_AGENT_ID
+      ? await mainAgent.ensureDefault()
+      : await db.mainAgent.findById(targetId)
+    const id = targetId === DEFAULT_MAIN_AGENT_ID
+      ? await orchestratorId(() => storage.getItem<string>('orchestrator.id'))
+      : row?.orchestratorSessionId ?? null
+    if (!id)
+      return null
+    const identity = await session.resolve(id)
+    return identity?.role === 'orchestrator' && (identity.mainAgentId ?? DEFAULT_MAIN_AGENT_ID) === targetId ? id : null
+  },
+  async findReception(mainAgentId?: string): Promise<string | null> {
+    const targetId = (mainAgentId ?? '').trim() || DEFAULT_MAIN_AGENT_ID
+    const row = targetId === DEFAULT_MAIN_AGENT_ID
+      ? await mainAgent.ensureDefault()
+      : await db.mainAgent.findById(targetId)
+    const id = row?.receptionSessionId
+    if (!id)
+      return null
+    const identity = await session.resolve(id)
+    return identity?.role === 'reception' && (identity.mainAgentId ?? DEFAULT_MAIN_AGENT_ID) === targetId ? id : null
   },
   async workerWorkspace(project: { workspaceId: string, directory: string }) {
     const registry = getServerContext<Context>(server).workspaceRegistry
@@ -200,20 +254,34 @@ export const session = defineService({
     return workspace
   },
   create: singlet(
-    (role, options) => `session:create:${role}:${role === 'worker' ? options.sessionId : role === 'manager' ? options.projectId : role === 'supervisor' ? options.supervisorId : 'orchestrator'}`,
-    async (role: Role, options: { sessionId?: string, projectId?: string, supervisorId?: string, ticketId?: string, title?: string, prompt?: string }): Promise<string> => {
+    (role, options) => `session:create:${role}:${role === 'worker' ? options.sessionId : role === 'manager' ? options.projectId : role === 'supervisor' ? options.supervisorId : (options.mainAgentId ?? DEFAULT_MAIN_AGENT_ID)}`,
+    async (role: Role, options: { sessionId?: string, mainAgentId?: string, projectId?: string, supervisorId?: string, ticketId?: string, directory?: string, title?: string, prompt?: string }): Promise<string> => {
       if (stopped)
         throw new Error('runtime_stopping')
 
       const ctx = getServerContext<Context>(server)
       const project = options.projectId ? await db.project.findById(options.projectId) : undefined
       const supervisor = options.supervisorId ? await db.supervisor.findById(options.supervisorId) : undefined
+      const targetMainAgentId = (options.mainAgentId ?? '').trim() || DEFAULT_MAIN_AGENT_ID
+      const mainAgentRow = (role === 'orchestrator' || role === 'reception')
+        ? (targetMainAgentId === DEFAULT_MAIN_AGENT_ID ? await mainAgent.ensureDefault() : await db.mainAgent.findById(targetMainAgentId))
+        : undefined
+      if ((role === 'orchestrator' || role === 'reception') && !mainAgentRow)
+        throw new Error('main_agent_not_found')
       if (role === 'manager' && !project)
         throw new Error('project_not_found')
       if (role === 'supervisor' && (!supervisor || supervisor.status !== 'active'))
         throw new Error('supervisor_not_active')
       if (role === 'orchestrator') {
-        const existing = await session.findOrchestrator()
+        const existing = await session.findOrchestrator(mainAgentRow!.id)
+        if (existing) {
+          await bindWorkspace(existing)
+          await ctx.workspaceRegistry.pinSession(SessionId(existing)).catch(() => undefined)
+          return existing
+        }
+      }
+      if (role === 'reception') {
+        const existing = await session.findReception(mainAgentRow!.id)
         if (existing) {
           await bindWorkspace(existing)
           await ctx.workspaceRegistry.pinSession(SessionId(existing)).catch(() => undefined)
@@ -265,16 +333,29 @@ export const session = defineService({
         await ctx.workspaceRegistry.archiveSession(id, { stopActivity: true }).catch(() => undefined)
         throw new Error('session_identity_conflict')
       }
-      if (role === 'orchestrator')
-        await orchestratorId(() => storage.setItem('orchestrator.id', id))
+      if (role === 'orchestrator' && mainAgentRow) {
+        await db.mainAgent.setOrchestratorSession(mainAgentRow.id, id)
+        if (mainAgentRow.isDefault)
+          await orchestratorId(() => storage.setItem('orchestrator.id', id))
+      }
+      if (role === 'reception' && mainAgentRow)
+        await db.mainAgent.setReceptionSession(mainAgentRow.id, id)
       if (project && role === 'manager')
         await db.project.setManager(project.id, id, new Date().toISOString())
       if (supervisor && role === 'supervisor')
         await db.supervisor.attachSession(supervisor.id, id)
-      const title = role === 'orchestrator' ? '[路由] 主编排' : role === 'manager' ? `[路由] ${project!.name}` : role === 'supervisor' ? `[协调] ${supervisor!.title}` : undefined
+      const title = role === 'orchestrator'
+        ? (mainAgentRow?.isDefault ? '[路由] 主编排' : `[路由] ${mainAgentRow!.name}`)
+        : role === 'reception'
+          ? (mainAgentRow?.isDefault ? '[前台] 前台接待' : `[前台] ${mainAgentRow!.name}`)
+          : role === 'manager'
+            ? `[路由] ${project!.name}`
+            : role === 'supervisor'
+              ? `[协调] ${supervisor!.title}`
+              : undefined
       if (title)
         await ctx.sessionController.rename({ sessionId: id, title })
-      if (role === 'orchestrator')
+      if (role === 'orchestrator' || role === 'reception')
         await ctx.workspaceRegistry.pinSession(SessionId(id)).catch(() => undefined)
       if (role !== 'worker')
         await inbox.notify(await resolveAgent(id))

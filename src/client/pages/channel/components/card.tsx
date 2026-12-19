@@ -6,8 +6,10 @@ import { CHANNELS } from '@/client/config/channels'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 
-export function Card({ kind, channel, isLoading, error }: {
+export function Card({ kind, channelId, mainAgentName, channel, isLoading, error }: {
   kind: OverviewChannelKind
+  channelId?: string
+  mainAgentName?: string | null
   channel?: GetApiSupermeshChannelResponse[number]
   isLoading: boolean
   error: Error | null
@@ -20,11 +22,15 @@ export function Card({ kind, channel, isLoading, error }: {
   const status = t(!configured ? 'channelNotConfigured' : unsupported ? 'channelUnsupported' : connected ? 'channelConnected' : channel?.status === 'disabled' ? 'channelDisabled' : 'overviewDisconnected')
   const { icon: Icon, label, description } = CHANNELS[kind]
   const name = channel?.name ?? t(label)
+  const targetId = channelId ?? channel?.id ?? kind
   return (
-    <button type="button" onClick={() => openChannel(kind)} aria-label={`${name} · ${t('channelSettings')}`} className="group flex min-h-48 min-w-0 cursor-pointer flex-col gap-4 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-5 text-left font-[inherit] outline-none transition-colors hover:border-(--dsw-alias-border-l1) hover:bg-(--dsw-alias-card-fill) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--dsw-alias-state-business-primary)">
+    <button type="button" onClick={() => openChannel(targetId)} aria-label={`${name} · ${t('channelSettings')}`} className="group flex min-h-48 min-w-0 cursor-pointer flex-col gap-4 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-5 text-left font-[inherit] outline-none transition-colors hover:border-(--dsw-alias-border-l1) hover:bg-(--dsw-alias-card-fill) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--dsw-alias-state-business-primary)">
       <span className="flex w-full items-center justify-between gap-3">
         <span className="flex size-11 items-center justify-center rounded-xl bg-(--dsw-alias-card-fill)"><Icon width={27} height={27} /></span>
-        <Tag tone="quiet">{isLoading ? t('channelLoading') : status}</Tag>
+        <span className="flex flex-wrap items-center justify-end gap-1.5">
+          {mainAgentName && <Tag tone="info">{mainAgentName}</Tag>}
+          <Tag tone="quiet">{isLoading ? t('channelLoading') : status}</Tag>
+        </span>
       </span>
       <span className="flex min-w-0 flex-col gap-1.5">
         <span className="text-sm font-medium text-(--dsw-alias-label-primary)">{name}</span>

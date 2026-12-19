@@ -271,7 +271,7 @@ var require_dist = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 		useRenderCounter
 	});
 }));
-// node_modules/.pnpm/@tanstack+react-query@5.107_304e4b457c1f69aa40b2b8c23f0965b9/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js
+// node_modules/.pnpm/@tanstack+react-query@5.107.1_@types+react@19.3.0_react@18.3.1/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js
 /**
 * The context that `useQueryClient` reads from. `QueryClientProvider` is the normal way to set it.
 */
@@ -4313,7 +4313,7 @@ var QueryClient = class {
 		this.#mutationCache.clear();
 	}
 };
-// node_modules/.pnpm/@tanstack+react-query@5.107_304e4b457c1f69aa40b2b8c23f0965b9/node_modules/@tanstack/react-query/build/modern/IsRestoringProvider.js
+// node_modules/.pnpm/@tanstack+react-query@5.107.1_@types+react@19.3.0_react@18.3.1/node_modules/@tanstack/react-query/build/modern/IsRestoringProvider.js
 const IsRestoringContext = react.createContext(false);
 /**
 * If you are using `PersistQueryClientProvider`, you can also use the `useIsRestoring` hook alongside it to
@@ -4323,7 +4323,7 @@ const IsRestoringContext = react.createContext(false);
 */
 const useIsRestoring = () => react.useContext(IsRestoringContext);
 IsRestoringContext.Provider;
-// node_modules/.pnpm/@tanstack+react-query@5.107_304e4b457c1f69aa40b2b8c23f0965b9/node_modules/@tanstack/react-query/build/modern/QueryErrorResetBoundary.js
+// node_modules/.pnpm/@tanstack+react-query@5.107.1_@types+react@19.3.0_react@18.3.1/node_modules/@tanstack/react-query/build/modern/QueryErrorResetBoundary.js
 /**
 * Creates the value shared through the boundary's context, which tracks whether a reset was
 * requested.
@@ -4383,7 +4383,7 @@ const QueryErrorResetBoundaryContext = react.createContext(createValue());
 * ```
 */
 const useQueryErrorResetBoundary = () => react.useContext(QueryErrorResetBoundaryContext);
-// node_modules/.pnpm/@tanstack+react-query@5.107_304e4b457c1f69aa40b2b8c23f0965b9/node_modules/@tanstack/react-query/build/modern/errorBoundaryUtils.js
+// node_modules/.pnpm/@tanstack+react-query@5.107.1_@types+react@19.3.0_react@18.3.1/node_modules/@tanstack/react-query/build/modern/errorBoundaryUtils.js
 /**
 * Turns off `retryOnMount` for a query that throws its errors (with `suspense` or `throwOnError`),
 * unless the error boundary has been reset, so a remount doesn't retry the failed query before the
@@ -4419,7 +4419,7 @@ const useClearResetErrorBoundary = (errorResetBoundary) => {
 const getHasError = ({ result, errorResetBoundary, throwOnError, query, suspense }) => {
 	return result.isError && !errorResetBoundary.isReset() && !result.isFetching && query && (suspense && result.data === void 0 || shouldThrowError(throwOnError, [result.error, query]));
 };
-// node_modules/.pnpm/@tanstack+react-query@5.107_304e4b457c1f69aa40b2b8c23f0965b9/node_modules/@tanstack/react-query/build/modern/suspense.js
+// node_modules/.pnpm/@tanstack+react-query@5.107.1_@types+react@19.3.0_react@18.3.1/node_modules/@tanstack/react-query/build/modern/suspense.js
 /**
 * Raises `staleTime` and a numeric `gcTime` to at least 1000ms when `suspense` is enabled, so a
 * component that remounts after suspending doesn't refetch right away or find the query garbage
@@ -4453,7 +4453,7 @@ const shouldSuspend = (defaultedOptions, result) => defaultedOptions?.suspense &
 const fetchOptimistic = (defaultedOptions, observer, errorResetBoundary) => observer.fetchOptimistic(defaultedOptions).catch(() => {
 	errorResetBoundary.clearReset();
 });
-// node_modules/.pnpm/@tanstack+react-query@5.107_304e4b457c1f69aa40b2b8c23f0965b9/node_modules/@tanstack/react-query/build/modern/useBaseQuery.js
+// node_modules/.pnpm/@tanstack+react-query@5.107.1_@types+react@19.3.0_react@18.3.1/node_modules/@tanstack/react-query/build/modern/useBaseQuery.js
 /**
 * Base implementation shared by `useQuery`, `useInfiniteQuery`, `useSuspenseQuery`, and
 * `useSuspenseInfiniteQuery`.
@@ -4499,11 +4499,11 @@ function useBaseQuery(options, Observer, queryClient) {
 	})) throw result.error;
 	return !defaultedOptions.notifyOnChangeProps ? observer.trackResult(result) : result;
 }
-// node_modules/.pnpm/@tanstack+react-query@5.107_304e4b457c1f69aa40b2b8c23f0965b9/node_modules/@tanstack/react-query/build/modern/useQuery.js
+// node_modules/.pnpm/@tanstack+react-query@5.107.1_@types+react@19.3.0_react@18.3.1/node_modules/@tanstack/react-query/build/modern/useQuery.js
 function useQuery(options, queryClient) {
 	return useBaseQuery(options, QueryObserver, queryClient);
 }
-// node_modules/.pnpm/@tanstack+react-query@5.107_304e4b457c1f69aa40b2b8c23f0965b9/node_modules/@tanstack/react-query/build/modern/useMutation.js
+// node_modules/.pnpm/@tanstack+react-query@5.107.1_@types+react@19.3.0_react@18.3.1/node_modules/@tanstack/react-query/build/modern/useMutation.js
 /**
 * Unlike queries, mutations are typically used to create/update/delete data or perform server side-effects.
 * `useMutation` is the hook for that.
@@ -4887,6 +4887,26 @@ async function getApiSupermeshChannel(config) {
 	if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
 	return response.json();
 }
+/** @method post */
+async function postApiSupermeshChannel(body, config) {
+	const response = await fetch("/api/supermesh/channel", {
+		headers: { "Content-Type": "application/json" },
+		method: "POST",
+		body: JSON.stringify(body),
+		...config
+	});
+	if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+	return response.json();
+}
+/** @method delete */
+async function deleteApiSupermeshChannelId(paths, config) {
+	const response = await fetch(`/api/supermesh/channel/${paths.id}`, {
+		method: "DELETE",
+		...config
+	});
+	if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+	return response.json();
+}
 /** @method put */
 async function putApiSupermeshChannelIdConfiguration(paths, body, config) {
 	const response = await fetch(`/api/supermesh/channel/${paths.id}/configuration`, {
@@ -4941,6 +4961,33 @@ async function postApiSupermeshChannelIdAuthentication(paths, body, config) {
 /** @method get */
 async function getApiSupermeshChannelIdAuthenticationAuthenticationId(paths, config) {
 	const response = await fetch(`/api/supermesh/channel/${paths.id}/authentication/${paths.authenticationId}`, { ...config });
+	if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+	return response.json();
+}
+/** @method get */
+async function getApiSupermeshChatAdminBind(query, config) {
+	const querystr = new URLSearchParams(Object.entries(query || {}));
+	const response = await fetch(`/api/supermesh/chat/admin-bind?${querystr}`, { ...config });
+	if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+	return response.json();
+}
+/** @method post */
+async function postApiSupermeshChatAdminBind(body, config) {
+	const response = await fetch("/api/supermesh/chat/admin-bind", {
+		headers: { "Content-Type": "application/json" },
+		method: "POST",
+		body: JSON.stringify(body),
+		...config
+	});
+	if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+	return response.json();
+}
+/** @method delete */
+async function deleteApiSupermeshChatAdminBindId(paths, config) {
+	const response = await fetch(`/api/supermesh/chat/admin-bind/${paths.id}`, {
+		method: "DELETE",
+		...config
+	});
 	if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
 	return response.json();
 }
@@ -5003,6 +5050,60 @@ async function patchApiSupermeshSetting(body, config) {
 	return response.json();
 }
 /** @method get */
+async function getApiSupermeshMainAgent(config) {
+	const response = await fetch("/api/supermesh/main-agent", { ...config });
+	if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+	return response.json();
+}
+/** @method post */
+async function postApiSupermeshMainAgent(body, config) {
+	const response = await fetch("/api/supermesh/main-agent", {
+		headers: { "Content-Type": "application/json" },
+		method: "POST",
+		body: JSON.stringify(body),
+		...config
+	});
+	if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+	return response.json();
+}
+/** @method delete */
+async function deleteApiSupermeshMainAgentId(paths, config) {
+	const response = await fetch(`/api/supermesh/main-agent/${paths.id}`, {
+		method: "DELETE",
+		...config
+	});
+	if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+	return response.json();
+}
+/** @method patch */
+async function patchApiSupermeshMainAgentId(paths, body, config) {
+	const response = await fetch(`/api/supermesh/main-agent/${paths.id}`, {
+		headers: { "Content-Type": "application/json" },
+		method: "PATCH",
+		body: JSON.stringify(body),
+		...config
+	});
+	if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+	return response.json();
+}
+/** @method get */
+async function getApiSupermeshMainAgentIdMemory(paths, config) {
+	const response = await fetch(`/api/supermesh/main-agent/${paths.id}/memory`, { ...config });
+	if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+	return response.json();
+}
+/** @method put */
+async function putApiSupermeshMainAgentIdMemory(paths, body, config) {
+	const response = await fetch(`/api/supermesh/main-agent/${paths.id}/memory`, {
+		headers: { "Content-Type": "application/json" },
+		method: "PUT",
+		body: JSON.stringify(body),
+		...config
+	});
+	if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+	return response.json();
+}
+/** @method get */
 async function getApiSupermeshAgentModel(config) {
 	const response = await fetch("/api/supermesh/agent/model", { ...config });
 	if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
@@ -5043,9 +5144,11 @@ async function patchApiSupermeshAgentPreset(body, config) {
 	return response.json();
 }
 /** @method put */
-async function putApiSupermeshSessionOrchestrator(config) {
+async function putApiSupermeshSessionOrchestrator(body, config) {
 	const response = await fetch("/api/supermesh/session/orchestrator", {
+		headers: { "Content-Type": "application/json" },
 		method: "PUT",
+		body: JSON.stringify(body),
 		...config
 	});
 	if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
@@ -6766,6 +6869,11 @@ const keys = {
 	subscription: ["subscription"],
 	channel: ["channel"],
 	chat: ["chat"],
+	chatAdminBind: (channelId) => channelId ? [
+		"chat",
+		"admin-bind",
+		channelId
+	] : ["chat", "admin-bind"],
 	chatMembers: (channelId, botId) => botId ? [
 		"chat",
 		"members",
@@ -6795,6 +6903,12 @@ const keys = {
 	],
 	setting: ["setting"],
 	administrator: ["administrator"],
+	mainAgent: ["main-agent"],
+	mainAgentMemory: (id) => [
+		"main-agent",
+		id,
+		"memory"
+	],
 	agentModel: ["agent", "model"],
 	agentModelCatalog: [
 		"agent",
@@ -7315,6 +7429,7 @@ const dicts = {
 		overviewChannelsEmpty: "暂无渠道",
 		overviewChannelsEmptyDescription: "在渠道页面配置账号与连接。",
 		graphChannel: "渠道",
+		graphReception: "前台接待",
 		graphOrchestrator: "主编排",
 		graphRoute: "项目路由",
 		graphTask: "任务",
@@ -7512,7 +7627,7 @@ const dicts = {
 		channelDsBotEnableHelp: "停用后保留机器人和设置，随时可以恢复。",
 		channelDsBotTriggerDescription: "设置私聊、群聊回复和回复风格。旁听默认关闭；开启后，旁听发现的任务默认需要你确认后才建单。",
 		channelDsBotDirectHelp: "本机私聊默认放行。群内点名是否向普通成员开放，取决于群聊权限。",
-		channelDsBotPublicGroupChatHelp: "开启后，除黑名单外的群成员都能 @ 机器人聊天。关闭后仅管理员能 @，不影响私聊。",
+		channelDsBotPublicGroupChatHelp: "设置非管理员群成员在群聊中的默认权限；本机私聊始终放行，黑名单成员一律拒绝。",
 		channelDsBotGroupsHelp: "选择机器人已加入的群聊，单独设置点名权限、旁听、建单方式和默认项目。",
 		channelDsBotRoom: "群聊",
 		channelDsBotSelectRoom: "选择群聊",
@@ -7622,9 +7737,16 @@ const dicts = {
 		channelChatTriggerDescription: "控制私聊与 @提及显式触发、群聊被动消息缓冲阈值以及被动建单审批策略。",
 		channelChatDirectEnabled: "直接 @ 或私聊触发",
 		channelChatDirectEnabledHelp: "私聊机器人或在群聊中明确 @机器人 时立即作为显式触发处理。",
-		channelChatPublicGroupChat: "群聊允许全员 @ 聊天（仅管理员可干活）",
-		channelChatGroupPublicGroupChat: "全员 @ 聊天",
-		channelChatPublicGroupChatHelp: "开启后，群内除黑名单外的普通成员也可 @ 机器人闲聊或日常问答，但不能建单、派活、审批或私聊；关闭后仅管理员可 @。",
+		channelChatMemberPermission: "普通成员权限",
+		channelChatGroupMemberPermission: "普通成员权限",
+		channelChatMemberPermissionHelp: "控制非管理员在群聊与私聊中的能力（单群可单独覆盖）；写操作提案始终须由管理员审批后才执行。",
+		channelChatMemberPermissionDisabled: "仅管理员",
+		channelChatMemberPermissionChatOnly: "仅聊天",
+		channelChatMemberPermissionReadonly: "只读查询",
+		channelChatMemberPermissionPropose: "只读 + 提议待批",
+		channelChatPublicGroupChat: "普通成员权限",
+		channelChatGroupPublicGroupChat: "普通成员权限",
+		channelChatPublicGroupChatHelp: "控制非管理员在群聊与私聊中的能力（单群可单独覆盖）；写操作提案始终须由管理员审批后才执行。",
 		channelChatPersona: "群聊人设与风格（可选）",
 		channelChatPersonaPlaceholder: "留空使用默认「自然群友风」（口语短句、禁 Markdown、轻度幽默会接梗）；也可自定义称呼、口吻或性格设定",
 		channelChatPersonaHelp: "仅作用于即时通讯聊天回复，不影响 GitHub / GitLab 代码评审风格（最多 2000 字）。",
@@ -7692,6 +7814,25 @@ const dicts = {
 		channelChatBindingsHelp: "将同一人在不同群聊或私聊中的 openid / 用户 ID 绑定到统一账号名；上方黑白名单与审批判定均可直接引用账号名。",
 		channelChatBindingAdd: "添加账号绑定",
 		channelChatBindingsEmpty: "暂未配置账号绑定",
+		channelChatAdminBindTitle: "一次性密钥绑定管理员",
+		channelChatAdminBindHelp: "生成一个 10 分钟内有效的一次性随机密钥，发送给机器人（私聊直接发送，群聊 @ 机器人发送）即可自动将该成员绑定为管理员，无需手查用户 ID。",
+		channelChatAdminBindGlobalHelp: "生成一个 10 分钟内有效的一次性随机密钥，向任意已连接的聊天机器人（飞书 / QQ）发送即可自动绑定为管理员。",
+		channelChatAdminBindAccountPlaceholder: "关联管理员账号名（可选，留空直接加为渠道管理员）",
+		channelChatAdminBindGenerate: "生成绑定密钥",
+		channelChatAdminBindGenerating: "生成中…",
+		channelChatAdminBindCopy: "复制密钥",
+		channelChatAdminBindCopied: "已复制",
+		channelChatAdminBindRevoke: "撤销",
+		channelChatAdminBindWaiting: "等待发送给机器人…",
+		channelChatAdminBindSendHint: "私聊直接发送以上密钥，或在群聊中 @ 机器人并发送密钥（一次性有效，用后即废）。",
+		channelChatAdminBindExpiresAt: "有效期至 {time}",
+		channelChatAdminBindSuccess: "已绑定为管理员：{member}（{id}）",
+		channelChatAdminBindRecentTitle: "近期绑定记录",
+		channelChatAdminBindStatusPending: "待绑定",
+		channelChatAdminBindStatusUsed: "已绑定",
+		channelChatAdminBindStatusExpired: "已过期",
+		channelChatAdminBindStatusRevoked: "已撤销",
+		channelChatAdminBindError: "密钥操作失败：{error}",
 		channelChatBindingAccountLabel: "账号名",
 		channelChatBindingAccountPlaceholder: "例如 Hairyf",
 		channelChatBindingIdsLabel: "绑定的平台用户 ID",
@@ -7705,6 +7846,7 @@ const dicts = {
 		channelChatGroupsTitle: "单群覆盖规则",
 		channelChatGroupsDescription: "按群组 ID 单独启停监听或覆盖渠道默认触发策略；选择「沿用渠道默认」即跟随上方渠道配置。",
 		channelChatGroupAdd: "添加群组规则",
+		channelChatGroupPickKnown: "从已有群聊添加",
 		channelChatGroupsEmpty: "暂未配置单群覆盖规则",
 		channelChatGroupsEmptyAllowlistWarning: "当前为「仅监听下方白名单群」模式且列表为空，添加并启用群组前不会监听任何群聊。",
 		channelChatGroupIdLabel: "群组 ID",
@@ -7712,6 +7854,7 @@ const dicts = {
 		channelChatGroupIdPlaceholderQq: "例如 group_openid",
 		channelChatGroupNameLabel: "备注名称（可选）",
 		channelChatGroupNamePlaceholder: "例如 研发协作群",
+		channelChatGroupNameResolvedPlaceholder: "{name}（平台原名）",
 		channelChatGroupEnabled: "启用监听",
 		channelChatGroupRemove: "移除",
 		channelChatGroupInherit: "沿用渠道默认",
@@ -7847,6 +7990,8 @@ const dicts = {
 		chatRulesScopeChannel: "渠道全局",
 		chatRulesScopeGroup: "本群",
 		chatRulesPolicyHint: "阈值：{count} 条 / {interval} 秒 · 静默 {quiet} 秒 · 强触 {forceCount} 条 / {forceWait} 秒 · 冷却 {cooldown} 秒",
+		sessionRoleReception: "前台接待",
+		sessionRoleReceptionHint: "Supermesh 前台接待会话，负责聊天渠道快速响应、日常对话与需求承接。",
 		sessionRoleOrchestrator: "主编排",
 		sessionRoleOrchestratorHint: "Supermesh 主编排会话，负责跨项目分诊与人工沟通。",
 		sessionRoleManager: "项目编排",
@@ -7854,7 +7999,125 @@ const dicts = {
 		sessionRoleSupervisor: "临时协调者",
 		sessionRoleSupervisorHint: "Supermesh 临时协调会话，负责跨项目多任务联合推进。",
 		sessionRoleWorker: "执行会话",
-		sessionRoleWorkerHint: "Supermesh 自动派工的 Worker 执行会话，由项目编排调度管理。"
+		sessionRoleWorkerHint: "Supermesh 自动派工的 Worker 执行会话，由项目编排调度管理。",
+		openReceptionSession: "打开前台接待",
+		settingMainAgents: "主代理与记忆",
+		settingMainAgentsDesc: "按业务域隔离独立主代理（各自绑定聊天渠道与独立长期记忆），Git 仓库全局共享。",
+		settingMainAgentAdd: "新增主代理",
+		settingMainAgentCreateTitle: "新建业务主代理",
+		settingMainAgentName: "名称",
+		settingMainAgentNamePlaceholder: "例如：支付业务主代理",
+		settingMainAgentDescLabel: "负责范围描述（用于 Git 触发自动路由）",
+		settingMainAgentDescPlaceholder: "例如：负责支付、结算、对账相关群聊与仓库问题",
+		settingMainAgentPersonaLabel: "默认人设 / 回复风格（可选）",
+		settingMainAgentPersonaPlaceholder: "例如：对外客服群保持简洁专业，不暴露内部仓库名",
+		settingMainAgentCreate: "创建主代理",
+		settingMainAgentCreating: "正在创建…",
+		settingMainAgentDefaultTag: "默认",
+		settingMainAgentChannelsCount: "{count} 个渠道",
+		settingMainAgentDelete: "删除",
+		settingMainAgentDeleteConfirm: "确认删除",
+		settingMainAgentEdit: "编辑",
+		settingMainAgentModelOverrides: "专属模型覆盖（留空则继承全局角色模型）",
+		settingMainAgentMemoryTitle: "长期记忆 (MEMORY.md)",
+		settingMainAgentMemoryQuota: "{entries}/{maxEntries} 条 · {chars}/{maxChars} 字",
+		settingMainAgentMemoryAddPlaceholder: "输入一条精简的长期记忆（不超过 200 字）…",
+		settingMainAgentMemoryAdd: "写入记忆",
+		settingMainAgentMemoryEmpty: "当前还没有写入长期记忆，对话中 Agent 也会按需自动记录。",
+		settingMainAgentMemoryRawEdit: "编辑原始 Markdown",
+		settingMainAgentMemoryStructured: "条目视图",
+		settingMainAgentMemorySectionFacts: "业务事实",
+		settingMainAgentMemorySectionPeople: "人员偏好",
+		settingMainAgentMemorySectionGroups: "群聊约定",
+		settingMainAgentMemorySectionDecisions: "历史决策",
+		settingRuntime: "高级运行",
+		settingRuntimeDescription: "控制执行并发、自动合并与消息投递重试参数，一般使用推荐默认即可。",
+		settingRuntimeDeliveryAdvanced: "消息投递与重试参数（高级）",
+		settingResetRecommended: "恢复推荐默认",
+		settingAgentsReception: "前台接待",
+		settingAgentsReceptionDesc: "聊天渠道快速响应、状态查询与需求承接，建议选择响应快、低/无思考开销的模型",
+		settingProjectMainAgent: "归属主代理",
+		settingProjectMainAgentAuto: "自动判断",
+		channelAddInstance: "新增聊天渠道",
+		channelAddInstanceTitle: "绑定新的聊天渠道实例",
+		channelAddInstancePlatform: "平台",
+		channelAddInstanceName: "实例名称（可选）",
+		channelAddInstanceNamePlaceholder: "例如：支付群飞书机器人",
+		channelAddInstanceMainAgent: "绑定主代理",
+		channelAddInstanceCreate: "创建实例",
+		channelFilterAllMainAgents: "全部主代理",
+		channelDeleteInstance: "删除渠道实例",
+		channelPresetTitle: "场景预设（一键套用）",
+		channelPresetDescription: "根据使用场景选择一套推荐配置，细节参数已收拢至下方高级设置。",
+		channelPresetQuiet: "安静助手",
+		channelPresetQuietDesc: "仅私聊与群内 @ 提及回复，关闭群聊旁听",
+		channelPresetSmart: "智能旁听（推荐）",
+		channelPresetSmartDesc: "开启旁听过滤与关键词直通，发现问题先卡片确认建单",
+		channelPresetActive: "积极值守",
+		channelPresetActiveDesc: "更快旁听响应与更短冷却，适合值班/告警群",
+		channelChatTriggerKeywords: "关键词立即触发旁听",
+		channelChatTriggerKeywordsHelp: "命中任意词条或 /正则/ 时跳过消息数与冷却阈值，等待数秒聚齐上下文后立即旁听（Agent 也可动态维护）。",
+		channelChatAdvancedTitle: "高级参数（阈值、防抖与免打扰）",
+		channelChatAdvancedHint: "不熟悉可保持推荐默认",
+		channelChatInboundDebounce: "连续消息聚合防抖",
+		channelChatInboundDebounceHelp: "同一人连续发送多条消息时的合并等待秒数（0 表示关闭，推荐 1.8 秒）。",
+		channelChatKeywordCoalesce: "关键词微聚合窗口",
+		channelChatKeywordCoalesceHelp: "命中关键词后额外等待的秒数，用于收齐紧随其后的截图或日志（推荐 3 秒）。",
+		channelChatKeywordBypassCooldown: "关键词触发跳过冷却时间",
+		channelChatKeywordBypassCooldownHelp: "开启后，命中关键词时不受旁听发言冷却限制，立即评估。",
+		channelChatQuietHours: "免打扰时段（仅静默普通旁听）",
+		channelChatQuietHoursHelp: "该时段内暂停常规旁听评估，@ 提及与关键词直通不受影响（支持跨午夜，如 22:00 - 09:00）。",
+		channelChatGroupPersona: "本群专属人设（可选）",
+		channelChatGroupPersonaPlaceholder: "留空继承渠道人设；例如：外部客户群，语气礼貌专业，不提内部仓库名",
+		channelChatGroupAdvancedTitle: "本群高级覆盖（免打扰与阈值）",
+		chatRunTriggerKeyword: "关键词直通",
+		chatRulesActorReception: "前台接待",
+		settingUnsavedHint: "有未保存的更改",
+		settingAgentsDefaultTitle: "Supermesh 默认模型",
+		settingAgentsDefaultDesc: "所有未单独指定的智能体角色均跟随此处。未配置且可用 deepseek-flash 时自动选用 deepseek-flash（最高思考等级）。",
+		settingAgentsDefaultAutoFlash: "自动推荐 · deepseek-flash (max)",
+		settingAgentsDefaultDsh: "跟随 DSH 全局默认",
+		settingAgentsDefaultCustom: "已自定义",
+		settingAgentsDefaultReset: "恢复自动默认",
+		settingAgentsModeFollow: "跟随默认",
+		settingAgentsModeEffort: "仅改思考等级",
+		settingAgentsModeCustom: "自定义模型",
+		settingAgentsEffortOff: "关闭思考 (off)",
+		settingAgentsEffectivePreview: "当前生效：{model}",
+		settingMemoryLimitsTitle: "全局持久记忆限额",
+		settingMemoryLimitsDesc: "限制每个主代理 MEMORY.md 的条数与总字数（无向量检索，全量注入会话），可在主代理记忆弹窗内按需单独覆盖。",
+		settingMemoryMaxTotalChars: "总字数上限",
+		settingMemoryMaxTotalCharsHelp: "默认 8000 字（范围 1000–32000），决定记忆文件的最大上下文预算。",
+		settingMemoryMaxEntries: "总条数上限",
+		settingMemoryMaxEntriesHelp: "默认 40 条（范围 5–200）。",
+		settingMemoryMaxEntryChars: "单条字数上限",
+		settingMemoryMaxEntryCharsHelp: "默认 200 字（范围 50–500），保持每条记忆精炼。",
+		settingCharsUnit: "字",
+		settingItemsUnit: "条",
+		settingAgentMaintainedBadge: "Agent & 人工共同维护",
+		settingMainAgentMemoryManage: "查看与管理",
+		settingMainAgentMemoryLimitsGlobal: "跟随全局限额",
+		settingMainAgentMemoryLimitsOverride: "已独立覆盖限额",
+		settingMainAgentMemoryLimitsToggle: "调整本主代理限额",
+		settingMainAgentMemoryLimitsReset: "恢复跟随全局",
+		settingMainAgentMemoryLimitsSave: "应用限额",
+		channelPresetCustom: "自定义",
+		channelPresetCustomDesc: "已微调高级阈值，可在下方高级设置中继续调整",
+		channelPersonaModeLabel: "人设生效方式",
+		channelPersonaModeInherit: "跟随上级",
+		channelPersonaModeAppend: "在基础上追加",
+		channelPersonaModeOverride: "完全覆盖",
+		channelPersonaInheritHint: "当前自动继承上级人设，无需重复填写。",
+		channelObserverRulesRowTitle: "动态旁听规则（关键词 / 主题 / 补充指令）",
+		channelObserverRulesSummary: "立即触发关键词 {keywords} 个 · 关注主题 {focus} 个 · 忽略主题 {ignore} 个 · 补充指令{instructions}",
+		channelObserverRulesInstSet: "已设置",
+		channelObserverRulesInstEmpty: "未设置",
+		channelObserverRulesManage: "查看 / 编辑规则",
+		channelChatGroupPresetLabel: "本群场景预设",
+		channelChatGroupPresetInherit: "跟随渠道全局",
+		channelChatGroupObserverManage: "动态旁听规则",
+		channelChatGroupObserverSummary: "关键词 {keywords} · 关注 {focus} · 忽略 {ignore}",
+		modalDone: "完成"
 	},
 	en: {
 		panel: "Supermesh",
@@ -8349,6 +8612,7 @@ const dicts = {
 		overviewChannelsEmpty: "No channels yet",
 		overviewChannelsEmptyDescription: "Configure accounts and connections on the Channels page.",
 		graphChannel: "Channels",
+		graphReception: "Reception",
 		graphOrchestrator: "Orchestrator",
 		graphRoute: "Project route",
 		graphTask: "Task",
@@ -8546,7 +8810,7 @@ const dicts = {
 		channelDsBotEnableHelp: "Disabling keeps your bot and settings. You can resume at any time.",
 		channelDsBotTriggerDescription: "Configure direct messages, group replies and reply style. Passive monitoring is off by default. When enabled, tickets from monitored discussions require your approval by default.",
 		channelDsBotDirectHelp: "Local direct messages are allowed by default. Group settings determine whether other members can @mention the bot.",
-		channelDsBotPublicGroupChatHelp: "When enabled, anyone outside the denylist can mention the bot in a group. Turn this off to limit mentions to admins without affecting direct messages.",
+		channelDsBotPublicGroupChatHelp: "Choose the default permission level for non-admin group members. Local direct messages stay enabled; denylisted users are always blocked.",
 		channelDsBotGroupsHelp: "Choose a group the bot has joined to customize mention permissions, passive monitoring, ticket creation and the default project.",
 		channelDsBotRoom: "Group chat",
 		channelDsBotSelectRoom: "Choose a group chat",
@@ -8656,9 +8920,16 @@ const dicts = {
 		channelChatTriggerDescription: "Configure direct mentions/DMs, passive group batching thresholds, and passive ticket creation policy.",
 		channelChatDirectEnabled: "Direct @mention or DM trigger",
 		channelChatDirectEnabledHelp: "Immediately handle direct messages and explicit @bot mentions in groups.",
-		channelChatPublicGroupChat: "Allow all group members to @ chat (admins only for work)",
-		channelChatGroupPublicGroupChat: "Public @ chat",
-		channelChatPublicGroupChatHelp: "When enabled, non-denied group members can @bot for casual chat and Q&A, but cannot dispatch tickets, approve actions, or DM; when disabled, only admins can @bot.",
+		channelChatMemberPermission: "Member permissions",
+		channelChatGroupMemberPermission: "Member permissions",
+		channelChatMemberPermissionHelp: "Control what non-admin members can do in groups and DMs (overridable per group). Write proposals always require admin approval before execution.",
+		channelChatMemberPermissionDisabled: "Admins only",
+		channelChatMemberPermissionChatOnly: "Chat only",
+		channelChatMemberPermissionReadonly: "Read-only query",
+		channelChatMemberPermissionPropose: "Read-only + Propose",
+		channelChatPublicGroupChat: "Member permissions",
+		channelChatGroupPublicGroupChat: "Member permissions",
+		channelChatPublicGroupChatHelp: "Control what non-admin members can do in groups and DMs (overridable per group). Write proposals always require admin approval before execution.",
 		channelChatPersona: "Chat persona & tone (optional)",
 		channelChatPersonaPlaceholder: "Leave empty for the default natural group-mate style (short casual plain text, no Markdown); or describe a custom persona and tone",
 		channelChatPersonaHelp: "Applies to instant messaging replies only and does not affect GitHub / GitLab code reviews (up to 2000 chars).",
@@ -8726,6 +8997,25 @@ const dicts = {
 		channelChatBindingsHelp: "Bind multiple per-group openids or user IDs to one stable account name so allowlist, denylist, and approvals work across all groups.",
 		channelChatBindingAdd: "Add binding",
 		channelChatBindingsEmpty: "No account bindings configured",
+		channelChatAdminBindTitle: "One-time admin bind secret",
+		channelChatAdminBindHelp: "Generate a 10-minute single-use secret and send it to the bot (directly in DM, or @bot in a group) to bind the sender as an admin automatically.",
+		channelChatAdminBindGlobalHelp: "Generate a 10-minute single-use secret and send it to any connected chat bot (Feishu / QQ) to bind the sender as an admin automatically.",
+		channelChatAdminBindAccountPlaceholder: "Link to admin account (optional; empty adds directly to allowlist)",
+		channelChatAdminBindGenerate: "Generate bind secret",
+		channelChatAdminBindGenerating: "Generating…",
+		channelChatAdminBindCopy: "Copy secret",
+		channelChatAdminBindCopied: "Copied",
+		channelChatAdminBindRevoke: "Revoke",
+		channelChatAdminBindWaiting: "Waiting for message to bot…",
+		channelChatAdminBindSendHint: "Send the secret to the bot via DM, or @bot with the secret in a group (single-use).",
+		channelChatAdminBindExpiresAt: "Expires at {time}",
+		channelChatAdminBindSuccess: "Bound as admin: {member} ({id})",
+		channelChatAdminBindRecentTitle: "Recent bind activity",
+		channelChatAdminBindStatusPending: "Pending",
+		channelChatAdminBindStatusUsed: "Bound",
+		channelChatAdminBindStatusExpired: "Expired",
+		channelChatAdminBindStatusRevoked: "Revoked",
+		channelChatAdminBindError: "Secret action failed: {error}",
 		channelChatBindingAccountLabel: "Account name",
 		channelChatBindingAccountPlaceholder: "e.g. Hairyf",
 		channelChatBindingIdsLabel: "Linked platform user IDs",
@@ -8739,6 +9029,7 @@ const dicts = {
 		channelChatGroupsTitle: "Per-group overrides",
 		channelChatGroupsDescription: "Enable/disable listening or override trigger policies for specific group IDs; unset fields inherit channel defaults.",
 		channelChatGroupAdd: "Add group rule",
+		channelChatGroupPickKnown: "Pick known group",
 		channelChatGroupsEmpty: "No per-group overrides configured",
 		channelChatGroupsEmptyAllowlistWarning: "Allowlist mode is active with no groups configured; no group messages will be listened to until you add and enable a group.",
 		channelChatGroupIdLabel: "Group ID",
@@ -8746,6 +9037,7 @@ const dicts = {
 		channelChatGroupIdPlaceholderQq: "e.g. group_openid",
 		channelChatGroupNameLabel: "Label (optional)",
 		channelChatGroupNamePlaceholder: "e.g. Engineering chat",
+		channelChatGroupNameResolvedPlaceholder: "{name} (platform name)",
 		channelChatGroupEnabled: "Listen",
 		channelChatGroupRemove: "Remove",
 		channelChatGroupInherit: "Inherit channel default",
@@ -8881,6 +9173,8 @@ const dicts = {
 		chatRulesScopeChannel: "Channel global",
 		chatRulesScopeGroup: "Group",
 		chatRulesPolicyHint: "Thresholds: {count} msgs / {interval}s · Quiet {quiet}s · Force {forceCount} msgs / {forceWait}s · Cooldown {cooldown}s",
+		sessionRoleReception: "Reception",
+		sessionRoleReceptionHint: "Supermesh reception session for fast chat replies, status checks, and request handoff.",
 		sessionRoleOrchestrator: "Orchestrator",
 		sessionRoleOrchestratorHint: "Supermesh orchestrator session for cross-project triage and communication.",
 		sessionRoleManager: "Manager",
@@ -8888,7 +9182,125 @@ const dicts = {
 		sessionRoleSupervisor: "Supervisor",
 		sessionRoleSupervisorHint: "Supermesh supervisor session for cross-project multi-ticket coordination.",
 		sessionRoleWorker: "Worker",
-		sessionRoleWorkerHint: "Supermesh worker session automatically dispatched by the manager."
+		sessionRoleWorkerHint: "Supermesh worker session automatically dispatched by the manager.",
+		openReceptionSession: "Open reception",
+		settingMainAgents: "Main agents & memory",
+		settingMainAgentsDesc: "Isolate business main agents with dedicated chat channels and long-term memory while sharing Git repositories.",
+		settingMainAgentAdd: "Add main agent",
+		settingMainAgentCreateTitle: "Create business main agent",
+		settingMainAgentName: "Name",
+		settingMainAgentNamePlaceholder: "e.g. Payments Agent",
+		settingMainAgentDescLabel: "Scope description (used for Git auto-routing)",
+		settingMainAgentDescPlaceholder: "e.g. Handles payment, billing, and reconciliation chats and repos",
+		settingMainAgentPersonaLabel: "Default persona / tone (optional)",
+		settingMainAgentPersonaPlaceholder: "e.g. Keep external support groups concise and avoid internal repo names",
+		settingMainAgentCreate: "Create agent",
+		settingMainAgentCreating: "Creating…",
+		settingMainAgentDefaultTag: "Default",
+		settingMainAgentChannelsCount: "{count} channels",
+		settingMainAgentDelete: "Delete",
+		settingMainAgentDeleteConfirm: "Confirm delete",
+		settingMainAgentEdit: "Edit",
+		settingMainAgentModelOverrides: "Model overrides (leave empty to inherit global role model)",
+		settingMainAgentMemoryTitle: "Long-term memory (MEMORY.md)",
+		settingMainAgentMemoryQuota: "{entries}/{maxEntries} items · {chars}/{maxChars} chars",
+		settingMainAgentMemoryAddPlaceholder: "Add a concise memory entry (up to 200 chars)…",
+		settingMainAgentMemoryAdd: "Add memory",
+		settingMainAgentMemoryEmpty: "No memory entries yet. Agents can also record useful facts during conversations.",
+		settingMainAgentMemoryRawEdit: "Edit raw Markdown",
+		settingMainAgentMemoryStructured: "Entry view",
+		settingMainAgentMemorySectionFacts: "Facts",
+		settingMainAgentMemorySectionPeople: "People",
+		settingMainAgentMemorySectionGroups: "Groups",
+		settingMainAgentMemorySectionDecisions: "Decisions",
+		settingRuntime: "Advanced runtime",
+		settingRuntimeDescription: "Control worker concurrency, auto-merge, and delivery retries. Defaults work for most setups.",
+		settingRuntimeDeliveryAdvanced: "Message delivery & retry limits (Advanced)",
+		settingResetRecommended: "Reset defaults",
+		settingAgentsReception: "Reception",
+		settingAgentsReceptionDesc: "Fast chat replies, status lookups, and request intake; use a fast low/non-thinking model",
+		settingProjectMainAgent: "Main agent",
+		settingProjectMainAgentAuto: "Auto-route",
+		channelAddInstance: "Add chat channel",
+		channelAddInstanceTitle: "Bind a new chat channel instance",
+		channelAddInstancePlatform: "Platform",
+		channelAddInstanceName: "Display name (optional)",
+		channelAddInstanceNamePlaceholder: "e.g. Payments Feishu Bot",
+		channelAddInstanceMainAgent: "Main agent",
+		channelAddInstanceCreate: "Create instance",
+		channelFilterAllMainAgents: "All main agents",
+		channelDeleteInstance: "Delete channel instance",
+		channelPresetTitle: "Scenario presets (One-click)",
+		channelPresetDescription: "Pick a recommended preset for this channel; low-level thresholds live under Advanced below.",
+		channelPresetQuiet: "Quiet assistant",
+		channelPresetQuietDesc: "Direct messages & @mentions only; group observer off",
+		channelPresetSmart: "Smart observer (Recommended)",
+		channelPresetSmartDesc: "Passive observer + keyword fast-track; confirm via card before creating tickets",
+		channelPresetActive: "Active on-call",
+		channelPresetActiveDesc: "Faster observer response & shorter cooldown for on-call / alert groups",
+		channelChatTriggerKeywords: "Trigger keywords (immediate observe)",
+		channelChatTriggerKeywordsHelp: "Matching any keyword or /regex/ bypasses message thresholds and cooldown after a brief coalesce window.",
+		channelChatAdvancedTitle: "Advanced settings (thresholds, debounce & quiet hours)",
+		channelChatAdvancedHint: "Keep defaults unless tuning",
+		channelChatInboundDebounce: "Rapid-fire message debounce",
+		channelChatInboundDebounceHelp: "Seconds to merge consecutive messages from the same sender (0 disables; recommended 1.8s).",
+		channelChatKeywordCoalesce: "Keyword coalesce window",
+		channelChatKeywordCoalesceHelp: "Seconds to wait after a keyword hit to catch follow-up screenshots/logs (recommended 3s).",
+		channelChatKeywordBypassCooldown: "Keywords bypass speak cooldown",
+		channelChatKeywordBypassCooldownHelp: "Evaluate immediately on keyword hits even during group speak cooldown.",
+		channelChatQuietHours: "Quiet hours (passive observer only)",
+		channelChatQuietHoursHelp: "Pause regular passive observer during this window; @mentions and keywords still trigger.",
+		channelChatGroupPersona: "Group persona override (optional)",
+		channelChatGroupPersonaPlaceholder: "Leave empty to inherit channel persona",
+		channelChatGroupAdvancedTitle: "Group advanced overrides (quiet hours & thresholds)",
+		chatRunTriggerKeyword: "Keyword fast-track",
+		chatRulesActorReception: "Reception",
+		settingUnsavedHint: "Unsaved changes",
+		settingAgentsDefaultTitle: "Supermesh default model",
+		settingAgentsDefaultDesc: "All roles inherit this model and effort by default. Auto-selects deepseek-flash (max reasoning) when available.",
+		settingAgentsDefaultAutoFlash: "Auto · deepseek-flash (max)",
+		settingAgentsDefaultDsh: "Follows DSH default",
+		settingAgentsDefaultCustom: "Customized",
+		settingAgentsDefaultReset: "Use auto default",
+		settingAgentsModeFollow: "Follow default",
+		settingAgentsModeEffort: "Override effort only",
+		settingAgentsModeCustom: "Custom model",
+		settingAgentsEffortOff: "Thinking off (off)",
+		settingAgentsEffectivePreview: "Effective: {model}",
+		settingMemoryLimitsTitle: "Global memory limits",
+		settingMemoryLimitsDesc: "Caps MEMORY.md size per main agent (injected directly without vectors). Individual main agents can override this in their Memory dialog.",
+		settingMemoryMaxTotalChars: "Max total chars",
+		settingMemoryMaxTotalCharsHelp: "Default 8000 chars (range 1000–32000).",
+		settingMemoryMaxEntries: "Max entries",
+		settingMemoryMaxEntriesHelp: "Default 40 items (range 5–200).",
+		settingMemoryMaxEntryChars: "Max chars per entry",
+		settingMemoryMaxEntryCharsHelp: "Default 200 chars (range 50–500).",
+		settingCharsUnit: "chars",
+		settingItemsUnit: "items",
+		settingAgentMaintainedBadge: "Agent & Human maintained",
+		settingMainAgentMemoryManage: "View & manage",
+		settingMainAgentMemoryLimitsGlobal: "Global limits",
+		settingMainAgentMemoryLimitsOverride: "Custom override",
+		settingMainAgentMemoryLimitsToggle: "Adjust limits",
+		settingMainAgentMemoryLimitsReset: "Reset to global",
+		settingMainAgentMemoryLimitsSave: "Apply limits",
+		channelPresetCustom: "Custom",
+		channelPresetCustomDesc: "Custom thresholds configured under Advanced settings",
+		channelPersonaModeLabel: "Persona mode",
+		channelPersonaModeInherit: "Inherit parent",
+		channelPersonaModeAppend: "Append to parent",
+		channelPersonaModeOverride: "Override parent",
+		channelPersonaInheritHint: "Inheriting parent persona automatically.",
+		channelObserverRulesRowTitle: "Dynamic observer rules (keywords, topics & instructions)",
+		channelObserverRulesSummary: "{keywords} keywords · {focus} focus · {ignore} ignore · instructions {instructions}",
+		channelObserverRulesInstSet: "set",
+		channelObserverRulesInstEmpty: "empty",
+		channelObserverRulesManage: "View / edit rules",
+		channelChatGroupPresetLabel: "Group scenario preset",
+		channelChatGroupPresetInherit: "Inherit channel",
+		channelChatGroupObserverManage: "Dynamic observer rules",
+		channelChatGroupObserverSummary: "{keywords} kw · {focus} focus · {ignore} ignore",
+		modalDone: "Done"
 	}
 };
 // node_modules/.pnpm/react-if-lite@0.1.0_react@18.3.1/node_modules/react-if-lite/dist/index.mjs
@@ -8999,920 +9411,132 @@ function Empty({ title, description, icon, children, compact = false, inline = f
 		]
 	});
 }
-// src/client/pages/channel/detail/components/chat-groups.tsx
-const MAX_CHAT_INTERVAL_SECONDS = 86400;
-const MAX_CHAT_MESSAGE_COUNT = 1e3;
-const MAX_OBSERVER_QUIET_SECONDS = 3600;
-const MAX_OBSERVER_FORCE_MESSAGE_COUNT = 1e3;
-const MAX_OBSERVER_FORCE_WAIT_SECONDS = 86400;
-const MAX_OBSERVER_COOLDOWN_SECONDS = 86400;
-const MAX_OBSERVER_HOURLY_BUDGET = 1e3;
-const MAX_OBSERVER_INSTRUCTIONS_LENGTH = 2e3;
-const MAX_CHAT_PERSONA_LENGTH = 2e3;
-function isTopicListValid(items) {
-	const normalized = items.map((item) => item.trim()).filter(Boolean);
-	return normalized.length <= 50 && normalized.every((item) => item.length > 0 && item.length <= 100);
-}
-let draftCounter = 0;
-function nextRowKey() {
-	draftCounter += 1;
-	return `group-${draftCounter}`;
-}
-function toGroupDrafts(groups) {
-	return groups.map((group, index) => ({
-		key: `saved-${index}-${group.chatId}`,
-		chatId: group.chatId,
-		name: group.name ?? "",
-		enabled: group.enabled !== false,
-		directEnabled: group.directEnabled === void 0 ? "inherit" : group.directEnabled ? "on" : "off",
-		publicGroupChatEnabled: group.publicGroupChatEnabled === void 0 ? "inherit" : group.publicGroupChatEnabled ? "on" : "off",
-		passiveGroupEnabled: group.passiveGroupEnabled === void 0 ? "inherit" : group.passiveGroupEnabled ? "on" : "off",
-		passiveIntervalSeconds: group.passiveIntervalSeconds !== void 0 ? String(group.passiveIntervalSeconds) : "",
-		passiveMessageCount: group.passiveMessageCount !== void 0 ? String(group.passiveMessageCount) : "",
-		passiveTicketPolicy: group.passiveTicketPolicy ?? "inherit",
-		defaultProjectId: group.defaultProjectId ?? "",
-		observerInstructions: group.observerCriteria?.instructions ?? "",
-		observerFocusTopics: [...group.observerCriteria?.focusTopics ?? []],
-		observerIgnoreTopics: [...group.observerCriteria?.ignoreTopics ?? []]
-	}));
-}
-function isOptionalWholeNumberInRange(raw, max) {
-	const trimmed = raw.trim();
-	if (!trimmed) return true;
-	if (!/^\d+$/.test(trimmed)) return false;
-	const value = Number(trimmed);
-	return Number.isInteger(value) && value >= 0 && value <= max;
-}
-function isGroupDraftValid(row) {
-	const chatId = row.chatId.trim();
-	if (!chatId || /\s/.test(chatId) || chatId.length > 256) return false;
-	if (row.defaultProjectId.trim().length > 256) return false;
-	if (row.observerInstructions.trim().length > 2e3) return false;
-	if (!isTopicListValid(row.observerFocusTopics) || !isTopicListValid(row.observerIgnoreTopics)) return false;
-	return isOptionalWholeNumberInRange(row.passiveIntervalSeconds, 86400) && isOptionalWholeNumberInRange(row.passiveMessageCount, 1e3);
-}
-function areGroupDraftsValid(rows) {
-	const seen = /* @__PURE__ */ new Set();
-	for (const row of rows) {
-		if (!isGroupDraftValid(row)) return false;
-		const id = row.chatId.trim();
-		if (seen.has(id)) return false;
-		seen.add(id);
+// src/client/config/channels.ts
+const CHANNELS = {
+	"github": {
+		icon: GitHubIcon,
+		label: "triggerGithub",
+		description: "channelGithubDescription"
+	},
+	"gitlab": {
+		icon: GitLabIcon,
+		label: "triggerGitlab",
+		description: "channelGitlabDescription"
+	},
+	"feishu": {
+		icon: FeishuIcon,
+		label: "triggerFeishu",
+		description: "channelFeishuDescription"
+	},
+	"qq": {
+		icon: QQIcon,
+		label: "triggerQq",
+		description: "channelQqDescription"
+	},
+	"ds-bot": {
+		icon: DsBotIcon,
+		label: "triggerDsBot",
+		description: "channelDsBotDescription"
+	},
+	"wechat": {
+		icon: WeChatIcon,
+		label: "triggerWechat",
+		description: "channelWechatDescription"
 	}
-	return true;
+};
+function isChannelKind(id) {
+	return Object.hasOwn(CHANNELS, id);
 }
-function fromGroupDrafts(rows) {
-	return rows.map((row) => {
-		const out = {
-			chatId: row.chatId.trim(),
-			enabled: row.enabled
-		};
-		if (row.name.trim()) out.name = row.name.trim();
-		if (row.directEnabled !== "inherit") out.directEnabled = row.directEnabled === "on";
-		if (row.publicGroupChatEnabled !== "inherit") out.publicGroupChatEnabled = row.publicGroupChatEnabled === "on";
-		if (row.defaultProjectId.trim()) out.defaultProjectId = row.defaultProjectId.trim();
-		if (row.passiveGroupEnabled !== "inherit") out.passiveGroupEnabled = row.passiveGroupEnabled === "on";
-		if (row.passiveIntervalSeconds.trim() !== "") out.passiveIntervalSeconds = Number(row.passiveIntervalSeconds.trim());
-		if (row.passiveMessageCount.trim() !== "") out.passiveMessageCount = Number(row.passiveMessageCount.trim());
-		if (row.passiveTicketPolicy !== "inherit") out.passiveTicketPolicy = row.passiveTicketPolicy;
-		const instructions = row.observerInstructions.trim();
-		const focusTopics = row.observerFocusTopics.map((item) => item.trim()).filter(Boolean);
-		const ignoreTopics = row.observerIgnoreTopics.map((item) => item.trim()).filter(Boolean);
-		if (instructions || focusTopics.length > 0 || ignoreTopics.length > 0) out.observerCriteria = {
-			...instructions ? { instructions } : {},
-			...focusTopics.length > 0 ? { focusTopics } : {},
-			...ignoreTopics.length > 0 ? { ignoreTopics } : {}
-		};
-		return out;
-	});
+function channelKindOf(id) {
+	if (isChannelKind(id)) return id;
+	const sep = id.indexOf(":");
+	const prefix = sep > 0 ? id.slice(0, sep) : id;
+	return isChannelKind(prefix) ? prefix : "feishu";
 }
-function ObserverTopicList(t0) {
-	const $ = (0, import_dist.c)(23);
-	const { id, value, disabled, describedBy, onChange } = t0;
-	const { t } = useTranslation();
-	const [adding, setAdding] = (0, react.useState)(false);
-	const [draft, setDraft] = (0, react.useState)("");
-	const [draftError, setDraftError] = (0, react.useState)(false);
-	const inputRef = (0, react.useRef)(null);
-	const items = value.map(_temp$39).filter(Boolean);
-	let t1;
-	let t2;
-	if ($[0] !== adding) {
-		t1 = () => {
-			if (adding) inputRef.current?.focus();
-		};
-		t2 = [adding];
-		$[0] = adding;
-		$[1] = t1;
-		$[2] = t2;
-	} else {
-		t1 = $[1];
-		t2 = $[2];
-	}
-	(0, react.useEffect)(t1, t2);
-	const commit = (raw, t3) => {
-		const keepOpen = t3 === void 0 ? false : t3;
-		const tokens = raw.split(/[,，\r\n]+/).map(_temp2$26).filter(Boolean);
-		if (tokens.length === 0) {
-			setDraft("");
-			setDraftError(false);
-			if (!keepOpen) setAdding(false);
-			return true;
+function channelMeta(id) {
+	return CHANNELS[channelKindOf(id)];
+}
+const channelKinds = Object.keys(CHANNELS).filter(isChannelKind);
+function channelFilterItems(t) {
+	return [{
+		id: "all",
+		label: t("triggerAllChannels")
+	}, ...channelKinds.map((id) => ({
+		id,
+		label: t(CHANNELS[id].label)
+	}))];
+}
+// src/channel/chat/registry.ts
+const drivers = /* @__PURE__ */ new Map();
+const builtinNames = /* @__PURE__ */ new Set([
+	"feishu",
+	"qq",
+	"wechat",
+	"ds-bot"
+]);
+function chatPlatformOf(value) {
+	const trimmed = value.trim();
+	if (!trimmed) return null;
+	const sep = trimmed.indexOf(":");
+	const prefix = sep > 0 ? trimmed.slice(0, sep) : trimmed;
+	if (builtinNames.has(prefix) || drivers.has(prefix)) return prefix;
+	return null;
+}
+// src/channel/chat/config.ts
+const CHAT_SCENARIO_PRESET_SPECS = {
+	quiet: {
+		directEnabled: true,
+		publicGroupChatEnabled: true,
+		passiveGroupEnabled: false,
+		passiveIntervalSeconds: 300,
+		passiveMessageCount: 20,
+		passiveTicketPolicy: "require_approval",
+		observer: {
+			enabled: false,
+			quietSeconds: 20,
+			forceMessageCount: 40,
+			forceWaitSeconds: 90,
+			cooldownSeconds: 300,
+			hourlyBudget: 60
 		}
-		const next = [...items];
-		const seen = new Set(items.map(_temp3$17));
-		const invalidTokens = [];
-		for (const token_0 of tokens) {
-			if (token_0.length > 100 || next.length >= 50) {
-				invalidTokens.push(token_0);
-				continue;
-			}
-			const key = token_0.toLowerCase();
-			if (!seen.has(key)) {
-				seen.add(key);
-				next.push(token_0);
-			}
-		}
-		if (next.length !== items.length) onChange(next);
-		setDraft(invalidTokens.join(", "));
-		setDraftError(invalidTokens.length > 0);
-		if (invalidTokens.length === 0 && !keepOpen) setAdding(false);
-		return invalidTokens.length === 0;
-	};
-	const remove = (target) => {
-		onChange(items.filter((item) => item !== target));
-	};
-	const t4 = "flex flex-col gap-1.5";
-	const t5 = "flex flex-wrap items-center gap-1.5";
-	const t6 = items.map((topic) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-		className: "inline-flex h-7 max-w-full items-center gap-1 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) pr-1.5 pl-2.5 text-xs text-(--dsw-alias-label-primary)",
-		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: "truncate",
-			children: topic
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-			type: "button",
-			disabled,
-			"aria-label": t("settingAdministratorsRemove", { name: topic }),
-			onClick: () => remove(topic),
-			className: "inline-flex size-4 cursor-pointer items-center justify-center rounded border-0 bg-transparent p-0 text-(--dsw-alias-label-tertiary) hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary) focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary) disabled:cursor-default",
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconCloseOutlineRegular, { size: 11 })
-		})]
-	}, topic));
-	let t7;
-	if ($[3] !== adding || $[4] !== commit || $[5] !== describedBy || $[6] !== disabled || $[7] !== draft || $[8] !== draftError || $[9] !== id || $[10] !== items || $[11] !== t) {
-		t7 = adding ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-			ref: inputRef,
-			id,
-			type: "text",
-			value: draft,
-			disabled,
-			autoComplete: "off",
-			"aria-invalid": draftError,
-			"aria-describedby": describedBy,
-			placeholder: t("channelChatObserverTopicPlaceholder"),
-			onChange: (event) => {
-				const nextValue = event.target.value;
-				if (!("isComposing" in event.nativeEvent && Boolean(event.nativeEvent.isComposing)) && /[,，]$/.test(nextValue)) {
-					commit(nextValue, true);
-					return;
-				}
-				setDraft(nextValue);
-				setDraftError(false);
-			},
-			onKeyDown: (event_0) => {
-				if (event_0.nativeEvent.isComposing) return;
-				if (event_0.key === "Enter" || event_0.key === "," || event_0.key === "，") {
-					event_0.preventDefault();
-					commit(draft, event_0.key !== "Enter");
-				} else if (event_0.key === "Escape") {
-					event_0.preventDefault();
-					setDraft("");
-					setDraftError(false);
-					setAdding(false);
-				}
-			},
-			onBlur: () => {
-				commit(draft, false);
-			},
-			className: `h-7 w-48 rounded-lg border bg-(--dsw-alias-bg-layer-1) px-2.5 font-[inherit] text-xs text-(--dsw-alias-label-primary) outline-none placeholder:text-(--dsw-alias-label-tertiary) ${draftError ? "border-(--dsw-alias-state-error-primary)" : "border-(--dsw-alias-state-business-primary)"}`
-		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
-			id,
-			type: "button",
-			disabled: disabled || items.length >= 50,
-			onClick: () => setAdding(true),
-			className: "inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-dashed border-(--dsw-alias-border-l2) bg-transparent px-2.5 font-[inherit] text-xs text-(--dsw-alias-label-secondary) outline-none transition-colors hover:border-(--dsw-alias-border-l1) hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary) focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary) disabled:cursor-default disabled:opacity-50",
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconPlusOutlineRegular, { size: 12 }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("channelChatObserverTopicAdd") })]
-		});
-		$[3] = adding;
-		$[4] = commit;
-		$[5] = describedBy;
-		$[6] = disabled;
-		$[7] = draft;
-		$[8] = draftError;
-		$[9] = id;
-		$[10] = items;
-		$[11] = t;
-		$[12] = t7;
-	} else t7 = $[12];
-	let t8;
-	if ($[13] !== describedBy || $[14] !== t6 || $[15] !== t7) {
-		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: t5,
-			"aria-describedby": describedBy,
-			children: [t6, t7]
-		});
-		$[13] = describedBy;
-		$[14] = t6;
-		$[15] = t7;
-		$[16] = t8;
-	} else t8 = $[16];
-	let t9;
-	if ($[17] !== draftError || $[18] !== t) {
-		t9 = draftError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			role: "alert",
-			className: "m-0 text-xs text-(--dsw-alias-state-error-primary)",
-			children: t("channelChatObserverTopicInvalid")
-		});
-		$[17] = draftError;
-		$[18] = t;
-		$[19] = t9;
-	} else t9 = $[19];
-	let t10;
-	if ($[20] !== t8 || $[21] !== t9) {
-		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: t4,
-			children: [t8, t9]
-		});
-		$[20] = t8;
-		$[21] = t9;
-		$[22] = t10;
-	} else t10 = $[22];
-	return t10;
-}
-function _temp3$17(entry_0) {
-	return entry_0.toLowerCase();
-}
-function _temp2$26(token) {
-	return token.trim();
-}
-function _temp$39(entry) {
-	return entry.trim();
-}
-function InlineChoiceMenu(t0) {
-	const $ = (0, import_dist.c)(26);
-	const { label, placeholder, value, options, disabled, onChange } = t0;
-	const [open, setOpen] = (0, react.useState)(false);
-	let t1;
-	if ($[0] !== options) {
-		t1 = options.map(_temp4$13);
-		$[0] = options;
-		$[1] = t1;
-	} else t1 = $[1];
-	const items = t1;
-	let t2;
-	if ($[2] !== options || $[3] !== placeholder || $[4] !== value) {
-		t2 = options.find((option_0) => option_0.id === value)?.label ?? placeholder ?? options[0]?.label ?? "";
-		$[2] = options;
-		$[3] = placeholder;
-		$[4] = value;
-		$[5] = t2;
-	} else t2 = $[5];
-	const currentLabel = t2;
-	let t3;
-	if ($[6] === Symbol.for("react.memo_cache_sentinel")) {
-		t3 = () => setOpen(false);
-		$[6] = t3;
-	} else t3 = $[6];
-	let t4;
-	if ($[7] !== onChange) {
-		t4 = (next) => {
-			setOpen(false);
-			onChange(next);
-		};
-		$[7] = onChange;
-		$[8] = t4;
-	} else t4 = $[8];
-	const t5 = `${label}: ${currentLabel}`;
-	let t6;
-	if ($[9] === Symbol.for("react.memo_cache_sentinel")) {
-		t6 = () => setOpen(_temp5$10);
-		$[9] = t6;
-	} else t6 = $[9];
-	let t7;
-	if ($[10] !== currentLabel) {
-		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: "truncate",
-			children: currentLabel
-		});
-		$[10] = currentLabel;
-		$[11] = t7;
-	} else t7 = $[11];
-	const t8 = `flex-none text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${open ? "rotate-180" : ""}`;
-	let t9;
-	if ($[12] !== t8) {
-		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
-			size: 14,
-			className: t8
-		});
-		$[12] = t8;
-		$[13] = t9;
-	} else t9 = $[13];
-	let t10;
-	if ($[14] !== disabled || $[15] !== open || $[16] !== t5 || $[17] !== t7 || $[18] !== t9) {
-		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
-			type: "button",
-			disabled,
-			"aria-haspopup": "menu",
-			"aria-expanded": open,
-			"aria-label": t5,
-			onClick: t6,
-			className: "inline-flex h-8 w-full min-w-0 cursor-pointer items-center justify-between gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) pr-2 pl-2.5 text-xs leading-4 font-normal text-(--dsw-alias-label-primary) outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) aria-[expanded=true]:bg-(--dsw-alias-interactive-bg-hover) focus-visible:ring-2 focus-visible:ring-(--dsw-alias-state-business-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)",
-			children: [t7, t9]
-		});
-		$[14] = disabled;
-		$[15] = open;
-		$[16] = t5;
-		$[17] = t7;
-		$[18] = t9;
-		$[19] = t10;
-	} else t10 = $[19];
-	let t11;
-	if ($[20] !== items || $[21] !== open || $[22] !== t10 || $[23] !== t4 || $[24] !== value) {
-		t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
-			open,
-			onClose: t3,
-			items,
-			selectedId: value,
-			onSelect: t4,
-			align: "start",
-			side: "bottom",
-			portal: true,
-			dense: true,
-			minWidthFromAnchor: true,
-			anchor: t10
-		});
-		$[20] = items;
-		$[21] = open;
-		$[22] = t10;
-		$[23] = t4;
-		$[24] = value;
-		$[25] = t11;
-	} else t11 = $[25];
-	return t11;
-}
-function _temp5$10(prev) {
-	return !prev;
-}
-function _temp4$13(option) {
-	return {
-		id: option.id,
-		label: option.label
-	};
-}
-function ChatGroupOverrides({ kind, rooms = [], listenMode, rows, projects = [], disabled, onChange }) {
-	const { t } = useTranslation();
-	const baseId = (0, react.useId)();
-	const [openCriteria, setOpenCriteria] = (0, react.useState)({});
-	const triOptions = [
-		{
-			id: "inherit",
-			label: t("channelChatGroupInherit")
-		},
-		{
-			id: "on",
-			label: t("channelChatGroupOverrideOn")
-		},
-		{
-			id: "off",
-			label: t("channelChatGroupOverrideOff")
-		}
-	];
-	const policyOptions = [
-		{
-			id: "inherit",
-			label: t("channelChatGroupInherit")
-		},
-		{
-			id: "require_approval",
-			label: t("channelChatPolicyRequireApproval")
-		},
-		{
-			id: "auto_create",
-			label: t("channelChatPolicyAutoCreate")
-		}
-	];
-	const addRow = () => {
-		onChange([...rows, {
-			key: nextRowKey(),
-			chatId: "",
-			name: "",
+	},
+	smart: {
+		directEnabled: true,
+		publicGroupChatEnabled: true,
+		passiveGroupEnabled: true,
+		passiveIntervalSeconds: 300,
+		passiveMessageCount: 15,
+		passiveTicketPolicy: "require_approval",
+		observer: {
 			enabled: true,
-			directEnabled: "inherit",
-			publicGroupChatEnabled: "inherit",
-			passiveGroupEnabled: "inherit",
-			passiveIntervalSeconds: "",
-			passiveMessageCount: "",
-			passiveTicketPolicy: "inherit",
-			defaultProjectId: "",
-			observerInstructions: "",
-			observerFocusTopics: [],
-			observerIgnoreTopics: []
-		}]);
-	};
-	const updateRow = (key, patch) => {
-		onChange(rows.map((row) => row.key === key ? {
-			...row,
-			...patch
-		} : row));
-	};
-	const updateRowCriteria = (key_0, patch_0) => {
-		setOpenCriteria((prev) => prev[key_0] === true ? prev : {
-			...prev,
-			[key_0]: true
-		});
-		updateRow(key_0, patch_0);
-	};
-	const removeRow = (key_1) => {
-		onChange(rows.filter((row_0) => row_0.key !== key_1));
-	};
-	const idCounts = /* @__PURE__ */ new Map();
-	for (const row_1 of rows) {
-		const trimmed = row_1.chatId.trim();
-		if (trimmed) idCounts.set(trimmed, (idCounts.get(trimmed) ?? 0) + 1);
+			quietSeconds: 15,
+			forceMessageCount: 25,
+			forceWaitSeconds: 60,
+			cooldownSeconds: 300,
+			hourlyBudget: 120,
+			keywordCoalesceSeconds: 3,
+			keywordBypassCooldown: true
+		}
+	},
+	active: {
+		directEnabled: true,
+		publicGroupChatEnabled: true,
+		passiveGroupEnabled: true,
+		passiveIntervalSeconds: 120,
+		passiveMessageCount: 8,
+		passiveTicketPolicy: "require_approval",
+		observer: {
+			enabled: true,
+			quietSeconds: 8,
+			forceMessageCount: 15,
+			forceWaitSeconds: 30,
+			cooldownSeconds: 120,
+			hourlyBudget: 180,
+			keywordCoalesceSeconds: 2,
+			keywordBypassCooldown: true
+		}
 	}
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-		className: "flex flex-col gap-3",
-		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-			className: "flex justify-end",
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-				size: "sm",
-				variant: "outline",
-				icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconPlusOutlineRegular, { size: 14 }),
-				disabled,
-				onClick: addRow,
-				children: t("channelChatGroupAdd")
-			})
-		}), rows.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-col gap-2",
-			children: [listenMode === "allowlist" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				role: "status",
-				className: "m-0 rounded-xl border border-(--dsw-alias-state-error-primary) px-3.5 py-2.5 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
-				children: t("channelChatGroupsEmptyAllowlistWarning")
-			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
-				compact: true,
-				title: t("channelChatGroupsEmpty"),
-				className: "rounded-xl border border-(--dsw-alias-border-l3) p-4 [&>p]:text-xs [&>p]:text-(--dsw-alias-label-tertiary)"
-			})]
-		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-			className: "m-0 flex list-none flex-col gap-3 p-0",
-			children: rows.map((row_2, index) => {
-				const trimmedId = row_2.chatId.trim();
-				const roomName = rooms.find((room) => room.chatId === trimmedId)?.name;
-				const roomOptions = rooms.filter((room_0) => room_0.chatId === trimmedId || !idCounts.has(room_0.chatId));
-				const idInvalid = !trimmedId || /\s/.test(trimmedId) || (idCounts.get(trimmedId) ?? 0) > 1;
-				const intervalInvalid = !isOptionalWholeNumberInRange(row_2.passiveIntervalSeconds, MAX_CHAT_INTERVAL_SECONDS);
-				const countInvalid = !isOptionalWholeNumberInRange(row_2.passiveMessageCount, MAX_CHAT_MESSAGE_COUNT);
-				const instructionsInvalid = row_2.observerInstructions.trim().length > MAX_OBSERVER_INSTRUCTIONS_LENGTH;
-				const selectedProjectId = row_2.defaultProjectId.trim();
-				const projectOptions = [
-					{
-						id: "",
-						label: t("channelChatGroupProjectUnbound")
-					},
-					...projects.map((project) => ({
-						id: project.id,
-						label: project.name
-					})),
-					...selectedProjectId && !projects.some((project_0) => project_0.id === selectedProjectId) ? [{
-						id: selectedProjectId,
-						label: kind === "ds-bot" ? t("channelDsBotMissingProject") : selectedProjectId
-					}] : []
-				];
-				const hasCustomObserver = Boolean(row_2.observerInstructions.trim() || row_2.observerFocusTopics.some((item_0) => item_0.trim().length > 0) || row_2.observerIgnoreTopics.some((item) => item.trim().length > 0));
-				const criteriaOpen = openCriteria[row_2.key] ?? hasCustomObserver;
-				const rowPrefix = `${baseId}-${index}`;
-				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-					className: "flex flex-col gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) p-3.5",
-					children: [
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "flex flex-wrap items-end gap-3",
-							children: [kind === "ds-bot" ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex min-w-44 flex-1 flex-col gap-1.5",
-								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: "text-xs font-medium text-(--dsw-alias-label-primary)",
-									children: t("channelDsBotRoom")
-								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(InlineChoiceMenu, {
-									label: t("channelDsBotRoom"),
-									value: trimmedId,
-									placeholder: t(trimmedId ? "channelDsBotMissingRoom" : !rooms.length ? "channelDsBotNoRooms" : !roomOptions.length ? "channelDsBotAllRooms" : "channelDsBotSelectRoom"),
-									options: roomOptions.map((room_1) => ({
-										id: room_1.chatId,
-										label: room_1.name
-									})),
-									disabled: disabled || !roomOptions.length,
-									onChange: (chatId) => {
-										const room_2 = roomOptions.find((item_1) => item_1.chatId === chatId);
-										if (room_2) updateRow(row_2.key, {
-											chatId,
-											name: room_2.name
-										});
-									}
-								})]
-							}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex min-w-44 flex-1 flex-col gap-1.5",
-								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
-									htmlFor: `${rowPrefix}-chat-id`,
-									className: "text-xs font-medium text-(--dsw-alias-label-primary)",
-									children: t("channelChatGroupIdLabel")
-								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
-									id: `${rowPrefix}-chat-id`,
-									value: row_2.chatId,
-									disabled,
-									"aria-invalid": idInvalid,
-									placeholder: t(kind === "feishu" ? "channelChatGroupIdPlaceholderFeishu" : "channelChatGroupIdPlaceholderQq"),
-									autoComplete: "off",
-									spellCheck: false,
-									className: "font-mono !text-xs",
-									onChange: (event) => updateRow(row_2.key, { chatId: event.target.value })
-								})]
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex min-w-36 flex-1 flex-col gap-1.5",
-								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
-									htmlFor: `${rowPrefix}-name`,
-									className: "text-xs font-medium text-(--dsw-alias-label-primary)",
-									children: t("channelChatGroupNameLabel")
-								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
-									id: `${rowPrefix}-name`,
-									value: row_2.name,
-									disabled,
-									placeholder: t("channelChatGroupNamePlaceholder"),
-									autoComplete: "off",
-									maxLength: 120,
-									className: "!text-xs",
-									onChange: (event_0) => updateRow(row_2.key, { name: event_0.target.value })
-								})]
-							})] }), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex h-8 items-center gap-2.5",
-								children: [
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										className: "text-xs text-(--dsw-alias-label-secondary)",
-										children: t("channelChatGroupEnabled")
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
-										checked: row_2.enabled,
-										disabled,
-										label: `${t("channelChatGroupEnabled")} ${(kind === "ds-bot" ? roomName : trimmedId) || index + 1}`,
-										onChange: (enabled) => updateRow(row_2.key, { enabled })
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-										size: "sm",
-										variant: "ghost",
-										className: "text-(--dsw-alias-state-error-primary)!",
-										disabled,
-										onClick: () => removeRow(row_2.key),
-										children: t("channelChatGroupRemove")
-									})
-								]
-							})]
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "grid gap-2.5 border-t border-(--dsw-alias-border-l3) pt-3 @min-[540px]:grid-cols-2 @min-[760px]:grid-cols-3",
-							children: [
-								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "flex flex-col gap-1",
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										className: "text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-										children: t("channelChatDirectEnabled")
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(InlineChoiceMenu, {
-										label: t("channelChatDirectEnabled"),
-										value: row_2.directEnabled,
-										options: triOptions,
-										disabled,
-										onChange: (directEnabled) => updateRow(row_2.key, { directEnabled })
-									})]
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "flex flex-col gap-1",
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										className: "text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-										children: t("channelChatGroupPublicGroupChat")
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(InlineChoiceMenu, {
-										label: t("channelChatGroupPublicGroupChat"),
-										value: row_2.publicGroupChatEnabled,
-										options: triOptions,
-										disabled,
-										onChange: (publicGroupChatEnabled) => updateRow(row_2.key, { publicGroupChatEnabled })
-									})]
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "flex flex-col gap-1",
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										className: "text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-										children: t("channelChatPassiveEnabled")
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(InlineChoiceMenu, {
-										label: t("channelChatPassiveEnabled"),
-										value: row_2.passiveGroupEnabled,
-										options: triOptions,
-										disabled,
-										onChange: (passiveGroupEnabled) => updateRow(row_2.key, { passiveGroupEnabled })
-									})]
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "flex flex-col gap-1",
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										className: "text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-										children: t("channelChatTicketPolicy")
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(InlineChoiceMenu, {
-										label: t("channelChatTicketPolicy"),
-										value: row_2.passiveTicketPolicy,
-										options: policyOptions,
-										disabled,
-										onChange: (passiveTicketPolicy) => updateRow(row_2.key, { passiveTicketPolicy })
-									})]
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "flex flex-col gap-1",
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
-										htmlFor: `${rowPrefix}-interval`,
-										className: "text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-										children: `${t("channelChatPassiveInterval")} (${t("settingSecondsUnit")})`
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
-										id: `${rowPrefix}-interval`,
-										type: "number",
-										min: 0,
-										max: MAX_CHAT_INTERVAL_SECONDS,
-										step: 1,
-										value: row_2.passiveIntervalSeconds,
-										disabled,
-										"aria-invalid": intervalInvalid,
-										placeholder: t("channelChatGroupInherit"),
-										className: "tabular-nums !text-xs",
-										onChange: (event_1) => updateRow(row_2.key, { passiveIntervalSeconds: event_1.target.value })
-									})]
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "flex flex-col gap-1",
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
-										htmlFor: `${rowPrefix}-count`,
-										className: "text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-										children: `${t("channelChatPassiveCount")} (${t("channelChatMessagesUnit")})`
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
-										id: `${rowPrefix}-count`,
-										type: "number",
-										min: 0,
-										max: MAX_CHAT_MESSAGE_COUNT,
-										step: 1,
-										value: row_2.passiveMessageCount,
-										disabled,
-										"aria-invalid": countInvalid,
-										placeholder: t("channelChatGroupInherit"),
-										className: "tabular-nums !text-xs",
-										onChange: (event_2) => updateRow(row_2.key, { passiveMessageCount: event_2.target.value })
-									})]
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "flex flex-col gap-1",
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										className: "text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-										children: t("channelChatGroupDefaultProject")
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(InlineChoiceMenu, {
-										label: t("channelChatGroupDefaultProject"),
-										value: selectedProjectId,
-										options: projectOptions,
-										disabled,
-										onChange: (defaultProjectId) => updateRow(row_2.key, { defaultProjectId })
-									})]
-								})
-							]
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "flex flex-col gap-2.5 border-t border-(--dsw-alias-border-l3) pt-2.5",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
-								type: "button",
-								"aria-expanded": criteriaOpen,
-								"aria-controls": `${rowPrefix}-observer`,
-								onClick: () => setOpenCriteria((prev_0) => ({
-									...prev_0,
-									[row_2.key]: !criteriaOpen
-								})),
-								className: "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border-0 bg-transparent px-1 py-1 text-left outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) focus-visible:ring-2 focus-visible:ring-(--dsw-alias-state-business-primary)",
-								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-									className: "inline-flex min-w-0 items-center gap-1.5 text-xs font-medium text-(--dsw-alias-label-primary)",
-									children: [
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
-											size: 14,
-											className: `flex-none text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${criteriaOpen ? "" : "-rotate-90"}`
-										}),
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-											className: "truncate",
-											children: t("channelChatGroupObserverTitle")
-										}),
-										hasCustomObserver && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-											tone: "info",
-											children: t("channelChatGroupObserverCustomized")
-										})
-									]
-								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: "shrink-0 text-[11px] text-(--dsw-alias-label-tertiary)",
-									children: t("channelChatGroupObserverInheritHint")
-								})]
-							}), criteriaOpen && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								id: `${rowPrefix}-observer`,
-								className: "flex flex-col gap-3 px-1 pb-0.5",
-								children: [
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-										id: `${rowPrefix}-observer-help`,
-										className: "m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-										children: t("channelChatGroupObserverHelp")
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-										className: "flex flex-col gap-1.5",
-										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
-											htmlFor: `${rowPrefix}-observer-instructions`,
-											className: "text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-											children: t("channelChatObserverInstructions")
-										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("textarea", {
-											id: `${rowPrefix}-observer-instructions`,
-											rows: 2,
-											maxLength: 2e3,
-											value: row_2.observerInstructions,
-											disabled,
-											"aria-invalid": instructionsInvalid,
-											"aria-describedby": `${rowPrefix}-observer-help`,
-											placeholder: t("channelChatGroupObserverInstructionsPlaceholder"),
-											onChange: (event_3) => updateRowCriteria(row_2.key, { observerInstructions: event_3.target.value }),
-											className: "min-h-[54px] w-full resize-y rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 py-1.5 font-[inherit] text-xs leading-5 text-(--dsw-alias-label-primary) outline-none transition-colors placeholder:text-(--dsw-alias-label-dimmed) focus:border-(--dsw-alias-state-business-primary) aria-[invalid=true]:border-(--dsw-alias-state-error-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)"
-										})]
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-										className: "grid gap-3 @min-[540px]:grid-cols-2",
-										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-											className: "flex flex-col gap-1.5",
-											children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-												id: `${rowPrefix}-focus-label`,
-												className: "text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-												children: t("channelChatObserverFocusTopics")
-											}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ObserverTopicList, {
-												id: `${rowPrefix}-focus-topics`,
-												value: row_2.observerFocusTopics,
-												disabled,
-												describedBy: `${rowPrefix}-focus-label`,
-												onChange: (observerFocusTopics) => updateRowCriteria(row_2.key, { observerFocusTopics })
-											})]
-										}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-											className: "flex flex-col gap-1.5",
-											children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-												id: `${rowPrefix}-ignore-label`,
-												className: "text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-												children: t("channelChatObserverIgnoreTopics")
-											}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ObserverTopicList, {
-												id: `${rowPrefix}-ignore-topics`,
-												value: row_2.observerIgnoreTopics,
-												disabled,
-												describedBy: `${rowPrefix}-ignore-label`,
-												onChange: (observerIgnoreTopics) => updateRowCriteria(row_2.key, { observerIgnoreTopics })
-											})]
-										})]
-									})
-								]
-							})]
-						})
-					]
-				}, row_2.key);
-			})
-		})]
-	});
-}
-// src/client/pages/channel/detail/components/chat-qr-bind.tsx
-function ChatQrBind({ kind, disabled, primary = false, onBound }) {
-	const { t } = useTranslation();
-	const client = useQueryClient();
-	const [session, setSession] = (0, react.useState)(null);
-	const [startError, setStartError] = (0, react.useState)(null);
-	const startAuth = useMutation({
-		mutationFn: () => postApiSupermeshChannelIdAuthentication({ id: kind }, {}),
-		onSuccess: (data) => {
-			setStartError(null);
-			if (data.status === "succeeded") {
-				setSession(null);
-				onBound?.(data.account?.login);
-				return;
-			}
-			setSession(data);
-		},
-		onError: (error) => {
-			setStartError(error instanceof Error ? error.message : "qr_start_failed");
-		},
-		onSettled: () => client.invalidateQueries({ queryKey: keys.channel })
-	});
-	const authId = session?.id ?? "";
-	const poll = useQuery({
-		queryKey: keys.channelAuthentication(kind, authId),
-		queryFn: async ({ signal }) => {
-			const next = await getApiSupermeshChannelIdAuthenticationAuthenticationId({
-				id: kind,
-				authenticationId: authId
-			}, { signal });
-			if (next.status === "succeeded") {
-				setSession(null);
-				await client.invalidateQueries({ queryKey: keys.channel });
-				onBound?.(next.account?.login);
-			}
-			return next;
-		},
-		enabled: Boolean(authId),
-		staleTime: 0,
-		refetchInterval: (query) => (query.state.data?.status ?? session?.status) === "pending" ? 1500 : false
-	});
-	const current = session ? poll.data ?? session : null;
-	const safeQrDataUrl = current?.qrCodeDataUrl?.startsWith("data:image/") ? current.qrCodeDataUrl : null;
-	const isPending = startAuth.isPending || current?.status === "pending";
-	const handleRefresh = () => {
-		setStartError(null);
-		startAuth.mutate(void 0, { onSuccess: (next_0) => {
-			if (next_0.status !== "succeeded" && next_0.id === authId) poll.refetch();
-		} });
-	};
-	const handleCancel = () => {
-		setSession(null);
-		setStartError(null);
-	};
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-		className: "flex flex-col gap-3",
-		children: [
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				className: "flex flex-wrap items-center justify-between gap-3",
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: "min-w-0 flex-1 basis-52",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
-						className: "m-0 text-xs font-medium text-(--dsw-alias-label-primary)",
-						children: t("channelQqQrSectionTitle")
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-						className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-						children: t("channelQqQrSectionHelp")
-					})]
-				}), !current && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-					size: "sm",
-					variant: primary ? "primary" : "outline",
-					disabled: disabled || startAuth.isPending,
-					onClick: () => startAuth.mutate(),
-					children: t(startAuth.isPending ? "channelQqQrGenerating" : "channelQqQrBind")
-				})]
-			}),
-			startError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				role: "alert",
-				className: "m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
-				children: t("channelQqQrFailed", { error: startError })
-			}),
-			current && current.status !== "succeeded" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				className: "flex flex-wrap items-center gap-4 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) p-4",
-				children: [safeQrDataUrl && current.status === "pending" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
-					src: safeQrDataUrl,
-					alt: t("channelQqQrAlt"),
-					className: "size-40 shrink-0 rounded-xl border border-(--dsw-alias-border-l3) bg-white p-2"
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: "flex min-w-48 flex-1 flex-col gap-2.5",
-					children: [
-						current.status === "pending" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", {
-							role: "status",
-							className: "m-0 inline-flex items-center gap-2 text-xs leading-5 text-(--dsw-alias-label-primary)",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.StateDot, {
-								state: "ongoing",
-								size: 12
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t(safeQrDataUrl ? "channelQqQrScanHint" : "channelQqQrGenerating") })]
-						}),
-						current.status === "failed" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-							role: "alert",
-							className: "m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
-							children: current.error === "qr_expired" ? t("channelQqQrExpired") : t("channelQqQrFailed", { error: current.error || current.output })
-						}),
-						poll.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-							role: "alert",
-							className: "m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
-							children: t("channelQqQrFailed", { error: poll.error instanceof Error ? poll.error.message : "poll_failed" })
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "flex flex-wrap items-center gap-2",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-								size: "sm",
-								variant: "outline",
-								disabled: disabled || startAuth.isPending,
-								onClick: handleRefresh,
-								children: t("channelQqQrRefresh")
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-								size: "sm",
-								variant: "ghost",
-								disabled: startAuth.isPending,
-								onClick: handleCancel,
-								children: t(isPending ? "channelQqQrCancel" : "channelCancel")
-							})]
-						})
-					]
-				})]
-			})
-		]
-	});
-}
+};
 // src/utils/display.ts
 const HEX32_MENTION_RE = /<@!?[0-9a-f]{32}>/gi;
 const ROBOT_ID_RE = /^ROBOT\d+\.\d+_/;
@@ -10077,6 +9701,26 @@ function parseThreadTarget(input) {
 		value: rawRef || input.threadId?.trim() || ""
 	};
 }
+function formatForgeOutcomeTitle(ticketId, outcome, url) {
+	const target = parseThreadTarget({ url: url ?? null });
+	if (target.type === "forge" && target.kind === "pull") return `${target.symbol === "!" ? "MR" : "PR"} ${target.symbol}${target.number} ${outcome} · ${ticketId}`;
+	return `${ticketId} ${outcome}`;
+}
+function formatMailboxTitle(message) {
+	const title = message.title?.trim() ?? "";
+	const legacy = /^(?:PR|MR) (merged|closed)$/i.exec(title);
+	if (!legacy) return title || message.message;
+	const outcome = legacy[1].toLowerCase();
+	const body = message.message.trim();
+	const ticketId = message.ticketId?.trim() || /^([A-Z][\w-]*-\d+)\b/i.exec(body)?.[1] || "";
+	const url = /\bhttps?:\/\/\S+/u.exec(body)?.[0];
+	if (ticketId) return formatForgeOutcomeTitle(ticketId, outcome, url);
+	if (url) {
+		const target = parseThreadTarget({ url });
+		if (target.type === "forge" && target.kind === "pull") return `${target.symbol === "!" ? "MR" : "PR"} ${target.symbol}${target.number} ${outcome}`;
+	}
+	return body || title;
+}
 const CHANNEL_LABELS = {
 	"qq": "QQ",
 	"feishu": "飞书",
@@ -10186,6 +9830,1555 @@ function inboxDisplayStatus(row) {
 	if (legacyStalled(row)) return row.doneAt == null ? "stalled" : "done";
 	if (row.status === "pending") return isDeliveryPermanentFailure(row) ? "stalled" : "pending";
 	return "done";
+}
+// src/client/components/chat-admin-bind.tsx
+function formatClockTime(iso) {
+	const parsed = new Date(iso);
+	if (Number.isNaN(parsed.getTime())) return iso;
+	return parsed.toLocaleTimeString([], {
+		hour: "2-digit",
+		minute: "2-digit",
+		second: "2-digit"
+	});
+}
+function ChatAdminBind({ channelId, administrators, disabled = false, onBound }) {
+	const { t } = useTranslation();
+	const id = (0, react.useId)();
+	const client = useQueryClient();
+	const [account, setAccount] = (0, react.useState)("");
+	const [created, setCreated] = (0, react.useState)(null);
+	const [copied, setCopied] = (0, react.useState)(false);
+	const [errorMessage, setErrorMessage] = (0, react.useState)(null);
+	const syncedUsedIdsRef = (0, react.useRef)(/* @__PURE__ */ new Set());
+	const settingQuery = useQuery({
+		queryKey: keys.setting,
+		queryFn: () => getApiSupermeshSetting(),
+		enabled: administrators === void 0
+	});
+	const adminAccounts = (administrators ?? settingQuery.data?.administrators ?? []).map((name) => name.trim()).filter(Boolean);
+	const tokens = useQuery({
+		queryKey: keys.chatAdminBind(channelId),
+		queryFn: () => getApiSupermeshChatAdminBind(channelId ? { channel: channelId } : void 0),
+		refetchInterval: (query) => {
+			const items = query.state.data?.tokens ?? [];
+			return Boolean(created) || items.some((item) => item.status === "pending") ? 2500 : false;
+		}
+	}).data?.tokens ?? [];
+	const createdToken = created ? tokens.find((item_0) => item_0.id === created.id) : void 0;
+	const createdUsed = createdToken?.status === "used";
+	const createdInactive = createdToken && createdToken.status !== "pending" && createdToken.status !== "used";
+	(0, react.useEffect)(() => {
+		const newlyUsed = tokens.filter((item_1) => item_1.status === "used" && !syncedUsedIdsRef.current.has(item_1.id));
+		if (newlyUsed.length === 0) return;
+		for (const item_2 of newlyUsed) {
+			syncedUsedIdsRef.current.add(item_2.id);
+			onBound?.({
+				boundSenderId: item_2.boundSenderId,
+				account: item_2.account
+			});
+		}
+		client.invalidateQueries({ queryKey: keys.channel });
+		client.invalidateQueries({ queryKey: keys.chat });
+		client.invalidateQueries({ queryKey: keys.setting });
+	}, [
+		client,
+		onBound,
+		tokens
+	]);
+	const createMutation = useMutation({
+		mutationFn: () => postApiSupermeshChatAdminBind({
+			...channelId ? { channelId } : {},
+			...account.trim() ? { account: account.trim() } : {}
+		}),
+		onSuccess: (res) => {
+			setErrorMessage(null);
+			setCopied(false);
+			setCreated({
+				id: res.token.id,
+				code: res.code,
+				expiresAt: res.token.expiresAt,
+				account: res.token.account
+			});
+			client.invalidateQueries({ queryKey: keys.chatAdminBind(channelId) });
+		},
+		onError: (error) => {
+			setErrorMessage(error instanceof Error ? error.message : String(error));
+		}
+	});
+	const revokeMutation = useMutation({
+		mutationFn: (tokenId) => deleteApiSupermeshChatAdminBindId({ id: tokenId }),
+		onSuccess: (_res, tokenId_0) => {
+			setErrorMessage(null);
+			if (created?.id === tokenId_0) setCreated(null);
+			client.invalidateQueries({ queryKey: keys.chatAdminBind(channelId) });
+		},
+		onError: (error_0) => {
+			setErrorMessage(error_0 instanceof Error ? error_0.message : String(error_0));
+		}
+	});
+	const copyCode = async () => {
+		if (!created?.code) return;
+		try {
+			await navigator.clipboard.writeText(created.code);
+			setCopied(true);
+			window.setTimeout(setCopied, 2e3, false);
+		} catch {}
+	};
+	const busy = disabled || createMutation.isPending || revokeMutation.isPending;
+	const pendingTokens = tokens.filter((item_3) => item_3.status === "pending" && item_3.id !== created?.id);
+	const recentUsedTokens = tokens.filter((item_4) => item_4.status === "used" && item_4.id !== created?.id).slice(0, 3);
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		className: "flex flex-col gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) p-3.5",
+		children: [
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				className: "flex flex-wrap items-start justify-between gap-2",
+				children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "min-w-0 flex-1",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+						className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+						children: t("channelChatAdminBindTitle")
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+						children: t(channelId ? "channelChatAdminBindHelp" : "channelChatAdminBindGlobalHelp")
+					})]
+				})
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "flex flex-wrap items-center gap-2",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+					id: `${id}-account`,
+					value: account,
+					disabled: busy,
+					maxLength: 100,
+					autoComplete: "off",
+					placeholder: t("channelChatAdminBindAccountPlaceholder"),
+					className: "min-w-52 flex-1 !text-xs",
+					onChange: (event) => setAccount(event.target.value)
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+					size: "sm",
+					variant: "outline",
+					disabled: busy,
+					onClick: () => createMutation.mutate(),
+					children: createMutation.isPending ? t("channelChatAdminBindGenerating") : t("channelChatAdminBindGenerate")
+				})]
+			}),
+			adminAccounts.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				className: "flex flex-wrap items-center gap-1.5",
+				children: adminAccounts.slice(0, 6).map((name_0) => {
+					const active = account.trim().toLowerCase() === name_0.toLowerCase();
+					return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+						type: "button",
+						disabled: busy,
+						onClick: () => setAccount(active ? "" : name_0),
+						className: `inline-flex h-6 cursor-pointer items-center rounded-md border px-2 font-[inherit] text-[11px] leading-4 transition-colors disabled:cursor-default disabled:opacity-50 ${active ? "border-(--dsw-alias-state-business-primary) bg-(--dsw-alias-interactive-bg-hover) text-(--dsw-alias-label-primary)" : "border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) text-(--dsw-alias-label-secondary) hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary)"}`,
+						children: name_0
+					}, name_0);
+				})
+			}),
+			created && !createdInactive && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				className: "flex flex-col gap-2 rounded-lg border border-(--dsw-alias-border-l2) bg-(--dsw-alias-bg-layer-1) p-3",
+				children: createdUsed && createdToken ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex flex-wrap items-center justify-between gap-2",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+						className: "inline-flex items-center gap-1.5 text-xs font-medium text-(--dsw-alias-state-success-primary)",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.StateDot, {
+							state: "done",
+							size: 7
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("channelChatAdminBindSuccess", {
+							member: createdToken.boundSenderName || createdToken.boundSenderId || "",
+							id: middleEllipsis(createdToken.boundSenderId || "", {
+								head: 8,
+								tail: 6
+							})
+						}) })]
+					}), createdToken.boundChannelId && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+						tone: "success",
+						children: formatChannelName(createdToken.boundChannelId)
+					})]
+				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "flex flex-wrap items-center justify-between gap-2",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("code", {
+							className: "select-all rounded-md border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-2.5 py-1 font-mono text-sm font-semibold tracking-wider text-(--dsw-alias-label-primary)",
+							children: created.code
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex items-center gap-1.5",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+								size: "sm",
+								variant: "outline",
+								onClick: () => void copyCode(),
+								children: copied ? t("channelChatAdminBindCopied") : t("channelChatAdminBindCopy")
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+								size: "sm",
+								variant: "ghost",
+								className: "text-(--dsw-alias-state-error-primary)!",
+								disabled: revokeMutation.isPending,
+								onClick: () => revokeMutation.mutate(created.id),
+								children: t("channelChatAdminBindRevoke")
+							})]
+						})]
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "flex flex-wrap items-center justify-between gap-2 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+							className: "inline-flex items-center gap-1.5",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.StateDot, {
+								state: "ongoing",
+								size: 8
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("channelChatAdminBindWaiting") })]
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: "tabular-nums text-(--dsw-alias-label-tertiary)",
+							children: t("channelChatAdminBindExpiresAt", { time: formatClockTime(created.expiresAt) })
+						})]
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						className: "m-0 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
+						children: t("channelChatAdminBindSendHint")
+					})
+				] })
+			}),
+			errorMessage && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				role: "alert",
+				className: "m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
+				children: t("channelChatAdminBindError", { error: errorMessage })
+			}),
+			(pendingTokens.length > 0 || recentUsedTokens.length > 0) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "flex flex-col gap-1.5 border-t border-(--dsw-alias-border-l3) pt-2.5",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: "text-[11px] leading-4 font-medium text-(--dsw-alias-label-secondary)",
+					children: t("channelChatAdminBindRecentTitle")
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("ul", {
+					className: "m-0 flex list-none flex-col gap-1.5 p-0",
+					children: [pendingTokens.map((item_5) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+						className: "flex flex-wrap items-center justify-between gap-2 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 py-1.5 text-xs",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+							className: "inline-flex min-w-0 items-center gap-2",
+							children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "font-mono text-(--dsw-alias-label-primary)",
+									children: item_5.codeHint
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+									tone: "warning",
+									children: t("channelChatAdminBindStatusPending")
+								}),
+								item_5.account && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "truncate text-[11px] text-(--dsw-alias-label-secondary)",
+									children: item_5.account
+								})
+							]
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+							className: "inline-flex items-center gap-2",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "text-[11px] text-(--dsw-alias-label-tertiary) tabular-nums",
+								children: t("channelChatAdminBindExpiresAt", { time: formatClockTime(item_5.expiresAt) })
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+								size: "sm",
+								variant: "ghost",
+								className: "h-6! px-2! text-[11px]! text-(--dsw-alias-state-error-primary)!",
+								disabled: revokeMutation.isPending,
+								onClick: () => revokeMutation.mutate(item_5.id),
+								children: t("channelChatAdminBindRevoke")
+							})]
+						})]
+					}, item_5.id)), recentUsedTokens.map((item_6) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+						className: "flex flex-wrap items-center justify-between gap-2 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 py-1.5 text-xs",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+							className: "inline-flex min-w-0 items-center gap-2",
+							children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+									tone: "success",
+									children: t("channelChatAdminBindStatusUsed")
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "truncate font-medium text-(--dsw-alias-label-primary)",
+									children: item_6.boundSenderName || middleEllipsis(item_6.boundSenderId || "", {
+										head: 8,
+										tail: 6
+									})
+								}),
+								item_6.account && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "truncate text-[11px] text-(--dsw-alias-label-secondary)",
+									children: `→ ${item_6.account}`
+								}),
+								item_6.boundChannelId && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+									tone: "quiet",
+									children: formatChannelName(item_6.boundChannelId)
+								})
+							]
+						}), item_6.usedAt && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: "text-[11px] text-(--dsw-alias-label-tertiary) tabular-nums",
+							children: formatClockTime(item_6.usedAt)
+						})]
+					}, item_6.id))]
+				})]
+			})
+		]
+	});
+}
+// src/client/components/sticky-save-bar.tsx
+function StickySaveBar({ dirty, valid = true, pending, submit = false, saveLabel, notice, error, onDiscard, onSave }) {
+	const { t } = useTranslation();
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		className: "sticky bottom-3 z-20 flex flex-wrap items-center justify-end gap-2.5 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)/95 px-5 py-3 shadow-sm backdrop-blur-sm",
+		children: [
+			error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				role: "alert",
+				className: "m-0 mr-auto text-xs leading-5 text-(--dsw-alias-state-error-primary)",
+				children: error
+			}),
+			!error && notice && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				role: "status",
+				className: "m-0 mr-auto text-xs leading-5 text-(--dsw-alias-label-secondary)",
+				children: notice
+			}),
+			!error && !notice && dirty && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+				className: "mr-auto inline-flex items-center gap-1.5 text-xs text-(--dsw-alias-label-secondary)",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: "size-1.5 rounded-full bg-(--dsw-alias-state-business-primary)",
+					"aria-hidden": "true"
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("settingUnsavedHint") })]
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+				type: "button",
+				size: "sm",
+				variant: "ghost",
+				disabled: pending || !dirty,
+				onClick: onDiscard,
+				children: t("settingDiscard")
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+				type: submit ? "submit" : "button",
+				size: "sm",
+				variant: "primary",
+				disabled: pending || !dirty || !valid,
+				onClick: submit ? void 0 : onSave,
+				children: pending ? t("channelSaving") : saveLabel ?? t("settingSave")
+			})
+		]
+	});
+}
+// src/client/pages/channel/detail/components/chat-groups.tsx
+const MAX_CHAT_INTERVAL_SECONDS = 86400;
+const MAX_CHAT_MESSAGE_COUNT = 1e3;
+const MAX_OBSERVER_QUIET_SECONDS = 3600;
+const MAX_OBSERVER_FORCE_MESSAGE_COUNT = 1e3;
+const MAX_OBSERVER_FORCE_WAIT_SECONDS = 86400;
+const MAX_OBSERVER_COOLDOWN_SECONDS = 86400;
+const MAX_OBSERVER_HOURLY_BUDGET = 1e3;
+const MAX_OBSERVER_INSTRUCTIONS_LENGTH = 2e3;
+const MAX_CHAT_PERSONA_LENGTH = 2e3;
+function isTopicListValid(items) {
+	const normalized = items.map((item) => item.trim()).filter(Boolean);
+	return normalized.length <= 50 && normalized.every((item) => item.length > 0 && item.length <= 100);
+}
+let draftCounter = 0;
+function nextRowKey() {
+	draftCounter += 1;
+	return `group-${draftCounter}`;
+}
+function toGroupDrafts(groups) {
+	return groups.map((group, index) => ({
+		key: `saved-${index}-${group.chatId}`,
+		chatId: group.chatId,
+		name: group.name ?? "",
+		enabled: group.enabled !== false,
+		scenarioPreset: group.scenarioPreset ?? (group.passiveGroupEnabled !== void 0 || group.passiveIntervalSeconds !== void 0 || group.passiveMessageCount !== void 0 ? "custom" : "inherit"),
+		directEnabled: group.directEnabled === void 0 ? "inherit" : group.directEnabled ? "on" : "off",
+		memberPermission: group.memberPermission ?? (group.publicGroupChatEnabled === void 0 ? "inherit" : group.publicGroupChatEnabled ? "propose" : "disabled"),
+		passiveGroupEnabled: group.passiveGroupEnabled === void 0 ? "inherit" : group.passiveGroupEnabled ? "on" : "off",
+		passiveIntervalSeconds: group.passiveIntervalSeconds !== void 0 ? String(group.passiveIntervalSeconds) : "",
+		passiveMessageCount: group.passiveMessageCount !== void 0 ? String(group.passiveMessageCount) : "",
+		passiveTicketPolicy: group.passiveTicketPolicy ?? "inherit",
+		defaultProjectId: group.defaultProjectId ?? "",
+		chatPersonaMode: group.chatPersonaMode ?? (group.chatPersona?.trim() ? "override" : "inherit"),
+		chatPersona: group.chatPersona ?? "",
+		quietHoursEnabled: Boolean(group.quietHours?.enabled),
+		quietHoursStart: group.quietHours?.start ?? "22:00",
+		quietHoursEnd: group.quietHours?.end ?? "09:00",
+		observerInstructions: group.observerCriteria?.instructions ?? "",
+		observerFocusTopics: [...group.observerCriteria?.focusTopics ?? []],
+		observerIgnoreTopics: [...group.observerCriteria?.ignoreTopics ?? []],
+		observerTriggerKeywords: [...group.observerCriteria?.triggerKeywords ?? []]
+	}));
+}
+const HHMM_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+function isQuietHoursValid(enabled, start, end) {
+	if (!enabled) return true;
+	return HHMM_RE.test(start.trim()) && HHMM_RE.test(end.trim());
+}
+function isOptionalWholeNumberInRange(raw, max) {
+	const trimmed = raw.trim();
+	if (!trimmed) return true;
+	if (!/^\d+$/.test(trimmed)) return false;
+	const value = Number(trimmed);
+	return Number.isInteger(value) && value >= 0 && value <= max;
+}
+function isGroupDraftValid(row) {
+	const chatId = row.chatId.trim();
+	if (!chatId || /\s/.test(chatId) || chatId.length > 256) return false;
+	if (row.defaultProjectId.trim().length > 256) return false;
+	if (row.chatPersona.trim().length > 2e3) return false;
+	if (!isQuietHoursValid(row.quietHoursEnabled, row.quietHoursStart, row.quietHoursEnd)) return false;
+	if (row.observerInstructions.trim().length > 2e3) return false;
+	if (!isTopicListValid(row.observerFocusTopics) || !isTopicListValid(row.observerIgnoreTopics) || !isTopicListValid(row.observerTriggerKeywords)) return false;
+	return isOptionalWholeNumberInRange(row.passiveIntervalSeconds, 86400) && isOptionalWholeNumberInRange(row.passiveMessageCount, 1e3);
+}
+function areGroupDraftsValid(rows) {
+	const seen = /* @__PURE__ */ new Set();
+	for (const row of rows) {
+		if (!isGroupDraftValid(row)) return false;
+		const id = row.chatId.trim();
+		if (seen.has(id)) return false;
+		seen.add(id);
+	}
+	return true;
+}
+function fromGroupDrafts(rows) {
+	return rows.map((row) => {
+		const out = {
+			chatId: row.chatId.trim(),
+			enabled: row.enabled
+		};
+		if (row.name.trim()) out.name = row.name.trim();
+		if (row.scenarioPreset !== "inherit") out.scenarioPreset = row.scenarioPreset;
+		if (row.directEnabled !== "inherit") out.directEnabled = row.directEnabled === "on";
+		if (row.memberPermission !== "inherit") {
+			out.memberPermission = row.memberPermission;
+			out.publicGroupChatEnabled = row.memberPermission !== "disabled";
+		}
+		if (row.defaultProjectId.trim()) out.defaultProjectId = row.defaultProjectId.trim();
+		if (row.scenarioPreset === "custom") {
+			if (row.passiveGroupEnabled !== "inherit") out.passiveGroupEnabled = row.passiveGroupEnabled === "on";
+			if (row.passiveIntervalSeconds.trim() !== "") out.passiveIntervalSeconds = Number(row.passiveIntervalSeconds.trim());
+			if (row.passiveMessageCount.trim() !== "") out.passiveMessageCount = Number(row.passiveMessageCount.trim());
+		}
+		if (row.passiveTicketPolicy !== "inherit") out.passiveTicketPolicy = row.passiveTicketPolicy;
+		if (row.chatPersonaMode !== "inherit") {
+			out.chatPersonaMode = row.chatPersonaMode;
+			if (row.chatPersona.trim()) out.chatPersona = row.chatPersona.trim();
+		}
+		if (row.quietHoursEnabled && isQuietHoursValid(true, row.quietHoursStart, row.quietHoursEnd)) out.quietHours = {
+			enabled: true,
+			start: row.quietHoursStart.trim(),
+			end: row.quietHoursEnd.trim()
+		};
+		const instructions = row.observerInstructions.trim();
+		const focusTopics = row.observerFocusTopics.map((item) => item.trim()).filter(Boolean);
+		const ignoreTopics = row.observerIgnoreTopics.map((item) => item.trim()).filter(Boolean);
+		const triggerKeywords = row.observerTriggerKeywords.map((item) => item.trim()).filter(Boolean);
+		if (instructions || focusTopics.length > 0 || ignoreTopics.length > 0 || triggerKeywords.length > 0) out.observerCriteria = {
+			...instructions ? { instructions } : {},
+			...focusTopics.length > 0 ? { focusTopics } : {},
+			...ignoreTopics.length > 0 ? { ignoreTopics } : {},
+			...triggerKeywords.length > 0 ? { triggerKeywords } : {}
+		};
+		return out;
+	});
+}
+function ObserverTopicList(t0) {
+	const $ = (0, import_dist.c)(23);
+	const { id, value, disabled, describedBy, onChange } = t0;
+	const { t } = useTranslation();
+	const [adding, setAdding] = (0, react.useState)(false);
+	const [draft, setDraft] = (0, react.useState)("");
+	const [draftError, setDraftError] = (0, react.useState)(false);
+	const inputRef = (0, react.useRef)(null);
+	const items = value.map(_temp$40).filter(Boolean);
+	let t1;
+	let t2;
+	if ($[0] !== adding) {
+		t1 = () => {
+			if (adding) inputRef.current?.focus();
+		};
+		t2 = [adding];
+		$[0] = adding;
+		$[1] = t1;
+		$[2] = t2;
+	} else {
+		t1 = $[1];
+		t2 = $[2];
+	}
+	(0, react.useEffect)(t1, t2);
+	const commit = (raw, t3) => {
+		const keepOpen = t3 === void 0 ? false : t3;
+		const tokens = raw.split(/[,，\r\n]+/).map(_temp2$27).filter(Boolean);
+		if (tokens.length === 0) {
+			setDraft("");
+			setDraftError(false);
+			if (!keepOpen) setAdding(false);
+			return true;
+		}
+		const next = [...items];
+		const seen = new Set(items.map(_temp3$18));
+		const invalidTokens = [];
+		for (const token_0 of tokens) {
+			if (token_0.length > 100 || next.length >= 50) {
+				invalidTokens.push(token_0);
+				continue;
+			}
+			const key = token_0.toLowerCase();
+			if (!seen.has(key)) {
+				seen.add(key);
+				next.push(token_0);
+			}
+		}
+		if (next.length !== items.length) onChange(next);
+		setDraft(invalidTokens.join(", "));
+		setDraftError(invalidTokens.length > 0);
+		if (invalidTokens.length === 0 && !keepOpen) setAdding(false);
+		return invalidTokens.length === 0;
+	};
+	const remove = (target) => {
+		onChange(items.filter((item) => item !== target));
+	};
+	const t4 = "flex flex-col gap-1.5";
+	const t5 = "flex flex-wrap items-center gap-1.5";
+	const t6 = items.map((topic) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+		className: "inline-flex h-7 max-w-full items-center gap-1 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) pr-1.5 pl-2.5 text-xs text-(--dsw-alias-label-primary)",
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "truncate",
+			children: topic
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+			type: "button",
+			disabled,
+			"aria-label": t("settingAdministratorsRemove", { name: topic }),
+			onClick: () => remove(topic),
+			className: "inline-flex size-4 cursor-pointer items-center justify-center rounded border-0 bg-transparent p-0 text-(--dsw-alias-label-tertiary) hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary) focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary) disabled:cursor-default",
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconCloseOutlineRegular, { size: 11 })
+		})]
+	}, topic));
+	let t7;
+	if ($[3] !== adding || $[4] !== commit || $[5] !== describedBy || $[6] !== disabled || $[7] !== draft || $[8] !== draftError || $[9] !== id || $[10] !== items || $[11] !== t) {
+		t7 = adding ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+			ref: inputRef,
+			id,
+			type: "text",
+			value: draft,
+			disabled,
+			autoComplete: "off",
+			"aria-invalid": draftError,
+			"aria-describedby": describedBy,
+			placeholder: t("channelChatObserverTopicPlaceholder"),
+			onChange: (event) => {
+				const nextValue = event.target.value;
+				if (!("isComposing" in event.nativeEvent && Boolean(event.nativeEvent.isComposing)) && /[,，]$/.test(nextValue)) {
+					commit(nextValue, true);
+					return;
+				}
+				setDraft(nextValue);
+				setDraftError(false);
+			},
+			onKeyDown: (event_0) => {
+				if (event_0.nativeEvent.isComposing) return;
+				if (event_0.key === "Enter" || event_0.key === "," || event_0.key === "，") {
+					event_0.preventDefault();
+					commit(draft, event_0.key !== "Enter");
+				} else if (event_0.key === "Escape") {
+					event_0.preventDefault();
+					setDraft("");
+					setDraftError(false);
+					setAdding(false);
+				}
+			},
+			onBlur: () => {
+				commit(draft, false);
+			},
+			className: `h-7 w-48 rounded-lg border bg-(--dsw-alias-bg-layer-1) px-2.5 font-[inherit] text-xs text-(--dsw-alias-label-primary) outline-none placeholder:text-(--dsw-alias-label-tertiary) ${draftError ? "border-(--dsw-alias-state-error-primary)" : "border-(--dsw-alias-state-business-primary)"}`
+		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+			id,
+			type: "button",
+			disabled: disabled || items.length >= 50,
+			onClick: () => setAdding(true),
+			className: "inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-dashed border-(--dsw-alias-border-l2) bg-transparent px-2.5 font-[inherit] text-xs text-(--dsw-alias-label-secondary) outline-none transition-colors hover:border-(--dsw-alias-border-l1) hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary) focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary) disabled:cursor-default disabled:opacity-50",
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconPlusOutlineRegular, { size: 12 }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("channelChatObserverTopicAdd") })]
+		});
+		$[3] = adding;
+		$[4] = commit;
+		$[5] = describedBy;
+		$[6] = disabled;
+		$[7] = draft;
+		$[8] = draftError;
+		$[9] = id;
+		$[10] = items;
+		$[11] = t;
+		$[12] = t7;
+	} else t7 = $[12];
+	let t8;
+	if ($[13] !== describedBy || $[14] !== t6 || $[15] !== t7) {
+		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: t5,
+			"aria-describedby": describedBy,
+			children: [t6, t7]
+		});
+		$[13] = describedBy;
+		$[14] = t6;
+		$[15] = t7;
+		$[16] = t8;
+	} else t8 = $[16];
+	let t9;
+	if ($[17] !== draftError || $[18] !== t) {
+		t9 = draftError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			role: "alert",
+			className: "m-0 text-xs text-(--dsw-alias-state-error-primary)",
+			children: t("channelChatObserverTopicInvalid")
+		});
+		$[17] = draftError;
+		$[18] = t;
+		$[19] = t9;
+	} else t9 = $[19];
+	let t10;
+	if ($[20] !== t8 || $[21] !== t9) {
+		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: t4,
+			children: [t8, t9]
+		});
+		$[20] = t8;
+		$[21] = t9;
+		$[22] = t10;
+	} else t10 = $[22];
+	return t10;
+}
+function _temp3$18(entry_0) {
+	return entry_0.toLowerCase();
+}
+function _temp2$27(token) {
+	return token.trim();
+}
+function _temp$40(entry) {
+	return entry.trim();
+}
+function InlineChoiceMenu(t0) {
+	const $ = (0, import_dist.c)(26);
+	const { label, placeholder, value, options, disabled, onChange } = t0;
+	const [open, setOpen] = (0, react.useState)(false);
+	let t1;
+	if ($[0] !== options) {
+		t1 = options.map(_temp4$14);
+		$[0] = options;
+		$[1] = t1;
+	} else t1 = $[1];
+	const items = t1;
+	let t2;
+	if ($[2] !== options || $[3] !== placeholder || $[4] !== value) {
+		t2 = options.find((option_0) => option_0.id === value)?.label ?? placeholder ?? options[0]?.label ?? "";
+		$[2] = options;
+		$[3] = placeholder;
+		$[4] = value;
+		$[5] = t2;
+	} else t2 = $[5];
+	const currentLabel = t2;
+	let t3;
+	if ($[6] === Symbol.for("react.memo_cache_sentinel")) {
+		t3 = () => setOpen(false);
+		$[6] = t3;
+	} else t3 = $[6];
+	let t4;
+	if ($[7] !== onChange) {
+		t4 = (next) => {
+			setOpen(false);
+			onChange(next);
+		};
+		$[7] = onChange;
+		$[8] = t4;
+	} else t4 = $[8];
+	const t5 = `${label}: ${currentLabel}`;
+	let t6;
+	if ($[9] === Symbol.for("react.memo_cache_sentinel")) {
+		t6 = () => setOpen(_temp5$12);
+		$[9] = t6;
+	} else t6 = $[9];
+	let t7;
+	if ($[10] !== currentLabel) {
+		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "truncate",
+			children: currentLabel
+		});
+		$[10] = currentLabel;
+		$[11] = t7;
+	} else t7 = $[11];
+	const t8 = `flex-none text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${open ? "rotate-180" : ""}`;
+	let t9;
+	if ($[12] !== t8) {
+		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
+			size: 14,
+			className: t8
+		});
+		$[12] = t8;
+		$[13] = t9;
+	} else t9 = $[13];
+	let t10;
+	if ($[14] !== disabled || $[15] !== open || $[16] !== t5 || $[17] !== t7 || $[18] !== t9) {
+		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+			type: "button",
+			disabled,
+			"aria-haspopup": "menu",
+			"aria-expanded": open,
+			"aria-label": t5,
+			onClick: t6,
+			className: "inline-flex h-8 w-full min-w-0 cursor-pointer items-center justify-between gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) pr-2 pl-2.5 text-xs leading-4 font-normal text-(--dsw-alias-label-primary) outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) aria-[expanded=true]:bg-(--dsw-alias-interactive-bg-hover) focus-visible:ring-2 focus-visible:ring-(--dsw-alias-state-business-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)",
+			children: [t7, t9]
+		});
+		$[14] = disabled;
+		$[15] = open;
+		$[16] = t5;
+		$[17] = t7;
+		$[18] = t9;
+		$[19] = t10;
+	} else t10 = $[19];
+	let t11;
+	if ($[20] !== items || $[21] !== open || $[22] !== t10 || $[23] !== t4 || $[24] !== value) {
+		t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
+			open,
+			onClose: t3,
+			items,
+			selectedId: value,
+			onSelect: t4,
+			align: "start",
+			side: "bottom",
+			portal: true,
+			dense: true,
+			minWidthFromAnchor: true,
+			anchor: t10
+		});
+		$[20] = items;
+		$[21] = open;
+		$[22] = t10;
+		$[23] = t4;
+		$[24] = value;
+		$[25] = t11;
+	} else t11 = $[25];
+	return t11;
+}
+function _temp5$12(prev) {
+	return !prev;
+}
+function _temp4$14(option) {
+	return {
+		id: option.id,
+		label: option.label
+	};
+}
+function ChatGroupOverrides({ kind, rooms = [], listenMode, rows, projects = [], disabled, onChange }) {
+	const { t } = useTranslation();
+	const baseId = (0, react.useId)();
+	const platform = chatPlatformOf(kind);
+	const [activeCriteriaKey, setActiveCriteriaKey] = (0, react.useState)(null);
+	const [openAdvanced, setOpenAdvanced] = (0, react.useState)({});
+	const [knownPickerOpen, setKnownPickerOpen] = (0, react.useState)(false);
+	const presetOptions = [
+		{
+			id: "inherit",
+			label: t("channelChatGroupPresetInherit")
+		},
+		{
+			id: "quiet",
+			label: t("channelPresetQuiet")
+		},
+		{
+			id: "smart",
+			label: t("channelPresetSmart")
+		},
+		{
+			id: "active",
+			label: t("channelPresetActive")
+		},
+		{
+			id: "custom",
+			label: t("channelPresetCustom")
+		}
+	];
+	const personaModeOptions = [
+		{
+			id: "inherit",
+			label: t("channelPersonaModeInherit")
+		},
+		{
+			id: "append",
+			label: t("channelPersonaModeAppend")
+		},
+		{
+			id: "override",
+			label: t("channelPersonaModeOverride")
+		}
+	];
+	const triOptions = [
+		{
+			id: "inherit",
+			label: t("channelChatGroupInherit")
+		},
+		{
+			id: "on",
+			label: t("channelChatGroupOverrideOn")
+		},
+		{
+			id: "off",
+			label: t("channelChatGroupOverrideOff")
+		}
+	];
+	const policyOptions = [
+		{
+			id: "inherit",
+			label: t("channelChatGroupInherit")
+		},
+		{
+			id: "require_approval",
+			label: t("channelChatPolicyRequireApproval")
+		},
+		{
+			id: "auto_create",
+			label: t("channelChatPolicyAutoCreate")
+		}
+	];
+	const memberPermissionOptions = [
+		{
+			id: "inherit",
+			label: t("channelChatGroupInherit")
+		},
+		{
+			id: "disabled",
+			label: t("channelChatMemberPermissionDisabled")
+		},
+		{
+			id: "chat_only",
+			label: t("channelChatMemberPermissionChatOnly")
+		},
+		{
+			id: "readonly",
+			label: t("channelChatMemberPermissionReadonly")
+		},
+		{
+			id: "propose",
+			label: t("channelChatMemberPermissionPropose")
+		}
+	];
+	const addRow = (initial) => {
+		onChange([...rows, {
+			key: nextRowKey(),
+			chatId: initial?.chatId ?? "",
+			name: initial?.name ?? "",
+			enabled: true,
+			scenarioPreset: "inherit",
+			directEnabled: "inherit",
+			memberPermission: "inherit",
+			passiveGroupEnabled: "inherit",
+			passiveIntervalSeconds: "",
+			passiveMessageCount: "",
+			passiveTicketPolicy: "inherit",
+			defaultProjectId: "",
+			chatPersonaMode: "inherit",
+			chatPersona: "",
+			quietHoursEnabled: false,
+			quietHoursStart: "22:00",
+			quietHoursEnd: "09:00",
+			observerInstructions: "",
+			observerFocusTopics: [],
+			observerIgnoreTopics: [],
+			observerTriggerKeywords: []
+		}]);
+	};
+	const updateRow = (key, patch) => {
+		onChange(rows.map((row) => row.key === key ? {
+			...row,
+			...patch
+		} : row));
+	};
+	const updateRowCriteria = (key_0, patch_0) => {
+		updateRow(key_0, patch_0);
+	};
+	const removeRow = (key_1) => {
+		onChange(rows.filter((row_0) => row_0.key !== key_1));
+	};
+	const idCounts = /* @__PURE__ */ new Map();
+	for (const row_1 of rows) {
+		const trimmed = row_1.chatId.trim();
+		if (trimmed) idCounts.set(trimmed, (idCounts.get(trimmed) ?? 0) + 1);
+	}
+	const knownPickerItems = (platform !== "ds-bot" ? rooms.filter((room) => room.chatId.trim() && !idCounts.has(room.chatId.trim())) : []).map((room_0) => ({
+		id: room_0.chatId,
+		label: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+			className: "flex max-w-72 flex-col gap-0.5 py-0.5",
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				className: "truncate text-xs leading-4 font-medium text-(--dsw-alias-label-primary)",
+				children: room_0.name
+			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				className: "truncate font-mono text-[11px] leading-3.5 text-(--dsw-alias-label-tertiary)",
+				children: middleEllipsis(room_0.chatId, {
+					head: 8,
+					tail: 6
+				})
+			})]
+		})
+	}));
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		className: "flex flex-col gap-3",
+		children: [
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "flex flex-wrap items-center justify-end gap-2",
+				children: [knownPickerItems.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
+					open: knownPickerOpen,
+					onClose: () => setKnownPickerOpen(false),
+					items: knownPickerItems,
+					onSelect: (chatId) => {
+						setKnownPickerOpen(false);
+						addRow({ chatId });
+					},
+					align: "end",
+					side: "bottom",
+					portal: true,
+					dense: true,
+					anchor: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+						size: "sm",
+						variant: "outline",
+						disabled,
+						"aria-haspopup": "menu",
+						"aria-expanded": knownPickerOpen,
+						onClick: () => setKnownPickerOpen((prev) => !prev),
+						children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+							className: "inline-flex items-center gap-1",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("channelChatGroupPickKnown") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
+								size: 13,
+								className: `transition-transform duration-120 ${knownPickerOpen ? "rotate-180" : ""}`
+							})]
+						})
+					})
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+					size: "sm",
+					variant: "outline",
+					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconPlusOutlineRegular, { size: 14 }),
+					disabled,
+					onClick: () => addRow(),
+					children: t("channelChatGroupAdd")
+				})]
+			}),
+			rows.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "flex flex-col gap-2",
+				children: [listenMode === "allowlist" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					role: "status",
+					className: "m-0 rounded-xl border border-(--dsw-alias-state-error-primary) px-3.5 py-2.5 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
+					children: t("channelChatGroupsEmptyAllowlistWarning")
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
+					compact: true,
+					title: t("channelChatGroupsEmpty"),
+					className: "rounded-xl border border-(--dsw-alias-border-l3) p-4 [&>p]:text-xs [&>p]:text-(--dsw-alias-label-tertiary)"
+				})]
+			}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+				className: "m-0 flex list-none flex-col gap-3 p-0",
+				children: rows.map((row_2, index) => {
+					const trimmedId = row_2.chatId.trim();
+					const roomName = rooms.find((room_1) => room_1.chatId === trimmedId)?.name;
+					const roomOptions = rooms.filter((room_2) => room_2.chatId === trimmedId || !idCounts.has(room_2.chatId));
+					const idInvalid = !trimmedId || /\s/.test(trimmedId) || (idCounts.get(trimmedId) ?? 0) > 1;
+					const intervalInvalid = !isOptionalWholeNumberInRange(row_2.passiveIntervalSeconds, MAX_CHAT_INTERVAL_SECONDS);
+					const countInvalid = !isOptionalWholeNumberInRange(row_2.passiveMessageCount, MAX_CHAT_MESSAGE_COUNT);
+					const selectedProjectId = row_2.defaultProjectId.trim();
+					const projectOptions = [
+						{
+							id: "",
+							label: t("channelChatGroupProjectUnbound")
+						},
+						...projects.map((project) => ({
+							id: project.id,
+							label: project.name
+						})),
+						...selectedProjectId && !projects.some((project_0) => project_0.id === selectedProjectId) ? [{
+							id: selectedProjectId,
+							label: kind === "ds-bot" ? t("channelDsBotMissingProject") : selectedProjectId
+						}] : []
+					];
+					const hasCustomObserver = Boolean(row_2.observerInstructions.trim() || row_2.observerFocusTopics.some((item_1) => item_1.trim().length > 0) || row_2.observerIgnoreTopics.some((item_0) => item_0.trim().length > 0) || row_2.observerTriggerKeywords.some((item) => item.trim().length > 0));
+					const hasCustomAdvanced = Boolean(row_2.quietHoursEnabled || row_2.directEnabled !== "inherit" || row_2.memberPermission !== "inherit" || row_2.scenarioPreset === "custom" || row_2.passiveIntervalSeconds.trim() !== "" || row_2.passiveMessageCount.trim() !== "");
+					const advancedOpen = openAdvanced[row_2.key] ?? false;
+					const rowPrefix = `${baseId}-${index}`;
+					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+						className: "flex flex-col gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) p-3.5",
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "flex flex-wrap items-end gap-3",
+								children: [kind === "ds-bot" ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									className: "flex min-w-44 flex-1 flex-col gap-1.5",
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+										className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+										children: t("channelDsBotRoom")
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(InlineChoiceMenu, {
+										label: t("channelDsBotRoom"),
+										value: trimmedId,
+										placeholder: t(trimmedId ? "channelDsBotMissingRoom" : !rooms.length ? "channelDsBotNoRooms" : !roomOptions.length ? "channelDsBotAllRooms" : "channelDsBotSelectRoom"),
+										options: roomOptions.map((room_3) => ({
+											id: room_3.chatId,
+											label: room_3.name
+										})),
+										disabled: disabled || !roomOptions.length,
+										onChange: (chatId_0) => {
+											const room_4 = roomOptions.find((item_2) => item_2.chatId === chatId_0);
+											if (room_4) updateRow(row_2.key, {
+												chatId: chatId_0,
+												name: room_4.name
+											});
+										}
+									})]
+								}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									className: "flex min-w-44 flex-1 flex-col gap-1.5",
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+										className: "flex items-center gap-1.5",
+										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+											htmlFor: `${rowPrefix}-chat-id`,
+											className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+											children: t("channelChatGroupIdLabel")
+										}), roomName && roomName !== trimmedId && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+											title: roomName,
+											className: "max-w-40 truncate rounded bg-(--dsw-alias-bg-layer-1) px-1.5 py-0.5 text-[11px] leading-3.5 text-(--dsw-alias-label-secondary)",
+											children: roomName
+										})]
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+										id: `${rowPrefix}-chat-id`,
+										value: row_2.chatId,
+										disabled,
+										"aria-invalid": idInvalid,
+										placeholder: t(platform === "feishu" ? "channelChatGroupIdPlaceholderFeishu" : "channelChatGroupIdPlaceholderQq"),
+										autoComplete: "off",
+										spellCheck: false,
+										className: "font-mono !text-xs",
+										onChange: (event) => updateRow(row_2.key, { chatId: event.target.value })
+									})]
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									className: "flex min-w-36 flex-1 flex-col gap-1.5",
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+										htmlFor: `${rowPrefix}-name`,
+										className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+										children: t("channelChatGroupNameLabel")
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+										id: `${rowPrefix}-name`,
+										value: row_2.name,
+										disabled,
+										placeholder: roomName && roomName !== trimmedId ? t("channelChatGroupNameResolvedPlaceholder", { name: roomName }) : t("channelChatGroupNamePlaceholder"),
+										autoComplete: "off",
+										maxLength: 120,
+										className: "!text-xs",
+										onChange: (event_0) => updateRow(row_2.key, { name: event_0.target.value })
+									})]
+								})] }), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									className: "flex h-8 items-center gap-2.5",
+									children: [
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+											className: "text-xs text-(--dsw-alias-label-secondary)",
+											children: t("channelChatGroupEnabled")
+										}),
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
+											checked: row_2.enabled,
+											disabled,
+											label: `${t("channelChatGroupEnabled")} ${(kind === "ds-bot" ? roomName : trimmedId) || index + 1}`,
+											onChange: (enabled) => updateRow(row_2.key, { enabled })
+										}),
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+											size: "sm",
+											variant: "ghost",
+											className: "text-(--dsw-alias-state-error-primary)!",
+											disabled,
+											onClick: () => removeRow(row_2.key),
+											children: t("channelChatGroupRemove")
+										})
+									]
+								})]
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "grid gap-2.5 border-t border-(--dsw-alias-border-l3) pt-3 @min-[540px]:grid-cols-3",
+								children: [
+									/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+										className: "flex flex-col gap-1",
+										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+											className: "text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+											children: t("channelChatGroupPresetLabel")
+										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(InlineChoiceMenu, {
+											label: t("channelChatGroupPresetLabel"),
+											value: row_2.scenarioPreset,
+											options: presetOptions,
+											disabled,
+											onChange: (scenarioPreset) => {
+												if (scenarioPreset === "custom") setOpenAdvanced((prev_0) => ({
+													...prev_0,
+													[row_2.key]: true
+												}));
+												updateRow(row_2.key, { scenarioPreset });
+											}
+										})]
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+										className: "flex flex-col gap-1",
+										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+											className: "text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+											children: t("channelChatTicketPolicy")
+										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(InlineChoiceMenu, {
+											label: t("channelChatTicketPolicy"),
+											value: row_2.passiveTicketPolicy,
+											options: policyOptions,
+											disabled,
+											onChange: (passiveTicketPolicy) => updateRow(row_2.key, { passiveTicketPolicy })
+										})]
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+										className: "flex flex-col gap-1",
+										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+											className: "text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+											children: t("channelChatGroupDefaultProject")
+										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(InlineChoiceMenu, {
+											label: t("channelChatGroupDefaultProject"),
+											value: selectedProjectId,
+											options: projectOptions,
+											disabled,
+											onChange: (defaultProjectId) => updateRow(row_2.key, { defaultProjectId })
+										})]
+									})
+								]
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "flex flex-col gap-1.5",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									className: "flex flex-wrap items-center justify-between gap-2",
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+										htmlFor: `${rowPrefix}-persona`,
+										className: "text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+										children: t("channelChatGroupPersona")
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+										className: "w-36",
+										children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(InlineChoiceMenu, {
+											label: t("channelPersonaModeLabel"),
+											value: row_2.chatPersonaMode,
+											options: personaModeOptions,
+											disabled,
+											onChange: (chatPersonaMode) => updateRow(row_2.key, { chatPersonaMode })
+										})
+									})]
+								}), row_2.chatPersonaMode === "inherit" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+									className: "m-0 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
+									children: t("channelPersonaInheritHint")
+								}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+									id: `${rowPrefix}-persona`,
+									value: row_2.chatPersona,
+									disabled,
+									maxLength: MAX_CHAT_PERSONA_LENGTH,
+									placeholder: t("channelChatGroupPersonaPlaceholder"),
+									className: "!text-xs",
+									onChange: (event_1) => updateRow(row_2.key, { chatPersona: event_1.target.value })
+								})]
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-2",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+									type: "button",
+									"aria-expanded": advancedOpen,
+									onClick: () => setOpenAdvanced((prev_1) => ({
+										...prev_1,
+										[row_2.key]: !advancedOpen
+									})),
+									className: "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border-0 bg-transparent px-1 py-1 text-left outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover)",
+									children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+										className: "inline-flex min-w-0 items-center gap-1.5 text-xs font-medium text-(--dsw-alias-label-secondary)",
+										children: [
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
+												size: 14,
+												className: `flex-none text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${advancedOpen ? "" : "-rotate-90"}`
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+												className: "truncate",
+												children: t("channelChatGroupAdvancedTitle")
+											}),
+											hasCustomAdvanced && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+												tone: "info",
+												children: t("channelChatGroupObserverCustomized")
+											})
+										]
+									})
+								}), advancedOpen && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									className: "flex flex-col gap-3 px-1 pb-1",
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+										className: "grid gap-2.5 @min-[540px]:grid-cols-2 @min-[760px]:grid-cols-4",
+										children: [
+											/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+												className: "flex flex-col gap-1",
+												children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+													className: "text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+													children: t("channelChatDirectEnabled")
+												}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(InlineChoiceMenu, {
+													label: t("channelChatDirectEnabled"),
+													value: row_2.directEnabled,
+													options: triOptions,
+													disabled,
+													onChange: (directEnabled) => updateRow(row_2.key, { directEnabled })
+												})]
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+												className: "flex flex-col gap-1",
+												children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+													className: "text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+													children: t("channelChatGroupMemberPermission")
+												}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(InlineChoiceMenu, {
+													label: t("channelChatGroupMemberPermission"),
+													value: row_2.memberPermission,
+													options: memberPermissionOptions,
+													disabled,
+													onChange: (memberPermission) => updateRow(row_2.key, { memberPermission })
+												})]
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+												className: "flex flex-col gap-1",
+												children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+													className: "text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+													children: t("channelChatPassiveEnabled")
+												}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(InlineChoiceMenu, {
+													label: t("channelChatPassiveEnabled"),
+													value: row_2.passiveGroupEnabled,
+													options: triOptions,
+													disabled,
+													onChange: (passiveGroupEnabled) => updateRow(row_2.key, {
+														passiveGroupEnabled,
+														scenarioPreset: "custom"
+													})
+												})]
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+												className: "flex flex-col gap-1",
+												children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+													htmlFor: `${rowPrefix}-interval`,
+													className: "text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+													children: `${t("channelChatPassiveInterval")} (${t("settingSecondsUnit")})`
+												}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+													id: `${rowPrefix}-interval`,
+													type: "number",
+													min: 0,
+													max: 86400,
+													step: 1,
+													value: row_2.passiveIntervalSeconds,
+													disabled,
+													"aria-invalid": intervalInvalid,
+													placeholder: t("channelChatGroupInherit"),
+													className: "tabular-nums !text-xs",
+													onChange: (event_2) => updateRow(row_2.key, {
+														passiveIntervalSeconds: event_2.target.value,
+														scenarioPreset: "custom"
+													})
+												})]
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+												className: "flex flex-col gap-1",
+												children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+													htmlFor: `${rowPrefix}-count`,
+													className: "text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+													children: `${t("channelChatPassiveCount")} (${t("channelChatMessagesUnit")})`
+												}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+													id: `${rowPrefix}-count`,
+													type: "number",
+													min: 0,
+													max: 1e3,
+													step: 1,
+													value: row_2.passiveMessageCount,
+													disabled,
+													"aria-invalid": countInvalid,
+													placeholder: t("channelChatGroupInherit"),
+													className: "tabular-nums !text-xs",
+													onChange: (event_3) => updateRow(row_2.key, {
+														passiveMessageCount: event_3.target.value,
+														scenarioPreset: "custom"
+													})
+												})]
+											})
+										]
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+										className: "flex flex-wrap items-center gap-3 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-3 py-2",
+										children: [
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+												className: "text-[11px] font-medium text-(--dsw-alias-label-primary)",
+												children: t("channelChatQuietHours")
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
+												checked: row_2.quietHoursEnabled,
+												disabled,
+												label: t("channelChatQuietHours"),
+												onChange: (quietHoursEnabled) => updateRow(row_2.key, { quietHoursEnabled })
+											}),
+											row_2.quietHoursEnabled && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+												className: "flex items-center gap-1.5",
+												children: [
+													/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+														value: row_2.quietHoursStart,
+														disabled,
+														placeholder: "22:00",
+														className: "w-20 font-mono !text-xs",
+														onChange: (event_4) => updateRow(row_2.key, { quietHoursStart: event_4.target.value })
+													}),
+													/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+														className: "text-xs text-(--dsw-alias-label-tertiary)",
+														children: "–"
+													}),
+													/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+														value: row_2.quietHoursEnd,
+														disabled,
+														placeholder: "09:00",
+														className: "w-20 font-mono !text-xs",
+														onChange: (event_5) => updateRow(row_2.key, { quietHoursEnd: event_5.target.value })
+													})
+												]
+											})
+										]
+									})]
+								})]
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "flex flex-wrap items-center justify-between gap-2 border-t border-(--dsw-alias-border-l3) pt-2.5",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									className: "flex min-w-0 flex-wrap items-center gap-1.5",
+									children: [
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+											className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+											children: t("channelChatGroupObserverManage")
+										}),
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+											tone: "info",
+											children: t("settingAgentMaintainedBadge")
+										}),
+										hasCustomObserver ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+											className: "text-[11px] text-(--dsw-alias-label-secondary)",
+											children: t("channelChatGroupObserverSummary", {
+												keywords: row_2.observerTriggerKeywords.length,
+												focus: row_2.observerFocusTopics.length,
+												ignore: row_2.observerIgnoreTopics.length
+											})
+										}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+											className: "text-[11px] text-(--dsw-alias-label-tertiary)",
+											children: t("channelChatGroupObserverInheritHint")
+										})
+									]
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+									type: "button",
+									size: "sm",
+									variant: "outline",
+									disabled,
+									onClick: () => setActiveCriteriaKey(row_2.key),
+									children: t("channelObserverRulesManage")
+								})]
+							})
+						]
+					}, row_2.key);
+				})
+			}),
+			(() => {
+				const activeRow = activeCriteriaKey ? rows.find((item_3) => item_3.key === activeCriteriaKey) : void 0;
+				if (!activeRow) return null;
+				const activeInvalid = activeRow.observerInstructions.trim().length > MAX_OBSERVER_INSTRUCTIONS_LENGTH;
+				return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Modal, {
+					open: true,
+					onClose: () => setActiveCriteriaKey(null),
+					title: `${activeRow.name || activeRow.chatId || t("channelChatGroupNamePlaceholder")} · ${t("channelChatGroupObserverManage")}`,
+					description: t("channelChatGroupObserverHelp"),
+					closeLabel: t("modalDone"),
+					footer: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+						type: "button",
+						size: "sm",
+						variant: "primary",
+						onClick: () => setActiveCriteriaKey(null),
+						children: t("modalDone")
+					}),
+					children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "flex max-h-[65vh] min-w-0 flex-col gap-3.5 overflow-y-auto pr-1",
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "flex flex-col gap-1.5",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									id: `${baseId}-modal-kw-label`,
+									className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+									children: t("channelChatTriggerKeywords")
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ObserverTopicList, {
+									id: `${baseId}-modal-trigger-keywords`,
+									value: activeRow.observerTriggerKeywords,
+									disabled,
+									describedBy: `${baseId}-modal-kw-label`,
+									onChange: (observerTriggerKeywords) => updateRowCriteria(activeRow.key, { observerTriggerKeywords })
+								})]
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "grid gap-3 sm:grid-cols-2",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									className: "flex flex-col gap-1.5",
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+										id: `${baseId}-modal-focus-label`,
+										className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+										children: t("channelChatObserverFocusTopics")
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ObserverTopicList, {
+										id: `${baseId}-modal-focus-topics`,
+										value: activeRow.observerFocusTopics,
+										disabled,
+										describedBy: `${baseId}-modal-focus-label`,
+										onChange: (observerFocusTopics) => updateRowCriteria(activeRow.key, { observerFocusTopics })
+									})]
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									className: "flex flex-col gap-1.5",
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+										id: `${baseId}-modal-ignore-label`,
+										className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+										children: t("channelChatObserverIgnoreTopics")
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ObserverTopicList, {
+										id: `${baseId}-modal-ignore-topics`,
+										value: activeRow.observerIgnoreTopics,
+										disabled,
+										describedBy: `${baseId}-modal-ignore-label`,
+										onChange: (observerIgnoreTopics) => updateRowCriteria(activeRow.key, { observerIgnoreTopics })
+									})]
+								})]
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "flex flex-col gap-1.5",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+									htmlFor: `${baseId}-modal-instructions`,
+									className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+									children: t("channelChatObserverInstructions")
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("textarea", {
+									id: `${baseId}-modal-instructions`,
+									rows: 3,
+									maxLength: MAX_OBSERVER_INSTRUCTIONS_LENGTH,
+									value: activeRow.observerInstructions,
+									disabled,
+									"aria-invalid": activeInvalid,
+									placeholder: t("channelChatGroupObserverInstructionsPlaceholder"),
+									onChange: (event_6) => updateRowCriteria(activeRow.key, { observerInstructions: event_6.target.value }),
+									className: "min-h-[64px] w-full resize-y rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 py-1.5 font-[inherit] text-xs leading-5 text-(--dsw-alias-label-primary) outline-none transition-colors placeholder:text-(--dsw-alias-label-dimmed) focus:border-(--dsw-alias-state-business-primary) aria-[invalid=true]:border-(--dsw-alias-state-error-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)"
+								})]
+							})
+						]
+					})
+				});
+			})()
+		]
+	});
+}
+// src/client/pages/channel/detail/components/chat-qr-bind.tsx
+function ChatQrBind({ kind, disabled, primary = false, onBound }) {
+	const { t } = useTranslation();
+	const client = useQueryClient();
+	const [session, setSession] = (0, react.useState)(null);
+	const [startError, setStartError] = (0, react.useState)(null);
+	const startAuth = useMutation({
+		mutationFn: () => postApiSupermeshChannelIdAuthentication({ id: kind }, {}),
+		onSuccess: (data) => {
+			setStartError(null);
+			if (data.status === "succeeded") {
+				setSession(null);
+				onBound?.(data.account?.login);
+				return;
+			}
+			setSession(data);
+		},
+		onError: (error) => {
+			setStartError(error instanceof Error ? error.message : "qr_start_failed");
+		},
+		onSettled: () => client.invalidateQueries({ queryKey: keys.channel })
+	});
+	const authId = session?.id ?? "";
+	const poll = useQuery({
+		queryKey: keys.channelAuthentication(kind, authId),
+		queryFn: async ({ signal }) => {
+			const next = await getApiSupermeshChannelIdAuthenticationAuthenticationId({
+				id: kind,
+				authenticationId: authId
+			}, { signal });
+			if (next.status === "succeeded") {
+				setSession(null);
+				await client.invalidateQueries({ queryKey: keys.channel });
+				onBound?.(next.account?.login);
+			}
+			return next;
+		},
+		enabled: Boolean(authId),
+		staleTime: 0,
+		refetchInterval: (query) => (query.state.data?.status ?? session?.status) === "pending" ? 1500 : false
+	});
+	const current = session ? poll.data ?? session : null;
+	const safeQrDataUrl = current?.qrCodeDataUrl?.startsWith("data:image/") ? current.qrCodeDataUrl : null;
+	const isPending = startAuth.isPending || current?.status === "pending";
+	const handleRefresh = () => {
+		setStartError(null);
+		startAuth.mutate(void 0, { onSuccess: (next_0) => {
+			if (next_0.status !== "succeeded" && next_0.id === authId) poll.refetch();
+		} });
+	};
+	const handleCancel = () => {
+		setSession(null);
+		setStartError(null);
+	};
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		className: "flex flex-col gap-3",
+		children: [
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "flex flex-wrap items-center justify-between gap-3",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "min-w-0 flex-1 basis-52",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+						className: "m-0 text-xs font-medium text-(--dsw-alias-label-primary)",
+						children: t("channelQqQrSectionTitle")
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+						children: t("channelQqQrSectionHelp")
+					})]
+				}), !current && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+					size: "sm",
+					variant: primary ? "primary" : "outline",
+					disabled: disabled || startAuth.isPending,
+					onClick: () => startAuth.mutate(),
+					children: t(startAuth.isPending ? "channelQqQrGenerating" : "channelQqQrBind")
+				})]
+			}),
+			startError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				role: "alert",
+				className: "m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
+				children: t("channelQqQrFailed", { error: startError })
+			}),
+			current && current.status !== "succeeded" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "flex flex-wrap items-center gap-4 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) p-4",
+				children: [safeQrDataUrl && current.status === "pending" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
+					src: safeQrDataUrl,
+					alt: t("channelQqQrAlt"),
+					className: "size-40 shrink-0 rounded-xl border border-(--dsw-alias-border-l3) bg-white p-2"
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex min-w-48 flex-1 flex-col gap-2.5",
+					children: [
+						current.status === "pending" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", {
+							role: "status",
+							className: "m-0 inline-flex items-center gap-2 text-xs leading-5 text-(--dsw-alias-label-primary)",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.StateDot, {
+								state: "ongoing",
+								size: 12
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t(safeQrDataUrl ? "channelQqQrScanHint" : "channelQqQrGenerating") })]
+						}),
+						current.status === "failed" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							role: "alert",
+							className: "m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
+							children: current.error === "qr_expired" ? t("channelQqQrExpired") : t("channelQqQrFailed", { error: current.error || current.output })
+						}),
+						poll.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							role: "alert",
+							className: "m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
+							children: t("channelQqQrFailed", { error: poll.error instanceof Error ? poll.error.message : "poll_failed" })
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex flex-wrap items-center gap-2",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+								size: "sm",
+								variant: "outline",
+								disabled: disabled || startAuth.isPending,
+								onClick: handleRefresh,
+								children: t("channelQqQrRefresh")
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+								size: "sm",
+								variant: "ghost",
+								disabled: startAuth.isPending,
+								onClick: handleCancel,
+								children: t(isPending ? "channelQqQrCancel" : "channelCancel")
+							})]
+						})
+					]
+				})]
+			})
+		]
+	});
 }
 // src/client/pages/channel/detail/components/chat-user-list.tsx
 const MAX_USER_ITEMS = 200;
@@ -10842,7 +12035,7 @@ function AdmissionNotice(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.setting,
-			queryFn: _temp$38
+			queryFn: _temp$39
 		};
 		$[0] = t1;
 	} else t1 = $[0];
@@ -10851,7 +12044,7 @@ function AdmissionNotice(t0) {
 	if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
 		t2 = {
 			queryKey: keys.administrator,
-			queryFn: _temp2$25
+			queryFn: _temp2$26
 		};
 		$[1] = t2;
 	} else t2 = $[1];
@@ -10915,57 +12108,11 @@ function AdmissionNotice(t0) {
 	} else t6 = $[16];
 	return t6;
 }
-function _temp2$25() {
+function _temp2$26() {
 	return getApiSupermeshAdministrator();
 }
-function _temp$38() {
+function _temp$39() {
 	return getApiSupermeshSetting();
-}
-// src/client/config/channels.ts
-const CHANNELS = {
-	"github": {
-		icon: GitHubIcon,
-		label: "triggerGithub",
-		description: "channelGithubDescription"
-	},
-	"gitlab": {
-		icon: GitLabIcon,
-		label: "triggerGitlab",
-		description: "channelGitlabDescription"
-	},
-	"feishu": {
-		icon: FeishuIcon,
-		label: "triggerFeishu",
-		description: "channelFeishuDescription"
-	},
-	"qq": {
-		icon: QQIcon,
-		label: "triggerQq",
-		description: "channelQqDescription"
-	},
-	"ds-bot": {
-		icon: DsBotIcon,
-		label: "triggerDsBot",
-		description: "channelDsBotDescription"
-	},
-	"wechat": {
-		icon: WeChatIcon,
-		label: "triggerWechat",
-		description: "channelWechatDescription"
-	}
-};
-function isChannelKind(id) {
-	return Object.hasOwn(CHANNELS, id);
-}
-const channelKinds = Object.keys(CHANNELS).filter(isChannelKind);
-function channelFilterItems(t) {
-	return [{
-		id: "all",
-		label: t("triggerAllChannels")
-	}, ...channelKinds.map((id) => ({
-		id,
-		label: t(CHANNELS[id].label)
-	}))];
 }
 // src/client/pages/channel/detail/components/header.tsx
 const statuses = {
@@ -11419,7 +12566,7 @@ function DsBotDetail(t0) {
 	if ($[0] !== t1) {
 		t2 = {
 			queryKey: keys.project,
-			queryFn: _temp$37,
+			queryFn: _temp$38,
 			enabled: t1
 		};
 		$[0] = t1;
@@ -11437,7 +12584,7 @@ function DsBotDetail(t0) {
 	if ($[4] !== t3 || $[5] !== t4) {
 		t5 = {
 			queryKey: t3,
-			queryFn: _temp2$24,
+			queryFn: _temp2$25,
 			enabled: t4,
 			refetchInterval: 8e3
 		};
@@ -11457,7 +12604,7 @@ function DsBotDetail(t0) {
 	let t7;
 	if ($[10] !== refresh) {
 		t7 = {
-			mutationFn: _temp3$16,
+			mutationFn: _temp3$17,
 			onSettled: refresh
 		};
 		$[10] = refresh;
@@ -11467,7 +12614,7 @@ function DsBotDetail(t0) {
 	let t8;
 	if ($[12] !== refresh) {
 		t8 = {
-			mutationFn: _temp4$12,
+			mutationFn: _temp4$13,
 			onSettled: refresh
 		};
 		$[12] = refresh;
@@ -11491,7 +12638,7 @@ function DsBotDetail(t0) {
 		const draft = saved ?? baseline;
 		const dirty = saved !== null && signature(saved) !== signature(baseline);
 		const busy = save.isPending || remove.isPending;
-		botAccount = channel?.accounts.find(_temp5$9)?.name;
+		botAccount = channel?.accounts.find(_temp5$11)?.name;
 		const status = channelStatus(channel);
 		let t19;
 		if ($[41] !== members.data?.members) {
@@ -11502,12 +12649,12 @@ function DsBotDetail(t0) {
 		const knownMembers = t19;
 		let t20;
 		if ($[43] !== knownMembers) {
-			t20 = knownMembers.filter(_temp6$7);
+			t20 = knownMembers.filter(_temp6$9);
 			$[43] = knownMembers;
 			$[44] = t20;
 		} else t20 = $[44];
 		const botMembers = t20;
-		const projectOptions = (projects.data ?? []).filter(_temp7$6).map(_temp8$3);
+		const projectOptions = (projects.data ?? []).filter(_temp7$6).map(_temp8$4);
 		const personaValid = draft.chatPersona.trim().length <= MAX_CHAT_PERSONA_LENGTH;
 		const roomsValid = new Set(draft.rooms.map(_temp9$3)).size === draft.rooms.length;
 		const canSave = dirty && personaValid && roomsValid && !busy;
@@ -11546,7 +12693,7 @@ function DsBotDetail(t0) {
 				groups: draft.rooms.map(_temp0$2),
 				access: {
 					allowUsers: draft.allowUsers.map(_temp1$2).filter(Boolean),
-					denyUsers: draft.denyUsers.map(_temp10).filter(Boolean)
+					denyUsers: draft.denyUsers.map(_temp10$2).filter(Boolean)
 				}
 			} }, {
 				onSuccess: () => {
@@ -11931,7 +13078,7 @@ function DsBotDetail(t0) {
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
 					type: "button",
 					"aria-expanded": advancedOpen,
-					onClick: () => setAdvancedOpen(_temp11),
+					onClick: () => setAdvancedOpen(_temp11$2),
 					className: "flex cursor-pointer items-center justify-between gap-2 border-0 bg-transparent p-0 text-left text-sm font-medium text-(--dsw-alias-label-primary) outline-none",
 					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("channelDsBotAdvanced") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 						className: "text-xs font-normal text-(--dsw-alias-label-tertiary)",
@@ -12195,10 +13342,10 @@ function DsBotDetail(t0) {
 	} else t29 = $[132];
 	return t29;
 }
-function _temp11(open) {
+function _temp11$2(open) {
 	return !open;
 }
-function _temp10(item_0) {
+function _temp10$2(item_0) {
 	return item_0.trim();
 }
 function _temp1$2(item) {
@@ -12215,7 +13362,7 @@ function _temp0$2(room_1) {
 function _temp9$3(room) {
 	return room.chatId;
 }
-function _temp8$3(project_0) {
+function _temp8$4(project_0) {
 	return {
 		id: project_0.id,
 		label: project_0.name
@@ -12224,23 +13371,23 @@ function _temp8$3(project_0) {
 function _temp7$6(project) {
 	return project.available !== false;
 }
-function _temp6$7(member) {
+function _temp6$9(member) {
 	return member.senderId.includes(":bot:");
 }
-function _temp5$9(account) {
+function _temp5$11(account) {
 	return account.role === "bot";
 }
-function _temp4$12(botId) {
+function _temp4$13(botId) {
 	return deleteApiSupermeshChannelDsBotRoleBotId({ botId });
 }
-function _temp3$16(body) {
+function _temp3$17(body) {
 	return putApiSupermeshChannelIdConfiguration({ id: "ds-bot" }, body);
 }
-function _temp2$24(t0) {
+function _temp2$25(t0) {
 	const { signal } = t0;
 	return getApiSupermeshChatMember({ channel: "ds-bot" }, { signal });
 }
-function _temp$37() {
+function _temp$38() {
 	return getApiSupermeshProject();
 }
 // src/client/pages/channel/detail/components/environment.tsx
@@ -12370,17 +13517,26 @@ function createDefaultObserverDraft() {
 		forceWaitSeconds: 60,
 		cooldownSeconds: 300,
 		hourlyBudget: 120,
+		keywordCoalesceSeconds: 3,
+		keywordBypassCooldown: true,
 		criteria: {
 			instructions: "",
 			focusTopics: [],
-			ignoreTopics: []
+			ignoreTopics: [],
+			triggerKeywords: []
 		}
 	};
 }
 const DEFAULT_CHAT_FORM = {
+	scenarioPreset: "quiet",
 	directEnabled: true,
-	publicGroupChatEnabled: true,
+	memberPermission: "propose",
+	chatPersonaMode: "inherit",
 	chatPersona: "",
+	inboundDebounceSeconds: 1.8,
+	quietHoursEnabled: false,
+	quietHoursStart: "22:00",
+	quietHoursEnd: "09:00",
 	passiveGroupEnabled: false,
 	passiveIntervalSeconds: 300,
 	passiveMessageCount: 20,
@@ -12392,6 +13548,9 @@ const DEFAULT_CHAT_FORM = {
 function isWholeNumberInRange(value, max) {
 	return Number.isInteger(value) && value >= 0 && value <= max;
 }
+function isNumberInRange(value, max) {
+	return Number.isFinite(value) && value >= 0 && value <= max;
+}
 function toFormDraft(config) {
 	if (!config) return {
 		...DEFAULT_CHAT_FORM,
@@ -12402,10 +13561,18 @@ function toFormDraft(config) {
 		groups: []
 	};
 	const observer = config.observer;
+	const inferredPreset = config.scenarioPreset ?? (!config.passiveGroupEnabled ? "quiet" : observer?.cooldownSeconds <= 150 && observer?.quietSeconds <= 10 ? "active" : "smart");
+	const memberPermission = config.memberPermission ?? (config.publicGroupChatEnabled === false ? "disabled" : "propose");
 	return {
+		scenarioPreset: inferredPreset,
 		directEnabled: config.directEnabled,
-		publicGroupChatEnabled: config.publicGroupChatEnabled ?? true,
+		memberPermission,
+		chatPersonaMode: config.chatPersonaMode ?? (config.chatPersona?.trim() ? "override" : "inherit"),
 		chatPersona: config.chatPersona ?? "",
+		inboundDebounceSeconds: config.inboundDebounceSeconds ?? 1.8,
+		quietHoursEnabled: Boolean(config.quietHours?.enabled),
+		quietHoursStart: config.quietHours?.start ?? "22:00",
+		quietHoursEnd: config.quietHours?.end ?? "09:00",
 		passiveGroupEnabled: config.passiveGroupEnabled,
 		passiveIntervalSeconds: config.passiveIntervalSeconds,
 		passiveMessageCount: config.passiveMessageCount,
@@ -12421,10 +13588,13 @@ function toFormDraft(config) {
 			forceWaitSeconds: observer.forceWaitSeconds,
 			cooldownSeconds: observer.cooldownSeconds,
 			hourlyBudget: observer.hourlyBudget,
+			keywordCoalesceSeconds: observer.keywordCoalesceSeconds ?? 3,
+			keywordBypassCooldown: observer.keywordBypassCooldown ?? true,
 			criteria: {
 				instructions: observer.criteria.instructions,
 				focusTopics: [...observer.criteria.focusTopics],
-				ignoreTopics: [...observer.criteria.ignoreTopics]
+				ignoreTopics: [...observer.criteria.ignoreTopics],
+				triggerKeywords: [...observer.criteria.triggerKeywords ?? []]
 			}
 		} : createDefaultObserverDraft(),
 		groups: toGroupDrafts(config.groups)
@@ -12432,9 +13602,15 @@ function toFormDraft(config) {
 }
 function serializeDraftSignature(form) {
 	return JSON.stringify({
+		scenarioPreset: form.scenarioPreset,
 		directEnabled: form.directEnabled,
-		publicGroupChatEnabled: form.publicGroupChatEnabled,
+		memberPermission: form.memberPermission,
+		chatPersonaMode: form.chatPersonaMode,
 		chatPersona: form.chatPersona.trim(),
+		inboundDebounceSeconds: form.inboundDebounceSeconds,
+		quietHoursEnabled: form.quietHoursEnabled,
+		quietHoursStart: form.quietHoursStart.trim(),
+		quietHoursEnd: form.quietHoursEnd.trim(),
 		passiveGroupEnabled: form.passiveGroupEnabled,
 		passiveIntervalSeconds: form.passiveIntervalSeconds,
 		passiveMessageCount: form.passiveMessageCount,
@@ -12453,26 +13629,36 @@ function serializeDraftSignature(form) {
 			forceWaitSeconds: form.observer.forceWaitSeconds,
 			cooldownSeconds: form.observer.cooldownSeconds,
 			hourlyBudget: form.observer.hourlyBudget,
+			keywordCoalesceSeconds: form.observer.keywordCoalesceSeconds ?? 3,
+			keywordBypassCooldown: form.observer.keywordBypassCooldown ?? true,
 			criteria: {
 				instructions: form.observer.criteria.instructions.trim(),
 				focusTopics: form.observer.criteria.focusTopics.map((item) => item.trim()).filter(Boolean),
-				ignoreTopics: form.observer.criteria.ignoreTopics.map((item) => item.trim()).filter(Boolean)
+				ignoreTopics: form.observer.criteria.ignoreTopics.map((item) => item.trim()).filter(Boolean),
+				triggerKeywords: (form.observer.criteria.triggerKeywords ?? []).map((item) => item.trim()).filter(Boolean)
 			}
 		},
 		groups: form.groups.map((group) => ({
 			chatId: group.chatId.trim(),
 			name: group.name.trim(),
 			enabled: group.enabled,
+			scenarioPreset: group.scenarioPreset,
 			directEnabled: group.directEnabled,
-			publicGroupChatEnabled: group.publicGroupChatEnabled,
+			memberPermission: group.memberPermission,
 			passiveGroupEnabled: group.passiveGroupEnabled,
 			passiveIntervalSeconds: group.passiveIntervalSeconds.trim(),
 			passiveMessageCount: group.passiveMessageCount.trim(),
 			passiveTicketPolicy: group.passiveTicketPolicy,
 			defaultProjectId: group.defaultProjectId.trim(),
+			chatPersonaMode: group.chatPersonaMode,
+			chatPersona: group.chatPersona.trim(),
+			quietHoursEnabled: group.quietHoursEnabled,
+			quietHoursStart: group.quietHoursStart.trim(),
+			quietHoursEnd: group.quietHoursEnd.trim(),
 			observerInstructions: group.observerInstructions.trim(),
 			observerFocusTopics: group.observerFocusTopics.map((item) => item.trim()).filter(Boolean),
-			observerIgnoreTopics: group.observerIgnoreTopics.map((item) => item.trim()).filter(Boolean)
+			observerIgnoreTopics: group.observerIgnoreTopics.map((item) => item.trim()).filter(Boolean),
+			observerTriggerKeywords: group.observerTriggerKeywords.map((item) => item.trim()).filter(Boolean)
 		}))
 	});
 }
@@ -12486,7 +13672,7 @@ function ChatDetail(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.channel,
-			queryFn: _temp$36,
+			queryFn: _temp$37,
 			refetchInterval: 8e3,
 			staleTime: 0,
 			gcTime: 0,
@@ -12534,86 +13720,106 @@ function ChatDetail(t0) {
 	} else t3 = $[12];
 	return t3;
 }
-function _temp$36(t0) {
+function _temp$37(t0) {
 	const { signal } = t0;
 	return getApiSupermeshChannel({ signal });
 }
 function ChatDetailForm(t0) {
-	const $ = (0, import_dist.c)(342);
+	const $ = (0, import_dist.c)(292);
 	const { kind, channel, loading, loadError } = t0;
 	const { t } = useTranslation();
+	const { go } = useActions();
 	const client = useQueryClient();
 	const id = (0, react.useId)();
-	const hasCredential = Boolean(channel?.hasCredential);
-	const isDsBot = kind === "ds-bot";
-	const groupError = isDsBot ? "channelDsBotGroupInvalid" : "channelChatGroupInvalid";
 	let t1;
-	if ($[0] !== hasCredential) {
-		t1 = {
-			queryKey: keys.project,
-			queryFn: _temp2$23,
-			enabled: hasCredential
-		};
-		$[0] = hasCredential;
+	if ($[0] !== kind) {
+		t1 = chatPlatformOf(kind);
+		$[0] = kind;
 		$[1] = t1;
 	} else t1 = $[1];
-	const projects = useQuery(t1);
+	const platform = t1;
 	let t2;
-	if ($[2] !== channel?.appId || $[3] !== isDsBot || $[4] !== kind) {
-		t2 = keys.chatMembers(kind, isDsBot ? channel?.appId : void 0);
-		$[2] = channel?.appId;
-		$[3] = isDsBot;
-		$[4] = kind;
-		$[5] = t2;
-	} else t2 = $[5];
+	if ($[2] !== kind) {
+		t2 = kind.includes(":");
+		$[2] = kind;
+		$[3] = t2;
+	} else t2 = $[3];
+	const isCustomInstance = t2;
+	const hasCredential = Boolean(channel?.hasCredential);
+	const isDsBot = platform === "ds-bot";
+	const isFeishu = platform === "feishu";
+	const groupError = isDsBot ? "channelDsBotGroupInvalid" : "channelChatGroupInvalid";
 	let t3;
-	if ($[6] !== kind) {
-		t3 = (t4) => {
-			const { signal } = t4;
+	if ($[4] !== hasCredential) {
+		t3 = {
+			queryKey: keys.project,
+			queryFn: _temp2$24,
+			enabled: hasCredential
+		};
+		$[4] = hasCredential;
+		$[5] = t3;
+	} else t3 = $[5];
+	const projects = useQuery(t3);
+	let t4;
+	if ($[6] !== channel?.appId || $[7] !== isDsBot || $[8] !== kind) {
+		t4 = keys.chatMembers(kind, isDsBot ? channel?.appId : void 0);
+		$[6] = channel?.appId;
+		$[7] = isDsBot;
+		$[8] = kind;
+		$[9] = t4;
+	} else t4 = $[9];
+	let t5;
+	if ($[10] !== kind) {
+		t5 = (t6) => {
+			const { signal } = t6;
 			return getApiSupermeshChatMember({ channel: kind }, { signal });
 		};
-		$[6] = kind;
-		$[7] = t3;
-	} else t3 = $[7];
-	let t4;
-	if ($[8] !== hasCredential || $[9] !== t2 || $[10] !== t3) {
-		t4 = {
-			queryKey: t2,
-			queryFn: t3,
+		$[10] = kind;
+		$[11] = t5;
+	} else t5 = $[11];
+	let t6;
+	if ($[12] !== hasCredential || $[13] !== t4 || $[14] !== t5) {
+		t6 = {
+			queryKey: t4,
+			queryFn: t5,
 			enabled: hasCredential,
 			refetchInterval: 8e3
 		};
-		$[8] = hasCredential;
-		$[9] = t2;
-		$[10] = t3;
-		$[11] = t4;
-	} else t4 = $[11];
-	const membersQuery = useQuery(t4);
-	let t5;
-	if ($[12] !== membersQuery.data?.members) {
-		t5 = membersQuery.data?.members ?? [];
-		$[12] = membersQuery.data?.members;
-		$[13] = t5;
-	} else t5 = $[13];
-	const knownMembers = t5;
-	let t6;
-	if ($[14] !== projects.data) {
-		t6 = (projects.data ?? []).filter(_temp3$15).map(_temp4$11);
-		$[14] = projects.data;
+		$[12] = hasCredential;
+		$[13] = t4;
+		$[14] = t5;
 		$[15] = t6;
 	} else t6 = $[15];
-	const projectOptions = t6;
-	const baseline = toFormDraft(channel?.chatConfig);
+	const membersQuery = useQuery(t6);
 	let t7;
-	if ($[16] !== channel?.capabilities || $[17] !== kind) {
-		t7 = channel?.capabilities?.includes("qr_bind") || kind === "qq";
-		$[16] = channel?.capabilities;
-		$[17] = kind;
-		$[18] = t7;
-	} else t7 = $[18];
-	const supportsQrBind = Boolean(t7);
-	const [bindMethod, setBindMethod] = (0, react.useState)(kind === "qq" ? "qr" : "manual");
+	if ($[16] !== membersQuery.data?.members) {
+		t7 = membersQuery.data?.members ?? [];
+		$[16] = membersQuery.data?.members;
+		$[17] = t7;
+	} else t7 = $[17];
+	const knownMembers = t7;
+	let t8;
+	if ($[18] !== projects.data) {
+		t8 = (projects.data ?? []).filter(_temp3$16).map(_temp4$12);
+		$[18] = projects.data;
+		$[19] = t8;
+	} else t8 = $[19];
+	const projectOptions = t8;
+	const baseline = toFormDraft(channel?.chatConfig);
+	let t9;
+	if ($[20] !== channel?.capabilities || $[21] !== platform) {
+		t9 = channel?.capabilities?.includes("qr_bind") || platform === "qq";
+		$[20] = channel?.capabilities;
+		$[21] = platform;
+		$[22] = t9;
+	} else t9 = $[22];
+	const supportsQrBind = Boolean(t9);
+	const [bindMethod, setBindMethod] = (0, react.useState)(platform === "qq" ? "qr" : "manual");
 	const [editingCredentials, setEditingCredentials] = (0, react.useState)(false);
+	const [advancedOpen, setAdvancedOpen] = (0, react.useState)(false);
+	const [rulesModalOpen, setRulesModalOpen] = (0, react.useState)(false);
+	const [personaModeMenuOpen, setPersonaModeMenuOpen] = (0, react.useState)(false);
+	const [memberPermissionMenuOpen, setMemberPermissionMenuOpen] = (0, react.useState)(false);
 	const [appIdDraft, setAppIdDraft] = (0, react.useState)(null);
 	const [appSecret, setAppSecret] = (0, react.useState)("");
 	const [formDraft, setFormDraft] = (0, react.useState)(null);
@@ -12622,113 +13828,169 @@ function ChatDetailForm(t0) {
 	const [notice, setNotice] = (0, react.useState)(null);
 	const [errorMessage, setErrorMessage] = (0, react.useState)(null);
 	const [bindingError, setBindingError] = (0, react.useState)(null);
-	let t8;
-	if ($[19] !== client || $[20] !== kind) {
-		t8 = () => Promise.all([client.invalidateQueries({ queryKey: keys.channel }), client.invalidateQueries({ queryKey: keys.chatMembers(kind) })]);
-		$[19] = client;
-		$[20] = kind;
-		$[21] = t8;
-	} else t8 = $[21];
-	const refreshChannel = t8;
-	let t9;
-	if ($[22] !== kind) {
-		t9 = (body) => putApiSupermeshChannelIdConfiguration({ id: kind }, body);
-		$[22] = kind;
-		$[23] = t9;
-	} else t9 = $[23];
 	let t10;
-	if ($[24] !== refreshChannel || $[25] !== t9) {
-		t10 = {
-			mutationFn: t9,
-			onSettled: refreshChannel
-		};
-		$[24] = refreshChannel;
-		$[25] = t9;
-		$[26] = t10;
-	} else t10 = $[26];
-	const saveMutation = useMutation(t10);
+	if ($[23] !== client || $[24] !== kind) {
+		t10 = () => Promise.all([client.invalidateQueries({ queryKey: keys.channel }), client.invalidateQueries({ queryKey: keys.chatMembers(kind) })]);
+		$[23] = client;
+		$[24] = kind;
+		$[25] = t10;
+	} else t10 = $[25];
+	const refreshChannel = t10;
 	let t11;
-	if ($[27] !== kind) {
-		t11 = async (botId) => {
-			if (botId) await deleteApiSupermeshChannelDsBotRoleBotId({ botId });
-			else await deleteApiSupermeshChannelIdCredential({ id: kind });
-		};
-		$[27] = kind;
-		$[28] = t11;
-	} else t11 = $[28];
+	if ($[26] !== kind) {
+		t11 = (body) => putApiSupermeshChannelIdConfiguration({ id: encodeURIComponent(kind) }, body);
+		$[26] = kind;
+		$[27] = t11;
+	} else t11 = $[27];
 	let t12;
-	if ($[29] !== refreshChannel || $[30] !== t11) {
+	if ($[28] !== refreshChannel || $[29] !== t11) {
 		t12 = {
 			mutationFn: t11,
 			onSettled: refreshChannel
 		};
-		$[29] = refreshChannel;
-		$[30] = t11;
-		$[31] = t12;
-	} else t12 = $[31];
-	const clearMutation = useMutation(t12);
+		$[28] = refreshChannel;
+		$[29] = t11;
+		$[30] = t12;
+	} else t12 = $[30];
+	const saveMutation = useMutation(t12);
+	let t13;
+	if ($[31] !== kind) {
+		t13 = async (botId) => {
+			if (botId) await deleteApiSupermeshChannelDsBotRoleBotId({ botId });
+			else await deleteApiSupermeshChannelIdCredential({ id: encodeURIComponent(kind) });
+		};
+		$[31] = kind;
+		$[32] = t13;
+	} else t13 = $[32];
+	let t14;
+	if ($[33] !== refreshChannel || $[34] !== t13) {
+		t14 = {
+			mutationFn: t13,
+			onSettled: refreshChannel
+		};
+		$[33] = refreshChannel;
+		$[34] = t13;
+		$[35] = t14;
+	} else t14 = $[35];
+	const clearMutation = useMutation(t14);
+	let t15;
+	if ($[36] !== kind) {
+		t15 = () => deleteApiSupermeshChannelId({ id: encodeURIComponent(kind) });
+		$[36] = kind;
+		$[37] = t15;
+	} else t15 = $[37];
+	let t16;
+	if ($[38] !== client || $[39] !== go) {
+		t16 = () => {
+			client.invalidateQueries({ queryKey: keys.channel });
+			client.invalidateQueries({ queryKey: keys.mainAgent });
+			go("channel");
+		};
+		$[38] = client;
+		$[39] = go;
+		$[40] = t16;
+	} else t16 = $[40];
+	let t17;
+	if ($[41] !== t15 || $[42] !== t16) {
+		t17 = {
+			mutationFn: t15,
+			onSuccess: t16
+		};
+		$[41] = t15;
+		$[42] = t16;
+		$[43] = t17;
+	} else t17 = $[43];
+	const deleteInstanceMutation = useMutation(t17);
 	const effectiveMethod = supportsQrBind ? bindMethod : "manual";
 	const effectiveAppId = appIdDraft ?? channel?.appId ?? "";
 	const effectiveForm = formDraft ?? baseline;
-	let t13;
-	if ($[32] !== appIdDraft || $[33] !== channel?.appId) {
-		t13 = appIdDraft !== null && appIdDraft.trim() !== (channel?.appId ?? "").trim();
-		$[32] = appIdDraft;
-		$[33] = channel?.appId;
-		$[34] = t13;
-	} else t13 = $[34];
-	const appIdChanged = t13;
-	let t14;
-	if ($[35] !== appSecret) {
-		t14 = appSecret.trim();
-		$[35] = appSecret;
-		$[36] = t14;
-	} else t14 = $[36];
-	const secretEntered = t14.length > 0;
+	let t18;
+	if ($[44] !== appIdDraft || $[45] !== channel?.appId) {
+		t18 = appIdDraft !== null && appIdDraft.trim() !== (channel?.appId ?? "").trim();
+		$[44] = appIdDraft;
+		$[45] = channel?.appId;
+		$[46] = t18;
+	} else t18 = $[46];
+	const appIdChanged = t18;
+	let t19;
+	if ($[47] !== appSecret) {
+		t19 = appSecret.trim();
+		$[47] = appSecret;
+		$[48] = t19;
+	} else t19 = $[48];
+	const secretEntered = t19.length > 0;
 	const credentialsDirty = appIdChanged || secretEntered;
-	let t15;
-	if ($[37] !== credentialsDirty || $[38] !== effectiveAppId || $[39] !== hasCredential || $[40] !== secretEntered) {
-		t15 = !credentialsDirty || Boolean(effectiveAppId.trim()) && (hasCredential || secretEntered);
-		$[37] = credentialsDirty;
-		$[38] = effectiveAppId;
-		$[39] = hasCredential;
-		$[40] = secretEntered;
-		$[41] = t15;
-	} else t15 = $[41];
-	const credentialsValid = t15;
+	let t20;
+	if ($[49] !== credentialsDirty || $[50] !== effectiveAppId || $[51] !== hasCredential || $[52] !== secretEntered) {
+		t20 = !credentialsDirty || Boolean(effectiveAppId.trim()) && (hasCredential || secretEntered);
+		$[49] = credentialsDirty;
+		$[50] = effectiveAppId;
+		$[51] = hasCredential;
+		$[52] = secretEntered;
+		$[53] = t20;
+	} else t20 = $[53];
+	const credentialsValid = t20;
 	const intervalValid = isWholeNumberInRange(effectiveForm.passiveIntervalSeconds, MAX_CHAT_INTERVAL_SECONDS);
 	const countValid = isWholeNumberInRange(effectiveForm.passiveMessageCount, MAX_CHAT_MESSAGE_COUNT);
+	const debounceValid = isNumberInRange(effectiveForm.inboundDebounceSeconds, 10);
+	const quietHoursValid = isQuietHoursValid(effectiveForm.quietHoursEnabled, effectiveForm.quietHoursStart, effectiveForm.quietHoursEnd);
 	const personaValid = effectiveForm.chatPersona.trim().length <= MAX_CHAT_PERSONA_LENGTH;
 	const quietValid = isWholeNumberInRange(effectiveForm.observer.quietSeconds, MAX_OBSERVER_QUIET_SECONDS);
 	const forceCountValid = isWholeNumberInRange(effectiveForm.observer.forceMessageCount, MAX_OBSERVER_FORCE_MESSAGE_COUNT);
 	const forceWaitValid = isWholeNumberInRange(effectiveForm.observer.forceWaitSeconds, MAX_OBSERVER_FORCE_WAIT_SECONDS);
 	const cooldownValid = isWholeNumberInRange(effectiveForm.observer.cooldownSeconds, MAX_OBSERVER_COOLDOWN_SECONDS);
 	const budgetValid = isWholeNumberInRange(effectiveForm.observer.hourlyBudget, MAX_OBSERVER_HOURLY_BUDGET);
+	const coalesceValid = isNumberInRange(effectiveForm.observer.keywordCoalesceSeconds ?? 3, 15);
 	const instructionsValid = effectiveForm.observer.criteria.instructions.trim().length <= MAX_OBSERVER_INSTRUCTIONS_LENGTH;
-	const observerTopicsValid = isTopicListValid(effectiveForm.observer.criteria.focusTopics) && isTopicListValid(effectiveForm.observer.criteria.ignoreTopics);
-	const observerValid = quietValid && forceCountValid && forceWaitValid && cooldownValid && budgetValid && instructionsValid && observerTopicsValid;
+	const observerTopicsValid = isTopicListValid(effectiveForm.observer.criteria.focusTopics) && isTopicListValid(effectiveForm.observer.criteria.ignoreTopics) && isTopicListValid(effectiveForm.observer.criteria.triggerKeywords ?? []);
+	const observerValid = quietValid && forceCountValid && forceWaitValid && cooldownValid && budgetValid && coalesceValid && instructionsValid && observerTopicsValid;
 	const groupsValid = areGroupDraftsValid(effectiveForm.groups);
 	const bindingsValid = areBindingDraftsValid(effectiveForm.bindings);
 	const effectiveBindings = fromBindingDrafts(effectiveForm.bindings);
 	const configDirty = formDraft !== null && serializeDraftSignature(formDraft) !== serializeDraftSignature(baseline);
 	const dirty = credentialsDirty || configDirty;
-	const formValid = credentialsValid && intervalValid && countValid && personaValid && observerValid && bindingsValid && groupsValid;
-	const busy = saveMutation.isPending || clearMutation.isPending;
+	const formValid = credentialsValid && intervalValid && countValid && debounceValid && quietHoursValid && personaValid && observerValid && bindingsValid && groupsValid;
+	const busy = saveMutation.isPending || clearMutation.isPending || deleteInstanceMutation.isPending;
+	const applyPreset = (preset) => {
+		const spec = CHAT_SCENARIO_PRESET_SPECS[preset];
+		setFormDraft((prev) => {
+			const current = prev ?? baseline;
+			return {
+				...current,
+				scenarioPreset: preset,
+				directEnabled: spec.directEnabled,
+				passiveGroupEnabled: spec.passiveGroupEnabled,
+				passiveIntervalSeconds: spec.passiveIntervalSeconds,
+				passiveMessageCount: spec.passiveMessageCount,
+				passiveTicketPolicy: spec.passiveTicketPolicy,
+				inboundDebounceSeconds: isDsBot ? 0 : preset === "active" ? 1.5 : 1.8,
+				observer: {
+					...current.observer,
+					...spec.observer,
+					criteria: current.observer.criteria
+				}
+			};
+		});
+		setNotice(null);
+		setErrorMessage(null);
+	};
+	const activePreset = effectiveForm.scenarioPreset;
 	const editForm = (patch) => {
-		setFormDraft((prev) => ({
-			...prev ?? baseline,
+		setFormDraft((prev_0) => ({
+			...prev_0 ?? baseline,
 			...patch
 		}));
 		setNotice(null);
 		setErrorMessage(null);
 	};
 	const editObserver = (patch_0) => {
-		setFormDraft((prev_0) => {
-			const current = prev_0 ?? baseline;
+		setFormDraft((prev_1) => {
+			const current_0 = prev_1 ?? baseline;
 			return {
-				...current,
+				...current_0,
+				scenarioPreset: "custom",
 				observer: {
-					...current.observer,
+					...current_0.observer,
 					...patch_0
 				}
 			};
@@ -12737,14 +13999,14 @@ function ChatDetailForm(t0) {
 		setErrorMessage(null);
 	};
 	const editObserverCriteria = (patch_1) => {
-		setFormDraft((prev_1) => {
-			const current_0 = prev_1 ?? baseline;
+		setFormDraft((prev_2) => {
+			const current_1 = prev_2 ?? baseline;
 			return {
-				...current_0,
+				...current_1,
 				observer: {
-					...current_0.observer,
+					...current_1.observer,
 					criteria: {
-						...current_0.observer.criteria,
+						...current_1.observer.criteria,
 						...patch_1
 					}
 				}
@@ -12753,25 +14015,21 @@ function ChatDetailForm(t0) {
 		setNotice(null);
 		setErrorMessage(null);
 	};
-	let t16;
-	if ($[42] !== setAppIdDraft || $[43] !== setAppSecret || $[44] !== setErrorMessage || $[45] !== setNotice) {
-		t16 = () => {
+	let t21;
+	if ($[54] === Symbol.for("react.memo_cache_sentinel")) {
+		t21 = () => {
 			setAppIdDraft(null);
 			setAppSecret("");
 			setFormDraft(null);
 			setNotice(null);
 			setErrorMessage(null);
 		};
-		$[42] = setAppIdDraft;
-		$[43] = setAppSecret;
-		$[44] = setErrorMessage;
-		$[45] = setNotice;
-		$[46] = t16;
-	} else t16 = $[46];
-	const discardDraft = t16;
-	let t17;
-	if ($[47] !== busy || $[48] !== hasCredential || $[49] !== isDsBot || $[50] !== saveMutation || $[51] !== setErrorMessage || $[52] !== setNotice || $[53] !== t) {
-		t17 = (nextEnabled) => {
+		$[54] = t21;
+	} else t21 = $[54];
+	const discardDraft = t21;
+	let t22;
+	if ($[55] !== busy || $[56] !== hasCredential || $[57] !== isDsBot || $[58] !== saveMutation || $[59] !== t) {
+		t22 = (nextEnabled) => {
 			if (!hasCredential || busy) return;
 			setNotice(null);
 			setErrorMessage(null);
@@ -12780,16 +14038,14 @@ function ChatDetailForm(t0) {
 				setBindingError(isDsBot ? t("channelDsBotSaveFailed") : error instanceof Error ? error.message : t("channelSaveFailed"));
 			} });
 		};
-		$[47] = busy;
-		$[48] = hasCredential;
-		$[49] = isDsBot;
-		$[50] = saveMutation;
-		$[51] = setErrorMessage;
-		$[52] = setNotice;
-		$[53] = t;
-		$[54] = t17;
-	} else t17 = $[54];
-	const handleToggleEnabled = t17;
+		$[55] = busy;
+		$[56] = hasCredential;
+		$[57] = isDsBot;
+		$[58] = saveMutation;
+		$[59] = t;
+		$[60] = t22;
+	} else t22 = $[60];
+	const handleToggleEnabled = t22;
 	const handleSave = (scope) => {
 		if (!channel || busy) return;
 		setNotice(null);
@@ -12825,16 +14081,29 @@ function ChatDetailForm(t0) {
 				setErrorMessage(t(groupError));
 				return;
 			}
-			const trimmedPersona = effectiveForm.chatPersona.trim();
+			const trimmedPersona = effectiveForm.chatPersonaMode === "inherit" ? "" : effectiveForm.chatPersona.trim();
 			body_0.chatConfig = {
+				scenarioPreset: effectiveForm.scenarioPreset,
 				directEnabled: effectiveForm.directEnabled,
-				publicGroupChatEnabled: effectiveForm.publicGroupChatEnabled,
+				publicGroupChatEnabled: effectiveForm.memberPermission !== "disabled",
+				memberPermission: effectiveForm.memberPermission,
+				chatPersonaMode: effectiveForm.chatPersonaMode,
 				chatPersona: trimmedPersona,
+				inboundDebounceSeconds: effectiveForm.inboundDebounceSeconds,
+				...effectiveForm.quietHoursEnabled ? { quietHours: {
+					enabled: true,
+					start: effectiveForm.quietHoursStart.trim(),
+					end: effectiveForm.quietHoursEnd.trim()
+				} } : { quietHours: {
+					enabled: false,
+					start: effectiveForm.quietHoursStart.trim() || "22:00",
+					end: effectiveForm.quietHoursEnd.trim() || "09:00"
+				} },
 				groupListenMode: effectiveForm.groupListenMode,
 				groups: fromGroupDrafts(effectiveForm.groups),
 				access: {
-					allowUsers: effectiveForm.allowUsers.map(_temp5$8).filter(Boolean),
-					denyUsers: effectiveForm.denyUsers.map(_temp6$6).filter(Boolean),
+					allowUsers: effectiveForm.allowUsers.map(_temp5$10).filter(Boolean),
+					denyUsers: effectiveForm.denyUsers.map(_temp6$8).filter(Boolean),
 					bindings: fromBindingDrafts(effectiveForm.bindings)
 				},
 				passiveGroupEnabled: effectiveForm.passiveGroupEnabled,
@@ -12848,10 +14117,13 @@ function ChatDetailForm(t0) {
 					forceWaitSeconds: effectiveForm.observer.forceWaitSeconds,
 					cooldownSeconds: effectiveForm.observer.cooldownSeconds,
 					hourlyBudget: effectiveForm.observer.hourlyBudget,
+					keywordCoalesceSeconds: effectiveForm.observer.keywordCoalesceSeconds ?? 3,
+					keywordBypassCooldown: effectiveForm.observer.keywordBypassCooldown ?? true,
 					criteria: {
 						instructions: effectiveForm.observer.criteria.instructions.trim(),
 						focusTopics: effectiveForm.observer.criteria.focusTopics.map(_temp7$5).filter(Boolean),
-						ignoreTopics: effectiveForm.observer.criteria.ignoreTopics.map(_temp8$2).filter(Boolean)
+						ignoreTopics: effectiveForm.observer.criteria.ignoreTopics.map(_temp8$3).filter(Boolean),
+						triggerKeywords: (effectiveForm.observer.criteria.triggerKeywords ?? []).map(_temp9$2).filter(Boolean)
 					}
 				}
 			};
@@ -12870,9 +14142,9 @@ function ChatDetailForm(t0) {
 			}
 		});
 	};
-	let t18;
-	if ($[55] !== busy || $[56] !== channel || $[57] !== clearMutation || $[58] !== discardDraft || $[59] !== hasCredential || $[60] !== isDsBot || $[61] !== setConfirmingDelete || $[62] !== setEditingCredentials || $[63] !== setErrorMessage || $[64] !== setNotice || $[65] !== t) {
-		t18 = () => {
+	let t23;
+	if ($[61] !== busy || $[62] !== channel || $[63] !== clearMutation || $[64] !== hasCredential || $[65] !== isDsBot || $[66] !== setConfirmingDelete || $[67] !== t) {
+		t23 = () => {
 			if (!hasCredential || busy || isDsBot && (!channel?.dsBotAvailable || !channel.providerId)) return;
 			setNotice(null);
 			setErrorMessage(null);
@@ -12892,224 +14164,220 @@ function ChatDetailForm(t0) {
 				}
 			});
 		};
-		$[55] = busy;
-		$[56] = channel;
-		$[57] = clearMutation;
-		$[58] = discardDraft;
-		$[59] = hasCredential;
-		$[60] = isDsBot;
-		$[61] = setConfirmingDelete;
-		$[62] = setEditingCredentials;
-		$[63] = setErrorMessage;
-		$[64] = setNotice;
-		$[65] = t;
-		$[66] = t18;
-	} else t18 = $[66];
-	const handleClearCredentials = t18;
-	const status = channelStatus(channel);
-	const botAccount = channel?.accounts.find(_temp9$2)?.name;
-	let t19;
-	if ($[67] !== t) {
-		t19 = t("channelChatMethodQr");
+		$[61] = busy;
+		$[62] = channel;
+		$[63] = clearMutation;
+		$[64] = hasCredential;
+		$[65] = isDsBot;
+		$[66] = setConfirmingDelete;
 		$[67] = t;
-		$[68] = t19;
-	} else t19 = $[68];
-	const t20 = `${id}-method-qr`;
-	const t21 = `${id}-method-panel`;
-	let t22;
-	if ($[69] !== t19 || $[70] !== t20 || $[71] !== t21) {
-		t22 = {
-			value: "qr",
-			label: t19,
-			id: t20,
-			panelId: t21
-		};
-		$[69] = t19;
-		$[70] = t20;
-		$[71] = t21;
-		$[72] = t22;
-	} else t22 = $[72];
-	let t23;
-	if ($[73] !== t) {
-		t23 = t("channelChatMethodManual");
-		$[73] = t;
-		$[74] = t23;
-	} else t23 = $[74];
-	const t24 = `${id}-method-manual`;
-	const t25 = `${id}-method-panel`;
-	let t26;
-	if ($[75] !== t23 || $[76] !== t24 || $[77] !== t25) {
-		t26 = {
-			value: "manual",
-			label: t23,
-			id: t24,
-			panelId: t25
-		};
-		$[75] = t23;
-		$[76] = t24;
-		$[77] = t25;
-		$[78] = t26;
-	} else t26 = $[78];
+		$[68] = t23;
+	} else t23 = $[68];
+	const handleClearCredentials = t23;
+	const status = channelStatus(channel);
+	const botAccount = channel?.accounts.find(_temp0$1)?.name;
+	let t24;
+	if ($[69] !== t) {
+		t24 = t("channelChatMethodQr");
+		$[69] = t;
+		$[70] = t24;
+	} else t24 = $[70];
+	const t25 = `${id}-method-qr`;
+	const t26 = `${id}-method-panel`;
 	let t27;
-	if ($[79] !== t22 || $[80] !== t26) {
-		t27 = [t22, t26];
-		$[79] = t22;
-		$[80] = t26;
-		$[81] = t27;
-	} else t27 = $[81];
-	const methodTabs = t27;
-	let t28;
-	if ($[82] !== t) {
-		t28 = t("channelChatPolicyRequireApproval");
-		$[82] = t;
-		$[83] = t28;
-	} else t28 = $[83];
-	let t29;
-	if ($[84] !== t28) {
-		t29 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: "text-[13px] leading-[18px] font-normal text-(--dsw-alias-label-primary)",
-			children: t28
-		});
-		$[84] = t28;
-		$[85] = t29;
-	} else t29 = $[85];
-	let t30;
-	if ($[86] !== t) {
-		t30 = t("channelChatPolicyRequireApprovalDesc");
-		$[86] = t;
-		$[87] = t30;
-	} else t30 = $[87];
-	let t31;
-	if ($[88] !== t30) {
-		t31 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: "text-[11px] leading-4 whitespace-normal text-(--dsw-alias-label-tertiary)",
-			children: t30
-		});
-		$[88] = t30;
-		$[89] = t31;
-	} else t31 = $[89];
-	let t32;
-	if ($[90] !== t29 || $[91] !== t31) {
-		t32 = {
-			id: "require_approval",
-			label: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-				className: "flex max-w-72 flex-col gap-0.5 py-0.5",
-				children: [t29, t31]
-			})
+	if ($[71] !== t24 || $[72] !== t25 || $[73] !== t26) {
+		t27 = {
+			value: "qr",
+			label: t24,
+			id: t25,
+			panelId: t26
 		};
-		$[90] = t29;
-		$[91] = t31;
-		$[92] = t32;
-	} else t32 = $[92];
+		$[71] = t24;
+		$[72] = t25;
+		$[73] = t26;
+		$[74] = t27;
+	} else t27 = $[74];
+	let t28;
+	if ($[75] !== t) {
+		t28 = t("channelChatMethodManual");
+		$[75] = t;
+		$[76] = t28;
+	} else t28 = $[76];
+	const t29 = `${id}-method-manual`;
+	const t30 = `${id}-method-panel`;
+	let t31;
+	if ($[77] !== t28 || $[78] !== t29 || $[79] !== t30) {
+		t31 = {
+			value: "manual",
+			label: t28,
+			id: t29,
+			panelId: t30
+		};
+		$[77] = t28;
+		$[78] = t29;
+		$[79] = t30;
+		$[80] = t31;
+	} else t31 = $[80];
+	let t32;
+	if ($[81] !== t27 || $[82] !== t31) {
+		t32 = [t27, t31];
+		$[81] = t27;
+		$[82] = t31;
+		$[83] = t32;
+	} else t32 = $[83];
+	const methodTabs = t32;
 	let t33;
-	if ($[93] !== t) {
-		t33 = t("channelChatPolicyAutoCreate");
-		$[93] = t;
-		$[94] = t33;
-	} else t33 = $[94];
+	if ($[84] !== t) {
+		t33 = t("channelChatPolicyRequireApproval");
+		$[84] = t;
+		$[85] = t33;
+	} else t33 = $[85];
 	let t34;
-	if ($[95] !== t33) {
+	if ($[86] !== t33) {
 		t34 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 			className: "text-[13px] leading-[18px] font-normal text-(--dsw-alias-label-primary)",
 			children: t33
 		});
-		$[95] = t33;
-		$[96] = t34;
-	} else t34 = $[96];
+		$[86] = t33;
+		$[87] = t34;
+	} else t34 = $[87];
 	let t35;
-	if ($[97] !== t) {
-		t35 = t("channelChatPolicyAutoCreateDesc");
-		$[97] = t;
-		$[98] = t35;
-	} else t35 = $[98];
+	if ($[88] !== t) {
+		t35 = t("channelChatPolicyRequireApprovalDesc");
+		$[88] = t;
+		$[89] = t35;
+	} else t35 = $[89];
 	let t36;
-	if ($[99] !== t35) {
+	if ($[90] !== t35) {
 		t36 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 			className: "text-[11px] leading-4 whitespace-normal text-(--dsw-alias-label-tertiary)",
 			children: t35
 		});
-		$[99] = t35;
-		$[100] = t36;
-	} else t36 = $[100];
+		$[90] = t35;
+		$[91] = t36;
+	} else t36 = $[91];
 	let t37;
-	if ($[101] !== t34 || $[102] !== t36) {
+	if ($[92] !== t34 || $[93] !== t36) {
 		t37 = {
-			id: "auto_create",
+			id: "require_approval",
 			label: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 				className: "flex max-w-72 flex-col gap-0.5 py-0.5",
 				children: [t34, t36]
 			})
 		};
-		$[101] = t34;
-		$[102] = t36;
-		$[103] = t37;
-	} else t37 = $[103];
+		$[92] = t34;
+		$[93] = t36;
+		$[94] = t37;
+	} else t37 = $[94];
 	let t38;
-	if ($[104] !== t32 || $[105] !== t37) {
-		t38 = [t32, t37];
-		$[104] = t32;
-		$[105] = t37;
-		$[106] = t38;
-	} else t38 = $[106];
-	const policyItems = t38;
+	if ($[95] !== t) {
+		t38 = t("channelChatPolicyAutoCreate");
+		$[95] = t;
+		$[96] = t38;
+	} else t38 = $[96];
 	let t39;
-	if ($[107] !== t) {
-		t39 = t("channelChatGroupListenAll");
-		$[107] = t;
-		$[108] = t39;
-	} else t39 = $[108];
-	const t40 = `${id}-listen-all`;
-	const t41 = `${id}-listen-panel`;
+	if ($[97] !== t38) {
+		t39 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "text-[13px] leading-[18px] font-normal text-(--dsw-alias-label-primary)",
+			children: t38
+		});
+		$[97] = t38;
+		$[98] = t39;
+	} else t39 = $[98];
+	let t40;
+	if ($[99] !== t) {
+		t40 = t("channelChatPolicyAutoCreateDesc");
+		$[99] = t;
+		$[100] = t40;
+	} else t40 = $[100];
+	let t41;
+	if ($[101] !== t40) {
+		t41 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "text-[11px] leading-4 whitespace-normal text-(--dsw-alias-label-tertiary)",
+			children: t40
+		});
+		$[101] = t40;
+		$[102] = t41;
+	} else t41 = $[102];
 	let t42;
-	if ($[109] !== t39 || $[110] !== t40 || $[111] !== t41) {
+	if ($[103] !== t39 || $[104] !== t41) {
 		t42 = {
-			value: "all",
-			label: t39,
-			id: t40,
-			panelId: t41
+			id: "auto_create",
+			label: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+				className: "flex max-w-72 flex-col gap-0.5 py-0.5",
+				children: [t39, t41]
+			})
 		};
-		$[109] = t39;
-		$[110] = t40;
-		$[111] = t41;
-		$[112] = t42;
-	} else t42 = $[112];
+		$[103] = t39;
+		$[104] = t41;
+		$[105] = t42;
+	} else t42 = $[105];
 	let t43;
-	if ($[113] !== t) {
-		t43 = t("channelChatGroupListenAllowlist");
-		$[113] = t;
-		$[114] = t43;
-	} else t43 = $[114];
-	const t44 = `${id}-listen-allowlist`;
-	const t45 = `${id}-listen-panel`;
-	let t46;
-	if ($[115] !== t43 || $[116] !== t44 || $[117] !== t45) {
-		t46 = {
-			value: "allowlist",
-			label: t43,
-			id: t44,
-			panelId: t45
-		};
-		$[115] = t43;
-		$[116] = t44;
-		$[117] = t45;
-		$[118] = t46;
-	} else t46 = $[118];
+	if ($[106] !== t37 || $[107] !== t42) {
+		t43 = [t37, t42];
+		$[106] = t37;
+		$[107] = t42;
+		$[108] = t43;
+	} else t43 = $[108];
+	const policyItems = t43;
+	let t44;
+	if ($[109] !== t) {
+		t44 = t("channelChatGroupListenAll");
+		$[109] = t;
+		$[110] = t44;
+	} else t44 = $[110];
+	const t45 = `${id}-listen-all`;
+	const t46 = `${id}-listen-panel`;
 	let t47;
-	if ($[119] !== t42 || $[120] !== t46) {
-		t47 = [t42, t46];
-		$[119] = t42;
-		$[120] = t46;
-		$[121] = t47;
-	} else t47 = $[121];
-	const listenModeTabs = t47;
-	const lastDrop = channel?.lastDrop;
+	if ($[111] !== t44 || $[112] !== t45 || $[113] !== t46) {
+		t47 = {
+			value: "all",
+			label: t44,
+			id: t45,
+			panelId: t46
+		};
+		$[111] = t44;
+		$[112] = t45;
+		$[113] = t46;
+		$[114] = t47;
+	} else t47 = $[114];
 	let t48;
-	if ($[122] !== isDsBot || $[123] !== lastDrop || $[124] !== t) {
+	if ($[115] !== t) {
+		t48 = t("channelChatGroupListenAllowlist");
+		$[115] = t;
+		$[116] = t48;
+	} else t48 = $[116];
+	const t49 = `${id}-listen-allowlist`;
+	const t50 = `${id}-listen-panel`;
+	let t51;
+	if ($[117] !== t48 || $[118] !== t49 || $[119] !== t50) {
+		t51 = {
+			value: "allowlist",
+			label: t48,
+			id: t49,
+			panelId: t50
+		};
+		$[117] = t48;
+		$[118] = t49;
+		$[119] = t50;
+		$[120] = t51;
+	} else t51 = $[120];
+	let t52;
+	if ($[121] !== t47 || $[122] !== t51) {
+		t52 = [t47, t51];
+		$[121] = t47;
+		$[122] = t51;
+		$[123] = t52;
+	} else t52 = $[123];
+	const listenModeTabs = t52;
+	const lastDrop = channel?.lastDrop;
+	let t53;
+	if ($[124] !== isDsBot || $[125] !== lastDrop || $[126] !== t) {
 		const lastDropActor = lastDrop ? isDsBot ? formatActorDisplay(lastDrop.actor, lastDrop.senderId) : lastDrop.senderId && lastDrop.senderId !== lastDrop.actor ? `${lastDrop.actor} (${middleEllipsis(lastDrop.senderId, {
 			head: 8,
 			tail: 6
 		})})` : lastDrop.actor : "";
-		t48 = lastDrop ? lastDrop.reason === "user_denied" ? t("channelChatLastDropDenied", {
+		t53 = lastDrop ? lastDrop.reason === "user_denied" ? t("channelChatLastDropDenied", {
 			actor: lastDropActor,
 			time: new Date(lastDrop.at).toLocaleString()
 		}) : lastDrop.reason === "user_not_allowed" ? t("channelChatLastDropNotAllowed", {
@@ -13123,372 +14391,358 @@ function ChatDetailForm(t0) {
 			reason: lastDrop.reason,
 			time: new Date(lastDrop.at).toLocaleString()
 		}) : null;
-		$[122] = isDsBot;
-		$[123] = lastDrop;
-		$[124] = t;
-		$[125] = t48;
-	} else t48 = $[125];
-	const lastDropText = t48;
-	const lastDropBoundAccount = lastDrop?.senderId ? effectiveBindings.find((binding) => binding.userIds.some((userId) => userId.toLowerCase() === lastDrop.senderId.toLowerCase()))?.account : void 0;
-	const canQuickAllowLastDrop = Boolean(hasCredential && !isDsBot && lastDrop?.reason === "user_not_allowed" && lastDrop.senderId && !effectiveForm.allowUsers.some((item_4) => item_4.trim().toLowerCase() === lastDrop.senderId.toLowerCase()) && (!lastDropBoundAccount || !effectiveForm.allowUsers.some((item_3) => item_3.trim().toLowerCase() === lastDropBoundAccount.toLowerCase())));
-	const showCredentialForm = !hasCredential || editingCredentials;
-	const t49 = `${id}-app-id`;
-	let t50;
-	if ($[126] !== t) {
-		t50 = t("channelChatAppId");
+		$[124] = isDsBot;
+		$[125] = lastDrop;
 		$[126] = t;
-		$[127] = t50;
-	} else t50 = $[127];
-	let t51;
-	if ($[128] !== t49 || $[129] !== t50) {
-		t51 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
-			htmlFor: t49,
-			className: "text-xs font-medium text-(--dsw-alias-label-primary)",
-			children: t50
-		});
-		$[128] = t49;
-		$[129] = t50;
-		$[130] = t51;
-	} else t51 = $[130];
-	const t52 = `${id}-app-id`;
-	const t53 = !channel || busy;
-	const t54 = kind === "feishu" ? "cli_xxxxxxxxxxxxxxxx" : "1020xxxxxxxx";
+		$[127] = t53;
+	} else t53 = $[127];
+	const lastDropText = t53;
+	const lastDropBoundAccount = lastDrop?.senderId ? effectiveBindings.find((binding) => binding.userIds.some((userId) => userId.toLowerCase() === lastDrop.senderId.toLowerCase()))?.account : void 0;
+	const canQuickAllowLastDrop = Boolean(hasCredential && !isDsBot && lastDrop?.reason === "user_not_allowed" && lastDrop.senderId && !effectiveForm.allowUsers.some((item_5) => item_5.trim().toLowerCase() === lastDrop.senderId.toLowerCase()) && (!lastDropBoundAccount || !effectiveForm.allowUsers.some((item_4) => item_4.trim().toLowerCase() === lastDropBoundAccount.toLowerCase())));
+	const showCredentialForm = !hasCredential || editingCredentials;
+	const t54 = `${id}-app-id`;
 	let t55;
-	if ($[131] !== setAppIdDraft || $[132] !== setErrorMessage || $[133] !== setNotice) {
-		t55 = (event) => {
+	if ($[128] !== t) {
+		t55 = t("channelChatAppId");
+		$[128] = t;
+		$[129] = t55;
+	} else t55 = $[129];
+	let t56;
+	if ($[130] !== t54 || $[131] !== t55) {
+		t56 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+			htmlFor: t54,
+			className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+			children: t55
+		});
+		$[130] = t54;
+		$[131] = t55;
+		$[132] = t56;
+	} else t56 = $[132];
+	const t57 = `${id}-app-id`;
+	const t58 = !channel || busy;
+	const t59 = isFeishu ? "cli_xxxxxxxxxxxxxxxx" : "1020xxxxxxxx";
+	let t60;
+	if ($[133] === Symbol.for("react.memo_cache_sentinel")) {
+		t60 = (event) => {
 			setAppIdDraft(event.target.value);
 			setNotice(null);
 			setErrorMessage(null);
 		};
-		$[131] = setAppIdDraft;
-		$[132] = setErrorMessage;
-		$[133] = setNotice;
-		$[134] = t55;
-	} else t55 = $[134];
-	let t56;
-	if ($[135] !== effectiveAppId || $[136] !== t52 || $[137] !== t53 || $[138] !== t54 || $[139] !== t55) {
-		t56 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
-			id: t52,
+		$[133] = t60;
+	} else t60 = $[133];
+	let t61;
+	if ($[134] !== effectiveAppId || $[135] !== t57 || $[136] !== t58 || $[137] !== t59) {
+		t61 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+			id: t57,
 			value: effectiveAppId,
-			disabled: t53,
-			placeholder: t54,
+			disabled: t58,
+			placeholder: t59,
 			autoComplete: "off",
 			spellCheck: false,
 			maxLength: 512,
 			className: "font-mono !text-xs",
-			onChange: t55
+			onChange: t60
 		});
-		$[135] = effectiveAppId;
-		$[136] = t52;
-		$[137] = t53;
-		$[138] = t54;
-		$[139] = t55;
-		$[140] = t56;
-	} else t56 = $[140];
-	let t57;
-	if ($[141] !== t51 || $[142] !== t56) {
-		t57 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		$[134] = effectiveAppId;
+		$[135] = t57;
+		$[136] = t58;
+		$[137] = t59;
+		$[138] = t61;
+	} else t61 = $[138];
+	let t62;
+	if ($[139] !== t56 || $[140] !== t61) {
+		t62 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex flex-col gap-1.5",
-			children: [t51, t56]
+			children: [t56, t61]
 		});
-		$[141] = t51;
-		$[142] = t56;
-		$[143] = t57;
-	} else t57 = $[143];
-	const t58 = `${id}-app-secret`;
-	let t59;
-	if ($[144] !== t) {
-		t59 = t("channelChatAppSecret");
-		$[144] = t;
-		$[145] = t59;
-	} else t59 = $[145];
-	let t60;
-	if ($[146] !== t58 || $[147] !== t59) {
-		t60 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
-			htmlFor: t58,
-			className: "text-xs font-medium text-(--dsw-alias-label-primary)",
-			children: t59
-		});
-		$[146] = t58;
-		$[147] = t59;
-		$[148] = t60;
-	} else t60 = $[148];
-	const t61 = `${id}-app-secret`;
-	const t62 = !channel || busy;
-	const t63 = hasCredential ? "channelChatSecretSavedPlaceholder" : "channelChatSecretPlaceholder";
+		$[139] = t56;
+		$[140] = t61;
+		$[141] = t62;
+	} else t62 = $[141];
+	const t63 = `${id}-app-secret`;
 	let t64;
-	if ($[149] !== t || $[150] !== t63) {
-		t64 = t(t63);
-		$[149] = t;
-		$[150] = t63;
-		$[151] = t64;
-	} else t64 = $[151];
-	const t65 = `${id}-cred-help`;
-	let t66;
-	if ($[152] !== setAppSecret || $[153] !== setErrorMessage || $[154] !== setNotice) {
-		t66 = (event_0) => {
+	if ($[142] !== t) {
+		t64 = t("channelChatAppSecret");
+		$[142] = t;
+		$[143] = t64;
+	} else t64 = $[143];
+	let t65;
+	if ($[144] !== t63 || $[145] !== t64) {
+		t65 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+			htmlFor: t63,
+			className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+			children: t64
+		});
+		$[144] = t63;
+		$[145] = t64;
+		$[146] = t65;
+	} else t65 = $[146];
+	const t66 = `${id}-app-secret`;
+	const t67 = !channel || busy;
+	const t68 = hasCredential ? "channelChatSecretSavedPlaceholder" : "channelChatSecretPlaceholder";
+	let t69;
+	if ($[147] !== t || $[148] !== t68) {
+		t69 = t(t68);
+		$[147] = t;
+		$[148] = t68;
+		$[149] = t69;
+	} else t69 = $[149];
+	const t70 = `${id}-cred-help`;
+	let t71;
+	if ($[150] === Symbol.for("react.memo_cache_sentinel")) {
+		t71 = (event_0) => {
 			setAppSecret(event_0.target.value);
 			setNotice(null);
 			setErrorMessage(null);
 		};
-		$[152] = setAppSecret;
-		$[153] = setErrorMessage;
-		$[154] = setNotice;
-		$[155] = t66;
-	} else t66 = $[155];
-	let t67;
-	if ($[156] !== appSecret || $[157] !== t61 || $[158] !== t62 || $[159] !== t64 || $[160] !== t65 || $[161] !== t66) {
-		t67 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
-			id: t61,
+		$[150] = t71;
+	} else t71 = $[150];
+	let t72;
+	if ($[151] !== appSecret || $[152] !== t66 || $[153] !== t67 || $[154] !== t69 || $[155] !== t70) {
+		t72 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+			id: t66,
 			type: "password",
 			value: appSecret,
-			disabled: t62,
-			placeholder: t64,
+			disabled: t67,
+			placeholder: t69,
 			autoComplete: "new-password",
 			maxLength: 2048,
-			"aria-describedby": t65,
+			"aria-describedby": t70,
 			className: "!text-xs",
-			onChange: t66
+			onChange: t71
 		});
-		$[156] = appSecret;
-		$[157] = t61;
-		$[158] = t62;
-		$[159] = t64;
-		$[160] = t65;
-		$[161] = t66;
-		$[162] = t67;
-	} else t67 = $[162];
-	let t68;
-	if ($[163] !== t60 || $[164] !== t67) {
-		t68 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		$[151] = appSecret;
+		$[152] = t66;
+		$[153] = t67;
+		$[154] = t69;
+		$[155] = t70;
+		$[156] = t72;
+	} else t72 = $[156];
+	let t73;
+	if ($[157] !== t65 || $[158] !== t72) {
+		t73 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex flex-col gap-1.5",
-			children: [t60, t67]
+			children: [t65, t72]
 		});
-		$[163] = t60;
-		$[164] = t67;
-		$[165] = t68;
-	} else t68 = $[165];
-	let t69;
-	if ($[166] !== t57 || $[167] !== t68) {
-		t69 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "grid gap-3 @min-[540px]:grid-cols-2",
-			children: [t57, t68]
-		});
-		$[166] = t57;
-		$[167] = t68;
-		$[168] = t69;
-	} else t69 = $[168];
-	const t70 = `${id}-cred-help`;
-	let t71;
-	if ($[169] !== t) {
-		t71 = t("channelChatCredentialHelp");
-		$[169] = t;
-		$[170] = t71;
-	} else t71 = $[170];
-	let t72;
-	if ($[171] !== t70 || $[172] !== t71) {
-		t72 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			id: t70,
-			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-			children: t71
-		});
-		$[171] = t70;
-		$[172] = t71;
-		$[173] = t72;
-	} else t72 = $[173];
-	const t73 = !channel || busy || !credentialsDirty || !credentialsValid;
+		$[157] = t65;
+		$[158] = t72;
+		$[159] = t73;
+	} else t73 = $[159];
 	let t74;
-	if ($[174] !== handleSave) {
-		t74 = () => handleSave("credentials");
-		$[174] = handleSave;
-		$[175] = t74;
-	} else t74 = $[175];
-	const t75 = saveMutation.isPending && credentialsDirty && !configDirty ? "channelSaving" : hasCredential ? "channelChatSaveCredentials" : "channelChatSaveAndConnect";
+	if ($[160] !== t62 || $[161] !== t73) {
+		t74 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "grid gap-3 @min-[540px]:grid-cols-2",
+			children: [t62, t73]
+		});
+		$[160] = t62;
+		$[161] = t73;
+		$[162] = t74;
+	} else t74 = $[162];
+	const t75 = `${id}-cred-help`;
 	let t76;
-	if ($[176] !== t || $[177] !== t75) {
-		t76 = t(t75);
-		$[176] = t;
-		$[177] = t75;
-		$[178] = t76;
-	} else t76 = $[178];
+	if ($[163] !== t) {
+		t76 = t("channelChatCredentialHelp");
+		$[163] = t;
+		$[164] = t76;
+	} else t76 = $[164];
 	let t77;
-	if ($[179] !== t73 || $[180] !== t74 || $[181] !== t76) {
-		t77 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-			size: "sm",
-			variant: "primary",
-			disabled: t73,
-			onClick: t74,
+	if ($[165] !== t75 || $[166] !== t76) {
+		t77 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			id: t75,
+			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 			children: t76
 		});
-		$[179] = t73;
-		$[180] = t74;
-		$[181] = t76;
-		$[182] = t77;
-	} else t77 = $[182];
-	let t78;
-	if ($[183] !== t72 || $[184] !== t77) {
-		t78 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-wrap items-center justify-between gap-2",
-			children: [t72, t77]
-		});
-		$[183] = t72;
-		$[184] = t77;
-		$[185] = t78;
-	} else t78 = $[185];
+		$[165] = t75;
+		$[166] = t76;
+		$[167] = t77;
+	} else t77 = $[167];
+	const t78 = !channel || busy || !credentialsDirty || !credentialsValid;
 	let t79;
-	if ($[186] !== t69 || $[187] !== t78) {
-		t79 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-col gap-3",
-			children: [t69, t78]
-		});
-		$[186] = t69;
-		$[187] = t78;
-		$[188] = t79;
-	} else t79 = $[188];
-	const manualCredentialFields = t79;
-	let t80;
-	if ($[189] !== setConfirmingDelete) {
-		t80 = () => setConfirmingDelete(true);
-		$[189] = setConfirmingDelete;
-		$[190] = t80;
-	} else t80 = $[190];
+	if ($[168] !== handleSave) {
+		t79 = () => handleSave("credentials");
+		$[168] = handleSave;
+		$[169] = t79;
+	} else t79 = $[169];
+	const t80 = saveMutation.isPending && credentialsDirty && !configDirty ? "channelSaving" : hasCredential ? "channelChatSaveCredentials" : "channelChatSaveAndConnect";
 	let t81;
-	if ($[191] !== busy || $[192] !== channel || $[193] !== handleToggleEnabled || $[194] !== kind || $[195] !== t80) {
-		t81 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(DetailHeader, {
-			kind,
+	if ($[170] !== t || $[171] !== t80) {
+		t81 = t(t80);
+		$[170] = t;
+		$[171] = t80;
+		$[172] = t81;
+	} else t81 = $[172];
+	let t82;
+	if ($[173] !== t78 || $[174] !== t79 || $[175] !== t81) {
+		t82 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+			size: "sm",
+			variant: "primary",
+			disabled: t78,
+			onClick: t79,
+			children: t81
+		});
+		$[173] = t78;
+		$[174] = t79;
+		$[175] = t81;
+		$[176] = t82;
+	} else t82 = $[176];
+	let t83;
+	if ($[177] !== t77 || $[178] !== t82) {
+		t83 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex flex-wrap items-center justify-between gap-2",
+			children: [t77, t82]
+		});
+		$[177] = t77;
+		$[178] = t82;
+		$[179] = t83;
+	} else t83 = $[179];
+	let t84;
+	if ($[180] !== t74 || $[181] !== t83) {
+		t84 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex flex-col gap-3",
+			children: [t74, t83]
+		});
+		$[180] = t74;
+		$[181] = t83;
+		$[182] = t84;
+	} else t84 = $[182];
+	const manualCredentialFields = t84;
+	let t85;
+	if ($[183] !== channel?.kind || $[184] !== kind) {
+		t85 = channel?.kind ?? chatPlatformOf(kind) ?? "feishu";
+		$[183] = channel?.kind;
+		$[184] = kind;
+		$[185] = t85;
+	} else t85 = $[185];
+	let t86;
+	if ($[186] !== setConfirmingDelete) {
+		t86 = () => setConfirmingDelete(true);
+		$[186] = setConfirmingDelete;
+		$[187] = t86;
+	} else t86 = $[187];
+	let t87;
+	if ($[188] !== busy || $[189] !== channel || $[190] !== handleToggleEnabled || $[191] !== t85 || $[192] !== t86) {
+		t87 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(DetailHeader, {
+			kind: t85,
 			channel,
 			busy,
-			onDelete: t80,
+			onDelete: t86,
 			onToggle: handleToggleEnabled
 		});
-		$[191] = busy;
-		$[192] = channel;
-		$[193] = handleToggleEnabled;
-		$[194] = kind;
-		$[195] = t80;
-		$[196] = t81;
-	} else t81 = $[196];
-	const t82 = isDsBot ? "channelDsBotAvailability" : kind === "feishu" ? "channelFeishuAvailability" : "channelQqAvailability";
-	let t83;
-	if ($[197] !== t || $[198] !== t82) {
-		t83 = t(t82);
-		$[197] = t;
-		$[198] = t82;
-		$[199] = t83;
-	} else t83 = $[199];
-	let t84;
-	if ($[200] !== t83) {
-		t84 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		$[188] = busy;
+		$[189] = channel;
+		$[190] = handleToggleEnabled;
+		$[191] = t85;
+		$[192] = t86;
+		$[193] = t87;
+	} else t87 = $[193];
+	const t88 = isDsBot ? "channelDsBotAvailability" : isFeishu ? "channelFeishuAvailability" : "channelQqAvailability";
+	let t89;
+	if ($[194] !== t || $[195] !== t88) {
+		t89 = t(t88);
+		$[194] = t;
+		$[195] = t88;
+		$[196] = t89;
+	} else t89 = $[196];
+	let t90;
+	if ($[197] !== t89) {
+		t90 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			className: "m-0 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-4 py-3 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-			children: t83
+			children: t89
 		});
-		$[200] = t83;
-		$[201] = t84;
-	} else t84 = $[201];
-	let t85;
-	if ($[202] !== loading || $[203] !== t) {
-		t85 = loading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		$[197] = t89;
+		$[198] = t90;
+	} else t90 = $[198];
+	let t91;
+	if ($[199] !== loading || $[200] !== t) {
+		t91 = loading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "status",
 			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 			children: t("channelLoading")
 		});
-		$[202] = loading;
-		$[203] = t;
-		$[204] = t85;
-	} else t85 = $[204];
-	let t86;
-	if ($[205] !== loadError || $[206] !== t) {
-		t86 = loadError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		$[199] = loading;
+		$[200] = t;
+		$[201] = t91;
+	} else t91 = $[201];
+	let t92;
+	if ($[202] !== loadError || $[203] !== t) {
+		t92 = loadError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
 			className: "m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
 			children: t("channelLoadFailed", { error: loadError.message })
 		});
-		$[205] = loadError;
-		$[206] = t;
-		$[207] = t86;
-	} else t86 = $[207];
-	let t87;
-	if ($[208] !== channel || $[209] !== t) {
-		t87 = channel?.connectionError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+		$[202] = loadError;
+		$[203] = t;
+		$[204] = t92;
+	} else t92 = $[204];
+	let t93;
+	if ($[205] !== channel || $[206] !== t) {
+		t93 = channel?.connectionError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			role: "alert",
 			className: "m-0 rounded-xl border border-(--dsw-alias-state-error-primary) px-4 py-3 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
 			children: t("channelChatConnectionErrorDetail", { error: channel.connectionError })
 		});
-		$[208] = channel;
-		$[209] = t;
-		$[210] = t87;
-	} else t87 = $[210];
-	let t88;
-	if ($[211] !== busy || $[212] !== canQuickAllowLastDrop || $[213] !== editForm || $[214] !== effectiveForm || $[215] !== lastDrop || $[216] !== lastDropBoundAccount || $[217] !== lastDropText || $[218] !== t) {
-		t88 = lastDropText && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			role: "status",
-			className: "m-0 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-(--dsw-alias-state-error-primary) px-4 py-3 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "min-w-0 break-all",
-				children: lastDropText
-			}), canQuickAllowLastDrop && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-				type: "button",
-				size: "sm",
-				variant: "outline",
-				disabled: busy,
-				onClick: () => editForm({ allowUsers: [...effectiveForm.allowUsers, lastDropBoundAccount ?? lastDrop.senderId] }),
-				children: t("channelChatLastDropAddAllow")
-			})]
-		});
-		$[211] = busy;
-		$[212] = canQuickAllowLastDrop;
-		$[213] = editForm;
-		$[214] = effectiveForm;
-		$[215] = lastDrop;
-		$[216] = lastDropBoundAccount;
-		$[217] = lastDropText;
-		$[218] = t;
-		$[219] = t88;
-	} else t88 = $[219];
-	let t89;
-	if ($[220] !== hasCredential || $[221] !== notice) {
-		t89 = !hasCredential && notice && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		$[205] = channel;
+		$[206] = t;
+		$[207] = t93;
+	} else t93 = $[207];
+	const t94 = lastDropText && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		role: "status",
+		className: "m-0 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-(--dsw-alias-state-error-primary) px-4 py-3 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "min-w-0 break-all",
+			children: lastDropText
+		}), canQuickAllowLastDrop && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+			type: "button",
+			size: "sm",
+			variant: "outline",
+			disabled: busy,
+			onClick: () => editForm({ allowUsers: [...effectiveForm.allowUsers, lastDropBoundAccount ?? lastDrop.senderId] }),
+			children: t("channelChatLastDropAddAllow")
+		})]
+	});
+	let t95;
+	if ($[208] !== hasCredential || $[209] !== notice) {
+		t95 = !hasCredential && notice && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "status",
 			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 			children: notice
 		});
-		$[220] = hasCredential;
-		$[221] = notice;
-		$[222] = t89;
-	} else t89 = $[222];
-	let t90;
-	if ($[223] !== bindingError || $[224] !== errorMessage || $[225] !== hasCredential) {
-		t90 = (bindingError || !hasCredential && errorMessage) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		$[208] = hasCredential;
+		$[209] = notice;
+		$[210] = t95;
+	} else t95 = $[210];
+	let t96;
+	if ($[211] !== bindingError || $[212] !== errorMessage || $[213] !== hasCredential) {
+		t96 = (bindingError || !hasCredential && errorMessage) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
 			className: "m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
 			children: bindingError ?? errorMessage
 		});
-		$[223] = bindingError;
-		$[224] = errorMessage;
-		$[225] = hasCredential;
-		$[226] = t90;
-	} else t90 = $[226];
-	const t91 = "grid min-w-0 items-start gap-4 @min-[780px]:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]";
-	const t92 = "flex min-w-0 flex-col gap-4";
-	const T0 = Section$1;
-	const t93 = isDsBot ? "channelDsBotTitle" : hasCredential ? "channelChatConnectionTitle" : "channelChatOnboardingTitle";
-	let t94;
-	if ($[227] !== t || $[228] !== t93) {
-		t94 = t(t93);
-		$[227] = t;
-		$[228] = t93;
-		$[229] = t94;
-	} else t94 = $[229];
-	let t95;
-	if ($[230] !== channel?.configured || $[231] !== hasCredential || $[232] !== isDsBot || $[233] !== t) {
-		t95 = isDsBot ? t(hasCredential ? "channelDsBotConnectedHelp" : channel?.configured ? "channelDsBotMissing" : "channelDsBotCreateHelp") : t(hasCredential ? "channelChatConnectionDescription" : "channelChatOnboardingDescription");
-		$[230] = channel?.configured;
-		$[231] = hasCredential;
-		$[232] = isDsBot;
-		$[233] = t;
-		$[234] = t95;
-	} else t95 = $[234];
-	const t96 = hasCredential && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		$[211] = bindingError;
+		$[212] = errorMessage;
+		$[213] = hasCredential;
+		$[214] = t96;
+	} else t96 = $[214];
+	const t97 = "grid min-w-0 items-start gap-4 @min-[780px]:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]";
+	const t98 = "flex min-w-0 flex-col gap-4";
+	const t99 = isDsBot ? "channelDsBotTitle" : hasCredential ? "channelChatConnectionTitle" : "channelChatOnboardingTitle";
+	let t100;
+	if ($[215] !== t || $[216] !== t99) {
+		t100 = t(t99);
+		$[215] = t;
+		$[216] = t99;
+		$[217] = t100;
+	} else t100 = $[217];
+	let t101;
+	if ($[218] !== channel?.configured || $[219] !== hasCredential || $[220] !== isDsBot || $[221] !== t) {
+		t101 = isDsBot ? t(hasCredential ? "channelDsBotConnectedHelp" : channel?.configured ? "channelDsBotMissing" : "channelDsBotCreateHelp") : t(hasCredential ? "channelChatConnectionDescription" : "channelChatOnboardingDescription");
+		$[218] = channel?.configured;
+		$[219] = hasCredential;
+		$[220] = isDsBot;
+		$[221] = t;
+		$[222] = t101;
+	} else t101 = $[222];
+	const t102 = hasCredential && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 		className: "flex flex-wrap items-center justify-between gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-3.5 py-2.5",
 		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex min-w-0 flex-col gap-0.5",
@@ -13520,13 +14774,13 @@ function ChatDetailForm(t0) {
 			size: "sm",
 			variant: "outline",
 			disabled: busy,
-			onClick: () => setEditingCredentials(_temp0$1),
+			onClick: () => setEditingCredentials(_temp1$1),
 			children: t(editingCredentials ? "channelChatHideCredentials" : "channelChatUpdateCredentials")
 		})]
 	});
-	let t97;
-	if ($[235] !== busy || $[236] !== channel || $[237] !== hasCredential || $[238] !== isDsBot || $[239] !== loadError || $[240] !== saveMutation) {
-		t97 = isDsBot && !hasCredential && channel && !loadError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(MeshBotCreate, {
+	let t103;
+	if ($[223] !== busy || $[224] !== channel || $[225] !== hasCredential || $[226] !== isDsBot || $[227] !== loadError || $[228] !== saveMutation) {
+		t103 = isDsBot && !hasCredential && channel && !loadError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(MeshBotCreate, {
 			available: channel.dsBotAvailable === true,
 			recreate: channel.configured,
 			busy,
@@ -13541,29 +14795,29 @@ function ChatDetailForm(t0) {
 				});
 			}
 		});
-		$[235] = busy;
-		$[236] = channel;
-		$[237] = hasCredential;
-		$[238] = isDsBot;
-		$[239] = loadError;
-		$[240] = saveMutation;
-		$[241] = t97;
-	} else t97 = $[241];
-	let t98;
-	if ($[242] !== hasCredential || $[243] !== isDsBot || $[244] !== kind || $[245] !== t) {
-		t98 = !isDsBot && !hasCredential && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+		$[223] = busy;
+		$[224] = channel;
+		$[225] = hasCredential;
+		$[226] = isDsBot;
+		$[227] = loadError;
+		$[228] = saveMutation;
+		$[229] = t103;
+	} else t103 = $[229];
+	let t104;
+	if ($[230] !== hasCredential || $[231] !== isDsBot || $[232] !== isFeishu || $[233] !== t) {
+		t104 = !isDsBot && !hasCredential && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-3.5 py-3 text-xs leading-5 whitespace-pre-line text-(--dsw-alias-label-secondary)",
-			children: t(kind === "feishu" ? "channelFeishuSetupSteps" : "channelQqSetupSteps")
+			children: t(isFeishu ? "channelFeishuSetupSteps" : "channelQqSetupSteps")
 		});
-		$[242] = hasCredential;
-		$[243] = isDsBot;
-		$[244] = kind;
-		$[245] = t;
-		$[246] = t98;
-	} else t98 = $[246];
-	let t99;
-	if ($[247] !== busy || $[248] !== channel || $[249] !== effectiveMethod || $[250] !== hasCredential || $[251] !== id || $[252] !== isDsBot || $[253] !== kind || $[254] !== manualCredentialFields || $[255] !== methodTabs || $[256] !== setAppIdDraft || $[257] !== setAppSecret || $[258] !== setBindMethod || $[259] !== setEditingCredentials || $[260] !== setErrorMessage || $[261] !== setNotice || $[262] !== showCredentialForm || $[263] !== supportsQrBind || $[264] !== t) {
-		t99 = !isDsBot && showCredentialForm && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		$[230] = hasCredential;
+		$[231] = isDsBot;
+		$[232] = isFeishu;
+		$[233] = t;
+		$[234] = t104;
+	} else t104 = $[234];
+	let t105;
+	if ($[235] !== busy || $[236] !== channel || $[237] !== effectiveMethod || $[238] !== hasCredential || $[239] !== id || $[240] !== isDsBot || $[241] !== kind || $[242] !== manualCredentialFields || $[243] !== methodTabs || $[244] !== showCredentialForm || $[245] !== supportsQrBind || $[246] !== t) {
+		t105 = !isDsBot && showCredentialForm && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: hasCredential ? "flex flex-col gap-3 border-t border-(--dsw-alias-border-l3) pt-4" : "flex flex-col gap-3",
 			children: [supportsQrBind && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 				className: "max-w-full overflow-x-auto",
@@ -13592,408 +14846,401 @@ function ChatDetailForm(t0) {
 				}) : manualCredentialFields
 			})]
 		});
-		$[247] = busy;
-		$[248] = channel;
-		$[249] = effectiveMethod;
-		$[250] = hasCredential;
-		$[251] = id;
-		$[252] = isDsBot;
-		$[253] = kind;
-		$[254] = manualCredentialFields;
-		$[255] = methodTabs;
-		$[256] = setAppIdDraft;
-		$[257] = setAppSecret;
-		$[258] = setBindMethod;
-		$[259] = setEditingCredentials;
-		$[260] = setErrorMessage;
-		$[261] = setNotice;
-		$[262] = showCredentialForm;
-		$[263] = supportsQrBind;
-		$[264] = t;
-		$[265] = t99;
-	} else t99 = $[265];
-	let t100;
-	if ($[266] !== T0 || $[267] !== t94 || $[268] !== t95 || $[269] !== t96 || $[270] !== t97 || $[271] !== t98 || $[272] !== t99) {
-		t100 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(T0, {
-			title: t94,
-			description: t95,
+		$[235] = busy;
+		$[236] = channel;
+		$[237] = effectiveMethod;
+		$[238] = hasCredential;
+		$[239] = id;
+		$[240] = isDsBot;
+		$[241] = kind;
+		$[242] = manualCredentialFields;
+		$[243] = methodTabs;
+		$[244] = showCredentialForm;
+		$[245] = supportsQrBind;
+		$[246] = t;
+		$[247] = t105;
+	} else t105 = $[247];
+	let t106;
+	if ($[248] !== t100 || $[249] !== t101 || $[250] !== t102 || $[251] !== t103 || $[252] !== t104 || $[253] !== t105) {
+		t106 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Section$1, {
+			title: t100,
+			description: t101,
 			children: [
-				t96,
-				t97,
-				t98,
-				t99
+				t102,
+				t103,
+				t104,
+				t105
 			]
 		});
-		$[266] = T0;
-		$[267] = t94;
-		$[268] = t95;
-		$[269] = t96;
-		$[270] = t97;
-		$[271] = t98;
-		$[272] = t99;
-		$[273] = t100;
-	} else t100 = $[273];
-	let t101;
-	if ($[274] !== bindingsValid || $[275] !== budgetValid || $[276] !== busy || $[277] !== channel || $[278] !== cooldownValid || $[279] !== countValid || $[280] !== credentialsValid || $[281] !== dirty || $[282] !== discardDraft || $[283] !== editForm || $[284] !== editObserver || $[285] !== editObserverCriteria || $[286] !== effectiveBindings || $[287] !== effectiveForm || $[288] !== errorMessage || $[289] !== forceCountValid || $[290] !== forceWaitValid || $[291] !== formValid || $[292] !== groupError || $[293] !== handleSave || $[294] !== hasCredential || $[295] !== id || $[296] !== instructionsValid || $[297] !== intervalValid || $[298] !== isDsBot || $[299] !== kind || $[300] !== knownMembers || $[301] !== listenModeTabs || $[302] !== notice || $[303] !== observerValid || $[304] !== personaValid || $[305] !== policyItems || $[306] !== policyMenuOpen || $[307] !== projectOptions || $[308] !== quietValid || $[309] !== saveMutation.isPending || $[310] !== setPolicyMenuOpen || $[311] !== t) {
-		t101 = hasCredential && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Section$1, {
-				title: t("channelChatTriggerTitle"),
-				description: t(isDsBot ? "channelDsBotTriggerDescription" : "channelChatTriggerDescription"),
+		$[248] = t100;
+		$[249] = t101;
+		$[250] = t102;
+		$[251] = t103;
+		$[252] = t104;
+		$[253] = t105;
+		$[254] = t106;
+	} else t106 = $[254];
+	const t107 = hasCredential && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+		/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section$1, {
+			title: t("channelPresetTitle"),
+			description: t("channelPresetDescription"),
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				className: "grid gap-2.5 @min-[540px]:grid-cols-3",
 				children: [
-					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "flex items-center justify-between gap-4",
+					{
+						id: "quiet",
+						title: "channelPresetQuiet",
+						desc: "channelPresetQuietDesc"
+					},
+					{
+						id: "smart",
+						title: "channelPresetSmart",
+						desc: "channelPresetSmartDesc"
+					},
+					{
+						id: "active",
+						title: "channelPresetActive",
+						desc: "channelPresetActiveDesc"
+					}
+				].map((preset_0) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+					type: "button",
+					disabled: !channel || busy,
+					onClick: () => applyPreset(preset_0.id),
+					className: `flex cursor-pointer flex-col gap-1 rounded-xl border p-3 text-left font-[inherit] transition-colors ${activePreset === preset_0.id ? "border-(--dsw-alias-state-business-primary) bg-(--dsw-alias-card-fill)" : "border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) hover:bg-(--dsw-alias-card-fill)"}`,
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+						children: t(preset_0.title)
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: "text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+						children: t(preset_0.desc)
+					})]
+				}, preset_0.id))
+			})
+		}),
+		/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Section$1, {
+			title: t("channelChatTriggerTitle"),
+			description: t(isDsBot ? "channelDsBotTriggerDescription" : "channelChatTriggerDescription"),
+			children: [
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex items-center justify-between gap-4",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "min-w-0",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+							className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+							children: t("channelChatDirectEnabled")
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+							children: t(isDsBot ? "channelDsBotDirectHelp" : "channelChatDirectEnabledHelp")
+						})]
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
+						checked: effectiveForm.directEnabled,
+						disabled: !channel || busy,
+						label: t("channelChatDirectEnabled"),
+						onChange: (directEnabled) => editForm({ directEnabled })
+					})]
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex flex-wrap items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) pt-4",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "min-w-0 flex-1",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+							className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+							children: t("channelChatMemberPermission")
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+							children: t(isDsBot ? "channelDsBotPublicGroupChatHelp" : "channelChatMemberPermissionHelp")
+						})]
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
+						open: memberPermissionMenuOpen,
+						onClose: () => setMemberPermissionMenuOpen(false),
+						items: [
+							{
+								id: "disabled",
+								label: t("channelChatMemberPermissionDisabled")
+							},
+							{
+								id: "chat_only",
+								label: t("channelChatMemberPermissionChatOnly")
+							},
+							{
+								id: "readonly",
+								label: t("channelChatMemberPermissionReadonly")
+							},
+							{
+								id: "propose",
+								label: t("channelChatMemberPermissionPropose")
+							}
+						],
+						selectedId: effectiveForm.memberPermission,
+						onSelect: (selected) => {
+							setMemberPermissionMenuOpen(false);
+							if (selected === "disabled" || selected === "chat_only" || selected === "readonly" || selected === "propose") editForm({ memberPermission: selected });
+						},
+						align: "end",
+						side: "bottom",
+						portal: true,
+						dense: true,
+						anchor: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+							size: "sm",
+							variant: "outline",
+							disabled: !channel || busy,
+							"aria-haspopup": "menu",
+							"aria-expanded": memberPermissionMenuOpen,
+							onClick: () => setMemberPermissionMenuOpen(_temp10$1),
+							children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+								className: "inline-flex items-center gap-1.5",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: effectiveForm.memberPermission === "disabled" ? t("channelChatMemberPermissionDisabled") : effectiveForm.memberPermission === "chat_only" ? t("channelChatMemberPermissionChatOnly") : effectiveForm.memberPermission === "readonly" ? t("channelChatMemberPermissionReadonly") : t("channelChatMemberPermissionPropose") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
+									size: 13,
+									className: `transition-transform duration-120 ${memberPermissionMenuOpen ? "rotate-180" : ""}`
+								})]
+							})
+						})
+					})]
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-4",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "flex flex-wrap items-center justify-between gap-2",
 						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 							className: "min-w-0",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
-								className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
-								children: t("channelChatDirectEnabled")
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-								className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-								children: t(isDsBot ? "channelDsBotDirectHelp" : "channelChatDirectEnabledHelp")
-							})]
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
-							checked: effectiveForm.directEnabled,
-							disabled: !channel || busy,
-							label: t("channelChatDirectEnabled"),
-							onChange: (directEnabled) => editForm({ directEnabled })
-						})]
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "flex items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) pt-4",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "min-w-0",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
-								className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
-								children: t("channelChatPublicGroupChat")
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-								className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-								children: t(isDsBot ? "channelDsBotPublicGroupChatHelp" : "channelChatPublicGroupChatHelp")
-							})]
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
-							checked: effectiveForm.publicGroupChatEnabled,
-							disabled: !channel || busy,
-							label: t("channelChatPublicGroupChat"),
-							onChange: (publicGroupChatEnabled) => editForm({ publicGroupChatEnabled })
-						})]
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "flex flex-col gap-1.5 border-t border-(--dsw-alias-border-l3) pt-4",
-						children: [
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
 								htmlFor: `${id}-chat-persona`,
 								className: "text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
 								children: t("channelChatPersona")
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("textarea", {
-								id: `${id}-chat-persona`,
-								rows: 3,
-								maxLength: 2e3,
-								disabled: !channel || busy,
-								"aria-invalid": !personaValid,
-								"aria-describedby": `${id}-chat-persona-help`,
-								placeholder: t("channelChatPersonaPlaceholder"),
-								value: effectiveForm.chatPersona,
-								onChange: (event_1) => editForm({ chatPersona: event_1.target.value }),
-								className: "min-h-[68px] w-full resize-y rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 py-2 font-[inherit] text-xs leading-5 text-(--dsw-alias-label-primary) outline-none transition-colors placeholder:text-(--dsw-alias-label-dimmed) focus:border-(--dsw-alias-state-business-primary) aria-[invalid=true]:border-(--dsw-alias-state-error-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)"
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 								id: `${id}-chat-persona-help`,
-								className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+								className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 								children: t("channelChatPersonaHelp")
-							})
-						]
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "flex items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) pt-4",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "min-w-0",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
-								className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
-								children: t("channelChatPassiveEnabled")
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-								className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-								children: t("channelChatPassiveEnabledHelp")
-							})]
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
-							checked: effectiveForm.passiveGroupEnabled,
-							disabled: !channel || busy,
-							label: t("channelChatPassiveEnabled"),
-							onChange: (passiveGroupEnabled) => editForm({ passiveGroupEnabled })
-						})]
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "grid gap-3 border-t border-(--dsw-alias-border-l3) pt-4 @min-[540px]:grid-cols-2",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "flex flex-col gap-1.5",
-							children: [
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
-									htmlFor: `${id}-passive-interval`,
-									className: "text-xs font-medium text-(--dsw-alias-label-primary)",
-									children: `${t("channelChatPassiveInterval")} (${t("settingSecondsUnit")})`
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
-									id: `${id}-passive-interval`,
-									type: "number",
-									min: 0,
-									max: 86400,
-									step: 1,
-									disabled: !channel || busy,
-									"aria-invalid": !intervalValid,
-									"aria-describedby": `${id}-passive-interval-help`,
-									value: Number.isFinite(effectiveForm.passiveIntervalSeconds) ? String(effectiveForm.passiveIntervalSeconds) : "",
-									className: "tabular-nums !text-xs",
-									onChange: (event_2) => editForm({ passiveIntervalSeconds: event_2.target.value === "" ? NaN : Number(event_2.target.value) })
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-									id: `${id}-passive-interval-help`,
-									className: "m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-									children: t("channelChatPassiveIntervalHelp")
-								})
-							]
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "flex flex-col gap-1.5",
-							children: [
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
-									htmlFor: `${id}-passive-count`,
-									className: "text-xs font-medium text-(--dsw-alias-label-primary)",
-									children: `${t("channelChatPassiveCount")} (${t("channelChatMessagesUnit")})`
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
-									id: `${id}-passive-count`,
-									type: "number",
-									min: 0,
-									max: 1e3,
-									step: 1,
-									disabled: !channel || busy,
-									"aria-invalid": !countValid,
-									"aria-describedby": `${id}-passive-count-help`,
-									value: Number.isFinite(effectiveForm.passiveMessageCount) ? String(effectiveForm.passiveMessageCount) : "",
-									className: "tabular-nums !text-xs",
-									onChange: (event_3) => editForm({ passiveMessageCount: event_3.target.value === "" ? NaN : Number(event_3.target.value) })
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-									id: `${id}-passive-count-help`,
-									className: "m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-									children: t("channelChatPassiveCountHelp")
-								})
-							]
-						})]
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "flex flex-wrap items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) pt-4",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "min-w-0 flex-1 basis-52",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
-								className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
-								children: t("channelChatTicketPolicy")
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-								className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-								children: t("channelChatTicketPolicyHelp")
 							})]
 						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
-							open: policyMenuOpen,
-							onClose: () => setPolicyMenuOpen(false),
-							items: policyItems,
-							selectedId: effectiveForm.passiveTicketPolicy,
-							onSelect: (selected) => {
-								setPolicyMenuOpen(false);
-								editForm({ passiveTicketPolicy: selected });
+							open: personaModeMenuOpen,
+							onClose: () => setPersonaModeMenuOpen(false),
+							items: [
+								{
+									id: "inherit",
+									label: t("channelPersonaModeInherit")
+								},
+								{
+									id: "append",
+									label: t("channelPersonaModeAppend")
+								},
+								{
+									id: "override",
+									label: t("channelPersonaModeOverride")
+								}
+							],
+							selectedId: effectiveForm.chatPersonaMode,
+							onSelect: (selected_0) => {
+								setPersonaModeMenuOpen(false);
+								editForm({ chatPersonaMode: selected_0 });
 							},
 							align: "end",
 							side: "bottom",
 							portal: true,
+							dense: true,
 							anchor: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
 								type: "button",
 								disabled: !channel || busy,
 								"aria-haspopup": "menu",
-								"aria-expanded": policyMenuOpen,
-								"aria-label": t("channelChatTicketPolicy"),
-								onClick: () => setPolicyMenuOpen(_temp1$1),
-								className: "inline-flex h-8 min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2) pr-2 pl-2.5 text-xs leading-4 font-normal text-(--dsw-alias-label-primary) outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) aria-[expanded=true]:bg-(--dsw-alias-interactive-bg-hover) focus-visible:ring-2 focus-visible:ring-(--dsw-alias-state-business-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)",
+								"aria-expanded": personaModeMenuOpen,
+								"aria-label": t("channelPersonaModeLabel"),
+								onClick: () => setPersonaModeMenuOpen(_temp11$1),
+								className: "inline-flex h-8 min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2) pr-2 pl-2.5 text-xs leading-4 font-normal text-(--dsw-alias-label-primary) outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) focus-visible:ring-2 focus-visible:ring-(--dsw-alias-state-business-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)",
 								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 									className: "truncate",
-									children: t(effectiveForm.passiveTicketPolicy === "auto_create" ? "channelChatPolicyAutoCreate" : "channelChatPolicyRequireApproval")
+									children: t(effectiveForm.chatPersonaMode === "append" ? "channelPersonaModeAppend" : effectiveForm.chatPersonaMode === "override" ? "channelPersonaModeOverride" : "channelPersonaModeInherit")
 								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
-									size: 15,
-									className: `flex-none translate-y-[0.5px] text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${policyMenuOpen ? "rotate-180" : ""}`
+									size: 14,
+									className: `flex-none text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${personaModeMenuOpen ? "rotate-180" : ""}`
 								})]
 							})
 						})]
-					})
-				]
-			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Section$1, {
-				title: t("channelChatObserverTitle"),
-				description: t("channelChatObserverDescription"),
-				children: [
-					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "flex items-center justify-between gap-4",
+					}), effectiveForm.chatPersonaMode === "inherit" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						className: "m-0 text-xs text-(--dsw-alias-label-tertiary)",
+						children: t("channelPersonaInheritHint")
+					}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("textarea", {
+						id: `${id}-chat-persona`,
+						rows: 3,
+						maxLength: 2e3,
+						disabled: !channel || busy,
+						"aria-invalid": !personaValid,
+						"aria-describedby": `${id}-chat-persona-help`,
+						placeholder: t("channelChatPersonaPlaceholder"),
+						value: effectiveForm.chatPersona,
+						onChange: (event_1) => editForm({ chatPersona: event_1.target.value }),
+						className: "min-h-[68px] w-full resize-y rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 py-2 font-[inherit] text-xs leading-5 text-(--dsw-alias-label-primary) outline-none transition-colors placeholder:text-(--dsw-alias-label-dimmed) focus:border-(--dsw-alias-state-business-primary) aria-[invalid=true]:border-(--dsw-alias-state-error-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)"
+					})]
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) pt-4",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "min-w-0",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+							className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+							children: t("channelChatPassiveEnabled")
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+							children: t("channelChatPassiveEnabledHelp")
+						})]
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
+						checked: effectiveForm.passiveGroupEnabled,
+						disabled: !channel || busy,
+						label: t("channelChatPassiveEnabled"),
+						onChange: (passiveGroupEnabled) => editForm({
+							passiveGroupEnabled,
+							scenarioPreset: "custom"
+						})
+					})]
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex flex-wrap items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) pt-4",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "min-w-0 flex-1 basis-52",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+							className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+							children: t("channelChatTicketPolicy")
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+							children: t("channelChatTicketPolicyHelp")
+						})]
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
+						open: policyMenuOpen,
+						onClose: () => setPolicyMenuOpen(false),
+						items: policyItems,
+						selectedId: effectiveForm.passiveTicketPolicy,
+						onSelect: (selected_1) => {
+							setPolicyMenuOpen(false);
+							editForm({ passiveTicketPolicy: selected_1 });
+						},
+						align: "end",
+						side: "bottom",
+						portal: true,
+						anchor: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+							type: "button",
+							disabled: !channel || busy,
+							"aria-haspopup": "menu",
+							"aria-expanded": policyMenuOpen,
+							"aria-label": t("channelChatTicketPolicy"),
+							onClick: () => setPolicyMenuOpen(_temp12$1),
+							className: "inline-flex h-8 min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2) pr-2 pl-2.5 text-xs leading-4 font-normal text-(--dsw-alias-label-primary) outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) aria-[expanded=true]:bg-(--dsw-alias-interactive-bg-hover) focus-visible:ring-2 focus-visible:ring-(--dsw-alias-state-business-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "truncate",
+								children: t(effectiveForm.passiveTicketPolicy === "auto_create" ? "channelChatPolicyAutoCreate" : "channelChatPolicyRequireApproval")
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
+								size: 15,
+								className: `flex-none translate-y-[0.5px] text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${policyMenuOpen ? "rotate-180" : ""}`
+							})]
+						})
+					})]
+				})
+			]
+		}),
+		/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Section$1, {
+			title: t("channelChatObserverTitle"),
+			description: t("channelChatObserverDescription"),
+			children: [
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex flex-wrap items-center justify-between gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-4 py-3",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "min-w-0 flex-1",
 						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "min-w-0",
+							className: "flex flex-wrap items-center gap-2",
 							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
 								className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
-								children: t("channelChatObserverEnabled")
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-								className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-								children: t("channelChatObserverEnabledHelp")
+								children: t("channelObserverRulesRowTitle")
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+								tone: "info",
+								children: t("settingAgentMaintainedBadge")
 							})]
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
-							checked: effectiveForm.observer.enabled,
-							disabled: !channel || busy,
-							label: t("channelChatObserverEnabled"),
-							onChange: (enabled) => editObserver({ enabled })
-						})]
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "grid gap-3 border-t border-(--dsw-alias-border-l3) pt-4 @min-[540px]:grid-cols-2",
-						children: [
-							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex flex-col gap-1.5",
-								children: [
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
-										htmlFor: `${id}-observer-quiet`,
-										className: "text-xs font-medium text-(--dsw-alias-label-primary)",
-										children: `${t("channelChatObserverQuietSeconds")} (${t("settingSecondsUnit")})`
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
-										id: `${id}-observer-quiet`,
-										type: "number",
-										min: 0,
-										max: 3600,
-										step: 1,
-										disabled: !channel || busy,
-										"aria-invalid": !quietValid,
-										"aria-describedby": `${id}-observer-quiet-help`,
-										value: Number.isFinite(effectiveForm.observer.quietSeconds) ? String(effectiveForm.observer.quietSeconds) : "",
-										className: "tabular-nums !text-xs",
-										onChange: (event_4) => editObserver({ quietSeconds: event_4.target.value === "" ? NaN : Number(event_4.target.value) })
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-										id: `${id}-observer-quiet-help`,
-										className: "m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-										children: t("channelChatObserverQuietSecondsHelp")
-									})
-								]
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex flex-col gap-1.5",
-								children: [
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
-										htmlFor: `${id}-observer-force-count`,
-										className: "text-xs font-medium text-(--dsw-alias-label-primary)",
-										children: `${t("channelChatObserverForceCount")} (${t("channelChatMessagesUnit")})`
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
-										id: `${id}-observer-force-count`,
-										type: "number",
-										min: 0,
-										max: 1e3,
-										step: 1,
-										disabled: !channel || busy,
-										"aria-invalid": !forceCountValid,
-										"aria-describedby": `${id}-observer-force-count-help`,
-										value: Number.isFinite(effectiveForm.observer.forceMessageCount) ? String(effectiveForm.observer.forceMessageCount) : "",
-										className: "tabular-nums !text-xs",
-										onChange: (event_5) => editObserver({ forceMessageCount: event_5.target.value === "" ? NaN : Number(event_5.target.value) })
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-										id: `${id}-observer-force-count-help`,
-										className: "m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-										children: t("channelChatObserverForceCountHelp")
-									})
-								]
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex flex-col gap-1.5",
-								children: [
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
-										htmlFor: `${id}-observer-force-wait`,
-										className: "text-xs font-medium text-(--dsw-alias-label-primary)",
-										children: `${t("channelChatObserverForceWait")} (${t("settingSecondsUnit")})`
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
-										id: `${id}-observer-force-wait`,
-										type: "number",
-										min: 0,
-										max: 86400,
-										step: 1,
-										disabled: !channel || busy,
-										"aria-invalid": !forceWaitValid,
-										"aria-describedby": `${id}-observer-force-wait-help`,
-										value: Number.isFinite(effectiveForm.observer.forceWaitSeconds) ? String(effectiveForm.observer.forceWaitSeconds) : "",
-										className: "tabular-nums !text-xs",
-										onChange: (event_6) => editObserver({ forceWaitSeconds: event_6.target.value === "" ? NaN : Number(event_6.target.value) })
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-										id: `${id}-observer-force-wait-help`,
-										className: "m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-										children: t("channelChatObserverForceWaitHelp")
-									})
-								]
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex flex-col gap-1.5",
-								children: [
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
-										htmlFor: `${id}-observer-cooldown`,
-										className: "text-xs font-medium text-(--dsw-alias-label-primary)",
-										children: `${t("channelChatObserverCooldown")} (${t("settingSecondsUnit")})`
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
-										id: `${id}-observer-cooldown`,
-										type: "number",
-										min: 0,
-										max: 86400,
-										step: 1,
-										disabled: !channel || busy,
-										"aria-invalid": !cooldownValid,
-										"aria-describedby": `${id}-observer-cooldown-help`,
-										value: Number.isFinite(effectiveForm.observer.cooldownSeconds) ? String(effectiveForm.observer.cooldownSeconds) : "",
-										className: "tabular-nums !text-xs",
-										onChange: (event_7) => editObserver({ cooldownSeconds: event_7.target.value === "" ? NaN : Number(event_7.target.value) })
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-										id: `${id}-observer-cooldown-help`,
-										className: "m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-										children: t("channelChatObserverCooldownHelp")
-									})
-								]
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex flex-col gap-1.5 @min-[540px]:col-span-2",
-								children: [
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
-										htmlFor: `${id}-observer-budget`,
-										className: "text-xs font-medium text-(--dsw-alias-label-primary)",
-										children: `${t("channelChatObserverBudget")} (${t("channelChatObserverCallsUnit")})`
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
-										id: `${id}-observer-budget`,
-										type: "number",
-										min: 0,
-										max: 1e3,
-										step: 1,
-										disabled: !channel || busy,
-										"aria-invalid": !budgetValid,
-										"aria-describedby": `${id}-observer-budget-help`,
-										value: Number.isFinite(effectiveForm.observer.hourlyBudget) ? String(effectiveForm.observer.hourlyBudget) : "",
-										className: "tabular-nums !text-xs @min-[540px]:max-w-64",
-										onChange: (event_8) => editObserver({ hourlyBudget: event_8.target.value === "" ? NaN : Number(event_8.target.value) })
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-										id: `${id}-observer-budget-help`,
-										className: "m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-										children: t("channelChatObserverBudgetHelp")
-									})
-								]
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+							children: t("channelObserverRulesSummary", {
+								keywords: (effectiveForm.observer.criteria.triggerKeywords ?? []).length,
+								focus: effectiveForm.observer.criteria.focusTopics.length,
+								ignore: effectiveForm.observer.criteria.ignoreTopics.length,
+								instructions: t(effectiveForm.observer.criteria.instructions.trim() ? "channelObserverRulesInstSet" : "channelObserverRulesInstEmpty")
 							})
-						]
+						})]
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+						type: "button",
+						size: "sm",
+						variant: "outline",
+						disabled: !channel || busy,
+						onClick: () => setRulesModalOpen(true),
+						children: t("channelObserverRulesManage")
+					})]
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Modal, {
+					open: rulesModalOpen,
+					onClose: () => setRulesModalOpen(false),
+					title: t("channelObserverRulesRowTitle"),
+					description: t("channelChatObserverDescription"),
+					closeLabel: t("modalDone"),
+					footer: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+						type: "button",
+						size: "sm",
+						variant: "primary",
+						onClick: () => setRulesModalOpen(false),
+						children: t("modalDone")
 					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "flex flex-col gap-3 border-t border-(--dsw-alias-border-l3) pt-4",
+					children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "flex max-h-[65vh] min-w-0 flex-col gap-4 overflow-y-auto pr-1",
 						children: [
 							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex flex-col gap-1.5",
+								className: "flex flex-col gap-2",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+									className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+									children: t("channelChatTriggerKeywords")
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+									id: `${id}-trigger-keywords-help`,
+									className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+									children: t("channelChatTriggerKeywordsHelp")
+								})] }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ObserverTopicList, {
+									id: `${id}-trigger-keywords`,
+									value: effectiveForm.observer.criteria.triggerKeywords ?? [],
+									disabled: !channel || busy,
+									describedBy: `${id}-trigger-keywords-help`,
+									onChange: (triggerKeywords) => editObserverCriteria({ triggerKeywords })
+								})]
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "grid gap-3 border-t border-(--dsw-alias-border-l3) pt-3 sm:grid-cols-2",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									className: "flex flex-col gap-2",
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+										className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+										children: t("channelChatObserverFocusTopics")
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+										id: `${id}-focus-topics-help`,
+										className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+										children: t("channelChatObserverFocusTopicsHelp")
+									})] }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ObserverTopicList, {
+										id: `${id}-focus-topics`,
+										value: effectiveForm.observer.criteria.focusTopics,
+										disabled: !channel || busy,
+										describedBy: `${id}-focus-topics-help`,
+										onChange: (focusTopics) => editObserverCriteria({ focusTopics })
+									})]
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									className: "flex flex-col gap-2",
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+										className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+										children: t("channelChatObserverIgnoreTopics")
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+										id: `${id}-ignore-topics-help`,
+										className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+										children: t("channelChatObserverIgnoreTopicsHelp")
+									})] }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ObserverTopicList, {
+										id: `${id}-ignore-topics`,
+										value: effectiveForm.observer.criteria.ignoreTopics,
+										disabled: !channel || busy,
+										describedBy: `${id}-ignore-topics-help`,
+										onChange: (ignoreTopics) => editObserverCriteria({ ignoreTopics })
+									})]
+								})]
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "flex flex-col gap-1.5 border-t border-(--dsw-alias-border-l3) pt-3",
 								children: [
 									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
 										htmlFor: `${id}-observer-instructions`,
@@ -14009,7 +15256,7 @@ function ChatDetailForm(t0) {
 										"aria-describedby": `${id}-observer-instructions-help`,
 										placeholder: t("channelChatObserverInstructionsPlaceholder"),
 										value: effectiveForm.observer.criteria.instructions,
-										onChange: (event_9) => editObserverCriteria({ instructions: event_9.target.value }),
+										onChange: (event_2) => editObserverCriteria({ instructions: event_2.target.value }),
 										className: "min-h-[68px] w-full resize-y rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 py-2 font-[inherit] text-xs leading-5 text-(--dsw-alias-label-primary) outline-none transition-colors placeholder:text-(--dsw-alias-label-dimmed) focus:border-(--dsw-alias-state-business-primary) aria-[invalid=true]:border-(--dsw-alias-state-error-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)"
 									}),
 									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
@@ -14018,51 +15265,397 @@ function ChatDetailForm(t0) {
 										children: t("channelChatObserverInstructionsHelp")
 									})
 								]
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-4",
-								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
-									className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
-									children: t("channelChatObserverFocusTopics")
-								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-									id: `${id}-focus-topics-help`,
-									className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-									children: t("channelChatObserverFocusTopicsHelp")
-								})] }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ObserverTopicList, {
-									id: `${id}-focus-topics`,
-									value: effectiveForm.observer.criteria.focusTopics,
-									disabled: !channel || busy,
-									describedBy: `${id}-focus-topics-help`,
-									onChange: (focusTopics) => editObserverCriteria({ focusTopics })
-								})]
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-4",
-								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
-									className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
-									children: t("channelChatObserverIgnoreTopics")
-								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-									id: `${id}-ignore-topics-help`,
-									className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-									children: t("channelChatObserverIgnoreTopicsHelp")
-								})] }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ObserverTopicList, {
-									id: `${id}-ignore-topics`,
-									value: effectiveForm.observer.criteria.ignoreTopics,
-									disabled: !channel || busy,
-									describedBy: `${id}-ignore-topics-help`,
-									onChange: (ignoreTopics) => editObserverCriteria({ ignoreTopics })
-								})]
 							})
 						]
 					})
-				]
-			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Section$1, {
-				title: t(isDsBot ? "channelDsBotAccessTitle" : "channelChatAccessTitle"),
-				description: t(isDsBot ? "channelDsBotAccessDescription" : "channelChatAccessDescription"),
-				children: [
-					!isDsBot && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "flex flex-col gap-2",
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex flex-col gap-3 border-t border-(--dsw-alias-border-l3) pt-3",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+						type: "button",
+						"aria-expanded": advancedOpen,
+						onClick: () => setAdvancedOpen(_temp13),
+						className: "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border-0 bg-transparent px-1 py-1 text-left font-[inherit] text-[13px] font-medium text-(--dsw-alias-label-primary) outline-none hover:bg-(--dsw-alias-card-fill)",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+							className: "inline-flex items-center gap-1.5",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
+								size: 14,
+								className: `text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${advancedOpen ? "" : "-rotate-90"}`
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("channelChatAdvancedTitle") })]
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: "text-[11px] font-normal text-(--dsw-alias-label-tertiary)",
+							children: t("channelChatAdvancedHint")
+						})]
+					}), advancedOpen && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "flex flex-col gap-4 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) p-4",
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "flex items-center justify-between gap-4",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									className: "min-w-0",
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+										className: "m-0 text-xs font-medium text-(--dsw-alias-label-primary)",
+										children: t("channelChatObserverEnabled")
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+										className: "m-0 mt-0.5 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+										children: t("channelChatObserverEnabledHelp")
+									})]
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
+									checked: effectiveForm.observer.enabled,
+									disabled: !channel || busy,
+									label: t("channelChatObserverEnabled"),
+									onChange: (enabled) => editObserver({ enabled })
+								})]
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "flex items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) pt-3",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									className: "min-w-0",
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+										className: "m-0 text-xs font-medium text-(--dsw-alias-label-primary)",
+										children: t("channelChatKeywordBypassCooldown")
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+										className: "m-0 mt-0.5 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+										children: t("channelChatKeywordBypassCooldownHelp")
+									})]
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
+									checked: effectiveForm.observer.keywordBypassCooldown ?? true,
+									disabled: !channel || busy,
+									label: t("channelChatKeywordBypassCooldown"),
+									onChange: (keywordBypassCooldown) => editObserver({ keywordBypassCooldown })
+								})]
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-3",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									className: "flex items-center justify-between gap-4",
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+										className: "min-w-0",
+										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+											className: "m-0 text-xs font-medium text-(--dsw-alias-label-primary)",
+											children: t("channelChatQuietHours")
+										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+											className: "m-0 mt-0.5 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+											children: t("channelChatQuietHoursHelp")
+										})]
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
+										checked: effectiveForm.quietHoursEnabled,
+										disabled: !channel || busy,
+										label: t("channelChatQuietHours"),
+										onChange: (quietHoursEnabled) => editForm({ quietHoursEnabled })
+									})]
+								}), effectiveForm.quietHoursEnabled && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-2",
+									children: [
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+											value: effectiveForm.quietHoursStart,
+											disabled: !channel || busy,
+											placeholder: "22:00",
+											className: "w-24 font-mono !text-xs",
+											onChange: (event_3) => editForm({ quietHoursStart: event_3.target.value })
+										}),
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+											className: "text-xs text-(--dsw-alias-label-tertiary)",
+											children: "–"
+										}),
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+											value: effectiveForm.quietHoursEnd,
+											disabled: !channel || busy,
+											placeholder: "09:00",
+											className: "w-24 font-mono !text-xs",
+											onChange: (event_4) => editForm({ quietHoursEnd: event_4.target.value })
+										})
+									]
+								})]
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "grid gap-3 border-t border-(--dsw-alias-border-l3) pt-3 @min-[540px]:grid-cols-2",
+								children: [
+									/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+										className: "flex flex-col gap-1",
+										children: [
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+												htmlFor: `${id}-inbound-debounce`,
+												className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+												children: `${t("channelChatInboundDebounce")} (${t("settingSecondsUnit")})`
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+												id: `${id}-inbound-debounce`,
+												type: "number",
+												min: 0,
+												max: 10,
+												step: .1,
+												disabled: !channel || busy,
+												"aria-invalid": !debounceValid,
+												value: Number.isFinite(effectiveForm.inboundDebounceSeconds) ? String(effectiveForm.inboundDebounceSeconds) : "",
+												className: "tabular-nums !text-xs",
+												onChange: (event_5) => editForm({ inboundDebounceSeconds: event_5.target.value === "" ? NaN : Number(event_5.target.value) })
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+												className: "m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+												children: t("channelChatInboundDebounceHelp")
+											})
+										]
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+										className: "flex flex-col gap-1",
+										children: [
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+												htmlFor: `${id}-keyword-coalesce`,
+												className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+												children: `${t("channelChatKeywordCoalesce")} (${t("settingSecondsUnit")})`
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+												id: `${id}-keyword-coalesce`,
+												type: "number",
+												min: 0,
+												max: 15,
+												step: 1,
+												disabled: !channel || busy,
+												"aria-invalid": !coalesceValid,
+												value: Number.isFinite(effectiveForm.observer.keywordCoalesceSeconds ?? 3) ? String(effectiveForm.observer.keywordCoalesceSeconds ?? 3) : "",
+												className: "tabular-nums !text-xs",
+												onChange: (event_6) => editObserver({ keywordCoalesceSeconds: event_6.target.value === "" ? NaN : Number(event_6.target.value) })
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+												className: "m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+												children: t("channelChatKeywordCoalesceHelp")
+											})
+										]
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+										className: "flex flex-col gap-1",
+										children: [
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+												htmlFor: `${id}-passive-interval`,
+												className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+												children: `${t("channelChatPassiveInterval")} (${t("settingSecondsUnit")})`
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+												id: `${id}-passive-interval`,
+												type: "number",
+												min: 0,
+												max: 86400,
+												step: 1,
+												disabled: !channel || busy,
+												"aria-invalid": !intervalValid,
+												value: Number.isFinite(effectiveForm.passiveIntervalSeconds) ? String(effectiveForm.passiveIntervalSeconds) : "",
+												className: "tabular-nums !text-xs",
+												onChange: (event_7) => editForm({ passiveIntervalSeconds: event_7.target.value === "" ? NaN : Number(event_7.target.value) })
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+												className: "m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+												children: t("channelChatPassiveIntervalHelp")
+											})
+										]
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+										className: "flex flex-col gap-1",
+										children: [
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+												htmlFor: `${id}-passive-count`,
+												className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+												children: `${t("channelChatPassiveCount")} (${t("channelChatMessagesUnit")})`
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+												id: `${id}-passive-count`,
+												type: "number",
+												min: 0,
+												max: 1e3,
+												step: 1,
+												disabled: !channel || busy,
+												"aria-invalid": !countValid,
+												value: Number.isFinite(effectiveForm.passiveMessageCount) ? String(effectiveForm.passiveMessageCount) : "",
+												className: "tabular-nums !text-xs",
+												onChange: (event_8) => editForm({ passiveMessageCount: event_8.target.value === "" ? NaN : Number(event_8.target.value) })
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+												className: "m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+												children: t("channelChatPassiveCountHelp")
+											})
+										]
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+										className: "flex flex-col gap-1",
+										children: [
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+												htmlFor: `${id}-observer-quiet`,
+												className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+												children: `${t("channelChatObserverQuietSeconds")} (${t("settingSecondsUnit")})`
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+												id: `${id}-observer-quiet`,
+												type: "number",
+												min: 0,
+												max: 3600,
+												step: 1,
+												disabled: !channel || busy,
+												"aria-invalid": !quietValid,
+												value: Number.isFinite(effectiveForm.observer.quietSeconds) ? String(effectiveForm.observer.quietSeconds) : "",
+												className: "tabular-nums !text-xs",
+												onChange: (event_9) => editObserver({ quietSeconds: event_9.target.value === "" ? NaN : Number(event_9.target.value) })
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+												className: "m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+												children: t("channelChatObserverQuietSecondsHelp")
+											})
+										]
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+										className: "flex flex-col gap-1",
+										children: [
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+												htmlFor: `${id}-observer-force-count`,
+												className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+												children: `${t("channelChatObserverForceCount")} (${t("channelChatMessagesUnit")})`
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+												id: `${id}-observer-force-count`,
+												type: "number",
+												min: 0,
+												max: 1e3,
+												step: 1,
+												disabled: !channel || busy,
+												"aria-invalid": !forceCountValid,
+												value: Number.isFinite(effectiveForm.observer.forceMessageCount) ? String(effectiveForm.observer.forceMessageCount) : "",
+												className: "tabular-nums !text-xs",
+												onChange: (event_10) => editObserver({ forceMessageCount: event_10.target.value === "" ? NaN : Number(event_10.target.value) })
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+												className: "m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+												children: t("channelChatObserverForceCountHelp")
+											})
+										]
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+										className: "flex flex-col gap-1",
+										children: [
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+												htmlFor: `${id}-observer-force-wait`,
+												className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+												children: `${t("channelChatObserverForceWait")} (${t("settingSecondsUnit")})`
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+												id: `${id}-observer-force-wait`,
+												type: "number",
+												min: 0,
+												max: 86400,
+												step: 1,
+												disabled: !channel || busy,
+												"aria-invalid": !forceWaitValid,
+												value: Number.isFinite(effectiveForm.observer.forceWaitSeconds) ? String(effectiveForm.observer.forceWaitSeconds) : "",
+												className: "tabular-nums !text-xs",
+												onChange: (event_11) => editObserver({ forceWaitSeconds: event_11.target.value === "" ? NaN : Number(event_11.target.value) })
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+												className: "m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+												children: t("channelChatObserverForceWaitHelp")
+											})
+										]
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+										className: "flex flex-col gap-1",
+										children: [
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+												htmlFor: `${id}-observer-cooldown`,
+												className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+												children: `${t("channelChatObserverCooldown")} (${t("settingSecondsUnit")})`
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+												id: `${id}-observer-cooldown`,
+												type: "number",
+												min: 0,
+												max: 86400,
+												step: 1,
+												disabled: !channel || busy,
+												"aria-invalid": !cooldownValid,
+												value: Number.isFinite(effectiveForm.observer.cooldownSeconds) ? String(effectiveForm.observer.cooldownSeconds) : "",
+												className: "tabular-nums !text-xs",
+												onChange: (event_12) => editObserver({ cooldownSeconds: event_12.target.value === "" ? NaN : Number(event_12.target.value) })
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+												className: "m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+												children: t("channelChatObserverCooldownHelp")
+											})
+										]
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+										className: "flex flex-col gap-1 @min-[540px]:col-span-2",
+										children: [
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+												htmlFor: `${id}-observer-budget`,
+												className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+												children: `${t("channelChatObserverBudget")} (${t("channelChatObserverCallsUnit")})`
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+												id: `${id}-observer-budget`,
+												type: "number",
+												min: 0,
+												max: 1e3,
+												step: 1,
+												disabled: !channel || busy,
+												"aria-invalid": !budgetValid,
+												value: Number.isFinite(effectiveForm.observer.hourlyBudget) ? String(effectiveForm.observer.hourlyBudget) : "",
+												className: "tabular-nums !text-xs @min-[540px]:max-w-64",
+												onChange: (event_13) => editObserver({ hourlyBudget: event_13.target.value === "" ? NaN : Number(event_13.target.value) })
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+												className: "m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+												children: t("channelChatObserverBudgetHelp")
+											})
+										]
+									})
+								]
+							})
+						]
+					})]
+				})
+			]
+		}),
+		/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Section$1, {
+			title: t(isDsBot ? "channelDsBotAccessTitle" : "channelChatAccessTitle"),
+			description: t(isDsBot ? "channelDsBotAccessDescription" : "channelChatAccessDescription"),
+			children: [
+				!isDsBot && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChatAdminBind, {
+						channelId: kind,
+						disabled: !channel || busy,
+						onBound: (t108) => {
+							const { boundSenderId, account: account_0 } = t108;
+							const senderId = boundSenderId?.trim();
+							if (!senderId) return;
+							setFormDraft((prev_5) => {
+								if (!prev_5) return prev_5;
+								const senderKey = senderId.toLowerCase();
+								const allowUsers = [...prev_5.allowUsers];
+								let bindings = prev_5.bindings.map(_temp14);
+								const accountName = account_0?.trim();
+								if (accountName) {
+									const accountKey = accountName.toLowerCase();
+									bindings = bindings.map((item_7) => ({
+										...item_7,
+										userIds: item_7.account.trim().toLowerCase() === accountKey ? item_7.userIds : item_7.userIds.filter((id_0) => id_0.trim().toLowerCase() !== senderKey)
+									}));
+									const matched = bindings.find((item_8) => item_8.account.trim().toLowerCase() === accountKey);
+									if (matched) {
+										if (!matched.userIds.some((id_1) => id_1.trim().toLowerCase() === senderKey)) matched.userIds.push(senderId);
+									} else bindings.push({
+										key: `bound-${Date.now()}-${senderId}`,
+										account: accountName,
+										userIds: [senderId]
+									});
+									if (!allowUsers.some((entry) => entry.trim().toLowerCase() === accountKey)) allowUsers.push(accountName);
+								} else if (!allowUsers.some((entry_0) => entry_0.trim().toLowerCase() === senderKey)) allowUsers.push(senderId);
+								return {
+									...prev_5,
+									allowUsers,
+									bindings
+								};
+							});
+						}
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-4",
 						children: [
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 								className: "text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
@@ -14085,273 +15678,247 @@ function ChatDetailForm(t0) {
 								children: t(effectiveForm.groupListenMode === "allowlist" ? "channelChatGroupListenAllowlistHelp" : "channelChatGroupListenAllHelp")
 							})
 						]
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 						className: "flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-4",
 						children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChatUserBindings, {
 							rows: effectiveForm.bindings,
 							members: knownMembers,
 							disabled: !channel || busy,
-							onChange: (bindings) => editForm({ bindings })
+							onChange: (bindings_0) => editForm({ bindings: bindings_0 })
 						})
-					})] }),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: isDsBot ? "flex flex-col gap-2" : "flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-4",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
-							className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
-							children: t(isDsBot ? "channelDsBotAllowUsers" : "channelChatAllowUsers")
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-							id: `${id}-allow-help`,
-							className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-							children: t(isDsBot ? "channelDsBotAllowHelp" : "channelChatAllowUsersHelp")
-						})] }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChatUserList, {
-							id: `${id}-allow-users`,
-							value: effectiveForm.allowUsers,
-							disabled: !channel || busy,
-							describedBy: `${id}-allow-help`,
-							members: knownMembers,
-							bindings: effectiveBindings,
-							onChange: (allowUsers) => editForm({ allowUsers })
-						})]
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-4",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
-							className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
-							children: t("channelChatDenyUsers")
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-							id: `${id}-deny-help`,
-							className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-							children: t("channelChatDenyUsersHelp")
-						})] }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChatUserList, {
-							id: `${id}-deny-users`,
-							value: effectiveForm.denyUsers,
-							disabled: !channel || busy,
-							describedBy: `${id}-deny-help`,
-							members: knownMembers,
-							bindings: effectiveBindings,
-							onChange: (denyUsers) => editForm({ denyUsers })
-						})]
 					})
-				]
-			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section$1, {
-				title: t("channelChatGroupsTitle"),
-				description: t(isDsBot ? "channelDsBotGroupsHelp" : "channelChatGroupsDescription"),
-				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChatGroupOverrides, {
-					kind,
-					rooms: channel?.meshRooms,
-					listenMode: effectiveForm.groupListenMode,
-					rows: effectiveForm.groups,
-					projects: projectOptions,
-					disabled: !channel || busy,
-					onChange: (groups) => editForm({ groups })
+				] }),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: isDsBot ? "flex flex-col gap-2" : "flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-4",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+						className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+						children: t(isDsBot ? "channelDsBotAllowUsers" : "channelChatAllowUsers")
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						id: `${id}-allow-help`,
+						className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+						children: t(isDsBot ? "channelDsBotAllowHelp" : "channelChatAllowUsersHelp")
+					})] }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChatUserList, {
+						id: `${id}-allow-users`,
+						value: effectiveForm.allowUsers,
+						disabled: !channel || busy,
+						describedBy: `${id}-allow-help`,
+						members: knownMembers,
+						bindings: effectiveBindings,
+						onChange: (allowUsers_0) => editForm({ allowUsers: allowUsers_0 })
+					})]
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-4",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+						className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+						children: t("channelChatDenyUsers")
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						id: `${id}-deny-help`,
+						className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+						children: t("channelChatDenyUsersHelp")
+					})] }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChatUserList, {
+						id: `${id}-deny-users`,
+						value: effectiveForm.denyUsers,
+						disabled: !channel || busy,
+						describedBy: `${id}-deny-help`,
+						members: knownMembers,
+						bindings: effectiveBindings,
+						onChange: (denyUsers) => editForm({ denyUsers })
+					})]
 				})
-			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				className: "flex flex-wrap items-center justify-end gap-2 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-5 py-3.5",
-				children: [
-					notice && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-						role: "status",
-						className: "m-0 mr-auto text-xs leading-5 text-(--dsw-alias-label-secondary)",
-						children: notice
-					}),
-					errorMessage && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-						role: "alert",
-						className: "m-0 mr-auto text-xs leading-5 text-(--dsw-alias-state-error-primary)",
-						children: errorMessage
-					}),
-					!errorMessage && dirty && !formValid && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-						role: "alert",
-						className: "m-0 mr-auto text-xs leading-5 text-(--dsw-alias-state-error-primary)",
-						children: t(!credentialsValid ? "channelChatCredentialBothRequired" : !intervalValid || !countValid ? "channelChatThresholdInvalid" : !personaValid ? "channelChatPersonaInvalid" : !observerValid ? "channelChatObserverInvalid" : !bindingsValid ? "channelChatBindingInvalid" : groupError)
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-						type: "button",
-						size: "sm",
-						variant: "ghost",
-						disabled: busy || !dirty,
-						onClick: discardDraft,
-						children: t("settingDiscard")
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-						type: "button",
-						size: "sm",
-						variant: "primary",
-						disabled: !channel || busy || !dirty || !formValid,
-						onClick: () => handleSave("all"),
-						children: t(saveMutation.isPending ? "channelSaving" : "channelSaveConfiguration")
-					})
-				]
+			]
+		}),
+		/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section$1, {
+			title: t("channelChatGroupsTitle"),
+			description: t(isDsBot ? "channelDsBotGroupsHelp" : "channelChatGroupsDescription"),
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChatGroupOverrides, {
+				kind,
+				rooms: isDsBot ? channel?.meshRooms : channel?.knownRooms,
+				listenMode: effectiveForm.groupListenMode,
+				rows: effectiveForm.groups,
+				projects: projectOptions,
+				disabled: !channel || busy,
+				onChange: (groups) => editForm({ groups })
 			})
-		] });
-		$[274] = bindingsValid;
-		$[275] = budgetValid;
-		$[276] = busy;
-		$[277] = channel;
-		$[278] = cooldownValid;
-		$[279] = countValid;
-		$[280] = credentialsValid;
-		$[281] = dirty;
-		$[282] = discardDraft;
-		$[283] = editForm;
-		$[284] = editObserver;
-		$[285] = editObserverCriteria;
-		$[286] = effectiveBindings;
-		$[287] = effectiveForm;
-		$[288] = errorMessage;
-		$[289] = forceCountValid;
-		$[290] = forceWaitValid;
-		$[291] = formValid;
-		$[292] = groupError;
-		$[293] = handleSave;
-		$[294] = hasCredential;
-		$[295] = id;
-		$[296] = instructionsValid;
-		$[297] = intervalValid;
-		$[298] = isDsBot;
-		$[299] = kind;
-		$[300] = knownMembers;
-		$[301] = listenModeTabs;
-		$[302] = notice;
-		$[303] = observerValid;
-		$[304] = personaValid;
-		$[305] = policyItems;
-		$[306] = policyMenuOpen;
-		$[307] = projectOptions;
-		$[308] = quietValid;
-		$[309] = saveMutation.isPending;
-		$[310] = setPolicyMenuOpen;
-		$[311] = t;
-		$[312] = t101;
-	} else t101 = $[312];
-	let t102;
-	if ($[313] !== t100 || $[314] !== t101) {
-		t102 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: t92,
-			children: [t100, t101]
+		}),
+		/* @__PURE__ */ (0, react_jsx_runtime.jsx)(StickySaveBar, {
+			dirty,
+			valid: Boolean(channel) && formValid,
+			pending: busy,
+			saveLabel: t("channelSaveConfiguration"),
+			notice,
+			error: errorMessage ?? (!errorMessage && dirty && !formValid ? t(!credentialsValid ? "channelChatCredentialBothRequired" : !intervalValid || !countValid ? "channelChatThresholdInvalid" : !personaValid ? "channelChatPersonaInvalid" : !observerValid ? "channelChatObserverInvalid" : !bindingsValid ? "channelChatBindingInvalid" : groupError) : null),
+			onDiscard: discardDraft,
+			onSave: () => handleSave("all")
+		})
+	] });
+	let t109;
+	if ($[255] !== t106 || $[256] !== t107) {
+		t109 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: t98,
+			children: [t106, t107]
 		});
-		$[313] = t100;
-		$[314] = t101;
-		$[315] = t102;
-	} else t102 = $[315];
-	let t103;
-	if ($[316] !== isDsBot || $[317] !== kind || $[318] !== t) {
-		t103 = isDsBot ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section$1, {
+		$[255] = t106;
+		$[256] = t107;
+		$[257] = t109;
+	} else t109 = $[257];
+	let t110;
+	if ($[258] !== isDsBot || $[259] !== isFeishu || $[260] !== t) {
+		t110 = isDsBot ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section$1, {
 			title: t("channelDsBotIdentity"),
 			description: t("channelDsBotIdentityHelp"),
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 				className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 				children: t("channelDsBotAccessHelp")
 			})
-		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Environment, { description: t(kind === "feishu" ? "channelFeishuEnvironment" : "channelQqEnvironment") });
-		$[316] = isDsBot;
-		$[317] = kind;
-		$[318] = t;
-		$[319] = t103;
-	} else t103 = $[319];
-	let t104;
-	if ($[320] !== t102 || $[321] !== t103) {
-		t104 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: t91,
-			children: [t102, t103]
+		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Environment, { description: t(isFeishu ? "channelFeishuEnvironment" : "channelQqEnvironment") });
+		$[258] = isDsBot;
+		$[259] = isFeishu;
+		$[260] = t;
+		$[261] = t110;
+	} else t110 = $[261];
+	let t111;
+	if ($[262] !== busy || $[263] !== deleteInstanceMutation || $[264] !== isCustomInstance || $[265] !== t) {
+		t111 = isCustomInstance && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			className: "flex justify-end",
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+				type: "button",
+				size: "sm",
+				variant: "outline",
+				className: "text-(--dsw-alias-state-error-primary)!",
+				disabled: busy,
+				onClick: () => deleteInstanceMutation.mutate(),
+				children: t("channelDeleteInstance")
+			})
 		});
-		$[320] = t102;
-		$[321] = t103;
-		$[322] = t104;
-	} else t104 = $[322];
-	const t105 = isDsBot ? botAccount || channel?.providerId : void 0;
-	let t106;
-	if ($[323] !== setConfirmingDelete) {
-		t106 = () => setConfirmingDelete(false);
-		$[323] = setConfirmingDelete;
-		$[324] = t106;
-	} else t106 = $[324];
-	let t107;
-	if ($[325] !== clearMutation.isPending || $[326] !== confirmingDelete || $[327] !== handleClearCredentials || $[328] !== t105 || $[329] !== t106) {
-		t107 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(DeleteConfirmation, {
+		$[262] = busy;
+		$[263] = deleteInstanceMutation;
+		$[264] = isCustomInstance;
+		$[265] = t;
+		$[266] = t111;
+	} else t111 = $[266];
+	let t112;
+	if ($[267] !== t110 || $[268] !== t111) {
+		t112 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex flex-col gap-4",
+			children: [t110, t111]
+		});
+		$[267] = t110;
+		$[268] = t111;
+		$[269] = t112;
+	} else t112 = $[269];
+	let t113;
+	if ($[270] !== t109 || $[271] !== t112) {
+		t113 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: t97,
+			children: [t109, t112]
+		});
+		$[270] = t109;
+		$[271] = t112;
+		$[272] = t113;
+	} else t113 = $[272];
+	const t114 = isDsBot ? botAccount || channel?.providerId : void 0;
+	let t115;
+	if ($[273] !== setConfirmingDelete) {
+		t115 = () => setConfirmingDelete(false);
+		$[273] = setConfirmingDelete;
+		$[274] = t115;
+	} else t115 = $[274];
+	let t116;
+	if ($[275] !== clearMutation.isPending || $[276] !== confirmingDelete || $[277] !== handleClearCredentials || $[278] !== t114 || $[279] !== t115) {
+		t116 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(DeleteConfirmation, {
 			open: confirmingDelete,
 			deleting: clearMutation.isPending,
-			botName: t105,
-			onClose: t106,
+			botName: t114,
+			onClose: t115,
 			onConfirm: handleClearCredentials
 		});
-		$[325] = clearMutation.isPending;
-		$[326] = confirmingDelete;
-		$[327] = handleClearCredentials;
-		$[328] = t105;
-		$[329] = t106;
-		$[330] = t107;
-	} else t107 = $[330];
-	let t108;
-	if ($[331] !== t104 || $[332] !== t107 || $[333] !== t81 || $[334] !== t84 || $[335] !== t85 || $[336] !== t86 || $[337] !== t87 || $[338] !== t88 || $[339] !== t89 || $[340] !== t90) {
-		t108 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-			t81,
-			t84,
-			t85,
-			t86,
+		$[275] = clearMutation.isPending;
+		$[276] = confirmingDelete;
+		$[277] = handleClearCredentials;
+		$[278] = t114;
+		$[279] = t115;
+		$[280] = t116;
+	} else t116 = $[280];
+	let t117;
+	if ($[281] !== t113 || $[282] !== t116 || $[283] !== t87 || $[284] !== t90 || $[285] !== t91 || $[286] !== t92 || $[287] !== t93 || $[288] !== t94 || $[289] !== t95 || $[290] !== t96) {
+		t117 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 			t87,
-			t88,
-			t89,
 			t90,
-			t104,
-			t107
+			t91,
+			t92,
+			t93,
+			t94,
+			t95,
+			t96,
+			t113,
+			t116
 		] });
-		$[331] = t104;
-		$[332] = t107;
-		$[333] = t81;
-		$[334] = t84;
-		$[335] = t85;
-		$[336] = t86;
-		$[337] = t87;
-		$[338] = t88;
-		$[339] = t89;
-		$[340] = t90;
-		$[341] = t108;
-	} else t108 = $[341];
-	return t108;
+		$[281] = t113;
+		$[282] = t116;
+		$[283] = t87;
+		$[284] = t90;
+		$[285] = t91;
+		$[286] = t92;
+		$[287] = t93;
+		$[288] = t94;
+		$[289] = t95;
+		$[290] = t96;
+		$[291] = t117;
+	} else t117 = $[291];
+	return t117;
 }
-function _temp1$1(open_0) {
+function _temp14(item_6) {
+	return {
+		...item_6,
+		userIds: [...item_6.userIds]
+	};
+}
+function _temp13(prev_4) {
+	return !prev_4;
+}
+function _temp12$1(open_1) {
+	return !open_1;
+}
+function _temp11$1(open_0) {
 	return !open_0;
 }
-function _temp0$1(open) {
+function _temp10$1(prev_3) {
+	return !prev_3;
+}
+function _temp1$1(open) {
 	return !open;
 }
-function _temp9$2(account) {
+function _temp0$1(account) {
 	return account.role === "bot";
 }
-function _temp8$2(item_2) {
+function _temp9$2(item_3) {
+	return item_3.trim();
+}
+function _temp8$3(item_2) {
 	return item_2.trim();
 }
 function _temp7$5(item_1) {
 	return item_1.trim();
 }
-function _temp6$6(item_0) {
+function _temp6$8(item_0) {
 	return item_0.trim();
 }
-function _temp5$8(item) {
+function _temp5$10(item) {
 	return item.trim();
 }
-function _temp4$11(project_0) {
+function _temp4$12(project_0) {
 	return {
 		id: project_0.id,
 		name: project_0.name
 	};
 }
-function _temp3$15(project) {
+function _temp3$16(project) {
 	return project.available !== false;
 }
-function _temp2$23() {
+function _temp2$24() {
 	return getApiSupermeshProject();
-}
-// src/client/pages/channel/detail/components/feishu.tsx
-function FeishuDetail() {
-	const $ = (0, import_dist.c)(1);
-	let t0;
-	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
-		t0 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChatDetail, { kind: "feishu" }, "feishu");
-		$[0] = t0;
-	} else t0 = $[0];
-	return t0;
 }
 // src/client/pages/channel/detail/components/github.tsx
 function GithubDetail() {
@@ -15138,27 +16705,23 @@ function GitlabDetail() {
 		})
 	] });
 }
-// src/client/pages/channel/detail/components/qq.tsx
-function QqDetail() {
-	const $ = (0, import_dist.c)(1);
-	let t0;
-	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
-		t0 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChatDetail, { kind: "qq" }, "qq");
-		$[0] = t0;
-	} else t0 = $[0];
-	return t0;
-}
 // src/client/pages/channel/detail/components/wechat.tsx
 function WechatQrLogin(t0) {
-	const $ = (0, import_dist.c)(66);
-	const { disabled, primary, relogin, onBound } = t0;
+	const $ = (0, import_dist.c)(71);
+	const { channelId, disabled, primary, relogin, onBound } = t0;
 	const { t } = useTranslation();
 	const client = useQueryClient();
 	const [session, setSession] = (0, react.useState)(null);
 	const [startError, setStartError] = (0, react.useState)(null);
 	let t1;
-	if ($[0] !== onBound) {
-		t1 = (data) => {
+	if ($[0] !== channelId) {
+		t1 = () => postApiSupermeshChannelIdAuthentication({ id: encodeURIComponent(channelId) }, {});
+		$[0] = channelId;
+		$[1] = t1;
+	} else t1 = $[1];
+	let t2;
+	if ($[2] !== onBound) {
+		t2 = (data) => {
 			setStartError(null);
 			if (data.status === "succeeded") {
 				setSession(null);
@@ -15167,48 +16730,50 @@ function WechatQrLogin(t0) {
 			}
 			setSession(data);
 		};
-		$[0] = onBound;
-		$[1] = t1;
-	} else t1 = $[1];
-	let t2;
-	if ($[2] === Symbol.for("react.memo_cache_sentinel")) {
-		t2 = (error) => {
+		$[2] = onBound;
+		$[3] = t2;
+	} else t2 = $[3];
+	let t3;
+	if ($[4] === Symbol.for("react.memo_cache_sentinel")) {
+		t3 = (error) => {
 			setStartError(error instanceof Error ? error.message : "qr_start_failed");
 		};
-		$[2] = t2;
-	} else t2 = $[2];
-	let t3;
-	if ($[3] !== client) {
-		t3 = () => client.invalidateQueries({ queryKey: keys.channel });
-		$[3] = client;
 		$[4] = t3;
 	} else t3 = $[4];
 	let t4;
-	if ($[5] !== t1 || $[6] !== t3) {
-		t4 = {
-			mutationFn: _temp$35,
-			onSuccess: t1,
-			onError: t2,
-			onSettled: t3
-		};
-		$[5] = t1;
-		$[6] = t3;
-		$[7] = t4;
-	} else t4 = $[7];
-	const startAuth = useMutation(t4);
-	const authId = session?.id ?? "";
+	if ($[5] !== client) {
+		t4 = () => client.invalidateQueries({ queryKey: keys.channel });
+		$[5] = client;
+		$[6] = t4;
+	} else t4 = $[6];
 	let t5;
-	if ($[8] !== authId) {
-		t5 = keys.channelAuthentication("wechat", authId);
-		$[8] = authId;
-		$[9] = t5;
-	} else t5 = $[9];
+	if ($[7] !== t1 || $[8] !== t2 || $[9] !== t4) {
+		t5 = {
+			mutationFn: t1,
+			onSuccess: t2,
+			onError: t3,
+			onSettled: t4
+		};
+		$[7] = t1;
+		$[8] = t2;
+		$[9] = t4;
+		$[10] = t5;
+	} else t5 = $[10];
+	const startAuth = useMutation(t5);
+	const authId = session?.id ?? "";
 	let t6;
-	if ($[10] !== authId || $[11] !== client || $[12] !== onBound) {
-		t6 = async (t7) => {
-			const { signal } = t7;
+	if ($[11] !== authId || $[12] !== channelId) {
+		t6 = keys.channelAuthentication(channelId, authId);
+		$[11] = authId;
+		$[12] = channelId;
+		$[13] = t6;
+	} else t6 = $[13];
+	let t7;
+	if ($[14] !== authId || $[15] !== channelId || $[16] !== client || $[17] !== onBound) {
+		t7 = async (t8) => {
+			const { signal } = t8;
 			const next = await getApiSupermeshChannelIdAuthenticationAuthenticationId({
-				id: "wechat",
+				id: encodeURIComponent(channelId),
 				authenticationId: authId
 			}, { signal });
 			if (next.status === "succeeded") {
@@ -15218,148 +16783,149 @@ function WechatQrLogin(t0) {
 			}
 			return next;
 		};
-		$[10] = authId;
-		$[11] = client;
-		$[12] = onBound;
-		$[13] = t6;
-	} else t6 = $[13];
-	const t7 = Boolean(authId);
-	let t8;
-	if ($[14] !== session?.status) {
-		t8 = (query) => (query.state.data?.status ?? session?.status) === "pending" ? 1500 : false;
-		$[14] = session?.status;
-		$[15] = t8;
-	} else t8 = $[15];
-	let t9;
-	if ($[16] !== t5 || $[17] !== t6 || $[18] !== t7 || $[19] !== t8) {
-		t9 = {
-			queryKey: t5,
-			queryFn: t6,
-			enabled: t7,
-			staleTime: 0,
-			refetchInterval: t8
-		};
-		$[16] = t5;
-		$[17] = t6;
+		$[14] = authId;
+		$[15] = channelId;
+		$[16] = client;
+		$[17] = onBound;
 		$[18] = t7;
-		$[19] = t8;
+	} else t7 = $[18];
+	const t8 = Boolean(authId);
+	let t9;
+	if ($[19] !== session?.status) {
+		t9 = (query) => (query.state.data?.status ?? session?.status) === "pending" ? 1500 : false;
+		$[19] = session?.status;
 		$[20] = t9;
 	} else t9 = $[20];
-	const poll = useQuery(t9);
-	const current = session ? poll.data ?? session : null;
 	let t10;
-	if ($[21] !== current) {
-		t10 = current?.qrCodeDataUrl?.startsWith("data:image/") ? current.qrCodeDataUrl : null;
-		$[21] = current;
-		$[22] = t10;
-	} else t10 = $[22];
-	const safeQrDataUrl = t10;
+	if ($[21] !== t6 || $[22] !== t7 || $[23] !== t8 || $[24] !== t9) {
+		t10 = {
+			queryKey: t6,
+			queryFn: t7,
+			enabled: t8,
+			staleTime: 0,
+			refetchInterval: t9
+		};
+		$[21] = t6;
+		$[22] = t7;
+		$[23] = t8;
+		$[24] = t9;
+		$[25] = t10;
+	} else t10 = $[25];
+	const poll = useQuery(t10);
+	const current = session ? poll.data ?? session : null;
+	let t11;
+	if ($[26] !== current) {
+		t11 = current?.qrCodeDataUrl?.startsWith("data:image/") ? current.qrCodeDataUrl : null;
+		$[26] = current;
+		$[27] = t11;
+	} else t11 = $[27];
+	const safeQrDataUrl = t11;
 	const isPending = startAuth.isPending || current?.status === "pending";
 	const isScanned = current?.status === "pending" && current.qrStatus === "scanned";
-	let t11;
-	if ($[23] !== authId || $[24] !== poll || $[25] !== startAuth) {
-		t11 = () => {
+	let t12;
+	if ($[28] !== authId || $[29] !== poll || $[30] !== startAuth) {
+		t12 = () => {
 			setStartError(null);
 			startAuth.mutate(void 0, { onSuccess: (next_0) => {
 				if (next_0.status !== "succeeded" && next_0.id === authId) poll.refetch();
 			} });
 		};
-		$[23] = authId;
-		$[24] = poll;
-		$[25] = startAuth;
-		$[26] = t11;
-	} else t11 = $[26];
-	const handleRefresh = t11;
-	let t12;
-	if ($[27] === Symbol.for("react.memo_cache_sentinel")) {
-		t12 = () => {
+		$[28] = authId;
+		$[29] = poll;
+		$[30] = startAuth;
+		$[31] = t12;
+	} else t12 = $[31];
+	const handleRefresh = t12;
+	let t13;
+	if ($[32] === Symbol.for("react.memo_cache_sentinel")) {
+		t13 = () => {
 			setSession(null);
 			setStartError(null);
 		};
-		$[27] = t12;
-	} else t12 = $[27];
-	const handleCancel = t12;
-	let t13;
-	if ($[28] !== t) {
-		t13 = t("channelWechatQrSectionTitle");
-		$[28] = t;
-		$[29] = t13;
-	} else t13 = $[29];
+		$[32] = t13;
+	} else t13 = $[32];
+	const handleCancel = t13;
 	let t14;
-	if ($[30] !== t13) {
-		t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
-			className: "m-0 text-xs font-medium text-(--dsw-alias-label-primary)",
-			children: t13
-		});
-		$[30] = t13;
-		$[31] = t14;
-	} else t14 = $[31];
+	if ($[33] !== t) {
+		t14 = t("channelWechatQrSectionTitle");
+		$[33] = t;
+		$[34] = t14;
+	} else t14 = $[34];
 	let t15;
-	if ($[32] !== t) {
-		t15 = t("channelWechatQrSectionHelp");
-		$[32] = t;
-		$[33] = t15;
-	} else t15 = $[33];
+	if ($[35] !== t14) {
+		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+			className: "m-0 text-xs font-medium text-(--dsw-alias-label-primary)",
+			children: t14
+		});
+		$[35] = t14;
+		$[36] = t15;
+	} else t15 = $[36];
 	let t16;
-	if ($[34] !== t15) {
-		t16 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-			children: t15
-		});
-		$[34] = t15;
-		$[35] = t16;
-	} else t16 = $[35];
+	if ($[37] !== t) {
+		t16 = t("channelWechatQrSectionHelp");
+		$[37] = t;
+		$[38] = t16;
+	} else t16 = $[38];
 	let t17;
-	if ($[36] !== t14 || $[37] !== t16) {
-		t17 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "min-w-0 flex-1 basis-52",
-			children: [t14, t16]
+	if ($[39] !== t16) {
+		t17 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			children: t16
 		});
-		$[36] = t14;
-		$[37] = t16;
-		$[38] = t17;
-	} else t17 = $[38];
+		$[39] = t16;
+		$[40] = t17;
+	} else t17 = $[40];
 	let t18;
-	if ($[39] !== current || $[40] !== disabled || $[41] !== primary || $[42] !== relogin || $[43] !== startAuth || $[44] !== t) {
-		t18 = !current && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+	if ($[41] !== t15 || $[42] !== t17) {
+		t18 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "min-w-0 flex-1 basis-52",
+			children: [t15, t17]
+		});
+		$[41] = t15;
+		$[42] = t17;
+		$[43] = t18;
+	} else t18 = $[43];
+	let t19;
+	if ($[44] !== current || $[45] !== disabled || $[46] !== primary || $[47] !== relogin || $[48] !== startAuth || $[49] !== t) {
+		t19 = !current && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 			size: "sm",
 			variant: primary ? "primary" : "outline",
 			disabled: disabled || startAuth.isPending,
 			onClick: () => startAuth.mutate(),
 			children: t(startAuth.isPending ? "channelWechatQrGenerating" : relogin ? "channelWechatQrRelogin" : "channelWechatQrBind")
 		});
-		$[39] = current;
-		$[40] = disabled;
-		$[41] = primary;
-		$[42] = relogin;
-		$[43] = startAuth;
-		$[44] = t;
-		$[45] = t18;
-	} else t18 = $[45];
-	let t19;
-	if ($[46] !== t17 || $[47] !== t18) {
-		t19 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-wrap items-center justify-between gap-3",
-			children: [t17, t18]
-		});
-		$[46] = t17;
-		$[47] = t18;
-		$[48] = t19;
-	} else t19 = $[48];
+		$[44] = current;
+		$[45] = disabled;
+		$[46] = primary;
+		$[47] = relogin;
+		$[48] = startAuth;
+		$[49] = t;
+		$[50] = t19;
+	} else t19 = $[50];
 	let t20;
-	if ($[49] !== startError || $[50] !== t) {
-		t20 = startError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+	if ($[51] !== t18 || $[52] !== t19) {
+		t20 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex flex-wrap items-center justify-between gap-3",
+			children: [t18, t19]
+		});
+		$[51] = t18;
+		$[52] = t19;
+		$[53] = t20;
+	} else t20 = $[53];
+	let t21;
+	if ($[54] !== startError || $[55] !== t) {
+		t21 = startError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
 			className: "m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
 			children: t("channelWechatQrFailed", { error: startError })
 		});
-		$[49] = startError;
-		$[50] = t;
-		$[51] = t20;
-	} else t20 = $[51];
-	let t21;
-	if ($[52] !== current || $[53] !== disabled || $[54] !== handleRefresh || $[55] !== isPending || $[56] !== isScanned || $[57] !== poll || $[58] !== safeQrDataUrl || $[59] !== startAuth.isPending || $[60] !== t) {
-		t21 = current && current.status !== "succeeded" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		$[54] = startError;
+		$[55] = t;
+		$[56] = t21;
+	} else t21 = $[56];
+	let t22;
+	if ($[57] !== current || $[58] !== disabled || $[59] !== handleRefresh || $[60] !== isPending || $[61] !== isScanned || $[62] !== poll || $[63] !== safeQrDataUrl || $[64] !== startAuth.isPending || $[65] !== t) {
+		t22 = current && current.status !== "succeeded" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex flex-wrap items-center gap-4 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) p-4",
 			children: [safeQrDataUrl && current.status === "pending" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
 				src: safeQrDataUrl,
@@ -15405,449 +16971,302 @@ function WechatQrLogin(t0) {
 				]
 			})]
 		});
-		$[52] = current;
-		$[53] = disabled;
-		$[54] = handleRefresh;
-		$[55] = isPending;
-		$[56] = isScanned;
-		$[57] = poll;
-		$[58] = safeQrDataUrl;
-		$[59] = startAuth.isPending;
-		$[60] = t;
-		$[61] = t21;
-	} else t21 = $[61];
-	let t22;
-	if ($[62] !== t19 || $[63] !== t20 || $[64] !== t21) {
-		t22 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		$[57] = current;
+		$[58] = disabled;
+		$[59] = handleRefresh;
+		$[60] = isPending;
+		$[61] = isScanned;
+		$[62] = poll;
+		$[63] = safeQrDataUrl;
+		$[64] = startAuth.isPending;
+		$[65] = t;
+		$[66] = t22;
+	} else t22 = $[66];
+	let t23;
+	if ($[67] !== t20 || $[68] !== t21 || $[69] !== t22) {
+		t23 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex flex-col gap-3",
 			children: [
-				t19,
 				t20,
-				t21
+				t21,
+				t22
 			]
 		});
-		$[62] = t19;
-		$[63] = t20;
-		$[64] = t21;
-		$[65] = t22;
-	} else t22 = $[65];
-	return t22;
+		$[67] = t20;
+		$[68] = t21;
+		$[69] = t22;
+		$[70] = t23;
+	} else t23 = $[70];
+	return t23;
 }
-function _temp$35() {
-	return postApiSupermeshChannelIdAuthentication({ id: "wechat" }, {});
-}
-function WechatDetail() {
-	const $ = (0, import_dist.c)(87);
+function WechatDetail({ kind = "wechat" }) {
 	const { t } = useTranslation();
 	const client = useQueryClient();
-	let t0;
-	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
-		t0 = {
-			queryKey: keys.channel,
-			queryFn: _temp2$22,
-			refetchInterval: 8e3,
-			staleTime: 0,
-			gcTime: 0,
-			refetchOnMount: "always"
-		};
-		$[0] = t0;
-	} else t0 = $[0];
-	const channels = useQuery(t0);
-	const channel = channels.data?.find(_temp3$14);
+	const { go } = useActions();
+	const channels = useQuery({
+		queryKey: keys.channel,
+		queryFn: () => getApiSupermeshChannel(),
+		refetchInterval: 8e3,
+		staleTime: 0,
+		gcTime: 0,
+		refetchOnMount: "always"
+	});
+	const channel = channels.data?.find((item) => item.id === kind);
 	const hasCredential = Boolean(channel?.hasCredential);
+	const isCustomInstance = kind.includes(":");
 	const [showRelogin, setShowRelogin] = (0, react.useState)(false);
 	const [confirmingDelete, setConfirmingDelete] = (0, react.useState)(false);
 	const [notice, setNotice] = (0, react.useState)(null);
 	const [errorMessage, setErrorMessage] = (0, react.useState)(null);
-	let t1;
-	if ($[1] !== client) {
-		t1 = {
-			mutationFn: _temp4$10,
-			onSettled: () => client.invalidateQueries({ queryKey: keys.channel })
-		};
-		$[1] = client;
-		$[2] = t1;
-	} else t1 = $[2];
-	const toggleMutation = useMutation(t1);
-	let t2;
-	if ($[3] !== client) {
-		t2 = {
-			mutationFn: _temp5$7,
-			onSettled: () => client.invalidateQueries({ queryKey: keys.channel })
-		};
-		$[3] = client;
-		$[4] = t2;
-	} else t2 = $[4];
-	const clearMutation = useMutation(t2);
-	const busy = toggleMutation.isPending || clearMutation.isPending;
-	let t3;
-	if ($[5] !== busy || $[6] !== hasCredential || $[7] !== setErrorMessage || $[8] !== setNotice || $[9] !== t || $[10] !== toggleMutation) {
-		t3 = (nextEnabled) => {
-			if (!hasCredential || busy) return;
-			setNotice(null);
-			setErrorMessage(null);
-			toggleMutation.mutate(nextEnabled, { onError: (error) => {
-				setErrorMessage(error instanceof Error ? error.message : t("channelSaveFailed"));
-			} });
-		};
-		$[5] = busy;
-		$[6] = hasCredential;
-		$[7] = setErrorMessage;
-		$[8] = setNotice;
-		$[9] = t;
-		$[10] = toggleMutation;
-		$[11] = t3;
-	} else t3 = $[11];
-	const handleToggleEnabled = t3;
-	let t4;
-	if ($[12] !== clearMutation || $[13] !== hasCredential || $[14] !== setConfirmingDelete || $[15] !== setErrorMessage || $[16] !== setNotice || $[17] !== setShowRelogin || $[18] !== t) {
-		t4 = () => {
-			if (!hasCredential || clearMutation.isPending) return;
-			setNotice(null);
-			setErrorMessage(null);
-			clearMutation.mutate(void 0, {
-				onSuccess: () => {
-					setConfirmingDelete(false);
-					setShowRelogin(false);
-				},
-				onError: () => {
-					setConfirmingDelete(false);
-					setErrorMessage(t("channelDeleteFailed"));
-				}
-			});
-		};
-		$[12] = clearMutation;
-		$[13] = hasCredential;
-		$[14] = setConfirmingDelete;
-		$[15] = setErrorMessage;
-		$[16] = setNotice;
-		$[17] = setShowRelogin;
-		$[18] = t;
-		$[19] = t4;
-	} else t4 = $[19];
-	const handleClearCredentials = t4;
-	const status = channelStatus(channel);
-	const botAccount = channel?.accounts.find(_temp6$5)?.name;
-	let t5;
-	if ($[20] !== setConfirmingDelete) {
-		t5 = () => setConfirmingDelete(true);
-		$[20] = setConfirmingDelete;
-		$[21] = t5;
-	} else t5 = $[21];
-	let t6;
-	if ($[22] !== t) {
-		t6 = t("channelWechatAvailability");
-		$[22] = t;
-		$[23] = t6;
-	} else t6 = $[23];
-	let t7;
-	if ($[24] !== t6) {
-		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-4 py-3 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-			children: t6
-		});
-		$[24] = t6;
-		$[25] = t7;
-	} else t7 = $[25];
-	let t8;
-	if ($[26] !== channels.isLoading || $[27] !== t) {
-		t8 = channels.isLoading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			role: "status",
-			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-			children: t("channelLoading")
-		});
-		$[26] = channels.isLoading;
-		$[27] = t;
-		$[28] = t8;
-	} else t8 = $[28];
-	let t9;
-	if ($[29] !== channels.error || $[30] !== t) {
-		t9 = channels.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			role: "alert",
-			className: "m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
-			children: t("channelLoadFailed", { error: channels.error.message })
-		});
-		$[29] = channels.error;
-		$[30] = t;
-		$[31] = t9;
-	} else t9 = $[31];
-	let t10;
-	if ($[32] !== notice) {
-		t10 = notice && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			role: "status",
-			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-			children: notice
-		});
-		$[32] = notice;
-		$[33] = t10;
-	} else t10 = $[33];
-	let t11;
-	if ($[34] !== errorMessage) {
-		t11 = errorMessage && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			role: "alert",
-			className: "m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
-			children: errorMessage
-		});
-		$[34] = errorMessage;
-		$[35] = t11;
-	} else t11 = $[35];
-	const t12 = "grid min-w-0 items-start gap-4 @min-[780px]:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]";
-	const t13 = "flex min-w-0 flex-col gap-4";
-	const T0 = Section$1;
-	const t14 = hasCredential ? "channelWechatConnectionTitle" : "channelWechatOnboardingTitle";
-	let t15;
-	if ($[36] !== t || $[37] !== t14) {
-		t15 = t(t14);
-		$[36] = t;
-		$[37] = t14;
-		$[38] = t15;
-	} else t15 = $[38];
-	const t16 = hasCredential ? "channelWechatConnectionDescription" : "channelWechatOnboardingDescription";
-	let t17;
-	if ($[39] !== t || $[40] !== t16) {
-		t17 = t(t16);
-		$[39] = t;
-		$[40] = t16;
-		$[41] = t17;
-	} else t17 = $[41];
-	const t18 = hasCredential && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-		className: "flex flex-wrap items-center justify-between gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-3.5 py-2.5",
-		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex min-w-0 flex-col gap-0.5",
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-				className: "inline-flex flex-wrap items-center gap-2 text-xs font-medium text-(--dsw-alias-label-primary)",
-				children: [
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.StateDot, {
-						state: status.dot,
-						size: status.dot === "ongoing" ? 12 : 8
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t(status.label) }),
-					botAccount && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						className: "font-normal text-(--dsw-alias-label-secondary)",
-						children: `· ${t("channelChatBotIdentity", { name: botAccount })}`
-					}),
-					channel?.appId && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						className: "font-mono text-[11px] font-normal text-(--dsw-alias-label-tertiary)",
-						children: `(${channel.appId})`
-					})
-				]
-			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
-				children: t("channelWechatEnableSwitchHelp")
-			})]
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-			size: "sm",
-			variant: "outline",
-			disabled: busy,
-			onClick: () => setShowRelogin(_temp7$4),
-			children: t(showRelogin ? "channelChatHideCredentials" : "channelWechatQrRelogin")
-		})]
+	const toggleMutation = useMutation({
+		mutationFn: (enabled) => putApiSupermeshChannelIdConfiguration({ id: encodeURIComponent(kind) }, { enabled }),
+		onSettled: () => client.invalidateQueries({ queryKey: keys.channel })
 	});
-	let t19;
-	if ($[42] !== hasCredential || $[43] !== t) {
-		t19 = !hasCredential && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-			className: "rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-3.5 py-3 text-xs leading-5 whitespace-pre-line text-(--dsw-alias-label-secondary)",
-			children: t("channelWechatSetupSteps")
+	const clearMutation = useMutation({
+		mutationFn: () => deleteApiSupermeshChannelIdCredential({ id: encodeURIComponent(kind) }),
+		onSettled: () => client.invalidateQueries({ queryKey: keys.channel })
+	});
+	const deleteInstanceMutation = useMutation({
+		mutationFn: () => deleteApiSupermeshChannelId({ id: encodeURIComponent(kind) }),
+		onSuccess: () => {
+			client.invalidateQueries({ queryKey: keys.channel });
+			client.invalidateQueries({ queryKey: keys.mainAgent });
+			go("channel");
+		}
+	});
+	const busy = toggleMutation.isPending || clearMutation.isPending || deleteInstanceMutation.isPending;
+	const handleToggleEnabled = (nextEnabled) => {
+		if (!hasCredential || busy) return;
+		setNotice(null);
+		setErrorMessage(null);
+		toggleMutation.mutate(nextEnabled, { onError: (error) => {
+			setErrorMessage(error instanceof Error ? error.message : t("channelSaveFailed"));
+		} });
+	};
+	const handleClearCredentials = () => {
+		if (!hasCredential || clearMutation.isPending) return;
+		setNotice(null);
+		setErrorMessage(null);
+		clearMutation.mutate(void 0, {
+			onSuccess: () => {
+				setConfirmingDelete(false);
+				setShowRelogin(false);
+			},
+			onError: () => {
+				setConfirmingDelete(false);
+				setErrorMessage(t("channelDeleteFailed"));
+			}
 		});
-		$[42] = hasCredential;
-		$[43] = t;
-		$[44] = t19;
-	} else t19 = $[44];
-	let t20;
-	if ($[45] !== busy || $[46] !== channel || $[47] !== hasCredential || $[48] !== setErrorMessage || $[49] !== setNotice || $[50] !== setShowRelogin || $[51] !== showRelogin || $[52] !== t) {
-		t20 = (!hasCredential || showRelogin) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-			className: hasCredential ? "border-t border-(--dsw-alias-border-l3) pt-4" : "",
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(WechatQrLogin, {
-				disabled: !channel || busy,
-				primary: !hasCredential,
-				relogin: hasCredential,
-				onBound: (botName) => {
-					setShowRelogin(false);
-					setErrorMessage(null);
-					setNotice(botName ? t("channelWechatQrSucceeded", { name: botName }) : t("channelWechatQrSucceededGeneric"));
-				}
-			})
-		});
-		$[45] = busy;
-		$[46] = channel;
-		$[47] = hasCredential;
-		$[48] = setErrorMessage;
-		$[49] = setNotice;
-		$[50] = setShowRelogin;
-		$[51] = showRelogin;
-		$[52] = t;
-		$[53] = t20;
-	} else t20 = $[53];
-	let t21;
-	if ($[54] !== T0 || $[55] !== t15 || $[56] !== t17 || $[57] !== t18 || $[58] !== t19 || $[59] !== t20) {
-		t21 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(T0, {
-			title: t15,
-			description: t17,
-			children: [
-				t18,
-				t19,
-				t20
-			]
-		});
-		$[54] = T0;
-		$[55] = t15;
-		$[56] = t17;
-		$[57] = t18;
-		$[58] = t19;
-		$[59] = t20;
-		$[60] = t21;
-	} else t21 = $[60];
-	let t22;
-	if ($[61] !== t) {
-		t22 = t("channelWechatLimitsTitle");
-		$[61] = t;
-		$[62] = t22;
-	} else t22 = $[62];
-	let t23;
-	if ($[63] !== t) {
-		t23 = t("channelWechatLimitsBody");
-		$[63] = t;
-		$[64] = t23;
-	} else t23 = $[64];
-	let t24;
-	if ($[65] !== t23) {
-		t24 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 text-xs leading-5 whitespace-pre-line text-(--dsw-alias-label-secondary)",
-			children: t23
-		});
-		$[65] = t23;
-		$[66] = t24;
-	} else t24 = $[66];
-	let t25;
-	if ($[67] !== t22 || $[68] !== t24) {
-		t25 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section$1, {
-			title: t22,
-			children: t24
-		});
-		$[67] = t22;
-		$[68] = t24;
-		$[69] = t25;
-	} else t25 = $[69];
-	let t26;
-	if ($[70] !== t21 || $[71] !== t25) {
-		t26 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: t13,
-			children: [t21, t25]
-		});
-		$[70] = t21;
-		$[71] = t25;
-		$[72] = t26;
-	} else t26 = $[72];
-	let t27;
-	if ($[73] !== t) {
-		t27 = t("channelWechatEnvironment");
-		$[73] = t;
-		$[74] = t27;
-	} else t27 = $[74];
-	let t28;
-	if ($[75] !== t27) {
-		t28 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Environment, { description: t27 });
-		$[75] = t27;
-		$[76] = t28;
-	} else t28 = $[76];
-	let t29;
-	if ($[77] !== t26 || $[78] !== t28) {
-		t29 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: t12,
-			children: [t26, t28]
-		});
-		$[77] = t26;
-		$[78] = t28;
-		$[79] = t29;
-	} else t29 = $[79];
-	let t30;
-	if ($[80] !== setConfirmingDelete) {
-		t30 = () => setConfirmingDelete(false);
-		$[80] = setConfirmingDelete;
-		$[81] = t30;
-	} else t30 = $[81];
-	let t31;
-	if ($[82] !== clearMutation.isPending || $[83] !== confirmingDelete || $[84] !== handleClearCredentials || $[85] !== t30) {
-		t31 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(DeleteConfirmation, {
-			open: confirmingDelete,
-			deleting: clearMutation.isPending,
-			onClose: t30,
-			onConfirm: handleClearCredentials
-		});
-		$[82] = clearMutation.isPending;
-		$[83] = confirmingDelete;
-		$[84] = handleClearCredentials;
-		$[85] = t30;
-		$[86] = t31;
-	} else t31 = $[86];
+	};
+	const status = channelStatus(channel);
+	const botAccount = channel?.accounts.find((account) => account.role === "bot")?.name;
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 		/* @__PURE__ */ (0, react_jsx_runtime.jsx)(DetailHeader, {
 			kind: "wechat",
 			channel,
 			busy,
-			onDelete: t5,
+			onDelete: () => setConfirmingDelete(true),
 			onToggle: handleToggleEnabled
 		}),
-		t7,
-		t8,
-		t9,
+		/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: "m-0 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-4 py-3 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			children: t("channelWechatAvailability")
+		}),
+		channels.isLoading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			role: "status",
+			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			children: t("channelLoading")
+		}),
+		channels.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			role: "alert",
+			className: "m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
+			children: t("channelLoadFailed", { error: channels.error.message })
+		}),
 		channel?.connectionError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			role: "alert",
 			className: "m-0 rounded-xl border border-(--dsw-alias-state-error-primary) px-4 py-3 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
 			children: t("channelChatConnectionErrorDetail", { error: channel.connectionError })
 		}),
-		t10,
-		t11,
-		t29,
-		t31
+		notice && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			role: "status",
+			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			children: notice
+		}),
+		errorMessage && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			role: "alert",
+			className: "m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
+			children: errorMessage
+		}),
+		/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "grid min-w-0 items-start gap-4 @min-[780px]:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]",
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "flex min-w-0 flex-col gap-4",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Section$1, {
+					title: t(hasCredential ? "channelWechatConnectionTitle" : "channelWechatOnboardingTitle"),
+					description: t(hasCredential ? "channelWechatConnectionDescription" : "channelWechatOnboardingDescription"),
+					children: [
+						hasCredential && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex flex-wrap items-center justify-between gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-3.5 py-2.5",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "flex min-w-0 flex-col gap-0.5",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+									className: "inline-flex flex-wrap items-center gap-2 text-xs font-medium text-(--dsw-alias-label-primary)",
+									children: [
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.StateDot, {
+											state: status.dot,
+											size: status.dot === "ongoing" ? 12 : 8
+										}),
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t(status.label) }),
+										botAccount && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+											className: "font-normal text-(--dsw-alias-label-secondary)",
+											children: `· ${t("channelChatBotIdentity", { name: botAccount })}`
+										}),
+										channel?.appId && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+											className: "font-mono text-[11px] font-normal text-(--dsw-alias-label-tertiary)",
+											children: `(${channel.appId})`
+										})
+									]
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
+									children: t("channelWechatEnableSwitchHelp")
+								})]
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+								size: "sm",
+								variant: "outline",
+								disabled: busy,
+								onClick: () => setShowRelogin((open) => !open),
+								children: t(showRelogin ? "channelChatHideCredentials" : "channelWechatQrRelogin")
+							})]
+						}),
+						!hasCredential && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+							className: "rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-3.5 py-3 text-xs leading-5 whitespace-pre-line text-(--dsw-alias-label-secondary)",
+							children: t("channelWechatSetupSteps")
+						}),
+						(!hasCredential || showRelogin) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+							className: hasCredential ? "border-t border-(--dsw-alias-border-l3) pt-4" : "",
+							children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(WechatQrLogin, {
+								channelId: kind,
+								disabled: !channel || busy,
+								primary: !hasCredential,
+								relogin: hasCredential,
+								onBound: (botName) => {
+									setShowRelogin(false);
+									setErrorMessage(null);
+									setNotice(botName ? t("channelWechatQrSucceeded", { name: botName }) : t("channelWechatQrSucceededGeneric"));
+								}
+							})
+						})
+					]
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Section$1, {
+					title: t("channelWechatLimitsTitle"),
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						className: "m-0 text-xs leading-5 whitespace-pre-line text-(--dsw-alias-label-secondary)",
+						children: t("channelWechatLimitsBody")
+					}), isCustomInstance && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+						className: "flex justify-end border-t border-(--dsw-alias-border-l3) pt-3",
+						children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+							type: "button",
+							size: "sm",
+							variant: "outline",
+							className: "text-(--dsw-alias-state-error-primary)!",
+							disabled: busy,
+							onClick: () => deleteInstanceMutation.mutate(),
+							children: t("channelDeleteInstance")
+						})
+					})]
+				})]
+			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Environment, { description: t("channelWechatEnvironment") })]
+		}),
+		/* @__PURE__ */ (0, react_jsx_runtime.jsx)(DeleteConfirmation, {
+			open: confirmingDelete,
+			deleting: clearMutation.isPending,
+			onClose: () => setConfirmingDelete(false),
+			onConfirm: handleClearCredentials
+		})
 	] });
-}
-function _temp7$4(open) {
-	return !open;
-}
-function _temp6$5(account) {
-	return account.role === "bot";
-}
-function _temp5$7() {
-	return deleteApiSupermeshChannelIdCredential({ id: "wechat" });
-}
-function _temp4$10(enabled) {
-	return putApiSupermeshChannelIdConfiguration({ id: "wechat" }, { enabled });
-}
-function _temp3$14(item) {
-	return item.id === "wechat";
-}
-function _temp2$22() {
-	return getApiSupermeshChannel();
 }
 // src/client/pages/channel/detail/page.tsx
 function ChannelDetail() {
-	const $ = (0, import_dist.c)(24);
+	const $ = (0, import_dist.c)(23);
 	const { t } = useTranslation();
 	const { go } = useActions();
-	const kind = useStore(_temp$34);
+	const selected = useStore(_temp$36);
+	const kind = selected ? channelKindOf(selected) : null;
+	let content;
+	if (!selected || !kind) {
+		let t0;
+		if ($[0] !== t) {
+			t0 = t("channelMissing");
+			$[0] = t;
+			$[1] = t0;
+		} else t0 = $[1];
+		let t1;
+		if ($[2] !== t0) {
+			t1 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
+				compact: true,
+				title: t0
+			});
+			$[2] = t0;
+			$[3] = t1;
+		} else t1 = $[3];
+		content = t1;
+	} else if (kind === "github") {
+		let t0;
+		if ($[4] === Symbol.for("react.memo_cache_sentinel")) {
+			t0 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(GithubDetail, {});
+			$[4] = t0;
+		} else t0 = $[4];
+		content = t0;
+	} else if (kind === "gitlab") {
+		let t0;
+		if ($[5] === Symbol.for("react.memo_cache_sentinel")) {
+			t0 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(GitlabDetail, {});
+			$[5] = t0;
+		} else t0 = $[5];
+		content = t0;
+	} else if (kind === "wechat") {
+		const t0 = selected;
+		let t1;
+		if ($[6] !== selected || $[7] !== t0) {
+			t1 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(WechatDetail, { kind: t0 }, selected);
+			$[6] = selected;
+			$[7] = t0;
+			$[8] = t1;
+		} else t1 = $[8];
+		content = t1;
+	} else {
+		const t0 = selected;
+		let t1;
+		if ($[9] !== selected || $[10] !== t0) {
+			t1 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChatDetail, { kind: t0 }, selected);
+			$[9] = selected;
+			$[10] = t0;
+			$[11] = t1;
+		} else t1 = $[11];
+		content = t1;
+	}
 	let t0;
-	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
+	if ($[12] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ArrowLeftIcon, {
 			width: 16,
 			height: 16
 		});
-		$[0] = t0;
-	} else t0 = $[0];
+		$[12] = t0;
+	} else t0 = $[12];
 	let t1;
-	if ($[1] !== go) {
+	if ($[13] !== go) {
 		t1 = () => go("channel");
-		$[1] = go;
-		$[2] = t1;
-	} else t1 = $[2];
+		$[13] = go;
+		$[14] = t1;
+	} else t1 = $[14];
 	let t2;
-	if ($[3] !== t) {
+	if ($[15] !== t) {
 		t2 = t("channelBack");
-		$[3] = t;
-		$[4] = t2;
-	} else t2 = $[4];
+		$[15] = t;
+		$[16] = t2;
+	} else t2 = $[16];
 	let t3;
-	if ($[5] !== t1 || $[6] !== t2) {
+	if ($[17] !== t1 || $[18] !== t2) {
 		t3 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 			size: "sm",
 			variant: "ghost",
@@ -15855,113 +17274,29 @@ function ChannelDetail() {
 			onClick: t1,
 			children: t2
 		}) });
-		$[5] = t1;
-		$[6] = t2;
-		$[7] = t3;
-	} else t3 = $[7];
+		$[17] = t1;
+		$[18] = t2;
+		$[19] = t3;
+	} else t3 = $[19];
 	let t4;
-	if ($[8] === Symbol.for("react.memo_cache_sentinel")) {
-		t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
-			cond: "github",
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(GithubDetail, {})
-		});
-		$[8] = t4;
-	} else t4 = $[8];
-	let t5;
-	if ($[9] === Symbol.for("react.memo_cache_sentinel")) {
-		t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
-			cond: "gitlab",
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(GitlabDetail, {})
-		});
-		$[9] = t5;
-	} else t5 = $[9];
-	let t6;
-	if ($[10] === Symbol.for("react.memo_cache_sentinel")) {
-		t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
-			cond: "feishu",
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(FeishuDetail, {})
-		});
-		$[10] = t6;
-	} else t6 = $[10];
-	let t7;
-	if ($[11] === Symbol.for("react.memo_cache_sentinel")) {
-		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
-			cond: "qq",
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(QqDetail, {})
-		});
-		$[11] = t7;
-	} else t7 = $[11];
-	let t8;
-	if ($[12] === Symbol.for("react.memo_cache_sentinel")) {
-		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
-			cond: "wechat",
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(WechatDetail, {})
-		});
-		$[12] = t8;
-	} else t8 = $[12];
-	let t9;
-	if ($[13] === Symbol.for("react.memo_cache_sentinel")) {
-		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
-			cond: "ds-bot",
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChatDetail, { kind: "ds-bot" }, "ds-bot")
-		});
-		$[13] = t9;
-	} else t9 = $[13];
-	let t10;
-	if ($[14] !== t) {
-		t10 = t("channelMissing");
-		$[14] = t;
-		$[15] = t10;
-	} else t10 = $[15];
-	let t11;
-	if ($[16] !== t10) {
-		t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
-			cond: null,
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
-				compact: true,
-				title: t10
-			})
-		});
-		$[16] = t10;
-		$[17] = t11;
-	} else t11 = $[17];
-	let t12;
-	if ($[18] !== kind || $[19] !== t11) {
-		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Switch$9, {
-			value: kind,
-			children: [
-				t4,
-				t5,
-				t6,
-				t7,
-				t8,
-				t9,
-				t11
-			]
-		});
-		$[18] = kind;
-		$[19] = t11;
-		$[20] = t12;
-	} else t12 = $[20];
-	let t13;
-	if ($[21] !== t12 || $[22] !== t3) {
-		t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+	if ($[20] !== content || $[21] !== t3) {
+		t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 			className: "@container flex min-w-0 flex-col gap-5 pb-10",
-			children: [t3, t12]
+			children: [t3, content]
 		});
-		$[21] = t12;
-		$[22] = t3;
-		$[23] = t13;
-	} else t13 = $[23];
-	return t13;
+		$[20] = content;
+		$[21] = t3;
+		$[22] = t4;
+	} else t4 = $[22];
+	return t4;
 }
-function _temp$34(state) {
+function _temp$36(state) {
 	return state.channel.selected;
 }
 // src/client/pages/channel/components/card.tsx
 function Card(t0) {
-	const $ = (0, import_dist.c)(43);
-	const { kind, channel, isLoading, error } = t0;
+	const $ = (0, import_dist.c)(48);
+	const { kind, channelId, mainAgentName, channel, isLoading, error } = t0;
 	const { t } = useTranslation();
 	const { openChannel } = useActions();
 	const connected = channel?.status === "online";
@@ -15986,11 +17321,12 @@ function Card(t0) {
 		$[6] = t3;
 	} else t3 = $[6];
 	const name = t3;
+	const targetId = channelId ?? channel?.id ?? kind;
 	let t4;
-	if ($[7] !== kind || $[8] !== openChannel) {
-		t4 = () => openChannel(kind);
-		$[7] = kind;
-		$[8] = openChannel;
+	if ($[7] !== openChannel || $[8] !== targetId) {
+		t4 = () => openChannel(targetId);
+		$[7] = openChannel;
+		$[8] = targetId;
 		$[9] = t4;
 	} else t4 = $[9];
 	let t5;
@@ -16013,70 +17349,89 @@ function Card(t0) {
 		$[13] = t7;
 	} else t7 = $[13];
 	let t8;
-	if ($[14] !== isLoading || $[15] !== status || $[16] !== t) {
-		t8 = isLoading ? t("channelLoading") : status;
-		$[14] = isLoading;
-		$[15] = status;
-		$[16] = t;
-		$[17] = t8;
-	} else t8 = $[17];
-	let t9;
-	if ($[18] !== t8) {
-		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-			tone: "quiet",
-			children: t8
+	if ($[14] !== mainAgentName) {
+		t8 = mainAgentName && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+			tone: "info",
+			children: mainAgentName
 		});
-		$[18] = t8;
+		$[14] = mainAgentName;
+		$[15] = t8;
+	} else t8 = $[15];
+	let t9;
+	if ($[16] !== isLoading || $[17] !== status || $[18] !== t) {
+		t9 = isLoading ? t("channelLoading") : status;
+		$[16] = isLoading;
+		$[17] = status;
+		$[18] = t;
 		$[19] = t9;
 	} else t9 = $[19];
 	let t10;
-	if ($[20] !== t7 || $[21] !== t9) {
-		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-			className: "flex w-full items-center justify-between gap-3",
-			children: [t7, t9]
+	if ($[20] !== t9) {
+		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+			tone: "quiet",
+			children: t9
 		});
-		$[20] = t7;
-		$[21] = t9;
-		$[22] = t10;
-	} else t10 = $[22];
+		$[20] = t9;
+		$[21] = t10;
+	} else t10 = $[21];
 	let t11;
-	if ($[23] !== name) {
-		t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: "text-sm font-medium text-(--dsw-alias-label-primary)",
-			children: name
+	if ($[22] !== t10 || $[23] !== t8) {
+		t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+			className: "flex flex-wrap items-center justify-end gap-1.5",
+			children: [t8, t10]
 		});
-		$[23] = name;
+		$[22] = t10;
+		$[23] = t8;
 		$[24] = t11;
 	} else t11 = $[24];
 	let t12;
-	if ($[25] !== description || $[26] !== t) {
-		t12 = t(description);
-		$[25] = description;
-		$[26] = t;
+	if ($[25] !== t11 || $[26] !== t7) {
+		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+			className: "flex w-full items-center justify-between gap-3",
+			children: [t7, t11]
+		});
+		$[25] = t11;
+		$[26] = t7;
 		$[27] = t12;
 	} else t12 = $[27];
 	let t13;
-	if ($[28] !== t12) {
+	if ($[28] !== name) {
 		t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: "text-xs leading-5 text-(--dsw-alias-label-secondary)",
-			children: t12
+			className: "text-sm font-medium text-(--dsw-alias-label-primary)",
+			children: name
 		});
-		$[28] = t12;
+		$[28] = name;
 		$[29] = t13;
 	} else t13 = $[29];
 	let t14;
-	if ($[30] !== t11 || $[31] !== t13) {
-		t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-			className: "flex min-w-0 flex-col gap-1.5",
-			children: [t11, t13]
-		});
-		$[30] = t11;
-		$[31] = t13;
+	if ($[30] !== description || $[31] !== t) {
+		t14 = t(description);
+		$[30] = description;
+		$[31] = t;
 		$[32] = t14;
 	} else t14 = $[32];
 	let t15;
-	if ($[33] !== error || $[34] !== t || $[35] !== unsupported) {
-		t15 = error ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+	if ($[33] !== t14) {
+		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			children: t14
+		});
+		$[33] = t14;
+		$[34] = t15;
+	} else t15 = $[34];
+	let t16;
+	if ($[35] !== t13 || $[36] !== t15) {
+		t16 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+			className: "flex min-w-0 flex-col gap-1.5",
+			children: [t13, t15]
+		});
+		$[35] = t13;
+		$[36] = t15;
+		$[37] = t16;
+	} else t16 = $[37];
+	let t17;
+	if ($[38] !== error || $[39] !== t || $[40] !== unsupported) {
+		t17 = error ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 			role: "alert",
 			className: "mt-auto text-xs leading-5 text-(--dsw-alias-state-error-primary)",
 			children: t("channelLoadFailed", { error: error.message })
@@ -16084,141 +17439,385 @@ function Card(t0) {
 			className: "mt-auto text-xs text-(--dsw-alias-state-business-primary) underline-offset-4 group-hover:underline",
 			children: t(unsupported ? "channelUnsupported" : "channelConfigure")
 		});
-		$[33] = error;
-		$[34] = t;
-		$[35] = unsupported;
-		$[36] = t15;
-	} else t15 = $[36];
-	let t16;
-	if ($[37] !== t10 || $[38] !== t14 || $[39] !== t15 || $[40] !== t4 || $[41] !== t6) {
-		t16 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+		$[38] = error;
+		$[39] = t;
+		$[40] = unsupported;
+		$[41] = t17;
+	} else t17 = $[41];
+	let t18;
+	if ($[42] !== t12 || $[43] !== t16 || $[44] !== t17 || $[45] !== t4 || $[46] !== t6) {
+		t18 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
 			type: "button",
 			onClick: t4,
 			"aria-label": t6,
 			className: "group flex min-h-48 min-w-0 cursor-pointer flex-col gap-4 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-5 text-left font-[inherit] outline-none transition-colors hover:border-(--dsw-alias-border-l1) hover:bg-(--dsw-alias-card-fill) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--dsw-alias-state-business-primary)",
 			children: [
-				t10,
-				t14,
-				t15
+				t12,
+				t16,
+				t17
 			]
 		});
-		$[37] = t10;
-		$[38] = t14;
-		$[39] = t15;
-		$[40] = t4;
-		$[41] = t6;
-		$[42] = t16;
-	} else t16 = $[42];
-	return t16;
+		$[42] = t12;
+		$[43] = t16;
+		$[44] = t17;
+		$[45] = t4;
+		$[46] = t6;
+		$[47] = t18;
+	} else t18 = $[47];
+	return t18;
 }
 // src/client/pages/channel/page.tsx
+const EXTRA_PLATFORMS = [
+	"feishu",
+	"qq",
+	"wechat"
+];
 function Channel() {
-	const $ = (0, import_dist.c)(26);
+	const $ = (0, import_dist.c)(55);
 	const { t } = useTranslation();
+	const client = useQueryClient();
+	const { openChannel } = useActions();
 	let t0;
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.channel,
-			queryFn: _temp$33
+			queryFn: _temp$35
 		};
 		$[0] = t0;
 	} else t0 = $[0];
 	const { data: channels, isLoading, error } = useQuery(t0);
 	let t1;
-	if ($[1] !== t) {
-		t1 = t("tabChannels");
-		$[1] = t;
-		$[2] = t1;
-	} else t1 = $[2];
+	if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
+		t1 = {
+			queryKey: keys.mainAgent,
+			queryFn: _temp2$23
+		};
+		$[1] = t1;
+	} else t1 = $[1];
+	const mainAgents = useQuery(t1).data ?? [];
+	const hasMultiAgents = mainAgents.length >= 2;
+	const [agentFilter, setAgentFilter] = (0, react.useState)("all");
+	const [creating, setCreating] = (0, react.useState)(false);
+	const [platform, setPlatform] = (0, react.useState)("feishu");
+	const [instanceName, setInstanceName] = (0, react.useState)("");
+	const [targetMainAgentId, setTargetMainAgentId] = (0, react.useState)("");
+	const [createError, setCreateError] = (0, react.useState)(null);
 	let t2;
-	if ($[3] !== t1) {
-		t2 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-			className: "m-0 text-base font-medium",
-			children: t1
+	if ($[2] !== client) {
+		t2 = {
+			mutationFn: _temp3$15,
+			onSettled: () => {
+				client.invalidateQueries({ queryKey: keys.channel });
+				client.invalidateQueries({ queryKey: keys.mainAgent });
+			}
+		};
+		$[2] = client;
+		$[3] = t2;
+	} else t2 = $[3];
+	const createMutation = useMutation(t2);
+	const effectiveTargetAgent = targetMainAgentId || mainAgents.find(_temp4$11)?.id || mainAgents[0]?.id || "default";
+	const handleCreate = () => {
+		if (createMutation.isPending) return;
+		setCreateError(null);
+		createMutation.mutate({
+			platform,
+			mainAgentId: effectiveTargetAgent,
+			...instanceName.trim() ? { name: instanceName.trim() } : {}
+		}, {
+			onSuccess: (created) => {
+				setInstanceName("");
+				setCreating(false);
+				if (created?.channel?.id) openChannel(created.channel.id);
+			},
+			onError: (err) => setCreateError(err instanceof Error ? err.message : t("channelSaveFailed"))
 		});
-		$[3] = t1;
-		$[4] = t2;
-	} else t2 = $[4];
+	};
+	const agentNameById = new Map(mainAgents.map(_temp5$9));
+	const channelList = channels ?? [];
+	const customChannels = channelList.filter(_temp6$7);
+	const visibleBuiltinKinds = channelKinds.filter((kind) => {
+		if (!hasMultiAgents || agentFilter === "all") return true;
+		const matched = channelList.find((item_0) => item_0.id === kind);
+		if (!matched || matched.category === "forge") return true;
+		return (matched.mainAgentId ?? "default") === agentFilter;
+	});
 	let t3;
-	if ($[5] !== t) {
-		t3 = t("channelDescription");
-		$[5] = t;
+	if ($[4] !== agentFilter || $[5] !== hasMultiAgents) {
+		t3 = (item_1) => !hasMultiAgents || agentFilter === "all" || (item_1.mainAgentId ?? "default") === agentFilter;
+		$[4] = agentFilter;
+		$[5] = hasMultiAgents;
 		$[6] = t3;
 	} else t3 = $[6];
+	const visibleCustomChannels = customChannels.filter(t3);
 	let t4;
-	if ($[7] !== t3) {
-		t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 text-[13px] leading-5 text-(--dsw-alias-label-secondary)",
-			children: t3
-		});
-		$[7] = t3;
+	if ($[7] !== t) {
+		t4 = t("tabChannels");
+		$[7] = t;
 		$[8] = t4;
 	} else t4 = $[8];
 	let t5;
-	if ($[9] !== t2 || $[10] !== t4) {
-		t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
-			className: "flex flex-col gap-1.5",
-			children: [t2, t4]
+	if ($[9] !== t4) {
+		t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
+			className: "m-0 text-base font-medium",
+			children: t4
 		});
-		$[9] = t2;
-		$[10] = t4;
-		$[11] = t5;
-	} else t5 = $[11];
+		$[9] = t4;
+		$[10] = t5;
+	} else t5 = $[10];
 	let t6;
-	if ($[12] !== channels || $[13] !== error || $[14] !== isLoading) {
-		t6 = channelKinds.map((kind) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Card, {
-			kind,
-			channel: channels?.find((item) => item.kind === kind),
-			isLoading,
-			error
-		}, kind));
-		$[12] = channels;
-		$[13] = error;
-		$[14] = isLoading;
-		$[15] = t6;
-	} else t6 = $[15];
+	if ($[11] !== t) {
+		t6 = t("channelDescription");
+		$[11] = t;
+		$[12] = t6;
+	} else t6 = $[12];
 	let t7;
-	if ($[16] !== t6) {
-		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-			className: "grid gap-4 @min-[500px]:grid-cols-2 @min-[880px]:grid-cols-3",
+	if ($[13] !== t6) {
+		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: "m-0 text-[13px] leading-5 text-(--dsw-alias-label-secondary)",
 			children: t6
 		});
-		$[16] = t6;
-		$[17] = t7;
-	} else t7 = $[17];
+		$[13] = t6;
+		$[14] = t7;
+	} else t7 = $[14];
 	let t8;
-	if ($[18] !== t) {
-		t8 = t("channelSingleAccount");
-		$[18] = t;
-		$[19] = t8;
-	} else t8 = $[19];
+	if ($[15] !== t5 || $[16] !== t7) {
+		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex flex-col gap-1.5",
+			children: [t5, t7]
+		});
+		$[15] = t5;
+		$[16] = t7;
+		$[17] = t8;
+	} else t8 = $[17];
 	let t9;
-	if ($[20] !== t8) {
-		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
-			children: t8
+	if ($[18] !== creating || $[19] !== hasMultiAgents || $[20] !== setCreating || $[21] !== t) {
+		t9 = hasMultiAgents && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+			size: "sm",
+			variant: "outline",
+			icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconPlusOutlineRegular, { size: 14 }),
+			onClick: () => setCreating(_temp7$4),
+			children: t(creating ? "settingCancel" : "channelAddInstance")
 		});
-		$[20] = t8;
-		$[21] = t9;
-	} else t9 = $[21];
+		$[18] = creating;
+		$[19] = hasMultiAgents;
+		$[20] = setCreating;
+		$[21] = t;
+		$[22] = t9;
+	} else t9 = $[22];
 	let t10;
-	if ($[22] !== t5 || $[23] !== t7 || $[24] !== t9) {
-		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-			className: "@container flex flex-col gap-5 pb-10",
-			children: [
-				t5,
-				t7,
-				t9
-			]
+	if ($[23] !== t8 || $[24] !== t9) {
+		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
+			className: "flex flex-wrap items-start justify-between gap-3",
+			children: [t8, t9]
 		});
-		$[22] = t5;
-		$[23] = t7;
+		$[23] = t8;
 		$[24] = t9;
 		$[25] = t10;
 	} else t10 = $[25];
-	return t10;
+	let t11;
+	if ($[26] !== agentFilter || $[27] !== hasMultiAgents || $[28] !== mainAgents || $[29] !== setAgentFilter || $[30] !== t) {
+		t11 = hasMultiAgents && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex flex-wrap items-center gap-1.5",
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+				type: "button",
+				onClick: () => setAgentFilter("all"),
+				className: `cursor-pointer rounded-lg border px-2.5 py-1 font-[inherit] text-xs transition-colors ${agentFilter === "all" ? "border-(--dsw-alias-state-business-primary) bg-(--dsw-alias-card-fill) font-medium text-(--dsw-alias-label-primary)" : "border-(--dsw-alias-border-l3) bg-transparent text-(--dsw-alias-label-secondary) hover:bg-(--dsw-alias-card-fill)"}`,
+				children: t("channelFilterAllMainAgents")
+			}), mainAgents.map((agent_0) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+				type: "button",
+				onClick: () => setAgentFilter(agent_0.id),
+				className: `cursor-pointer rounded-lg border px-2.5 py-1 font-[inherit] text-xs transition-colors ${agentFilter === agent_0.id ? "border-(--dsw-alias-state-business-primary) bg-(--dsw-alias-card-fill) font-medium text-(--dsw-alias-label-primary)" : "border-(--dsw-alias-border-l3) bg-transparent text-(--dsw-alias-label-secondary) hover:bg-(--dsw-alias-card-fill)"}`,
+				children: agent_0.name
+			}, agent_0.id))]
+		});
+		$[26] = agentFilter;
+		$[27] = hasMultiAgents;
+		$[28] = mainAgents;
+		$[29] = setAgentFilter;
+		$[30] = t;
+		$[31] = t11;
+	} else t11 = $[31];
+	let t12;
+	if ($[32] !== createError || $[33] !== createMutation.isPending || $[34] !== creating || $[35] !== effectiveTargetAgent || $[36] !== handleCreate || $[37] !== hasMultiAgents || $[38] !== instanceName || $[39] !== mainAgents || $[40] !== platform || $[41] !== setCreating || $[42] !== setInstanceName || $[43] !== setPlatform || $[44] !== setTargetMainAgentId || $[45] !== t) {
+		t12 = creating && hasMultiAgents && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex flex-col gap-3 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) p-4",
+			children: [
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
+					className: "m-0 text-xs font-medium text-(--dsw-alias-label-primary)",
+					children: t("channelAddInstanceTitle")
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "grid gap-3 @min-[600px]:grid-cols-3",
+					children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex flex-col gap-1",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "text-xs text-(--dsw-alias-label-secondary)",
+								children: t("channelAddInstancePlatform")
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+								className: "flex gap-1.5",
+								children: EXTRA_PLATFORMS.map((item_2) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: () => setPlatform(item_2),
+									className: `flex-1 cursor-pointer rounded-lg border px-2.5 py-1.5 font-[inherit] text-xs transition-colors ${platform === item_2 ? "border-(--dsw-alias-state-business-primary) bg-(--dsw-alias-bg-layer-1) font-medium text-(--dsw-alias-label-primary)" : "border-(--dsw-alias-border-l3) bg-transparent text-(--dsw-alias-label-secondary)"}`,
+									children: item_2 === "feishu" ? "飞书" : item_2 === "qq" ? "QQ" : "微信"
+								}, item_2))
+							})]
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex flex-col gap-1",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "text-xs text-(--dsw-alias-label-secondary)",
+								children: t("channelAddInstanceMainAgent")
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("select", {
+								value: effectiveTargetAgent,
+								onChange: (e) => setTargetMainAgentId(e.target.value),
+								className: "h-8 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 font-[inherit] text-xs text-(--dsw-alias-label-primary) outline-none focus:border-(--dsw-alias-state-business-primary)",
+								children: mainAgents.map(_temp8$2)
+							})]
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex flex-col gap-1",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "text-xs text-(--dsw-alias-label-secondary)",
+								children: t("channelAddInstanceName")
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+								value: instanceName,
+								maxLength: 80,
+								placeholder: t("channelAddInstanceNamePlaceholder"),
+								className: "!text-xs",
+								onChange: (e_0) => setInstanceName(e_0.target.value)
+							})]
+						})
+					]
+				}),
+				createError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					role: "alert",
+					className: "m-0 text-xs text-(--dsw-alias-state-error-primary)",
+					children: createError
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex items-center justify-end gap-2",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+						type: "button",
+						size: "sm",
+						variant: "ghost",
+						onClick: () => setCreating(false),
+						children: t("settingCancel")
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+						type: "button",
+						size: "sm",
+						variant: "primary",
+						disabled: createMutation.isPending,
+						onClick: handleCreate,
+						children: t(createMutation.isPending ? "channelSaving" : "channelAddInstanceCreate")
+					})]
+				})
+			]
+		});
+		$[32] = createError;
+		$[33] = createMutation.isPending;
+		$[34] = creating;
+		$[35] = effectiveTargetAgent;
+		$[36] = handleCreate;
+		$[37] = hasMultiAgents;
+		$[38] = instanceName;
+		$[39] = mainAgents;
+		$[40] = platform;
+		$[41] = setCreating;
+		$[42] = setInstanceName;
+		$[43] = setPlatform;
+		$[44] = setTargetMainAgentId;
+		$[45] = t;
+		$[46] = t12;
+	} else t12 = $[46];
+	const t13 = "grid gap-4 @min-[500px]:grid-cols-2 @min-[880px]:grid-cols-3";
+	const t14 = visibleBuiltinKinds.map((kind_0) => {
+		const item_3 = channelList.find((entry) => entry.id === kind_0);
+		const agentLabel = hasMultiAgents && item_3?.category === "chat" ? agentNameById.get(item_3.mainAgentId ?? "default") ?? null : null;
+		return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Card, {
+			kind: kind_0,
+			channelId: kind_0,
+			mainAgentName: agentLabel,
+			channel: item_3,
+			isLoading,
+			error
+		}, kind_0);
+	});
+	const t15 = visibleCustomChannels.map((item_4) => {
+		const kind_1 = channelKindOf(item_4.id);
+		const agentLabel_0 = hasMultiAgents ? agentNameById.get(item_4.mainAgentId ?? "default") ?? null : null;
+		return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Card, {
+			kind: kind_1,
+			channelId: item_4.id,
+			mainAgentName: agentLabel_0,
+			channel: item_4,
+			isLoading,
+			error
+		}, item_4.id);
+	});
+	let t16;
+	if ($[47] !== t13 || $[48] !== t14 || $[49] !== t15) {
+		t16 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: t13,
+			children: [t14, t15]
+		});
+		$[47] = t13;
+		$[48] = t14;
+		$[49] = t15;
+		$[50] = t16;
+	} else t16 = $[50];
+	let t17;
+	if ($[51] !== t) {
+		t17 = t("channelSingleAccount");
+		$[51] = t;
+		$[52] = t17;
+	} else t17 = $[52];
+	let t18;
+	if ($[53] !== t17) {
+		t18 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
+			children: t17
+		});
+		$[53] = t17;
+		$[54] = t18;
+	} else t18 = $[54];
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+		className: "@container flex flex-col gap-5 pb-10",
+		children: [
+			t10,
+			t11,
+			t12,
+			t16,
+			t18
+		]
+	});
 }
-function _temp$33() {
+function _temp8$2(agent_1) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+		value: agent_1.id,
+		children: agent_1.name
+	}, agent_1.id);
+}
+function _temp7$4(prev) {
+	return !prev;
+}
+function _temp6$7(item) {
+	return item.id.includes(":");
+}
+function _temp5$9(agent) {
+	return [agent.id, agent.name];
+}
+function _temp4$11(a) {
+	return !a.isDefault;
+}
+function _temp3$15(body) {
+	return postApiSupermeshChannel(body);
+}
+function _temp2$23() {
+	return getApiSupermeshMainAgent();
+}
+function _temp$35() {
 	return getApiSupermeshChannel();
 }
 // src/client/hooks/use-debounced-value.ts
@@ -16349,6 +17948,7 @@ function triggerReasonLabel(reason, t) {
 		case "interval": return t("chatRunTriggerInterval");
 		case "force_count": return t("chatRunTriggerForceCount");
 		case "force_wait": return t("chatRunTriggerForceWait");
+		case "keyword": return t("chatRunTriggerKeyword");
 		case "manual": return t("chatRunTriggerManual");
 		default: return reason;
 	}
@@ -16371,7 +17971,7 @@ function formatChatRoomTitle(room, t) {
 		title: cleaned
 	};
 	return {
-		text: `${t(CHANNELS[room.channelId].label)} ${room.scope === "direct" ? t("chatRoomScopeDirect") : t("chatRoomScopeGroup")} · ${middleEllipsis(room.chatId, {
+		text: `${t(channelMeta(room.channelId).label)} ${room.scope === "direct" ? t("chatRoomScopeDirect") : t("chatRoomScopeGroup")} · ${middleEllipsis(room.chatId, {
 			head: 8,
 			tail: 7
 		})}`,
@@ -17008,7 +18608,7 @@ function ObserverHistory(t0) {
 							}),
 							run.keyQuotes && run.keyQuotes.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 								className: "flex flex-col gap-1 border-l-2 border-(--dsw-alias-border-l2) pl-2.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-								children: run.keyQuotes.map(_temp$32)
+								children: run.keyQuotes.map(_temp$34)
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 								className: "flex flex-wrap items-center gap-2 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
@@ -17048,7 +18648,7 @@ function ObserverHistory(t0) {
 	} else t31 = $[80];
 	return t31;
 }
-function _temp$32(quote) {
+function _temp$34(quote) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: `「${sanitizeChatText(quote)}」` }, quote);
 }
 // src/client/pages/chat/components/observer-rules.tsx
@@ -17056,15 +18656,17 @@ function sameDraft(left, right) {
 	return JSON.stringify({
 		instructions: left.instructions.trim(),
 		focusTopics: left.focusTopics.map((item) => item.trim()).filter(Boolean),
-		ignoreTopics: left.ignoreTopics.map((item) => item.trim()).filter(Boolean)
+		ignoreTopics: left.ignoreTopics.map((item) => item.trim()).filter(Boolean),
+		triggerKeywords: left.triggerKeywords.map((item) => item.trim()).filter(Boolean)
 	}) === JSON.stringify({
 		instructions: right.instructions.trim(),
 		focusTopics: right.focusTopics.map((item) => item.trim()).filter(Boolean),
-		ignoreTopics: right.ignoreTopics.map((item) => item.trim()).filter(Boolean)
+		ignoreTopics: right.ignoreTopics.map((item) => item.trim()).filter(Boolean),
+		triggerKeywords: right.triggerKeywords.map((item) => item.trim()).filter(Boolean)
 	});
 }
 function ObserverRules(t0) {
-	const $ = (0, import_dist.c)(159);
+	const $ = (0, import_dist.c)(179);
 	const { detail } = t0;
 	const { t } = useTranslation();
 	const client = useQueryClient();
@@ -17073,12 +18675,14 @@ function ObserverRules(t0) {
 	const groupBaseline = {
 		instructions: rules.groupCriteria.instructions ?? "",
 		focusTopics: [...rules.groupCriteria.focusTopics ?? []],
-		ignoreTopics: [...rules.groupCriteria.ignoreTopics ?? []]
+		ignoreTopics: [...rules.groupCriteria.ignoreTopics ?? []],
+		triggerKeywords: [...rules.groupCriteria.triggerKeywords ?? []]
 	};
 	const channelBaseline = {
 		instructions: rules.channelCriteria.instructions,
 		focusTopics: [...rules.channelCriteria.focusTopics],
-		ignoreTopics: [...rules.channelCriteria.ignoreTopics]
+		ignoreTopics: [...rules.channelCriteria.ignoreTopics],
+		triggerKeywords: [...rules.channelCriteria.triggerKeywords ?? []]
 	};
 	const [groupDraft, setGroupDraft] = (0, react.useState)(null);
 	const [channelOpen, setChannelOpen] = (0, react.useState)(false);
@@ -17096,38 +18700,40 @@ function ObserverRules(t0) {
 	const groupDirty = groupDraft !== null && !sameDraft(groupDraft, groupBaseline);
 	const channelDirty = channelDraft !== null && !sameDraft(channelDraft, channelBaseline);
 	let t1;
-	if ($[0] !== effectiveGroup.focusTopics || $[1] !== effectiveGroup.ignoreTopics || $[2] !== effectiveGroup.instructions) {
-		t1 = effectiveGroup.instructions.trim().length <= 2e3 && isTopicListValid(effectiveGroup.focusTopics) && isTopicListValid(effectiveGroup.ignoreTopics);
+	if ($[0] !== effectiveGroup.focusTopics || $[1] !== effectiveGroup.ignoreTopics || $[2] !== effectiveGroup.instructions || $[3] !== effectiveGroup.triggerKeywords) {
+		t1 = effectiveGroup.instructions.trim().length <= 2e3 && isTopicListValid(effectiveGroup.focusTopics) && isTopicListValid(effectiveGroup.ignoreTopics) && isTopicListValid(effectiveGroup.triggerKeywords);
 		$[0] = effectiveGroup.focusTopics;
 		$[1] = effectiveGroup.ignoreTopics;
 		$[2] = effectiveGroup.instructions;
-		$[3] = t1;
-	} else t1 = $[3];
+		$[3] = effectiveGroup.triggerKeywords;
+		$[4] = t1;
+	} else t1 = $[4];
 	const groupValid = t1;
 	let t2;
-	if ($[4] !== effectiveChannel.focusTopics || $[5] !== effectiveChannel.ignoreTopics || $[6] !== effectiveChannel.instructions) {
-		t2 = effectiveChannel.instructions.trim().length <= 2e3 && isTopicListValid(effectiveChannel.focusTopics) && isTopicListValid(effectiveChannel.ignoreTopics);
-		$[4] = effectiveChannel.focusTopics;
-		$[5] = effectiveChannel.ignoreTopics;
-		$[6] = effectiveChannel.instructions;
-		$[7] = t2;
-	} else t2 = $[7];
+	if ($[5] !== effectiveChannel.focusTopics || $[6] !== effectiveChannel.ignoreTopics || $[7] !== effectiveChannel.instructions || $[8] !== effectiveChannel.triggerKeywords) {
+		t2 = effectiveChannel.instructions.trim().length <= 2e3 && isTopicListValid(effectiveChannel.focusTopics) && isTopicListValid(effectiveChannel.ignoreTopics) && isTopicListValid(effectiveChannel.triggerKeywords);
+		$[5] = effectiveChannel.focusTopics;
+		$[6] = effectiveChannel.ignoreTopics;
+		$[7] = effectiveChannel.instructions;
+		$[8] = effectiveChannel.triggerKeywords;
+		$[9] = t2;
+	} else t2 = $[9];
 	const channelValid = t2;
 	let t3;
-	if ($[8] !== client) {
+	if ($[10] !== client) {
 		t3 = {
-			mutationFn: _temp$31,
+			mutationFn: _temp$33,
 			onSettled: () => {
 				client.invalidateQueries({ queryKey: keys.chat });
 				client.invalidateQueries({ queryKey: keys.channel });
 			}
 		};
-		$[8] = client;
-		$[9] = t3;
-	} else t3 = $[9];
+		$[10] = client;
+		$[11] = t3;
+	} else t3 = $[11];
 	const saveMutation = useMutation(t3);
 	let t4;
-	if ($[10] !== channelValid || $[11] !== effectiveChannel || $[12] !== effectiveGroup || $[13] !== groupValid || $[14] !== room.channelId || $[15] !== room.chatId || $[16] !== saveMutation || $[17] !== setChannelDraft || $[18] !== setErrorMessage || $[19] !== setGroupDraft || $[20] !== setNotice || $[21] !== t) {
+	if ($[12] !== channelValid || $[13] !== effectiveChannel || $[14] !== effectiveGroup || $[15] !== groupValid || $[16] !== room.channelId || $[17] !== room.chatId || $[18] !== saveMutation || $[19] !== setChannelDraft || $[20] !== setErrorMessage || $[21] !== setGroupDraft || $[22] !== setNotice || $[23] !== t) {
 		t4 = (scope) => {
 			const draft = scope === "group" ? effectiveGroup : effectiveChannel;
 			if (!(scope === "group" ? groupValid : channelValid) || saveMutation.isPending) return;
@@ -17140,8 +18746,9 @@ function ObserverRules(t0) {
 					scope: "group"
 				} : { scope: "channel" },
 				instructions: draft.instructions.trim(),
-				replaceFocusTopics: draft.focusTopics.map(_temp2$21).filter(Boolean),
-				replaceIgnoreTopics: draft.ignoreTopics.map(_temp3$13).filter(Boolean),
+				replaceFocusTopics: draft.focusTopics.map(_temp2$22).filter(Boolean),
+				replaceIgnoreTopics: draft.ignoreTopics.map(_temp3$14).filter(Boolean),
+				replaceTriggerKeywords: draft.triggerKeywords.map(_temp4$10).filter(Boolean),
 				...draft.reason.trim() ? { reason: draft.reason.trim() } : {}
 			};
 			saveMutation.mutate(body_0, {
@@ -17156,77 +18763,77 @@ function ObserverRules(t0) {
 				}
 			});
 		};
-		$[10] = channelValid;
-		$[11] = effectiveChannel;
-		$[12] = effectiveGroup;
-		$[13] = groupValid;
-		$[14] = room.channelId;
-		$[15] = room.chatId;
-		$[16] = saveMutation;
-		$[17] = setChannelDraft;
-		$[18] = setErrorMessage;
-		$[19] = setGroupDraft;
-		$[20] = setNotice;
-		$[21] = t;
-		$[22] = t4;
-	} else t4 = $[22];
+		$[12] = channelValid;
+		$[13] = effectiveChannel;
+		$[14] = effectiveGroup;
+		$[15] = groupValid;
+		$[16] = room.channelId;
+		$[17] = room.chatId;
+		$[18] = saveMutation;
+		$[19] = setChannelDraft;
+		$[20] = setErrorMessage;
+		$[21] = setGroupDraft;
+		$[22] = setNotice;
+		$[23] = t;
+		$[24] = t4;
+	} else t4 = $[24];
 	const saveScope = t4;
 	let t5;
-	if ($[23] !== t) {
+	if ($[25] !== t) {
 		t5 = t("chatRulesEffectiveTitle");
-		$[23] = t;
-		$[24] = t5;
-	} else t5 = $[24];
+		$[25] = t;
+		$[26] = t5;
+	} else t5 = $[26];
 	let t6;
-	if ($[25] !== t5) {
+	if ($[27] !== t5) {
 		t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
 			className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
 			children: t5
 		});
-		$[25] = t5;
-		$[26] = t6;
-	} else t6 = $[26];
+		$[27] = t5;
+		$[28] = t6;
+	} else t6 = $[28];
 	let t7;
-	if ($[27] !== t) {
+	if ($[29] !== t) {
 		t7 = t("chatRulesEffectiveDescription");
-		$[27] = t;
-		$[28] = t7;
-	} else t7 = $[28];
+		$[29] = t;
+		$[30] = t7;
+	} else t7 = $[30];
 	let t8;
-	if ($[29] !== t7) {
+	if ($[31] !== t7) {
 		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 			children: t7
 		});
-		$[29] = t7;
-		$[30] = t8;
-	} else t8 = $[30];
-	let t9;
-	if ($[31] !== t6 || $[32] !== t8) {
-		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [t6, t8] });
-		$[31] = t6;
+		$[31] = t7;
 		$[32] = t8;
-		$[33] = t9;
-	} else t9 = $[33];
+	} else t8 = $[32];
+	let t9;
+	if ($[33] !== t6 || $[34] !== t8) {
+		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [t6, t8] });
+		$[33] = t6;
+		$[34] = t8;
+		$[35] = t9;
+	} else t9 = $[35];
 	let t10;
-	if ($[34] !== t) {
+	if ($[36] !== t) {
 		t10 = t("channelChatObserverFocusTopics");
-		$[34] = t;
-		$[35] = t10;
-	} else t10 = $[35];
+		$[36] = t;
+		$[37] = t10;
+	} else t10 = $[37];
 	let t11;
-	if ($[36] !== t10) {
+	if ($[38] !== t10) {
 		t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 			className: "text-[11px] leading-4 font-medium text-(--dsw-alias-label-secondary)",
 			children: t10
 		});
-		$[36] = t10;
-		$[37] = t11;
-	} else t11 = $[37];
+		$[38] = t10;
+		$[39] = t11;
+	} else t11 = $[39];
 	let t12;
-	if ($[38] !== rules.inheritedFocusTopics || $[39] !== t) {
+	if ($[40] !== rules.inheritedFocusTopics || $[41] !== t) {
 		let t13;
-		if ($[41] !== t) {
+		if ($[43] !== t) {
 			t13 = (topic) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 				className: "inline-flex items-center gap-1 rounded-md border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-2 py-0.5 text-xs text-(--dsw-alias-label-primary)",
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: topic }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
@@ -17234,18 +18841,18 @@ function ObserverRules(t0) {
 					children: t("chatRulesInheritedTag")
 				})]
 			}, `inh-f-${topic}`);
-			$[41] = t;
-			$[42] = t13;
-		} else t13 = $[42];
+			$[43] = t;
+			$[44] = t13;
+		} else t13 = $[44];
 		t12 = rules.inheritedFocusTopics.map(t13);
-		$[38] = rules.inheritedFocusTopics;
-		$[39] = t;
-		$[40] = t12;
-	} else t12 = $[40];
+		$[40] = rules.inheritedFocusTopics;
+		$[41] = t;
+		$[42] = t12;
+	} else t12 = $[42];
 	let t13;
-	if ($[43] !== rules.ownFocusTopics || $[44] !== t) {
+	if ($[45] !== rules.ownFocusTopics || $[46] !== t) {
 		let t14;
-		if ($[46] !== t) {
+		if ($[48] !== t) {
 			t14 = (topic_0) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 				className: "inline-flex items-center gap-1 rounded-md border border-(--dsw-alias-state-business-primary) bg-(--dsw-alias-card-fill) px-2 py-0.5 text-xs text-(--dsw-alias-label-primary)",
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: topic_0 }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
@@ -17253,27 +18860,27 @@ function ObserverRules(t0) {
 					children: t("chatRulesGroupOwnTag")
 				})]
 			}, `own-f-${topic_0}`);
-			$[46] = t;
-			$[47] = t14;
-		} else t14 = $[47];
+			$[48] = t;
+			$[49] = t14;
+		} else t14 = $[49];
 		t13 = rules.ownFocusTopics.map(t14);
-		$[43] = rules.ownFocusTopics;
-		$[44] = t;
-		$[45] = t13;
-	} else t13 = $[45];
+		$[45] = rules.ownFocusTopics;
+		$[46] = t;
+		$[47] = t13;
+	} else t13 = $[47];
 	let t14;
-	if ($[48] !== rules.inheritedFocusTopics.length || $[49] !== rules.ownFocusTopics.length || $[50] !== t) {
+	if ($[50] !== rules.inheritedFocusTopics.length || $[51] !== rules.ownFocusTopics.length || $[52] !== t) {
 		t14 = rules.inheritedFocusTopics.length === 0 && rules.ownFocusTopics.length === 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 			className: "text-xs text-(--dsw-alias-label-tertiary)",
 			children: t("chatRulesEmptyList")
 		});
-		$[48] = rules.inheritedFocusTopics.length;
-		$[49] = rules.ownFocusTopics.length;
-		$[50] = t;
-		$[51] = t14;
-	} else t14 = $[51];
+		$[50] = rules.inheritedFocusTopics.length;
+		$[51] = rules.ownFocusTopics.length;
+		$[52] = t;
+		$[53] = t14;
+	} else t14 = $[53];
 	let t15;
-	if ($[52] !== t12 || $[53] !== t13 || $[54] !== t14) {
+	if ($[54] !== t12 || $[55] !== t13 || $[56] !== t14) {
 		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex flex-wrap items-center gap-1.5",
 			children: [
@@ -17282,40 +18889,40 @@ function ObserverRules(t0) {
 				t14
 			]
 		});
-		$[52] = t12;
-		$[53] = t13;
-		$[54] = t14;
-		$[55] = t15;
-	} else t15 = $[55];
+		$[54] = t12;
+		$[55] = t13;
+		$[56] = t14;
+		$[57] = t15;
+	} else t15 = $[57];
 	let t16;
-	if ($[56] !== t11 || $[57] !== t15) {
+	if ($[58] !== t11 || $[59] !== t15) {
 		t16 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex flex-col gap-1.5",
 			children: [t11, t15]
 		});
-		$[56] = t11;
-		$[57] = t15;
-		$[58] = t16;
-	} else t16 = $[58];
+		$[58] = t11;
+		$[59] = t15;
+		$[60] = t16;
+	} else t16 = $[60];
 	let t17;
-	if ($[59] !== t) {
+	if ($[61] !== t) {
 		t17 = t("channelChatObserverIgnoreTopics");
-		$[59] = t;
-		$[60] = t17;
-	} else t17 = $[60];
+		$[61] = t;
+		$[62] = t17;
+	} else t17 = $[62];
 	let t18;
-	if ($[61] !== t17) {
+	if ($[63] !== t17) {
 		t18 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 			className: "text-[11px] leading-4 font-medium text-(--dsw-alias-label-secondary)",
 			children: t17
 		});
-		$[61] = t17;
-		$[62] = t18;
-	} else t18 = $[62];
+		$[63] = t17;
+		$[64] = t18;
+	} else t18 = $[64];
 	let t19;
-	if ($[63] !== rules.inheritedIgnoreTopics || $[64] !== t) {
+	if ($[65] !== rules.inheritedIgnoreTopics || $[66] !== t) {
 		let t20;
-		if ($[66] !== t) {
+		if ($[68] !== t) {
 			t20 = (topic_1) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 				className: "inline-flex items-center gap-1 rounded-md border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-2 py-0.5 text-xs text-(--dsw-alias-label-secondary)",
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: topic_1 }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
@@ -17323,18 +18930,18 @@ function ObserverRules(t0) {
 					children: t("chatRulesInheritedTag")
 				})]
 			}, `inh-i-${topic_1}`);
-			$[66] = t;
-			$[67] = t20;
-		} else t20 = $[67];
+			$[68] = t;
+			$[69] = t20;
+		} else t20 = $[69];
 		t19 = rules.inheritedIgnoreTopics.map(t20);
-		$[63] = rules.inheritedIgnoreTopics;
-		$[64] = t;
-		$[65] = t19;
-	} else t19 = $[65];
+		$[65] = rules.inheritedIgnoreTopics;
+		$[66] = t;
+		$[67] = t19;
+	} else t19 = $[67];
 	let t20;
-	if ($[68] !== rules.ownIgnoreTopics || $[69] !== t) {
+	if ($[70] !== rules.ownIgnoreTopics || $[71] !== t) {
 		let t21;
-		if ($[71] !== t) {
+		if ($[73] !== t) {
 			t21 = (topic_2) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 				className: "inline-flex items-center gap-1 rounded-md border border-(--dsw-alias-border-l2) bg-(--dsw-alias-card-fill) px-2 py-0.5 text-xs text-(--dsw-alias-label-primary)",
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: topic_2 }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
@@ -17342,27 +18949,27 @@ function ObserverRules(t0) {
 					children: t("chatRulesGroupOwnTag")
 				})]
 			}, `own-i-${topic_2}`);
-			$[71] = t;
-			$[72] = t21;
-		} else t21 = $[72];
+			$[73] = t;
+			$[74] = t21;
+		} else t21 = $[74];
 		t20 = rules.ownIgnoreTopics.map(t21);
-		$[68] = rules.ownIgnoreTopics;
-		$[69] = t;
-		$[70] = t20;
-	} else t20 = $[70];
+		$[70] = rules.ownIgnoreTopics;
+		$[71] = t;
+		$[72] = t20;
+	} else t20 = $[72];
 	let t21;
-	if ($[73] !== rules.inheritedIgnoreTopics.length || $[74] !== rules.ownIgnoreTopics.length || $[75] !== t) {
+	if ($[75] !== rules.inheritedIgnoreTopics.length || $[76] !== rules.ownIgnoreTopics.length || $[77] !== t) {
 		t21 = rules.inheritedIgnoreTopics.length === 0 && rules.ownIgnoreTopics.length === 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 			className: "text-xs text-(--dsw-alias-label-tertiary)",
 			children: t("chatRulesEmptyList")
 		});
-		$[73] = rules.inheritedIgnoreTopics.length;
-		$[74] = rules.ownIgnoreTopics.length;
-		$[75] = t;
-		$[76] = t21;
-	} else t21 = $[76];
+		$[75] = rules.inheritedIgnoreTopics.length;
+		$[76] = rules.ownIgnoreTopics.length;
+		$[77] = t;
+		$[78] = t21;
+	} else t21 = $[78];
 	let t22;
-	if ($[77] !== t19 || $[78] !== t20 || $[79] !== t21) {
+	if ($[79] !== t19 || $[80] !== t20 || $[81] !== t21) {
 		t22 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex flex-wrap items-center gap-1.5",
 			children: [
@@ -17371,78 +18978,137 @@ function ObserverRules(t0) {
 				t21
 			]
 		});
-		$[77] = t19;
-		$[78] = t20;
-		$[79] = t21;
-		$[80] = t22;
-	} else t22 = $[80];
+		$[79] = t19;
+		$[80] = t20;
+		$[81] = t21;
+		$[82] = t22;
+	} else t22 = $[82];
 	let t23;
-	if ($[81] !== t18 || $[82] !== t22) {
+	if ($[83] !== t18 || $[84] !== t22) {
 		t23 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex flex-col gap-1.5",
 			children: [t18, t22]
 		});
-		$[81] = t18;
-		$[82] = t22;
-		$[83] = t23;
-	} else t23 = $[83];
+		$[83] = t18;
+		$[84] = t22;
+		$[85] = t23;
+	} else t23 = $[85];
 	let t24;
-	if ($[84] !== t16 || $[85] !== t23) {
+	if ($[86] !== t16 || $[87] !== t23) {
 		t24 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "grid gap-3 @min-[600px]:grid-cols-2",
 			children: [t16, t23]
 		});
-		$[84] = t16;
-		$[85] = t23;
-		$[86] = t24;
-	} else t24 = $[86];
+		$[86] = t16;
+		$[87] = t23;
+		$[88] = t24;
+	} else t24 = $[88];
 	let t25;
-	if ($[87] !== rules.effectiveCriteria.instructions) {
-		t25 = rules.effectiveCriteria.instructions && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+	if ($[89] !== t) {
+		t25 = t("channelChatTriggerKeywords");
+		$[89] = t;
+		$[90] = t25;
+	} else t25 = $[90];
+	let t26;
+	if ($[91] !== t25) {
+		t26 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "text-[11px] leading-4 font-medium text-(--dsw-alias-label-secondary)",
+			children: t25
+		});
+		$[91] = t25;
+		$[92] = t26;
+	} else t26 = $[92];
+	let t27;
+	if ($[93] !== rules.effectiveCriteria.triggerKeywords) {
+		t27 = rules.effectiveCriteria.triggerKeywords ?? [];
+		$[93] = rules.effectiveCriteria.triggerKeywords;
+		$[94] = t27;
+	} else t27 = $[94];
+	let t28;
+	if ($[95] !== t27) {
+		t28 = t27.map(_temp5$8);
+		$[95] = t27;
+		$[96] = t28;
+	} else t28 = $[96];
+	let t29;
+	if ($[97] !== rules.effectiveCriteria.triggerKeywords || $[98] !== t) {
+		t29 = (rules.effectiveCriteria.triggerKeywords ?? []).length === 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "text-xs text-(--dsw-alias-label-tertiary)",
+			children: t("chatRulesEmptyList")
+		});
+		$[97] = rules.effectiveCriteria.triggerKeywords;
+		$[98] = t;
+		$[99] = t29;
+	} else t29 = $[99];
+	let t30;
+	if ($[100] !== t28 || $[101] !== t29) {
+		t30 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex flex-wrap items-center gap-1.5",
+			children: [t28, t29]
+		});
+		$[100] = t28;
+		$[101] = t29;
+		$[102] = t30;
+	} else t30 = $[102];
+	let t31;
+	if ($[103] !== t26 || $[104] !== t30) {
+		t31 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex flex-col gap-1.5",
+			children: [t26, t30]
+		});
+		$[103] = t26;
+		$[104] = t30;
+		$[105] = t31;
+	} else t31 = $[105];
+	let t32;
+	if ($[106] !== rules.effectiveCriteria.instructions) {
+		t32 = rules.effectiveCriteria.instructions && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			className: "m-0 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-3 py-2 text-xs leading-5 whitespace-pre-wrap text-(--dsw-alias-label-secondary)",
 			children: rules.effectiveCriteria.instructions
 		});
-		$[87] = rules.effectiveCriteria.instructions;
-		$[88] = t25;
-	} else t25 = $[88];
-	let t26;
-	if ($[89] !== t24 || $[90] !== t25 || $[91] !== t9) {
-		t26 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+		$[106] = rules.effectiveCriteria.instructions;
+		$[107] = t32;
+	} else t32 = $[107];
+	let t33;
+	if ($[108] !== t24 || $[109] !== t31 || $[110] !== t32 || $[111] !== t9) {
+		t33 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 			className: "flex flex-col gap-3 px-4 py-4",
 			children: [
 				t9,
 				t24,
-				t25
+				t31,
+				t32
 			]
 		});
-		$[89] = t24;
-		$[90] = t25;
-		$[91] = t9;
-		$[92] = t26;
-	} else t26 = $[92];
-	let t27;
-	if ($[93] !== notice) {
-		t27 = notice && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		$[108] = t24;
+		$[109] = t31;
+		$[110] = t32;
+		$[111] = t9;
+		$[112] = t33;
+	} else t33 = $[112];
+	let t34;
+	if ($[113] !== notice) {
+		t34 = notice && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "status",
 			className: "m-0 px-4 py-2 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 			children: notice
 		});
-		$[93] = notice;
-		$[94] = t27;
-	} else t27 = $[94];
-	let t28;
-	if ($[95] !== errorMessage) {
-		t28 = errorMessage && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		$[113] = notice;
+		$[114] = t34;
+	} else t34 = $[114];
+	let t35;
+	if ($[115] !== errorMessage) {
+		t35 = errorMessage && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
 			className: "m-0 px-4 py-2 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
 			children: errorMessage
 		});
-		$[95] = errorMessage;
-		$[96] = t28;
-	} else t28 = $[96];
-	let t29;
-	if ($[97] !== baseId || $[98] !== effectiveGroup || $[99] !== groupDirty || $[100] !== groupValid || $[101] !== room.scope || $[102] !== saveMutation || $[103] !== saveScope || $[104] !== setGroupDraft || $[105] !== t) {
-		t29 = room.scope === "group" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+		$[115] = errorMessage;
+		$[116] = t35;
+	} else t35 = $[116];
+	let t36;
+	if ($[117] !== baseId || $[118] !== effectiveGroup || $[119] !== groupDirty || $[120] !== groupValid || $[121] !== room.scope || $[122] !== saveMutation || $[123] !== saveScope || $[124] !== setGroupDraft || $[125] !== t) {
+		t36 = room.scope === "group" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 			className: "flex flex-col gap-3 px-4 py-4",
 			children: [
 				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
@@ -17486,6 +19152,23 @@ function ObserverRules(t0) {
 								ignoreTopics
 							})
 						})]
+					})]
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex flex-col gap-1.5",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						id: `${baseId}-g-kw-label`,
+						className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+						children: t("channelChatTriggerKeywords")
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ObserverTopicList, {
+						id: `${baseId}-g-kw`,
+						value: effectiveGroup.triggerKeywords,
+						disabled: saveMutation.isPending,
+						describedBy: `${baseId}-g-kw-label`,
+						onChange: (triggerKeywords) => setGroupDraft({
+							...effectiveGroup,
+							triggerKeywords
+						})
 					})]
 				}),
 				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
@@ -17546,92 +19229,92 @@ function ObserverRules(t0) {
 				})
 			]
 		});
-		$[97] = baseId;
-		$[98] = effectiveGroup;
-		$[99] = groupDirty;
-		$[100] = groupValid;
-		$[101] = room.scope;
-		$[102] = saveMutation;
-		$[103] = saveScope;
-		$[104] = setGroupDraft;
-		$[105] = t;
-		$[106] = t29;
-	} else t29 = $[106];
-	const t30 = `${baseId}-ch-panel`;
-	let t31;
-	if ($[107] !== setChannelOpen) {
-		t31 = () => setChannelOpen(_temp4$9);
-		$[107] = setChannelOpen;
-		$[108] = t31;
-	} else t31 = $[108];
-	const t32 = `flex-none text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${channelOpen ? "" : "-rotate-90"}`;
-	let t33;
-	if ($[109] !== t32) {
-		t33 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
-			size: 14,
-			className: t32
-		});
-		$[109] = t32;
-		$[110] = t33;
-	} else t33 = $[110];
-	let t34;
-	if ($[111] !== channel.name || $[112] !== t) {
-		t34 = t("chatRulesChannelSectionTitle", { channel: channel.name });
-		$[111] = channel.name;
-		$[112] = t;
-		$[113] = t34;
-	} else t34 = $[113];
-	let t35;
-	if ($[114] !== t34) {
-		t35 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t34 });
-		$[114] = t34;
-		$[115] = t35;
-	} else t35 = $[115];
-	let t36;
-	if ($[116] !== t33 || $[117] !== t35) {
-		t36 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-			className: "inline-flex items-center gap-1.5 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
-			children: [t33, t35]
-		});
-		$[116] = t33;
-		$[117] = t35;
-		$[118] = t36;
-	} else t36 = $[118];
-	let t37;
-	if ($[119] !== t) {
-		t37 = t("chatRulesScopeChannel");
-		$[119] = t;
-		$[120] = t37;
-	} else t37 = $[120];
+		$[117] = baseId;
+		$[118] = effectiveGroup;
+		$[119] = groupDirty;
+		$[120] = groupValid;
+		$[121] = room.scope;
+		$[122] = saveMutation;
+		$[123] = saveScope;
+		$[124] = setGroupDraft;
+		$[125] = t;
+		$[126] = t36;
+	} else t36 = $[126];
+	const t37 = `${baseId}-ch-panel`;
 	let t38;
-	if ($[121] !== t37) {
-		t38 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: "text-[11px] text-(--dsw-alias-label-tertiary)",
-			children: t37
+	if ($[127] !== setChannelOpen) {
+		t38 = () => setChannelOpen(_temp6$6);
+		$[127] = setChannelOpen;
+		$[128] = t38;
+	} else t38 = $[128];
+	const t39 = `flex-none text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${channelOpen ? "" : "-rotate-90"}`;
+	let t40;
+	if ($[129] !== t39) {
+		t40 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
+			size: 14,
+			className: t39
 		});
-		$[121] = t37;
-		$[122] = t38;
-	} else t38 = $[122];
-	let t39;
-	if ($[123] !== channelOpen || $[124] !== t30 || $[125] !== t31 || $[126] !== t36 || $[127] !== t38) {
-		t39 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+		$[129] = t39;
+		$[130] = t40;
+	} else t40 = $[130];
+	let t41;
+	if ($[131] !== channel.name || $[132] !== t) {
+		t41 = t("chatRulesChannelSectionTitle", { channel: channel.name });
+		$[131] = channel.name;
+		$[132] = t;
+		$[133] = t41;
+	} else t41 = $[133];
+	let t42;
+	if ($[134] !== t41) {
+		t42 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t41 });
+		$[134] = t41;
+		$[135] = t42;
+	} else t42 = $[135];
+	let t43;
+	if ($[136] !== t40 || $[137] !== t42) {
+		t43 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+			className: "inline-flex items-center gap-1.5 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+			children: [t40, t42]
+		});
+		$[136] = t40;
+		$[137] = t42;
+		$[138] = t43;
+	} else t43 = $[138];
+	let t44;
+	if ($[139] !== t) {
+		t44 = t("chatRulesScopeChannel");
+		$[139] = t;
+		$[140] = t44;
+	} else t44 = $[140];
+	let t45;
+	if ($[141] !== t44) {
+		t45 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "text-[11px] text-(--dsw-alias-label-tertiary)",
+			children: t44
+		});
+		$[141] = t44;
+		$[142] = t45;
+	} else t45 = $[142];
+	let t46;
+	if ($[143] !== channelOpen || $[144] !== t37 || $[145] !== t38 || $[146] !== t43 || $[147] !== t45) {
+		t46 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
 			type: "button",
 			"aria-expanded": channelOpen,
-			"aria-controls": t30,
-			onClick: t31,
+			"aria-controls": t37,
+			onClick: t38,
 			className: "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border-0 bg-transparent px-1 py-1 text-left outline-none hover:bg-(--dsw-alias-interactive-bg-hover) focus-visible:ring-2 focus-visible:ring-(--dsw-alias-state-business-primary)",
-			children: [t36, t38]
+			children: [t43, t45]
 		});
-		$[123] = channelOpen;
-		$[124] = t30;
-		$[125] = t31;
-		$[126] = t36;
-		$[127] = t38;
-		$[128] = t39;
-	} else t39 = $[128];
-	let t40;
-	if ($[129] !== baseId || $[130] !== channelDirty || $[131] !== channelOpen || $[132] !== channelValid || $[133] !== effectiveChannel || $[134] !== saveMutation || $[135] !== saveScope || $[136] !== setChannelDraft || $[137] !== t) {
-		t40 = channelOpen && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		$[143] = channelOpen;
+		$[144] = t37;
+		$[145] = t38;
+		$[146] = t43;
+		$[147] = t45;
+		$[148] = t46;
+	} else t46 = $[148];
+	let t47;
+	if ($[149] !== baseId || $[150] !== channelDirty || $[151] !== channelOpen || $[152] !== channelValid || $[153] !== effectiveChannel || $[154] !== saveMutation || $[155] !== saveScope || $[156] !== setChannelDraft || $[157] !== t) {
+		t47 = channelOpen && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			id: `${baseId}-ch-panel`,
 			className: "flex flex-col gap-3 px-1",
 			children: [
@@ -17673,6 +19356,23 @@ function ObserverRules(t0) {
 								ignoreTopics: ignoreTopics_0
 							})
 						})]
+					})]
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex flex-col gap-1.5",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						id: `${baseId}-c-kw-label`,
+						className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+						children: t("channelChatTriggerKeywords")
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ObserverTopicList, {
+						id: `${baseId}-c-kw`,
+						value: effectiveChannel.triggerKeywords,
+						disabled: saveMutation.isPending,
+						describedBy: `${baseId}-c-kw-label`,
+						onChange: (triggerKeywords_0) => setChannelDraft({
+							...effectiveChannel,
+							triggerKeywords: triggerKeywords_0
+						})
 					})]
 				}),
 				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
@@ -17733,45 +19433,45 @@ function ObserverRules(t0) {
 				})
 			]
 		});
-		$[129] = baseId;
-		$[130] = channelDirty;
-		$[131] = channelOpen;
-		$[132] = channelValid;
-		$[133] = effectiveChannel;
-		$[134] = saveMutation;
-		$[135] = saveScope;
-		$[136] = setChannelDraft;
-		$[137] = t;
-		$[138] = t40;
-	} else t40 = $[138];
-	let t41;
-	if ($[139] !== t39 || $[140] !== t40) {
-		t41 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+		$[149] = baseId;
+		$[150] = channelDirty;
+		$[151] = channelOpen;
+		$[152] = channelValid;
+		$[153] = effectiveChannel;
+		$[154] = saveMutation;
+		$[155] = saveScope;
+		$[156] = setChannelDraft;
+		$[157] = t;
+		$[158] = t47;
+	} else t47 = $[158];
+	let t48;
+	if ($[159] !== t46 || $[160] !== t47) {
+		t48 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 			className: "flex flex-col gap-3 px-4 py-3.5",
-			children: [t39, t40]
+			children: [t46, t47]
 		});
-		$[139] = t39;
-		$[140] = t40;
-		$[141] = t41;
-	} else t41 = $[141];
-	let t42;
-	if ($[142] !== t) {
-		t42 = t("chatRulesChangesTitle");
-		$[142] = t;
-		$[143] = t42;
-	} else t42 = $[143];
-	let t43;
-	if ($[144] !== t42) {
-		t43 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+		$[159] = t46;
+		$[160] = t47;
+		$[161] = t48;
+	} else t48 = $[161];
+	let t49;
+	if ($[162] !== t) {
+		t49 = t("chatRulesChangesTitle");
+		$[162] = t;
+		$[163] = t49;
+	} else t49 = $[163];
+	let t50;
+	if ($[164] !== t49) {
+		t50 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
 			className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
-			children: t42
+			children: t49
 		});
-		$[144] = t42;
-		$[145] = t43;
-	} else t43 = $[145];
-	let t44;
-	if ($[146] !== rules.changes || $[147] !== t) {
-		t44 = rules.changes.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		$[164] = t49;
+		$[165] = t50;
+	} else t50 = $[165];
+	let t51;
+	if ($[166] !== rules.changes || $[167] !== t) {
+		t51 = rules.changes.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			className: "m-0 text-xs text-(--dsw-alias-label-tertiary)",
 			children: t("chatRulesChangesEmpty")
 		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
@@ -17784,8 +19484,8 @@ function ObserverRules(t0) {
 						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 							className: "flex flex-wrap items-center gap-1.5",
 							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-								tone: change.actor === "orchestrator" ? "info" : "neutral",
-								children: t(change.actor === "orchestrator" ? "chatRulesActorOrchestrator" : "chatRulesActorHuman")
+								tone: change.actor === "human" ? "neutral" : "info",
+								children: t(change.actor === "orchestrator" ? "chatRulesActorOrchestrator" : change.actor === "reception" ? "chatRulesActorReception" : "chatRulesActorHuman")
 							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
 								tone: "quiet",
 								children: t(change.scope === "group" ? "chatRulesScopeGroup" : "chatRulesScopeChannel")
@@ -17801,58 +19501,71 @@ function ObserverRules(t0) {
 					}),
 					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 						className: "flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-						children: [change.after.focusTopics && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: `${t("channelChatObserverFocusTopics")}：${change.after.focusTopics.join("、") || t("chatRulesEmptyList")}` }), change.after.ignoreTopics && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: `${t("channelChatObserverIgnoreTopics")}：${change.after.ignoreTopics.join("、") || t("chatRulesEmptyList")}` })]
+						children: [
+							change.after.focusTopics && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: `${t("channelChatObserverFocusTopics")}：${change.after.focusTopics.join("、") || t("chatRulesEmptyList")}` }),
+							change.after.ignoreTopics && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: `${t("channelChatObserverIgnoreTopics")}：${change.after.ignoreTopics.join("、") || t("chatRulesEmptyList")}` }),
+							change.after.triggerKeywords && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: `${t("channelChatTriggerKeywords")}：${change.after.triggerKeywords.join("、") || t("chatRulesEmptyList")}` })
+						]
 					})
 				]
 			}, change.id))
 		});
-		$[146] = rules.changes;
-		$[147] = t;
-		$[148] = t44;
-	} else t44 = $[148];
-	let t45;
-	if ($[149] !== t43 || $[150] !== t44) {
-		t45 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+		$[166] = rules.changes;
+		$[167] = t;
+		$[168] = t51;
+	} else t51 = $[168];
+	let t52;
+	if ($[169] !== t50 || $[170] !== t51) {
+		t52 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 			className: "flex flex-col gap-2.5 px-4 py-4",
-			children: [t43, t44]
+			children: [t50, t51]
 		});
-		$[149] = t43;
-		$[150] = t44;
-		$[151] = t45;
-	} else t45 = $[151];
-	let t46;
-	if ($[152] !== t26 || $[153] !== t27 || $[154] !== t28 || $[155] !== t29 || $[156] !== t41 || $[157] !== t45) {
-		t46 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		$[169] = t50;
+		$[170] = t51;
+		$[171] = t52;
+	} else t52 = $[171];
+	let t53;
+	if ($[172] !== t33 || $[173] !== t34 || $[174] !== t35 || $[175] !== t36 || $[176] !== t48 || $[177] !== t52) {
+		t53 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex min-w-0 flex-col divide-y divide-(--dsw-alias-border-l3)",
 			children: [
-				t26,
-				t27,
-				t28,
-				t29,
-				t41,
-				t45
+				t33,
+				t34,
+				t35,
+				t36,
+				t48,
+				t52
 			]
 		});
-		$[152] = t26;
-		$[153] = t27;
-		$[154] = t28;
-		$[155] = t29;
-		$[156] = t41;
-		$[157] = t45;
-		$[158] = t46;
-	} else t46 = $[158];
-	return t46;
+		$[172] = t33;
+		$[173] = t34;
+		$[174] = t35;
+		$[175] = t36;
+		$[176] = t48;
+		$[177] = t52;
+		$[178] = t53;
+	} else t53 = $[178];
+	return t53;
 }
-function _temp4$9(open) {
+function _temp6$6(open) {
 	return !open;
 }
-function _temp3$13(item_0) {
+function _temp5$8(keyword) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+		className: "inline-flex items-center gap-1 rounded-md border border-(--dsw-alias-state-business-primary) bg-(--dsw-alias-card-fill) px-2 py-0.5 text-xs text-(--dsw-alias-label-primary)",
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: keyword })
+	}, `eff-kw-${keyword}`);
+}
+function _temp4$10(item_1) {
+	return item_1.trim();
+}
+function _temp3$14(item_0) {
 	return item_0.trim();
 }
-function _temp2$21(item) {
+function _temp2$22(item) {
 	return item.trim();
 }
-function _temp$31(body) {
+function _temp$33(body) {
 	return patchApiSupermeshChatObserverCriteria(body);
 }
 // src/client/components/compact-id.tsx
@@ -17898,7 +19611,7 @@ function CompactId({ value, label, head, tail, maxLength, copyable = false, mono
 }
 // src/client/pages/chat/components/room-header.tsx
 function RoomHeader(t0) {
-	const $ = (0, import_dist.c)(82);
+	const $ = (0, import_dist.c)(84);
 	const { detail, subTab, observing, observeFeedback, observeError, onSubTabChange, onObserveNow, onBack } = t0;
 	const { t } = useTranslation();
 	const t1 = (0, react.useId)();
@@ -17910,43 +19623,49 @@ function RoomHeader(t0) {
 	} else t2 = $[1];
 	const baseId = t2;
 	const { room, policy } = detail;
-	const Icon = CHANNELS[room.channelId].icon;
-	const supportsObserver = room.channelId !== "ds-bot";
 	let t3;
-	if ($[2] !== room || $[3] !== t) {
-		t3 = formatChatRoomTitle(room, t);
-		$[2] = room;
-		$[3] = t;
-		$[4] = t3;
-	} else t3 = $[4];
-	const roomTitle = t3;
-	const canObserve = room.scope === "group" && room.live.bufferedCount > 0 && !observing && room.live.phase !== "evaluating";
+	if ($[2] !== room.channelId) {
+		t3 = channelMeta(room.channelId);
+		$[2] = room.channelId;
+		$[3] = t3;
+	} else t3 = $[3];
+	const Icon = t3.icon;
+	const supportsObserver = room.channelId !== "ds-bot";
 	let t4;
-	if ($[5] !== t) {
-		t4 = t("chatSubTabMessages");
+	if ($[4] !== room || $[5] !== t) {
+		t4 = formatChatRoomTitle(room, t);
+		$[4] = room;
 		$[5] = t;
 		$[6] = t4;
 	} else t4 = $[6];
-	const t5 = `${t4} (${detail.totalMessages})`;
-	const t6 = `${baseId}-messages`;
-	const t7 = `${baseId}-panel`;
-	let t8;
-	if ($[7] !== t5 || $[8] !== t6 || $[9] !== t7) {
-		t8 = {
-			value: "messages",
-			label: t5,
-			id: t6,
-			panelId: t7
-		};
-		$[7] = t5;
-		$[8] = t6;
-		$[9] = t7;
-		$[10] = t8;
-	} else t8 = $[10];
-	const messagesTab = t8;
+	const roomTitle = t4;
+	const canObserve = room.scope === "group" && room.live.bufferedCount > 0 && !observing && room.live.phase !== "evaluating";
+	let t5;
+	if ($[7] !== t) {
+		t5 = t("chatSubTabMessages");
+		$[7] = t;
+		$[8] = t5;
+	} else t5 = $[8];
+	const t6 = `${t5} (${detail.totalMessages})`;
+	const t7 = `${baseId}-messages`;
+	const t8 = `${baseId}-panel`;
 	let t9;
-	if ($[11] !== baseId || $[12] !== detail.runs || $[13] !== messagesTab || $[14] !== supportsObserver || $[15] !== t) {
-		t9 = supportsObserver ? [
+	if ($[9] !== t6 || $[10] !== t7 || $[11] !== t8) {
+		t9 = {
+			value: "messages",
+			label: t6,
+			id: t7,
+			panelId: t8
+		};
+		$[9] = t6;
+		$[10] = t7;
+		$[11] = t8;
+		$[12] = t9;
+	} else t9 = $[12];
+	const messagesTab = t9;
+	let t10;
+	if ($[13] !== baseId || $[14] !== detail.runs || $[15] !== messagesTab || $[16] !== supportsObserver || $[17] !== t) {
+		t10 = supportsObserver ? [
 			messagesTab,
 			{
 				value: "observer",
@@ -17961,109 +19680,109 @@ function RoomHeader(t0) {
 				panelId: `${baseId}-panel`
 			}
 		] : [messagesTab];
-		$[11] = baseId;
-		$[12] = detail.runs;
-		$[13] = messagesTab;
-		$[14] = supportsObserver;
-		$[15] = t;
-		$[16] = t9;
-	} else t9 = $[16];
-	const subTabs = t9;
-	let t10;
-	if ($[17] !== t) {
-		t10 = t("chatBackToList");
+		$[13] = baseId;
+		$[14] = detail.runs;
+		$[15] = messagesTab;
+		$[16] = supportsObserver;
 		$[17] = t;
 		$[18] = t10;
 	} else t10 = $[18];
+	const subTabs = t10;
 	let t11;
-	if ($[19] === Symbol.for("react.memo_cache_sentinel")) {
-		t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ArrowLeftIcon, {
+	if ($[19] !== t) {
+		t11 = t("chatBackToList");
+		$[19] = t;
+		$[20] = t11;
+	} else t11 = $[20];
+	let t12;
+	if ($[21] === Symbol.for("react.memo_cache_sentinel")) {
+		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ArrowLeftIcon, {
 			width: 14,
 			height: 14
 		});
-		$[19] = t11;
-	} else t11 = $[19];
-	let t12;
-	if ($[20] !== onBack || $[21] !== t10) {
-		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+		$[21] = t12;
+	} else t12 = $[21];
+	let t13;
+	if ($[22] !== onBack || $[23] !== t11) {
+		t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 			type: "button",
 			onClick: onBack,
 			className: "inline-flex size-7 cursor-pointer items-center justify-center rounded-md border border-(--dsw-alias-border-l3) bg-transparent text-(--dsw-alias-label-secondary) hover:bg-(--dsw-alias-interactive-bg-hover) @min-[820px]:hidden",
-			"aria-label": t10,
-			children: t11
+			"aria-label": t11,
+			children: t12
 		});
-		$[20] = onBack;
-		$[21] = t10;
-		$[22] = t12;
-	} else t12 = $[22];
-	let t13;
-	if ($[23] !== Icon) {
-		t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Icon, {
+		$[22] = onBack;
+		$[23] = t11;
+		$[24] = t13;
+	} else t13 = $[24];
+	let t14;
+	if ($[25] !== Icon) {
+		t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Icon, {
 			width: 16,
 			height: 16,
 			className: "shrink-0"
 		});
-		$[23] = Icon;
-		$[24] = t13;
-	} else t13 = $[24];
-	let t14;
-	if ($[25] !== roomTitle.text || $[26] !== roomTitle.title) {
-		t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
+		$[25] = Icon;
+		$[26] = t14;
+	} else t14 = $[26];
+	let t15;
+	if ($[27] !== roomTitle.text || $[28] !== roomTitle.title) {
+		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
 			title: roomTitle.title,
 			className: "m-0 min-w-0 truncate text-sm leading-5 font-semibold text-(--dsw-alias-label-primary)",
 			children: roomTitle.text
 		});
-		$[25] = roomTitle.text;
-		$[26] = roomTitle.title;
-		$[27] = t14;
-	} else t14 = $[27];
-	let t15;
-	if ($[28] !== room.scope || $[29] !== t) {
-		t15 = room.scope === "direct" ? t("chatRoomScopeDirect") : t("chatRoomScopeGroup");
-		$[28] = room.scope;
-		$[29] = t;
-		$[30] = t15;
-	} else t15 = $[30];
+		$[27] = roomTitle.text;
+		$[28] = roomTitle.title;
+		$[29] = t15;
+	} else t15 = $[29];
 	let t16;
-	if ($[31] !== t15) {
-		t16 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-			tone: "quiet",
-			children: t15
-		});
-		$[31] = t15;
+	if ($[30] !== room.scope || $[31] !== t) {
+		t16 = room.scope === "direct" ? t("chatRoomScopeDirect") : t("chatRoomScopeGroup");
+		$[30] = room.scope;
+		$[31] = t;
 		$[32] = t16;
 	} else t16 = $[32];
 	let t17;
-	if ($[33] !== t12 || $[34] !== t13 || $[35] !== t14 || $[36] !== t16) {
-		t17 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+	if ($[33] !== t16) {
+		t17 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+			tone: "quiet",
+			children: t16
+		});
+		$[33] = t16;
+		$[34] = t17;
+	} else t17 = $[34];
+	let t18;
+	if ($[35] !== t13 || $[36] !== t14 || $[37] !== t15 || $[38] !== t17) {
+		t18 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex flex-wrap items-center gap-2",
 			children: [
-				t12,
 				t13,
 				t14,
-				t16
+				t15,
+				t17
 			]
 		});
-		$[33] = t12;
-		$[34] = t13;
-		$[35] = t14;
-		$[36] = t16;
-		$[37] = t17;
-	} else t17 = $[37];
-	let t18;
-	if ($[38] !== room.chatId) {
-		t18 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CompactId, {
+		$[35] = t13;
+		$[36] = t14;
+		$[37] = t15;
+		$[38] = t17;
+		$[39] = t18;
+	} else t18 = $[39];
+	let t19;
+	if ($[40] !== room.chatId) {
+		t19 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CompactId, {
 			value: room.chatId,
 			head: 8,
 			tail: 7,
 			copyable: true
 		});
-		$[38] = room.chatId;
-		$[39] = t18;
-	} else t18 = $[39];
-	let t19;
-	if ($[40] !== policy || $[41] !== room.scope || $[42] !== supportsObserver || $[43] !== t) {
-		t19 = supportsObserver && room.scope === "group" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+		$[40] = room.chatId;
+		$[41] = t19;
+	} else t19 = $[41];
+	let t20;
+	if ($[42] !== policy || $[43] !== room.scope || $[44] !== supportsObserver || $[45] !== t) {
+		t20 = supportsObserver && room.scope === "group" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 			className: "tabular-nums",
 			children: t("chatRulesPolicyHint", {
 				count: policy.passiveMessageCount,
@@ -18074,51 +19793,51 @@ function RoomHeader(t0) {
 				cooldown: policy.observer.cooldownSeconds
 			})
 		});
-		$[40] = policy;
-		$[41] = room.scope;
-		$[42] = supportsObserver;
-		$[43] = t;
-		$[44] = t19;
-	} else t19 = $[44];
-	let t20;
-	if ($[45] !== room.live || $[46] !== supportsObserver || $[47] !== t) {
-		t20 = supportsObserver && room.live.nextEvaluateAt && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+		$[42] = policy;
+		$[43] = room.scope;
+		$[44] = supportsObserver;
+		$[45] = t;
+		$[46] = t20;
+	} else t20 = $[46];
+	let t21;
+	if ($[47] !== room.live || $[48] !== supportsObserver || $[49] !== t) {
+		t21 = supportsObserver && room.live.nextEvaluateAt && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 			className: "tabular-nums",
 			children: t("chatStatNextEvaluate", { time: formatShortTime(room.live.nextEvaluateAt) })
 		});
-		$[45] = room.live;
-		$[46] = supportsObserver;
-		$[47] = t;
-		$[48] = t20;
-	} else t20 = $[48];
-	let t21;
-	if ($[49] !== t18 || $[50] !== t19 || $[51] !== t20) {
-		t21 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		$[47] = room.live;
+		$[48] = supportsObserver;
+		$[49] = t;
+		$[50] = t21;
+	} else t21 = $[50];
+	let t22;
+	if ($[51] !== t19 || $[52] !== t20 || $[53] !== t21) {
+		t22 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
 			children: [
-				t18,
 				t19,
-				t20
+				t20,
+				t21
 			]
 		});
-		$[49] = t18;
-		$[50] = t19;
-		$[51] = t20;
-		$[52] = t21;
-	} else t21 = $[52];
-	let t22;
-	if ($[53] !== t17 || $[54] !== t21) {
-		t22 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex min-w-0 flex-1 flex-col gap-1",
-			children: [t17, t21]
-		});
-		$[53] = t17;
-		$[54] = t21;
-		$[55] = t22;
-	} else t22 = $[55];
+		$[51] = t19;
+		$[52] = t20;
+		$[53] = t21;
+		$[54] = t22;
+	} else t22 = $[54];
 	let t23;
-	if ($[56] !== canObserve || $[57] !== observing || $[58] !== onObserveNow || $[59] !== room.live || $[60] !== room.scope || $[61] !== supportsObserver || $[62] !== t) {
-		t23 = supportsObserver && room.scope === "group" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+	if ($[55] !== t18 || $[56] !== t22) {
+		t23 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex min-w-0 flex-1 flex-col gap-1",
+			children: [t18, t22]
+		});
+		$[55] = t18;
+		$[56] = t22;
+		$[57] = t23;
+	} else t23 = $[57];
+	let t24;
+	if ($[58] !== canObserve || $[59] !== observing || $[60] !== onObserveNow || $[61] !== room.live || $[62] !== room.scope || $[63] !== supportsObserver || $[64] !== t) {
+		t24 = supportsObserver && room.scope === "group" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "flex shrink-0 items-center gap-2",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 				size: "sm",
@@ -18129,48 +19848,48 @@ function RoomHeader(t0) {
 				children: observing || room.live.phase === "evaluating" ? t("chatObservingNow") : t("chatObserveNow")
 			})
 		});
-		$[56] = canObserve;
-		$[57] = observing;
-		$[58] = onObserveNow;
-		$[59] = room.live;
-		$[60] = room.scope;
-		$[61] = supportsObserver;
-		$[62] = t;
-		$[63] = t23;
-	} else t23 = $[63];
-	let t24;
-	if ($[64] !== t22 || $[65] !== t23) {
-		t24 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-wrap items-start justify-between gap-3",
-			children: [t22, t23]
-		});
-		$[64] = t22;
-		$[65] = t23;
-		$[66] = t24;
-	} else t24 = $[66];
+		$[58] = canObserve;
+		$[59] = observing;
+		$[60] = onObserveNow;
+		$[61] = room.live;
+		$[62] = room.scope;
+		$[63] = supportsObserver;
+		$[64] = t;
+		$[65] = t24;
+	} else t24 = $[65];
 	let t25;
-	if ($[67] !== observeFeedback) {
-		t25 = observeFeedback && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+	if ($[66] !== t23 || $[67] !== t24) {
+		t25 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex flex-wrap items-start justify-between gap-3",
+			children: [t23, t24]
+		});
+		$[66] = t23;
+		$[67] = t24;
+		$[68] = t25;
+	} else t25 = $[68];
+	let t26;
+	if ($[69] !== observeFeedback) {
+		t26 = observeFeedback && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "status",
 			className: "m-0 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-3 py-1.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 			children: observeFeedback
 		});
-		$[67] = observeFeedback;
-		$[68] = t25;
-	} else t25 = $[68];
-	let t26;
-	if ($[69] !== observeError) {
-		t26 = observeError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		$[69] = observeFeedback;
+		$[70] = t26;
+	} else t26 = $[70];
+	let t27;
+	if ($[71] !== observeError) {
+		t27 = observeError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
 			className: "m-0 rounded-lg border border-(--dsw-alias-state-error-primary) px-3 py-1.5 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
 			children: observeError
 		});
-		$[69] = observeError;
-		$[70] = t26;
-	} else t26 = $[70];
-	let t27;
-	if ($[71] !== onSubTabChange || $[72] !== roomTitle.text || $[73] !== subTab || $[74] !== subTabs || $[75] !== supportsObserver) {
-		t27 = supportsObserver && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+		$[71] = observeError;
+		$[72] = t27;
+	} else t27 = $[72];
+	let t28;
+	if ($[73] !== onSubTabChange || $[74] !== roomTitle.text || $[75] !== subTab || $[76] !== subTabs || $[77] !== supportsObserver) {
+		t28 = supportsObserver && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "w-full overflow-x-auto",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.SegmentedTabs, {
 				size: "sm",
@@ -18181,31 +19900,31 @@ function RoomHeader(t0) {
 				className: "w-fit"
 			})
 		});
-		$[71] = onSubTabChange;
-		$[72] = roomTitle.text;
-		$[73] = subTab;
-		$[74] = subTabs;
-		$[75] = supportsObserver;
-		$[76] = t27;
-	} else t27 = $[76];
-	let t28;
-	if ($[77] !== t24 || $[78] !== t25 || $[79] !== t26 || $[80] !== t27) {
-		t28 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
+		$[73] = onSubTabChange;
+		$[74] = roomTitle.text;
+		$[75] = subTab;
+		$[76] = subTabs;
+		$[77] = supportsObserver;
+		$[78] = t28;
+	} else t28 = $[78];
+	let t29;
+	if ($[79] !== t25 || $[80] !== t26 || $[81] !== t27 || $[82] !== t28) {
+		t29 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
 			className: "flex flex-col gap-3 border-b border-(--dsw-alias-border-l3) px-4 py-3.5",
 			children: [
-				t24,
 				t25,
 				t26,
-				t27
+				t27,
+				t28
 			]
 		});
-		$[77] = t24;
-		$[78] = t25;
-		$[79] = t26;
-		$[80] = t27;
-		$[81] = t28;
-	} else t28 = $[81];
-	return t28;
+		$[79] = t25;
+		$[80] = t26;
+		$[81] = t27;
+		$[82] = t28;
+		$[83] = t29;
+	} else t29 = $[83];
+	return t29;
 }
 // src/client/pages/chat/components/room-list.tsx
 function RoomList(t0) {
@@ -18522,7 +20241,7 @@ function RoomList(t0) {
 			"aria-label": t("chatTitle"),
 			children: rooms.map((room) => {
 				const active = selected?.channelId === room.channelId && selected?.chatId === room.chatId;
-				const Icon = CHANNELS[room.channelId].icon;
+				const Icon = channelMeta(room.channelId).icon;
 				const roomTitle = formatChatRoomTitle(room, t);
 				const preview = formatChatRoomPreview(room);
 				const phase = phaseMeta(room.live.phase, room.live.bufferedCount, t);
@@ -18544,7 +20263,7 @@ function RoomList(t0) {
 										height: 14,
 										className: "shrink-0"
 									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										title: roomTitle.title,
+										title: roomTitle.title && roomTitle.title !== room.chatId ? `${roomTitle.title} (${room.chatId})` : roomTitle.title ?? room.chatId,
 										className: "truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
 										children: roomTitle.text
 									})]
@@ -18582,10 +20301,17 @@ function RoomList(t0) {
 									})
 								]
 							}),
-							preview && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							preview ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 								title: preview,
 								className: "m-0 truncate text-xs leading-4 text-(--dsw-alias-label-secondary)",
 								children: preview
+							}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+								title: room.chatId,
+								className: "m-0 truncate font-mono text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
+								children: middleEllipsis(room.chatId, {
+									head: 8,
+									tail: 7
+								})
 							})
 						]
 					})
@@ -18882,7 +20608,7 @@ function RoomDetailPane(t0) {
 function Chat() {
 	const $ = (0, import_dist.c)(76);
 	const { t } = useTranslation();
-	const chatState = useStore(_temp$30);
+	const chatState = useStore(_temp$32);
 	const { selectChatRoom, setChatFilters, go } = useActions();
 	const [mobileDetailOpen, setMobileDetailOpen] = (0, react.useState)(false);
 	let t0;
@@ -19001,7 +20727,7 @@ function Chat() {
 		t14 = channels.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "flex flex-wrap items-center gap-2",
 			children: channels.map((ch) => {
-				const Icon = CHANNELS[ch.channelId].icon;
+				const Icon = channelMeta(ch.channelId).icon;
 				const dotState = ch.connectionStatus === "connected" ? "done" : ch.connectionStatus === "connecting" ? "ongoing" : ch.connectionStatus === "error" ? "error" : "idle";
 				const budgetText = ch.budget.limit <= 0 ? t("chatBudgetUnlimited", { used: ch.budget.used }) : t("chatBudgetUsage", {
 					used: ch.budget.used,
@@ -19187,7 +20913,7 @@ function Chat() {
 	} else t30 = $[75];
 	return t30;
 }
-function _temp$30(state) {
+function _temp$32(state) {
 	return state.chat;
 }
 // node_modules/.pnpm/clsx@2.1.1/node_modules/clsx/dist/clsx.js
@@ -19207,7 +20933,7 @@ var require_clsx = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	}
 	module.exports = e, module.exports.clsx = e;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/excludeEventProps.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/excludeEventProps.js
 var require_excludeEventProps = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.isEventKey = isEventKey;
@@ -19379,7 +21105,7 @@ var require_excludeEventProps = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return EventKeys.includes(key);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/svgPropertiesNoEvents.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/svgPropertiesNoEvents.js
 var require_svgPropertiesNoEvents = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.isDataAttribute = isDataAttribute;
@@ -19740,7 +21466,7 @@ var require_svgPropertiesNoEvents = /* @__PURE__ */ __commonJSMin(((exports) => 
 		return null;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/svgPropertiesAndEvents.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/svgPropertiesAndEvents.js
 var require_svgPropertiesAndEvents = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.svgPropertiesAndEvents = svgPropertiesAndEvents;
@@ -19782,7 +21508,7 @@ var require_svgPropertiesAndEvents = /* @__PURE__ */ __commonJSMin(((exports) =>
 		return null;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/container/Surface.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/container/Surface.js
 var require_Surface = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Surface = void 0;
@@ -19863,7 +21589,7 @@ var require_Surface = /* @__PURE__ */ __commonJSMin(((exports) => {
 		}), /*#__PURE__*/ React.createElement("title", null, title), /*#__PURE__*/ React.createElement("desc", null, desc), children);
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/container/Layer.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/container/Layer.js
 var require_Layer = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Layer = void 0;
@@ -20238,7 +21964,7 @@ var require_get$2 = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_get$1 = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_get$2().get;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/round.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/round.js
 var require_round$1 = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.round = round;
@@ -20265,7 +21991,7 @@ var require_round$1 = /* @__PURE__ */ __commonJSMin(((exports) => {
 		}, "");
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/DataUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/DataUtils.js
 var require_DataUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.findEntryInArray = findEntryInArray;
@@ -20441,7 +22167,7 @@ var require_DataUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	*/
 	function noop() {}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/cartesianViewBoxToTrapezoid.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/cartesianViewBoxToTrapezoid.js
 var require_cartesianViewBoxToTrapezoid = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.cartesianViewBoxToTrapezoid = cartesianViewBoxToTrapezoid;
@@ -20457,7 +22183,7 @@ var require_cartesianViewBoxToTrapezoid = /* @__PURE__ */ __commonJSMin(((export
 		};
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/getCartesianPosition.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/getCartesianPosition.js
 var require_getCartesianPosition = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getCartesianPosition = void 0;
@@ -20668,7 +22394,7 @@ var require_getCartesianPosition = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return absolutePositions.includes(position);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/context/legendPortalContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/context/legendPortalContext.js
 var require_legendPortalContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useLegendPortal = exports.LegendPortalContext = void 0;
@@ -23275,7 +25001,7 @@ var require_src$8 = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_d3_shape = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_src$8();
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/shape/Symbols.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/shape/Symbols.js
 var require_Symbols = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Symbols = void 0;
@@ -23440,7 +25166,7 @@ var require_Symbols = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.Symbols = Symbols;
 	Symbols.registerSymbol = registerSymbol;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/types.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/types.js
 var require_types = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.isPolarCoordinate = exports.isNonEmptyArray = exports.adaptEventsOfChild = exports.adaptEventHandlers = void 0;
@@ -23701,7 +25427,7 @@ var require_types = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.isNonEmptyArray = isNonEmptyArray;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/resolveDefaultProps.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/resolveDefaultProps.js
 var require_resolveDefaultProps = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.resolveDefaultProps = resolveDefaultProps;
@@ -23798,7 +25524,7 @@ var require_resolveDefaultProps = /* @__PURE__ */ __commonJSMin(((exports) => {
 *
 * This is useful for creating a type that represents the resolved props of a component with default props.
 */
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/DefaultLegendContent.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/DefaultLegendContent.js
 var require_DefaultLegendContent = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultLegendContentDefaultProps = exports.DefaultLegendContent = void 0;
@@ -25138,7 +26864,7 @@ var require_uniqBy$2 = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_uniqBy$1 = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_uniqBy$2().uniqBy;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/payload/getUniqPayload.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/payload/getUniqPayload.js
 var require_getUniqPayload = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getUniqPayload = getUniqPayload;
@@ -25297,13 +27023,13 @@ var require_with_selector_production = /* @__PURE__ */ __commonJSMin(((exports) 
 var require_with_selector$1 = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_with_selector_production();
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/RechartsReduxContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/RechartsReduxContext.js
 var require_RechartsReduxContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.RechartsReduxContext = void 0;
 	exports.RechartsReduxContext = /*#__PURE__*/ (0, require("react").createContext)(null);
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/hooks.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/hooks.js
 var require_hooks$1 = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useAppDispatch = void 0;
@@ -25981,7 +27707,7 @@ var require_sortBy$1 = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_sortBy = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_sortBy$1().sortBy;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/legendSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/legendSelectors.js
 var require_legendSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectLegendSize = exports.selectLegendSettings = exports.selectLegendPayload = void 0;
@@ -26001,7 +27727,7 @@ var require_legendSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return itemSorter ? (0, _sortBy.default)(flat, itemSorter) : flat;
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/context/legendPayloadContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/context/legendPayloadContext.js
 var require_legendPayloadContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useLegendPayload = useLegendPayload;
@@ -26015,7 +27741,7 @@ var require_legendPayloadContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return (0, _hooks.useAppSelector)(_legendSelectors.selectLegendPayload);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/useElementOffset.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/useElementOffset.js
 var require_useElementOffset = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useElementOffset = useElementOffset;
@@ -27251,7 +28977,7 @@ var init_redux_thunk = __esmMin((() => {
 	thunk = createThunkMiddleware();
 	withExtraArgument = createThunkMiddleware;
 }));
-// node_modules/.pnpm/@reduxjs+toolkit@2.14.0_@ty_75d012ad6312a87b081b449d74c0a5a8/node_modules/@reduxjs/toolkit/dist/redux-toolkit.modern.mjs
+// node_modules/.pnpm/@reduxjs+toolkit@2.14.0_@types+react@19.3.0_react-redux@9.3.1_@types+react@19.3.0_react@18.3.1_redux@5.0.1__react@18.3.1/node_modules/@reduxjs/toolkit/dist/redux-toolkit.modern.mjs
 var redux_toolkit_modern_exports = /* @__PURE__ */ __exportAll({
 	ReducerType: () => ReducerType,
 	SHOULD_AUTOBATCH: () => SHOULD_AUTOBATCH,
@@ -28923,7 +30649,7 @@ var init_redux_toolkit_modern = __esmMin((() => {
 	emptyObject = {};
 	noopReducer = (state = emptyObject) => state;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/layoutSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/layoutSlice.js
 var require_layoutSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.setScale = exports.setMargin = exports.setLayout = exports.setChartSize = exports.chartLayoutReducer = void 0;
@@ -28968,7 +30694,7 @@ var require_layoutSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.setScale = _chartLayoutSlice$act.setScale;
 	exports.chartLayoutReducer = chartLayoutSlice.reducer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/getSliced.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/getSliced.js
 var require_getSliced = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getSliced = getSliced;
@@ -28978,7 +30704,7 @@ var require_getSliced = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return arr;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/isWellBehavedNumber.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/isWellBehavedNumber.js
 var require_isWellBehavedNumber = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.isPositiveNumber = isPositiveNumber;
@@ -28990,7 +30716,7 @@ var require_isWellBehavedNumber = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return typeof n === "number" && n > 0 && Number.isFinite(n);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/ChartUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/ChartUtils.js
 var require_ChartUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getCateCoordinateOfBar = exports.getBaseValueOfBar = exports.getBandSizeOfAxis = exports.calculatePolarTooltipPos = exports.calculateCartesianTooltipPos = exports.appendOffsetOfLegend = exports.MIN_VALUE_REG = exports.MAX_VALUE_REG = void 0;
@@ -29414,7 +31140,7 @@ var require_ChartUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.calculatePolarTooltipPos = calculatePolarTooltipPos;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/containerSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/containerSelectors.js
 var require_containerSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectMargin = exports.selectContainerScale = exports.selectChartWidth = exports.selectChartHeight = void 0;
@@ -29427,7 +31153,7 @@ var require_containerSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	var selectMargin = (state) => state.layout.margin;
 	exports.selectMargin = selectMargin;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/selectAllAxes.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/selectAllAxes.js
 var require_selectAllAxes = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectAllYAxes = exports.selectAllXAxes = void 0;
@@ -29439,7 +31165,7 @@ var require_selectAllAxes = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return Object.values(yAxisMap);
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/Constants.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/Constants.js
 var require_Constants = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.DEFAULT_Y_AXIS_WIDTH = exports.DEFAULT_X_AXIS_HEIGHT = exports.DATA_ITEM_INDEX_ATTRIBUTE_NAME = exports.DATA_ITEM_GRAPHICAL_ITEM_ID_ATTRIBUTE_NAME = exports.COLOR_PANEL = void 0;
@@ -29474,7 +31200,7 @@ var require_Constants = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.DEFAULT_Y_AXIS_WIDTH = 60;
 	exports.DEFAULT_X_AXIS_HEIGHT = 30;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/selectChartOffsetInternal.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/selectChartOffsetInternal.js
 var require_selectChartOffsetInternal = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectAxisViewBox = void 0;
@@ -29607,7 +31333,7 @@ var require_selectChartOffsetInternal = /* @__PURE__ */ __commonJSMin(((exports)
 		height
 	}));
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/context/PanoramaContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/context/PanoramaContext.js
 var require_PanoramaContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useIsPanorama = exports.PanoramaContextProvider = void 0;
@@ -29639,7 +31365,7 @@ var require_PanoramaContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.PanoramaContextProvider = PanoramaContextProvider;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/brushSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/brushSelectors.js
 var require_brushSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectBrushSettings = exports.selectBrushDimensions = void 0;
@@ -29838,7 +31564,7 @@ var require_throttle$1 = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_throttle = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_throttle$1().throttle;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/LogUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/LogUtils.js
 var require_LogUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.warn = void 0;
@@ -29857,7 +31583,7 @@ var require_LogUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 		}
 	};
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/responsiveContainerUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/responsiveContainerUtils.js
 var require_responsiveContainerUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultResponsiveContainerProps = exports.calculateChartDimensions = void 0;
@@ -29942,7 +31668,7 @@ var require_responsiveContainerUtils = /* @__PURE__ */ __commonJSMin(((exports) 
 		};
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/ResponsiveContainer.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/ResponsiveContainer.js
 var require_ResponsiveContainer = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useResponsiveContainerContext = exports.ResponsiveContainer = void 0;
@@ -30212,7 +31938,7 @@ var require_ResponsiveContainer = /* @__PURE__ */ __commonJSMin(((exports) => {
 		}));
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/context/chartLayoutContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/context/chartLayoutContext.js
 var require_chartLayoutContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useViewBox = exports.usePolarChartLayout = exports.useOffsetInternal = exports.useMargin = exports.useIsInChartContext = exports.useChartWidth = exports.useChartLayout = exports.useChartHeight = exports.useCartesianChartLayout = exports.selectPolarChartLayout = exports.selectChartLayout = exports.ReportChartSize = exports.ReportChartMargin = void 0;
@@ -31482,7 +33208,7 @@ var require_immer_cjs_production = /* @__PURE__ */ __commonJSMin(((exports, modu
 var require_cjs$1 = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_immer_cjs_production();
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/legendSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/legendSlice.js
 var require_legendSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.setLegendSize = exports.setLegendSettings = exports.replaceLegendPayload = exports.removeLegendPayload = exports.legendReducer = exports.addLegendPayload = void 0;
@@ -31623,7 +33349,7 @@ var require_use_sync_external_store_with_selector_production = /* @__PURE__ */ _
 var require_with_selector = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_use_sync_external_store_with_selector_production();
 }));
-// node_modules/.pnpm/react-redux@9.3.1_@types+re_673c61bf62916b880a0977f42dafd6f7/node_modules/react-redux/dist/cjs/react-redux.production.min.cjs
+// node_modules/.pnpm/react-redux@9.3.1_@types+react@19.3.0_react@18.3.1_redux@5.0.1/node_modules/react-redux/dist/cjs/react-redux.production.min.cjs
 var require_react_redux_production_min = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, Symbol.toStringTag, { value: `Module` });
 	var e = Object.create;
@@ -32117,11 +33843,11 @@ var require_react_redux_production_min = /* @__PURE__ */ __commonJSMin(((exports
 	const ke = N;
 	exports.Provider = Te, exports.ReactReduxContext = K, exports.batch = ke, exports.connect = Ce, exports.createDispatchHook = Q, exports.createSelectorHook = $, exports.createStoreHook = X, exports.legacy_connect = we, exports.shallowEqual = z, exports.useDispatch = Ee, exports.useSelector = Oe, exports.useStore = Z;
 }));
-// node_modules/.pnpm/react-redux@9.3.1_@types+re_673c61bf62916b880a0977f42dafd6f7/node_modules/react-redux/dist/cjs/index.js
+// node_modules/.pnpm/react-redux@9.3.1_@types+react@19.3.0_react@18.3.1_redux@5.0.1/node_modules/react-redux/dist/cjs/index.js
 var require_cjs = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_react_redux_production_min();
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/propsAreEqual.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/propsAreEqual.js
 var require_propsAreEqual = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.propsAreEqual = propsAreEqual;
@@ -32186,7 +33912,7 @@ var require_propsAreEqual = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return true;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/selectLegendArea.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/selectLegendArea.js
 var require_selectLegendArea = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectLegendArea = void 0;
@@ -32205,7 +33931,7 @@ var require_selectLegendArea = /* @__PURE__ */ __commonJSMin(((exports) => {
 		};
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/cartesianPositionToCSSTranslate.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/cartesianPositionToCSSTranslate.js
 var require_cartesianPositionToCSSTranslate = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.cartesianPositionToCSSTranslate = cartesianPositionToCSSTranslate;
@@ -32240,7 +33966,7 @@ var require_cartesianPositionToCSSTranslate = /* @__PURE__ */ __commonJSMin(((ex
 		return "translate(".concat(x, ", ").concat(y, ")");
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/Legend.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/Legend.js
 var require_Legend = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.legendDefaultProps = exports.Legend = void 0;
@@ -32562,7 +34288,7 @@ var require_Legend = /* @__PURE__ */ __commonJSMin(((exports) => {
 	var Legend = exports.Legend = /*#__PURE__*/ React.memo(LegendImpl, _propsAreEqual.propsAreEqual);
 	Legend.displayName = "Legend";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/DefaultTooltipContent.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/DefaultTooltipContent.js
 var require_DefaultTooltipContent = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultDefaultTooltipContentProps = exports.DefaultTooltipContent = void 0;
@@ -32776,7 +34502,7 @@ var require_DefaultTooltipContent = /* @__PURE__ */ __commonJSMin(((exports) => 
 	};
 	exports.DefaultTooltipContent = DefaultTooltipContent;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/tooltip/translate.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/tooltip/translate.js
 var require_translate = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getTooltipCSSClassName = getTooltipCSSClassName;
@@ -32858,7 +34584,7 @@ var require_translate = /* @__PURE__ */ __commonJSMin(((exports) => {
 		};
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/Global.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/Global.js
 var require_Global = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Global = void 0;
@@ -32868,7 +34594,7 @@ var require_Global = /* @__PURE__ */ __commonJSMin(((exports) => {
 		isSsr: parseIsSsrByDefault()
 	};
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/usePrefersReducedMotion.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/usePrefersReducedMotion.js
 var require_usePrefersReducedMotion = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.usePrefersReducedMotion = usePrefersReducedMotion;
@@ -32941,7 +34667,7 @@ var require_usePrefersReducedMotion = /* @__PURE__ */ __commonJSMin(((exports) =
 		return prefersReducedMotion;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/TooltipBoundingBox.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/TooltipBoundingBox.js
 var require_TooltipBoundingBox = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.TooltipBoundingBox = void 0;
@@ -33119,7 +34845,7 @@ var require_TooltipBoundingBox = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	exports.TooltipBoundingBox = /*#__PURE__*/ React.memo(TooltipBoundingBoxImpl);
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/context/accessibilityContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/context/accessibilityContext.js
 var require_accessibilityContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useAccessibilityLayer = void 0;
@@ -33130,7 +34856,7 @@ var require_accessibilityContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.useAccessibilityLayer = useAccessibilityLayer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/shape/Curve.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/shape/Curve.js
 var require_Curve = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getPath = exports.defaultCurveProps = exports.Curve = void 0;
@@ -33291,7 +35017,7 @@ var require_Curve = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.Curve = Curve;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/shape/Cross.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/shape/Cross.js
 var require_Cross = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Cross = void 0;
@@ -33419,7 +35145,7 @@ var require_Cross = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.Cross = Cross;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/cursor/getCursorRectangle.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/cursor/getCursorRectangle.js
 var require_getCursorRectangle = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getCursorRectangle = getCursorRectangle;
@@ -33435,7 +35161,7 @@ var require_getCursorRectangle = /* @__PURE__ */ __commonJSMin(((exports) => {
 		};
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/animation/easing.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/animation/easing.js
 var require_easing = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.createSpringEasing = exports.createEasingFunction = exports.configBezier = exports.ACCURACY = void 0;
@@ -33592,7 +35318,7 @@ var require_easing = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.createEasingFunction = createEasingFunction;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/animation/AnimationControllerImpl.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/animation/AnimationControllerImpl.js
 var require_AnimationControllerImpl = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.animationControllerImpl = void 0;
@@ -33627,7 +35353,7 @@ var require_AnimationControllerImpl = /* @__PURE__ */ __commonJSMin(((exports) =
 	};
 	exports.animationControllerImpl = animationControllerImpl;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/animation/useAnimationController.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/animation/useAnimationController.js
 var require_useAnimationController = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.AnimationControllerProvider = void 0;
@@ -33641,7 +35367,7 @@ var require_useAnimationController = /* @__PURE__ */ __commonJSMin(((exports) =>
 		return (0, _react.useMemo)(() => animationControllerFromProps !== null && animationControllerFromProps !== void 0 ? animationControllerFromProps : animationControllerFromContext, [animationControllerFromProps, animationControllerFromContext]);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/animation/AnimationHandle.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/animation/AnimationHandle.js
 var require_AnimationHandle = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.JavascriptAnimation = exports.CSSTransitionAnimation = void 0;
@@ -33893,7 +35619,7 @@ var require_AnimationHandle = /* @__PURE__ */ __commonJSMin(((exports) => {
 	*/
 	exports.CSSTransitionAnimation = CSSTransitionAnimation;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/animation/timeoutController.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/animation/timeoutController.js
 var require_timeoutController = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.RequestAnimationFrameTimeoutController = void 0;
@@ -33938,7 +35664,7 @@ var require_timeoutController = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.RequestAnimationFrameTimeoutController = RequestAnimationFrameTimeoutController;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/animation/JavascriptAnimate.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/animation/JavascriptAnimate.js
 var require_JavascriptAnimate = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.JavascriptAnimate = JavascriptAnimate;
@@ -34041,7 +35767,7 @@ var require_JavascriptAnimate = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return children(Number(style));
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/useAnimationId.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/useAnimationId.js
 var require_useAnimationId = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useAnimationId = useAnimationId;
@@ -34072,7 +35798,7 @@ var require_useAnimationId = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return animationId.current;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/animation/util.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/animation/util.js
 var require_util = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getTransitionVal = exports.getDashCase = void 0;
@@ -34081,7 +35807,7 @@ var require_util = /* @__PURE__ */ __commonJSMin(((exports) => {
 	var getTransitionVal = (props, duration, easing) => props.map((prop) => "".concat(getDashCase(prop), " ").concat(duration, "ms ").concat(easing)).join(",");
 	exports.getTransitionVal = getTransitionVal;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/shape/Rectangle.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/shape/Rectangle.js
 var require_Rectangle = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultRectangleProps = exports.Rectangle = void 0;
@@ -34477,7 +36203,7 @@ var require_Rectangle = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.Rectangle = Rectangle;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/PolarUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/PolarUtils.js
 var require_PolarUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.radianToDegree = exports.polarToCartesian = exports.inRangeOfSector = exports.getMaxRadius = exports.degreeToRadian = exports.RADIAN = void 0;
@@ -34619,7 +36345,7 @@ var require_PolarUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.inRangeOfSector = inRangeOfSector;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/cursor/getRadialCursorPoints.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/cursor/getRadialCursorPoints.js
 var require_getRadialCursorPoints = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getRadialCursorPoints = getRadialCursorPoints;
@@ -34641,7 +36367,7 @@ var require_getRadialCursorPoints = /* @__PURE__ */ __commonJSMin(((exports) => 
 		};
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/shape/Sector.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/shape/Sector.js
 var require_Sector = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultSectorProps = exports.Sector = void 0;
@@ -34908,7 +36634,7 @@ var require_Sector = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.Sector = Sector;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/cursor/getCursorPoints.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/cursor/getCursorPoints.js
 var require_getCursorPoints = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getCursorPoints = getCursorPoints;
@@ -35039,7 +36765,7 @@ var require_range$2 = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_range$1 = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_range$2().range;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/dataSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/dataSelectors.js
 var require_dataSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectChartDataWithIndexesIfNotInPanoramaPosition4 = exports.selectChartDataWithIndexesIfNotInPanoramaPosition3 = exports.selectChartDataWithIndexes = exports.selectChartDataSliceWithIndexes = exports.selectChartDataSliceIgnoringIndexes = exports.selectChartDataSliceIfNotInPanorama = exports.selectChartDataAndAlwaysIgnoreIndexes = void 0;
@@ -35103,7 +36829,7 @@ var require_dataSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return chartData != null ? chartData.slice(dataStartIndex, dataEndIndex + 1) : [];
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/isDomainSpecifiedByUser.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/isDomainSpecifiedByUser.js
 var require_isDomainSpecifiedByUser = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.extendDomain = extendDomain;
@@ -36167,7 +37893,7 @@ var require_decimal = /* @__PURE__ */ __commonJSMin(((exports, module, this$1) =
 		}
 	})(this$1);
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/scale/util/arithmetic.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/scale/util/arithmetic.js
 var require_arithmetic = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getDigitCount = getDigitCount;
@@ -36217,7 +37943,7 @@ var require_arithmetic = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return result;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/scale/getNiceTickValues.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/scale/getNiceTickValues.js
 var require_getNiceTickValues = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getValidInterval = exports.getTickValuesFixedDomain = exports.getTickOfSingleValue = exports.getSnap125Step = exports.getNiceTickValues = exports.getAdaptiveStep = exports.calculateStep = void 0;
@@ -36443,7 +38169,7 @@ var require_getNiceTickValues = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return min > max ? values.reverse() : values;
 	};
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/scale/index.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/scale/index.js
 var require_scale = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	Object.defineProperty(exports, "getNiceTickValues", {
@@ -36460,7 +38186,7 @@ var require_scale = /* @__PURE__ */ __commonJSMin(((exports) => {
 	});
 	var _getNiceTickValues = require_getNiceTickValues();
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/rootPropsSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/rootPropsSelectors.js
 var require_rootPropsSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectSyncMethod = exports.selectSyncId = exports.selectStackOffsetType = exports.selectRootMaxBarSize = exports.selectRootBarSize = exports.selectReverseStackOrder = exports.selectEventEmitter = exports.selectChartName = exports.selectChartBaseValue = exports.selectBarGap = exports.selectBarCategoryGap = void 0;
@@ -36487,7 +38213,7 @@ var require_rootPropsSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	var selectChartBaseValue = (state) => state.rootProps.baseValue;
 	exports.selectChartBaseValue = selectChartBaseValue;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/zIndex/DefaultZIndexes.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/zIndex/DefaultZIndexes.js
 var require_DefaultZIndexes = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.DefaultZIndexes = void 0;
@@ -36555,7 +38281,7 @@ var require_DefaultZIndexes = /* @__PURE__ */ __commonJSMin(((exports) => {
 		label: 2e3
 	};
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/polar/defaultPolarAngleAxisProps.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/polar/defaultPolarAngleAxisProps.js
 var require_defaultPolarAngleAxisProps = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultPolarAngleAxisProps = void 0;
@@ -36583,7 +38309,7 @@ var require_defaultPolarAngleAxisProps = /* @__PURE__ */ __commonJSMin(((exports
 		zIndex: require_DefaultZIndexes().DefaultZIndexes.axis
 	};
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/polar/defaultPolarRadiusAxisProps.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/polar/defaultPolarRadiusAxisProps.js
 var require_defaultPolarRadiusAxisProps = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultPolarRadiusAxisProps = void 0;
@@ -36609,7 +38335,7 @@ var require_defaultPolarRadiusAxisProps = /* @__PURE__ */ __commonJSMin(((export
 		zIndex: require_DefaultZIndexes().DefaultZIndexes.axis
 	};
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineAxisRangeWithReverse.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineAxisRangeWithReverse.js
 var require_combineAxisRangeWithReverse = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineAxisRangeWithReverse = void 0;
@@ -36620,7 +38346,7 @@ var require_combineAxisRangeWithReverse = /* @__PURE__ */ __commonJSMin(((export
 	};
 	exports.combineAxisRangeWithReverse = combineAxisRangeWithReverse;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/getAxisTypeBasedOnLayout.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/getAxisTypeBasedOnLayout.js
 var require_getAxisTypeBasedOnLayout = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getAxisTypeBasedOnLayout = getAxisTypeBasedOnLayout;
@@ -36635,7 +38361,7 @@ var require_getAxisTypeBasedOnLayout = /* @__PURE__ */ __commonJSMin(((exports) 
 		return (0, _ChartUtils.isCategoricalAxis)(layout, axisType) ? "category" : "number";
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/polarAxisSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/polarAxisSelectors.js
 var require_polarAxisSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectRadiusAxisRangeWithReversed = exports.selectRadiusAxisRange = exports.selectRadiusAxis = exports.selectPolarViewBox = exports.selectPolarOptions = exports.selectOuterRadius = exports.selectMaxRadius = exports.selectAngleAxisRangeWithReversed = exports.selectAngleAxisRange = exports.selectAngleAxis = exports.implicitRadiusAxis = exports.implicitAngleAxis = void 0;
@@ -36798,21 +38524,21 @@ var require_polarAxisSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		};
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/pickAxisType.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/pickAxisType.js
 var require_pickAxisType = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.pickAxisType = void 0;
 	var pickAxisType = (_state, axisType) => axisType;
 	exports.pickAxisType = pickAxisType;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/pickAxisId.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/pickAxisId.js
 var require_pickAxisId = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.pickAxisId = void 0;
 	var pickAxisId = (_state, _axisType, axisId) => axisId;
 	exports.pickAxisId = pickAxisId;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/stacks/getStackSeriesIdentifier.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/stacks/getStackSeriesIdentifier.js
 var require_getStackSeriesIdentifier = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getStackSeriesIdentifier = getStackSeriesIdentifier;
@@ -36825,7 +38551,7 @@ var require_getStackSeriesIdentifier = /* @__PURE__ */ __commonJSMin(((exports) 
 		return graphicalItem === null || graphicalItem === void 0 ? void 0 : graphicalItem.id;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineDisplayedStackedData.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineDisplayedStackedData.js
 var require_combineDisplayedStackedData = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineDisplayedStackedData = combineDisplayedStackedData;
@@ -36863,7 +38589,7 @@ var require_combineDisplayedStackedData = /* @__PURE__ */ __commonJSMin(((export
 		return Array.from(knownItemsByDataKey.values());
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/types/StackedGraphicalItem.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/types/StackedGraphicalItem.js
 var require_StackedGraphicalItem = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.isStacked = isStacked;
@@ -36880,7 +38606,7 @@ var require_StackedGraphicalItem = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return "stackId" in graphicalItem && graphicalItem.stackId != null && graphicalItem.dataKey != null;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/numberDomainEqualityCheck.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/numberDomainEqualityCheck.js
 var require_numberDomainEqualityCheck = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.numberDomainEqualityCheck = void 0;
@@ -36891,7 +38617,7 @@ var require_numberDomainEqualityCheck = /* @__PURE__ */ __commonJSMin(((exports)
 	};
 	exports.numberDomainEqualityCheck = numberDomainEqualityCheck;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/arrayEqualityCheck.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/arrayEqualityCheck.js
 var require_arrayEqualityCheck = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.arrayContentsAreEqualCheck = arrayContentsAreEqualCheck;
@@ -36919,7 +38645,7 @@ var require_arrayEqualityCheck = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return false;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/selectTooltipAxisType.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/selectTooltipAxisType.js
 var require_selectTooltipAxisType = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectTooltipAxisType = void 0;
@@ -36939,14 +38665,14 @@ var require_selectTooltipAxisType = /* @__PURE__ */ __commonJSMin(((exports) => 
 	};
 	exports.selectTooltipAxisType = selectTooltipAxisType;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/selectTooltipAxisId.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/selectTooltipAxisId.js
 var require_selectTooltipAxisId = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectTooltipAxisId = void 0;
 	var selectTooltipAxisId = (state) => state.tooltip.settings.axisId;
 	exports.selectTooltipAxisId = selectTooltipAxisId;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/scale/RechartsScale.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/scale/RechartsScale.js
 var require_RechartsScale = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.rechartsScaleFactory = rechartsScaleFactory;
@@ -37006,7 +38732,7 @@ var require_RechartsScale = /* @__PURE__ */ __commonJSMin(((exports) => {
 		};
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineCheckedDomain.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineCheckedDomain.js
 var require_combineCheckedDomain = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineCheckedDomain = void 0;
@@ -43888,7 +45614,7 @@ var require_src = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_d3_scale = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_src();
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineConfiguredScale.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineConfiguredScale.js
 var require_combineConfiguredScale = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineConfiguredScale = combineConfiguredScale;
@@ -43938,7 +45664,7 @@ var require_combineConfiguredScale = /* @__PURE__ */ __commonJSMin(((exports) =>
 		return combineConfiguredScaleInternal(realScaleType, axisDomain, axisRange);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineRealScaleType.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineRealScaleType.js
 var require_combineRealScaleType = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineRealScaleType = void 0;
@@ -43979,7 +45705,7 @@ var require_combineRealScaleType = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.combineRealScaleType = combineRealScaleType;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/scale/createCategoricalInverse.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/scale/createCategoricalInverse.js
 var require_createCategoricalInverse = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.bisect = bisect;
@@ -44030,7 +45756,7 @@ var require_createCategoricalInverse = /* @__PURE__ */ __commonJSMin(((exports) 
 		};
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineInverseScaleFunction.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineInverseScaleFunction.js
 var require_combineInverseScaleFunction = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineInverseScaleFunction = combineInverseScaleFunction;
@@ -44041,7 +45767,7 @@ var require_combineInverseScaleFunction = /* @__PURE__ */ __commonJSMin(((export
 		return (0, _createCategoricalInverse.createCategoricalInverse)(configuredScale, void 0);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/axisSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/axisSelectors.js
 var require_axisSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getDomainDefinition = exports.filterReferenceElements = exports.filterGraphicalNotStackedItems = exports.defaultNumericDomain = exports.combineStackGroups = exports.combineNumericalDomain = exports.combineNumericTicksDomain = exports.combineNiceTicks = exports.combineLinesDomain = exports.combineGraphicalItemsSettings = exports.combineGraphicalItemsData = exports.combineGraphicalItemTicks = exports.combineDuplicateDomain = exports.combineDotsDomain = exports.combineDomainOfStackGroups = exports.combineDomainOfAllAppliedNumericalValuesIncludingErrorValues = exports.combineDisplayedData = exports.combineCategoricalDomain = exports.combineAxisTicks = exports.combineAxisDomainWithNiceTicks = exports.combineAxisDomain = exports.combineAreasDomain = exports.combineAppliedValues = exports.combineAllAppliedValues = void 0;
@@ -45303,7 +47029,7 @@ var require_axisSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		};
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/selectTooltipEventType.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/selectTooltipEventType.js
 var require_selectTooltipEventType = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineTooltipEventType = combineTooltipEventType;
@@ -45329,7 +47055,7 @@ var require_selectTooltipEventType = /* @__PURE__ */ __commonJSMin(((exports) =>
 		return (0, _hooks.useAppSelector)((state) => selectTooltipEventType(state, shared));
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineActiveLabel.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineActiveLabel.js
 var require_combineActiveLabel = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineActiveLabel = void 0;
@@ -45342,14 +47068,14 @@ var require_combineActiveLabel = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.combineActiveLabel = combineActiveLabel;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/selectTooltipSettings.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/selectTooltipSettings.js
 var require_selectTooltipSettings = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectTooltipSettings = void 0;
 	var selectTooltipSettings = (state) => state.tooltip.settings;
 	exports.selectTooltipSettings = selectTooltipSettings;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/tooltipSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/tooltipSlice.js
 var require_tooltipSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.tooltipReducer = exports.setTooltipSettingsState = exports.setSyncInteraction = exports.setMouseOverAxisIndex = exports.setMouseClickAxisIndex = exports.setKeyboardInteraction = exports.setActiveMouseOverItemIndex = exports.setActiveClickItemIndex = exports.replaceTooltipEntrySettings = exports.removeTooltipEntrySettings = exports.noInteraction = exports.mouseLeaveItem = exports.mouseLeaveChart = exports.initialState = exports.addTooltipEntrySettings = void 0;
@@ -45549,7 +47275,7 @@ var require_tooltipSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.setKeyboardInteraction = _tooltipSlice$actions.setKeyboardInteraction;
 	exports.tooltipReducer = tooltipSlice.reducer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineTooltipInteractionState.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineTooltipInteractionState.js
 var require_combineTooltipInteractionState = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineTooltipInteractionState = void 0;
@@ -45629,7 +47355,7 @@ var require_combineTooltipInteractionState = /* @__PURE__ */ __commonJSMin(((exp
 	};
 	exports.combineTooltipInteractionState = combineTooltipInteractionState;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineActiveTooltipIndex.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineActiveTooltipIndex.js
 var require_combineActiveTooltipIndex = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineActiveTooltipIndex = void 0;
@@ -45675,7 +47401,7 @@ var require_combineActiveTooltipIndex = /* @__PURE__ */ __commonJSMin(((exports)
 	};
 	exports.combineActiveTooltipIndex = combineActiveTooltipIndex;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineCoordinateForDefaultIndex.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineCoordinateForDefaultIndex.js
 var require_combineCoordinateForDefaultIndex = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineCoordinateForDefaultIndex = void 0;
@@ -45699,7 +47425,7 @@ var require_combineCoordinateForDefaultIndex = /* @__PURE__ */ __commonJSMin(((e
 	};
 	exports.combineCoordinateForDefaultIndex = combineCoordinateForDefaultIndex;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineTooltipPayloadConfigurations.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineTooltipPayloadConfigurations.js
 var require_combineTooltipPayloadConfigurations = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineTooltipPayloadConfigurations = void 0;
@@ -45722,21 +47448,21 @@ var require_combineTooltipPayloadConfigurations = /* @__PURE__ */ __commonJSMin(
 	};
 	exports.combineTooltipPayloadConfigurations = combineTooltipPayloadConfigurations;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/selectTooltipPayloadSearcher.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/selectTooltipPayloadSearcher.js
 var require_selectTooltipPayloadSearcher = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectTooltipPayloadSearcher = void 0;
 	var selectTooltipPayloadSearcher = (state) => state.options.tooltipPayloadSearcher;
 	exports.selectTooltipPayloadSearcher = selectTooltipPayloadSearcher;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/selectTooltipState.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/selectTooltipState.js
 var require_selectTooltipState = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectTooltipState = void 0;
 	var selectTooltipState = (state) => state.tooltip;
 	exports.selectTooltipState = selectTooltipState;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineTooltipPayload.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineTooltipPayload.js
 var require_combineTooltipPayload = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineTooltipPayload = void 0;
@@ -45864,7 +47590,7 @@ var require_combineTooltipPayload = /* @__PURE__ */ __commonJSMin(((exports) => 
 	};
 	exports.combineTooltipPayload = combineTooltipPayload;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/tooltipSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/tooltipSelectors.js
 var require_tooltipSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectTooltipGraphicalItemsData = exports.selectTooltipDisplayedData = exports.selectTooltipCategoricalDomain = exports.selectTooltipAxisTicks = exports.selectTooltipAxisScale = exports.selectTooltipAxisRealScaleType = exports.selectTooltipAxisRangeWithReverse = exports.selectTooltipAxisDomainIncludingNiceTicks = exports.selectTooltipAxisDomain = exports.selectIsTooltipActive = exports.selectAllUnfilteredGraphicalItems = exports.selectAllGraphicalItemsSettings = exports.selectActiveTooltipPayload = exports.selectActiveTooltipIndex = exports.selectActiveTooltipGraphicalItemId = exports.selectActiveTooltipDataPoints = exports.selectActiveTooltipDataKey = exports.selectActiveTooltipCoordinate = exports.selectActiveLabel = void 0;
@@ -46150,7 +47876,7 @@ var require_tooltipSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return Array.from(new Set(dataPoints));
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/context/useTooltipAxis.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/context/useTooltipAxis.js
 var require_useTooltipAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useTooltipAxisBandSize = exports.useTooltipAxis = void 0;
@@ -46212,7 +47938,7 @@ var require_useTooltipAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.useTooltipAxisBandSize = useTooltipAxisBandSize;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/getActiveCoordinate.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/getActiveCoordinate.js
 var require_getActiveCoordinate = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getActivePolarCoordinate = exports.getActiveCartesianCoordinate = exports.calculateActiveTickIndex = void 0;
@@ -46387,7 +48113,7 @@ var require_getActiveCoordinate = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.calculateActiveTickIndex = calculateActiveTickIndex;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/selectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/selectors.js
 var require_selectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useChartName = exports.selectTooltipPayloadConfigurations = exports.selectTooltipPayload = exports.selectTooltipInteractionState = exports.selectTooltipDataKey = exports.selectOrderedTooltipTicks = exports.selectIsTooltipActive = exports.selectCoordinateForDefaultIndex = exports.selectActiveLabel = exports.selectActiveIndex = exports.selectActiveCoordinate = exports.combineActiveProps = void 0;
@@ -46511,7 +48237,7 @@ var require_selectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.combineActiveProps = combineActiveProps;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/zIndex/zIndexSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/zIndex/zIndexSelectors.js
 var require_zIndexSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectZIndexPortalElement = exports.selectAllRegisteredZIndexes = void 0;
@@ -46530,7 +48256,7 @@ var require_zIndexSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return Array.from(new Set(allNumbers)).sort((a, b) => a - b);
 	}, { memoizeOptions: { resultEqualityCheck: _arrayEqualityCheck.arrayContentsAreEqualCheck } });
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/zIndexSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/zIndexSlice.js
 var require_zIndexSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.zIndexReducer = exports.unregisterZIndexPortalElement = exports.unregisterZIndexPortal = exports.registerZIndexPortalElement = exports.registerZIndexPortal = void 0;
@@ -46648,7 +48374,7 @@ var require_zIndexSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.unregisterZIndexPortalElement = _zIndexSlice$actions.unregisterZIndexPortalElement;
 	exports.zIndexReducer = zIndexSlice.reducer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/zIndex/ZIndexLayer.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/zIndex/ZIndexLayer.js
 var require_ZIndexLayer = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ZIndexLayer = ZIndexLayer;
@@ -46738,7 +48464,7 @@ var require_ZIndexLayer = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return /*#__PURE__*/ (0, _reactDom.createPortal)(children, targetElement);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/Cursor.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/Cursor.js
 var require_Cursor = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Cursor = Cursor;
@@ -46901,7 +48627,7 @@ var require_Cursor = /* @__PURE__ */ __commonJSMin(((exports) => {
 		}));
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/context/tooltipPortalContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/context/tooltipPortalContext.js
 var require_tooltipPortalContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useTooltipPortal = exports.TooltipPortalContext = void 0;
@@ -47145,7 +48871,7 @@ var require_eventemitter3 = /* @__PURE__ */ __commonJSMin(((exports, module) => 
 	EventEmitter.EventEmitter = EventEmitter;
 	if ("undefined" !== typeof module) module.exports = EventEmitter;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/Events.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/Events.js
 var require_Events = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.eventCenter = exports.TOOLTIP_SYNC_EVENT = exports.BRUSH_SYNC_EVENT = void 0;
@@ -47157,7 +48883,7 @@ var require_Events = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.TOOLTIP_SYNC_EVENT = "recharts.syncEvent.tooltip";
 	exports.BRUSH_SYNC_EVENT = "recharts.syncEvent.brush";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/optionsSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/optionsSlice.js
 var require_optionsSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.optionsReducer = exports.createEventEmitter = exports.arrayTooltipSearcher = void 0;
@@ -47196,7 +48922,7 @@ var require_optionsSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.optionsReducer = optionsSlice.reducer;
 	exports.createEventEmitter = optionsSlice.actions.createEventEmitter;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/synchronisation/syncSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/synchronisation/syncSelectors.js
 var require_syncSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectSynchronisedTooltipState = selectSynchronisedTooltipState;
@@ -47204,7 +48930,7 @@ var require_syncSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return state.tooltip.syncInteraction;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/chartDataSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/chartDataSlice.js
 var require_chartDataSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.setDataStartEndIndexes = exports.setComputedData = exports.setChartData = exports.initialChartDataState = exports.chartDataReducer = void 0;
@@ -47262,7 +48988,7 @@ var require_chartDataSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.setComputedData = _chartDataSlice$actio.setComputedData;
 	exports.chartDataReducer = chartDataSlice.reducer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/synchronisation/useChartSynchronisation.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/synchronisation/useChartSynchronisation.js
 var require_useChartSynchronisation = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useBrushChartSynchronisation = useBrushChartSynchronisation;
@@ -47582,7 +49308,7 @@ var require_useChartSynchronisation = /* @__PURE__ */ __commonJSMin(((exports) =
 		]);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/Tooltip.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/Tooltip.js
 var require_Tooltip = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Tooltip = Tooltip;
@@ -47830,7 +49556,7 @@ var require_Tooltip = /* @__PURE__ */ __commonJSMin(((exports) => {
 		}));
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/Cell.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/Cell.js
 var require_Cell = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Cell = void 0;
@@ -47851,7 +49577,7 @@ var require_Cell = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.Cell = Cell;
 	Cell.displayName = "Cell";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/LRUCache.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/LRUCache.js
 var require_LRUCache = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.LRUCache = void 0;
@@ -47910,7 +49636,7 @@ var require_LRUCache = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.LRUCache = LRUCache;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/DOMUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/DOMUtils.js
 var require_DOMUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getTextMeasurementConfig = exports.getStringSize = exports.getStringCacheStats = exports.configureTextMeasurement = exports.clearStringCache = void 0;
@@ -48061,7 +49787,7 @@ var require_DOMUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	});
 	exports.getStringCacheStats = getStringCacheStats;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/ReduceCSSCalc.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/ReduceCSSCalc.js
 var require_ReduceCSSCalc = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.reduceCSSCalc = reduceCSSCalc;
@@ -48260,7 +49986,7 @@ var require_ReduceCSSCalc = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return result;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/Text.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/Text.js
 var require_Text = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getWordsByLines = exports.Text = void 0;
@@ -48571,7 +50297,7 @@ var require_Text = /* @__PURE__ */ __commonJSMin(((exports) => {
 	});
 	Text.displayName = "Text";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/Label.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/Label.js
 var require_Label = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.CartesianLabelContextProvider = void 0;
@@ -48951,7 +50677,7 @@ var require_Label = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return parseLabel(label, usePolarLabelContext()) || null;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/LabelList.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/LabelList.js
 var require_LabelList = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.CartesianLabelListContextProvider = void 0;
@@ -49100,7 +50826,7 @@ var require_LabelList = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return null;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/Customized.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/Customized.js
 var require_Customized = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Customized = Customized;
@@ -49167,7 +50893,7 @@ var require_Customized = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	Customized.displayName = "Customized";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/shape/Polygon.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/shape/Polygon.js
 var require_Polygon = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Polygon = void 0;
@@ -49301,7 +51027,7 @@ var require_Polygon = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.Polygon = Polygon;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/shape/Dot.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/shape/Dot.js
 var require_Dot = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Dot = void 0;
@@ -49359,7 +51085,7 @@ var require_Dot = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.Dot = Dot;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/polarSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/polarSelectors.js
 var require_polarSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectUnfilteredPolarItems = exports.selectPolarNiceTicks = exports.selectPolarItemsSettings = exports.selectPolarDisplayedData = exports.selectPolarAxisDomainIncludingNiceTicks = exports.selectPolarAxisDomain = exports.selectPolarAxisCheckedDomain = exports.selectPolarAppliedValues = exports.selectAllPolarAppliedNumericalValues = void 0;
@@ -49451,7 +51177,7 @@ var require_polarSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	], _axisSelectors.combineAxisDomainWithNiceTicks);
 	exports.selectPolarAxisCheckedDomain = (0, _reselect.createSelector)([_axisSelectors.selectRealScaleType, selectPolarAxisDomainIncludingNiceTicks], _combineCheckedDomain.combineCheckedDomain);
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/polarScaleSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/polarScaleSelectors.js
 var require_polarScaleSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectPolarGraphicalItemAxisTicks = exports.selectPolarCategoricalDomain = exports.selectPolarAxisTicks = exports.selectPolarAxisScale = exports.selectPolarAxis = exports.selectPolarAngleAxisTicks = void 0;
@@ -49521,7 +51247,7 @@ var require_polarScaleSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		_pickAxisType.pickAxisType
 	], _axisSelectors.combineGraphicalItemTicks);
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/polarGridSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/polarGridSelectors.js
 var require_polarGridSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectPolarGridRadii = exports.selectPolarGridAngles = void 0;
@@ -49538,7 +51264,7 @@ var require_polarGridSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return ticks.map((tick) => tick.coordinate);
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/polar/PolarGrid.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/polar/PolarGrid.js
 var require_PolarGrid = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultPolarGridProps = exports.PolarGrid = void 0;
@@ -49882,7 +51608,7 @@ var require_minBy$1 = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_minBy = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_minBy$1().minBy;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/polarAxisSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/polarAxisSlice.js
 var require_polarAxisSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.removeRadiusAxis = exports.removeAngleAxis = exports.polarAxisReducer = exports.addRadiusAxis = exports.addAngleAxis = void 0;
@@ -49916,7 +51642,7 @@ var require_polarAxisSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.removeAngleAxis = _polarAxisSlice$actio.removeAngleAxis;
 	exports.polarAxisReducer = polarAxisSlice.reducer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/getClassNameFromUnknown.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/getClassNameFromUnknown.js
 var require_getClassNameFromUnknown = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getClassNameFromUnknown = getClassNameFromUnknown;
@@ -49925,7 +51651,7 @@ var require_getClassNameFromUnknown = /* @__PURE__ */ __commonJSMin(((exports) =
 		return "";
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/polar/PolarRadiusAxis.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/polar/PolarRadiusAxis.js
 var require_PolarRadiusAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.PolarRadiusAxis = PolarRadiusAxis;
@@ -50192,7 +51918,7 @@ var require_PolarRadiusAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	PolarRadiusAxis.displayName = "PolarRadiusAxis";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/polar/PolarAngleAxis.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/polar/PolarAngleAxis.js
 var require_PolarAngleAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.PolarAngleAxis = PolarAngleAxis;
@@ -50467,7 +52193,7 @@ var require_PolarAngleAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	PolarAngleAxis.displayName = "PolarAngleAxis";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/pieSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/pieSelectors.js
 var require_pieSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectPieSectors = exports.selectPieLegend = exports.selectDisplayedData = void 0;
@@ -50684,7 +52410,7 @@ var require_react_is_production = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_react_is = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_react_is_production();
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/ReactUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/ReactUtils.js
 var require_ReactUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.SCALE_TYPES = void 0;
@@ -50774,7 +52500,7 @@ var require_ReactUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.isClipDot = isClipDot;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/ActiveShapeUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/ActiveShapeUtils.js
 var require_ActiveShapeUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Shape = Shape;
@@ -50894,7 +52620,7 @@ var require_ActiveShapeUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return /*#__PURE__*/ React.createElement(_Layer.Layer, { className: inActiveClassName }, shape);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/context/tooltipContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/context/tooltipContext.js
 var require_tooltipContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useMouseLeaveItemDispatch = exports.useMouseEnterItemDispatch = exports.useMouseClickItemDispatch = void 0;
@@ -50939,7 +52665,7 @@ var require_tooltipContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.useMouseClickItemDispatch = useMouseClickItemDispatch;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/SetTooltipEntrySettings.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/SetTooltipEntrySettings.js
 var require_SetTooltipEntrySettings = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.SetTooltipEntrySettings = SetTooltipEntrySettings;
@@ -50976,7 +52702,7 @@ var require_SetTooltipEntrySettings = /* @__PURE__ */ __commonJSMin(((exports) =
 		return null;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/SetLegendPayload.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/SetLegendPayload.js
 var require_SetLegendPayload = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.SetLegendPayload = SetLegendPayload;
@@ -51043,7 +52769,7 @@ var require_SetLegendPayload = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return null;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/animation/matchBy.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/animation/matchBy.js
 var require_matchBy = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.matchAnimationItems = matchAnimationItems;
@@ -51268,7 +52994,7 @@ var require_matchBy = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return matchByKey(prevItems, nextItems, matchBy);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/animation/useAnimationStartSnapshot.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/animation/useAnimationStartSnapshot.js
 var require_useAnimationStartSnapshot = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useAnimationStartSnapshot = useAnimationStartSnapshot;
@@ -51332,7 +53058,7 @@ var require_useAnimationStartSnapshot = /* @__PURE__ */ __commonJSMin(((exports)
 		};
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/animation/AnimatedItems.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/animation/AnimatedItems.js
 var require_AnimatedItems = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.AnimatedItems = AnimatedItems;
@@ -51480,7 +53206,7 @@ var require_AnimatedItems = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/useId.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/useId.js
 var require_useId = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useIdFallback = exports.useId = void 0;
@@ -51558,7 +53284,7 @@ var require_useId = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.useIdFallback = useIdFallback;
 	exports.useId = (_ref = React["useId".toString()]) !== null && _ref !== void 0 ? _ref : useIdFallback;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/useUniqueId.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/useUniqueId.js
 var require_useUniqueId = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useUniqueId = useUniqueId;
@@ -51583,7 +53309,7 @@ var require_useUniqueId = /* @__PURE__ */ __commonJSMin(((exports) => {
 * The useUniqueId hook returns a unique ID that is either reused from external props or generated internally.
 * Either way the ID is now guaranteed to be present so no more nulls or undefined.
 */
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/context/RegisterGraphicalItemId.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/context/RegisterGraphicalItemId.js
 var require_RegisterGraphicalItemId = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.RegisterGraphicalItemId = void 0;
@@ -51619,7 +53345,7 @@ var require_RegisterGraphicalItemId = /* @__PURE__ */ __commonJSMin(((exports) =
 		return (0, _react.useContext)(GraphicalItemIdContext);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/graphicalItemsSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/graphicalItemsSlice.js
 var require_graphicalItemsSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.replacePolarGraphicalItem = exports.replaceCartesianGraphicalItem = exports.removePolarGraphicalItem = exports.removeCartesianGraphicalItem = exports.graphicalItemsReducer = exports.addPolarGraphicalItem = exports.addCartesianGraphicalItem = void 0;
@@ -51685,7 +53411,7 @@ var require_graphicalItemsSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.replacePolarGraphicalItem = _graphicalItemsSlice$.replacePolarGraphicalItem;
 	exports.graphicalItemsReducer = graphicalItemsSlice.reducer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/SetGraphicalItem.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/SetGraphicalItem.js
 var require_SetGraphicalItem = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.SetPolarGraphicalItem = exports.SetCartesianGraphicalItem = void 0;
@@ -51737,7 +53463,7 @@ var require_SetGraphicalItem = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.SetPolarGraphicalItem = /*#__PURE__*/ (0, _react.memo)(SetPolarGraphicalItemImpl);
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/polar/Pie.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/polar/Pie.js
 var require_Pie = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Pie = void 0;
@@ -52407,7 +54133,7 @@ var require_last$2 = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_last$1 = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_last$2().last;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/Dots.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/Dots.js
 var require_Dots = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Dots = Dots;
@@ -52550,7 +54276,7 @@ var require_Dots = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return /*#__PURE__*/ React.createElement(_ZIndexLayer.ZIndexLayer, { zIndex }, /*#__PURE__*/ React.createElement(_Layer.Layer, _extends({ className }, layerProps), dots));
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/cartesianAxisSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/cartesianAxisSlice.js
 var require_cartesianAxisSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.updateYAxisWidth = exports.updateXAxisHeight = exports.replaceZAxis = exports.replaceYAxis = exports.replaceXAxis = exports.removeZAxis = exports.removeYAxis = exports.removeXAxis = exports.defaultAxisId = exports.cartesianAxisReducer = exports.addZAxis = exports.addYAxis = exports.addXAxis = void 0;
@@ -52722,7 +54448,7 @@ var require_cartesianAxisSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.updateXAxisHeight = _cartesianAxisSlice$a.updateXAxisHeight;
 	exports.cartesianAxisReducer = cartesianAxisSlice.reducer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/selectChartOffset.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/selectChartOffset.js
 var require_selectChartOffset = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectChartOffset = void 0;
@@ -52737,7 +54463,7 @@ var require_selectChartOffset = /* @__PURE__ */ __commonJSMin(((exports) => {
 		};
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/selectPlotArea.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/selectPlotArea.js
 var require_selectPlotArea = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectPlotArea = void 0;
@@ -52758,7 +54484,7 @@ var require_selectPlotArea = /* @__PURE__ */ __commonJSMin(((exports) => {
 		};
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/hooks.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/hooks.js
 var require_hooks = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useYAxisTicks = exports.useYAxisScale = exports.useYAxisInverseTickSnapScale = exports.useYAxisInverseScale = exports.useYAxisInverseDataSnapScale = exports.useYAxisDomain = exports.useYAxis = exports.useXAxisTicks = exports.useXAxisScale = exports.useXAxisInverseTickSnapScale = exports.useXAxisInverseScale = exports.useXAxisInverseDataSnapScale = exports.useXAxisDomain = exports.useXAxis = exports.usePlotArea = exports.useOffset = exports.useIsTooltipActive = exports.useCartesianScale = exports.useActiveTooltipLabel = exports.useActiveTooltipDataPoints = exports.useActiveTooltipCoordinate = void 0;
@@ -53045,7 +54771,7 @@ var require_hooks = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.useActiveTooltipCoordinate = useActiveTooltipCoordinate;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/ActivePoints.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/ActivePoints.js
 var require_ActivePoints = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ActivePoints = ActivePoints;
@@ -53162,7 +54888,7 @@ var require_ActivePoints = /* @__PURE__ */ __commonJSMin(((exports) => {
 		}));
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/radarSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/radarSelectors.js
 var require_radarSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectRadiusAxisForBandSize = exports.selectRadarPoints = exports.selectAngleAxisWithScaleAndViewport = exports.selectAngleAxisForBandSize = void 0;
@@ -53287,7 +55013,7 @@ var require_radarSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/polar/Radar.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/polar/Radar.js
 var require_Radar = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Radar = Radar;
@@ -53677,7 +55403,7 @@ var require_Radar = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	Radar.displayName = "Radar";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/RadialBarUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/RadialBarUtils.js
 var require_RadialBarUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.RadialBarSector = RadialBarSector;
@@ -53736,7 +55462,7 @@ var require_RadialBarUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineBarSizeList.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineBarSizeList.js
 var require_combineBarSizeList = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineBarSizeList = void 0;
@@ -53820,7 +55546,7 @@ var require_combineBarSizeList = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.combineBarSizeList = combineBarSizeList;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineAllBarPositions.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineAllBarPositions.js
 var require_combineAllBarPositions = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineAllBarPositions = void 0;
@@ -53933,7 +55659,7 @@ var require_combineAllBarPositions = /* @__PURE__ */ __commonJSMin(((exports) =>
 	};
 	exports.combineAllBarPositions = combineAllBarPositions;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineStackedData.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineStackedData.js
 var require_combineStackedData = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineStackedData = void 0;
@@ -53951,7 +55677,7 @@ var require_combineStackedData = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.combineStackedData = combineStackedData;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineBarPosition.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineBarPosition.js
 var require_combineBarPosition = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineBarPosition = void 0;
@@ -53963,7 +55689,7 @@ var require_combineBarPosition = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.combineBarPosition = combineBarPosition;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/radialBarSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/radialBarSelectors.js
 var require_radialBarSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectRadiusAxisWithScale = exports.selectRadiusAxisTicks = exports.selectRadialBarSectors = exports.selectRadialBarLegendPayload = exports.selectPolarBarSizeList = exports.selectPolarBarPosition = exports.selectPolarBarBandSize = exports.selectBaseValue = exports.selectBandSizeOfPolarAxis = exports.selectAngleAxisWithScale = exports.selectAllPolarBarPositions = exports.pickMaxBarSize = void 0;
@@ -54199,7 +55925,7 @@ var require_radialBarSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/zIndex/getZIndexFromUnknown.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/zIndex/getZIndexFromUnknown.js
 var require_getZIndexFromUnknown = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getZIndexFromUnknown = getZIndexFromUnknown;
@@ -54209,7 +55935,7 @@ var require_getZIndexFromUnknown = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return defaultZIndex;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/polar/RadialBar.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/polar/RadialBar.js
 var require_RadialBar = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.RadialBar = RadialBar;
@@ -54658,7 +56384,7 @@ var require_RadialBar = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	RadialBar.displayName = "RadialBar";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/CssPrefixUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/CssPrefixUtils.js
 var require_CssPrefixUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.generatePrefixStyle = void 0;
@@ -54720,7 +56446,7 @@ var require_CssPrefixUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.generatePrefixStyle = generatePrefixStyle;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/context/chartDataContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/context/chartDataContext.js
 var require_chartDataContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useDataIndex = exports.useChartData = exports.SetComputedData = exports.ChartDataContextProvider = void 0;
@@ -54797,13 +56523,13 @@ var require_chartDataContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.useDataIndex = useDataIndex;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/context/brushUpdateContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/context/brushUpdateContext.js
 var require_brushUpdateContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.BrushUpdateDispatchContext = void 0;
 	exports.BrushUpdateDispatchContext = /*#__PURE__*/ (0, require("react").createContext)(() => {});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/brushSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/brushSlice.js
 var require_brushSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.setBrushSettings = exports.brushSlice = exports.brushReducer = void 0;
@@ -54835,7 +56561,7 @@ var require_brushSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.setBrushSettings = brushSlice.actions.setBrushSettings;
 	exports.brushReducer = brushSlice.reducer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/Brush.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/Brush.js
 var require_Brush = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Brush = Brush;
@@ -55522,7 +57248,7 @@ var require_Brush = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	Brush.displayName = "Brush";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/CartesianUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/CartesianUtils.js
 var require_CartesianUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getAngledRectangleWidth = void 0;
@@ -55569,7 +57295,7 @@ var require_CartesianUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return Math.abs(angledWidth);
 	};
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/referenceElementsSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/referenceElementsSlice.js
 var require_referenceElementsSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.removeLine = exports.removeDot = exports.removeArea = exports.referenceElementsSlice = exports.referenceElementsReducer = exports.addLine = exports.addDot = exports.addArea = void 0;
@@ -55615,7 +57341,7 @@ var require_referenceElementsSlice = /* @__PURE__ */ __commonJSMin(((exports) =>
 	exports.removeLine = _referenceElementsSli.removeLine;
 	exports.referenceElementsReducer = referenceElementsSlice.reducer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/container/ClipPathProvider.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/container/ClipPathProvider.js
 var require_ClipPathProvider = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useClipPathId = exports.ClipPathProvider = void 0;
@@ -55712,7 +57438,7 @@ var require_ClipPathProvider = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.useClipPathId = useClipPathId;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/scale/CartesianScaleHelper.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/scale/CartesianScaleHelper.js
 var require_CartesianScaleHelper = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.CartesianScaleHelperImpl = void 0;
@@ -55757,7 +57483,7 @@ var require_CartesianScaleHelper = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.CartesianScaleHelperImpl = CartesianScaleHelperImpl;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/ReferenceLine.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/ReferenceLine.js
 var require_ReferenceLine = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ReferenceLine = ReferenceLine;
@@ -56012,7 +57738,7 @@ var require_ReferenceLine = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	ReferenceLine.displayName = "ReferenceLine";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/ReferenceDot.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/ReferenceDot.js
 var require_ReferenceDot = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ReferenceDot = ReferenceDot;
@@ -56202,7 +57928,7 @@ var require_ReferenceDot = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	ReferenceDot.displayName = "ReferenceDot";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/ReferenceArea.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/ReferenceArea.js
 var require_ReferenceArea = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ReferenceArea = ReferenceArea;
@@ -56614,7 +58340,7 @@ var require_isEqual$1 = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_isEqual = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_isEqual$1().isEqual;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/getEveryNth.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/getEveryNth.js
 var require_getEveryNth = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getEveryNth = getEveryNth;
@@ -56640,7 +58366,7 @@ var require_getEveryNth = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return result;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/TickUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/TickUtils.js
 var require_TickUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getAngledTickWidth = getAngledTickWidth;
@@ -56677,7 +58403,7 @@ var require_TickUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return (0, _getEveryNth.getEveryNth)(ticks, interval + 1);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/getEquidistantTicks.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/getEquidistantTicks.js
 var require_getEquidistantTicks = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getEquidistantPreserveEndTicks = getEquidistantPreserveEndTicks;
@@ -56759,7 +58485,7 @@ var require_getEquidistantTicks = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return [];
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/getTicks.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/getTicks.js
 var require_getTicks = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getTicks = getTicks;
@@ -56918,7 +58644,7 @@ var require_getTicks = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return candidates.filter((entry) => entry.isShow);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/YAxisUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/YAxisUtils.js
 var require_YAxisUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getCalculatedYAxisWidth = void 0;
@@ -56951,7 +58677,7 @@ var require_YAxisUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.getCalculatedYAxisWidth = getCalculatedYAxisWidth;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/XAxisUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/XAxisUtils.js
 var require_XAxisUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getCalculatedXAxisHeight = void 0;
@@ -56984,7 +58710,7 @@ var require_XAxisUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.getCalculatedXAxisHeight = getCalculatedXAxisHeight;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/renderedTicksSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/renderedTicksSlice.js
 var require_renderedTicksSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.setRenderedTicks = exports.renderedTicksSlice = exports.renderedTicksReducer = exports.removeRenderedTicks = void 0;
@@ -57012,7 +58738,7 @@ var require_renderedTicksSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.removeRenderedTicks = _renderedTicksSlice$a.removeRenderedTicks;
 	exports.renderedTicksReducer = renderedTicksSlice.reducer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/CartesianAxis.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/CartesianAxis.js
 var require_CartesianAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultCartesianAxisProps = exports.CartesianAxis = void 0;
@@ -57526,7 +59252,7 @@ var require_CartesianAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	});
 	CartesianAxis.displayName = "CartesianAxis";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/theme/legacyTheme.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/theme/legacyTheme.js
 var require_legacyTheme = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.legacyTheme = void 0;
@@ -57535,7 +59261,7 @@ var require_legacyTheme = /* @__PURE__ */ __commonJSMin(((exports) => {
 		fill: "none"
 	} };
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/theme/RechartsThemeContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/theme/RechartsThemeContext.js
 var require_RechartsThemeContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useRechartsTheme = exports.RechartsThemeProvider = void 0;
@@ -57551,7 +59277,7 @@ var require_RechartsThemeContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	var useRechartsTheme = () => (0, _react.useContext)(RechartsThemeContext);
 	exports.useRechartsTheme = useRechartsTheme;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/CartesianGrid.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/CartesianGrid.js
 var require_CartesianGrid = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.CartesianGrid = CartesianGrid;
@@ -57916,7 +59642,7 @@ var require_CartesianGrid = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	CartesianGrid.displayName = "CartesianGrid";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/LineDrawShape.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/LineDrawShape.js
 var require_LineDrawShape = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.LineDrawShape = LineDrawShape;
@@ -58114,7 +59840,7 @@ var require_LineDrawShape = /* @__PURE__ */ __commonJSMin(((exports) => {
 		}));
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/useAnimatedLineLength.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/useAnimatedLineLength.js
 var require_useAnimatedLineLength = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useAnimatedLineLength = useAnimatedLineLength;
@@ -58161,7 +59887,7 @@ var require_useAnimatedLineLength = /* @__PURE__ */ __commonJSMin(((exports) => 
 		}, []);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/errorBarSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/errorBarSlice.js
 var require_errorBarSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.replaceErrorBar = exports.removeErrorBar = exports.errorBarReducer = exports.addErrorBar = void 0;
@@ -58190,7 +59916,7 @@ var require_errorBarSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.removeErrorBar = _errorBarSlice$action.removeErrorBar;
 	exports.errorBarReducer = errorBarSlice.reducer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/context/ErrorBarContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/context/ErrorBarContext.js
 var require_ErrorBarContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ReportErrorBarSettings = ReportErrorBarSettings;
@@ -58289,7 +60015,7 @@ var require_ErrorBarContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return null;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/GraphicalItemClipPath.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/GraphicalItemClipPath.js
 var require_GraphicalItemClipPath = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.GraphicalItemClipPath = GraphicalItemClipPath;
@@ -58347,7 +60073,7 @@ var require_GraphicalItemClipPath = /* @__PURE__ */ __commonJSMin(((exports) => 
 		}));
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/lineSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/lineSelectors.js
 var require_lineSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectLinePoints = void 0;
@@ -58405,7 +60131,7 @@ var require_lineSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/getRadiusAndStrokeWidthFromDot.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/getRadiusAndStrokeWidthFromDot.js
 var require_getRadiusAndStrokeWidthFromDot = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getRadiusAndStrokeWidthFromDot = getRadiusAndStrokeWidthFromDot;
@@ -58431,7 +60157,7 @@ var require_getRadiusAndStrokeWidthFromDot = /* @__PURE__ */ __commonJSMin(((exp
 		};
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/Line.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/Line.js
 var require_Line = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Line = void 0;
@@ -58970,7 +60696,7 @@ var require_Line = /* @__PURE__ */ __commonJSMin(((exports) => {
 	var Line = exports.Line = /*#__PURE__*/ React.memo(LineFn, _propsAreEqual.propsAreEqual);
 	Line.displayName = "Line";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/graphicalItemSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/graphicalItemSelectors.js
 var require_graphicalItemSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectXAxisIdFromGraphicalItemId = selectXAxisIdFromGraphicalItemId;
@@ -58985,7 +60711,7 @@ var require_graphicalItemSelectors = /* @__PURE__ */ __commonJSMin(((exports) =>
 		return (_state$graphicalItems3 = (_state$graphicalItems4 = state.graphicalItems.cartesianItems.find((item) => item.id === id)) === null || _state$graphicalItems4 === void 0 ? void 0 : _state$graphicalItems4.yAxisId) !== null && _state$graphicalItems3 !== void 0 ? _state$graphicalItems3 : _cartesianAxisSlice.defaultAxisId;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/areaSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/areaSelectors.js
 var require_areaSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectGraphicalItemStackedData = exports.selectArea = void 0;
@@ -59077,7 +60803,7 @@ var require_areaSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/AreaRevealShape.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/AreaRevealShape.js
 var require_AreaRevealShape = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.AreaRevealShape = AreaRevealShape;
@@ -59266,7 +60992,7 @@ var require_AreaRevealShape = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return /*#__PURE__*/ React.createElement(React.Fragment, null, fillCurve, strokeCurve, baselineCurve);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/Area.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/Area.js
 var require_Area = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Area = void 0;
@@ -59852,7 +61578,7 @@ var require_tiny_invariant_cjs = /* @__PURE__ */ __commonJSMin(((exports, module
 	}
 	module.exports = invariant;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/BarUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/BarUtils.js
 var require_BarUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.BarRectangle = BarRectangle;
@@ -59923,7 +61649,7 @@ var require_BarUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 		};
 	};
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/barSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/barSelectors.js
 var require_barSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectStackedDataOfItem = exports.selectMaxBarSize = exports.selectBarSizeList = exports.selectBarRectangles = exports.selectBarPosition = exports.selectBarCartesianAxisSize = exports.selectBarBandSize = exports.selectAxisBandSize = exports.selectAllVisibleBars = exports.selectAllBarPositions = void 0;
@@ -60087,7 +61813,7 @@ var require_barSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/barStackSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/barStackSelectors.js
 var require_barStackSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectStackRects = exports.selectAllBarsInStack = exports.expandRectangle = void 0;
@@ -60146,7 +61872,7 @@ var require_barStackSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		pickIsPanorama
 	], combineStackRects);
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/BarStack.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/BarStack.js
 var require_BarStack = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useStackId = exports.useBarStackClipPathUrl = exports.defaultBarStackProps = exports.BarStackClipLayer = exports.BarStack = void 0;
@@ -60281,7 +62007,7 @@ var require_BarStack = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.BarStack = /*#__PURE__*/ React.memo(BarStackImpl, _propsAreEqual.propsAreEqual);
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/Bar.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/Bar.js
 var require_Bar = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Bar = void 0;
@@ -60938,7 +62664,7 @@ var require_Bar = /* @__PURE__ */ __commonJSMin(((exports) => {
 	var Bar = exports.Bar = /*#__PURE__*/ React.memo(BarFn, _propsAreEqual.propsAreEqual);
 	Bar.displayName = "Bar";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/ScatterUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/ScatterUtils.js
 var require_ScatterUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ScatterSymbol = ScatterSymbol;
@@ -61008,7 +62734,7 @@ var require_ScatterUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/scatterSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/scatterSelectors.js
 var require_scatterSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectScatterPoints = void 0;
@@ -61055,7 +62781,7 @@ var require_scatterSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/Scatter.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/Scatter.js
 var require_Scatter = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Scatter = void 0;
@@ -61628,7 +63354,7 @@ var require_Scatter = /* @__PURE__ */ __commonJSMin(((exports) => {
 	var Scatter = exports.Scatter = /*#__PURE__*/ React.memo(ScatterFn, _propsAreEqual.propsAreEqual);
 	Scatter.displayName = "Scatter";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/axisPropsAreEqual.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/axisPropsAreEqual.js
 var require_axisPropsAreEqual = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.axisPropsAreEqual = axisPropsAreEqual;
@@ -61675,7 +63401,7 @@ var require_axisPropsAreEqual = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return (0, _propsAreEqual.propsAreEqual)(prevRest, nextRest);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/XAxis.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/XAxis.js
 var require_XAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.xAxisDefaultProps = exports.XAxis = void 0;
@@ -61933,7 +63659,7 @@ var require_XAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	var XAxis = exports.XAxis = /*#__PURE__*/ React.memo(XAxisSettingsDispatcher, _axisPropsAreEqual.axisPropsAreEqual);
 	XAxis.displayName = "XAxis";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/YAxis.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/YAxis.js
 var require_YAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.yAxisDefaultProps = exports.YAxis = void 0;
@@ -62189,7 +63915,7 @@ var require_YAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	var YAxis = exports.YAxis = /*#__PURE__*/ React.memo(YAxisSettingsDispatcher, _axisPropsAreEqual.axisPropsAreEqual);
 	YAxis.displayName = "YAxis";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/ZAxis.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/ZAxis.js
 var require_ZAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ZAxis = ZAxis;
@@ -62269,7 +63995,7 @@ var require_ZAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	ZAxis.displayName = "ZAxis";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/animation/CSSTransitionAnimate.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/animation/CSSTransitionAnimate.js
 var require_CSSTransitionAnimate = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.CSSTransitionAnimate = CSSTransitionAnimate;
@@ -62389,7 +64115,7 @@ var require_CSSTransitionAnimate = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return children({ [attributeName]: from });
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/ErrorBar.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/ErrorBar.js
 var require_ErrorBar = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ErrorBar = ErrorBar;
@@ -62713,7 +64439,7 @@ var require_ErrorBar = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	ErrorBar.displayName = "ErrorBar";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/selectActivePropsFromChartPointer.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/selectActivePropsFromChartPointer.js
 var require_selectActivePropsFromChartPointer = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectActivePropsFromChartPointer = void 0;
@@ -62736,7 +64462,7 @@ var require_selectActivePropsFromChartPointer = /* @__PURE__ */ __commonJSMin(((
 		_selectChartOffsetInternal.selectChartOffsetInternal
 	], _selectors.combineActiveProps);
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/getRelativeCoordinate.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/getRelativeCoordinate.js
 var require_getRelativeCoordinate = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getRelativeCoordinate = getRelativeCoordinate;
@@ -62819,7 +64545,7 @@ var require_getRelativeCoordinate = /* @__PURE__ */ __commonJSMin(((exports) => 
 		return getCoordinates(event.clientX, event.clientY);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/mouseEventsMiddleware.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/mouseEventsMiddleware.js
 var require_mouseEventsMiddleware = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.mouseMoveMiddleware = exports.mouseMoveAction = exports.mouseClickMiddleware = exports.mouseClickAction = void 0;
@@ -62892,7 +64618,7 @@ var require_mouseEventsMiddleware = /* @__PURE__ */ __commonJSMin(((exports) => 
 		}
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/reduxDevtoolsJsonStringifyReplacer.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/reduxDevtoolsJsonStringifyReplacer.js
 var require_reduxDevtoolsJsonStringifyReplacer = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.reduxDevtoolsJsonStringifyReplacer = reduxDevtoolsJsonStringifyReplacer;
@@ -62903,7 +64629,7 @@ var require_reduxDevtoolsJsonStringifyReplacer = /* @__PURE__ */ __commonJSMin((
 		return value;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/rootPropsSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/rootPropsSlice.js
 var require_rootPropsSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.updateOptions = exports.rootPropsReducer = exports.initialState = void 0;
@@ -62946,7 +64672,7 @@ var require_rootPropsSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.rootPropsReducer = rootPropsSlice.reducer;
 	exports.updateOptions = rootPropsSlice.actions.updateOptions;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/polarOptionsSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/polarOptionsSlice.js
 var require_polarOptionsSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.updatePolarOptions = exports.polarOptionsReducer = void 0;
@@ -62967,7 +64693,7 @@ var require_polarOptionsSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.updatePolarOptions = polarOptionsSlice.actions.updatePolarOptions;
 	exports.polarOptionsReducer = polarOptionsSlice.reducer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/keyboardEventsMiddleware.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/keyboardEventsMiddleware.js
 var require_keyboardEventsMiddleware = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.keyboardEventsMiddleware = exports.keyDownAction = exports.focusAction = exports.blurAction = void 0;
@@ -63116,7 +64842,7 @@ var require_keyboardEventsMiddleware = /* @__PURE__ */ __commonJSMin(((exports) 
 		}
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/createEventProxy.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/createEventProxy.js
 var require_createEventProxy = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.createEventProxy = createEventProxy;
@@ -63131,7 +64857,7 @@ var require_createEventProxy = /* @__PURE__ */ __commonJSMin(((exports) => {
 		} });
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/externalEventsMiddleware.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/externalEventsMiddleware.js
 var require_externalEventsMiddleware = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.externalEventsMiddleware = exports.externalEventAction = void 0;
@@ -63205,7 +64931,7 @@ var require_externalEventsMiddleware = /* @__PURE__ */ __commonJSMin(((exports) 
 		}
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/touchSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/touchSelectors.js
 var require_touchSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectTooltipCoordinate = void 0;
@@ -63227,7 +64953,7 @@ var require_touchSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return getPosition(tooltipIndex);
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/touchEventsMiddleware.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/touchEventsMiddleware.js
 var require_touchEventsMiddleware = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.touchEventMiddleware = exports.touchEventAction = void 0;
@@ -63328,7 +65054,7 @@ var require_touchEventsMiddleware = /* @__PURE__ */ __commonJSMin(((exports) => 
 		}
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/eventSettingsSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/eventSettingsSlice.js
 var require_eventSettingsSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.setEventSettings = exports.initialEventSettingsState = exports.eventSettingsReducer = void 0;
@@ -63355,7 +65081,7 @@ var require_eventSettingsSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.setEventSettings = eventSettingsSlice.actions.setEventSettings;
 	exports.eventSettingsReducer = eventSettingsSlice.reducer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/store.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/store.js
 var require_store = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.createRechartsStore = void 0;
@@ -63434,7 +65160,7 @@ var require_store = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	};
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/RechartsStoreProvider.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/RechartsStoreProvider.js
 var require_RechartsStoreProvider = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.RechartsStoreProvider = RechartsStoreProvider;
@@ -63474,7 +65200,7 @@ var require_RechartsStoreProvider = /* @__PURE__ */ __commonJSMin(((exports) => 
 		}, children);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/ReportMainChartProps.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/ReportMainChartProps.js
 var require_ReportMainChartProps = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ReportMainChartProps = void 0;
@@ -63506,7 +65232,7 @@ var require_ReportMainChartProps = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	exports.ReportMainChartProps = /*#__PURE__*/ (0, _react.memo)(ReportMainChartPropsImpl, _propsAreEqual.propsAreEqual);
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/ReportChartProps.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/ReportChartProps.js
 var require_ReportChartProps = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ReportChartProps = ReportChartProps;
@@ -63521,7 +65247,7 @@ var require_ReportChartProps = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return null;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/ReportEventSettings.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/ReportEventSettings.js
 var require_ReportEventSettings = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ReportEventSettings = void 0;
@@ -63538,7 +65264,7 @@ var require_ReportEventSettings = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.ReportEventSettings = /*#__PURE__*/ (0, _react.memo)(ReportEventSettingsImpl, _propsAreEqual.propsAreEqual);
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/zIndex/ZIndexPortal.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/zIndex/ZIndexPortal.js
 var require_ZIndexPortal = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.AllZIndexPortals = AllZIndexPortals;
@@ -63608,7 +65334,7 @@ var require_ZIndexPortal = /* @__PURE__ */ __commonJSMin(((exports) => {
 		})));
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/container/RootSurface.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/container/RootSurface.js
 var require_RootSurface = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.RootSurface = void 0;
@@ -63714,7 +65440,7 @@ var require_RootSurface = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return /*#__PURE__*/ React.createElement(MainChartSurface, _extends({ ref }, rest), /*#__PURE__*/ React.createElement(_ZIndexPortal.AllZIndexPortals, { isPanorama: false }, children));
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/useReportScale.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/useReportScale.js
 var require_useReportScale = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useReportScale = useReportScale;
@@ -63781,7 +65507,7 @@ var require_useReportScale = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return setRef;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/RechartsWrapper.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/RechartsWrapper.js
 var require_RechartsWrapper = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.RechartsWrapper = void 0;
@@ -64159,7 +65885,7 @@ var require_RechartsWrapper = /* @__PURE__ */ __commonJSMin(((exports) => {
 		}, /*#__PURE__*/ React.createElement(EventSynchronizer, null), children)));
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/CategoricalChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/CategoricalChart.js
 var require_CategoricalChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.CategoricalChart = void 0;
@@ -64252,7 +65978,7 @@ var require_CategoricalChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 		}, /*#__PURE__*/ React.createElement(_ClipPathProvider.ClipPathProvider, null, children)));
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/CartesianChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/CartesianChart.js
 var require_CartesianChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultCartesianChartProps = exports.CartesianChart = void 0;
@@ -64386,7 +66112,7 @@ var require_CartesianChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 		}), /*#__PURE__*/ React.createElement(_CategoricalChart.CategoricalChart, _extends({}, rootChartProps, { ref })));
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/LineChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/LineChart.js
 var require_LineChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.LineChart = void 0;
@@ -64423,7 +66149,7 @@ var require_LineChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/BarChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/BarChart.js
 var require_BarChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.BarChart = void 0;
@@ -64460,7 +66186,7 @@ var require_BarChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/ReportPolarOptions.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/ReportPolarOptions.js
 var require_ReportPolarOptions = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ReportPolarOptions = ReportPolarOptions;
@@ -64475,7 +66201,7 @@ var require_ReportPolarOptions = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return null;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/PolarChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/PolarChart.js
 var require_PolarChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultPolarChartProps = exports.PolarChart = void 0;
@@ -64644,7 +66370,7 @@ var require_PolarChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 		}), /*#__PURE__*/ React.createElement(_CategoricalChart.CategoricalChart, _extends({}, otherCategoricalProps, { ref })));
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/PieChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/PieChart.js
 var require_PieChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultPieChartProps = exports.PieChart = void 0;
@@ -65176,7 +66902,7 @@ var require_omit$1 = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_omit = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_omit$1().omit;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/Treemap.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/Treemap.js
 var require_Treemap = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Treemap = Treemap;
@@ -66005,7 +67731,7 @@ var require_sumBy$1 = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_sumBy = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_sumBy$1().sumBy;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/Sankey.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/Sankey.js
 var require_Sankey = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Sankey = Sankey;
@@ -66932,7 +68658,7 @@ var require_Sankey = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	Sankey.displayName = "Sankey";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/RadarChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/RadarChart.js
 var require_RadarChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultRadarChartProps = exports.RadarChart = void 0;
@@ -67019,7 +68745,7 @@ var require_RadarChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/ScatterChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/ScatterChart.js
 var require_ScatterChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ScatterChart = void 0;
@@ -67056,7 +68782,7 @@ var require_ScatterChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/AreaChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/AreaChart.js
 var require_AreaChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.AreaChart = void 0;
@@ -67093,7 +68819,7 @@ var require_AreaChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/RadialBarChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/RadialBarChart.js
 var require_RadialBarChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultRadialBarChartProps = exports.RadialBarChart = void 0;
@@ -67180,7 +68906,7 @@ var require_RadialBarChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/ComposedChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/ComposedChart.js
 var require_ComposedChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ComposedChart = void 0;
@@ -67217,7 +68943,7 @@ var require_ComposedChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/SunburstChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/SunburstChart.js
 var require_SunburstChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.payloadSearcher = exports.defaultSunburstChartProps = exports.SunburstChart = void 0;
@@ -67580,7 +69306,7 @@ var require_SunburstChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.SunburstChart = SunburstChart;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/shape/Trapezoid.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/shape/Trapezoid.js
 var require_Trapezoid = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultTrapezoidProps = exports.Trapezoid = void 0;
@@ -67823,7 +69549,7 @@ var require_Trapezoid = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.Trapezoid = Trapezoid;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/FunnelUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/FunnelUtils.js
 var require_FunnelUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.FunnelTrapezoid = FunnelTrapezoid;
@@ -67877,7 +69603,7 @@ var require_FunnelUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/funnelSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/funnelSelectors.js
 var require_funnelSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectFunnelTrapezoids = void 0;
@@ -67955,7 +69681,7 @@ var require_funnelSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/Funnel.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/Funnel.js
 var require_Funnel = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Funnel = void 0;
@@ -68464,7 +70190,7 @@ var require_Funnel = /* @__PURE__ */ __commonJSMin(((exports) => {
 	var Funnel = exports.Funnel = FunnelFn;
 	Funnel.displayName = "Funnel";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/FunnelChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/FunnelChart.js
 var require_FunnelChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.FunnelChart = void 0;
@@ -68501,7 +70227,7 @@ var require_FunnelChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/createCartesianCharts.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/createCartesianCharts.js
 var require_createCartesianCharts = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.createHorizontalChart = createHorizontalChart;
@@ -68666,7 +70392,7 @@ var require_createCartesianCharts = /* @__PURE__ */ __commonJSMin(((exports) => 
 		};
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/createPolarCharts.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/createPolarCharts.js
 var require_createPolarCharts = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.createCentricChart = createCentricChart;
@@ -68818,7 +70544,7 @@ var require_createPolarCharts = /* @__PURE__ */ __commonJSMin(((exports) => {
 		};
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/theme/darkTheme.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/theme/darkTheme.js
 var require_darkTheme = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.darkTheme = void 0;
@@ -68827,7 +70553,7 @@ var require_darkTheme = /* @__PURE__ */ __commonJSMin(((exports) => {
 		fill: "none"
 	} };
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/theme/lightTheme.js
+// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/theme/lightTheme.js
 var require_lightTheme = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.lightTheme = void 0;
@@ -69738,7 +71464,7 @@ function ActivityCard(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.trigger,
-			queryFn: _temp$29,
+			queryFn: _temp$31,
 			refetchInterval: 3e4
 		};
 		$[0] = t1;
@@ -69748,7 +71474,7 @@ function ActivityCard(t0) {
 	if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
 		t2 = {
 			queryKey: keys.triggerDisposition,
-			queryFn: _temp2$20,
+			queryFn: _temp2$21,
 			refetchInterval: 3e4
 		};
 		$[1] = t2;
@@ -69768,10 +71494,10 @@ function ActivityCard(t0) {
 			$[7] = t6;
 		} else t6 = $[7];
 		const recent = (triggers ?? []).filter(t6);
-		const traceById = new Map((traceQuery.data ?? []).map(_temp3$12));
+		const traceById = new Map((traceQuery.data ?? []).map(_temp3$13));
 		let filtered = 0;
 		for (const trigger_0 of recent) {
-			const admission = traceById.get(trigger_0.id)?.dispositions.filter(_temp4$8).at(-1);
+			const admission = traceById.get(trigger_0.id)?.dispositions.filter(_temp4$9).at(-1);
 			if (!admission || admission.outcome === "admitted") continue;
 			filtered++;
 		}
@@ -69903,16 +71629,16 @@ function ActivityCard(t0) {
 	} else t13 = $[34];
 	return t13;
 }
-function _temp4$8(item) {
+function _temp4$9(item) {
 	return item.stage === "admission";
 }
-function _temp3$12(trace) {
+function _temp3$13(trace) {
 	return [trace.triggerId, trace];
 }
-function _temp2$20() {
+function _temp2$21() {
 	return getApiSupermeshTriggerDisposition();
 }
-function _temp$29() {
+function _temp$31() {
 	return getApiSupermeshTrigger();
 }
 // src/client/pages/overview/components/ask-card.tsx
@@ -69925,7 +71651,7 @@ function AskCard() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.pending,
-			queryFn: _temp$28,
+			queryFn: _temp$30,
 			refetchInterval: 15e3
 		};
 		$[0] = t0;
@@ -69934,7 +71660,7 @@ function AskCard() {
 	let t1;
 	if ($[1] !== client) {
 		t1 = {
-			mutationFn: _temp2$19,
+			mutationFn: _temp2$20,
 			onSettled: () => client.invalidateQueries({ queryKey: keys.pending })
 		};
 		$[1] = client;
@@ -69950,7 +71676,7 @@ function AskCard() {
 	if ($[3] !== answer || $[4] !== failure || $[5] !== openThread || $[6] !== pending || $[7] !== pendingError || $[8] !== t) {
 		t6 = Symbol.for("react.early_return_sentinel");
 		bb0: {
-			const asks = pending?.filter(_temp3$11) ?? [];
+			const asks = pending?.filter(_temp3$12) ?? [];
 			let t7;
 			if ($[14] !== answer || $[15] !== t) {
 				t7 = (id, body) => {
@@ -69997,8 +71723,8 @@ function AskCard() {
 			if ($[23] !== answer || $[24] !== openThread || $[25] !== submitBody || $[26] !== t) {
 				t9 = (message_0) => {
 					const approval = message_0.approval;
-					const ChannelIcon = approval && CHANNELS[approval.channelId].icon;
-					const channelLabel = approval && t(CHANNELS[approval.channelId].label);
+					const ChannelIcon = approval && channelMeta(approval.channelId).icon;
+					const channelLabel = approval && t(channelMeta(approval.channelId).label);
 					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 						className: "mt-3 flex flex-col gap-2.5 border-t border-(--dsw-alias-border-l3) pt-3",
 						children: [
@@ -70170,17 +71896,18 @@ function AskCard() {
 	} else t9 = $[39];
 	return t9;
 }
-function _temp3$11(message) {
+function _temp3$12(message) {
 	return message.kind === "ask";
 }
-function _temp2$19(input) {
+function _temp2$20(input) {
 	return postApiSupermeshAskIdAnswer({ id: encodeURIComponent(input.id) }, input.body);
 }
-function _temp$28() {
+function _temp$30() {
 	return getApiSupermeshPending();
 }
 // src/client/pages/overview/components/blocked-card.tsx
 const TARGET_LABELS = {
+	reception: "graphReception",
 	orchestrator: "graphOrchestrator",
 	manager: "triggerManagerAgent",
 	supervisor: "graphSupervisor",
@@ -70228,7 +71955,7 @@ function BlockedCard() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.delivery,
-			queryFn: _temp$27,
+			queryFn: _temp$29,
 			refetchInterval: 15e3
 		};
 		$[0] = t0;
@@ -70238,13 +71965,13 @@ function BlockedCard() {
 	if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.thread,
-			queryFn: _temp2$18,
+			queryFn: _temp2$19,
 			refetchInterval: 3e4
 		};
 		$[1] = t1;
 	} else t1 = $[1];
 	const thread = useQuery(t1);
-	const threads = new Map((thread.data ?? []).map(_temp3$10));
+	const threads = new Map((thread.data ?? []).map(_temp3$11));
 	const groups = groupBlocked(delivery.data ?? [], threads, t("overviewDeliveryFallback"));
 	let t2;
 	if ($[2] !== client) {
@@ -70260,7 +71987,7 @@ function BlockedCard() {
 	if ($[4] !== acknowledge || $[5] !== openTriggerDelivery) {
 		t3 = (group) => {
 			if (!group.threadId || !group.triggerId) return;
-			const ids_0 = group.targets.map(_temp4$7);
+			const ids_0 = group.targets.map(_temp4$8);
 			const navigate = () => openTriggerDelivery(group.threadId, group.triggerId);
 			if (!ids_0.length) {
 				navigate();
@@ -70346,8 +72073,8 @@ function BlockedCard() {
 		const threadRow = group_0.threadId ? threads.get(group_0.threadId) : void 0;
 		const target = threadRow ? formatDeliveryTarget(threadRow) : void 0;
 		const first = group_0.targets[0];
-		const retrying = group_0.targets.some(_temp5$6);
-		const nextRetryAt = group_0.targets.map(_temp6$4).filter(_temp7$3).sort()[0] ?? null;
+		const retrying = group_0.targets.some(_temp5$7);
+		const nextRetryAt = group_0.targets.map(_temp6$5).filter(_temp7$3).sort()[0] ?? null;
 		const nextStep = retrying ? t("overviewDeliveryRetrying", { time: retryTime$1(nextRetryAt) }) : t("overviewDeliveryExhausted");
 		const open = Boolean(group_0.threadId && group_0.triggerId);
 		return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
@@ -70458,22 +72185,22 @@ function BlockedCard() {
 function _temp7$3(value) {
 	return Boolean(value);
 }
-function _temp6$4(item_1) {
+function _temp6$5(item_1) {
 	return item_1.nextRetryAt;
 }
-function _temp5$6(item_0) {
+function _temp5$7(item_0) {
 	return isDeliveryRetrying(item_0);
 }
-function _temp4$7(item) {
+function _temp4$8(item) {
 	return item.id;
 }
-function _temp3$10(row) {
+function _temp3$11(row) {
 	return [row.id, row];
 }
-function _temp2$18() {
+function _temp2$19() {
 	return getApiSupermeshThread();
 }
-function _temp$27() {
+function _temp$29() {
 	return getApiSupermeshDelivery();
 }
 // src/client/pages/overview/components/channel-tile.tsx
@@ -70562,7 +72289,7 @@ function ChannelCard(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.channel,
-			queryFn: _temp$26
+			queryFn: _temp$28
 		};
 		$[0] = t1;
 	} else t1 = $[0];
@@ -70575,7 +72302,7 @@ function ChannelCard(t0) {
 	let t6;
 	let t7;
 	if ($[1] !== channels || $[2] !== error || $[3] !== isLoading || $[4] !== onMore || $[5] !== t) {
-		const items = (channels ?? []).map(_temp2$17).sort(_temp3$9);
+		const items = (channels ?? []).map(_temp2$18).sort(_temp3$10);
 		const displayed = items.slice(0, 3);
 		T0 = SummaryCard;
 		if ($[13] !== t) {
@@ -70583,7 +72310,7 @@ function ChannelCard(t0) {
 			$[13] = t;
 			$[14] = t2;
 		} else t2 = $[14];
-		t3 = `${items.filter(_temp4$6).length}/${items.length}`;
+		t3 = `${items.filter(_temp4$7).length}/${items.length}`;
 		if ($[15] === Symbol.for("react.memo_cache_sentinel")) {
 			t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChannelsIcon, {
 				width: 18,
@@ -70608,7 +72335,7 @@ function ChannelCard(t0) {
 			children: "加载中…"
 		}) : items.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "mt-auto grid min-h-[83px] grid-cols-3 gap-2",
-			children: displayed.map(_temp5$5)
+			children: displayed.map(_temp5$6)
 		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
 			title: t("overviewChannelsEmpty"),
 			description: t("overviewChannelsEmptyDescription"),
@@ -70675,23 +72402,23 @@ function ChannelCard(t0) {
 	} else t10 = $[30];
 	return t10;
 }
-function _temp5$5(channel_1) {
+function _temp5$6(channel_1) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChannelTile, { channel: channel_1 }, channel_1.kind);
 }
-function _temp4$6(channel_0) {
+function _temp4$7(channel_0) {
 	return channel_0.connected;
 }
-function _temp3$9(left, right) {
+function _temp3$10(left, right) {
 	return Number(right.connected) - Number(left.connected);
 }
-function _temp2$17(channel) {
+function _temp2$18(channel) {
 	return {
 		kind: channel.kind,
 		name: channel.name,
 		connected: channel.status === "online"
 	};
 }
-function _temp$26() {
+function _temp$28() {
 	return getApiSupermeshChannel();
 }
 // src/client/pages/overview/components/task-chart.tsx
@@ -70714,7 +72441,7 @@ function TaskChart(t0) {
 	} else t1 = $[2];
 	let t2;
 	if ($[5] !== segments) {
-		t2 = segments.some(_temp$25) ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(import_lib.ResponsiveContainer, {
+		t2 = segments.some(_temp$27) ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(import_lib.ResponsiveContainer, {
 			width: "100%",
 			height: "100%",
 			minWidth: 0,
@@ -70735,7 +72462,7 @@ function TaskChart(t0) {
 					cornerRadius: 4,
 					stroke: "none",
 					isAnimationActive: false,
-					children: segments.map(_temp2$16)
+					children: segments.map(_temp2$17)
 				})
 			})
 		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("svg", {
@@ -70769,10 +72496,10 @@ function TaskChart(t0) {
 	} else t3 = $[9];
 	return t3;
 }
-function _temp2$16(segment_0) {
+function _temp2$17(segment_0) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(import_lib.Cell, { fill: segment_0.color }, segment_0.name);
 }
-function _temp$25(segment_1) {
+function _temp$27(segment_1) {
 	return segment_1.value > 0;
 }
 // src/client/pages/overview/components/task-card.tsx
@@ -72027,13 +73754,13 @@ function GraphCanvas({ nodes, edges, groups, containers = [], onToggleExpand }) 
 function Graph() {
 	const $ = (0, import_dist.c)(31);
 	const { t } = useTranslation();
-	const fullscreen = useStore(_temp$24);
-	const [expanded, setExpanded] = (0, react.useState)(_temp2$15);
+	const fullscreen = useStore(_temp$26);
+	const [expanded, setExpanded] = (0, react.useState)(_temp2$16);
 	let t0;
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.node,
-			queryFn: _temp3$8,
+			queryFn: _temp3$9,
 			refetchInterval: 15e3
 		};
 		$[0] = t0;
@@ -72043,7 +73770,7 @@ function Graph() {
 	if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.edge,
-			queryFn: _temp4$5,
+			queryFn: _temp4$6,
 			refetchInterval: 15e3
 		};
 		$[1] = t1;
@@ -72053,7 +73780,7 @@ function Graph() {
 	if ($[2] === Symbol.for("react.memo_cache_sentinel")) {
 		t2 = {
 			queryKey: keys.group,
-			queryFn: _temp5$4,
+			queryFn: _temp5$5,
 			refetchInterval: 15e3
 		};
 		$[2] = t2;
@@ -72177,19 +73904,19 @@ function Graph() {
 	} else t12 = $[30];
 	return t12;
 }
-function _temp5$4() {
+function _temp5$5() {
 	return getApiSupermeshGroup();
 }
-function _temp4$5() {
+function _temp4$6() {
 	return getApiSupermeshEdge();
 }
-function _temp3$8() {
+function _temp3$9() {
 	return getApiSupermeshNode();
 }
-function _temp2$15() {
+function _temp2$16() {
 	return /* @__PURE__ */ new Set();
 }
-function _temp$24(state) {
+function _temp$26(state) {
 	return state.graph.fullscreen;
 }
 // src/client/pages/overview/components/status-tag.tsx
@@ -72200,7 +73927,7 @@ function StatusTag() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.status,
-			queryFn: _temp$23,
+			queryFn: _temp$25,
 			refetchInterval: 1e4
 		};
 		$[0] = t0;
@@ -72268,7 +73995,7 @@ function StatusTag() {
 	} else t6 = $[16];
 	return t6;
 }
-function _temp$23() {
+function _temp$25() {
 	return getApiSupermeshStatus();
 }
 // src/client/pages/ticket/model.ts
@@ -72541,7 +74268,7 @@ function TaskList() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.ticketPage(1, 5),
-			queryFn: _temp$22,
+			queryFn: _temp$24,
 			refetchInterval: 15e3
 		};
 		$[0] = t0;
@@ -72658,7 +74385,7 @@ function TaskList() {
 	} else t10 = $[26];
 	return t10;
 }
-function _temp$22() {
+function _temp$24() {
 	return getApiSupermeshTicket({
 		page: "1",
 		pageSize: "5"
@@ -72669,7 +74396,7 @@ function TaskViewCard() {
 	const $ = (0, import_dist.c)(39);
 	const { t } = useTranslation();
 	const { setOverviewView } = useActions();
-	const view = useStore(_temp$21);
+	const view = useStore(_temp$23);
 	const t0 = (0, react.useId)();
 	let t1;
 	if ($[0] !== t0) {
@@ -72805,7 +74532,7 @@ function TaskViewCard() {
 	} else t20 = $[38];
 	return t20;
 }
-function _temp$21(state) {
+function _temp$23(state) {
 	return state.overview.view;
 }
 // src/client/pages/overview/page.tsx
@@ -72998,15 +74725,21 @@ function PresetSelect({ catalog, value, pending, disabled = false, onSelect }) {
 	});
 }
 // src/client/pages/setting/model.ts
+function roleOverrideModeOf(entry) {
+	if (!entry) return "follow";
+	if (entry.provider && entry.model) return "custom";
+	return "effort";
+}
 function sameRoleModel(left, right) {
 	return left === right || left !== null && right !== null && left.provider === right.provider && left.model === right.model && left.reasoningEffort === right.reasoningEffort;
 }
 function sameAgentSettings(left, right) {
-	return left.workerPreset === right.workerPreset && Object.keys(left.models).every((role) => sameRoleModel(left.models[role], right.models[role]));
+	return sameRoleModel(left.defaultModel, right.defaultModel) && left.workerPreset === right.workerPreset && Object.keys(left.models).every((role) => sameRoleModel(left.models[role], right.models[role]));
 }
 function copyAgentSettings(value) {
 	return {
-		models: { ...value.models },
+		defaultModel: value.defaultModel ? { ...value.defaultModel } : null,
+		models: Object.fromEntries(Object.entries(value.models).map(([role, entry]) => [role, entry ? { ...entry } : null])),
 		workerPreset: value.workerPreset
 	};
 }
@@ -73049,7 +74782,41 @@ function ObserverIcon(props) {
 	} else t2 = $[3];
 	return t2;
 }
+function ReceptionIcon(props) {
+	const $ = (0, import_dist.c)(3);
+	let t0;
+	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
+		t0 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" });
+		$[0] = t0;
+	} else t0 = $[0];
+	let t1;
+	if ($[1] !== props) {
+		t1 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("svg", {
+			width: 16,
+			height: 16,
+			xmlns: "http://www.w3.org/2000/svg",
+			viewBox: "0 0 24 24",
+			fill: "none",
+			stroke: "currentColor",
+			strokeWidth: "2",
+			strokeLinecap: "round",
+			strokeLinejoin: "round",
+			"aria-hidden": "true",
+			...props,
+			children: t0
+		});
+		$[1] = props;
+		$[2] = t1;
+	} else t1 = $[2];
+	return t1;
+}
 const ROLES = [
+	{
+		role: "reception",
+		label: "settingAgentsReception",
+		description: "settingAgentsReceptionDesc",
+		icon: ReceptionIcon
+	},
 	{
 		role: "orchestrator",
 		label: "settingAgentsOrchestrator",
@@ -73081,6 +74848,130 @@ const ROLES = [
 		icon: ObserverIcon
 	}
 ];
+function hasReasoningEfforts(catalog, provider, modelId) {
+	const model = catalog.groups.find((group) => group.id === provider)?.models.find((item) => item.id === modelId);
+	return Boolean(model?.reasoning?.efforts?.length);
+}
+function effortsForModel(catalog, target) {
+	if (!target?.provider || !target.model) return [];
+	return ((catalog.groups.find((group) => group.id === target.provider)?.models.find((item) => item.id === target.model))?.reasoning?.efforts ?? []).map((effort) => ({
+		id: effort.id,
+		label: effort.name || effort.id
+	}));
+}
+function formatModelLabel(entry) {
+	if (!entry?.provider || !entry.model) return "—";
+	return `${entry.provider} / ${entry.model}${entry.reasoningEffort ? ` · ${entry.reasoningEffort}` : ""}`;
+}
+function CompactSelect(t0) {
+	const $ = (0, import_dist.c)(25);
+	const { label, value, options, disabled, onChange } = t0;
+	const [open, setOpen] = (0, react.useState)(false);
+	let t1;
+	if ($[0] !== options) {
+		t1 = options.map(_temp$22);
+		$[0] = options;
+		$[1] = t1;
+	} else t1 = $[1];
+	const items = t1;
+	let t2;
+	if ($[2] !== options || $[3] !== value) {
+		t2 = options.find((opt_0) => opt_0.id === value)?.label ?? value;
+		$[2] = options;
+		$[3] = value;
+		$[4] = t2;
+	} else t2 = $[4];
+	const currentLabel = t2;
+	let t3;
+	if ($[5] === Symbol.for("react.memo_cache_sentinel")) {
+		t3 = () => setOpen(false);
+		$[5] = t3;
+	} else t3 = $[5];
+	let t4;
+	if ($[6] !== onChange) {
+		t4 = (next) => {
+			setOpen(false);
+			onChange(next);
+		};
+		$[6] = onChange;
+		$[7] = t4;
+	} else t4 = $[7];
+	const t5 = `${label}: ${currentLabel}`;
+	let t6;
+	if ($[8] === Symbol.for("react.memo_cache_sentinel")) {
+		t6 = () => setOpen(_temp2$15);
+		$[8] = t6;
+	} else t6 = $[8];
+	let t7;
+	if ($[9] !== currentLabel) {
+		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "truncate",
+			children: currentLabel
+		});
+		$[9] = currentLabel;
+		$[10] = t7;
+	} else t7 = $[10];
+	const t8 = `flex-none text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${open ? "rotate-180" : ""}`;
+	let t9;
+	if ($[11] !== t8) {
+		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
+			size: 14,
+			className: t8
+		});
+		$[11] = t8;
+		$[12] = t9;
+	} else t9 = $[12];
+	let t10;
+	if ($[13] !== disabled || $[14] !== open || $[15] !== t5 || $[16] !== t7 || $[17] !== t9) {
+		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+			type: "button",
+			disabled,
+			"aria-haspopup": "menu",
+			"aria-expanded": open,
+			"aria-label": t5,
+			onClick: t6,
+			className: "inline-flex h-8 min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2) pr-2 pl-2.5 text-xs leading-4 font-normal text-(--dsw-alias-label-primary) outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) focus-visible:ring-2 focus-visible:ring-(--dsw-alias-state-business-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)",
+			children: [t7, t9]
+		});
+		$[13] = disabled;
+		$[14] = open;
+		$[15] = t5;
+		$[16] = t7;
+		$[17] = t9;
+		$[18] = t10;
+	} else t10 = $[18];
+	let t11;
+	if ($[19] !== items || $[20] !== open || $[21] !== t10 || $[22] !== t4 || $[23] !== value) {
+		t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
+			open,
+			onClose: t3,
+			items,
+			selectedId: value,
+			onSelect: t4,
+			align: "end",
+			side: "bottom",
+			portal: true,
+			dense: true,
+			anchor: t10
+		});
+		$[19] = items;
+		$[20] = open;
+		$[21] = t10;
+		$[22] = t4;
+		$[23] = value;
+		$[24] = t11;
+	} else t11 = $[24];
+	return t11;
+}
+function _temp2$15(prev) {
+	return !prev;
+}
+function _temp$22(opt) {
+	return {
+		id: opt.id,
+		label: opt.label
+	};
+}
 function Agents({ onNotice }) {
 	const { t } = useTranslation();
 	const client = useQueryClient();
@@ -73102,7 +74993,8 @@ function Agents({ onNotice }) {
 	const [failed, setFailed] = (0, react.useState)(null);
 	const [presetFailed, setPresetFailed] = (0, react.useState)(false);
 	const baseline = models.data && presets.data ? {
-		models: models.data,
+		defaultModel: models.data.defaultModel,
+		models: models.data.models,
 		workerPreset: presets.data.selected
 	} : null;
 	(0, react.useEffect)(() => {
@@ -73111,19 +75003,26 @@ function Agents({ onNotice }) {
 	}, [baseline]);
 	const pending = saveModel.isPending || savePreset.isPending;
 	const dirty = draft !== null && baseline !== null && !sameAgentSettings(draft, baseline);
-	const change = (role, selection) => {
+	const changeDefaultModel = (selection) => {
 		setDraft((current_0) => current_0 && {
 			...current_0,
+			defaultModel: selection
+		});
+		setFailed(null);
+	};
+	const changeRoleEntry = (role, next) => {
+		setDraft((current_1) => current_1 && {
+			...current_1,
 			models: {
-				...current_0.models,
-				[role]: selection
+				...current_1.models,
+				[role]: next
 			}
 		});
 		setFailed(null);
 	};
 	const changePreset = (preset_0) => {
-		setDraft((current_1) => current_1 && {
-			...current_1,
+		setDraft((current_2) => current_2 && {
+			...current_2,
 			workerPreset: preset_0
 		});
 		setPresetFailed(false);
@@ -73137,15 +75036,28 @@ function Agents({ onNotice }) {
 		if (!draft || !baseline) return;
 		setFailed(null);
 		setPresetFailed(false);
-		let currentRole = "orchestrator";
+		let currentTarget = "default";
 		try {
+			if (!sameRoleModel(draft.defaultModel, baseline.defaultModel)) {
+				const def = draft.defaultModel;
+				await saveModel.mutateAsync(def ? {
+					role: "default",
+					provider: def.provider,
+					model: def.model,
+					...def.reasoningEffort ? { reasoningEffort: def.reasoningEffort } : {}
+				} : {
+					role: "default",
+					provider: "",
+					model: ""
+				});
+			}
 			for (const { role: role_0 } of ROLES) {
-				currentRole = role_0;
+				currentTarget = role_0;
 				if (sameRoleModel(draft.models[role_0], baseline.models[role_0])) continue;
-				const model = draft.models[role_0];
-				if (!model) {
-					if (role_0 === "observer") await saveModel.mutateAsync({
-						role: "observer",
+				const entry = draft.models[role_0];
+				if (!entry) {
+					await saveModel.mutateAsync({
+						role: role_0,
 						provider: "",
 						model: ""
 					});
@@ -73153,9 +75065,9 @@ function Agents({ onNotice }) {
 				}
 				await saveModel.mutateAsync({
 					role: role_0,
-					provider: model.provider,
-					model: model.model,
-					...model.reasoningEffort ? { reasoningEffort: model.reasoningEffort } : {}
+					provider: entry.provider,
+					model: entry.model,
+					...entry.reasoningEffort ? { reasoningEffort: entry.reasoningEffort } : {}
 				});
 			}
 			if (draft.workerPreset !== baseline.workerPreset) await savePreset.mutateAsync(draft.workerPreset);
@@ -73164,11 +75076,11 @@ function Agents({ onNotice }) {
 			onNotice();
 		} catch {
 			if (draft.workerPreset !== baseline.workerPreset) setPresetFailed(true);
-			setFailed(currentRole);
+			setFailed(currentTarget);
 		}
 	};
 	const error = (!models.data ? models.error : null) ?? (!catalog.data ? catalog.error : null) ?? (!presets.data ? presets.error : null);
-	if (!draft || !baseline || !catalog.data || !presets.data) {
+	if (!draft || !baseline || !models.data || !catalog.data || !presets.data) {
 		if (error) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
 			className: "m-0 text-xs text-(--dsw-alias-state-error-primary)",
@@ -73181,566 +75093,228 @@ function Agents({ onNotice }) {
 		});
 	}
 	const catalogue = catalog.data;
-	const fallback = catalogue.default;
+	const activeDefault = draft.defaultModel ?? models.data.resolvedDefault;
+	const defaultEfforts = effortsForModel(catalogue, activeDefault);
+	const effortOptions = [{
+		id: "off",
+		label: t("settingAgentsEffortOff")
+	}, ...defaultEfforts.filter((item) => item.id.toLowerCase() !== "off")];
+	const modeOptions = [
+		{
+			id: "follow",
+			label: t("settingAgentsModeFollow")
+		},
+		{
+			id: "effort",
+			label: t("settingAgentsModeEffort")
+		},
+		{
+			id: "custom",
+			label: t("settingAgentsModeCustom")
+		}
+	];
+	const oneShotSelectHandler = (prev, next_0, apply) => {
+		apply(next_0);
+		if ((!prev || prev.provider !== next_0.provider || prev.model !== next_0.model) && hasReasoningEfforts(catalogue, next_0.provider, next_0.model)) return Promise.resolve(false);
+		return Promise.resolve(true);
+	};
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("form", {
-		className: "overflow-hidden rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)",
+		className: "flex flex-col gap-4",
 		"aria-labelledby": "supermesh-agents",
 		onSubmit: (event) => {
 			event.preventDefault();
 			if (dirty && !pending) save();
 		},
-		children: [
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
-				className: "px-5 py-4",
-				children: [
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
-						id: "supermesh-agents",
-						className: "m-0 text-sm font-medium text-(--dsw-alias-label-primary)",
-						children: t("settingAgents")
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-						className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-						children: t("settingAgentsHelp")
-					}),
-					catalogue.groups.length === 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-						role: "status",
-						className: "m-0 mt-1.5 text-[11px] leading-5 text-(--dsw-alias-label-tertiary)",
-						children: t("settingAgentsEmpty")
-					}),
-					fallback.provider && fallback.model && catalogue.groups.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-						className: "m-0 mt-1 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
-						children: t("settingAgentsDefault", { model: `${fallback.provider} / ${fallback.model}${fallback.reasoningEffort ? ` · ${fallback.reasoningEffort}` : ""}` })
-					})
-				]
-			}),
-			ROLES.map(({ role: role_1, label, description, icon: Icon }) => {
-				const entry = draft.models[role_1];
-				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: "flex flex-wrap items-center justify-between gap-3 border-t border-(--dsw-alias-border-l3) px-5 py-4",
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)",
+			children: [
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
+					className: "px-5 py-4",
+					children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
+							id: "supermesh-agents",
+							className: "m-0 text-sm font-medium text-(--dsw-alias-label-primary)",
+							children: t("settingAgents")
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+							children: t("settingAgentsHelp")
+						}),
+						catalogue.groups.length === 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							role: "status",
+							className: "m-0 mt-1.5 text-[11px] leading-5 text-(--dsw-alias-label-tertiary)",
+							children: t("settingAgentsEmpty")
+						})
+					]
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex flex-wrap items-center justify-between gap-3 border-t border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-5 py-4",
 					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "flex min-w-56 flex-1 items-start gap-2.5",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-							className: "mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-(--dsw-alias-card-fill) text-(--dsw-alias-label-secondary)",
-							children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Icon, {
-								width: 14,
-								height: 14
-							})
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "min-w-0 flex-1",
-							children: [
-								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "flex flex-wrap items-center gap-2",
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
-										className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
-										children: t(label)
-									}), role_1 === "observer" && entry === null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-										tone: "quiet",
-										children: t("settingAgentsObserverInherited")
-									})]
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-									className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-									children: t(description)
-								}),
-								failed === role_1 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-									role: "alert",
-									className: "m-0 mt-1 text-xs text-(--dsw-alias-state-error-primary)",
-									children: t("settingAgentsFailed")
-								}),
-								role_1 === "worker" && presetFailed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-									role: "alert",
-									className: "m-0 mt-1 text-xs text-(--dsw-alias-state-error-primary)",
-									children: t("settingWorkerPresetFailed")
-								})
-							]
-						})]
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "flex shrink-0 items-center gap-2",
+						className: "min-w-56 flex-1",
 						children: [
-							role_1 === "worker" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PresetSelect, {
-								catalog: presets.data,
-								value: draft.workerPreset,
-								pending,
-								onSelect: (preset_1) => {
-									changePreset(preset_1);
-									return Promise.resolve();
-								}
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "flex flex-wrap items-center gap-2",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+									className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+									children: t("settingAgentsDefaultTitle")
+								}), draft.defaultModel ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+									tone: "info",
+									children: t("settingAgentsDefaultCustom")
+								}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+									tone: "quiet",
+									children: t(models.data.defaultSource === "auto_deepseek_flash" ? "settingAgentsDefaultAutoFlash" : "settingAgentsDefaultDsh")
+								})]
 							}),
-							role_1 === "observer" && entry !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-								type: "button",
-								size: "sm",
-								variant: "ghost",
-								disabled: pending,
-								onClick: () => change("observer", null),
-								children: t("settingAgentsObserverReset")
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+								className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+								children: t("settingAgentsDefaultDesc")
 							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(dsh_unified_model.ModelSelect, {
-								variant: "outline",
-								catalog: catalogue,
-								value: entry,
-								pending: null,
-								disabled: pending,
-								loading: catalog.isFetching,
-								error: catalog.error?.message ?? null,
-								onReload: () => {
-									catalog.refetch();
-								},
-								onChange: (selection_0) => {
-									change(role_1, selection_0);
-									return Promise.resolve(true);
-								}
+							failed === "default" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+								role: "alert",
+								className: "m-0 mt-1 text-xs text-(--dsw-alias-state-error-primary)",
+								children: t("settingAgentsFailed")
 							})
 						]
-					})]
-				}, role_1);
-			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("footer", {
-				className: "flex items-center justify-end gap-2 border-t border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-5 py-3",
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-					type: "button",
-					size: "sm",
-					variant: "ghost",
-					disabled: pending || !dirty,
-					onClick: discard,
-					children: t("settingDiscard")
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-					type: "submit",
-					size: "sm",
-					variant: "primary",
-					disabled: pending || !dirty,
-					children: t(pending ? "channelSaving" : "settingSave")
-				})]
-			})
-		]
-	});
-}
-// src/client/pages/setting/components/chat-triggers.tsx
-function isChatChannel(item) {
-	return item.kind === "feishu" || item.kind === "qq" || item.kind === "ds-bot";
-}
-function ChatTriggerSettings() {
-	const $ = (0, import_dist.c)(79);
-	const { t } = useTranslation();
-	const id = (0, react.useId)();
-	const client = useQueryClient();
-	const { openChannel } = useActions();
-	const [openMenuFor, setOpenMenuFor] = (0, react.useState)(null);
-	const [mutationError, setMutationError] = (0, react.useState)(null);
-	let t0;
-	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
-		t0 = {
-			queryKey: keys.channel,
-			queryFn: _temp$20
-		};
-		$[0] = t0;
-	} else t0 = $[0];
-	const channels = useQuery(t0);
-	let t1;
-	let t2;
-	if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
-		t1 = () => {
-			setMutationError(null);
-		};
-		t2 = (error) => {
-			setMutationError(error instanceof Error ? error.message : "update_failed");
-		};
-		$[1] = t1;
-		$[2] = t2;
-	} else {
-		t1 = $[1];
-		t2 = $[2];
-	}
-	let t3;
-	if ($[3] !== client) {
-		t3 = {
-			mutationFn: _temp2$14,
-			onSuccess: t1,
-			onError: t2,
-			onSettled: () => client.invalidateQueries({ queryKey: keys.channel })
-		};
-		$[3] = client;
-		$[4] = t3;
-	} else t3 = $[4];
-	const updateConfig = useMutation(t3);
-	let t4;
-	let t5;
-	let t6;
-	let t7;
-	let t8;
-	let t9;
-	if ($[5] !== channels.data || $[6] !== channels.error || $[7] !== channels.isLoading || $[8] !== id || $[9] !== openChannel || $[10] !== openMenuFor || $[11] !== t || $[12] !== updateConfig) {
-		const chatChannels = (channels.data ?? []).filter(isChatChannel);
-		let t10;
-		if ($[19] !== t) {
-			t10 = t("channelChatPolicyRequireApproval");
-			$[19] = t;
-			$[20] = t10;
-		} else t10 = $[20];
-		let t11;
-		if ($[21] !== t10) {
-			t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "text-[13px] leading-[18px] font-normal text-(--dsw-alias-label-primary)",
-				children: t10
-			});
-			$[21] = t10;
-			$[22] = t11;
-		} else t11 = $[22];
-		let t12;
-		if ($[23] !== t) {
-			t12 = t("channelChatPolicyRequireApprovalDesc");
-			$[23] = t;
-			$[24] = t12;
-		} else t12 = $[24];
-		let t13;
-		if ($[25] !== t12) {
-			t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "text-[11px] leading-4 whitespace-normal text-(--dsw-alias-label-tertiary)",
-				children: t12
-			});
-			$[25] = t12;
-			$[26] = t13;
-		} else t13 = $[26];
-		let t14;
-		if ($[27] !== t11 || $[28] !== t13) {
-			t14 = {
-				id: "require_approval",
-				label: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-					className: "flex max-w-64 flex-col gap-0.5 py-0.5",
-					children: [t11, t13]
-				})
-			};
-			$[27] = t11;
-			$[28] = t13;
-			$[29] = t14;
-		} else t14 = $[29];
-		let t15;
-		if ($[30] !== t) {
-			t15 = t("channelChatPolicyAutoCreate");
-			$[30] = t;
-			$[31] = t15;
-		} else t15 = $[31];
-		let t16;
-		if ($[32] !== t15) {
-			t16 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "text-[13px] leading-[18px] font-normal text-(--dsw-alias-label-primary)",
-				children: t15
-			});
-			$[32] = t15;
-			$[33] = t16;
-		} else t16 = $[33];
-		let t17;
-		if ($[34] !== t) {
-			t17 = t("channelChatPolicyAutoCreateDesc");
-			$[34] = t;
-			$[35] = t17;
-		} else t17 = $[35];
-		let t18;
-		if ($[36] !== t17) {
-			t18 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "text-[11px] leading-4 whitespace-normal text-(--dsw-alias-label-tertiary)",
-				children: t17
-			});
-			$[36] = t17;
-			$[37] = t18;
-		} else t18 = $[37];
-		let t19;
-		if ($[38] !== t16 || $[39] !== t18) {
-			t19 = {
-				id: "auto_create",
-				label: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-					className: "flex max-w-64 flex-col gap-0.5 py-0.5",
-					children: [t16, t18]
-				})
-			};
-			$[38] = t16;
-			$[39] = t18;
-			$[40] = t19;
-		} else t19 = $[40];
-		let t20;
-		if ($[41] !== t14 || $[42] !== t19) {
-			t20 = [t14, t19];
-			$[41] = t14;
-			$[42] = t19;
-			$[43] = t20;
-		} else t20 = $[43];
-		const policyItems = t20;
-		t4 = "overflow-hidden rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)";
-		t5 = `${id}-chat-title`;
-		const t21 = `${id}-chat-title`;
-		let t22;
-		if ($[44] !== t) {
-			t22 = t("settingChatTriggersTitle");
-			$[44] = t;
-			$[45] = t22;
-		} else t22 = $[45];
-		let t23;
-		if ($[46] !== t21 || $[47] !== t22) {
-			t23 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
-				id: t21,
-				className: "m-0 text-sm font-medium text-(--dsw-alias-label-primary)",
-				children: t22
-			});
-			$[46] = t21;
-			$[47] = t22;
-			$[48] = t23;
-		} else t23 = $[48];
-		let t24;
-		if ($[49] !== t) {
-			t24 = t("settingChatTriggersDescription");
-			$[49] = t;
-			$[50] = t24;
-		} else t24 = $[50];
-		let t25;
-		if ($[51] !== t24) {
-			t25 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-				children: t24
-			});
-			$[51] = t24;
-			$[52] = t25;
-		} else t25 = $[52];
-		if ($[53] !== t23 || $[54] !== t25) {
-			t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
-				className: "px-5 py-4",
-				children: [t23, t25]
-			});
-			$[53] = t23;
-			$[54] = t25;
-			$[55] = t6;
-		} else t6 = $[55];
-		if ($[56] !== channels.isLoading || $[57] !== t) {
-			t7 = channels.isLoading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				role: "status",
-				className: "m-0 border-t border-(--dsw-alias-border-l3) px-5 py-4 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-				children: t("channelLoading")
-			});
-			$[56] = channels.isLoading;
-			$[57] = t;
-			$[58] = t7;
-		} else t7 = $[58];
-		if ($[59] !== channels.error || $[60] !== t) {
-			t8 = channels.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				role: "alert",
-				className: "m-0 border-t border-(--dsw-alias-border-l3) px-5 py-4 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
-				children: t("channelLoadFailed", { error: channels.error.message })
-			});
-			$[59] = channels.error;
-			$[60] = t;
-			$[61] = t8;
-		} else t8 = $[61];
-		let t26;
-		if ($[62] !== openChannel || $[63] !== openMenuFor || $[64] !== policyItems || $[65] !== t || $[66] !== updateConfig) {
-			t26 = (channel) => {
-				const Icon = CHANNELS[channel.kind].icon;
-				const directEnabled = channel.chatConfig?.directEnabled ?? true;
-				const passiveGroupEnabled = channel.chatConfig?.passiveGroupEnabled ?? false;
-				const passiveTicketPolicy = channel.chatConfig?.passiveTicketPolicy ?? "require_approval";
-				const isSavingThis = updateConfig.isPending && updateConfig.variables?.id === channel.kind;
-				const connected = channel.status === "online";
-				const statusLabel = !channel.configured ? t("channelNotConfigured") : connected ? t("channelConnected") : channel.status === "disabled" ? t("channelDisabled") : t("overviewDisconnected");
-				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: "flex flex-col gap-3 border-t border-(--dsw-alias-border-l3) px-5 py-4",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "flex flex-wrap items-center justify-between gap-3",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "flex min-w-0 items-center gap-2.5",
-							children: [
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: "flex size-8 shrink-0 items-center justify-center rounded-lg bg-(--dsw-alias-card-fill)",
-									children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Icon, {
-										width: 18,
-										height: 18
-									})
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: "text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
-									children: channel.name
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-									tone: connected ? "success" : "quiet",
-									children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-										className: "inline-flex items-center gap-1.5",
-										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.StateDot, {
-											state: connected ? "done" : "idle",
-											size: 6
-										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: statusLabel })]
-									})
-								})
-							]
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "flex shrink-0 flex-wrap items-center gap-2",
+						children: [draft.defaultModel && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 							type: "button",
 							size: "sm",
+							variant: "ghost",
+							disabled: pending,
+							onClick: () => changeDefaultModel(null),
+							children: t("settingAgentsDefaultReset")
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(dsh_unified_model.ModelSelect, {
 							variant: "outline",
-							onClick: () => openChannel(channel.kind),
-							"aria-label": `${channel.name} · ${t("settingChatOpenChannel")}`,
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("settingChatOpenChannel") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconRightUpOutlineRegular, { size: 13 })]
+							catalog: catalogue,
+							value: activeDefault,
+							pending: null,
+							disabled: pending,
+							loading: catalog.isFetching,
+							error: catalog.error?.message ?? null,
+							reasoningSlider: { closeOnCommit: false },
+							onReload: () => {
+								catalog.refetch();
+							},
+							onChange: (selection_0) => oneShotSelectHandler(activeDefault, selection_0, changeDefaultModel)
 						})]
-					}), channel.kind === "ds-bot" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-						className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-						children: t("settingChatDsBotManageHint")
-					}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "grid gap-2.5 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) p-3.5",
-						children: [
-							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex items-center justify-between gap-4",
-								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "min-w-0",
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										className: "block text-xs font-medium text-(--dsw-alias-label-primary)",
-										children: t("channelChatDirectEnabled")
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										className: "block text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-										children: t("channelChatDirectEnabledHelp")
-									})]
-								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
-									checked: directEnabled,
-									disabled: isSavingThis,
-									label: `${channel.name} · ${t("channelChatDirectEnabled")}`,
-									onChange: (next) => updateConfig.mutate({
-										id: channel.kind,
-										patch: { directEnabled: next }
-									})
-								})]
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) pt-2.5",
-								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "min-w-0",
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										className: "block text-xs font-medium text-(--dsw-alias-label-primary)",
-										children: t("channelChatPassiveEnabled")
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										className: "block text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-										children: t("channelChatPassiveEnabledHelp")
-									})]
-								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
-									checked: passiveGroupEnabled,
-									disabled: isSavingThis,
-									label: `${channel.name} · ${t("channelChatPassiveEnabled")}`,
-									onChange: (next_0) => updateConfig.mutate({
-										id: channel.kind,
-										patch: { passiveGroupEnabled: next_0 }
-									})
-								})]
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex flex-wrap items-center justify-between gap-3 border-t border-(--dsw-alias-border-l3) pt-2.5",
-								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "min-w-0 flex-1 basis-48",
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										className: "block text-xs font-medium text-(--dsw-alias-label-primary)",
-										children: t("channelChatTicketPolicy")
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										className: "block text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-										children: t("channelChatTicketPolicyHelp")
-									})]
-								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
-									open: openMenuFor === channel.kind,
-									onClose: () => setOpenMenuFor(null),
-									items: policyItems,
-									selectedId: passiveTicketPolicy,
-									onSelect: (mode) => {
-										setOpenMenuFor(null);
-										updateConfig.mutate({
-											id: channel.kind,
-											patch: { passiveTicketPolicy: mode }
-										});
-									},
-									align: "end",
-									side: "bottom",
-									portal: true,
-									anchor: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
-										type: "button",
-										disabled: isSavingThis,
-										"aria-haspopup": "menu",
-										"aria-expanded": openMenuFor === channel.kind,
-										"aria-label": `${channel.name} · ${t("channelChatTicketPolicy")}`,
-										onClick: () => setOpenMenuFor((current) => current === channel.kind ? null : channel.kind),
-										className: "inline-flex h-8 min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) pr-2 pl-2.5 text-xs leading-4 font-normal text-(--dsw-alias-label-primary) outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) aria-[expanded=true]:bg-(--dsw-alias-interactive-bg-hover) focus-visible:ring-2 focus-visible:ring-(--dsw-alias-state-business-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)",
-										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-											className: "truncate",
-											children: t(passiveTicketPolicy === "auto_create" ? "channelChatPolicyAutoCreate" : "channelChatPolicyRequireApproval")
-										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
-											size: 15,
-											className: `flex-none translate-y-[0.5px] text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${openMenuFor === channel.kind ? "rotate-180" : ""}`
-										})]
-									})
-								})]
-							})
-						]
 					})]
-				}, channel.kind);
-			};
-			$[62] = openChannel;
-			$[63] = openMenuFor;
-			$[64] = policyItems;
-			$[65] = t;
-			$[66] = updateConfig;
-			$[67] = t26;
-		} else t26 = $[67];
-		t9 = chatChannels.map(t26);
-		$[5] = channels.data;
-		$[6] = channels.error;
-		$[7] = channels.isLoading;
-		$[8] = id;
-		$[9] = openChannel;
-		$[10] = openMenuFor;
-		$[11] = t;
-		$[12] = updateConfig;
-		$[13] = t4;
-		$[14] = t5;
-		$[15] = t6;
-		$[16] = t7;
-		$[17] = t8;
-		$[18] = t9;
-	} else {
-		t4 = $[13];
-		t5 = $[14];
-		t6 = $[15];
-		t7 = $[16];
-		t8 = $[17];
-		t9 = $[18];
-	}
-	let t10;
-	if ($[68] !== mutationError || $[69] !== t) {
-		t10 = mutationError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			role: "alert",
-			className: "m-0 border-t border-(--dsw-alias-border-l3) px-5 py-3 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
-			children: t("settingChatUpdateFailed", { error: mutationError })
-		});
-		$[68] = mutationError;
-		$[69] = t;
-		$[70] = t10;
-	} else t10 = $[70];
-	let t11;
-	if ($[71] !== t10 || $[72] !== t4 || $[73] !== t5 || $[74] !== t6 || $[75] !== t7 || $[76] !== t8 || $[77] !== t9) {
-		t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-			className: t4,
-			"aria-labelledby": t5,
-			children: [
-				t6,
-				t7,
-				t8,
-				t9,
-				t10
+				}),
+				ROLES.map(({ role: role_1, label, description, icon: Icon }) => {
+					const entry_0 = draft.models[role_1];
+					const mode = roleOverrideModeOf(entry_0);
+					const currentEffort = entry_0?.reasoningEffort ?? "off";
+					const previewEntry = mode === "custom" ? entry_0 : mode === "effort" ? activeDefault ? {
+						...activeDefault,
+						reasoningEffort: currentEffort
+					} : null : activeDefault;
+					const handleModeChange = (nextMode) => {
+						if (nextMode === "follow") changeRoleEntry(role_1, null);
+						else if (nextMode === "effort") changeRoleEntry(role_1, {
+							provider: "",
+							model: "",
+							reasoningEffort: entry_0?.reasoningEffort ?? "off"
+						});
+						else {
+							const seed = activeDefault ? { ...activeDefault } : catalogue.default.provider && catalogue.default.model ? { ...catalogue.default } : null;
+							changeRoleEntry(role_1, seed);
+						}
+					};
+					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "flex flex-wrap items-center justify-between gap-3 border-t border-(--dsw-alias-border-l3) px-5 py-4",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex min-w-56 flex-1 items-start gap-2.5",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-(--dsw-alias-card-fill) text-(--dsw-alias-label-secondary)",
+								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Icon, {
+									width: 14,
+									height: 14
+								})
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "min-w-0 flex-1",
+								children: [
+									/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+										className: "flex flex-wrap items-center gap-2",
+										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+											className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+											children: t(label)
+										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+											className: "text-[11px] text-(--dsw-alias-label-tertiary)",
+											children: t("settingAgentsEffectivePreview", { model: formatModelLabel(previewEntry) })
+										})]
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+										className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+										children: t(description)
+									}),
+									failed === role_1 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+										role: "alert",
+										className: "m-0 mt-1 text-xs text-(--dsw-alias-state-error-primary)",
+										children: t("settingAgentsFailed")
+									}),
+									role_1 === "worker" && presetFailed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+										role: "alert",
+										className: "m-0 mt-1 text-xs text-(--dsw-alias-state-error-primary)",
+										children: t("settingWorkerPresetFailed")
+									})
+								]
+							})]
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex shrink-0 flex-wrap items-center gap-2",
+							children: [
+								role_1 === "worker" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PresetSelect, {
+									catalog: presets.data,
+									value: draft.workerPreset,
+									pending,
+									onSelect: (preset_1) => {
+										changePreset(preset_1);
+										return Promise.resolve();
+									}
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(CompactSelect, {
+									label: t(label),
+									value: mode,
+									options: modeOptions,
+									disabled: pending,
+									onChange: (next_1) => handleModeChange(next_1)
+								}),
+								mode === "effort" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CompactSelect, {
+									label: `${t(label)} effort`,
+									value: currentEffort,
+									options: effortOptions,
+									disabled: pending,
+									onChange: (effort) => changeRoleEntry(role_1, {
+										provider: "",
+										model: "",
+										reasoningEffort: effort
+									})
+								}),
+								mode === "custom" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(dsh_unified_model.ModelSelect, {
+									variant: "outline",
+									catalog: catalogue,
+									value: entry_0,
+									pending: null,
+									disabled: pending,
+									loading: catalog.isFetching,
+									error: catalog.error?.message ?? null,
+									reasoningSlider: { closeOnCommit: false },
+									onReload: () => {
+										catalog.refetch();
+									},
+									onChange: (selection_1) => oneShotSelectHandler(entry_0, selection_1, (sel) => changeRoleEntry(role_1, sel))
+								})
+							]
+						})]
+					}, role_1);
+				})
 			]
-		});
-		$[71] = t10;
-		$[72] = t4;
-		$[73] = t5;
-		$[74] = t6;
-		$[75] = t7;
-		$[76] = t8;
-		$[77] = t9;
-		$[78] = t11;
-	} else t11 = $[78];
-	return t11;
-}
-function _temp2$14(input) {
-	return putApiSupermeshChannelIdConfiguration({ id: input.id }, { chatConfig: input.patch });
-}
-function _temp$20() {
-	return getApiSupermeshChannel();
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(StickySaveBar, {
+			dirty,
+			pending,
+			submit: true,
+			onDiscard: discard
+		})]
+	});
 }
 // src/client/pages/setting/components/administrators-input.tsx
 const USERNAME_PATTERN = /^[a-z0-9][\w.-]{0,254}$/i;
@@ -73864,6 +75438,18 @@ function AdministratorsInput({ id, value, disabled, invalid, describedBy, onChan
 }
 // src/client/store/setting.ts
 const GROUPS = {
+	runtime: [
+		"maxWorkers",
+		"humanReservedSlots",
+		"backgroundLimitMinutes",
+		"autoMerge",
+		"autoMergeMaxLines",
+		"deliveryMaxAttempts",
+		"deliveryRetryCeilingSeconds",
+		"memoryMaxTotalChars",
+		"memoryMaxEntries",
+		"memoryMaxEntryChars"
+	],
 	execution: [
 		"maxWorkers",
 		"humanReservedSlots",
@@ -73871,7 +75457,24 @@ const GROUPS = {
 		"autoMerge",
 		"autoMergeMaxLines"
 	],
-	delivery: ["deliveryMaxAttempts", "deliveryRetryCeilingSeconds"]
+	delivery: ["deliveryMaxAttempts", "deliveryRetryCeilingSeconds"],
+	memory: [
+		"memoryMaxTotalChars",
+		"memoryMaxEntries",
+		"memoryMaxEntryChars"
+	]
+};
+const RECOMMENDED_RUNTIME_DEFAULTS = {
+	maxWorkers: 10,
+	humanReservedSlots: 1,
+	backgroundLimitMinutes: 30,
+	autoMerge: false,
+	autoMergeMaxLines: 200,
+	deliveryMaxAttempts: 3,
+	deliveryRetryCeilingSeconds: 60,
+	memoryMaxTotalChars: 8e3,
+	memoryMaxEntries: 40,
+	memoryMaxEntryChars: 200
 };
 const LIMITS = {
 	maxWorkers: {
@@ -73897,6 +75500,18 @@ const LIMITS = {
 	deliveryRetryCeilingSeconds: {
 		min: 2,
 		max: 3600
+	},
+	memoryMaxTotalChars: {
+		min: 1e3,
+		max: 32e3
+	},
+	memoryMaxEntries: {
+		min: 5,
+		max: 200
+	},
+	memoryMaxEntryChars: {
+		min: 50,
+		max: 500
 	}
 };
 const INFERRED_MODES = [
@@ -73954,7 +75569,7 @@ function AdministratorsSetting(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.administrator,
-			queryFn: _temp$19
+			queryFn: _temp$21
 		};
 		$[0] = t1;
 	} else t1 = $[0];
@@ -73964,7 +75579,7 @@ function AdministratorsSetting(t0) {
 	let channelValue;
 	let t2;
 	if ($[1] !== administrators || $[2] !== channel || $[3] !== channelDraft) {
-		const saved = channel ? (administrators.data ?? []).filter((row) => row.channelId === channel && row.enabled).map(_temp2$13) : [];
+		const saved = channel ? (administrators.data ?? []).filter((row) => row.channelId === channel && row.enabled).map(_temp2$14) : [];
 		channelValue = channel && channelDraft?.channelId === channel ? channelDraft.value : saved;
 		t2 = channel !== null && channelDraft?.channelId === channel && administratorSignature(channelValue) !== administratorSignature(saved);
 		$[1] = administrators;
@@ -73979,7 +75594,7 @@ function AdministratorsSetting(t0) {
 	const channelDirty = t2;
 	let t3;
 	if ($[6] !== channelValue) {
-		t3 = channelValue.length > 100 || channelValue.some(_temp3$7);
+		t3 = channelValue.length > 100 || channelValue.some(_temp3$8);
 		$[6] = channelValue;
 		$[7] = t3;
 	} else t3 = $[7];
@@ -74005,7 +75620,7 @@ function AdministratorsSetting(t0) {
 	let t7;
 	if ($[11] !== client) {
 		t7 = {
-			mutationFn: _temp4$4,
+			mutationFn: _temp4$5,
 			onMutate: t4,
 			onSuccess: t5,
 			onError: t6,
@@ -74081,7 +75696,7 @@ function AdministratorsSetting(t0) {
 	} else t14 = $[27];
 	let t15;
 	if ($[28] !== options) {
-		t15 = options.map(_temp5$3);
+		t15 = options.map(_temp5$4);
 		$[28] = options;
 		$[29] = t15;
 	} else t15 = $[29];
@@ -74099,7 +75714,7 @@ function AdministratorsSetting(t0) {
 	} else t18 = $[32];
 	let t19;
 	if ($[33] === Symbol.for("react.memo_cache_sentinel")) {
-		t19 = () => setScopeOpen(_temp6$3);
+		t19 = () => setScopeOpen(_temp6$4);
 		$[33] = t19;
 	} else t19 = $[33];
 	let t20;
@@ -74280,25 +75895,25 @@ function AdministratorsSetting(t0) {
 	} else t27 = $[72];
 	return t27;
 }
-function _temp6$3(open) {
+function _temp6$4(open) {
 	return !open;
 }
-function _temp5$3(option) {
+function _temp5$4(option) {
 	return {
 		id: option.id,
 		label: option.label
 	};
 }
-function _temp4$4(input) {
+function _temp4$5(input) {
 	return putApiSupermeshChannelIdAdministrators({ id: input.channelId }, { administrators: input.administrators });
 }
-function _temp3$7(name) {
+function _temp3$8(name) {
 	return !isValidChannelAdministrator(name);
 }
-function _temp2$13(row_0) {
+function _temp2$14(row_0) {
 	return row_0.identity;
 }
-function _temp$19() {
+function _temp$21() {
 	return getApiSupermeshAdministrator();
 }
 // src/client/pages/setting/components/general.tsx
@@ -74317,7 +75932,7 @@ const INFERRED_COPY = {
 	}
 };
 function General(t0) {
-	const $ = (0, import_dist.c)(144);
+	const $ = (0, import_dist.c)(140);
 	const { value, baseline, pending, failed, onChange, onDiscard, onSave } = t0;
 	const { t } = useTranslation();
 	const id = (0, react.useId)();
@@ -74325,7 +75940,7 @@ function General(t0) {
 	let names;
 	let t1;
 	if ($[0] !== value.administrators) {
-		names = value.administrators.map(_temp$18).filter(Boolean);
+		names = value.administrators.map(_temp$20).filter(Boolean);
 		t1 = names.length <= 100 && names.every(isValidAdministrator);
 		$[0] = value.administrators;
 		$[1] = names;
@@ -74497,14 +76112,13 @@ function General(t0) {
 		$[51] = t21;
 	} else t21 = $[51];
 	let t22;
-	if ($[52] !== failed || $[53] !== t) {
-		t22 = failed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			role: "alert",
-			className: "m-0 text-xs text-(--dsw-alias-state-error-primary)",
-			children: t("settingGeneralSaveFailed")
+	if ($[52] !== names || $[53] !== pending) {
+		t22 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChatAdminBind, {
+			administrators: names,
+			disabled: pending
 		});
-		$[52] = failed;
-		$[53] = t;
+		$[52] = names;
+		$[53] = pending;
 		$[54] = t22;
 	} else t22 = $[54];
 	let t23;
@@ -74585,7 +76199,7 @@ function General(t0) {
 	} else t32 = $[74];
 	let t33;
 	if ($[75] === Symbol.for("react.memo_cache_sentinel")) {
-		t33 = () => setPolicyOpen(_temp2$12);
+		t33 = () => setPolicyOpen(_temp2$13);
 		$[75] = t33;
 	} else t33 = $[75];
 	const t34 = INFERRED_COPY[value.inferred];
@@ -74741,90 +76355,1327 @@ function General(t0) {
 		$[119] = t50;
 		$[120] = t51;
 	} else t51 = $[120];
-	const t52 = pending || !dirty;
-	let t53;
-	if ($[121] !== t) {
-		t53 = t("settingDiscard");
-		$[121] = t;
-		$[122] = t53;
-	} else t53 = $[122];
-	let t54;
-	if ($[123] !== onDiscard || $[124] !== t52 || $[125] !== t53) {
-		t54 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-			type: "button",
-			size: "sm",
-			variant: "ghost",
-			disabled: t52,
-			onClick: onDiscard,
-			children: t53
-		});
-		$[123] = onDiscard;
-		$[124] = t52;
-		$[125] = t53;
-		$[126] = t54;
-	} else t54 = $[126];
-	const t55 = pending || !dirty || !valid;
-	const t56 = pending ? "channelSaving" : "settingSave";
-	let t57;
-	if ($[127] !== t || $[128] !== t56) {
-		t57 = t(t56);
-		$[127] = t;
-		$[128] = t56;
-		$[129] = t57;
-	} else t57 = $[129];
-	let t58;
-	if ($[130] !== t55 || $[131] !== t57) {
-		t58 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-			type: "submit",
-			size: "sm",
-			variant: "primary",
-			disabled: t55,
-			children: t57
-		});
-		$[130] = t55;
-		$[131] = t57;
-		$[132] = t58;
-	} else t58 = $[132];
-	let t59;
-	if ($[133] !== t54 || $[134] !== t58) {
-		t59 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("footer", {
-			className: "flex items-center justify-end gap-2 border-t border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-5 py-3",
-			children: [t54, t58]
-		});
-		$[133] = t54;
-		$[134] = t58;
-		$[135] = t59;
-	} else t59 = $[135];
-	let t60;
-	if ($[136] !== t11 || $[137] !== t23 || $[138] !== t4 || $[139] !== t41 || $[140] !== t5 || $[141] !== t51 || $[142] !== t59) {
-		t60 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("form", {
-			className: "overflow-hidden rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)",
-			"aria-labelledby": t4,
-			onSubmit: t5,
+	let t52;
+	if ($[121] !== t11 || $[122] !== t23 || $[123] !== t41 || $[124] !== t51) {
+		t52 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)",
 			children: [
 				t11,
 				t23,
 				t41,
-				t51,
-				t59
+				t51
 			]
 		});
-		$[136] = t11;
-		$[137] = t23;
-		$[138] = t4;
-		$[139] = t41;
-		$[140] = t5;
-		$[141] = t51;
-		$[142] = t59;
-		$[143] = t60;
-	} else t60 = $[143];
-	return t60;
+		$[121] = t11;
+		$[122] = t23;
+		$[123] = t41;
+		$[124] = t51;
+		$[125] = t52;
+	} else t52 = $[125];
+	let t53;
+	if ($[126] !== failed || $[127] !== t) {
+		t53 = failed ? t("settingGeneralSaveFailed") : null;
+		$[126] = failed;
+		$[127] = t;
+		$[128] = t53;
+	} else t53 = $[128];
+	let t54;
+	if ($[129] !== dirty || $[130] !== onDiscard || $[131] !== pending || $[132] !== t53 || $[133] !== valid) {
+		t54 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(StickySaveBar, {
+			dirty,
+			valid,
+			pending,
+			submit: true,
+			error: t53,
+			onDiscard
+		});
+		$[129] = dirty;
+		$[130] = onDiscard;
+		$[131] = pending;
+		$[132] = t53;
+		$[133] = valid;
+		$[134] = t54;
+	} else t54 = $[134];
+	let t55;
+	if ($[135] !== t4 || $[136] !== t5 || $[137] !== t52 || $[138] !== t54) {
+		t55 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("form", {
+			className: "flex flex-col gap-4",
+			"aria-labelledby": t4,
+			onSubmit: t5,
+			children: [t52, t54]
+		});
+		$[135] = t4;
+		$[136] = t5;
+		$[137] = t52;
+		$[138] = t54;
+		$[139] = t55;
+	} else t55 = $[139];
+	return t55;
 }
-function _temp2$12(open) {
+function _temp2$13(open) {
 	return !open;
 }
-function _temp$18(name) {
+function _temp$20(name) {
 	return name.trim();
+}
+// src/client/pages/setting/components/main-agents.tsx
+const MEMORY_SECTIONS = [
+	{
+		id: "facts",
+		label: "settingMainAgentMemorySectionFacts"
+	},
+	{
+		id: "people",
+		label: "settingMainAgentMemorySectionPeople"
+	},
+	{
+		id: "groups",
+		label: "settingMainAgentMemorySectionGroups"
+	},
+	{
+		id: "decisions",
+		label: "settingMainAgentMemorySectionDecisions"
+	}
+];
+function MainAgentMemorySummary(t0) {
+	const $ = (0, import_dist.c)(117);
+	const { mainAgentId, agentName } = t0;
+	const { t } = useTranslation();
+	const client = useQueryClient();
+	const baseId = (0, react.useId)();
+	let t1;
+	if ($[0] !== mainAgentId) {
+		t1 = keys.mainAgentMemory(mainAgentId);
+		$[0] = mainAgentId;
+		$[1] = t1;
+	} else t1 = $[1];
+	let t2;
+	if ($[2] !== mainAgentId) {
+		t2 = (t3) => {
+			const { signal } = t3;
+			return getApiSupermeshMainAgentIdMemory({ id: encodeURIComponent(mainAgentId) }, { signal });
+		};
+		$[2] = mainAgentId;
+		$[3] = t2;
+	} else t2 = $[3];
+	let t3;
+	if ($[4] !== t1 || $[5] !== t2) {
+		t3 = {
+			queryKey: t1,
+			queryFn: t2,
+			staleTime: 0
+		};
+		$[4] = t1;
+		$[5] = t2;
+		$[6] = t3;
+	} else t3 = $[6];
+	const memory = useQuery(t3);
+	let t4;
+	if ($[7] !== mainAgentId) {
+		t4 = (body) => putApiSupermeshMainAgentIdMemory({ id: encodeURIComponent(mainAgentId) }, body);
+		$[7] = mainAgentId;
+		$[8] = t4;
+	} else t4 = $[8];
+	let t5;
+	if ($[9] !== client || $[10] !== mainAgentId) {
+		t5 = () => client.invalidateQueries({ queryKey: keys.mainAgentMemory(mainAgentId) });
+		$[9] = client;
+		$[10] = mainAgentId;
+		$[11] = t5;
+	} else t5 = $[11];
+	let t6;
+	if ($[12] !== t4 || $[13] !== t5) {
+		t6 = {
+			mutationFn: t4,
+			onSettled: t5
+		};
+		$[12] = t4;
+		$[13] = t5;
+		$[14] = t6;
+	} else t6 = $[14];
+	const updateMemory = useMutation(t6);
+	const [open, setOpen] = (0, react.useState)(false);
+	const [section, setSection] = (0, react.useState)("facts");
+	const [content, setContent] = (0, react.useState)("");
+	const [rawMode, setRawMode] = (0, react.useState)(false);
+	const [rawDraft, setRawDraft] = (0, react.useState)(null);
+	const [limitsOpen, setLimitsOpen] = (0, react.useState)(false);
+	const [maxTotalDraft, setMaxTotalDraft] = (0, react.useState)("");
+	const [maxEntriesDraft, setMaxEntriesDraft] = (0, react.useState)("");
+	const [maxEntryDraft, setMaxEntryDraft] = (0, react.useState)("");
+	const [error, setError] = (0, react.useState)(null);
+	const quota = memory.data?.quota;
+	let t7;
+	if ($[15] !== memory.data?.entries) {
+		t7 = memory.data?.entries ?? [];
+		$[15] = memory.data?.entries;
+		$[16] = t7;
+	} else t7 = $[16];
+	const entries = t7;
+	const markdown = memory.data?.markdown ?? "";
+	const limitsSource = memory.data?.limitsSource ?? "global";
+	const effectiveRaw = rawDraft ?? markdown;
+	let t8;
+	if ($[17] !== quota) {
+		t8 = () => {
+			setError(null);
+			if (quota) {
+				setMaxTotalDraft(String(quota.maxTotalChars));
+				setMaxEntriesDraft(String(quota.maxEntries));
+				setMaxEntryDraft(String(quota.maxEntryChars));
+			}
+			setOpen(true);
+		};
+		$[17] = quota;
+		$[18] = t8;
+	} else t8 = $[18];
+	const openModal = t8;
+	let t9;
+	if ($[19] !== content || $[20] !== section || $[21] !== t || $[22] !== updateMemory) {
+		t9 = () => {
+			const trimmed = content.trim();
+			if (!trimmed || updateMemory.isPending) return;
+			setError(null);
+			updateMemory.mutate({ upsert: {
+				section,
+				content: trimmed
+			} }, {
+				onSuccess: () => {
+					setContent("");
+					setRawDraft(null);
+				},
+				onError: (err) => setError(err instanceof Error ? err.message : t("settingSaveFailed"))
+			});
+		};
+		$[19] = content;
+		$[20] = section;
+		$[21] = t;
+		$[22] = updateMemory;
+		$[23] = t9;
+	} else t9 = $[23];
+	const handleAdd = t9;
+	let t10;
+	if ($[24] !== t || $[25] !== updateMemory) {
+		t10 = (entryId) => {
+			if (updateMemory.isPending) return;
+			setError(null);
+			updateMemory.mutate({ deleteId: entryId }, {
+				onSuccess: () => setRawDraft(null),
+				onError: (err_0) => setError(err_0 instanceof Error ? err_0.message : t("settingSaveFailed"))
+			});
+		};
+		$[24] = t;
+		$[25] = updateMemory;
+		$[26] = t10;
+	} else t10 = $[26];
+	const handleDelete = t10;
+	let t11;
+	if ($[27] !== effectiveRaw || $[28] !== t || $[29] !== updateMemory) {
+		t11 = () => {
+			if (updateMemory.isPending) return;
+			setError(null);
+			updateMemory.mutate({ markdown: effectiveRaw }, {
+				onSuccess: () => setRawDraft(null),
+				onError: (err_1) => setError(err_1 instanceof Error ? err_1.message : t("settingSaveFailed"))
+			});
+		};
+		$[27] = effectiveRaw;
+		$[28] = t;
+		$[29] = updateMemory;
+		$[30] = t11;
+	} else t11 = $[30];
+	const handleSaveRaw = t11;
+	let t12;
+	if ($[31] !== maxEntriesDraft || $[32] !== maxEntryDraft || $[33] !== maxTotalDraft || $[34] !== t || $[35] !== updateMemory) {
+		t12 = () => {
+			if (updateMemory.isPending) return;
+			setError(null);
+			const maxTotalChars = Number(maxTotalDraft);
+			const maxEntries = Number(maxEntriesDraft);
+			const maxEntryChars = Number(maxEntryDraft);
+			updateMemory.mutate({ limits: {
+				maxTotalChars,
+				maxEntries,
+				maxEntryChars
+			} }, {
+				onSuccess: () => setLimitsOpen(false),
+				onError: (err_2) => setError(err_2 instanceof Error ? err_2.message : t("settingSaveFailed"))
+			});
+		};
+		$[31] = maxEntriesDraft;
+		$[32] = maxEntryDraft;
+		$[33] = maxTotalDraft;
+		$[34] = t;
+		$[35] = updateMemory;
+		$[36] = t12;
+	} else t12 = $[36];
+	const handleSaveLimits = t12;
+	let t13;
+	if ($[37] !== t || $[38] !== updateMemory) {
+		t13 = () => {
+			if (updateMemory.isPending) return;
+			setError(null);
+			updateMemory.mutate({ limits: null }, {
+				onSuccess: (next) => {
+					setMaxTotalDraft(String(next.quota.maxTotalChars));
+					setMaxEntriesDraft(String(next.quota.maxEntries));
+					setMaxEntryDraft(String(next.quota.maxEntryChars));
+					setLimitsOpen(false);
+				},
+				onError: (err_3) => setError(err_3 instanceof Error ? err_3.message : t("settingSaveFailed"))
+			});
+		};
+		$[37] = t;
+		$[38] = updateMemory;
+		$[39] = t13;
+	} else t13 = $[39];
+	const handleResetLimits = t13;
+	let t14;
+	if ($[40] !== t) {
+		t14 = t("settingMainAgentMemoryTitle");
+		$[40] = t;
+		$[41] = t14;
+	} else t14 = $[41];
+	let t15;
+	if ($[42] !== t14) {
+		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+			children: t14
+		});
+		$[42] = t14;
+		$[43] = t15;
+	} else t15 = $[43];
+	let t16;
+	if ($[44] !== t) {
+		t16 = t("settingAgentMaintainedBadge");
+		$[44] = t;
+		$[45] = t16;
+	} else t16 = $[45];
+	let t17;
+	if ($[46] !== t16) {
+		t17 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+			tone: "info",
+			children: t16
+		});
+		$[46] = t16;
+		$[47] = t17;
+	} else t17 = $[47];
+	let t18;
+	if ($[48] !== quota || $[49] !== t) {
+		t18 = quota && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "text-[11px] text-(--dsw-alias-label-secondary) tabular-nums",
+			children: t("settingMainAgentMemoryQuota", {
+				entries: quota.entries,
+				maxEntries: quota.maxEntries,
+				chars: quota.totalChars,
+				maxChars: quota.maxTotalChars
+			})
+		});
+		$[48] = quota;
+		$[49] = t;
+		$[50] = t18;
+	} else t18 = $[50];
+	let t19;
+	if ($[51] !== limitsSource || $[52] !== t) {
+		t19 = limitsSource === "override" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+			tone: "quiet",
+			children: t("settingMainAgentMemoryLimitsOverride")
+		});
+		$[51] = limitsSource;
+		$[52] = t;
+		$[53] = t19;
+	} else t19 = $[53];
+	let t20;
+	if ($[54] !== t15 || $[55] !== t17 || $[56] !== t18 || $[57] !== t19) {
+		t20 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex min-w-0 flex-wrap items-center gap-2",
+			children: [
+				t15,
+				t17,
+				t18,
+				t19
+			]
+		});
+		$[54] = t15;
+		$[55] = t17;
+		$[56] = t18;
+		$[57] = t19;
+		$[58] = t20;
+	} else t20 = $[58];
+	let t21;
+	if ($[59] !== t) {
+		t21 = t("settingMainAgentMemoryManage");
+		$[59] = t;
+		$[60] = t21;
+	} else t21 = $[60];
+	let t22;
+	if ($[61] !== openModal || $[62] !== t21) {
+		t22 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+			type: "button",
+			size: "sm",
+			variant: "outline",
+			onClick: openModal,
+			children: t21
+		});
+		$[61] = openModal;
+		$[62] = t21;
+		$[63] = t22;
+	} else t22 = $[63];
+	let t23;
+	if ($[64] !== t20 || $[65] !== t22) {
+		t23 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-3.5 py-2.5",
+			children: [t20, t22]
+		});
+		$[64] = t20;
+		$[65] = t22;
+		$[66] = t23;
+	} else t23 = $[66];
+	let t24;
+	if ($[67] === Symbol.for("react.memo_cache_sentinel")) {
+		t24 = () => setOpen(false);
+		$[67] = t24;
+	} else t24 = $[67];
+	let t25;
+	if ($[68] !== t) {
+		t25 = t("settingMainAgentMemoryTitle");
+		$[68] = t;
+		$[69] = t25;
+	} else t25 = $[69];
+	const t26 = `${agentName} · ${t25}`;
+	let t27;
+	if ($[70] !== t) {
+		t27 = t("modalDone");
+		$[70] = t;
+		$[71] = t27;
+	} else t27 = $[71];
+	let t28;
+	if ($[72] === Symbol.for("react.memo_cache_sentinel")) {
+		t28 = () => setOpen(false);
+		$[72] = t28;
+	} else t28 = $[72];
+	let t29;
+	if ($[73] !== t) {
+		t29 = t("modalDone");
+		$[73] = t;
+		$[74] = t29;
+	} else t29 = $[74];
+	let t30;
+	if ($[75] !== t29) {
+		t30 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+			type: "button",
+			size: "sm",
+			variant: "primary",
+			onClick: t28,
+			children: t29
+		});
+		$[75] = t29;
+		$[76] = t30;
+	} else t30 = $[76];
+	let t31;
+	if ($[77] !== memory.isLoading || $[78] !== t) {
+		t31 = memory.isLoading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			role: "status",
+			className: "m-0 text-xs text-(--dsw-alias-label-secondary)",
+			children: t("channelLoading")
+		});
+		$[77] = memory.isLoading;
+		$[78] = t;
+		$[79] = t31;
+	} else t31 = $[79];
+	let t32;
+	if ($[80] !== memory.error) {
+		t32 = memory.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			role: "alert",
+			className: "m-0 text-xs text-(--dsw-alias-state-error-primary)",
+			children: memory.error.message
+		});
+		$[80] = memory.error;
+		$[81] = t32;
+	} else t32 = $[81];
+	let t33;
+	if ($[82] !== baseId || $[83] !== content || $[84] !== effectiveRaw || $[85] !== entries || $[86] !== error || $[87] !== handleAdd || $[88] !== handleDelete || $[89] !== handleResetLimits || $[90] !== handleSaveLimits || $[91] !== handleSaveRaw || $[92] !== limitsOpen || $[93] !== limitsSource || $[94] !== maxEntriesDraft || $[95] !== maxEntryDraft || $[96] !== maxTotalDraft || $[97] !== quota || $[98] !== rawDraft || $[99] !== rawMode || $[100] !== section || $[101] !== t || $[102] !== updateMemory.isPending) {
+		t33 = quota && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "flex flex-wrap items-center justify-between gap-2",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex flex-wrap items-center gap-1.5",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+						tone: "quiet",
+						children: t("settingMainAgentMemoryQuota", {
+							entries: quota.entries,
+							maxEntries: quota.maxEntries,
+							chars: quota.totalChars,
+							maxChars: quota.maxTotalChars
+						})
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+						tone: limitsSource === "override" ? "info" : "quiet",
+						children: t(limitsSource === "override" ? "settingMainAgentMemoryLimitsOverride" : "settingMainAgentMemoryLimitsGlobal")
+					})]
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex items-center gap-1.5",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+						type: "button",
+						size: "sm",
+						variant: "ghost",
+						onClick: () => {
+							setMaxTotalDraft(String(quota.maxTotalChars));
+							setMaxEntriesDraft(String(quota.maxEntries));
+							setMaxEntryDraft(String(quota.maxEntryChars));
+							setLimitsOpen(_temp$19);
+						},
+						children: t("settingMainAgentMemoryLimitsToggle")
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+						type: "button",
+						size: "sm",
+						variant: "ghost",
+						onClick: () => {
+							setRawMode(_temp2$12);
+							setRawDraft(null);
+							setError(null);
+						},
+						children: t(rawMode ? "settingMainAgentMemoryStructured" : "settingMainAgentMemoryRawEdit")
+					})]
+				})]
+			}),
+			limitsOpen && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "flex flex-col gap-2.5 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) p-3",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "grid gap-2.5 sm:grid-cols-3",
+					children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex flex-col gap-1",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+								htmlFor: `${baseId}-max-total`,
+								className: "text-[11px] font-medium text-(--dsw-alias-label-primary)",
+								children: t("settingMemoryMaxTotalChars")
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+								id: `${baseId}-max-total`,
+								type: "number",
+								min: 1e3,
+								max: 32e3,
+								value: maxTotalDraft,
+								className: "tabular-nums !text-xs",
+								onChange: (event) => setMaxTotalDraft(event.target.value)
+							})]
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex flex-col gap-1",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+								htmlFor: `${baseId}-max-entries`,
+								className: "text-[11px] font-medium text-(--dsw-alias-label-primary)",
+								children: t("settingMemoryMaxEntries")
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+								id: `${baseId}-max-entries`,
+								type: "number",
+								min: 5,
+								max: 200,
+								value: maxEntriesDraft,
+								className: "tabular-nums !text-xs",
+								onChange: (event_0) => setMaxEntriesDraft(event_0.target.value)
+							})]
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex flex-col gap-1",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+								htmlFor: `${baseId}-max-entry`,
+								className: "text-[11px] font-medium text-(--dsw-alias-label-primary)",
+								children: t("settingMemoryMaxEntryChars")
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+								id: `${baseId}-max-entry`,
+								type: "number",
+								min: 50,
+								max: 500,
+								value: maxEntryDraft,
+								className: "tabular-nums !text-xs",
+								onChange: (event_1) => setMaxEntryDraft(event_1.target.value)
+							})]
+						})
+					]
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex items-center justify-end gap-2",
+					children: [limitsSource === "override" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+						type: "button",
+						size: "sm",
+						variant: "ghost",
+						disabled: updateMemory.isPending,
+						onClick: handleResetLimits,
+						children: t("settingMainAgentMemoryLimitsReset")
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+						type: "button",
+						size: "sm",
+						variant: "outline",
+						disabled: updateMemory.isPending,
+						onClick: handleSaveLimits,
+						children: t("settingMainAgentMemoryLimitsSave")
+					})]
+				})]
+			}),
+			error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				role: "alert",
+				className: "m-0 text-xs text-(--dsw-alias-state-error-primary)",
+				children: error
+			}),
+			rawMode ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "flex flex-col gap-2",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("textarea", {
+					id: `${baseId}-raw`,
+					rows: 10,
+					value: effectiveRaw,
+					disabled: updateMemory.isPending,
+					onChange: (event_2) => setRawDraft(event_2.target.value),
+					className: "min-h-40 w-full resize-y rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-2.5 py-2 font-mono text-xs leading-5 text-(--dsw-alias-label-primary) outline-none focus:border-(--dsw-alias-state-business-primary)"
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex items-center justify-end gap-2",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+						type: "button",
+						size: "sm",
+						variant: "ghost",
+						disabled: updateMemory.isPending || rawDraft === null,
+						onClick: () => setRawDraft(null),
+						children: t("settingDiscard")
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+						type: "button",
+						size: "sm",
+						variant: "primary",
+						disabled: updateMemory.isPending || rawDraft === null,
+						onClick: handleSaveRaw,
+						children: t(updateMemory.isPending ? "channelSaving" : "settingSave")
+					})]
+				})]
+			}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "flex flex-wrap items-center gap-2",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+					className: "flex flex-wrap items-center gap-1",
+					children: MEMORY_SECTIONS.map((item) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+						type: "button",
+						onClick: () => setSection(item.id),
+						className: `cursor-pointer rounded-md border px-2 py-1 font-[inherit] text-[11px] leading-4 transition-colors ${section === item.id ? "border-(--dsw-alias-state-business-primary) bg-(--dsw-alias-card-fill) font-medium text-(--dsw-alias-label-primary)" : "border-(--dsw-alias-border-l3) bg-transparent text-(--dsw-alias-label-secondary) hover:bg-(--dsw-alias-card-fill)"}`,
+						children: t(item.label)
+					}, item.id))
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex min-w-52 flex-1 items-center gap-2",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+						value: content,
+						disabled: updateMemory.isPending,
+						maxLength: quota.maxEntryChars,
+						placeholder: t("settingMainAgentMemoryAddPlaceholder"),
+						className: "min-w-0 flex-1 !text-xs",
+						onChange: (event_3) => setContent(event_3.target.value),
+						onKeyDown: (event_4) => {
+							if (event_4.key === "Enter") {
+								event_4.preventDefault();
+								handleAdd();
+							}
+						}
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+						type: "button",
+						size: "sm",
+						variant: "outline",
+						disabled: updateMemory.isPending || !content.trim(),
+						onClick: handleAdd,
+						children: t("settingMainAgentMemoryAdd")
+					})]
+				})]
+			}), entries.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				className: "m-0 text-xs text-(--dsw-alias-label-tertiary)",
+				children: t("settingMainAgentMemoryEmpty")
+			}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+				className: "m-0 flex list-none flex-col divide-y divide-(--dsw-alias-border-l3) rounded-lg border border-(--dsw-alias-border-l3) p-0",
+				children: entries.map((entry) => {
+					const sectionMeta = MEMORY_SECTIONS.find((s) => s.id === entry.section);
+					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+						className: "flex items-start justify-between gap-2 px-3 py-2",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex min-w-0 flex-1 flex-wrap items-baseline gap-2",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+								tone: "quiet",
+								children: sectionMeta ? t(sectionMeta.label) : entry.section
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "min-w-0 flex-1 text-xs leading-5 break-words text-(--dsw-alias-label-primary)",
+								children: entry.content
+							})]
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+							type: "button",
+							disabled: updateMemory.isPending,
+							"aria-label": t("settingAdministratorsRemove", { name: entry.id }),
+							onClick: () => handleDelete(entry.id),
+							className: "inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded border-0 bg-transparent p-0 text-(--dsw-alias-label-tertiary) hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-state-error-primary)",
+							children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconCloseOutlineRegular, { size: 12 })
+						})]
+					}, entry.id);
+				})
+			})] })
+		] });
+		$[82] = baseId;
+		$[83] = content;
+		$[84] = effectiveRaw;
+		$[85] = entries;
+		$[86] = error;
+		$[87] = handleAdd;
+		$[88] = handleDelete;
+		$[89] = handleResetLimits;
+		$[90] = handleSaveLimits;
+		$[91] = handleSaveRaw;
+		$[92] = limitsOpen;
+		$[93] = limitsSource;
+		$[94] = maxEntriesDraft;
+		$[95] = maxEntryDraft;
+		$[96] = maxTotalDraft;
+		$[97] = quota;
+		$[98] = rawDraft;
+		$[99] = rawMode;
+		$[100] = section;
+		$[101] = t;
+		$[102] = updateMemory.isPending;
+		$[103] = t33;
+	} else t33 = $[103];
+	let t34;
+	if ($[104] !== t31 || $[105] !== t32 || $[106] !== t33) {
+		t34 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex max-h-[65vh] min-w-0 flex-col gap-3 overflow-y-auto pr-1",
+			children: [
+				t31,
+				t32,
+				t33
+			]
+		});
+		$[104] = t31;
+		$[105] = t32;
+		$[106] = t33;
+		$[107] = t34;
+	} else t34 = $[107];
+	let t35;
+	if ($[108] !== open || $[109] !== t26 || $[110] !== t27 || $[111] !== t30 || $[112] !== t34) {
+		t35 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Modal, {
+			open,
+			onClose: t24,
+			title: t26,
+			closeLabel: t27,
+			footer: t30,
+			children: t34
+		});
+		$[108] = open;
+		$[109] = t26;
+		$[110] = t27;
+		$[111] = t30;
+		$[112] = t34;
+		$[113] = t35;
+	} else t35 = $[113];
+	let t36;
+	if ($[114] !== t23 || $[115] !== t35) {
+		t36 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [t23, t35] });
+		$[114] = t23;
+		$[115] = t35;
+		$[116] = t36;
+	} else t36 = $[116];
+	return t36;
+}
+function _temp2$12(prev_0) {
+	return !prev_0;
+}
+function _temp$19(prev) {
+	return !prev;
+}
+function MainAgentCard({ agent, catalogue, catalogueFetching, catalogueError, onReloadCatalog, onSaved }) {
+	const { t } = useTranslation();
+	const ctx = useDshContext();
+	const client = useQueryClient();
+	const [editing, setEditing] = (0, react.useState)(false);
+	const [confirmDelete, setConfirmDelete] = (0, react.useState)(false);
+	const [name, setName] = (0, react.useState)(agent.name);
+	const [description, setDescription] = (0, react.useState)(agent.description);
+	const [persona, setPersona] = (0, react.useState)(agent.persona);
+	const [receptionOverride, setReceptionOverride] = (0, react.useState)(agent.modelOverrides?.reception ?? null);
+	const [mainOverride, setMainOverride] = (0, react.useState)(agent.modelOverrides?.orchestrator ?? null);
+	const [error, setError] = (0, react.useState)(null);
+	const patchMutation = useMutation({
+		mutationFn: (body) => patchApiSupermeshMainAgentId({ id: encodeURIComponent(agent.id) }, body),
+		onSettled: () => client.invalidateQueries({ queryKey: keys.mainAgent })
+	});
+	const deleteMutation = useMutation({
+		mutationFn: () => deleteApiSupermeshMainAgentId({ id: encodeURIComponent(agent.id) }),
+		onSettled: () => {
+			client.invalidateQueries({ queryKey: keys.mainAgent });
+			client.invalidateQueries({ queryKey: keys.channel });
+		}
+	});
+	const openSession = async (role) => {
+		setError(null);
+		try {
+			const navigation = ctx.layout.beginNavigation();
+			const res = await putApiSupermeshSessionOrchestrator({
+				mainAgentId: agent.id,
+				role
+			});
+			if (!res?.sessionId) throw new Error(t("settingSaveFailed"));
+			client.invalidateQueries({ queryKey: keys.sessionRole });
+			if (!navigation.aborted) ctx.uiWorkspace.openSession(res.sessionId);
+		} catch (err) {
+			setError(err instanceof Error ? err.message : t("settingSaveFailed"));
+		}
+	};
+	const handleSave = () => {
+		if (!name.trim() || patchMutation.isPending) return;
+		setError(null);
+		patchMutation.mutate({
+			name: name.trim(),
+			description: description.trim(),
+			persona: persona.trim(),
+			modelOverrides: {
+				reception: receptionOverride,
+				orchestrator: mainOverride
+			}
+		}, {
+			onSuccess: () => {
+				setEditing(false);
+				onSaved();
+			},
+			onError: (err_0) => setError(err_0 instanceof Error ? err_0.message : t("settingSaveFailed"))
+		});
+	};
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+		className: "flex flex-col gap-3 border-t border-(--dsw-alias-border-l3) px-5 py-4",
+		children: [
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "flex flex-wrap items-start justify-between gap-3",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "min-w-0 flex-1 basis-56",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "flex flex-wrap items-center gap-2",
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+								className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+								children: agent.name
+							}),
+							agent.isDefault && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+								tone: "info",
+								children: t("settingMainAgentDefaultTag")
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+								tone: "quiet",
+								children: t("settingMainAgentChannelsCount", { count: agent.channelIds.length })
+							})
+						]
+					}), agent.description && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+						children: agent.description
+					})]
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex flex-wrap items-center gap-2",
+					children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+							type: "button",
+							size: "sm",
+							variant: "outline",
+							onClick: () => void openSession("reception"),
+							children: t("openReceptionSession")
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+							type: "button",
+							size: "sm",
+							variant: "outline",
+							onClick: () => void openSession("orchestrator"),
+							children: t("openOrchestratorSession")
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+							type: "button",
+							size: "sm",
+							variant: "ghost",
+							onClick: () => {
+								setName(agent.name);
+								setDescription(agent.description);
+								setPersona(agent.persona);
+								setReceptionOverride(agent.modelOverrides?.reception ?? null);
+								setMainOverride(agent.modelOverrides?.orchestrator ?? null);
+								setEditing((prev) => !prev);
+								setError(null);
+							},
+							children: t(editing ? "settingCancel" : "settingMainAgentEdit")
+						}),
+						!agent.isDefault && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
+							checked: agent.enabled,
+							disabled: patchMutation.isPending,
+							label: agent.name,
+							onChange: (enabled) => patchMutation.mutate({ enabled })
+						}),
+						!agent.isDefault && (confirmDelete ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+							type: "button",
+							size: "sm",
+							variant: "outline",
+							className: "text-(--dsw-alias-state-error-primary)!",
+							disabled: deleteMutation.isPending,
+							onClick: () => deleteMutation.mutate(),
+							children: t("settingMainAgentDeleteConfirm")
+						}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+							type: "button",
+							size: "sm",
+							variant: "ghost",
+							className: "text-(--dsw-alias-state-error-primary)!",
+							disabled: deleteMutation.isPending,
+							onClick: () => setConfirmDelete(true),
+							children: t("settingMainAgentDelete")
+						}))
+					]
+				})]
+			}),
+			error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				role: "alert",
+				className: "m-0 text-xs text-(--dsw-alias-state-error-primary)",
+				children: error
+			}),
+			editing && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "flex flex-col gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) p-3.5",
+				children: [
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "grid gap-3 @min-[540px]:grid-cols-2",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex flex-col gap-1",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+								children: t("settingMainAgentName")
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+								value: name,
+								maxLength: 60,
+								className: "!text-xs",
+								onChange: (e) => setName(e.target.value)
+							})]
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex flex-col gap-1",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+								children: t("settingMainAgentDescLabel")
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+								value: description,
+								maxLength: 400,
+								placeholder: t("settingMainAgentDescPlaceholder"),
+								className: "!text-xs",
+								onChange: (e_0) => setDescription(e_0.target.value)
+							})]
+						})]
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "flex flex-col gap-1",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+							children: t("settingMainAgentPersonaLabel")
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("textarea", {
+							rows: 2,
+							maxLength: 2e3,
+							value: persona,
+							placeholder: t("settingMainAgentPersonaPlaceholder"),
+							onChange: (e_1) => setPersona(e_1.target.value),
+							className: "min-h-14 w-full resize-y rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 py-1.5 font-[inherit] text-xs leading-5 text-(--dsw-alias-label-primary) outline-none focus:border-(--dsw-alias-state-business-primary)"
+						})]
+					}),
+					catalogue && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-3",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: "text-xs font-medium text-(--dsw-alias-label-secondary)",
+							children: t("settingMainAgentModelOverrides")
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex flex-wrap items-center gap-4",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "flex items-center gap-2",
+								children: [
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+										className: "text-xs text-(--dsw-alias-label-primary)",
+										children: t("settingAgentsReception")
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(dsh_unified_model.ModelSelect, {
+										variant: "outline",
+										catalog: catalogue,
+										value: receptionOverride,
+										pending: null,
+										disabled: patchMutation.isPending,
+										loading: catalogueFetching,
+										error: catalogueError,
+										reasoningSlider: { closeOnCommit: false },
+										onReload: onReloadCatalog,
+										onChange: (selection) => {
+											const changed = !receptionOverride || receptionOverride.provider !== selection.provider || receptionOverride.model !== selection.model;
+											setReceptionOverride(selection);
+											return Promise.resolve(!changed);
+										}
+									}),
+									receptionOverride && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+										type: "button",
+										size: "sm",
+										variant: "ghost",
+										onClick: () => setReceptionOverride(null),
+										children: t("settingAgentsObserverReset")
+									})
+								]
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "flex items-center gap-2",
+								children: [
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+										className: "text-xs text-(--dsw-alias-label-primary)",
+										children: t("settingAgentsOrchestrator")
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(dsh_unified_model.ModelSelect, {
+										variant: "outline",
+										catalog: catalogue,
+										value: mainOverride,
+										pending: null,
+										disabled: patchMutation.isPending,
+										loading: catalogueFetching,
+										error: catalogueError,
+										reasoningSlider: { closeOnCommit: false },
+										onReload: onReloadCatalog,
+										onChange: (selection_0) => {
+											const changed_0 = !mainOverride || mainOverride.provider !== selection_0.provider || mainOverride.model !== selection_0.model;
+											setMainOverride(selection_0);
+											return Promise.resolve(!changed_0);
+										}
+									}),
+									mainOverride && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+										type: "button",
+										size: "sm",
+										variant: "ghost",
+										onClick: () => setMainOverride(null),
+										children: t("settingAgentsObserverReset")
+									})
+								]
+							})]
+						})]
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "flex items-center justify-end gap-2",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+							type: "button",
+							size: "sm",
+							variant: "ghost",
+							onClick: () => setEditing(false),
+							children: t("settingCancel")
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+							type: "button",
+							size: "sm",
+							variant: "primary",
+							disabled: patchMutation.isPending || !name.trim(),
+							onClick: handleSave,
+							children: t(patchMutation.isPending ? "channelSaving" : "settingSave")
+						})]
+					})
+				]
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(MainAgentMemorySummary, {
+				mainAgentId: agent.id,
+				agentName: agent.name
+			})
+		]
+	});
+}
+function MainAgents(t0) {
+	const $ = (0, import_dist.c)(58);
+	const { onNotice } = t0;
+	const { t } = useTranslation();
+	const client = useQueryClient();
+	const id = (0, react.useId)();
+	let t1;
+	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
+		t1 = {
+			queryKey: keys.mainAgent,
+			queryFn: _temp3$7
+		};
+		$[0] = t1;
+	} else t1 = $[0];
+	const agents = useQuery(t1);
+	let t2;
+	if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
+		t2 = {
+			queryKey: keys.agentModelCatalog,
+			queryFn: _temp4$4
+		};
+		$[1] = t2;
+	} else t2 = $[1];
+	const catalog = useQuery(t2);
+	let t3;
+	if ($[2] !== client) {
+		t3 = {
+			mutationFn: _temp5$3,
+			onSettled: () => client.invalidateQueries({ queryKey: keys.mainAgent })
+		};
+		$[2] = client;
+		$[3] = t3;
+	} else t3 = $[3];
+	const createMutation = useMutation(t3);
+	const [creating, setCreating] = (0, react.useState)(false);
+	const [name, setName] = (0, react.useState)("");
+	const [description, setDescription] = (0, react.useState)("");
+	const [persona, setPersona] = (0, react.useState)("");
+	const [createError, setCreateError] = (0, react.useState)(null);
+	let t4;
+	if ($[4] !== createMutation || $[5] !== description || $[6] !== name || $[7] !== onNotice || $[8] !== persona || $[9] !== t) {
+		t4 = () => {
+			if (!name.trim() || createMutation.isPending) return;
+			setCreateError(null);
+			createMutation.mutate({
+				name: name.trim(),
+				...description.trim() ? { description: description.trim() } : {},
+				...persona.trim() ? { persona: persona.trim() } : {}
+			}, {
+				onSuccess: () => {
+					setName("");
+					setDescription("");
+					setPersona("");
+					setCreating(false);
+					onNotice();
+				},
+				onError: (err) => setCreateError(err instanceof Error ? err.message : t("settingSaveFailed"))
+			});
+		};
+		$[4] = createMutation;
+		$[5] = description;
+		$[6] = name;
+		$[7] = onNotice;
+		$[8] = persona;
+		$[9] = t;
+		$[10] = t4;
+	} else t4 = $[10];
+	const handleCreate = t4;
+	let t5;
+	if ($[11] !== t) {
+		t5 = t("settingMainAgents");
+		$[11] = t;
+		$[12] = t5;
+	} else t5 = $[12];
+	let t6;
+	if ($[13] !== id || $[14] !== t5) {
+		t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
+			id,
+			className: "m-0 text-sm font-medium text-(--dsw-alias-label-primary)",
+			children: t5
+		});
+		$[13] = id;
+		$[14] = t5;
+		$[15] = t6;
+	} else t6 = $[15];
+	let t7;
+	if ($[16] !== t) {
+		t7 = t("settingMainAgentsDesc");
+		$[16] = t;
+		$[17] = t7;
+	} else t7 = $[17];
+	let t8;
+	if ($[18] !== t7) {
+		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			children: t7
+		});
+		$[18] = t7;
+		$[19] = t8;
+	} else t8 = $[19];
+	let t9;
+	if ($[20] !== t6 || $[21] !== t8) {
+		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "min-w-0 flex-1",
+			children: [t6, t8]
+		});
+		$[20] = t6;
+		$[21] = t8;
+		$[22] = t9;
+	} else t9 = $[22];
+	let t10;
+	let t11;
+	if ($[23] === Symbol.for("react.memo_cache_sentinel")) {
+		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconPlusOutlineRegular, { size: 14 });
+		t11 = () => setCreating(_temp6$3);
+		$[23] = t10;
+		$[24] = t11;
+	} else {
+		t10 = $[23];
+		t11 = $[24];
+	}
+	const t12 = creating ? "settingCancel" : "settingMainAgentAdd";
+	let t13;
+	if ($[25] !== t || $[26] !== t12) {
+		t13 = t(t12);
+		$[25] = t;
+		$[26] = t12;
+		$[27] = t13;
+	} else t13 = $[27];
+	let t14;
+	if ($[28] !== t13) {
+		t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+			size: "sm",
+			variant: "outline",
+			icon: t10,
+			onClick: t11,
+			children: t13
+		});
+		$[28] = t13;
+		$[29] = t14;
+	} else t14 = $[29];
+	let t15;
+	if ($[30] !== t14 || $[31] !== t9) {
+		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
+			className: "flex flex-wrap items-start justify-between gap-3 px-5 py-4",
+			children: [t9, t14]
+		});
+		$[30] = t14;
+		$[31] = t9;
+		$[32] = t15;
+	} else t15 = $[32];
+	let t16;
+	if ($[33] !== createError || $[34] !== createMutation || $[35] !== creating || $[36] !== description || $[37] !== handleCreate || $[38] !== name || $[39] !== persona || $[40] !== t) {
+		t16 = creating && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex flex-col gap-3 border-t border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-5 py-4",
+			children: [
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+					className: "m-0 text-xs font-medium text-(--dsw-alias-label-primary)",
+					children: t("settingMainAgentCreateTitle")
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "grid gap-3 @min-[540px]:grid-cols-2",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "flex flex-col gap-1",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: "text-xs text-(--dsw-alias-label-secondary)",
+							children: t("settingMainAgentName")
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+							value: name,
+							maxLength: 60,
+							placeholder: t("settingMainAgentNamePlaceholder"),
+							className: "!text-xs",
+							onChange: (e) => setName(e.target.value)
+						})]
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "flex flex-col gap-1",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: "text-xs text-(--dsw-alias-label-secondary)",
+							children: t("settingMainAgentDescLabel")
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+							value: description,
+							maxLength: 400,
+							placeholder: t("settingMainAgentDescPlaceholder"),
+							className: "!text-xs",
+							onChange: (e_0) => setDescription(e_0.target.value)
+						})]
+					})]
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex flex-col gap-1",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: "text-xs text-(--dsw-alias-label-secondary)",
+						children: t("settingMainAgentPersonaLabel")
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+						value: persona,
+						maxLength: 2e3,
+						placeholder: t("settingMainAgentPersonaPlaceholder"),
+						className: "!text-xs",
+						onChange: (e_1) => setPersona(e_1.target.value)
+					})]
+				}),
+				createError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					role: "alert",
+					className: "m-0 text-xs text-(--dsw-alias-state-error-primary)",
+					children: createError
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex items-center justify-end gap-2",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+						type: "button",
+						size: "sm",
+						variant: "ghost",
+						onClick: () => setCreating(false),
+						children: t("settingCancel")
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+						type: "button",
+						size: "sm",
+						variant: "primary",
+						disabled: createMutation.isPending || !name.trim(),
+						onClick: handleCreate,
+						children: t(createMutation.isPending ? "settingMainAgentCreating" : "settingMainAgentCreate")
+					})]
+				})
+			]
+		});
+		$[33] = createError;
+		$[34] = createMutation;
+		$[35] = creating;
+		$[36] = description;
+		$[37] = handleCreate;
+		$[38] = name;
+		$[39] = persona;
+		$[40] = t;
+		$[41] = t16;
+	} else t16 = $[41];
+	let t17;
+	if ($[42] !== agents.isLoading || $[43] !== t) {
+		t17 = agents.isLoading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			role: "status",
+			className: "m-0 border-t border-(--dsw-alias-border-l3) px-5 py-4 text-xs text-(--dsw-alias-label-secondary)",
+			children: t("channelLoading")
+		});
+		$[42] = agents.isLoading;
+		$[43] = t;
+		$[44] = t17;
+	} else t17 = $[44];
+	let t18;
+	if ($[45] !== agents.error) {
+		t18 = agents.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			role: "alert",
+			className: "m-0 border-t border-(--dsw-alias-border-l3) px-5 py-4 text-xs text-(--dsw-alias-state-error-primary)",
+			children: agents.error.message
+		});
+		$[45] = agents.error;
+		$[46] = t18;
+	} else t18 = $[46];
+	let t19;
+	if ($[47] !== agents.data || $[48] !== catalog || $[49] !== onNotice) {
+		t19 = agents.data && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+			className: "m-0 list-none p-0",
+			children: agents.data.map((agent) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(MainAgentCard, {
+				agent,
+				catalogue: catalog.data,
+				catalogueFetching: catalog.isFetching,
+				catalogueError: catalog.error?.message ?? null,
+				onReloadCatalog: () => {
+					catalog.refetch();
+				},
+				onSaved: onNotice
+			}, agent.id))
+		});
+		$[47] = agents.data;
+		$[48] = catalog;
+		$[49] = onNotice;
+		$[50] = t19;
+	} else t19 = $[50];
+	let t20;
+	if ($[51] !== id || $[52] !== t15 || $[53] !== t16 || $[54] !== t17 || $[55] !== t18 || $[56] !== t19) {
+		t20 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+			className: "overflow-hidden rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)",
+			"aria-labelledby": id,
+			children: [
+				t15,
+				t16,
+				t17,
+				t18,
+				t19
+			]
+		});
+		$[51] = id;
+		$[52] = t15;
+		$[53] = t16;
+		$[54] = t17;
+		$[55] = t18;
+		$[56] = t19;
+		$[57] = t20;
+	} else t20 = $[57];
+	return t20;
+}
+function _temp6$3(prev) {
+	return !prev;
+}
+function _temp5$3(body) {
+	return postApiSupermeshMainAgent(body);
+}
+function _temp4$4() {
+	return getApiSupermeshAgentModelCatalog();
+}
+function _temp3$7() {
+	return getApiSupermeshMainAgent();
 }
 // src/utils/repository.ts
 function parseGitRemote(value, site) {
@@ -75074,10 +77925,18 @@ function Projects({ onNotice }) {
 		queryKey: keys.channel,
 		queryFn: () => getApiSupermeshChannel()
 	});
+	const mainAgents = useQuery({
+		queryKey: keys.mainAgent,
+		queryFn: () => getApiSupermeshMainAgent()
+	});
 	const toggleProject = useMutation({
-		mutationFn: (input) => patchApiSupermeshProjectId({ id: encodeURIComponent(input.id) }, { enabled: input.enabled }),
+		mutationFn: (input) => patchApiSupermeshProjectId({ id: encodeURIComponent(input.id) }, {
+			...input.enabled !== void 0 ? { enabled: input.enabled } : {},
+			...input.defaultMainAgentId !== void 0 ? { defaultMainAgentId: input.defaultMainAgentId } : {}
+		}),
 		onSettled: () => client.invalidateQueries({ queryKey: keys.project })
 	});
+	const [openAgentMenuId, setOpenAgentMenuId] = (0, react.useState)(null);
 	const refreshProject = useMutation({
 		mutationFn: () => postApiSupermeshProject(),
 		onSettled: () => client.invalidateQueries({ queryKey: keys.project })
@@ -75101,6 +77960,20 @@ function Projects({ onNotice }) {
 			setError(reason instanceof Error ? reason.message : "项目设置保存失败");
 		}
 	};
+	const assignMainAgent = async (projectId_0, defaultMainAgentId) => {
+		onNotice(null);
+		setError("");
+		try {
+			const updated_0 = await toggleProject.mutateAsync({
+				id: projectId_0,
+				defaultMainAgentId
+			});
+			if (!updated_0 || updated_0.id !== projectId_0) throw new Error(t("settingSaveFailed"));
+			onNotice("project");
+		} catch (reason_0) {
+			setError(reason_0 instanceof Error ? reason_0.message : t("settingSaveFailed"));
+		}
+	};
 	const refresh = async () => {
 		onNotice(null);
 		setError("");
@@ -75108,8 +77981,8 @@ function Projects({ onNotice }) {
 			await refreshProject.mutateAsync();
 			setRefreshedAt((/* @__PURE__ */ new Date()).toISOString());
 			onNotice("refreshed");
-		} catch (reason_0) {
-			setError(reason_0 instanceof Error ? reason_0.message : "项目发现失败");
+		} catch (reason_1) {
+			setError(reason_1 instanceof Error ? reason_1.message : "项目发现失败");
 		}
 	};
 	const id = (0, react.useId)();
@@ -75133,6 +78006,15 @@ function Projects({ onNotice }) {
 	].join(" ").toLocaleLowerCase().includes(normalized));
 	const enabled_0 = candidates.filter((project_3) => Boolean(project_3.enabled)).length;
 	const loadError = projects.error ?? channels.error;
+	const agentList = mainAgents.data ?? [];
+	const showMainAgentPicker = agentList.length >= 2;
+	const agentMenuItems = [{
+		id: "__auto__",
+		label: t("settingProjectMainAgentAuto")
+	}, ...agentList.map((agent) => ({
+		id: agent.id,
+		label: agent.name
+	}))];
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 		className: "overflow-hidden rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)",
 		"aria-labelledby": id,
@@ -75231,16 +78113,46 @@ function Projects({ onNotice }) {
 							})]
 						}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 							className: "flex shrink-0 items-center gap-3",
-							children: [status && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								title: status,
-								className: `max-w-72 truncate text-right text-xs leading-4 ${project_4.collection?.ok ? "text-(--dsw-alias-label-tertiary)" : "text-(--dsw-alias-state-error-primary)"}`,
-								children: status
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
-								disabled: saving || refreshing || !project_4.remoteUrl && !project_4.enabled,
-								checked: Boolean(project_4.enabled),
-								label: t("settingSelectProject", { name: project_4.name }),
-								onChange: (next) => void toggle(project_4.id, next)
-							})]
+							children: [
+								showMainAgentPicker && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
+									open: openAgentMenuId === project_4.id,
+									onClose: () => setOpenAgentMenuId(null),
+									items: agentMenuItems,
+									selectedId: project_4.defaultMainAgentId ?? "__auto__",
+									onSelect: (selected) => {
+										setOpenAgentMenuId(null);
+										assignMainAgent(project_4.id, selected === "__auto__" ? null : selected);
+									},
+									align: "end",
+									side: "bottom",
+									portal: true,
+									dense: true,
+									anchor: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+										type: "button",
+										disabled: saving || refreshing,
+										"aria-haspopup": "menu",
+										"aria-expanded": openAgentMenuId === project_4.id,
+										"aria-label": t("settingProjectMainAgent"),
+										onClick: () => setOpenAgentMenuId((prev) => prev === project_4.id ? null : project_4.id),
+										className: "inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2) px-2 text-[11px] leading-4 text-(--dsw-alias-label-secondary) outline-none hover:bg-(--dsw-alias-interactive-bg-hover)",
+										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+											className: "max-w-28 truncate",
+											children: project_4.defaultMainAgentId ? agentList.find((item) => item.id === project_4.defaultMainAgentId)?.name ?? project_4.defaultMainAgentId : t("settingProjectMainAgentAuto")
+										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, { size: 12 })]
+									})
+								}),
+								status && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									title: status,
+									className: `max-w-72 truncate text-right text-xs leading-4 ${project_4.collection?.ok ? "text-(--dsw-alias-label-tertiary)" : "text-(--dsw-alias-state-error-primary)"}`,
+									children: status
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
+									disabled: saving || refreshing || !project_4.remoteUrl && !project_4.enabled,
+									checked: Boolean(project_4.enabled),
+									label: t("settingSelectProject", { name: project_4.name }),
+									onChange: (next) => void toggle(project_4.id, next)
+								})
+							]
 						})]
 					}, project_4.id);
 				})
@@ -75297,6 +78209,26 @@ const DELIVERY_FIELDS = [{
 	help: "settingRetryCeilingHelp",
 	unit: "settingSecondsUnit"
 }];
+const MEMORY_LIMIT_FIELDS = [
+	{
+		key: "memoryMaxTotalChars",
+		label: "settingMemoryMaxTotalChars",
+		help: "settingMemoryMaxTotalCharsHelp",
+		unit: "settingCharsUnit"
+	},
+	{
+		key: "memoryMaxEntries",
+		label: "settingMemoryMaxEntries",
+		help: "settingMemoryMaxEntriesHelp",
+		unit: "settingItemsUnit"
+	},
+	{
+		key: "memoryMaxEntryChars",
+		label: "settingMemoryMaxEntryChars",
+		help: "settingMemoryMaxEntryCharsHelp",
+		unit: "settingCharsUnit"
+	}
+];
 function NumericControl(t0) {
 	const $ = (0, import_dist.c)(39);
 	const { id, field, value, disabled, onChange } = t0;
@@ -75420,312 +78352,581 @@ function NumericControl(t0) {
 	return t13;
 }
 function Runtime(t0) {
-	const $ = (0, import_dist.c)(86);
-	const { section, value, baseline, pending, failed, onChange, onDiscard, onSave } = t0;
+	const $ = (0, import_dist.c)(159);
+	const { value, baseline, pending, failed, onChange, onDiscard, onSave } = t0;
 	const { t } = useTranslation();
 	const prefix = (0, react.useId)();
-	const t1 = GROUPS[section];
-	let t2;
-	if ($[0] !== baseline || $[1] !== t1 || $[2] !== value) {
-		let t3;
-		if ($[4] !== baseline || $[5] !== value) {
-			t3 = (key) => value[key] !== baseline[key];
-			$[4] = baseline;
-			$[5] = value;
-			$[6] = t3;
-		} else t3 = $[6];
-		t2 = t1.some(t3);
+	const [deliveryOpen, setDeliveryOpen] = (0, react.useState)(false);
+	let t1;
+	if ($[0] !== baseline || $[1] !== value) {
+		t1 = GROUPS.runtime.some((key) => value[key] !== baseline[key]);
 		$[0] = baseline;
-		$[1] = t1;
-		$[2] = value;
-		$[3] = t2;
-	} else t2 = $[3];
-	const dirty = t2;
-	let t3;
-	if ($[7] !== baseline || $[8] !== section || $[9] !== value) {
-		let t4;
-		if ($[11] !== value) {
-			t4 = (key_0) => [key_0, value[key_0]];
-			$[11] = value;
-			$[12] = t4;
-		} else t4 = $[12];
-		t3 = validSettings({
+		$[1] = value;
+		$[2] = t1;
+	} else t1 = $[2];
+	const dirty = t1;
+	let t2;
+	if ($[3] !== baseline || $[4] !== value) {
+		let t3;
+		if ($[6] !== value) {
+			t3 = (key_0) => [key_0, value[key_0]];
+			$[6] = value;
+			$[7] = t3;
+		} else t3 = $[7];
+		t2 = validSettings({
 			...baseline,
-			...Object.fromEntries(GROUPS[section].map(t4)),
+			...Object.fromEntries(GROUPS.runtime.map(t3)),
 			administrators: value.administrators,
 			autoArchiveWorkers: value.autoArchiveWorkers
 		});
-		$[7] = baseline;
-		$[8] = section;
-		$[9] = value;
-		$[10] = t3;
-	} else t3 = $[10];
-	const valid = t3;
-	const primaryFields = section === "execution" ? EXECUTION_FIELDS : DELIVERY_FIELDS;
+		$[3] = baseline;
+		$[4] = value;
+		$[5] = t2;
+	} else t2 = $[5];
+	const valid = t2;
+	let t3;
+	if ($[8] !== value) {
+		t3 = GROUPS.runtime.every((key_1) => value[key_1] === RECOMMENDED_RUNTIME_DEFAULTS[key_1]);
+		$[8] = value;
+		$[9] = t3;
+	} else t3 = $[9];
+	const isAtRecommended = t3;
 	let t4;
-	if ($[13] !== dirty || $[14] !== onSave || $[15] !== pending || $[16] !== section || $[17] !== valid || $[18] !== value) {
+	if ($[10] !== dirty || $[11] !== onSave || $[12] !== pending || $[13] !== valid || $[14] !== value.autoMerge || $[15] !== value.autoMergeMaxLines || $[16] !== value.backgroundLimitMinutes || $[17] !== value.deliveryMaxAttempts || $[18] !== value.deliveryRetryCeilingSeconds || $[19] !== value.humanReservedSlots || $[20] !== value.maxWorkers || $[21] !== value.memoryMaxEntries || $[22] !== value.memoryMaxEntryChars || $[23] !== value.memoryMaxTotalChars) {
 		t4 = (event) => {
 			event.preventDefault();
-			if (valid && dirty && !pending) onSave(Object.fromEntries(GROUPS[section].map((key_1) => [key_1, value[key_1]])));
+			if (valid && dirty && !pending) onSave({
+				maxWorkers: value.maxWorkers,
+				humanReservedSlots: value.humanReservedSlots,
+				backgroundLimitMinutes: value.backgroundLimitMinutes,
+				autoMerge: value.autoMerge,
+				autoMergeMaxLines: value.autoMergeMaxLines,
+				deliveryMaxAttempts: value.deliveryMaxAttempts,
+				deliveryRetryCeilingSeconds: value.deliveryRetryCeilingSeconds,
+				memoryLimits: {
+					maxTotalChars: value.memoryMaxTotalChars,
+					maxEntries: value.memoryMaxEntries,
+					maxEntryChars: value.memoryMaxEntryChars
+				}
+			});
 		};
-		$[13] = dirty;
-		$[14] = onSave;
-		$[15] = pending;
-		$[16] = section;
-		$[17] = valid;
-		$[18] = value;
-		$[19] = t4;
-	} else t4 = $[19];
+		$[10] = dirty;
+		$[11] = onSave;
+		$[12] = pending;
+		$[13] = valid;
+		$[14] = value.autoMerge;
+		$[15] = value.autoMergeMaxLines;
+		$[16] = value.backgroundLimitMinutes;
+		$[17] = value.deliveryMaxAttempts;
+		$[18] = value.deliveryRetryCeilingSeconds;
+		$[19] = value.humanReservedSlots;
+		$[20] = value.maxWorkers;
+		$[21] = value.memoryMaxEntries;
+		$[22] = value.memoryMaxEntryChars;
+		$[23] = value.memoryMaxTotalChars;
+		$[24] = t4;
+	} else t4 = $[24];
 	const t5 = `${prefix}-runtime`;
 	const t6 = `${prefix}-runtime`;
-	const t7 = section === "execution" ? "settingExecution" : "settingDelivery";
+	let t7;
+	if ($[25] !== t) {
+		t7 = t("settingRuntime");
+		$[25] = t;
+		$[26] = t7;
+	} else t7 = $[26];
 	let t8;
-	if ($[20] !== t || $[21] !== t7) {
-		t8 = t(t7);
-		$[20] = t;
-		$[21] = t7;
-		$[22] = t8;
-	} else t8 = $[22];
-	let t9;
-	if ($[23] !== t6 || $[24] !== t8) {
-		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
+	if ($[27] !== t6 || $[28] !== t7) {
+		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
 			id: t6,
 			className: "m-0 text-sm font-medium text-(--dsw-alias-label-primary)",
-			children: t8
+			children: t7
 		});
-		$[23] = t6;
-		$[24] = t8;
-		$[25] = t9;
-	} else t9 = $[25];
-	const t10 = section === "execution" ? "settingExecutionDescription" : "settingDeliveryDescription";
-	let t11;
-	if ($[26] !== t || $[27] !== t10) {
-		t11 = t(t10);
-		$[26] = t;
-		$[27] = t10;
-		$[28] = t11;
-	} else t11 = $[28];
-	let t12;
-	if ($[29] !== t11) {
-		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		$[27] = t6;
+		$[28] = t7;
+		$[29] = t8;
+	} else t8 = $[29];
+	let t9;
+	if ($[30] !== t) {
+		t9 = t("settingRuntimeDescription");
+		$[30] = t;
+		$[31] = t9;
+	} else t9 = $[31];
+	let t10;
+	if ($[32] !== t9) {
+		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-			children: t11
+			children: t9
 		});
-		$[29] = t11;
-		$[30] = t12;
-	} else t12 = $[30];
-	let t13;
-	if ($[31] !== t12 || $[32] !== t9) {
-		t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
-			className: "px-5 py-4",
-			children: [t9, t12]
-		});
-		$[31] = t12;
 		$[32] = t9;
-		$[33] = t13;
-	} else t13 = $[33];
+		$[33] = t10;
+	} else t10 = $[33];
+	let t11;
+	if ($[34] !== t10 || $[35] !== t8) {
+		t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "min-w-0 flex-1",
+			children: [t8, t10]
+		});
+		$[34] = t10;
+		$[35] = t8;
+		$[36] = t11;
+	} else t11 = $[36];
+	const t12 = pending || isAtRecommended;
+	let t13;
+	if ($[37] !== onChange) {
+		t13 = () => onChange({ ...RECOMMENDED_RUNTIME_DEFAULTS });
+		$[37] = onChange;
+		$[38] = t13;
+	} else t13 = $[38];
 	let t14;
-	if ($[34] !== onChange || $[35] !== pending || $[36] !== prefix || $[37] !== primaryFields || $[38] !== t || $[39] !== value) {
-		let t15;
-		if ($[41] !== onChange || $[42] !== pending || $[43] !== prefix || $[44] !== t || $[45] !== value) {
-			t15 = (field) => {
-				const id = `${prefix}-${field.key}`;
-				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: "flex flex-wrap items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) px-5 py-4",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "min-w-0 flex-1 basis-52",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
-							htmlFor: id,
-							className: "text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
-							children: t(field.label)
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-							id: `${id}-help`,
-							className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-							children: t(field.help)
-						})]
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(NumericControl, {
-						id,
-						field,
-						value: value[field.key],
-						disabled: pending,
-						onChange: (next) => onChange({ [field.key]: next })
-					})]
-				}, field.key);
-			};
-			$[41] = onChange;
-			$[42] = pending;
-			$[43] = prefix;
-			$[44] = t;
-			$[45] = value;
-			$[46] = t15;
-		} else t15 = $[46];
-		t14 = primaryFields.map(t15);
-		$[34] = onChange;
-		$[35] = pending;
-		$[36] = prefix;
-		$[37] = primaryFields;
-		$[38] = t;
-		$[39] = value;
+	if ($[39] !== t) {
+		t14 = t("settingResetRecommended");
+		$[39] = t;
 		$[40] = t14;
 	} else t14 = $[40];
 	let t15;
-	if ($[47] !== onChange || $[48] !== pending || $[49] !== prefix || $[50] !== section || $[51] !== t || $[52] !== value.autoMerge || $[53] !== value.autoMergeMaxLines) {
-		t15 = section === "execution" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "border-t border-(--dsw-alias-border-l3) px-5 py-4",
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				className: "flex items-center justify-between gap-4",
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: "min-w-0",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
-						className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
-						children: t("settingAutoMerge")
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-						className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-						children: t("settingAutoMergeHelp")
-					})]
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
-					disabled: pending,
-					checked: value.autoMerge,
-					label: t("settingAutoMerge"),
-					onChange: (autoMerge) => onChange({ autoMerge })
-				})]
-			}), value.autoMerge && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				className: "mt-3 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-3.5 py-3",
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: "min-w-0 flex-1 basis-48",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
-						htmlFor: `${prefix}-${AUTO_MERGE_LINES_FIELD.key}`,
-						className: "text-xs leading-5 font-medium text-(--dsw-alias-label-primary)",
-						children: t(AUTO_MERGE_LINES_FIELD.label)
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-						id: `${prefix}-${AUTO_MERGE_LINES_FIELD.key}-help`,
-						className: "m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-						children: t(AUTO_MERGE_LINES_FIELD.help)
-					})]
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(NumericControl, {
-					id: `${prefix}-${AUTO_MERGE_LINES_FIELD.key}`,
-					field: AUTO_MERGE_LINES_FIELD,
-					value: value.autoMergeMaxLines,
-					disabled: pending,
-					onChange: (next_0) => onChange({ autoMergeMaxLines: next_0 })
-				})]
-			})]
-		});
-		$[47] = onChange;
-		$[48] = pending;
-		$[49] = prefix;
-		$[50] = section;
-		$[51] = t;
-		$[52] = value.autoMerge;
-		$[53] = value.autoMergeMaxLines;
-		$[54] = t15;
-	} else t15 = $[54];
-	let t16;
-	if ($[55] !== failed || $[56] !== t) {
-		t16 = failed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			role: "alert",
-			className: "m-0 px-5 pb-3 text-xs text-(--dsw-alias-state-error-primary)",
-			children: t("settingSaveFailed")
-		});
-		$[55] = failed;
-		$[56] = t;
-		$[57] = t16;
-	} else t16 = $[57];
-	let t17;
-	if ($[58] !== dirty || $[59] !== t || $[60] !== valid) {
-		t17 = dirty && !valid && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			role: "status",
-			className: "m-0 mr-auto text-xs text-(--dsw-alias-state-error-primary)",
-			children: t("settingInvalid")
-		});
-		$[58] = dirty;
-		$[59] = t;
-		$[60] = valid;
-		$[61] = t17;
-	} else t17 = $[61];
-	const t18 = pending || !dirty;
-	let t19;
-	if ($[62] !== t) {
-		t19 = t("settingDiscard");
-		$[62] = t;
-		$[63] = t19;
-	} else t19 = $[63];
-	let t20;
-	if ($[64] !== onDiscard || $[65] !== t18 || $[66] !== t19) {
-		t20 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+	if ($[41] !== t12 || $[42] !== t13 || $[43] !== t14) {
+		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 			type: "button",
 			size: "sm",
 			variant: "ghost",
-			disabled: t18,
-			onClick: onDiscard,
-			children: t19
+			disabled: t12,
+			onClick: t13,
+			children: t14
 		});
-		$[64] = onDiscard;
-		$[65] = t18;
-		$[66] = t19;
-		$[67] = t20;
-	} else t20 = $[67];
-	const t21 = pending || !dirty || !valid;
-	const t22 = pending ? "channelSaving" : "settingSave";
-	let t23;
-	if ($[68] !== t || $[69] !== t22) {
-		t23 = t(t22);
-		$[68] = t;
-		$[69] = t22;
-		$[70] = t23;
-	} else t23 = $[70];
+		$[41] = t12;
+		$[42] = t13;
+		$[43] = t14;
+		$[44] = t15;
+	} else t15 = $[44];
+	let t16;
+	if ($[45] !== t11 || $[46] !== t15) {
+		t16 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
+			className: "flex flex-wrap items-start justify-between gap-3 px-5 py-4",
+			children: [t11, t15]
+		});
+		$[45] = t11;
+		$[46] = t15;
+		$[47] = t16;
+	} else t16 = $[47];
+	let t17;
+	if ($[48] !== onChange || $[49] !== pending || $[50] !== prefix || $[51] !== t || $[52] !== value) {
+		t17 = EXECUTION_FIELDS.map((field) => {
+			const id = `${prefix}-${field.key}`;
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "flex flex-wrap items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) px-5 py-4",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "min-w-0 flex-1 basis-52",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+						htmlFor: id,
+						className: "text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+						children: t(field.label)
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						id: `${id}-help`,
+						className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+						children: t(field.help)
+					})]
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(NumericControl, {
+					id,
+					field,
+					value: value[field.key],
+					disabled: pending,
+					onChange: (next) => onChange({ [field.key]: next })
+				})]
+			}, field.key);
+		});
+		$[48] = onChange;
+		$[49] = pending;
+		$[50] = prefix;
+		$[51] = t;
+		$[52] = value;
+		$[53] = t17;
+	} else t17 = $[53];
+	let t18;
+	if ($[54] !== t) {
+		t18 = t("settingAutoMerge");
+		$[54] = t;
+		$[55] = t18;
+	} else t18 = $[55];
+	let t19;
+	if ($[56] !== t18) {
+		t19 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+			className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+			children: t18
+		});
+		$[56] = t18;
+		$[57] = t19;
+	} else t19 = $[57];
+	let t20;
+	if ($[58] !== t) {
+		t20 = t("settingAutoMergeHelp");
+		$[58] = t;
+		$[59] = t20;
+	} else t20 = $[59];
+	let t21;
+	if ($[60] !== t20) {
+		t21 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			children: t20
+		});
+		$[60] = t20;
+		$[61] = t21;
+	} else t21 = $[61];
+	let t22;
+	if ($[62] !== t19 || $[63] !== t21) {
+		t22 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "min-w-0",
+			children: [t19, t21]
+		});
+		$[62] = t19;
+		$[63] = t21;
+		$[64] = t22;
+	} else t22 = $[64];
+	const t23 = value.autoMerge;
 	let t24;
-	if ($[71] !== t21 || $[72] !== t23) {
-		t24 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-			type: "submit",
-			size: "sm",
-			variant: "primary",
-			disabled: t21,
-			children: t23
-		});
-		$[71] = t21;
-		$[72] = t23;
-		$[73] = t24;
-	} else t24 = $[73];
+	if ($[65] !== t) {
+		t24 = t("settingAutoMerge");
+		$[65] = t;
+		$[66] = t24;
+	} else t24 = $[66];
 	let t25;
-	if ($[74] !== t17 || $[75] !== t20 || $[76] !== t24) {
-		t25 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("footer", {
-			className: "flex flex-wrap items-center justify-end gap-3 border-t border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-5 py-3",
+	if ($[67] !== onChange) {
+		t25 = (autoMerge) => onChange({ autoMerge });
+		$[67] = onChange;
+		$[68] = t25;
+	} else t25 = $[68];
+	let t26;
+	if ($[69] !== pending || $[70] !== t24 || $[71] !== t25 || $[72] !== value.autoMerge) {
+		t26 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
+			disabled: pending,
+			checked: t23,
+			label: t24,
+			onChange: t25
+		});
+		$[69] = pending;
+		$[70] = t24;
+		$[71] = t25;
+		$[72] = value.autoMerge;
+		$[73] = t26;
+	} else t26 = $[73];
+	let t27;
+	if ($[74] !== t22 || $[75] !== t26) {
+		t27 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex items-center justify-between gap-4",
+			children: [t22, t26]
+		});
+		$[74] = t22;
+		$[75] = t26;
+		$[76] = t27;
+	} else t27 = $[76];
+	let t28;
+	if ($[77] !== onChange || $[78] !== pending || $[79] !== prefix || $[80] !== t || $[81] !== value.autoMerge || $[82] !== value.autoMergeMaxLines) {
+		t28 = value.autoMerge && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "mt-3 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-3.5 py-3",
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "min-w-0 flex-1 basis-48",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+					htmlFor: `${prefix}-${AUTO_MERGE_LINES_FIELD.key}`,
+					className: "text-xs leading-5 font-medium text-(--dsw-alias-label-primary)",
+					children: t(AUTO_MERGE_LINES_FIELD.label)
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					id: `${prefix}-${AUTO_MERGE_LINES_FIELD.key}-help`,
+					className: "m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+					children: t(AUTO_MERGE_LINES_FIELD.help)
+				})]
+			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(NumericControl, {
+				id: `${prefix}-${AUTO_MERGE_LINES_FIELD.key}`,
+				field: AUTO_MERGE_LINES_FIELD,
+				value: value.autoMergeMaxLines,
+				disabled: pending,
+				onChange: (next_0) => onChange({ autoMergeMaxLines: next_0 })
+			})]
+		});
+		$[77] = onChange;
+		$[78] = pending;
+		$[79] = prefix;
+		$[80] = t;
+		$[81] = value.autoMerge;
+		$[82] = value.autoMergeMaxLines;
+		$[83] = t28;
+	} else t28 = $[83];
+	let t29;
+	if ($[84] !== t27 || $[85] !== t28) {
+		t29 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "border-t border-(--dsw-alias-border-l3) px-5 py-4",
+			children: [t27, t28]
+		});
+		$[84] = t27;
+		$[85] = t28;
+		$[86] = t29;
+	} else t29 = $[86];
+	let t30;
+	if ($[87] !== t) {
+		t30 = t("settingMemoryLimitsTitle");
+		$[87] = t;
+		$[88] = t30;
+	} else t30 = $[88];
+	let t31;
+	if ($[89] !== t30) {
+		t31 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+			className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+			children: t30
+		});
+		$[89] = t30;
+		$[90] = t31;
+	} else t31 = $[90];
+	let t32;
+	if ($[91] !== t) {
+		t32 = t("settingMemoryLimitsDesc");
+		$[91] = t;
+		$[92] = t32;
+	} else t32 = $[92];
+	let t33;
+	if ($[93] !== t32) {
+		t33 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			children: t32
+		});
+		$[93] = t32;
+		$[94] = t33;
+	} else t33 = $[94];
+	let t34;
+	if ($[95] !== t31 || $[96] !== t33) {
+		t34 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "mb-3",
+			children: [t31, t33]
+		});
+		$[95] = t31;
+		$[96] = t33;
+		$[97] = t34;
+	} else t34 = $[97];
+	let t35;
+	if ($[98] !== onChange || $[99] !== pending || $[100] !== prefix || $[101] !== t || $[102] !== value) {
+		t35 = MEMORY_LIMIT_FIELDS.map((field_0) => {
+			const id_0 = `${prefix}-${field_0.key}`;
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "flex flex-wrap items-center justify-between gap-4 px-4 py-3",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "min-w-0 flex-1 basis-52",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+						htmlFor: id_0,
+						className: "text-xs leading-5 font-medium text-(--dsw-alias-label-primary)",
+						children: t(field_0.label)
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						id: `${id_0}-help`,
+						className: "m-0 mt-0.5 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+						children: t(field_0.help)
+					})]
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(NumericControl, {
+					id: id_0,
+					field: field_0,
+					value: value[field_0.key],
+					disabled: pending,
+					onChange: (next_1) => onChange({ [field_0.key]: next_1 })
+				})]
+			}, field_0.key);
+		});
+		$[98] = onChange;
+		$[99] = pending;
+		$[100] = prefix;
+		$[101] = t;
+		$[102] = value;
+		$[103] = t35;
+	} else t35 = $[103];
+	let t36;
+	if ($[104] !== t35) {
+		t36 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			className: "flex flex-col divide-y divide-(--dsw-alias-border-l3) rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill)",
+			children: t35
+		});
+		$[104] = t35;
+		$[105] = t36;
+	} else t36 = $[105];
+	let t37;
+	if ($[106] !== t34 || $[107] !== t36) {
+		t37 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "border-t border-(--dsw-alias-border-l3) px-5 py-4",
+			children: [t34, t36]
+		});
+		$[106] = t34;
+		$[107] = t36;
+		$[108] = t37;
+	} else t37 = $[108];
+	let t38;
+	if ($[109] === Symbol.for("react.memo_cache_sentinel")) {
+		t38 = () => setDeliveryOpen(_temp$18);
+		$[109] = t38;
+	} else t38 = $[109];
+	const t39 = `text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${deliveryOpen ? "" : "-rotate-90"}`;
+	let t40;
+	if ($[110] !== t39) {
+		t40 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
+			size: 14,
+			className: t39
+		});
+		$[110] = t39;
+		$[111] = t40;
+	} else t40 = $[111];
+	let t41;
+	if ($[112] !== t) {
+		t41 = t("settingRuntimeDeliveryAdvanced");
+		$[112] = t;
+		$[113] = t41;
+	} else t41 = $[113];
+	let t42;
+	if ($[114] !== t41) {
+		t42 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t41 });
+		$[114] = t41;
+		$[115] = t42;
+	} else t42 = $[115];
+	let t43;
+	if ($[116] !== t40 || $[117] !== t42) {
+		t43 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+			className: "inline-flex items-center gap-1.5",
+			children: [t40, t42]
+		});
+		$[116] = t40;
+		$[117] = t42;
+		$[118] = t43;
+	} else t43 = $[118];
+	let t44;
+	if ($[119] !== t) {
+		t44 = t("channelChatAdvancedHint");
+		$[119] = t;
+		$[120] = t44;
+	} else t44 = $[120];
+	let t45;
+	if ($[121] !== t44) {
+		t45 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "text-[11px] font-normal text-(--dsw-alias-label-tertiary)",
+			children: t44
+		});
+		$[121] = t44;
+		$[122] = t45;
+	} else t45 = $[122];
+	let t46;
+	if ($[123] !== deliveryOpen || $[124] !== t43 || $[125] !== t45) {
+		t46 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+			type: "button",
+			"aria-expanded": deliveryOpen,
+			onClick: t38,
+			className: "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border-0 bg-transparent px-1 py-1 text-left font-[inherit] text-[13px] font-medium text-(--dsw-alias-label-primary) outline-none hover:bg-(--dsw-alias-card-fill)",
+			children: [t43, t45]
+		});
+		$[123] = deliveryOpen;
+		$[124] = t43;
+		$[125] = t45;
+		$[126] = t46;
+	} else t46 = $[126];
+	let t47;
+	if ($[127] !== deliveryOpen || $[128] !== onChange || $[129] !== pending || $[130] !== prefix || $[131] !== t || $[132] !== value) {
+		t47 = deliveryOpen && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			className: "mt-3 flex flex-col divide-y divide-(--dsw-alias-border-l3) rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill)",
+			children: DELIVERY_FIELDS.map((field_1) => {
+				const id_1 = `${prefix}-${field_1.key}`;
+				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex flex-wrap items-center justify-between gap-4 px-4 py-3.5",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "min-w-0 flex-1 basis-52",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+							htmlFor: id_1,
+							className: "text-xs leading-5 font-medium text-(--dsw-alias-label-primary)",
+							children: t(field_1.label)
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							id: `${id_1}-help`,
+							className: "m-0 mt-0.5 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+							children: t(field_1.help)
+						})]
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(NumericControl, {
+						id: id_1,
+						field: field_1,
+						value: value[field_1.key],
+						disabled: pending,
+						onChange: (next_2) => onChange({ [field_1.key]: next_2 })
+					})]
+				}, field_1.key);
+			})
+		});
+		$[127] = deliveryOpen;
+		$[128] = onChange;
+		$[129] = pending;
+		$[130] = prefix;
+		$[131] = t;
+		$[132] = value;
+		$[133] = t47;
+	} else t47 = $[133];
+	let t48;
+	if ($[134] !== t46 || $[135] !== t47) {
+		t48 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "border-t border-(--dsw-alias-border-l3) px-5 py-3.5",
+			children: [t46, t47]
+		});
+		$[134] = t46;
+		$[135] = t47;
+		$[136] = t48;
+	} else t48 = $[136];
+	let t49;
+	if ($[137] !== t16 || $[138] !== t17 || $[139] !== t29 || $[140] !== t37 || $[141] !== t48) {
+		t49 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)",
 			children: [
+				t16,
 				t17,
-				t20,
-				t24
+				t29,
+				t37,
+				t48
 			]
 		});
-		$[74] = t17;
-		$[75] = t20;
-		$[76] = t24;
-		$[77] = t25;
-	} else t25 = $[77];
-	let t26;
-	if ($[78] !== t13 || $[79] !== t14 || $[80] !== t15 || $[81] !== t16 || $[82] !== t25 || $[83] !== t4 || $[84] !== t5) {
-		t26 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("form", {
-			className: "overflow-hidden rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)",
+		$[137] = t16;
+		$[138] = t17;
+		$[139] = t29;
+		$[140] = t37;
+		$[141] = t48;
+		$[142] = t49;
+	} else t49 = $[142];
+	let t50;
+	if ($[143] !== dirty || $[144] !== failed || $[145] !== t || $[146] !== valid) {
+		t50 = failed ? t("settingSaveFailed") : dirty && !valid ? t("settingInvalid") : null;
+		$[143] = dirty;
+		$[144] = failed;
+		$[145] = t;
+		$[146] = valid;
+		$[147] = t50;
+	} else t50 = $[147];
+	let t51;
+	if ($[148] !== dirty || $[149] !== onDiscard || $[150] !== pending || $[151] !== t50 || $[152] !== valid) {
+		t51 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(StickySaveBar, {
+			dirty,
+			valid,
+			pending,
+			submit: true,
+			error: t50,
+			onDiscard
+		});
+		$[148] = dirty;
+		$[149] = onDiscard;
+		$[150] = pending;
+		$[151] = t50;
+		$[152] = valid;
+		$[153] = t51;
+	} else t51 = $[153];
+	let t52;
+	if ($[154] !== t4 || $[155] !== t49 || $[156] !== t5 || $[157] !== t51) {
+		t52 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("form", {
+			className: "flex flex-col gap-4",
 			onSubmit: t4,
 			"aria-labelledby": t5,
-			children: [
-				t13,
-				t14,
-				t15,
-				t16,
-				t25
-			]
+			children: [t49, t51]
 		});
-		$[78] = t13;
-		$[79] = t14;
-		$[80] = t15;
-		$[81] = t16;
-		$[82] = t25;
-		$[83] = t4;
-		$[84] = t5;
-		$[85] = t26;
-	} else t26 = $[85];
-	return t26;
+		$[154] = t4;
+		$[155] = t49;
+		$[156] = t5;
+		$[157] = t51;
+		$[158] = t52;
+	} else t52 = $[158];
+	return t52;
+}
+function _temp$18(prev) {
+	return !prev;
 }
 // src/client/pages/setting/page.tsx
 const NUMERIC = [
@@ -75736,10 +78937,13 @@ const NUMERIC = [
 	"autoMergeMaxLines",
 	"autoArchiveWorkers",
 	"deliveryMaxAttempts",
-	"deliveryRetryCeilingSeconds"
+	"deliveryRetryCeilingSeconds",
+	"memoryMaxTotalChars",
+	"memoryMaxEntries",
+	"memoryMaxEntryChars"
 ];
 function toRuntime(value) {
-	const { administrators, inferred, maxWorkers, humanReservedSlots, backgroundLimitMinutes, autoMerge, autoMergeMaxLines, autoArchiveWorkers, deliveryMaxAttempts, deliveryRetryCeilingSeconds } = value;
+	const { administrators, inferred, maxWorkers, humanReservedSlots, backgroundLimitMinutes, autoMerge, autoMergeMaxLines, autoArchiveWorkers, deliveryMaxAttempts, deliveryRetryCeilingSeconds, memoryLimits } = value;
 	return {
 		administrators,
 		inferred,
@@ -75750,7 +78954,10 @@ function toRuntime(value) {
 		autoMergeMaxLines,
 		autoArchiveWorkers,
 		deliveryMaxAttempts,
-		deliveryRetryCeilingSeconds
+		deliveryRetryCeilingSeconds,
+		memoryMaxTotalChars: memoryLimits?.maxTotalChars ?? 8e3,
+		memoryMaxEntries: memoryLimits?.maxEntries ?? 40,
+		memoryMaxEntryChars: memoryLimits?.maxEntryChars ?? 200
 	};
 }
 function sameSettings(left, right) {
@@ -75763,7 +78970,7 @@ function numbersValid(value) {
 	});
 }
 function Setting() {
-	const $ = (0, import_dist.c)(163);
+	const $ = (0, import_dist.c)(144);
 	const { t } = useTranslation();
 	const activeSection = useStore(_temp$17);
 	const { setSettingSection } = useActions();
@@ -75861,7 +79068,7 @@ function Setting() {
 				autoArchiveWorkers: baseline.autoArchiveWorkers
 			} : {
 				...current_1,
-				...Object.fromEntries(GROUPS[section].map((key) => [key, baseline[key]]))
+				...Object.fromEntries(GROUPS.runtime.map((key) => [key, baseline[key]]))
 			}));
 			setNotice(null);
 			setFailed(null);
@@ -75888,35 +79095,23 @@ function Setting() {
 	const save = t9;
 	let t10;
 	if ($[17] !== baseline || $[18] !== draft) {
-		t10 = (scope) => draft !== null && baseline !== null && GROUPS[scope].some((key_0) => draft[key_0] !== baseline[key_0]);
+		t10 = draft !== null && baseline !== null && (administratorSignature(draft.administrators) !== administratorSignature(baseline.administrators) || draft.inferred !== baseline.inferred || draft.autoArchiveWorkers !== baseline.autoArchiveWorkers);
 		$[17] = baseline;
 		$[18] = draft;
 		$[19] = t10;
 	} else t10 = $[19];
-	const dirtyOf = t10;
+	const generalDirty = t10;
 	let t11;
 	if ($[20] !== baseline || $[21] !== draft) {
-		t11 = draft !== null && baseline !== null && (administratorSignature(draft.administrators) !== administratorSignature(baseline.administrators) || draft.inferred !== baseline.inferred || draft.autoArchiveWorkers !== baseline.autoArchiveWorkers);
+		t11 = draft !== null && baseline !== null && GROUPS.runtime.some((key_0) => draft[key_0] !== baseline[key_0]);
 		$[20] = baseline;
 		$[21] = draft;
 		$[22] = t11;
 	} else t11 = $[22];
-	const generalDirty = t11;
-	let t12;
-	if ($[23] !== dirtyOf) {
-		t12 = dirtyOf("execution");
-		$[23] = dirtyOf;
-		$[24] = t12;
-	} else t12 = $[24];
-	const executionDirty = t12;
-	let t13;
-	if ($[25] !== dirtyOf) {
-		t13 = dirtyOf("delivery");
-		$[25] = dirtyOf;
-		$[26] = t13;
-	} else t13 = $[26];
-	const deliveryDirty = t13;
+	const runtimeDirty = t11;
 	const id = (0, react.useId)();
+	let t12;
+	let t13;
 	let t14;
 	let t15;
 	let t16;
@@ -75926,20 +79121,18 @@ function Setting() {
 	let t20;
 	let t21;
 	let t22;
-	let t23;
-	let t24;
-	if ($[27] !== activeSection || $[28] !== baseline || $[29] !== change || $[30] !== deliveryDirty || $[31] !== discard || $[32] !== draft || $[33] !== executionDirty || $[34] !== failed || $[35] !== generalDirty || $[36] !== id || $[37] !== notice || $[38] !== save || $[39] !== saveSetting || $[40] !== setSettingSection || $[41] !== setting.error || $[42] !== t) {
+	if ($[23] !== activeSection || $[24] !== baseline || $[25] !== change || $[26] !== discard || $[27] !== draft || $[28] !== failed || $[29] !== generalDirty || $[30] !== id || $[31] !== notice || $[32] !== runtimeDirty || $[33] !== save || $[34] !== saveSetting || $[35] !== setSettingSection || $[36] !== setting.error || $[37] !== t) {
 		const notices = {
 			saved: "settingSaved",
 			refreshed: "settingRefreshed",
 			project: "settingProjectSaved"
 		};
 		let content;
+		let t23;
+		let t24;
 		let t25;
 		let t26;
-		let t27;
-		let t28;
-		if ($[54] !== activeSection || $[55] !== baseline || $[56] !== change || $[57] !== deliveryDirty || $[58] !== discard || $[59] !== draft || $[60] !== executionDirty || $[61] !== failed || $[62] !== generalDirty || $[63] !== id || $[64] !== save || $[65] !== saveSetting || $[66] !== setSettingSection || $[67] !== setting.error || $[68] !== t) {
+		if ($[49] !== activeSection || $[50] !== baseline || $[51] !== change || $[52] !== discard || $[53] !== draft || $[54] !== failed || $[55] !== generalDirty || $[56] !== id || $[57] !== runtimeDirty || $[58] !== save || $[59] !== saveSetting || $[60] !== setSettingSection || $[61] !== setting.error || $[62] !== t) {
 			const sections = [
 				{
 					value: "general",
@@ -75947,8 +79140,8 @@ function Setting() {
 					icon: _deepseek_ai_dsh_client_ui_primitives.IconSettingsOutlineRegular
 				},
 				{
-					value: "chat",
-					label: "settingChat",
+					value: "mainAgents",
+					label: "settingMainAgents",
 					icon: _deepseek_ai_dsh_client_ui_primitives.IconNewChatOutlineRegular
 				},
 				{
@@ -75962,252 +79155,203 @@ function Setting() {
 					icon: _deepseek_ai_dsh_client_ui_primitives.IconAgentPresetOutlineRegular
 				},
 				{
-					value: "execution",
-					label: "settingExecution",
+					value: "runtime",
+					label: "settingRuntime",
 					icon: _deepseek_ai_dsh_client_ui_primitives.IconSlidersTwoOutlineRegular
-				},
-				{
-					value: "delivery",
-					label: "settingDelivery",
-					icon: _deepseek_ai_dsh_client_ui_primitives.IconSendOutlineRegular
 				}
 			];
 			const dirty = {
 				general: generalDirty,
-				chat: false,
+				mainAgents: false,
 				projects: false,
 				agents: false,
-				execution: executionDirty,
-				delivery: deliveryDirty
+				runtime: runtimeDirty
 			};
 			if (activeSection === "projects") {
-				let t29;
-				if ($[78] === Symbol.for("react.memo_cache_sentinel")) {
-					t29 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Projects, { onNotice: setNotice });
-					$[78] = t29;
-				} else t29 = $[78];
-				content = t29;
+				let t27;
+				if ($[72] === Symbol.for("react.memo_cache_sentinel")) {
+					t27 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Projects, { onNotice: setNotice });
+					$[72] = t27;
+				} else t27 = $[72];
+				content = t27;
 			} else if (activeSection === "agents") {
-				let t29;
-				if ($[79] === Symbol.for("react.memo_cache_sentinel")) {
-					t29 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Agents, { onNotice: () => setNotice("saved") });
-					$[79] = t29;
-				} else t29 = $[79];
-				content = t29;
-			} else if (activeSection === "chat") {
-				let t29;
-				if ($[80] === Symbol.for("react.memo_cache_sentinel")) {
-					t29 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChatTriggerSettings, {});
-					$[80] = t29;
-				} else t29 = $[80];
-				content = t29;
+				let t27;
+				if ($[73] === Symbol.for("react.memo_cache_sentinel")) {
+					t27 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Agents, { onNotice: () => setNotice("saved") });
+					$[73] = t27;
+				} else t27 = $[73];
+				content = t27;
+			} else if (activeSection === "mainAgents") {
+				let t27;
+				if ($[74] === Symbol.for("react.memo_cache_sentinel")) {
+					t27 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(MainAgents, { onNotice: () => setNotice("saved") });
+					$[74] = t27;
+				} else t27 = $[74];
+				content = t27;
 			} else if (setting.error) {
-				const t29 = setting.error.message || "设置加载失败";
-				let t30;
-				if ($[81] !== t29) {
-					t30 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				const t27 = setting.error.message || "设置加载失败";
+				let t28;
+				if ($[75] !== t27) {
+					t28 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 						role: "alert",
 						className: "m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
-						children: t29
+						children: t27
 					});
-					$[81] = t29;
-					$[82] = t30;
-				} else t30 = $[82];
-				content = t30;
+					$[75] = t27;
+					$[76] = t28;
+				} else t28 = $[76];
+				content = t28;
 			} else if (!draft || !baseline) {
-				let t29;
-				if ($[83] === Symbol.for("react.memo_cache_sentinel")) {
-					t29 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				let t27;
+				if ($[77] === Symbol.for("react.memo_cache_sentinel")) {
+					t27 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 						role: "status",
 						className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 						children: "正在载入设置…"
 					});
-					$[83] = t29;
-				} else t29 = $[83];
-				content = t29;
+					$[77] = t27;
+				} else t27 = $[77];
+				content = t27;
 			} else {
-				const t29 = failed === "general";
+				const t27 = failed === "general";
+				let t28;
+				if ($[78] !== discard) {
+					t28 = () => discard("general");
+					$[78] = discard;
+					$[79] = t28;
+				} else t28 = $[79];
+				let t29;
+				if ($[80] !== save) {
+					t29 = (patch_1) => save(patch_1, "general");
+					$[80] = save;
+					$[81] = t29;
+				} else t29 = $[81];
 				let t30;
-				if ($[84] !== discard) {
-					t30 = () => discard("general");
-					$[84] = discard;
-					$[85] = t30;
-				} else t30 = $[85];
-				let t31;
-				if ($[86] !== save) {
-					t31 = (patch_1) => save(patch_1, "general");
-					$[86] = save;
-					$[87] = t31;
-				} else t31 = $[87];
-				let t32;
-				if ($[88] !== baseline || $[89] !== change || $[90] !== draft || $[91] !== saveSetting.isPending || $[92] !== t29 || $[93] !== t30 || $[94] !== t31) {
-					t32 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
+				if ($[82] !== baseline || $[83] !== change || $[84] !== draft || $[85] !== saveSetting.isPending || $[86] !== t27 || $[87] !== t28 || $[88] !== t29) {
+					t30 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
 						cond: "general",
 						children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(General, {
 							value: draft,
 							baseline,
 							pending: saveSetting.isPending,
-							failed: t29,
+							failed: t27,
 							onChange: change,
-							onDiscard: t30,
-							onSave: t31
+							onDiscard: t28,
+							onSave: t29
 						})
 					});
-					$[88] = baseline;
-					$[89] = change;
-					$[90] = draft;
-					$[91] = saveSetting.isPending;
-					$[92] = t29;
-					$[93] = t30;
-					$[94] = t31;
-					$[95] = t32;
-				} else t32 = $[95];
-				const t33 = failed === "execution";
+					$[82] = baseline;
+					$[83] = change;
+					$[84] = draft;
+					$[85] = saveSetting.isPending;
+					$[86] = t27;
+					$[87] = t28;
+					$[88] = t29;
+					$[89] = t30;
+				} else t30 = $[89];
+				const t31 = failed === "runtime";
+				let t32;
+				if ($[90] !== discard) {
+					t32 = () => discard("runtime");
+					$[90] = discard;
+					$[91] = t32;
+				} else t32 = $[91];
+				let t33;
+				if ($[92] !== save) {
+					t33 = (patch_2) => save(patch_2, "runtime");
+					$[92] = save;
+					$[93] = t33;
+				} else t33 = $[93];
 				let t34;
-				if ($[96] !== discard) {
-					t34 = () => discard("execution");
-					$[96] = discard;
-					$[97] = t34;
-				} else t34 = $[97];
+				if ($[94] !== baseline || $[95] !== change || $[96] !== draft || $[97] !== saveSetting.isPending || $[98] !== t31 || $[99] !== t32 || $[100] !== t33) {
+					t34 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
+						cond: "runtime",
+						children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Runtime, {
+							value: draft,
+							baseline,
+							pending: saveSetting.isPending,
+							failed: t31,
+							onChange: change,
+							onDiscard: t32,
+							onSave: t33
+						})
+					});
+					$[94] = baseline;
+					$[95] = change;
+					$[96] = draft;
+					$[97] = saveSetting.isPending;
+					$[98] = t31;
+					$[99] = t32;
+					$[100] = t33;
+					$[101] = t34;
+				} else t34 = $[101];
 				let t35;
-				if ($[98] !== save) {
-					t35 = (patch_2) => save(patch_2, "execution");
-					$[98] = save;
-					$[99] = t35;
-				} else t35 = $[99];
-				let t36;
-				if ($[100] !== baseline || $[101] !== change || $[102] !== draft || $[103] !== saveSetting.isPending || $[104] !== t33 || $[105] !== t34 || $[106] !== t35) {
-					t36 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
-						cond: "execution",
-						children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Runtime, {
-							section: "execution",
-							value: draft,
-							baseline,
-							pending: saveSetting.isPending,
-							failed: t33,
-							onChange: change,
-							onDiscard: t34,
-							onSave: t35
-						}, "execution")
-					});
-					$[100] = baseline;
-					$[101] = change;
-					$[102] = draft;
-					$[103] = saveSetting.isPending;
-					$[104] = t33;
-					$[105] = t34;
-					$[106] = t35;
-					$[107] = t36;
-				} else t36 = $[107];
-				const t37 = failed === "delivery";
-				let t38;
-				if ($[108] !== discard) {
-					t38 = () => discard("delivery");
-					$[108] = discard;
-					$[109] = t38;
-				} else t38 = $[109];
-				let t39;
-				if ($[110] !== save) {
-					t39 = (patch_3) => save(patch_3, "delivery");
-					$[110] = save;
-					$[111] = t39;
-				} else t39 = $[111];
-				let t40;
-				if ($[112] !== baseline || $[113] !== change || $[114] !== draft || $[115] !== saveSetting.isPending || $[116] !== t37 || $[117] !== t38 || $[118] !== t39) {
-					t40 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
-						cond: "delivery",
-						children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Runtime, {
-							section: "delivery",
-							value: draft,
-							baseline,
-							pending: saveSetting.isPending,
-							failed: t37,
-							onChange: change,
-							onDiscard: t38,
-							onSave: t39
-						}, "delivery")
-					});
-					$[112] = baseline;
-					$[113] = change;
-					$[114] = draft;
-					$[115] = saveSetting.isPending;
-					$[116] = t37;
-					$[117] = t38;
-					$[118] = t39;
-					$[119] = t40;
-				} else t40 = $[119];
-				let t41;
-				if ($[120] !== activeSection || $[121] !== t32 || $[122] !== t36 || $[123] !== t40) {
-					t41 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Switch$9, {
+				if ($[102] !== activeSection || $[103] !== t30 || $[104] !== t34) {
+					t35 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Switch$9, {
 						value: activeSection,
-						children: [
-							t32,
-							t36,
-							t40
-						]
+						children: [t30, t34]
 					});
-					$[120] = activeSection;
-					$[121] = t32;
-					$[122] = t36;
-					$[123] = t40;
-					$[124] = t41;
-				} else t41 = $[124];
-				content = t41;
+					$[102] = activeSection;
+					$[103] = t30;
+					$[104] = t34;
+					$[105] = t35;
+				} else t35 = $[105];
+				content = t35;
 			}
-			t22 = "@container flex min-w-0 flex-col gap-5 pb-10";
-			if ($[125] !== t) {
-				t23 = t("tabSettings");
-				$[125] = t;
-				$[126] = t23;
-			} else t23 = $[126];
-			let t29;
-			if ($[127] !== t) {
-				t29 = t("tabSettings");
-				$[127] = t;
-				$[128] = t29;
-			} else t29 = $[128];
-			let t30;
-			if ($[129] !== t29) {
-				t30 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
+			t20 = "@container flex min-w-0 flex-col gap-5 pb-10";
+			if ($[106] !== t) {
+				t21 = t("tabSettings");
+				$[106] = t;
+				$[107] = t21;
+			} else t21 = $[107];
+			let t27;
+			if ($[108] !== t) {
+				t27 = t("tabSettings");
+				$[108] = t;
+				$[109] = t27;
+			} else t27 = $[109];
+			let t28;
+			if ($[110] !== t27) {
+				t28 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
 					className: "m-0 text-base font-medium text-(--dsw-alias-label-primary)",
+					children: t27
+				});
+				$[110] = t27;
+				$[111] = t28;
+			} else t28 = $[111];
+			let t29;
+			if ($[112] !== t) {
+				t29 = t("settingDescription");
+				$[112] = t;
+				$[113] = t29;
+			} else t29 = $[113];
+			let t30;
+			if ($[114] !== t29) {
+				t30 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					className: "m-0 mt-1 text-[13px] leading-5 text-(--dsw-alias-label-secondary)",
 					children: t29
 				});
-				$[129] = t29;
-				$[130] = t30;
-			} else t30 = $[130];
-			let t31;
-			if ($[131] !== t) {
-				t31 = t("settingDescription");
-				$[131] = t;
-				$[132] = t31;
-			} else t31 = $[132];
-			let t32;
-			if ($[133] !== t31) {
-				t32 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-					className: "m-0 mt-1 text-[13px] leading-5 text-(--dsw-alias-label-secondary)",
-					children: t31
-				});
-				$[133] = t31;
-				$[134] = t32;
-			} else t32 = $[134];
-			if ($[135] !== t30 || $[136] !== t32) {
-				t24 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("header", {
+				$[114] = t29;
+				$[115] = t30;
+			} else t30 = $[115];
+			if ($[116] !== t28 || $[117] !== t30) {
+				t22 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("header", {
 					className: "flex flex-wrap items-start justify-between gap-3",
-					children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [t30, t32] })
+					children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [t28, t30] })
 				});
-				$[135] = t30;
-				$[136] = t32;
-				$[137] = t24;
-			} else t24 = $[137];
-			t20 = "grid min-w-0 gap-5 @min-[740px]:grid-cols-[172px_minmax(0,1fr)] @min-[940px]:gap-6";
-			t28 = "self-start @min-[740px]:sticky @min-[740px]:top-4";
-			if ($[138] !== t) {
-				t25 = t("settingNavigation");
-				$[138] = t;
-				$[139] = t25;
-			} else t25 = $[139];
-			t26 = "flex flex-wrap gap-1 rounded-xl bg-(--dsw-alias-card-fill) p-1 @min-[740px]:flex-col @min-[740px]:bg-transparent @min-[740px]:p-0";
-			t27 = sections.map((section_1) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+				$[116] = t28;
+				$[117] = t30;
+				$[118] = t22;
+			} else t22 = $[118];
+			t18 = "grid min-w-0 gap-5 @min-[740px]:grid-cols-[172px_minmax(0,1fr)] @min-[940px]:gap-6";
+			t26 = "self-start @min-[740px]:sticky @min-[740px]:top-4";
+			if ($[119] !== t) {
+				t23 = t("settingNavigation");
+				$[119] = t;
+				$[120] = t23;
+			} else t23 = $[120];
+			t24 = "flex flex-wrap gap-1 rounded-xl bg-(--dsw-alias-card-fill) p-1 @min-[740px]:flex-col @min-[740px]:bg-transparent @min-[740px]:p-0";
+			t25 = sections.map((section_1) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
 				id: `${id}-${section_1.value}`,
 				type: "button",
 				"aria-current": activeSection === section_1.value ? "page" : void 0,
@@ -76226,154 +79370,152 @@ function Setting() {
 					})
 				]
 			}, section_1.value));
-			$[54] = activeSection;
-			$[55] = baseline;
-			$[56] = change;
-			$[57] = deliveryDirty;
-			$[58] = discard;
-			$[59] = draft;
-			$[60] = executionDirty;
-			$[61] = failed;
-			$[62] = generalDirty;
-			$[63] = id;
-			$[64] = save;
-			$[65] = saveSetting;
-			$[66] = setSettingSection;
-			$[67] = setting.error;
-			$[68] = t;
-			$[69] = content;
-			$[70] = t20;
-			$[71] = t22;
-			$[72] = t23;
-			$[73] = t24;
-			$[74] = t25;
-			$[75] = t26;
-			$[76] = t27;
-			$[77] = t28;
+			$[49] = activeSection;
+			$[50] = baseline;
+			$[51] = change;
+			$[52] = discard;
+			$[53] = draft;
+			$[54] = failed;
+			$[55] = generalDirty;
+			$[56] = id;
+			$[57] = runtimeDirty;
+			$[58] = save;
+			$[59] = saveSetting;
+			$[60] = setSettingSection;
+			$[61] = setting.error;
+			$[62] = t;
+			$[63] = content;
+			$[64] = t18;
+			$[65] = t20;
+			$[66] = t21;
+			$[67] = t22;
+			$[68] = t23;
+			$[69] = t24;
+			$[70] = t25;
+			$[71] = t26;
 		} else {
-			content = $[69];
-			t20 = $[70];
-			t22 = $[71];
-			t23 = $[72];
-			t24 = $[73];
-			t25 = $[74];
-			t26 = $[75];
-			t27 = $[76];
-			t28 = $[77];
+			content = $[63];
+			t18 = $[64];
+			t20 = $[65];
+			t21 = $[66];
+			t22 = $[67];
+			t23 = $[68];
+			t24 = $[69];
+			t25 = $[70];
+			t26 = $[71];
 		}
-		let t29;
-		if ($[140] !== t25 || $[141] !== t26 || $[142] !== t27) {
-			t29 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("nav", {
-				"aria-label": t25,
+		let t27;
+		if ($[121] !== t23 || $[122] !== t24 || $[123] !== t25) {
+			t27 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("nav", {
+				"aria-label": t23,
+				className: t24,
+				children: t25
+			});
+			$[121] = t23;
+			$[122] = t24;
+			$[123] = t25;
+			$[124] = t27;
+		} else t27 = $[124];
+		if ($[125] !== t26 || $[126] !== t27) {
+			t19 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("aside", {
 				className: t26,
 				children: t27
 			});
-			$[140] = t25;
-			$[141] = t26;
-			$[142] = t27;
-			$[143] = t29;
-		} else t29 = $[143];
-		if ($[144] !== t28 || $[145] !== t29) {
-			t21 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("aside", {
-				className: t28,
-				children: t29
-			});
-			$[144] = t28;
-			$[145] = t29;
-			$[146] = t21;
-		} else t21 = $[146];
-		t14 = `${id}-content`;
-		t15 = "region";
-		t16 = `${id}-${activeSection}`;
-		t17 = "flex min-w-0 flex-col gap-3";
-		t18 = content;
-		t19 = notice && !failed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			$[125] = t26;
+			$[126] = t27;
+			$[127] = t19;
+		} else t19 = $[127];
+		t12 = `${id}-content`;
+		t13 = "region";
+		t14 = `${id}-${activeSection}`;
+		t15 = "flex min-w-0 flex-col gap-3";
+		t16 = content;
+		t17 = notice && !failed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "status",
 			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 			children: t(notices[notice])
 		});
-		$[27] = activeSection;
-		$[28] = baseline;
-		$[29] = change;
-		$[30] = deliveryDirty;
-		$[31] = discard;
-		$[32] = draft;
-		$[33] = executionDirty;
-		$[34] = failed;
-		$[35] = generalDirty;
-		$[36] = id;
-		$[37] = notice;
-		$[38] = save;
-		$[39] = saveSetting;
-		$[40] = setSettingSection;
-		$[41] = setting.error;
-		$[42] = t;
-		$[43] = t14;
-		$[44] = t15;
-		$[45] = t16;
-		$[46] = t17;
-		$[47] = t18;
-		$[48] = t19;
-		$[49] = t20;
-		$[50] = t21;
-		$[51] = t22;
-		$[52] = t23;
-		$[53] = t24;
+		$[23] = activeSection;
+		$[24] = baseline;
+		$[25] = change;
+		$[26] = discard;
+		$[27] = draft;
+		$[28] = failed;
+		$[29] = generalDirty;
+		$[30] = id;
+		$[31] = notice;
+		$[32] = runtimeDirty;
+		$[33] = save;
+		$[34] = saveSetting;
+		$[35] = setSettingSection;
+		$[36] = setting.error;
+		$[37] = t;
+		$[38] = t12;
+		$[39] = t13;
+		$[40] = t14;
+		$[41] = t15;
+		$[42] = t16;
+		$[43] = t17;
+		$[44] = t18;
+		$[45] = t19;
+		$[46] = t20;
+		$[47] = t21;
+		$[48] = t22;
 	} else {
-		t14 = $[43];
-		t15 = $[44];
-		t16 = $[45];
-		t17 = $[46];
-		t18 = $[47];
-		t19 = $[48];
-		t20 = $[49];
-		t21 = $[50];
-		t22 = $[51];
-		t23 = $[52];
-		t24 = $[53];
+		t12 = $[38];
+		t13 = $[39];
+		t14 = $[40];
+		t15 = $[41];
+		t16 = $[42];
+		t17 = $[43];
+		t18 = $[44];
+		t19 = $[45];
+		t20 = $[46];
+		t21 = $[47];
+		t22 = $[48];
 	}
+	let t23;
+	if ($[128] !== t12 || $[129] !== t13 || $[130] !== t14 || $[131] !== t15 || $[132] !== t16 || $[133] !== t17) {
+		t23 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			id: t12,
+			role: t13,
+			"aria-labelledby": t14,
+			className: t15,
+			children: [t16, t17]
+		});
+		$[128] = t12;
+		$[129] = t13;
+		$[130] = t14;
+		$[131] = t15;
+		$[132] = t16;
+		$[133] = t17;
+		$[134] = t23;
+	} else t23 = $[134];
+	let t24;
+	if ($[135] !== t18 || $[136] !== t19 || $[137] !== t23) {
+		t24 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: t18,
+			children: [t19, t23]
+		});
+		$[135] = t18;
+		$[136] = t19;
+		$[137] = t23;
+		$[138] = t24;
+	} else t24 = $[138];
 	let t25;
-	if ($[147] !== t14 || $[148] !== t15 || $[149] !== t16 || $[150] !== t17 || $[151] !== t18 || $[152] !== t19) {
-		t25 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			id: t14,
-			role: t15,
-			"aria-labelledby": t16,
-			className: t17,
-			children: [t18, t19]
-		});
-		$[147] = t14;
-		$[148] = t15;
-		$[149] = t16;
-		$[150] = t17;
-		$[151] = t18;
-		$[152] = t19;
-		$[153] = t25;
-	} else t25 = $[153];
-	let t26;
-	if ($[154] !== t20 || $[155] !== t21 || $[156] !== t25) {
-		t26 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+	if ($[139] !== t20 || $[140] !== t21 || $[141] !== t22 || $[142] !== t24) {
+		t25 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 			className: t20,
-			children: [t21, t25]
+			"aria-label": t21,
+			children: [t22, t24]
 		});
-		$[154] = t20;
-		$[155] = t21;
-		$[156] = t25;
-		$[157] = t26;
-	} else t26 = $[157];
-	let t27;
-	if ($[158] !== t22 || $[159] !== t23 || $[160] !== t24 || $[161] !== t26) {
-		t27 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-			className: t22,
-			"aria-label": t23,
-			children: [t24, t26]
-		});
-		$[158] = t22;
-		$[159] = t23;
-		$[160] = t24;
-		$[161] = t26;
-		$[162] = t27;
-	} else t27 = $[162];
-	return t27;
+		$[139] = t20;
+		$[140] = t21;
+		$[141] = t22;
+		$[142] = t24;
+		$[143] = t25;
+	} else t25 = $[143];
+	return t25;
 }
 function _temp3$6(input) {
 	return patchApiSupermeshSetting(input);
@@ -77175,30 +80317,79 @@ const RELATION_KEYS = {
 	followed: "mailboxFollowupRelationFollowed",
 	context: "mailboxFollowupRelationContext"
 };
+function stateColor(followup) {
+	return followup.needsAction ? "text-(--dsw-alias-state-warn-primary)" : followup.state === "claimed" || followup.state === "read" ? "text-(--dsw-alias-state-business-primary)" : "text-(--dsw-alias-label-tertiary)";
+}
+function stateBorder(followup) {
+	return followup.needsAction ? "border-(--dsw-alias-state-warn-primary)" : followup.state === "claimed" || followup.state === "read" ? "border-(--dsw-alias-state-business-primary)" : "border-(--dsw-alias-border-l2)";
+}
 function FollowupStateBadge(t0) {
-	const $ = (0, import_dist.c)(6);
+	const $ = (0, import_dist.c)(10);
 	const { followup } = t0;
 	const { t } = useTranslation();
-	const t1 = `inline-flex shrink-0 items-center rounded-md border px-1.5 py-px text-[11px] leading-4 font-medium ${followup.needsAction ? "border-(--dsw-alias-state-warn-primary) text-(--dsw-alias-state-warn-primary)" : followup.state === "claimed" || followup.state === "read" ? "border-(--dsw-alias-state-business-primary) text-(--dsw-alias-state-business-primary)" : "border-(--dsw-alias-border-l2) text-(--dsw-alias-label-tertiary)"}`;
-	const t2 = STATE_KEYS[followup.state];
-	let t3;
-	if ($[0] !== t || $[1] !== t2) {
-		t3 = t(t2);
-		$[0] = t;
-		$[1] = t2;
-		$[2] = t3;
-	} else t3 = $[2];
-	let t4;
-	if ($[3] !== t1 || $[4] !== t3) {
-		t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: t1,
-			children: t3
-		});
-		$[3] = t1;
-		$[4] = t3;
+	let t1;
+	if ($[0] !== followup) {
+		t1 = stateBorder(followup);
+		$[0] = followup;
+		$[1] = t1;
+	} else t1 = $[1];
+	let t2;
+	if ($[2] !== followup) {
+		t2 = stateColor(followup);
+		$[2] = followup;
+		$[3] = t2;
+	} else t2 = $[3];
+	const t3 = `inline-flex shrink-0 items-center rounded-md border px-1.5 py-px text-[11px] leading-4 font-medium ${t1} ${t2}`;
+	const t4 = STATE_KEYS[followup.state];
+	let t5;
+	if ($[4] !== t || $[5] !== t4) {
+		t5 = t(t4);
+		$[4] = t;
 		$[5] = t4;
-	} else t4 = $[5];
-	return t4;
+		$[6] = t5;
+	} else t5 = $[6];
+	let t6;
+	if ($[7] !== t3 || $[8] !== t5) {
+		t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: t3,
+			children: t5
+		});
+		$[7] = t3;
+		$[8] = t5;
+		$[9] = t6;
+	} else t6 = $[9];
+	return t6;
+}
+function FollowupStateText(t0) {
+	const $ = (0, import_dist.c)(8);
+	const { followup } = t0;
+	const { t } = useTranslation();
+	let t1;
+	if ($[0] !== followup) {
+		t1 = stateColor(followup);
+		$[0] = followup;
+		$[1] = t1;
+	} else t1 = $[1];
+	const t2 = `shrink-0 text-[11px] leading-4 ${t1}`;
+	const t3 = STATE_KEYS[followup.state];
+	let t4;
+	if ($[2] !== t || $[3] !== t3) {
+		t4 = t(t3);
+		$[2] = t;
+		$[3] = t3;
+		$[4] = t4;
+	} else t4 = $[4];
+	let t5;
+	if ($[5] !== t2 || $[6] !== t4) {
+		t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: t2,
+			children: t4
+		});
+		$[5] = t2;
+		$[6] = t4;
+		$[7] = t5;
+	} else t5 = $[7];
+	return t5;
 }
 function FollowupSummary(t0) {
 	const $ = (0, import_dist.c)(42);
@@ -79668,6 +82859,7 @@ function Event$1({ event, focused = false }) {
 	const bodyText = event.text ? sanitizeChatText(event.text) : "";
 	const refDisplay = event.ref ? formatTriggerEventRef(event.ref, t) : null;
 	const targets = {
+		reception: "graphReception",
 		orchestrator: "graphOrchestrator",
 		manager: "triggerManagerAgent",
 		supervisor: "graphSupervisor",
@@ -81776,15 +84968,15 @@ function tabOf(page) {
 	return page.split("/")[0];
 }
 function Panel$1() {
-	const $ = (0, import_dist.c)(135);
+	const $ = (0, import_dist.c)(151);
 	const { t } = useTranslation();
 	const ctx = useDshContext();
 	const client = useQueryClient();
 	let t0;
 	if ($[0] !== client || $[1] !== ctx.layout || $[2] !== ctx.uiWorkspace || $[3] !== t) {
-		t0 = async () => {
+		t0 = async (input) => {
 			const navigation = ctx.layout.beginNavigation();
-			const result = await putApiSupermeshSessionOrchestrator();
+			const result = await putApiSupermeshSessionOrchestrator(input ?? {});
 			if (!result || typeof result.sessionId !== "string" || !result.sessionId.trim()) throw new Error(result && "message" in result && typeof result.message === "string" ? result.message : t("openOrchestratorSessionFailed"));
 			client.invalidateQueries({ queryKey: keys.sessionRole });
 			if (!navigation.aborted) ctx.uiWorkspace.openSession(result.sessionId);
@@ -81796,19 +84988,50 @@ function Panel$1() {
 		$[4] = t0;
 	} else t0 = $[4];
 	const [opening, openOrchestrator] = useAsyncFn(t0);
+	const [mainMenuOpen, setMainMenuOpen] = (0, react.useState)(false);
 	const [projectMenuOpen, setProjectMenuOpen] = (0, react.useState)(false);
 	let t1;
 	if ($[5] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
-			queryKey: keys.project,
+			queryKey: keys.mainAgent,
 			queryFn: _temp$2
 		};
 		$[5] = t1;
 	} else t1 = $[5];
-	const projects = useQuery(t1);
+	const mainAgents = useQuery(t1);
 	let t2;
-	if ($[6] !== client || $[7] !== ctx.layout || $[8] !== ctx.uiWorkspace || $[9] !== t) {
-		t2 = async (projectId) => {
+	if ($[6] === Symbol.for("react.memo_cache_sentinel")) {
+		t2 = {
+			queryKey: keys.project,
+			queryFn: _temp2$1
+		};
+		$[6] = t2;
+	} else t2 = $[6];
+	const projects = useQuery(t2);
+	let t3;
+	if ($[7] !== mainAgents.data || $[8] !== t) {
+		const activeMainAgents = (mainAgents.data ?? []).filter(_temp3);
+		t3 = activeMainAgents.length > 1 ? activeMainAgents.flatMap((agent_0) => [{
+			id: `${agent_0.id}:reception`,
+			label: `${agent_0.name} · ${t("sessionRoleReception")}`
+		}, {
+			id: `${agent_0.id}:orchestrator`,
+			label: `${agent_0.name} · ${t("sessionRoleOrchestrator")}`
+		}]) : [{
+			id: "default:reception",
+			label: t("openReceptionSession")
+		}, {
+			id: "default:orchestrator",
+			label: t("openOrchestratorSession")
+		}];
+		$[7] = mainAgents.data;
+		$[8] = t;
+		$[9] = t3;
+	} else t3 = $[9];
+	const mainSessionItems = t3;
+	let t4;
+	if ($[10] !== client || $[11] !== ctx.layout || $[12] !== ctx.uiWorkspace || $[13] !== t) {
+		t4 = async (projectId) => {
 			const navigation_0 = ctx.layout.beginNavigation();
 			const result_0 = await putApiSupermeshProjectIdSession({ id: encodeURIComponent(projectId) });
 			if (!result_0 || typeof result_0.sessionId !== "string" || !result_0.sessionId.trim()) throw new Error(result_0 && "message" in result_0 && typeof result_0.message === "string" ? result_0.message : t("openManagerSessionFailed"));
@@ -81816,256 +85039,311 @@ function Panel$1() {
 			client.invalidateQueries({ queryKey: keys.sessionRole });
 			if (!navigation_0.aborted) ctx.uiWorkspace.openSession(result_0.sessionId);
 		};
-		$[6] = client;
-		$[7] = ctx.layout;
-		$[8] = ctx.uiWorkspace;
-		$[9] = t;
-		$[10] = t2;
-	} else t2 = $[10];
-	const [openingManager, openManager] = useAsyncFn(t2);
-	let availableProjects;
-	let t3;
-	if ($[11] !== projects.data) {
-		availableProjects = [...projects.data ?? []].filter(_temp2$1).sort(_temp3);
-		t3 = availableProjects.map(_temp4);
-		$[11] = projects.data;
-		$[12] = availableProjects;
-		$[13] = t3;
-	} else {
-		availableProjects = $[12];
-		t3 = $[13];
-	}
-	const projectItems = t3;
-	let t4;
-	if ($[14] === Symbol.for("react.memo_cache_sentinel")) {
-		t4 = {
-			queryKey: keys.setting,
-			queryFn: _temp5
-		};
+		$[10] = client;
+		$[11] = ctx.layout;
+		$[12] = ctx.uiWorkspace;
+		$[13] = t;
 		$[14] = t4;
 	} else t4 = $[14];
-	const settings = useQuery(t4);
+	const [openingManager, openManager] = useAsyncFn(t4);
+	let availableProjects;
 	let t5;
-	if ($[15] !== client) {
-		t5 = {
-			mutationFn: _temp6,
+	if ($[15] !== projects.data) {
+		availableProjects = [...projects.data ?? []].filter(_temp4).sort(_temp5);
+		t5 = availableProjects.map(_temp6);
+		$[15] = projects.data;
+		$[16] = availableProjects;
+		$[17] = t5;
+	} else {
+		availableProjects = $[16];
+		t5 = $[17];
+	}
+	const projectItems = t5;
+	let t6;
+	if ($[18] === Symbol.for("react.memo_cache_sentinel")) {
+		t6 = {
+			queryKey: keys.setting,
+			queryFn: _temp7
+		};
+		$[18] = t6;
+	} else t6 = $[18];
+	const settings = useQuery(t6);
+	let t7;
+	if ($[19] !== client) {
+		t7 = {
+			mutationFn: _temp8,
 			onSettled: () => client.invalidateQueries({ queryKey: keys.setting })
 		};
-		$[15] = client;
-		$[16] = t5;
-	} else t5 = $[16];
-	const togglePush = useMutation(t5);
-	const selectedTicketId = useStore(_temp7);
-	const page = useStore(_temp8);
-	const overviewView = useStore(_temp9);
-	const graphFullscreen = useStore(_temp0) && page === "overview" && overviewView === "hierarchy";
+		$[19] = client;
+		$[20] = t7;
+	} else t7 = $[20];
+	const togglePush = useMutation(t7);
+	const selectedTicketId = useStore(_temp9);
+	const page = useStore(_temp0);
+	const overviewView = useStore(_temp1);
+	const graphFullscreen = useStore(_temp10) && page === "overview" && overviewView === "hierarchy";
 	const { go: navigate } = useActions();
-	const t6 = (0, react.useId)();
-	let t7;
-	if ($[17] !== t6) {
-		t7 = t6.replaceAll(":", "");
-		$[17] = t6;
-		$[18] = t7;
-	} else t7 = $[18];
-	const tabsId = t7;
-	let t8;
-	if ($[19] !== t || $[20] !== tabsId) {
-		t8 = TABS.map((tab) => ({
+	const t8 = (0, react.useId)();
+	let t9;
+	if ($[21] !== t8) {
+		t9 = t8.replaceAll(":", "");
+		$[21] = t8;
+		$[22] = t9;
+	} else t9 = $[22];
+	const tabsId = t9;
+	let t10;
+	if ($[23] !== t || $[24] !== tabsId) {
+		t10 = TABS.map((tab) => ({
 			value: tab.kind,
 			label: t(tab.label),
 			id: `${tabsId}-${tab.kind}`,
 			panelId: `${tabsId}-${tab.kind}-panel`
 		}));
-		$[19] = t;
-		$[20] = tabsId;
-		$[21] = t8;
-	} else t8 = $[21];
-	const items = t8;
-	let t9;
-	if ($[22] !== page) {
-		t9 = tabOf(page);
-		$[22] = page;
-		$[23] = t9;
-	} else t9 = $[23];
-	const tab_0 = t9;
-	const t10 = `box-border flex h-full min-h-0 w-full min-w-0 max-w-full flex-col items-center px-[clamp(20px,4vw,48px)] text-[13px] leading-5 text-(--dsw-alias-label-primary) [&_*]:box-border ${graphFullscreen ? "overflow-hidden" : "overflow-y-auto"}`;
+		$[23] = t;
+		$[24] = tabsId;
+		$[25] = t10;
+	} else t10 = $[25];
+	const items = t10;
 	let t11;
-	if ($[24] === Symbol.for("react.memo_cache_sentinel")) {
-		t11 = { fontFamily: "var(--dsw-font-family, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Microsoft YaHei\", sans-serif)" };
-		$[24] = t11;
-	} else t11 = $[24];
-	let t12;
-	if ($[25] !== t) {
-		t12 = t("title");
-		$[25] = t;
-		$[26] = t12;
-	} else t12 = $[26];
+	if ($[26] !== page) {
+		t11 = tabOf(page);
+		$[26] = page;
+		$[27] = t11;
+	} else t11 = $[27];
+	const tab_0 = t11;
+	const t12 = `box-border flex h-full min-h-0 w-full min-w-0 max-w-full flex-col items-center px-[clamp(20px,4vw,48px)] text-[13px] leading-5 text-(--dsw-alias-label-primary) [&_*]:box-border ${graphFullscreen ? "overflow-hidden" : "overflow-y-auto"}`;
 	let t13;
-	if ($[27] !== t12) {
-		t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h1", {
-			className: "text-xl leading-7 font-semibold",
-			children: t12
-		});
-		$[27] = t12;
+	if ($[28] === Symbol.for("react.memo_cache_sentinel")) {
+		t13 = { fontFamily: "var(--dsw-font-family, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Microsoft YaHei\", sans-serif)" };
 		$[28] = t13;
 	} else t13 = $[28];
 	let t14;
 	if ($[29] !== t) {
-		t14 = t("desc");
+		t14 = t("title");
 		$[29] = t;
 		$[30] = t14;
 	} else t14 = $[30];
 	let t15;
 	if ($[31] !== t14) {
-		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "mt-1 text-[13px] leading-5 text-(--dsw-alias-label-secondary)",
+		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h1", {
+			className: "text-xl leading-7 font-semibold",
 			children: t14
 		});
 		$[31] = t14;
 		$[32] = t15;
 	} else t15 = $[32];
 	let t16;
-	if ($[33] !== t13 || $[34] !== t15) {
-		t16 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "min-w-0",
-			children: [t13, t15]
-		});
-		$[33] = t13;
-		$[34] = t15;
-		$[35] = t16;
-	} else t16 = $[35];
+	if ($[33] !== t) {
+		t16 = t("desc");
+		$[33] = t;
+		$[34] = t16;
+	} else t16 = $[34];
 	let t17;
-	if ($[36] !== t) {
-		t17 = t("inboxPush");
-		$[36] = t;
-		$[37] = t17;
-	} else t17 = $[37];
-	let t18;
-	if ($[38] !== t17) {
-		t18 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: "text-[13px] leading-5 text-(--dsw-alias-label-secondary)",
-			children: t17
+	if ($[35] !== t16) {
+		t17 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: "mt-1 text-[13px] leading-5 text-(--dsw-alias-label-secondary)",
+			children: t16
 		});
+		$[35] = t16;
+		$[36] = t17;
+	} else t17 = $[36];
+	let t18;
+	if ($[37] !== t15 || $[38] !== t17) {
+		t18 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "min-w-0",
+			children: [t15, t17]
+		});
+		$[37] = t15;
 		$[38] = t17;
 		$[39] = t18;
 	} else t18 = $[39];
-	const t19 = settings.data?.inboxPush ?? true;
-	const t20 = !settings.data || togglePush.isPending;
-	let t21;
+	let t19;
 	if ($[40] !== t) {
-		t21 = t("inboxPush");
+		t19 = t("inboxPush");
 		$[40] = t;
-		$[41] = t21;
-	} else t21 = $[41];
-	let t22;
-	if ($[42] !== togglePush) {
-		t22 = (inboxPush_0) => togglePush.mutate(inboxPush_0);
-		$[42] = togglePush;
-		$[43] = t22;
-	} else t22 = $[43];
-	let t23;
-	if ($[44] !== t19 || $[45] !== t20 || $[46] !== t21 || $[47] !== t22) {
-		t23 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
-			checked: t19,
-			disabled: t20,
-			label: t21,
-			onChange: t22
+		$[41] = t19;
+	} else t19 = $[41];
+	let t20;
+	if ($[42] !== t19) {
+		t20 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "text-[13px] leading-5 text-(--dsw-alias-label-secondary)",
+			children: t19
 		});
-		$[44] = t19;
-		$[45] = t20;
-		$[46] = t21;
-		$[47] = t22;
-		$[48] = t23;
-	} else t23 = $[48];
-	const t24 = opening.loading;
+		$[42] = t19;
+		$[43] = t20;
+	} else t20 = $[43];
+	const t21 = settings.data?.inboxPush ?? true;
+	const t22 = !settings.data || togglePush.isPending;
+	let t23;
+	if ($[44] !== t) {
+		t23 = t("inboxPush");
+		$[44] = t;
+		$[45] = t23;
+	} else t23 = $[45];
+	let t24;
+	if ($[46] !== togglePush) {
+		t24 = (inboxPush_0) => togglePush.mutate(inboxPush_0);
+		$[46] = togglePush;
+		$[47] = t24;
+	} else t24 = $[47];
 	let t25;
-	if ($[49] !== openOrchestrator) {
-		t25 = () => void openOrchestrator();
-		$[49] = openOrchestrator;
-		$[50] = t25;
-	} else t25 = $[50];
+	if ($[48] !== t21 || $[49] !== t22 || $[50] !== t23 || $[51] !== t24) {
+		t25 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
+			checked: t21,
+			disabled: t22,
+			label: t23,
+			onChange: t24
+		});
+		$[48] = t21;
+		$[49] = t22;
+		$[50] = t23;
+		$[51] = t24;
+		$[52] = t25;
+	} else t25 = $[52];
 	let t26;
-	if ($[51] !== t) {
-		t26 = t("openOrchestratorSession");
-		$[51] = t;
-		$[52] = t26;
-	} else t26 = $[52];
+	if ($[53] === Symbol.for("react.memo_cache_sentinel")) {
+		t26 = () => setMainMenuOpen(false);
+		$[53] = t26;
+	} else t26 = $[53];
 	let t27;
-	if ($[53] !== opening.loading || $[54] !== t25 || $[55] !== t26) {
-		t27 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+	if ($[54] !== openOrchestrator) {
+		t27 = (selected) => {
+			setMainMenuOpen(false);
+			const idx = selected.lastIndexOf(":");
+			const agentId = idx > 0 ? selected.slice(0, idx) : void 0;
+			const role = idx > 0 ? selected.slice(idx + 1) : "orchestrator";
+			openOrchestrator({
+				...agentId && agentId !== "default" ? { mainAgentId: agentId } : {},
+				role
+			});
+		};
+		$[54] = openOrchestrator;
+		$[55] = t27;
+	} else t27 = $[55];
+	const t28 = opening.loading;
+	let t29;
+	if ($[56] === Symbol.for("react.memo_cache_sentinel")) {
+		t29 = () => setMainMenuOpen(_temp11);
+		$[56] = t29;
+	} else t29 = $[56];
+	let t30;
+	if ($[57] !== t) {
+		t30 = t("openOrchestratorSession");
+		$[57] = t;
+		$[58] = t30;
+	} else t30 = $[58];
+	let t31;
+	if ($[59] !== t30) {
+		t31 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t30 });
+		$[59] = t30;
+		$[60] = t31;
+	} else t31 = $[60];
+	const t32 = `flex-none text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${mainMenuOpen ? "rotate-180" : ""}`;
+	let t33;
+	if ($[61] !== t32) {
+		t33 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
+			size: 14,
+			className: t32
+		});
+		$[61] = t32;
+		$[62] = t33;
+	} else t33 = $[62];
+	let t34;
+	if ($[63] !== mainMenuOpen || $[64] !== opening.loading || $[65] !== t31 || $[66] !== t33) {
+		t34 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 			variant: "outline",
 			size: "sm",
-			disabled: t24,
-			onClick: t25,
-			children: t26
+			disabled: t28,
+			"aria-haspopup": "menu",
+			"aria-expanded": mainMenuOpen,
+			onClick: t29,
+			children: [t31, t33]
 		});
-		$[53] = opening.loading;
-		$[54] = t25;
-		$[55] = t26;
-		$[56] = t27;
-	} else t27 = $[56];
-	let t28;
-	if ($[57] === Symbol.for("react.memo_cache_sentinel")) {
-		t28 = () => setProjectMenuOpen(false);
-		$[57] = t28;
-	} else t28 = $[57];
-	let t29;
-	if ($[58] !== openManager) {
-		t29 = (projectId_0) => {
+		$[63] = mainMenuOpen;
+		$[64] = opening.loading;
+		$[65] = t31;
+		$[66] = t33;
+		$[67] = t34;
+	} else t34 = $[67];
+	let t35;
+	if ($[68] !== mainMenuOpen || $[69] !== mainSessionItems || $[70] !== t27 || $[71] !== t34) {
+		t35 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
+			open: mainMenuOpen,
+			align: "end",
+			portal: true,
+			items: mainSessionItems,
+			onClose: t26,
+			onSelect: t27,
+			anchor: t34
+		});
+		$[68] = mainMenuOpen;
+		$[69] = mainSessionItems;
+		$[70] = t27;
+		$[71] = t34;
+		$[72] = t35;
+	} else t35 = $[72];
+	let t36;
+	if ($[73] === Symbol.for("react.memo_cache_sentinel")) {
+		t36 = () => setProjectMenuOpen(false);
+		$[73] = t36;
+	} else t36 = $[73];
+	let t37;
+	if ($[74] !== openManager) {
+		t37 = (projectId_0) => {
 			setProjectMenuOpen(false);
 			openManager(projectId_0);
 		};
-		$[58] = openManager;
-		$[59] = t29;
-	} else t29 = $[59];
-	const t30 = openingManager.loading;
-	let t31;
-	if ($[60] === Symbol.for("react.memo_cache_sentinel")) {
-		t31 = () => setProjectMenuOpen(_temp1);
-		$[60] = t31;
-	} else t31 = $[60];
-	let t32;
-	if ($[61] !== t) {
-		t32 = t("openManagerSession");
-		$[61] = t;
-		$[62] = t32;
-	} else t32 = $[62];
-	let t33;
-	if ($[63] !== t32) {
-		t33 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t32 });
-		$[63] = t32;
-		$[64] = t33;
-	} else t33 = $[64];
-	const t34 = `flex-none text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${projectMenuOpen ? "rotate-180" : ""}`;
-	let t35;
-	if ($[65] !== t34) {
-		t35 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
+		$[74] = openManager;
+		$[75] = t37;
+	} else t37 = $[75];
+	const t38 = openingManager.loading;
+	let t39;
+	if ($[76] === Symbol.for("react.memo_cache_sentinel")) {
+		t39 = () => setProjectMenuOpen(_temp12);
+		$[76] = t39;
+	} else t39 = $[76];
+	let t40;
+	if ($[77] !== t) {
+		t40 = t("openManagerSession");
+		$[77] = t;
+		$[78] = t40;
+	} else t40 = $[78];
+	let t41;
+	if ($[79] !== t40) {
+		t41 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t40 });
+		$[79] = t40;
+		$[80] = t41;
+	} else t41 = $[80];
+	const t42 = `flex-none text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${projectMenuOpen ? "rotate-180" : ""}`;
+	let t43;
+	if ($[81] !== t42) {
+		t43 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
 			size: 14,
-			className: t34
+			className: t42
 		});
-		$[65] = t34;
-		$[66] = t35;
-	} else t35 = $[66];
-	let t36;
-	if ($[67] !== openingManager.loading || $[68] !== projectMenuOpen || $[69] !== t33 || $[70] !== t35) {
-		t36 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+		$[81] = t42;
+		$[82] = t43;
+	} else t43 = $[82];
+	let t44;
+	if ($[83] !== openingManager.loading || $[84] !== projectMenuOpen || $[85] !== t41 || $[86] !== t43) {
+		t44 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 			variant: "outline",
 			size: "sm",
-			disabled: t30,
+			disabled: t38,
 			"aria-haspopup": "menu",
 			"aria-expanded": projectMenuOpen,
-			onClick: t31,
-			children: [t33, t35]
+			onClick: t39,
+			children: [t41, t43]
 		});
-		$[67] = openingManager.loading;
-		$[68] = projectMenuOpen;
-		$[69] = t33;
-		$[70] = t35;
-		$[71] = t36;
-	} else t36 = $[71];
-	let t37;
-	if ($[72] !== availableProjects || $[73] !== projects.error || $[74] !== projects.isLoading || $[75] !== t) {
-		t37 = projects.isLoading ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		$[83] = openingManager.loading;
+		$[84] = projectMenuOpen;
+		$[85] = t41;
+		$[86] = t43;
+		$[87] = t44;
+	} else t44 = $[87];
+	let t45;
+	if ($[88] !== availableProjects || $[89] !== projects.error || $[90] !== projects.isLoading || $[91] !== t) {
+		t45 = projects.isLoading ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "status",
 			className: "m-0 px-3 py-2 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 			children: t("openManagerSessionLoading")
@@ -82077,302 +85355,311 @@ function Panel$1() {
 			className: "m-0 px-3 py-2 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 			children: t("openManagerSessionEmpty")
 		}) : null;
-		$[72] = availableProjects;
-		$[73] = projects.error;
-		$[74] = projects.isLoading;
-		$[75] = t;
-		$[76] = t37;
-	} else t37 = $[76];
-	let t38;
-	if ($[77] !== projectItems || $[78] !== projectMenuOpen || $[79] !== t29 || $[80] !== t36 || $[81] !== t37) {
-		t38 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
+		$[88] = availableProjects;
+		$[89] = projects.error;
+		$[90] = projects.isLoading;
+		$[91] = t;
+		$[92] = t45;
+	} else t45 = $[92];
+	let t46;
+	if ($[93] !== projectItems || $[94] !== projectMenuOpen || $[95] !== t37 || $[96] !== t44 || $[97] !== t45) {
+		t46 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
 			open: projectMenuOpen,
 			align: "end",
 			portal: true,
 			items: projectItems,
-			onClose: t28,
-			onSelect: t29,
-			anchor: t36,
-			children: t37
+			onClose: t36,
+			onSelect: t37,
+			anchor: t44,
+			children: t45
 		});
-		$[77] = projectItems;
-		$[78] = projectMenuOpen;
-		$[79] = t29;
-		$[80] = t36;
-		$[81] = t37;
-		$[82] = t38;
-	} else t38 = $[82];
-	let t39;
-	if ($[83] !== t18 || $[84] !== t23 || $[85] !== t27 || $[86] !== t38) {
-		t39 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		$[93] = projectItems;
+		$[94] = projectMenuOpen;
+		$[95] = t37;
+		$[96] = t44;
+		$[97] = t45;
+		$[98] = t46;
+	} else t46 = $[98];
+	let t47;
+	if ($[99] !== t20 || $[100] !== t25 || $[101] !== t35 || $[102] !== t46) {
+		t47 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex items-center gap-2",
 			children: [
-				t18,
-				t23,
-				t27,
-				t38
+				t20,
+				t25,
+				t35,
+				t46
 			]
 		});
-		$[83] = t18;
-		$[84] = t23;
-		$[85] = t27;
-		$[86] = t38;
-		$[87] = t39;
-	} else t39 = $[87];
-	let t40;
-	if ($[88] !== t16 || $[89] !== t39) {
-		t40 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		$[99] = t20;
+		$[100] = t25;
+		$[101] = t35;
+		$[102] = t46;
+		$[103] = t47;
+	} else t47 = $[103];
+	let t48;
+	if ($[104] !== t18 || $[105] !== t47) {
+		t48 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex flex-wrap items-start justify-between gap-4",
-			children: [t16, t39]
+			children: [t18, t47]
 		});
-		$[88] = t16;
-		$[89] = t39;
-		$[90] = t40;
-	} else t40 = $[90];
-	let t41;
-	if ($[91] !== t) {
-		t41 = t("tabsLabel");
-		$[91] = t;
-		$[92] = t41;
-	} else t41 = $[92];
-	let t42;
-	if ($[93] !== items || $[94] !== navigate || $[95] !== t41 || $[96] !== tab_0) {
-		t42 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+		$[104] = t18;
+		$[105] = t47;
+		$[106] = t48;
+	} else t48 = $[106];
+	let t49;
+	if ($[107] !== t) {
+		t49 = t("tabsLabel");
+		$[107] = t;
+		$[108] = t49;
+	} else t49 = $[108];
+	let t50;
+	if ($[109] !== items || $[110] !== navigate || $[111] !== t49 || $[112] !== tab_0) {
+		t50 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "w-full min-w-0 overflow-x-auto",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.SegmentedTabs, {
 				size: "sm",
 				items,
 				value: tab_0,
 				onChange: navigate,
-				label: t41,
+				label: t49,
 				className: "w-fit"
 			})
 		});
-		$[93] = items;
-		$[94] = navigate;
-		$[95] = t41;
-		$[96] = tab_0;
-		$[97] = t42;
-	} else t42 = $[97];
-	let t43;
-	if ($[98] !== t40 || $[99] !== t42) {
-		t43 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
+		$[109] = items;
+		$[110] = navigate;
+		$[111] = t49;
+		$[112] = tab_0;
+		$[113] = t50;
+	} else t50 = $[113];
+	let t51;
+	if ($[114] !== t48 || $[115] !== t50) {
+		t51 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
 			className: "flex w-full min-w-0 max-w-270 flex-none flex-col gap-5 pt-7",
-			children: [t40, t42]
+			children: [t48, t50]
 		});
-		$[98] = t40;
-		$[99] = t42;
-		$[100] = t43;
-	} else t43 = $[100];
-	const t44 = `${tabsId}-${tab_0}-panel`;
-	const t45 = `${tabsId}-${tab_0}`;
-	let t46;
-	if ($[101] !== opening.error) {
-		t46 = opening.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		$[114] = t48;
+		$[115] = t50;
+		$[116] = t51;
+	} else t51 = $[116];
+	const t52 = `${tabsId}-${tab_0}-panel`;
+	const t53 = `${tabsId}-${tab_0}`;
+	let t54;
+	if ($[117] !== opening.error) {
+		t54 = opening.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
 			children: opening.error.message
 		});
-		$[101] = opening.error;
-		$[102] = t46;
-	} else t46 = $[102];
-	let t47;
-	if ($[103] !== openingManager.error) {
-		t47 = openingManager.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		$[117] = opening.error;
+		$[118] = t54;
+	} else t54 = $[118];
+	let t55;
+	if ($[119] !== openingManager.error) {
+		t55 = openingManager.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
 			children: openingManager.error.message
 		});
-		$[103] = openingManager.error;
-		$[104] = t47;
-	} else t47 = $[104];
-	let t48;
-	if ($[105] !== settings.error) {
-		t48 = settings.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		$[119] = openingManager.error;
+		$[120] = t55;
+	} else t55 = $[120];
+	let t56;
+	if ($[121] !== settings.error) {
+		t56 = settings.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
 			children: settings.error.message
 		});
-		$[105] = settings.error;
-		$[106] = t48;
-	} else t48 = $[106];
-	let t49;
-	if ($[107] !== t || $[108] !== togglePush.error) {
-		t49 = togglePush.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		$[121] = settings.error;
+		$[122] = t56;
+	} else t56 = $[122];
+	let t57;
+	if ($[123] !== t || $[124] !== togglePush.error) {
+		t57 = togglePush.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
 			children: t("inboxPushFailed")
 		});
-		$[107] = t;
-		$[108] = togglePush.error;
-		$[109] = t49;
-	} else t49 = $[109];
-	let t50;
-	if ($[110] === Symbol.for("react.memo_cache_sentinel")) {
-		t50 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
+		$[123] = t;
+		$[124] = togglePush.error;
+		$[125] = t57;
+	} else t57 = $[125];
+	let t58;
+	if ($[126] === Symbol.for("react.memo_cache_sentinel")) {
+		t58 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
 			cond: "overview",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Overview, {})
 		});
-		$[110] = t50;
-	} else t50 = $[110];
-	let t51;
-	if ($[111] === Symbol.for("react.memo_cache_sentinel")) {
-		t51 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
+		$[126] = t58;
+	} else t58 = $[126];
+	let t59;
+	if ($[127] === Symbol.for("react.memo_cache_sentinel")) {
+		t59 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
 			cond: "ticket",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Ticket, {})
 		});
-		$[111] = t51;
-	} else t51 = $[111];
-	const t52 = selectedTicketId ?? "none";
-	let t53;
-	if ($[112] !== t52) {
-		t53 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
+		$[127] = t59;
+	} else t59 = $[127];
+	const t60 = selectedTicketId ?? "none";
+	let t61;
+	if ($[128] !== t60) {
+		t61 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
 			cond: "ticket/detail",
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TicketDetail, {}, t52)
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TicketDetail, {}, t60)
 		});
-		$[112] = t52;
-		$[113] = t53;
-	} else t53 = $[113];
-	let t54;
-	if ($[114] === Symbol.for("react.memo_cache_sentinel")) {
-		t54 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
+		$[128] = t60;
+		$[129] = t61;
+	} else t61 = $[129];
+	let t62;
+	if ($[130] === Symbol.for("react.memo_cache_sentinel")) {
+		t62 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
 			cond: "trigger",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Trigger, {})
 		});
-		$[114] = t54;
-	} else t54 = $[114];
-	let t55;
-	if ($[115] === Symbol.for("react.memo_cache_sentinel")) {
-		t55 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
+		$[130] = t62;
+	} else t62 = $[130];
+	let t63;
+	if ($[131] === Symbol.for("react.memo_cache_sentinel")) {
+		t63 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
 			cond: "trigger/detail",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TriggerDetail, {})
 		});
-		$[115] = t55;
-	} else t55 = $[115];
-	let t56;
-	if ($[116] === Symbol.for("react.memo_cache_sentinel")) {
-		t56 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
+		$[131] = t63;
+	} else t63 = $[131];
+	let t64;
+	if ($[132] === Symbol.for("react.memo_cache_sentinel")) {
+		t64 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
 			cond: "chat",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Chat, {})
 		});
-		$[116] = t56;
-	} else t56 = $[116];
-	let t57;
-	if ($[117] === Symbol.for("react.memo_cache_sentinel")) {
-		t57 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
+		$[132] = t64;
+	} else t64 = $[132];
+	let t65;
+	if ($[133] === Symbol.for("react.memo_cache_sentinel")) {
+		t65 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
 			cond: "channel",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Channel, {})
 		});
-		$[117] = t57;
-	} else t57 = $[117];
-	let t58;
-	if ($[118] === Symbol.for("react.memo_cache_sentinel")) {
-		t58 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
+		$[133] = t65;
+	} else t65 = $[133];
+	let t66;
+	if ($[134] === Symbol.for("react.memo_cache_sentinel")) {
+		t66 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
 			cond: "channel/detail",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChannelDetail, {})
 		});
-		$[118] = t58;
-	} else t58 = $[118];
-	let t59;
-	if ($[119] === Symbol.for("react.memo_cache_sentinel")) {
-		t59 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
+		$[134] = t66;
+	} else t66 = $[134];
+	let t67;
+	if ($[135] === Symbol.for("react.memo_cache_sentinel")) {
+		t67 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
 			cond: "setting",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Setting, {})
 		});
-		$[119] = t59;
-	} else t59 = $[119];
-	let t60;
-	if ($[120] !== page || $[121] !== t53) {
-		t60 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Switch$9, {
+		$[135] = t67;
+	} else t67 = $[135];
+	let t68;
+	if ($[136] !== page || $[137] !== t61) {
+		t68 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Switch$9, {
 			value: page,
 			children: [
-				t50,
-				t51,
-				t53,
+				t58,
+				t59,
+				t61,
+				t62,
+				t63,
+				t64,
+				t65,
+				t66,
+				t67
+			]
+		});
+		$[136] = page;
+		$[137] = t61;
+		$[138] = t68;
+	} else t68 = $[138];
+	let t69;
+	if ($[139] !== t52 || $[140] !== t53 || $[141] !== t54 || $[142] !== t55 || $[143] !== t56 || $[144] !== t57 || $[145] !== t68) {
+		t69 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			id: t52,
+			role: "tabpanel",
+			"aria-labelledby": t53,
+			className: "mt-6 flex w-full min-w-0 max-w-270 flex-none flex-col gap-6",
+			children: [
 				t54,
 				t55,
 				t56,
 				t57,
-				t58,
-				t59
+				t68
 			]
 		});
-		$[120] = page;
-		$[121] = t53;
-		$[122] = t60;
-	} else t60 = $[122];
-	let t61;
-	if ($[123] !== t44 || $[124] !== t45 || $[125] !== t46 || $[126] !== t47 || $[127] !== t48 || $[128] !== t49 || $[129] !== t60) {
-		t61 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			id: t44,
-			role: "tabpanel",
-			"aria-labelledby": t45,
-			className: "mt-6 flex w-full min-w-0 max-w-270 flex-none flex-col gap-6",
-			children: [
-				t46,
-				t47,
-				t48,
-				t49,
-				t60
-			]
-		});
-		$[123] = t44;
-		$[124] = t45;
-		$[125] = t46;
-		$[126] = t47;
-		$[127] = t48;
-		$[128] = t49;
-		$[129] = t60;
-		$[130] = t61;
-	} else t61 = $[130];
-	let t62;
-	if ($[131] !== t10 || $[132] !== t43 || $[133] !== t61) {
-		t62 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+		$[139] = t52;
+		$[140] = t53;
+		$[141] = t54;
+		$[142] = t55;
+		$[143] = t56;
+		$[144] = t57;
+		$[145] = t68;
+		$[146] = t69;
+	} else t69 = $[146];
+	let t70;
+	if ($[147] !== t12 || $[148] !== t51 || $[149] !== t69) {
+		t70 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "relative flex h-full min-h-0 w-full min-w-0 flex-col",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-				className: t10,
-				style: t11,
-				children: [t43, t61]
+				className: t12,
+				style: t13,
+				children: [t51, t69]
 			})
 		});
-		$[131] = t10;
-		$[132] = t43;
-		$[133] = t61;
-		$[134] = t62;
-	} else t62 = $[134];
-	return t62;
+		$[147] = t12;
+		$[148] = t51;
+		$[149] = t69;
+		$[150] = t70;
+	} else t70 = $[150];
+	return t70;
 }
-function _temp1(open) {
+function _temp12(open_0) {
+	return !open_0;
+}
+function _temp11(open) {
 	return !open;
 }
-function _temp0(state_2) {
+function _temp10(state_2) {
 	return state_2.graph.fullscreen;
 }
-function _temp9(state_1) {
+function _temp1(state_1) {
 	return state_1.overview.view;
 }
-function _temp8(state_0) {
+function _temp0(state_0) {
 	return state_0.navigation.page;
 }
-function _temp7(state) {
+function _temp9(state) {
 	return state.navigation.ticketId;
 }
-function _temp6(inboxPush) {
+function _temp8(inboxPush) {
 	return patchApiSupermeshSetting({ inboxPush });
 }
-function _temp5() {
+function _temp7() {
 	return getApiSupermeshSetting();
 }
-function _temp4(project_0) {
+function _temp6(project_0) {
 	return {
 		id: project_0.id,
 		label: project_0.name
 	};
 }
-function _temp3(left, right) {
+function _temp5(left, right) {
 	return Number(Boolean(right.enabled)) - Number(Boolean(left.enabled)) || left.name.localeCompare(right.name);
 }
-function _temp2$1(project) {
+function _temp4(project) {
 	return project.available !== false;
 }
-function _temp$2() {
+function _temp3(agent) {
+	return agent.enabled;
+}
+function _temp2$1() {
 	return getApiSupermeshProject();
+}
+function _temp$2() {
+	return getApiSupermeshMainAgent();
 }
 // src/client/store/index.ts
 const store = (0, _deepseek_ai_dsh_client_store.defineStore)({
@@ -82387,7 +85674,10 @@ const store = (0, _deepseek_ai_dsh_client_store.defineStore)({
 			autoMergeMaxLines: 200,
 			autoArchiveWorkers: false,
 			deliveryMaxAttempts: 3,
-			deliveryRetryCeilingSeconds: 60
+			deliveryRetryCeilingSeconds: 60,
+			memoryMaxTotalChars: 8e3,
+			memoryMaxEntries: 40,
+			memoryMaxEntryChars: 200
 		};
 		return {
 			navigation: {
@@ -82465,8 +85755,8 @@ const store = (0, _deepseek_ai_dsh_client_store.defineStore)({
 			if (page !== "ticket/detail") draft.navigation.ticketId = null;
 			if (page !== "channel/detail") draft.channel.selected = null;
 		},
-		openChannel: (draft, kind) => {
-			draft.channel.selected = kind;
+		openChannel: (draft, id) => {
+			draft.channel.selected = id;
 			draft.navigation.ticketId = null;
 			draft.graph.fullscreen = false;
 			draft.navigation.page = "channel/detail";
@@ -82646,6 +85936,11 @@ function resolveSeatPresentation(input) {
 }
 // src/client/ui/session-role/role.ts
 const ROLE_COPY = {
+	reception: {
+		labelKey: "sessionRoleReception",
+		hintKey: "sessionRoleReceptionHint",
+		tone: "info"
+	},
 	orchestrator: {
 		labelKey: "sessionRoleOrchestrator",
 		hintKey: "sessionRoleOrchestratorHint",
@@ -82676,7 +85971,7 @@ function resolveSessionRole(sessionId, sessions, sessionPreset) {
 		const matched = sessions?.find((item) => item.sessionId === sessionId);
 		if (matched) return matched.role;
 	}
-	return sessionPreset === "manager" || sessionPreset === "supervisor" || sessionPreset === "worker" ? sessionPreset : null;
+	return sessionPreset === "reception" || sessionPreset === "manager" || sessionPreset === "supervisor" || sessionPreset === "worker" ? sessionPreset : null;
 }
 // src/client/ui/agent-preset/seat.tsx
 const REFUSAL_HOLD_MS = 8e3;
@@ -83339,7 +86634,7 @@ function Panel({ sessionId }) {
 				]
 			}), !collapsed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
 				id: listId,
-				className: "flex flex-col gap-2 m-0 p-0 list-none max-h-45 overflow-y-auto",
+				className: "flex flex-col gap-2 m-0 p-0 pr-2 list-none max-h-45 overflow-y-auto [scrollbar-gutter:stable]",
 				children: mailbox.messages.map((message) => {
 					const failed = isDeliveryFailed(message);
 					const retrying = isDeliveryRetrying(message);
@@ -83367,9 +86662,9 @@ function Panel({ sessionId }) {
 									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 										className: "min-w-0 flex-1 overflow-hidden truncate",
 										title: message.message,
-										children: message.title ?? message.message
+										children: formatMailboxTitle(message)
 									}),
-									message.followup && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(FollowupStateBadge, { followup: message.followup }),
+									message.followup && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(FollowupStateText, { followup: message.followup }),
 									showDeliveryState && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 										className: `shrink-0 text-[11px] leading-4 ${tone}`,
 										children: label
@@ -83386,10 +86681,6 @@ function Panel({ sessionId }) {
 									" · ",
 									retrying ? t("mailboxDeliveryRetryNext", { time: retryTime(message.nextRetryAt) }) : t("mailboxDeliveryAttention")
 								] })]
-							}),
-							message.followup && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-								className: "pl-6",
-								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(FollowupSummary, { followup: message.followup })
 							}),
 							message.contexts?.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", {
 								className: "group ml-6 min-w-0 text-xs",

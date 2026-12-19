@@ -16,8 +16,13 @@ import channelAuthenticationGet from '@/server/routes/channel.[id].authenticatio
 import channelAuthenticationPost from '@/server/routes/channel.[id].authentication.post'
 import channelConfigurationPut from '@/server/routes/channel.[id].configuration.put'
 import channelCredentialDelete from '@/server/routes/channel.[id].credential.delete'
+import channelDelete from '@/server/routes/channel.[id].delete'
 import channelDsBotRoleDelete from '@/server/routes/channel.ds-bot.role.[botId].delete'
 import channelGet from '@/server/routes/channel.get'
+import channelPost from '@/server/routes/channel.post'
+import chatAdminBindDelete from '@/server/routes/chat.admin-bind.[id].delete'
+import chatAdminBindGet from '@/server/routes/chat.admin-bind.get'
+import chatAdminBindPost from '@/server/routes/chat.admin-bind.post'
 import chatMemberGet from '@/server/routes/chat.member.get'
 import chatObserverCriteriaPatch from '@/server/routes/chat.observer.criteria.patch'
 import chatRoomDetailGet from '@/server/routes/chat.room.[channelId].[chatId].get'
@@ -27,6 +32,12 @@ import deliveryAckPost from '@/server/routes/delivery.ack.post'
 import deliveryGet from '@/server/routes/delivery.get'
 import edgeGet from '@/server/routes/edge.get'
 import groupGet from '@/server/routes/group.get'
+import mainAgentDelete from '@/server/routes/main-agent.[id].delete'
+import mainAgentMemoryGet from '@/server/routes/main-agent.[id].memory.get'
+import mainAgentMemoryPut from '@/server/routes/main-agent.[id].memory.put'
+import mainAgentPatch from '@/server/routes/main-agent.[id].patch'
+import mainAgentGet from '@/server/routes/main-agent.get'
+import mainAgentPost from '@/server/routes/main-agent.post'
 import messageGet from '@/server/routes/message.get'
 import nodeGet from '@/server/routes/node.get'
 import pendingGet from '@/server/routes/pending.get'
@@ -113,6 +124,8 @@ export const server = defineWebServer<ServerOptions>((app) => {
   app.get('/api/supermesh/subscription', subscriptionGet)
 
   app.get('/api/supermesh/channel', channelGet)
+  app.post('/api/supermesh/channel', channelPost)
+  app.delete('/api/supermesh/channel/:id', channelDelete)
   app.put('/api/supermesh/channel/:id/configuration', channelConfigurationPut)
   app.put('/api/supermesh/channel/:id/administrators', channelAdministratorsPut)
   app.delete('/api/supermesh/channel/:id/credential', channelCredentialDelete)
@@ -120,6 +133,9 @@ export const server = defineWebServer<ServerOptions>((app) => {
   app.post('/api/supermesh/channel/:id/authentication', channelAuthenticationPost)
   app.get('/api/supermesh/channel/:id/authentication/:authenticationId', channelAuthenticationGet)
 
+  app.get('/api/supermesh/chat/admin-bind', chatAdminBindGet)
+  app.post('/api/supermesh/chat/admin-bind', chatAdminBindPost)
+  app.delete('/api/supermesh/chat/admin-bind/:id', chatAdminBindDelete)
   app.get('/api/supermesh/chat/member', chatMemberGet)
   app.get('/api/supermesh/chat/room', chatRoomGet)
   app.get('/api/supermesh/chat/room/:channelId/:chatId', chatRoomDetailGet)
@@ -128,6 +144,12 @@ export const server = defineWebServer<ServerOptions>((app) => {
 
   app.get('/api/supermesh/setting', settingGet)
   app.patch('/api/supermesh/setting', settingPatch)
+  app.get('/api/supermesh/main-agent', mainAgentGet)
+  app.post('/api/supermesh/main-agent', mainAgentPost)
+  app.patch('/api/supermesh/main-agent/:id', mainAgentPatch)
+  app.delete('/api/supermesh/main-agent/:id', mainAgentDelete)
+  app.get('/api/supermesh/main-agent/:id/memory', mainAgentMemoryGet)
+  app.put('/api/supermesh/main-agent/:id/memory', mainAgentMemoryPut)
   app.get('/api/supermesh/agent/model', agentModelGet)
   app.patch('/api/supermesh/agent/model', agentModelPatch)
   app.get('/api/supermesh/agent/model/catalog', agentModelCatalogGet)

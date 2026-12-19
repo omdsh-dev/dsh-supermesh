@@ -6,7 +6,7 @@ import { Button, SegmentedTabs, Tag } from '@deepseek-ai/dsh-client-ui-primitive
 import { useId } from 'react'
 import { CompactId } from '@/client/components/compact-id'
 import { ArrowLeftIcon } from '@/client/components/icons'
-import { CHANNELS } from '@/client/config/channels'
+import { channelMeta } from '@/client/config/channels'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { formatChatRoomTitle, formatShortTime } from '@/client/pages/chat/model'
 
@@ -32,7 +32,7 @@ export function RoomHeader({
   const { t } = useTranslation()
   const baseId = useId().replaceAll(':', '')
   const { room, policy } = detail
-  const Icon = CHANNELS[room.channelId].icon
+  const Icon = channelMeta(room.channelId).icon
   const supportsObserver = room.channelId !== 'ds-bot'
   const roomTitle = formatChatRoomTitle(room, t)
   const canObserve = room.scope === 'group' && room.live.bufferedCount > 0 && !observing && room.live.phase !== 'evaluating'

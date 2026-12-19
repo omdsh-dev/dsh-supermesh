@@ -1,5 +1,6 @@
 import type { DeliveryResult } from '@/channel/_shared/types'
 import type {
+  AdminBindTokenView,
   BufferReadinessReason,
   ChatAttachmentRecord,
   ChatManualObserverResult,
@@ -143,6 +144,8 @@ export interface ChatRoomRulesView {
   ownFocusTopics: string[]
   inheritedIgnoreTopics: string[]
   ownIgnoreTopics: string[]
+  inheritedTriggerKeywords?: string[]
+  ownTriggerKeywords?: string[]
   changes: ChatObserverCriteriaChangeRecord[]
 }
 
@@ -213,13 +216,17 @@ export interface UpdateChatObserverCriteriaInput {
   instructions?: string
   focusTopics?: string[]
   ignoreTopics?: string[]
+  triggerKeywords?: string[]
   addFocusTopics?: string[]
   removeFocusTopics?: string[]
   replaceFocusTopics?: string[]
   addIgnoreTopics?: string[]
   removeIgnoreTopics?: string[]
   replaceIgnoreTopics?: string[]
-  actor?: 'human' | 'orchestrator'
+  addTriggerKeywords?: string[]
+  removeTriggerKeywords?: string[]
+  replaceTriggerKeywords?: string[]
+  actor?: 'human' | 'orchestrator' | 'reception'
   reason?: string
 }
 
@@ -229,3 +236,24 @@ export interface UpdateChatObserverCriteriaResult extends ChatChannelObserverRul
 }
 
 export type ChatManualObserveResponse = ChatManualObserverResult
+
+export type ChatAdminBindTokenView = AdminBindTokenView
+
+export interface ChatAdminBindCreateInput {
+  channelId?: ChatChannelId
+  account?: string
+  ttlSeconds?: number
+}
+
+export interface ChatAdminBindCreateResult {
+  token: ChatAdminBindTokenView
+  code: string
+}
+
+export interface ChatAdminBindListResult {
+  tokens: ChatAdminBindTokenView[]
+}
+
+export interface ChatAdminBindRevokeResult {
+  ok: boolean
+}

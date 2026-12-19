@@ -61,6 +61,7 @@ export interface ChatEnvironmentCatalog {
 
 export interface ChatEnvironmentIdentity {
   role: string
+  mainAgentId?: string
   projectId?: string
   ticketId?: string
   supervisorId?: string

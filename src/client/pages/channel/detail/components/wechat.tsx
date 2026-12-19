@@ -1,9 +1,11 @@
 import type { ReactNode } from 'react'
 import type { PostApiSupermeshChannelidAuthenticationResponse } from '@/client/apis/index.type'
+import type { ChatChannelId } from '@/types/chat'
 import { Button, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import {
+  deleteApiSupermeshChannelId,
   deleteApiSupermeshChannelIdCredential,
   getApiSupermeshChannel,
   getApiSupermeshChannelIdAuthenticationAuthenticationId,
@@ -11,6 +13,7 @@ import {
   putApiSupermeshChannelIdConfiguration,
 } from '@/client/apis'
 import { keys } from '@/client/config/query-keys'
+import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { DeleteConfirmation } from '@/client/pages/channel/detail/components/delete-confirmation'
 import { Environment } from '@/client/pages/channel/detail/components/environment'
@@ -18,11 +21,13 @@ import { channelStatus, DetailHeader } from '@/client/pages/channel/detail/compo
 import { Section } from '@/client/pages/channel/detail/components/section'
 
 function WechatQrLogin({
+  channelId,
   disabled,
   primary,
   relogin,
   onBound,
 }: {
+  channelId: ChatChannelId
   disabled: boolean
   primary: boolean
   relogin: boolean
@@ -34,7 +39,7 @@ function WechatQrLogin({
   const [startError, setStartError] = useState<string | null>(null)
 
   const startAuth = useMutation({
-    mutationFn: () => postApiSupermeshChannelIdAuthentication({ id: 'wechat' }, {}),
+    mutationFn: () => postApiSupermeshChannelIdAuthentication({ id: encodeURIComponent(channelId) }, {}),
     onSuccess: (data) => {
       setStartError(null)
       if (data.status === 'succeeded') {
@@ -52,9 +57,9 @@ function WechatQrLogin({
 
   const authId = session?.id ?? ''
   const poll = useQuery({
-    queryKey: keys.channelAuthentication('wechat', authId),
+    queryKey: keys.channelAuthentication(channelId, authId),
     queryFn: async ({ signal }) => {
-      const next = await getApiSupermeshChannelIdAuthenticationAuthenticationId({ id: 'wechat', authenticationId: authId }, { signal })
+      const next = await getApiSupermeshChannelIdAuthenticationAuthenticationId({ id: encodeURIComponent(channelId), authenticationId: authId }, { signal })
       if (next.status === 'succeeded') {
         setSession(null)
         await client.invalidateQueries({ queryKey: keys.channel })
@@ -156,9 +161,10 @@ function WechatQrLogin({
   )
 }
 
-export function WechatDetail(): ReactNode {
+export function WechatDetail({ kind = 'wechat' }: { kind?: ChatChannelId }): ReactNode {
   const { t } = useTranslation()
   const client = useQueryClient()
+  const { go } = useActions()
   const channels = useQuery({
     queryKey: keys.channel,
     queryFn: () => getApiSupermeshChannel(),
@@ -168,8 +174,9 @@ export function WechatDetail(): ReactNode {
     refetchOnMount: 'always',
   })
 
-  const channel = channels.data?.find(item => item.id === 'wechat')
+  const channel = channels.data?.find(item => item.id === kind)
   const hasCredential = Boolean(channel?.hasCredential)
+  const isCustomInstance = kind.includes(':')
 
   const [showRelogin, setShowRelogin] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
@@ -177,16 +184,25 @@ export function WechatDetail(): ReactNode {
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
   const toggleMutation = useMutation({
-    mutationFn: (enabled: boolean) => putApiSupermeshChannelIdConfiguration({ id: 'wechat' }, { enabled }),
+    mutationFn: (enabled: boolean) => putApiSupermeshChannelIdConfiguration({ id: encodeURIComponent(kind) }, { enabled }),
     onSettled: () => client.invalidateQueries({ queryKey: keys.channel }),
   })
 
   const clearMutation = useMutation({
-    mutationFn: () => deleteApiSupermeshChannelIdCredential({ id: 'wechat' }),
+    mutationFn: () => deleteApiSupermeshChannelIdCredential({ id: encodeURIComponent(kind) }),
     onSettled: () => client.invalidateQueries({ queryKey: keys.channel }),
   })
 
-  const busy = toggleMutation.isPending || clearMutation.isPending
+  const deleteInstanceMutation = useMutation({
+    mutationFn: () => deleteApiSupermeshChannelId({ id: encodeURIComponent(kind) }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: keys.channel })
+      void client.invalidateQueries({ queryKey: keys.mainAgent })
+      go('channel')
+    },
+  })
+
+  const busy = toggleMutation.isPending || clearMutation.isPending || deleteInstanceMutation.isPending
 
   const handleToggleEnabled = (nextEnabled: boolean): void => {
     if (!hasCredential || busy)
@@ -303,6 +319,7 @@ export function WechatDetail(): ReactNode {
             {(!hasCredential || showRelogin) && (
               <div className={hasCredential ? 'border-t border-(--dsw-alias-border-l3) pt-4' : ''}>
                 <WechatQrLogin
+                  channelId={kind}
                   disabled={!channel || busy}
                   primary={!hasCredential}
                   relogin={hasCredential}
@@ -320,6 +337,20 @@ export function WechatDetail(): ReactNode {
             <p className="m-0 text-xs leading-5 whitespace-pre-line text-(--dsw-alias-label-secondary)">
               {t('channelWechatLimitsBody')}
             </p>
+            {isCustomInstance && (
+              <div className="flex justify-end border-t border-(--dsw-alias-border-l3) pt-3">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="text-(--dsw-alias-state-error-primary)!"
+                  disabled={busy}
+                  onClick={() => deleteInstanceMutation.mutate()}
+                >
+                  {t('channelDeleteInstance')}
+                </Button>
+              </div>
+            )}
           </Section>
         </div>
 

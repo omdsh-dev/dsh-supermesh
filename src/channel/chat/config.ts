@@ -3,14 +3,110 @@ import type {
   ChatChannelConfig,
   ChatChannelId,
   ChatGroupListenMode,
+  ChatGroupMemberPermission,
   ChatGroupOverride,
+  ChatGroupScenarioPreset,
+  ChatMemberPermission,
   ChatObserverConfig,
   ChatObserverCriteria,
+  ChatPersonaMode,
+  ChatQuietHours,
+  ChatScenarioPreset,
   ChatScope,
   ChatTriggerPolicy,
   ChatUserBinding,
   PassiveTicketPolicy,
 } from '@/types/chat'
+
+import { chatPlatformOf } from '@/channel/chat/registry'
+
+export const DEFAULT_KEYWORD_COALESCE_SECONDS = 3
+export const DEFAULT_INBOUND_DEBOUNCE_SECONDS = 1.8
+export const MAX_KEYWORD_COALESCE_SECONDS = 15
+export const MAX_INBOUND_DEBOUNCE_SECONDS = 5
+
+export interface ChatScenarioPresetSpec {
+  directEnabled: boolean
+  publicGroupChatEnabled: boolean
+  passiveGroupEnabled: boolean
+  passiveIntervalSeconds: number
+  passiveMessageCount: number
+  passiveTicketPolicy: PassiveTicketPolicy
+  observer: Omit<ChatObserverConfig, 'criteria'>
+}
+
+export const CHAT_SCENARIO_PRESET_SPECS: Record<Exclude<ChatScenarioPreset, 'custom'>, ChatScenarioPresetSpec> = {
+  quiet: {
+    directEnabled: true,
+    publicGroupChatEnabled: true,
+    passiveGroupEnabled: false,
+    passiveIntervalSeconds: 300,
+    passiveMessageCount: 20,
+    passiveTicketPolicy: 'require_approval',
+    observer: {
+      enabled: false,
+      quietSeconds: 20,
+      forceMessageCount: 40,
+      forceWaitSeconds: 90,
+      cooldownSeconds: 300,
+      hourlyBudget: 60,
+    },
+  },
+  smart: {
+    directEnabled: true,
+    publicGroupChatEnabled: true,
+    passiveGroupEnabled: true,
+    passiveIntervalSeconds: 300,
+    passiveMessageCount: 15,
+    passiveTicketPolicy: 'require_approval',
+    observer: {
+      enabled: true,
+      quietSeconds: 15,
+      forceMessageCount: 25,
+      forceWaitSeconds: 60,
+      cooldownSeconds: 300,
+      hourlyBudget: 120,
+      keywordCoalesceSeconds: 3,
+      keywordBypassCooldown: true,
+    },
+  },
+  active: {
+    directEnabled: true,
+    publicGroupChatEnabled: true,
+    passiveGroupEnabled: true,
+    passiveIntervalSeconds: 120,
+    passiveMessageCount: 8,
+    passiveTicketPolicy: 'require_approval',
+    observer: {
+      enabled: true,
+      quietSeconds: 8,
+      forceMessageCount: 15,
+      forceWaitSeconds: 30,
+      cooldownSeconds: 120,
+      hourlyBudget: 180,
+      keywordCoalesceSeconds: 2,
+      keywordBypassCooldown: true,
+    },
+  },
+}
+
+export const DEFAULT_MEMBER_PERMISSION: ChatMemberPermission = 'propose'
+
+export const CHAT_MEMBER_PERMISSION_LABELS: Record<ChatGroupMemberPermission, string> = {
+  inherit: '跟随渠道全局',
+  disabled: '仅管理员',
+  chat_only: '仅聊天',
+  readonly: '只读查询',
+  propose: '只读 + 提议待批',
+}
+
+export const CHAT_SCENARIO_PRESET_LABELS: Record<ChatGroupScenarioPreset, string> = {
+  inherit: '跟随渠道全局',
+  quiet: '安静助手',
+  smart: '智能旁听',
+  active: '活跃值守',
+  custom: '自定义',
+}
 
 export const DEFAULT_OBSERVER_CRITERIA: ChatObserverCriteria = {
   instructions: '',
@@ -35,6 +131,7 @@ export const DEFAULT_OBSERVER_CONFIG: ChatObserverConfig = {
 export const DEFAULT_CHAT_CONFIG: ChatChannelConfig = {
   directEnabled: true,
   publicGroupChatEnabled: true,
+  memberPermission: DEFAULT_MEMBER_PERMISSION,
   passiveGroupEnabled: false,
   passiveIntervalSeconds: 300,
   passiveMessageCount: 20,
@@ -52,7 +149,11 @@ export const DEFAULT_CHAT_CONFIG: ChatChannelConfig = {
 }
 
 export interface ResolvedChatGroupPolicy extends ChatTriggerPolicy {
+  scenarioPreset: ChatGroupScenarioPreset
+  effectiveScenarioPreset: ChatScenarioPreset
   defaultProjectId?: string
+  chatPersona?: string
+  quietHours?: ChatQuietHours
   observer: ChatObserverConfig
 }
 
@@ -187,6 +288,141 @@ function normalizeChatPersona(value: unknown): string | undefined {
   return trimmed || undefined
 }
 
+function normalizePersonaMode(value: unknown): ChatPersonaMode | undefined {
+  if (value === 'inherit' || value === 'append' || value === 'override')
+    return value
+  return undefined
+}
+
+function normalizeChannelScenarioPreset(value: unknown): ChatScenarioPreset | undefined {
+  if (value === 'quiet' || value === 'smart' || value === 'active' || value === 'custom')
+    return value
+  return undefined
+}
+
+function normalizeGroupScenarioPreset(value: unknown): ChatGroupScenarioPreset | undefined {
+  if (value === 'inherit' || value === 'quiet' || value === 'smart' || value === 'active' || value === 'custom')
+    return value
+  return undefined
+}
+
+function applyPersonaLayer(
+  parent: string | undefined,
+  local: string | undefined,
+  mode: ChatPersonaMode | undefined,
+): string | undefined {
+  const cleanParent = parent?.trim() || undefined
+  const cleanLocal = local?.trim() || undefined
+  const effectiveMode: ChatPersonaMode = mode ?? (cleanLocal ? 'override' : 'inherit')
+  if (effectiveMode === 'inherit')
+    return cleanParent
+  if (effectiveMode === 'override')
+    return cleanLocal ?? cleanParent
+  if (!cleanLocal)
+    return cleanParent
+  if (!cleanParent)
+    return cleanLocal
+  return cleanParent === cleanLocal ? cleanParent : `${cleanParent}\n${cleanLocal}`
+}
+
+export function resolveEffectivePersona(input: {
+  mainAgentPersona?: string | null
+  channelPersona?: string | null
+  channelPersonaMode?: ChatPersonaMode
+  groupPersona?: string | null
+  groupPersonaMode?: ChatPersonaMode
+}): string | undefined {
+  const afterChannel = applyPersonaLayer(
+    input.mainAgentPersona ?? undefined,
+    input.channelPersona ?? undefined,
+    input.channelPersonaMode,
+  )
+  return applyPersonaLayer(
+    afterChannel,
+    input.groupPersona ?? undefined,
+    input.groupPersonaMode,
+  )
+}
+
+const QUIET_TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/
+
+function normalizeQuietHours(value: unknown): ChatQuietHours | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    return undefined
+  const src = value as Record<string, unknown>
+  const start = typeof src.start === 'string' ? src.start.trim() : ''
+  const end = typeof src.end === 'string' ? src.end.trim() : ''
+  if (!QUIET_TIME_RE.test(start) || !QUIET_TIME_RE.test(end))
+    return undefined
+  return {
+    enabled: Boolean(src.enabled),
+    start,
+    end,
+  }
+}
+
+function normalizeInboundDebounceSeconds(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value))
+    return undefined
+  if (value <= 0)
+    return 0
+  return Math.min(Math.round(value * 10) / 10, MAX_INBOUND_DEBOUNCE_SECONDS)
+}
+
+function parseClockMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number)
+  return (h ?? 0) * 60 + (m ?? 0)
+}
+
+export function isWithinQuietHours(quietHours: ChatQuietHours | undefined, nowDate = new Date()): boolean {
+  if (!quietHours?.enabled)
+    return false
+  if (!QUIET_TIME_RE.test(quietHours.start) || !QUIET_TIME_RE.test(quietHours.end))
+    return false
+  const startMin = parseClockMinutes(quietHours.start)
+  const endMin = parseClockMinutes(quietHours.end)
+  if (startMin === endMin)
+    return false
+  const currentMin = nowDate.getHours() * 60 + nowDate.getMinutes()
+  if (startMin < endMin)
+    return currentMin >= startMin && currentMin < endMin
+  return currentMin >= startMin || currentMin < endMin
+}
+
+export function matchTriggerKeywords(text: string, keywords: readonly string[] | undefined): string[] {
+  const normalizedText = text.trim()
+  if (!normalizedText || !keywords?.length)
+    return []
+  const lowerText = normalizedText.toLowerCase()
+  const matched: string[] = []
+  for (const raw of keywords) {
+    const keyword = raw.trim()
+    if (!keyword)
+      continue
+    if (keyword.length >= 3 && keyword.startsWith('/')) {
+      const lastSlash = keyword.lastIndexOf('/')
+      if (lastSlash > 1) {
+        const body = keyword.slice(1, lastSlash)
+        const flags = keyword.slice(lastSlash + 1)
+        if (/^[gimsuy]*$/.test(flags)) {
+          try {
+            if (body.length <= MAX_OBSERVER_TOPIC_LENGTH) {
+              const re = new RegExp(body, 'iu')
+              if (re.test(normalizedText))
+                matched.push(keyword)
+            }
+          }
+          catch {}
+          continue
+        }
+      }
+    }
+    if (lowerText.includes(keyword.toLowerCase()))
+      matched.push(keyword)
+  }
+  return matched
+}
+
 function normalizeObserverCriteria(value: unknown): ChatObserverCriteria {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return {
@@ -196,10 +432,12 @@ function normalizeObserverCriteria(value: unknown): ChatObserverCriteria {
     }
   }
   const src = value as Record<string, unknown>
+  const triggerKeywords = Array.isArray(src.triggerKeywords) ? normalizeTopicList(src.triggerKeywords) : undefined
   return {
     instructions: normalizeInstructions(src.instructions),
     focusTopics: normalizeTopicList(src.focusTopics),
     ignoreTopics: normalizeTopicList(src.ignoreTopics),
+    ...(triggerKeywords && triggerKeywords.length > 0 ? { triggerKeywords } : {}),
   }
 }
 
@@ -214,6 +452,8 @@ function normalizePartialObserverCriteria(value: unknown): Partial<ChatObserverC
     result.focusTopics = normalizeTopicList(src.focusTopics)
   if (Array.isArray(src.ignoreTopics))
     result.ignoreTopics = normalizeTopicList(src.ignoreTopics)
+  if (Array.isArray(src.triggerKeywords))
+    result.triggerKeywords = normalizeTopicList(src.triggerKeywords)
   return Object.keys(result).length > 0 ? result : undefined
 }
 
@@ -225,6 +465,10 @@ function normalizeObserverConfig(value: unknown): ChatObserverConfig {
     }
   }
   const src = value as Record<string, unknown>
+  const keywordCoalesceSeconds = typeof src.keywordCoalesceSeconds === 'number' && Number.isFinite(src.keywordCoalesceSeconds)
+    ? normalizeNonNegativeInt(src.keywordCoalesceSeconds, DEFAULT_KEYWORD_COALESCE_SECONDS, MAX_KEYWORD_COALESCE_SECONDS)
+    : undefined
+  const keywordBypassCooldown = typeof src.keywordBypassCooldown === 'boolean' ? src.keywordBypassCooldown : undefined
   return {
     enabled: typeof src.enabled === 'boolean' ? src.enabled : DEFAULT_OBSERVER_CONFIG.enabled,
     quietSeconds: normalizeNonNegativeInt(src.quietSeconds, DEFAULT_OBSERVER_CONFIG.quietSeconds, MAX_OBSERVER_QUIET_SECONDS),
@@ -232,8 +476,60 @@ function normalizeObserverConfig(value: unknown): ChatObserverConfig {
     forceWaitSeconds: normalizeNonNegativeInt(src.forceWaitSeconds, DEFAULT_OBSERVER_CONFIG.forceWaitSeconds, MAX_OBSERVER_FORCE_WAIT_SECONDS),
     cooldownSeconds: normalizeNonNegativeInt(src.cooldownSeconds, DEFAULT_OBSERVER_CONFIG.cooldownSeconds, MAX_OBSERVER_COOLDOWN_SECONDS),
     hourlyBudget: normalizeNonNegativeInt(src.hourlyBudget, DEFAULT_OBSERVER_CONFIG.hourlyBudget, MAX_OBSERVER_HOURLY_BUDGET),
+    ...(keywordCoalesceSeconds !== undefined ? { keywordCoalesceSeconds } : {}),
+    ...(keywordBypassCooldown !== undefined ? { keywordBypassCooldown } : {}),
     criteria: normalizeObserverCriteria(src.criteria),
   }
+}
+
+export function normalizeMemberPermission(value: unknown): ChatMemberPermission | undefined {
+  if (value === 'disabled' || value === 'chat_only' || value === 'readonly' || value === 'propose')
+    return value
+  return undefined
+}
+
+export function normalizeGroupMemberPermission(value: unknown): ChatGroupMemberPermission | undefined {
+  if (value === 'inherit')
+    return value
+  return normalizeMemberPermission(value)
+}
+
+export function memberPermissionCapabilities(permission: 'admin' | ChatMemberPermission): {
+  canReadRepo: boolean
+  canPropose: boolean
+  canDispatch: boolean
+} {
+  if (permission === 'admin')
+    return { canReadRepo: true, canPropose: true, canDispatch: true }
+  if (permission === 'propose')
+    return { canReadRepo: true, canPropose: true, canDispatch: false }
+  if (permission === 'readonly')
+    return { canReadRepo: true, canPropose: false, canDispatch: false }
+  return { canReadRepo: false, canPropose: false, canDispatch: false }
+}
+
+export function resolveEffectiveMemberPermission(
+  config: ChatChannelConfig,
+  scope: ChatScope,
+  chatId?: string,
+): ChatMemberPermission {
+  const normalizedChannel = normalizeMemberPermission(config.memberPermission)
+  const basePerm: ChatMemberPermission = config.publicGroupChatEnabled === false
+    ? (normalizedChannel && normalizedChannel !== DEFAULT_MEMBER_PERMISSION ? normalizedChannel : 'disabled')
+    : (normalizedChannel ?? DEFAULT_MEMBER_PERMISSION)
+  if (scope === 'group' && chatId) {
+    const override = config.groups.find(group => group.chatId === chatId.trim())
+    if (override) {
+      const overridePerm = normalizeGroupMemberPermission(override.memberPermission)
+      if (override.publicGroupChatEnabled === false && (!overridePerm || overridePerm === 'inherit' || overridePerm === DEFAULT_MEMBER_PERMISSION))
+        return 'disabled'
+      if (overridePerm && overridePerm !== 'inherit')
+        return overridePerm
+      if (typeof override.publicGroupChatEnabled === 'boolean')
+        return override.publicGroupChatEnabled ? DEFAULT_MEMBER_PERMISSION : 'disabled'
+    }
+  }
+  return basePerm
 }
 
 function normalizeGroups(value: unknown): ChatGroupOverride[] {
@@ -252,10 +548,20 @@ function normalizeGroups(value: unknown): ChatGroupOverride[] {
       override.name = item.name.trim()
     if (typeof item.enabled === 'boolean')
       override.enabled = item.enabled
+    const scenarioPreset = normalizeGroupScenarioPreset(item.scenarioPreset)
+    if (scenarioPreset && scenarioPreset !== 'inherit')
+      override.scenarioPreset = scenarioPreset
     if (typeof item.directEnabled === 'boolean')
       override.directEnabled = item.directEnabled
-    if (typeof item.publicGroupChatEnabled === 'boolean')
+    const groupMemberPermission = normalizeGroupMemberPermission(item.memberPermission)
+    if (groupMemberPermission && groupMemberPermission !== 'inherit') {
+      override.memberPermission = groupMemberPermission
+      override.publicGroupChatEnabled = groupMemberPermission !== 'disabled'
+    }
+    else if (typeof item.publicGroupChatEnabled === 'boolean') {
       override.publicGroupChatEnabled = item.publicGroupChatEnabled
+      override.memberPermission = item.publicGroupChatEnabled ? DEFAULT_MEMBER_PERMISSION : 'disabled'
+    }
     if (typeof item.passiveGroupEnabled === 'boolean')
       override.passiveGroupEnabled = item.passiveGroupEnabled
     if (typeof item.passiveIntervalSeconds === 'number' && Number.isFinite(item.passiveIntervalSeconds))
@@ -266,6 +572,15 @@ function normalizeGroups(value: unknown): ChatGroupOverride[] {
       override.passiveTicketPolicy = item.passiveTicketPolicy
     if (typeof item.defaultProjectId === 'string' && item.defaultProjectId.trim())
       override.defaultProjectId = item.defaultProjectId.trim()
+    const groupPersonaMode = normalizePersonaMode(item.chatPersonaMode)
+    if (groupPersonaMode)
+      override.chatPersonaMode = groupPersonaMode
+    const groupPersona = normalizeChatPersona(item.chatPersona)
+    if (groupPersona)
+      override.chatPersona = groupPersona
+    const groupQuietHours = normalizeQuietHours(item.quietHours)
+    if (groupQuietHours)
+      override.quietHours = groupQuietHours
     const observerCriteria = normalizePartialObserverCriteria(item.observerCriteria)
     if (observerCriteria)
       override.observerCriteria = observerCriteria
@@ -302,11 +617,16 @@ export function mergeObserverCriteria(
     ...base.ignoreTopics.filter(item => !groupFocusKeys.has(item.toLowerCase())),
     ...groupIgnore,
   ])
+  const mergedKeywords = normalizeTopicList([
+    ...(base.triggerKeywords ?? []),
+    ...(override?.triggerKeywords ?? []),
+  ])
 
   return {
     instructions,
     focusTopics: mergedFocus,
     ignoreTopics: mergedIgnore,
+    ...(mergedKeywords.length > 0 ? { triggerKeywords: mergedKeywords } : {}),
   }
 }
 
@@ -331,10 +651,22 @@ export function normalizeChatConfig(raw: unknown): ChatChannelConfig {
     : {}
 
   const bindings = normalizeUserBindings(accessRaw.bindings)
+  const scenarioPreset = normalizeChannelScenarioPreset(src.scenarioPreset)
+  const chatPersonaMode = normalizePersonaMode(src.chatPersonaMode)
   const chatPersona = normalizeChatPersona(src.chatPersona)
+  const inboundDebounceSeconds = normalizeInboundDebounceSeconds(src.inboundDebounceSeconds)
+  const quietHours = normalizeQuietHours(src.quietHours)
+  const explicitMemberPermission = normalizeMemberPermission(src.memberPermission)
+  const memberPermission: ChatMemberPermission = explicitMemberPermission
+    ?? (typeof src.publicGroupChatEnabled === 'boolean'
+      ? (src.publicGroupChatEnabled ? DEFAULT_MEMBER_PERMISSION : 'disabled')
+      : DEFAULT_MEMBER_PERMISSION)
+  const publicGroupChatEnabled = memberPermission !== 'disabled'
   return {
+    ...(scenarioPreset ? { scenarioPreset } : {}),
     directEnabled: typeof src.directEnabled === 'boolean' ? src.directEnabled : DEFAULT_CHAT_CONFIG.directEnabled,
-    publicGroupChatEnabled: typeof src.publicGroupChatEnabled === 'boolean' ? src.publicGroupChatEnabled : DEFAULT_CHAT_CONFIG.publicGroupChatEnabled,
+    publicGroupChatEnabled,
+    memberPermission,
     passiveGroupEnabled: typeof src.passiveGroupEnabled === 'boolean' ? src.passiveGroupEnabled : DEFAULT_CHAT_CONFIG.passiveGroupEnabled,
     passiveIntervalSeconds: normalizeNonNegativeInt(src.passiveIntervalSeconds, DEFAULT_CHAT_CONFIG.passiveIntervalSeconds, MAX_PASSIVE_INTERVAL_SECONDS),
     passiveMessageCount: normalizeNonNegativeInt(src.passiveMessageCount, DEFAULT_CHAT_CONFIG.passiveMessageCount, MAX_PASSIVE_MESSAGE_COUNT),
@@ -347,15 +679,20 @@ export function normalizeChatConfig(raw: unknown): ChatChannelConfig {
       ...(bindings.length > 0 ? { bindings } : {}),
     },
     observer: normalizeObserverConfig(src.observer),
+    ...(chatPersonaMode ? { chatPersonaMode } : {}),
     ...(chatPersona ? { chatPersona } : {}),
+    ...(inboundDebounceSeconds !== undefined ? { inboundDebounceSeconds } : {}),
+    ...(quietHours ? { quietHours } : {}),
     ...(typeof src.updatedAt === 'string' && src.updatedAt ? { updatedAt: src.updatedAt } : {}),
   }
 }
 
 export function sanitizeDsBotConfig(config: ChatChannelConfig): ChatChannelConfig {
+  const memberPermission = resolveEffectiveMemberPermission(config, 'group')
   return {
     directEnabled: config.directEnabled,
-    publicGroupChatEnabled: config.publicGroupChatEnabled,
+    publicGroupChatEnabled: memberPermission !== 'disabled',
+    memberPermission,
     passiveGroupEnabled: false,
     passiveIntervalSeconds: 0,
     passiveMessageCount: 0,
@@ -377,29 +714,83 @@ export function sanitizeDsBotConfig(config: ChatChannelConfig): ChatChannelConfi
       enabled: false,
       criteria: { instructions: '', focusTopics: [], ignoreTopics: [] },
     },
+    ...(config.chatPersonaMode ? { chatPersonaMode: config.chatPersonaMode } : {}),
     ...(config.chatPersona ? { chatPersona: config.chatPersona } : {}),
     ...(config.updatedAt ? { updatedAt: config.updatedAt } : {}),
   }
 }
 
-export function resolveGroupPolicy(config: ChatChannelConfig, chatId: string): ResolvedChatGroupPolicy {
+export function resolveGroupPolicy(
+  config: ChatChannelConfig,
+  chatId: string,
+  mainAgentPersona?: string | null,
+): ResolvedChatGroupPolicy {
   const normalizedId = chatId.trim()
   const override = config.groups.find(group => group.chatId === normalizedId)
   const baseObserver = config.observer ?? DEFAULT_OBSERVER_CONFIG
+  const channelPreset: ChatScenarioPreset = config.scenarioPreset ?? (config.passiveGroupEnabled ? 'custom' : 'quiet')
+  const groupPreset: ChatGroupScenarioPreset = override?.scenarioPreset ?? 'inherit'
+  const effectiveScenarioPreset: ChatScenarioPreset = groupPreset === 'inherit' ? channelPreset : groupPreset
+  const linkedSpec = groupPreset !== 'inherit' && groupPreset !== 'custom'
+    ? CHAT_SCENARIO_PRESET_SPECS[groupPreset]
+    : (groupPreset === 'inherit' && config.scenarioPreset && config.scenarioPreset !== 'custom'
+        ? CHAT_SCENARIO_PRESET_SPECS[config.scenarioPreset]
+        : null)
+
+  const effectivePersona = resolveEffectivePersona({
+    mainAgentPersona,
+    channelPersona: config.chatPersona,
+    channelPersonaMode: config.chatPersonaMode,
+    groupPersona: override?.chatPersona,
+    groupPersonaMode: override?.chatPersonaMode,
+  })
+  const effectiveQuietHours = override?.quietHours ?? config.quietHours
+  const mergedCriteria = mergeObserverCriteria(
+    baseObserver.criteria ?? DEFAULT_OBSERVER_CRITERIA,
+    override?.observerCriteria,
+  )
+
+  const effectiveMemberPermission = resolveEffectiveMemberPermission(config, 'group', normalizedId)
+
+  if (linkedSpec && groupPreset !== 'inherit') {
+    return {
+      scenarioPreset: groupPreset,
+      effectiveScenarioPreset,
+      directEnabled: override?.directEnabled ?? linkedSpec.directEnabled,
+      publicGroupChatEnabled: effectiveMemberPermission !== 'disabled',
+      memberPermission: effectiveMemberPermission,
+      passiveGroupEnabled: linkedSpec.passiveGroupEnabled,
+      passiveIntervalSeconds: linkedSpec.passiveIntervalSeconds,
+      passiveMessageCount: linkedSpec.passiveMessageCount,
+      passiveTicketPolicy: override?.passiveTicketPolicy ?? linkedSpec.passiveTicketPolicy,
+      ...(override?.defaultProjectId ? { defaultProjectId: override.defaultProjectId } : {}),
+      ...(effectivePersona ? { chatPersona: effectivePersona } : {}),
+      ...(effectiveQuietHours ? { quietHours: effectiveQuietHours } : {}),
+      observer: {
+        ...baseObserver,
+        ...linkedSpec.observer,
+        criteria: mergedCriteria,
+      },
+    }
+  }
+
   return {
+    scenarioPreset: groupPreset,
+    effectiveScenarioPreset,
     directEnabled: override?.directEnabled ?? config.directEnabled,
-    publicGroupChatEnabled: override?.publicGroupChatEnabled ?? config.publicGroupChatEnabled,
-    passiveGroupEnabled: override?.passiveGroupEnabled ?? config.passiveGroupEnabled,
-    passiveIntervalSeconds: override?.passiveIntervalSeconds ?? config.passiveIntervalSeconds,
-    passiveMessageCount: override?.passiveMessageCount ?? config.passiveMessageCount,
+    publicGroupChatEnabled: effectiveMemberPermission !== 'disabled',
+    memberPermission: effectiveMemberPermission,
+    passiveGroupEnabled: override?.passiveGroupEnabled ?? (linkedSpec ? linkedSpec.passiveGroupEnabled : config.passiveGroupEnabled),
+    passiveIntervalSeconds: override?.passiveIntervalSeconds ?? (linkedSpec ? linkedSpec.passiveIntervalSeconds : config.passiveIntervalSeconds),
+    passiveMessageCount: override?.passiveMessageCount ?? (linkedSpec ? linkedSpec.passiveMessageCount : config.passiveMessageCount),
     passiveTicketPolicy: override?.passiveTicketPolicy ?? config.passiveTicketPolicy,
     ...(override?.defaultProjectId ? { defaultProjectId: override.defaultProjectId } : {}),
+    ...(effectivePersona ? { chatPersona: effectivePersona } : {}),
+    ...(effectiveQuietHours ? { quietHours: effectiveQuietHours } : {}),
     observer: {
       ...baseObserver,
-      criteria: mergeObserverCriteria(
-        baseObserver.criteria ?? DEFAULT_OBSERVER_CRITERIA,
-        override?.observerCriteria,
-      ),
+      ...(linkedSpec ? linkedSpec.observer : {}),
+      criteria: mergedCriteria,
     },
   }
 }
@@ -416,6 +807,9 @@ export interface ChatInboundAccessDecision {
   allowed: boolean
   denied: boolean
   role: ChatActorRole
+  permission: 'admin' | ChatMemberPermission
+  canReadRepo: boolean
+  canPropose: boolean
   canDispatch: boolean
   reason?: 'user_denied' | 'user_not_allowed'
   account?: string
@@ -474,6 +868,9 @@ export function evaluateChatAccess(
       allowed: false,
       denied: true,
       role: 'member',
+      permission: 'disabled',
+      canReadRepo: false,
+      canPropose: false,
       canDispatch: false,
       reason: 'user_denied',
       ...(base.account ? { account: base.account } : {}),
@@ -484,25 +881,43 @@ export function evaluateChatAccess(
       allowed: true,
       denied: false,
       role: 'admin',
+      permission: 'admin',
+      canReadRepo: true,
+      canPropose: true,
       canDispatch: true,
       ...(base.account ? { account: base.account } : {}),
     }
   }
-  const meshBot = input.channelId === 'ds-bot' && isMeshBotSender(input.channelId, input.userId)
-  const memberAllowed = input.scope === 'direct'
-    ? input.channelId === 'ds-bot'
-    : input.channelId === 'ds-bot'
-      ? meshBot
-        ? config.access.allowUsers.some(entry => entry.trim().toLowerCase() === input.userId.trim().toLowerCase())
-        || (input.chatId ? resolveGroupPolicy(config, input.chatId) : config).publicGroupChatEnabled
-        : true
-      : (input.chatId ? resolveGroupPolicy(config, input.chatId) : config).publicGroupChatEnabled
-  if (memberAllowed) {
+  const effectivePermission = resolveEffectiveMemberPermission(config, input.scope, input.chatId)
+  const isDsBot = Boolean(input.channelId && chatPlatformOf(input.channelId) === 'ds-bot')
+  const isDsBotDirect = input.scope === 'direct' && isDsBot
+  if (isMeshBotSender(input.channelId, input.userId)) {
+    const allowed = isDsBotDirect
+      || config.access.allowUsers.some(entry => entry.trim().toLowerCase() === input.userId.trim().toLowerCase())
+      || effectivePermission !== 'disabled'
+    return {
+      allowed,
+      denied: false,
+      role: 'member',
+      permission: allowed ? 'chat_only' : 'disabled',
+      canReadRepo: false,
+      canPropose: false,
+      canDispatch: false,
+      ...(!allowed ? { reason: 'user_not_allowed' as const } : {}),
+      ...(base.account ? { account: base.account } : {}),
+    }
+  }
+  const resolvedPermission: ChatMemberPermission = isDsBot && effectivePermission === 'disabled'
+    ? 'chat_only'
+    : effectivePermission
+  if (resolvedPermission !== 'disabled') {
+    const caps = memberPermissionCapabilities(resolvedPermission)
     return {
       allowed: true,
       denied: false,
       role: 'member',
-      canDispatch: false,
+      permission: resolvedPermission,
+      ...caps,
       ...(base.account ? { account: base.account } : {}),
     }
   }
@@ -510,6 +925,9 @@ export function evaluateChatAccess(
     allowed: false,
     denied: false,
     role: 'member',
+    permission: 'disabled',
+    canReadRepo: false,
+    canPropose: false,
     canDispatch: false,
     reason: 'user_not_allowed',
     ...(base.account ? { account: base.account } : {}),
@@ -538,7 +956,7 @@ export function isApprovalAllowed(
 export function extractChatScopeAndId(channelId: ChatChannelId, threadIdOrRefId: string): { scope: ChatScope, chatId: string } {
   const prefix = `${channelId}:`
   const refId = threadIdOrRefId.startsWith(prefix) ? threadIdOrRefId.slice(prefix.length) : threadIdOrRefId
-  if (channelId === 'feishu') {
+  if (chatPlatformOf(channelId) === 'feishu') {
     if (refId.startsWith('dm:'))
       return { scope: 'direct', chatId: refId.slice(3) }
     const sep = refId.indexOf(':')

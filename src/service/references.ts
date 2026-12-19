@@ -4,6 +4,7 @@ import { extractChatScopeAndId } from '@/channel/chat/config'
 import { isChatChannelId } from '@/channel/chat/registry'
 import { db } from '@/database'
 import { roles } from '@/database/inbox-roles'
+import { DEFAULT_MAIN_AGENT_ID } from '@/database/models/main-agent'
 import { defineService } from '@/utils/service'
 import { ShortIds } from '@/utils/short-ids'
 
@@ -17,8 +18,10 @@ let mailCursor = 0
 
 export const references = defineService({
   scope(identity: Identity): InboxScope | null {
+    if (identity.role === 'reception')
+      return { type: 'reception', mainAgentId: identity.mainAgentId ?? DEFAULT_MAIN_AGENT_ID }
     if (identity.role === 'orchestrator')
-      return { type: 'orchestrator' }
+      return { type: 'orchestrator', mainAgentId: identity.mainAgentId ?? DEFAULT_MAIN_AGENT_ID }
     if (identity.role === 'manager' && identity.projectId)
       return { type: 'manager', projectId: identity.projectId }
     if (identity.role === 'supervisor' && identity.supervisorId)
@@ -33,7 +36,7 @@ export const references = defineService({
     const hidden = new Set<string>()
     const chats = new Set<string>()
     const scope = identity && references.scope(identity)
-    const owned = new Set(pending.filter(row => scope && db.inbox.owns({ ...row, type: roles[row.type] }, scope)).map(row => row.id))
+    const owned = new Set(pending.filter(row => scope && db.inbox.owns({ ...row, type: roles[row.type], origin: roles[row.origin] }, scope)).map(row => row.id))
     const refs = new ShortIds(history, (kind, id) => {
       if (kind === 'i')
         return !identity || owned.has(id)
@@ -60,7 +63,7 @@ export const references = defineService({
       }
       triggerCursor = Math.max(triggerCursor, trigger.cursor)
     }
-    const global = !identity || identity.role === 'orchestrator'
+    const global = !identity || identity.role === 'orchestrator' || identity.role === 'reception'
     for (const project of projects) {
       const own = global || project.id === identity?.projectId
       refs.add('p', project.id, own || identity?.role === 'supervisor')

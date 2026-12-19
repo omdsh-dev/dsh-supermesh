@@ -1,0 +1,37 @@
+// ===========================================================================
+// 主代理（多业务域隔离）
+// ===========================================================================
+
+/// 一个业务主代理：持有独立的后台主编排会话（main）、非思考前台接待会话（reception）、
+/// 独立绑定的聊天渠道实例以及专属轻量记忆文件（MEMORY.md）。
+/// GitHub / GitLab 与 Git 项目池全局共享，由自动归属分类器或项目默认归属路由至对应主代理。
+model MainAgent {
+  id                    String  @id
+  /// 展示名，例如「默认主代理」「AA 业务」「BB 业务」
+  name                  String
+  /// 业务职责描述，供 Git 渠道自动归属分类器判断
+  description           String  @default("")
+  /// 默认主代理标记（全局有且仅有一条，承接旧单实例数据与兜底路由）
+  isDefault             Boolean @default(false)
+  /// 是否启用
+  enabled               Boolean @default(true)
+  /// 主代理级默认聊天人设（可被渠道或单群覆盖）
+  persona               String  @default("")
+  /// 后台主编排会话 ID
+  orchestratorSessionId String?
+  /// 前台接待会话 ID（非思考快速响应）
+  receptionSessionId    String?
+  /// 可选专属模型覆盖 JSON（{ reception?: RoleModel | null, main?: RoleModel | null }）
+  modelOverrides        String?
+  createdAt             String
+  updatedAt             String
+
+  channels Channel[]
+  projects Project[]
+  threads  Thread[]
+  tickets  Ticket[]
+  inboxes  Inbox[]
+
+  @@index([isDefault])
+  @@map("main_agent")
+}

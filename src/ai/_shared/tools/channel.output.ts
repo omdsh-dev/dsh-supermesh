@@ -80,6 +80,9 @@ export function channelContext(refs: ShortIds, context: Awaited<ReturnType<typeo
 export interface ChannelTriggerView extends ReturnType<typeof channelTrigger> {
   strength?: string
   senderRole?: string
+  permission?: string
+  canReadRepo?: boolean
+  canPropose?: boolean
   canDispatch?: boolean
   scope?: string
 }
@@ -156,6 +159,9 @@ export function renderTriggerMeta(trigger: ChannelTriggerView, thread: ChannelTh
       `human=${Boolean(trigger.human)}`,
       `mentioned=${Boolean(trigger.mentioned)}`,
       `senderRole=${trigger.senderRole ?? 'null'}`,
+      trigger.permission ? `permission=${trigger.permission}` : undefined,
+      trigger.canReadRepo !== undefined ? `canReadRepo=${trigger.canReadRepo}` : undefined,
+      trigger.canPropose !== undefined ? `canPropose=${trigger.canPropose}` : undefined,
       `canDispatch=${trigger.canDispatch ?? 'null'}`,
       trigger.scope ? `scope=${trigger.scope}` : undefined,
     ),

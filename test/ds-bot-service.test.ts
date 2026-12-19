@@ -55,7 +55,8 @@ describe('dS Bot 协作渠道', () => {
     expect(evaluateChatAccess(config, direct)).toMatchObject({ allowed: true, canDispatch: false, role: 'member' })
     expect(evaluateChatAccess(config, { ...direct, scope: 'group' })).toMatchObject({ allowed: true, canDispatch: false })
     expect(evaluateChatAccess({ ...config, access: { allowUsers: [userId], denyUsers: [userId] } }, direct)).toMatchObject({ allowed: false, denied: true, canDispatch: false })
-    expect(evaluateChatAccess(config, { ...direct, channelId: 'feishu' })).toMatchObject({ allowed: false, canDispatch: false })
+    expect(evaluateChatAccess(config, { ...direct, channelId: 'feishu' })).toMatchObject({ allowed: true, role: 'member', canDispatch: false })
+    expect(evaluateChatAccess({ ...config, memberPermission: 'disabled', publicGroupChatEnabled: false }, { ...direct, channelId: 'feishu' })).toMatchObject({ allowed: false, canDispatch: false })
     expect(extractChatScopeAndId('ds-bot', 'ds-bot:c2c:dm:bot-one')).toEqual({ scope: 'direct', chatId: 'dm:bot-one' })
     const refs = new ShortIds()
     const [title, source] = formatWorkerSourceLines([{ threadId: 'ds-bot:group:room:bot:team' }], refs)
@@ -238,7 +239,15 @@ describe('dS Bot 协作渠道', () => {
     await devops.save('ds-bot', { chatConfig: { access: { allowUsers: [senderId, userId], bindings: [{ account: userId, userIds: [senderId] }] } } })
     const config = await chat.loadConfig('ds-bot')
     const actor = { channelId: 'ds-bot', userId: senderId, administrators: [senderId, userId], scope: 'group', chatId } as const
-    expect(evaluateChatAccess(config, actor)).toEqual({ allowed: true, denied: false, role: 'member', canDispatch: false })
+    expect(evaluateChatAccess(config, actor)).toEqual({
+      allowed: true,
+      denied: false,
+      role: 'member',
+      permission: 'chat_only',
+      canReadRepo: false,
+      canPropose: false,
+      canDispatch: false,
+    })
     expect(isApprovalAllowed(config, senderId, actor.administrators, 'ds-bot')).toBe(false)
     expect(evaluateChatAccess({ ...config, publicGroupChatEnabled: false }, actor).allowed).toBe(true)
     expect(evaluateChatAccess({ ...config, publicGroupChatEnabled: false, access: { ...config.access, allowUsers: [] } }, actor).allowed).toBe(false)
@@ -265,7 +274,7 @@ describe('dS Bot 协作渠道', () => {
     const result = await instance.handleInbound(delegated)
     expect(result).toMatchObject({ action: 'triggered', threadId })
     expect((await instance.handleInbound(delegated)).action).toBe('deduped')
-    expect((await db.inbox.listPending('orchestrator')).filter(row => row.triggerId === result.triggerId)).toHaveLength(1)
+    expect((await db.inbox.listPending('reception')).filter(row => row.triggerId === result.triggerId)).toHaveLength(1)
     const trigger = await db.trigger.findById(result.triggerId!)
     expect(trigger).toMatchObject({ actorName: '同群助手', human: 0, mentioned: 1 })
     const { latestTriggerStrength, resolveChatTriggerAuthority } = await import('@/service/admission')
@@ -442,7 +451,7 @@ describe('dS Bot 协作渠道', () => {
       `ds-bot:group:room:${botId}:alpha`,
       `ds-bot:group:room:${botId}:beta`,
     ])
-    const pending = await db.inbox.listPending('orchestrator')
+    const pending = await db.inbox.listPending('reception')
     expect(pending.filter(row => row.threadId?.includes(botId)).map(row => row.message)).toEqual(['私聊内容', '群 A', '群 B'])
     const ask = await db.inbox.enqueueAsk({ type: 'user', origin: 'orchestrator', threadId: alpha.threadId, triggerId: alpha.triggerId, message: '选择版本' })
     const answer = `answer [${ask.id}]: v1`

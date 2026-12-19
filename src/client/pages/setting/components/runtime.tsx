@@ -2,10 +2,11 @@ import type { ReactNode } from 'react'
 import type { PatchApiSupermeshSettingBody } from '@/client/apis/index.type'
 import type { DshSupermeshKey } from '@/client/locale'
 import type { RuntimeSettings } from '@/client/store/setting'
-import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
-import { useId } from 'react'
+import { Button, IconChevronDownOutlineRegular, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useId, useState } from 'react'
+import { StickySaveBar } from '@/client/components/sticky-save-bar'
 import { useTranslation } from '@/client/hooks/use-translation'
-import { GROUPS, LIMITS, validSettings } from '@/client/store/setting'
+import { GROUPS, LIMITS, RECOMMENDED_RUNTIME_DEFAULTS, validSettings } from '@/client/store/setting'
 
 interface NumericFieldSpec {
   key: keyof typeof LIMITS
@@ -30,6 +31,12 @@ const AUTO_MERGE_LINES_FIELD: NumericFieldSpec = {
 const DELIVERY_FIELDS: readonly NumericFieldSpec[] = [
   { key: 'deliveryMaxAttempts', label: 'settingDeliveryAttempts', help: 'settingDeliveryAttemptsHelp', unit: 'settingAttemptsUnit' },
   { key: 'deliveryRetryCeilingSeconds', label: 'settingRetryCeiling', help: 'settingRetryCeilingHelp', unit: 'settingSecondsUnit' },
+]
+
+const MEMORY_LIMIT_FIELDS: readonly NumericFieldSpec[] = [
+  { key: 'memoryMaxTotalChars', label: 'settingMemoryMaxTotalChars', help: 'settingMemoryMaxTotalCharsHelp', unit: 'settingCharsUnit' },
+  { key: 'memoryMaxEntries', label: 'settingMemoryMaxEntries', help: 'settingMemoryMaxEntriesHelp', unit: 'settingItemsUnit' },
+  { key: 'memoryMaxEntryChars', label: 'settingMemoryMaxEntryChars', help: 'settingMemoryMaxEntryCharsHelp', unit: 'settingCharsUnit' },
 ]
 
 function NumericControl({
@@ -79,8 +86,7 @@ function NumericControl({
   )
 }
 
-export function Runtime({ section, value, baseline, pending, failed, onChange, onDiscard, onSave }: {
-  section: 'execution' | 'delivery'
+export function Runtime({ value, baseline, pending, failed, onChange, onDiscard, onSave }: {
   value: RuntimeSettings
   baseline: RuntimeSettings
   pending: boolean
@@ -91,49 +97,75 @@ export function Runtime({ section, value, baseline, pending, failed, onChange, o
 }): ReactNode {
   const { t } = useTranslation()
   const prefix = useId()
-  const dirty = GROUPS[section].some(key => value[key] !== baseline[key])
+  const [deliveryOpen, setDeliveryOpen] = useState(false)
+  const dirty = GROUPS.runtime.some(key => value[key] !== baseline[key])
   const candidate = {
     ...baseline,
-    ...Object.fromEntries(GROUPS[section].map(key => [key, value[key]])),
+    ...Object.fromEntries(GROUPS.runtime.map(key => [key, value[key]])),
     administrators: value.administrators,
     autoArchiveWorkers: value.autoArchiveWorkers,
   }
   const valid = validSettings(candidate)
-  const primaryFields = section === 'execution' ? EXECUTION_FIELDS : DELIVERY_FIELDS
+  const isAtRecommended = GROUPS.runtime.every(key => value[key] === RECOMMENDED_RUNTIME_DEFAULTS[key])
 
   return (
     <form
-      className="overflow-hidden rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)"
+      className="flex flex-col gap-4"
       onSubmit={(event) => {
         event.preventDefault()
-        if (valid && dirty && !pending)
-          void onSave(Object.fromEntries(GROUPS[section].map(key => [key, value[key]])))
+        if (valid && dirty && !pending) {
+          void onSave({
+            maxWorkers: value.maxWorkers,
+            humanReservedSlots: value.humanReservedSlots,
+            backgroundLimitMinutes: value.backgroundLimitMinutes,
+            autoMerge: value.autoMerge,
+            autoMergeMaxLines: value.autoMergeMaxLines,
+            deliveryMaxAttempts: value.deliveryMaxAttempts,
+            deliveryRetryCeilingSeconds: value.deliveryRetryCeilingSeconds,
+            memoryLimits: {
+              maxTotalChars: value.memoryMaxTotalChars,
+              maxEntries: value.memoryMaxEntries,
+              maxEntryChars: value.memoryMaxEntryChars,
+            },
+          })
+        }
       }}
       aria-labelledby={`${prefix}-runtime`}
     >
-      <header className="px-5 py-4">
-        <h3 id={`${prefix}-runtime`} className="m-0 text-sm font-medium text-(--dsw-alias-label-primary)">{t(section === 'execution' ? 'settingExecution' : 'settingDelivery')}</h3>
-        <p className="m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t(section === 'execution' ? 'settingExecutionDescription' : 'settingDeliveryDescription')}</p>
-      </header>
-      {primaryFields.map((field) => {
-        const id = `${prefix}-${field.key}`
-        return (
-          <div key={field.key} className="flex flex-wrap items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) px-5 py-4">
-            <div className="min-w-0 flex-1 basis-52">
-              <label htmlFor={id} className="text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t(field.label)}</label>
-              <p id={`${id}-help`} className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t(field.help)}</p>
-            </div>
-            <NumericControl
-              id={id}
-              field={field}
-              value={value[field.key]}
-              disabled={pending}
-              onChange={next => onChange({ [field.key]: next })}
-            />
+      <div className="rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)">
+        <header className="flex flex-wrap items-start justify-between gap-3 px-5 py-4">
+          <div className="min-w-0 flex-1">
+            <h3 id={`${prefix}-runtime`} className="m-0 text-sm font-medium text-(--dsw-alias-label-primary)">{t('settingRuntime')}</h3>
+            <p className="m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('settingRuntimeDescription')}</p>
           </div>
-        )
-      })}
-      {section === 'execution' && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={pending || isAtRecommended}
+            onClick={() => onChange({ ...RECOMMENDED_RUNTIME_DEFAULTS })}
+          >
+            {t('settingResetRecommended')}
+          </Button>
+        </header>
+        {EXECUTION_FIELDS.map((field) => {
+          const id = `${prefix}-${field.key}`
+          return (
+            <div key={field.key} className="flex flex-wrap items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) px-5 py-4">
+              <div className="min-w-0 flex-1 basis-52">
+                <label htmlFor={id} className="text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t(field.label)}</label>
+                <p id={`${id}-help`} className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t(field.help)}</p>
+              </div>
+              <NumericControl
+                id={id}
+                field={field}
+                value={value[field.key]}
+                disabled={pending}
+                onChange={next => onChange({ [field.key]: next })}
+              />
+            </div>
+          )
+        })}
         <div className="border-t border-(--dsw-alias-border-l3) px-5 py-4">
           <div className="flex items-center justify-between gap-4">
             <div className="min-w-0">
@@ -158,13 +190,77 @@ export function Runtime({ section, value, baseline, pending, failed, onChange, o
             </div>
           )}
         </div>
-      )}
-      {failed && <p role="alert" className="m-0 px-5 pb-3 text-xs text-(--dsw-alias-state-error-primary)">{t('settingSaveFailed')}</p>}
-      <footer className="flex flex-wrap items-center justify-end gap-3 border-t border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-5 py-3">
-        {dirty && !valid && <p role="status" className="m-0 mr-auto text-xs text-(--dsw-alias-state-error-primary)">{t('settingInvalid')}</p>}
-        <Button type="button" size="sm" variant="ghost" disabled={pending || !dirty} onClick={onDiscard}>{t('settingDiscard')}</Button>
-        <Button type="submit" size="sm" variant="primary" disabled={pending || !dirty || !valid}>{t(pending ? 'channelSaving' : 'settingSave')}</Button>
-      </footer>
+        <div className="border-t border-(--dsw-alias-border-l3) px-5 py-4">
+          <div className="mb-3">
+            <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('settingMemoryLimitsTitle')}</h4>
+            <p className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('settingMemoryLimitsDesc')}</p>
+          </div>
+          <div className="flex flex-col divide-y divide-(--dsw-alias-border-l3) rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill)">
+            {MEMORY_LIMIT_FIELDS.map((field) => {
+              const id = `${prefix}-${field.key}`
+              return (
+                <div key={field.key} className="flex flex-wrap items-center justify-between gap-4 px-4 py-3">
+                  <div className="min-w-0 flex-1 basis-52">
+                    <label htmlFor={id} className="text-xs leading-5 font-medium text-(--dsw-alias-label-primary)">{t(field.label)}</label>
+                    <p id={`${id}-help`} className="m-0 mt-0.5 text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t(field.help)}</p>
+                  </div>
+                  <NumericControl
+                    id={id}
+                    field={field}
+                    value={value[field.key]}
+                    disabled={pending}
+                    onChange={next => onChange({ [field.key]: next })}
+                  />
+                </div>
+              )
+            })}
+          </div>
+        </div>
+        <div className="border-t border-(--dsw-alias-border-l3) px-5 py-3.5">
+          <button
+            type="button"
+            aria-expanded={deliveryOpen}
+            onClick={() => setDeliveryOpen(prev => !prev)}
+            className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border-0 bg-transparent px-1 py-1 text-left font-[inherit] text-[13px] font-medium text-(--dsw-alias-label-primary) outline-none hover:bg-(--dsw-alias-card-fill)"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <IconChevronDownOutlineRegular size={14} className={`text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${deliveryOpen ? '' : '-rotate-90'}`} />
+              <span>{t('settingRuntimeDeliveryAdvanced')}</span>
+            </span>
+            <span className="text-[11px] font-normal text-(--dsw-alias-label-tertiary)">{t('channelChatAdvancedHint')}</span>
+          </button>
+          {deliveryOpen && (
+            <div className="mt-3 flex flex-col divide-y divide-(--dsw-alias-border-l3) rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill)">
+              {DELIVERY_FIELDS.map((field) => {
+                const id = `${prefix}-${field.key}`
+                return (
+                  <div key={field.key} className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
+                    <div className="min-w-0 flex-1 basis-52">
+                      <label htmlFor={id} className="text-xs leading-5 font-medium text-(--dsw-alias-label-primary)">{t(field.label)}</label>
+                      <p id={`${id}-help`} className="m-0 mt-0.5 text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t(field.help)}</p>
+                    </div>
+                    <NumericControl
+                      id={id}
+                      field={field}
+                      value={value[field.key]}
+                      disabled={pending}
+                      onChange={next => onChange({ [field.key]: next })}
+                    />
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+      <StickySaveBar
+        dirty={dirty}
+        valid={valid}
+        pending={pending}
+        submit
+        error={failed ? t('settingSaveFailed') : (dirty && !valid ? t('settingInvalid') : null)}
+        onDiscard={onDiscard}
+      />
     </form>
   )
 }
