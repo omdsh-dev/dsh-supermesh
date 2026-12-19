@@ -18155,13 +18155,13 @@ const inbox = defineService({
 			agent.followup(reminderMessage);
 			return;
 		}
-		const headline = `你有${mailbox.pendingCount}个未处理邮件。用 read_mailbox 读取邮件和项目上下文，处理完成后显式完成邮件。`;
+		const headline = `你有${mailbox.pendingCount}个未处理邮件。用 inbox_read 读取邮件和项目上下文，处理完成后显式完成邮件。`;
 		const textParts = [headline];
 		if (mailbox.role === "reception" && mailbox.messages.length > 0 && mailbox.messages.length <= 3) {
 			const nowIso = (/* @__PURE__ */ new Date()).toISOString();
 			const unreadIds = mailbox.messages.filter((item) => !item.readAt).map((item) => item.id);
 			if (unreadIds.length > 0) await db.inbox.markRead(unreadIds, nowIso).catch(() => void 0);
-			const inlineParts = [`你有 ${mailbox.pendingCount} 条待处理聊天/协作消息（已内联全文与近期上下文，可直接 send_channel / delegate_to_orchestrator / inbox_kill，无需额外调 read_mailbox）：`];
+			const inlineParts = [`你有 ${mailbox.pendingCount} 条待处理聊天/协作消息（已内联全文与近期上下文，可直接 send_channel / delegate_to_orchestrator / inbox_kill，无需额外调 inbox_read）：`];
 			for (const item of mailbox.messages) {
 				if (item.thread?.kind === "chat" && item.threadId) await markThread({ agent }, item.threadId).catch(() => void 0);
 				const meta = [
@@ -18576,7 +18576,7 @@ const presets = [
 	"supervisor"
 ];
 const presetIds = new Set(presets);
-const workerExcludedPresets = /* @__PURE__ */ new Set(["cordis"]);
+const workerExcludedPresets = /* @__PURE__ */ new Set(["cordis", "worker"]);
 const registered = /* @__PURE__ */ new Set();
 const activeWorkers = /* @__PURE__ */ new Set();
 const persistedMetaCache = /* @__PURE__ */ new Map();
@@ -19649,7 +19649,7 @@ const devops = defineService({
 	save(kind, patch) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.saveConfig(kind, patch));
 		return channel.serialize(() => save(kind, patch)).then(async (view) => {
-			const { shell } = await import("./shell-Bw5HAYKw.js");
+			const { shell } = await import("./shell-B1Na_1vZ.js");
 			await shell.refresh();
 			return view;
 		});
@@ -19657,7 +19657,7 @@ const devops = defineService({
 	removeCredentials(kind) {
 		if (isChatChannelId(kind)) return channel.serialize(() => chat.removeCredentials(kind));
 		return channel.serialize(() => removeCredentials(kind)).then(async (view) => {
-			const { shell } = await import("./shell-Bw5HAYKw.js");
+			const { shell } = await import("./shell-B1Na_1vZ.js");
 			await shell.refresh();
 			return view;
 		});
@@ -23412,7 +23412,7 @@ async function remindMissedDispatch(ticket) {
 		kind: "ticket",
 		ticketId: ticket.id,
 		title: ticket.title,
-		message: `${ticket.id} 可以派工：没有未完成的前置依赖。用 create_worker 开工。`
+		message: `${ticket.id} 可以派工：没有未完成的前置依赖。用 dispatch_worker 开工。`
 	});
 }
 /** 派工失败必须让编排看见原因：票退回 queued 后不会自动重试，只能由它显式重派。 */
@@ -23427,7 +23427,7 @@ async function notifyDispatchFailure(ticketId, reason, at) {
 		kind: "notice",
 		ticketId: ticket.id,
 		title: ticket.title,
-		message: `${ticket.id} 派工失败：${reason}。票已退回 queued；用 create_worker 重新派工。`
+		message: `${ticket.id} 派工失败：${reason}。票已退回 queued；用 dispatch_worker 重新派工。`
 	}).catch(() => void 0);
 }
 async function deferWhileWaiting(current) {
@@ -23459,7 +23459,7 @@ async function closingText(id) {
 }
 /**
 * Worker 是独立根会话，不在官方 subagent 树里，拿不到官方的结算通知。
-* 结算落成项目编排的一条邮件：会话里只留紧凑通知，收尾文本由 read_mailbox 取。
+* 结算落成项目编排的一条邮件：会话里只留紧凑通知，收尾文本由 inbox_read 取。
 */
 async function notifyRouter(current, reason) {
 	try {
@@ -23858,7 +23858,7 @@ async function normalizeAndValidateTicketApproval(params) {
 	const summary = params.approval.summary?.trim() || void 0;
 	if (!params.trigger || !params.thread || params.thread.kind !== "chat" || !isChatChannelId(params.thread.channelId)) throw new Error("附带 approval 发起建单确认时，必须提供聊天渠道触发的 triggerId");
 	if (!title) throw new Error("approval.title 不能为空，请写清拟创建的工单标题");
-	if (projectId && !await db.project.findById(projectId)) throw new Error(`approval.projectId "${projectId}" 不存在，请通过 ${params.thread.channelId === "ds-bot" && params.thread.id.startsWith("ds-bot:group:") ? "read_channel 的 meta 视图" : "read_mailbox"} 核对可用项目 ID`);
+	if (projectId && !await db.project.findById(projectId)) throw new Error(`approval.projectId "${projectId}" 不存在，请通过 ${params.thread.channelId === "ds-bot" && params.thread.id.startsWith("ds-bot:group:") ? "read_channel 的 meta 视图" : "inbox_read"} 核对可用项目 ID`);
 	return {
 		title,
 		...projectId ? { projectId } : {},
@@ -24136,7 +24136,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset) {
-					const { chat } = await import("./chat-DEKMkJFI.js");
+					const { chat } = await import("./chat-B9DUavMT.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -24156,7 +24156,7 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		{
-			const { chat } = await import("./chat-DEKMkJFI.js");
+			const { chat } = await import("./chat-B9DUavMT.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();

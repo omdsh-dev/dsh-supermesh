@@ -227,7 +227,7 @@ export async function normalizeAndValidateTicketApproval(params: {
   if (!title)
     throw new Error('approval.title 不能为空，请写清拟创建的工单标题')
   if (projectId && !(await db.project.findById(projectId)))
-    throw new Error(`approval.projectId "${projectId}" 不存在，请通过 ${params.thread.channelId === 'ds-bot' && params.thread.id.startsWith('ds-bot:group:') ? 'read_channel 的 meta 视图' : 'read_mailbox'} 核对可用项目 ID`)
+    throw new Error(`approval.projectId "${projectId}" 不存在，请通过 ${params.thread.channelId === 'ds-bot' && params.thread.id.startsWith('ds-bot:group:') ? 'read_channel 的 meta 视图' : 'inbox_read'} 核对可用项目 ID`)
 
   return {
     title,

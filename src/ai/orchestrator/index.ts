@@ -25,7 +25,7 @@ export const orchestrator = definePreset({
 
     sharedCommunicate.answer,
 
-    inbox.read_mailbox,
+    inbox.inbox_read,
     inbox.inbox_list,
     inbox.inbox_kill,
 
@@ -46,8 +46,7 @@ export const orchestrator = definePreset({
 
     ticketTools.list_ticket,
     ticketTools.create_ticket,
-    sharedTicket.dispatch_ticket,
-    sharedTicket.note_ticket,
+    sharedTicket.dispatch_manager,
 
     threadTools.triage_thread,
     threadTools.attach_thread_to_ticket,

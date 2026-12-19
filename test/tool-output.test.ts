@@ -54,7 +54,7 @@ function thread(overrides: Partial<ThreadRow> = {}): ThreadRow {
   }
 }
 
-describe('read_mailbox 分组摘要', () => {
+describe('inbox_read 分组摘要', () => {
   it('按项目与话题分组，共享来源只写一次，逐封保留权限与待办', () => {
     const refs = new ShortIds()
     const mailbox = {
@@ -136,7 +136,7 @@ describe('read_mailbox 分组摘要', () => {
     }
     const summary = formatMailbox(refs, mailbox)
     expect(summary).toContain('…')
-    const hint = `原文：read_mailbox {"ids":["${refs.short('i', 'inbox-long')}"]}`
+    const hint = `原文：inbox_read {"ids":["${refs.short('i', 'inbox-long')}"]}`
     expect(summary).toContain(hint)
     const full = formatMailbox(refs, mailbox, { selected: true })
     expect(full).toContain(body)

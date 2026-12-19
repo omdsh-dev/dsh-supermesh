@@ -303,7 +303,7 @@ export function formatMailbox(refs: ShortIds, mailbox: MailboxView, options: { s
   }
   if (truncated.length) {
     const ids = truncated.slice(0, 8)
-    lines.push(`原文：read_mailbox {"ids":[${ids.map(id => JSON.stringify(id)).join(',')}]}${truncated.length > ids.length ? ' …' : ''}`)
+    lines.push(`原文：inbox_read {"ids":[${ids.map(id => JSON.stringify(id)).join(',')}]}${truncated.length > ids.length ? ' …' : ''}`)
   }
   return lines.join('\n')
 }
