@@ -25,14 +25,12 @@ export const references = defineService({
       return { type: 'orchestrator', mainAgentId: identity.mainAgentId ?? DEFAULT_MAIN_AGENT_ID }
     if (identity.role === 'manager' && identity.projectId)
       return { type: 'manager', projectId: identity.projectId }
-    if (identity.role === 'supervisor' && identity.supervisorId)
-      return { type: 'supervisor', supervisorId: identity.supervisorId }
     return null
   },
   async load(identity?: Identity) {
-    const { threads, triggers, projects, workers, supervisors, assignments, mail, pending } = await db.reference.listCandidates(triggerCursor, mailCursor)
+    const { threads, triggers, projects, workers, mail, pending } = await db.reference.listCandidates(triggerCursor, mailCursor)
     const linked = identity?.role === 'worker' && identity.ticketId
-      ? new Set((await db.ticketThread.listByTicket(identity.ticketId)).map(link => link.threadId))
+      ? new Set((await db.ticketThread.listSubscriptionsByTicket(identity.ticketId)).map(link => link.threadId))
       : new Set<string>()
     const hidden = new Set<string>()
     const chats = new Set<string>()
@@ -69,19 +67,12 @@ export const references = defineService({
     const global = !identity || identity.role === 'orchestrator' || identity.role === 'reception'
     for (const project of projects) {
       const own = global || project.id === identity?.projectId
-      refs.add('p', project.id, own || identity?.role === 'supervisor')
+      refs.add('p', project.id, own)
       if (project.orchestratorSessionId)
         refs.add('s', project.orchestratorSessionId, own)
     }
     for (const worker of workers)
       refs.add('s', worker.id, !identity || worker.id === identity.workerId || (identity.role === 'manager' && worker.projectId === identity.projectId))
-    const related = new Set(assignments.filter(link => link.projectId === identity?.projectId).map(link => link.supervisorId))
-    for (const supervisor of supervisors) {
-      const visible = global || supervisor.id === identity?.supervisorId || (identity?.role === 'manager' && related.has(supervisor.id))
-      refs.add('sv', supervisor.id, visible)
-      if (supervisor.sessionId)
-        refs.add('s', supervisor.sessionId, visible)
-    }
     for (const row of mail) {
       history.add('i', row.id)
       mailCursor = Math.max(mailCursor, row.cursor)

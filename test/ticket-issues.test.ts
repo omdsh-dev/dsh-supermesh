@@ -26,7 +26,8 @@ beforeEach(async () => {
     await db.insertInto('channel').values({ id: channel, name: channel, createdAt: at, ...config }).onConflict(oc => oc.column('id').doUpdateSet(config)).execute()
   }
   const base = { projectId, createdAt: at, updatedAt: at }
-  await db.insertInto('project').values({ id: projectId, name: projectId, workspaceId: projectId, directory: `/${projectId}`, remoteUrl, enabled: 1, createdAt: at, updatedAt: at }).execute()
+  await db.insertInto('project').values({ id: projectId, name: projectId, enabled: 1, createdAt: at, updatedAt: at }).execute()
+  await db.insertInto('repository').values({ id: `repo-${projectId}`, projectId, name: projectId, slug: projectId, workspaceId: projectId, directory: `/${projectId}`, remoteUrl, defaultBranch: 'main', sourceKind: 'local', enabled: 1, createdAt: at, updatedAt: at }).execute()
   await db.thread.record({ ...base, id: chat, refId: `group:${projectId}`, channelId: 'ds-bot', kind: 'chat', title: '需求群' })
   for (const n of [...refs, 1767, 8, 9]) {
     const kind = n === 8 ? 'pull' : 'issue'
@@ -43,6 +44,7 @@ afterEach(async () => {
   const threadIds = db.selectFrom('thread').select('id').where('projectId', '=', projectId)
   await db.deleteFrom('trigger').where('id', 'in', db.selectFrom('trigger_thread').select('triggerId').where('threadId', 'in', threadIds)).execute()
   await db.deleteFrom('thread').where('projectId', '=', projectId).execute()
+  await db.deleteFrom('repository').where('projectId', '=', projectId).execute()
   await db.deleteFrom('project').where('id', '=', projectId).execute()
   for (const channel of channels) {
     const row = previous.find(item => item.id === channel)
@@ -116,7 +118,7 @@ it('旧参数保留来源 Issue，标题不自动关联，同一 Issue 可被同
 
 it('同号 GitHub Issue 存在时仍按项目仓库关联 GitLab IID', async () => {
   const url = `https://gitlab.com/${repository}`
-  await db.updateTable('project').set({ remoteUrl: url }).where('id', '=', projectId).execute()
+  await db.updateTable('repository').set({ remoteUrl: url }).where('projectId', '=', projectId).execute()
   const refId = `${url}:issue:1760`
   const threadId = `gitlab:${refId}`
   await db.thread.record({ id: threadId, projectId, refId, channelId: 'gitlab', kind: 'issue', title: 'GitLab 问题', url: `${url}/-/issues/1760`, createdAt: at, updatedAt: at })

@@ -4,6 +4,7 @@ import type { ThreadRow } from '@/channel/_shared/types'
 import type { ChatRoundContext } from '@/channel/bot/types'
 import type { InboxRow as Message } from '@/database/inbox-roles'
 import type { DB, ThreadKind, ThreadTriage } from '@/database/types'
+import type { RepoActionOutcome, RepoActionPayload } from '@/service/repository.types'
 import type { TriggerStrength } from '@/types/admission'
 import type { ChatActorRole, ChatChannelConfig, ChatMemberPermission, ChatScope, MessagingChannelId } from '@/types/chat'
 import type {} from '@/types/mailbox'
@@ -18,11 +19,13 @@ import { db } from '@/database'
 import { DEFAULT_MAIN_AGENT_ID } from '@/database/models/main-agent'
 import { singlet } from '@/runtime/singlet'
 import { resolveChatTriggerAuthority, triggerStrength } from '@/service/admission'
+import { askScopeKeyOf, askWait } from '@/service/ask-wait'
 import { authorization, authorizationReasonLabel } from '@/service/authorization'
 import { bot } from '@/service/bot'
 import { chat } from '@/service/chat'
 import { chatEnvironment } from '@/service/chat-environment'
 import { references } from '@/service/references'
+import { repository } from '@/service/repository'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
 import { triggerRouting } from '@/service/trigger-routing'
@@ -428,10 +431,18 @@ export const inbox = defineService({
       triggerContexts.set(link.triggerId, list)
     }
     const ticketContexts = new Map<string, { relation: string, via: 'ticket', thread: Awaited<ReturnType<typeof threadInfo>> }[]>()
-    for (const link of await db.ticketContextThread.listEntriesFor([...new Set(rows.map(message => message.ticketId).filter(Boolean) as string[])])) {
-      const list = ticketContexts.get(link.ticketId) ?? []
-      list.push({ relation: 'context', via: 'ticket', thread: await threadInfo(link.thread) })
-      ticketContexts.set(link.ticketId, list)
+    for (const ticketId of new Set(rows.map(message => message.ticketId).filter((id): id is string => Boolean(id)))) {
+      const links = await db.ticketThread.listContextByTicket(ticketId)
+      if (!links.length)
+        continue
+      const list: { relation: string, via: 'ticket', thread: Awaited<ReturnType<typeof threadInfo>> }[] = []
+      for (const link of links) {
+        const thread = await db.thread.findById(link.threadId)
+        if (thread)
+          list.push({ relation: 'context', via: 'ticket', thread: await threadInfo(thread) })
+      }
+      if (list.length)
+        ticketContexts.set(ticketId, list)
     }
     const authorizationByTicket = new Map<string, { state: 'pending' | 'allowed' | 'denied', basis: string, reason: string | null, recheckedAt?: string, policyDigest: string }>()
     for (const ticketId of new Set(rows.map(message => message.ticketId).filter((id): id is string => Boolean(id)))) {
@@ -471,9 +482,41 @@ export const inbox = defineService({
     const messages = (scope.type === 'orchestrator' || scope.type === 'reception')
       ? [...enriched].sort((a, b) => orchestratorMessagePriority(a, passiveTriggerIds) - orchestratorMessagePriority(b, passiveTriggerIds) || a.createdAt.localeCompare(b.createdAt) || a.seq - b.seq)
       : enriched
-    const projects = (scope.type === 'orchestrator' || scope.type === 'reception') && rows.some(row => isMeshGroup(row.threadId))
+    const enabledProjects = (scope.type === 'orchestrator' || scope.type === 'reception') && rows.some(row => isMeshGroup(row.threadId))
       ? []
-      : (await db.project.listAll()).filter(project => project.enabled && (identity.role === 'orchestrator' || identity.role === 'reception' || project.id === identity.projectId)).map(({ id, name, directory, remoteUrl }) => ({ id, name, directory, remoteUrl, repository: repositoryOf(remoteUrl) }))
+      : (await db.project.listAll()).filter(project => project.enabled && (identity.role === 'orchestrator' || identity.role === 'reception' || project.id === identity.projectId))
+    const allRepos = enabledProjects.length ? await db.repository.listByProjectIds(enabledProjects.map(p => p.id)) : []
+    const reposByProject = new Map<string, typeof allRepos>()
+    for (const repo of allRepos) {
+      if (!repo.enabled)
+        continue
+      const list = reposByProject.get(repo.projectId)
+      if (list)
+        list.push(repo)
+      else
+        reposByProject.set(repo.projectId, [repo])
+    }
+    const projects = enabledProjects.map(({ id, name }) => {
+      const repos = (reposByProject.get(id) ?? []).map(repo => ({
+        id: repo.id,
+        name: repo.name,
+        slug: repo.slug,
+        directory: repo.directory,
+        remoteUrl: repo.remoteUrl,
+        defaultBranch: repo.defaultBranch,
+        sourceKind: repo.sourceKind,
+        repository: repositoryOf(repo.remoteUrl),
+      }))
+      const primary = repos[0]
+      return {
+        id,
+        name,
+        directory: primary?.directory ?? null,
+        remoteUrl: primary?.remoteUrl ?? null,
+        repository: primary?.repository ?? null,
+        repositories: repos,
+      }
+    })
     return { sessionId: id, role: scope.type, projects, pendingCount: pending.length, messages }
   },
   async read(id: string, ids?: string[]) {
@@ -519,12 +562,10 @@ export const inbox = defineService({
     for (const message of await db.inbox.listDelivery()) {
       if (stopped)
         break
-      const key = [message.type, message.mainAgentId ?? DEFAULT_MAIN_AGENT_ID, message.projectId, message.supervisorId, message.ticketId].join(':')
+      const key = [message.type, message.mainAgentId ?? DEFAULT_MAIN_AGENT_ID, message.projectId, message.ticketId].join(':')
       if (message.ticketId && (await db.ticket.findById(message.ticketId))?.paused)
         continue
       if (message.type === 'manager' && message.projectId && !(await db.project.findById(message.projectId))?.enabled)
-        continue
-      if (message.type === 'supervisor' && message.supervisorId && (await db.supervisor.findById(message.supervisorId))?.status !== 'active')
         continue
       if (message.kind === 'notice' && message.ticketId && message.triggerId && await triggerRouting.isContextOnly(message.triggerId, message.ticketId))
         continue
@@ -536,6 +577,16 @@ export const inbox = defineService({
         const id = await recipient(message)
         if (!id)
           throw new Error('recipient_session_unavailable')
+        if (askWait.isSessionWaiting(id)) {
+          const detail = message.title || message.message.slice(0, 80)
+          const scopeKey = message.type === 'manager'
+            ? askScopeKeyOf({ role: 'manager', projectId: message.projectId })
+            : message.type === 'reception'
+              ? askScopeKeyOf({ role: 'reception', mainAgentId: message.mainAgentId })
+              : askScopeKeyOf({ role: 'orchestrator', mainAgentId: message.mainAgentId })
+          if (askWait.interruptScope(scopeKey, detail) === 0)
+            askWait.interruptSession(id, detail)
+        }
         const agent = await session.activate(id)
         if (stopped)
           break
@@ -560,6 +611,54 @@ export const inbox = defineService({
       }
     }
   }),
+  async answerAskByUser(id: string, answer: string, at = new Date().toISOString()): Promise<{ inbox: Message, repoAction?: RepoActionOutcome } | undefined> {
+    const row = await db.inbox.answerByUser(id, answer, at)
+    if (!row)
+      return undefined
+    const repoAction = await maybeExecuteRepoAddAction(row)
+    const resolvedAnswer = repoAction ? formatRepoActionAnswer(answer, repoAction) : answer
+    if (askWait.resolveAnswered(id, resolvedAnswer)) {
+      if (row.origin === 'worker')
+        await db.inbox.finishAnswer(id, at)
+      else
+        await db.inbox.settleAnswer(id, at)
+    }
+    return { inbox: row, ...(repoAction ? { repoAction } : {}) }
+  },
+  async dismissAskByUser(id: string, reason = '用户已关闭该提问', at = new Date().toISOString()): Promise<Message | undefined> {
+    const row = await db.inbox.dismissByUser(id, reason, at)
+    if (!row)
+      return undefined
+    const dismissedDirect = askWait.resolveDismissed(id, reason)
+    const relatedOpen = row.ticketId
+      ? (await db.inbox.listByTicket(row.ticketId)).filter(item => item.id !== row.id && item.kind === 'ask' && item.status === 'pending')
+      : (await db.inbox.listRecent(200)).filter(item =>
+          item.id !== row.id
+          && item.kind === 'ask'
+          && item.status === 'pending'
+          && ((row.threadId && item.threadId === row.threadId) || (!row.threadId && row.triggerId && item.triggerId === row.triggerId)),
+        )
+    await db.inbox.closeRelatedPendingAsks(row, at, 'parent_ask_dismissed').catch(() => undefined)
+    for (const related of relatedOpen)
+      askWait.resolveDismissed(related.id, reason)
+    if (!dismissedDirect && (row.origin === 'reception' || row.origin === 'orchestrator' || row.origin === 'manager')) {
+      await db.inbox.enqueue({
+        id: `supermesh:dismiss:${row.id}`,
+        type: row.origin,
+        origin: 'channel',
+        kind: 'notice',
+        title: row.title,
+        message: `用户已关闭/忽略提问「${row.title || row.message.slice(0, 60)}」：${reason}`,
+        mainAgentId: row.mainAgentId,
+        projectId: row.projectId,
+        ticketId: row.ticketId,
+        workerId: row.workerId,
+        threadId: row.threadId,
+        triggerId: row.triggerId,
+      }).catch(() => undefined)
+    }
+    return row
+  },
   deliverAnswers: singlet('inbox:answers', async () => {
     for (const message of await db.inbox.listAnswered()) {
       if (stopped)
@@ -567,9 +666,15 @@ export const inbox = defineService({
       if (!message.answer || (message.nextRetryAt && message.nextRetryAt > new Date().toISOString()))
         continue
       try {
-        // 编排会话只收紧凑通知：答案落成一条邮件，由收件人自己 inbox_read 取。
         if (message.origin !== 'worker') {
-          await db.inbox.enqueueAnswer(message)
+          const outcome = await maybeExecuteRepoAddAction(message)
+          const resolvedAnswer = outcome ? formatRepoActionAnswer(message.answer, outcome) : message.answer
+          if (askWait.hasWaiterForAsk(message.id) && askWait.resolveAnswered(message.id, resolvedAnswer)) {
+            await db.inbox.settleAnswer(message.id, new Date().toISOString())
+            continue
+          }
+          const relayed = outcome ? { ...message, answer: resolvedAnswer } : message
+          await db.inbox.enqueueAnswer(relayed)
           await db.inbox.settleAnswer(message.id, new Date().toISOString())
           continue
         }
@@ -580,17 +685,20 @@ export const inbox = defineService({
           await db.inbox.relayAnswer(message.id, '提问的 Worker 记录已不存在，答案没能送到它手里', new Date().toISOString())
           continue
         }
-        // 还没派工的 Worker 先不收答案：等它跑起来的那一轮再送，别把记录直接改成 running。
         if (worker.status === 'queued')
           continue
         const ticket = message.ticketId ? await db.ticket.findById(message.ticketId) : undefined
-        if (ticket && !['done', 'completed', 'cancelled'].includes(ticket.status)) {
+        if (ticket && !['done', 'cancelled'].includes(ticket.status)) {
           const decision = await authorization.recheck(ticket.id, { dedupe: true })
           if (!decision.allowed) {
             await authorization.notifyDenied(ticket.id, decision)
             await db.inbox.relayAnswer(message.id, `授权复核未通过（${authorizationReasonLabel(decision.reason)}），答案未送达 Worker`, new Date().toISOString())
             continue
           }
+        }
+        if (askWait.hasWaiterForAsk(message.id) && askWait.resolveAnswered(message.id, message.answer)) {
+          await db.inbox.finishAnswer(message.id, new Date().toISOString())
+          continue
         }
         // ended 只是「这一轮跑完了」，会话还在就还能续：把 Worker 重新拉起来把答案送回去。
         // 只有会话已经归档（resolve 不到）才改投项目编排，并说明退回原因。
@@ -647,9 +755,65 @@ async function recipient(message: Message): Promise<string> {
     return session.create('orchestrator', { mainAgentId: message.mainAgentId ?? DEFAULT_MAIN_AGENT_ID })
   if (message.type === 'manager' && message.projectId)
     return session.create('manager', { projectId: message.projectId })
-  if (message.type === 'supervisor' && message.supervisorId)
-    return session.create('supervisor', { supervisorId: message.supervisorId })
   throw new Error('invalid_inbox_recipient')
+}
+
+const APPROVED_RE = /^(?:批准|同意|允许|确认|通过|好的|可以|行|是|approve|approved|allow|yes|ok|confirm)(?:[\s。.!！,，:：-]|$)/i
+const REJECTED_RE = /^(?:拒绝|不同意|取消|忽略|否|reject|rejected|deny|denied|cancel|no)(?:[\s。.!！,，:：-]|$)/i
+
+function isApprovedAnswer(answer: string | null | undefined): boolean {
+  const cleaned = (answer ?? '').trim()
+  if (!cleaned || REJECTED_RE.test(cleaned))
+    return false
+  return APPROVED_RE.test(cleaned)
+}
+
+interface StoredRepoActionPayload extends RepoActionPayload {
+  _executed?: RepoActionOutcome
+}
+
+async function maybeExecuteRepoAddAction(row: Message): Promise<RepoActionOutcome | undefined> {
+  if (row.actionKind !== 'repo_add' || !row.actionPayload)
+    return undefined
+  let parsed: StoredRepoActionPayload
+  try {
+    parsed = JSON.parse(row.actionPayload) as StoredRepoActionPayload
+  }
+  catch {
+    return undefined
+  }
+  if (!parsed || typeof parsed !== 'object')
+    return undefined
+  if (parsed._executed)
+    return parsed._executed
+  if (!isApprovedAnswer(row.answer))
+    return undefined
+  let outcome: RepoActionOutcome
+  try {
+    const result = await repository.executeRepoAction(parsed)
+    outcome = {
+      ok: true,
+      projectId: result.project.id,
+      projectName: result.project.name,
+      repositoryId: result.repository.id,
+      repositoryName: result.repository.name,
+      directory: result.repository.directory,
+    }
+  }
+  catch (error) {
+    outcome = {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
+  await db.inbox.setActionPayload(row.id, JSON.stringify({ ...parsed, _executed: outcome })).catch(() => undefined)
+  return outcome
+}
+
+function formatRepoActionAnswer(answer: string, outcome: RepoActionOutcome): string {
+  if (outcome.ok)
+    return `${answer}\n[仓库已自动落地] projectId=${outcome.projectId} (${outcome.projectName}), repositoryId=${outcome.repositoryId} (${outcome.repositoryName}), directory=${outcome.directory}`
+  return `${answer}\n[仓库落地失败] ${outcome.error ?? 'unknown_error'}`
 }
 
 function orchestratorMessagePriority(

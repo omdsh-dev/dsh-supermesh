@@ -3,14 +3,14 @@ import type { ReactNode } from 'react'
 import type { PatchApiSupermeshSettingBody } from '@/client/apis/index.type'
 import type { RuntimeSettings } from '@/client/store/setting'
 import type { InferredMode } from '@/types/admission'
-import { IconChevronDownOutlineRegular, Menu, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconChevronDownOutlineRegular, Input, Menu, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useId, useState } from 'react'
 import { ChatAdminBind } from '@/client/components/chat-admin-bind'
 import { StickySaveBar } from '@/client/components/sticky-save-bar'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { isValidAdministrator } from '@/client/pages/setting/components/administrators-input'
 import { AdministratorsSetting } from '@/client/pages/setting/components/administrators-setting'
-import { administratorSignature, INFERRED_MODES } from '@/client/store/setting'
+import { administratorSignature, INFERRED_MODES, isValidPublicBaseUrl } from '@/client/store/setting'
 
 const INFERRED_COPY = {
   off: { label: 'settingInferredOff', description: 'settingInferredOffDesc' },
@@ -31,9 +31,12 @@ export function General({ value, baseline, pending, failed, onChange, onDiscard,
   const id = useId()
   const [policyOpen, setPolicyOpen] = useState(false)
   const names = value.administrators.map(name => name.trim()).filter(Boolean)
-  const valid = names.length <= 100 && names.every(isValidAdministrator)
+  const adminsValid = names.length <= 100 && names.every(isValidAdministrator)
+  const publicUrlValid = isValidPublicBaseUrl(value.publicBaseUrl)
+  const valid = adminsValid && publicUrlValid
   const dirty = administratorSignature(value.administrators) !== administratorSignature(baseline.administrators)
     || value.inferred !== baseline.inferred
+    || value.publicBaseUrl.trim() !== baseline.publicBaseUrl.trim()
     || value.autoArchiveWorkers !== baseline.autoArchiveWorkers
 
   const inferredItems: MenuEntry[] = INFERRED_MODES.map(mode => ({
@@ -52,8 +55,15 @@ export function General({ value, baseline, pending, failed, onChange, onDiscard,
       aria-labelledby={`${id}-title`}
       onSubmit={(event) => {
         event.preventDefault()
-        if (dirty && valid && !pending)
-          void onSave({ administrators: names, inferred: value.inferred, autoArchiveWorkers: value.autoArchiveWorkers })
+        if (dirty && valid && !pending) {
+          const trimmedBase = value.publicBaseUrl.trim()
+          void onSave({
+            administrators: names,
+            inferred: value.inferred,
+            publicBaseUrl: trimmedBase || null,
+            autoArchiveWorkers: value.autoArchiveWorkers,
+          })
+        }
       }}
     >
       <div className="rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)">
@@ -69,13 +79,39 @@ export function General({ value, baseline, pending, failed, onChange, onDiscard,
           <AdministratorsSetting
             value={value.administrators}
             disabled={pending}
-            invalid={!valid}
+            invalid={!adminsValid}
             describedBy={`${id}-help`}
             onChange={administrators => onChange({ administrators })}
           />
           <div className="border-t border-(--dsw-alias-border-l3) pt-3.5">
             <ChatAdminBind administrators={names} disabled={pending} flat />
           </div>
+        </div>
+        <div className="flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) px-5 py-4">
+          <div className="min-w-0">
+            <label htmlFor={`${id}-public-url`} className="block text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">
+              {t('settingPublicBaseUrl')}
+            </label>
+            <p id={`${id}-public-url-help`} className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">
+              {t('settingPublicBaseUrlHelp')}
+            </p>
+          </div>
+          <Input
+            id={`${id}-public-url`}
+            type="url"
+            value={value.publicBaseUrl}
+            disabled={pending}
+            placeholder={t('settingPublicBaseUrlPlaceholder')}
+            aria-invalid={!publicUrlValid}
+            aria-describedby={`${id}-public-url-help`}
+            onChange={event => onChange({ publicBaseUrl: event.currentTarget.value })}
+            className="max-w-lg !text-xs"
+          />
+          {!publicUrlValid && (
+            <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">
+              {t('settingPublicBaseUrlInvalid')}
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) px-5 py-4">
           <div className="min-w-0 flex-1 basis-56">

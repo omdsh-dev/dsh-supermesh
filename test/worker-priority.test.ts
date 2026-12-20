@@ -23,7 +23,7 @@ beforeEach(async () => {
   connection = new Kysely<DB>({ dialect: new NodeSqliteDialect({ database: native }) })
   worker = new Worker(connection)
   await connection.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: at }).execute()
-  await connection.insertInto('project').values({ id: 'p1', name: 'p1', workspaceId: 'w-p1', directory: '/repo/p1', remoteUrl: 'https://github.com/owner/repo', enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+  await connection.insertInto('project').values({ id: 'p1', name: 'p1', enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
   await connection.insertInto('ticket').values([
     { id: 'T-001', projectId: 'p1', channelId: 'github', title: 'first', description: null, status: 'queued', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null },
     { id: 'T-002', projectId: 'p1', channelId: 'github', title: 'second', description: null, status: 'queued', createdAt: later, updatedAt: later, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null },

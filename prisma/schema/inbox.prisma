@@ -34,9 +34,6 @@ model Inbox {
   /// 有值表示这条是某个项目升上来的（主编排据此知道该翻哪个项目的上下文）
   projectId String?
 
-  /// 临时 Supervisor；type = supervisor 时必填
-  supervisorId String?
-
   origin InboxOrigin
   status InboxStatus @default(pending)
   deliveryState InboxDeliveryState @default(none)
@@ -52,6 +49,13 @@ model Inbox {
   channelId  String?
   targetType InboxReplyTarget?
   targetId   String?
+
+  /// 渠道侧消息 ID（如飞书结果卡片 message_id，用于原地刷新）
+  externalMessageId String?
+
+  /// 结构化确认动作类型与载荷（如主编排新增/克隆/初始化仓库的人类确认）
+  actionKind    String?
+  actionPayload String?
 
   /// 一行摘要，列表展示用
   title String?
@@ -129,13 +133,12 @@ model Inbox {
   ticketId  String?
   workerId  String?
 
-  mainAgent  MainAgent?  @relation(fields: [mainAgentId], references: [id], onDelete: SetNull)
-  project    Project?    @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  supervisor Supervisor? @relation(fields: [supervisorId], references: [id], onDelete: Cascade)
-  trigger    Trigger?    @relation(fields: [triggerId], references: [id], onDelete: SetNull)
-  thread     Thread?     @relation(fields: [threadId], references: [id], onDelete: SetNull)
-  ticket     Ticket?     @relation(fields: [ticketId], references: [id], onDelete: Cascade)
-  worker     Worker?     @relation(fields: [workerId], references: [id], onDelete: SetNull)
+  mainAgent MainAgent? @relation(fields: [mainAgentId], references: [id], onDelete: SetNull)
+  project   Project?   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  trigger   Trigger?   @relation(fields: [triggerId], references: [id], onDelete: SetNull)
+  thread    Thread?    @relation(fields: [threadId], references: [id], onDelete: SetNull)
+  ticket    Ticket?    @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  worker    Worker?    @relation(fields: [workerId], references: [id], onDelete: SetNull)
 
   /// 代理列未读消息永远带 (type, projectId, status)，这条索引就够了
   @@index([type, projectId, status])
@@ -160,30 +163,18 @@ model Inbox {
 /// 此刻轮到谁处理。把人类也算成一个收件人，是为了让「问人类」和「问上级」
 /// 变成同一件事的不同取值，而不是两套流程。
 enum InboxTarget {
-  /// 在人类手上。**只有这一步会往渠道里发东西**
   user
-  /// 前台接待（非思考快速响应）
   reception
-  /// 主编排
   main
-  /// 项目编排（projectId 必填）
   project
-  /// 临时 Supervisor（supervisorId 必填）
-  supervisor
 }
 
-/// 谁发起的。它和 InboxTarget 一起确定了这条消息的方向：
-///   origin 是上级、type 是下级 → 往下派活
-///   origin 是下级、type 是上级 → 往上提问
 enum InboxOrigin {
-  /// 渠道来的触发（有人在外边说话）
   channel
   reception
   main
   project
   worker
-  supervisor
-  /// 插件自己的提醒，例如渠道掉线、并发打满
   system
 }
 
@@ -220,7 +211,6 @@ enum InboxAnsweredBy {
   reception
   main
   project
-  supervisor
   worker
 }
 

@@ -43,6 +43,11 @@ import {
 } from '@/channel/chat/config'
 import { formatAttachmentPreview } from '@/channel/chat/media'
 import {
+  buildResultCardData,
+  parseNaturalResultReply,
+  parseRepoActionPayload,
+} from '@/channel/chat/result-card'
+import {
   chatTriggerId,
   dispatchTriggerToInbox,
   formatGroupRef,
@@ -58,8 +63,21 @@ import { db } from '@/database'
 import { isOpenAsk } from '@/database/inbox-roles'
 import { chatAdministratorsFor } from '@/service/admission'
 import { courier } from '@/service/courier'
+import { inbox } from '@/service/inbox'
+import { result as resultService } from '@/service/result'
 import { triggerRouting } from '@/service/trigger-routing'
 import { sanitizeChatTitle } from '@/utils/display'
+
+const ASK_DISMISS_KEYWORDS = /^(?:忽略|关闭|不用了|算了|取消|不需要|ignore|dismiss|close)$/i
+
+function isAskDismissText(value: string): boolean {
+  const cleaned = value
+    .trim()
+    .replace(/^(?:@\S+\s+)+/, '')
+    .replace(/[。.!！,，~～]+$/g, '')
+    .trim()
+  return Boolean(cleaned) && ASK_DISMISS_KEYWORDS.test(cleaned)
+}
 
 export interface ChatInboundHelpers {
   addTypingReaction: (messageId: string) => Promise<void>
@@ -78,6 +96,7 @@ export interface ChatInboundHelpers {
     reason: 'user_denied' | 'user_not_allowed',
     signal?: AbortSignal,
   ) => Promise<void>
+  updateCardMessage: (messageId: string, card: unknown, signal?: AbortSignal) => Promise<void>
   observerRunner: ReturnType<typeof createChatObserverRunner>
 }
 
@@ -151,7 +170,13 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
     let askId = quotedRef?.askId ?? parsed?.askId
     let answer = parsed?.isExplicitAnswerCommand ? parsed.answerText : text
     if (!askId) {
-      if (message.replyToMessageId || message.parentId || /(?:^|\s)\/[a-z][\w-]*(?:\s|$)/i.test(text) || text.startsWith('>'))
+      const isExplicitOtherReply = Boolean(
+        message.replyToMessageId
+        && !quotedRef
+        && message.replyToMessageId !== message.rootId
+        && !ctx.ownMessageIds.has(message.replyToMessageId),
+      )
+      if (isExplicitOtherReply || /(?:^|\s)\/[a-z][\w-]*(?:\s|$)/i.test(text) || text.startsWith('>'))
         return null
       const pending = (await db.inbox.listPendingAsk()).filter(ask => ask.threadId === threadId)
       const reply = resolveQuestionReply(answer, pending)
@@ -190,6 +215,33 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
         return { action: 'dropped', reason: decided.reason ?? 'user_not_allowed', askId, threadId }
       return { action: decision === 'approve' ? 'approved' : 'rejected', askId, threadId, triggerId: approval.triggerId }
     }
+    if (ask.actionKind === 'repo_add') {
+      if (!canDispatch)
+        return { action: 'dropped', reason: 'user_not_allowed', askId, threadId }
+      const decision = !/[\r\n]/.test(answer) && parseApprovalTextReply(answer)?.decision
+      if (!decision)
+        return null
+      const answered = await inbox.answerAskByUser(askId, decision === 'approve' ? '批准' : '拒绝', now())
+      if (!answered)
+        return { action: 'ignored', reason: 'already_answered', threadId }
+      const payload = parseRepoActionPayload(ask.actionPayload)
+      const buildRepoDecision = ctx.driver.facets.interactive?.buildRepoAddDecisionCard
+      if (payload && ask.externalMessageId && buildRepoDecision) {
+        const status = decision === 'reject'
+          ? 'rejected'
+          : answered.repoAction?.ok === false
+            ? 'failed'
+            : 'approved'
+        const note = status === 'approved'
+          ? `已批准并完成仓库落地 · 操作人：${message.senderName || message.senderId}`
+          : status === 'rejected'
+            ? `已拒绝仓库变更 · 操作人：${message.senderName || message.senderId}`
+            : `仓库落地失败：${answered.repoAction?.error ?? '未知错误'}`
+        await helpers.updateCardMessage(ask.externalMessageId, buildRepoDecision(payload, status, note)).catch(() => undefined)
+      }
+      await ctx.wakeAnswerMailboxes()
+      return { action: decision === 'approve' ? 'approved' : 'rejected', askId, threadId }
+    }
     if (quotedRef?.kind === 'approval')
       return null
     if (!canDispatch) {
@@ -198,10 +250,118 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
       if (!isRequester)
         return null
     }
+    const actor = message.senderName || message.senderId
+    const buildAskClosed = ctx.driver.facets.interactive?.buildAskClosedCard
+    if (isAskDismissText(answer)) {
+      const dismissed = await inbox.dismissAskByUser(askId, `用户关闭/忽略：${answer}`, now())
+      if (!dismissed)
+        return { action: 'ignored', reason: 'already_answered', threadId }
+      if (ask.externalMessageId && buildAskClosed) {
+        const card = buildAskClosed({
+          question: ask.message,
+          status: 'dismissed',
+          note: `已关闭 / 已忽略 · 操作人：${actor}`,
+        })
+        await helpers.updateCardMessage(ask.externalMessageId, card).catch(() => undefined)
+      }
+      await ctx.wakeAnswerMailboxes()
+      return { action: 'rejected', reason: 'ask_dismissed', askId, threadId }
+    }
     if (!await db.inbox.answerByUser(askId, answer, now()))
       return { action: 'ignored', reason: 'already_answered', threadId }
+    if (ask.externalMessageId && buildAskClosed) {
+      const card = buildAskClosed({
+        question: ask.message,
+        status: 'answered',
+        answer,
+        note: `已回答 · 操作人：${actor}`,
+      })
+      await helpers.updateCardMessage(ask.externalMessageId, card).catch(() => undefined)
+    }
     await ctx.wakeAnswerMailboxes()
     return { action: 'answered', askId, threadId }
+  }
+
+  async function tryResolveResultReply(
+    message: ChatInboundMessage,
+    resolvedRef: ReturnType<typeof resolveThreadRef>,
+    threadId: string,
+    quotedIds: readonly string[],
+    effectiveMentioned: boolean,
+    canDispatch: boolean,
+    signal?: AbortSignal,
+  ): Promise<ChatInboundOutcome | null> {
+    if (!canDispatch || message.mentionedOthers)
+      return null
+    const text = (message.replyText ?? message.text).trim()
+    const parsed = parseNaturalResultReply(text)
+    if (!parsed)
+      return null
+
+    let targetTicketId: string | null = null
+    for (const remoteId of quotedIds) {
+      const row = await db.inbox.findByExternalMessageId(remoteId)
+      if (row?.replyPurpose === 'result' && row.ticketId) {
+        targetTicketId = row.ticketId
+        break
+      }
+    }
+
+    if (!targetTicketId && effectiveMentioned) {
+      const linkedTicketIds = await db.ticketThread.listTicketIds(threadId)
+      const readyTickets = (await Promise.all(linkedTicketIds.map(id => db.ticket.findById(id))))
+        .filter((ticket): ticket is NonNullable<typeof ticket> => Boolean(ticket && ticket.status === 'ready'))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      if (readyTickets.length > 0)
+        targetTicketId = readyTickets[0]!.id
+    }
+
+    if (!targetTicketId)
+      return null
+
+    const ticket = await db.ticket.findById(targetTicketId)
+    if (!ticket || ticket.status !== 'ready')
+      return null
+
+    if (parsed.action === 'merge') {
+      const repos = await db.ticketRepository.listByTicket(ticket.id)
+      if (repos.length === 0) {
+        await resultService.accept(ticket.id)
+        await helpers.sendSystemReply(message, resolvedRef.refId, threadId, `result-accept:${message.messageId}`, `已确认完成工单 ${ticket.id}（${ticket.title}）。`, signal)
+        return { action: 'answered', reason: 'result_accepted', threadId }
+      }
+      const outcome = await resultService.mergeAll(
+        ticket.id,
+        parsed.mergeMethod ? { method: parsed.mergeMethod } : undefined,
+      )
+      if (outcome.ok) {
+        await helpers.sendSystemReply(message, resolvedRef.refId, threadId, `result-merge:${message.messageId}`, `已完成工单 ${ticket.id}（${ticket.title}）的全部仓库合入。`, signal)
+      }
+      else {
+        const conflicts = outcome.results.flatMap(item => item.conflictFiles)
+        const errors = outcome.results.filter(item => !item.ok).map(item => `${item.repositoryName}: ${item.error ?? '合入失败'}`)
+        const url = resultService.buildResultUrl(ticket.id)
+        const detail = conflicts.length
+          ? `存在合并冲突（${conflicts.slice(0, 5).join(', ')}），请前往结果页解冲突或回复「修改：帮我解冲突」：${url}`
+          : `${errors.join('；')}。请前往结果页查看：${url}`
+        await helpers.sendSystemReply(message, resolvedRef.refId, threadId, `result-conflict:${message.messageId}`, `工单 ${ticket.id} 合入未完成：${detail}`, signal)
+      }
+      return { action: 'answered', reason: outcome.ok ? 'result_merged' : 'result_conflict', threadId }
+    }
+
+    if (parsed.action === 'dismiss') {
+      await resultService.dismiss(ticket.id, 'dismissed_from_chat')
+      await helpers.sendSystemReply(message, resolvedRef.refId, threadId, `result-dismiss:${message.messageId}`, `已放弃工单 ${ticket.id}（${ticket.title}）并清理工作区。`, signal)
+      return { action: 'answered', reason: 'result_dismissed', threadId }
+    }
+
+    if (parsed.action === 'reject' && parsed.feedback) {
+      await resultService.reject(ticket.id, { feedback: parsed.feedback })
+      await helpers.sendSystemReply(message, resolvedRef.refId, threadId, `result-reject:${message.messageId}`, `已将修改意见打回给 ${ticket.id} 的 Worker 继续处理。`, signal)
+      return { action: 'answered', reason: 'result_rejected', threadId }
+    }
+
+    return null
   }
 
   async function handleInteraction(action: ChatInteractionAction): Promise<ChatInteractionResult> {
@@ -217,7 +377,7 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
     const config = ctx.privateOnly ? undefined : await ctx.deps.loadConfig()
     let userAccess: ChatAccessDecision = { allowed: true, denied: false, isAdmin: true }
     if (action.senderId && config)
-      userAccess = checkUserAccess(config, action.senderId, await chatAdministratorsFor(ctx.driver.id, action.senderId))
+      userAccess = checkUserAccess(config, action.senderId, await chatAdministratorsFor(ctx.driver.id, action.senderId), ctx.driver.id)
     if (action.senderId && action.chatId) {
       const extracted = action.threadId ? extractChatScopeAndId(ctx.driver.id, action.threadId) : undefined
       await recordChatKnownMember(ctx.driver.id, {
@@ -229,6 +389,152 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
         ...(!userAccess.allowed ? { lastDroppedReason: userAccess.reason ?? 'user_not_allowed' } : {}),
       })
     }
+    if (action.decision === 'result_merge' || action.decision === 'result_dismiss' || action.decision === 'result_reject') {
+      if (!userAccess.isAdmin)
+        return { ok: false, status: 'denied', reason: userAccess.reason ?? 'user_not_allowed' }
+      const ticketId = action.ticketId || action.askId
+      const ticket = await db.ticket.findById(ticketId)
+      if (!ticket)
+        return { ok: false, status: 'not_found' }
+      if (ticket.status !== 'ready') {
+        const cardData = await buildResultCardData(ticket.id)
+        return { ok: true, status: 'already_decided', ...(cardData ? { resultCard: cardData } : {}) }
+      }
+      if (action.decision === 'result_reject') {
+        const feedback = action.answerText?.trim() ?? ''
+        if (!feedback)
+          return { ok: false, status: 'failed', reason: 'reject_feedback_required' }
+        try {
+          await resultService.reject(ticket.id, { feedback })
+          const cardData = await buildResultCardData(ticket.id)
+          return { ok: true, status: 'rejected', answerText: feedback, ...(cardData ? { resultCard: cardData } : {}) }
+        }
+        catch (error) {
+          const cardData = await buildResultCardData(ticket.id).catch(() => null)
+          return {
+            ok: false,
+            status: 'failed',
+            reason: error instanceof Error ? error.message : String(error),
+            ...(cardData ? { resultCard: cardData } : {}),
+          }
+        }
+      }
+      if (action.decision === 'result_merge') {
+        try {
+          const repos = await db.ticketRepository.listByTicket(ticket.id)
+          if (repos.length === 0) {
+            await resultService.accept(ticket.id)
+            const cardData = await buildResultCardData(ticket.id)
+            return { ok: true, status: 'merged', ...(cardData ? { resultCard: cardData } : {}) }
+          }
+          const outcome = await resultService.mergeAll(
+            ticket.id,
+            action.mergeMethod ? { method: action.mergeMethod } : undefined,
+          )
+          const cardData = await buildResultCardData(ticket.id)
+          if (outcome.ok)
+            return { ok: true, status: 'merged', ...(cardData ? { resultCard: cardData } : {}) }
+          const conflictFiles = outcome.results.flatMap(item => item.conflictFiles)
+          const hasConflict = outcome.results.some(item => item.conflict)
+          const firstError = outcome.results.find(item => !item.ok)?.error ?? 'merge_failed'
+          return {
+            ok: false,
+            status: hasConflict ? 'conflict' : 'failed',
+            reason: firstError,
+            ...(conflictFiles.length ? { conflictFiles } : {}),
+            ...(cardData ? { resultCard: cardData } : {}),
+          }
+        }
+        catch (error) {
+          const cardData = await buildResultCardData(ticket.id).catch(() => null)
+          return {
+            ok: false,
+            status: 'failed',
+            reason: error instanceof Error ? error.message : String(error),
+            ...(cardData ? { resultCard: cardData } : {}),
+          }
+        }
+      }
+      try {
+        await resultService.dismiss(ticket.id, 'dismissed_from_card')
+        const cardData = await buildResultCardData(ticket.id)
+        return { ok: true, status: 'dismissed', ...(cardData ? { resultCard: cardData } : {}) }
+      }
+      catch (error) {
+        const cardData = await buildResultCardData(ticket.id).catch(() => null)
+        return {
+          ok: false,
+          status: 'failed',
+          reason: error instanceof Error ? error.message : String(error),
+          ...(cardData ? { resultCard: cardData } : {}),
+        }
+      }
+    }
+
+    if (action.decision === 'repo_add_approve' || action.decision === 'repo_add_reject') {
+      if (!userAccess.isAdmin)
+        return { ok: false, status: 'denied', reason: userAccess.reason ?? 'user_not_allowed' }
+      const ask = await db.inbox.findById(action.askId)
+      if (!ask || ask.type !== 'user' || ask.kind !== 'ask' || ask.actionKind !== 'repo_add')
+        return { ok: false, status: 'not_found' }
+      const repoPayload = parseRepoActionPayload(ask.actionPayload) ?? undefined
+      if (ask.status !== 'pending')
+        return { ok: true, status: 'already_decided', ...(repoPayload ? { repoPayload } : {}) }
+      const answerText = action.decision === 'repo_add_approve' ? '批准' : '拒绝'
+      const answered = await inbox.answerAskByUser(ask.id, answerText, now())
+      if (!answered)
+        return { ok: true, status: 'already_decided', ...(repoPayload ? { repoPayload } : {}) }
+      await ctx.wakeAnswerMailboxes()
+      if (action.decision === 'repo_add_reject')
+        return { ok: true, status: 'rejected', ...(repoPayload ? { repoPayload } : {}) }
+      if (answered.repoAction && !answered.repoAction.ok) {
+        return {
+          ok: false,
+          status: 'failed',
+          reason: answered.repoAction.error ?? 'repo_add_failed',
+          repoAction: answered.repoAction,
+          ...(repoPayload ? { repoPayload } : {}),
+        }
+      }
+      return {
+        ok: true,
+        status: 'approved',
+        ...(answered.repoAction ? { repoAction: answered.repoAction } : {}),
+        ...(repoPayload ? { repoPayload } : {}),
+      }
+    }
+
+    if (action.decision === 'ask_dismiss') {
+      const ask = await db.inbox.findById(action.askId)
+      if (!ask || ask.type !== 'user' || ask.kind !== 'ask')
+        return { ok: false, status: 'not_found' }
+      if (!userAccess.isAdmin) {
+        if (userAccess.denied)
+          return { ok: false, status: 'denied', reason: 'user_denied' }
+        const askMeta = ask.triggerId ? await courier.state<ChatTriggerMeta>(ctx.driver.id, 'trigger_meta', ask.triggerId) : undefined
+        const isRequester = Boolean(askMeta?.senderId && action.senderId && askMeta.senderId.trim().toLowerCase() === action.senderId.trim().toLowerCase())
+        if (!isRequester)
+          return { ok: false, status: 'denied', reason: userAccess.reason ?? 'user_not_allowed' }
+      }
+      if (ask.status !== 'pending')
+        return { ok: true, status: 'already_decided', question: ask.message }
+      const actor = action.senderName || action.senderId
+      const dismissed = await inbox.dismissAskByUser(ask.id, `用户已关闭该提问（${actor}）`, now())
+      if (!dismissed)
+        return { ok: true, status: 'already_decided', question: ask.message }
+      const buildAskClosed = ctx.driver.facets.interactive?.buildAskClosedCard
+      if (ask.externalMessageId && ask.externalMessageId !== action.messageId && buildAskClosed) {
+        const card = buildAskClosed({
+          question: ask.message,
+          status: 'dismissed',
+          note: `已关闭 / 已忽略 · 操作人：${actor}`,
+        })
+        await helpers.updateCardMessage(ask.externalMessageId, card).catch(() => undefined)
+      }
+      await ctx.wakeAnswerMailboxes()
+      return { ok: true, status: 'dismissed', question: ask.message }
+    }
+
     if (action.decision === 'answer') {
       const ask = await db.inbox.findById(action.askId)
       if (!ask || ask.type !== 'user' || ask.kind !== 'ask')
@@ -248,6 +554,17 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
         return { ok: false, status: 'not_found' }
       if (!await db.inbox.answerByUser(ask.id, answerText, now()))
         return { ok: true, status: 'already_decided', question: ask.message }
+      const buildAskClosed = ctx.driver.facets.interactive?.buildAskClosedCard
+      if (ask.externalMessageId && ask.externalMessageId !== action.messageId && buildAskClosed) {
+        const actor = action.senderName || action.senderId
+        const card = buildAskClosed({
+          question: ask.message,
+          status: 'answered',
+          answer: answerText,
+          note: `已回答 · 操作人：${actor}`,
+        })
+        await helpers.updateCardMessage(ask.externalMessageId, card).catch(() => undefined)
+      }
       await ctx.wakeAnswerMailboxes()
       return { ok: true, status: 'answered', answerText, question: ask.message }
     }
@@ -268,7 +585,7 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
     if (!(await ctx.isEnabled()))
       return { action: 'ignored', reason: 'channel_disabled' }
 
-    await Promise.all([ctx.ownMessageIds.hydrate(), ctx.seenInboundIds.hydrate()])
+    await Promise.all([ctx.ownMessageIds.hydrate(), ctx.seenInboundIds.hydrate(), ctx.participatedThreadIds.hydrate()])
 
     const statusState = ctx.getStatusState()
     if (message.isSelf || (statusState.botId && message.senderId === statusState.botId)) {
@@ -299,7 +616,7 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
     const quotedBot = quotedIds.some(id => ctx.ownMessageIds.has(id))
     const quotedAskRef = quotedIds.length > 0 ? await lookupAskMessageRef(ctx.driver.id, quotedIds) : undefined
     const quotedBotAddressed = !message.mentionedOthers
-    const effectiveMentioned = message.scope === 'direct' || message.mentionedBot || (quotedBotAddressed && (quotedBot || Boolean(quotedAskRef)))
+    let effectiveMentioned = message.scope === 'direct' || message.mentionedBot || (quotedBotAddressed && (quotedBot || Boolean(quotedAskRef)))
 
     if (!ctx.privateOnly && effectiveMentioned && ctx.deps.redeemAdminBind) {
       const bindCode = extractAdminBindCode(message.text)
@@ -374,6 +691,30 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
 
     const resolvedRef = resolveThreadRef(ctx.driver, message)
     const threadId = `${ctx.driver.id}:${resolvedRef.refId}`
+    if (
+      !effectiveMentioned
+      && message.scope === 'group'
+      && !message.mentionedOthers
+      && ctx.driver.facets.threading?.engagedThreadAutoTrigger
+      && (message.platformThreadId || message.rootId)
+    ) {
+      let engaged = Boolean(
+        (message.platformThreadId && ctx.participatedThreadIds.has(message.platformThreadId))
+        || (message.rootId && ctx.participatedThreadIds.has(message.rootId)),
+      )
+      if (!engaged) {
+        const existingThread = await db.thread.findByRef(ctx.driver.id, resolvedRef.refId)
+        if (existingThread) {
+          const [linkedTickets, triggers] = await Promise.all([
+            db.ticketThread.listTicketIds(existingThread.id),
+            db.trigger.listByThread(existingThread.id),
+          ])
+          engaged = linkedTickets.length > 0 || triggers.some(item => item.mentioned === 1 || item.human === 0)
+        }
+      }
+      if (engaged)
+        effectiveMentioned = true
+    }
     const access: ChatInboundAccessDecision = ctx.privateOnly
       ? { allowed: true, denied: false, role: 'admin', permission: 'admin', canReadRepo: true, canPropose: true, canDispatch: true }
       : evaluateChatAccess(config, {
@@ -432,6 +773,35 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
         })
       }
       return answered
+    }
+
+    const resultAction = await tryResolveResultReply(message, resolvedRef, threadId, quotedIds, effectiveMentioned, access.canDispatch, signal)
+    if (resultAction) {
+      if (message.text.trim()) {
+        const actedAt = normalizeIsoTimestamp(message.createdAt)
+        await recordChatArchiveMessage(ctx.driver.id, message.chatId, {
+          messageId: message.messageId,
+          senderId: message.senderId,
+          senderName: actorLabel,
+          scope: message.scope,
+          mentionedBot: effectiveMentioned,
+          text: message.text,
+          createdAt: actedAt,
+          ...(message.replyToMessageId ? { replyToMessageId: message.replyToMessageId } : {}),
+          ...(message.rootId ? { rootId: message.rootId } : {}),
+          ...(message.parentId ? { parentId: message.parentId } : {}),
+          ...(message.url ? { url: message.url } : {}),
+        })
+        await recordChatRoomMeta(ctx.driver.id, {
+          chatId: message.chatId,
+          scope: message.scope,
+          ...(message.chatTitle ? { title: message.chatTitle } : {}),
+          lastMessageAt: actedAt,
+          lastMessagePreview: message.text,
+          lastSenderName: actorLabel,
+        })
+      }
+      return resultAction
     }
 
     if (effectiveMentioned) {
@@ -533,6 +903,13 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
         })
 
         const triggerId = thread.id === threadId ? directTriggerId : chatTriggerId(thread.id, 'msg', effectiveMessage.messageId)
+
+        if (effectiveMessage.scope === 'group') {
+          for (const id of [effectiveMessage.platformThreadId, effectiveMessage.rootId ?? effectiveMessage.messageId]) {
+            if (id)
+              await ctx.participatedThreadIds.add(id)
+          }
+        }
 
         await db.trigger.ingest({
           id: triggerId,

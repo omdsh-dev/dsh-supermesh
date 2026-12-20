@@ -26,10 +26,8 @@ const fields = new Map<string, Kind>([
   ['notified', 'p'],
   ['workerId', 's'],
   ['sessionId', 's'],
-  ['supervisorId', 'sv'],
-  ['supervisors', 'sv'],
 ])
-const textFields = new Set(['text', 'message', 'title', 'reason', 'answer', 'description', 'deliveryError', 'prepareError', 'report', 'recoveryNote'])
+const textFields = new Set(['text', 'message', 'title', 'reason', 'answer', 'description', 'deliveryError', 'prepareError', 'report', 'recoveryNote', 'resultSummary'])
 
 export function shortenValue(refs: ShortIds, value: unknown, kind?: Kind): unknown {
   function visit(item: unknown, register: boolean, type?: Kind, key = '', parentId?: unknown): unknown {

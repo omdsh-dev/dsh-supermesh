@@ -18,7 +18,7 @@ import { orchestratorId } from '@/storage/orchestrator'
 import { defineService } from '@/utils/service'
 
 const OFF_EFFORT_IDS = new Set(['off', 'none', 'disabled', 'minimal', '0'])
-const ALL_ROLES: readonly RoleName[] = ['reception', 'orchestrator', 'manager', 'supervisor', 'worker', 'observer']
+const ALL_ROLES: readonly RoleName[] = ['reception', 'orchestrator', 'manager', 'worker', 'observer']
 
 export function isEffortOnlyRoleModel(value: RoleModel | null | undefined): boolean {
   return Boolean(value && !value.provider.trim() && !value.model.trim() && value.reasoningEffort?.trim())
@@ -335,7 +335,5 @@ async function roleSessionIds(role: RoleName): Promise<string[]> {
   }
   if (role === 'manager')
     return (await db.project.listAll()).flatMap(project => project.orchestratorSessionId ? [project.orchestratorSessionId] : [])
-  if (role === 'supervisor')
-    return (await db.supervisor.listActive()).flatMap(supervisor => supervisor.sessionId ? [supervisor.sessionId] : [])
   return db.worker.listCurrentSessionIds()
 }

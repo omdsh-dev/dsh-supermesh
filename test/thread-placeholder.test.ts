@@ -20,7 +20,7 @@ beforeEach(async () => {
   ticketIds = []
   await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
   await db.insertInto('channel').values({ id: 'gitlab', name: 'GitLab', enabled: 1, host: 'https://gitlab.com', createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
-  await db.insertInto('project').values({ id: projectId, name: projectId, workspaceId: `w-${suffix}`, directory: `/repo/${suffix}`, remoteUrl: `https://github.com/${repository}`, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+  await db.insertInto('project').values({ id: projectId, name: projectId, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
 })
 
 afterEach(async () => {

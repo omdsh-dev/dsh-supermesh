@@ -20,12 +20,13 @@ const thread4 = `github:${repository}:104`
 
 beforeAll(async () => {
   await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
-  await db.insertInto('project').values({ id: projectId, name: projectId, workspaceId: `workspace-${suffix}`, directory: `/isolated/${suffix}`, remoteUrl: `https://github.com/${repository}`, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+  await db.insertInto('project').values({ id: projectId, name: projectId, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+  await db.repository.create({ id: `repo-${suffix}`, projectId, name: projectId, slug: `multi-${suffix}`, directory: `/isolated/${suffix}`, remoteUrl: `https://github.com/${repository}`, sourceKind: 'clone', defaultBranch: 'main', enabled: 1, createdAt: at, updatedAt: at })
   for (const [number, url] of [[101, url1], [102, url2], [103, url3], [104, url4]] as const) {
     await db.thread.record({ id: `github:${repository}:${number}`, channelId: 'github', projectId, refId: `${repository}:${number}`, kind: 'pull', title: `PR #${number}`, url, createdAt: at, updatedAt: at, triage: 'claimed', triagedAt: at })
   }
   for (const id of [ticketId, splitTicketId]) {
-    await db.ticket.create({ id, projectId, channelId: 'github', title: id, description: null, status: 'review', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+    await db.ticket.create({ id, projectId, channelId: 'github', title: id, description: null, status: 'ready', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
   }
 })
 
@@ -56,7 +57,7 @@ describe('多条变更请求的状态同步', () => {
       await db.ticket.closeThread(row.id, outcome, closedAt)
     }
     expect(await syncChangeRequestState({ projectId, thread: await thread(thread1), state: 'closed', ciState: 'passing', closedAt: '2026-12-03T01:00:00.000Z', onClosed })).toEqual([ticketId])
-    expect(await db.ticket.findById(ticketId)).toMatchObject({ status: 'review', prUrl: url2, prState: 'open', ciState: 'pending' })
+    expect(await db.ticket.findById(ticketId)).toMatchObject({ status: 'ready', prUrl: url2, prState: 'open', ciState: 'pending' })
     expect(await db.selectFrom('inbox').select('title').where('ticketId', '=', ticketId).execute()).toEqual([])
 
     expect(await syncChangeRequestState({ projectId, thread: await thread(thread2), state: 'merged', ciState: 'passing', closedAt: '2026-12-03T02:00:00.000Z', onClosed })).toEqual([ticketId])
@@ -74,7 +75,7 @@ describe('多条变更请求的状态同步', () => {
       await db.ticket.closeThread(row.id, outcome, closedAt)
     }
     expect(await syncChangeRequestState({ projectId, thread: await thread(thread4), state: 'merged', ciState: 'passing', closedAt: '2026-12-03T01:00:00.000Z', onClosed })).toEqual([splitTicketId])
-    expect(await db.ticket.findById(splitTicketId)).toMatchObject({ status: 'review', prUrl: url4, prState: 'open' })
+    expect(await db.ticket.findById(splitTicketId)).toMatchObject({ status: 'ready', prUrl: url4, prState: 'open' })
     expect(await syncChangeRequestState({ projectId, thread: await thread(thread3), state: 'merged', ciState: 'passing', closedAt: '2026-12-03T02:00:00.000Z', onClosed })).toEqual([splitTicketId])
     expect(await db.ticket.findById(splitTicketId)).toMatchObject({ status: 'done', prState: 'merged', endedAt: '2026-12-03T02:00:00.000Z' })
     expect(await db.selectFrom('inbox').select('title').where('ticketId', '=', splitTicketId).orderBy('type').execute()).toEqual([

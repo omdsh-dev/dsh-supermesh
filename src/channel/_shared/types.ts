@@ -13,6 +13,7 @@ export type TriggerRow = Selectable<DB['trigger']> & { threadId: string }
 export type { InboxRow } from '@/database/inbox-roles'
 export type TicketRow = Selectable<DB['ticket']>
 export type ProjectRow = Selectable<DB['project']>
+export type RepositoryRow = Selectable<DB['repository']>
 
 export type ItemKind = 'issue' | 'pull' | 'comment' | 'review' | 'review_comment' | 'chat' | 'message'
 

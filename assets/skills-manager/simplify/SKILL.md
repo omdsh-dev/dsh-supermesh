@@ -1,9 +1,6 @@
 ---
 name: simplify
-description: Simplify the changes of the current PR or working tree with an ablation study - remove each piece of the diff and keep only what is proven needed - so the result has just-right abstraction, minimal clean code, and stays robust and universal. Use when asked to simplify, slim down, clean up, or reduce the current changes or PR.
-metadata:
-  author: Anthony Fu
-  version: "2026.10.31"
+description: Simplify the changes of a PR or ticket branch with an ablation study - remove each piece of the diff and keep only what is proven needed - so the result has just-right abstraction, minimal clean code, and stays robust and universal. Use when asked to simplify, slim down, clean up, or reduce changes or a PR.
 ---
 
 # Simplify Changes
@@ -14,6 +11,7 @@ Goal: clean, minimal code with the **just-right abstraction**, that is also **ro
 
 ## Hard Rules
 
+- **Manager boundary.** Project Manager performs read-only ablation analysis and produces the cut plan; delegate applying and verifying the edits on the ticket branch to a Worker.
 - **Behavior stays the same.** Simplify only. Do not add features, change public APIs, or fix unrelated issues. Report unrelated findings instead.
 - **Scope is the diff.** Only touch code the change introduced or modified, plus code that must change to remove it. Do not refactor the surrounding codebase.
 - **Every removal is verified.** Run the repo's tests, typecheck, and lint after each batch. If a check has no coverage for the removed piece, reason about it explicitly or keep it.

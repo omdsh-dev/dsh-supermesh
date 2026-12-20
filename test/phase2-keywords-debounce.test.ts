@@ -213,6 +213,7 @@ describe('phase 2: triggerKeywords, quiet hours, group persona & inbound debounc
     })
 
     const firstPromise = ch.handleInbound(mkMsg('帮我看看登录接口'))
+    await new Promise(resolve => setTimeout(resolve, 50))
     const secondOutcome = await ch.handleInbound(mkMsg('一直返回 500'))
     const thirdOutcome = await ch.handleInbound(mkMsg('在测试环境必现'))
     const firstOutcome = await firstPromise

@@ -15,7 +15,7 @@ import { setting } from '@/service/setting'
 import { parseAuthorizationScope } from '@/utils/authorization'
 import { defineService } from '@/utils/service'
 
-const CLOSED_STATUS: readonly DB['ticket']['status'][] = ['done', 'completed', 'cancelled']
+const CLOSED_STATUS: readonly DB['ticket']['status'][] = ['done', 'cancelled']
 
 const REASON_LABELS: Record<AuthorizationReason, string> = {
   administrator_removed: '管理员身份已被移除',

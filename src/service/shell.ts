@@ -126,6 +126,24 @@ export const shell = defineService({
   commandEnvironment(): NodeJS.ProcessEnv {
     return { ...process.env }
   },
+  botCommandEnvironment(): NodeJS.ProcessEnv {
+    const env: NodeJS.ProcessEnv = { ...process.env }
+    for (const key of tokens)
+      delete env[key]
+    const currentPath = basePath || (process.env.PATH ?? '').split(delimiter).filter(path => resolve(path).toLowerCase() !== resolve(bin).toLowerCase()).join(delimiter)
+    env.PATH = currentPath ? [bin, currentPath].join(delimiter) : bin
+    env[ROLE_MARKER] = 'worker'
+    env.GIT_CONFIG_GLOBAL = gitconfig
+    env.GIT_CONFIG_NOSYSTEM = '1'
+    env.GIT_ASKPASS = ''
+    env.GIT_TERMINAL_PROMPT = '0'
+    for (const provider of listGitProviders()) {
+      env[provider.cliEnv.configEnv] = join(directory, provider.cliName)
+      for (const [key, value] of Object.entries(provider.cliEnv.keyringEnv ?? {}))
+        env[key] = value
+    }
+    return env
+  },
   refresh(): Promise<void> {
     if (!restore)
       return Promise.resolve()
@@ -240,10 +258,10 @@ async function writeAutoMergeDefaultShim(cli: string, shellPath: string): Promis
 
 async function refresh(): Promise<void> {
   const providers = listGitProviders()
-  const [channelRows, accountRows, projects] = await Promise.all([
+  const [channelRows, accountRows, repositories] = await Promise.all([
     db.channel.listAll(),
     db.channelAccount.listAll(),
-    db.project.listAll(),
+    db.repository.listAll(),
   ])
   const entries = await Promise.all(providers.map(async (provider) => {
     const [connection, view] = await Promise.all([
@@ -331,16 +349,16 @@ async function refresh(): Promise<void> {
     const resolved = await git.resolveForRemote(remoteUrl)
     return resolved?.provider.id ?? null
   }
-  for (const project of projects) {
-    if (!project.remoteUrl)
+  for (const repo of repositories) {
+    if (!repo.remoteUrl)
       continue
-    const providerId = await resolveProviderId(project.remoteUrl)
+    const providerId = await resolveProviderId(repo.remoteUrl)
     const metadata = providerId ? viewsById.get(providerId) : undefined
     if (!metadata?.commitName || !metadata.commitEmail)
       continue
-    const identity = join(directory, `${project.id}.gitconfig`)
+    const identity = join(directory, `${repo.id}.gitconfig`)
     await own(identity, `[user]\n\tname = ${gitQuote(metadata.commitName)}\n\temail = ${gitQuote(metadata.commitEmail)}\n`)
-    const repositoryGitdir = join(project.directory, '.git').replaceAll('\\', '/')
+    const repositoryGitdir = join(repo.directory, '.git').replaceAll('\\', '/')
     for (const pattern of [repositoryGitdir, `${repositoryGitdir}/`])
       lines.push(`[includeIf ${gitQuote(`gitdir/i:${pattern}`)}]`, `\tpath = ${gitQuote(identity)}`)
   }

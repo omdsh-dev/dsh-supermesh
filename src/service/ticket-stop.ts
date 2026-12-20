@@ -4,10 +4,10 @@ import { isBotChannelId } from '@/channel/bot'
 import { isChatChannelId } from '@/channel/chat'
 import { db } from '@/database'
 import { isChannelAdministrator, resolveChatTriggerAuthority } from '@/service/admission'
-import { worker } from '@/service/worker'
+import { result } from '@/service/result'
 import { defineService } from '@/utils/service'
 
-const closed = (ticket: Pick<Selectable<DB['ticket']>, 'status'>): boolean => ['done', 'completed', 'cancelled'].includes(ticket.status)
+const closed = (ticket: Pick<Selectable<DB['ticket']>, 'status'>): boolean => ticket.status === 'done' || ticket.status === 'cancelled'
 
 async function verifiedAdministrator(trigger: Selectable<DB['trigger']> & { threadId: string }): Promise<boolean> {
   if (isChatChannelId(trigger.channelId) || isBotChannelId(trigger.channelId)) {
@@ -33,8 +33,8 @@ export const ticketStop = defineService({
     if (!linked && !(await verifiedAdministrator(trigger)))
       throw new Error('停止工单必须绑定本票来源或跟进话题的人类触发，或已验证管理员发出的触发')
     const reason = input.reason?.trim() || '人类要求停止'
-    const stopped = await worker.stopTicket(ticket.id, reason)
-    const endedAt = stopped.endedAt ?? new Date().toISOString()
+    await result.dismiss(ticket.id, reason)
+    const endedAt = (await db.ticket.findById(ticket.id))?.endedAt ?? new Date().toISOString()
     await db.triggerDisposition.append({
       triggerId: trigger.id,
       stage: 'stop',

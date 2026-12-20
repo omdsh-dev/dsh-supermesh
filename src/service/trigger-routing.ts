@@ -16,7 +16,7 @@ import { TriggerRoute } from '@/database/models/trigger-route'
 import { admissionReason, conciseReason } from '@/utils/disposition'
 import { defineService } from '@/utils/service'
 
-const CLOSED_STATUS: readonly TicketRow['status'][] = ['done', 'completed', 'cancelled']
+const CLOSED_STATUS: readonly TicketRow['status'][] = ['done', 'cancelled']
 
 export function isLiveTicket(ticket: Pick<TicketRow, 'status'>): boolean {
   return !CLOSED_STATUS.includes(ticket.status)
@@ -490,7 +490,7 @@ export const triggerRouting = defineService({
     }
     return rows.length
   },
-  async followup(row: InboxRow, role: 'orchestrator' | 'manager' | 'supervisor' | 'user'): Promise<FollowupView | undefined> {
+  async followup(row: InboxRow, role: 'orchestrator' | 'manager' | 'user'): Promise<FollowupView | undefined> {
     if (!row.triggerId)
       return undefined
     const relation = row.ticketId ? await db.triggerRoute.relationOf(row.triggerId, row.ticketId) : undefined

@@ -51,17 +51,17 @@ describe('角色工具短引用', () => {
     expect(JSON.parse(shortJson(refs, issue, 'th'))).toEqual({ ...issue, id: refs.short('th', issue.id) })
   })
 
-  it('协调者、会话、邮件与工单按对象类别分别投影，输出不扩大隐藏会话可见性', () => {
+  it('项目、会话、邮件与工单按对象类别分别投影，输出不扩大隐藏会话可见性且不再生成 sv 前缀', () => {
     const refs = new ShortIds()
     const sessionId = 'hidden-worker-session'
     refs.add('s', sessionId, false)
-    const supervisors = [{ id: 'supervisor-a', sessionId: 'supervisor-session', tickets: [{ id: 'T-003', projectId }] }]
-    const row = JSON.parse(shortJson(refs, { supervisors })).supervisors[0]
-    expect(row.id).toMatch(/^sv:[a-f0-9]{8}$/)
+    const projects = [{ id: projectId, sessionId: 'manager-session', tickets: [{ id: 'T-003', projectId }] }]
+    const row = JSON.parse(shortJson(refs, { projects })).projects[0]
+    expect(row.id).toBe(refs.short('p', projectId))
     expect(row.sessionId).toMatch(/^s:[a-f0-9]{8}$/)
     expect(row.tickets).toEqual([{ id: 'T-003', projectId: refs.short('p', projectId) }])
-    const ask = JSON.parse(shortJson(refs, { id: 'worker-ask', workerId: sessionId, supervisorId: 'supervisor-a' }, 'i'))
-    expect(ask.supervisorId).toBe(row.id)
+    const ask = JSON.parse(shortJson(refs, { id: 'worker-ask', workerId: sessionId, projectId }, 'i'))
+    expect(ask.projectId).toBe(row.id)
     expect(ask.id).toMatch(/^i:[a-f0-9]{8}$/)
     expect(ask.workerId).toMatch(/^s:[a-f0-9]{8}$/)
     expect(() => refs.resolve('s', ask.workerId)).toThrow()

@@ -7,6 +7,7 @@ export interface Settings {
   models: RoleModels
   memoryLimits: MemoryLimits
   workerPreset: string | null
+  publicBaseUrl: string | null
   administrators: string[]
   inferred: InferredMode
   maxWorkers: number
@@ -27,6 +28,7 @@ export interface SettingsPatch {
   models?: RoleModels
   memoryLimits?: Partial<MemoryLimits>
   workerPreset?: string | null
+  publicBaseUrl?: string | null
   administrators?: string[]
   inferred?: InferredMode
   maxWorkers?: number

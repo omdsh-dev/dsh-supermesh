@@ -12,11 +12,12 @@ import type { SessionRole } from '@/client/ui/session-role/role'
 import { QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { getApiSupermeshSessionRole } from '@/client/apis'
 import { client } from '@/client/client'
-import { AgentIcon, GitForkIcon, Layers2Icon, ReceptionIcon, SupermeshIcon, UsersRoundIcon } from '@/client/components/icons'
+import { AgentIcon, GitForkIcon, Layers2Icon, ReceptionIcon, SupermeshIcon } from '@/client/components/icons'
 import { PluginContext } from '@/client/config/context'
 import { keys } from '@/client/config/query-keys'
 import { dicts } from '@/client/locale'
 import { Panel as SupermeshPanel } from '@/client/panel'
+import { isSupermeshDeepLinkHash } from '@/client/router/hash'
 import { store } from '@/client/store'
 import { PresetSeat, PresetSeatController } from '@/client/ui/agent-preset/seat'
 import { Notification } from '@/client/ui/mailbox/notification'
@@ -29,7 +30,6 @@ const ROLE_ICONS: Record<SessionRole, typeof ReceptionIcon> = {
   reception: ReceptionIcon,
   orchestrator: GitForkIcon,
   manager: Layers2Icon,
-  supervisor: UsersRoundIcon,
   worker: AgentIcon,
 }
 
@@ -178,4 +178,16 @@ export function apply(ctx: ClientContext): void {
     },
     ({ size }) => <SupermeshIcon width={size} height={size} />,
   ))
+
+  ctx.effect(() => {
+    if (typeof window === 'undefined')
+      return () => {}
+    const openDeepLink = (): void => {
+      if (isSupermeshDeepLinkHash(window.location.hash))
+        ctx.layout.selectPanel(PANEL_ID)
+    }
+    openDeepLink()
+    window.addEventListener('hashchange', openDeepLink)
+    return () => window.removeEventListener('hashchange', openDeepLink)
+  }, `${NS}: hash-deeplink`)
 }

@@ -545,7 +545,9 @@ async function authenticate(task: Authentication): Promise<void> {
     if (!hasGitCapability(provider.capabilities, 'device_auth'))
       throw new TypeError(provider.id === 'gitlab' ? 'channel_gitlab_token_only' : 'channel_device_auth_unsupported')
     const hostname = new URL(task.origin).host
-    const args = ['auth', 'login', '--hostname', hostname, '--git-protocol', 'https', '--web', '--insecure-storage']
+    const args = provider.id === 'github'
+      ? ['auth', 'login', '--hostname', hostname, '--git-protocol', 'https', '--scopes', 'repo,read:org,workflow', '--web', '--insecure-storage']
+      : ['auth', 'login', '--hostname', hostname, '--git-protocol', 'https', '--web', '--insecure-storage']
     await runAuthCommand(task, args, env, true)
     task.controller.signal.throwIfAborted()
     const token = (await runAuthCommand(task, ['auth', 'token', '--hostname', hostname], env, false)).trim()

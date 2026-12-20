@@ -40,7 +40,7 @@ const POLL_HORIZON_MS = 14 * 24 * 3600_000
 const orchestratorDeliveryKey = 'main'
 
 /** 做完的票：人再 @ 可以唤醒它，但它已经不占着这条话题。 */
-const FINISHED_TICKET_STATUS: readonly TicketRow['status'][] = ['done', 'completed']
+const FINISHED_TICKET_STATUS: readonly TicketRow['status'][] = ['done']
 
 /** 同话题投递串行化：同一时刻只允许一条在途，避免重复发言。 */
 const publishing = new Map<string, Promise<void>>()
@@ -190,10 +190,11 @@ export const courier = defineService({
     let resolvedMainAgentId = thread.mainAgentId ?? null
     if (!resolvedMainAgentId && isGitChannelId(port.channel)) {
       const boundProject = thread.projectId ? await db.project.findById(thread.projectId) : undefined
+      const boundRepos = thread.projectId ? await db.repository.listByProject(thread.projectId) : []
       const classified = await mainAgent.classifyGitTrigger({
         projectId: thread.projectId,
         projectName: boundProject?.name ?? null,
-        repository: repositoryOf(thread.url ?? boundProject?.remoteUrl ?? null),
+        repository: repositoryOf(thread.url ?? boundRepos.find(repo => repo.remoteUrl)?.remoteUrl ?? null),
         threadTitle: thread.title,
         body,
       })
@@ -257,7 +258,7 @@ export const courier = defineService({
       for (const { ticket, target } of plan.follow.filter(item => allowed(item.ticket.id))) {
         if (fresh && human && kind === 'comment') {
           await port.onSubscribedTicket?.(ticket)
-          if (ticket.status === 'review' && !ticket.paused)
+          if (ticket.status === 'ready' && !ticket.paused)
             pendingClaims.push(ticket.id)
         }
         offer(target, `发给工单 ${ticket.id} 的项目编排`)
@@ -315,7 +316,7 @@ export const courier = defineService({
         continue
       if (ask.ticketId) {
         const ticket = await db.ticket.findById(ask.ticketId)
-        if (!ticket || ['done', 'completed', 'cancelled'].includes(ticket.status))
+        if (!ticket || ['done', 'cancelled'].includes(ticket.status))
           continue
       }
       pending.push(ask)
@@ -335,7 +336,7 @@ export const courier = defineService({
       const project = await projectFor(port, thread, target)
       if (row.ticketId) {
         const ticket = await db.ticket.findById(row.ticketId)
-        if (row.kind === 'ask' && ticket && ['done', 'completed', 'cancelled'].includes(ticket.status))
+        if (row.kind === 'ask' && ticket && ['done', 'cancelled'].includes(ticket.status))
           throw new ChannelError('delivery_superseded')
         if (!ticket || ticket.projectId !== project.id)
           throw new ChannelError('scope_denied')
@@ -488,7 +489,6 @@ export const courier = defineService({
       type: stallTarget,
       mainAgentId: row.mainAgentId,
       projectId: row.projectId,
-      supervisorId: row.supervisorId,
       origin: 'system',
       kind: 'notice',
       ticketId: row.ticketId,
@@ -601,7 +601,7 @@ export const courier = defineService({
     if (!ticketIds.length)
       return true
     const tickets = await Promise.all(ticketIds.map(id => db.ticket.findById(id)))
-    if (tickets.some(ticket => !!ticket && !['done', 'completed', 'cancelled'].includes(ticket.status)))
+    if (tickets.some(ticket => !!ticket && !['done', 'cancelled'].includes(ticket.status)))
       return true
     const times = [updatedAt ?? '', ...tickets.map(ticket => ticket?.endedAt ?? '')].map(value => Date.parse(value)).filter(Number.isFinite)
     return times.length > 0 && at - Math.max(...times) < POLL_HORIZON_MS
@@ -665,7 +665,8 @@ async function projectFor<Resource>(port: DeliveryPort<Resource>, thread: Thread
   }
   if (project)
     return project
-  const bound = thread.projectId ? await db.project.findById(thread.projectId) : undefined
+  const boundRepos = thread.projectId ? await db.repository.listByProject(thread.projectId) : []
+  const remoteList = boundRepos.map(repo => repo.remoteUrl).filter(Boolean).join(', ')
   const scope = port.scope(target)
-  throw new ChannelError('unknown_repository', undefined, undefined, bound?.remoteUrl ? `话题仓库 ${scope} 与项目远端地址 ${bound.remoteUrl} 不一致` : `话题仓库 ${scope} 未登记为项目`)
+  throw new ChannelError('unknown_repository', undefined, undefined, remoteList ? `话题仓库 ${scope} 与项目远端地址 ${remoteList} 不一致` : `话题仓库 ${scope} 未登记为项目`)
 }

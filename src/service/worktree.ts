@@ -2,30 +2,56 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { execFile } from 'node:child_process'
-import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm } from 'node:fs/promises'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
 import { getServerContext } from 'dsh-h3/utils'
+import { DSH_TICKET_WORKSPACES_HOME, isForbiddenRepoPath, ticketRepoWorktreeDir, ticketWorkspaceDir } from '@/config/paths'
 import { singlet } from '@/runtime/singlet'
 import { server } from '@/server'
-import { parseRepositoryRemote } from '@/utils/repository'
+import { ticketBranch } from '@/utils/branch'
+import { parseCloneRemote } from '@/utils/repository'
 import { defineService } from '@/utils/service'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    workingDirectory: { get: (session: Session) => string }
+    workingDirectory: {
+      get: (session: Session) => string
+      set: (agent: Agent, path: string, signal?: AbortSignal) => Promise<string>
+    }
     worktrees: {
-      create: (agent: Agent, request?: { name?: string, from?: string }, signal?: AbortSignal) => Promise<{ path: string, branch: string, baseCommit: string, repositoryRoot: string }>
-      restore: (agent: Agent, request: { path: string, branch: string, baseCommit: string, repositoryRoot: string }, signal?: AbortSignal) => Promise<{ path: string, branchRecreated: boolean }>
-      enter: (agent: Agent, request: { name: string }, signal?: AbortSignal) => Promise<{ path: string, branch?: string, repositoryRoot: string }>
       cleanupOf: (sessionId: SessionId, revision: number | null) => Promise<{ revision: number, status: 'scheduled' | 'retained' | 'removed' | 'failed' } | null>
     }
   }
 }
 
+export interface RepoPeekResult {
+  directory: string
+  remoteUrl: string | null
+  defaultBranch: string | null
+  isWorktree: boolean
+}
+
+export interface PrepareRepoWorktreeInput {
+  repositoryId: string
+  directory: string
+  slug: string
+  defaultBranch?: string | null
+  branch?: string | null
+  baseBranch?: string | null
+  worktreePath?: string | null
+}
+
+export interface PreparedRepoWorktree {
+  repositoryId: string
+  worktreePath: string
+  branch: string
+  baseBranch: string
+}
+
 const execute = promisify(execFile)
-const createQueues = new Map<string, Promise<void>>()
+const repoQueues = new Map<string, Promise<void>>()
 const TRANSIENT_MAX_ATTEMPTS = 3
 const TRANSIENT_BACKOFF_MS = [150, 400]
 const TRANSIENT_ERROR_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'EMFILE', 'ENFILE', 'EAGAIN'])
@@ -43,18 +69,18 @@ let controller = new AbortController()
 
 export const worktree = defineService({
   start(): () => Promise<void> {
-    if (singlet.busy() || createQueues.size)
+    if (singlet.busy() || repoQueues.size)
       throw new Error('worktree_busy')
     controller = new AbortController()
     return async () => {
       controller.abort(new Error('worktree_stopped'))
-      while (singlet.busy() || createQueues.size)
-        await Promise.allSettled([singlet.drain(), ...createQueues.values()])
+      while (singlet.busy() || repoQueues.size)
+        await Promise.allSettled([singlet.drain(), ...repoQueues.values()])
     }
   },
   peek: singlet(
     directory => `worktree:peek:${resolve(directory)}`,
-    async (directory: string): Promise<{ directory: string, remoteUrl: string | null } | null> => {
+    async (directory: string): Promise<RepoPeekResult | null> => {
       const root = await realpath(directory)
       let gitEntry
       try {
@@ -65,10 +91,13 @@ export const worktree = defineService({
           return null
         throw error
       }
+      const isWorktree = gitEntry.isFile()
       if (gitEntry.isDirectory()) {
         const parsed = await readOriginFromConfig(join(root, '.git', 'config'))
-        if (parsed !== undefined)
-          return { directory: root, remoteUrl: parsed }
+        if (parsed !== undefined) {
+          const defaultBranch = await detectBranchFast(root)
+          return { directory: root, remoteUrl: parsed, defaultBranch, isWorktree: false }
+        }
       }
       let gitRoot: string
       try {
@@ -81,143 +110,158 @@ export const worktree = defineService({
       }
       if (!samePath(gitRoot, root))
         return null
-      const remotes = (await git(root, ['remote'])).split(String.fromCharCode(10))
-      const remoteUrl = remotes.includes('origin') ? await git(root, ['config', '--get', 'remote.origin.url']) : null
-      return { directory: root, remoteUrl }
+      const remotes = (await git(root, ['remote'])).split('\n').filter(Boolean)
+      const remoteUrl = remotes.includes('origin')
+        ? await git(root, ['config', '--get', 'remote.origin.url']).catch(() => null)
+        : null
+      const defaultBranch = await detectDefaultBranch(root)
+      return { directory: root, remoteUrl, defaultBranch, isWorktree }
     },
   ),
+  async detectDefaultBranch(directory: string): Promise<string> {
+    return detectDefaultBranch(directory)
+  },
   clone: singlet(
     (remoteUrl, target) => `worktree:clone:${process.platform === 'win32' ? resolve(target).toLowerCase() : resolve(target)}:${remoteUrl}`,
-    async (remoteUrl: string, target: string, gitlabHost?: string, signal?: AbortSignal): Promise<{ directory: string, remoteUrl: string }> => {
+    async (remoteUrl: string, target: string, gitlabHost?: string, signal?: AbortSignal): Promise<{ directory: string, remoteUrl: string, defaultBranch: string }> => {
       signal?.throwIfAborted()
-      const repository = parseRepositoryRemote(remoteUrl, gitlabHost)
-      const result = await (async () => {
-        if (!isAbsolute(target))
-          throw new Error('invalid_repository_path')
-        const existing = await existingRepository(target, repository.webUrl, gitlabHost)
-        if (existing)
-          return existing
-        await mkdir(dirname(target), { recursive: true })
-        if (!samePath(await realpath(dirname(target)), dirname(target)))
-          throw new Error('repository_path_conflict')
-        const temporary = await mkdtemp(join(dirname(target), '.supermesh-clone-'))
-        try {
-          await git(temporary, ['-c', 'http.followRedirects=false', '-c', 'protocol.file.allow=never', 'clone', '--', repository.remoteUrl, temporary], signal, 120000)
-          const facts = await worktree.peek(temporary)
-          if (!facts?.remoteUrl || parseRepositoryRemote(facts.remoteUrl, gitlabHost).webUrl !== repository.webUrl)
-            throw new Error('repository_remote_mismatch')
-          signal?.throwIfAborted()
-          controller.signal.throwIfAborted()
-          const raced = await existingRepository(target, repository.webUrl, gitlabHost)
-          if (raced)
-            return raced
-          await rename(temporary, target)
-          return { directory: await realpath(target), remoteUrl: repository.remoteUrl }
-        }
-        finally {
-          await rm(temporary, { recursive: true, force: true })
-        }
-      })()
-      if (parseRepositoryRemote(result.remoteUrl, gitlabHost).webUrl !== repository.webUrl)
-        throw new Error('repository_path_conflict')
-      return result
+      const isFileUrl = /^file:\/\//i.test(remoteUrl) || isAbsolute(remoteUrl)
+      const parsed = isFileUrl ? null : parseCloneRemote(remoteUrl, gitlabHost)
+      const cloneSource = parsed ? parsed.remoteUrl : remoteUrl
+      if (!isAbsolute(target) || isForbiddenRepoPath(target))
+        throw new Error('invalid_repository_path')
+      const existing = await existingClonedRepository(target, parsed?.webUrl ?? null, cloneSource)
+      if (existing)
+        return existing
+      await mkdir(dirname(target), { recursive: true })
+      const realParent = await realpath(dirname(target))
+      const normalizedTarget = join(realParent, target.slice(dirname(target).length).replace(/^[/\\]+/, ''))
+      const temporary = await mkdtemp(join(realParent, '.supermesh-clone-'))
+      try {
+        await git(temporary, ['clone', '--', cloneSource, temporary], signal, 120_000)
+        const facts = await worktree.peek(temporary)
+        if (!facts)
+          throw new Error('repository_clone_failed')
+        signal?.throwIfAborted()
+        controller.signal.throwIfAborted()
+        const raced = await existingClonedRepository(normalizedTarget, parsed?.webUrl ?? null, cloneSource)
+        if (raced)
+          return raced
+        await rename(temporary, normalizedTarget)
+        const finalDir = await realpath(normalizedTarget)
+        const defaultBranch = facts.defaultBranch ?? await detectDefaultBranch(finalDir)
+        return { directory: finalDir, remoteUrl: facts.remoteUrl ?? cloneSource, defaultBranch }
+      }
+      finally {
+        await rm(temporary, { recursive: true, force: true }).catch(() => undefined)
+      }
     },
   ),
-  async create(agent: Agent, branch: string): Promise<{ branch: string, worktree: string, baseCommit: string, repositoryRoot: string }> {
-    const ctx = getServerContext<Context>(server)
-    if (!ctx.worktrees)
-      throw new Error('worktrees_unavailable')
-    const key = await repositoryKey(agent)
-    return serializeCreate(key, async () => {
+  async init(target: string, defaultBranch = 'main', signal?: AbortSignal): Promise<{ directory: string, defaultBranch: string }> {
+    signal?.throwIfAborted()
+    if (!isAbsolute(target) || isForbiddenRepoPath(target))
+      throw new Error('invalid_repository_path')
+    const branch = defaultBranch.trim() || 'main'
+    if (await pathExists(target)) {
+      const facts = await worktree.peek(target).catch(() => null)
+      if (facts)
+        throw new Error('repository_path_conflict')
+    }
+    await mkdir(target, { recursive: true })
+    const root = await realpath(target)
+    try {
+      await git(root, ['init', '-b', branch], signal)
+    }
+    catch {
+      await git(root, ['init'], signal)
+      await git(root, ['symbolic-ref', 'HEAD', `refs/heads/${branch}`], signal)
+    }
+    const hasCommit = await git(root, ['rev-parse', '--verify', 'HEAD'], signal).then(() => true, () => false)
+    if (!hasCommit) {
+      await git(root, [
+        '-c',
+        'user.name=SuperMesh',
+        '-c',
+        'user.email=supermesh@local',
+        'commit',
+        '--allow-empty',
+        '-m',
+        'Initial commit',
+      ], signal)
+    }
+    return { directory: root, defaultBranch: branch }
+  },
+  async prepareTicketWorkspace(
+    ticketId: string,
+    repos: readonly PrepareRepoWorktreeInput[],
+    options?: { branch?: string },
+  ): Promise<{ workspaceDir: string, entries: PreparedRepoWorktree[] }> {
+    const workspaceDir = ticketWorkspaceDir(ticketId)
+    await mkdir(workspaceDir, { recursive: true })
+    const entries: PreparedRepoWorktree[] = []
+    for (const repo of repos) {
       controller.signal.throwIfAborted()
-      const context = await repositoryContext(agent)
-      let conflict: unknown
-      // 同名分支会撞车：官方对已存在的分支直接报错，换个后缀再试。
-      for (let suffix = 1; suffix <= 5; suffix++) {
-        const name = suffix === 1 ? branch : `${branch}-${suffix}`
-        const branchExistedBefore = context.repoRoot ? await refExists(context.repoRoot, name) : false
-        const defaultPath = context.repoRoot ? join(context.repoRoot, '.agents', 'worktrees', ...name.split('/')) : undefined
-        const defaultPathExistedBefore = defaultPath ? await pathExists(defaultPath) : false
-        const worktreeEntriesBefore = context.gitCommonDir
-          ? await snapshotWorktreeAdmins(join(context.gitCommonDir, 'worktrees'))
-          : { known: false, entries: new Set<string>() }
-        for (let attempt = 1; attempt <= TRANSIENT_MAX_ATTEMPTS; attempt++) {
-          controller.signal.throwIfAborted()
-          try {
-            const created = await ctx.worktrees.create(agent, { name, from: 'HEAD' }, controller.signal)
-            return { branch: created.branch, worktree: created.path, baseCommit: created.baseCommit, repositoryRoot: created.repositoryRoot }
-          }
-          catch (error) {
-            if (controller.signal.aborted)
-              throw createFailure(name, error, attempt, context.repoRoot)
-            if (isTransientCreateError(error)) {
-              if (attempt < TRANSIENT_MAX_ATTEMPTS)
-                await delay(TRANSIENT_BACKOFF_MS[attempt - 1] ?? TRANSIENT_BACKOFF_MS.at(-1)!, controller.signal)
-              await cleanupFailedAttempt({
-                repoRoot: context.repoRoot,
-                gitCommonDir: context.gitCommonDir,
-                branch: name,
-                error,
-                branchExistedBefore,
-                defaultPath,
-                defaultPathExistedBefore,
-                worktreeEntriesBefore,
-              })
-              if (attempt < TRANSIENT_MAX_ATTEMPTS)
-                continue
-              throw createFailure(name, error, attempt, context.repoRoot)
-            }
-            if (isAlreadyExistsError(error)) {
-              conflict = error
-              break
-            }
-            throw createFailure(name, error, attempt, context.repoRoot)
-          }
+      const prepared = await prepareSingleRepoWorktree(ticketId, repo, options?.branch)
+      entries.push(prepared)
+    }
+    return { workspaceDir, entries }
+  },
+  async removeRepoWorktree(repoDir: string, worktreePath: string, options?: { deleteBranch?: string | null }): Promise<{ path: string | null, missing: boolean }> {
+    const root = await worktreeRoot(repoDir)
+    const actual = resolve(worktreePath)
+    if (!isManagedWorktreePath(root, actual))
+      return { path: null, missing: !(await pathExists(actual)) }
+    return serializeRepo(root || actual, async () => {
+      const entry = root && !samePath(root, actual) ? await worktreeEntry(root, actual).catch(() => undefined) : undefined
+      if (entry && entry.some(field => field === 'locked' || field.startsWith('locked ')))
+        return { path: null, missing: false }
+      if (root) {
+        await git(root, ['worktree', 'remove', '--force', actual]).catch(async () => {
+          await rm(actual, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined)
+        })
+        await git(root, ['worktree', 'prune']).catch(() => undefined)
+        if (options?.deleteBranch?.trim()) {
+          const branch = options.deleteBranch.trim()
+          const current = await git(root, ['branch', '--show-current']).catch(() => '')
+          if (current !== branch && await refExists(root, branch))
+            await git(root, ['branch', '-D', branch]).catch(() => undefined)
         }
       }
-      throw createFailure(branch, conflict ?? new Error('worktree_branch_conflict'), 1, context.repoRoot)
+      else {
+        await rm(actual, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined)
+      }
+      return { path: await pathExists(actual) ? null : actual, missing: !entry }
     })
+  },
+  async cleanupTicketWorkspace(
+    ticketId: string,
+    repos: readonly { directory: string, worktreePath?: string | null, branch?: string | null }[] = [],
+  ): Promise<void> {
+    for (const repo of repos) {
+      if (!repo.worktreePath)
+        continue
+      await worktree.removeRepoWorktree(repo.directory, repo.worktreePath).catch(() => undefined)
+    }
+    const workspaceDir = ticketWorkspaceDir(ticketId)
+    if (isInside(DSH_TICKET_WORKSPACES_HOME, workspaceDir))
+      await rm(workspaceDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined)
   },
   async waitForCleanup(id: SessionId): Promise<void> {
     const { worktrees } = getServerContext<Context>(server)
-    const cleanup = await worktrees.cleanupOf(id, null)
+    if (!worktrees)
+      return
+    const cleanup = await worktrees.cleanupOf(id, null).catch(() => null)
     if (cleanup?.status === 'scheduled')
-      await worktrees.cleanupOf(id, cleanup.revision)
-  },
-  async resume(agent: Agent, directory: string, target: string, branch: string, switchBranch = false): Promise<void> {
-    const ctx = getServerContext<Context>(server)
-    const root = await realpath(directory)
-    const pool = join(root, '.agents', 'worktrees')
-    if (!isInside(pool, target))
-      throw new Error('worktree_path_conflict')
-    await serializeCreate(await repositoryKey(agent), async () => {
-      if (!(await pathExists(target))) {
-        const baseCommit = await git(root, ['rev-parse', '--verify', '--end-of-options', `refs/heads/${branch}^{commit}`])
-        await ctx.worktrees.restore(agent, { path: target, branch, baseCommit, repositoryRoot: root }, controller.signal)
-      }
-      await worktree.verify(root, target, branch).catch(async (error) => {
-        if (!switchBranch || error.message !== 'worktree_branch_conflict' || !(await worktree.adopt(root, target, branch)))
-          throw error
-        await worktree.verify(root, target, branch)
-      })
-      const current = ctx.workingDirectory.get(agent.session)
-      if (samePath(current, target))
-        return
-      if (!samePath(current, root))
-        throw new Error('worker_directory_conflict')
-      const entered = await ctx.worktrees.enter(agent, { name: relative(pool, target).replaceAll('\\', '/') }, controller.signal)
-      if (!samePath(entered.path, target) || entered.branch !== branch)
-        throw new Error('worktree_entry_conflict')
-    })
+      await worktrees.cleanupOf(id, cleanup.revision).catch(() => undefined)
   },
   verify: singlet(
     (_directory, target) => `worktree:verify:${resolve(target)}`,
     async (directory: string, target: string, branch: string): Promise<void> => {
       const root = await realpath(directory)
       const actual = await realpath(target)
-      if (samePath(root, actual) || !samePath(target, actual))
+      if (samePath(root, actual))
         throw new Error('worktree_path_conflict')
-      const registered = (await git(root, ['worktree', 'list', '--porcelain', '-z'])).split('\0\0').map(entry => entry.split('\0')).find(fields => fields.some(field => field.startsWith('worktree ') && samePath(field.slice(9), actual)))
+      const registered = await worktreeEntry(root, actual)
       if (!registered || registered.some(field => field === 'locked' || field.startsWith('locked ')))
         throw new Error('worktree_registration_conflict')
       const rootCommon = resolve(root, await git(root, ['rev-parse', '--git-common-dir']))
@@ -228,51 +272,182 @@ export const worktree = defineService({
         throw new Error('worktree_branch_conflict')
     },
   ),
-  /**
-   * 记录的工作树/分支对不上时，先在旧 checkout 上切到记录的分支。
-   * 复用旧树比新建一棵更安全：既不丢已推/未推的提交，也不会让 .agents/worktrees 越积越多。
-   */
-  adopt: singlet(
-    (_directory, target) => `worktree:adopt:${resolve(target)}`,
-    async (directory: string, target: string, branch: string): Promise<boolean> => {
-      const root = await worktreeRoot(directory)
-      const actual = await realpath(target).catch(() => '')
-      if (!root || !actual || samePath(root, actual) || !isInside(join(root, '.agents', 'worktrees'), actual) || !(await worktreeEntry(root, actual)))
-        return false
-      try {
-        if (await git(actual, ['branch', '--show-current']) !== branch) {
-          if (await refExists(root, branch))
-            await git(actual, ['switch', branch])
-          else
-            await git(actual, ['switch', '-c', branch])
-        }
-        return await git(actual, ['branch', '--show-current']) === branch
-      }
-      catch {
-        return false
-      }
-    },
-  ),
-  /**
-   * 回收一张已结束票的工作树：只承认 .agents/worktrees/ 下、本仓库登记过的路径。
-   * 结单即视为任务完成，删除时不再检查未提交改动或未推送提交；被锁定的工作树仍然不动。
-   */
   reclaim: singlet(
     (_directory, target) => `worktree:reclaim:${resolve(target)}`,
     async (directory: string, target: string): Promise<{ path: string | null, missing: boolean }> => {
-      const root = await worktreeRoot(directory)
-      const actual = resolve(target)
-      const entry = root && !samePath(root, actual) && isInside(join(root, '.agents', 'worktrees'), actual) ? await worktreeEntry(root, actual) : undefined
-      if (!entry || entry.some(field => field === 'locked' || field.startsWith('locked ')))
-        return { path: null, missing: !(await pathExists(actual)) }
-      await git(root, ['worktree', 'remove', '--force', actual]).catch(async () => {
-        await rm(actual, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined)
-      })
-      await git(root, ['worktree', 'prune']).catch(() => undefined)
-      return { path: await pathExists(actual) ? null : actual, missing: false }
+      return worktree.removeRepoWorktree(directory, target)
     },
   ),
 })
+
+async function prepareSingleRepoWorktree(
+  ticketId: string,
+  repo: PrepareRepoWorktreeInput,
+  preferredBranch?: string,
+): Promise<PreparedRepoWorktree> {
+  const root = await realpath(repo.directory)
+  const targetPath = repo.worktreePath && isManagedWorktreePath(root, repo.worktreePath)
+    ? resolve(repo.worktreePath)
+    : ticketRepoWorktreeDir(ticketId, repo.slug)
+  const baseBranch = repo.baseBranch?.trim() || repo.defaultBranch?.trim() || await detectDefaultBranch(root)
+  const desiredBranch = preferredBranch?.trim() || repo.branch?.trim() || ticketBranch(ticketId)
+
+  return serializeRepo(root, async () => {
+    controller.signal.throwIfAborted()
+    await mkdir(dirname(targetPath), { recursive: true })
+    const existing = await worktreeEntry(root, targetPath).catch(() => undefined)
+    if (existing && await pathExists(targetPath)) {
+      const currentBranch = await git(targetPath, ['branch', '--show-current']).catch(() => '')
+      if (currentBranch === desiredBranch)
+        return { repositoryId: repo.repositoryId, worktreePath: await realpath(targetPath), branch: desiredBranch, baseBranch }
+      if (desiredBranch) {
+        if (await refExists(root, desiredBranch)) {
+          const checkedOutElsewhere = await isBranchCheckedOutElsewhere(root, desiredBranch, targetPath)
+          if (!checkedOutElsewhere)
+            await git(targetPath, ['switch', desiredBranch]).catch(() => undefined)
+        }
+        else {
+          await git(targetPath, ['switch', '-c', desiredBranch]).catch(() => undefined)
+        }
+        const switched = await git(targetPath, ['branch', '--show-current']).catch(() => '')
+        if (switched === desiredBranch)
+          return { repositoryId: repo.repositoryId, worktreePath: await realpath(targetPath), branch: desiredBranch, baseBranch }
+      }
+      if (currentBranch)
+        return { repositoryId: repo.repositoryId, worktreePath: await realpath(targetPath), branch: currentBranch, baseBranch }
+    }
+
+    if (await pathExists(targetPath)) {
+      await git(root, ['worktree', 'remove', '--force', targetPath]).catch(() => undefined)
+      await rm(targetPath, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined)
+    }
+    await git(root, ['worktree', 'prune']).catch(() => undefined)
+
+    const gitCommonDir = resolve(root, await git(root, ['rev-parse', '--git-common-dir']).catch(() => '.git'))
+    const baseRef = await resolveBaseRef(root, baseBranch)
+    let lastError: unknown
+    for (let suffix = 1; suffix <= 5; suffix++) {
+      const branchName = suffix === 1 ? desiredBranch : `${desiredBranch}-${suffix}`
+      const branchExists = await refExists(root, branchName)
+      if (branchExists && await isBranchCheckedOutElsewhere(root, branchName, targetPath)) {
+        lastError = new Error(`branch_checked_out_elsewhere:${branchName}`)
+        continue
+      }
+      const args = branchExists
+        ? ['worktree', 'add', targetPath, branchName]
+        : ['worktree', 'add', '-b', branchName, targetPath, baseRef]
+      for (let attempt = 1; attempt <= TRANSIENT_MAX_ATTEMPTS; attempt++) {
+        controller.signal.throwIfAborted()
+        try {
+          await git(root, args)
+          return {
+            repositoryId: repo.repositoryId,
+            worktreePath: await realpath(targetPath),
+            branch: branchName,
+            baseBranch: baseRef === 'HEAD' ? baseBranch : baseRef,
+          }
+        }
+        catch (error) {
+          lastError = error
+          if (controller.signal.aborted)
+            throw error
+          if (isTransientError(error)) {
+            const lockPath = `${join(gitCommonDir, 'refs', 'heads', ...branchName.split('/'))}.lock`
+            await rm(lockPath, { force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined)
+            await rm(targetPath, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined)
+            await git(root, ['worktree', 'prune']).catch(() => undefined)
+            if (attempt < TRANSIENT_MAX_ATTEMPTS) {
+              await delay(TRANSIENT_BACKOFF_MS[attempt - 1] ?? 400, controller.signal)
+              continue
+            }
+            throw worktreeCreateFailure(branchName, baseRef, root, targetPath, ['git', ...args], error, attempt)
+          }
+          if (isAlreadyExistsError(error))
+            break
+          await rm(targetPath, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined)
+          await git(root, ['worktree', 'prune']).catch(() => undefined)
+          throw worktreeCreateFailure(branchName, baseRef, root, targetPath, ['git', ...args], error, attempt)
+        }
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error(`worktree_create_failed:${desiredBranch}`)
+  })
+}
+
+function worktreeCreateFailure(
+  branch: string,
+  baseRef: string,
+  repoRoot: string,
+  targetPath: string,
+  argv: readonly string[],
+  error: unknown,
+  attempts: number,
+): Error {
+  const message = error instanceof Error ? error.message.trim() : String(error)
+  const stderr = error instanceof Error && 'stderr' in error && typeof error.stderr === 'string' ? error.stderr.trim() : ''
+  const suffix = attempts > 1 ? ` (after ${attempts} attempts)` : ''
+  const parts = [
+    message,
+    `argv=${argv.join(' ')}`,
+    `request=${JSON.stringify({ name: branch, from: baseRef, cwd: repoRoot, path: targetPath })}`,
+    ...(stderr && !message.includes(stderr) ? [`stderr=${stderr}`] : []),
+  ]
+  return new Error(`worktree.prepareTicketWorkspace(${branch}, from ${baseRef}) failed${suffix}: ${parts.join(' | ')}`, { cause: error })
+}
+
+async function resolveBaseRef(root: string, baseBranch: string): Promise<string> {
+  if (await refExists(root, baseBranch))
+    return baseBranch
+  const remoteRef = `refs/remotes/origin/${baseBranch}`
+  if (await git(root, ['show-ref', '--verify', '--quiet', remoteRef]).then(() => true, () => false))
+    return `origin/${baseBranch}`
+  const hasHead = await git(root, ['rev-parse', '--verify', 'HEAD']).then(() => true, () => false)
+  if (!hasHead)
+    throw new Error('repository_has_no_commits')
+  return 'HEAD'
+}
+
+async function detectBranchFast(root: string): Promise<string | null> {
+  const headText = await readFile(join(root, '.git', 'HEAD'), 'utf8').catch(() => '')
+  const match = /^ref:\s*refs\/heads\/(.+)$/.exec(headText.trim())
+  return match?.[1]?.trim() || null
+}
+
+async function detectDefaultBranch(root: string): Promise<string> {
+  const originHead = await git(root, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD']).catch(() => '')
+  if (originHead.startsWith('origin/'))
+    return originHead.slice('origin/'.length)
+  const current = await git(root, ['symbolic-ref', '--short', 'HEAD']).catch(() => '')
+  if (current)
+    return current
+  for (const candidate of ['main', 'master']) {
+    if (await refExists(root, candidate))
+      return candidate
+  }
+  return 'main'
+}
+
+async function isBranchCheckedOutElsewhere(root: string, branch: string, allowedPath: string): Promise<boolean> {
+  const raw = await git(root, ['worktree', 'list', '--porcelain', '-z']).catch(() => '')
+  if (!raw)
+    return false
+  for (const block of raw.split('\0\0')) {
+    const fields = block.split('\0')
+    const wt = fields.find(field => field.startsWith('worktree '))?.slice(9)
+    const br = fields.find(field => field.startsWith('branch '))?.slice(7)
+    if (br === `refs/heads/${branch}` && wt && !samePath(wt, allowedPath))
+      return true
+  }
+  return false
+}
+
+function isManagedWorktreePath(repoRoot: string, candidate: string): boolean {
+  if (isInside(DSH_TICKET_WORKSPACES_HOME, candidate))
+    return true
+  if (repoRoot && isInside(join(repoRoot, '.agents', 'worktrees'), candidate))
+    return true
+  return false
+}
 
 async function worktreeRoot(directory: string): Promise<string> {
   return git(directory, ['rev-parse', '--show-toplevel']).then(value => realpath(value)).catch(() => '')
@@ -283,136 +458,43 @@ async function worktreeEntry(root: string, target: string): Promise<string[] | u
   return entries.find(fields => fields.some(field => field.startsWith('worktree ') && samePath(field.slice(9), target)))
 }
 
-function createFailure(branch: string, error: unknown, attempts = 1, repoRoot?: string): Error {
-  const details = extractErrorDetails(error)
-  const suffix = attempts > 1 ? ` (after ${attempts} attempts)` : ''
-  const parts = [details.message]
-  if (details.argv)
-    parts.push(`argv=${details.argv}`)
-  const reportedPath = extractFailedCheckoutPath(branch, error)
-  parts.push(`request=${JSON.stringify({ name: branch, from: 'HEAD', cwd: repoRoot ?? null, path: reportedPath ?? null })}`)
-  if (details.stderr && !details.message.includes(details.stderr))
-    parts.push(`stderr=${details.stderr}`)
-  return new Error(`worktree.create(${branch}, from HEAD) failed${suffix}: ${parts.join(' | ')}`, { cause: error })
-}
-
-function extractErrorDetails(error: unknown): { message: string, argv?: string, stderr?: string, codes: string[] } {
-  const visited = new Set<unknown>()
-  const messages: string[] = []
-  const stderrs: string[] = []
-  const codes: string[] = []
-  let argv: string | undefined
-  let current: unknown = error
-  while (current !== undefined && current !== null && !visited.has(current)) {
-    visited.add(current)
-    if (current instanceof Error) {
-      const errorMessage = current.message
-      if (errorMessage && !messages.some(existing => existing.includes(errorMessage)))
-        messages.push(errorMessage)
-      const record = current as Error & { code?: unknown, stderr?: unknown, argv?: unknown, spawnargs?: unknown, cmd?: unknown }
-      if (typeof record.code === 'string')
-        codes.push(record.code)
-      if (!argv) {
-        if (Array.isArray(record.argv) && record.argv.every(item => typeof item === 'string'))
-          argv = JSON.stringify(record.argv)
-        else if (Array.isArray(record.spawnargs) && record.spawnargs.every(item => typeof item === 'string'))
-          argv = JSON.stringify(record.spawnargs)
-        else if (typeof record.cmd === 'string' && record.cmd.trim())
-          argv = record.cmd.trim()
-      }
-      const stderr = typeof record.stderr === 'string'
-        ? record.stderr.trim()
-        : record.stderr instanceof Uint8Array
-          ? new TextDecoder().decode(record.stderr).trim()
-          : ''
-      if (stderr && !stderrs.some(existing => existing.includes(stderr)))
-        stderrs.push(stderr)
-      current = current.cause
-    }
-    else {
-      const text = String(current)
-      if (text && !messages.some(existing => existing.includes(text)))
-        messages.push(text)
-      break
-    }
-  }
-  return {
-    message: messages.join('; ') || String(error),
-    argv,
-    stderr: stderrs.join('\n') || undefined,
-    codes,
-  }
-}
-
 function isAlreadyExistsError(error: unknown): boolean {
-  return error instanceof Error && error.message.includes('already exists')
+  if (!(error instanceof Error))
+    return false
+  const stderr = 'stderr' in error && typeof error.stderr === 'string' ? error.stderr : ''
+  return `${error.message}\n${stderr}`.includes('already exists')
 }
 
-function isTransientCreateError(error: unknown): boolean {
+function isTransientError(error: unknown): boolean {
   if (error instanceof Error && error.name === 'AbortError')
     return false
-  const details = extractErrorDetails(error)
-  if (details.codes.some(code => TRANSIENT_ERROR_CODES.has(code)))
+  const code = error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : ''
+  if (TRANSIENT_ERROR_CODES.has(code))
     return true
-  const combined = [details.message, details.stderr ?? ''].join('\n')
-  return TRANSIENT_ERROR_PATTERNS.some(pattern => pattern.test(combined))
+  const stderr = error instanceof Error && 'stderr' in error && typeof error.stderr === 'string' ? error.stderr : ''
+  const text = `${error instanceof Error ? error.message : String(error)}\n${stderr}`
+  return TRANSIENT_ERROR_PATTERNS.some(pattern => pattern.test(text))
 }
 
-function serializeCreate<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const previous = createQueues.get(key) ?? Promise.resolve()
+function serializeRepo<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const normalizedKey = process.platform === 'win32' ? resolve(key).toLowerCase() : resolve(key)
+  const previous = repoQueues.get(normalizedKey) ?? Promise.resolve()
   const run = previous.then(fn, fn)
   const tail = run.then(() => undefined, () => undefined)
-  createQueues.set(key, tail)
+  repoQueues.set(normalizedKey, tail)
   tail.finally(() => {
-    if (createQueues.get(key) === tail)
-      createQueues.delete(key)
+    if (repoQueues.get(normalizedKey) === tail)
+      repoQueues.delete(normalizedKey)
   })
   return run
 }
 
-async function repositoryContext(agent: Agent): Promise<{ repoRoot?: string, gitCommonDir?: string }> {
-  const cwd = agent.session.header.cwd
-  if (!cwd)
-    return {}
-  const repoRoot = await git(cwd, ['rev-parse', '--show-toplevel'])
-    .then(value => realpath(value).catch(() => resolve(value)))
-    .catch(() => undefined)
-  const gitCommonDir = await git(cwd, ['rev-parse', '--git-common-dir'])
-    .then(value => resolve(cwd, value))
-    .then(value => realpath(value).catch(() => value))
-    .catch(() => undefined)
-  return { repoRoot, gitCommonDir }
-}
-
-async function repositoryKey(agent: Agent): Promise<string> {
-  const cwd = agent.session.header.cwd
-  if (!cwd)
-    return 'default'
-  const common = await git(cwd, ['rev-parse', '--git-common-dir'])
-    .then(value => resolve(cwd, value))
-    .then(value => realpath(value).catch(() => value))
-    .catch(() => realpath(cwd).catch(() => resolve(cwd)))
-  return process.platform === 'win32' ? common.toLowerCase() : common
-}
-
 async function refExists(repoRoot: string, branch: string): Promise<boolean> {
-  try {
-    await git(repoRoot, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`])
-    return true
-  }
-  catch {
-    return false
-  }
+  return git(repoRoot, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`]).then(() => true, () => false)
 }
 
 async function pathExists(target: string): Promise<boolean> {
-  try {
-    await lstat(target)
-    return true
-  }
-  catch {
-    return false
-  }
+  return lstat(target).then(() => true, () => false)
 }
 
 function isInside(root: string, candidate: string): boolean {
@@ -420,83 +502,6 @@ function isInside(root: string, candidate: string): boolean {
   const target = process.platform === 'win32' ? resolve(candidate).toLowerCase() : resolve(candidate)
   const rel = relative(base, target)
   return rel.length > 0 && !rel.startsWith('..') && !isAbsolute(rel)
-}
-
-function extractFailedCheckoutPath(branch: string, error: unknown): string | undefined {
-  if (!(error instanceof Error))
-    return undefined
-  const prefix = `Could not finish worktree ${branch} at `
-  const start = error.message.indexOf(prefix)
-  if (start < 0)
-    return undefined
-  const rest = error.message.slice(start + prefix.length)
-  const marker = '. Any created checkout and branch are retained.'
-  const end = rest.indexOf(marker)
-  if (end <= 0)
-    return undefined
-  return rest.slice(0, end)
-}
-
-async function snapshotWorktreeAdmins(directory: string): Promise<{ known: boolean, entries: Set<string> }> {
-  try {
-    return { known: true, entries: new Set(await readdir(directory)) }
-  }
-  catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
-      return { known: true, entries: new Set() }
-    return { known: false, entries: new Set() }
-  }
-}
-
-async function cleanupFailedAttempt(options: {
-  repoRoot?: string
-  gitCommonDir?: string
-  branch: string
-  error: unknown
-  branchExistedBefore: boolean
-  defaultPath?: string
-  defaultPathExistedBefore: boolean
-  worktreeEntriesBefore: { known: boolean, entries: Set<string> }
-}): Promise<void> {
-  const { repoRoot, gitCommonDir, branch, error, branchExistedBefore, defaultPath, defaultPathExistedBefore, worktreeEntriesBefore } = options
-  if (gitCommonDir) {
-    const lockPath = `${join(gitCommonDir, 'refs', 'heads', ...branch.split('/'))}.lock`
-    await rm(lockPath, { force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined)
-  }
-  const reportedPath = extractFailedCheckoutPath(branch, error)
-  const checkoutPath = reportedPath ?? (!defaultPathExistedBefore ? defaultPath : undefined)
-  if (repoRoot && checkoutPath && isInside(repoRoot, checkoutPath) && !samePath(repoRoot, checkoutPath))
-    await rm(checkoutPath, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined)
-  if (gitCommonDir) {
-    const worktreesDir = join(gitCommonDir, 'worktrees')
-    // 本次预期新建的 admin 目录名就是 checkout 的末段；只有它才可能属于这次失败。
-    const expectedAdmin = checkoutPath ? basename(checkoutPath) : undefined
-    const entries = await snapshotWorktreeAdmins(worktreesDir)
-    for (const entry of entries.entries) {
-      const entryDir = join(worktreesDir, entry)
-      const gitdirRaw = await readFile(join(entryDir, 'gitdir'), 'utf8').then(text => text.trim()).catch(() => '')
-      const gitdirTarget = gitdirRaw ? resolve(entryDir, gitdirRaw) : undefined
-      const matchesCheckout = Boolean(
-        checkoutPath
-        && gitdirTarget
-        && (samePath(gitdirTarget, join(checkoutPath, '.git')) || samePath(dirname(gitdirTarget), checkoutPath)),
-      )
-      const headRaw = !branchExistedBefore
-        ? await readFile(join(entryDir, 'HEAD'), 'utf8').then(text => text.trim()).catch(() => '')
-        : ''
-      const matchesOrphanBranch = !branchExistedBefore
-        && headRaw === `ref: refs/heads/${branch}`
-        && (!gitdirTarget || !(await pathExists(gitdirTarget)))
-      // 本次失败前就存在的 admin 目录一律不动：快照读失败时无法区分「空」与「读失败」，只靠内容匹配。
-      const createdByThisAttempt = worktreeEntriesBefore.known
-        && !worktreeEntriesBefore.entries.has(entry)
-        && entry === expectedAdmin
-      if (matchesCheckout || matchesOrphanBranch || createdByThisAttempt)
-        await rm(entryDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined)
-    }
-  }
-  if (repoRoot && !branchExistedBefore && await refExists(repoRoot, branch))
-    await git(repoRoot, ['update-ref', '-d', `refs/heads/${branch}`]).catch(() => undefined)
 }
 
 async function delay(ms: number, signal: AbortSignal): Promise<void> {
@@ -515,10 +520,14 @@ async function delay(ms: number, signal: AbortSignal): Promise<void> {
   })
 }
 
-async function existingRepository(target: string, webUrl: string, gitlabHost?: string): Promise<{ directory: string, remoteUrl: string } | null> {
+async function existingClonedRepository(
+  target: string,
+  expectedWebUrl: string | null,
+  expectedRemoteUrl: string,
+): Promise<{ directory: string, remoteUrl: string, defaultBranch: string } | null> {
   try {
     const entry = await lstat(target)
-    if (!entry.isDirectory() || entry.isSymbolicLink() || !samePath(target, await realpath(target)))
+    if (!entry.isDirectory() || entry.isSymbolicLink())
       throw new Error('repository_path_conflict')
   }
   catch (error) {
@@ -527,30 +536,52 @@ async function existingRepository(target: string, webUrl: string, gitlabHost?: s
     throw error
   }
   const facts = await worktree.peek(target)
-  if (!facts?.remoteUrl)
+  if (!facts)
     throw new Error('repository_path_conflict')
-  let remote: ReturnType<typeof parseRepositoryRemote>
-  try {
-    remote = parseRepositoryRemote(facts.remoteUrl, gitlabHost)
+  if (expectedWebUrl && facts.remoteUrl) {
+    try {
+      const parsed = parseCloneRemote(facts.remoteUrl)
+      if (parsed.webUrl && parsed.webUrl !== expectedWebUrl)
+        throw new Error('repository_path_conflict')
+    }
+    catch (error) {
+      if (error instanceof Error && error.message === 'repository_path_conflict')
+        throw error
+    }
   }
-  catch { throw new Error('repository_path_conflict') }
-  if (remote.webUrl !== webUrl)
+  else if (!facts.remoteUrl && expectedRemoteUrl) {
     throw new Error('repository_path_conflict')
-  return { directory: facts.directory, remoteUrl: remote.remoteUrl }
+  }
+  return {
+    directory: facts.directory,
+    remoteUrl: facts.remoteUrl ?? expectedRemoteUrl,
+    defaultBranch: facts.defaultBranch ?? await detectDefaultBranch(facts.directory),
+  }
 }
 
 async function git(cwd: string, args: string[], signal?: AbortSignal, timeout = 15000): Promise<string> {
   const operationSignal = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal
   operationSignal.throwIfAborted()
-  return (await execute('git', args, { cwd, signal: operationSignal, timeout, maxBuffer: 4 * 1024 * 1024, windowsHide: true, env: { ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_SSH_COMMAND: 'ssh -oBatchMode=yes -oStrictHostKeyChecking=yes -oConnectTimeout=15' } })).stdout.trim()
+  return (await execute('git', args, {
+    cwd,
+    signal: operationSignal,
+    timeout,
+    maxBuffer: 4 * 1024 * 1024,
+    windowsHide: true,
+    env: {
+      ...process.env,
+      LC_ALL: 'C',
+      GIT_TERMINAL_PROMPT: '0',
+      GCM_INTERACTIVE: 'never',
+      GIT_SSH_COMMAND: 'ssh -oBatchMode=yes -oStrictHostKeyChecking=yes -oConnectTimeout=15',
+    },
+  })).stdout.trim()
 }
 
 function samePath(left: string, right: string): boolean {
   return process.platform === 'win32' ? resolve(left).toLowerCase() === resolve(right).toLowerCase() : resolve(left) === resolve(right)
 }
 
-// Fast-path reading [remote "origin"] url from .git/config to avoid spawning 3 git.exe processes per workspace on Windows.
-// Falls back to undefined (which invokes git CLI) if include/includeIf/url.insteadOf directives or unreadable config are present.
 async function readOriginFromConfig(configPath: string): Promise<string | null | undefined> {
   let text: string
   try {

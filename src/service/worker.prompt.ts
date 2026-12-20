@@ -19,10 +19,20 @@ export interface WorkerPromptSource {
   latest?: Pick<Selectable<DB['trigger']>, 'id' | 'kind' | 'ref' | 'actorName'> | null
 }
 
+export interface WorkerPromptRepository {
+  name: string
+  slug: string
+  branch: string | null
+  baseBranch: string | null
+  remoteUrl: string | null
+  worktreePath: string | null
+}
+
 export interface WorkerDispatchPromptInput {
-  ticket: Pick<Selectable<DB['ticket']>, 'id' | 'title' | 'description'>
+  ticket: Pick<Selectable<DB['ticket']>, 'id' | 'title' | 'description' | 'workspaceDir'>
   settings: { autoMerge: boolean, autoMergeMaxLines: number }
   sources: readonly WorkerPromptSource[]
+  repositories?: readonly WorkerPromptRepository[]
   dispatched: boolean
   worktree?: boolean
   recoveryNote?: string | null
@@ -113,12 +123,22 @@ export function formatWorkerSourceLines(sources: readonly WorkerPromptSource[], 
 }
 
 export function formatWorkerDispatchPrompt(input: WorkerDispatchPromptInput, refs: ShortIds): string {
-  const checkout = input.worktree === false ? '工作目录：项目原目录（worktree: false）。先核对当前分支和已有改动，不切分支、不覆盖或提交他人改动；仅按明确授权直推或发布，不默认开 PR。' : ''
+  const checkout = input.worktree === false
+    ? '工作目录：项目原目录（worktree: false）。先核对当前分支和已有改动，不切分支、不覆盖或提交他人改动；仅按明确授权直推或发布，不默认开 PR。'
+    : ''
+  const repoLines = !input.dispatched && input.worktree !== false && input.repositories?.length
+    ? [
+        `共享工单工作区：${input.ticket.workspaceDir ?? '.'}`,
+        '参与仓库（各子目录均为独立 Git worktree）：',
+        ...input.repositories.map(repo => `- ./${repo.slug} (${repo.name}) | branch=${repo.branch ?? '-'} | base=${repo.baseBranch ?? '-'} | mode=${repo.remoteUrl ? 'remote' : 'local'}`),
+      ].join('\n')
+    : ''
   const context = refs.text([
     `${input.ticket.id}: ${input.ticket.title}`,
     !input.dispatched && input.ticket.description,
+    repoLines,
     !input.dispatched && formatWorkerExecutionConfig(input.settings),
-    checkout,
+    !input.dispatched && checkout,
     input.dispatched && (input.recoveryNote ?? input.resumeNote),
   ].filter(Boolean).join('\n'))
   const note = !input.dispatched && input.recoveryNote ? refs.text(input.recoveryNote) : ''

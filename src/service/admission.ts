@@ -17,7 +17,7 @@ import { bot } from '@/service/bot'
 import { chat } from '@/service/chat'
 import { courier } from '@/service/courier'
 
-const CLOSED_TICKET_STATUS = new Set(['done', 'completed', 'cancelled'])
+const CLOSED_TICKET_STATUS = new Set(['done', 'cancelled'])
 
 export interface ChatTriggerAuthority {
   role: ChatActorRole

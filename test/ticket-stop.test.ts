@@ -56,9 +56,6 @@ async function setupProject(name: string): Promise<string> {
   await db.insertInto('project').values({
     id: projectId,
     name: projectId,
-    workspaceId: `w-${suffix}`,
-    directory: `/${suffix}`,
-    remoteUrl: `https://github.com/org/${suffix}`,
     enabled: 1,
     orchestratorSessionId: null,
     createdAt: at,
@@ -266,18 +263,18 @@ describe('工单停止与排队 Worker 撤回', () => {
     expect(await db.ticket.findById(ticket.id)).toMatchObject({ status: 'cancelled' })
   })
 
-  it('排队 Worker 可直接撤回，票回到 idle 且释放槽位后不会自动启动', async () => {
+  it('排队 Worker 可直接撤回，释放槽位后不会自动启动', async () => {
     const projectId = await setupProject('withdraw')
     const { ticket } = await botTicket(projectId, 'withdraw')
     const queued = await db.worker.queue(ticket.id, projectId, 'dsh/withdraw')
 
     expect(await worker.withdraw(queued.id)).toBe('withdrawn')
     expect(await db.worker.findById(queued.id)).toMatchObject({ status: 'ended', endedReason: 'stopped' })
-    expect(await db.ticket.findById(ticket.id)).toMatchObject({ status: 'idle' })
+    expect(await db.ticket.findById(ticket.id)).toMatchObject({ status: 'queued' })
 
     await worker.reconcile()
     expect(await db.worker.findById(queued.id)).toMatchObject({ status: 'ended', endedReason: 'stopped' })
-    expect(await db.ticket.findById(ticket.id)).toMatchObject({ status: 'idle' })
+    expect(await db.ticket.findById(ticket.id)).toMatchObject({ status: 'queued' })
   })
 
   it('撤回时若 Worker 已经启动则返回 running，不改写运行中的记录', async () => {

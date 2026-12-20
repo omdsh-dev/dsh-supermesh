@@ -5,7 +5,7 @@ import type {
   ChatTriggerMeta,
   StoredAskMessageRef,
 } from '@/channel/chat/state'
-import type { ChatInboundMessage, ChatOutboundRequest, ChatOutboundResult } from '@/channel/chat/types'
+import type { ChatInboundMessage, ChatOutboundRequest, ChatOutboundResult, ChatRepoAddPrompt, ChatResultCardData } from '@/channel/chat/types'
 import type { ChatApprovalAdminNotice, ChatApprovalSummary, ChatScope } from '@/types/chat'
 import { questionReplyHint } from '@/channel/_shared/answers'
 import { ChannelError } from '@/channel/_shared/error'
@@ -18,23 +18,34 @@ import {
 } from '@/channel/chat/approval'
 import { recordChatArchiveMessage, recordChatRoomMeta } from '@/channel/chat/archive'
 import { checkUserAccess, extractChatScopeAndId } from '@/channel/chat/config'
+import { chatPlatformOf } from '@/channel/chat/registry'
+import {
+  buildResultCardData,
+  formatPlainRepoAddPrompt,
+  formatPlainResultCard,
+  parseRepoActionPayload,
+} from '@/channel/chat/result-card'
 import {
   ASK_MSG_PREFIX,
   FIFO_LIMIT,
   formatDirectRef,
   parseRootId,
   REJECTION_REPLY_COOLDOWN_MS,
+  serializeByKey,
 } from '@/channel/chat/state'
 import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
 import { chatAdministratorsFor } from '@/service/admission'
 import { courier } from '@/service/courier'
+import { deliverable } from '@/service/deliverable'
 import { setting } from '@/service/setting'
 
 export function createChatOutbound(
   ctx: ChatRuntimeContext,
   clearTypingReaction: (messageId: string | undefined) => Promise<void>,
 ) {
+  const inboxPublishLocks = new Map<string, Promise<unknown>>()
+
   function resolveReplyHint(scope: ChatScope): string {
     const quoteFacet = ctx.driver.facets.quote
     if (!quoteFacet)
@@ -78,6 +89,12 @@ export function createChatOutbound(
       }
       if (sent?.remoteId)
         await ctx.ownMessageIds.add(sent.remoteId)
+      if (message.scope === 'group') {
+        for (const id of [sent?.platformThreadId, sent?.rootId, message.platformThreadId, message.rootId]) {
+          if (id)
+            await ctx.participatedThreadIds.add(id)
+        }
+      }
     }
     catch {}
   }
@@ -135,16 +152,40 @@ export function createChatOutbound(
       if (!current || current.status !== 'pending' || current.type !== row.type || current.kind !== row.kind)
         return { ok: false, reason: 'delivery_superseded' }
       const targetType = current.targetType === 'bot' ? 'bot' : 'group'
+      const thread = current.threadId ? await db.thread.findById(current.threadId) : undefined
+      const refId = thread?.refId ?? ''
+      const scope: ChatScope = targetType === 'bot' ? 'direct' : 'group'
+      let rootId = scope === 'group' && refId ? parseRootId(ctx.driver, refId) : undefined
+      let replyToMessageId: string | undefined
+      if (thread && current.replyPurpose === 'result') {
+        const latestTriggers = await db.trigger.listByThread(thread.id, 10)
+        const latestHuman = latestTriggers.find(item => item.human === 1) ?? latestTriggers[0]
+        if (latestHuman) {
+          const meta = await courier.state<ChatTriggerMeta>(ctx.driver.id, 'trigger_meta', latestHuman.id)
+          replyToMessageId = meta?.messageId ?? (latestHuman.ref && latestHuman.ref !== 'passive_batch' ? latestHuman.ref : undefined)
+          rootId = meta?.rootId ?? rootId
+        }
+      }
+      const resultCard = current.replyPurpose === 'result' && current.ticketId
+        ? await buildResultCardData(current.ticketId)
+        : null
+      const visualPackage = !resultCard
+        ? await deliverable.loadVisualPackage(current.id).catch(() => null)
+        : null
       const request: ChatOutboundRequest = {
         inboxId: current.id,
-        kind: 'notice',
-        scope: targetType === 'bot' ? 'direct' : 'group',
-        chatId: targetType === 'bot' ? `dm:${current.targetId}` : String(current.targetId),
-        threadId: '',
-        refId: '',
+        kind: resultCard ? 'result' : 'notice',
+        scope,
+        chatId: String(current.targetId),
+        threadId: current.threadId ?? '',
+        refId,
         triggerId: '',
-        text: current.message,
+        text: resultCard ? formatPlainResultCard(resultCard, { channelPlatform: chatPlatformOf(ctx.driver.id) ?? undefined }) : current.message,
         rawMessage: current.message,
+        ...(replyToMessageId ? { replyToMessageId } : {}),
+        ...(rootId ? { rootId } : {}),
+        ...(resultCard ? { resultCard } : {}),
+        ...(visualPackage ? { visualPackage } : {}),
         target: { type: targetType, id: String(current.targetId) },
       }
       await db.inbox.markSending(current.id)
@@ -153,6 +194,8 @@ export function createChatOutbound(
       const sent = handle?.send
         ? await handle.send(request, signal)
         : await ctx.driver.send(request, credentials, signal)
+      if (sent.remoteId && current.replyPurpose === 'result')
+        await db.inbox.setExternalMessageId(current.id, sent.remoteId)
       await courier.record(ctx.driver.id, receiptKey, `receipt:${current.id}`, { remoteId: sent.remoteId, url: sent.url, at: now() } satisfies ChatDeliveryReceipt)
       await db.inbox.resetDelivery(current.id, now())
       await db.inbox.markDone(current.id, now())
@@ -202,7 +245,7 @@ export function createChatOutbound(
         return { ok: true }
       if (row.status === 'cancelled')
         return { ok: false, reason: 'delivery_superseded' }
-      if (row.type === 'user' && row.kind === 'notice' && row.replyPurpose === 'notice' && !row.triggerId
+      if (row.type === 'user' && row.kind === 'notice' && (row.replyPurpose === 'notice' || row.replyPurpose === 'result') && !row.triggerId
         && row.channelId === ctx.driver.id && (row.targetType === 'bot' || row.targetType === 'group') && row.targetId) {
         return deliverTargetNotice(row, signal)
       }
@@ -225,7 +268,7 @@ export function createChatOutbound(
 
         if (row.ticketId) {
           const ticket = await db.ticket.findById(row.ticketId)
-          if (row.kind === 'ask' && ticket && ['done', 'completed', 'cancelled'].includes(ticket.status))
+          if (row.kind === 'ask' && ticket && ['done', 'cancelled'].includes(ticket.status))
             throw new ChannelError('delivery_superseded')
           if (!ticket)
             throw new ChannelError('scope_denied')
@@ -239,7 +282,8 @@ export function createChatOutbound(
         if (receipt) {
           if (receipt.gone)
             return { ok: false, reason: 'gone' }
-          await db.inbox.resetDelivery(row.id, now())
+          if (row.deliveryState !== 'sent')
+            await db.inbox.resetDelivery(row.id, now())
           if (row.kind === 'notice')
             await db.inbox.markDone(row.id, now())
           return { ok: true, remoteId: receipt.remoteId }
@@ -290,10 +334,27 @@ export function createChatOutbound(
           ).isAdmin,
         )
 
+        const isResultCard = current.replyPurpose === 'result' && Boolean(current.ticketId)
+        const resultCard = isResultCard ? await buildResultCardData(current.ticketId!) : null
+        const repoAddPayload = current.kind === 'ask' && current.actionKind === 'repo_add'
+          ? parseRepoActionPayload(current.actionPayload)
+          : null
+        const repoAction: ChatRepoAddPrompt | undefined = repoAddPayload
+          ? { askId: current.id, question: current.message, payload: repoAddPayload }
+          : undefined
+
         let outboundKind: ChatOutboundRequest['kind'] = 'notice'
         let text = current.message
         const reply = resolveReplyHint(scope)
-        if (approval) {
+        if (resultCard) {
+          outboundKind = 'result'
+          text = formatPlainResultCard(resultCard, { channelPlatform: chatPlatformOf(ctx.driver.id) ?? undefined })
+        }
+        else if (repoAction) {
+          outboundKind = 'repo_add'
+          text = formatPlainRepoAddPrompt(repoAction, reply)
+        }
+        else if (approval) {
           const requesterLine = approval.requesterName ? `发起人：${approval.requesterName}${scope === 'direct' ? '（私聊）' : ''}\n` : ''
           const titleLine = approval.title ? `【建单确认】${approval.title}` : '【建单确认】检测到可跟进事项'
           const bodyLine = approval.summary || current.message
@@ -319,6 +380,10 @@ export function createChatOutbound(
           cardMode?: 'auto' | 'text' | 'card'
         }>(ctx.driver.id, 'reply_meta', current.id)
 
+        const visualPackage = (outboundKind === 'notice' || outboundKind === 'approval' || outboundKind === 'ask')
+          ? await deliverable.loadVisualPackage(current.id).catch(() => null)
+          : null
+
         const request: ChatOutboundRequest = {
           inboxId: current.id,
           kind: outboundKind,
@@ -332,6 +397,9 @@ export function createChatOutbound(
           ...(replyToMessageId ? { replyToMessageId } : {}),
           ...(rootId ? { rootId } : {}),
           ...(approval && !isMemberDirectApproval ? { approval } : {}),
+          ...(resultCard ? { resultCard } : {}),
+          ...(visualPackage && !isMemberDirectApproval ? { visualPackage } : {}),
+          ...(repoAction ? { repoAction } : {}),
           ...(ctx.driver.facets.mention?.supportsOutboundMention && replyMeta?.mentionUserIds?.length ? { mentionUserIds: replyMeta.mentionUserIds } : {}),
           ...(replyMeta?.cardMode ? { cardMode: replyMeta.cardMode } : {}),
         }
@@ -343,6 +411,16 @@ export function createChatOutbound(
         const sent = handle?.send
           ? await handle.send(request, signal)
           : await ctx.driver.send(request, credentials, signal)
+
+        if (sent.remoteId && (isResultCard || repoAction || (current.kind === 'ask' && !isMemberDirectApproval)))
+          await db.inbox.setExternalMessageId(current.id, sent.remoteId)
+
+        if (scope === 'group') {
+          for (const id of [sent.platformThreadId, sent.rootId, rootId]) {
+            if (id)
+              await ctx.participatedThreadIds.add(id)
+          }
+        }
 
         void clearTypingReaction(replyToMessageId)
 
@@ -371,6 +449,7 @@ export function createChatOutbound(
               text: adminText,
               rawMessage: current.message,
               approval,
+              ...(visualPackage ? { visualPackage } : {}),
             }
             try {
               const adminSent = handle?.send
@@ -411,7 +490,7 @@ export function createChatOutbound(
           senderName: botName,
           isBot: true,
           scope,
-          kind: outboundKind,
+          kind: outboundKind === 'result' ? 'notice' : outboundKind === 'repo_add' ? 'ask' : outboundKind,
           triggerId: trigger.id,
           text: current.message,
           createdAt: sentAt,
@@ -499,7 +578,7 @@ export function createChatOutbound(
       }
     }
 
-    return singlet.immediate(`${ctx.driver.id}:exclusive:publish:${inboxId}`, async () => {
+    return serializeByKey(inboxPublishLocks, inboxId, () => singlet.immediate(`${ctx.driver.id}:exclusive:publish:${inboxId}`, async () => {
       const row = await db.inbox.findById(inboxId)
       const trigger = row?.triggerId ? await db.trigger.findById(row.triggerId) : undefined
       const key = `${ctx.driver.id}:${trigger ? trigger.threadId : inboxId}`
@@ -514,7 +593,7 @@ export function createChatOutbound(
         if (ctx.publishLocks.get(key) === barrier)
           ctx.publishLocks.delete(key)
       }
-    })
+    }))
   }
 
   async function syncApprovalDecision(summary: ChatApprovalSummary, options?: { excludeMessageId?: string }): Promise<void> {
@@ -607,9 +686,48 @@ export function createChatOutbound(
     return results
   }
 
+  async function updateCardMessage(messageId: string, card: unknown, signal?: AbortSignal): Promise<void> {
+    if (!messageId.trim())
+      return
+    const handle = ctx.getActiveHandle()
+    if (handle?.updateMessage) {
+      await handle.updateMessage(messageId, card, signal)
+      return
+    }
+    const interactive = ctx.driver.facets.interactive
+    if (!interactive?.updatable || !interactive.updateMessage)
+      return
+    const credentials = await ctx.deps.loadCredentials().catch(() => null)
+    if (!credentials)
+      return
+    await interactive.updateMessage(messageId, card, credentials, signal)
+  }
+
+  async function updateMessage(messageId: string, card: unknown): Promise<void> {
+    await updateCardMessage(messageId, card)
+  }
+
+  async function updateResultCard(messageId: string, data: ChatResultCardData, options?: { note?: string }): Promise<void> {
+    const interactive = ctx.driver.facets.interactive
+    const buildResult = interactive?.buildResultCard
+    if (!buildResult)
+      return
+    let prepared = data
+    if (interactive?.prepareResultCard && data.deliverables) {
+      const credentials = await ctx.deps.loadCredentials().catch(() => null)
+      if (credentials)
+        prepared = await interactive.prepareResultCard(data, credentials).catch(() => data)
+    }
+    const card = buildResult(prepared, options)
+    await updateCardMessage(messageId, card)
+  }
+
   return {
     sendSystemReply,
     sendRejectionReply,
+    updateCardMessage,
+    updateMessage,
+    updateResultCard,
     publish,
     syncApprovalDecision,
     flush,

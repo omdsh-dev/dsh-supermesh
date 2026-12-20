@@ -83,7 +83,8 @@ const ciReads = () => requests.filter(request => request.path.includes('/commits
 
 beforeAll(async () => {
   await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
-  await db.insertInto('project').values({ id: projectId, name: projectId, workspaceId: `workspace-${suffix}`, directory: `/isolated/${suffix}`, remoteUrl: `https://github.com/${repository}`, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+  await db.insertInto('project').values({ id: projectId, name: projectId, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+  await db.repository.createRepository({ id: `repo-${suffix}`, projectId, name: projectId, slug: suffix, workspaceId: `workspace-${suffix}`, directory: `/isolated/${suffix}`, remoteUrl: `https://github.com/${repository}`, defaultBranch: null, sourceKind: 'clone', enabled: 1, createdAt: at, updatedAt: at })
   await db.insertInto('channel_account').values({ id: `account-${suffix}`, channelId: 'github', role: 'bot', name: bot, avatar: null, status: 'online', createdAt: at }).execute()
 })
 
@@ -117,7 +118,8 @@ describe('gitHub 采集的配额收敛', () => {
 
   it('probe 失败不进缓存，下一轮重新校验', async () => {
     const brokenId = `broken-${suffix}`
-    await db.insertInto('project').values({ id: brokenId, name: brokenId, workspaceId: `broken-workspace-${suffix}`, directory: `/isolated/broken-${suffix}`, remoteUrl: `https://github.com/owner/broken-${suffix}`, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+    await db.insertInto('project').values({ id: brokenId, name: brokenId, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+    await db.repository.createRepository({ id: `broken-repo-${suffix}`, projectId: brokenId, name: brokenId, slug: brokenId, workspaceId: `broken-workspace-${suffix}`, directory: `/isolated/broken-${suffix}`, remoteUrl: `https://github.com/owner/broken-${suffix}`, defaultBranch: null, sourceKind: 'clone', enabled: 1, createdAt: at, updatedAt: at })
     const before = requests.filter(request => request.path === 'user').length
     await expect(channel.probe(brokenId)).rejects.toThrow()
     await expect(channel.probe(brokenId)).rejects.toThrow()

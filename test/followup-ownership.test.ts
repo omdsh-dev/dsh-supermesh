@@ -86,7 +86,8 @@ beforeEach(async () => {
   triggerIds = []
   await ensureChannel('github', 'GitHub')
   await ensureChannel('ds-bot', 'DS Bot')
-  await db.insertInto('project').values({ id: projectId, name: projectId, workspaceId: `w-${suffix}`, directory: `/repo/${suffix}`, remoteUrl: `https://github.com/${repository}`, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+  await db.insertInto('project').values({ id: projectId, name: projectId, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+  await db.insertInto('repository').values({ id: `r-followup-${suffix}`, projectId, name: projectId, slug: `followup-${suffix}`, workspaceId: `w-${suffix}`, directory: `/repo/${suffix}`, remoteUrl: `https://github.com/${repository}`, defaultBranch: 'main', sourceKind: 'local', enabled: 1, createdAt: at, updatedAt: at }).execute()
 })
 
 afterEach(async () => {
@@ -101,6 +102,7 @@ afterEach(async () => {
   }
   if (threadIds.length)
     await db.deleteFrom('thread').where('id', 'in', threadIds).execute()
+  await db.deleteFrom('repository').where('projectId', '=', projectId).execute()
   await db.deleteFrom('project').where('id', '=', projectId).execute()
 })
 
@@ -127,7 +129,7 @@ describe('订阅关系区分来源、跟进与仅上下文', () => {
     const contextTicket = await makeTicket('并行任务', [other])
     await db.ticketThread.link(contextTicket, issue, at, 'context')
     const endedTicket = await makeTicket('已完成任务', [other])
-    await db.ticket.finish(endedTicket, 'completed', at, at)
+    await db.ticket.finish(endedTicket, 'done', at, at)
     await db.ticketThread.link(endedTicket, issue, at, 'context')
 
     const thread = (await db.thread.findById(issue))!
@@ -142,7 +144,7 @@ describe('订阅关系区分来源、跟进与仅上下文', () => {
     expect(contextMail).toMatchObject({ kind: 'notice', status: 'pending', triggerId })
     expect(contextMail?.title).toContain('仅上下文')
     expect(await triggerMail(endedTicket, triggerId, 'notice')).toBeUndefined()
-    expect((await db.ticket.findById(endedTicket))?.status).toBe('completed')
+    expect((await db.ticket.findById(endedTicket))?.status).toBe('done')
 
     expect(await triggerRouting.owners(triggerId)).toEqual([ownerTicket])
     expect(await view(contextTicket, triggerId, 'manager', 'notice').then(result => result.view)).toMatchObject({
@@ -299,7 +301,7 @@ describe('同话题多票的跟进所有权、读入、交回与释放', () => {
     const unreadTicket = await makeTicket('未读票', [threadId])
     const unreadTrigger = await ingestChat(threadId, '未读消息')
     await dispatchChat(threadId, unreadTrigger, '未读消息')
-    await db.ticket.finish(unreadTicket, 'completed', '2026-01-01T00:00:02.000Z', '2026-01-01T00:00:02.000Z')
+    await db.ticket.finish(unreadTicket, 'done', '2026-01-01T00:00:02.000Z', '2026-01-01T00:00:02.000Z')
     const returned = await triggerMail(unreadTicket, unreadTrigger)
     expect(returned).toMatchObject({
       type: 'orchestrator',
@@ -307,7 +309,7 @@ describe('同话题多票的跟进所有权、读入、交回与释放', () => {
       triggerId: unreadTrigger,
       ticketId: unreadTicket,
       releasedAt: '2026-01-01T00:00:02.000Z',
-      releaseReason: 'ticket_ended:completed',
+      releaseReason: 'ticket_ended:done',
       releasedTo: 'orchestrator',
       readAt: null,
       claimedAt: null,
@@ -316,7 +318,7 @@ describe('同话题多票的跟进所有权、读入、交回与释放', () => {
     expect((await db.triggerRoute.find('', unreadTrigger))?.requeued).toBe(true)
     expect(await db.inbox.listScoped({ type: 'orchestrator' }).then(rows => rows.some(row => row.id === returned!.id))).toBe(true)
     expect(await triggerRouting.followup(returned!, 'orchestrator')).toMatchObject({ relation: 'source', state: 'returned', read: false, needsAction: true, owner: { role: 'orchestrator', ticketId: null } })
-    await db.ticket.finish(unreadTicket, 'completed', '2026-01-01T00:00:03.000Z', '2026-01-01T00:00:03.000Z')
+    await db.ticket.finish(unreadTicket, 'done', '2026-01-01T00:00:03.000Z', '2026-01-01T00:00:03.000Z')
     expect(await triggerRouting.reconcileClosed('2026-01-01T00:00:04.000Z')).toBe(0)
     expect(await db.inbox.findById(returned!.id)).toMatchObject({ status: 'pending', releasedAt: '2026-01-01T00:00:02.000Z' })
 
@@ -334,9 +336,9 @@ describe('同话题多票的跟进所有权、读入、交回与释放', () => {
     const claimedTrigger = await ingestChat(threadId, '接手后结束')
     await dispatchChat(threadId, claimedTrigger, '接手后结束')
     await triggerRouting.claim(claimedTicket, claimedTrigger)
-    await db.ticket.finish(claimedTicket, 'completed', '2026-01-01T00:00:06.000Z', '2026-01-01T00:00:06.000Z')
+    await db.ticket.finish(claimedTicket, 'done', '2026-01-01T00:00:06.000Z', '2026-01-01T00:00:06.000Z')
     const claimedRow = await triggerMail(claimedTicket, claimedTrigger)
-    expect(claimedRow).toMatchObject({ type: 'manager', status: 'done', claimedAt: expect.any(String), releasedAt: '2026-01-01T00:00:06.000Z', releaseReason: 'ticket_ended:completed', releasedTo: null })
+    expect(claimedRow).toMatchObject({ type: 'manager', status: 'done', claimedAt: expect.any(String), releasedAt: '2026-01-01T00:00:06.000Z', releaseReason: 'ticket_ended:done', releasedTo: null })
     expect(await db.triggerRoute.find('', claimedTrigger).then(state => state?.requeued)).toBeFalsy()
     expect(await triggerRouting.followup(claimedRow!, 'manager')).toMatchObject({ state: 'released', claimed: true, needsAction: false })
 
@@ -357,9 +359,9 @@ describe('同话题多票的跟进所有权、读入、交回与释放', () => {
     const triggerId = await ingestChat(threadId, '共同消息')
     await dispatchChat(threadId, triggerId, '共同消息')
 
-    await db.ticket.finish(ticketA, 'completed', '2026-01-01T00:00:02.000Z', '2026-01-01T00:00:02.000Z')
+    await db.ticket.finish(ticketA, 'done', '2026-01-01T00:00:02.000Z', '2026-01-01T00:00:02.000Z')
     const releasedA = await triggerMail(ticketA, triggerId)
-    expect(releasedA).toMatchObject({ status: 'done', releasedAt: '2026-01-01T00:00:02.000Z', releaseReason: 'ticket_ended:completed', releasedTo: ticketB })
+    expect(releasedA).toMatchObject({ status: 'done', releasedAt: '2026-01-01T00:00:02.000Z', releaseReason: 'ticket_ended:done', releasedTo: ticketB })
     expect(await triggerRouting.owners(triggerId)).toEqual([ticketB])
     expect(await db.inbox.findById(`${triggerId}:inbox:main:reassess`)).toBeUndefined()
 
@@ -373,11 +375,11 @@ describe('同话题多票的跟进所有权、读入、交回与释放', () => {
     const triggerId = await ingestChat(threadId, '重启前的消息')
     await dispatchChat(threadId, triggerId, '重启前的消息')
     const mail = (await triggerMail(ticketId, triggerId))!
-    await db.updateTable('ticket').set({ status: 'completed', endedAt: '2026-01-01T00:00:08.000Z', updatedAt: '2026-01-01T00:00:08.000Z' }).where('id', '=', ticketId).execute()
+    await db.updateTable('ticket').set({ status: 'done', endedAt: '2026-01-01T00:00:08.000Z', updatedAt: '2026-01-01T00:00:08.000Z' }).where('id', '=', ticketId).execute()
 
     expect(await triggerRouting.reconcileClosed('2026-01-01T00:00:09.000Z')).toBe(1)
     const released = await triggerMail(ticketId, triggerId)
-    expect(released).toMatchObject({ id: mail.id, type: 'orchestrator', status: 'pending', releasedAt: '2026-01-01T00:00:09.000Z', releaseReason: 'ticket_ended:completed', releasedTo: 'orchestrator' })
+    expect(released).toMatchObject({ id: mail.id, type: 'orchestrator', status: 'pending', releasedAt: '2026-01-01T00:00:09.000Z', releaseReason: 'ticket_ended:done', releasedTo: 'orchestrator' })
     expect(await triggerRouting.reconcileClosed('2026-01-01T00:00:10.000Z')).toBe(0)
     expect(await triggerRouting.owners(triggerId)).toEqual([])
     expect(await triggerRouting.dispatchToSubscribedTickets(triggerId, (await db.thread.findById(threadId))!, '群', '重启前的消息')).toBe(true)

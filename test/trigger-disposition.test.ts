@@ -218,7 +218,7 @@ describe('来源准入与评估去向', () => {
     const suffix = randomUUID().slice(0, 8)
     const projectId = `trace-project-${suffix}`
     createdProjects.push(projectId)
-    await db.insertInto('project').values({ id: projectId, name: projectId, workspaceId: `trace-ws-${suffix}`, directory: `/trace/${suffix}`, remoteUrl: `https://github.com/owner/trace-${suffix}`, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+    await db.insertInto('project').values({ id: projectId, name: projectId, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
     const thread = await newThread(projectId, 'claimed')
     await db.updateTable('thread').set({ projectId }).where('id', '=', thread.id).execute()
     const ticketA = await db.ticket.createWithThreads(projectId, '任务 A', [thread.id])
@@ -305,7 +305,7 @@ describe('来源准入与评估去向', () => {
     const suffix = randomUUID().slice(0, 8)
     const projectId = `trace-ticket-project-${suffix}`
     createdProjects.push(projectId)
-    await db.insertInto('project').values({ id: projectId, name: projectId, workspaceId: `trace-ticket-ws-${suffix}`, directory: `/trace-ticket/${suffix}`, remoteUrl: `https://github.com/owner/trace-${suffix}`, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+    await db.insertInto('project').values({ id: projectId, name: projectId, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
     const thread = await newThread(projectId)
     await db.updateTable('thread').set({ projectId }).where('id', '=', thread.id).execute()
     const triggerId = await ingest(thread, comment(401, 'admin', '@meshbot 请建票'))

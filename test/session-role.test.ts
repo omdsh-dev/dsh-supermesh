@@ -7,24 +7,22 @@ import { resolveVerifiedSessionRoles } from '@/utils/session-role'
 describe('/api/supermesh/session/role 与 session.resolve 对齐', () => {
   it('只保留通过 session.resolve 且角色与归属一致的会话，预设被改写或已归档的会话不再误报', async () => {
     const candidates: SessionRoleCandidate[] = [
+      { sessionId: 's-reception-ok', role: 'reception' },
       { sessionId: 's-orchestrator', role: 'orchestrator' },
       { sessionId: 's-role-mismatch', role: 'orchestrator' },
       { sessionId: 's-manager-ok', role: 'manager', projectId: 'p1' },
       { sessionId: 's-manager-overwritten', role: 'manager', projectId: 'p2' },
       { sessionId: 's-manager-wrong-owner', role: 'manager', projectId: 'p3' },
-      { sessionId: 's-supervisor-ok', role: 'supervisor', supervisorId: 'sup1' },
-      { sessionId: 's-supervisor-stale', role: 'supervisor', supervisorId: 'sup2' },
       { sessionId: 's-worker-ok', role: 'worker', workerId: 's-worker-ok' },
       { sessionId: 's-worker-archived', role: 'worker', workerId: 's-worker-archived' },
     ]
     const resolved = new Map<string, ResolvedSessionIdentity | null>([
+      ['s-reception-ok', { role: 'reception' }],
       ['s-orchestrator', { role: 'orchestrator' }],
       ['s-role-mismatch', { role: 'manager', projectId: 'p1' }],
       ['s-manager-ok', { role: 'manager', projectId: 'p1' }],
       ['s-manager-overwritten', null],
       ['s-manager-wrong-owner', { role: 'manager', projectId: 'p-other' }],
-      ['s-supervisor-ok', { role: 'supervisor', supervisorId: 'sup1' }],
-      ['s-supervisor-stale', null],
       ['s-worker-ok', { role: 'worker', projectId: 'p1', ticketId: 'T-1', workerId: 's-worker-ok' }],
       ['s-worker-archived', null],
     ])
@@ -32,9 +30,9 @@ describe('/api/supermesh/session/role 与 session.resolve 对齐', () => {
     const sessions = await resolveVerifiedSessionRoles(candidates, async id => resolved.get(id) ?? null)
 
     expect(sessions).toEqual([
+      { sessionId: 's-reception-ok', role: 'reception' },
       { sessionId: 's-orchestrator', role: 'orchestrator' },
       { sessionId: 's-manager-ok', role: 'manager' },
-      { sessionId: 's-supervisor-ok', role: 'supervisor' },
       { sessionId: 's-worker-ok', role: 'worker' },
     ])
   })
@@ -70,12 +68,12 @@ describe('角色标识展示', () => {
     expect(resolveSessionRole('w-1', roles, 'standard')).toBe('worker')
     expect(resolveSessionRole('w-legacy', undefined, 'worker')).toBe('worker')
     expect(resolveSessionRole('p-blank', undefined, 'manager')).toBe('manager')
-    expect(resolveSessionRole('sup-blank', undefined, 'supervisor')).toBe('supervisor')
+    expect(resolveSessionRole('rec-blank', undefined, 'reception')).toBe('reception')
     expect(resolveSessionRole('ordinary-orchestrator-draft', [], 'orchestrator')).toBeNull()
   })
 
   it('各角色展示元数据与中英文词典条目完整对齐', () => {
-    for (const role of ['orchestrator', 'manager', 'supervisor', 'worker'] as const) {
+    for (const role of ['reception', 'orchestrator', 'manager', 'worker'] as const) {
       const copy = sessionRoleCopy(role)
       expect(dicts.zh[copy.labelKey]).toBeTruthy()
       expect(dicts.en[copy.labelKey]).toBeTruthy()

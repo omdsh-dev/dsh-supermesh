@@ -142,11 +142,11 @@ export async function filterContextThreadsForRole<T extends { threadId: string }
 
 export async function isThreadSubscribedForTrigger(threadId: string, triggerAt: string): Promise<boolean> {
   const followers = await db.ticketThread.listFollowers(threadId)
-  if (followers.some(row => !['done', 'completed', 'cancelled'].includes(row.status)))
+  if (followers.some(row => !['done', 'cancelled'].includes(row.status)))
     return true
 
   for (const row of followers) {
-    if (row.status !== 'done' && row.status !== 'completed')
+    if (row.status !== 'done')
       continue
     const ticket = await db.ticket.findById(row.ticketId)
     if (!ticket)
@@ -203,7 +203,6 @@ export async function relayChatReplyToReception(input: {
   origin: 'orchestrator' | 'manager'
   mainAgentId?: string | null
   projectId?: string | null
-  supervisorId?: string | null
   triggerId: string
   threadId: string
   text: string
@@ -230,7 +229,6 @@ export async function relayChatReplyToReception(input: {
     kind: 'notice',
     mainAgentId,
     projectId: input.projectId ?? null,
-    supervisorId: input.supervisorId ?? null,
     workerId: null,
     triggerId: input.triggerId,
     threadId: input.threadId,

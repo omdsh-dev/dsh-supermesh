@@ -164,7 +164,7 @@ describe('触发页全量统计与分页', () => {
     const channelId = await createChannel('topic-status')
     const projectId = `topic-status-project-${randomUUID().slice(0, 8)}`
     projectIds.push(projectId)
-    await db.insertInto('project').values({ id: projectId, name: `项目-${channelId}`, workspaceId: `ws-${channelId}`, directory: `/tmp/${channelId}`, remoteUrl: `https://github.com/${channelId}`, enabled: 1, orchestratorSessionId: null, defaultMainAgentId: null, createdAt: at, updatedAt: at }).execute()
+    await db.insertInto('project').values({ id: projectId, name: `项目-${channelId}`, enabled: 1, orchestratorSessionId: null, defaultMainAgentId: null, createdAt: at, updatedAt: at }).execute()
     const base = Date.parse('2026-04-01T00:00:00.000Z')
     const topics: SeededTopic[] = []
     for (let index = 0; index < 10; index++) {
@@ -217,7 +217,7 @@ describe('触发详情按话题直接读取完整历史', () => {
     const recent = await seedTopics(channelId, 1100)
     const projectId = `topic-detail-project-${randomUUID().slice(0, 8)}`
     projectIds.push(projectId)
-    await db.insertInto('project').values({ id: projectId, name: `旧项目-${channelId}`, workspaceId: `ws-${channelId}`, directory: `/tmp/${channelId}-old`, remoteUrl: `https://github.com/${channelId}`, enabled: 1, orchestratorSessionId: null, defaultMainAgentId: null, createdAt: at, updatedAt: at }).execute()
+    await db.insertInto('project').values({ id: projectId, name: `旧项目-${channelId}`, enabled: 1, orchestratorSessionId: null, defaultMainAgentId: null, createdAt: at, updatedAt: at }).execute()
     const targetThreadId = `${channelId}:thread:old`
     const base = Date.parse('2026-02-01T00:00:00.000Z')
     const times = [0, 1, 2].map(offset => new Date(base - (offset + 1) * 3_600_000).toISOString())

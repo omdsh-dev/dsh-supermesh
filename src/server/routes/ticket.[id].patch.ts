@@ -1,7 +1,7 @@
 import { defineHandler, getRouterParam, HTTPError, readBody } from 'h3'
 import { db } from '@/database'
 import { authorization } from '@/service/authorization'
-import { worker } from '@/service/worker'
+import { result } from '@/service/result'
 
 interface TicketPatch {
   paused?: boolean
@@ -24,19 +24,11 @@ export default defineHandler(async (event) => {
   const ticket = await db.ticket.findById(id)
   if (!ticket)
     throw new HTTPError({ status: 404, message: 'not_found' })
-  if (['done', 'completed', 'cancelled'].includes(ticket.status))
+  if (['done', 'cancelled'].includes(ticket.status))
     throw new HTTPError({ status: 409, message: 'ticket_closed' })
   const now = new Date().toISOString()
   if (body.status === 'cancelled') {
-    try {
-      await worker.stopTicket(id, body.reason ?? 'cancelled_by_user')
-    }
-    catch (error) {
-      if (error instanceof Error && error.message === '工单已结束')
-        throw new HTTPError({ status: 409, message: 'ticket_closed' })
-      throw error
-    }
-    await worker.archiveSessions(id)
+    await result.dismiss(id, body.reason ?? 'cancelled_by_user')
     return await db.ticket.findById(id)
   }
   if (body.paused === false) {

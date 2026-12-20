@@ -28,7 +28,8 @@ beforeEach(async () => {
   await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
   await db.insertInto('channel').values({ id: 'gitlab', name: 'GitLab', enabled: 1, host: null, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
   await db.insertInto('channel').values({ id: 'ds-bot', name: 'DS Bot', enabled: 1, host: null, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
-  await db.insertInto('project').values({ id: projectId, name: projectId, workspaceId: 'w-forge-bind', directory: '/repo/forge-bind', remoteUrl: 'https://github.com/omdsh-dev/dsh-supermesh', enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+  await db.insertInto('project').values({ id: projectId, name: projectId, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+  await db.repository.createRepository({ id: 'repo-forge-bind', projectId, name: projectId, slug: 'forge-bind', workspaceId: 'w-forge-bind', directory: '/repo/forge-bind', remoteUrl: 'https://github.com/omdsh-dev/dsh-supermesh', defaultBranch: null, sourceKind: 'clone', enabled: 1, createdAt: at, updatedAt: at })
   await db.insertInto('ticket').values({ id: ticketId, projectId, channelId: 'github', title: 'report 兜底挂票', description: null, status: 'running', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null }).execute()
 })
 
@@ -53,7 +54,7 @@ describe('report 带上的变更请求地址', () => {
     const { gitlab } = await import('@/channel/git')
     const site = await gitlab.site()
     const mrUrl = `${site}/omdsh-dev/dsh-supermesh/-/merge_requests/4242`
-    await db.updateTable('project').set({ remoteUrl: `${site}/omdsh-dev/dsh-supermesh.git` }).where('id', '=', projectId).execute()
+    await db.updateTable('repository').set({ remoteUrl: `${site}/omdsh-dev/dsh-supermesh.git` }).where('projectId', '=', projectId).execute()
     await db.updateTable('ticket').set({ channelId: 'ds-bot' }).where('id', '=', ticketId).execute()
     expect(await forge.bind(ticketId, mrUrl)).toEqual({ ok: true })
     const links = await db.ticketThread.listByTicket(ticketId)
@@ -74,7 +75,7 @@ describe('report 带上的变更请求地址', () => {
   })
 
   it('票已经结束时不再挂', async () => {
-    await db.ticket.finish(ticketId, 'completed', at, at)
+    await db.ticket.finish(ticketId, 'done', at, at)
     expect(await forge.bind(ticketId, url)).toEqual({ ok: false, reason: 'closed' })
     expect((await db.ticket.findById(ticketId))?.prUrl).toBeNull()
   })

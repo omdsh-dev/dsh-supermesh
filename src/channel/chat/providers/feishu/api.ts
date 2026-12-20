@@ -536,6 +536,100 @@ export async function updateFeishuMessage(
   )
 }
 
+export async function createFeishuCardEntity(
+  credentials: ChatCredentials,
+  card: unknown,
+  signal?: AbortSignal,
+): Promise<string> {
+  const path = '/open-apis/cardkit/v1/cards'
+  const serialized = typeof card === 'string' ? card : JSON.stringify(card)
+  const answer = await requestJson<FeishuEnvelope & { data?: { card_id?: string } }>(
+    credentials,
+    'POST',
+    path,
+    {
+      type: 'card_json',
+      data: serialized,
+    },
+    signal,
+  )
+  const cardId = answer.data?.card_id?.trim() ?? ''
+  if (!cardId)
+    throw new FeishuApiError(path, -1, 200, 'missing card_id in cardkit create response', 'remote_rejected')
+  return cardId
+}
+
+export async function streamFeishuCardContent(
+  credentials: ChatCredentials,
+  cardId: string,
+  elementId: string,
+  content: string,
+  sequence: number,
+  options?: { uuid?: string },
+  signal?: AbortSignal,
+): Promise<void> {
+  const path = `/open-apis/cardkit/v1/cards/${encodeURIComponent(cardId)}/elements/${encodeURIComponent(elementId)}/content`
+  await requestJson<FeishuEnvelope>(
+    credentials,
+    'PUT',
+    path,
+    {
+      content,
+      sequence,
+      ...(options?.uuid ? { uuid: options.uuid.slice(0, UUID_MAX_LENGTH) } : {}),
+    },
+    signal,
+  )
+}
+
+export async function updateFeishuCardEntity(
+  credentials: ChatCredentials,
+  cardId: string,
+  card: unknown,
+  sequence: number,
+  options?: { uuid?: string },
+  signal?: AbortSignal,
+): Promise<void> {
+  const path = `/open-apis/cardkit/v1/cards/${encodeURIComponent(cardId)}`
+  const serialized = typeof card === 'string' ? card : JSON.stringify(card)
+  await requestJson<FeishuEnvelope>(
+    credentials,
+    'PUT',
+    path,
+    {
+      card: {
+        type: 'card_json',
+        data: serialized,
+      },
+      sequence,
+      ...(options?.uuid ? { uuid: options.uuid.slice(0, UUID_MAX_LENGTH) } : {}),
+    },
+    signal,
+  )
+}
+
+export async function updateFeishuCardSettings(
+  credentials: ChatCredentials,
+  cardId: string,
+  settings: Record<string, unknown>,
+  sequence: number,
+  options?: { uuid?: string },
+  signal?: AbortSignal,
+): Promise<void> {
+  const path = `/open-apis/cardkit/v1/cards/${encodeURIComponent(cardId)}/settings`
+  await requestJson<FeishuEnvelope>(
+    credentials,
+    'PATCH',
+    path,
+    {
+      settings: JSON.stringify(settings),
+      sequence,
+      ...(options?.uuid ? { uuid: options.uuid.slice(0, UUID_MAX_LENGTH) } : {}),
+    },
+    signal,
+  )
+}
+
 export async function addFeishuReaction(
   credentials: ChatCredentials,
   messageId: string,

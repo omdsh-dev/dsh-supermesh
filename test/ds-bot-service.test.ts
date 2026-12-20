@@ -298,11 +298,22 @@ describe('dS Bot 协作渠道', () => {
       await db.project.create({
         id,
         name: id,
+        enabled: 1,
+        orchestratorSessionId: null,
+        createdAt: now,
+        updatedAt: now,
+      })
+      await db.repository.createRepository({
+        id: `repo-${id}`,
+        projectId: id,
+        name: id,
+        slug: id,
         workspaceId: `ws-${id}`,
         directory: join(home, id),
         remoteUrl: null,
+        defaultBranch: null,
+        sourceKind: 'local',
         enabled: 1,
-        orchestratorSessionId: null,
         createdAt: now,
         updatedAt: now,
       })

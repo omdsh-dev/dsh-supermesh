@@ -8,8 +8,7 @@ import { Channel } from '@/database/models/channel'
 import { CiWatch } from '@/database/models/ci-watch'
 import { Inbox } from '@/database/models/inbox'
 import { Project } from '@/database/models/project'
-import { Supervisor } from '@/database/models/supervisor'
-import { SupervisorTicket } from '@/database/models/supervisor-ticket'
+import { Repository } from '@/database/models/repository'
 import { Thread } from '@/database/models/thread'
 import { Ticket } from '@/database/models/ticket'
 import { TicketLink } from '@/database/models/ticket-link'
@@ -24,7 +23,7 @@ let models: ReturnType<typeof makeModels>
 let ticketId: string
 
 function makeModels(db: Kysely<DB>) {
-  return { channel: new Channel(db), project: new Project(db), inbox: new Inbox(db), ticket: new Ticket(db), ticketThread: new TicketThread(db), ticketLink: new TicketLink(db), supervisor: new Supervisor(db), supervisorTicket: new SupervisorTicket(db), thread: new Thread(db), trigger: new Trigger(db), worker: new Worker(db) }
+  return { channel: new Channel(db), project: new Project(db), repository: new Repository(db), inbox: new Inbox(db), ticket: new Ticket(db), ticketThread: new TicketThread(db), ticketLink: new TicketLink(db), thread: new Thread(db), trigger: new Trigger(db), worker: new Worker(db) }
 }
 
 beforeEach(async () => {
@@ -34,7 +33,10 @@ beforeEach(async () => {
   connection = new Kysely<DB>({ dialect: new NodeSqliteDialect({ database: sqlite }) })
   models = makeModels(connection)
   await models.channel.create({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: now })
-  for (const id of ['p1', 'p2']) await models.project.create({ id, name: id, remoteUrl: `https://github.com/org/${id}.git`, enabled: 1, workspaceId: `workspace-${id}`, directory: `/isolated/${id}`, orchestratorSessionId: `manager-${id}`, createdAt: now, updatedAt: now })
+  for (const id of ['p1', 'p2']) {
+    await models.project.createProject({ id, name: id, enabled: 1, orchestratorSessionId: `manager-${id}`, createdAt: now, updatedAt: now })
+    await models.repository.createRepository({ id: `r-${id}`, projectId: id, name: id, slug: id, workspaceId: `workspace-${id}`, directory: `/isolated/${id}`, remoteUrl: `https://github.com/org/${id}.git`, defaultBranch: 'main', sourceKind: 'clone', enabled: 1, createdAt: now, updatedAt: now })
+  }
   for (const [id, projectId, number] of [['thread-1', 'p1', '1'], ['thread-2', 'p2', '2'], ['thread-3', 'p1', '3']]) await models.thread.record({ id, channelId: 'github', projectId, refId: number, kind: 'issue', title: id, url: `https://github.com/org/${projectId}/issues/${number}`, createdAt: now, updatedAt: now, triagedAt: null })
   ticketId = (await models.ticket.createWithThreads('p1', 'Fix parser', ['thread-1'])).id
 })
@@ -128,7 +130,7 @@ describe('ticket and worker transactions', () => {
     expect(await models.worker.findById(worker.id)).toMatchObject({ reportState: 'failed', report: 'Compiler failed' })
     expect(await models.inbox.listByTicket(ticketId)).toEqual([])
     await models.ticket.finish(ticketId, 'done', now, now)
-    await expect(models.worker.reportProgress(worker.id, 'progress', 'Too late')).rejects.toThrow('工单已结束')
+    await expect(models.worker.reportProgress(worker.id, 'dropped', 'Too late')).rejects.toThrow('工单已结束')
     expect(await models.inbox.listByTicket(ticketId)).toEqual([])
   })
 })
@@ -144,13 +146,10 @@ describe('inbox ownership and ask lifecycle', () => {
   })
 
   it('escalation retains one question identity and blocks the previous recipient from answering', async () => {
-    await models.supervisor.create({ id: 's1', sessionId: 's-session', title: 'Coordinate', reason: 'Across repos', createdAt: now, closedAt: null })
-    await models.supervisorTicket.link('s1', ticketId, now)
     const worker = await models.worker.queue(ticketId, 'p1')
     const ask = await models.inbox.enqueue({ type: 'manager', projectId: 'p1', origin: 'worker', workerId: worker.id, ticketId, kind: 'ask', message: 'Which API?' })
-    expect(await models.inbox.escalateScoped(ask.id, { type: 'manager', projectId: 'p1' }, now)).toMatchObject({ id: ask.id, type: 'supervisor', supervisorId: 's1', escalations: 1, message: 'Which API?', status: 'pending' })
+    expect(await models.inbox.escalateScoped(ask.id, { type: 'manager', projectId: 'p1' }, now)).toMatchObject({ id: ask.id, type: 'orchestrator', escalations: 1, workerId: worker.id, origin: 'worker', message: 'Which API?', status: 'pending' })
     await expect(models.inbox.answerScoped(ask.id, 'Wrong role', { type: 'manager', projectId: 'p1' }, now)).rejects.toThrow('只能回答')
-    expect(await models.inbox.escalateScoped(ask.id, { type: 'supervisor', supervisorId: 's1' }, now)).toMatchObject({ id: ask.id, type: 'orchestrator', escalations: 2, workerId: worker.id, origin: 'worker' })
     await models.inbox.answerScoped(ask.id, 'Use v2', { type: 'orchestrator' }, now)
     expect(await models.inbox.findById(ask.id)).toMatchObject({ status: 'done', answer: 'Use v2', answeredBy: 'orchestrator', doneAt: now })
     expect(await models.inbox.listByTicket(ticketId)).toHaveLength(1)
@@ -255,11 +254,8 @@ describe('queue and project boundary regressions', () => {
     expect(await models.ticket.findById(ticketId)).toMatchObject({ status: 'queued' })
   })
 
-  it('project activation rejects missing remotes and refuses ambiguous session ownership', async () => {
-    await models.project.update('p1', { enabled: 0, remoteUrl: null })
-    expect(await models.project.setEnabled('p1', true, now)).toBeUndefined()
-    expect(await models.project.findById('p1')).toMatchObject({ enabled: 0, remoteUrl: null })
-    await models.project.update('p1', { remoteUrl: 'https://github.com/org/p1.git' })
+  it('project activation toggles enabled state and refuses ambiguous session ownership', async () => {
+    expect(await models.project.setEnabled('p1', false, now)).toMatchObject({ enabled: 0 })
     expect(await models.project.setEnabled('p1', true, now)).toMatchObject({ enabled: 1 })
     await models.project.setManager('p2', 'manager-p1', now)
     await expect(models.project.findBySession('manager-p1')).rejects.toThrow('session_binding_conflict')
@@ -285,21 +281,22 @@ describe('source revision and disabled project contracts', () => {
 })
 
 describe('workspace fact synchronization', () => {
-  it('workspace refresh keeps the stored remote, disabled choice and manager session', async () => {
-    await models.project.setEnabled('p1', false, now)
-    const row = await models.project.upsertWorkspace({ id: 'candidate-other-id', workspaceId: 'workspace-p1', name: 'Renamed workspace', directory: '/isolated/renamed', remoteUrl: 'https://github.com/org/renamed.git' }, '2026-01-02T00:00:00.000Z')
-    // 远端身份以渠道探测为准：工作区扫描不会用本地 origin 覆盖已有地址。
-    expect(row).toMatchObject({ id: 'p1', workspaceId: 'workspace-p1', enabled: 0, orchestratorSessionId: 'manager-p1', name: 'Renamed workspace', directory: '/isolated/renamed', remoteUrl: 'https://github.com/org/p1.git', createdAt: now })
-    expect(await models.project.findById('candidate-other-id')).toBeUndefined()
-    expect(await models.project.listAll()).toHaveLength(2)
+  it('workspace refresh keeps the stored remote, disabled choice and project manager session', async () => {
+    await models.repository.setEnabled('r-p1', false, now)
+    const row = await models.repository.upsertWorkspace({ id: 'candidate-other-id', projectId: 'p1', workspaceId: 'workspace-p1', name: 'Renamed workspace', directory: '/isolated/renamed', remoteUrl: 'https://github.com/org/renamed.git' }, '2026-01-02T00:00:00.000Z')
+    expect(row).toMatchObject({ id: 'r-p1', projectId: 'p1', workspaceId: 'workspace-p1', enabled: 0, name: 'Renamed workspace', directory: '/isolated/renamed', remoteUrl: 'https://github.com/org/p1.git', createdAt: now })
+    expect(await models.project.findById('p1')).toMatchObject({ orchestratorSessionId: 'manager-p1' })
+    expect(await models.repository.findById('candidate-other-id')).toBeUndefined()
+    expect(await models.repository.listAll()).toHaveLength(2)
   })
 
-  it('new workspace synchronization only enables a candidate that has a remote', async () => {
-    const enabled = await models.project.upsertWorkspace({ id: 'p3', workspaceId: 'workspace-p3', name: 'Same label', directory: '/isolated/p3', remoteUrl: 'https://github.com/org/p3.git' }, now)
-    const disabled = await models.project.upsertWorkspace({ id: 'p4', workspaceId: 'workspace-p4', name: 'Same label', directory: '/isolated/p4', remoteUrl: null }, now)
-    expect(enabled).toMatchObject({ id: 'p3', enabled: 1, orchestratorSessionId: null })
-    expect(disabled).toMatchObject({ id: 'p4', enabled: 0, remoteUrl: null })
-    expect(await models.project.setEnabled('p4', true, now)).toBeUndefined()
+  it('new workspace synchronization enables both remote and local repositories', async () => {
+    await models.project.createProject({ id: 'p3', name: 'Same label', createdAt: now, updatedAt: now })
+    await models.project.createProject({ id: 'p4', name: 'Same label', createdAt: now, updatedAt: now })
+    const remoteRepo = await models.repository.upsertWorkspace({ id: 'r-p3', projectId: 'p3', workspaceId: 'workspace-p3', name: 'Same label', directory: '/isolated/p3', remoteUrl: 'https://github.com/org/p3.git' }, now)
+    const localRepo = await models.repository.upsertWorkspace({ id: 'r-p4', projectId: 'p4', workspaceId: 'workspace-p4', name: 'Same label', directory: '/isolated/p4', remoteUrl: null }, now)
+    expect(remoteRepo).toMatchObject({ id: 'r-p3', projectId: 'p3', enabled: 1, sourceKind: 'clone' })
+    expect(localRepo).toMatchObject({ id: 'r-p4', projectId: 'p4', enabled: 1, remoteUrl: null, sourceKind: 'local' })
   })
 })
 
@@ -318,8 +315,8 @@ describe('terminal ticket state', () => {
     expect(await models.ticket.hasPullRequest(linked.id)).toBe(true)
   })
 
-  it('completed is terminal and a human follow-up reopens it as queued', async () => {
-    await models.ticket.finish(ticketId, 'completed', now, now)
+  it('done is terminal and a human follow-up reopens it as queued', async () => {
+    await models.ticket.finish(ticketId, 'done', now, now)
     expect(await models.ticket.listOpen()).toEqual([])
     expect(await models.ticket.listFiltered()).toEqual([])
     expect(await models.ticket.setPausedIfOpen(ticketId, true, now)).toBeUndefined()

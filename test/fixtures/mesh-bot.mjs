@@ -241,7 +241,7 @@ try {
       assert.equal(meshWorkspaceDirectories().has(directory), false, 'Mesh 不在的群目录不得进入宿主工作区同步')
       await projects.sync()
       assert.equal(ctx.workspaceRegistry.list().some(item => relative(directory, item.path) === ''), false, 'Mesh 不在的群目录不得自动登记')
-      assert.equal((await db.project.listAll()).some(row => relative(directory, row.directory) === ''), false, 'Mesh 不在的群目录不得生成项目')
+      assert.equal((await db.repository.listAll()).some(row => relative(directory, row.directory) === ''), false, 'Mesh 不在的群目录不得生成项目')
     }
     await rt.catalog({ fresh: true })
     assert.equal(rt.botOf(id).model, 'supermesh/mesh')
@@ -439,16 +439,18 @@ try {
         await rt.updateRoom(rooms[0].id, { workDir: directory, notice: '部署前请先审核。' })
         assert.deepEqual([...meshWorkspaceDirectories()], [directory], '只同步 Mesh 所在群的目录')
         assert.equal(ctx.workspaceRegistry.list().some(item => relative(directory, item.path) === ''), false, '同步前群目录不得已是宿主工作区')
-        assert.equal((await db.project.listAll()).some(row => relative(directory, row.directory) === ''), false, '同步前群目录不得已有项目')
+        assert.equal((await db.repository.listAll()).some(row => relative(directory, row.directory) === ''), false, '同步前群目录不得已有项目')
       }
       await projects.sync()
       const registered = ctx.workspaceRegistry.list().filter(item => relative(directory, item.path) === '')
       assert.equal(registered.length, 1, '从未登记的群目录必须自动登记为宿主工作区')
       const workspace = registered[0]
-      const project = await db.project.findByWorkspace(workspace.id)
-      assert.ok(project, '自动登记的工作区必须生成项目')
+      const repository = await db.repository.findByWorkspace(workspace.id)
+      const project = repository ? await db.project.findById(repository.projectId) : undefined
+      assert.ok(repository && project, '自动登记的工作区必须生成项目')
       assert.equal(project.enabled, 1)
-      assert.equal(project.remoteUrl, 'https://example.invalid/example/atlas')
+      assert.equal(repository.enabled, 1)
+      assert.equal(repository.remoteUrl, 'https://example.invalid/example/atlas')
       const atlasRoom = (await channel.list('ds-bot'))[0].meshRooms.find(room => room.chatId === `room:${id}:${rooms[0].id}`)
       assert.equal(atlasRoom.projectStatus, 'matched')
       assert.deepEqual(atlasRoom.projects, [{ id: project.id, name: 'Atlas' }])

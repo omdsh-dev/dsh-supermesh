@@ -26,7 +26,7 @@ beforeEach(async () => {
   ticketThread = new TicketThread(connection)
   worker = new Worker(connection)
   await connection.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: at }).execute()
-  await connection.insertInto('project').values({ id: 'p1', name: 'p1', workspaceId: 'w-p1', directory: '/repo/p1', remoteUrl: 'https://github.com/owner/repo', enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+  await connection.insertInto('project').values({ id: 'p1', name: 'p1', enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
   await connection.insertInto('ticket').values([
     { id: 'T-001', projectId: 'p1', channelId: 'github', title: 'cancelled', description: null, status: 'cancelled', createdAt: at, updatedAt: at, startedAt: null, endedAt: at, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null },
     { id: 'T-002', projectId: 'p1', channelId: 'github', title: 'done', description: null, status: 'done', createdAt: at, updatedAt: at, startedAt: null, endedAt: at, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null },
@@ -68,10 +68,10 @@ describe('内部调度推进票状态', () => {
 
   it('结算为待审核或等待触发时清除准备错误', async () => {
     await ticket.setPrepareError('T-003', 'worktree_branch_conflict', at)
-    expect(await ticket.setOpenStatus('T-003', 'review', later)).toBe(true)
+    expect(await ticket.setOpenStatus('T-003', 'ready', later)).toBe(true)
     expect((await ticket.findById('T-003'))?.prepareError).toBeNull()
     await ticket.setPrepareError('T-003', 'worktree_branch_conflict', later)
-    expect(await ticket.setOpenStatus('T-003', 'idle', later)).toBe(true)
+    expect(await ticket.setOpenStatus('T-003', 'running', later)).toBe(true)
     expect((await ticket.findById('T-003'))?.prepareError).toBeNull()
   })
 
@@ -131,7 +131,7 @@ describe('同一话题上的多张工单', () => {
   })
 
   it('做完的票不占话题，同一话题上的新活另开一张', async () => {
-    await connection.insertInto('ticket').values({ id: 'T-004', projectId: 'p1', channelId: 'github', title: 'completed', description: null, status: 'completed', createdAt: at, updatedAt: at, startedAt: at, endedAt: at, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null }).execute()
+    await connection.insertInto('ticket').values({ id: 'T-004', projectId: 'p1', channelId: 'github', title: 'done', description: null, status: 'done', createdAt: at, updatedAt: at, startedAt: at, endedAt: at, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null }).execute()
     await connection.insertInto('ticket_thread').values([{ ticketId: 'T-002', threadId: 'github:2', createdAt: at }, { ticketId: 'T-004', threadId: 'github:2', createdAt: later }]).execute()
     const created = await ticket.createWithThreads('p1', '按调研结论开工实施', ['github:2'])
     expect(created).toMatchObject({ status: 'queued', title: '按调研结论开工实施' })
@@ -210,7 +210,7 @@ describe('这一轮结束后的 Worker 续跑', () => {
     await connection.updateTable('ticket').set({ prUrl: 'https://github.com/owner/repo/pull/1', prState: 'open', ciState: 'failing' }).where('id', '=', 'T-003').execute()
     await ended('w-review', 'T-003')
     await connection.updateTable('worker').set({ reportState: 'ready', report: '完成', reportAt: later }).where('id', '=', 'w-review').execute()
-    await connection.updateTable('ticket').set({ status: 'review' }).where('id', '=', 'T-003').execute()
+    await connection.updateTable('ticket').set({ status: 'ready' }).where('id', '=', 'T-003').execute()
     const current = await worker.findDirectExecution('w-review')
     expect(current).toMatchObject({ id: 'w-review', ticketId: 'T-003', reportState: 'ready' })
     const project = await connection.selectFrom('project').selectAll().where('id', '=', 'p1').executeTakeFirstOrThrow()
@@ -218,12 +218,12 @@ describe('这一轮结束后的 Worker 续跑', () => {
     expect(await worker.findById('w-review')).toMatchObject({ status: 'running', endedAt: null, endedReason: null, reportState: 'ready' })
     expect(await ticket.findById('T-003')).toMatchObject({ status: 'running', ciState: 'failing' })
 
-    await connection.insertInto('ticket').values({ id: 'T-failed', projectId: 'p1', channelId: 'github', title: 'failed', description: null, status: 'idle', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null }).execute()
+    await connection.insertInto('ticket').values({ id: 'T-failed', projectId: 'p1', channelId: 'github', title: 'failed', description: null, status: 'running', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null }).execute()
     await ended('w-failed', 'T-failed')
     await connection.updateTable('worker').set({ endedReason: 'failed', reportState: 'failed', report: '失败', reportAt: later }).where('id', '=', 'w-failed').execute()
     expect(await worker.findDirectExecution('w-failed')).toMatchObject({ id: 'w-failed', endedReason: 'failed', reportState: 'failed' })
 
-    for (const status of ['done', 'completed', 'cancelled'] as const) {
+    for (const status of ['done', 'cancelled'] as const) {
       const ticketId = `T-${status}`
       const workerId = `w-${status}`
       await connection.insertInto('ticket').values({ id: ticketId, projectId: 'p1', channelId: 'github', title: status, description: null, status: 'queued', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null }).execute()

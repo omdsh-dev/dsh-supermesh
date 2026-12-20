@@ -42,11 +42,15 @@ import mainAgentPost from '@/server/routes/main-agent.post'
 import messageGet from '@/server/routes/message.get'
 import nodeGet from '@/server/routes/node.get'
 import pendingGet from '@/server/routes/pending.get'
+import projectDelete from '@/server/routes/project.[id].delete'
 import projectPatch from '@/server/routes/project.[id].patch'
 import projectSessionPut from '@/server/routes/project.[id].session.put'
 import projectGet from '@/server/routes/project.get'
 import projectPost from '@/server/routes/project.post'
-import repositoryPost from '@/server/routes/project.repository.post'
+import projectSyncPost from '@/server/routes/project.sync.post'
+import repositoryDelete from '@/server/routes/repository.[id].delete'
+import repositoryPatch from '@/server/routes/repository.[id].patch'
+import repositoryPost from '@/server/routes/repository.post'
 import scopeGet from '@/server/routes/scope.get'
 import sessionContextGet from '@/server/routes/session.[id].context.get'
 import sessionMailboxPatch from '@/server/routes/session.[id].mailbox.[messageId].patch'
@@ -57,11 +61,17 @@ import settingGet from '@/server/routes/setting.get'
 import settingPatch from '@/server/routes/setting.patch'
 import statusGet from '@/server/routes/status.get'
 import subscriptionGet from '@/server/routes/subscription.get'
-import supervisorGet from '@/server/routes/supervisor.get'
 import threadGet from '@/server/routes/thread.get'
+import ticketAcceptPost from '@/server/routes/ticket.[id].accept.post'
+import ticketArtifactGet from '@/server/routes/ticket.[id].artifact.[name].get'
 import ticketAuthorizationPost from '@/server/routes/ticket.[id].authorization.post'
+import ticketExportPost from '@/server/routes/ticket.[id].export.post'
 import ticketGet from '@/server/routes/ticket.[id].get'
+import ticketMergePost from '@/server/routes/ticket.[id].merge.post'
 import ticketPatch from '@/server/routes/ticket.[id].patch'
+import ticketRejectPost from '@/server/routes/ticket.[id].reject.post'
+import ticketResultGet from '@/server/routes/ticket.[id].result.get'
+import ticketTimelinePost from '@/server/routes/ticket.[id].timeline.post'
 import ticketCountGet from '@/server/routes/ticket.count.get'
 import ticketCurrentGet from '@/server/routes/ticket.current.get'
 import ticketsGet from '@/server/routes/ticket.get'
@@ -92,24 +102,36 @@ export const authorize = defineHandler(async (event) => {
 
 export const server = defineWebServer<ServerOptions>((app) => {
   app.use(authorize)
+  app.use(ticketArtifactGet)
 
   app.get('/api/supermesh/project', projectGet)
   app.post('/api/supermesh/project', projectPost)
+  app.post('/api/supermesh/project/sync', projectSyncPost)
   app.patch('/api/supermesh/project/:id', projectPatch)
+  app.delete('/api/supermesh/project/:id', projectDelete)
   app.put('/api/supermesh/project/:id/session', projectSessionPut)
+
   app.post('/api/supermesh/repository', repositoryPost)
+  app.patch('/api/supermesh/repository/:id', repositoryPatch)
+  app.delete('/api/supermesh/repository/:id', repositoryDelete)
 
   app.get('/api/supermesh/ticket', ticketsGet)
   app.get('/api/supermesh/ticket/count', ticketCountGet)
   app.get('/api/supermesh/ticket/current', ticketCurrentGet)
   app.get('/api/supermesh/ticket/:id', ticketGet)
+  app.get('/api/supermesh/ticket/:id/result', ticketResultGet)
+  app.post('/api/supermesh/ticket/:id/export', ticketExportPost)
+  app.post('/api/supermesh/ticket/:id/merge', ticketMergePost)
+  app.post('/api/supermesh/ticket/:id/reject', ticketRejectPost)
+  app.post('/api/supermesh/ticket/:id/accept', ticketAcceptPost)
+  app.post('/api/supermesh/ticket/:id/timeline', ticketTimelinePost)
   app.post('/api/supermesh/ticket/:id/authorization', ticketAuthorizationPost)
   app.patch('/api/supermesh/ticket/:id', ticketPatch)
+
   app.get('/api/supermesh/administrator', administratorGet)
   app.post('/api/supermesh/ask/:id/answer', askAnswerPost)
 
   app.get('/api/supermesh/worker', workerGet)
-  app.get('/api/supermesh/supervisor', supervisorGet)
   app.get('/api/supermesh/scope', scopeGet)
   app.get('/api/supermesh/node', nodeGet)
   app.get('/api/supermesh/edge', edgeGet)

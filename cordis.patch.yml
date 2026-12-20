@@ -12,6 +12,9 @@
     - id: supermesh-forge-session
       name: '@deepseek-ai/dsh-experimental-forge-session'
       disabled: !!js "ctx[Symbol.for('cordis.entry')].parent.data.some(row => row.id !== 'supermesh-forge-session' && row.name === '@deepseek-ai/dsh-experimental-forge-session')"
+    - id: supermesh-timeline
+      name: '@deepseek-ai/dsh-timeline'
+      disabled: !!js "ctx[Symbol.for('cordis.entry')].parent.data.some(row => row.id !== 'supermesh-timeline' && row.name === '@deepseek-ai/dsh-timeline')"
     - id: dsh-supermesh
       name: dsh-supermesh
     - id: dsh-unified-model

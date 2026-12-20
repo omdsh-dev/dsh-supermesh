@@ -33,8 +33,10 @@ export function parseGitRemote(value: string, site?: string): GitRemote {
 
 /** ssh 远端没有网页协议，按渠道配置的站点协议归一；站点不是同一台主机时退回 https。 */
 function webProtocol(site: string | undefined, host: string, protocol: string): string {
-  if (protocol !== 'ssh:' || !site)
+  if (protocol !== 'ssh:')
     return protocol
+  if (!site)
+    return 'https:'
   try {
     const configured = new URL(site)
     return configured.host === host && configured.protocol === 'http:' ? 'http:' : 'https:'
@@ -65,6 +67,64 @@ export function repositoryOf(value: string | null): string | null {
   const topic = /^\/(.+?)\/(?:-\/)?(?:issues|pull|merge_requests|work_items)\/[1-9]\d*\/?$/.exec(path)
   const repository = (topic ? topic[1]! : path.replace(/^\/+/, '').replace(/\/+$/, '').replace(/\.git$/, '')).toLowerCase()
   return repository || null
+}
+
+export interface CloneRemote {
+  host: string
+  owner: string
+  name: string
+  remoteUrl: string
+  webUrl: string | null
+}
+
+export function parseCloneRemote(value: string, site?: string): CloneRemote {
+  const invalid = () => new Error('invalid_repository_remote')
+  if (typeof value !== 'string' || !value || value !== value.trim() || /[\s\\%]/.test(value))
+    throw invalid()
+  try {
+    const known = parseGitRemote(value, site)
+    return known
+  }
+  catch {
+    // Support general git://, ssh://user@host:port/path, http(s)://host:port/path, and scp-like user@host:path
+  }
+  const scp = /^([\w.-]+)@([^/:]+):(.+)$/.exec(value)
+  let url: URL
+  try {
+    url = new URL(scp ? `ssh://${scp[1]}@${scp[2]}/${scp[3]}` : value)
+  }
+  catch {
+    throw invalid()
+  }
+  if (!['http:', 'https:', 'ssh:', 'git:'].includes(url.protocol) || !url.hostname || url.search || url.hash)
+    throw invalid()
+  const rawPath = scp ? scp[3]! : url.pathname.replace(/^\/+/, '')
+  const segments = rawPath.replace(/\/+$/, '').replace(/\.git$/, '').split('/').filter(Boolean)
+  if (!segments.length || segments.some(segment => segment === '.' || segment === '..' || /[\0\\]/.test(segment)))
+    throw invalid()
+  const name = segments.at(-1)!
+  const owner = segments.length > 1 ? segments.slice(0, -1).join('/') : url.hostname
+  const webUrl = url.protocol === 'http:' || url.protocol === 'https:'
+    ? `${url.protocol}//${url.host}/${segments.join('/')}`
+    : null
+  return {
+    host: url.host,
+    owner,
+    name,
+    remoteUrl: value,
+    webUrl,
+  }
+}
+
+export function tryParseGitRemote(value: string | null | undefined, site?: string): GitRemote | null {
+  if (!value)
+    return null
+  try {
+    return parseGitRemote(value, site)
+  }
+  catch {
+    return null
+  }
 }
 
 export function parseRepositoryRemote(value: string, gitlabHost = 'https://gitlab.com'): GitRemote & {
