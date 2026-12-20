@@ -904,4 +904,10 @@ export const migrations: Record<string, string> = {
     UPDATE "channel" SET "kind" = "id" WHERE "kind" IS NULL;
     UPDATE "channel" SET "mainAgentId" = 'default' WHERE "mainAgentId" IS NULL AND "id" IN ('feishu', 'qq', 'wechat', 'ds-bot');
   `,
+
+  '20261220060000_worker_retry': `
+    -- AlterTable
+    ALTER TABLE "worker" ADD COLUMN "retryAttempts" INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE "worker" ADD COLUMN "retryAt" TEXT;
+  `,
 }

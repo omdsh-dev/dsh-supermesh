@@ -101,6 +101,7 @@ async function activate(): Promise<() => Promise<void>> {
     unregister.push(scheduler.use({ id: 'supermesh:runtime', cron: '* * * * * *' }, () => track(async () => {
       await worker.rescue()
       await worker.reconcileBackground()
+      await worker.reconcileRetries()
       await inbox.deliverAnswers()
       await inbox.deliver()
       await worker.reconcile()

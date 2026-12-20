@@ -89,7 +89,7 @@ export class Worker extends Model<DB, 'worker'> {
       const row = await failedRestores(trx).where('worker.id', '=', previous.id).where('ticket.projectId', '=', projectId).executeTakeFirst()
       if (!row || row.ticketId !== previous.ticketId || row.endedAt !== previous.endedAt || row.worktree !== previous.worktree || row.branch !== previous.branch)
         return false
-      await trx.updateTable('worker').set({ status: 'running', endedAt: null, endedReason: null, backgroundUntil: null }).where('id', '=', row.id).execute()
+      await trx.updateTable('worker').set({ status: 'running', endedAt: null, endedReason: null, backgroundUntil: null, retryAttempts: 0, retryAt: null }).where('id', '=', row.id).execute()
       await trx.updateTable('ticket').set({ status: 'running', prepareError: null, updatedAt: new Date().toISOString() }).where('id', '=', row.ticketId).execute()
       return true
     })
@@ -154,7 +154,7 @@ export class Worker extends Model<DB, 'worker'> {
         throw new Error('项目目录已有 Worker 在执行，请稍后再试')
       await trx
         .updateTable('worker')
-        .set({ status: 'running', endedAt: null, endedReason: null, backgroundUntil: null })
+        .set({ status: 'running', endedAt: null, endedReason: null, backgroundUntil: null, retryAttempts: 0, retryAt: null })
         .where('id', '=', id)
         .where('status', '=', 'ended')
         .execute()
@@ -167,7 +167,7 @@ export class Worker extends Model<DB, 'worker'> {
   async end(id: string, endedReason: WorkerEndReason, endedAt: string): Promise<void> {
     await this.db
       .updateTable('worker')
-      .set({ status: 'ended', endedReason, endedAt })
+      .set({ status: 'ended', endedReason, endedAt, retryAt: null, ...(endedReason === 'completed' ? { retryAttempts: 0 } : {}) })
       .where('id', '=', id)
       .execute()
   }
@@ -186,6 +186,76 @@ export class Worker extends Model<DB, 'worker'> {
       .set({ backgroundUntil })
       .where('id', '=', id)
       .execute()
+  }
+
+  async listPendingRetries(): Promise<Selectable<DB['worker']>[]> {
+    return this.db
+      .selectFrom('worker')
+      .selectAll()
+      .where('status', '=', 'running')
+      .where('retryAt', 'is not', null)
+      .orderBy('retryAt')
+      .orderBy('id')
+      .execute()
+  }
+
+  async scheduleRetry(id: string, retryAttempts: number, retryAt: string): Promise<boolean> {
+    const result = await this.db
+      .updateTable('worker')
+      .set({ retryAttempts, retryAt })
+      .where('id', '=', id)
+      .where('status', '=', 'running')
+      .executeTakeFirst()
+    return Number(result.numUpdatedRows ?? 0) > 0
+  }
+
+  async clearRetry(id: string, resetAttempts = false): Promise<void> {
+    await this.db
+      .updateTable('worker')
+      .set(resetAttempts ? { retryAttempts: 0, retryAt: null } : { retryAt: null })
+      .where('id', '=', id)
+      .execute()
+  }
+
+  async restoreRetry(id: string, retryAt: string): Promise<void> {
+    await this.db
+      .updateTable('worker')
+      .set({ retryAt })
+      .where('id', '=', id)
+      .where('status', '=', 'running')
+      .where('retryAt', 'is', null)
+      .execute()
+  }
+
+  async claimRetry(id: string, at: string): Promise<boolean> {
+    return this.db.transaction().execute(async (trx) => {
+      const row = await trx
+        .selectFrom('worker')
+        .innerJoin('ticket', 'ticket.id', 'worker.ticketId')
+        .select([
+          'worker.status as workerStatus',
+          'worker.retryAt as retryAt',
+          'ticket.status as ticketStatus',
+          'ticket.paused as paused',
+          'ticket.prState as prState',
+        ])
+        .where('worker.id', '=', id)
+        .executeTakeFirst()
+      if (!row || row.workerStatus !== 'running' || !row.retryAt || row.retryAt > at)
+        return false
+      if (row.paused || row.ticketStatus === 'done' || row.ticketStatus === 'completed' || row.ticketStatus === 'cancelled')
+        return false
+      if (row.prState === 'merged' || row.prState === 'closed')
+        return false
+      const result = await trx
+        .updateTable('worker')
+        .set({ retryAt: null })
+        .where('id', '=', id)
+        .where('status', '=', 'running')
+        .where('retryAt', '=', row.retryAt)
+        .executeTakeFirst()
+      return Number(result.numUpdatedRows ?? 0) > 0
+    })
   }
 
   async setRecoveryNote(id: string, recoveryNote: string | null): Promise<void> {
@@ -295,11 +365,11 @@ export class Worker extends Model<DB, 'worker'> {
       // 起跑前就失败的 worker（如建树失败）其会话已被强制归档，必须新建记录而不是复用已归档的 id。
       if (previous && !fresh && !changedMode && !(previous.endedReason === 'failed' && !previous.startedAt)) {
         // 复用同一会话时保留原工作树：派工会先在旧 checkout 上切到新分支，不再另建一棵。
-        await trx.updateTable('worker').set({ status: 'queued', priority, startedAt: null, endedAt: null, endedReason: null, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null, branch: nextBranch }).where('id', '=', previous.id).execute()
+        await trx.updateTable('worker').set({ status: 'queued', priority, startedAt: null, endedAt: null, endedReason: null, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null, retryAttempts: 0, retryAt: null, branch: nextBranch }).where('id', '=', previous.id).execute()
         return (await new Worker(trx).findById(previous.id))!
       }
       const id = randomUUID()
-      await trx.insertInto('worker').values({ id, ticketId, status: 'queued', priority, createdAt: now, startedAt: null, endedAt: null, title: ticket.title, endedReason: null, branch: nextBranch, worktree: nextWorktree, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null }).execute()
+      await trx.insertInto('worker').values({ id, ticketId, status: 'queued', priority, createdAt: now, startedAt: null, endedAt: null, title: ticket.title, endedReason: null, branch: nextBranch, worktree: nextWorktree, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null, retryAttempts: 0, retryAt: null }).execute()
       return (await new Worker(trx).findById(id))!
     })
   }
@@ -315,7 +385,7 @@ export class Worker extends Model<DB, 'worker'> {
   async requeue(id: string): Promise<void> {
     await this.db
       .updateTable('worker')
-      .set({ status: 'queued', startedAt: null, endedAt: null, endedReason: null, reportState: null, report: null, reportAt: null, backgroundUntil: null })
+      .set({ status: 'queued', startedAt: null, endedAt: null, endedReason: null, reportState: null, report: null, reportAt: null, backgroundUntil: null, retryAt: null })
       .where('id', '=', id)
       .execute()
   }

@@ -50,6 +50,12 @@ model Worker {
   /// 没有它，重启后的 Worker 不知道自己在哪，会重复开 PR、重复发评论。
   recoveryNote String?
 
+  /// 连续瞬时失败已经消耗的自动重试次数；回合成功后归零。
+  retryAttempts Int @default(0)
+
+  /// 下一次自动重试的 ISO 时间；为空表示没有待执行重试。
+  retryAt String?
+
   ticket Ticket  @relation(fields: [ticketId], references: [id], onDelete: Cascade)
   /// 这个会话冒出来的消息（开工、汇报、失败）
   inbox  Inbox[]

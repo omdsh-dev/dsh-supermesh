@@ -41,5 +41,9 @@ export default defineHandler(async (event) => {
   const updated = await db.ticket.setPausedIfOpen(id, body.paused!, now)
   if (!updated)
     throw new HTTPError({ status: 409, message: 'ticket_closed' })
+  if (body.paused) {
+    await worker.cancelPendingRetry(id)
+    return (await db.ticket.findById(id)) ?? updated
+  }
   return updated
 })

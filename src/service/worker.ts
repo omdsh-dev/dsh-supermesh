@@ -4,6 +4,7 @@ import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Selectable } from 'kysely'
 import type { InboxRow } from '@/database/inbox-roles'
 import type { DB, WorkerPriority } from '@/database/types'
+import type { TransientFailure } from '@/utils/worker-retry'
 import { randomUUID } from 'node:crypto'
 import { joinAssistantStreamText } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -22,6 +23,7 @@ import { formatWorkerDispatchPrompt } from '@/service/worker.prompt'
 import { worktree } from '@/service/worktree'
 import { PROJECT_CHECKOUT, worktreeBranch } from '@/utils/branch'
 import { defineService } from '@/utils/service'
+import { decideTransientRetry, MAX_TRANSIENT_RETRIES } from '@/utils/worker-retry'
 import { canStartWorker, countWorkerSlots, normalizeWorkerPriority } from '@/utils/worker-slots'
 
 const eventQueues = new Map<string, Promise<void>>()
@@ -214,6 +216,73 @@ const finish = singlet(
   },
 )
 
+async function retryOrFail(current: Selectable<DB['worker']>, failure: TransientFailure): Promise<void> {
+  const worker = await db.worker.findById(current.id)
+  if (!worker || worker.status !== 'running')
+    return
+  const activity = await session.activity(worker.id).catch(() => null)
+  if (activity && (activity.running || activity.queued))
+    return
+  const ticket = await db.ticket.findById(worker.ticketId)
+  if (!ticket || closed(ticket) || ticket.paused || ticket.prState === 'merged' || ticket.prState === 'closed') {
+    await finish(worker, 'failed')
+    return
+  }
+  const asks = (await db.inbox.listByTicket(ticket.id)).filter(message => message.kind === 'ask' && message.workerId === worker.id && isOpenAsk(message))
+  const decision = asks.length > 0
+    ? { kind: 'fail' as const }
+    : decideTransientRetry({ attempts: worker.retryAttempts, failure, now: Date.now() })
+  if (decision.kind === 'fail') {
+    await finish(worker, 'failed')
+    return
+  }
+  await db.worker.scheduleRetry(worker.id, decision.attempt, decision.retryAt)
+}
+
+async function dispatchRetry(worker: Selectable<DB['worker']>, ticket: Selectable<DB['ticket']>, project: Selectable<DB['project']>, now: string): Promise<void> {
+  const retryAt = worker.retryAt
+  if (!retryAt || !(await db.worker.claimRetry(worker.id, now)))
+    return
+  try {
+    const workspace = await session.workerWorkspace(project)
+    if (!workspace.sessionIds.includes(SessionId(worker.id)))
+      throw new Error('worker_workspace_conflict')
+    const agent = await session.activate(worker.id)
+    const direct = worker.branch === PROJECT_CHECKOUT
+    if (!direct) {
+      if (!worker.worktree || !worker.branch)
+        throw new Error('worker_workspace_conflict')
+      await worktree.resume(agent, project.directory, worker.worktree, worker.branch, true)
+    }
+    if (stopped) {
+      await db.worker.restoreRetry(worker.id, retryAt)
+      return
+    }
+    const activity = await session.activity(worker.id).catch(() => null)
+    if (!activity || activity.background) {
+      await db.worker.restoreRetry(worker.id, retryAt)
+      return
+    }
+    if (activity.running || activity.queued)
+      return
+    const latestWorker = await db.worker.findById(worker.id)
+    const latestTicket = await db.ticket.findById(ticket.id)
+    if (!latestWorker || latestWorker.status !== 'running' || !latestTicket || latestTicket.paused || closed(latestTicket) || latestTicket.prState === 'merged' || latestTicket.prState === 'closed') {
+      await db.worker.restoreRetry(worker.id, retryAt)
+      return
+    }
+    await session.send(worker.id, RESUME_NOTE, 'queue', `supermesh:retry:${worker.id}:${worker.retryAttempts}:${randomUUID()}`)
+  }
+  catch (error) {
+    if (stopped) {
+      await db.worker.restoreRetry(worker.id, retryAt)
+      return
+    }
+    getServerContext<Context>(server).logger.warn('supermesh: retry dispatch for worker %s failed: %s', worker.id, error instanceof Error ? error.message : String(error))
+    await finish(worker, 'failed')
+  }
+}
+
 export const worker = defineService({
   start(): () => Promise<void> {
     if (singlet.busy('worker:slots') || eventQueues.size || slotActive > 0)
@@ -250,8 +319,11 @@ export const worker = defineService({
     const worker = await db.worker.findById(id)
     if (!worker)
       return { allowed: false, notice: owner ? `工单 ${ticket.id} 的 Worker 记录不存在；请让项目编排重新派工。` : undefined }
-    if (worker.status !== 'ended')
+    if (worker.status !== 'ended') {
+      if (owner)
+        await db.worker.clearRetry(id, true)
       return { allowed: true }
+    }
     if (!owner)
       return { allowed: false }
     const current = await db.worker.findDirectExecution(id)
@@ -342,6 +414,8 @@ export const worker = defineService({
           continue
         }
         if (ticket.paused)
+          continue
+        if (worker.retryAt)
           continue
         const activity = await session.activity(worker.id).catch(() => null)
         if (!activity || activity.running || activity.background || activity.queued)
@@ -553,6 +627,75 @@ export const worker = defineService({
       await finish(worker, expired ? 'stopped' : undefined)
     }
   }),
+  reconcileRetries: singlet('worker:retries', async () => {
+    const now = new Date().toISOString()
+    for (const worker of await db.worker.listPendingRetries()) {
+      if (stopped)
+        break
+      const ticket = await db.ticket.findById(worker.ticketId)
+      if (!ticket || closed(ticket)) {
+        await db.worker.end(worker.id, 'stopped', now)
+        if (ticket)
+          await archiveEndedWorkers(ticket.id)
+        continue
+      }
+      if (ticket.paused) {
+        await db.worker.clearRetry(worker.id)
+        await db.worker.end(worker.id, 'stopped', now)
+        await db.ticket.setOpenStatus(ticket.id, 'idle', now)
+        continue
+      }
+      if (ticket.prState === 'merged' || ticket.prState === 'closed') {
+        await db.worker.clearRetry(worker.id)
+        await db.worker.end(worker.id, 'stopped', now)
+        await finishTicket(ticket.id, 'done', now, now)
+        continue
+      }
+      if (!worker.retryAt || worker.retryAt > now)
+        continue
+      if (worker.retryAttempts >= MAX_TRANSIENT_RETRIES) {
+        await finish(worker, 'failed')
+        continue
+      }
+      const project = await db.project.findById(ticket.projectId)
+      if (!project) {
+        await finish(worker, 'failed')
+        continue
+      }
+      if (!project.enabled)
+        continue
+      if (session.isArchived(worker.id)) {
+        await db.worker.end(worker.id, 'stopped', now)
+        await db.ticket.setOpenStatus(ticket.id, 'idle', now)
+        continue
+      }
+      const activity = await session.activity(worker.id).catch(() => null)
+      if (!activity || activity.running || activity.background || activity.queued)
+        continue
+      const asks = await db.inbox.listByTicket(ticket.id)
+      if (asks.some(message => isOpenAsk(message) && message.workerId === worker.id))
+        continue
+      const decision = await authorization.recheck(ticket.id, { dedupe: true })
+      if (!decision.allowed) {
+        await authorization.notifyDenied(ticket.id, decision)
+        await db.worker.clearRetry(worker.id)
+        await db.worker.end(worker.id, 'stopped', now)
+        await db.ticket.setOpenStatus(ticket.id, 'idle', now)
+        continue
+      }
+      await dispatchRetry(worker, ticket, project, now)
+    }
+  }),
+  async cancelPendingRetry(ticketId: string): Promise<void> {
+    const now = new Date().toISOString()
+    for (const current of await db.worker.listByTicket(ticketId)) {
+      if (current.status !== 'running' || !current.retryAt)
+        continue
+      await db.worker.clearRetry(current.id)
+      await db.worker.end(current.id, 'stopped', now)
+      await db.ticket.setOpenStatus(ticketId, 'idle', now)
+    }
+  },
   archiveSessions: archiveEndedWorkers,
   cancel: singlet(
     (ticketId: string) => `worker:cancel:${ticketId}`,
@@ -636,11 +779,26 @@ export const worker = defineService({
           continue
         }
         const last = (await session.history(worker.id)).events.findLast(event => event.type === 'turn/end' || event.type === 'turn/start')
-        if (last?.type === 'turn/end' && last.data.reason.kind === 'aborted' && last.data.reason.reason.kind !== 'disposed') {
-          await db.worker.end(worker.id, 'stopped', new Date().toISOString())
-          await db.ticket.setOpenStatus(ticket.id, 'idle', new Date().toISOString())
-          continue
+        if (last?.type === 'turn/end') {
+          const reason = last.data.reason
+          if (reason.kind === 'aborted' && reason.reason.kind !== 'disposed') {
+            await db.worker.end(worker.id, 'stopped', new Date().toISOString())
+            await db.ticket.setOpenStatus(ticket.id, 'idle', new Date().toISOString())
+            continue
+          }
+          if (reason.kind === 'error') {
+            if (!worker.retryAt)
+              await retryOrFail(worker, reason.error)
+            continue
+          }
+          if (worker.retryAt || worker.retryAttempts > 0) {
+            await db.worker.clearRetry(worker.id, true)
+            worker.retryAt = null
+            worker.retryAttempts = 0
+          }
         }
+        if (worker.retryAt)
+          continue
         const asks = await db.inbox.listByTicket(ticket.id)
         if (asks.some(message => isOpenAsk(message) && message.workerId === worker.id))
           continue
@@ -728,7 +886,11 @@ export const worker = defineService({
             }
             if (activity.running || activity.queued)
               return
-            await finish(current, event.data.reason.kind === 'error' ? 'failed' : event.data.reason.kind === 'aborted' ? 'stopped' : undefined)
+            if (event.data.reason.kind === 'error') {
+              await retryOrFail(current, event.data.reason.error)
+              return
+            }
+            await finish(current, event.data.reason.kind === 'aborted' ? 'stopped' : undefined)
           })()
       const current = previous.then(action, action).finally(() => {
         if (eventQueues.get(source.id) === current)

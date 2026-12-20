@@ -63,6 +63,8 @@ const worktreeCases = new Set([
   'workerCheckoutMode',
   'workerDispatchFailure',
   'workerRedispatch',
+  'workerTransientRetry',
+  'workerNonRetryableFailure',
   'workerRestart',
   'workerCrashAfterSend',
   'workerCrashOnRecovery',
@@ -105,6 +107,8 @@ async function start({ pluginStartup = caseName === 'pluginStartup' || caseName 
     }
   }
   ctx.on('agent/pre-step', async ({ agent, messages, signal }, next) => {
+    if (caseName === 'workerNonRetryableFailure')
+      return next()
     if (['pluginStartup', 'workerSkillAccess', 'workerCrashOnRecovery', 'workerRepeatedCrash', 'workerDirectInput', 'workerDirectGuards', 'workerReviewInput'].includes(caseName)) {
       const step = await next()
       if (step.kind === 'reject')
@@ -1332,6 +1336,132 @@ const cases = {
     assert.equal(redispatched.length, 2, 'an explicit re-queue must land a second prompt instead of being deduplicated by its request id')
     assert.match(redispatched[1], /恢复继续/, 'a re-dispatch must send a continuation note')
     assert.doesNotMatch(redispatched[1], /执行配置：/, 'a re-dispatch must not paste the full dispatch prompt into the same session again')
+  },
+  async workerTransientRetry() {
+    const p = await project('transient-retry-project')
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    await initRepository(p.directory)
+    const manager = await session.activate(await session.create('manager', { projectId: p.id }))
+    const ticketId = 'retry-ticket'
+    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: '瞬时故障自动重试', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+    const queued = await db.worker.queue(ticketId, p.id)
+    await session.create('worker', { sessionId: queued.id, ticketId, projectId: p.id, directory: p.directory })
+    const initial = runtime.holdPreStep()
+    await workers.reconcile()
+    await initial.entered
+    const running = await db.worker.findById(queued.id)
+    assert.equal(running.status, 'running')
+    assert.equal(typeof running.branch, 'string')
+    assert.equal(typeof running.worktree, 'string')
+    initial.release()
+    await settle()
+    await waitFor(async () => (await db.worker.findById(queued.id))?.status === 'ended')
+
+    const requeued = await db.worker.queue(ticketId, p.id)
+    assert.equal(requeued.id, queued.id)
+    await db.worker.start(requeued.id, now)
+    await db.ticket.start(ticketId, now, now)
+    const due = new Date(Date.now() - 1000).toISOString()
+    const future = new Date(Date.now() + 60_000).toISOString()
+    await db.worker.scheduleRetry(requeued.id, 1, future)
+    await workers.reconcileRetries()
+    assert.equal(runtime.proposals.filter(item => item.id === requeued.id).length, 1, '未到期的重试不得提前投递')
+    assert.equal((await db.worker.findById(requeued.id)).retryAt, future)
+
+    await db.worker.scheduleRetry(requeued.id, 1, due)
+    const held = runtime.holdPreStep()
+    await workers.reconcileRetries()
+    await held.entered
+    const { events } = await session.history(requeued.id)
+    const retryMessages = events.flatMap(event => event.type === 'user/message'
+      ? [event.data]
+      : event.type === 'agent/inbox/spliced' ? event.data.inserted : [])
+      .filter(message => message.source.kind === 'user' && 'rpcId' in message.source && message.source.rpcId.startsWith('supermesh:retry:'))
+    assert.equal(retryMessages.length, 1, '到期重试必须把续跑提示投进原会话一次')
+    assert.match(retryMessages[0].content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n'), /恢复继续/)
+    const retried = await db.worker.findById(requeued.id)
+    assert.equal(retried.status, 'running')
+    assert.equal(retried.retryAttempts, 1)
+    assert.equal(retried.retryAt, null)
+    assert.equal(retried.branch, running.branch)
+    assert.equal(retried.worktree, running.worktree)
+    const retriedAgent = await session.activate(requeued.id)
+    assert.equal(runtime.ctx.workingDirectory.get(retriedAgent.session), running.worktree, '重试必须复用原目录')
+    assert.equal((await db.ticket.findById(ticketId)).status, 'running')
+    assert.equal((await db.inbox.listByTicket(ticketId)).some(row => row.id.startsWith(`supermesh:settlement:${requeued.id}:`) && row.title.includes('failed')), false, '自动重试期间不得产生失败结算')
+    held.release()
+    await settle()
+    await waitFor(async () => (await db.worker.findById(requeued.id))?.status === 'ended')
+    const settled = await db.worker.findById(requeued.id)
+    assert.equal(settled.status, 'ended')
+    assert.equal(settled.endedReason, 'completed')
+    assert.equal(settled.retryAttempts, 0, '成功结束后重试次数归零')
+    const successMail = await waitFor(async () => (await db.inbox.listByTicket(ticketId)).filter(row => row.id.startsWith(`supermesh:settlement:${requeued.id}:`)).at(-1))
+    assert.match(successMail?.title ?? '', new RegExp(`^Worker ${ticketId} finished\\.`))
+    assert.equal(successMail?.message.includes('failed before it finished'), false)
+
+    const again = await db.worker.queue(ticketId, p.id)
+    await db.worker.start(again.id, now)
+    await db.ticket.start(ticketId, now, now)
+    await db.worker.scheduleRetry(again.id, 3, due)
+    await workers.reconcileRetries()
+    await settle()
+    await waitFor(async () => (await db.worker.findById(again.id))?.status === 'ended')
+    const exhausted = await db.worker.findById(again.id)
+    assert.equal(exhausted.status, 'ended')
+    assert.equal(exhausted.endedReason, 'failed')
+    assert.equal(exhausted.retryAt, null)
+    assert.equal((await db.ticket.findById(ticketId)).status, 'idle')
+    const failureMail = await waitFor(async () => (await db.inbox.listByTicket(ticketId)).find(row => row.id.startsWith(`supermesh:settlement:${again.id}:`) && row.title.includes('failed')))
+    assert.match(failureMail?.message ?? '', /failed before it finished/)
+    assert.equal((await db.inbox.listByTicket(ticketId)).some(row => row.id.startsWith(`supermesh:retry:${again.id}:`)), false)
+
+    const retriedOutcome = await runtime.ctx.tools.execute({ agent: manager, signal: AbortSignal.timeout(15000), calls: [{ type: 'tool-call', id: 'retry-after-failure', name: 'retry_ticket', arguments: JSON.stringify({ ticketId }) }] })
+    assert.equal(retriedOutcome.results[0].result.isError, false, JSON.stringify(retriedOutcome.results[0].result))
+    await settle()
+    await waitFor(async () => (await db.worker.findById(again.id))?.status === 'ended')
+    const manuallyRetried = await db.worker.findById(again.id)
+    assert.equal(manuallyRetried.endedReason, 'completed')
+    assert.equal(manuallyRetried.retryAttempts, 0, '手动重试重新计数')
+    assert.equal(manuallyRetried.retryAt, null)
+
+    const pausedTicket = 'retry-paused-ticket'
+    await db.ticket.create({ id: pausedTicket, projectId: p.id, channelId: 'github', title: '暂停取消自动重试', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+    const pausedWorker = await db.worker.queue(pausedTicket, p.id)
+    await db.worker.start(pausedWorker.id, now)
+    await db.ticket.start(pausedTicket, now, now)
+    await db.worker.scheduleRetry(pausedWorker.id, 1, due)
+    await db.ticket.setPaused(pausedTicket, true, now)
+    await workers.cancelPendingRetry(pausedTicket)
+    const stopped = await db.worker.findById(pausedWorker.id)
+    assert.equal(stopped.status, 'ended')
+    assert.equal(stopped.endedReason, 'stopped')
+    assert.equal(stopped.retryAt, null)
+    assert.equal((await db.ticket.findById(pausedTicket)).status, 'idle')
+    assert.equal(runtime.proposals.filter(item => item.id === pausedWorker.id).length, 0, '暂停后不得再投递自动重试')
+  },
+  async workerNonRetryableFailure() {
+    const p = await project('non-retryable-project')
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    await initRepository(p.directory)
+    await session.create('manager', { projectId: p.id })
+    const ticketId = 'non-retryable-ticket'
+    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: '不可恢复错误直接失败', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+    const queued = await db.worker.queue(ticketId, p.id)
+    await session.create('worker', { sessionId: queued.id, ticketId, projectId: p.id, directory: p.directory })
+    await workers.reconcile()
+    await waitFor(async () => (await db.worker.findById(queued.id))?.status === 'ended')
+    const failed = await db.worker.findById(queued.id)
+    assert.equal(failed.endedReason, 'failed')
+    assert.equal(failed.retryAttempts, 0)
+    assert.equal(failed.retryAt, null)
+    assert.equal((await db.ticket.findById(ticketId)).status, 'idle')
+    const { events } = await session.history(queued.id)
+    const end = events.findLast(event => event.type === 'turn/end')
+    assert.equal(end?.data.reason.kind, 'error')
+    assert.equal(end.data.reason.error.code, 'NO_ADAPTER')
+    const failureMail = await waitFor(async () => (await db.inbox.listByTicket(ticketId)).find(row => row.id.startsWith(`supermesh:settlement:${queued.id}:`)))
+    assert.match(failureMail.message, /failed before it finished/)
   },
   async workerRestart(withWorktree = true, legacy = false) {
     const p = await project('restart-project')

@@ -115,6 +115,8 @@ describe('supermesh services composed with the installed official runtime', () =
     ['supervisorOpen', 'creating a supervisor puts its opening context in the mailbox instead of the conversation'],
     ['ticketArchive', 'a ticket that reached a terminal state archives its ended worker sessions and skips them when archiving is off'],
     ['workerRedispatch', 'a requeued worker receives the dispatch prompt again instead of being deduplicated by request id'],
+    ['workerTransientRetry', 'a persisted transient retry waits for its due time, resumes the same worker session and worktree once, and converges on success, exhaustion and pause'],
+    ['workerNonRetryableFailure', 'a real non-retryable model failure ends the worker as failed without scheduling another attempt'],
     ['workerRestart', 'plugin startup wakes the interrupted worker once in its original worktree with report and ask available'],
     ['workerLegacyRecovery', 'plugin startup repairs a persisted workingDirectory recovery failure on the original execution exactly once'],
     ['workerLegacyGuards', 'failed restore repair excludes superseded, closed, archived, stopped, paused, manual and unrelated failures'],

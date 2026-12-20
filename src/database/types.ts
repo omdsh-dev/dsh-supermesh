@@ -741,6 +741,14 @@ export type Worker = {
      * 没有它，重启后的 Worker 不知道自己在哪，会重复开 PR、重复发评论。
      */
     recoveryNote: string | null;
+    /**
+     * 连续瞬时失败已经消耗的自动重试次数；回合成功后归零。
+     */
+    retryAttempts: Generated<number>;
+    /**
+     * 下一次自动重试的 ISO 时间；为空表示没有待执行重试。
+     */
+    retryAt: string | null;
 };
 export type DB = {
     channel: Channel;
