@@ -8,10 +8,11 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
 
 import type { ClientContext } from '@/client/types/context'
+import type { SessionRole } from '@/client/ui/session-role/role'
 import { QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { getApiSupermeshSessionRole } from '@/client/apis'
 import { client } from '@/client/client'
-import { AgentIcon, GitForkIcon, Layers2Icon, SupermeshIcon, UsersRoundIcon } from '@/client/components/icons'
+import { AgentIcon, GitForkIcon, Layers2Icon, ReceptionIcon, SupermeshIcon, UsersRoundIcon } from '@/client/components/icons'
 import { PluginContext } from '@/client/config/context'
 import { keys } from '@/client/config/query-keys'
 import { dicts } from '@/client/locale'
@@ -24,18 +25,19 @@ import { SessionRoleHeaderBadge } from '@/client/ui/session-role/header-badge'
 
 type MailboxNoticeEvent = Extract<SessionEvent, { type: 'user/message' }>
 
+const ROLE_ICONS: Record<SessionRole, typeof ReceptionIcon> = {
+  reception: ReceptionIcon,
+  orchestrator: GitForkIcon,
+  manager: Layers2Icon,
+  supervisor: UsersRoundIcon,
+  worker: AgentIcon,
+}
+
 function SessionRoleIcon({ sessionId }: { sessionId: string }) {
   const { data } = useQuery({ queryKey: keys.sessionRole, queryFn: () => getApiSupermeshSessionRole() })
   const role = data?.sessions.find(session => session.sessionId === sessionId)?.role
-  if (role === 'orchestrator')
-    return <GitForkIcon />
-  if (role === 'manager')
-    return <Layers2Icon />
-  if (role === 'supervisor')
-    return <UsersRoundIcon />
-  if (role === 'worker')
-    return <AgentIcon />
-  return null
+  const Icon = role && Object.hasOwn(ROLE_ICONS, role) ? ROLE_ICONS[role] : null
+  return Icon ? <Icon /> : null
 }
 
 const PANEL_ID = 'dsh-supermesh' as MainPanelId
