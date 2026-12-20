@@ -1,6 +1,6 @@
-import type { Selectable } from 'kysely'
 import type { InboxTarget } from '@/database/inbox-roles'
-import type { DB, ThreadKind, ThreadTriage, TriggerKind } from '@/database/types'
+import type { TopicTriggerRecord } from '@/database/models/topic'
+import type { ThreadKind, ThreadTriage, TriggerKind, TriggerThreadRelation } from '@/database/types'
 import type { TriggerDispositionView, TriggerFanoutView, TriggerHandbackView } from '@/types/trigger-trace'
 import type { InboxDisplayStatus } from '@/utils/display'
 import { db } from '@/database'
@@ -17,6 +17,22 @@ export interface TopicFilters {
   mentionedOnly?: boolean
 }
 
+export interface TopicEventThread {
+  id: string
+  kind: ThreadKind
+  ref: string
+  title: string
+  triage: ThreadTriage
+  project?: string
+  url?: string
+}
+
+export interface TopicEventContext {
+  relation: Exclude<TriggerThreadRelation, 'primary'>
+  createdAt: string
+  thread: TopicEventThread & { channel: string }
+}
+
 export interface TopicEvent {
   id: string
   channel: string
@@ -28,11 +44,12 @@ export interface TopicEvent {
   at: string
   ref?: string
   url?: string
-  thread: { id: string, kind: ThreadKind, ref: string, title: string, triage: ThreadTriage, project?: string, url?: string }
+  thread: TopicEventThread
   tickets: string[]
   deliveries: { target: InboxTarget, project?: string, ticketId?: string, status: InboxDisplayStatus, read: boolean, attempts?: number, error?: string }[]
   dispositions: TriggerDispositionView[]
   route: { requeued: boolean, requeuedAt: string | null, fanout: TriggerFanoutView[], handbacks: TriggerHandbackView[] }
+  contexts: TopicEventContext[]
 }
 
 export interface TopicRow {
@@ -40,7 +57,6 @@ export interface TopicRow {
   events: TopicEvent[]
 }
 
-/** 四个统计卡片的全量计数，按话题去重，不受分页影响。 */
 export interface TopicCounts {
   all: number
   pending: number
@@ -56,80 +72,19 @@ export interface TopicPage {
   pageSize: number
 }
 
-function latestAdmission(event: TopicEvent): TriggerDispositionView | undefined {
-  return event.dispositions.filter(item => item.stage === 'admission').at(-1)
-}
-
-function eventStatus(event: TopicEvent): 'filtered' | 'stalled' | 'pending' | 'done' | 'not-delivered' {
-  const admission = latestAdmission(event)
-  if (admission && admission.outcome !== 'admitted')
-    return 'filtered'
-  if (event.deliveries.some(item => item.status === 'stalled'))
-    return 'stalled'
-  if (event.deliveries.some(item => item.status === 'pending'))
-    return 'pending'
-  return event.deliveries.length ? 'done' : 'not-delivered'
-}
-
-function matchEvent(event: TopicEvent, filters: TopicFilters, thread: Selectable<DB['thread']>, projectName?: string): boolean {
-  const query = (filters.query ?? '').trim().toLocaleLowerCase()
-  if (filters.channel && filters.channel !== 'all' && event.channel !== filters.channel)
-    return false
-  if (filters.kind && filters.kind !== 'all' && event.kind !== filters.kind)
-    return false
-  if (filters.mentionedOnly && !event.mentioned)
-    return false
-  if (filters.status && filters.status !== 'all') {
-    if (eventStatus(event) !== filters.status)
-      return false
-  }
-  if (query) {
-    const haystack = [event.id, event.actor, event.channel, thread.refId, projectName, event.ref, thread.title, event.text, ...event.tickets].filter(Boolean).join(' ').toLocaleLowerCase()
-    if (!haystack.includes(query))
-      return false
-  }
-  return true
-}
-
-export const topic = defineService({
-  async page(filters: TopicFilters, page = 1, pageSize = 5): Promise<TopicPage> {
-    const size = Math.max(1, Math.min(100, pageSize))
-    const rows = await collect(filters)
-    const offset = (Math.max(1, page) - 1) * size
-    return { data: rows.slice(offset, offset + size), total: rows.length, page: Math.max(1, page), pageSize: size }
-  },
-  /** 统计卡片用：按话题去重的全量计数，与分页和当前页数据无关。 */
-  async count(filters: TopicFilters): Promise<TopicCounts> {
-    const rows = await collect({ ...filters, status: undefined })
-    const counts: TopicCounts = { all: rows.length, pending: 0, done: 0, stalled: 0, filtered: 0 }
-    for (const row of rows) {
-      const status = eventStatus(row.latest)
-      if (status === 'pending')
-        counts.pending++
-      else if (status === 'done')
-        counts.done++
-      else if (status === 'stalled')
-        counts.stalled++
-      else if (status === 'filtered')
-        counts.filtered++
-    }
-    return counts
-  },
-})
-
-/** 按筛选条件装配全量话题行（未分页），page 与 count 共用。 */
-async function collect(filters: TopicFilters): Promise<TopicRow[]> {
-  const [triggers, threads, projects, subscriptions, deliveries] = await Promise.all([
-    db.trigger.listRecent(1000),
-    db.thread.listRecent(1000),
-    db.project.listAll(),
-    db.ticketThread.listAll(),
-    db.inbox.listRecent(1000),
-  ])
+async function loadEvents(triggers: TopicTriggerRecord[]): Promise<TopicEvent[]> {
+  if (!triggers.length)
+    return []
   const triggerIds = triggers.map(item => item.id)
-  const [dispositions, routes] = await Promise.all([
+  const threadIds = [...new Set(triggers.map(item => item.threadId))]
+  const [threads, projects, tickets, deliveries, dispositions, routes, contexts] = await Promise.all([
+    db.thread.listByIds(threadIds),
+    db.project.listAll(),
+    db.ticketThread.listByThreads(threadIds),
+    db.inbox.listByTriggerIds(triggerIds),
     db.triggerDisposition.listByTriggers(triggerIds),
     db.triggerRoute.listStates(triggerIds),
+    db.triggerThread.listContextThreadsFor(triggerIds),
   ])
   const dispositionsByTrigger = new Map<string, TriggerDispositionView[]>()
   for (const row of dispositions) {
@@ -140,9 +95,9 @@ async function collect(filters: TopicFilters): Promise<TopicRow[]> {
       dispositionsByTrigger.set(row.triggerId, [row])
   }
   const threadById = new Map(threads.map(item => [item.id, item]))
-  const projectById = new Map(projects.map(item => [item.id, item]))
+  const projectById = new Map(projects.map(item => [item.id, item.name]))
   const ticketsByThread = new Map<string, string[]>()
-  for (const link of subscriptions) {
+  for (const link of tickets) {
     const list = ticketsByThread.get(link.threadId)
     if (list)
       list.push(link.ticketId)
@@ -155,7 +110,7 @@ async function collect(filters: TopicFilters): Promise<TopicRow[]> {
       continue
     const entry = {
       target: message.type,
-      project: message.projectId ? projectById.get(message.projectId)?.name : undefined,
+      project: message.projectId ? projectById.get(message.projectId) : undefined,
       ticketId: message.ticketId ?? undefined,
       status: inboxDisplayStatus(message),
       read: Boolean(message.readAt),
@@ -168,14 +123,35 @@ async function collect(filters: TopicFilters): Promise<TopicRow[]> {
     else
       deliveriesByTrigger.set(message.triggerId, [entry])
   }
-  const grouped = new Map<string, TopicEvent[]>()
+  const contextsByTrigger = new Map<string, TopicEventContext[]>()
+  for (const context of contexts) {
+    const entry: TopicEventContext = {
+      relation: context.relation,
+      createdAt: context.createdAt,
+      thread: {
+        id: context.thread.id,
+        channel: context.thread.channelId,
+        kind: context.thread.kind,
+        ref: context.thread.refId,
+        title: context.thread.title,
+        triage: context.thread.triage,
+        project: context.thread.projectId ? projectById.get(context.thread.projectId) : undefined,
+        url: context.thread.url ?? undefined,
+      },
+    }
+    const list = contextsByTrigger.get(context.triggerId)
+    if (list)
+      list.push(entry)
+    else
+      contextsByTrigger.set(context.triggerId, [entry])
+  }
+  const events: TopicEvent[] = []
   for (const item of triggers) {
     const thread = threadById.get(item.threadId)
     if (!thread)
       continue
-    const projectName = thread.projectId ? projectById.get(thread.projectId)?.name : undefined
     const route = routes.get(item.id)
-    const event: TopicEvent = {
+    events.push({
       id: item.id,
       channel: item.channelId,
       kind: item.kind,
@@ -186,7 +162,15 @@ async function collect(filters: TopicFilters): Promise<TopicRow[]> {
       at: item.at,
       ref: item.ref ?? undefined,
       url: item.url ?? undefined,
-      thread: { id: thread.id, kind: thread.kind, ref: thread.refId, title: thread.title, triage: thread.triage, project: projectName, url: thread.url ?? undefined },
+      thread: {
+        id: thread.id,
+        kind: thread.kind,
+        ref: thread.refId,
+        title: thread.title,
+        triage: thread.triage,
+        project: thread.projectId ? projectById.get(thread.projectId) : undefined,
+        url: thread.url ?? undefined,
+      },
       tickets: ticketsByThread.get(thread.id) ?? [],
       deliveries: deliveriesByTrigger.get(item.id) ?? [],
       dispositions: dispositionsByTrigger.get(item.id) ?? [],
@@ -196,17 +180,46 @@ async function collect(filters: TopicFilters): Promise<TopicRow[]> {
         fanout: route?.fanouts ?? [],
         handbacks: route?.handbacks ?? [],
       },
-    }
-    if (!matchEvent(event, filters, thread, projectName))
-      continue
-    const events = grouped.get(thread.id) ?? []
-    events.push(event)
-    grouped.set(thread.id, events)
+      contexts: contextsByTrigger.get(item.id) ?? [],
+    })
   }
-  const rows: TopicRow[] = [...grouped.values()].map((events) => {
-    events.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.id.localeCompare(a.id))
-    return { latest: events[0], events }
-  })
-  rows.sort((a, b) => Date.parse(b.latest.at) - Date.parse(a.latest.at) || b.latest.id.localeCompare(a.latest.id))
-  return rows
+  return events
 }
+
+export const topic = defineService({
+  async page(filters: TopicFilters, page = 1, pageSize = 5): Promise<TopicPage> {
+    const size = Math.max(1, Math.min(100, pageSize))
+    const current = Math.max(1, page)
+    const { threadIds, total } = await db.topic.page(filters, current, size)
+    if (!threadIds.length)
+      return { data: [], total, page: current, pageSize: size }
+    const events = await loadEvents(await db.topic.listEvents(filters, threadIds))
+    const grouped = new Map<string, TopicEvent[]>()
+    for (const event of events) {
+      const list = grouped.get(event.thread.id)
+      if (list)
+        list.push(event)
+      else
+        grouped.set(event.thread.id, [event])
+    }
+    const rows: TopicRow[] = [...grouped.values()].map((items) => {
+      items.sort((left, right) => Date.parse(right.at) - Date.parse(left.at) || right.id.localeCompare(left.id))
+      return { latest: items[0]!, events: items }
+    })
+    rows.sort((left, right) => Date.parse(right.latest.at) - Date.parse(left.latest.at) || right.latest.id.localeCompare(left.latest.id))
+    return { data: rows, total, page: current, pageSize: size }
+  },
+  async count(filters: TopicFilters): Promise<TopicCounts> {
+    const counts = await db.topic.countByStatus({ ...filters, status: undefined })
+    return {
+      all: counts.pending + counts.done + counts.stalled + counts.filtered + counts.notDelivered,
+      pending: counts.pending,
+      done: counts.done,
+      stalled: counts.stalled,
+      filtered: counts.filtered,
+    }
+  },
+  async detail(threadId: string): Promise<TopicEvent[]> {
+    return loadEvents(await db.trigger.listAllByThread(threadId))
+  },
+})
