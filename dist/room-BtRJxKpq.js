@@ -26197,7 +26197,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-CpZ2pxWM.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-BOrkdJI8.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -26245,7 +26245,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-_Dt3WhIX.js");
+					const { chat } = await import("./chat-xz5V2j4G.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -26265,10 +26265,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-_Dt3WhIX.js");
+			const { chat } = await import("./chat-xz5V2j4G.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-CpZ2pxWM.js");
+			const { bot } = await import("./bot-BOrkdJI8.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -33950,12 +33950,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-CpZ2pxWM.js");
+			const { bot } = await import("./bot-BOrkdJI8.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-_Dt3WhIX.js");
+			const { chat } = await import("./chat-xz5V2j4G.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -34014,7 +34014,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-_Dt3WhIX.js");
+	const { chat } = await import("./chat-xz5V2j4G.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -35633,7 +35633,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-_Dt3WhIX.js");
+	const { chat } = await import("./chat-xz5V2j4G.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -35728,7 +35728,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-_Dt3WhIX.js");
+		const { chat } = await import("./chat-xz5V2j4G.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,
@@ -40343,4 +40343,4 @@ async function meshRoomProject(chatId, defaultProjectId, workspaceDirectories) {
 		projectStatus: defaultProjectId ? meshProjectOverrideStatus(projects, defaultProjectId) : meshProjectStatus(projects, room.directories, workspaceDirectories)
 	};
 }
-export { relayChatReplyToReception as $, repository as A, registerMissingThreads as B, shell as C, now as Ct, project as D, timestamp as Dt, githubResource as E, text as Et, authorizationDenialMessage as F, setting as G, triggerStrength as H, askScopeKeyOf as I, filterContextThreadsForRole as J, assertRoleCanReadThread as K, askWait as L, references as M, chatEnvironment as N, bot as O, ChannelError as Ot, authorization as P, relayChatAskToReception as Q, isChannelAdministrator as R, git$1 as S, digest as St, isGitChannelId as T, record$2 as Tt, chat as U, resolveChatTriggerAuthority as V, roleModel as W, isThreadSubscribedForTrigger as X, filterTicketThreadsForRole as Y, markThread as Z, normalizeAndValidateTicketApproval as _, listChatChannelIds as _t, worker as a, ticketAllowed as at, isBotChannelId as b, DSH_PLUGIN_HOME as bt, notifyTicketReady as c, readChatArchive as ct, isMemorySection as d, CHAT_SCENARIO_PRESET_LABELS as dt, replyKey as et, memory as f, extractChatScopeAndId as ft, hasTicketApprovalGrant as g, isChatChannelId as gt, findTicketApprovalGrant as h, resolveGroupPolicy as ht, extractBotScopeAndId as i, addressedToBot as it, worktree as j, inbox as k, session as l, deliverable as lt, consumeTicketApprovalGrant as m, resolveEffectivePersona as mt, formatRoundContext as n, shortKind as nt, notifyFeishuTicketCreated as o, ticketAuthorizationRequired as ot, channel as p, isGroupListened as pt, channelResource as q, enqueueQuestion as r, questionParameters as rt, syncRunningFeishuProgressCards as s, triggerRouting as st, registerDsBot as t, requireObserved as tt, server as u, defineService as ut, registerTicketApproval as v, db as vt, hasGitCapability as w, number as wt, courier as x, isForbiddenRepoPath as xt, resolveEffectiveTicketPolicy as y, isOpenAsk as yt, latestTriggerStrength as z };
+export { relayChatReplyToReception as $, repository as A, registerMissingThreads as B, shell as C, digest as Ct, project as D, text as Dt, githubResource as E, record$2 as Et, authorizationDenialMessage as F, setting as G, triggerStrength as H, askScopeKeyOf as I, filterContextThreadsForRole as J, assertRoleCanReadThread as K, askWait as L, references as M, chatEnvironment as N, bot as O, timestamp as Ot, authorization as P, relayChatAskToReception as Q, isChannelAdministrator as R, git$1 as S, isForbiddenRepoPath as St, isGitChannelId as T, number as Tt, chat as U, resolveChatTriggerAuthority as V, roleModel as W, isThreadSubscribedForTrigger as X, filterTicketThreadsForRole as Y, markThread as Z, normalizeAndValidateTicketApproval as _, isChatChannelId as _t, worker as a, ticketAllowed as at, isBotChannelId as b, isOpenAsk as bt, notifyTicketReady as c, readChatArchive as ct, isMemorySection as d, defineService as dt, replyKey as et, memory as f, CHAT_SCENARIO_PRESET_LABELS as ft, hasTicketApprovalGrant as g, resolveGroupPolicy as gt, findTicketApprovalGrant as h, resolveEffectivePersona as ht, extractBotScopeAndId as i, addressedToBot as it, worktree as j, inbox as k, ChannelError as kt, session as l, singlet as lt, consumeTicketApprovalGrant as m, isGroupListened as mt, formatRoundContext as n, shortKind as nt, notifyFeishuTicketCreated as o, ticketAuthorizationRequired as ot, channel as p, extractChatScopeAndId as pt, channelResource as q, enqueueQuestion as r, questionParameters as rt, syncRunningFeishuProgressCards as s, triggerRouting as st, registerDsBot as t, requireObserved as tt, server as u, deliverable as ut, registerTicketApproval as v, listChatChannelIds as vt, hasGitCapability as w, now as wt, courier as x, DSH_PLUGIN_HOME as xt, resolveEffectiveTicketPolicy as y, db as yt, latestTriggerStrength as z };

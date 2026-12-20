@@ -5,6 +5,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
+import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -50,6 +51,8 @@ async function createSeedRepo(dir: string, files: Record<string, string>): Promi
     await git(dir, ['init'])
     await git(dir, ['symbolic-ref', 'HEAD', 'refs/heads/main'])
   }
+  await git(dir, ['config', 'core.autocrlf', 'false'])
+  await git(dir, ['config', 'core.eol', 'lf'])
   for (const [rel, content] of Object.entries(files))
     await writeFile(join(dir, rel), content, 'utf8')
   await git(dir, ['add', '.'])
@@ -128,14 +131,15 @@ describe('多仓库管理、共享工单工作区与双模合入', () => {
 
     const bareDir = join(sandboxRoot, 'remote-origin.git')
     await git(sandboxRoot, ['clone', '--bare', localDir, bareDir])
+    const bareUrl = pathToFileURL(bareDir).href
     const cloneResult = await repository.cloneRemote({
       projectId: project.id,
-      url: `file://${bareDir}`,
+      url: bareUrl,
       name: 'Cloned Repo',
       slug: 'cloned-repo',
     })
     expect(cloneResult.repository.sourceKind).toBe('clone')
-    expect(cloneResult.repository.remoteUrl).toBe(`file://${bareDir}`)
+    expect(cloneResult.repository.remoteUrl).toBe(bareUrl)
     expect(existsSync(join(cloneResult.repository.directory, 'README.md'))).toBe(true)
 
     const removed = await repository.remove(localResult.repository.id)
