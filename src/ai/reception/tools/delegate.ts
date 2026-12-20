@@ -3,6 +3,7 @@ import { defineTool } from '@/ai/_shared/tools/define'
 import { isBotChannelId } from '@/channel/bot'
 import { isChatChannelId } from '@/channel/chat'
 import { db } from '@/database'
+import { singlet } from '@/runtime/singlet'
 import { resolveChatTriggerAuthority } from '@/service/admission'
 import { inbox } from '@/service/inbox'
 import { references } from '@/service/references'
@@ -73,9 +74,17 @@ export const delegate_to_orchestrator = defineTool({
 
     const rawProjectId = args.projectId?.trim()
     const projectId = (rawProjectId ? refs.resolve('p', rawProjectId) : '') || thread?.projectId || null
+    const message = `[前台委派] ${title}\n\n${body}`
 
-    const row = await db.inbox.enqueue({
-      id: `supermesh:delegate:${trigger?.id ?? randomUUID()}`,
+    const existingPending = (await db.inbox.listScoped({ type: 'orchestrator', mainAgentId }))
+      .find(item =>
+        item.origin === 'reception'
+        && item.triggerId === (trigger?.id ?? null)
+        && item.title === title
+        && item.message === message,
+      )
+    const row = existingPending ?? await db.inbox.enqueue({
+      id: `supermesh:delegate:${randomUUID()}`,
       type: 'orchestrator',
       origin: 'reception',
       kind: trigger ? 'trigger' : 'notice',
@@ -85,10 +94,20 @@ export const delegate_to_orchestrator = defineTool({
       triggerId: trigger?.id ?? null,
       threadId,
       title,
-      message: `[前台委派] ${title}\n\n${body}`,
+      message,
     })
 
-    void inbox.deliver().catch(() => undefined)
-    return JSON.stringify({ id: row.id, target: 'orchestrator', mainAgentId, status: 'queued' })
+    const triggerDeliver = () => inbox.deliver().catch(() => undefined)
+    if (singlet.busy('inbox:delivery'))
+      void triggerDeliver().then(() => triggerDeliver())
+    else
+      void triggerDeliver()
+    return JSON.stringify({
+      id: row.id,
+      target: 'orchestrator',
+      mainAgentId,
+      status: row.status === 'pending' ? 'queued' : row.status,
+      ...(existingPending ? { deduplicated: true } : {}),
+    })
   },
 })

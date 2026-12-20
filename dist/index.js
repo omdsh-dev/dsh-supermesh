@@ -1,4 +1,4 @@
-import { $ as relayChatReplyToReception, A as repository, B as registerMissingThreads, C as shell, Ct as now, D as project, Dt as timestamp, E as githubResource, Et as text, F as authorizationDenialMessage, G as setting, H as triggerStrength, I as askScopeKeyOf, J as filterContextThreadsForRole, K as assertRoleCanReadThread, L as askWait, M as references, N as chatEnvironment, O as bot, Ot as ChannelError, P as authorization, Q as relayChatAskToReception, R as isChannelAdministrator, S as git, St as digest, T as isGitChannelId, Tt as record, U as chat, V as resolveChatTriggerAuthority, W as roleModel, X as isThreadSubscribedForTrigger, Y as filterTicketThreadsForRole, Z as markThread, _ as normalizeAndValidateTicketApproval, _t as listChatChannelIds, a as worker$1, at as ticketAllowed, b as isBotChannelId, bt as DSH_PLUGIN_HOME, c as notifyTicketReady, ct as readChatArchive, d as isMemorySection, dt as CHAT_SCENARIO_PRESET_LABELS, et as replyKey, f as memory, ft as extractChatScopeAndId, g as hasTicketApprovalGrant, gt as isChatChannelId, h as findTicketApprovalGrant, ht as resolveGroupPolicy, i as extractBotScopeAndId, it as addressedToBot, j as worktree, k as inbox, l as session, lt as deliverable, m as consumeTicketApprovalGrant, mt as resolveEffectivePersona, n as formatRoundContext, nt as shortKind, o as notifyFeishuTicketCreated, ot as ticketAuthorizationRequired, p as channel, pt as isGroupListened, q as channelResource, r as enqueueQuestion, rt as questionParameters, s as syncRunningFeishuProgressCards, st as triggerRouting, t as registerDsBot, tt as requireObserved, u as server, ut as defineService, v as registerTicketApproval, vt as db, w as hasGitCapability, wt as number, x as courier, xt as isForbiddenRepoPath, y as resolveEffectiveTicketPolicy, yt as isOpenAsk, z as latestTriggerStrength } from "./room-CM_i7XmD.js";
+import { $ as relayChatReplyToReception, A as repository, B as registerMissingThreads, C as shell, Ct as digest, D as project, Dt as text, E as githubResource, Et as record, F as authorizationDenialMessage, G as setting, H as triggerStrength, I as askScopeKeyOf, J as filterContextThreadsForRole, K as assertRoleCanReadThread, L as askWait, M as references, N as chatEnvironment, O as bot, Ot as timestamp, P as authorization, Q as relayChatAskToReception, R as isChannelAdministrator, S as git, St as isForbiddenRepoPath, T as isGitChannelId, Tt as number, U as chat, V as resolveChatTriggerAuthority, W as roleModel, X as isThreadSubscribedForTrigger, Y as filterTicketThreadsForRole, Z as markThread, _ as normalizeAndValidateTicketApproval, _t as isChatChannelId, a as worker$1, at as ticketAllowed, b as isBotChannelId, bt as isOpenAsk, c as notifyTicketReady, ct as readChatArchive, d as isMemorySection, dt as defineService, et as replyKey, f as memory, ft as CHAT_SCENARIO_PRESET_LABELS, g as hasTicketApprovalGrant, gt as resolveGroupPolicy, h as findTicketApprovalGrant, ht as resolveEffectivePersona, i as extractBotScopeAndId, it as addressedToBot, j as worktree, k as inbox, kt as ChannelError, l as session, lt as singlet, m as consumeTicketApprovalGrant, mt as isGroupListened, n as formatRoundContext, nt as shortKind, o as notifyFeishuTicketCreated, ot as ticketAuthorizationRequired, p as channel, pt as extractChatScopeAndId, q as channelResource, r as enqueueQuestion, rt as questionParameters, s as syncRunningFeishuProgressCards, st as triggerRouting, t as registerDsBot, tt as requireObserved, u as server, ut as deliverable, v as registerTicketApproval, vt as listChatChannelIds, w as hasGitCapability, wt as now, x as courier, xt as DSH_PLUGIN_HOME, y as resolveEffectiveTicketPolicy, yt as db, z as latestTriggerStrength } from "./room-BtRJxKpq.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -5102,8 +5102,13 @@ const delegate_to_orchestrator = defineTool({
 		if (!title || !body) throw new Error("summary 和 details 不能为空");
 		const rawProjectId = args.projectId?.trim();
 		const projectId = (rawProjectId ? refs.resolve("p", rawProjectId) : "") || thread?.projectId || null;
-		const row = await db.inbox.enqueue({
-			id: `supermesh:delegate:${trigger?.id ?? randomUUID()}`,
+		const message = `[前台委派] ${title}\n\n${body}`;
+		const existingPending = (await db.inbox.listScoped({
+			type: "orchestrator",
+			mainAgentId
+		})).find((item) => item.origin === "reception" && item.triggerId === (trigger?.id ?? null) && item.title === title && item.message === message);
+		const row = existingPending ?? await db.inbox.enqueue({
+			id: `supermesh:delegate:${randomUUID()}`,
 			type: "orchestrator",
 			origin: "reception",
 			kind: trigger ? "trigger" : "notice",
@@ -5113,14 +5118,17 @@ const delegate_to_orchestrator = defineTool({
 			triggerId: trigger?.id ?? null,
 			threadId,
 			title,
-			message: `[前台委派] ${title}\n\n${body}`
+			message
 		});
-		inbox.deliver().catch(() => void 0);
+		const triggerDeliver = () => inbox.deliver().catch(() => void 0);
+		if (singlet.busy("inbox:delivery")) triggerDeliver().then(() => triggerDeliver());
+		else triggerDeliver();
 		return JSON.stringify({
 			id: row.id,
 			target: "orchestrator",
 			mainAgentId,
-			status: "queued"
+			status: row.status === "pending" ? "queued" : row.status,
+			...existingPending ? { deduplicated: true } : {}
 		});
 	}
 });
