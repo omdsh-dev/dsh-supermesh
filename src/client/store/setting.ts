@@ -3,6 +3,7 @@ import type { InferredMode } from '@/types/admission'
 export interface RuntimeSettings {
   administrators: string[]
   inferred: InferredMode
+  publicBaseUrl: string
   maxWorkers: number
   humanReservedSlots: number
   backgroundLimitMinutes: number
@@ -16,7 +17,7 @@ export interface RuntimeSettings {
   memoryMaxEntryChars: number
 }
 
-export type Section = 'general' | 'mainAgents' | 'projects' | 'agents' | 'runtime'
+export type Section = 'general' | 'mainAgents' | 'agents' | 'runtime'
 
 export const GROUPS = {
   runtime: [
@@ -67,9 +68,29 @@ export function administratorSignature(administrators: string[]): string {
   return [...new Set(administrators.join(',').split(/[,\s]+/).filter(Boolean).map(name => name.toLowerCase()))].sort().join(',')
 }
 
+export function isValidPublicBaseUrl(value: string): boolean {
+  const trimmed = value.trim()
+  if (!trimmed)
+    return true
+  try {
+    const parsed = new URL(trimmed)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+  }
+  catch {
+    return false
+  }
+}
+
 export function validSettings(settings: RuntimeSettings): boolean {
-  return Array.isArray(settings.administrators) && settings.administrators.length <= 100 && settings.administrators.every(name => typeof name === 'string' && /^[a-z0-9][\w.-]{0,254}$/i.test(name.trim())) && (INFERRED_MODES as readonly string[]).includes(settings.inferred) && typeof settings.autoMerge === 'boolean' && typeof settings.autoArchiveWorkers === 'boolean' && Object.entries(LIMITS).every(([key, limits]) => {
-    const value = settings[key as keyof typeof LIMITS]
-    return Number.isInteger(value) && value >= limits.min && value <= limits.max
-  })
+  return Array.isArray(settings.administrators)
+    && settings.administrators.length <= 100
+    && settings.administrators.every(name => typeof name === 'string' && /^[a-z0-9][\w.-]{0,254}$/i.test(name.trim()))
+    && (INFERRED_MODES as readonly string[]).includes(settings.inferred)
+    && isValidPublicBaseUrl(settings.publicBaseUrl)
+    && typeof settings.autoMerge === 'boolean'
+    && typeof settings.autoArchiveWorkers === 'boolean'
+    && Object.entries(LIMITS).every(([key, limits]) => {
+      const value = settings[key as keyof typeof LIMITS]
+      return Number.isInteger(value) && value >= limits.min && value <= limits.max
+    })
 }

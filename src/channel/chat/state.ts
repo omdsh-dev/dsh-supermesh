@@ -29,6 +29,7 @@ import { formatActorDisplay, sanitizeChatText, sanitizeChatTitle } from '@/utils
 export const FIFO_LIMIT = 256
 export const OWN_MESSAGES_STATE_KEY = 'own_messages'
 export const SEEN_INBOUND_STATE_KEY = 'seen_inbound'
+export const PARTICIPATED_THREADS_STATE_KEY = 'participated_threads'
 export const ASK_MSG_PREFIX = 'ask_msg:'
 export const OBSERVER_LAST_SPEAK_PREFIX = 'observer_last_speak:'
 export const OBSERVER_LAST_SKIP_PREFIX = 'observer_last_skip:'
@@ -104,6 +105,7 @@ export interface ChatRuntimeContext {
   readonly privateOnly: boolean
   readonly ownMessageIds: BoundedFifoSet
   readonly seenInboundIds: BoundedFifoSet
+  readonly participatedThreadIds: BoundedFifoSet
   readonly budgetTracker: HourlyBudgetTracker
   readonly chatFlushLocks: Map<string, Promise<unknown>>
   readonly inFlightObserver: Map<string, Promise<SingleFlightStepResult>>

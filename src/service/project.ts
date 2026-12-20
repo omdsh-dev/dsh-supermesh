@@ -1,22 +1,24 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Selectable } from 'kysely'
 import type { DB } from '@/database/types'
-import { basename, isAbsolute, join, resolve } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { basename, isAbsolute, relative, resolve } from 'node:path'
 import process from 'node:process'
 import { getServerContext } from 'dsh-h3/utils'
-import { DSH_PLUGIN_HOME } from '@/config/paths'
+import { DSH_PLUGIN_HOME, DSH_TICKET_WORKSPACES_HOME, DSH_WORKSPACE_HOME, isForbiddenRepoPath } from '@/config/paths'
 import { db } from '@/database'
+import { normalizeRepositorySlug } from '@/database/models/repository'
 import { server } from '@/server'
 import { bot } from '@/service/bot'
+import { repository } from '@/service/repository'
 import { worktree } from '@/service/worktree'
-import { parseGitRemote } from '@/utils/repository'
+import { tryParseGitRemote } from '@/utils/repository'
 import { defineService } from '@/utils/service'
 
 let syncing: Promise<Selectable<DB['project']>[]> | undefined
 let controller = new AbortController()
 let stopped = false
-const repositories = new Map<string, Promise<{ project: Selectable<DB['project']>, workspaceId: string }>>()
-const factsCache = new Map<string, { value: { directory: string, remoteUrl: string | null } | null, expiresAt: number }>()
+const factsCache = new Map<string, { value: { directory: string, remoteUrl: string | null, defaultBranch: string | null, isWorktree: boolean } | null, expiresAt: number }>()
 const FACTS_TTL_MS = 30_000
 const COLLECTION_STATE = 'collection_status'
 
@@ -26,9 +28,19 @@ export interface CollectionStatus {
   collectedAt: string
 }
 
+export interface ProjectRepositoryView extends Selectable<DB['repository']> {
+  available: boolean
+}
+
+export interface ProjectListItem extends Selectable<DB['project']> {
+  available: boolean
+  repositories: ProjectRepositoryView[]
+  collection: CollectionStatus | null
+}
+
 export const project = defineService({
   start(): () => Promise<void> {
-    if (repositories.size || syncing)
+    if (syncing)
       throw new Error('project_busy')
     controller = new AbortController()
     stopped = false
@@ -37,22 +49,77 @@ export const project = defineService({
       stopped = true
       factsCache.clear()
       controller.abort(new Error('project_stopped'))
-      await Promise.allSettled([...repositories.values(), ...(syncing ? [syncing] : [])])
+      await Promise.allSettled(syncing ? [syncing] : [])
     }
   },
-  async list(): Promise<(Selectable<DB['project']> & { available?: boolean, collection: CollectionStatus | null })[]> {
-    const [rows, gitlabHost, statuses] = await Promise.all([db.project.listAll(), gitlabChannelHost(), db.sourceState.listBySuffix(COLLECTION_STATE)])
+  async list(): Promise<ProjectListItem[]> {
+    const [rows, allRepos, gitlabHost, statuses] = await Promise.all([
+      db.project.listAll(),
+      db.repository.listAll(),
+      gitlabChannelHost(),
+      db.sourceState.listBySuffix(COLLECTION_STATE),
+    ])
     const collection = new Map(statuses.map(row => [row.name.slice(0, row.name.length - COLLECTION_STATE.length - 1), collectionStatus(row.value)]))
-    const workspaces = getServerContext<Context>(server).workspaceRegistry.list()
+    const reposByProject = new Map<string, Selectable<DB['repository']>[]>()
+    for (const repo of allRepos) {
+      const list = reposByProject.get(repo.projectId)
+      if (list)
+        list.push(repo)
+      else
+        reposByProject.set(repo.projectId, [repo])
+    }
     return Promise.all(rows.map(async (current) => {
-      const workspace = workspaces.find(workspace => workspace.id === current.workspaceId)
-      const facts = workspace && await workspace.status() === 'ok' ? await repositoryFacts(workspace.path, gitlabHost) : null
-      // 本地 origin 可能还停在改名前的旧地址，项目本身仍然可用：可用只看工作区还在不在。
-      return { ...current, available: Boolean(facts?.remoteUrl && samePath(facts.directory, current.directory)), collection: collection.get(current.id) ?? null }
+      const projectRepos = reposByProject.get(current.id) ?? []
+      const repositories = await Promise.all(projectRepos.map(async (repo): Promise<ProjectRepositoryView> => {
+        const facts = await repositoryFacts(repo.directory, gitlabHost).catch(() => null)
+        return {
+          ...repo,
+          available: Boolean(facts && samePath(facts.directory, repo.directory)),
+        }
+      }))
+      const available = repositories.length === 0 || repositories.some(repo => repo.available)
+      return {
+        ...current,
+        available,
+        repositories,
+        collection: collection.get(current.id) ?? null,
+      }
     }))
   },
-  addRepository(remoteUrl: string, name?: string, signal?: AbortSignal): Promise<{ project: Selectable<DB['project']>, workspaceId: string }> {
-    return addRepository(remoteUrl, name, signal)
+  async create(input: { name: string, defaultMainAgentId?: string | null, enabled?: boolean }): Promise<Selectable<DB['project']>> {
+    const name = input.name.trim()
+    if (!name || name.length > 200)
+      throw new Error('invalid_project_name')
+    const id = `proj_${randomUUID().replaceAll('-', '').slice(0, 12)}`
+    return db.project.createProject({
+      id,
+      name,
+      enabled: input.enabled === false ? 0 : 1,
+      defaultMainAgentId: input.defaultMainAgentId ?? null,
+    })
+  },
+  async update(id: string, patch: { name?: string, enabled?: boolean, defaultMainAgentId?: string | null }): Promise<Selectable<DB['project']>> {
+    const current = await db.project.findById(id)
+    if (!current)
+      throw new Error('project_not_found')
+    const updated = await db.project.save(id, {
+      ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
+      ...(patch.enabled !== undefined ? { enabled: patch.enabled ? 1 : 0 } : {}),
+      ...(patch.defaultMainAgentId !== undefined ? { defaultMainAgentId: patch.defaultMainAgentId } : {}),
+    })
+    if (!updated)
+      throw new Error('project_not_found')
+    return updated
+  },
+  async remove(id: string): Promise<boolean> {
+    return db.project.remove(id)
+  },
+  async addRepository(remoteUrl: string, name?: string, signal?: AbortSignal): Promise<{ project: Selectable<DB['project']>, repository: Selectable<DB['repository']>, workspaceId: string | null }> {
+    if (stopped)
+      throw new Error('project_stopped')
+    const combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal
+    const result = await repository.cloneRemote({ url: remoteUrl, name }, combined)
+    return { ...result, workspaceId: result.repository.workspaceId }
   },
   sync(): Promise<Selectable<DB['project']>[]> {
     if (stopped)
@@ -60,61 +127,6 @@ export const project = defineService({
     return queueSync()
   },
 })
-
-async function addRepository(remoteUrl: string, name?: string, requestSignal?: AbortSignal): Promise<{ project: Selectable<DB['project']>, workspaceId: string }> {
-  if (stopped)
-    throw new Error('project_stopped')
-  const signal = requestSignal ? AbortSignal.any([controller.signal, requestSignal]) : controller.signal
-  const gitlabHost = await gitlabChannelHost()
-  const remote = parseGitRemote(remoteUrl, gitlabHost)
-  const platform = remote.host === 'github.com' ? 'github' : remote.host
-  if (name !== undefined && (typeof name !== 'string' || !name.trim() || name.trim().length > 200 || [...name].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)))
-    throw new Error('invalid_workspace_name')
-  const active = repositories.get(remote.webUrl)
-  if (active)
-    return active
-  const task = (async () => {
-    signal?.throwIfAborted()
-    const registry = getServerContext<Context>(server).workspaceRegistry
-    let directory: string | undefined
-    for (const workspace of registry.list()) {
-      if (await workspace.status() !== 'ok')
-        continue
-      const facts = await repositoryFacts(workspace.path, gitlabHost)
-      if (facts?.remoteUrl === remote.webUrl) {
-        directory = facts.directory
-        break
-      }
-    }
-    if (!directory) {
-      const target = join(DSH_PLUGIN_HOME, 'repositories', platform, remote.host.replace(':', '_'), remote.owner, remote.name)
-      try {
-        directory = (await worktree.clone(remote.remoteUrl, resolve(target), gitlabHost, signal)).directory
-      }
-      catch (error) {
-        if (signal?.aborted || (error instanceof Error && error.name === 'AbortError'))
-          throw new Error('repository_clone_cancelled')
-        if (error instanceof Error && ['repository_path_conflict', 'repository_remote_mismatch', 'worktree_stopped'].includes(error.message))
-          throw error
-        if (error instanceof Error && 'killed' in error && error.killed)
-          throw new Error('repository_clone_timeout')
-        throw new Error('repository_clone_failed')
-      }
-    }
-    signal.throwIfAborted()
-    if (parseGitRemote(remoteUrl, gitlabHost).webUrl !== remote.webUrl || (await repositoryFacts(directory, gitlabHost))?.remoteUrl !== remote.webUrl)
-      throw new Error('repository_remote_mismatch')
-    signal.throwIfAborted()
-    const workspace = await registry.create(directory, name?.trim() ?? `${platform}/${remote.name}`)
-    await queueSync()
-    const current = await db.project.findByWorkspace(workspace.id)
-    if (!current)
-      throw new Error('repository_registration_failed')
-    return { project: current, workspaceId: workspace.id }
-  })().finally(() => repositories.delete(remote.webUrl))
-  repositories.set(remote.webUrl, task)
-  return task
-}
 
 function queueSync(): Promise<Selectable<DB['project']>[]> {
   const task = (syncing ? syncing.then(synchronize, synchronize) : synchronize()).finally(() => {
@@ -125,37 +137,72 @@ function queueSync(): Promise<Selectable<DB['project']>[]> {
   return task
 }
 
+function isIgnoredWorkspacePath(candidate: string): boolean {
+  const resolved = resolve(candidate)
+  if (isForbiddenRepoPath(resolved))
+    return true
+  if (isInside(DSH_TICKET_WORKSPACES_HOME, resolved) || isInside(DSH_WORKSPACE_HOME, resolved))
+    return true
+  if (samePath(resolved, DSH_PLUGIN_HOME))
+    return true
+  const normalized = resolved.replaceAll('\\', '/')
+  if (normalized.includes('/.agents/worktrees/'))
+    return true
+  return false
+}
+
 async function synchronize(): Promise<Selectable<DB['project']>[]> {
   factsCache.clear()
   const registry = getServerContext<Context>(server).workspaceRegistry
   const gitlabHost = await gitlabChannelHost()
   await registerMeshWorkspaces(bot.workspaceDirectories(), registry, gitlabHost)
-  // 同步会给每个宿主工作区（含派工 worktree）upsert 一行项目；保留谁必须先看同步前的启用状态，之后才不会被新行盖掉。
-  const previouslyEnabled = (await db.project.listAll()).filter(row => row.enabled).map(row => row.id)
+  const previouslyEnabled = (await db.repository.listAll()).filter(row => row.enabled).map(row => row.id)
   const available: string[] = []
   const now = new Date().toISOString()
+
   for (const workspace of registry.list()) {
     if (await workspace.status() !== 'ok')
       continue
+    if (isIgnoredWorkspacePath(workspace.path))
+      continue
     const facts = await repositoryFacts(workspace.path, gitlabHost)
-    if (!facts)
+    if (!facts || facts.isWorktree)
       continue
-    const current = await db.project.findByWorkspace(workspace.id)
-    if (!current && !facts.remoteUrl)
-      continue
-    if (facts.remoteUrl)
-      available.push(workspace.id)
-    await db.project.upsertWorkspace({
-      id: current?.id ?? workspace.id,
+    available.push(workspace.id)
+    const existingRepo = await db.repository.findByWorkspace(workspace.id) ?? await db.repository.findByDirectory(facts.directory)
+    let projectId = existingRepo?.projectId
+    if (!projectId) {
+      const existingProject = await db.project.findById(workspace.id)
+      if (existingProject) {
+        projectId = existingProject.id
+      }
+      else {
+        const created = await db.project.createProject({
+          id: workspace.id,
+          name: workspace.title || basename(facts.directory),
+          createdAt: now,
+          updatedAt: now,
+        })
+        projectId = created.id
+      }
+    }
+    const slugBase = existingRepo?.slug ?? normalizeRepositorySlug(workspace.title || basename(facts.directory), workspace.id)
+    await db.repository.upsertWorkspace({
+      id: existingRepo?.id ?? `repo_${workspace.id}`,
+      projectId,
       workspaceId: workspace.id,
-      name: workspace.title,
+      name: workspace.title || basename(facts.directory),
+      slug: slugBase,
       directory: facts.directory,
       remoteUrl: facts.remoteUrl,
+      defaultBranch: facts.defaultBranch,
+      sourceKind: existingRepo?.sourceKind ?? (facts.remoteUrl ? 'clone' : 'local'),
     }, now)
   }
-  await db.project.disableUnavailable(available, now)
-  await db.project.keepSingleEnabledPerRemote(previouslyEnabled, now)
-  await db.project.rebindMovedThreads(available, gitlabHost)
+
+  await db.repository.disableUnavailableWorkspaces(available, now)
+  await db.repository.keepSingleEnabledPerRemote(previouslyEnabled, now)
+  await db.repository.rebindMovedThreads(available, gitlabHost)
   return db.project.listAll()
 }
 
@@ -166,11 +213,11 @@ export async function registerMeshWorkspaces(
 ) {
   const registered = registry.list()
   for (const directory of directories) {
-    if (!isAbsolute(directory) || registered.some(item => samePath(item.path, directory)))
+    if (!isAbsolute(directory) || isIgnoredWorkspacePath(directory) || registered.some(item => samePath(item.path, directory)))
       continue
     try {
       const facts = await repositoryFacts(directory, gitlabHost)
-      if (facts?.remoteUrl && samePath(facts.directory, directory) && !stopped)
+      if (facts && !facts.isWorktree && samePath(facts.directory, directory) && !stopped)
         await registry.create(facts.directory, basename(facts.directory))
     }
     catch (error) {
@@ -179,7 +226,7 @@ export async function registerMeshWorkspaces(
   }
 }
 
-async function repositoryFacts(directory: string, gitlabHost?: string): Promise<{ directory: string, remoteUrl: string | null } | null> {
+async function repositoryFacts(directory: string, gitlabHost?: string): Promise<{ directory: string, remoteUrl: string | null, defaultBranch: string | null, isWorktree: boolean } | null> {
   const key = `${resolve(directory)}\0${gitlabHost ?? ''}`
   const cached = factsCache.get(key)
   if (cached && cached.expiresAt > Date.now())
@@ -193,16 +240,19 @@ async function repositoryFacts(directory: string, gitlabHost?: string): Promise<
       return null
     throw error
   }
-  let resolved: { directory: string, remoteUrl: string | null } | null
-  if (!facts?.remoteUrl) {
-    resolved = facts
+  let resolved: { directory: string, remoteUrl: string | null, defaultBranch: string | null, isWorktree: boolean } | null
+  if (!facts) {
+    resolved = null
   }
   else {
-    try {
-      resolved = { ...facts, remoteUrl: parseGitRemote(facts.remoteUrl, gitlabHost).webUrl }
-    }
-    catch {
-      resolved = { ...facts, remoteUrl: null }
+    const normalizedRemote = facts.remoteUrl
+      ? (tryParseGitRemote(facts.remoteUrl, gitlabHost)?.webUrl ?? facts.remoteUrl)
+      : null
+    resolved = {
+      directory: facts.directory,
+      remoteUrl: normalizedRemote,
+      defaultBranch: facts.defaultBranch,
+      isWorktree: facts.isWorktree,
     }
   }
   factsCache.set(key, { value: resolved, expiresAt: Date.now() + FACTS_TTL_MS })
@@ -229,4 +279,11 @@ function collectionStatus(value: string): CollectionStatus | null {
 
 function samePath(left: string, right: string): boolean {
   return process.platform === 'win32' ? resolve(left).toLowerCase() === resolve(right).toLowerCase() : resolve(left) === resolve(right)
+}
+
+function isInside(root: string, candidate: string): boolean {
+  const base = process.platform === 'win32' ? resolve(root).toLowerCase() : resolve(root)
+  const target = process.platform === 'win32' ? resolve(candidate).toLowerCase() : resolve(candidate)
+  const rel = relative(base, target)
+  return rel.length > 0 && !rel.startsWith('..') && !isAbsolute(rel)
 }

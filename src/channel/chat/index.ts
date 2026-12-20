@@ -150,6 +150,22 @@ export type {
   ResolvedChatGroupPolicy,
 } from '@/channel/chat/config'
 export {
+  CHANGE_MODULE_ACTION_LABELS,
+  collectDeliverableImageFiles,
+  collectDeliverablePdfFiles,
+  formatChangeModuleLines,
+  formatChangeOverviewLines,
+  formatChangeRadarLines,
+  formatDeliveryMetricLine,
+  formatVerificationBadgesLine,
+  formatVisualPackageSummaryLines,
+  formatVisualPlanStepLines,
+  isUploadableDeliverableImage,
+  readDeliverableAsset,
+  summarizeDeliverableAttachments,
+  VISUAL_STEP_STATUS_LABELS,
+} from '@/channel/chat/deliverable-media'
+export {
   CHAT_FILE_MAX_BYTES,
   CHAT_FILE_PREVIEW_CHARS,
   CHAT_FILE_TIMEOUT_MS,
@@ -186,6 +202,20 @@ export type {
   ObserverModelResolver,
 } from '@/channel/chat/observer'
 export {
+  ELAPSED_HEARTBEAT_MS,
+  evolveFeishuProgressCardToResult,
+  finalizeFeishuProgressCard,
+  MIN_CONTENT_REFRESH_MS,
+  notifyFeishuTicketCreated,
+  progressDigestOf,
+  refreshFeishuCardKitResult,
+  reopenFeishuProgressCard,
+  startFeishuProgressCard,
+  syncFeishuProgressCard,
+  syncRunningFeishuProgressCards,
+} from '@/channel/chat/progress-card'
+export type { FeishuProgressCardState } from '@/channel/chat/progress-card'
+export {
   chatPlatformOf,
   getChatDriver,
   hasDriverCapability,
@@ -197,6 +227,21 @@ export {
   listCollaborativeChatChannelIds,
   registerChatDriver,
 } from '@/channel/chat/registry'
+export {
+  buildResultCardData,
+  formatPlainRepoAddPrompt,
+  formatPlainResultCard,
+  formatRepoActionSummaryLines,
+  isAbsoluteHttpUrl,
+  notifyTicketReady,
+  parseNaturalResultReply,
+  parseRepoActionPayload,
+  refreshResultCard,
+  REPO_SOURCE_KIND_LABELS,
+  REPO_STATUS_LABELS,
+  RESULT_STATUS_LABELS,
+} from '@/channel/chat/result-card'
+export type { ParsedNaturalResultReply } from '@/channel/chat/result-card'
 export {
   BoundedFifoSet,
   normalizeIsoTimestamp,
@@ -247,6 +292,9 @@ export type {
   ChatReactionFacet,
   ChatReadMode,
   ChatReadOptions,
+  ChatRepoAddPrompt,
+  ChatResultCardData,
+  ChatResultCardRepo,
   ChatStreamingFacet,
   ChatThreadingFacet,
 } from '@/channel/chat/types'

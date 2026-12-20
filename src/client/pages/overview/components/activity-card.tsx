@@ -28,7 +28,7 @@ export function ActivityCard({ onMore }: { onMore: () => void }): ReactNode {
           : (
               <>
                 <p aria-label={`${t('overviewReceived')} ${metrics.rate}${t('overviewPerHour')}`} className="flex items-baseline gap-1.5 tabular-nums">
-                  <span className="text-[32px] leading-10 font-semibold tracking-tight">{metrics.rate}</span>
+                  <span className="text-[34px] leading-10 font-semibold tracking-tight">{metrics.rate}</span>
                   <span className="text-sm text-(--dsw-alias-label-secondary)">{t('overviewPerHour')}</span>
                 </p>
                 <dl className="mt-auto flex flex-col gap-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">

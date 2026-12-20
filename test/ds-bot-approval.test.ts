@@ -24,7 +24,8 @@ beforeAll(async () => {
 beforeEach(async () => {
   bot = randomUUID()
   projectId = `p-${bot}`
-  await db.project.create({ id: projectId, name: projectId, workspaceId: bot, directory: `/repo/${bot}`, createdAt: at, updatedAt: at })
+  await db.project.create({ id: projectId, name: projectId, createdAt: at, updatedAt: at })
+  await db.repository.createRepository({ id: `repo-${bot}`, projectId, name: projectId, slug: bot, workspaceId: bot, directory: `/repo/${bot}`, remoteUrl: null, defaultBranch: null, sourceKind: 'local', enabled: 1, createdAt: at, updatedAt: at })
 })
 
 afterEach(async () => {

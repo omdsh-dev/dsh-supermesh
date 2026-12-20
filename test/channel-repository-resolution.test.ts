@@ -14,14 +14,25 @@ async function addProject(input: { id: string, name: string, remoteUrl: string, 
   await db.insertInto('project').values({
     id: input.id,
     name: input.name,
-    workspaceId: `ws-${input.id}`,
-    directory: `/isolated/${input.id}`,
-    remoteUrl: input.remoteUrl,
     enabled: input.enabled,
     orchestratorSessionId: null,
     createdAt: at,
     updatedAt: at,
   }).execute()
+  await db.repository.createRepository({
+    id: `repo-${input.id}`,
+    projectId: input.id,
+    name: input.name,
+    slug: input.id,
+    workspaceId: `ws-${input.id}`,
+    directory: `/isolated/${input.id}`,
+    remoteUrl: input.remoteUrl,
+    defaultBranch: null,
+    sourceKind: 'clone',
+    enabled: input.enabled,
+    createdAt: at,
+    updatedAt: at,
+  })
 }
 
 const silentGhRunner: GitRunner = {

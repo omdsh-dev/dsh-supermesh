@@ -8,12 +8,11 @@ function pluginNames(id: string): string[] {
 }
 
 describe('编排预设定时任务工具', () => {
-  it('主编排与项目编排挂载官方定时任务工具', () => {
-    for (const id of ['orchestrator', 'manager'])
+  it('主编排、项目编排与前台接待挂载官方定时任务工具', () => {
+    for (const id of ['orchestrator', 'manager', 'reception'])
       expect(pluginNames(id)).toContain(SCHEDULE_TOOL)
   })
-  it('其他角色不暴露调度工具', () => {
-    for (const id of ['supervisor', 'worker'])
-      expect(pluginNames(id)).not.toContain(SCHEDULE_TOOL)
+  it('worker 不暴露调度工具', () => {
+    expect(pluginNames('worker')).not.toContain(SCHEDULE_TOOL)
   })
 })

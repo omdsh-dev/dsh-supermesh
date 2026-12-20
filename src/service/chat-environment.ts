@@ -103,7 +103,7 @@ function makeTarget(channelId: MessagingChannelId, type: 'bot' | 'group', id: st
 }
 
 function identityKey(identity: ChatEnvironmentIdentity): string {
-  return [identity.role, identity.mainAgentId ?? '', identity.projectId ?? '', identity.ticketId ?? '', identity.supervisorId ?? ''].join(':')
+  return [identity.role, identity.mainAgentId ?? '', identity.projectId ?? '', identity.ticketId ?? ''].join(':')
 }
 
 async function readChatConfig(id: MessagingChannelId) {
@@ -144,7 +144,7 @@ function describeBot(bot: ChatEnvironmentBot): string {
 }
 
 async function buildFullEnvironment(): Promise<FullEnvironment> {
-  const [rows, projects, mesh] = await Promise.all([db.channel.listAll(), db.project.listAll(), bot.meshBot()])
+  const [rows, repositories, mesh] = await Promise.all([db.channel.listAll(), db.repository.listEnabled(), bot.meshBot()])
   const channelIds = [...new Set<MessagingChannelId>([...CHAT_ORDER, ...listBotChannelIds(), ...listChatChannelIds()])]
   const channels: FullChannel[] = []
   const threadsByChannel = new Map<MessagingChannelId, Awaited<ReturnType<typeof db.thread.listByChannel>>>()
@@ -308,9 +308,9 @@ async function buildFullEnvironment(): Promise<FullEnvironment> {
       if (group.defaultProjectId)
         group.projectIds.add(group.defaultProjectId)
       if (isBotChannelId(channel.id) && group.directories.length) {
-        for (const project of projects) {
-          if (project.enabled && isAbsolute(project.directory) && group.directories.some(dir => isAbsolute(dir) && relative(dir, project.directory) === ''))
-            group.projectIds.add(project.id)
+        for (const repo of repositories) {
+          if (repo.enabled && isAbsolute(repo.directory) && group.directories.some(dir => isAbsolute(dir) && relative(dir, repo.directory) === ''))
+            group.projectIds.add(repo.projectId)
         }
       }
       for (const thread of allChatThreads) {
@@ -411,13 +411,8 @@ async function visibilityScope(identity: ChatEnvironmentIdentity): Promise<{ pro
     return identity.projectId ? { projects: new Set([identity.projectId]) } : { projects: new Set() }
   if (identity.role === 'worker') {
     return identity.ticketId
-      ? { threads: new Set((await db.ticketThread.listByTicket(identity.ticketId)).map(link => link.threadId)) }
+      ? { threads: new Set((await db.ticketThread.listSubscriptionsByTicket(identity.ticketId)).map(link => link.threadId)) }
       : { threads: new Set() }
-  }
-  if (identity.role === 'supervisor' && identity.supervisorId) {
-    const links = await db.supervisorTicket.listBySupervisor(identity.supervisorId)
-    const tickets = await Promise.all(links.map(link => db.ticket.findById(link.ticketId)))
-    return { projects: new Set(tickets.flatMap(ticket => ticket ? [ticket.projectId] : [])) }
   }
   return { projects: new Set(), threads: new Set() }
 }

@@ -11,6 +11,7 @@ import type {
   ChatOutboundRequest,
   ChatOutboundResult,
 } from '@/channel/chat/types'
+import type { DeliveryPackage } from '@/service/deliverable.types'
 import process from 'node:process'
 import {
   ApiError,
@@ -23,11 +24,20 @@ import {
   quoteRef,
 } from '@tencent-connect/qqbot-nodejs'
 import { ChannelError, sanitizePlatformText } from '@/channel/_shared/error'
+import { collectNonCardDeliverableImageFiles, readDeliverableAsset } from '@/channel/chat/deliverable-media'
 import { resolveQqGroupNameCached } from './groups'
 import {
   buildQqApprovalKeyboard,
+  buildQqRepoAddKeyboard,
+  buildQqResultKeyboard,
   formatQqApprovalFallbackText,
   formatQqApprovalMarkdown,
+  formatQqRepoAddFallbackText,
+  formatQqRepoAddMarkdown,
+  formatQqResultFallbackText,
+  formatQqResultMarkdown,
+  formatQqVisualFallbackText,
+  formatQqVisualMarkdown,
   parseQqInteractionAction,
 } from './keyboard'
 import { normalizeQqMessage, normalizeQqOutboundResult, sanitizeQqPlainText } from './normalize'
@@ -217,15 +227,17 @@ async function sendWithBotInner(
   })
   const { target, extra } = toSdkReplyTarget(resolved)
 
-  if (request.kind === 'approval' && request.approval) {
-    const markdownContent = formatQqApprovalMarkdown(request.approval, request.rawMessage || request.text)
-    const keyboard = buildQqApprovalKeyboard(request.approval)
+  async function sendMarkdownWithFallback(
+    markdownContent: string,
+    keyboard: ReturnType<typeof buildQqApprovalKeyboard>,
+    fallbackText: string,
+  ): Promise<ChatOutboundResult> {
     try {
       const response = await bot.send({
         target,
         msgType: MsgType.MARKDOWN,
         markdown: { content: markdownContent },
-        keyboard,
+        ...(keyboard.content.rows.length > 0 ? { keyboard } : {}),
         ...(extra ? { extra } : {}),
       })
       return recordOutboundMessage(response, appId, markdownContent)
@@ -235,7 +247,6 @@ async function sendWithBotInner(
       if (!shouldFallbackApprovalToText(error))
         throw error
 
-      const fallbackText = formatQqApprovalFallbackText(request.approval, request.rawMessage || request.text)
       const retryResolved = resolveReplyTarget({
         scope: qqScope,
         targetId: request.chatId,
@@ -247,7 +258,7 @@ async function sendWithBotInner(
       const fallbackResponse = await bot.send({
         target: retry.target,
         msgType: MsgType.TEXT,
-        content: fallbackText,
+        content: sanitizeQqPlainText(fallbackText),
         ...(retry.extra ? { extra: retry.extra } : {}),
       })
       return {
@@ -255,6 +266,74 @@ async function sendWithBotInner(
         usedFallback: true,
       }
     }
+  }
+
+  async function sendVisualImages(pkg: DeliveryPackage | null | undefined): Promise<void> {
+    if (!pkg)
+      return
+    const imageFiles = collectNonCardDeliverableImageFiles(pkg, 2)
+    for (const fileName of imageFiles) {
+      if (signal?.aborted)
+        break
+      const imgResolved = resolveReplyTarget({
+        scope: qqScope,
+        targetId: request.chatId,
+        explicitMsgId: request.replyToMessageId,
+        cache: msgIdCache,
+        limiter: replyLimiter,
+      })
+      if (imgResolved.mode !== 'passive')
+        break
+      const file = await readDeliverableAsset(pkg.ticketId, fileName)
+      if (!file || file.bytes.byteLength === 0)
+        continue
+      try {
+        const sentImg = await bot.sendImage(toSdkReplyTarget(imgResolved).target, { buffer: file.bytes })
+        if (sentImg.message)
+          recordOutboundMessage(sentImg.message, appId, fileName)
+      }
+      catch {}
+    }
+  }
+
+  if (request.kind === 'result' && request.resultCard) {
+    const primary = await sendMarkdownWithFallback(
+      formatQqResultMarkdown(request.resultCard),
+      buildQqResultKeyboard(request.resultCard),
+      formatQqResultFallbackText(request.resultCard),
+    )
+    if (request.resultCard.deliverables)
+      await sendVisualImages(request.resultCard.deliverables)
+    return primary
+  }
+
+  if (request.kind === 'repo_add' && request.repoAction) {
+    return sendMarkdownWithFallback(
+      formatQqRepoAddMarkdown(request.repoAction),
+      buildQqRepoAddKeyboard(request.repoAction),
+      formatQqRepoAddFallbackText(request.repoAction),
+    )
+  }
+
+  if (request.kind === 'approval' && request.approval) {
+    const primary = await sendMarkdownWithFallback(
+      formatQqApprovalMarkdown(request.approval, request.rawMessage || request.text, request.visualPackage),
+      buildQqApprovalKeyboard(request.approval),
+      formatQqApprovalFallbackText(request.approval, request.rawMessage || request.text, request.visualPackage),
+    )
+    if (request.visualPackage)
+      await sendVisualImages(request.visualPackage)
+    return primary
+  }
+
+  if (request.visualPackage) {
+    const primary = await sendMarkdownWithFallback(
+      formatQqVisualMarkdown(request.text, request.visualPackage),
+      { content: { rows: [] } },
+      formatQqVisualFallbackText(request.text, request.visualPackage),
+    )
+    await sendVisualImages(request.visualPackage)
+    return primary
   }
 
   const content = sanitizeQqPlainText(request.text)

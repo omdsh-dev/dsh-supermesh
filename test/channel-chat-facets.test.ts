@@ -109,6 +109,7 @@ describe('chat 12-facet capability derivation', () => {
       'reaction',
       'image_attachment',
       'file_attachment',
+      'streaming',
       'proactive',
     ])
     expect(deriveDriverAuthMethods(feishuDriver)).toEqual(['app_secret'])
@@ -117,7 +118,7 @@ describe('chat 12-facet capability derivation', () => {
     expect(supportsMultiInstance(feishuDriver)).toBe(true)
     expect(hasFacet(feishuDriver, 'reaction')).toBe(true)
     expect(hasFacet(feishuDriver, 'history')).toBe(true)
-    expect(hasFacet(feishuDriver, 'streaming')).toBe(false)
+    expect(hasFacet(feishuDriver, 'streaming')).toBe(true)
   })
 
   it('derives capabilities, auth methods, and proactive note for QQ driver', () => {

@@ -22,9 +22,11 @@ model Ticket {
   title       String
   /// 需求正文
   description String?
-  status      TicketStatus
-  createdAt   String
-  updatedAt   String
+  status        TicketStatus
+  resultSummary String?
+  workspaceDir  String?
+  createdAt     String
+  updatedAt     String
   /// 第一次真正开跑的时间；为空表示还没跑过
   startedAt   String?
   /// 结束（完成 / 取消）的时间；为空表示还没结束
@@ -44,19 +46,18 @@ model Ticket {
   /// 建 worktree 失败的原因。非空表示准备阶段挂了，`retry` 或人发消息可以再来一次
   prepareError String?
 
-  project     Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  channel     Channel            @relation(fields: [channelId], references: [id])
-  mainAgent   MainAgent?         @relation(fields: [mainAgentId], references: [id], onDelete: SetNull)
-  threads     TicketThread[]
-  contexts    TicketContextThread[]
-  links       TicketLink[]       @relation("LinkOwner")
-  linkedBy    TicketLink[]       @relation("LinkTarget")
-  workers     Worker[]
-  inbox       Inbox[]
-  supervisors SupervisorTicket[]
-  authorizations TicketAuthorization[]
-  triggerFanouts TriggerFanout[]
-  triggerHandbacks TriggerHandback[]
+  project             Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  channel             Channel               @relation(fields: [channelId], references: [id])
+  mainAgent           MainAgent?            @relation(fields: [mainAgentId], references: [id], onDelete: SetNull)
+  repositories        TicketRepository[]
+  threads             TicketThread[]
+  links               TicketLink[]          @relation("LinkOwner")
+  linkedBy            TicketLink[]          @relation("LinkTarget")
+  workers             Worker[]
+  inbox               Inbox[]
+  authorizations      TicketAuthorization[]
+  triggerFanouts      TriggerFanout[]
+  triggerHandbacks    TriggerHandback[]
   triggerDispositions TriggerDisposition[]
 
   @@index([projectId, status])
@@ -92,29 +93,47 @@ model TicketThread {
   @@map("ticket_thread")
 }
 
-/// 任务附带的仅上下文话题；不属于订阅或票间依赖。
-model TicketContextThread {
-  ticketId  String
-  threadId  String
-  createdAt String
+enum TicketRepositoryStatus {
+  pending
+  ready
+  merged
+  closed
+  rejected
+}
 
-  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
-  thread Thread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+model TicketRepository {
+  ticketId     String
+  repositoryId String
+  worktreePath String?
+  branch       String?
+  baseBranch   String?
+  status       TicketRepositoryStatus @default(pending)
+  prUrl        String?
+  prState      PullRequestState?
+  ciState      CiState?
+  mergeMethod  String?
+  mergedAt     String?
+  mergeError   String?
+  createdAt    String
+  updatedAt    String
 
-  @@id([ticketId, threadId])
-  @@index([threadId])
-  @@map("ticket_context_thread")
+  ticket     Ticket     @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  repository Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+
+  @@id([ticketId, repositoryId])
+  @@index([repositoryId])
+  @@index([status])
+  @@index([prUrl])
+  @@map("ticket_repository")
 }
 
 /// 任务 ↔ 任务。一个表两种用法，靠 kind 区分，省掉两张几乎一样的表。
 /// 方向永远是 `ticketId` 指向 `relatedId`。
 ///
-/// **`depends` 会触发一条自动通知**：当 `relatedId` 走到终态（done / cancelled）时，
-/// 插件自动给「拥有 `ticketId` 的那个 Supervisor」投一条 notice。
-/// 这是保险手段 —— 项目编排本来就该上报，但漏报会让整条跨项目链路停摆，
-/// 而依赖关系已经在这个表里了，没理由不顺手兜一下。
-///
-/// 没有 Supervisor 时静默：同项目内的依赖由项目编排自己看 `list_ticket`。
+/// **`depends` 用于跨工单前置依赖控制**：当 `relatedId` 尚未进入终态
+/// （`done` / `cancelled`）时，`ticketId` 保持排队并阻止 Worker 启动；
+/// 同项目内的多仓库协作通过 `TicketRepository` 绑定到同一张工单，无需拆单。
+/// `relates` 仅作平行关联记录，互不阻塞。
 model TicketLink {
   ticketId  String
   relatedId String
@@ -138,19 +157,10 @@ model TicketLink {
 /// 它本来跑到哪一步。所以「需介入」是派生出来的 —— 存在指向它的 pending ask 即是。
 /// 派工失败同理，记在 prepareError 上，不占状态位。
 enum TicketStatus {
-  /// 排队中：还没派工，或有一个待启动的 Worker
   queued
-  /// 运行中：Worker 在跑
   running
-  /// 等待触发：跑过一轮、Worker 已结束，等新事实
-  idle
-  /// 待审核：报 ready 且票归属某个变更请求，等人审
-  review
-  /// 已完成：变更请求合并 / 关闭收尾
+  ready
   done
-  /// 已完成：报 ready 正常完成，没有变更请求可审
-  completed
-  /// 已取消：人类放弃
   cancelled
 }
 

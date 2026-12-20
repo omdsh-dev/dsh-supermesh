@@ -6,3 +6,56 @@
 body:has([data-slot='conversation.hero.agentPreset'] [aria-haspopup='menu'][aria-expanded='true']) > [role='menu'] {
   max-height: 330px;
 }
+
+@keyframes supermesh-view-enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes supermesh-fullscreen-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes supermesh-collapse-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.supermesh-view-enter {
+  animation: supermesh-view-enter 200ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.supermesh-fullscreen-enter {
+  animation: supermesh-fullscreen-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.supermesh-collapse-enter {
+  animation: supermesh-collapse-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .supermesh-view-enter,
+  .supermesh-fullscreen-enter,
+  .supermesh-collapse-enter {
+    animation: none;
+  }
+}

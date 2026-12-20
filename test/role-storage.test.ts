@@ -19,7 +19,7 @@ beforeEach(async () => {
     database.exec(sql)
   database.exec('PRAGMA foreign_keys = ON')
   inbox = new Inbox(db)
-  await new Project(db).upsertWorkspace({ id: 'project', workspaceId: 'workspace', name: 'project', directory: '/project', remoteUrl: null }, now)
+  await new Project(db).createProject({ id: 'project', name: 'project', createdAt: now, updatedAt: now })
 })
 
 afterEach(async () => {

@@ -1,4 +1,4 @@
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool } from '@/ai/_shared/tools/define'
 import { shortJson } from '@/ai/_shared/tools/rows'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
@@ -6,7 +6,7 @@ import { threadContext } from '@/service/thread-context'
 
 export const link_context_thread = defineTool({
   name: 'link_context_thread',
-  description: '给触发或工单附加已存在的其他话题作为仅上下文参考；不替代来源订阅或票间关联。',
+  description: '给触发或工单附加已存在的其他话题作为仅上下文参考（统一写入 TicketThread relation=context 或 TriggerThread）；不替代来源订阅或票间关联。',
   parameters: {
     triggerId: {
       type: 'string',

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 
-const kinds = ['th', 'tr', 'r', 'm', 'p', 's', 'sv', 'i'] as const
+const kinds = ['th', 'tr', 'r', 'm', 'p', 's', 'i'] as const
 type Kind = typeof kinds[number]
 const minLength = 8
 

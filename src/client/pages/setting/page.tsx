@@ -4,7 +4,6 @@ import type { RuntimeSettings } from '@/client/store/setting'
 import type { InferredMode } from '@/types/admission'
 import {
   IconAgentPresetOutlineRegular,
-  IconBranchOutlineRegular,
   IconNewChatOutlineRegular,
   IconSettingsOutlineRegular,
   IconSlidersTwoOutlineRegular,
@@ -19,11 +18,10 @@ import { useTranslation } from '@/client/hooks/use-translation'
 import { Agents } from '@/client/pages/setting/components/agents'
 import { General } from '@/client/pages/setting/components/general'
 import { MainAgents } from '@/client/pages/setting/components/main-agents'
-import { Projects } from '@/client/pages/setting/components/projects'
 import { Runtime } from '@/client/pages/setting/components/runtime'
 import { administratorSignature, GROUPS, LIMITS } from '@/client/store/setting'
 
-export type SettingNotice = 'saved' | 'refreshed' | 'project'
+export type SettingNotice = 'saved' | 'refreshed'
 type Failed = 'general' | 'runtime'
 
 const NUMERIC = ['maxWorkers', 'humanReservedSlots', 'backgroundLimitMinutes', 'autoMerge', 'autoMergeMaxLines', 'autoArchiveWorkers', 'deliveryMaxAttempts', 'deliveryRetryCeilingSeconds', 'memoryMaxTotalChars', 'memoryMaxEntries', 'memoryMaxEntryChars'] as const
@@ -31,6 +29,7 @@ const NUMERIC = ['maxWorkers', 'humanReservedSlots', 'backgroundLimitMinutes', '
 function toRuntime(value: {
   administrators: string[]
   inferred: InferredMode
+  publicBaseUrl?: string | null
   maxWorkers: number
   humanReservedSlots: number
   backgroundLimitMinutes: number
@@ -41,10 +40,11 @@ function toRuntime(value: {
   deliveryRetryCeilingSeconds: number
   memoryLimits?: { maxTotalChars: number, maxEntries: number, maxEntryChars: number }
 }): RuntimeSettings {
-  const { administrators, inferred, maxWorkers, humanReservedSlots, backgroundLimitMinutes, autoMerge, autoMergeMaxLines, autoArchiveWorkers, deliveryMaxAttempts, deliveryRetryCeilingSeconds, memoryLimits } = value
+  const { administrators, inferred, publicBaseUrl, maxWorkers, humanReservedSlots, backgroundLimitMinutes, autoMerge, autoMergeMaxLines, autoArchiveWorkers, deliveryMaxAttempts, deliveryRetryCeilingSeconds, memoryLimits } = value
   return {
     administrators,
     inferred,
+    publicBaseUrl: publicBaseUrl ?? '',
     maxWorkers,
     humanReservedSlots,
     backgroundLimitMinutes,
@@ -62,6 +62,7 @@ function toRuntime(value: {
 function sameSettings(left: RuntimeSettings, right: RuntimeSettings): boolean {
   return administratorSignature(left.administrators) === administratorSignature(right.administrators)
     && left.inferred === right.inferred
+    && left.publicBaseUrl.trim() === right.publicBaseUrl.trim()
     && NUMERIC.every(key => left[key] === right[key])
 }
 
@@ -109,7 +110,7 @@ export function Setting(): ReactNode {
     if (!baseline)
       return
     setDraft(current => current && (section === 'general'
-      ? { ...current, administrators: [...baseline.administrators], inferred: baseline.inferred, autoArchiveWorkers: baseline.autoArchiveWorkers }
+      ? { ...current, administrators: [...baseline.administrators], inferred: baseline.inferred, publicBaseUrl: baseline.publicBaseUrl, autoArchiveWorkers: baseline.autoArchiveWorkers }
       : { ...current, ...Object.fromEntries(GROUPS.runtime.map(key => [key, baseline[key]])) }))
     setNotice(null)
     setFailed(null)
@@ -125,34 +126,35 @@ export function Setting(): ReactNode {
       setFailed(section)
     }
   }
-  const generalDirty = draft !== null && baseline !== null && (administratorSignature(draft.administrators) !== administratorSignature(baseline.administrators) || draft.inferred !== baseline.inferred || draft.autoArchiveWorkers !== baseline.autoArchiveWorkers)
+  const generalDirty = draft !== null && baseline !== null && (
+    administratorSignature(draft.administrators) !== administratorSignature(baseline.administrators)
+    || draft.inferred !== baseline.inferred
+    || draft.publicBaseUrl.trim() !== baseline.publicBaseUrl.trim()
+    || draft.autoArchiveWorkers !== baseline.autoArchiveWorkers
+  )
   const runtimeDirty = draft !== null && baseline !== null && GROUPS.runtime.some(key => draft[key] !== baseline[key])
   const id = useId()
-  const notices = { saved: 'settingSaved', refreshed: 'settingRefreshed', project: 'settingProjectSaved' } as const
+  const notices = { saved: 'settingSaved', refreshed: 'settingRefreshed' } as const
   const sections = [
     { value: 'general', label: 'settingGeneral', icon: IconSettingsOutlineRegular },
     { value: 'mainAgents', label: 'settingMainAgents', icon: IconNewChatOutlineRegular },
-    { value: 'projects', label: 'settingProjects', icon: IconBranchOutlineRegular },
     { value: 'agents', label: 'settingAgents', icon: IconAgentPresetOutlineRegular },
     { value: 'runtime', label: 'settingRuntime', icon: IconSlidersTwoOutlineRegular },
   ] as const
-  const dirty = { general: generalDirty, mainAgents: false, projects: false, agents: false, runtime: runtimeDirty }
+  const dirty = { general: generalDirty, mainAgents: false, agents: false, runtime: runtimeDirty }
 
   let content: ReactNode
-  if (activeSection === 'projects') {
-    content = <Projects onNotice={setNotice} />
-  }
-  else if (activeSection === 'agents') {
+  if (activeSection === 'agents') {
     content = <Agents onNotice={() => setNotice('saved')} />
   }
   else if (activeSection === 'mainAgents') {
     content = <MainAgents onNotice={() => setNotice('saved')} />
   }
   else if (setting.error) {
-    content = <p role="alert" className="m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)">{setting.error.message || '设置加载失败'}</p>
+    content = <p role="alert" className="m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)">{setting.error.message || t('settingSaveFailed')}</p>
   }
   else if (!draft || !baseline) {
-    content = <p role="status" className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">正在载入设置…</p>
+    content = <p role="status" className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('commonLoading')}</p>
   }
   else {
     content = (

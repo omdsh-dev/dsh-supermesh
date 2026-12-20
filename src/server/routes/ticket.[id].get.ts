@@ -1,6 +1,8 @@
 import { defineHandler, getRouterParam, HTTPError } from 'h3'
 import { db } from '@/database'
+import { result } from '@/service/result'
 import { setting } from '@/service/setting'
+import { timeline } from '@/service/timeline'
 import { triggerRouting } from '@/service/trigger-routing'
 import { deriveTicketState, latestWorker } from '@/utils/ticket-state'
 import { workerQueueStatus } from '@/utils/worker-slots'
@@ -12,31 +14,35 @@ export default defineHandler(async (event) => {
   const ticket = await db.ticket.findById(id)
   if (!ticket)
     throw new HTTPError({ status: 404, message: 'not_found' })
-  const [project, executions, outgoing, incoming, subscriptions, contextLinks, inbox, authorizations, followups, settings, runningWorkers, queuedWorkers] = await Promise.all([
+  const [project, repositories, executions, outgoing, incoming, subscriptions, contextLinks, inbox, authorizations, followups, settings, runningWorkers, queuedWorkers, timelineSnapshot] = await Promise.all([
     db.project.findById(ticket.projectId),
+    db.ticketRepository.listWithRepositoryByTicket(id),
     db.worker.listByTicket(id),
     db.ticketLink.listByTicket(id),
     db.ticketLink.listByRelated(id),
-    db.ticketThread.listByTicket(id),
-    db.ticketContextThread.listEntries(id),
+    db.ticketThread.listSubscriptionsByTicket(id),
+    db.ticketThread.listContextByTicket(id),
     db.inbox.listByTicket(id),
     db.ticketAuthorization.listByTicket(id),
     triggerRouting.ticketFollowups(id),
     setting.load(),
     db.worker.listRunning(),
     db.worker.listQueued(),
+    timeline.readForTicket(id).catch(() => null),
   ])
   const threads = (await Promise.all(subscriptions.map(link => db.thread.findById(link.threadId)))).filter(topic => topic !== undefined)
   const topics = await Promise.all(threads.map(async thread => ({ ...thread, issueState: await db.ticketThread.issueState(thread) })))
   const triggers = (await Promise.all(topics.map(topic => db.trigger.listByThread(topic.id)))).flat()
-  const contexts = await Promise.all(contextLinks.map(async (context) => {
-    const topic = (await db.thread.findById(context.threadId)) ?? context.thread
+  const contexts = (await Promise.all(contextLinks.map(async (link) => {
+    const topic = await db.thread.findById(link.threadId)
+    if (!topic)
+      return null
     return {
-      ...context,
+      ...link,
       thread: { ...topic, issueState: await db.ticketThread.issueState(topic) },
-      triggers: await db.trigger.listByThread(context.threadId, 20),
+      triggers: await db.trigger.listByThread(link.threadId, 20),
     }
-  }))
+  }))).filter(item => item !== null)
   const dependencies = [...outgoing, ...incoming.filter(link => !outgoing.some(other => other.ticketId === link.ticketId && other.relatedId === link.relatedId && other.kind === link.kind))]
   const state = deriveTicketState({
     ticket,
@@ -45,10 +51,14 @@ export default defineHandler(async (event) => {
   })
   const queue = workerQueueStatus(settings, runningWorkers, queuedWorkers, id)
   const waitingForSlot = ticket.status === 'queued' && queue.position !== null && !ticket.paused && !state.prepareError
+  const origin = event.url.origin && event.url.origin !== 'null' ? event.url.origin : undefined
   return {
     ticket: { ...ticket, prepareError: state.prepareError },
     stage: state.stage,
     project: project ?? null,
+    repositories,
+    timeline: timelineSnapshot,
+    resultUrl: result.buildResultUrl(id, origin),
     executions,
     dependencies,
     subscriptions,

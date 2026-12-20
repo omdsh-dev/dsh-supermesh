@@ -10,7 +10,7 @@ function thread(projectId: string | null, triage: 'pending' | 'claimed' | 'ignor
 }
 
 function ticket(id: string, projectId: string, status: TicketRow['status']): TicketRow {
-  return { id, projectId, channelId: 'github', mainAgentId: null, title: id, description: null, status, createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null }
+  return { id, projectId, channelId: 'github', mainAgentId: null, title: id, description: null, status, resultSummary: null, workspaceDir: null, createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null }
 }
 
 describe('渠道分页切片', () => {
@@ -49,7 +49,7 @@ describe('订阅里谁收到触发', () => {
     expect(plan.fallback).toBeNull()
   })
   it('同一话题的多张活票都收到触发，同项目也各自独立收件', () => {
-    const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets: [ticket('T-1', 'p1', 'queued'), ticket('T-2', 'p1', 'review')], human: true, mentioned: false, fresh: true })
+    const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets: [ticket('T-1', 'p1', 'queued'), ticket('T-2', 'p1', 'ready')], human: true, mentioned: false, fresh: true })
     expect(plan.follow.map(item => item.target)).toEqual([
       { key: 'p1:ticket:T-1', type: 'manager', projectId: 'p1', ticketId: 'T-1' },
       { key: 'p1:ticket:T-2', type: 'manager', projectId: 'p1', ticketId: 'T-2' },
@@ -97,13 +97,13 @@ describe('订阅里谁收到触发', () => {
     expect(plan.fallback).toBeNull()
   })
   it('同一话题先后跟过多张票时，人新的 @ 只归当前那张', () => {
-    const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets: [ticket('T-1', 'p1', 'completed'), ticket('T-2', 'p1', 'queued')], human: true, mentioned: true, fresh: true })
+    const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets: [ticket('T-1', 'p1', 'done'), ticket('T-2', 'p1', 'queued')], human: true, mentioned: true, fresh: true })
     expect(plan.follow.map(item => item.ticket.id)).toEqual(['T-2'])
     expect(plan.revive).toEqual([])
     expect(plan.fallback).toBeNull()
   })
   it('没有活票跟着时，只唤醒当前那张做完的票', () => {
-    const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets: [ticket('T-1', 'p1', 'done'), ticket('T-2', 'p1', 'completed')], human: true, mentioned: true, fresh: true })
+    const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets: [ticket('T-1', 'p1', 'done'), ticket('T-2', 'p1', 'done')], human: true, mentioned: true, fresh: true })
     expect(plan.revive.map(item => item.ticket.id)).toEqual(['T-2'])
     expect(plan.follow).toEqual([])
     expect(plan.fallback).toBeNull()

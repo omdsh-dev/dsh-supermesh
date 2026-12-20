@@ -72,8 +72,8 @@ describe('多话题关联只作上下文', () => {
     threadIds.length = 0
     await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
     await db.insertInto('channel').values({ id: 'ds-bot', name: 'DS Bot', enabled: 1, host: null, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
-    await db.insertInto('project').values({ id: projectId, name: projectId, workspaceId: `ws-${suffix}`, directory: `/ctx/${suffix}`, remoteUrl: `https://github.com/org/${suffix}`, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
-    await db.insertInto('project').values({ id: otherProjectId, name: otherProjectId, workspaceId: `ws-other-${suffix}`, directory: `/ctx-other/${suffix}`, remoteUrl: `https://github.com/other/${suffix}`, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+    await db.insertInto('project').values({ id: projectId, name: projectId, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+    await db.insertInto('project').values({ id: otherProjectId, name: otherProjectId, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
     const repo = `org/${suffix}`
     source = await seedThread(`github:${repo}:1`, 'github', 'issue', `${repo}:1`, `来源 Issue ${suffix}`, `https://github.com/${repo}/issues/1`)
     pr = await seedThread(`github:${repo}:2`, 'github', 'pull', `${repo}:2`, `关联 PR ${suffix}`, `https://github.com/${repo}/pull/2`)
@@ -111,9 +111,9 @@ describe('多话题关联只作上下文', () => {
     expect(duplicateTicketLink).toMatchObject({ linked: false, existing: true, relation: 'context' })
     const sourceAsContext = await threadContext.linkTicket({ role: 'orchestrator' }, ticketId, source.id)
     expect(sourceAsContext).toMatchObject({ linked: false, existing: true, relation: 'source' })
-    expect((await db.ticketContextThread.listByTicket(ticketId)).map(link => link.threadId)).toEqual([pr.id])
+    expect((await db.ticketThread.listContextByTicket(ticketId)).map(link => link.threadId)).toEqual([pr.id])
 
-    expect((await db.ticketThread.listByTicket(ticketId)).map(link => link.threadId)).toEqual([source.id])
+    expect((await db.ticketThread.listSubscriptionsByTicket(ticketId)).map(link => link.threadId)).toEqual([source.id])
     expect(await db.ticketThread.listFollowers(pr.id)).toEqual([])
     expect(await db.ticketThread.listTicketIds(pr.id)).toEqual([])
     expect(await isThreadSubscribedForTrigger(pr.id, new Date().toISOString())).toBe(false)
@@ -143,13 +143,13 @@ describe('多话题关联只作上下文', () => {
     expect(await threadContext.unlinkTicket({ role: 'orchestrator' }, ticketId, pr.id)).toMatchObject({ unlinked: false, existing: false })
     const sourceUnlink = await threadContext.unlinkTicket({ role: 'orchestrator' }, ticketId, source.id)
     expect(sourceUnlink).toMatchObject({ unlinked: false, existing: false })
-    expect((await db.ticketThread.listByTicket(ticketId)).map(link => link.threadId)).toEqual([source.id])
+    expect((await db.ticketThread.listSubscriptionsByTicket(ticketId)).map(link => link.threadId)).toEqual([source.id])
     expect(await db.ticket.findById(ticketId)).toMatchObject({ status: 'done', endedAt: later })
   })
 
   it('上下文关联合法性受角色与项目权限约束', async () => {
     await expect(threadContext.linkTicket({ role: 'worker' }, ticketId, pr.id)).rejects.toThrow('仅主编排或项目编排')
-    await expect(threadContext.linkTrigger({ role: 'supervisor' }, triggerId, pr.id)).rejects.toThrow('仅主编排或项目编排')
+    await expect(threadContext.linkTrigger({ role: 'reception' }, triggerId, pr.id)).rejects.toThrow('仅主编排或项目编排')
     await expect(threadContext.linkTicket({ role: 'manager', projectId: otherProjectId }, ticketId, pr.id)).rejects.toThrow('工单不属于当前项目')
     await expect(threadContext.linkTrigger({ role: 'manager', projectId: otherProjectId }, triggerId, pr.id)).rejects.toThrow('触发不属于当前项目')
     await expect(threadContext.unlinkTicket({ role: 'manager', projectId: otherProjectId }, ticketId, pr.id)).rejects.toThrow('工单不属于当前项目')
@@ -179,7 +179,8 @@ describe('多话题关联只作上下文', () => {
     const otherTicket = await db.ticket.createWithThreads(otherProjectId, `其他项目任务 ${suffix}`, [otherSource.id])
     await db.ticketThread.link(otherTicket.id, source.id, at, 'context')
     await expect(threadContext.linkTrigger({ role: 'manager', projectId: otherProjectId }, triggerId, pr.id)).rejects.toThrow('触发不属于当前项目')
-    expect(await db.ticketContextThread.listByTicket(otherTicket.id)).toEqual([])
+    expect((await db.ticketThread.listContextByTicket(otherTicket.id)).map(link => link.threadId)).toEqual([source.id])
+    expect((await db.ticketThread.listSubscriptionsByTicket(otherTicket.id)).map(link => link.threadId)).toEqual([otherSource.id])
   })
 
   it('pR 只是上下文时不认领归属、不订阅、不结单', async () => {
@@ -265,6 +266,6 @@ describe('多话题关联只作上下文', () => {
     await db.deleteFrom('trigger').where('id', '=', triggerId).execute()
     expect(await db.triggerThread.listByTrigger(triggerId)).toEqual([])
     await db.deleteFrom('ticket').where('id', '=', ticketId).execute()
-    expect(await db.ticketContextThread.listByTicket(ticketId)).toEqual([])
+    expect(await db.ticketThread.listContextByTicket(ticketId)).toEqual([])
   })
 })

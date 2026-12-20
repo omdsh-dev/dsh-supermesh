@@ -1,9 +1,9 @@
 import type { AgentPresetRow } from '@deepseek-ai/dsh-agent-preset-registry/types'
 import type { SessionRole } from '@/client/ui/session-role/role'
 
-export type InternalRolePreset = 'manager' | 'supervisor' | 'worker'
+export type InternalRolePreset = 'manager' | 'worker'
 
-const INTERNAL = new Set<string>(['manager', 'supervisor', 'worker'])
+const INTERNAL = new Set<string>(['manager', 'worker'])
 const CODING_TOOLS = new Set(['ptc', 'minimal'])
 
 export function isInternalPreset(id: string | undefined): id is InternalRolePreset {

@@ -5,22 +5,32 @@ import type { Selectable } from 'kysely'
 import type { InboxRow } from '@/database/inbox-roles'
 import type { DB, WorkerPriority } from '@/database/types'
 import { randomUUID } from 'node:crypto'
+import { resolve } from 'node:path'
+import process from 'node:process'
 import { joinAssistantStreamText } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { getServerContext } from 'dsh-h3/utils'
+import { isBotChannelId } from '@/channel/bot'
+import { finalizeFeishuProgressCard, startFeishuProgressCard } from '@/channel/chat/progress-card'
+import { isChatChannelId } from '@/channel/chat/registry'
+import { notifyTicketReady } from '@/channel/chat/result-card'
+import { ticketWorkspaceDir } from '@/config/paths'
 import { db } from '@/database'
 import { isOpenAsk } from '@/database/inbox-roles'
 import { singlet } from '@/runtime/singlet'
 import { server } from '@/server'
 import { archive } from '@/service/archive'
+import { askWait } from '@/service/ask-wait'
 import { authorization, authorizationDenialMessage } from '@/service/authorization'
+import { deliverable } from '@/service/deliverable'
 import { inbox } from '@/service/inbox'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
+import { timeline } from '@/service/timeline'
 import { formatWorkerDispatchPrompt } from '@/service/worker.prompt'
 import { worktree } from '@/service/worktree'
-import { PROJECT_CHECKOUT, worktreeBranch } from '@/utils/branch'
+import { PROJECT_CHECKOUT, ticketBranch } from '@/utils/branch'
 import { defineService } from '@/utils/service'
 import { canStartWorker, countWorkerSlots, normalizeWorkerPriority } from '@/utils/worker-slots'
 
@@ -31,14 +41,17 @@ let observing = false
 let slotTail: Promise<void> = Promise.resolve()
 let slotActive = 0
 
-/** 终态：不再派工、不再投递、授权已收回。 */
-const closed = (ticket: Selectable<DB['ticket']>): boolean => ticket.status === 'done' || ticket.status === 'completed' || ticket.status === 'cancelled'
+const closed = (ticket: Selectable<DB['ticket']>): boolean => ticket.status === 'done' || ticket.status === 'cancelled'
+
+function samePath(left: string, right: string): boolean {
+  return process.platform === 'win32' ? resolve(left).toLowerCase() === resolve(right).toLowerCase() : resolve(left) === resolve(right)
+}
 
 async function withSlotLock<T>(work: () => Promise<T>): Promise<T> {
   const previous = slotTail
   let release!: () => void
-  slotTail = new Promise<void>((resolve) => {
-    release = resolve
+  slotTail = new Promise<void>((resolveLock) => {
+    release = resolveLock
   })
   slotActive++
   await previous
@@ -118,15 +131,10 @@ async function resumeWithPriority(
   })
 }
 
-/** 重派复用同一个会话时只发这句：完整派工指令已经在会话里，不要再铺一遍。 */
 const RESUME_NOTE = '恢复继续：会话里已有完整派工指令，不要重做已经做过的步骤。先核对目录、git 历史与渠道的当前事实，再决定下一步；不要重复开 PR 或发布评论。'
 const DISPATCH_REMINDER_DELAY_MS = 60_000
 const dispatchNoticeId = (ticketId: string): string => `supermesh:dispatch:${ticketId}`
 
-/**
- * 票进终态后回收它名下所有已结束的 Worker：会话归档、.agents/worktrees 下的工作树删除，并留下审计日志。
- * 结单即视为任务完成，删除工作树不再以有没有未提交改动为前提；未结单的票只归档干净的专用会话。
- */
 const archiveEndedWorkers = singlet(
   (ticketId: string) => `worker:archive:${ticketId}`,
   async (ticketId: string): Promise<void> => {
@@ -134,7 +142,6 @@ const archiveEndedWorkers = singlet(
     if (!ticket)
       return
     const finished = closed(ticket)
-    const project = finished ? await db.project.findById(ticket.projectId) : undefined
     const ctx = getServerContext<Context>(server)
     for (const current of await db.worker.listByTicket(ticketId)) {
       if (current.status !== 'ended' || !current.startedAt)
@@ -147,17 +154,17 @@ const archiveEndedWorkers = singlet(
       })
       if (archived)
         ctx.logger.info('supermesh: reclaimed worker session ticket=%s session=%s at=%s', ticketId, current.id, new Date().toISOString())
-      if (!finished || !project || !current.worktree || current.branch === PROJECT_CHECKOUT)
-        continue
-      // 工作树可能被新一轮复用：还有没结束的记录指着它就不能删。
-      if (await db.worker.hasActiveWorktree(current.worktree, current.id))
-        continue
-      const reclaimed = await worktree.reclaim(project.directory, current.worktree).catch(() => null)
-      if (!reclaimed || (!reclaimed.path && !reclaimed.missing))
-        continue
-      await db.worker.update(current.id, { worktree: null })
-      if (reclaimed.path)
-        ctx.logger.info('supermesh: reclaimed worker worktree ticket=%s session=%s path=%s at=%s', ticketId, current.id, reclaimed.path, new Date().toISOString())
+      if (finished && current.worktree)
+        await db.worker.update(current.id, { worktree: null }).catch(() => undefined)
+    }
+    if (finished) {
+      const repos = await db.ticketRepository.listWithRepositoryByTicket(ticketId)
+      await worktree.cleanupTicketWorkspace(ticketId, repos).catch(() => undefined)
+      const now = new Date().toISOString()
+      for (const repo of repos) {
+        if (repo.worktreePath)
+          await db.ticketRepository.setWorktree(ticketId, repo.repositoryId, { worktreePath: null, branch: repo.branch, baseBranch: repo.baseBranch }, now).catch(() => undefined)
+      }
     }
   },
 )
@@ -165,52 +172,53 @@ const archiveEndedWorkers = singlet(
 const finish = singlet(
   (current: Selectable<DB['worker']>) => `worker:finish:${current.id}`,
   async (current: Selectable<DB['worker']>, reason?: 'failed' | 'stopped'): Promise<void> => {
-    // 观察事件与后台回收可能同时到达：已经结束的 Worker 不再重复结单、重复通知。
-    const worker = await db.worker.findById(current.id)
-    if (!worker || worker.status === 'ended')
+    const workerRow = await db.worker.findById(current.id)
+    if (!workerRow || workerRow.status === 'ended')
       return
-    const asks = (await db.inbox.listByTicket(worker.ticketId)).filter(message => message.kind === 'ask' && message.workerId === worker.id)
+    const asks = (await db.inbox.listByTicket(workerRow.ticketId)).filter(message => message.kind === 'ask' && message.workerId === workerRow.id)
     if (!reason) {
       if (asks.some(isOpenAsk)) {
-        await deferWhileWaiting(worker)
+        await deferWhileWaiting(workerRow)
         return
       }
       const answered = asks.filter(message => message.answer)
       if (answered.length) {
-        const receipts = await session.receipts(worker.id)
+        const receipts = await session.receipts(workerRow.id)
         if (answered.some(message => !receipts.some(receipt => receipt.requestId === `supermesh:answer:${message.id}`))) {
-          await deferWhileWaiting(worker)
+          await deferWhileWaiting(workerRow)
           return
         }
       }
     }
     if (stopped)
       return
-    // 投递侧可能在结算读取之后把这一轮重新续上（send 与回合结束并发）：
-    // 还有回合在跑或排队时不能结束记录，否则续发的消息没有收尾方，票会卡住。
-    const activity = await session.activity(worker.id).catch(() => null)
+    const activity = await session.activity(workerRow.id).catch(() => null)
     if (stopped || !activity || activity.running || activity.queued)
       return
     const now = new Date().toISOString()
-    await db.worker.setBackgroundUntil(worker.id, null)
-    await db.worker.end(worker.id, reason ?? (worker.reportState === 'failed' ? 'failed' : 'completed'), now)
-    const ticket = await db.ticket.findById(worker.ticketId)
+    await db.worker.setBackgroundUntil(workerRow.id, null)
+    await db.worker.end(workerRow.id, reason ?? (workerRow.reportState === 'failed' ? 'failed' : 'completed'), now)
+    const ticket = await db.ticket.findById(workerRow.ticketId)
     if (ticket && !closed(ticket)) {
-      if (ticket.prState === 'merged' || ticket.prState === 'closed')
+      if (ticket.prState === 'merged' || ticket.prState === 'closed') {
         await finishTicket(ticket.id, 'done', now, now)
-      else if (!reason && worker.reportState === 'dropped')
-        await finishTicket(ticket.id, 'completed', now, now)
-      else if (!reason && worker.reportState === 'ready')
-        await settleReady(ticket, now)
-      else
-        await db.ticket.setOpenStatus(ticket.id, 'idle', now)
+      }
+      else if (!reason && workerRow.reportState === 'dropped') {
+        await finishTicket(ticket.id, 'done', now, now)
+      }
+      else if (!reason && workerRow.reportState === 'ready') {
+        await settleReady(ticket, workerRow, now)
+      }
+      else {
+        await db.ticket.setOpenStatus(ticket.id, 'running', now)
+        if (reason === 'failed' || workerRow.reportState === 'failed')
+          void finalizeFeishuProgressCard(ticket.id, 'failed', workerRow.report ?? undefined).catch(() => undefined)
+      }
     }
-    const ended = await db.ticket.findById(worker.ticketId)
-    // 只有票真正终结才归档会话。票还在 review / idle 时，后续的 review 意见要复用这个 worker，
-    // 会话一旦归档，resolve 就返回 null，下一轮会直接以 unknown_session 失败。
+    const ended = await db.ticket.findById(workerRow.ticketId)
     if (ended && closed(ended))
       await archiveEndedWorkers(ended.id)
-    await notifyRouter(worker, reason)
+    await notifyRouter(workerRow, reason)
   },
 )
 
@@ -247,40 +255,40 @@ export const worker = defineService({
         : '请回到来源话题重新唤起工单，或让项目编排新建工单。'
       return { allowed: false, notice: owner ? `工单 ${ticket.id} ${status}（${ticket.status}），Worker 不能继续执行或修改外部状态。${next}` : undefined }
     }
-    const worker = await db.worker.findById(id)
-    if (!worker)
+    const workerRow = await db.worker.findById(id)
+    if (!workerRow)
       return { allowed: false, notice: owner ? `工单 ${ticket.id} 的 Worker 记录不存在；请让项目编排重新派工。` : undefined }
-    if (worker.status !== 'ended')
+    if (workerRow.status !== 'ended')
       return { allowed: true }
     if (!owner)
       return { allowed: false }
     const current = await db.worker.findDirectExecution(id)
     if (!current)
-      return { allowed: false, notice: await directInputNotice(ticket, worker, identity.projectId) }
+      return { allowed: false, notice: await directInputNotice(ticket, workerRow, identity.projectId) }
     const project = await db.project.findById(identity.projectId)
     if (!project?.enabled)
-      return { allowed: false, notice: await directInputNotice(ticket, worker, identity.projectId) }
-    try {
-      if (!(await session.workerWorkspace(project)).sessionIds.includes(id))
-        return { allowed: false, notice: await directInputNotice(ticket, worker, identity.projectId) }
-    }
-    catch {
-      return { allowed: false, notice: `工单 ${ticket.id} 的项目工作区不可用；请修复工作区后再试，或让项目编排重新派工。` }
-    }
+      return { allowed: false, notice: await directInputNotice(ticket, workerRow, identity.projectId) }
     const ctx = getServerContext<Context>(server)
-    if (current.worktree && current.branch) {
-      try {
-        await worktree.verify(project.directory, current.worktree, current.branch)
-      }
-      catch {
-        return { allowed: false, notice: `工单 ${ticket.id} 的工作树或分支已变化，不能继续执行；请让项目编排重新派工。` }
-      }
-    }
-    else if (current.branch !== PROJECT_CHECKOUT || current.worktree) {
-      return { allowed: false, notice: `工单 ${ticket.id} 的执行环境不完整，不能继续执行；请让项目编排重新派工。` }
-    }
-    if (stopped || signal.aborted || session.isArchived(id) || ctx.agents.get(id) !== agent || ctx.workingDirectory.get(agent.session) !== (current.worktree ?? project.directory))
+    const direct = current.branch === PROJECT_CHECKOUT
+    const attached = await db.ticketRepository.listWithRepositoryByTicket(ticket.id)
+    const expectedDir = direct
+      ? (current.workspaceDir || ticket.workspaceDir || attached[0]?.directory || ticketWorkspaceDir(ticket.id))
+      : (ticket.workspaceDir || current.workspaceDir || ticketWorkspaceDir(ticket.id))
+    const activeDir = ctx.workingDirectory.get(agent.session)
+    if (stopped || signal.aborted || session.isArchived(id) || ctx.agents.get(id) !== agent || !samePath(activeDir, expectedDir))
       return { allowed: false, notice: owner ? `工单 ${ticket.id} 的执行会话状态已变化，不能继续执行；请让项目编排重新派工后再试。` : undefined }
+    if (!direct) {
+      for (const repo of attached) {
+        if (repo.worktreePath && repo.branch) {
+          try {
+            await worktree.verify(repo.directory, repo.worktreePath, repo.branch)
+          }
+          catch {
+            return { allowed: false, notice: `工单 ${ticket.id} 的仓库 ${repo.repositorySlug} 工作树或分支已变化，不能继续执行；请让项目编排重新派工。` }
+          }
+        }
+      }
+    }
     const decision = await authorization.recheck(ticket.id, { dedupe: true })
     if (!decision.allowed) {
       await authorization.notifyDenied(ticket.id, decision)
@@ -291,13 +299,13 @@ export const worker = defineService({
       const latestTicket = await db.ticket.findById(ticket.id)
       if (latest?.status !== 'ended' && latestTicket && !closed(latestTicket))
         return { allowed: true }
-      return { allowed: false, notice: await directInputNotice(ticket, worker, identity.projectId) }
+      return { allowed: false, notice: await directInputNotice(ticket, workerRow, identity.projectId) }
     }
     return { allowed: true }
   },
-  async notifyDispatch(ticketId: string, input: { origin: 'orchestrator' | 'supervisor', supervisorId?: string | null, message?: string }): Promise<InboxRow> {
+  async notifyDispatch(ticketId: string, input: { origin?: 'orchestrator', message?: string } = {}): Promise<InboxRow> {
     const ticket = await db.ticket.requireOpen(ticketId)
-    return queueDispatchNotice(ticket, input)
+    return queueDispatchNotice(ticket, { origin: input.origin ?? 'orchestrator', message: input.message })
   },
   async queuePriority(ticketId: string): Promise<WorkerPriority> {
     if (await db.inbox.hasPendingHumanTrigger(ticketId))
@@ -318,78 +326,72 @@ export const worker = defineService({
   reconcile: singlet('worker:slots', async () => {
     return withSlotLock(async () => {
       const settings = await setting.load()
-      for (const worker of await db.worker.listRunning()) {
+      for (const workerRow of await db.worker.listRunning()) {
         if (stopped)
           break
-        const ticket = await db.ticket.findById(worker.ticketId)
+        const ticket = await db.ticket.findById(workerRow.ticketId)
         if (!ticket) {
-          await db.worker.end(worker.id, 'stopped', new Date().toISOString())
+          await db.worker.end(workerRow.id, 'stopped', new Date().toISOString())
           continue
         }
-        // 票进终态就是授权收回：必须结束它的 running Worker，否则它会一直占着槽位继续推代码。
         if (closed(ticket)) {
-        // 冷会话没有可打断的回合：为它 resume 一个 Agent 只会留下一条永远等不到下一步的 steer。
-          if (await session.lookup(worker.id))
-            await session.send(worker.id, `票 ${ticket.id} 已${ticket.status === 'cancelled' ? '取消' : '完成'}，本次授权已收回：立即停手，不要再提交、推送或开 PR。`, 'interrupt').catch(() => undefined)
-          await db.worker.end(worker.id, 'stopped', new Date().toISOString())
+          if (await session.lookup(workerRow.id))
+            await session.send(workerRow.id, `票 ${ticket.id} 已${ticket.status === 'cancelled' ? '取消' : '完成'}，本次授权已收回：立即停手，不要再提交、推送或开 PR。`, 'interrupt').catch(() => undefined)
+          await db.worker.end(workerRow.id, 'stopped', new Date().toISOString())
           await archiveEndedWorkers(ticket.id)
           continue
         }
         if (ticket.prState === 'merged' || ticket.prState === 'closed') {
           const now = new Date().toISOString()
-          await db.worker.end(worker.id, 'stopped', now)
+          await db.worker.end(workerRow.id, 'stopped', now)
           await finishTicket(ticket.id, 'done', now, now)
           continue
         }
         if (ticket.paused)
           continue
-        const activity = await session.activity(worker.id).catch(() => null)
+        if (askWait.isSessionWaiting(workerRow.id))
+          continue
+        const activity = await session.activity(workerRow.id).catch(() => null)
         if (!activity || activity.running || activity.background || activity.queued)
           continue
-        // 本轮刚启动时，会话里可能还只有上一轮的事件，最后活动时间远早于 startedAt。
-        // 只按会话历史判活会让新一轮在若干毫秒内被判死，所以 startedAt 也给一段宽限。
-        const started = worker.startedAt ? Date.parse(worker.startedAt) : Number.NaN
+        const started = workerRow.startedAt ? Date.parse(workerRow.startedAt) : Number.NaN
         if (Number.isFinite(started) && Date.now() - started < 120_000)
           continue
-        const last = await session.lastActivity(worker.id)
+        const last = await session.lastActivity(workerRow.id)
         if (last && Date.now() - last < 120_000)
           continue
         const now = new Date().toISOString()
-        await db.worker.end(worker.id, worker.reportState === 'ready' ? 'completed' : 'stopped', now)
-        if (worker.reportState === 'ready')
-          await settleReady(ticket, now)
+        await db.worker.end(workerRow.id, workerRow.reportState === 'ready' ? 'completed' : 'stopped', now)
+        if (workerRow.reportState === 'ready')
+          await settleReady(ticket, workerRow, now)
         else
-          await db.ticket.setOpenStatus(ticket.id, 'idle', now)
+          await db.ticket.setOpenStatus(ticket.id, 'running', now)
       }
-      // 新票的派工通知由编排 dispatch_manager 发出；超过等待窗口仍没有派工通知的才兜底提醒一次。
       for (const queued of await db.ticket.listFiltered({ status: 'queued' })) {
         if (stopped)
           break
         await remindMissedDispatch(queued)
       }
       let counts = countWorkerSlots(await db.worker.listRunning())
-      // 只有显式排队的 Worker 会被派工：dispatch_worker / retry_ticket / 渠道上的新事实。
-      // 按 id 去重，同一个 worker 派两次会重复投递 prompt。
       const queueable = new Map<string, Selectable<DB['worker']>>()
-      for (const worker of await db.worker.listQueued())
-        queueable.set(worker.id, worker)
+      for (const workerRow of await db.worker.listQueued())
+        queueable.set(workerRow.id, workerRow)
       const rotated = new Set<string>()
-      for (const worker of queueable.values()) {
+      for (const workerRow of queueable.values()) {
         if (stopped)
           break
-        // 同一 tick 里前面的分支可能已经把它派出去，只派仍然在排队的。
-        const current = await db.worker.findById(worker.id)
+        const current = await db.worker.findById(workerRow.id)
         if (!current || current.status !== 'queued')
           continue
         const priority = normalizeWorkerPriority(current.priority)
-        const ticket = await db.ticket.findById(worker.ticketId)
+        const ticket = await db.ticket.findById(workerRow.ticketId)
         if (!ticket || closed(ticket)) {
-          await db.worker.end(worker.id, 'stopped', new Date().toISOString())
+          await db.worker.end(workerRow.id, 'stopped', new Date().toISOString())
           continue
         }
         if (ticket.prState === 'merged' || ticket.prState === 'closed') {
           const now = new Date().toISOString()
-          await db.worker.end(worker.id, 'stopped', now)
+          await db.worker.end(workerRow.id, 'stopped', now)
           await finishTicket(ticket.id, 'done', now, now)
           continue
         }
@@ -397,7 +399,7 @@ export const worker = defineService({
           continue
         if (await blockedByDependency(ticket.id))
           continue
-        if ((await db.inbox.listByTicket(ticket.id)).some(message => isOpenAsk(message) && message.workerId === worker.id))
+        if ((await db.inbox.listByTicket(ticket.id)).some(message => isOpenAsk(message) && message.workerId === workerRow.id))
           continue
         if (!canStartWorker(priority, counts, settings) && !(priority === 'human' && counts.backgroundRunning > 0))
           continue
@@ -411,8 +413,7 @@ export const worker = defineService({
           await db.ticket.setPrepareError(ticket.id, 'project_not_found', new Date().toISOString())
           continue
         }
-        const direct = worker.branch === PROJECT_CHECKOUT
-        if (direct && await db.worker.projectCheckoutBusy(project.id, worker.id))
+        if (!project.enabled)
           continue
         if (!canStartWorker(priority, counts, settings)) {
           if (priority === 'human' && counts.backgroundRunning > 0 && await yieldBackgroundSlot())
@@ -420,40 +421,99 @@ export const worker = defineService({
           if (!canStartWorker(priority, counts, settings))
             continue
         }
+        const direct = workerRow.branch === PROJECT_CHECKOUT
+        if (direct && await db.worker.projectCheckoutBusy(project.id, workerRow.id))
+          continue
         let started = false
         let createdSession = false
         try {
-          const workspace = await session.workerWorkspace(project)
-          if (!project.enabled)
-            continue
-          const existing = await session.resolve(worker.id)
+          let attached = await db.ticketRepository.listWithRepositoryByTicket(ticket.id)
+          if (!attached.length) {
+            const projectRepos = await db.repository.listEnabledByProject(project.id)
+            if (projectRepos.length) {
+              await db.ticketRepository.attachMany(ticket.id, projectRepos.map(repo => repo.id))
+              attached = await db.ticketRepository.listWithRepositoryByTicket(ticket.id)
+            }
+          }
+          const prepAt = new Date().toISOString()
+          await db.ticket.start(ticket.id, prepAt, prepAt)
+          let targetDir: string
+          if (direct) {
+            targetDir = attached[0]?.directory ?? ticketWorkspaceDir(ticket.id)
+            await db.ticket.setWorkspaceDir(ticket.id, targetDir, prepAt)
+            await db.worker.update(workerRow.id, {
+              workspaceDir: targetDir,
+              branch: PROJECT_CHECKOUT,
+              worktree: null,
+            })
+          }
+          else {
+            const preferredBranch = workerRow.branch?.trim() || undefined
+            const prepared = await worktree.prepareTicketWorkspace(
+              ticket.id,
+              attached.map(repo => ({
+                repositoryId: repo.repositoryId,
+                directory: repo.directory,
+                slug: repo.repositorySlug,
+                defaultBranch: repo.defaultBranch,
+                branch: repo.branch,
+                baseBranch: repo.baseBranch,
+                worktreePath: repo.worktreePath,
+              })),
+              preferredBranch ? { branch: preferredBranch } : undefined,
+            )
+            targetDir = prepared.workspaceDir
+            await db.ticket.setWorkspaceDir(ticket.id, prepared.workspaceDir, prepAt)
+            await db.worker.setWorkspaceDir(workerRow.id, prepared.workspaceDir)
+            for (const entry of prepared.entries) {
+              await db.ticketRepository.setWorktree(ticket.id, entry.repositoryId, {
+                worktreePath: entry.worktreePath,
+                branch: entry.branch,
+                baseBranch: entry.baseBranch,
+              }, prepAt)
+            }
+            const firstEntry = prepared.entries[0]
+            await db.worker.update(workerRow.id, {
+              workspaceDir: prepared.workspaceDir,
+              branch: firstEntry?.branch ?? (preferredBranch || ticketBranch(ticket.id)),
+              worktree: firstEntry?.worktreePath ?? prepared.workspaceDir,
+            })
+          }
+          if (stopped)
+            throw new Error('worker_stopped')
+
+          const existing = await session.resolve(workerRow.id)
           if (!existing) {
-            if (session.isArchived(worker.id)) {
-              if (worker.worktree)
-                await worktree.waitForCleanup(SessionId(worker.id))
+            if (session.isArchived(workerRow.id)) {
+              if (workerRow.worktree)
+                await worktree.waitForCleanup(SessionId(workerRow.id))
               throw new Error('session_identity_conflict')
             }
-            await session.create('worker', { sessionId: worker.id, ticketId: ticket.id, projectId: project.id })
+            await session.create('worker', {
+              sessionId: workerRow.id,
+              ticketId: ticket.id,
+              projectId: project.id,
+              directory: targetDir,
+            })
             createdSession = true
             if (stopped)
               throw new Error('worker_stopped')
           }
-          // 复用同一 worker 时上一轮会话已 end-seed；prompt 的契约是「先显式恢复会话再投递」，
-          // 不在这里恢复，后面的 send 只会进空气，Worker 永远收不到这一轮的 prompt。
-          const agent = await session.activate(worker.id)
-          if (!workspace.sessionIds.includes(agent.session.id))
-            throw new Error('worker_workspace_conflict')
-          if (!direct && worker.worktree && worker.branch) {
-            await worktree.resume(agent, project.directory, worker.worktree, worker.branch, true)
-          }
-          else if (!direct) {
-          // 没有工作树就补建：绝不退回项目主 clone，一票一树的隔离不能靠降级实现。
-            const created = await worktree.create(agent, worker.branch ?? worktreeBranch(ticket.title, ticket.id))
-            await db.worker.update(worker.id, { branch: created.branch, worktree: created.worktree })
-          }
+          const agent = await session.activate(workerRow.id)
+          const wd = getServerContext<Context>(server).workingDirectory
+          if (wd && !samePath(wd.get(agent.session), targetDir))
+            await wd.set(agent, targetDir)
           if (stopped)
             throw new Error('worker_stopped')
-          const threads = await db.ticketThread.listByTicket(ticket.id)
+
+          const latestRepos = await db.ticketRepository.listWithRepositoryByTicket(ticket.id)
+          await timeline.importForTicket(
+            workerRow.id,
+            ticket,
+            latestRepos.map(repo => ({ id: repo.repositoryId, name: repo.repositoryName, slug: repo.repositorySlug })),
+          )
+
+          const threads = await db.ticketThread.listSubscriptionsByTicket(ticket.id)
           const sources = await Promise.all(threads.map(async (link) => {
             const [thread, latest] = await Promise.all([
               db.thread.findById(link.threadId),
@@ -461,44 +521,46 @@ export const worker = defineService({
             ])
             return { threadId: link.threadId, thread, latest }
           }))
-          // 完整派工指令只在会话里还没有派工记录时发一次。重派（dispatch_worker / retry_ticket /
-          // 渠道新事实 / 重启恢复）复用同一个会话，Worker 已经读过票号、标题、执行配置和来源，
-          // 再铺一遍只会让它重读范围，甚至把已经做过的外部动作再做一次。
-          const dispatched = Boolean(existing) && await session.dispatched(worker.id)
+          const dispatched = Boolean(existing) && await session.dispatched(workerRow.id)
           const prompt = formatWorkerDispatchPrompt({
-            ticket,
+            ticket: { ...ticket, workspaceDir: targetDir },
             worktree: !direct,
             settings,
             sources,
+            repositories: latestRepos.map(repo => ({
+              name: repo.repositoryName,
+              slug: repo.repositorySlug,
+              branch: repo.branch,
+              baseBranch: repo.baseBranch ?? repo.defaultBranch,
+              remoteUrl: repo.remoteUrl,
+              worktreePath: repo.worktreePath,
+            })),
             dispatched,
-            recoveryNote: worker.recoveryNote,
+            recoveryNote: workerRow.recoveryNote,
             resumeNote: RESUME_NOTE,
           }, await references.load())
           const now = new Date().toISOString()
-          if (!(await db.worker.start(worker.id, now)))
+          if (!(await db.worker.start(workerRow.id, now)))
             continue
           await db.ticket.start(ticket.id, now, now)
+          void startFeishuProgressCard(ticket.id, workerRow.id).catch(() => undefined)
           counts = priority === 'human'
             ? { ...counts, humanRunning: counts.humanRunning + 1 }
             : { ...counts, backgroundRunning: counts.backgroundRunning + 1 }
           started = true
-          // requestId 必须每次派工唯一：会话控制器按 rpcId 去重（hasPromptRequest），
-          // 固定 id 会让重派工被静默吞掉，worker 置 running 却收不到任何 prompt。
-          await session.send(worker.id, prompt, 'queue', `supermesh:worker:${worker.id}:${randomUUID()}`)
+          await session.send(workerRow.id, prompt, 'queue', `supermesh:worker:${workerRow.id}:${randomUUID()}`)
         }
         catch (error) {
           const reason = error instanceof Error ? error.message : String(error)
           const now = new Date().toISOString()
-          // 会话相关的失败（已归档 / id 被占）只有换新 worker 记录才能恢复：
-          // 老 id 的会话归档后既激活不了、也建不了同 id。
           if (reason === 'unknown_session' || reason === 'session_identity_conflict') {
             if (started) {
               counts = priority === 'human'
                 ? { ...counts, humanRunning: Math.max(0, counts.humanRunning - 1) }
                 : { ...counts, backgroundRunning: Math.max(0, counts.backgroundRunning - 1) }
             }
-            await db.worker.end(worker.id, 'stopped', now)
-            const replacement = await db.worker.queue(ticket.id, ticket.projectId, worker.branch ?? undefined, true, priority).catch(() => undefined)
+            await db.worker.end(workerRow.id, 'stopped', now)
+            const replacement = await db.worker.queue(ticket.id, ticket.projectId, workerRow.branch ?? undefined, true, priority).catch(() => undefined)
             if (replacement && !rotated.has(ticket.id)) {
               rotated.add(ticket.id)
               queueable.set(replacement.id, replacement)
@@ -508,19 +570,17 @@ export const worker = defineService({
             continue
           }
           if (started) {
-            await session.stop(worker.id).catch(() => undefined)
+            await session.stop(workerRow.id).catch(() => undefined)
             counts = priority === 'human'
               ? { ...counts, humanRunning: Math.max(0, counts.humanRunning - 1) }
               : { ...counts, backgroundRunning: Math.max(0, counts.backgroundRunning - 1) }
           }
           const neverDispatched = createdSession
-            ? !(await session.dispatched(worker.id).catch(() => true))
-            : !started && !(await session.dispatched(worker.id).catch(() => true))
+            ? !(await session.dispatched(workerRow.id).catch(() => true))
+            : !started && !(await session.dispatched(workerRow.id).catch(() => true))
           if (neverDispatched)
-            await archive.session(worker.id, { force: true }).catch(() => undefined)
-          // 派工没成：结束这条 worker 记录，票退回 queued 并留下原因。不自动重试 ——
-          // 每轮扫描重撞同一个失败只会刷屏，原因留在票面上，由编排 dispatch_worker 显式重派。
-          await db.worker.end(worker.id, 'failed', now)
+            await archive.session(workerRow.id, { force: true }).catch(() => undefined)
+          await db.worker.end(workerRow.id, 'failed', now)
           const latest = await db.ticket.findById(ticket.id)
           if (latest && latest.prState === 'merged' && !closed(latest))
             await finishTicket(latest.id, 'done', now, now)
@@ -536,21 +596,21 @@ export const worker = defineService({
 
   reconcileBackground: singlet('worker:background', async () => {
     const now = new Date().toISOString()
-    for (const worker of await db.worker.listRunning()) {
+    for (const workerRow of await db.worker.listRunning()) {
       if (stopped)
         break
-      if (!worker.backgroundUntil)
+      if (!workerRow.backgroundUntil)
         continue
-      const ticket = await db.ticket.findById(worker.ticketId)
-      if (!ticket || closed(ticket) || ticket.paused || session.isArchived(worker.id))
+      const ticket = await db.ticket.findById(workerRow.ticketId)
+      if (!ticket || closed(ticket) || ticket.paused || session.isArchived(workerRow.id))
         continue
-      const activity = await session.activity(worker.id)
-      const expired = worker.backgroundUntil <= now
+      const activity = await session.activity(workerRow.id)
+      const expired = workerRow.backgroundUntil <= now
       if (!expired && (activity.running || activity.background || activity.queued))
         continue
       if (expired)
-        await session.stop(worker.id)
-      await finish(worker, expired ? 'stopped' : undefined)
+        await session.stop(workerRow.id)
+      await finish(workerRow, expired ? 'stopped' : undefined)
     }
   }),
   archiveSessions: archiveEndedWorkers,
@@ -566,12 +626,14 @@ export const worker = defineService({
       }
     },
   ),
-  /** 事实结单的兜底：改动请求已经合并 / 关闭的票不再需要 Worker，直接收掉。 */
   rescue: singlet('worker:rescue', async () => {
     for (const ticket of await db.ticket.listOpen()) {
       if (stopped)
         break
-      if (ticket.status !== 'idle' || (ticket.prState !== 'merged' && ticket.prState !== 'closed'))
+      if (ticket.prState !== 'merged' && ticket.prState !== 'closed')
+        continue
+      const repos = await db.ticketRepository.listByTicket(ticket.id)
+      if (repos.length > 1 && !(await db.ticketRepository.areAllSettled(ticket.id)))
         continue
       const now = new Date().toISOString()
       await finishTicket(ticket.id, 'done', now, now)
@@ -588,16 +650,16 @@ export const worker = defineService({
         getServerContext<Context>(server).logger.warn('supermesh: cannot verify interrupted worker %s: %s', previous.id, error instanceof Error ? error.message : String(error))
       }
     }
-    for (const worker of await db.worker.listRunning()) {
+    for (const workerRow of await db.worker.listRunning()) {
       if (stopped)
         break
-      const ticket = await db.ticket.findById(worker.ticketId)
+      const ticket = await db.ticket.findById(workerRow.ticketId)
       if (!ticket)
         continue
       if (closed(ticket)) {
-        if (await session.lookup(worker.id))
-          await session.stop(worker.id)
-        await db.worker.end(worker.id, 'stopped', new Date().toISOString())
+        if (await session.lookup(workerRow.id))
+          await session.stop(workerRow.id)
+        await db.worker.end(workerRow.id, 'stopped', new Date().toISOString())
         await archiveEndedWorkers(ticket.id)
         continue
       }
@@ -606,68 +668,94 @@ export const worker = defineService({
       try {
         const project = await db.project.findById(ticket.projectId)
         if (ticket.prState === 'merged' || ticket.prState === 'closed') {
-          await db.worker.end(worker.id, 'stopped', new Date().toISOString())
+          await db.worker.end(workerRow.id, 'stopped', new Date().toISOString())
           await finishTicket(ticket.id, 'done', new Date().toISOString(), new Date().toISOString())
           continue
         }
-        if (session.isArchived(worker.id)) {
-          await db.worker.end(worker.id, 'stopped', new Date().toISOString())
+        if (session.isArchived(workerRow.id)) {
+          await db.worker.end(workerRow.id, 'stopped', new Date().toISOString())
           continue
         }
         if (!project)
           throw new Error('project_not_found')
-        const workspace = await session.workerWorkspace(project)
         if (!project.enabled)
           continue
-        if (!(await session.resolve(worker.id)))
+        if (!(await session.resolve(workerRow.id)))
           throw new Error('worker_session_unavailable')
         const decision = await authorization.recheck(ticket.id, { dedupe: true })
         if (!decision.allowed) {
           const endedAt = new Date().toISOString()
-          await db.worker.end(worker.id, 'stopped', endedAt)
-          await db.ticket.setOpenStatus(ticket.id, 'idle', endedAt)
+          await db.worker.end(workerRow.id, 'stopped', endedAt)
+          await db.ticket.setOpenStatus(ticket.id, 'running', endedAt)
           await authorization.notifyDenied(ticket.id, decision)
           continue
         }
-        // 会话里还没有派工记录：上次在投递前就中断了。退回 queued 让派工补发完整指令，
-        // 只发恢复提示会让它连票号都不知道。
-        if (!(await session.dispatched(worker.id))) {
-          await db.worker.requeue(worker.id)
+        if (!(await session.dispatched(workerRow.id))) {
+          await db.worker.requeue(workerRow.id)
           continue
         }
-        const last = (await session.history(worker.id)).events.findLast(event => event.type === 'turn/end' || event.type === 'turn/start')
+        const last = (await session.history(workerRow.id)).events.findLast(event => event.type === 'turn/end' || event.type === 'turn/start')
         if (last?.type === 'turn/end' && last.data.reason.kind === 'aborted' && last.data.reason.reason.kind !== 'disposed') {
-          await db.worker.end(worker.id, 'stopped', new Date().toISOString())
-          await db.ticket.setOpenStatus(ticket.id, 'idle', new Date().toISOString())
+          await db.worker.end(workerRow.id, 'stopped', new Date().toISOString())
+          await db.ticket.setOpenStatus(ticket.id, 'running', new Date().toISOString())
           continue
         }
         const asks = await db.inbox.listByTicket(ticket.id)
-        if (asks.some(message => isOpenAsk(message) && message.workerId === worker.id))
+        if (asks.some(message => isOpenAsk(message) && message.workerId === workerRow.id))
           continue
-        if (!workspace.sessionIds.includes(SessionId(worker.id)))
-          throw new Error('worker_workspace_conflict')
-        const agent = await session.activate(worker.id)
-        if (worker.worktree && worker.branch)
-          await worktree.resume(agent, project.directory, worker.worktree, worker.branch)
-        const activity = await session.activity(worker.id)
-        if (activity.background && !worker.backgroundUntil) {
+        const agent = await session.activate(workerRow.id)
+        const direct = workerRow.branch === PROJECT_CHECKOUT
+        const attached = await db.ticketRepository.listWithRepositoryByTicket(ticket.id)
+        let targetDir = ticket.workspaceDir || workerRow.workspaceDir || null
+        if (!direct && attached.length) {
+          const preferredBranch = workerRow.branch?.trim() || undefined
+          const prepared = await worktree.prepareTicketWorkspace(
+            ticket.id,
+            attached.map(repo => ({
+              repositoryId: repo.repositoryId,
+              directory: repo.directory,
+              slug: repo.repositorySlug,
+              defaultBranch: repo.defaultBranch,
+              branch: repo.branch,
+              baseBranch: repo.baseBranch,
+              worktreePath: repo.worktreePath,
+            })),
+            preferredBranch ? { branch: preferredBranch } : undefined,
+          )
+          targetDir = prepared.workspaceDir
+          for (const entry of prepared.entries) {
+            await db.ticketRepository.setWorktree(ticket.id, entry.repositoryId, {
+              worktreePath: entry.worktreePath,
+              branch: entry.branch,
+              baseBranch: entry.baseBranch,
+            })
+          }
+        }
+        else if (direct && attached[0]) {
+          targetDir = attached[0].directory
+        }
+        const wd = getServerContext<Context>(server).workingDirectory
+        if (wd && targetDir && !samePath(wd.get(agent.session), targetDir))
+          await wd.set(agent, targetDir)
+        const activity = await session.activity(workerRow.id)
+        if (activity.background && !workerRow.backgroundUntil) {
           const settings = await setting.load()
-          await db.worker.setBackgroundUntil(worker.id, new Date(Date.now() + Math.min(30, settings.backgroundLimitMinutes) * 60000).toISOString())
+          await db.worker.setBackgroundUntil(workerRow.id, new Date(Date.now() + Math.min(30, settings.backgroundLimitMinutes) * 60000).toISOString())
         }
         if (activity.background)
           continue
-        if (worker.backgroundUntil)
-          await db.worker.setBackgroundUntil(worker.id, null)
+        if (workerRow.backgroundUntil)
+          await db.worker.setBackgroundUntil(workerRow.id, null)
         if (activity.running || stopped)
           continue
         const latest = await db.ticket.findById(ticket.id)
-        if (!latest || latest.paused || closed(latest) || latest.prState === 'closed' || latest.prState === 'merged' || (await db.worker.findById(worker.id))?.status !== 'running' || session.isArchived(worker.id))
+        if (!latest || latest.paused || closed(latest) || latest.prState === 'closed' || latest.prState === 'merged' || (await db.worker.findById(workerRow.id))?.status !== 'running' || session.isArchived(workerRow.id))
           continue
         const note = '运行已恢复。先检查目录、git 历史与渠道的当前事实，再决定是否重做外部动作；不要重复开 PR 或发布评论。'
-        await session.send(worker.id, note, 'recover', `supermesh:recovery:${worker.id}:${recoveryId}`)
+        await session.send(workerRow.id, note, 'recover', `supermesh:recovery:${workerRow.id}:${recoveryId}`)
         if (latest.prepareError)
           await db.ticket.setPrepareError(ticket.id, null, new Date().toISOString())
-        await db.worker.setRecoveryNote(worker.id, note)
+        await db.worker.setRecoveryNote(workerRow.id, note)
       }
       catch (error) {
         if (stopped)
@@ -677,21 +765,27 @@ export const worker = defineService({
         if (latest && (closed(latest) || latest.prState === 'merged')) {
           if (latest.prState === 'merged' && !closed(latest))
             await finishTicket(latest.id, 'done', now, now)
-          await db.worker.end(worker.id, 'stopped', now)
+          await db.worker.end(workerRow.id, 'stopped', now)
           continue
         }
-        const current = await db.worker.findById(worker.id)
+        const current = await db.worker.findById(workerRow.id)
         if (!current || current.status !== 'running' || !latest || closed(latest))
           continue
-        await db.ticket.setPrepareError(ticket.id, error instanceof Error ? error.message : String(error), now, { workerId: worker.id })
+        await db.ticket.setPrepareError(ticket.id, error instanceof Error ? error.message : String(error), now, { workerId: workerRow.id })
       }
     }
-    // 历史结单票的遗留工作树：启动补一次回收，规则与结单一致（已合并、已结单、已取消）。
     const staleTickets = new Set<string>()
-    for (const worker of await db.worker.listEndedWorktrees()) {
+    for (const workerRow of await db.worker.listEndedWorktrees()) {
       if (stopped)
         break
-      const ticket = await db.ticket.findById(worker.ticketId)
+      const ticket = await db.ticket.findById(workerRow.ticketId)
+      if (ticket && closed(ticket))
+        staleTickets.add(ticket.id)
+    }
+    for (const repoRow of await db.ticketRepository.listActiveWorktrees()) {
+      if (stopped)
+        break
+      const ticket = await db.ticket.findById(repoRow.ticketId)
       if (ticket && closed(ticket))
         staleTickets.add(ticket.id)
     }
@@ -703,14 +797,12 @@ export const worker = defineService({
     async (source: Session, event: SessionEvent): Promise<void> => {
       if (!observing || stopped || event.type !== 'turn/end')
         return
-      // 宿主卸载和崩溃补写的回合边界不是工单的终态。
       if (event.data.reason.kind === 'interrupted' || (event.data.reason.kind === 'aborted' && event.data.reason.reason.kind === 'disposed'))
         return
       const previous = eventQueues.get(source.id) ?? Promise.resolve()
       const action = (): Promise<void> => stopped
         ? Promise.resolve()
         : (async () => {
-            // cancel 只停当前回合：回合作废，Worker 会话留着，后续 send 还能继续。
             if (event.data.reason.kind === 'aborted' && event.data.reason.reason.kind === 'hook' && event.data.reason.reason.reason === 'supermesh_cancel')
               return
             const identity = await session.resolve(source.id)
@@ -740,30 +832,27 @@ export const worker = defineService({
   ),
 })
 
-/**
- * 报 ready 的落点：票归属某个变更请求就等人审，没有就是正常完成。
- * 没有 PR 可审的票不该停在 review，也不该退回 idle 等一个永远不会来的触发。
- */
-async function settleReady(ticket: Selectable<DB['ticket']>, now: string): Promise<void> {
-  if (await db.ticket.hasPullRequest(ticket.id))
-    await db.ticket.setOpenStatus(ticket.id, 'review', now)
-  else
-    await finishTicket(ticket.id, 'completed', now, now)
+async function settleReady(ticket: Selectable<DB['ticket']>, workerRow: Selectable<DB['worker']>, now: string): Promise<void> {
+  const summary = ticket.resultSummary?.trim() || workerRow.report?.trim() || null
+  await db.ticketRepository.markAllReady(ticket.id, now)
+  await db.ticket.markReady(ticket.id, summary, now)
+  await deliverable.ensureForTicket(ticket.id).catch(() => undefined)
+  if (isChatChannelId(ticket.channelId) || isBotChannelId(ticket.channelId))
+    await notifyTicketReady(ticket.id).catch(() => undefined)
 }
 
 async function restoreInterruptedWorker(previous: Selectable<DB['worker']>): Promise<void> {
-  const { id, ticketId, branch, worktree: target, endedAt } = previous
-  if (!branch || !target || !endedAt || session.isArchived(id) || await blockedByDependency(ticketId))
+  const { id, ticketId, endedAt } = previous
+  if (!endedAt || session.isArchived(id) || await blockedByDependency(ticketId))
     return
   const identity = await session.resolve(id)
   if (identity?.role !== 'worker' || identity.workerId !== id || identity.ticketId !== ticketId || !identity.projectId)
     return
   const project = await db.project.findById(identity.projectId)
-  if (!project?.enabled || !(await session.workerWorkspace(project)).sessionIds.includes(SessionId(id)))
+  if (!project?.enabled)
     return
   if (!await session.dispatched(id))
     return
-  await worktree.verify(project.directory, target, branch)
   const { events } = await session.history(id)
   const last = events.findLast(event => event.type === 'turn/end' || event.type === 'turn/start')
   if (last?.type !== 'turn/end' || !(last.time <= Date.parse(endedAt)))
@@ -795,7 +884,7 @@ async function blockedByDependency(ticketId: string): Promise<boolean> {
   return false
 }
 
-async function directInputNotice(ticket: Selectable<DB['ticket']>, worker: Selectable<DB['worker']>, projectId: string): Promise<string> {
+async function directInputNotice(ticket: Selectable<DB['ticket']>, workerRow: Selectable<DB['worker']>, projectId: string): Promise<string> {
   const project = await db.project.findById(projectId)
   if (!project?.enabled)
     return `项目未启用，Worker 不能继续执行工单 ${ticket.id}；请先启用项目再重新发送消息。`
@@ -803,7 +892,7 @@ async function directInputNotice(ticket: Selectable<DB['ticket']>, worker: Selec
     return `工单 ${ticket.id} 已暂停，Worker 不能开始这一轮；请先在工单面板解除暂停，再重新发送消息。`
   if (ticket.prState === 'merged' || ticket.prState === 'closed')
     return `工单 ${ticket.id} 的变更请求已${ticket.prState === 'merged' ? '合并' : '关闭'}，Worker 不能继续执行；请等待工单结单，或让项目编排新建工单。`
-  if (ticket.status !== 'idle' && ticket.status !== 'review')
+  if (ticket.status !== 'running' && ticket.status !== 'ready')
     return `工单 ${ticket.id} 当前状态为 ${ticket.status}，不能直接续跑；请等待当前调度完成，或让项目编排重新派工。`
   if (ticket.prepareError)
     return `工单 ${ticket.id} 准备失败（${ticket.prepareError}），Worker 不能继续执行；请让项目编排重新派工。`
@@ -816,43 +905,18 @@ async function directInputNotice(ticket: Selectable<DB['ticket']>, worker: Selec
     const order = current.createdAt.localeCompare(row.createdAt)
     return order < 0 || (order === 0 && current.id.localeCompare(row.id) < 0) ? row : current
   }, undefined)
-  if (latest && latest.id !== worker.id)
+  if (latest && latest.id !== workerRow.id)
     return `这个执行会话已被新的 Worker（${latest.id}）取代，不能继续执行；请使用最新执行会话或让项目编排重新派工。`
-  if (workers.some(row => row.status !== 'ended' && row.id !== worker.id) || (worker.worktree && await db.worker.hasActiveWorktree(worker.worktree, worker.id)))
+  if (workers.some(row => row.status !== 'ended' && row.id !== workerRow.id))
     return `工单 ${ticket.id} 已有其他 Worker 在执行或排队，不能重复开始这一轮；请等待当前执行结束。`
   return `工单 ${ticket.id} 当前执行状态不允许直接续跑；请让项目编排重新派工，或稍后重试。`
 }
 
-/**
- * 票进终态时通知它所属的 supervisor。
- * 不要求两票之间有 depends —— 跨项目协调里 supervisor 往往靠「这张做完了」才能派下一张，
- * 漏掉这条通知，整条链路就停在原地，票却不报错。
- */
-/** 结单并通知相关方：所有终态路径都必须经过这里，否则 supervisor 收不到「这张做完了」。 */
-async function finishTicket(id: string, status: 'done' | 'completed' | 'cancelled', endedAt: string, updatedAt: string): Promise<void> {
+async function finishTicket(id: string, status: 'done' | 'cancelled', endedAt: string, updatedAt: string): Promise<void> {
   await db.ticket.finish(id, status, endedAt, updatedAt)
+  if (status === 'cancelled')
+    void finalizeFeishuProgressCard(id, 'cancelled').catch(() => undefined)
   await archiveEndedWorkers(id)
-  await notifySupervisor(id)
-}
-
-async function notifySupervisor(ticketId: string): Promise<void> {
-  const ticket = await db.ticket.findById(ticketId)
-  if (!ticket || !closed(ticket))
-    return
-  for (const link of await db.supervisorTicket.listByTicket(ticketId)) {
-    const supervisor = await db.supervisor.findById(link.supervisorId)
-    if (!supervisor || supervisor.status !== 'active')
-      continue
-    await db.inbox.enqueue({
-      id: `supervisor:${link.supervisorId}:ticket:${ticketId}:${ticket.status}`,
-      type: 'supervisor',
-      origin: 'system',
-      kind: 'notice',
-      supervisorId: link.supervisorId,
-      message: `${ticketId} ${ticket.status === 'cancelled' ? '已取消' : '已完成'}：${ticket.title}`,
-      title: ticket.title,
-    }).catch(() => undefined)
-  }
 }
 
 function isDispatchNotice(row: InboxRow): boolean {
@@ -861,7 +925,7 @@ function isDispatchNotice(row: InboxRow): boolean {
     && row.ticketId !== null
     && row.threadId === null
     && row.workerId === null
-    && (row.origin === 'orchestrator' || row.origin === 'supervisor' || row.origin === 'system')
+    && (row.origin === 'orchestrator' || row.origin === 'system')
 }
 
 async function findDispatchNotice(ticketId: string): Promise<InboxRow | undefined> {
@@ -869,11 +933,10 @@ async function findDispatchNotice(ticketId: string): Promise<InboxRow | undefine
   return rows.find(row => row.status !== 'done') ?? rows[0]
 }
 
-async function queueDispatchNotice(ticket: Selectable<DB['ticket']>, input: { origin: 'orchestrator' | 'supervisor', supervisorId?: string | null, message?: string }): Promise<InboxRow> {
+async function queueDispatchNotice(ticket: Selectable<DB['ticket']>, input: { origin: 'orchestrator', message?: string }): Promise<InboxRow> {
   const payload = {
     origin: input.origin,
     projectId: ticket.projectId,
-    supervisorId: input.supervisorId ?? null,
     ticketId: ticket.id,
     title: ticket.title,
     message: input.message ?? ticket.title,
@@ -917,7 +980,6 @@ async function remindMissedDispatch(ticket: Selectable<DB['ticket']>): Promise<v
   })
 }
 
-/** 派工失败必须让编排看见原因：票退回 queued 后不会自动重试，只能由它显式重派。 */
 async function notifyDispatchFailure(ticketId: string, reason: string, at: string): Promise<void> {
   const ticket = await db.ticket.findById(ticketId)
   if (!ticket || closed(ticket))
@@ -943,14 +1005,16 @@ async function deferWhileWaiting(current: Selectable<DB['worker']>): Promise<voi
   if (ticket.prState === 'merged')
     await finishTicket(ticket.id, 'done', now, now)
   else
-    await db.ticket.setOpenStatus(ticket.id, 'idle', now)
-  await notifyRouter(current)
+    await db.ticket.setOpenStatus(ticket.id, 'running', now)
+  await notifyRouter(current, 'waiting')
 }
 
-type SettlementStopReason = 'completed' | 'aborted' | 'error'
+type SettlementStopReason = 'completed' | 'aborted' | 'error' | 'waiting'
 
 function settlementSummary(name: string, stopReason: SettlementStopReason): string {
   const subject = `Worker ${name}`
+  if (stopReason === 'waiting')
+    return `${subject} paused waiting for an answer. It will automatically resume once answered.`
   if (stopReason === 'completed')
     return `${subject} finished. It cannot receive follow-up messages.`
   if (stopReason === 'aborted')
@@ -958,7 +1022,6 @@ function settlementSummary(name: string, stopReason: SettlementStopReason): stri
   return `${subject} failed before it finished.`
 }
 
-/** 官方结算只带子级最后一条非空 assistant 消息；没有正文时用流式拼接兜底。 */
 async function closingText(id: string): Promise<string[]> {
   const { events } = await session.history(id)
   let message: string[] = []
@@ -977,11 +1040,7 @@ async function closingText(id: string): Promise<string[]> {
   return message.length ? message : streamed ? [streamed] : []
 }
 
-/**
- * Worker 是独立根会话，不在官方 subagent 树里，拿不到官方的结算通知。
- * 结算落成项目编排的一条邮件：会话里只留紧凑通知，收尾文本由 inbox_read 取。
- */
-async function notifyRouter(current: Selectable<DB['worker']>, reason?: 'failed' | 'stopped'): Promise<void> {
+async function notifyRouter(current: Selectable<DB['worker']>, reason?: 'failed' | 'stopped' | 'waiting'): Promise<void> {
   try {
     const ticket = await db.ticket.findById(current.ticketId)
     if (!ticket)
@@ -989,10 +1048,9 @@ async function notifyRouter(current: Selectable<DB['worker']>, reason?: 'failed'
     const project = await db.project.findById(ticket.projectId)
     if (!project?.enabled)
       return
-    const stopReason: SettlementStopReason = reason === 'failed' ? 'error' : reason === 'stopped' ? 'aborted' : 'completed'
+    const stopReason: SettlementStopReason = reason === 'waiting' ? 'waiting' : reason === 'failed' ? 'error' : reason === 'stopped' ? 'aborted' : 'completed'
     const summary = settlementSummary(ticket.id, stopReason)
     const closing = await closingText(current.id)
-    // 同一个 worker 记录可以被重新排队再跑一轮：结算 id 带上这一次的结束时刻，两轮各留一条。
     const settledAt = (await db.worker.findById(current.id))?.endedAt ?? new Date().toISOString()
     await db.inbox.enqueue({
       id: `supermesh:settlement:${current.id}:${settledAt}`,
@@ -1003,7 +1061,7 @@ async function notifyRouter(current: Selectable<DB['worker']>, reason?: 'failed'
       ticketId: ticket.id,
       workerId: current.id,
       title: summary,
-      message: [summary, ...closing.length === 0 ? ['It left no closing message.'] : ['Its closing message:', ...closing]].join(String.fromCharCode(10)),
+      message: [summary, ...closing.length === 0 ? ['It left no closing message.'] : ['Its closing message:', ...closing]].join('\n'),
     })
     const existing = project.orchestratorSessionId
     const id = existing && await session.resolve(existing).then(Boolean, () => false)

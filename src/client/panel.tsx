@@ -5,34 +5,45 @@ import type { Page, TabKind } from '@/client/store'
 import { Button, IconChevronDownOutlineRegular, Menu, SegmentedTabs, Switch as SwitchControl } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useAsyncFn } from '@reause/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Case, Switch } from 'react-if-lite'
 import { getApiSupermeshMainAgent, getApiSupermeshProject, getApiSupermeshSetting, patchApiSupermeshSetting, putApiSupermeshProjectIdSession, putApiSupermeshSessionOrchestrator } from '@/client/apis'
 import { keys } from '@/client/config/query-keys'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
+import { Activity } from '@/client/pages/activity/page'
 import { ChannelDetail } from '@/client/pages/channel/detail/page'
 import { Channel } from '@/client/pages/channel/page'
-import { Chat } from '@/client/pages/chat/page'
 import { Overview } from '@/client/pages/overview/page'
+import { Project } from '@/client/pages/project/page'
+import { ResultPage } from '@/client/pages/result/page'
 import { Setting } from '@/client/pages/setting/page'
 import { TicketDetail } from '@/client/pages/ticket/detail/page'
 import { Ticket } from '@/client/pages/ticket/page'
 import { TriggerDetail } from '@/client/pages/trigger/detail/page'
-import { Trigger } from '@/client/pages/trigger/page'
 
 const TABS = [
   { kind: 'overview', label: 'tabOverview' },
   { kind: 'ticket', label: 'tabTickets' },
-  { kind: 'trigger', label: 'tabTriggers' },
-  { kind: 'chat', label: 'tabChats' },
+  { kind: 'activity', label: 'tabActivity' },
+  { kind: 'project', label: 'tabProjects' },
   { kind: 'channel', label: 'tabChannels' },
   { kind: 'setting', label: 'tabSettings' },
 ] as const
 
 function tabOf(page: Page): TabKind {
-  return page.split('/')[0] as TabKind
+  if (page === 'ticket' || page === 'ticket/detail' || page === 'result/detail')
+    return 'ticket'
+  if (page === 'activity' || page === 'chat' || page === 'trigger' || page === 'trigger/detail')
+    return 'activity'
+  if (page === 'project')
+    return 'project'
+  if (page === 'channel' || page === 'channel/detail')
+    return 'channel'
+  if (page === 'setting')
+    return 'setting'
+  return 'overview'
 }
 
 export function Panel(): ReactNode {
@@ -86,16 +97,32 @@ export function Panel(): ReactNode {
   })
   const selectedTicketId = useStore(state => state.navigation.ticketId)
   const page = useStore(state => state.navigation.page)
-  const overviewView = useStore(state => state.overview.view)
-  const graphFullscreen = useStore(state => state.graph.fullscreen) && page === 'overview' && overviewView === 'hierarchy'
-  const { go: navigate } = useActions()
+  const graphFullscreen = useStore(state => state.graph.fullscreen)
+  const ticketFullscreen = useStore(state => state.ticket.fullscreen)
+  const workspaceFullscreen = page === 'ticket' && (graphFullscreen || ticketFullscreen)
+  const { go: navigate, syncHash } = useActions()
+
+  // keep:effect Synchronize browser URL hash deep links (such as #/result/:id) into panel navigation state.
+  useEffect(() => {
+    if (typeof window === 'undefined')
+      return
+    const applyHash = (): void => {
+      if (window.location.hash)
+        syncHash(window.location.hash)
+    }
+    applyHash()
+    window.addEventListener('hashchange', applyHash)
+    return () => window.removeEventListener('hashchange', applyHash)
+  }, [syncHash])
+
   const tabsId = useId().replaceAll(':', '')
   const items = TABS.map(tab => ({ value: tab.kind, label: t(tab.label), id: `${tabsId}-${tab.kind}`, panelId: `${tabsId}-${tab.kind}-panel` })) as [SegmentedTab<TabKind>, ...SegmentedTab<TabKind>[]]
   const tab = tabOf(page)
+
   return (
     <div className="relative flex h-full min-h-0 w-full min-w-0 flex-col">
-      <section className={`box-border flex h-full min-h-0 w-full min-w-0 max-w-full flex-col items-center px-[clamp(20px,4vw,48px)] text-[13px] leading-5 text-(--dsw-alias-label-primary) [&_*]:box-border ${graphFullscreen ? 'overflow-hidden' : 'overflow-y-auto'}`} style={{ fontFamily: 'var(--dsw-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif)' }}>
-        <header className="flex w-full min-w-0 max-w-270 flex-none flex-col gap-5 pt-7">
+      <section className={`box-border flex h-full min-h-0 w-full min-w-0 max-w-full flex-col items-center px-[clamp(20px,4vw,48px)] text-[13px] leading-5 text-(--dsw-alias-label-primary) [scrollbar-gutter:stable] [&_*]:box-border ${workspaceFullscreen ? 'overflow-hidden' : 'overflow-y-auto'}`} style={{ fontFamily: 'var(--dsw-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif)' }}>
+        <header className="flex w-full min-w-0 max-w-300 flex-none flex-col gap-5 pt-7">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="min-w-0">
               <h1 className="text-xl leading-7 font-semibold">{t('title')}</h1>
@@ -170,22 +197,27 @@ export function Panel(): ReactNode {
           </div>
           <div className="w-full min-w-0 overflow-x-auto"><SegmentedTabs size="sm" items={items} value={tab} onChange={navigate} label={t('tabsLabel')} className="w-fit" /></div>
         </header>
-        <div id={`${tabsId}-${tab}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${tab}`} className="mt-6 flex w-full min-w-0 max-w-270 flex-none flex-col gap-6">
+        <div id={`${tabsId}-${tab}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${tab}`} className="mt-6 flex w-full min-w-0 max-w-300 flex-none flex-col gap-6">
           {opening.error && <p role="alert">{opening.error.message}</p>}
           {openingManager.error && <p role="alert">{openingManager.error.message}</p>}
           {settings.error && <p role="alert">{settings.error.message}</p>}
           {togglePush.error && <p role="alert">{t('inboxPushFailed')}</p>}
-          <Switch value={page}>
-            <Case cond="overview"><Overview /></Case>
-            <Case cond="ticket"><Ticket /></Case>
-            <Case cond="ticket/detail"><TicketDetail key={selectedTicketId ?? 'none'} /></Case>
-            <Case cond="trigger"><Trigger /></Case>
-            <Case cond="trigger/detail"><TriggerDetail /></Case>
-            <Case cond="chat"><Chat /></Case>
-            <Case cond="channel"><Channel /></Case>
-            <Case cond="channel/detail"><ChannelDetail /></Case>
-            <Case cond="setting"><Setting /></Case>
-          </Switch>
+          <div key={page} className={workspaceFullscreen ? 'min-w-0' : 'supermesh-view-enter min-w-0'}>
+            <Switch value={page}>
+              <Case cond="overview"><Overview /></Case>
+              <Case cond="ticket"><Ticket /></Case>
+              <Case cond="ticket/detail"><TicketDetail key={selectedTicketId ?? 'none'} /></Case>
+              <Case cond="result/detail"><ResultPage key={selectedTicketId ?? 'none'} /></Case>
+              <Case cond="activity"><Activity /></Case>
+              <Case cond="chat"><Activity /></Case>
+              <Case cond="trigger"><Activity /></Case>
+              <Case cond="trigger/detail"><TriggerDetail /></Case>
+              <Case cond="project"><Project /></Case>
+              <Case cond="channel"><Channel /></Case>
+              <Case cond="channel/detail"><ChannelDetail /></Case>
+              <Case cond="setting"><Setting /></Case>
+            </Switch>
+          </div>
         </div>
       </section>
     </div>

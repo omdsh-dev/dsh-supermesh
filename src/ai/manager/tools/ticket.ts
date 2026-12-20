@@ -1,4 +1,5 @@
 import type { ResponseFormat } from '@/ai/_shared/tools/output'
+import type { TicketStatus } from '@/database/types'
 import { defineTool } from '@/ai/_shared/tools/define'
 import { responseFormat, wantsDetailed } from '@/ai/_shared/tools/output'
 import { formatTicketList } from '@/ai/_shared/tools/receipts'
@@ -12,12 +13,12 @@ import { worker as workerService } from '@/service/worker'
 
 export const list_ticket = defineTool({
   name: 'list_ticket',
-  description: '列本项目的任务。判重时必看。',
+  description: '列本项目的任务（含参与仓库与交付摘要）。判重时必看。',
   parameters: {
     status: {
       type: 'string',
-      enum: ['queued', 'running', 'idle', 'review', 'done', 'completed', 'cancelled'],
-      description: '只看某个状态；省略表示不含已终态的票。',
+      enum: ['queued', 'running', 'ready', 'done', 'cancelled'],
+      description: '只看某个状态；省略表示不含已终态（done / cancelled）的票。',
     },
     attentionOnly: {
       type: 'boolean',
@@ -37,11 +38,24 @@ export const list_ticket = defineTool({
       throw new Error('仅项目编排可调用')
     const refs = await references.load(identity)
     const tickets = await db.ticket.listFiltered({
-      ...(args.status !== undefined ? { status: args.status } : {}),
+      ...(args.status !== undefined ? { status: args.status as TicketStatus } : {}),
       ...(args.attentionOnly !== undefined ? { attentionOnly: args.attentionOnly } : {}),
       projectId: identity.projectId,
     })
-    const rows = await Promise.all(tickets.map(async ticket => ({ ...ticket, followups: await triggerRouting.ticketFollowupsCompact(ticket.id) })))
+    const ticketRepos = await db.ticketRepository.listWithRepositoryByTickets(tickets.map(ticket => ticket.id))
+    const reposByTicket = new Map<string, typeof ticketRepos>()
+    for (const item of ticketRepos) {
+      const list = reposByTicket.get(item.ticketId)
+      if (list)
+        list.push(item)
+      else
+        reposByTicket.set(item.ticketId, [item])
+    }
+    const rows = await Promise.all(tickets.map(async ticket => ({
+      ...ticket,
+      repositories: reposByTicket.get(ticket.id) ?? [],
+      followups: await triggerRouting.ticketFollowupsCompact(ticket.id),
+    })))
     if (wantsDetailed(args.response_format as ResponseFormat | undefined))
       return shortJson(refs, rows)
     return formatTicketList(refs, rows)
@@ -50,7 +64,7 @@ export const list_ticket = defineTool({
 
 export const link_ticket = defineTool({
   name: 'link_ticket',
-  description: '建一张工单到另一张工单的关联。限本项目。',
+  description: '建一张本项目工单到另一张工单的关联（支持同项目或跨项目依赖/关联）。',
   parameters: {
     ticketId: {
       type: 'string',
@@ -60,7 +74,7 @@ export const link_ticket = defineTool({
     relatedId: {
       type: 'string',
       required: true,
-      description: '被指向的那张票。',
+      description: '被指向的那张票（可为同项目或跨项目工单）。',
     },
     kind: {
       type: 'string',
@@ -79,12 +93,12 @@ export const link_ticket = defineTool({
       throw new Error('仅项目编排可调用')
     const ticket = await db.ticket.requireOpen(args.ticketId, identity.projectId)
     const related = await db.ticket.findById(args.relatedId)
-    if (!related || related.projectId !== identity.projectId)
-      throw new Error('跨项目关联应由 Supervisor 处理')
+    if (!related)
+      throw new Error('关联目标工单不存在')
     if (ticket.id === related.id)
       throw new Error('工单不能关联自己')
     await db.ticketLink.link(ticket.id, related.id, args.kind, new Date().toISOString())
-    if (args.kind === 'depends' && !['done', 'completed', 'cancelled'].includes(related.status))
+    if (args.kind === 'depends' && !['done', 'cancelled'].includes(related.status))
       await db.ticket.setOpenStatus(ticket.id, 'queued', new Date().toISOString())
     return `linked ${ticket.id} -[${args.kind}]-> ${related.id}`
   },
@@ -124,20 +138,17 @@ export const stop_ticket = defineTool({
       throw new Error('停止工单必须绑定 human=true 的触发')
     if (!(await db.ticketThread.listByTicket(ticket.id)).some(row => row.threadId === trigger.threadId && row.relation !== 'context'))
       throw new Error('停止触发不属于当前工单来源')
-    // 先结单再收 Worker：反过来的话，收尾期间任何一次并发派工都能把还开着的票重新排队，
-    // 结单结果随后被覆盖，票就再也停不下来了。
+    // 先结单再收 Worker：避免收尾期间并发派工把未结单的票重新排队。
     const now = new Date().toISOString()
     await db.ticket.finish(ticket.id, 'cancelled', now, now, args.reason ?? '人类要求停止')
     for (const worker of await db.worker.listByTicket(ticket.id)) {
       if (worker.status === 'ended')
         continue
-      // 会话可能已经归档、resolve 不出来：收尾不能因此中断，worker 行照样结束。
       if (worker.status === 'running')
         await session.cancel(worker.id).catch(() => undefined)
       await db.worker.end(worker.id, 'stopped', new Date().toISOString())
     }
     await workerService.archiveSessions(ticket.id)
-    for (const link of await db.supervisorTicket.listByTicket(ticket.id)) await db.inbox.enqueue({ type: 'supervisor', supervisorId: link.supervisorId, projectId: ticket.projectId, origin: 'manager', kind: 'ticket', ticketId: ticket.id, title: 'dropped', message: args.reason ?? '人类要求停止' })
     return `cancelled ${ticket.id}`
   },
 })

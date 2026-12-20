@@ -12,7 +12,8 @@ beforeAll(async () => {
 })
 
 async function project(id: string, remoteUrl: string) {
-  await db.insertInto('project').values({ id, name: id, workspaceId: `workspace-${id}`, directory: `/isolated/${id}`, remoteUrl, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+  await db.insertInto('project').values({ id, name: id, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+  await db.repository.createRepository({ id: `repo-${id}`, projectId: id, name: id, slug: id, workspaceId: `workspace-${id}`, directory: `/isolated/${id}`, remoteUrl, defaultBranch: null, sourceKind: 'clone', enabled: 1, createdAt: at, updatedAt: at })
 }
 
 function issue(number: number, name = repository) {

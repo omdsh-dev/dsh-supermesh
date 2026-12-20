@@ -7,7 +7,8 @@ interface Project {
   id: string
   name: string
   enabled: number
-  directory: string
+  directory?: string | null
+  directories?: readonly string[]
 }
 
 export interface MeshProjectScope {
@@ -16,10 +17,46 @@ export interface MeshProjectScope {
   defaultProjectId?: string
 }
 
+function projectDirectories(project: Project): string[] {
+  const list = [
+    ...(project.directories ?? []),
+    ...(project.directory ? [project.directory] : []),
+  ]
+  return list.filter(dir => isAbsolute(dir))
+}
+
+function matchesDirectories(project: Project, directories: readonly string[]): boolean {
+  const dirs = projectDirectories(project)
+  return dirs.some(projectDir => directories.some(dir => isAbsolute(dir) && relative(dir, projectDir) === ''))
+}
+
+async function loadProjectsWithDirectories(): Promise<Project[]> {
+  const [projects, repos] = await Promise.all([
+    db.project.listAll(),
+    db.repository.listAll(),
+  ])
+  const dirsByProject = new Map<string, string[]>()
+  for (const repo of repos) {
+    if (!repo.enabled)
+      continue
+    const list = dirsByProject.get(repo.projectId)
+    if (list)
+      list.push(repo.directory)
+    else
+      dirsByProject.set(repo.projectId, [repo.directory])
+  }
+  return projects.map(project => ({
+    id: project.id,
+    name: project.name,
+    enabled: project.enabled,
+    directories: dirsByProject.get(project.id) ?? [],
+  }))
+}
+
 export function meshProjectScope(projects: readonly Project[], directories: readonly string[], override?: string): MeshProjectScope {
   const matches = projects.filter(project => project.enabled && (override
     ? project.id === override
-    : isAbsolute(project.directory) && directories.some(dir => isAbsolute(dir) && relative(dir, project.directory) === '')))
+    : matchesDirectories(project, directories)))
   return {
     projectSource: override ? 'override' : directories.length ? 'workspace' : 'none',
     projects: matches.map(({ id, name }) => ({ id, name })),
@@ -28,7 +65,7 @@ export function meshProjectScope(projects: readonly Project[], directories: read
 }
 
 export async function meshRoomContext(chatId: string, defaultProjectId?: string) {
-  const projects = await db.project.listAll()
+  const projects = await loadProjectsWithDirectories()
   const room = readMeshRoom(chatId)
   if (!room)
     return
@@ -43,8 +80,7 @@ export function meshProjectStatus(
 ): ChannelMeshProjectStatus {
   if (!directories.length)
     return 'none'
-  const matching = projects.filter(project => isAbsolute(project.directory)
-    && directories.some(dir => isAbsolute(dir) && relative(dir, project.directory) === ''))
+  const matching = projects.filter(project => matchesDirectories(project, directories))
   const enabled = matching.filter(project => project.enabled)
   if (enabled.length > 1)
     return 'ambiguous'
@@ -71,7 +107,7 @@ export async function meshRoomProject(
   const room = readMeshRoom(chatId)
   if (!room)
     return
-  const projects = await db.project.listAll()
+  const projects = await loadProjectsWithDirectories()
   const scope = meshProjectScope(projects, room.directories, defaultProjectId)
   return {
     chatId,

@@ -1,4 +1,4 @@
-import type { ChannelItem, ChannelRow, ProjectRow } from '@/channel/_shared/types'
+import type { ChannelItem, ChannelRow } from '@/channel/_shared/types'
 import type {
   GitBindingPorts,
   GitCapability,
@@ -133,11 +133,11 @@ export const githubProvider: GitProvider = {
   validateTopic: (row, target) => githubResource.validate(row, target),
   item: (row, kind) => githubResource.item(row, kind),
   fetchRepository: async (remote, site, repository, signal) => record(await remote.request(site, `repos/${repository}`, signal)),
-  async verifyRepository(_remote, _site, target, repoRow, project) {
+  async verifyRepository(_remote, _site, target, repoRow, repository) {
     const canonical = githubResource.renamed(target.repository, text(repoRow.full_name)) ?? target.repository
     if (canonical !== target.repository) {
       // Follow GitHub repo rename/transfer so probe and scope resolution stay aligned.
-      await db.project.setRemoteUrl(project.id, `${GITHUB_SITE}/${canonical}`, now())
+      await db.repository.setRemoteUrl(repository.id, `${GITHUB_SITE}/${canonical}`, now())
       await db.sourceState.renameScope('github', target.repository, canonical, now())
       await courier.record('github', canonical, 'repository_renamed', { from: target.repository, to: canonical })
     }
@@ -203,7 +203,7 @@ export const githubProvider: GitProvider = {
   createdAt: row => timestamp(row.created_at ?? row.submitted_at),
   mentioned: githubMentioned,
   async onSubscribedTicket(ticket) {
-    if (ticket.status !== 'review' || ticket.paused)
+    if (ticket.status !== 'ready' || ticket.paused)
       return
     const decision = await authorization.recheck(ticket.id)
     if (!decision.allowed) {
@@ -307,8 +307,8 @@ export const githubProvider: GitProvider = {
   async closeIssue(remote, target, signal) {
     await remote.request(target.site, `repos/${target.repository}/issues/${target.number}`, signal, 'PATCH', { state: 'closed' })
   },
-  async openChangeRequestsByHead(remote: GitRemotePort, project: ProjectRow, branch: string, signal?: AbortSignal, owner?: string): Promise<string[]> {
-    const repository = githubResource.of(project.remoteUrl)
+  async openChangeRequestsByHead(remote: GitRemotePort, remoteUrl: string | null, branch: string, signal?: AbortSignal, owner?: string): Promise<string[]> {
+    const repository = githubResource.of(remoteUrl)
     if (!repository)
       return []
     const query = owner ? `state=open&head=${encodeURIComponent(`${owner}:${branch}`)}` : 'state=open'

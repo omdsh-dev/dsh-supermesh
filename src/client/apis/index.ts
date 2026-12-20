@@ -16,13 +16,35 @@ export async function getApiSupermeshProject(config?: RequestInit) {
 }
 
 /** @method post */
-export async function postApiSupermeshProject(config?: RequestInit) {
+export async function postApiSupermeshProject(body: Types.PostApiSupermeshProjectBody, config?: RequestInit) {
   const response = await fetch("/api/supermesh/project", {
+    headers: { "Content-Type": "application/json" },
     method: "POST",
+    body: JSON.stringify(body),
     ...config,
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
   return response.json() as Promise<Types.PostApiSupermeshProjectResponse>;
+}
+
+/** @method post */
+export async function postApiSupermeshProjectSync(config?: RequestInit) {
+  const response = await fetch("/api/supermesh/project/sync", {
+    method: "POST",
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.PostApiSupermeshProjectSyncResponse>;
+}
+
+/** @method delete */
+export async function deleteApiSupermeshProjectId(paths: Types.DeleteApiSupermeshProjectidPath, config?: RequestInit) {
+  const response = await fetch(`/api/supermesh/project/${paths.id}`, {
+    method: "DELETE",
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.DeleteApiSupermeshProjectidResponse>;
 }
 
 /** @method patch */
@@ -57,6 +79,28 @@ export async function postApiSupermeshRepository(body: Types.PostApiSupermeshRep
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
   return response.json() as Promise<Types.PostApiSupermeshRepositoryResponse>;
+}
+
+/** @method delete */
+export async function deleteApiSupermeshRepositoryId(paths: Types.DeleteApiSupermeshRepositoryidPath, config?: RequestInit) {
+  const response = await fetch(`/api/supermesh/repository/${paths.id}`, {
+    method: "DELETE",
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.DeleteApiSupermeshRepositoryidResponse>;
+}
+
+/** @method patch */
+export async function patchApiSupermeshRepositoryId(paths: Types.PatchApiSupermeshRepositoryidPath, body: Types.PatchApiSupermeshRepositoryidBody, config?: RequestInit) {
+  const response = await fetch(`/api/supermesh/repository/${paths.id}`, {
+    headers: { "Content-Type": "application/json" },
+    method: "PATCH",
+    body: JSON.stringify(body),
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.PatchApiSupermeshRepositoryidResponse>;
 }
 
 /** @method get */
@@ -109,6 +153,71 @@ export async function patchApiSupermeshTicketId(paths: Types.PatchApiSupermeshTi
   return response.json() as Promise<Types.PatchApiSupermeshTicketidResponse>;
 }
 
+/** @method get */
+export async function getApiSupermeshTicketIdResult(paths: Types.GetApiSupermeshTicketidResultPath, config?: RequestInit) {
+  const response = await fetch(`/api/supermesh/ticket/${paths.id}/result`, {
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.GetApiSupermeshTicketidResultResponse>;
+}
+
+/** @method post */
+export async function postApiSupermeshTicketIdExport(paths: Types.PostApiSupermeshTicketidExportPath, config?: RequestInit) {
+  const response = await fetch(`/api/supermesh/ticket/${paths.id}/export`, {
+    method: "POST",
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.PostApiSupermeshTicketidExportResponse>;
+}
+
+/** @method post */
+export async function postApiSupermeshTicketIdMerge(paths: Types.PostApiSupermeshTicketidMergePath, body: Types.PostApiSupermeshTicketidMergeBody, config?: RequestInit) {
+  const response = await fetch(`/api/supermesh/ticket/${paths.id}/merge`, {
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+    body: JSON.stringify(body),
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.PostApiSupermeshTicketidMergeResponse>;
+}
+
+/** @method post */
+export async function postApiSupermeshTicketIdReject(paths: Types.PostApiSupermeshTicketidRejectPath, body: Types.PostApiSupermeshTicketidRejectBody, config?: RequestInit) {
+  const response = await fetch(`/api/supermesh/ticket/${paths.id}/reject`, {
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+    body: JSON.stringify(body),
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.PostApiSupermeshTicketidRejectResponse>;
+}
+
+/** @method post */
+export async function postApiSupermeshTicketIdAccept(paths: Types.PostApiSupermeshTicketidAcceptPath, config?: RequestInit) {
+  const response = await fetch(`/api/supermesh/ticket/${paths.id}/accept`, {
+    method: "POST",
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.PostApiSupermeshTicketidAcceptResponse>;
+}
+
+/** @method post */
+export async function postApiSupermeshTicketIdTimeline(paths: Types.PostApiSupermeshTicketidTimelinePath, body: Types.PostApiSupermeshTicketidTimelineBody, config?: RequestInit) {
+  const response = await fetch(`/api/supermesh/ticket/${paths.id}/timeline`, {
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+    body: JSON.stringify(body),
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.PostApiSupermeshTicketidTimelineResponse>;
+}
+
 /** @method post */
 export async function postApiSupermeshTicketIdAuthorization(paths: Types.PostApiSupermeshTicketidAuthorizationPath, body: Types.PostApiSupermeshTicketidAuthorizationBody, config?: RequestInit) {
   const response = await fetch(`/api/supermesh/ticket/${paths.id}/authorization`, {
@@ -149,15 +258,6 @@ export async function getApiSupermeshWorker(config?: RequestInit) {
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
   return response.json() as Promise<Types.GetApiSupermeshWorkerResponse>;
-}
-
-/** @method get */
-export async function getApiSupermeshSupervisor(config?: RequestInit) {
-  const response = await fetch("/api/supermesh/supervisor", {
-    ...config,
-  });
-  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
-  return response.json() as Promise<Types.GetApiSupermeshSupervisorResponse>;
 }
 
 /** @method get */

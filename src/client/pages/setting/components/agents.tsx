@@ -18,7 +18,7 @@ import {
   patchApiSupermeshAgentModel,
   patchApiSupermeshAgentPreset,
 } from '@/client/apis'
-import { AgentIcon, GitForkIcon, Layers2Icon, ReceptionIcon, UsersRoundIcon } from '@/client/components/icons'
+import { AgentIcon, GitForkIcon, Layers2Icon, ReceptionIcon } from '@/client/components/icons'
 import { StickySaveBar } from '@/client/components/sticky-save-bar'
 import { keys } from '@/client/config/query-keys'
 import { useTranslation } from '@/client/hooks/use-translation'
@@ -43,7 +43,6 @@ const ROLES: readonly {
   { role: 'reception', label: 'settingAgentsReception', description: 'settingAgentsReceptionDesc', icon: ReceptionIcon },
   { role: 'orchestrator', label: 'settingAgentsOrchestrator', description: 'settingAgentsOrchestratorDesc', icon: GitForkIcon },
   { role: 'manager', label: 'settingAgentsManager', description: 'settingAgentsManagerDesc', icon: Layers2Icon },
-  { role: 'supervisor', label: 'settingAgentsSupervisor', description: 'settingAgentsSupervisorDesc', icon: UsersRoundIcon },
   { role: 'worker', label: 'settingAgentsWorker', description: 'settingAgentsWorkerDesc', icon: AgentIcon },
   { role: 'observer', label: 'settingAgentsObserver', description: 'settingAgentsObserverDesc', icon: ObserverIcon },
 ]

@@ -33,7 +33,7 @@ Summarize what the user said during the session, so the reviewer can see the int
 ```markdown
 ## User prompts
 
-- Model: `claude-sonnet-5-5`, harness: `Claude Code`
+- Model: `<model-name>`, harness: `DSH`
 - Asked to retry uploads that fail with 413.
 - Said the retry must happen at most once.
 - Corrected: surface the error in the CLI instead of logging it.

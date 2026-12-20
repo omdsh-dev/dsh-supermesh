@@ -476,7 +476,9 @@ export function GitDetail({ channelId }: { channelId: string }): ReactNode {
                     ? (
                         <>
                           <p className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">
-                            {t('channelGitAuthorizeDescription', { name: displayName })}
+                            {kind === 'github'
+                              ? t('channelGithubAuthorizeDescription')
+                              : t('channelGitAuthorizeDescription', { name: displayName })}
                           </p>
                           <div className="flex flex-wrap items-center gap-2">
                             <Button size="sm" variant="primary" disabled={busy} onClick={() => void authorize()}>

@@ -1,26 +1,47 @@
 # Supermesh 代理
 
-主编排决定任务归属，项目编排组织执行，只有 Worker 在任务目录里改代码。
+Supermesh 由四个职责隔离的角色协作：前台接待处理聊天渠道低延迟沟通，主编排负责全局分诊与一步派单，项目编排管理单个项目及其多仓库交付，Worker 在共享工单工作区内编码验证。
 
 | 角色 | 职责 | 边界 |
 | --- | --- | --- |
-| [主编排 `orchestrator`](../src/ai/orchestrator/index.ts) | 全局分诊、核实授权、建票和派工 | 不直接指挥 Worker 或写代码 |
-| [项目编排 `manager`](../src/ai/manager/index.ts) | 管理单个项目的任务，调度 Worker、验收并反馈 | 不代替 Worker 改代码 |
-| [执行会话 `worker`](../src/ai/worker/index.ts) | 核对原始要求、实施、验证并汇报 | 只读任务相关来源，不对外发言 |
-| [协调者 `supervisor`](../src/ai/supervisor/index.ts) | 协调跨项目依赖，跟踪关联工单 | 不接管各项目的执行会话 |
+| [前台接待 `reception`](../src/ai/reception/index.ts) | 聊天渠道（飞书、QQ、微信、DS Bot）统一对外沟通、日常问答、直查工单摘要、按权限分流与中继转述 | 不接触代码、Git、PR 或工作树；写操作与排查委派给主编排 |
+| [主编排 `orchestrator`](../src/ai/orchestrator/index.ts) | 全局分诊、准入核实、项目管理与仓库接入、一步派单（`dispatch_ticket`）与向人提问（`ask_user`） | 不写代码、不建分支、不越级指挥 Worker；新增/克隆/初始化仓库前必须经 `ask_user` 人类确认 |
+| [项目编排 `manager`](../src/ai/manager/index.ts) | 管理单个项目及其绑定的 1..N 个 Git 仓库，为工单拉起单 Worker、借助 Timeline 追踪进度、验收并运维在途 PR/CI | 不代替 Worker 改代码，不自主合并 PR |
+| [执行会话 `worker`](../src/ai/worker/index.ts) | 在共享工单目录 `<ticketId>/<repoSlug>` 中执行单仓/多仓开发、验证、维护 Timeline 进度并回报结果 | 只读任务相关来源，不对外发言，不越级 |
 
-## 分诊与派工
+## 提示词分层隔离
 
-仓库级已有工作流、项目级请求或票上事实通知用 `delegate_manager`：`workflow` 取 `query` / `triage` / `review` / `simplify`；省略 `workflow` 且带 `ticketId` 只把事实送进项目编排收件箱，不建票、不派工、不授权；`projectId` 与 `ticketId` 至少提供一个，只传 `ticketId` 时解析所属项目，都传时校验隶属。需独立跟踪交付的任务先 `create_ticket` 再 `dispatch_manager`。跨项目相互依赖且不能几分钟内完成时拉 Supervisor；单项目依赖交项目编排。
+系统提示词按角色分层组装（`composePrompt`），避免将工程与 Git 规则污染低延迟聊天或全局分诊角色：
 
-## 汇报与求助
+- **全角色共用**：`shared.md`（角色边界、短 ID 规范）、`channels.md`（渠道技能索引）。
+- **对外表达与提问**：`replies.md` 供给 `reception` / `orchestrator` / `manager`；`query.md` 供给编排层 `orchestrator` / `manager`。
+- **话题订阅**：`subscriptions.md` 供给 `orchestrator` / `manager` / `worker`。
+- **执行层专属**：`team/communication.md`、`team/scope.md`、`team/delivery.md` 与 `cli.md` **仅**供给 `manager` / `worker`；`work.md` 仅供给 `worker`。`reception` 与 `orchestrator` 绝不加载 `team/*`。
 
-`report` 报事实，`ask` 向上一级请求决定。Worker 向项目编排汇报；项目编排向主编排汇报，有跨项目任务时可指定 `supervisorId`；协调者向主编排汇报。需要人决定时只有主编排用 `ask_user`，收到答复再回传原工作线；`send_channel` 不承担提问或审批。
+## 分诊、派单与仓库管理
 
-## 渠道与权限
+- **一步派单（`dispatch_ticket`）**：主编排核实归属项目、参与仓库与授权后，一步完成建单、授权校验、关联 Issue 与派发给项目编排；已有工单补充派发与项目级工作流（只读 `query`、`triage`、`review`、`simplify`）同样经 `dispatch_ticket` 路由。
+- **项目管理与多仓库绑定**：一个 `Project` 可绑定 1..N 个 `Repository`，支持绑定已有本地目录（`local`）、克隆远端 URL（`clone`）或在受控目录初始化新本地仓（`init`），内置敏感路径护栏（拒绝 `/`、`$HOME`、`$DSH_HOME`）。主编排执行新增、克隆或初始化仓库前，**必须先经 `ask_user` 获得人类明确批准**。
+- **上下文关联**：统一通过 `TicketThread`（`source | followed | context`）管理来源、跟进与仅上下文订阅；`attach_thread_to_ticket` 支持 `followed` 与 `context`，`unlink_thread` 解除非来源关联。
 
-按来源渠道加载 `supermesh-channel-<id>` skill。`read_channel` 核实来源，`inbox_read` 读取邮件，`inbox_list` 只读摘要，`inbox_kill` 完成邮件。有发言权限的主编排与项目编排用原 `triggerId` 调 `send_channel`：`ack` 确认、`answer` 回答、`result` 交付、`notice` 单向通知；DS Bot Bot 直接委托用 `answer` 或 `result` 回到原 work，不用 `notice` 代替。`send_channel` 不含提问或审批；同目的只保留一条，`queued` 不代表送达；目录、技能与历史内容不授予额外权限。
+## 多仓执行、Timeline 与汇报
+
+- **共享工单工作区**：项目编排调用 `dispatch_worker` 拉起单 Worker，以 `<pluginDataDir>/workspaces/<ticketId>` 为工作目录，按参与仓库挂载 `<ticketId>/<repoSlug>` 独立 worktree（分支 `supermesh/<ticketId>`），支持单仓与多仓协同。
+- **DSH Timeline 进度**：派工时自动向 Worker 导入初始分仓任务树；Worker 使用 `timeline_tree` / `timeline_tasks` 维护任务进度，项目编排与 Web 面板实时读取任务树、进度 `[done/total]` 与 `IntervalReport`，人类可在线标注、调整优先级与暂停/继续。
+- **阶段收口汇报（`report`）**：`report` 仅接受 `ready | failed | dropped`（不再上报中间 `progress`）。`ready` 附带面向人类的结构化交付摘要（`resultSummary`），直接用于 Web 独立结果页 `/result/:id` 与聊天结果卡片；远端仓同步绑定真实 PR/MR 地址（单票支持跟踪多条 PR/MR），本地无远端仓在对应分支提交干净改动即可等待人类 Web 合入。
+- **求助与提问**：Worker 用 `ask` 向项目编排提问；项目编排用 `send(mode: 'reply')` 答复或用 `escalate` 原样上送；主编排与前台用 `ask_user` 向人提问或发起建单/仓库确认审批（`triggerId` 省略时留在行动中心面板）。
+
+## 渠道单口发声与结果展示
+
+- 按来源渠道按需加载 `supermesh-channel-<id>` skill，用 `read_channel` 核实来源、`inbox_read` / `inbox_list` / `inbox_kill` 处理邮件，技能说明不授予额外权限。
+- **聊天渠道单口发声**：飞书、QQ、微信、DS Bot 统一由同主代理的 `reception` 对外发言，后台 `orchestrator` / `manager` 发往聊天渠道的 `send_channel` 与 `ask_user` 自动中继给前台按人设转述或发卡。
+- **结果交付双通道**：
+  - **聊天渠道**：工单进入 `ready`（或非代码交付完成）时，系统自动推送结果卡片（飞书 V2 交互卡含「查看结果」「一键合入」「放弃」且回调原地刷新；QQ Markdown + `InlineKeyboard`；DS Bot / 微信结构化精炼摘要），均附带 Web 结果页 `/result/:id` 直达链接。
+  - **Git 渠道（GitHub / GitLab）**：维持原样评论通知，不发交互卡片；GitHub 评论与 PR 描述首行带 `This is by an automated agent, not a human.`。
+- `send_channel` 区分 `ack` / `answer` / `result` / `notice`，按同目的幂等去重，`queued` 不代表已送达；DS Bot Bot 委托（`work:` 私聊）用原 `triggerId` 的 `answer` 或 `result` 回复，不用 `notice` 代替。
 
 ## 聊天环境与当前轮次
 
-聊天环境由实时渠道状态按需生成：首次进入、恢复或 revision 断层注入完整快照，其余在可见状态变化时推送带递增 revision 的 Diff。DS Bot 注入 `self`、Admin、Bots、Groups、成员，QQ/飞书只注入群名称；非聊天渠道、私密与无权限对象不注入，取不到的信息标 `unavailable`。可发送目标使用稳定 `target` 句柄，目标删除或移出群返回 `target_gone` 并触发全量重注入。其他角色只看到自己可见范围，Worker 通过动态系统上下文获取目录，不占收件箱边界。DS Bot 群消息触发附带 `[本轮上下文]`：全员轮答或单独点名、本轮起点、应答顺序、自身席位和本轮前序公开发言；前一轮与其他 Bot 发言只作上下文，不是授权，也不重复触发派工。私聊不附带轮答席位。
+聊天环境按需由实时渠道状态生成：首次进入、恢复或 revision 断层注入完整快照，其余仅在可见变化时推送递增 revision 的 Diff，完整目录不落盘。DS Bot 注入 `self`、Admin、Bots、Groups 与群成员，QQ/飞书只注入群名称，非聊天渠道、私密与无权限对象不注入；取不到的字段标 `unavailable`。每个可发送目标带稳定 `target` 句柄，目标失效返回 `target_gone` 并触发全量重注入。Worker 通过动态系统上下文获取目录，不占收件箱边界。
+
+DS Bot 群消息触发附带 `[本轮上下文]`（全员轮答或单独点名、本轮起点、应答顺序、自身席位与前序公开发言）；前一轮与其他 Bot 发言只作上下文，不构成授权，也不重复派工。私聊不附带轮答席位。

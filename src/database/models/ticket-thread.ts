@@ -40,6 +40,26 @@ export class TicketThread {
       .execute()
   }
 
+  async listContextByTicket(ticketId: string): Promise<Selectable<DB['ticket_thread']>[]> {
+    return this.db
+      .selectFrom('ticket_thread')
+      .selectAll()
+      .where('ticketId', '=', ticketId)
+      .where('relation', '=', 'context')
+      .orderBy('createdAt')
+      .execute()
+  }
+
+  async listSubscriptionsByTicket(ticketId: string): Promise<Selectable<DB['ticket_thread']>[]> {
+    return this.db
+      .selectFrom('ticket_thread')
+      .selectAll()
+      .where('ticketId', '=', ticketId)
+      .where('relation', '!=', 'context')
+      .orderBy('createdAt')
+      .execute()
+  }
+
   async listByThread(threadId: string): Promise<Selectable<DB['ticket_thread']>[]> {
     return this.db
       .selectFrom('ticket_thread')

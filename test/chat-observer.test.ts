@@ -1033,11 +1033,22 @@ describe('createChatChannel end-to-end observer concurrency, chitchat folding, c
     await db.project.create({
       id: projectId,
       name: 'Observer Bound Project',
+      enabled: 1,
+      orchestratorSessionId: null,
+      createdAt: baseIso,
+      updatedAt: baseIso,
+    })
+    await db.repository.createRepository({
+      id: `repo-obs-${suffix}`,
+      projectId,
+      name: 'Observer Bound Project',
+      slug: `obs-${suffix}`,
       workspaceId: `ws-obs-${suffix}`,
       directory: `/isolated/obs-${suffix}`,
       remoteUrl: `https://github.com/org/obs-${suffix}.git`,
+      defaultBranch: null,
+      sourceKind: 'clone',
       enabled: 1,
-      orchestratorSessionId: null,
       createdAt: baseIso,
       updatedAt: baseIso,
     })
@@ -1993,9 +2004,20 @@ finally {
     await db.project.create({
       id: projectId,
       name: 'Tool Guard Project',
+      enabled: 1,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    })
+    await db.repository.createRepository({
+      id: `repo-tool-${localSuffix}`,
+      projectId,
+      name: 'Tool Guard Project',
+      slug: `tool-${localSuffix}`,
       workspaceId: `ws-tool-${localSuffix}`,
       directory: `/isolated/tool-${localSuffix}`,
       remoteUrl: `https://github.com/org/tool-${localSuffix}.git`,
+      defaultBranch: null,
+      sourceKind: 'clone',
       enabled: 1,
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -2044,7 +2066,7 @@ finally {
     await db.ticketThread.link(oldTicketId, threadId, '2026-12-04T00:00:00.000Z')
 
     const followers = await db.ticketThread.listFollowers(threadId)
-    const activeSubscribed = followers.some(row => !['done', 'completed', 'cancelled'].includes(row.status))
+    const activeSubscribed = followers.some(row => !['done', 'cancelled'].includes(row.status))
     expect(activeSubscribed).toBe(false)
     expect(addressedToBot({ mentioned: Boolean(trigger?.mentioned), subscribed: activeSubscribed })).toBe(false)
 
@@ -2101,9 +2123,20 @@ finally {
     await db.project.create({
       id: projectId,
       name: 'Permission Scope Project',
+      enabled: 1,
+      createdAt: t0,
+      updatedAt: t0,
+    })
+    await db.repository.createRepository({
+      id: `repo-perm-${localSuffix}`,
+      projectId,
+      name: 'Permission Scope Project',
+      slug: `perm-${localSuffix}`,
       workspaceId: `ws-perm-${localSuffix}`,
       directory: `/isolated/perm-${localSuffix}`,
       remoteUrl: `https://github.com/org/perm-${localSuffix}.git`,
+      defaultBranch: null,
+      sourceKind: 'clone',
       enabled: 1,
       createdAt: t0,
       updatedAt: t0,
@@ -2268,7 +2301,7 @@ finally {
       updatedAt: '2026-12-05T04:01:30.000Z',
     })
     await db.ticketThread.link(completedTicketId, ownGroupThread.id, '2026-12-05T04:01:30.000Z')
-    await db.ticket.finish(completedTicketId, 'completed', '2026-12-05T04:05:00.000Z', '2026-12-05T04:05:00.000Z')
+    await db.ticket.finish(completedTicketId, 'done', '2026-12-05T04:05:00.000Z', '2026-12-05T04:05:00.000Z')
 
     const coveredByCompleted = await isThreadSubscribedForTrigger(ownGroupThread.id, '2026-12-05T04:01:00.000Z')
     expect(coveredByCompleted).toBe(true)

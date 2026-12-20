@@ -93,7 +93,7 @@ export const get_chat_observer = defineTool({
 
 export const update_chat_observer = defineTool({
   name: 'update_chat_observer',
-  description: '自主调优聊天渠道全局或单群的旁听语义规则（关注主题、忽略闲聊主题、立即触发关键词、补充指令）。支持增量增删（优先使用，防止误删已有主题/关键词）与全量替换；每次修改都会记录变更日志。前台接待与主编排可调用，不能修改凭据、用户黑白名单、建单审批策略或渠道开关。',
+  description: '自主调优聊天渠道全局或单群的非安全类旁听配置（关注主题、忽略闲聊主题、立即触发关键词、补充指令、群聊旁听开关、场景预设 inherit/quiet/smart/active、评估间隔与消息条数、以及渠道级静默防抖/冷却时间/小时预算）。支持增量增删与直接生效，每次修改均写入完整审计日志。严禁修改管理员、黑白名单、成员权限档位、建单审批策略或渠道凭据。',
   parameters: {
     threadId: {
       type: 'string',
@@ -161,14 +161,43 @@ export const update_chat_observer = defineTool({
       items: { type: 'string' },
       description: '全量替换立即触发旁听关键词列表（与 addTriggerKeywords / removeTriggerKeywords 互斥）。',
     },
+    passiveGroupEnabled: {
+      type: 'boolean',
+      description: '开启或关闭群聊被动旁听开关（单群或渠道全局均可调整）。',
+    },
+    scenarioPreset: {
+      type: 'string',
+      enum: ['inherit', 'quiet', 'smart', 'active'],
+      description: '群聊/渠道旁听场景预设：inherit（单群跟随渠道全局）、quiet（安静助手）、smart（智能旁听）、active（活跃值守）。',
+    },
+    passiveIntervalSeconds: {
+      type: 'integer',
+      description: '旁听时间间隔阈值（秒，自动限定在 10–3600）。',
+    },
+    passiveMessageCount: {
+      type: 'integer',
+      description: '旁听累计消息条数阈值（自动限定在 1–200）。',
+    },
+    quietSeconds: {
+      type: 'integer',
+      description: '渠道级发言静默防抖秒数（0–3600，仅 scope=channel 或未指定群聊时可用）。',
+    },
+    cooldownSeconds: {
+      type: 'integer',
+      description: '渠道级旁听冷却时间（秒，0–86400，仅 scope=channel 或未指定群聊时可用）。',
+    },
+    hourlyBudget: {
+      type: 'integer',
+      description: '渠道级每小时旁听评估预算上限（0–1000，0 表示不限；仅 scope=channel 或未指定群聊时可用）。',
+    },
     reason: {
       type: 'string',
       required: true,
-      description: '简明说明本次调整旁听规则的原因，将写入变更日志供人工追溯。',
+      description: '简明说明本次调整旁听配置的原因，将写入变更日志供人工追溯。',
     },
   },
   output: {
-    schema: { type: 'string', description: '更新后的群聊旁听语义规则与变更记录 JSON。' },
+    schema: { type: 'string', description: '更新后的群聊旁听配置与变更记录 JSON。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -190,6 +219,8 @@ export const update_chat_observer = defineTool({
       throw new Error('replaceIgnoreTopics 不能与 addIgnoreTopics 或 removeIgnoreTopics 同时传入')
     if (args.replaceTriggerKeywords !== undefined && (args.addTriggerKeywords !== undefined || args.removeTriggerKeywords !== undefined))
       throw new Error('replaceTriggerKeywords 不能与 addTriggerKeywords 或 removeTriggerKeywords 同时传入')
+    if (args.hourlyBudget !== undefined && (!Number.isFinite(args.hourlyBudget) || args.hourlyBudget < 0 || args.hourlyBudget > 1_000))
+      throw new Error('hourlyBudget 必须是 0–1000 之间的数字')
 
     const hasMutation = args.instructions !== undefined
       || args.addFocusTopics !== undefined
@@ -201,12 +232,20 @@ export const update_chat_observer = defineTool({
       || args.addTriggerKeywords !== undefined
       || args.removeTriggerKeywords !== undefined
       || args.replaceTriggerKeywords !== undefined
+      || args.passiveGroupEnabled !== undefined
+      || args.scenarioPreset !== undefined
+      || args.passiveIntervalSeconds !== undefined
+      || args.passiveMessageCount !== undefined
+      || args.quietSeconds !== undefined
+      || args.cooldownSeconds !== undefined
+      || args.hourlyBudget !== undefined
     if (!hasMutation)
-      throw new Error('至少需要提供 instructions 或一项 focusTopics / ignoreTopics / triggerKeywords 修改参数')
+      throw new Error('至少需要提供一项旁听规则或旁听参数修改项')
 
     const refs = await references.load(identity)
+    const target = await observerTarget(refs, { threadId: args.threadId, channelId: args.channelId, chatId: args.chatId })
     const updated = await chat.updateObserverCriteria({
-      ...await observerTarget(refs, { threadId: args.threadId, channelId: args.channelId, chatId: args.chatId }),
+      ...target,
       ...(args.scope !== undefined ? { scope: args.scope } : {}),
       ...(args.instructions !== undefined ? { instructions: args.instructions } : {}),
       ...(args.addFocusTopics !== undefined ? { addFocusTopics: args.addFocusTopics } : {}),
@@ -218,6 +257,13 @@ export const update_chat_observer = defineTool({
       ...(args.addTriggerKeywords !== undefined ? { addTriggerKeywords: args.addTriggerKeywords } : {}),
       ...(args.removeTriggerKeywords !== undefined ? { removeTriggerKeywords: args.removeTriggerKeywords } : {}),
       ...(args.replaceTriggerKeywords !== undefined ? { replaceTriggerKeywords: args.replaceTriggerKeywords } : {}),
+      ...(args.passiveGroupEnabled !== undefined ? { passiveGroupEnabled: args.passiveGroupEnabled } : {}),
+      ...(args.scenarioPreset !== undefined ? { scenarioPreset: args.scenarioPreset } : {}),
+      ...(args.passiveIntervalSeconds !== undefined ? { passiveIntervalSeconds: args.passiveIntervalSeconds } : {}),
+      ...(args.passiveMessageCount !== undefined ? { passiveMessageCount: args.passiveMessageCount } : {}),
+      ...(args.quietSeconds !== undefined ? { quietSeconds: args.quietSeconds } : {}),
+      ...(args.cooldownSeconds !== undefined ? { cooldownSeconds: args.cooldownSeconds } : {}),
+      ...(args.hourlyBudget !== undefined ? { hourlyBudget: args.hourlyBudget } : {}),
       actor: identity.role,
       reason,
     })
@@ -257,7 +303,8 @@ export const request_group_preset_change = defineTool({
     if (identity.role !== 'orchestrator' && identity.role !== 'reception')
       throw new Error('仅前台接待或主编排可调用')
 
-    const trigger = await db.trigger.findById(args.triggerId.trim())
+    const refs = await references.load(identity)
+    const trigger = await db.trigger.findById(refs.resolve('tr', args.triggerId.trim()))
     if (!trigger)
       throw new Error('触发不存在')
     const thread = await db.thread.findById(trigger.threadId)

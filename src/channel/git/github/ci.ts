@@ -52,41 +52,47 @@ export const githubCi = defineService({
     return result
   },
   async branch(remote: GitHubCiRemote, projectId: string, branch: string, signal?: AbortSignal): Promise<void> {
-    const project = await remote.project(projectId)
-    const repository = githubResource.of(project.remoteUrl)!
-    const ref = `${repository}:branch:${branch}`
-    if (!await isBranchCiObserved('github', projectId, ref, branch))
-      return
-    await remote.probe(projectId, signal)
-    const commit = record(await remote.request(GITHUB_SITE, `repos/${repository}/commits/${encodeURIComponent(branch)}`, signal))
-    const head = text(commit.sha)
-    const snapshot = await githubCi.snapshot(remote, `repos/${repository}`, head, signal)
-    const failing = snapshot.checks.filter(check => check.status === 'completed' && !['success', 'neutral', 'skipped'].includes(String(check.conclusion))).map(check => text(check.name))
-    failing.push(...snapshot.statuses.filter(status => !['success', 'pending'].includes(String(status.state))).map(status => text(status.context)))
-    await reportBranchCi({
-      channel: 'github',
-      projectId,
-      ref,
-      fingerprint: digest({ state: snapshot.state, failing: failing.sort() }),
-      head,
-      title: `CI ${branch}`,
-      message: `${branch} CI ${snapshot.state}${failing.length ? `: ${failing.join(', ')}` : ''}`,
-      url: `${GITHUB_SITE}/${repository}/commit/${head}`,
-      silent: !failing.length,
-    })
+    await remote.project(projectId)
+    const repos = (await db.repository.listEnabledByProject(projectId))
+      .map(repo => githubResource.of(repo.remoteUrl))
+      .filter((name): name is string => Boolean(name))
+    for (const repository of [...new Set(repos)]) {
+      const ref = `${repository}:branch:${branch}`
+      if (!await isBranchCiObserved('github', projectId, ref, branch))
+        continue
+      await remote.probe(projectId, signal)
+      const commit = record(await remote.request(GITHUB_SITE, `repos/${repository}/commits/${encodeURIComponent(branch)}`, signal))
+      const head = text(commit.sha)
+      const snapshot = await githubCi.snapshot(remote, `repos/${repository}`, head, signal)
+      const failing = snapshot.checks.filter(check => check.status === 'completed' && !['success', 'neutral', 'skipped'].includes(String(check.conclusion))).map(check => text(check.name))
+      failing.push(...snapshot.statuses.filter(status => !['success', 'pending'].includes(String(status.state))).map(status => text(status.context)))
+      await reportBranchCi({
+        channel: 'github',
+        projectId,
+        ref,
+        fingerprint: digest({ state: snapshot.state, failing: failing.sort() }),
+        head,
+        title: `CI ${branch}`,
+        message: `${branch} CI ${snapshot.state}${failing.length ? `: ${failing.join(', ')}` : ''}`,
+        url: `${GITHUB_SITE}/${repository}/commit/${head}`,
+        silent: !failing.length,
+      })
+    }
   },
 })
 
 export const githubPull = defineService({
   async collect(remote: GitHubPullRemote, projectId: string, threadId: string, signal?: AbortSignal): Promise<{ ok: boolean, reason?: string, location?: string }> {
     return singlet.immediate(`github:exclusive:pull:${threadId}`, async () => {
-      const project = await remote.project(projectId)
+      await remote.project(projectId)
       await remote.probe(projectId, signal)
       const thread = await db.thread.findById(threadId)
       if (!thread?.url || thread.kind !== 'pull')
         throw new ChannelError('invalid_pull_request')
       const target = githubResource.parse(thread.url)
-      if (target.repository !== githubResource.of(project.remoteUrl))
+      const projectRepos = await db.repository.listByProject(projectId)
+      const matchedRepo = projectRepos.find(repo => githubResource.of(repo.remoteUrl) === target.repository)
+      if (!matchedRepo)
         throw new ChannelError('source_repository_mismatch')
       const root = `repos/${target.repository}`
       const detail = record(await remote.request(GITHUB_SITE, `${root}/pulls/${target.number}`, signal))
@@ -125,6 +131,7 @@ export const githubPull = defineService({
           : undefined
       const subscriptions = await syncChangeRequestState({
         projectId,
+        repositoryId: matchedRepo.id,
         thread,
         title: typeof detail.title === 'string' ? detail.title : null,
         state,

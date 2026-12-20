@@ -27,7 +27,7 @@ export async function isBranchCiObserved(
   branch: string,
 ): Promise<boolean> {
   const threadId = `${channelId}:${ref}`
-  const live = (await db.ticketThread.listFollowers(threadId)).some(follower => !['done', 'completed', 'cancelled'].includes(follower.status))
+  const live = (await db.ticketThread.listFollowers(threadId)).some(follower => !['done', 'cancelled'].includes(follower.status))
   if (live)
     return true
   const known = await db.ciWatch.findTarget(channelId, 'branch', ref)

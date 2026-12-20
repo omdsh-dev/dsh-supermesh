@@ -15,7 +15,7 @@ export default defineHandler(async () => {
     if (ticket)
       ticketMap.set(ticket.id, ticket)
   }
-  const tickets = [...ticketMap.values()].filter(ticket => !['closed', 'done', 'completed', 'cancelled'].includes(ticket.status) || runningTicketIds.has(ticket.id))
+  const tickets = [...ticketMap.values()].filter(ticket => !['done', 'cancelled'].includes(ticket.status) || runningTicketIds.has(ticket.id))
   return Promise.all(tickets.map(async (ticket) => {
     const [workers, inbox] = await Promise.all([db.worker.listByTicket(ticket.id), db.inbox.listByTicket(ticket.id)])
     const state = deriveTicketState({

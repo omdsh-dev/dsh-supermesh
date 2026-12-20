@@ -7,11 +7,10 @@ import { orchestratorId } from '@/storage/orchestrator'
 import { resolveVerifiedSessionRoles } from '@/utils/session-role'
 
 export default defineHandler(async () => {
-  const [orchestratorSessionId, mainAgents, projects, supervisors, workerSessionIds] = await Promise.all([
+  const [orchestratorSessionId, mainAgents, projects, workerSessionIds] = await Promise.all([
     orchestratorId(() => storage.getItem<string>('orchestrator.id')),
     db.mainAgent.listAll(),
     db.project.listAll(),
-    db.supervisor.listByStatus('active'),
     db.worker.listCurrentSessionIds(),
   ])
   const candidates: SessionRoleCandidate[] = [
@@ -25,7 +24,6 @@ export default defineHandler(async () => {
       return list
     }),
     ...projects.flatMap(project => project.orchestratorSessionId ? [{ sessionId: project.orchestratorSessionId, role: 'manager' as const, projectId: project.id }] : []),
-    ...supervisors.flatMap(supervisor => supervisor.sessionId ? [{ sessionId: supervisor.sessionId, role: 'supervisor' as const, supervisorId: supervisor.id }] : []),
     ...workerSessionIds.map(sessionId => ({ sessionId, role: 'worker' as const, workerId: sessionId })),
   ]
   return {

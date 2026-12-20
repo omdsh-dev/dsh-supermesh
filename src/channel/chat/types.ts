@@ -2,6 +2,10 @@ import type { UserQuestion } from '@/channel/_shared/question'
 import type { ChannelIdentity, MessagingChannelRuntime, ResourceReaded } from '@/channel/_shared/types'
 import type { RedeemAdminBindOutcome, RedeemAdminBindTokenInput } from '@/channel/chat/admin-bind'
 import type { BufferedChatMessage } from '@/channel/chat/buffer'
+import type { CiState, PullRequestState, RepositorySourceKind, TicketRepositoryStatus, TicketStatus } from '@/database/types'
+import type { DeliveryPackage } from '@/service/deliverable.types'
+import type { RepoActionOutcome, RepoActionPayload } from '@/service/repository.types'
+import type { MergeMethod } from '@/service/result.types'
 import type {
   ChatApprovalSummary,
   ChatChannelConfig,
@@ -15,6 +19,50 @@ import type {
   ChatObserverVerdictKind,
   ChatScope,
 } from '@/types/chat'
+
+export interface ChatResultCardRepo {
+  repositoryId: string
+  name: string
+  slug: string
+  status: TicketRepositoryStatus
+  sourceKind: RepositorySourceKind
+  branch: string | null
+  baseBranch: string | null
+  prUrl: string | null
+  prState: PullRequestState | null
+  ciState: CiState | null
+  filesChanged: number
+  additions: number
+  deletions: number
+  mergeError: string | null
+  availableMergeMethods?: MergeMethod[]
+}
+
+export interface ChatResultCardData {
+  ticketId: string
+  title: string
+  projectName: string
+  status: TicketStatus
+  summary: string
+  resultUrl: string
+  repositories: ChatResultCardRepo[]
+  totals: {
+    filesChanged: number
+    additions: number
+    deletions: number
+  }
+  hasConflicts: boolean
+  conflictFiles: string[]
+  canMerge: boolean
+  deliverables?: DeliveryPackage | null
+  feishuImageKeys?: Record<string, string>
+}
+
+export interface ChatRepoAddPrompt {
+  askId: string
+  question: string
+  payload: RepoActionPayload
+}
 
 export interface ChatCredentials {
   appId: string
@@ -84,6 +132,7 @@ export interface ChatInboundMessage {
   replyToMessageId?: string
   rootId?: string
   parentId?: string
+  platformThreadId?: string
   refId?: string
   url?: string
   createdAt: string
@@ -93,7 +142,9 @@ export interface ChatInboundMessage {
 export interface ChatInteractionAction {
   actionId?: string
   askId: string
-  decision: 'approve' | 'reject' | 'answer'
+  ticketId?: string
+  decision: 'approve' | 'reject' | 'answer' | 'ask_dismiss' | 'result_merge' | 'result_dismiss' | 'result_reject' | 'repo_add_approve' | 'repo_add_reject'
+  mergeMethod?: MergeMethod
   answerText?: string
   senderId: string
   senderName?: string
@@ -106,16 +157,20 @@ export interface ChatInteractionAction {
 
 export interface ChatInteractionResult {
   ok: boolean
-  status: 'approved' | 'rejected' | 'answered' | 'already_decided' | 'denied' | 'not_found'
+  status: 'approved' | 'rejected' | 'answered' | 'already_decided' | 'denied' | 'not_found' | 'merged' | 'conflict' | 'dismissed' | 'failed'
   summary?: ChatApprovalSummary
   answerText?: string
   question?: string
   reason?: string
+  resultCard?: ChatResultCardData
+  conflictFiles?: string[]
+  repoAction?: RepoActionOutcome
+  repoPayload?: RepoActionPayload
 }
 
 export interface ChatOutboundRequest {
   inboxId: string
-  kind: 'notice' | 'ask' | 'approval'
+  kind: 'notice' | 'ask' | 'approval' | 'result' | 'repo_add'
   scope: ChatScope
   chatId: string
   threadId: string
@@ -127,6 +182,10 @@ export interface ChatOutboundRequest {
   replyToMessageId?: string
   rootId?: string
   approval?: ChatApprovalSummary
+  resultCard?: ChatResultCardData
+  visualPackage?: DeliveryPackage | null
+  feishuImageKeys?: Record<string, string>
+  repoAction?: ChatRepoAddPrompt
   target?: { type: 'bot' | 'group', id: string }
   mentionUserIds?: string[]
   cardMode?: 'auto' | 'text' | 'card'
@@ -135,6 +194,8 @@ export interface ChatOutboundRequest {
 export interface ChatOutboundResult {
   remoteId: string
   remoteIdAliases?: string[]
+  platformThreadId?: string
+  rootId?: string
   url?: string
   usedFallback?: boolean
 }
@@ -253,6 +314,7 @@ export interface ChatGroupFacet {
 
 export interface ChatThreadingFacet {
   perMessageRoot?: boolean
+  engagedThreadAutoTrigger?: boolean
   parseRef: (refId: string) => { scope: ChatScope, chatId: string, rootId?: string }
   formatDirectRef: (chatId: string) => string
   formatGroupRef: (chatId: string, rootId?: string) => string
@@ -286,6 +348,10 @@ export interface ChatInteractiveFacet {
     signal?: AbortSignal,
   ) => Promise<void>
   buildApprovalDecisionCard?: (summary: ChatApprovalSummary, statusText: string) => unknown
+  prepareResultCard?: (data: ChatResultCardData, credentials: ChatCredentials, signal?: AbortSignal) => Promise<ChatResultCardData>
+  buildResultCard?: (data: ChatResultCardData, options?: { note?: string }) => unknown
+  buildRepoAddDecisionCard?: (payload: RepoActionPayload, status: 'approved' | 'rejected' | 'failed', note: string) => unknown
+  buildAskClosedCard?: (input: { question: string, status: 'answered' | 'dismissed', answer?: string, note: string }) => unknown
 }
 
 export interface ChatReactionFacet {
@@ -417,6 +483,9 @@ export interface ChatChannelInstance extends MessagingChannelRuntime {
   handleInbound: (message: ChatInboundMessage, signal?: AbortSignal) => Promise<ChatInboundOutcome>
   handleInteraction: (action: ChatInteractionAction) => Promise<ChatInteractionResult>
   syncApprovalDecision?: (summary: ChatApprovalSummary, options?: { excludeMessageId?: string }) => Promise<void>
+  updateResultCard?: (messageId: string, data: ChatResultCardData, options?: { note?: string }) => Promise<void>
+  updateMessage?: (messageId: string, card: unknown) => Promise<void>
+  rememberParticipatedThread?: (ids: readonly (string | undefined)[]) => Promise<void>
   reactMessage?: (messageId: string, emojiType: string, signal?: AbortSignal) => Promise<string | null>
   read: (
     resource: string,

@@ -28,7 +28,7 @@ beforeEach(async () => {
   connection = new Kysely<DB>({ dialect: new NodeSqliteDialect({ database: native }) })
   ticket = new Ticket(connection)
   await connection.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: at }).execute()
-  await connection.insertInto('project').values({ id: 'p1', name: 'p1', workspaceId: 'w-p1', directory: '/repo/p1', remoteUrl: 'https://github.com/owner/repo', enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+  await connection.insertInto('project').values({ id: 'p1', name: 'p1', enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
   await connection.insertInto('thread').values([
     { id: 'github:owner/repo:111', channelId: 'github', projectId: 'p1', refId: 'owner/repo:111', kind: 'issue', title: 'issue 111', url: 'https://github.com/owner/repo/issues/111', createdAt: at, updatedAt: at, triage: 'claimed', triagedAt: at },
     { id: 'github:owner/repo:112', channelId: 'github', projectId: 'p1', refId: 'owner/repo:112', kind: 'issue', title: 'issue 112', url: 'https://github.com/owner/repo/issues/112', createdAt: at, updatedAt: at, triage: 'claimed', triagedAt: at },
@@ -66,7 +66,7 @@ describe('一条 PR 只归一张票', () => {
   })
 
   it('票已经结束时不再认领', async () => {
-    await ticket.finish('T-002', 'completed', at, later)
+    await ticket.finish('T-002', 'done', at, later)
     expect(await ticket.claimPullRequest('T-002', thread9, url9, later)).toEqual({ ok: false, reason: 'closed' })
   })
 

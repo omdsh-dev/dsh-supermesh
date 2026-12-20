@@ -19,8 +19,8 @@ beforeEach(async () => {
   connection = new Kysely<DB>({ dialect: new NodeSqliteDialect({ database: native }) })
   inbox = new Inbox(connection)
   const project = new Project(connection)
-  await project.upsertWorkspace({ id: 'p1', workspaceId: 'w1', name: 'Repo', directory: '/repo', remoteUrl: 'https://github.com/owner/repo' }, '2025-01-01T00:00:00.000Z')
-  await project.upsertWorkspace({ id: 'p2', workspaceId: 'w2', name: 'Other', directory: '/other', remoteUrl: 'https://github.com/owner/other' }, '2025-01-01T00:00:00.000Z')
+  await project.createProject({ id: 'p1', name: 'Repo', createdAt: '2025-01-01T00:00:00.000Z', updatedAt: '2025-01-01T00:00:00.000Z' })
+  await project.createProject({ id: 'p2', name: 'Other', createdAt: '2025-01-01T00:00:00.000Z', updatedAt: '2025-01-01T00:00:00.000Z' })
   await connection.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: '2025-01-01T00:00:00.000Z' }).execute()
   await connection.insertInto('ticket').values(['T-1', 'T-2'].map(id => ({ id, projectId: 'p1', channelId: 'github', title: id, description: null, status: 'queued' as const, createdAt: '2025-01-01T00:00:00.000Z', updatedAt: '2025-01-01T00:00:00.000Z', startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null }))).execute()
 })
@@ -90,7 +90,7 @@ describe('已答的 ask 收尾', () => {
   })
 
   it('没有项目的答案改投主编排', async () => {
-    const ask = await inbox.enqueueAsk({ type: 'orchestrator', origin: 'supervisor', message: '这条要发吗？' })
+    const ask = await inbox.enqueueAsk({ type: 'orchestrator', origin: 'reception', message: '这条要发吗？' })
     await inbox.answer(ask.id, '发', 'user', '2025-01-01T00:00:01.000Z')
     await inbox.relayAnswer(ask.id, '答案投递失败（worker_ended）', '2025-01-01T00:00:02.000Z')
     expect(await inbox.findById(`supermesh:answer-relay:${ask.id}`)).toMatchObject({ type: 'orchestrator', projectId: null, kind: 'notice' })

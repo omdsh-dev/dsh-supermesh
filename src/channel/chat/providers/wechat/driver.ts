@@ -11,8 +11,14 @@ import type {
   ChatOutboundRequest,
   ChatOutboundResult,
 } from '@/channel/chat/types'
+import type { DeliveryPackage } from '@/service/deliverable.types'
 import { randomUUID } from 'node:crypto'
 import { ApiError, createLogger, MediaDownloader, NoContextError, WeChatBot } from '@wechatbot/wechatbot'
+import {
+  collectNonCardDeliverableImageFiles,
+  formatVisualPackageSummaryLines,
+  readDeliverableAsset,
+} from '@/channel/chat/deliverable-media'
 import { decodeWechatMediaKey, normalizeWechatMessage } from './normalize'
 import { startWechatQrBind } from './qr-bind'
 import { WechatStateStore } from './state'
@@ -60,12 +66,22 @@ function toSdkCredentials(credentials: ChatCredentials): Credentials {
 }
 
 function formatOutboundText(request: ChatOutboundRequest): string {
+  let baseText: string
   if (request.kind === 'approval' && request.approval) {
     const titleLine = request.approval.title ? `建单确认：${request.approval.title}` : '建单确认'
     const summaryLine = request.approval.summary ? `\n${request.approval.summary}` : ''
-    return `${titleLine}${summaryLine}\n${request.text}\n（直接回复「允许」或「忽略」）`
+    baseText = `${titleLine}${summaryLine}\n${request.text}\n（直接回复「允许」或「忽略」）`
   }
-  return request.text
+  else {
+    baseText = request.text
+  }
+  if (request.kind !== 'result' && request.visualPackage) {
+    const omitHeadline = Boolean(request.visualPackage.headline?.trim() && baseText.includes(request.visualPackage.headline.trim()))
+    const visualLines = formatVisualPackageSummaryLines(request.visualPackage, { omitHeadline })
+    if (visualLines.length > 0)
+      return `${baseText}\n\n${visualLines.join('\n')}`
+  }
+  return baseText
 }
 
 function formatWechatSendError(error: unknown): Error {
@@ -157,6 +173,30 @@ export function createWechatDriver(options?: WechatDriverOptions): WechatDriver 
     return bot
   }
 
+  async function deliverWechatVisualMedia(
+    bot: WeChatBot,
+    userId: string,
+    pkg: DeliveryPackage | null | undefined,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (!pkg)
+      return
+
+    const imageFiles = collectNonCardDeliverableImageFiles(pkg, 2)
+    for (const fileName of imageFiles) {
+      if (signal?.aborted)
+        return
+      const file = await readDeliverableAsset(pkg.ticketId, fileName)
+      if (!file || file.bytes.byteLength === 0)
+        continue
+      try {
+        const sent = await bot.send(userId, { image: file.bytes })
+        addOwnMessageId(sent.messageId)
+      }
+      catch {}
+    }
+  }
+
   async function sendTextWithBot(
     bot: WeChatBot,
     request: ChatOutboundRequest,
@@ -177,6 +217,11 @@ export function createWechatDriver(options?: WechatDriverOptions): WechatDriver 
       const result = await bot.send(request.chatId, text)
       const remoteId = result.messageId?.trim() || `wechat:${randomUUID()}`
       addOwnMessageId(remoteId)
+      const mediaPkg = request.kind === 'result'
+        ? request.resultCard?.deliverables
+        : request.visualPackage
+      if (mediaPkg)
+        await deliverWechatVisualMedia(bot, request.chatId, mediaPkg, signal).catch(() => undefined)
       void bot.stopTyping(request.chatId).catch(() => undefined)
       return { remoteId }
     }

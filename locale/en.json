@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Supermesh Orchestrator",
-    "description": "Turns GitHub and GitLab issues, PRs, and comments into tasks for isolated worktree workers that implement changes, open PRs, and report back for review."
+    "description": "Orchestrates chat and Git channels with multi-repo and local-repo ticket execution, live Timeline tracking, and dedicated result acceptance and merge."
   }
 }

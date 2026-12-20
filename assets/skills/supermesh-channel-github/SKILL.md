@@ -13,6 +13,6 @@ description: 读写 GitHub 的 issue、PR、review 和 CI 时用这个。
 
 按团队约定回复或解决原串。遇到 `#discussion_r<ID>`，用 `gh api repos/<OWNER>/<REPO>/pulls/comments/<ID>` 查 `in_reply_to_id`，无父评论时用该评论自己的 id 作 `<ROOT>`；仓库取自核实过的 PR 地址。需要解释时由有发言权限的编排用 `gh api repos/<OWNER>/<REPO>/pulls/<PR>/comments/<ROOT>/replies --method POST -f body=<文本>`，不用 `gh pr comment` 或 issue 评论代替；解决串用 GitHub GraphQL `resolveReviewThread`。
 
-## Worker 汇报
+## Worker 汇报与通知
 
-每创建或接手一条任务 PR 后立即用 `report` 报 `state: progress` 和 `summary`，`changeRequest` 填该 PR 的真实 URL；替换或拆分的 PR 逐条报告，不等 CI 或交接。绑定后留意订阅评论、review 和 CI；bot 运行标识、轮次和处置结果记入 `report`，不塞进 PR 描述。Worker 不对外发言，由项目编排用来源对话语言简短交付。环境注入只含聊天渠道和 `target`，GitHub 等非聊天渠道不在其中。
+过程进度通过 DSH Timeline（`timeline_tree` / `timeline_tasks`）维护，不再用 `report` 上报中间进度。代码自查验证通过并开完或接手 PR 后，调用 `report(state: "ready", changeRequest: "<真实 PR URL>", summary: "...")` 绑定 PR 并提供面向人类的交付摘要（多仓、替换或拆分的 PR 用 `pullRequests` 逐条传入，票会跟踪多条；若中途无法继续则报 `failed` 并附草稿 PR 链接）。绑定后继续留意订阅评论、review 与 CI；bot 运行标识、轮次与处置结果记入 `report`，不塞进 PR 描述。Worker 不对外发言；GitHub 渠道维持原样评论通知（不发交互卡片），由项目编排用来源对话语言简短交付。环境注入只含聊天渠道和 `target`，GitHub 等非聊天渠道不在其中。

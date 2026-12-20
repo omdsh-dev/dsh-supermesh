@@ -7,12 +7,14 @@ import { isOpaqueIdentifier, middleEllipsis, parseThreadTarget } from '@/utils/d
 
 export type { TicketStatusFilter }
 
+export type TicketBoardStatus = 'queued' | 'running' | 'ready' | 'done' | 'cancelled'
+export type TicketViewMode = 'hierarchy' | 'board' | 'list'
+
 export interface TicketFilters {
   query: string
   channel: 'all' | OverviewChannelKind
   projectId: 'all' | string
-  status: TicketStatusFilter
-  hasPrOnly: boolean
+  showCancelled: boolean
 }
 
 export interface FormattedTicketTriggerSource {
@@ -35,24 +37,20 @@ const PR_STATE_KEYS: Record<string, DshSupermeshKey> = {
   closed: 'ticketPrClosed',
 }
 
-export const TICKET_STATUS_OPTIONS = [
-  { id: 'all', label: 'ticketAllStatuses' },
-  { id: 'in_progress', label: 'overviewInProgress' },
-  { id: 'blocked', label: 'overviewBlocked' },
-  { id: 'queued', label: 'ticketStatusQueued' },
-  { id: 'running', label: 'overviewStatusRunning' },
-  { id: 'review', label: 'overviewStatusReview' },
-  { id: 'idle', label: 'ticketStatusIdle' },
-  { id: 'completed', label: 'ticketStageEnded' },
-  { id: 'cancelled', label: 'ticketStatusCancelled' },
-] as const satisfies readonly { id: TicketStatusFilter, label: DshSupermeshKey }[]
+export const TICKET_STATUS_META: Record<TicketBoardStatus, { label: DshSupermeshKey, tone: 'info' | 'warning' | 'success' | 'quiet' | 'danger' }> = {
+  queued: { label: 'ticketStatusQueued', tone: 'quiet' },
+  running: { label: 'ticketStatusRunning', tone: 'info' },
+  ready: { label: 'ticketStatusReady', tone: 'warning' },
+  done: { label: 'ticketStatusDone', tone: 'success' },
+  cancelled: { label: 'ticketStatusCancelled', tone: 'quiet' },
+}
 
 export const TICKET_STAGE_META: Record<TicketStage, { label: DshSupermeshKey, tone: 'info' | 'warning' | 'success' | 'quiet' | 'danger' }> = {
   needs_human: { label: 'ticketStageNeedsHuman', tone: 'warning' },
-  running: { label: 'overviewStatusRunning', tone: 'info' },
+  running: { label: 'ticketStatusRunning', tone: 'info' },
   queued: { label: 'ticketStatusQueued', tone: 'quiet' },
   idle: { label: 'ticketStatusIdle', tone: 'quiet' },
-  review: { label: 'overviewStatusReview', tone: 'warning' },
+  review: { label: 'ticketStatusReady', tone: 'warning' },
   ended: { label: 'ticketStageEnded', tone: 'success' },
   cancelled: { label: 'ticketStatusCancelled', tone: 'quiet' },
 }
@@ -69,7 +67,7 @@ export interface TicketExecutionFailure {
 interface ExecutionLike {
   id?: string
   createdAt: string
-  reportState?: 'failed' | 'progress' | 'ready' | 'dropped' | null
+  reportState?: 'failed' | 'ready' | 'dropped' | null
   report?: string | null
   reportAt?: string | null
   endedReason?: 'completed' | 'stopped' | 'failed' | 'restarted' | null
@@ -90,6 +88,115 @@ export function executionFailure(execution?: ExecutionLike | null): TicketExecut
 }
 
 type TicketRowItem = GetApiSupermeshTicketResponse['data'][number]
+export type TicketTimelineSummary = NonNullable<TicketRowItem['timeline']>
+export type TicketTimelineTask = TicketTimelineSummary['tasks'][number]
+export type TicketTimelineReport = NonNullable<TicketTimelineSummary['latestReport']>
+
+export interface OrderedTimelineTask<T extends { id: string, parent: string | null }> {
+  task: T
+  depth: number
+}
+
+export function orderTimelineTasks<T extends { id: string, parent: string | null }>(tasks: readonly T[]): OrderedTimelineTask<T>[] {
+  const byParent = new Map<string | null, T[]>()
+  const ids = new Set(tasks.map(item => item.id))
+  for (const task of tasks) {
+    const parentKey = task.parent && ids.has(task.parent) ? task.parent : null
+    const list = byParent.get(parentKey)
+    if (list)
+      list.push(task)
+    else
+      byParent.set(parentKey, [task])
+  }
+  const result: OrderedTimelineTask<T>[] = []
+  const visited = new Set<string>()
+  const walk = (parentId: string | null, depth: number): void => {
+    for (const item of byParent.get(parentId) ?? []) {
+      if (visited.has(item.id))
+        continue
+      visited.add(item.id)
+      result.push({ task: item, depth })
+      walk(item.id, Math.min(depth + 1, 4))
+    }
+  }
+  walk(null, 0)
+  for (const task of tasks) {
+    if (!visited.has(task.id))
+      result.push({ task, depth: 0 })
+  }
+  return result
+}
+
+export function timelineTrackTasks(tasks: readonly TicketTimelineTask[]): TicketTimelineTask[] {
+  const active = tasks.filter(task => task.status !== 'retired')
+  if (!active.length)
+    return []
+  const parentIds = new Set(active.map(task => task.parent).filter((id): id is string => Boolean(id)))
+  const leaves = active.filter(task => !parentIds.has(task.id))
+  return leaves.length > 0 ? leaves : active
+}
+
+export interface TimelineReportHighlight {
+  kind: 'uncertainty' | 'action' | 'progress'
+  text: string
+}
+
+export interface InactiveRunningBadge {
+  label: DshSupermeshKey
+  tone: 'warning' | 'danger' | 'quiet'
+}
+
+export function inactiveRunningBadge(
+  task: Pick<TicketRowItem, 'status' | 'activeSessionId' | 'stage' | 'pendingAsk' | 'latestWorkerEndedReason' | 'latestWorkerReportState'>,
+): InactiveRunningBadge | null {
+  if (task.status !== 'running' || task.activeSessionId)
+    return null
+  if (task.pendingAsk || task.stage === 'needs_human')
+    return { label: 'ticketWorkerWaitingHuman', tone: 'warning' }
+  if (task.latestWorkerEndedReason === 'failed' || task.latestWorkerReportState === 'failed')
+    return { label: 'ticketWorkerFailedPending', tone: 'danger' }
+  return { label: 'ticketWorkerWaitingRecovery', tone: 'quiet' }
+}
+
+const INVALID_REPORT_MARKERS = ['报告未生成', '未解析的工具调用标记'] as const
+
+function isUsableReportEntry(text: string): boolean {
+  const trimmed = text.trim()
+  if (!trimmed)
+    return false
+  return !INVALID_REPORT_MARKERS.some(marker => trimmed.includes(marker))
+}
+
+export function pickLatestReportHighlight(report: TicketTimelineReport | null | undefined): TimelineReportHighlight | null {
+  if (!report)
+    return null
+  const uncertainty = report.uncertainties.find(isUsableReportEntry)?.trim()
+  if (uncertainty)
+    return { kind: 'uncertainty', text: uncertainty }
+  const action = report.userActions.find(isUsableReportEntry)?.trim()
+  if (action)
+    return { kind: 'action', text: action }
+  const progress = report.progress.find(isUsableReportEntry)?.trim()
+  if (progress)
+    return { kind: 'progress', text: progress }
+  return null
+}
+
+export function formatTicketDuration(
+  task: Pick<TicketRowItem, 'status' | 'createdAt' | 'startedAt' | 'endedAt' | 'latestWorkerEndedAt'>,
+  refreshedAt: string | null,
+): string | null {
+  const start = task.status === 'queued' ? task.createdAt : task.startedAt
+  const end = task.status === 'queued'
+    ? refreshedAt
+    : (task.endedAt ?? task.latestWorkerEndedAt ?? (start ? refreshedAt : null))
+  if (!start || !end)
+    return null
+  const seconds = Math.max(0, Math.floor((Date.parse(end) - Date.parse(start)) / 1000))
+  if (!Number.isFinite(seconds))
+    return null
+  return `${seconds >= 3600 ? `${Math.floor(seconds / 3600)}h ` : ''}${seconds >= 60 ? `${Math.floor(seconds / 60) % 60}m ` : ''}${seconds % 60}s`
+}
 
 export function formatTicketTriggerSource(
   task: Pick<

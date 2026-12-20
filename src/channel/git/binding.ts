@@ -45,7 +45,7 @@ export function createGitBinding(provider: GitProvider, channel: GitChannelInsta
     probe: (projectId, signal) => channel.probe(projectId, signal),
     collect: (context, signal) => channel.collectProject(context, signal),
     collectBranch: (projectId, branch, signal) => provider.collectBranchCi(channel, projectId, branch, signal),
-    onFailure: (project, reason) => console.error(`[${provider.id}:collect] ${project.name} ${project.remoteUrl} -> ${reason}`),
+    onFailure: (project, reason) => console.error(`[${provider.id}:collect] ${project.name} (${project.id}) -> ${reason}`),
   }
   return { delivery, collector, ingestor, answerer }
 }

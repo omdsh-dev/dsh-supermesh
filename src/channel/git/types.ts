@@ -6,6 +6,7 @@ import type {
   DeliveryResult,
   ItemKind,
   ProjectRow,
+  RepositoryRow,
   ResourceReaded,
   ThreadRow,
   TicketRow,
@@ -114,6 +115,7 @@ export interface GitRemotePort {
     options?: { since?: string, etag?: string },
   ) => Promise<{ rows: ChannelRow[], etag: string | null, notModified: boolean }>
   project: (projectId: string) => Promise<ProjectRow>
+  repositories: (projectId: string) => Promise<{ project: ProjectRow, repos: RepositoryRow[] }>
   bindingProject: (site: string, repository: string) => Promise<string | null>
   projectForRepository: (repository: string, site?: string) => Promise<ProjectRow>
   scopeOf: (project: ProjectRow) => Promise<string | null>
@@ -186,7 +188,7 @@ export interface GitProvider {
     site: string,
     target: GitRemoteTarget,
     repoRow: ChannelRow,
-    project: ProjectRow,
+    repository: RepositoryRow,
   ) => Promise<{ canonical: string, repositoryId: string, defaultBranch: string | null }>
   canonicalRepository?: (remote: GitRemotePort, site: string, repository: string, signal?: AbortSignal) => Promise<string | null>
   learnWebHost?: (site: string, webUrl: string) => Promise<void>
@@ -212,5 +214,5 @@ export interface GitProvider {
   collectProject: (remote: GitRemotePort, context: CollectContext, ports: GitBindingPorts, signal?: AbortSignal) => Promise<void>
   collectBranchCi: (remote: GitRemotePort, projectId: string, branch: string, signal?: AbortSignal) => Promise<void>
   closeIssue: (remote: GitRemotePort, target: GitResource, signal?: AbortSignal) => Promise<void>
-  openChangeRequestsByHead?: (remote: GitRemotePort, project: ProjectRow, branch: string, signal?: AbortSignal, owner?: string) => Promise<string[]>
+  openChangeRequestsByHead?: (remote: GitRemotePort, remoteUrl: string | null, branch: string, signal?: AbortSignal, owner?: string) => Promise<string[]>
 }

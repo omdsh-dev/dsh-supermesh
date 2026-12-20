@@ -83,10 +83,9 @@ model Thread {
   channel        Channel               @relation(fields: [channelId], references: [id])
   mainAgent      MainAgent?            @relation(fields: [mainAgentId], references: [id], onDelete: SetNull)
   project        Project?              @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  triggers       TriggerThread[]
-  tickets        TicketThread[]
-  ticketContexts TicketContextThread[]
-  inbox          Inbox[]
+  triggers TriggerThread[]
+  tickets  TicketThread[]
+  inbox    Inbox[]
 
   @@unique([channelId, refId])
   @@index([updatedAt])

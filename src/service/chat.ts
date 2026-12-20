@@ -59,6 +59,7 @@ import { now } from '@/channel/_shared/primitives'
 import {
   applyAdminBindToConfig,
   CHAT_SCENARIO_PRESET_LABELS,
+  CHAT_SCENARIO_PRESET_SPECS,
   chatPlatformOf,
   createAdminBindToken,
   createChatChannel,
@@ -857,11 +858,15 @@ async function buildChannelObserverSummary(
   const configuredIds = new Set(config.groups.map(item => item.chatId))
   const groups: ChatGroupObserverSummary[] = config.groups.map((group) => {
     const liveRoom = roomById.get(group.chatId)
+    const resolved = resolveGroupPolicy(config, group.chatId)
     return {
       chatId: group.chatId,
       ...(group.name || liveRoom?.title ? { name: group.name ?? liveRoom?.title } : {}),
       enabled: group.enabled !== false,
-      passiveGroupEnabled: group.passiveGroupEnabled ?? config.passiveGroupEnabled,
+      passiveGroupEnabled: resolved.passiveGroupEnabled,
+      scenarioPreset: resolved.scenarioPreset,
+      passiveIntervalSeconds: resolved.passiveIntervalSeconds,
+      passiveMessageCount: resolved.passiveMessageCount,
       ...(group.defaultProjectId ? { defaultProjectId: group.defaultProjectId } : {}),
       ...(group.observerCriteria ? { observerCriteria: { ...group.observerCriteria } } : {}),
       effectiveCriteria: mergeObserverCriteria(config.observer.criteria, group.observerCriteria),
@@ -878,6 +883,9 @@ async function buildChannelObserverSummary(
       ...(room.title !== room.chatId ? { name: room.title } : {}),
       enabled: room.listened,
       passiveGroupEnabled: resolved.passiveGroupEnabled,
+      scenarioPreset: resolved.scenarioPreset,
+      passiveIntervalSeconds: resolved.passiveIntervalSeconds,
+      passiveMessageCount: resolved.passiveMessageCount,
       ...(resolved.defaultProjectId ? { defaultProjectId: resolved.defaultProjectId } : {}),
       effectiveCriteria: resolved.observer.criteria,
       live: room.live,
@@ -897,6 +905,9 @@ async function buildChannelObserverSummary(
         chatId: trimmedChatId,
         enabled: isGroupListened(config, trimmedChatId),
         passiveGroupEnabled: resolved.passiveGroupEnabled,
+        scenarioPreset: resolved.scenarioPreset,
+        passiveIntervalSeconds: resolved.passiveIntervalSeconds,
+        passiveMessageCount: resolved.passiveMessageCount,
         ...(resolved.defaultProjectId ? { defaultProjectId: resolved.defaultProjectId } : {}),
         effectiveCriteria: resolved.observer.criteria,
       }
@@ -909,6 +920,12 @@ async function buildChannelObserverSummary(
     channelEnabled: overview.enabled,
     connectionStatus: overview.connectionStatus,
     observerEnabled: overview.observerEnabled,
+    passiveGroupEnabled: config.passiveGroupEnabled,
+    passiveIntervalSeconds: config.passiveIntervalSeconds,
+    passiveMessageCount: config.passiveMessageCount,
+    quietSeconds: config.observer.quietSeconds,
+    cooldownSeconds: config.observer.cooldownSeconds,
+    hourlyBudget: config.observer.hourlyBudget,
     budget: overview.budget,
     criteria: overview.criteria,
     groups,
@@ -1128,6 +1145,12 @@ export const chat = defineService({
 
   getChannel(id: string): ChatChannelInstance | undefined {
     return isChatChannelId(id) ? ensureInstance(id) : undefined
+  },
+
+  async loadCredentials(id: string): Promise<ChatCredentials | null> {
+    if (!isChatChannelId(id))
+      return null
+    return resolveStoredCredentials(id)
   },
 
   listChannels(): ChatChannelInstance[] {
@@ -1427,6 +1450,13 @@ export const chat = defineService({
       'addTriggerKeywords',
       'removeTriggerKeywords',
       'replaceTriggerKeywords',
+      'passiveGroupEnabled',
+      'scenarioPreset',
+      'passiveIntervalSeconds',
+      'passiveMessageCount',
+      'quietSeconds',
+      'cooldownSeconds',
+      'hourlyBudget',
       'actor',
       'reason',
     ])
@@ -1442,10 +1472,40 @@ export const chat = defineService({
       throw new TypeError('invalid_observer_criteria')
     if (input.instructions !== undefined && typeof input.instructions !== 'string')
       throw new TypeError('invalid_observer_criteria')
+    if (input.passiveGroupEnabled !== undefined && typeof input.passiveGroupEnabled !== 'boolean')
+      throw new TypeError('invalid_observer_criteria')
+    if (input.scenarioPreset !== undefined && !['inherit', 'quiet', 'smart', 'active'].includes(input.scenarioPreset))
+      throw new TypeError('invalid_observer_criteria')
+    if (input.passiveIntervalSeconds !== undefined && (typeof input.passiveIntervalSeconds !== 'number' || !Number.isFinite(input.passiveIntervalSeconds)))
+      throw new TypeError('invalid_observer_criteria')
+    if (input.passiveMessageCount !== undefined && (typeof input.passiveMessageCount !== 'number' || !Number.isFinite(input.passiveMessageCount)))
+      throw new TypeError('invalid_observer_criteria')
+    if (input.quietSeconds !== undefined && (typeof input.quietSeconds !== 'number' || !Number.isFinite(input.quietSeconds)))
+      throw new TypeError('invalid_observer_criteria')
+    if (input.cooldownSeconds !== undefined && (typeof input.cooldownSeconds !== 'number' || !Number.isFinite(input.cooldownSeconds)))
+      throw new TypeError('invalid_observer_criteria')
+    if (input.hourlyBudget !== undefined && (typeof input.hourlyBudget !== 'number' || !Number.isFinite(input.hourlyBudget) || input.hourlyBudget < 0 || input.hourlyBudget > 1_000))
+      throw new TypeError('invalid_observer_criteria')
     if (input.actor !== undefined && input.actor !== 'human' && input.actor !== 'orchestrator' && input.actor !== 'reception')
       throw new TypeError('invalid_observer_criteria')
     if (input.reason !== undefined && typeof input.reason !== 'string')
       throw new TypeError('invalid_observer_criteria')
+
+    const clampedInterval = input.passiveIntervalSeconds !== undefined
+      ? Math.max(10, Math.min(3_600, Math.trunc(input.passiveIntervalSeconds)))
+      : undefined
+    const clampedMessageCount = input.passiveMessageCount !== undefined
+      ? Math.max(1, Math.min(200, Math.trunc(input.passiveMessageCount)))
+      : undefined
+    const clampedQuietSeconds = input.quietSeconds !== undefined
+      ? Math.max(0, Math.min(3_600, Math.trunc(input.quietSeconds)))
+      : undefined
+    const clampedCooldownSeconds = input.cooldownSeconds !== undefined
+      ? Math.max(0, Math.min(86_400, Math.trunc(input.cooldownSeconds)))
+      : undefined
+    const clampedHourlyBudget = input.hourlyBudget !== undefined
+      ? Math.trunc(input.hourlyBudget)
+      : undefined
 
     const replaceFocusTopics = validateOptionalStringArray(input.replaceFocusTopics ?? input.focusTopics)
     const addFocusTopics = validateOptionalStringArray(input.addFocusTopics)
@@ -1457,7 +1517,7 @@ export const chat = defineService({
     const addTriggerKeywords = validateOptionalStringArray(input.addTriggerKeywords)
     const removeTriggerKeywords = validateOptionalStringArray(input.removeTriggerKeywords)
 
-    const hasMutation = input.instructions !== undefined
+    const hasCriteriaMutation = input.instructions !== undefined
       || replaceFocusTopics !== undefined
       || addFocusTopics !== undefined
       || removeFocusTopics !== undefined
@@ -1467,7 +1527,14 @@ export const chat = defineService({
       || replaceTriggerKeywords !== undefined
       || addTriggerKeywords !== undefined
       || removeTriggerKeywords !== undefined
-    if (!hasMutation)
+    const hasPassiveMutation = input.passiveGroupEnabled !== undefined
+      || input.scenarioPreset !== undefined
+      || clampedInterval !== undefined
+      || clampedMessageCount !== undefined
+      || clampedQuietSeconds !== undefined
+      || clampedCooldownSeconds !== undefined
+      || clampedHourlyBudget !== undefined
+    if (!hasCriteriaMutation && !hasPassiveMutation)
       throw new TypeError('invalid_observer_criteria')
 
     const resolved = await resolveChatTarget({
@@ -1481,7 +1548,13 @@ export const chat = defineService({
 
     const targetChannelId = resolved.channelId
     const targetChatId = resolved.chatId
+    if (targetChatId && (clampedQuietSeconds !== undefined || clampedCooldownSeconds !== undefined || clampedHourlyBudget !== undefined))
+      throw new TypeError('channel_scope_required')
+    if (!targetChatId && input.scenarioPreset === 'inherit')
+      throw new TypeError('invalid_observer_criteria')
+
     const notes: string[] = []
+    const passiveDiffs: string[] = []
     let beforeSnapshot: Partial<ChatObserverCriteria> = {}
     let afterSnapshot: Partial<ChatObserverCriteria> = {}
 
@@ -1491,6 +1564,7 @@ export const chat = defineService({
       let updatedRaw: ChatChannelConfig
 
       if (targetChatId) {
+        const priorPolicy = resolveGroupPolicy(current, targetChatId)
         const nextGroups: ChatGroupOverride[] = current.groups.map(group => ({ ...group }))
         const idx = nextGroups.findIndex(group => group.chatId === targetChatId)
         const priorCriteria: Partial<ChatObserverCriteria> = idx >= 0
@@ -1549,18 +1623,49 @@ export const chat = defineService({
           ...(keywordResult ? { triggerKeywords: keywordResult.next } : {}),
         }
 
-        if (idx >= 0) {
-          nextGroups[idx] = {
-            ...nextGroups[idx]!,
-            observerCriteria: mergedGroupCriteria,
+        const nextGroup: ChatGroupOverride = idx >= 0
+          ? { ...nextGroups[idx]! }
+          : { chatId: targetChatId }
+        if (hasCriteriaMutation)
+          nextGroup.observerCriteria = mergedGroupCriteria
+
+        if (input.scenarioPreset === 'inherit') {
+          delete nextGroup.scenarioPreset
+          delete nextGroup.passiveGroupEnabled
+          delete nextGroup.passiveIntervalSeconds
+          delete nextGroup.passiveMessageCount
+        }
+        else if (input.scenarioPreset) {
+          nextGroup.scenarioPreset = input.scenarioPreset
+          delete nextGroup.passiveGroupEnabled
+          delete nextGroup.passiveIntervalSeconds
+          delete nextGroup.passiveMessageCount
+        }
+
+        const hasDirectGroupPassiveKnobs = input.passiveGroupEnabled !== undefined
+          || clampedInterval !== undefined
+          || clampedMessageCount !== undefined
+        if (hasDirectGroupPassiveKnobs) {
+          if (nextGroup.scenarioPreset && nextGroup.scenarioPreset !== 'inherit' && nextGroup.scenarioPreset !== 'custom') {
+            const spec = CHAT_SCENARIO_PRESET_SPECS[nextGroup.scenarioPreset]
+            nextGroup.scenarioPreset = 'custom'
+            nextGroup.passiveGroupEnabled = spec.passiveGroupEnabled
+            nextGroup.passiveIntervalSeconds = spec.passiveIntervalSeconds
+            nextGroup.passiveMessageCount = spec.passiveMessageCount
           }
+          if (input.passiveGroupEnabled !== undefined)
+            nextGroup.passiveGroupEnabled = input.passiveGroupEnabled
+          if (clampedInterval !== undefined)
+            nextGroup.passiveIntervalSeconds = clampedInterval
+          if (clampedMessageCount !== undefined)
+            nextGroup.passiveMessageCount = clampedMessageCount
         }
-        else {
-          nextGroups.push({
-            chatId: targetChatId,
-            observerCriteria: mergedGroupCriteria,
-          })
-        }
+
+        if (idx >= 0)
+          nextGroups[idx] = nextGroup
+        else
+          nextGroups.push(nextGroup)
+
         updatedRaw = normalizeChatConfig({
           ...current,
           groups: nextGroups,
@@ -1568,6 +1673,18 @@ export const chat = defineService({
         })
         const savedGroup = updatedRaw.groups.find(group => group.chatId === targetChatId)
         afterSnapshot = savedGroup?.observerCriteria ? { ...savedGroup.observerCriteria } : {}
+
+        if (hasPassiveMutation) {
+          const afterPolicy = resolveGroupPolicy(updatedRaw, targetChatId)
+          if (priorPolicy.scenarioPreset !== afterPolicy.scenarioPreset)
+            passiveDiffs.push(`scenarioPreset: ${priorPolicy.scenarioPreset} → ${afterPolicy.scenarioPreset}`)
+          if (priorPolicy.passiveGroupEnabled !== afterPolicy.passiveGroupEnabled)
+            passiveDiffs.push(`passiveGroupEnabled: ${priorPolicy.passiveGroupEnabled} → ${afterPolicy.passiveGroupEnabled}`)
+          if (priorPolicy.passiveIntervalSeconds !== afterPolicy.passiveIntervalSeconds)
+            passiveDiffs.push(`passiveIntervalSeconds: ${priorPolicy.passiveIntervalSeconds} → ${afterPolicy.passiveIntervalSeconds}`)
+          if (priorPolicy.passiveMessageCount !== afterPolicy.passiveMessageCount)
+            passiveDiffs.push(`passiveMessageCount: ${priorPolicy.passiveMessageCount} → ${afterPolicy.passiveMessageCount}`)
+        }
       }
       else {
         beforeSnapshot = {
@@ -1604,17 +1721,61 @@ export const chat = defineService({
             })
           : null
 
+        const nextCriteria: ChatObserverCriteria = {
+          instructions: input.instructions !== undefined ? input.instructions : current.observer.criteria.instructions,
+          focusTopics: focusResult ? focusResult.next : current.observer.criteria.focusTopics,
+          ignoreTopics: ignoreResult ? ignoreResult.next : current.observer.criteria.ignoreTopics,
+          triggerKeywords: keywordResult ? keywordResult.next : (current.observer.criteria.triggerKeywords ?? []),
+        }
+
+        let nextScenarioPreset = current.scenarioPreset
+        let nextPassiveGroupEnabled = current.passiveGroupEnabled
+        let nextPassiveIntervalSeconds = current.passiveIntervalSeconds
+        let nextPassiveMessageCount = current.passiveMessageCount
+        let nextObserver = { ...current.observer, criteria: nextCriteria }
+
+        if (input.scenarioPreset && input.scenarioPreset !== 'inherit') {
+          const spec = CHAT_SCENARIO_PRESET_SPECS[input.scenarioPreset]
+          nextScenarioPreset = input.scenarioPreset
+          nextPassiveGroupEnabled = spec.passiveGroupEnabled
+          nextPassiveIntervalSeconds = spec.passiveIntervalSeconds
+          nextPassiveMessageCount = spec.passiveMessageCount
+          nextObserver = { ...nextObserver, ...spec.observer, criteria: nextCriteria }
+        }
+
+        const hasDirectChannelPassiveKnobs = input.passiveGroupEnabled !== undefined
+          || clampedInterval !== undefined
+          || clampedMessageCount !== undefined
+          || clampedQuietSeconds !== undefined
+          || clampedCooldownSeconds !== undefined
+          || clampedHourlyBudget !== undefined
+        if (hasDirectChannelPassiveKnobs) {
+          if (nextScenarioPreset && nextScenarioPreset !== 'custom')
+            nextScenarioPreset = 'custom'
+          if (input.passiveGroupEnabled !== undefined) {
+            nextPassiveGroupEnabled = input.passiveGroupEnabled
+            if (input.passiveGroupEnabled)
+              nextObserver = { ...nextObserver, enabled: true }
+          }
+          if (clampedInterval !== undefined)
+            nextPassiveIntervalSeconds = clampedInterval
+          if (clampedMessageCount !== undefined)
+            nextPassiveMessageCount = clampedMessageCount
+          if (clampedQuietSeconds !== undefined)
+            nextObserver = { ...nextObserver, quietSeconds: clampedQuietSeconds }
+          if (clampedCooldownSeconds !== undefined)
+            nextObserver = { ...nextObserver, cooldownSeconds: clampedCooldownSeconds }
+          if (clampedHourlyBudget !== undefined)
+            nextObserver = { ...nextObserver, hourlyBudget: clampedHourlyBudget }
+        }
+
         updatedRaw = normalizeChatConfig({
           ...current,
-          observer: {
-            ...current.observer,
-            criteria: {
-              instructions: input.instructions !== undefined ? input.instructions : current.observer.criteria.instructions,
-              focusTopics: focusResult ? focusResult.next : current.observer.criteria.focusTopics,
-              ignoreTopics: ignoreResult ? ignoreResult.next : current.observer.criteria.ignoreTopics,
-              triggerKeywords: keywordResult ? keywordResult.next : (current.observer.criteria.triggerKeywords ?? []),
-            },
-          },
+          ...(nextScenarioPreset ? { scenarioPreset: nextScenarioPreset } : {}),
+          passiveGroupEnabled: nextPassiveGroupEnabled,
+          passiveIntervalSeconds: nextPassiveIntervalSeconds,
+          passiveMessageCount: nextPassiveMessageCount,
+          observer: nextObserver,
           updatedAt: now(),
         })
         afterSnapshot = {
@@ -1623,19 +1784,42 @@ export const chat = defineService({
           ignoreTopics: [...updatedRaw.observer.criteria.ignoreTopics],
           ...(updatedRaw.observer.criteria.triggerKeywords?.length ? { triggerKeywords: [...updatedRaw.observer.criteria.triggerKeywords] } : {}),
         }
+
+        if (hasPassiveMutation) {
+          if (current.scenarioPreset !== updatedRaw.scenarioPreset)
+            passiveDiffs.push(`scenarioPreset: ${current.scenarioPreset ?? 'default'} → ${updatedRaw.scenarioPreset ?? 'default'}`)
+          if (current.passiveGroupEnabled !== updatedRaw.passiveGroupEnabled)
+            passiveDiffs.push(`passiveGroupEnabled: ${current.passiveGroupEnabled} → ${updatedRaw.passiveGroupEnabled}`)
+          if (current.passiveIntervalSeconds !== updatedRaw.passiveIntervalSeconds)
+            passiveDiffs.push(`passiveIntervalSeconds: ${current.passiveIntervalSeconds} → ${updatedRaw.passiveIntervalSeconds}`)
+          if (current.passiveMessageCount !== updatedRaw.passiveMessageCount)
+            passiveDiffs.push(`passiveMessageCount: ${current.passiveMessageCount} → ${updatedRaw.passiveMessageCount}`)
+          if (current.observer.quietSeconds !== updatedRaw.observer.quietSeconds)
+            passiveDiffs.push(`quietSeconds: ${current.observer.quietSeconds} → ${updatedRaw.observer.quietSeconds}`)
+          if (current.observer.cooldownSeconds !== updatedRaw.observer.cooldownSeconds)
+            passiveDiffs.push(`cooldownSeconds: ${current.observer.cooldownSeconds} → ${updatedRaw.observer.cooldownSeconds}`)
+          if (current.observer.hourlyBudget !== updatedRaw.observer.hourlyBudget)
+            passiveDiffs.push(`hourlyBudget: ${current.observer.hourlyBudget} → ${updatedRaw.observer.hourlyBudget}`)
+        }
       }
 
       await storage.setItem(key, updatedRaw)
       return updatedRaw
     })
 
+    if (passiveDiffs.length > 0)
+      notes.push(`已更新旁听参数：${passiveDiffs.join('，')}`)
+
+    const defaultReason = passiveDiffs.length > 0
+      ? `调整旁听配置：${passiveDiffs.join('，')}`
+      : (input.actor === 'orchestrator' || input.actor === 'reception' ? '代理自主调优旁听规则' : '人工更新旁听规则')
     const change: ChatObserverCriteriaChangeRecord = {
       id: randomUUID(),
       channelId: targetChannelId,
       ...(targetChatId ? { chatId: targetChatId } : {}),
       scope: targetChatId ? 'group' : 'channel',
       actor: input.actor ?? 'human',
-      reason: (input.reason?.trim() || (input.actor === 'orchestrator' || input.actor === 'reception' ? '代理自主调优旁听规则' : '人工更新旁听规则')).slice(0, 300),
+      reason: (input.reason?.trim() || defaultReason).slice(0, 300),
       at: now(),
       before: beforeSnapshot,
       after: afterSnapshot,

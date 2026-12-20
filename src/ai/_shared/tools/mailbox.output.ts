@@ -39,6 +39,7 @@ interface MailMessage {
   threadId?: string | null
   triggerId?: string | null
   ticketId?: string | null
+  actionKind?: string | null
   trigger?: MailTrigger
   thread?: MailThread
   authorization?: {
@@ -56,12 +57,24 @@ interface MailMessage {
   followup?: FollowupLike
 }
 
+interface MailRepository {
+  id: string
+  name: string
+  slug: string
+  directory?: string
+  remoteUrl?: string | null
+  defaultBranch?: string | null
+  sourceKind?: string
+  enabled?: boolean | number
+}
+
 interface MailProject {
   id: string
   name: string
   directory?: string
   remoteUrl?: string | null
   repository?: string | null
+  repositories?: MailRepository[]
 }
 
 export interface MailboxView {
@@ -129,6 +142,7 @@ function renderSelected(message: MailMessage): string {
     `kind=${message.kind}`,
     `status=${message.status ?? 'null'}`,
     `ticketId=${message.ticketId ?? 'null'}`,
+    message.actionKind ? `actionKind=${message.actionKind}` : undefined,
     message.title ? `title=${field(message.title)}` : undefined,
   )
   const authority = line(
@@ -218,9 +232,17 @@ export function formatMailbox(refs: ShortIds, mailbox: MailboxView, options: { s
       projects: view.projects.map(project => ({
         id: project.id,
         name: project.name,
-        repository: project.repository ?? null,
-        directory: project.directory ?? null,
-        remoteUrl: project.remoteUrl ?? null,
+        ...(project.repositories?.length
+          ? {
+              repositories: project.repositories
+                .map(repo => `${repo.slug}(${repo.sourceKind ?? (repo.remoteUrl ? 'clone' : 'local')}${repo.directory ? `:${repo.directory}` : ''}${repo.remoteUrl ? `,${repo.remoteUrl}` : ''})`)
+                .join('; '),
+            }
+          : {
+              repository: project.repository ?? null,
+              directory: project.directory ?? null,
+              remoteUrl: project.remoteUrl ?? null,
+            }),
       })),
     }))
   }

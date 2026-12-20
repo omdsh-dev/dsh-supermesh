@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Supermesh 多代理编排",
-    "description": "把 GitHub / GitLab 的 issue、PR 与评论变成任务，交给各自 worktree 里的 Worker 改代码、开 PR，再由上级代理验收收尾。"
+    "description": "统一编排聊天与代码托管渠道，支持多仓库与纯本地仓库工单执行、实时 Timeline 追踪与独立结果验收合入。"
   }
 }

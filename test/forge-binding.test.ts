@@ -24,7 +24,8 @@ beforeEach(async () => {
   ticketThread = new TicketThread(connection)
   await connection.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: '2026-01-01T00:00:00.000Z' }).execute()
   for (const id of ['p1', 'p2']) {
-    await connection.insertInto('project').values({ id, name: id, workspaceId: `w-${id}`, directory: `/repo/${id}`, remoteUrl: 'https://github.com/owner/repo', enabled: 1, orchestratorSessionId: null, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' }).execute()
+    await connection.insertInto('project').values({ id, name: id, enabled: 1, orchestratorSessionId: null, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' }).execute()
+    await connection.insertInto('repository').values({ id: `repo-${id}`, projectId: id, name: id, slug: id, workspaceId: `w-${id}`, directory: `/repo/${id}`, remoteUrl: 'https://github.com/owner/repo', defaultBranch: null, sourceKind: 'clone', enabled: 1, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' }).execute()
   }
   await connection.insertInto('ticket').values([
     { id: 'T-001', projectId: 'p1', channelId: 'github', title: 'a', description: null, status: 'queued', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', startedAt: null, endedAt: null, prUrl: 'https://github.com/owner/repo/pull/7', prState: null, ciState: null, paused: 0, prepareError: null },

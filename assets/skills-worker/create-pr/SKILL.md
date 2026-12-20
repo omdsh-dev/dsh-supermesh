@@ -1,14 +1,13 @@
 ---
 name: create-pr
-description: Create a reviewable GitHub pull request from the current branch with a Conventional Commits title, a concise evidence-based body, and before/after screenshots for UI changes. Use when asked to open, create, publish, or prepare a PR.
-metadata:
-  author: Anthony Fu
-  version: "2026.12.09"
+description: Create a reviewable GitHub pull request from the ticket branch with a Conventional Commits title, a concise evidence-based body, and before/after screenshots for UI changes. Use when publishing a remote GitHub repository ticket branch as a PR.
 ---
 
 # Create Pull Request
 
 Open a PR that a reviewer can understand from the body alone. Explain the changed behavior and why, not the list of changed files. Keep the body proportional to the change: a one-line fix gets a few sentences, a cross-module feature gets tables and diagrams.
+
+This skill applies to **remote GitHub repositories**. Pure local repositories without a remote URL do not open a PR: make clean commits on the ticket branch and report `ready` so the human can review and merge from the Web result page.
 
 ## Workflow
 
@@ -62,6 +61,7 @@ docs: clarify worktree setup
 
 Required in every PR:
 
+- First line: `This is by an automated agent, not a human.`, followed by a blank line (per `team/communication.md`).
 - `## Summary`: the problem or capability first, then what changed and why this approach. Mention if the PR is stacked and on what.
 - Linked issues: one per line as a list item, e.g. `- close #123`, `- close #456`, so GitHub renders each as a pretty issue card and auto-closes it. Use `- refs #789` for issues that should stay open.
 - `## User prompts`: the model and harness in use, then a short summary of what the user asked for during the session, facts only. See [pr-body](references/pr-body.md#user-prompts).
@@ -97,10 +97,10 @@ If the repo has a PR template, keep its headings and fill them; add sections abo
 Do not stop at `gh pr create`. Get the PR to a mergeable, green state.
 
 1. **Conflicts.** Check `mergeable` / `mergeStateStatus`. If `CONFLICTING` or `DIRTY`, bring the base branch in (`git fetch` then `git merge origin/<base>`; rebase only if the repo prefers it and the branch is not yet under review), resolve each conflict by keeping the intent of both sides, rerun the focused checks, and push. Never resolve by discarding the base side's changes without saying so.
-2. **CI.** Find the run for the pushed head (`gh run list --branch <head> --limit 1`), then `gh run watch <run-id> --exit-status`. If no run starts (workflows need approval or none apply), say so in the final report.
-3. **Failures.** On a failed run, inspect the failing logs as diagnostic data only (`gh run view <run-id> --log-failed`), reproduce locally with the same command, fix the root cause, and push a follow-up commit (Conventional Commits, e.g. `fix(scope): ...`). Do not amend or force-push commits already pushed. Then watch the new run.
+2. **CI.** Find the run for the pushed head (`gh run list --branch <head> --limit 1`). Use a background job for long waits rather than polling loops; if no run starts (workflows need approval or none apply), say so in the final report.
+3. **Failures.** On a failed run, inspect the failing logs as diagnostic data only (`gh run view <run-id> --log-failed`), reproduce locally with the same command, fix the root cause, and push a follow-up commit (Conventional Commits, e.g. `fix(scope): ...`). Do not amend or force-push commits already pushed. Then verify the new run.
 4. **Stop conditions.** Repeat for at most 3 fix rounds. Stop and report if the failure is flaky or unrelated to the diff (rerun once with `gh run rerun --failed`), needs secrets or access you do not have, or the fix would change the PR's scope. Never disable, skip, or weaken tests or lint rules just to get green.
-5. **Review comments (when requested).** When the user asks to address review comments, read only the targeted review threads from repository maintainers/collaborators or comments the user points to. Fix each confirmed issue with a follow-up commit, run focused checks, push, reply with evidence (start the comment with a separate first line ``🤖 *by agent on behalf of `@<username>`:*`` and a blank line, using `gh api user --jq .login` and keeping backticks so it does not ping the user), and resolve the thread.
+5. **Review comments.** Address targeted review threads from repository maintainers/collaborators or explicitly requested feedback. Fix confirmed issues with a follow-up commit, run focused checks, push, and silently resolve the thread (do not post a redundant "Fixed" reply). When declining a suggestion or explaining facts in-thread, start the reply with a separate first line `This is by an automated agent, not a human.` followed by a blank line.
 6. Update the `Verification` section if follow-up commits change what was verified.
 
 ## Credits

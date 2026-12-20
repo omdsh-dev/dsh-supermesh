@@ -94,12 +94,28 @@ export const issueRefs = defineService({
     if (!numbers.length || errors.length)
       return { issues, errors, remoteUrl: undefined }
     const project = await db.project.findById(projectId)
-    const remoteUrl = project?.remoteUrl
+    let remoteUrl: string | null | undefined
     let repo: ResolvedRepository
     try {
       if (!project?.enabled)
         throw new ChannelError(project ? 'project_disabled' : 'unknown_project')
-      repo = await repositoryFor(project.remoteUrl)
+      const repos = await db.repository.listEnabledByProject(projectId)
+      let matched: { repo: ResolvedRepository, remoteUrl: string } | undefined
+      for (const candidate of repos) {
+        if (!candidate.remoteUrl)
+          continue
+        try {
+          matched = { repo: await repositoryFor(candidate.remoteUrl), remoteUrl: candidate.remoteUrl }
+          break
+        }
+        catch {
+          continue
+        }
+      }
+      if (!matched)
+        throw new ChannelError('unknown_repository')
+      repo = matched.repo
+      remoteUrl = matched.remoteUrl
       if (!(await db.channel.findById(repo.provider.id))?.enabled)
         throw new ChannelError('channel_disabled')
     }

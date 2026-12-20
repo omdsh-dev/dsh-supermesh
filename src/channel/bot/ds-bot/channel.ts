@@ -50,12 +50,20 @@ import {
   renderChatHistoryItems,
 } from '@/channel/chat/archive'
 import { isGroupListened, resolveGroupPolicy } from '@/channel/chat/config'
+import {
+  buildResultCardData,
+  formatPlainRepoAddPrompt,
+  formatPlainResultCard,
+  parseNaturalResultReply,
+  parseRepoActionPayload,
+} from '@/channel/chat/result-card'
 import { db } from '@/database'
 import { isOpenAsk } from '@/database/inbox-roles'
 import { singlet } from '@/runtime/singlet'
 import { administrator } from '@/service/administrator'
 import { courier } from '@/service/courier'
 import { inbox } from '@/service/inbox'
+import { result as resultService } from '@/service/result'
 import { setting } from '@/service/setting'
 import { triggerRouting } from '@/service/trigger-routing'
 import { formatActorDisplay, sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
@@ -469,6 +477,18 @@ export function createDsBotChannel(driver: BotDriver, deps: BotChannelDeps): Bot
         return { action: 'dropped', reason: decided.reason ?? 'user_not_allowed', askId, threadId }
       return { action: decision === 'approve' ? 'approved' : 'rejected', askId, threadId, triggerId: approval.triggerId }
     }
+    if (ask.actionKind === 'repo_add') {
+      if (!canDispatch)
+        return { action: 'dropped', reason: 'user_not_allowed', askId, threadId }
+      const decision = !/[\r\n]/.test(answer) && parseApprovalTextReply(answer)?.decision
+      if (!decision)
+        return null
+      const answered = await inbox.answerAskByUser(askId, decision === 'approve' ? '批准' : '拒绝', now())
+      if (!answered)
+        return { action: 'ignored', reason: 'already_answered', threadId }
+      await wakeAnswerMailboxes()
+      return { action: decision === 'approve' ? 'approved' : 'rejected', askId, threadId }
+    }
     if (quotedRef?.kind === 'approval')
       return null
     if (!canDispatch) {
@@ -481,6 +501,85 @@ export function createDsBotChannel(driver: BotDriver, deps: BotChannelDeps): Bot
       return { action: 'ignored', reason: 'already_answered', threadId }
     await wakeAnswerMailboxes()
     return { action: 'answered', askId, threadId, ...(ask.triggerId ? { triggerId: ask.triggerId } : {}) }
+  }
+
+  async function tryResolveResultReply(
+    message: BotInboundMessage,
+    resolvedRef: ReturnType<typeof defaultThreadRef>,
+    threadId: string,
+    quotedIds: readonly string[],
+    effectiveMentioned: boolean,
+    canDispatch: boolean,
+    signal?: AbortSignal,
+  ): Promise<BotInboundOutcome | null> {
+    if (!canDispatch || message.mentionedOthers || message.nativeAnswer)
+      return null
+    const text = (message.replyText ?? message.text).trim()
+    const parsed = parseNaturalResultReply(text)
+    if (!parsed)
+      return null
+
+    let targetTicketId: string | null = null
+    for (const remoteId of quotedIds) {
+      const row = await db.inbox.findByExternalMessageId(remoteId)
+      if (row?.replyPurpose === 'result' && row.ticketId) {
+        targetTicketId = row.ticketId
+        break
+      }
+    }
+
+    if (!targetTicketId && effectiveMentioned) {
+      const linkedTicketIds = await db.ticketThread.listTicketIds(threadId)
+      const readyTickets = (await Promise.all(linkedTicketIds.map(id => db.ticket.findById(id))))
+        .filter((ticket): ticket is NonNullable<typeof ticket> => Boolean(ticket && ticket.status === 'ready'))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      if (readyTickets.length > 0)
+        targetTicketId = readyTickets[0]!.id
+    }
+
+    if (!targetTicketId)
+      return null
+
+    const ticket = await db.ticket.findById(targetTicketId)
+    if (!ticket || ticket.status !== 'ready')
+      return null
+
+    if (parsed.action === 'merge') {
+      const repos = await db.ticketRepository.listByTicket(ticket.id)
+      if (repos.length === 0) {
+        await resultService.accept(ticket.id)
+        await sendSystemReply(message, resolvedRef.refId, threadId, `result-accept:${message.messageId}`, `已确认完成工单 ${ticket.id}（${ticket.title}）。`, signal)
+        return { action: 'answered', reason: 'result_accepted', threadId }
+      }
+      const outcome = await resultService.mergeAll(ticket.id)
+      if (outcome.ok) {
+        await sendSystemReply(message, resolvedRef.refId, threadId, `result-merge:${message.messageId}`, `已完成工单 ${ticket.id}（${ticket.title}）的全部仓库合入。`, signal)
+      }
+      else {
+        const conflicts = outcome.results.flatMap(item => item.conflictFiles)
+        const errors = outcome.results.filter(item => !item.ok).map(item => `${item.repositoryName}: ${item.error ?? '合入失败'}`)
+        const url = resultService.buildResultUrl(ticket.id)
+        const detail = conflicts.length
+          ? `存在合并冲突（${conflicts.slice(0, 5).join(', ')}），请前往结果页解冲突或回复「修改：帮我解冲突」：${url}`
+          : `${errors.join('；')}。请前往结果页查看：${url}`
+        await sendSystemReply(message, resolvedRef.refId, threadId, `result-conflict:${message.messageId}`, `工单 ${ticket.id} 合入未完成：${detail}`, signal)
+      }
+      return { action: 'answered', reason: outcome.ok ? 'result_merged' : 'result_conflict', threadId }
+    }
+
+    if (parsed.action === 'dismiss') {
+      await resultService.dismiss(ticket.id, 'dismissed_from_chat')
+      await sendSystemReply(message, resolvedRef.refId, threadId, `result-dismiss:${message.messageId}`, `已放弃工单 ${ticket.id}（${ticket.title}）并清理工作区。`, signal)
+      return { action: 'answered', reason: 'result_dismissed', threadId }
+    }
+
+    if (parsed.action === 'reject' && parsed.feedback) {
+      await resultService.reject(ticket.id, { feedback: parsed.feedback })
+      await sendSystemReply(message, resolvedRef.refId, threadId, `result-reject:${message.messageId}`, `已将修改意见打回给 ${ticket.id} 的 Worker 继续处理。`, signal)
+      return { action: 'answered', reason: 'result_rejected', threadId }
+    }
+
+    return null
   }
 
   async function resolveEffectiveProjectId(
@@ -937,6 +1036,35 @@ export function createDsBotChannel(driver: BotDriver, deps: BotChannelDeps): Bot
     if (message.nativeAnswer)
       return { action: 'ignored', reason: 'unmatched_answer', threadId }
 
+    const resultAction = !message.isBot && await tryResolveResultReply(message, resolvedRef, threadId, quotedIds, effectiveMentioned, access.canDispatch, signal)
+    if (resultAction) {
+      if (message.text.trim()) {
+        const actedAt = normalizeIsoTimestamp(message.createdAt)
+        await recordChatArchiveMessage(driver.id, message.chatId, {
+          messageId: message.messageId,
+          senderId: message.senderId,
+          senderName: actorLabel,
+          scope: message.scope,
+          mentionedBot: effectiveMentioned,
+          text: message.text,
+          createdAt: actedAt,
+          ...(message.replyToMessageId ? { replyToMessageId: message.replyToMessageId } : {}),
+          ...(message.rootId ? { rootId: message.rootId } : {}),
+          ...(message.parentId ? { parentId: message.parentId } : {}),
+          ...(message.url ? { url: message.url } : {}),
+        })
+        await recordChatRoomMeta(driver.id, {
+          chatId: message.chatId,
+          scope: message.scope,
+          ...(message.chatTitle ? { title: message.chatTitle } : {}),
+          lastMessageAt: actedAt,
+          lastMessagePreview: message.text,
+          lastSenderName: actorLabel,
+        })
+      }
+      return resultAction
+    }
+
     const groupPolicy = message.scope === 'group' ? resolveGroupPolicy(config, message.chatId) : undefined
     const directAllowed = message.scope === 'direct' ? config.directEnabled : groupPolicy!.directEnabled
     if (!directAllowed) {
@@ -1062,15 +1190,18 @@ export function createDsBotChannel(driver: BotDriver, deps: BotChannelDeps): Bot
       if (!current || current.status !== 'pending' || current.type !== row.type || current.kind !== row.kind)
         return { ok: false, reason: 'delivery_superseded' }
       const targetType = current.targetType === 'bot' ? 'bot' : 'group'
+      const resultCard = current.replyPurpose === 'result' && current.ticketId
+        ? await buildResultCardData(current.ticketId)
+        : null
       const request: BotOutboundRequest = {
         inboxId: current.id,
         kind: 'notice',
         scope: targetType === 'bot' ? 'direct' : 'group',
         chatId: targetType === 'bot' ? `dm:${current.targetId}` : String(current.targetId),
-        threadId: '',
+        threadId: current.threadId ?? '',
         refId: '',
         triggerId: '',
-        text: current.message,
+        text: resultCard ? formatPlainResultCard(resultCard, { channelPlatform: 'ds-bot' }) : current.message,
         rawMessage: current.message,
         target: { type: targetType, id: String(current.targetId) },
       }
@@ -1079,6 +1210,8 @@ export function createDsBotChannel(driver: BotDriver, deps: BotChannelDeps): Bot
       const sent = activeHandle?.send
         ? await activeHandle.send(request, signal)
         : await driver.send(request, credentials, signal)
+      if (sent.remoteId && current.replyPurpose === 'result')
+        await db.inbox.setExternalMessageId(current.id, sent.remoteId)
       await courier.record(driver.id, receiptKey, `receipt:${current.id}`, { remoteId: sent.remoteId, url: sent.url, at: now() } satisfies BotDeliveryReceipt)
       await db.inbox.resetDelivery(current.id, now())
       await db.inbox.markDone(current.id, now())
@@ -1128,7 +1261,7 @@ export function createDsBotChannel(driver: BotDriver, deps: BotChannelDeps): Bot
         return { ok: true }
       if (row.status === 'cancelled')
         return { ok: false, reason: 'delivery_superseded' }
-      if (row.type === 'user' && row.kind === 'notice' && row.replyPurpose === 'notice' && !row.triggerId
+      if (row.type === 'user' && row.kind === 'notice' && (row.replyPurpose === 'notice' || row.replyPurpose === 'result') && !row.triggerId
         && row.channelId === driver.id && (row.targetType === 'bot' || row.targetType === 'group') && row.targetId) {
         return deliverTargetNotice(row, signal)
       }
@@ -1151,7 +1284,7 @@ export function createDsBotChannel(driver: BotDriver, deps: BotChannelDeps): Bot
 
         if (row.ticketId) {
           const ticket = await db.ticket.findById(row.ticketId)
-          if (row.kind === 'ask' && ticket && ['done', 'completed', 'cancelled'].includes(ticket.status))
+          if (row.kind === 'ask' && ticket && ['done', 'cancelled'].includes(ticket.status))
             throw new ChannelError('delivery_superseded')
           if (!ticket)
             throw new ChannelError('scope_denied')
@@ -1216,12 +1349,26 @@ export function createDsBotChannel(driver: BotDriver, deps: BotChannelDeps): Bot
           ).isAdmin,
         )
 
+        const isResultCard = current.replyPurpose === 'result' && Boolean(current.ticketId)
+        const resultCard = isResultCard ? await buildResultCardData(current.ticketId!) : null
+        const repoAddPayload = current.kind === 'ask' && current.actionKind === 'repo_add'
+          ? parseRepoActionPayload(current.actionPayload)
+          : null
+
         let outboundKind: BotOutboundRequest['kind'] = 'notice'
         let text = current.message
         const reply = scope === 'group'
           ? `请点击「回复」引用这条消息，或直接 @${activeHandle?.status?.().botName || statusState.botName || 'Mesh'} `
           : '请点击「回复」引用这条消息'
-        if (approval) {
+        if (resultCard) {
+          outboundKind = 'notice'
+          text = formatPlainResultCard(resultCard, { channelPlatform: 'ds-bot' })
+        }
+        else if (repoAddPayload) {
+          outboundKind = 'ask'
+          text = formatPlainRepoAddPrompt({ askId: current.id, question: current.message, payload: repoAddPayload }, reply)
+        }
+        else if (approval) {
           const requesterLine = approval.requesterName ? `发起人：${approval.requesterName}${scope === 'direct' ? '（私聊）' : ''}\n` : ''
           const titleLine = approval.title ? `【建单确认】${approval.title}` : '【建单确认】检测到可跟进事项'
           const bodyLine = approval.summary || current.message
@@ -1267,6 +1414,9 @@ export function createDsBotChannel(driver: BotDriver, deps: BotChannelDeps): Bot
         const sent = activeHandle?.send
           ? await activeHandle.send(request, signal)
           : await driver.send(request, credentials, signal)
+
+        if (sent.remoteId && (isResultCard || repoAddPayload))
+          await db.inbox.setExternalMessageId(current.id, sent.remoteId)
 
         if (isMemberDirectApproval && approval && config) {
           const globalAdmins = await botAdministratorsFor()

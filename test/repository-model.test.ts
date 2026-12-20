@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { migrations } from '@/database/migrations'
 import { Inbox } from '@/database/models/inbox'
 import { Project } from '@/database/models/project'
+import { Repository } from '@/database/models/repository'
 import { Thread } from '@/database/models/thread'
 import { TicketThread } from '@/database/models/ticket-thread'
 import { Trigger } from '@/database/models/trigger'
@@ -13,6 +14,7 @@ import { Trigger } from '@/database/models/trigger'
 const now = '2026-11-17T00:00:00.000Z'
 let connection: Kysely<DB>
 let project: Project
+let repository: Repository
 
 beforeEach(() => {
   const sqlite = new DatabaseSync(':memory:')
@@ -20,6 +22,7 @@ beforeEach(() => {
   sqlite.exec('PRAGMA foreign_keys = ON')
   connection = new Kysely<DB>({ dialect: new NodeSqliteDialect({ database: sqlite }) })
   project = new Project(connection)
+  repository = new Repository(connection)
 })
 
 afterEach(async () => {
@@ -27,48 +30,55 @@ afterEach(async () => {
 })
 
 function workspace(id: string, remoteUrl: string | null = 'https://github.com/org/repository.git') {
-  return { id, workspaceId: `workspace-${id}`, name: 'Same display title', directory: `/isolated/${id}`, remoteUrl }
+  return { id, projectId: id, workspaceId: `workspace-${id}`, name: 'Same display title', directory: `/isolated/${id}`, remoteUrl }
+}
+
+async function seedWorkspace(id: string, remoteUrl: string | null = 'https://github.com/org/repository.git', at = now) {
+  await project.createProject({ id, name: 'Same display title', createdAt: at, updatedAt: at })
+  return repository.upsertWorkspace(workspace(id, remoteUrl), at)
 }
 
 describe('workspace synchronization persistence', () => {
-  it('removing an origin disables an existing project without losing its identity or session history binding', async () => {
-    const original = await project.upsertWorkspace(workspace('first'), now)
-    await project.setManager(original.id, 'historical-session', now)
-    const updated = await project.upsertWorkspace(workspace('first', null), '2026-11-18T00:00:00.000Z')
-    expect(updated).toMatchObject({ id: original.id, enabled: 0, remoteUrl: null, orchestratorSessionId: 'historical-session', createdAt: now })
-    expect(await project.listAll()).toHaveLength(1)
+  it('removing an origin clears remoteUrl without losing repository identity or project session history binding', async () => {
+    const original = await seedWorkspace('first')
+    await project.setManager(original.projectId, 'historical-session', now)
+    const updated = await repository.upsertWorkspace(workspace('first', null), '2026-11-18T00:00:00.000Z')
+    expect(updated).toMatchObject({ id: original.id, projectId: original.projectId, enabled: 1, remoteUrl: null, createdAt: now })
+    expect(await project.findById(original.projectId)).toMatchObject({ id: original.projectId, orchestratorSessionId: 'historical-session' })
+    expect(await repository.listAll()).toHaveLength(1)
   })
 
   it('a remote rename written by the channel probe survives the next workspace synchronization', async () => {
-    const original = await project.upsertWorkspace(workspace('renamed'), now)
-    await project.setRemoteUrl(original.id, 'https://github.com/new-owner/repository', '2026-11-18T00:00:00.000Z')
-    const synced = await project.upsertWorkspace(workspace('renamed'), '2026-11-19T00:00:00.000Z')
+    const original = await seedWorkspace('renamed')
+    await repository.setRemoteUrl(original.id, 'https://github.com/new-owner/repository', '2026-11-18T00:00:00.000Z')
+    const synced = await repository.upsertWorkspace(workspace('renamed'), '2026-11-19T00:00:00.000Z')
     expect(synced).toMatchObject({ id: original.id, remoteUrl: 'https://github.com/new-owner/repository', enabled: 1 })
   })
 
-  it('a project without a remote still picks up the address the workspace reports', async () => {
-    const original = await project.upsertWorkspace(workspace('discovered', null), now)
-    const synced = await project.upsertWorkspace(workspace('discovered'), '2026-11-19T00:00:00.000Z')
+  it('a repository without a remote still picks up the address the workspace reports', async () => {
+    const original = await seedWorkspace('discovered', null)
+    const synced = await repository.upsertWorkspace(workspace('discovered'), '2026-11-19T00:00:00.000Z')
     expect(synced).toMatchObject({ id: original.id, remoteUrl: 'https://github.com/org/repository.git' })
   })
 
-  it('a valid remote returning never silently re-enables a manually or automatically disabled project', async () => {
-    await project.upsertWorkspace(workspace('manual'), now)
-    await project.setEnabled('manual', false, now)
-    await project.upsertWorkspace({ ...workspace('manual'), name: 'Renamed' }, now)
-    expect(await project.findById('manual')).toMatchObject({ enabled: 0, name: 'Renamed' })
+  it('a valid remote returning never silently re-enables a manually or automatically disabled repository', async () => {
+    await seedWorkspace('manual')
+    await repository.setEnabled('manual', false, now)
+    await repository.upsertWorkspace({ ...workspace('manual'), name: 'Renamed' }, now)
+    expect(await repository.findById('manual')).toMatchObject({ enabled: 0, name: 'Renamed' })
   })
 
   it('missing workspace identities are disabled while same-name active workspaces and every history row survive', async () => {
-    await project.upsertWorkspace(workspace('removed'), now)
-    await project.upsertWorkspace(workspace('present'), now)
+    await seedWorkspace('removed')
+    await seedWorkspace('present')
     await project.setManager('removed', 'old-session', now)
-    await project.disableUnavailable(['workspace-present'], now)
-    expect(await project.findById('removed')).toMatchObject({ enabled: 0, orchestratorSessionId: 'old-session' })
-    expect(await project.findById('present')).toMatchObject({ enabled: 1 })
-    expect(await project.listAll()).toHaveLength(2)
-    await project.disableUnavailable([], now)
-    expect((await project.listAll()).map(row => row.enabled)).toEqual([0, 0])
+    await repository.disableUnavailableWorkspaces(['workspace-present'], now)
+    expect(await repository.findById('removed')).toMatchObject({ enabled: 0 })
+    expect(await project.findById('removed')).toMatchObject({ orchestratorSessionId: 'old-session' })
+    expect(await repository.findById('present')).toMatchObject({ enabled: 1 })
+    expect(await repository.listAll()).toHaveLength(2)
+    await repository.disableUnavailableWorkspaces([], now)
+    expect((await repository.listAll()).map(row => row.enabled)).toEqual([0, 0])
   })
 })
 
@@ -78,9 +88,9 @@ describe('工作区迁移后的渠道归属', () => {
 
   beforeEach(async () => {
     await connection.insertInto('channel').values(['github', 'gitlab'].map(id => ({ id, name: id, enabled: 1, host: null, createdAt: now }))).onConflict(oc => oc.column('id').doNothing()).execute()
-    await project.upsertWorkspace(workspace('old', 'git@github.com:Org/Repo_Name.git'), now)
-    await project.upsertWorkspace(workspace('new', repo), now)
-    await project.disableUnavailable(available, now)
+    await seedWorkspace('old', 'git@github.com:Org/Repo_Name.git')
+    await seedWorkspace('new', repo)
+    await repository.disableUnavailableWorkspaces(available, now)
   })
 
   async function record(id: string, refId = `org/repo_name:${id}`, channelId = 'github') {
@@ -99,8 +109,8 @@ describe('工作区迁移后的渠道归属', () => {
     const read = await enqueue('read', 'old')
     await inbox.markDone(done.id, now)
     await inbox.markRead([read.id], now)
-    await project.rebindMovedThreads(available)
-    await project.rebindMovedThreads(available)
+    await repository.rebindMovedThreads(available)
+    await repository.rebindMovedThreads(available)
     expect(await new Thread(connection).findById(thread.id)).toEqual({ ...thread, projectId: 'new' })
     expect(await inbox.listPending('manager', 'new')).toEqual([{ ...pending, projectId: 'new' }])
     expect(await enqueue('pending', 'new')).toEqual({ ...pending, projectId: 'new' })
@@ -116,13 +126,13 @@ describe('工作区迁移后的渠道归属', () => {
     await connection.insertInto('ticket').values({ id: 'ticket', projectId: 'old', channelId: 'github', title: '已分派', status: 'running', createdAt: now, updatedAt: now }).execute()
     await new TicketThread(connection).link('ticket', subscribed.id, now)
     const threads = new Thread(connection)
-    await project.rebindMovedThreads([...available, 'workspace-old'])
+    await repository.rebindMovedThreads([...available, 'workspace-old'])
     expect(await threads.findById(thread.id)).toEqual(thread)
-    await project.upsertWorkspace(workspace('second', repo), now)
-    await project.rebindMovedThreads([...available, 'workspace-second'])
+    await seedWorkspace('second', repo)
+    await repository.rebindMovedThreads([...available, 'workspace-second'])
     expect(await threads.findById(thread.id)).toEqual(thread)
-    await project.disableUnavailable(available, now)
-    await project.rebindMovedThreads(available)
+    await repository.disableUnavailableWorkspaces(available, now)
+    await repository.rebindMovedThreads(available)
     expect(await threads.findById(thread.id)).toMatchObject({ projectId: 'new' })
     expect(await threads.findById(foreign.id)).toEqual(foreign)
     expect(await threads.findById(subscribed.id)).toEqual(subscribed)
@@ -131,44 +141,45 @@ describe('工作区迁移后的渠道归属', () => {
   it('自建 GitLab 按完整站点和仓库路径匹配', async () => {
     const site = 'https://forge.example:8443'
     const remote = `${site}/group/sub/repo`
-    await project.setRemoteUrl('old', remote, now)
-    await project.setRemoteUrl('new', remote, now)
+    await repository.setRemoteUrl('old', remote, now)
+    await repository.setRemoteUrl('new', remote, now)
     const thread = await record('1', `${remote}:issue:1`, 'gitlab')
     const foreign = await record('2', 'https://elsewhere.example/group/sub/repo:issue:2', 'gitlab')
-    await project.rebindMovedThreads(available, site)
+    await repository.rebindMovedThreads(available, site)
     const threads = new Thread(connection)
     expect(await threads.findById(thread.id)).toMatchObject({ projectId: 'new' })
     expect(await threads.findById(foreign.id)).toEqual(foreign)
   })
 })
 
-describe('repository remote security', () => {
-  it('new projects without a usable remote start disabled', async () => {
-    expect(await project.upsertWorkspace(workspace('empty', null), now)).toMatchObject({ enabled: 0 })
+describe('repository local initialization', () => {
+  it('new local repositories without a remote start enabled', async () => {
+    expect(await seedWorkspace('empty', null)).toMatchObject({ enabled: 1, remoteUrl: null, sourceKind: 'local' })
   })
 })
 
-describe('同一仓库只保留一行启用项目', () => {
+describe('同一仓库只保留一行启用仓库', () => {
   async function insert(id: string, remoteUrl: string, enabled: number, createdAt: string): Promise<void> {
-    await connection.insertInto('project').values({ id, name: id, workspaceId: `workspace-${id}`, directory: `/isolated/${id}`, remoteUrl, enabled, orchestratorSessionId: null, createdAt, updatedAt: createdAt }).execute()
+    await project.createProject({ id, name: id, enabled, createdAt, updatedAt: createdAt })
+    await connection.insertInto('repository').values({ id, projectId: id, name: id, slug: id, workspaceId: `workspace-${id}`, directory: `/isolated/${id}`, remoteUrl, defaultBranch: 'main', sourceKind: 'clone', enabled, createdAt, updatedAt: createdAt }).execute()
   }
 
-  it('派工 worktree 带来的同仓库行被关闭，同步前已启用的正式项目保留', async () => {
+  it('派工 worktree 带来的同仓库行被关闭，同步前已启用的正式仓库保留', async () => {
     await insert('worktree-a', 'https://github.com/org/repository', 1, '2026-12-10T02:09:25.000Z')
     await insert('worktree-b', 'https://github.com/org/repository', 1, '2026-12-10T02:09:26.000Z')
     await insert('formal', 'https://github.com/org/repository', 1, '2026-12-11T00:00:00.000Z')
-    await project.keepSingleEnabledPerRemote(['formal'], now)
-    expect(await project.findById('formal')).toMatchObject({ enabled: 1 })
-    expect(await project.findById('worktree-a')).toMatchObject({ enabled: 0 })
-    expect(await project.findById('worktree-b')).toMatchObject({ enabled: 0 })
+    await repository.keepSingleEnabledPerRemote(['formal'], now)
+    expect(await repository.findById('formal')).toMatchObject({ enabled: 1 })
+    expect(await repository.findById('worktree-a')).toMatchObject({ enabled: 0 })
+    expect(await repository.findById('worktree-b')).toMatchObject({ enabled: 0 })
   })
 
   it('同步前没有任何启用行时按创建时间保留最早的一行，其余关闭', async () => {
     await insert('later', 'https://github.com/org/repository', 1, '2026-12-11T00:00:01.000Z')
     await insert('earlier', 'https://github.com/org/repository', 1, '2026-12-11T00:00:00.000Z')
-    await project.keepSingleEnabledPerRemote([], now)
-    expect(await project.findById('earlier')).toMatchObject({ enabled: 1 })
-    expect(await project.findById('later')).toMatchObject({ enabled: 0 })
+    await repository.keepSingleEnabledPerRemote([], now)
+    expect(await repository.findById('earlier')).toMatchObject({ enabled: 1 })
+    expect(await repository.findById('later')).toMatchObject({ enabled: 0 })
   })
 
   it('不同仓库各自保留一行，已禁用行不会被重新启用', async () => {
@@ -177,7 +188,7 @@ describe('同一仓库只保留一行启用项目', () => {
     await insert('two-a', 'https://github.com/org/two', 1, '2026-12-11T00:00:00.000Z')
     await insert('two-b', 'https://github.com/org/two', 1, '2026-12-11T00:00:01.000Z')
     await insert('three', 'https://github.com/org/three', 0, '2026-12-11T00:00:00.000Z')
-    await project.keepSingleEnabledPerRemote([], now)
-    expect((await project.listAll()).filter(row => row.enabled).map(row => row.id)).toEqual(['one-a', 'two-a'])
+    await repository.keepSingleEnabledPerRemote([], now)
+    expect((await repository.listAll()).filter(row => row.enabled).map(row => row.id)).toEqual(['one-a', 'two-a'])
   })
 })

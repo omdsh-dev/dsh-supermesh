@@ -19,6 +19,7 @@ describe('phase 4: settings UX, presets, group overrides & i18n parity', () => {
     expect(validSettings({
       administrators: ['alice'],
       inferred: 'observe',
+      publicBaseUrl: '',
       autoArchiveWorkers: false,
       ...RECOMMENDED_RUNTIME_DEFAULTS,
     })).toBe(true)

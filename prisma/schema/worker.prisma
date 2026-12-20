@@ -6,9 +6,9 @@
 /// 一个任务可以先后有好几个（重试、换人），对应详情页的「执行会话 (1~5) 个」。
 /// 官方把这件事叫 Assignment，字段多得多；我们只留最有用的几个。
 ///
-/// **一个 Worker 只对应一个 worktree**，所以分支和路径直接放在这一行上，
-/// 不再单开一张「会话挂了哪些仓库」的表。跨项目协作靠 Supervisor，
-/// 不靠一个会话改多个仓库。
+/// 一个 Worker 对应一个统一工单工作区（可挂载多个仓库 worktree）；
+/// 各目标仓库的 worktree、分支与交付状态记在 `TicketRepository`，
+/// 本行保留工作区目录与兼容字段（`branch` / `worktree`）。
 model Worker {
   /// DSH 会话 id，直接就是主键
   id          String           @id
@@ -23,10 +23,9 @@ model Worker {
   title       String?
   endedReason WorkerEndReason?
 
-  /// 它独占的那个 worktree：分支名 + 绝对路径。
-  /// 还没建 worktree（status = queued）时这两个为空
-  branch   String?
-  worktree String?
+  workspaceDir String?
+  branch       String?
+  worktree     String?
 
   /// 最近一次汇报：状态 + 一句话摘要，详情页直接显示。
   /// 和会话正文是两条通道 —— 这里只有状态，正文靠 view 读
@@ -90,14 +89,7 @@ enum WorkerEndReason {
 ///
 /// `report` 只讲事实、不等答复；「我在等一个答案」归 `ask`，不占状态位。
 enum ReportState {
-  /// 还在跑，阶段性推进
-  progress
-  /// 干完了，PR 已开，可以审
   ready
-  /// 失败了，需要重试或人介入
   failed
-  /// 不用做了：复现不了、已被别人修了、需求被取代。
-  /// 票直接结束，默认不对外发消息 —— 这是「什么都不做」的合法表达，
-  /// 没有它，Worker 遇到这种活只能谎报 ready 或者白问一次人
   dropped
 }

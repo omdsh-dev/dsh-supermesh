@@ -64,5 +64,4 @@ export interface ChatEnvironmentIdentity {
   mainAgentId?: string
   projectId?: string
   ticketId?: string
-  supervisorId?: string
 }

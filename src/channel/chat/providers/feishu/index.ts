@@ -1,6 +1,7 @@
 export {
   addFeishuReaction,
   clearFeishuTokenCache,
+  createFeishuCardEntity,
   deleteFeishuReaction,
   deriveFeishuUuid,
   downloadFeishuAttachment,
@@ -24,6 +25,9 @@ export {
   replyFeishuMessage,
   resolveFeishuBaseUrl,
   sendFeishuMessage,
+  streamFeishuCardContent,
+  updateFeishuCardEntity,
+  updateFeishuCardSettings,
   updateFeishuMessage,
   uploadFeishuFile,
   uploadFeishuImage,
@@ -43,8 +47,15 @@ export {
   buildFeishuApprovalDecisionCard,
   buildFeishuAskAnsweredCard,
   buildFeishuAskCard,
+  buildFeishuAskClosedCard,
   buildFeishuProgressCard,
+  buildFeishuRepoAddCard,
+  buildFeishuRepoAddDecisionCard,
+  buildFeishuResultCard,
   buildFeishuRichReplyCard,
+  buildFeishuVisualElements,
+  FEISHU_PROGRESS_ELEMENT_ID,
+  formatFeishuProgressMarkdown,
   parseFeishuAskOptions,
   parseFeishuCardAction,
   shouldUseFeishuRichCard,
@@ -55,8 +66,17 @@ export type {
   FeishuCardCallbackResponse,
   FeishuInteractiveCard,
   FeishuParsedOption,
-  FeishuProgressCardInput,
+  FeishuProgressCardData,
+  FeishuV2Card,
 } from '@/channel/chat/providers/feishu/card'
+export {
+  deliverFeishuDeliverablePdfs,
+  deliverFeishuVisualPdfs,
+  MAX_FEISHU_DELIVERABLE_IMAGES,
+  prepareFeishuDeliverableMedia,
+  prepareFeishuVisualMedia,
+} from '@/channel/chat/providers/feishu/deliverables'
+export type { FeishuDeliverablePdfTarget } from '@/channel/chat/providers/feishu/deliverables'
 export {
   buildFeishuCardCallbackResponse,
   expandFeishuMergeForward,

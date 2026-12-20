@@ -34,7 +34,7 @@ export function Event({ event, focused = false }: { event: EventRecord, focused?
   const actorLabel = formatActorDisplay(event.actor)
   const bodyText = event.text ? sanitizeChatText(event.text) : ''
   const refDisplay = event.ref ? formatTriggerEventRef(event.ref, t) : null
-  const targets = { reception: 'graphReception', orchestrator: 'graphOrchestrator', manager: 'triggerManagerAgent', supervisor: 'graphSupervisor', worker: 'triggerWorkerAgent', user: 'triggerUser' } as const
+  const targets = { reception: 'graphReception', orchestrator: 'graphOrchestrator', manager: 'triggerManagerAgent', worker: 'triggerWorkerAgent', user: 'triggerUser' } as const
   const dispositions = event.dispositions ?? []
   const admission = dispositions.filter(item => item.stage === 'admission').at(-1)
   const evaluation = dispositions.filter(item => item.stage === 'evaluation').at(-1)

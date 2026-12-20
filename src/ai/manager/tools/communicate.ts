@@ -1,26 +1,27 @@
+import type { VisualBlockInput } from '@/service/deliverable.types'
 import { defineTool } from '@/ai/_shared/tools/define'
+import { visualBlockParameterSpec } from '@/ai/_shared/tools/visual-schema'
 import { db } from '@/database'
+import { askScopeKeyOf, askWait } from '@/service/ask-wait'
+import { deliverable } from '@/service/deliverable'
+import { inbox } from '@/service/inbox'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
 
 export const report = defineTool({
   name: 'report',
-  description: '向上级报事实：状态 + 一句话摘要。发完继续，不等答复。',
+  description: '向主编排报阶段结果：状态 + 清晰摘要。发完继续，不等答复；过程进度由 DSH Timeline 呈现，不再上报 progress。',
   parameters: {
     state: {
       type: 'string',
-      enum: ['progress', 'ready', 'failed', 'dropped'],
+      enum: ['ready', 'failed', 'dropped'],
       required: true,
-      description: 'progress 在跑 / ready 干完了 / failed 失败了 / dropped 不用做了。',
+      description: 'ready 已就绪待验收 / failed 失败卡住 / dropped 无需继续。',
     },
     summary: {
       type: 'string',
       required: true,
-      description: '一句话摘要。给机器和面板看，短。',
-    },
-    supervisorId: {
-      type: 'string',
-      description: '本票在某个 Supervisor 下且进入终态时必须带，否则那边一直等。不带则报给主编排。',
+      description: '简明准确的阶段结论摘要。',
     },
     ticketId: {
       type: 'string',
@@ -37,40 +38,52 @@ export const report = defineTool({
       throw new Error('当前会话没有 Supermesh 身份')
     if (identity.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
+    let ticketMainAgentId: string | null = null
     if (args.ticketId) {
       const ticket = await db.ticket.findById(args.ticketId)
       if (!ticket || ticket.projectId !== identity.projectId)
         throw new Error('工单不属于当前项目')
+      ticketMainAgentId = ticket.mainAgentId
     }
-    const refs = await references.load(identity)
-    const supervisorId = args.supervisorId && refs.resolve('sv', args.supervisorId)
-    if (supervisorId && !(await db.supervisor.findById(supervisorId)))
-      throw new Error('Supervisor 不存在')
-    await db.inbox.enqueue({ type: supervisorId ? 'supervisor' : 'orchestrator', projectId: identity.projectId, supervisorId: supervisorId ?? null, origin: 'manager', kind: 'ticket', ticketId: args.ticketId ?? null, title: args.state, message: args.summary })
+    const project = await db.project.findById(identity.projectId)
+    await db.inbox.enqueue({
+      type: 'orchestrator',
+      projectId: identity.projectId,
+      mainAgentId: ticketMainAgentId ?? project?.defaultMainAgentId ?? null,
+      origin: 'manager',
+      kind: 'ticket',
+      ticketId: args.ticketId ?? null,
+      title: args.state,
+      message: args.summary,
+    })
     return `recorded${args.ticketId ? ` ${args.ticketId}` : ''} · ${args.state}`
   },
 })
 
 export const ask = defineTool({
   name: 'ask',
-  description: '向上级提问。发完这条工作线停下，答案到了会被 prompt 回来；会话本身继续处理别的票。',
+  description: '向主编排提问。运行中默认原地异步阻塞等待答复（有新消息到达时自动让出并可传 waitAskId 续等）；传 wait=false 仅排队立即返回。',
   parameters: {
     question: {
       type: 'string',
-      required: true,
-      description: '要上级回答的问题，一句话说清。',
-    },
-    supervisorId: {
-      type: 'string',
-      description: '本票在某个 Supervisor 下时，问题直接进它，不再绕主编排。',
+      description: '要主编排回答或转问人类的问题，一句话说清。首次提问必填；传 waitAskId 恢复等待时可省略。',
     },
     ticketId: {
       type: 'string',
       description: '只做溯源，写进 Inbox.ticketId，不参与路由。',
     },
+    waitAskId: {
+      type: 'string',
+      description: '恢复等待此前被中断的待答 ask（传原 ask 短 ID 或完整 ID）。',
+    },
+    wait: {
+      type: 'boolean',
+      description: '是否阻塞等待答复；运行中默认 true，传 false 仅排队后立即返回。',
+    },
+    visual: visualBlockParameterSpec,
   },
   output: {
-    schema: { type: 'string', description: '单行回执：已排队 ask 的短 id 与去向。' },
+    schema: { type: 'string', description: '单行回执：答复内容、关闭原因、打断提示或已排队 ask 的短 id 与去向。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -79,20 +92,65 @@ export const ask = defineTool({
       throw new Error('当前会话没有 Supermesh 身份')
     if (identity.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
-    if (args.ticketId)
-      await db.ticket.requireOpen(args.ticketId, identity.projectId)
     const refs = await references.load(identity)
-    const supervisorId = args.supervisorId && refs.resolve('sv', args.supervisorId)
-    if (supervisorId && (await db.supervisor.findById(supervisorId))?.status !== 'active')
-      throw new Error('Supervisor 不存在或已关闭')
-    const row = await db.inbox.enqueueAsk({ type: supervisorId ? 'supervisor' : 'orchestrator', projectId: identity.projectId, supervisorId: supervisorId ?? null, origin: 'manager', kind: 'ask', ticketId: args.ticketId ?? null, message: args.question })
-    return `queued ask ${refs.short('i', row.id)} → ${supervisorId ? 'supervisor' : 'orchestrator'}`
+
+    let askId: string
+    const resumeId = args.waitAskId?.trim()
+    if (resumeId) {
+      const resolvedId = refs.resolve('i', resumeId)
+      const existing = await db.inbox.findById(resolvedId)
+      if (!existing || existing.kind !== 'ask' || existing.origin !== 'manager' || existing.projectId !== identity.projectId)
+        throw new Error('找不到属于当前项目的待答 ask')
+      askId = existing.id
+    }
+    else {
+      const question = args.question?.trim()
+      if (!question)
+        throw new Error('提问必须提供 question，或传 waitAskId 恢复等待')
+      const ticket = args.ticketId ? await db.ticket.requireOpen(args.ticketId, identity.projectId) : undefined
+      const project = await db.project.findById(identity.projectId)
+      const row = await db.inbox.enqueueAsk({
+        type: 'orchestrator',
+        projectId: identity.projectId,
+        mainAgentId: ticket?.mainAgentId ?? project?.defaultMainAgentId ?? null,
+        origin: 'manager',
+        kind: 'ask',
+        ticketId: args.ticketId ?? null,
+        message: question,
+      })
+      if (args.visual && typeof args.visual === 'object') {
+        await deliverable.saveVisualPackage(row.id, args.visual as VisualBlockInput, {
+          workspaceDir: ticket?.workspaceDir,
+          title: ticket?.title ?? project?.name,
+          projectName: project?.name,
+          summary: question,
+        }).catch(() => undefined)
+      }
+      void inbox.deliver().catch(() => undefined)
+      askId = row.id
+    }
+
+    const shouldWait = args.wait === true || (args.wait !== false && (Boolean(resumeId) || Boolean(exec.toolStep)))
+    if (!shouldWait)
+      return `queued ask ${refs.short('i', askId)} → orchestrator`
+
+    const outcome = await askWait.wait({
+      askId,
+      sessionId: exec.agent?.session.id ?? '',
+      scopeKey: askScopeKeyOf({ role: 'manager', projectId: identity.projectId }),
+      signal: exec.signal,
+    })
+    if (outcome.status === 'answered')
+      return `answered ${refs.short('i', askId)} · ${outcome.answer}`
+    if (outcome.status === 'dismissed')
+      return `dismissed ${refs.short('i', askId)} · ${outcome.reason}`
+    return `interrupted ${refs.short('i', askId)} · reason=${outcome.reason}${outcome.detail ? ` (${outcome.detail})` : ''} · 原提问保持待答，处理完新消息后可传 waitAskId="${refs.short('i', askId)}" 继续等待`
   },
 })
 
 export const escalate = defineTool({
   name: 'escalate',
-  description: '把一条已有的 ask 原样上交：问题文本不改，就地改 type 换处理者。',
+  description: '把一条已有的 Worker ask 原样上交主编排：问题文本不改，就地改 type 换处理者。',
   parameters: {
     askId: {
       type: 'string',
@@ -112,6 +170,6 @@ export const escalate = defineTool({
       throw new Error('仅项目编排可调用')
     const refs = await references.load(identity)
     const row = await db.inbox.escalateScoped(refs.resolve('i', args.askId), { type: 'manager', projectId: identity.projectId }, new Date().toISOString())
-    return `escalated ${refs.short('i', row.id)} → ${row.supervisorId ? 'supervisor' : 'orchestrator'}`
+    return `escalated ${refs.short('i', row.id)} → orchestrator`
   },
 })
