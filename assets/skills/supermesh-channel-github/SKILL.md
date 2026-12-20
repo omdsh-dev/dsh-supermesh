@@ -15,4 +15,4 @@ description: 读写 GitHub 的 issue、PR、review 和 CI 时用这个。
 
 ## Worker 汇报
 
-创建或接手任务 PR 后立即用 `report` 报 `state: progress` 和 `summary`，`changeRequest` 填真实 PR URL，不等 CI 或交接。绑定后留意订阅评论、review 和 CI；bot 运行标识、轮次和处置结果记入 `report`，不塞进 PR 描述。Worker 不对外发言，由项目编排用来源对话语言简短交付。环境注入只含聊天渠道和 `target`，GitHub 等非聊天渠道不在其中。
+每创建或接手一条任务 PR 后立即用 `report` 报 `state: progress` 和 `summary`，`changeRequest` 填该 PR 的真实 URL；替换或拆分的 PR 逐条报告，不等 CI 或交接。绑定后留意订阅评论、review 和 CI；bot 运行标识、轮次和处置结果记入 `report`，不塞进 PR 描述。Worker 不对外发言，由项目编排用来源对话语言简短交付。环境注入只含聊天渠道和 `target`，GitHub 等非聊天渠道不在其中。

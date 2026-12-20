@@ -21,7 +21,7 @@ export const report = defineTool({
     },
     changeRequest: {
       type: 'string',
-      description: '变更请求的真实 Web 地址（GitHub PR / GitLab MR）。开完或接手 PR/MR 后带上，插件据此把票挂到变更请求上；不要编造。',
+      description: '变更请求的真实 Web 地址（GitHub PR / GitLab MR）。每新开或接手一条就传入，票会跟踪多条；替换或拆分也逐条传入，不要编造。',
     },
   },
   output: {

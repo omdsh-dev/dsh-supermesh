@@ -618,6 +618,7 @@ export type TicketThread = {
     ticketId: string;
     threadId: string;
     relation: Generated<TicketThreadRelation>;
+    ownsPullRequest: Generated<number>;
     /**
      * 关联建立时间；最早的那条就是该任务的「触发来源」
      */

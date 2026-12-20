@@ -46,7 +46,7 @@ stateDiagram-v2
     running --> review: ready + 有 PR/MR
     running --> completed: ready + 无 PR/MR
     running --> idle: 执行回合结束等待新事实
-    review --> done: PR/MR 合并或关闭
+    review --> done: 全部 PR/MR 合并或关闭
     queued --> cancelled: 人取消
     running --> cancelled: 人取消
     idle --> queued: 重试或重派
@@ -78,7 +78,7 @@ stateDiagram-v2
 
 ## PR 与 CI
 
-- 渠道采集 PR/MR、review、评论和 CI 事件为触发；已绑定 PR 的 CI 变化进入对应编排收件箱。
+- 渠道采集 PR/MR、review、评论和 CI 事件为触发；已绑定的每条 PR/MR 的 CI 变化进入对应编排收件箱。
 - 项目编排巡检在途 PR，外部新提交和 review 只作上下文；review 分级处理，自动自愈最多 3 轮，无法处理或扩大范围时停下上报。
 - 「已合并」与「已解决评审讨论」是不同事实；固定分支名不构成 PR 归属。Worker 用 `report` 绑定真实 PR/MR 后由票状态决定是否进入 review。
 - 自动合并只在配置开启、行数严格小于上限、全部必需审批覆盖当前 head 等条件满足时由 Worker 通过 `gh-default pr merge --auto --merge --match-head-commit <sha>` 操作；不满足报告人工合并。
