@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useQuery } from '@tanstack/react-query'
-import { getApiSupermeshDelivery, getApiSupermeshProject, getApiSupermeshSubscription, getApiSupermeshThread, getApiSupermeshTrigger, getApiSupermeshTriggerDisposition } from '@/client/apis'
+import { getApiSupermeshTopicDetail } from '@/client/apis'
 import { CompactId } from '@/client/components/compact-id'
 import { Empty } from '@/client/components/empty'
 import { ArrowLeftIcon } from '@/client/components/icons'
@@ -11,7 +11,7 @@ import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { AnswerBox } from '@/client/pages/trigger/detail/components/answer-box'
 import { Event } from '@/client/pages/trigger/detail/components/event'
-import { formatTriggerThreadLabel, groupTopics, recordsOf, sourceHref, THREAD_KINDS, TRIAGE } from '@/client/pages/trigger/model'
+import { formatTriggerThreadLabel, sourceHref, THREAD_KINDS, TRIAGE } from '@/client/pages/trigger/model'
 import { sanitizeChatTitle } from '@/utils/display'
 
 export function TriggerDetail(): ReactNode {
@@ -19,61 +19,26 @@ export function TriggerDetail(): ReactNode {
   const { go, openTicket } = useActions()
   const id = useStore(state => state.trigger.selectedId)
   const focusTriggerId = useStore(state => state.trigger.focusTriggerId)
-  const project = useQuery({
-    queryKey: keys.project,
-    queryFn: () => getApiSupermeshProject(),
-  })
-  const trigger = useQuery({
-    queryKey: keys.trigger,
-    queryFn: () => getApiSupermeshTrigger(),
+  const detail = useQuery({
+    queryKey: keys.topicDetail(id ?? ''),
+    queryFn: () => getApiSupermeshTopicDetail({ id: id! }),
+    enabled: Boolean(id),
     refetchInterval: 30_000,
     staleTime: 0,
     gcTime: 0,
     refetchOnMount: 'always',
   })
-  const thread = useQuery({
-    queryKey: keys.thread,
-    queryFn: () => getApiSupermeshThread(),
-    staleTime: 0,
-    gcTime: 0,
-    refetchOnMount: 'always',
-  })
-  const subscription = useQuery({
-    queryKey: keys.subscription,
-    queryFn: () => getApiSupermeshSubscription(),
-    staleTime: 0,
-    gcTime: 0,
-    refetchOnMount: 'always',
-  })
-  const delivery = useQuery({
-    queryKey: keys.delivery,
-    queryFn: () => getApiSupermeshDelivery(),
-    staleTime: 0,
-    gcTime: 0,
-    refetchOnMount: 'always',
-  })
-  const trace = useQuery({
-    queryKey: keys.triggerDisposition,
-    queryFn: () => getApiSupermeshTriggerDisposition(),
-    refetchInterval: 30_000,
-    staleTime: 0,
-    gcTime: 0,
-    refetchOnMount: 'always',
-  })
-
-  const error = project.error ?? trigger.error ?? thread.error ?? subscription.error ?? delivery.error ?? trace.error
-  const loading = project.isLoading || trigger.isLoading || thread.isLoading || subscription.isLoading || delivery.isLoading || trace.isLoading
-  const topic = groupTopics(recordsOf({ project: project.data, trigger: trigger.data, thread: thread.data, subscription: subscription.data, delivery: delivery.data, trace: trace.data })).find(topic => topic.latest.thread.id === id)
+  const events = detail.data ?? []
   const back = <Button size="sm" variant="ghost" icon={<ArrowLeftIcon width={16} height={16} />} onClick={() => go('trigger')}>{t('triggerBack')}</Button>
-  if (error) {
+  if (detail.error) {
     return (
       <section className="flex flex-col gap-5 pb-10">
         <div>{back}</div>
-        <p role="alert" className="m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)">{error.message || '话题详情加载失败，请重试。'}</p>
+        <p role="alert" className="m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)">{detail.error.message || '话题详情加载失败，请重试。'}</p>
       </section>
     )
   }
-  if (loading) {
+  if (detail.isLoading) {
     return (
       <section className="flex flex-col gap-5 pb-10">
         <div>{back}</div>
@@ -81,7 +46,7 @@ export function TriggerDetail(): ReactNode {
       </section>
     )
   }
-  if (!topic) {
+  if (!events.length) {
     return (
       <section className="flex flex-col gap-5 pb-10">
         <div>{back}</div>
@@ -89,7 +54,7 @@ export function TriggerDetail(): ReactNode {
       </section>
     )
   }
-  const { latest, events } = topic
+  const latest = events[0]!
   const href = sourceHref(latest.channel, latest.thread.url)
   const channel = isChannelKind(latest.channel) ? t(CHANNELS[latest.channel].label) : latest.channel
   const threadLabel = formatTriggerThreadLabel(latest.thread, latest.channel, t)

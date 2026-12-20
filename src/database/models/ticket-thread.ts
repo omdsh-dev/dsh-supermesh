@@ -49,6 +49,17 @@ export class TicketThread {
       .execute()
   }
 
+  async listByThreads(threadIds: readonly string[]): Promise<Selectable<DB['ticket_thread']>[]> {
+    if (!threadIds.length)
+      return []
+    return this.db
+      .selectFrom('ticket_thread')
+      .selectAll()
+      .where('threadId', 'in', [...new Set(threadIds)])
+      .orderBy('createdAt')
+      .execute()
+  }
+
   async findRelation(ticketId: string, threadId: string): Promise<TicketThreadRelation | undefined> {
     const row = await this.db
       .selectFrom('ticket_thread')

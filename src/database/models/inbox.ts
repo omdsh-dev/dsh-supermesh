@@ -1,7 +1,8 @@
-import type { Kysely } from 'kysely'
+import type { Kysely, Selectable } from 'kysely'
 import type { InboxAnsweredBy, InboxOrigin, InboxRow, InboxTarget } from '@/database/inbox-roles'
 import type { DB, InboxReplyPurpose } from '@/database/types'
 import { randomUUID } from 'node:crypto'
+import { sql } from 'kysely'
 import { Model } from 'kysely-model'
 import { inboxRow, storedRole } from '@/database/inbox-roles'
 import { DeliveryAck } from '@/database/models/delivery-ack'
@@ -198,6 +199,46 @@ export class Inbox extends Model<DB, 'inbox'> {
 
   async listRecent(limit = 100): Promise<InboxRow[]> {
     const rows = await this.db.selectFrom('inbox').selectAll().orderBy('createdAt', 'desc').orderBy('id').limit(Math.max(1, Math.min(1000, limit))).execute()
+    return rows.map(inboxRow)
+  }
+
+  async listByTriggerIds(triggerIds: readonly string[]): Promise<InboxRow[]> {
+    const ids = [...new Set(triggerIds)]
+    if (!ids.length)
+      return []
+    const rows: Selectable<DB['inbox']>[] = []
+    for (let index = 0; index < ids.length; index += 400) {
+      rows.push(...await this.db
+        .selectFrom('inbox')
+        .selectAll()
+        .where('triggerId', 'in', ids.slice(index, index + 400))
+        .orderBy('createdAt', 'desc')
+        .orderBy('id')
+        .execute())
+    }
+    rows.sort((left, right) => right.createdAt.localeCompare(left.createdAt) || left.id.localeCompare(right.id))
+    return rows.map(inboxRow)
+  }
+
+  async listBlocked(): Promise<InboxRow[]> {
+    const rows = await this.db
+      .selectFrom('inbox')
+      .selectAll()
+      .where(sql<boolean>`"inbox"."doneAt" is null and (
+        "inbox"."status" = 'stalled' or (
+          "inbox"."status" = 'pending' and (
+            "inbox"."deliveryState" = 'failed' or (
+              "inbox"."deliveryState" = 'none'
+              and "inbox"."deliveryError" is not null
+              and "inbox"."deliveryError" <> ''
+              and "inbox"."deliveryError" <> 'publishing'
+            )
+          )
+        )
+      )`)
+      .orderBy('inbox.createdAt', 'desc')
+      .orderBy('inbox.id')
+      .execute()
     return rows.map(inboxRow)
   }
 

@@ -1627,6 +1627,28 @@ var Inbox = class Inbox extends Model {
 	async listRecent(limit = 100) {
 		return (await this.db.selectFrom("inbox").selectAll().orderBy("createdAt", "desc").orderBy("id").limit(Math.max(1, Math.min(1e3, limit))).execute()).map(inboxRow);
 	}
+	async listByTriggerIds(triggerIds) {
+		const ids = [...new Set(triggerIds)];
+		if (!ids.length) return [];
+		const rows = [];
+		for (let index = 0; index < ids.length; index += 400) rows.push(...await this.db.selectFrom("inbox").selectAll().where("triggerId", "in", ids.slice(index, index + 400)).orderBy("createdAt", "desc").orderBy("id").execute());
+		rows.sort((left, right) => right.createdAt.localeCompare(left.createdAt) || left.id.localeCompare(right.id));
+		return rows.map(inboxRow);
+	}
+	async listBlocked() {
+		return (await this.db.selectFrom("inbox").selectAll().where(sql`"inbox"."doneAt" is null and (
+        "inbox"."status" = 'stalled' or (
+          "inbox"."status" = 'pending' and (
+            "inbox"."deliveryState" = 'failed' or (
+              "inbox"."deliveryState" = 'none'
+              and "inbox"."deliveryError" is not null
+              and "inbox"."deliveryError" <> ''
+              and "inbox"."deliveryError" <> 'publishing'
+            )
+          )
+        )
+      )`).orderBy("inbox.createdAt", "desc").orderBy("inbox.id").execute()).map(inboxRow);
+	}
 	async isRoutedToManager(projectId, triggerId) {
 		return await this.db.selectFrom("inbox").select("id").where("type", "=", storedRole.manager).where("origin", "=", storedRole.orchestrator).where("projectId", "=", projectId).where("triggerId", "=", triggerId).executeTakeFirst() !== void 0;
 	}
@@ -2491,6 +2513,10 @@ var TicketThread = class {
 	}
 	async listByThread(threadId) {
 		return this.db.selectFrom("ticket_thread").selectAll().where("threadId", "=", threadId).orderBy("createdAt").execute();
+	}
+	async listByThreads(threadIds) {
+		if (!threadIds.length) return [];
+		return this.db.selectFrom("ticket_thread").selectAll().where("threadId", "in", [...new Set(threadIds)]).orderBy("createdAt").execute();
 	}
 	async findRelation(ticketId, threadId) {
 		return (await this.db.selectFrom("ticket_thread").select("relation").where("ticketId", "=", ticketId).where("threadId", "=", threadId).executeTakeFirst())?.relation;
@@ -4056,7 +4082,150 @@ var TicketLink = class {
 		return this.db.selectFrom("ticket_link").selectAll().orderBy("createdAt").execute();
 	}
 };
+// src/database/models/topic.ts
+const EVENT_STATUS = sql`case
+  when exists (
+    select 1 from "trigger_disposition" as "admission"
+    where "admission"."triggerId" = "trigger"."id"
+      and "admission"."stage" = 'admission'
+      and "admission"."outcome" <> 'admitted'
+      and "admission"."rowid" = (
+        select "latest"."rowid" from "trigger_disposition" as "latest"
+        where "latest"."triggerId" = "trigger"."id" and "latest"."stage" = 'admission'
+        order by "latest"."at" desc, "latest"."rowid" desc limit 1
+      )
+  ) then 'filtered'
+  when exists (
+    select 1 from "inbox" as "delivery"
+    where "delivery"."triggerId" = "trigger"."id"
+      and (
+        ("delivery"."status" = 'stalled' and "delivery"."doneAt" is null)
+        or ("delivery"."status" = 'pending' and "delivery"."nextRetryAt" is null and (
+          "delivery"."deliveryState" = 'failed'
+          or ("delivery"."deliveryState" = 'none' and "delivery"."deliveryError" is not null and "delivery"."deliveryError" <> '' and "delivery"."deliveryError" <> 'publishing')
+        ))
+      )
+  ) then 'stalled'
+  when exists (
+    select 1 from "inbox" as "delivery"
+    where "delivery"."triggerId" = "trigger"."id"
+      and "delivery"."status" = 'pending'
+      and not (
+        "delivery"."nextRetryAt" is null and (
+          "delivery"."deliveryState" = 'failed'
+          or ("delivery"."deliveryState" = 'none' and "delivery"."deliveryError" is not null and "delivery"."deliveryError" <> '' and "delivery"."deliveryError" <> 'publishing')
+        )
+      )
+  ) then 'pending'
+  when exists (select 1 from "inbox" as "delivery" where "delivery"."triggerId" = "trigger"."id") then 'done'
+  else 'not-delivered'
+end`;
+function likePattern(search) {
+	return `%${search.replace(/[\\%_]/g, "\\$&")}%`;
+}
+function eventSource(filters) {
+	const conditions = [];
+	if (filters.channel && filters.channel !== "all") conditions.push(sql`"trigger"."channelId" = ${filters.channel}`);
+	if (filters.kind && filters.kind !== "all") conditions.push(sql`"trigger"."kind" = ${filters.kind}`);
+	if (filters.mentionedOnly) conditions.push(sql`"trigger"."mentioned" <> 0`);
+	const search = filters.query?.trim().toLocaleLowerCase();
+	if (search) {
+		const pattern = likePattern(search);
+		conditions.push(sql`(${sql.join([
+			sql`lower("trigger"."id") like ${pattern} escape '\\'`,
+			sql`lower(coalesce("trigger"."actorName", '')) like ${pattern} escape '\\'`,
+			sql`lower("trigger"."channelId") like ${pattern} escape '\\'`,
+			sql`lower("thread"."refId") like ${pattern} escape '\\'`,
+			sql`lower(coalesce("project"."name", '')) like ${pattern} escape '\\'`,
+			sql`lower(coalesce("trigger"."ref", '')) like ${pattern} escape '\\'`,
+			sql`lower("thread"."title") like ${pattern} escape '\\'`,
+			sql`lower("trigger"."text") like ${pattern} escape '\\'`,
+			sql`exists (select 1 from "ticket_thread" as "link" where "link"."threadId" = "thread"."id" and lower("link"."ticketId") like ${pattern} escape '\\')`
+		], sql` or `)})`);
+	}
+	if (filters.status && filters.status !== "all") conditions.push(sql`(${EVENT_STATUS}) = ${filters.status}`);
+	return sql`
+    select "trigger"."id" as "id", "trigger"."channelId" as "channelId", "trigger"."kind" as "kind",
+      "trigger"."actorName" as "actorName", "trigger"."human" as "human", "trigger"."mentioned" as "mentioned",
+      "trigger"."text" as "text", "trigger"."url" as "url", "trigger"."at" as "at", "trigger"."ref" as "ref",
+      "trigger_thread"."threadId" as "threadId",
+      ${EVENT_STATUS} as "status"
+    from "trigger"
+    inner join "trigger_thread" on "trigger_thread"."triggerId" = "trigger"."id" and "trigger_thread"."relation" = 'primary'
+    inner join "thread" on "thread"."id" = "trigger_thread"."threadId"
+    left join "project" on "project"."id" = "thread"."projectId"
+    ${conditions.length ? sql`where ${sql.join(conditions, sql` and `)}` : sql``}
+  `;
+}
+var Topic = class {
+	db;
+	constructor(db) {
+		this.db = db;
+	}
+	async countByStatus(filters) {
+		const counts = {
+			pending: 0,
+			done: 0,
+			stalled: 0,
+			filtered: 0,
+			notDelivered: 0
+		};
+		const events = eventSource({
+			...filters,
+			status: void 0
+		});
+		const result = await sql`
+      select "ranked"."status" as "status", count(*) as "count"
+      from (
+        select "events"."threadId" as "threadId", "events"."status" as "status", "events"."at" as "at", "events"."id" as "id",
+          row_number() over (partition by "events"."threadId" order by "events"."at" desc, "events"."id" desc) as "rn"
+        from (${events}) as "events"
+      ) as "ranked"
+      where "ranked"."rn" = 1
+      group by "ranked"."status"
+    `.execute(this.db);
+		for (const row of result.rows) {
+			const count = Number(row.count);
+			if (row.status === "pending") counts.pending += count;
+			else if (row.status === "done") counts.done += count;
+			else if (row.status === "stalled") counts.stalled += count;
+			else if (row.status === "filtered") counts.filtered += count;
+			else counts.notDelivered += count;
+		}
+		return counts;
+	}
+	async page(filters, page, pageSize) {
+		const totalResult = await sql`
+      select count(distinct "events"."threadId") as "count"
+      from (${eventSource(filters)}) as "events"
+    `.execute(this.db);
+		return {
+			threadIds: (await sql`
+      select "latest"."threadId" as "threadId"
+      from (
+        select "events"."threadId" as "threadId", "events"."at" as "at", "events"."id" as "id",
+          row_number() over (partition by "events"."threadId" order by "events"."at" desc, "events"."id" desc) as "rn"
+        from (${eventSource(filters)}) as "events"
+      ) as "latest"
+      where "latest"."rn" = 1
+      order by "latest"."at" desc, "latest"."id" desc
+      limit ${pageSize} offset ${(page - 1) * pageSize}
+    `.execute(this.db)).rows.map((row) => row.threadId),
+			total: Number(totalResult.rows[0]?.count ?? 0)
+		};
+	}
+	async listEvents(filters, threadIds) {
+		if (!threadIds.length) return [];
+		return (await sql`
+      select "events".*
+      from (${eventSource(filters)}) as "events"
+      where "events"."threadId" in (${sql.join(threadIds, sql`, `)})
+      order by "events"."at" desc, "events"."id" desc
+    `.execute(this.db)).rows;
+	}
+};
 // src/database/models/trigger.ts
+const HOUR_MS = 36e5;
 var Trigger = class Trigger extends Model {
 	constructor(db) {
 		super(db, "trigger", "id");
@@ -4066,6 +4235,9 @@ var Trigger = class Trigger extends Model {
 	}
 	async listByThread(threadId, limit = 50) {
 		return this.withPrimary().where("trigger_thread.threadId", "=", threadId).orderBy("trigger.at", "desc").orderBy("trigger.id", "desc").limit(limit).execute();
+	}
+	async listAllByThread(threadId) {
+		return this.withPrimary().where("trigger_thread.threadId", "=", threadId).orderBy("trigger.at", "desc").orderBy("trigger.id", "desc").execute();
 	}
 	async lastByThread(threadId) {
 		return this.withPrimary().where("trigger_thread.threadId", "=", threadId).orderBy("trigger.at", "desc").orderBy("trigger.id", "desc").executeTakeFirst();
@@ -4090,6 +4262,57 @@ var Trigger = class Trigger extends Model {
 	}
 	async listRecent(limit = 100) {
 		return this.withPrimary().orderBy("trigger.at", "desc").orderBy("trigger.id").limit(Math.max(1, Math.min(1e3, limit))).execute();
+	}
+	async statsSince(since, now = /* @__PURE__ */ new Date()) {
+		const until = now.toISOString();
+		const hourSince = (/* @__PURE__ */ new Date(now.getTime() - HOUR_MS)).toISOString();
+		const currentHour = new Date(now.getTime());
+		currentHour.setMinutes(0, 0, 0);
+		const countWindow = async (start, end) => {
+			const row = await this.db.selectFrom("trigger").select(this.db.fn.countAll().as("count")).where("trigger.at", ">=", start).where("trigger.at", "<=", end).executeTakeFirst();
+			return Number(row?.count ?? 0);
+		};
+		const [received, rate, reasonRows, buckets] = await Promise.all([
+			countWindow(since, until),
+			countWindow(hourSince, until),
+			sql`
+        select "latest"."outcome" as "outcome", "latest"."reason" as "reason", count(*) as "count"
+        from (
+          select "disposition"."outcome" as "outcome", "disposition"."reason" as "reason",
+            row_number() over (partition by "disposition"."triggerId" order by "disposition"."at" desc, "disposition"."rowid" desc) as "rn"
+          from "trigger_disposition" as "disposition"
+          inner join "trigger" on "trigger"."id" = "disposition"."triggerId"
+          where "disposition"."stage" = 'admission'
+            and "trigger"."at" >= ${since}
+            and "trigger"."at" <= ${until}
+        ) as "latest"
+        where "latest"."rn" = 1 and "latest"."outcome" <> 'admitted'
+        group by "latest"."outcome", "latest"."reason"
+        order by "count" desc, "latest"."outcome", "latest"."reason"
+      `.execute(this.db),
+			Promise.all(Array.from({ length: 24 }, async (_, index) => {
+				const end = /* @__PURE__ */ new Date(currentHour.getTime() - (23 - index) * HOUR_MS);
+				const start = /* @__PURE__ */ new Date(end.getTime() - HOUR_MS);
+				const row = await this.db.selectFrom("trigger").select(this.db.fn.countAll().as("count")).where("trigger.at", ">=", start.toISOString()).where("trigger.at", "<", end.toISOString()).executeTakeFirst();
+				return {
+					start: start.toISOString(),
+					end: end.toISOString(),
+					count: Number(row?.count ?? 0)
+				};
+			}))
+		]);
+		const filterReasons = reasonRows.rows.map((row) => ({
+			outcome: row.outcome,
+			reason: row.reason,
+			count: Number(row.count)
+		}));
+		return {
+			received,
+			rate,
+			filtered: filterReasons.reduce((sum, row) => sum + row.count, 0),
+			filterReasons,
+			buckets
+		};
 	}
 	/**
 	* 同一条消息会被编辑：id 不变，正文、点名和时间都会变。
@@ -4617,6 +4840,7 @@ const db = Object.assign(connection, {
 	ticketAuthorization: new TicketAuthorization(connection),
 	ticketLink: new TicketLink(connection),
 	ticketThread: new TicketThread(connection),
+	topic: new Topic(connection),
 	trigger: new Trigger(connection),
 	triggerDisposition: new TriggerDisposition(connection),
 	triggerRoute: new TriggerRoute(connection),
@@ -23166,7 +23390,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-C1DLyH5K.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-C86bUcxT.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -23214,7 +23438,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-DYZMAuOW.js");
+					const { chat } = await import("./chat-BA3ahW9f.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -23234,10 +23458,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-DYZMAuOW.js");
+			const { chat } = await import("./chat-BA3ahW9f.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-C1DLyH5K.js");
+			const { bot } = await import("./bot-C86bUcxT.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -26664,8 +26888,30 @@ async function listRecent(limit = 100) {
 		deliveryAcknowledged: isBlockedDelivery(row) && deliveryAcknowledged(row, acks.get(row.id))
 	}));
 }
+async function listBlocked() {
+	const rows = await db.inbox.listBlocked();
+	const acks = await db.deliveryAck.list(rows.map((row) => row.id));
+	const blocked = rows.map((row) => ({
+		...row,
+		deliveryAcknowledged: deliveryAcknowledged(row, acks.get(row.id))
+	})).filter((row) => isBlockedDelivery(row));
+	const missingTriggerIds = [...new Set(blocked.filter((row) => !row.threadId && row.triggerId).map((row) => row.triggerId))];
+	const triggerThreads = /* @__PURE__ */ new Map();
+	if (missingTriggerIds.length) {
+		const triggers = await Promise.all(missingTriggerIds.map((id) => db.trigger.findById(id)));
+		for (const trigger of triggers) if (trigger) triggerThreads.set(trigger.id, trigger.threadId);
+	}
+	const threadIds = [.../* @__PURE__ */ new Set([...blocked.flatMap((row) => row.threadId ? [row.threadId] : []), ...triggerThreads.values()])];
+	const threads = await db.thread.listByIds(threadIds);
+	const threadById = new Map(threads.map((thread) => [thread.id, thread]));
+	return blocked.map((row) => ({
+		...row,
+		thread: threadById.get(row.threadId ?? triggerThreads.get(row.triggerId ?? "") ?? "") ?? null
+	}));
+}
 const delivery = defineService({
 	listRecent,
+	listBlocked,
 	async acknowledge(ids) {
 		const now = (/* @__PURE__ */ new Date()).toISOString();
 		let acknowledged = 0;
@@ -26695,6 +26941,8 @@ var delivery_ack_post_default = defineHandler(async (event) => {
 	});
 	return { acknowledged: await delivery.acknowledge(body.ids) };
 });
+// src/server/routes/delivery.blocked.get.ts
+var delivery_blocked_get_default = defineHandler(async () => delivery.listBlocked());
 // src/server/routes/delivery.get.ts
 var delivery_get_default = defineHandler(async () => delivery.listRecent());
 // src/server/routes/edge.get.ts
@@ -27613,11 +27861,11 @@ var setting_patch_default = defineHandler(async (event) => {
 });
 // src/server/routes/status.get.ts
 var status_get_default = defineHandler(async () => {
-	const [projects, runningWorkers, queuedWorkers, messages, orchestratorSessionId] = await Promise.all([
+	const [projects, runningWorkers, queuedWorkers, blocked, orchestratorSessionId] = await Promise.all([
 		db.project.listAll(),
 		db.worker.listRunning(),
 		db.worker.listQueued(),
-		delivery.listRecent(),
+		delivery.listBlocked(),
 		session.findOrchestrator()
 	]);
 	const bindings = [...orchestratorSessionId ? [{ sessionId: orchestratorSessionId }] : [], ...projects.flatMap((item) => item.orchestratorSessionId ? [{ sessionId: item.orchestratorSessionId }] : [])];
@@ -27626,8 +27874,8 @@ var status_get_default = defineHandler(async () => {
 		background: false,
 		queued: false
 	}));
-	const failed = messages.find(isBlockedDelivery);
-	const failedThread = failed?.threadId ? await db.thread.findById(failed.threadId) : failed?.triggerId ? await db.trigger.findById(failed.triggerId).then((trigger) => trigger ? db.thread.findById(trigger.threadId) : void 0) : void 0;
+	const failed = blocked[0];
+	const failedThread = failed?.thread ?? null;
 	const active = activities.some((activity) => activity.running || activity.background);
 	const queued = queuedWorkers.length > 0 || activities.some((activity) => activity.queued);
 	return {
@@ -27859,85 +28107,19 @@ var ticket_get_default = defineHandler(async (event) => {
 	};
 });
 // src/service/topic.ts
-function latestAdmission(event) {
-	return event.dispositions.filter((item) => item.stage === "admission").at(-1);
-}
-function eventStatus(event) {
-	const admission = latestAdmission(event);
-	if (admission && admission.outcome !== "admitted") return "filtered";
-	if (event.deliveries.some((item) => item.status === "stalled")) return "stalled";
-	if (event.deliveries.some((item) => item.status === "pending")) return "pending";
-	return event.deliveries.length ? "done" : "not-delivered";
-}
-function matchEvent(event, filters, thread, projectName) {
-	const query = (filters.query ?? "").trim().toLocaleLowerCase();
-	if (filters.channel && filters.channel !== "all" && event.channel !== filters.channel) return false;
-	if (filters.kind && filters.kind !== "all" && event.kind !== filters.kind) return false;
-	if (filters.mentionedOnly && !event.mentioned) return false;
-	if (filters.status && filters.status !== "all") {
-		if (eventStatus(event) !== filters.status) return false;
-	}
-	if (query) {
-		if (![
-			event.id,
-			event.actor,
-			event.channel,
-			thread.refId,
-			projectName,
-			event.ref,
-			thread.title,
-			event.text,
-			...event.tickets
-		].filter(Boolean).join(" ").toLocaleLowerCase().includes(query)) return false;
-	}
-	return true;
-}
-const topic = defineService({
-	async page(filters, page = 1, pageSize = 5) {
-		const size = Math.max(1, Math.min(100, pageSize));
-		const rows = await collect(filters);
-		const offset = (Math.max(1, page) - 1) * size;
-		return {
-			data: rows.slice(offset, offset + size),
-			total: rows.length,
-			page: Math.max(1, page),
-			pageSize: size
-		};
-	},
-	/** 统计卡片用：按话题去重的全量计数，与分页和当前页数据无关。 */
-	async count(filters) {
-		const rows = await collect({
-			...filters,
-			status: void 0
-		});
-		const counts = {
-			all: rows.length,
-			pending: 0,
-			done: 0,
-			stalled: 0,
-			filtered: 0
-		};
-		for (const row of rows) {
-			const status = eventStatus(row.latest);
-			if (status === "pending") counts.pending++;
-			else if (status === "done") counts.done++;
-			else if (status === "stalled") counts.stalled++;
-			else if (status === "filtered") counts.filtered++;
-		}
-		return counts;
-	}
-});
-/** 按筛选条件装配全量话题行（未分页），page 与 count 共用。 */
-async function collect(filters) {
-	const [triggers, threads, projects, subscriptions, deliveries] = await Promise.all([
-		db.trigger.listRecent(1e3),
-		db.thread.listRecent(1e3),
-		db.project.listAll(),
-		db.ticketThread.listAll(),
-		db.inbox.listRecent(1e3)
-	]);
+async function loadEvents(triggers) {
+	if (!triggers.length) return [];
 	const triggerIds = triggers.map((item) => item.id);
-	const [dispositions, routes] = await Promise.all([db.triggerDisposition.listByTriggers(triggerIds), db.triggerRoute.listStates(triggerIds)]);
+	const threadIds = [...new Set(triggers.map((item) => item.threadId))];
+	const [threads, projects, tickets, deliveries, dispositions, routes, contexts] = await Promise.all([
+		db.thread.listByIds(threadIds),
+		db.project.listAll(),
+		db.ticketThread.listByThreads(threadIds),
+		db.inbox.listByTriggerIds(triggerIds),
+		db.triggerDisposition.listByTriggers(triggerIds),
+		db.triggerRoute.listStates(triggerIds),
+		db.triggerThread.listContextThreadsFor(triggerIds)
+	]);
 	const dispositionsByTrigger = /* @__PURE__ */ new Map();
 	for (const row of dispositions) {
 		const list = dispositionsByTrigger.get(row.triggerId);
@@ -27945,9 +28127,9 @@ async function collect(filters) {
 		else dispositionsByTrigger.set(row.triggerId, [row]);
 	}
 	const threadById = new Map(threads.map((item) => [item.id, item]));
-	const projectById = new Map(projects.map((item) => [item.id, item]));
+	const projectById = new Map(projects.map((item) => [item.id, item.name]));
 	const ticketsByThread = /* @__PURE__ */ new Map();
-	for (const link of subscriptions) {
+	for (const link of tickets) {
 		const list = ticketsByThread.get(link.threadId);
 		if (list) list.push(link.ticketId);
 		else ticketsByThread.set(link.threadId, [link.ticketId]);
@@ -27957,7 +28139,7 @@ async function collect(filters) {
 		if (!message.triggerId) continue;
 		const entry = {
 			target: message.type,
-			project: message.projectId ? projectById.get(message.projectId)?.name : void 0,
+			project: message.projectId ? projectById.get(message.projectId) : void 0,
 			ticketId: message.ticketId ?? void 0,
 			status: inboxDisplayStatus(message),
 			read: Boolean(message.readAt),
@@ -27968,13 +28150,32 @@ async function collect(filters) {
 		if (list) list.push(entry);
 		else deliveriesByTrigger.set(message.triggerId, [entry]);
 	}
-	const grouped = /* @__PURE__ */ new Map();
+	const contextsByTrigger = /* @__PURE__ */ new Map();
+	for (const context of contexts) {
+		const entry = {
+			relation: context.relation,
+			createdAt: context.createdAt,
+			thread: {
+				id: context.thread.id,
+				channel: context.thread.channelId,
+				kind: context.thread.kind,
+				ref: context.thread.refId,
+				title: context.thread.title,
+				triage: context.thread.triage,
+				project: context.thread.projectId ? projectById.get(context.thread.projectId) : void 0,
+				url: context.thread.url ?? void 0
+			}
+		};
+		const list = contextsByTrigger.get(context.triggerId);
+		if (list) list.push(entry);
+		else contextsByTrigger.set(context.triggerId, [entry]);
+	}
+	const events = [];
 	for (const item of triggers) {
 		const thread = threadById.get(item.threadId);
 		if (!thread) continue;
-		const projectName = thread.projectId ? projectById.get(thread.projectId)?.name : void 0;
 		const route = routes.get(item.id);
-		const event = {
+		events.push({
 			id: item.id,
 			channel: item.channelId,
 			kind: item.kind,
@@ -27991,7 +28192,7 @@ async function collect(filters) {
 				ref: thread.refId,
 				title: thread.title,
 				triage: thread.triage,
-				project: projectName,
+				project: thread.projectId ? projectById.get(thread.projectId) : void 0,
 				url: thread.url ?? void 0
 			},
 			tickets: ticketsByThread.get(thread.id) ?? [],
@@ -28002,23 +28203,62 @@ async function collect(filters) {
 				requeuedAt: route?.requeuedAt ?? null,
 				fanout: route?.fanouts ?? [],
 				handbacks: route?.handbacks ?? []
-			}
-		};
-		if (!matchEvent(event, filters, thread, projectName)) continue;
-		const events = grouped.get(thread.id) ?? [];
-		events.push(event);
-		grouped.set(thread.id, events);
+			},
+			contexts: contextsByTrigger.get(item.id) ?? []
+		});
 	}
-	const rows = [...grouped.values()].map((events) => {
-		events.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.id.localeCompare(a.id));
-		return {
-			latest: events[0],
-			events
-		};
-	});
-	rows.sort((a, b) => Date.parse(b.latest.at) - Date.parse(a.latest.at) || b.latest.id.localeCompare(a.latest.id));
-	return rows;
+	return events;
 }
+const topic = defineService({
+	async page(filters, page = 1, pageSize = 5) {
+		const size = Math.max(1, Math.min(100, pageSize));
+		const current = Math.max(1, page);
+		const { threadIds, total } = await db.topic.page(filters, current, size);
+		if (!threadIds.length) return {
+			data: [],
+			total,
+			page: current,
+			pageSize: size
+		};
+		const events = await loadEvents(await db.topic.listEvents(filters, threadIds));
+		const grouped = /* @__PURE__ */ new Map();
+		for (const event of events) {
+			const list = grouped.get(event.thread.id);
+			if (list) list.push(event);
+			else grouped.set(event.thread.id, [event]);
+		}
+		const rows = [...grouped.values()].map((items) => {
+			items.sort((left, right) => Date.parse(right.at) - Date.parse(left.at) || right.id.localeCompare(left.id));
+			return {
+				latest: items[0],
+				events: items
+			};
+		});
+		rows.sort((left, right) => Date.parse(right.latest.at) - Date.parse(left.latest.at) || right.latest.id.localeCompare(left.latest.id));
+		return {
+			data: rows,
+			total,
+			page: current,
+			pageSize: size
+		};
+	},
+	async count(filters) {
+		const counts = await db.topic.countByStatus({
+			...filters,
+			status: void 0
+		});
+		return {
+			all: counts.pending + counts.done + counts.stalled + counts.filtered + counts.notDelivered,
+			pending: counts.pending,
+			done: counts.done,
+			stalled: counts.stalled,
+			filtered: counts.filtered
+		};
+	},
+	async detail(threadId) {
+		return loadEvents(await db.trigger.listAllByThread(threadId));
+	}
+});
 // src/server/routes/topic.count.get.ts
 var topic_count_get_default = defineHandler(async (event) => {
 	const query = getQuery(event);
@@ -28028,6 +28268,13 @@ var topic_count_get_default = defineHandler(async (event) => {
 		kind: query.kind,
 		mentionedOnly: query.mentionedOnly === "true"
 	});
+});
+// src/server/routes/topic.detail.get.ts
+var topic_detail_get_default = defineHandler(async (event) => {
+	const query = getQuery(event);
+	const id = typeof query.id === "string" ? query.id.trim() : "";
+	if (!id) return [];
+	return topic.detail(id);
 });
 // src/server/routes/topic.get.ts
 var topic_get_default = defineHandler(async (event) => {
@@ -28058,6 +28305,12 @@ var trigger_get_default = defineHandler(async () => {
 		...trigger,
 		contexts: byTrigger.get(trigger.id) ?? []
 	}));
+});
+// src/server/routes/trigger.stats.get.ts
+const DAY_MS = 864e5;
+var trigger_stats_get_default = defineHandler(async () => {
+	const now = /* @__PURE__ */ new Date();
+	return db.trigger.statsSince((/* @__PURE__ */ new Date(now.getTime() - DAY_MS)).toISOString(), now);
 });
 // src/server/routes/worker.get.ts
 var worker_get_default = defineHandler(async () => {
@@ -28109,12 +28362,15 @@ const server = defineWebServer((app) => {
 	app.get("/api/supermesh/message", message_get_default);
 	app.get("/api/supermesh/pending", pending_get_default);
 	app.get("/api/supermesh/delivery", delivery_get_default);
+	app.get("/api/supermesh/delivery/blocked", delivery_blocked_get_default);
 	app.post("/api/supermesh/delivery/ack", delivery_ack_post_default);
 	app.get("/api/supermesh/thread", thread_get_default);
 	app.get("/api/supermesh/trigger/disposition", trigger_disposition_get_default);
+	app.get("/api/supermesh/trigger/stats", trigger_stats_get_default);
 	app.get("/api/supermesh/trigger", trigger_get_default);
 	app.get("/api/supermesh/topic", topic_get_default);
 	app.get("/api/supermesh/topic/count", topic_count_get_default);
+	app.get("/api/supermesh/topic/detail", topic_detail_get_default);
 	app.get("/api/supermesh/subscription", subscription_get_default);
 	app.get("/api/supermesh/channel", channel_get_default);
 	app.post("/api/supermesh/channel", channel_post_default);
