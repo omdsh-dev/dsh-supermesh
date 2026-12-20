@@ -6,9 +6,31 @@ const ended = { status: 'ended' as const, reportState: 'progress' as const, ende
 const running = { status: 'running' as const, reportState: 'progress' as const, endedReason: null }
 
 describe('工单阶段派生', () => {
-  it('历史已完成工单忽略过期的准备错误并显示已结束', () => {
+  it('等待新触发的 idle 工单显示等待触发并忽略过期准备错误', () => {
     expect(deriveTicketState({
       ticket: { ...ticket, prepareError: 'worktree_branch_conflict' },
+      latestWorker: ended,
+      pendingAsk: false,
+    })).toEqual({ stage: 'idle', prepareError: null, pendingAsk: false })
+    expect(deriveTicketState({
+      ticket: { ...ticket, prepareError: 'worktree_branch_conflict' },
+      latestWorker: { status: 'ended', reportState: null, endedReason: 'completed' },
+      pendingAsk: false,
+    })).toEqual({ stage: 'idle', prepareError: null, pendingAsk: false })
+    expect(deriveTicketState({
+      ticket: { ...ticket, prepareError: 'worktree_branch_conflict' },
+      pendingAsk: false,
+    })).toEqual({ stage: 'idle', prepareError: null, pendingAsk: false })
+  })
+
+  it('历史已完成工单忽略过期的准备错误并显示已结束', () => {
+    expect(deriveTicketState({
+      ticket: { ...ticket, status: 'completed', prepareError: 'worktree_branch_conflict' },
+      latestWorker: ended,
+      pendingAsk: false,
+    })).toEqual({ stage: 'ended', prepareError: null, pendingAsk: false })
+    expect(deriveTicketState({
+      ticket: { ...ticket, status: 'done', prepareError: 'worktree_branch_conflict' },
       latestWorker: ended,
       pendingAsk: false,
     })).toEqual({ stage: 'ended', prepareError: null, pendingAsk: false })
@@ -22,7 +44,7 @@ describe('工单阶段派生', () => {
     })).toEqual({ stage: 'running', prepareError: 'worktree_branch_conflict', pendingAsk: false })
   })
 
-  it('待回答的 ask 让运行中或已结束的工单都进入需要人阶段', () => {
+  it('待回答的 ask 让运行中或等待触发的工单都进入需要人阶段', () => {
     expect(deriveTicketState({
       ticket: { ...ticket, status: 'running' },
       latestWorker: running,
@@ -35,22 +57,34 @@ describe('工单阶段派生', () => {
     })).toMatchObject({ stage: 'needs_human', pendingAsk: true })
   })
 
-  it('ready 报告有打开的变更请求时待审核，没有变更请求时已结束', () => {
+  it('ready 报告有打开的变更请求时待审核，没有变更请求时以终态为准', () => {
     expect(deriveTicketState({
       ticket: { ...ticket, status: 'review', prUrl: 'https://github.com/o/r/pull/1', prState: 'open' },
       latestWorker: { status: 'ended', reportState: 'ready', endedReason: 'completed' },
       pendingAsk: false,
     })).toMatchObject({ stage: 'review', prepareError: null })
     expect(deriveTicketState({
-      ticket: { ...ticket },
+      ticket: { ...ticket, status: 'completed' },
       latestWorker: { status: 'ended', reportState: 'ready', endedReason: 'completed' },
       pendingAsk: false,
     })).toMatchObject({ stage: 'ended', prepareError: null })
   })
 
-  it('dropped、停止与后台回收的已结束 Worker 归为已结束并忽略过期准备错误', () => {
+  it('ready 报告没有变更请求但票仍是 idle 时保持等待触发', () => {
+    expect(deriveTicketState({
+      ticket: { ...ticket },
+      latestWorker: { status: 'ended', reportState: 'ready', endedReason: 'completed' },
+      pendingAsk: false,
+    })).toMatchObject({ stage: 'idle', prepareError: null })
+  })
+
+  it('dropped 的终态票显示已结束，停止与后台回收后的 idle 票显示等待触发', () => {
+    expect(deriveTicketState({
+      ticket: { ...ticket, status: 'completed', prepareError: 'worktree_branch_conflict' },
+      latestWorker: { status: 'ended', reportState: 'dropped', endedReason: 'completed' },
+      pendingAsk: false,
+    })).toEqual({ stage: 'ended', prepareError: null, pendingAsk: false })
     for (const latestWorker of [
-      { status: 'ended' as const, reportState: 'dropped' as const, endedReason: 'completed' as const },
       { status: 'ended' as const, reportState: 'progress' as const, endedReason: 'stopped' as const },
       { status: 'ended' as const, reportState: null, endedReason: 'completed' as const },
     ]) {
@@ -58,7 +92,7 @@ describe('工单阶段派生', () => {
         ticket: { ...ticket, prepareError: 'worktree_branch_conflict' },
         latestWorker,
         pendingAsk: false,
-      })).toEqual({ stage: 'ended', prepareError: null, pendingAsk: false })
+      })).toEqual({ stage: 'idle', prepareError: null, pendingAsk: false })
     }
   })
 

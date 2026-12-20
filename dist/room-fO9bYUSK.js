@@ -3220,22 +3220,17 @@ function deriveStage(ticket, worker, pendingAsk) {
 	if (ticket.status === "cancelled") return "cancelled";
 	if (ticket.status === "done" || ticket.status === "completed") return "ended";
 	if (pendingAsk) return "needs_human";
-	if (!worker) {
-		if (ticket.status === "queued") return "queued";
-		if (ticket.status === "running") return "running";
-		if (ticket.status === "review") return "review";
-		return "ended";
-	}
+	if (!worker) return ticket.status;
 	if (worker.reportState === "failed") return "needs_human";
 	if (worker.status === "running") return "running";
 	if (worker.status === "queued") return "queued";
 	if (worker.reportState === "ready") {
 		const reviewablePr = Boolean(ticket.prUrl) && ticket.prState !== "merged" && ticket.prState !== "closed";
-		return ticket.status === "review" || reviewablePr ? "review" : "ended";
+		if (ticket.status === "review" || reviewablePr) return "review";
 	}
 	if (ticket.status === "review" && worker.endedReason !== "failed") return "review";
 	if (worker.endedReason === "failed") return "needs_human";
-	return "ended";
+	return ticket.status;
 }
 function effectivePrepareError(ticket, worker) {
 	if (!ticket.prepareError || isTicketClosed(ticket.status)) return null;
@@ -3499,7 +3494,7 @@ var Ticket = class Ticket extends Model {
 			].includes(state.stage);
 			if (filters.status === "blocked") return !["ended", "cancelled"].includes(state.stage) && (row.paused !== 0 || state.stage === "needs_human");
 			if (filters.status === "completed") return state.stage === "ended";
-			if (filters.status === "idle") return row.status === "idle";
+			if (filters.status === "idle") return state.stage === "idle";
 			return state.stage === filters.status;
 		});
 		const total = matching.length;
@@ -22836,7 +22831,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-v64L2IED.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-BqLyK6sW.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -22884,7 +22879,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-CzjwRlnK.js");
+					const { chat } = await import("./chat-DqXqrChe.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -22904,10 +22899,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-CzjwRlnK.js");
+			const { chat } = await import("./chat-DqXqrChe.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-v64L2IED.js");
+			const { bot } = await import("./bot-BqLyK6sW.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
