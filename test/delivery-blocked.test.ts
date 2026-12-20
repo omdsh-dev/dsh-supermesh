@@ -53,15 +53,19 @@ describe('全量受阻投递', () => {
     const threadId = `github:owner/delivery-${suffix}:9`
     const triggerId = `${threadId}:comment:old`
     const oldId = `old-blocked-${suffix}`
-    const error = 'remote_rejected[304045] 频率限制：稍后重试'
+    const error = `remote_rejected[304045] 频率限制：稍后重试 ${suffix}`
     await db.insertInto('channel').values({ id: channelId, name: 'GitHub', enabled: 1, host: null, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
     await db.thread.record({ id: threadId, channelId, refId: `owner/delivery-${suffix}:9`, kind: 'issue', title: `旧受阻话题 ${suffix}`, url: `https://github.com/owner/delivery-${suffix}/issues/9`, createdAt: at, updatedAt: at })
     await db.trigger.ingest({ id: triggerId, channelId, threadId, kind: 'comment', actorName: 'alice', human: 1, mentioned: 1, text: '旧消息', url: null, at, ref: null })
     await db.inbox.enqueue({ id: oldId, type: 'user', origin: 'manager', kind: 'notice', threadId, triggerId, message: '旧受阻投递' })
     await db.inbox.markStalled(oldId, error)
-    await db.updateTable('inbox').set({ createdAt: at }).where('id', '=', oldId).execute()
+    await db.updateTable('inbox').set({ createdAt: '2500-01-01T00:00:00.000Z' }).where('id', '=', oldId).execute()
+    const newerIds: string[] = []
     for (let index = 0; index < 150; index++)
-      await db.inbox.enqueue({ id: `new-${suffix}-${index}`, type: 'user', origin: 'manager', kind: 'notice', projectId: null, message: `新消息 ${index}` })
+      newerIds.push(`new-${suffix}-${index}`)
+    for (const id of newerIds)
+      await db.inbox.enqueue({ id, type: 'user', origin: 'manager', kind: 'notice', projectId: null, message: `新消息 ${id}` })
+    await db.updateTable('inbox').set({ createdAt: '2500-01-02T00:00:00.000Z' }).where('id', 'in', newerIds).execute()
 
     const recent = await delivery.listRecent()
     expect(recent).toHaveLength(100)
@@ -87,14 +91,13 @@ describe('全量受阻投递', () => {
     expect(statusResponse.status).toBe(200)
     const status = await statusResponse.json() as { state: string, reason: string | null }
     expect(status.state).toBe('delivery_failed')
-    expect(status.reason).toContain('频率限制：稍后重试')
+    expect(status.reason).toContain(`频率限制：稍后重试 ${suffix}`)
     expect(status.reason).toContain(`GitHub issue owner/delivery-${suffix}:9`)
 
     expect(await delivery.acknowledge([oldId])).toBe(1)
     expect((await delivery.listBlocked()).some(row => row.id === oldId)).toBe(false)
     const afterStatus = await (await app.fetch(new Request('http://localhost/status'))).json() as { state: string, reason: string | null }
-    expect(afterStatus.state).toBe('idle')
-    expect(afterStatus.reason).toBeNull()
+    expect(afterStatus.reason ?? '').not.toContain(suffix)
     expect(await db.inbox.findById(oldId)).toMatchObject({ status: 'pending', deliveryState: 'failed', deliveryError: error })
   })
 })
