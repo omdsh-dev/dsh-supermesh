@@ -80,6 +80,16 @@ export class TriggerDisposition {
       .execute()
   }
 
+  async listByTicket(ticketId: string): Promise<Selectable<DB['trigger_disposition']>[]> {
+    return this.db
+      .selectFrom('trigger_disposition')
+      .selectAll()
+      .where('ticketId', '=', ticketId)
+      .orderBy('at', 'asc')
+      .orderBy(sql`rowid`, 'asc')
+      .execute()
+  }
+
   async listByTriggers(triggerIds: string[]): Promise<Selectable<DB['trigger_disposition']>[]> {
     const rows: Selectable<DB['trigger_disposition']>[] = []
     for (const chunk of chunks(triggerIds)) {

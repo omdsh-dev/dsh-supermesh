@@ -91,6 +91,7 @@ export interface ChannelTriggerView extends ReturnType<typeof channelTrigger> {
   canPropose?: boolean
   canDispatch?: boolean
   scope?: string
+  rules?: { id: string, name: string, description: string }[]
 }
 
 export type ChannelThreadView = ReturnType<typeof channelThread>
@@ -184,6 +185,9 @@ export function renderTriggerMeta(trigger: ChannelTriggerView, thread: ChannelTh
       thread.triage ? `triage=${thread.triage}` : undefined,
       thread.title ? `title=${field(thread.title)}` : undefined,
     ),
+    trigger.rules?.length
+      ? `rules=${trigger.rules.map(rule => `${rule.id}:${rule.name}（${rule.description}）`).join(' | ')}`
+      : undefined,
   ]
   if (typeof trigger.text === 'string' && trigger.text) {
     lines.push('以下为外部原文', quote(trigger.text))

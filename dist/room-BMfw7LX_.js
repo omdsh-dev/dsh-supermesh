@@ -34,6 +34,79 @@ import { StringDecoder } from "node:string_decoder";
 import { fetch as fetch$1 } from "undici";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { validateArgs } from "@deepseek-ai/dsh-tools";
+// src/channel/_shared/admission.ts
+function gitAdmissionScope(kind, threadKind) {
+	if (kind === "ci") return "ci";
+	if (kind === "open") return threadKind === "pull" ? "pull" : "issue";
+	return "comment";
+}
+function chatAdmissionScope(scope, chatId) {
+	return scope === "direct" ? "direct" : `group:${chatId}`;
+}
+function fallbackCells(input) {
+	return {
+		listedAddressed: "explicit",
+		listedUnaddressed: input.kind === "open" ? "inferred" : "ignore",
+		unlistedAddressed: "ignore",
+		unlistedUnaddressed: "ignore"
+	};
+}
+function selectedCell(input, cells) {
+	if (input.admin) return input.mentioned ? cells.listedAddressed : cells.listedUnaddressed;
+	return input.mentioned ? cells.unlistedAddressed : cells.unlistedUnaddressed;
+}
+function evaluate(input) {
+	if (input.self) return input.kind === "open" && input.issue && !input.subscribed ? { strength: "self" } : { reason: "self_actor" };
+	const cells = {
+		...fallbackCells(input),
+		...input.cells
+	};
+	if (!input.human) {
+		if (input.subscribed) return { strength: "inferred" };
+		if (input.historical) return { reason: "historical" };
+		if (input.ignored && !input.mentioned) return { reason: "ignored_thread" };
+		if (!input.botListed) return { reason: "bot_actor" };
+		if (!input.mentioned && input.receivesAll === false) return { reason: "not_mentioned" };
+		return input.inferred === "off" ? { reason: "inference_disabled" } : { strength: "inferred" };
+	}
+	if (input.subscribed) {
+		if (input.admin) return { strength: "explicit" };
+		return { strength: (input.mentioned ? cells.unlistedAddressed : cells.unlistedUnaddressed) === "explicit" ? "explicit" : "inferred" };
+	}
+	if (input.historical) return { reason: "historical" };
+	if (input.ignored && !input.mentioned) return { reason: "ignored_thread" };
+	const cell = selectedCell(input, cells);
+	if (cell === "ignore") {
+		if (input.mentioned && !input.admin) return { reason: "not_administrator" };
+		if (!input.mentioned) return { reason: "not_mentioned" };
+		return { reason: "admission_ignored" };
+	}
+	if (cell === "inferred" && input.inferred === "off") return { reason: "inference_disabled" };
+	return { strength: cell };
+}
+function channelTriggerStrength(input) {
+	const outcome = evaluate(input);
+	return "strength" in outcome ? outcome.strength : null;
+}
+function channelTriggerRejection(input) {
+	const outcome = evaluate(input);
+	return "reason" in outcome ? outcome.reason : null;
+}
+function latestTrigger(rows) {
+	const human = rows.filter((row) => row.human === 1);
+	return [...human.length ? human : rows].sort((left, right) => right.at.localeCompare(left.at) || right.mentioned - left.mentioned || right.id.localeCompare(left.id))[0];
+}
+function ticketAllowed(strength, inferred, authorized = false, matchedRuleCount = 0) {
+	if (authorized) return true;
+	if (strength !== "inferred") return true;
+	return inferred === "auto" && matchedRuleCount > 0;
+}
+function ticketAuthorizationRequired(strength, inferred, matchedRuleCount = 0) {
+	return strength !== void 0 && !ticketAllowed(strength, inferred, false, matchedRuleCount);
+}
+function addressedToBot(input) {
+	return input.mentioned || input.subscribed;
+}
 // src/channel/_shared/answers.ts
 const questionReplyHint = "有多个问题时，请用「关于“问题关键词”：你的回答」。";
 function resolveQuestionReply(text, pending) {
@@ -4086,6 +4159,9 @@ var TriggerDisposition = class {
 	async listByTrigger(triggerId) {
 		return this.db.selectFrom("trigger_disposition").selectAll().where("triggerId", "=", triggerId).orderBy("at", "asc").orderBy(sql`rowid`, "asc").execute();
 	}
+	async listByTicket(ticketId) {
+		return this.db.selectFrom("trigger_disposition").selectAll().where("ticketId", "=", ticketId).orderBy("at", "asc").orderBy(sql`rowid`, "asc").execute();
+	}
 	async listByTriggers(triggerIds) {
 		const rows = [];
 		for (const chunk of chunks(triggerIds)) rows.push(...await this.db.selectFrom("trigger_disposition").selectAll().where("triggerId", "in", chunk).orderBy("at", "asc").orderBy(sql`rowid`, "asc").execute());
@@ -6396,6 +6472,8 @@ const ADMISSION_REASONS = {
 	not_administrator: "发送者不在管理员名单中；请由管理员发起，或将其加入管理员名单",
 	ignored_thread: "话题已忽略且未重新 @ 提及；如需处理，请重新 @ 提及",
 	not_mentioned: "未 @ 提及，只记录为时间线；如需处理，请 @ 提及机器人",
+	admission_ignored: "来源准入规则设为忽略，消息不进入流程",
+	inference_disabled: "候选自动接单已关闭（off），只保留时间线",
 	user_denied: "发送者已被加入黑名单；请调整渠道黑名单后再试",
 	user_not_allowed: "发送者不在允许名单中；请由管理员将其加入渠道允许名单",
 	group_not_listened: "群聊未开启监听；请在渠道设置中监听该群",
@@ -6576,6 +6654,22 @@ const triggerRouting = defineService({
 			reason,
 			at
 		});
+	},
+	async recordRuleMatches(triggerId, ticketId, matches, at = (/* @__PURE__ */ new Date()).toISOString()) {
+		if (!matches.length) return;
+		const existing = ticketId ? await db.triggerDisposition.listByTicket(ticketId) : await db.triggerDisposition.listByTrigger(triggerId);
+		const recorded = new Set(existing.filter((row) => row.stage === "rule" && (!ticketId || row.ticketId === ticketId)).map((row) => row.outcome));
+		for (const match of matches) {
+			if (recorded.has(match.rule.id)) continue;
+			await db.triggerDisposition.append({
+				triggerId,
+				stage: "rule",
+				outcome: match.rule.id,
+				reason: `${match.rule.name}：${match.reason}`,
+				at,
+				ticketId
+			});
+		}
 	},
 	async recordTicket(triggerId, ticketId, at = (/* @__PURE__ */ new Date()).toISOString(), note) {
 		const detail = note ? conciseReason(note, "", 120) : "";
@@ -7173,68 +7267,6 @@ async function dispatchTriggerToInbox(ctx, thread, triggerId, body, createdAt, m
 		reason: isPassiveBatch ? "群聊旁听聚合，发给主编排评估" : "发给主编排评估归属"
 	}], "进入评估：主编排", now());
 	await ctx.wakeMailboxes();
-}
-// src/channel/_shared/admission.ts
-/**
-* 准入只回答「这条消息能不能进流程」，强度回答「它算不算开工请求」。
-* 订阅话题上的消息按官方语义绕过准入：不查 @、不查发送者、不受 inferred 档位影响，只排除我们自己发的那条。
-* 没 @ bot 的消息最多是 inferred 候选，只有管理员点名或已订阅话题上的跟进才是 explicit。
-* 自己新开的 issue 是 self：只说明这是自己在别的仓库开的活，不表示有人批准过。
-*/
-function channelTriggerStrength(input) {
-	const outcome = evaluate(input);
-	return "strength" in outcome ? outcome.strength : null;
-}
-/** 被准入拒绝的原因码，用于把「消息被静默丢弃」变成可诊断的痕迹。 */
-function channelTriggerRejection(input) {
-	const outcome = evaluate(input);
-	return "reason" in outcome ? outcome.reason : null;
-}
-function evaluate(input) {
-	if (input.self) return input.kind === "open" && input.issue && !input.subscribed ? { strength: "self" } : { reason: "self_actor" };
-	if (input.subscribed) return { strength: input.human && input.admin ? "explicit" : "inferred" };
-	if (!input.human) return { reason: "bot_actor" };
-	if (input.historical) return { reason: "historical" };
-	if (!input.admin) return { reason: "not_administrator" };
-	if (input.ignored && !input.mentioned) return { reason: "ignored_thread" };
-	if (input.mentioned) return { strength: "explicit" };
-	return input.kind === "open" && input.inferred !== "off" ? { strength: "inferred" } : { reason: "not_mentioned" };
-}
-/** 已投递的触发按当前事实判强度，供收件箱与建票闸使用；机器人不授予开工权限，只有自己新开的 issue 例外（self）。 */
-function triggerStrengthOf(input) {
-	if (input.self) return input.kind === "open" && input.issue && !input.subscribed ? "self" : "inferred";
-	return input.human && input.admin && (input.mentioned || input.subscribed) ? "explicit" : "inferred";
-}
-/**
-* 建票闸挑触发：先按发生时间，同一时刻优先真正点名的那条。
-* issue 正文和它的评论可能落在同一秒，不点名的那条不是开工请求。
-*/
-function latestTrigger(rows) {
-	const human = rows.filter((row) => row.human === 1);
-	return [...human.length ? human : rows].sort((left, right) => right.at.localeCompare(left.at) || right.mentioned - left.mentioned || right.id.localeCompare(left.id))[0];
-}
-/**
-* 建票闸：没有触发来源（人工建票）放行，inferred 候选只有 auto 模式才允许开票；
-* self 是自己开的活，不等于 explicit，也不受 inferred 档位限制。
-* authorized 表示调用方带来了经数据校验的管理员开工指令，按 explicit 处理。
-*/
-function ticketAllowed(strength, inferred, authorized = false) {
-	if (authorized) return true;
-	return strength !== "inferred" || inferred === "auto";
-}
-/**
-* authorizedBy 只在「当前闸门本来会拒绝」时才需要校验：
-* explicit、self、inferred=auto 与无触发本来就放行，多传的名字直接忽略，不能让建票失败。
-*/
-function ticketAuthorizationRequired(strength, inferred) {
-	return strength !== void 0 && !ticketAllowed(strength, inferred);
-}
-/**
-* 进流程不等于被点名。没 @ bot 的消息只是时间线记录：可以分诊，但不建票、不派工、也不在渠道上发言。
-* 只有明确 @、或者这条话题已经被票订阅（人在跟进已有任务）才算在跟 bot 说话。
-*/
-function addressedToBot(input) {
-	return input.mentioned || input.subscribed;
 }
 // src/channel/_shared/repository-answers.ts
 function repositoryQuestion(message, login) {
@@ -8083,6 +8115,37 @@ async function fetchFeishuChatMembers(credentials, chatId, signal) {
 		pageToken = answer.data.page_token;
 	}
 	return members;
+}
+async function fetchFeishuChatMembersComplete(credentials, chatId, signal) {
+	const members = [];
+	const seenMembers = /* @__PURE__ */ new Set();
+	const seenTokens = /* @__PURE__ */ new Set();
+	let pageToken = "";
+	for (let page = 0; page < 100; page++) {
+		const params = new URLSearchParams({
+			member_id_type: "open_id",
+			page_size: "100"
+		});
+		if (pageToken) params.set("page_token", pageToken);
+		const path = `/open-apis/im/v1/chats/${encodeURIComponent(chatId)}/members?${params.toString()}`;
+		const answer = await requestJson(credentials, "GET", path, void 0, signal);
+		for (const item of answer.data?.items ?? []) {
+			const memberId = item.member_id?.trim() ?? "";
+			const name = item.name?.trim() ?? "";
+			if (!memberId || seenMembers.has(memberId)) continue;
+			seenMembers.add(memberId);
+			members.push({
+				memberId,
+				name: name || memberId
+			});
+		}
+		if (!answer.data?.has_more) return members;
+		const next = answer.data.page_token?.trim() ?? "";
+		if (!next || seenTokens.has(next)) throw new FeishuApiError(path, 0, 0, "incomplete member list pagination", "remote_rejected");
+		seenTokens.add(next);
+		pageToken = next;
+	}
+	throw new FeishuApiError("/open-apis/im/v1/chats/members", 0, 0, "member list exceeded pagination limit", "remote_rejected");
 }
 async function sendFeishuMessage(credentials, options, signal) {
 	const receiveIdType = options.receiveIdType ?? inferReceiveIdType(options.chatId);
@@ -12011,6 +12074,83 @@ if (driver.setItem) {
 	driver.setItem = (key, value, options) => retryWindowsWrite(() => Promise.resolve(setItem(key, value, options)));
 }
 const storage = createStorage({ driver });
+// src/types/admission.ts
+const ADMISSION_CELLS = [
+	"listedAddressed",
+	"listedUnaddressed",
+	"unlistedAddressed",
+	"unlistedUnaddressed"
+];
+const ADMISSION_DECISIONS = [
+	"explicit",
+	"inferred",
+	"ignore"
+];
+const GIT_CHANNELS = /* @__PURE__ */ new Set(["github", "gitlab"]);
+function isGitAdmissionChannel(channelId) {
+	return GIT_CHANNELS.has(channelId);
+}
+function defaultAdmissionRow(channelId, scope) {
+	if (isGitAdmissionChannel(channelId)) return {
+		listedAddressed: "explicit",
+		listedUnaddressed: scope === "issue" || scope === "pull" ? "inferred" : "ignore",
+		unlistedAddressed: "ignore",
+		unlistedUnaddressed: "ignore"
+	};
+	return {
+		listedAddressed: "explicit",
+		listedUnaddressed: "inferred",
+		unlistedAddressed: "inferred",
+		unlistedUnaddressed: "inferred"
+	};
+}
+function admissionRowLookup(scopes, scope) {
+	if (!scopes) return void 0;
+	if (scopes[scope]) return scopes[scope];
+	if (scope.startsWith("group:")) return scopes["group:*"];
+}
+function resolveAdmissionRow(source, channelId, scope) {
+	const base = defaultAdmissionRow(channelId, scope);
+	const configured = admissionRowLookup(source?.scopes, scope);
+	if (!configured) return base;
+	return {
+		listedAddressed: configured.listedAddressed ?? base.listedAddressed,
+		listedUnaddressed: configured.listedUnaddressed ?? base.listedUnaddressed,
+		unlistedAddressed: configured.unlistedAddressed ?? base.unlistedAddressed,
+		unlistedUnaddressed: configured.unlistedUnaddressed ?? base.unlistedUnaddressed
+	};
+}
+function isBotListed(source, identities) {
+	const bots = source?.bots;
+	if (!bots?.length) return false;
+	return identities.map((value) => value?.trim().toLowerCase() ?? "").filter(Boolean).some((candidate) => bots.some((bot) => bot.trim().toLowerCase() === candidate));
+}
+function enabledAutoAcceptRules(rules) {
+	return rules.filter((rule) => rule.enabled);
+}
+function resolveAutoAcceptMatches(rules, input) {
+	if (input === void 0) return [];
+	if (!Array.isArray(input)) throw new Error("matchedRules 必须是规则命中列表");
+	const matches = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const raw of input) {
+		if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("matchedRules 的每一项都必须包含 ruleId 与 reason");
+		const ruleId = typeof raw.ruleId === "string" ? raw.ruleId.trim() : "";
+		const reason = typeof raw.reason === "string" ? raw.reason.trim() : "";
+		if (!ruleId) throw new Error("matchedRules 缺少 ruleId");
+		if (!reason || reason.length > 1e3) throw new Error(`规则 ${ruleId} 缺少命中理由或理由超过 1000 字`);
+		if (seen.has(ruleId)) throw new Error(`规则 ${ruleId} 重复记录`);
+		seen.add(ruleId);
+		const rule = rules.find((item) => item.id === ruleId);
+		if (!rule) throw new Error(`命中规则不存在：${ruleId}`);
+		if (!rule.enabled) throw new Error(`规则未启用，不能作为自动接单依据：${rule.name}`);
+		matches.push({
+			rule,
+			reason
+		});
+	}
+	return matches;
+}
 // src/service/setting.ts
 const DEFAULT_OFF_EFFORT_MODEL = {
 	provider: "",
@@ -12030,6 +12170,8 @@ const defaults = {
 	memoryLimits: { ...DEFAULT_MEMORY_LIMITS },
 	workerPreset: null,
 	administrators: [],
+	admission: {},
+	autoAcceptRules: [],
 	inferred: "observe",
 	maxWorkers: 10,
 	humanReservedSlots: 1,
@@ -12078,6 +12220,8 @@ const setting = defineService({
 			defaultModel: normalizeDefaultModel(patch.defaultModel),
 			workerPreset: normalizeWorkerPreset(patch.workerPreset),
 			administrators: normalizeAdministrators(patch.administrators ?? []),
+			admission: normalizeAdmission(patch.admission),
+			autoAcceptRules: normalizeAutoAcceptRules(patch.autoAcceptRules),
 			models: normalizeModels(patch.models),
 			memoryLimits: normalizeMemoryLimits(patch.memoryLimits, DEFAULT_MEMORY_LIMITS),
 			...updatedAt === void 0 ? {} : { updatedAt }
@@ -12085,10 +12229,12 @@ const setting = defineService({
 	},
 	save(patch) {
 		if (!valid(patch)) return Promise.reject(/* @__PURE__ */ new TypeError("invalid_config"));
-		const { memoryLimits: rawMemoryLimits, models: rawModels, defaultModel: rawDefaultModel, workerPreset: rawWorkerPreset, administrators: rawAdmins, ...rest } = patch;
+		const { memoryLimits: rawMemoryLimits, models: rawModels, defaultModel: rawDefaultModel, workerPreset: rawWorkerPreset, administrators: rawAdmins, admission: rawAdmission, autoAcceptRules: rawRules, ...rest } = patch;
 		const snapshotDefaultModel = rawDefaultModel === void 0 ? void 0 : normalizeDefaultModel(rawDefaultModel);
 		const snapshotWorkerPreset = rawWorkerPreset === void 0 ? void 0 : normalizeWorkerPreset(rawWorkerPreset);
 		const snapshotAdmins = rawAdmins === void 0 ? void 0 : normalizeAdministrators(rawAdmins);
+		const snapshotAdmission = rawAdmission === void 0 ? void 0 : normalizeAdmission(rawAdmission);
+		const snapshotRules = rawRules === void 0 ? void 0 : normalizeAutoAcceptRules(rawRules);
 		const snapshotModels = rawModels === void 0 ? void 0 : { ...rawModels };
 		const snapshotMemoryLimits = rawMemoryLimits === void 0 ? void 0 : { ...rawMemoryLimits };
 		const operation = writing$3.then(async () => {
@@ -12099,6 +12245,8 @@ const setting = defineService({
 				defaultModel: snapshotDefaultModel === void 0 ? current.defaultModel : snapshotDefaultModel,
 				workerPreset: snapshotWorkerPreset === void 0 ? current.workerPreset : snapshotWorkerPreset,
 				administrators: snapshotAdmins === void 0 ? current.administrators : snapshotAdmins,
+				admission: snapshotAdmission === void 0 ? current.admission : snapshotAdmission,
+				autoAcceptRules: snapshotRules === void 0 ? current.autoAcceptRules : snapshotRules,
 				models: snapshotModels === void 0 ? current.models : normalizeModels(snapshotModels, current.models),
 				memoryLimits: snapshotMemoryLimits === void 0 ? current.memoryLimits : normalizeMemoryLimits(snapshotMemoryLimits, current.memoryLimits),
 				updatedAt: (/* @__PURE__ */ new Date()).toISOString()
@@ -12118,6 +12266,8 @@ function valid(value, allowEmpty = false) {
 		if (key === "administrators") return Array.isArray(entry) && entry.length <= 100 && entry.every((name) => typeof name === "string" && /^[a-z0-9][\w.-]{0,254}$/i.test(name.trim()));
 		if (key === "autoMerge" || key === "autoArchiveWorkers" || key === "inboxPush") return typeof entry === "boolean";
 		if (key === "inferred") return entry === "off" || entry === "observe" || entry === "auto";
+		if (key === "admission") return validAdmission(entry);
+		if (key === "autoAcceptRules") return validAutoAcceptRules(entry);
 		if (key === "defaultModel") return validDefaultModel(entry);
 		if (key === "models") return validModels(entry, allowEmpty);
 		if (key === "memoryLimits") return validMemoryLimits(entry);
@@ -12239,6 +12389,100 @@ function normalizeAdministrators(names) {
 		if (!unique.has(name.toLowerCase())) unique.set(name.toLowerCase(), name);
 	}
 	return [...unique.values()];
+}
+const MAX_ADMISSION_SCOPES = 200;
+const MAX_ADMISSION_BOTS = 100;
+const MAX_AUTO_ACCEPT_RULES = 50;
+const MAX_RULE_ID_LENGTH = 100;
+const MAX_RULE_NAME_LENGTH = 80;
+const MAX_RULE_DESCRIPTION_LENGTH = 2e3;
+const MAX_BOT_IDENTITY_LENGTH = 256;
+const ADMISSION_CHANNEL_RE = /^[a-z0-9][\w.:-]{0,127}$/i;
+const ADMISSION_SCOPE_RE = /^\S{1,200}$/;
+const BOT_IDENTITY_RE = /^[^\s,]{1,256}$/;
+const SYNC_CHAT_RE = /^(?:oc_[A-Za-z0-9]+)?$/;
+function plainObject(value) {
+	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+function validAdmission(value) {
+	if (!plainObject(value) || Object.keys(value).length > MAX_ADMISSION_SCOPES) return false;
+	return Object.entries(value).every(([channelId, raw]) => {
+		if (!ADMISSION_CHANNEL_RE.test(channelId) || !plainObject(raw)) return false;
+		if (Object.keys(raw).some((key) => key !== "scopes" && key !== "bots" && key !== "syncChat")) return false;
+		if (raw.scopes !== void 0) {
+			if (!plainObject(raw.scopes) || Object.keys(raw.scopes).length > MAX_ADMISSION_SCOPES) return false;
+			if (!Object.entries(raw.scopes).every(([scope, row]) => {
+				if (!ADMISSION_SCOPE_RE.test(scope) || !plainObject(row) || Object.keys(row).length > ADMISSION_CELLS.length) return false;
+				return Object.entries(row).every(([cell, decision]) => ADMISSION_CELLS.includes(cell) && ADMISSION_DECISIONS.includes(decision));
+			})) return false;
+		}
+		if (raw.bots !== void 0) {
+			if (!Array.isArray(raw.bots) || raw.bots.length > MAX_ADMISSION_BOTS) return false;
+			if (!raw.bots.every((bot) => typeof bot === "string" && BOT_IDENTITY_RE.test(bot.trim()))) return false;
+		}
+		if (raw.syncChat !== void 0) {
+			if (typeof raw.syncChat !== "string" || raw.syncChat.length > MAX_BOT_IDENTITY_LENGTH || !SYNC_CHAT_RE.test(raw.syncChat.trim())) return false;
+		}
+		return true;
+	});
+}
+function validAutoAcceptRules(value) {
+	if (!Array.isArray(value) || value.length > MAX_AUTO_ACCEPT_RULES) return false;
+	const ids = /* @__PURE__ */ new Set();
+	for (const raw of value) {
+		if (!plainObject(raw) || Object.keys(raw).some((key) => ![
+			"id",
+			"name",
+			"description",
+			"enabled"
+		].includes(key))) return false;
+		const { id, name, description, enabled } = raw;
+		if (typeof id !== "string" || !id.trim() || id.trim().length > MAX_RULE_ID_LENGTH || /\s/.test(id.trim())) return false;
+		if (ids.has(id.trim())) return false;
+		ids.add(id.trim());
+		if (typeof name !== "string" || !name.trim() || name.trim().length > MAX_RULE_NAME_LENGTH) return false;
+		if (typeof description !== "string" || !description.trim() || description.trim().length > MAX_RULE_DESCRIPTION_LENGTH) return false;
+		if (typeof enabled !== "boolean") return false;
+	}
+	return true;
+}
+function normalizeAdmission(value) {
+	if (!plainObject(value)) return {};
+	const result = {};
+	for (const [channelId, raw] of Object.entries(value)) {
+		const source = raw;
+		const scopes = {};
+		for (const [scope, row] of Object.entries(source.scopes ?? {})) scopes[scope] = { ...row };
+		const bots = [];
+		const seenBots = /* @__PURE__ */ new Set();
+		for (const rawBot of source.bots ?? []) {
+			const bot = rawBot.trim();
+			const key = bot.toLowerCase();
+			if (bot && !seenBots.has(key)) {
+				seenBots.add(key);
+				bots.push(bot);
+			}
+		}
+		const syncChat = source.syncChat?.trim() ?? "";
+		result[channelId] = {
+			...Object.keys(scopes).length ? { scopes } : {},
+			...bots.length ? { bots } : {},
+			...syncChat ? { syncChat } : {}
+		};
+	}
+	return result;
+}
+function normalizeAutoAcceptRules(value) {
+	if (!Array.isArray(value)) return [];
+	return value.map((raw) => {
+		const rule = raw;
+		return {
+			id: rule.id.trim(),
+			name: rule.name.trim(),
+			description: rule.description.trim(),
+			enabled: rule.enabled
+		};
+	});
 }
 // src/storage/orchestrator.ts
 let access = Promise.resolve();
@@ -13747,6 +13991,18 @@ const chat = defineService({
 			})
 		};
 	},
+	async fetchMemberIdentities(id, chatId) {
+		ensureBooted$2();
+		if (!isChatChannelId(id) || isPrivateChatChannel(id)) throw new TypeError("sync_unsupported");
+		const driver = getChatDriver(id);
+		if (!driver || driver.id !== "feishu") throw new TypeError("sync_unsupported");
+		const credentials = await resolveStoredCredentials$1(id);
+		if (!credentials) throw new Error("not_logged_in");
+		return (await fetchFeishuChatMembersComplete(credentials, chatId)).map((member) => ({
+			identity: member.memberId,
+			name: member.name
+		}));
+	},
 	async listKnownGroups(id) {
 		ensureBooted$2();
 		if (!isChatChannelId(id) || isPrivateChatChannel(id)) return [];
@@ -14648,36 +14904,82 @@ async function resolveChatTriggerAuthority(trigger, thread) {
 		...decision.account ? { account: decision.account } : {}
 	};
 }
-async function triggerStrength(trigger) {
-	const thread = await db.thread.findById(trigger.threadId);
-	if (isChatChannelId(trigger.channelId) || isBotChannelId(trigger.channelId)) {
-		const [authority, followers, self] = await Promise.all([
-			resolveChatTriggerAuthority(trigger, thread ?? void 0),
+async function triggerAdmission(trigger, thread) {
+	const [resolvedThread, settings] = await Promise.all([thread ?? db.thread.findById(trigger.threadId), setting.load()]);
+	const sourceConfig = settings.admission[trigger.channelId];
+	const messaging = isChatChannelId(trigger.channelId) || isBotChannelId(trigger.channelId);
+	let input;
+	if (messaging) {
+		const [authority, followers, self, meta] = await Promise.all([
+			resolveChatTriggerAuthority(trigger, resolvedThread ?? void 0),
 			db.ticketThread.listFollowers(trigger.threadId),
-			ownAccount(trigger)
+			ownAccount(trigger),
+			courier.state(trigger.channelId, "trigger_meta", trigger.id)
 		]);
 		const subscribed = trigger.ref !== "passive_batch" && followers.some((row) => !CLOSED_TICKET_STATUS.has(row.status));
-		const chatAdmin = authority?.canDispatch ?? false;
-		return triggerStrengthOf({
+		const scope = chatAdmissionScope(authority?.scope ?? "group", authority?.chatId ?? "");
+		input = {
 			self,
+			human: Boolean(trigger.human),
+			historical: false,
+			subscribed,
+			admin: Boolean(trigger.human) && authority?.role === "admin",
+			mentioned: Boolean(trigger.mentioned),
 			kind: trigger.kind,
 			issue: false,
+			ignored: false,
+			inferred: settings.inferred,
+			cells: resolveAdmissionRow(sourceConfig, trigger.channelId, scope),
+			botListed: isBotListed(sourceConfig, [meta?.senderId, trigger.actorName]),
+			receivesAll: true
+		};
+	} else {
+		const subscribed = (await db.ticketThread.listTicketIds(trigger.threadId)).length > 0;
+		const scope = gitAdmissionScope(trigger.kind, resolvedThread?.kind);
+		input = {
+			self: await ownAccount(trigger),
 			human: Boolean(trigger.human),
-			mentioned: Boolean(trigger.mentioned),
+			historical: false,
 			subscribed,
-			admin: chatAdmin
-		});
+			admin: Boolean(trigger.human) && await isChannelAdministrator(trigger.channelId, trigger.actorName),
+			mentioned: Boolean(trigger.mentioned),
+			kind: trigger.kind,
+			issue: resolvedThread?.kind === "issue",
+			ignored: false,
+			inferred: settings.inferred,
+			cells: resolveAdmissionRow(sourceConfig, trigger.channelId, scope),
+			botListed: isBotListed(sourceConfig, [trigger.actorName]),
+			receivesAll: true
+		};
 	}
-	const subscribed = (await db.ticketThread.listTicketIds(trigger.threadId)).length > 0;
-	return triggerStrengthOf({
-		self: await ownAccount(trigger),
-		kind: trigger.kind,
-		issue: thread?.kind === "issue",
-		human: Boolean(trigger.human),
-		mentioned: Boolean(trigger.mentioned),
-		subscribed,
-		admin: await isChannelAdministrator(trigger.channelId, trigger.actorName)
-	});
+	return {
+		strength: channelTriggerStrength(input),
+		reason: channelTriggerRejection(input),
+		input
+	};
+}
+async function triggerStrength(trigger) {
+	return (await triggerAdmission(trigger)).strength;
+}
+async function isListedTriggerActor(trigger, thread) {
+	const resolved = thread ?? await db.thread.findById(trigger.threadId);
+	if (isChatChannelId(trigger.channelId) || isBotChannelId(trigger.channelId)) {
+		const authority = await resolveChatTriggerAuthority(trigger, resolved ?? void 0);
+		return Boolean(trigger.human) && authority?.role === "admin";
+	}
+	return Boolean(trigger.human) && await isChannelAdministrator(trigger.channelId, trigger.actorName);
+}
+async function syncAdministrators(channelId, chatId) {
+	if (!isChatChannelId(channelId)) throw new TypeError("sync_unsupported");
+	const settings = await setting.load();
+	const target = chatId?.trim() || settings.admission[channelId]?.syncChat?.trim() || "";
+	if (!/^oc_[A-Za-z0-9]+$/.test(target)) throw new TypeError("invalid_sync_chat");
+	const members = await chat.fetchMemberIdentities(channelId, target);
+	return {
+		channelId,
+		chatId: target,
+		administrators: await administrator.replaceMembers(channelId, members)
+	};
 }
 async function registerMissingThreads(threadIds, inferred, threads = db.thread) {
 	if (inferred !== "auto") return;
@@ -14747,6 +15049,7 @@ const REASON_LABELS = {
 	administrator_removed: "管理员身份已被移除",
 	permission_denied: "当前渠道权限不足",
 	group_disabled: "来源群已停用或权限降级",
+	admission_revoked: "来源准入规则已不再允许该请求",
 	inference_disabled: "自动推断已关闭或不再允许",
 	approval_invalid: "审批确认已失效",
 	trigger_missing: "来源触发已不存在",
@@ -14816,7 +15119,9 @@ async function policyDigest(channelId, scope) {
 	if (!isMessagingChannelId(channelId)) return sha256({
 		version: 1,
 		inferred: settings.inferred,
-		admins
+		admins,
+		rules: settings.autoAcceptRules,
+		admission: settings.admission[channelId] ?? null
 	});
 	const config = await loadChatConfig(channelId);
 	const chatId = scope.chatId ?? "";
@@ -14824,6 +15129,8 @@ async function policyDigest(channelId, scope) {
 	return sha256({
 		version: 1,
 		inferred: settings.inferred,
+		rules: settings.autoAcceptRules,
+		admission: settings.admission[channelId] ?? null,
 		admins,
 		channelId,
 		chatScope: scope.chatScope ?? null,
@@ -14985,6 +15292,17 @@ async function evaluateChatInferred(channelId, grant, scope) {
 }
 async function evaluateGrant(grant, ticket, scope) {
 	if (grant.basis === "manual" || grant.basis === "self") return { allowed: true };
+	if (grant.basis === "admission") {
+		const trigger = grant.triggerId ? await db.trigger.findById(grant.triggerId) : void 0;
+		if (!trigger) return {
+			allowed: false,
+			reason: "trigger_missing"
+		};
+		return (await triggerAdmission(trigger)).strength === "explicit" ? { allowed: true } : {
+			allowed: false,
+			reason: "admission_revoked"
+		};
+	}
 	const channelId = grant.channelId;
 	if (grant.basis === "approval") {
 		const actorId = grant.actorId ?? (grant.actorName === "web" ? "web" : null);
@@ -15002,17 +15320,23 @@ async function evaluateGrant(grant, ticket, scope) {
 		};
 	}
 	if (grant.basis === "inferred") {
+		const settings = await setting.load();
 		if (isMessagingChannelId(channelId)) {
 			const denied = await evaluateChatInferred(channelId, grant, scope);
-			return denied ? {
+			if (denied) return {
 				allowed: false,
 				reason: denied
-			} : { allowed: true };
-		}
-		return (await setting.load()).inferred === "auto" ? { allowed: true } : {
+			};
+		} else if (settings.inferred !== "auto") return {
 			allowed: false,
 			reason: "inference_disabled"
 		};
+		const matches = (await db.triggerDisposition.listByTicket(ticket.id)).filter((row) => row.stage === "rule");
+		if (matches.length && !matches.some((row) => settings.autoAcceptRules.some((rule) => rule.id === row.outcome && rule.enabled))) return {
+			allowed: false,
+			reason: "inference_disabled"
+		};
+		return { allowed: true };
 	}
 	const trigger = grant.triggerId ? await db.trigger.findById(grant.triggerId) : void 0;
 	if (!trigger) return {
@@ -16649,6 +16973,11 @@ const inbox = defineService({
 		const chatConfigCache = /* @__PURE__ */ new Map();
 		const chatArchiveCache = /* @__PURE__ */ new Map();
 		const passiveTriggerIds = /* @__PURE__ */ new Set();
+		const enabledRules = enabledAutoAcceptRules((await setting.load()).autoAcceptRules).map(({ id, name, description }) => ({
+			id,
+			name,
+			description
+		}));
 		for (const triggerId of new Set(rows.map((message) => message.triggerId).filter(Boolean))) {
 			const trigger = await db.trigger.findById(triggerId);
 			if (trigger) {
@@ -16672,6 +17001,7 @@ const inbox = defineService({
 					human: Boolean(trigger.human),
 					mentioned: Boolean(trigger.mentioned),
 					strength,
+					...strength === "inferred" && enabledRules.length ? { rules: enabledRules } : {},
 					...round ? { round } : {},
 					...authority ? {
 						senderRole: authority.role,
@@ -21408,7 +21738,9 @@ const courier = defineService({
 		const subscriptions = links.filter((link) => link.relation !== "context").map((link) => link.ticketId);
 		const relationByTicket = new Map(links.map((link) => [link.ticketId, link.relation]));
 		const historical = port.createdAt(row) < baseline;
-		const { inferred } = await setting.load();
+		const { inferred, admission: admissionConfigs } = await setting.load();
+		const sourceConfig = admissionConfigs[port.channel];
+		const cells = resolveAdmissionRow(sourceConfig, port.channel, gitAdmissionScope(kind, thread.kind));
 		const admin = await administrator.isAdministrator(port.channel, actorName);
 		const admission = {
 			self,
@@ -21420,7 +21752,10 @@ const courier = defineService({
 			kind,
 			issue: thread.kind === "issue",
 			ignored: thread.triage === "ignored",
-			inferred
+			inferred,
+			cells,
+			botListed: isBotListed(sourceConfig, [actorName]),
+			receivesAll: true
 		};
 		const strength = channelTriggerStrength(admission);
 		if (!strength) {
@@ -21429,7 +21764,7 @@ const courier = defineService({
 			if (mentioned && rejection === "not_administrator") console.warn(`[${port.channel}:ingest] ${thread.url ?? thread.id} ${actorName} -> not_administrator`);
 			return;
 		}
-		const passedReason = admission.self ? "自己新建的 Issue，回到主编排处理" : admission.subscribed ? admission.human && admission.admin ? admission.mentioned ? "已订阅话题上的管理员 @ 提及跟进" : "已订阅话题上的管理员跟进" : admission.mentioned ? "已订阅话题上的 @ 提及跟进" : "已订阅话题上的消息跟进" : mentioned && admin ? "管理员 @ 提及，进入评估" : "管理员新建话题，按自动分诊规则进入评估";
+		const passedReason = admission.self ? "自己新建的 Issue，回到主编排处理" : admission.subscribed ? admission.human && admission.admin ? admission.mentioned ? "已订阅话题上的管理员 @ 提及跟进" : "已订阅话题上的管理员跟进" : admission.mentioned ? "已订阅话题上的 @ 提及跟进" : "已订阅话题上的消息跟进" : mentioned && admin ? "管理员 @ 提及，进入评估" : admin ? "管理员新建话题，按自动分诊规则进入评估" : strength === "explicit" ? "来源准入设为明确点名，进入评估" : "来源准入候选，进入评估";
 		await triggerRouting.recordAdmitted(id, passedReason, now());
 		let resolvedMainAgentId = thread.mainAgentId ?? null;
 		if (!resolvedMainAgentId && isGitChannelId(port.channel)) {
@@ -22836,7 +23171,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-Dnuqq871.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-DZMC48Tt.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -22884,7 +23219,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-CksWTLgc.js");
+					const { chat } = await import("./chat-cnOV-hjn.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -22904,10 +23239,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-CksWTLgc.js");
+			const { chat } = await import("./chat-cnOV-hjn.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-Dnuqq871.js");
+			const { bot } = await import("./bot-DZMC48Tt.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -23353,7 +23688,8 @@ function createChatInbound(ctx, helpers) {
 				reason: "duplicate_message"
 			};
 		}
-		if (message.isBot) return {
+		const settings = await setting.load();
+		if (message.isBot && !isBotListed(settings.admission[ctx.driver.id], [message.senderId, message.senderName])) return {
 			action: "ignored",
 			reason: "bot_message"
 		};
@@ -23367,7 +23703,7 @@ function createChatInbound(ctx, helpers) {
 		const quotedAskRef = quotedIds.length > 0 ? await lookupAskMessageRef(ctx.driver.id, quotedIds) : void 0;
 		const quotedBotAddressed = !message.mentionedOthers;
 		const effectiveMentioned = message.scope === "direct" || message.mentionedBot || quotedBotAddressed && (quotedBot || Boolean(quotedAskRef));
-		if (!ctx.privateOnly && effectiveMentioned && ctx.deps.redeemAdminBind) {
+		if (!ctx.privateOnly && !message.isBot && effectiveMentioned && ctx.deps.redeemAdminBind) {
 			const bindCode = extractAdminBindCode(message.text);
 			if (bindCode) {
 				const resolvedBindRef = resolveThreadRef(ctx.driver, message);
@@ -23438,6 +23774,14 @@ function createChatInbound(ctx, helpers) {
 			canReadRepo: true,
 			canPropose: true,
 			canDispatch: true
+		} : message.isBot ? {
+			allowed: true,
+			denied: false,
+			role: "member",
+			permission: "chat_only",
+			canReadRepo: false,
+			canPropose: false,
+			canDispatch: false
 		} : evaluateChatAccess(config, {
 			channelId: ctx.driver.id,
 			userId: message.senderId,
@@ -23459,14 +23803,14 @@ function createChatInbound(ctx, helpers) {
 		if (!access.allowed) {
 			const reason = access.reason ?? "user_not_allowed";
 			if (access.denied || effectiveMentioned) await recordRejectedChatTrigger(message, resolvedRef, threadId, actorLabel, reason, effectiveMentioned, seenAt);
-			if (effectiveMentioned) await helpers.sendRejectionReply(message, resolvedRef.refId, threadId, reason, signal);
+			if (effectiveMentioned && !message.isBot) await helpers.sendRejectionReply(message, resolvedRef.refId, threadId, reason, signal);
 			return {
 				action: "dropped",
 				reason,
 				threadId
 			};
 		}
-		const answered = await tryResolveAnswerOrApproval(message, threadId, quotedAskRef, effectiveMentioned, ctx.privateOnly ? void 0 : config, access.canDispatch);
+		const answered = !message.isBot && await tryResolveAnswerOrApproval(message, threadId, quotedAskRef, effectiveMentioned, ctx.privateOnly ? void 0 : config, access.canDispatch);
 		if (answered) {
 			if (message.text.trim()) {
 				const answeredAt = normalizeIsoTimestamp$1(message.createdAt);
@@ -23493,6 +23837,37 @@ function createChatInbound(ctx, helpers) {
 				});
 			}
 			return answered;
+		}
+		const existingAdmissionThread = await db.thread.findByRef(ctx.driver.id, resolvedRef.refId);
+		const subscribed = existingAdmissionThread ? (await db.ticketThread.listFollowers(existingAdmissionThread.id)).some((row) => ![
+			"done",
+			"completed",
+			"cancelled"
+		].includes(row.status)) : false;
+		const sourceConfig = settings.admission[ctx.driver.id];
+		const admissionInput = {
+			self: false,
+			human: !message.isBot,
+			historical: false,
+			subscribed,
+			admin: !message.isBot && access.role === "admin",
+			mentioned: effectiveMentioned,
+			kind: "comment",
+			issue: false,
+			ignored: false,
+			inferred: settings.inferred,
+			cells: resolveAdmissionRow(sourceConfig, ctx.driver.id, chatAdmissionScope(message.scope, message.chatId)),
+			botListed: message.isBot && isBotListed(sourceConfig, [message.senderId, message.senderName]),
+			receivesAll: true
+		};
+		if (!channelTriggerStrength(admissionInput)) {
+			const reason = channelTriggerRejection(admissionInput) ?? "rejected";
+			await recordRejectedChatTrigger(message, resolvedRef, threadId, actorLabel, reason, effectiveMentioned, seenAt);
+			return {
+				action: "dropped",
+				reason,
+				threadId
+			};
 		}
 		if (effectiveMentioned) {
 			const groupPolicy = message.scope === "group" ? resolveGroupPolicy(config, message.chatId) : void 0;
@@ -23550,6 +23925,7 @@ function createChatInbound(ctx, helpers) {
 							messageId: effectiveMessage.messageId,
 							senderId: effectiveMessage.senderId,
 							senderName: actorLabel,
+							...effectiveMessage.isBot ? { isBot: true } : {},
 							text: effectiveMessage.text,
 							createdAt,
 							...effectiveMessage.rootId ? { rootId: effectiveMessage.rootId } : {},
@@ -23584,7 +23960,7 @@ function createChatInbound(ctx, helpers) {
 					threadId: thread.id,
 					kind: existingThread ? "comment" : "open",
 					actorName: actorLabel,
-					human: 1,
+					human: message.isBot ? 0 : 1,
 					mentioned: Number(effectiveMentioned),
 					text: fullText,
 					url: thread.url ?? url,
@@ -23764,6 +24140,7 @@ function createChatInbound(ctx, helpers) {
 				messageId: message.messageId,
 				senderId: message.senderId,
 				senderName: actorLabel,
+				...message.isBot ? { isBot: true } : {},
 				text: passiveText,
 				createdAt,
 				rootId: message.rootId,
@@ -24317,6 +24694,7 @@ function createChatObserverRunner(ctx) {
 	async function emitPassiveTrigger(state, policy, decision) {
 		if (state.messages.length === 0) return null;
 		const lastMsg = state.messages.at(-1);
+		const lead = [...state.messages].reverse().find((item) => !item.isBot) ?? lastMsg;
 		const refId = formatGroupRef(ctx.driver, state.chatId, state.anchorRootId);
 		const canonicalThreadId = `${ctx.driver.id}:${refId}`;
 		const existingThread = await db.thread.findByRef(ctx.driver.id, refId);
@@ -24345,8 +24723,8 @@ function createChatObserverRunner(ctx) {
 			channelId: ctx.driver.id,
 			threadId: thread.id,
 			kind: existingThread ? "comment" : "open",
-			actorName: lastMsg.senderName || lastMsg.senderId,
-			human: 1,
+			actorName: lead.senderName || lead.senderId,
+			human: lead.isBot ? 0 : 1,
 			mentioned: 0,
 			text: bodyText,
 			url: thread.url ?? url,
@@ -24358,7 +24736,7 @@ function createChatObserverRunner(ctx) {
 			...state.anchorRootId ? { rootId: state.anchorRootId } : {},
 			chatId: state.chatId,
 			scope: "group",
-			senderId: lastMsg.senderId,
+			senderId: lead.senderId,
 			batchMessageIds: state.messages.map((item) => item.messageId),
 			batchMessages: state.messages,
 			...decision ? { observerDecision: decision } : {}
@@ -25478,6 +25856,21 @@ function normalizeEntries(identities) {
 		name
 	}));
 }
+function normalizeMemberEntries(members) {
+	if (!Array.isArray(members) || members.length > MAX_ADMINISTRATORS) throw new TypeError("invalid_administrators");
+	const unique = /* @__PURE__ */ new Map();
+	for (const raw of members) {
+		if (!raw || typeof raw !== "object" || typeof raw.identity !== "string" || typeof raw.name !== "string") throw new TypeError("invalid_administrators");
+		const identity = normalizeIdentity(raw.identity);
+		if (!identity || identity.length > MAX_IDENTITY_LENGTH || /[\s,]/.test(identity)) throw new TypeError("invalid_administrators");
+		const name = raw.name.trim().slice(0, MAX_IDENTITY_LENGTH) || identity;
+		if (!unique.has(identity)) unique.set(identity, {
+			identity,
+			name
+		});
+	}
+	return [...unique.values()];
+}
 async function effectiveIdentities(channelId) {
 	const [settings, channelIdentities] = await Promise.all([setting.load(), db.sourceAdmin.listEnabledIdentities(channelId)]);
 	const merged = /* @__PURE__ */ new Map();
@@ -25498,6 +25891,15 @@ const administrator = defineService({
 	async setForChannel(channelId, identities) {
 		if (!validChannelId(channelId)) throw new TypeError("invalid_channel");
 		const entries = normalizeEntries(identities);
+		await db.sourceAdmin.replaceChannel(channelId, entries, (/* @__PURE__ */ new Date()).toISOString());
+		return (await db.sourceAdmin.listByChannel(channelId)).map((row) => ({
+			...row,
+			enabled: Boolean(row.enabled)
+		}));
+	},
+	async replaceMembers(channelId, members) {
+		if (!validChannelId(channelId)) throw new TypeError("invalid_channel");
+		const entries = normalizeMemberEntries(members);
 		await db.sourceAdmin.replaceChannel(channelId, entries, (/* @__PURE__ */ new Date()).toISOString());
 		return (await db.sourceAdmin.listByChannel(channelId)).map((row) => ({
 			...row,
@@ -25723,6 +26125,52 @@ var channel__id__administrators_put_default = defineHandler(async (event) => {
 			message: error.message
 		});
 		throw error;
+	}
+});
+// src/server/routes/channel.[id].administrators.sync.post.ts
+var channel__id__administrators_sync_post_default = defineHandler(async (event) => {
+	const id = getRouterParam(event, "id", { decode: true })?.trim();
+	if (!id) throw new HTTPError({
+		status: 400,
+		message: "invalid_administrators"
+	});
+	let body;
+	try {
+		body = await readBody(event);
+	} catch {
+		body = void 0;
+	}
+	if (body !== void 0 && body !== null) {
+		if (typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((key) => key !== "chatId")) throw new HTTPError({
+			status: 400,
+			message: "invalid_sync_chat"
+		});
+		const chatId = body.chatId;
+		if (chatId !== void 0 && typeof chatId !== "string") throw new HTTPError({
+			status: 400,
+			message: "invalid_sync_chat"
+		});
+	}
+	try {
+		return await syncAdministrators(id, body?.chatId);
+	} catch (error) {
+		if (error instanceof TypeError && (error.message === "invalid_sync_chat" || error.message === "sync_unsupported" || error.message === "invalid_administrators")) throw new HTTPError({
+			status: 400,
+			message: error.message
+		});
+		if (error instanceof Error && error.message === "not_logged_in") throw new HTTPError({
+			status: 409,
+			message: "not_logged_in"
+		});
+		const code = error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : "";
+		if (code) throw new HTTPError({
+			status: code === "forbidden" || code === "not_found" || code === "gone" ? 409 : 502,
+			message: code
+		});
+		throw new HTTPError({
+			status: 502,
+			message: "member_sync_failed"
+		});
 	}
 });
 // src/service/channel.ts
@@ -27254,6 +27702,7 @@ var ticket__id__get_default = defineHandler(async (event) => {
 		issueState: await db.ticketThread.issueState(thread)
 	})));
 	const triggers = (await Promise.all(topics.map((topic) => db.trigger.listByThread(topic.id)))).flat();
+	const ruleMatches = (await db.triggerDisposition.listByTicket(id)).filter((row) => row.stage === "rule");
 	const contexts = await Promise.all(contextLinks.map(async (context) => {
 		const topic = await db.thread.findById(context.threadId) ?? context.thread;
 		return {
@@ -27286,6 +27735,12 @@ var ticket__id__get_default = defineHandler(async (event) => {
 		topics,
 		contexts,
 		triggers,
+		ruleMatches: ruleMatches.map((row) => ({
+			ruleId: row.outcome,
+			reason: row.reason,
+			at: row.at,
+			triggerId: row.triggerId
+		})),
 		inbox,
 		authorizations,
 		followups,
@@ -27671,6 +28126,7 @@ const server = defineWebServer((app) => {
 	app.delete("/api/supermesh/channel/:id", channel__id__delete_default);
 	app.put("/api/supermesh/channel/:id/configuration", channel__id__configuration_put_default);
 	app.put("/api/supermesh/channel/:id/administrators", channel__id__administrators_put_default);
+	app.post("/api/supermesh/channel/:id/administrators/sync", channel__id__administrators_sync_post_default);
 	app.delete("/api/supermesh/channel/:id/credential", channel__id__credential_delete_default);
 	app.delete("/api/supermesh/channel/ds-bot/role/:botId", channel_ds_bot_role__botId__delete_default);
 	app.post("/api/supermesh/channel/:id/authentication", channel__id__authentication_post_default);
@@ -29993,6 +30449,39 @@ function createDsBotChannel(driver, deps) {
 				threadId
 			};
 		}
+		if (!message.isBot) {
+			const settings = await setting.load();
+			const sourceConfig = settings.admission[driver.id];
+			const existingThread = await db.thread.findByRef(driver.id, resolvedRef.refId);
+			const admissionInput = {
+				self: false,
+				human: true,
+				historical: false,
+				subscribed: existingThread ? (await db.ticketThread.listFollowers(existingThread.id)).some((row) => ![
+					"done",
+					"completed",
+					"cancelled"
+				].includes(row.status)) : false,
+				admin: access.role === "admin",
+				mentioned: effectiveMentioned,
+				kind: "comment",
+				issue: false,
+				ignored: false,
+				inferred: settings.inferred,
+				cells: resolveAdmissionRow(sourceConfig, driver.id, chatAdmissionScope(message.scope, message.chatId)),
+				botListed: false,
+				receivesAll: true
+			};
+			if (!channelTriggerStrength(admissionInput)) {
+				const reason = channelTriggerRejection(admissionInput) ?? "rejected";
+				await recordRejectedTrigger(message, resolvedRef, threadId, actorLabel, reason, effectiveMentioned, seenAt);
+				return {
+					action: "dropped",
+					reason,
+					threadId
+				};
+			}
+		}
 		const fullText = message.text.trim();
 		if (!fullText) return {
 			action: "ignored",
@@ -31874,4 +32363,4 @@ async function meshRoomProject(chatId, defaultProjectId, workspaceDirectories) {
 		projectStatus: defaultProjectId ? meshProjectOverrideStatus(projects, defaultProjectId) : meshProjectStatus(projects, room.directories, workspaceDirectories)
 	};
 }
-export { addressedToBot as $, chatEnvironment as A, setting as B, githubResource as C, inbox as D, bot as E, registerMissingThreads as F, isThreadSubscribedForTrigger as G, channelResource as H, resolveChatTriggerAuthority as I, relayChatReplyToReception as J, markThread as K, triggerStrength as L, authorizationDenialMessage as M, isChannelAdministrator as N, session as O, latestTriggerStrength as P, questionParameters as Q, chat as R, isGitChannelId as S, worktree as T, filterContextThreadsForRole as U, assertRoleCanReadThread as V, filterTicketThreadsForRole as W, requireObserved as X, replyKey as Y, shortKind as Z, isBotChannelId as _, record$2 as _t, worker as a, extractChatScopeAndId as at, shell as b, ChannelError as bt, isMemorySection as c, resolveGroupPolicy as ct, consumeTicketApprovalGrant as d, readChatArchive as dt, ticketAllowed as et, findTicketApprovalGrant as f, db as ft, resolveEffectiveTicketPolicy as g, number as gt, registerTicketApproval as h, now as ht, extractBotScopeAndId as i, CHAT_SCENARIO_PRESET_LABELS as it, authorization as j, references as k, memory as l, isChatChannelId as lt, normalizeAndValidateTicketApproval as m, DSH_PLUGIN_HOME as mt, formatRoundContext as n, triggerRouting as nt, archive as o, isGroupListened as ot, hasTicketApprovalGrant as p, isOpenAsk as pt, relayChatAskToReception as q, enqueueQuestion as r, defineService as rt, server as s, resolveEffectivePersona as st, registerDsBot as t, ticketAuthorizationRequired as tt, channel as u, listChatChannelIds as ut, courier as v, text as vt, project as w, hasGitCapability as x, git as y, timestamp as yt, roleModel as z };
+export { requireObserved as $, chatEnvironment as A, roleModel as B, githubResource as C, ticketAuthorizationRequired as Ct, inbox as D, bot as E, latestTriggerStrength as F, channelResource as G, enabledAutoAcceptRules as H, registerMissingThreads as I, isThreadSubscribedForTrigger as J, filterContextThreadsForRole as K, resolveChatTriggerAuthority as L, authorizationDenialMessage as M, isChannelAdministrator as N, session as O, isListedTriggerActor as P, replyKey as Q, triggerStrength as R, isGitChannelId as S, ticketAllowed as St, worktree as T, resolveAutoAcceptMatches as U, setting as V, assertRoleCanReadThread as W, relayChatAskToReception as X, markThread as Y, relayChatReplyToReception as Z, isBotChannelId as _, record$2 as _t, worker as a, extractChatScopeAndId as at, shell as b, ChannelError as bt, isMemorySection as c, resolveGroupPolicy as ct, consumeTicketApprovalGrant as d, readChatArchive as dt, shortKind as et, findTicketApprovalGrant as f, db as ft, resolveEffectiveTicketPolicy as g, number as gt, registerTicketApproval as h, now as ht, extractBotScopeAndId as i, CHAT_SCENARIO_PRESET_LABELS as it, authorization as j, references as k, memory as l, isChatChannelId as lt, normalizeAndValidateTicketApproval as m, DSH_PLUGIN_HOME as mt, formatRoundContext as n, triggerRouting as nt, archive as o, isGroupListened as ot, hasTicketApprovalGrant as p, isOpenAsk as pt, filterTicketThreadsForRole as q, enqueueQuestion as r, defineService as rt, server as s, resolveEffectivePersona as st, registerDsBot as t, questionParameters as tt, channel as u, listChatChannelIds as ut, courier as v, text as vt, project as w, hasGitCapability as x, addressedToBot as xt, git as y, timestamp as yt, chat as z };

@@ -189,6 +189,7 @@ export const STAGES: Partial<Record<string, DshSupermeshKey>> = {
   reassess: 'triggerStageReassess',
   attach: 'triggerStageAttach',
   ticket: 'triggerStageTicket',
+  rule: 'triggerStageRule',
   approval: 'triggerStageApproval',
 }
 export const OUTCOMES: Partial<Record<string, DshSupermeshKey>> = {

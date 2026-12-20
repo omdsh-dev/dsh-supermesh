@@ -14,6 +14,7 @@ import { session } from '@/service/session'
 import { setting } from '@/service/setting'
 import { ticketIssues } from '@/service/ticket-issues'
 import { triggerRouting } from '@/service/trigger-routing'
+import { resolveAutoAcceptMatches } from '@/types/admission'
 
 export const triage_thread = defineTool({
   name: 'triage_thread',
@@ -206,7 +207,7 @@ export const unlink_thread = defineTool({
 
 export const delegate_manager = defineTool({
   name: 'delegate_manager',
-  description: '把仓库级工作流（workflow=query/triage/review/simplify）或项目级请求路由给目标项目编排；省略 workflow 且带 ticketId 时只发送事实通知，不建票、不派工、不授权。projectId 与 ticketId 至少提供一个：只传 ticketId 时解析所属项目，同传时校验工单隶属。带 threadId 或 triggerId 时执行准入、审批与权限校验。',
+  description: '把仓库级工作流（workflow=query/triage/review/simplify）或项目级请求路由给目标项目编排；省略 workflow 且带 ticketId 时只发送事实通知，不建票、不派工、不授权。projectId 与 ticketId 至少提供一个：只传 ticketId 时解析所属项目，同传时校验工单隶属。带 threadId 或 triggerId 时执行准入、审批与权限校验；自动接单的 inferred 写工作流须按命中规则填写 matchedRules。',
   parameters: {
     projectId: {
       type: 'string',
@@ -237,6 +238,18 @@ export const delegate_manager = defineTool({
     triggerId: {
       type: 'string',
       description: '引起本次路由的触发 id，便于项目编排读取原触发并在需要时通过 send_channel 回复。',
+    },
+    matchedRules: {
+      type: 'array',
+      description: '自动接单的 inferred 写工作流必填：列出每条命中的启用规则与理由，至少一条；未命中不要路由写工作流。只读查询、事实通知、explicit、self 与已获管理员审批或授权的请求无需填写。',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          ruleId: { type: 'string', required: true, description: '设置中的规则 id。' },
+          reason: { type: 'string', required: true, description: '命中这条规则的理由，最多 1000 字。' },
+        },
+      },
     },
   },
   output: {
@@ -282,10 +295,14 @@ export const delegate_manager = defineTool({
       await requireMeshProject([thread.id], project.id)
 
     const isReadOnlyQuery = args.workflow === 'query'
+    const settings = await setting.load()
+    const matched = resolveAutoAcceptMatches(settings.autoAcceptRules, args.matchedRules)
     let consumeChatApproval: { channelId: Parameters<typeof consumeTicketApprovalGrant>[0], triggerId: string, threadId: string } | null = null
     if (trigger || thread) {
       const admission = await latestTriggerStrength(thread ? [thread.id] : [], trigger?.id)
       if (admission) {
+        if (admission.strength === null)
+          throw new Error(`触发 ${refs.short('tr', admission.triggerId)} 未通过当前来源准入，不能路由或建票。`)
         const source = refs.short('tr', admission.triggerId)
         const admittedTrigger = await db.trigger.findById(admission.triggerId)
         const admittedThread = admittedTrigger
@@ -337,9 +354,15 @@ export const delegate_manager = defineTool({
             }
           }
         }
-        else if (!isReadOnlyQuery && !ticketAllowed(admission.strength, (await setting.load()).inferred)) {
-          throw new Error(`触发 ${source} 没有 @ bot，只是 inferred 候选，当前 inferred 模式不是 auto：只能做分诊记录，不能路由给项目编排执行。`)
+        else if (!isReadOnlyQuery && !ticketAllowed(admission.strength, settings.inferred, false, matched.length)) {
+          if (admission.strength === 'inferred' && settings.inferred === 'auto' && matched.length === 0)
+            throw new Error(`触发 ${source} 是 inferred 候选，自动接单必须至少命中一条启用的自动接单规则。请在 matchedRules 记录命中的 ruleId 与理由；未命中不要路由写工作流或建票。`)
+          throw new Error(`触发 ${source} 只是 inferred 候选，当前 inferred 模式不是 auto：只能做分诊记录，不能路由给项目编排执行。`)
         }
+        if (!isReadOnlyQuery && !notifyOnly && admission.strength === 'inferred' && !consumeChatApproval && matched.length === 0)
+          throw new Error(`触发 ${source} 是 inferred 候选，自动建票或路由写工作流必须至少命中一条启用的自动接单规则。请在 matchedRules 记录命中的 ruleId 与理由；未命中保持静默或只做分诊记录。`)
+        if (matched.length && admission.strength === 'inferred' && !isReadOnlyQuery && !notifyOnly)
+          await triggerRouting.recordRuleMatches(admission.triggerId, ticket?.id ?? null, matched)
       }
     }
 

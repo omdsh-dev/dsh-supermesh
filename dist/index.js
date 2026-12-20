@@ -1,4 +1,4 @@
-import { $ as addressedToBot, A as chatEnvironment, B as setting, C as githubResource, D as inbox, E as bot, F as registerMissingThreads, G as isThreadSubscribedForTrigger, H as channelResource, I as resolveChatTriggerAuthority, J as relayChatReplyToReception, K as markThread, L as triggerStrength, M as authorizationDenialMessage, N as isChannelAdministrator, O as session, P as latestTriggerStrength, Q as questionParameters, R as chat, S as isGitChannelId, T as worktree, U as filterContextThreadsForRole, V as assertRoleCanReadThread, W as filterTicketThreadsForRole, X as requireObserved, Y as replyKey, Z as shortKind, _ as isBotChannelId, _t as record, a as worker$1, at as extractChatScopeAndId, b as shell, bt as ChannelError, c as isMemorySection, ct as resolveGroupPolicy, d as consumeTicketApprovalGrant, dt as readChatArchive, et as ticketAllowed, f as findTicketApprovalGrant, ft as db, g as resolveEffectiveTicketPolicy, gt as number, h as registerTicketApproval, ht as now, i as extractBotScopeAndId, it as CHAT_SCENARIO_PRESET_LABELS, j as authorization, k as references, l as memory, lt as isChatChannelId, m as normalizeAndValidateTicketApproval, mt as DSH_PLUGIN_HOME, n as formatRoundContext, nt as triggerRouting, o as archive, ot as isGroupListened, p as hasTicketApprovalGrant, pt as isOpenAsk, q as relayChatAskToReception, r as enqueueQuestion, rt as defineService, s as server, st as resolveEffectivePersona, t as registerDsBot, tt as ticketAuthorizationRequired, u as channel, ut as listChatChannelIds, v as courier, vt as text, w as project, x as hasGitCapability, y as git, yt as timestamp, z as roleModel } from "./room-YQLxuHIV.js";
+import { $ as requireObserved, A as chatEnvironment, B as roleModel, C as githubResource, Ct as ticketAuthorizationRequired, D as inbox, E as bot, F as latestTriggerStrength, G as channelResource, H as enabledAutoAcceptRules, I as registerMissingThreads, J as isThreadSubscribedForTrigger, K as filterContextThreadsForRole, L as resolveChatTriggerAuthority, M as authorizationDenialMessage, N as isChannelAdministrator, O as session, P as isListedTriggerActor, Q as replyKey, R as triggerStrength, S as isGitChannelId, St as ticketAllowed, T as worktree, U as resolveAutoAcceptMatches, V as setting, W as assertRoleCanReadThread, X as relayChatAskToReception, Y as markThread, Z as relayChatReplyToReception, _ as isBotChannelId, _t as record, a as worker$1, at as extractChatScopeAndId, b as shell, bt as ChannelError, c as isMemorySection, ct as resolveGroupPolicy, d as consumeTicketApprovalGrant, dt as readChatArchive, et as shortKind, f as findTicketApprovalGrant, ft as db, g as resolveEffectiveTicketPolicy, gt as number, h as registerTicketApproval, ht as now, i as extractBotScopeAndId, it as CHAT_SCENARIO_PRESET_LABELS, j as authorization, k as references, l as memory, lt as isChatChannelId, m as normalizeAndValidateTicketApproval, mt as DSH_PLUGIN_HOME, n as formatRoundContext, nt as triggerRouting, o as archive, ot as isGroupListened, p as hasTicketApprovalGrant, pt as isOpenAsk, q as filterTicketThreadsForRole, r as enqueueQuestion, rt as defineService, s as server, st as resolveEffectivePersona, t as registerDsBot, tt as questionParameters, u as channel, ut as listChatChannelIds, v as courier, vt as text, w as project, x as hasGitCapability, xt as addressedToBot, y as git, yt as timestamp, z as chat } from "./room-BMfw7LX_.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -359,7 +359,8 @@ function renderTriggerMeta(trigger, thread, context) {
 		line(`trigger=${trigger.id}`, `trigger.kind=${trigger.kind}`, `channel=${trigger.channelId}`, `strength=${trigger.strength ?? "null"}`),
 		line(`actor=${field(trigger.actorName)}`, `human=${Boolean(trigger.human)}`, `mentioned=${Boolean(trigger.mentioned)}`, `senderRole=${trigger.senderRole ?? "null"}`, trigger.permission ? `permission=${trigger.permission}` : void 0, trigger.canReadRepo !== void 0 ? `canReadRepo=${trigger.canReadRepo}` : void 0, trigger.canPropose !== void 0 ? `canPropose=${trigger.canPropose}` : void 0, `canDispatch=${trigger.canDispatch ?? "null"}`, trigger.scope ? `scope=${trigger.scope}` : void 0),
 		line(`at=${trigger.at}`, `ref=${trigger.ref ?? "null"}`, trigger.url ? `url=${trigger.url}` : void 0),
-		line(`thread=${thread.id}`, `thread.kind=${thread.kind}`, `channel=${thread.channelId}`, `thread.project=${thread.projectId ?? "null"}`, thread.triage ? `triage=${thread.triage}` : void 0, thread.title ? `title=${field(thread.title)}` : void 0)
+		line(`thread=${thread.id}`, `thread.kind=${thread.kind}`, `channel=${thread.channelId}`, `thread.project=${thread.projectId ?? "null"}`, thread.triage ? `triage=${thread.triage}` : void 0, thread.title ? `title=${field(thread.title)}` : void 0),
+		trigger.rules?.length ? `rules=${trigger.rules.map((rule) => `${rule.id}:${rule.name}（${rule.description}）`).join(" | ")}` : void 0
 	];
 	if (typeof trigger.text === "string" && trigger.text) lines.push("以下为外部原文", quote(trigger.text));
 	lines.push(...renderChatContext(context));
@@ -870,8 +871,14 @@ const read_channel = defineTool({
 				const chatContext = items.length ? channelContext(refs, await readChatContext(thread, identity)) : void 0;
 				const strength = await triggerStrength(trigger);
 				const authority = await resolveChatTriggerAuthority(trigger, thread);
+				const rules = strength === "inferred" ? enabledAutoAcceptRules((await setting.load()).autoAcceptRules).map(({ id, name, description }) => ({
+					id,
+					name,
+					description
+				})) : [];
 				const facts = {
 					strength,
+					...rules.length ? { rules } : {},
 					...authority ? {
 						senderRole: authority.role,
 						permission: authority.permission,
@@ -1569,6 +1576,7 @@ function renderSelected(message) {
 	const trigger = message.trigger;
 	const header = line(message.id, `kind=${message.kind}`, `status=${message.status ?? "null"}`, `ticketId=${message.ticketId ?? "null"}`, message.title ? `title=${field(message.title)}` : void 0);
 	const authority = line(`actor=${field(trigger?.actorName ?? message.origin ?? null)}`, `human=${trigger?.human ?? "null"}`, `mentioned=${trigger?.mentioned ?? "null"}`, `senderRole=${trigger?.senderRole ?? "null"}`, `strength=${trigger?.strength ?? "null"}`, `canDispatch=${trigger?.canDispatch ?? "null"}`);
+	const rules = trigger?.rules?.length ? `rules=${trigger.rules.map((rule) => `${rule.id}:${rule.name}（${rule.description}）`).join(" | ")}` : void 0;
 	const refs = line(`triggerId=${message.triggerId ?? "null"}`, `thread=${message.threadId ?? "null"}`, `project=${message.projectId ?? "null"}`);
 	const threadLine = message.thread ? line(`thread=${message.threadId ?? "null"}`, `thread.kind=${message.thread.kind}`, `channel=${message.thread.channelId}`, `thread.project=${message.thread.projectId ?? "null"}`, message.thread.title ? `title=${field(message.thread.title)}` : void 0, message.thread.repository ? `repository=${message.thread.repository}` : void 0) : void 0;
 	const delivery = line(message.deliveryState ? `deliveryState=${message.deliveryState}` : void 0, message.deliveryError ? `deliveryError=${message.deliveryError}` : void 0, message.nextRetryAt ? `nextRetryAt=${message.nextRetryAt}` : void 0, message.closedReason ? `closedReason=${message.closedReason}` : void 0);
@@ -1578,6 +1586,7 @@ function renderSelected(message) {
 	return [
 		header,
 		authority,
+		rules,
 		refs,
 		threadLine,
 		delivery || void 0,
@@ -1632,6 +1641,7 @@ function formatMailbox(refs, mailbox, options = {}) {
 			const channelAuth = channelMessages.some((message) => message.authorization);
 			const channelFollowup = channelMessages.some((message) => message.followup);
 			const channelContexts = channelMessages.some((message) => message.contexts?.length);
+			const channelRules = channelMessages.some((message) => message.trigger?.rules?.length);
 			lines.push(toon({ messages: channelMessages.map((message) => {
 				const summary = summaryOf(message);
 				if (summary.endsWith("…")) truncated.push(message.id);
@@ -1646,6 +1656,7 @@ function formatMailbox(refs, mailbox, options = {}) {
 					senderRole: message.trigger?.senderRole ?? null,
 					strength: message.trigger?.strength ?? null,
 					canDispatch: message.trigger?.canDispatch ?? null,
+					...channelRules ? { rules: message.trigger?.rules?.map((rule) => `${rule.id}:${rule.name}（${rule.description}）`) ?? [] } : {},
 					status,
 					...channelAuth ? { authorization: authorizationOf(message) } : {},
 					...channelFollowup ? { followup: message.followup ? formatFollowup(message.followup) : null } : {},
@@ -1721,7 +1732,7 @@ const inbox_list = defineTool({
 function defineMailboxReader(name) {
 	return defineTool({
 		name,
-		description: "读取当前角色未处理邮件和投递失败的回复。默认按项目/话题分组返回精简摘要，传 ids 返回所选邮件完整正文，response_format=detailed 返回完整 JSON。渠道邮件带 trigger（聊天权限 senderRole、permission、canReadRepo、canPropose、canDispatch）及 thread（channelId、triage、project、repository）。原文足够时可直接接话；需要渠道资料、群项目或历史消息时用 read_channel。strength=inferred 只是候选，strength=self 是你自己开的 issue。读取标为已读，处理完用 inbox_kill，ask 按当前角色协议作答。",
+		description: "读取当前角色未处理邮件和投递失败的回复。默认按项目/话题分组返回精简摘要，传 ids 返回所选邮件完整正文，response_format=detailed 返回完整 JSON。渠道邮件带 trigger（聊天权限 senderRole、permission、canReadRepo、canPropose、canDispatch、strength，以及 inferred 候选当前启用的规则 rules）及 thread（channelId、triage、project、repository）。原文足够时可直接接话；需要渠道资料、群项目或历史消息时用 read_channel。strength=inferred 只是候选；自动建票时按 rules 判断并用 matchedRules 记录命中规则与理由；strength=self 是你自己开的 issue。读取标为已读，处理完用 inbox_kill，ask 按当前角色协议作答。",
 		parameters: {
 			ids: {
 				type: "array",
@@ -4037,7 +4048,7 @@ const unlink_thread = defineTool({
 });
 const delegate_manager = defineTool({
 	name: "delegate_manager",
-	description: "把仓库级工作流（workflow=query/triage/review/simplify）或项目级请求路由给目标项目编排；省略 workflow 且带 ticketId 时只发送事实通知，不建票、不派工、不授权。projectId 与 ticketId 至少提供一个：只传 ticketId 时解析所属项目，同传时校验工单隶属。带 threadId 或 triggerId 时执行准入、审批与权限校验。",
+	description: "把仓库级工作流（workflow=query/triage/review/simplify）或项目级请求路由给目标项目编排；省略 workflow 且带 ticketId 时只发送事实通知，不建票、不派工、不授权。projectId 与 ticketId 至少提供一个：只传 ticketId 时解析所属项目，同传时校验工单隶属。带 threadId 或 triggerId 时执行准入、审批与权限校验；自动接单的 inferred 写工作流须按命中规则填写 matchedRules。",
 	parameters: {
 		projectId: {
 			type: "string",
@@ -4073,6 +4084,26 @@ const delegate_manager = defineTool({
 		triggerId: {
 			type: "string",
 			description: "引起本次路由的触发 id，便于项目编排读取原触发并在需要时通过 send_channel 回复。"
+		},
+		matchedRules: {
+			type: "array",
+			description: "自动接单的 inferred 写工作流必填：列出每条命中的启用规则与理由，至少一条；未命中不要路由写工作流。只读查询、事实通知、explicit、self 与已获管理员审批或授权的请求无需填写。",
+			items: {
+				type: "object",
+				additionalProperties: false,
+				properties: {
+					ruleId: {
+						type: "string",
+						required: true,
+						description: "设置中的规则 id。"
+					},
+					reason: {
+						type: "string",
+						required: true,
+						description: "命中这条规则的理由，最多 1000 字。"
+					}
+				}
+			}
 		}
 	},
 	output: {
@@ -4109,10 +4140,13 @@ const delegate_manager = defineTool({
 		if (trigger && threadId && trigger.threadId !== threadId) throw new Error("触发不属于指定话题");
 		if (thread) await requireMeshProject([thread.id], project.id);
 		const isReadOnlyQuery = args.workflow === "query";
+		const settings = await setting.load();
+		const matched = resolveAutoAcceptMatches(settings.autoAcceptRules, args.matchedRules);
 		let consumeChatApproval = null;
 		if (trigger || thread) {
 			const admission = await latestTriggerStrength(thread ? [thread.id] : [], trigger?.id);
 			if (admission) {
+				if (admission.strength === null) throw new Error(`触发 ${refs.short("tr", admission.triggerId)} 未通过当前来源准入，不能路由或建票。`);
 				const source = refs.short("tr", admission.triggerId);
 				const admittedTrigger = await db.trigger.findById(admission.triggerId);
 				const admittedThread = admittedTrigger ? await db.thread.findById(admittedTrigger.threadId) : thread;
@@ -4150,7 +4184,12 @@ const delegate_manager = defineTool({
 							};
 						}
 					}
-				} else if (!isReadOnlyQuery && !ticketAllowed(admission.strength, (await setting.load()).inferred)) throw new Error(`触发 ${source} 没有 @ bot，只是 inferred 候选，当前 inferred 模式不是 auto：只能做分诊记录，不能路由给项目编排执行。`);
+				} else if (!isReadOnlyQuery && !ticketAllowed(admission.strength, settings.inferred, false, matched.length)) {
+					if (admission.strength === "inferred" && settings.inferred === "auto" && matched.length === 0) throw new Error(`触发 ${source} 是 inferred 候选，自动接单必须至少命中一条启用的自动接单规则。请在 matchedRules 记录命中的 ruleId 与理由；未命中不要路由写工作流或建票。`);
+					throw new Error(`触发 ${source} 只是 inferred 候选，当前 inferred 模式不是 auto：只能做分诊记录，不能路由给项目编排执行。`);
+				}
+				if (!isReadOnlyQuery && !notifyOnly && admission.strength === "inferred" && !consumeChatApproval && matched.length === 0) throw new Error(`触发 ${source} 是 inferred 候选，自动建票或路由写工作流必须至少命中一条启用的自动接单规则。请在 matchedRules 记录命中的 ruleId 与理由；未命中保持静默或只做分诊记录。`);
+				if (matched.length && admission.strength === "inferred" && !isReadOnlyQuery && !notifyOnly) await triggerRouting.recordRuleMatches(admission.triggerId, ticket?.id ?? null, matched);
 			}
 		}
 		if (notifyOnly) consumeChatApproval = null;
@@ -4181,7 +4220,7 @@ const delegate_manager = defineTool({
 // src/ai/orchestrator/tools/ticket.ts
 const create_ticket$1 = defineTool({
 	name: "create_ticket",
-	description: "开一张票。任务一旦存在，projectId 就必须确定。同一话题可以有多张票；订阅消息仍由相关活票判断归属，只有它们都交回或确认无人占有后才由你重评建票。没 @ bot 的触发只是 inferred 候选，inferred 模式不是 auto 时会被拒绝，除非由管理员在会话里明确要求开工并传入经数据校验的 authorizedBy；inferred 为 auto 时，未入库但形式合法的来源话题会先登记再建票；聊天群聊被动触发（require_approval）须先经 ask_user(approval) 获批；strength 为 self（你自己开的 issue）不是 inferred，不受这条限制。",
+	description: "开一张票。任务一旦存在，projectId 就必须确定。同一话题可以有多张票；订阅消息仍由相关活票判断归属，只有它们都交回或确认无人占有后才由你重评建票。inferred 候选在 inferred 模式不是 auto 时会被拒绝，除非管理员在会话里明确要求开工并传入经数据校验的 authorizedBy；auto 模式下以及聊天 auto_create 的自动建票必须至少命中一条启用的自动接单规则，并在 matchedRules 逐条记录规则与理由，未命中不建票。未入库但形式合法的来源话题在 auto 下会先登记再建票；聊天群聊被动触发（require_approval）须先经 ask_user(approval) 获批。explicit、self 与人工建票不走规则限制。",
 	parameters: {
 		title: {
 			type: "string",
@@ -4210,7 +4249,27 @@ const create_ticket$1 = defineTool({
 		},
 		authorizedBy: {
 			type: "string",
-			description: "人明确要求开工时，填这个人的身份（GitHub 登录名或渠道用户名）。只有它匹配设置里配置的管理员，非 explicit 且 inferred 不是 auto 的触发才允许建票；填了但不是管理员会直接拒绝。"
+			description: "人明确要求开工时填写其身份（GitHub 登录名或渠道身份）；仅对原本会被拒绝的 inferred 触发生效，且必须是当前渠道管理员。"
+		},
+		matchedRules: {
+			type: "array",
+			description: "自动建票的 inferred 候选必填：列出每条命中的启用规则与理由，至少一条，命中多条全部传入；未命中不要建票。其他触发无需填写。",
+			items: {
+				type: "object",
+				additionalProperties: false,
+				properties: {
+					ruleId: {
+						type: "string",
+						required: true,
+						description: "设置中的规则 id。"
+					},
+					reason: {
+						type: "string",
+						required: true,
+						description: "命中这条规则的理由，最多 1000 字。"
+					}
+				}
+			}
 		}
 	},
 	output: {
@@ -4236,7 +4295,10 @@ const create_ticket$1 = defineTool({
 		requireMeshSource(threadIds, trigger?.threadId);
 		await requireMeshProject(threadIds, projectId);
 		const thread = trigger ? await db.thread.findById(trigger.threadId) : threadIds[0] ? await db.thread.findById(threadIds[0]) : void 0;
-		const needsAuthorization = Boolean(admission) && ticketAuthorizationRequired(admission.strength, settings.inferred);
+		if (admission && admission.strength === null) throw new Error("该触发未通过当前来源准入，不能建票；请重新 @ bot 或检查来源准入规则。");
+		const strength = admission?.strength ?? void 0;
+		const matched = resolveAutoAcceptMatches(settings.autoAcceptRules, args.matchedRules);
+		const needsAuthorization = Boolean(admission) && ticketAuthorizationRequired(strength, settings.inferred, matched.length);
 		const authorized = needsAuthorization && args.authorizedBy !== void 0 ? await isChannelAdministrator(trigger?.channelId ?? thread?.channelId ?? "", args.authorizedBy) : false;
 		if (needsAuthorization && args.authorizedBy !== void 0 && !authorized) throw new Error(`authorizedBy "${args.authorizedBy}" 不是管理员，不能作为开工授权。请让人在 issue 上 @ bot 一次，或先把该身份加入管理员名单。`);
 		let approvalChannel;
@@ -4244,8 +4306,8 @@ const create_ticket$1 = defineTool({
 		if (admission) {
 			const source = refs.short("tr", admission.triggerId);
 			if (thread?.kind === "chat" && (isChatChannelId(thread.channelId) || isBotChannelId(thread.channelId))) {
-				if (Boolean(trigger?.mentioned) && admission.strength !== "self") {
-					if (admission.strength !== "explicit") {
+				if (Boolean(trigger?.mentioned) && strength !== "self") {
+					if (strength !== "explicit") {
 						approvalGrant = await findTicketApprovalGrant(thread.channelId, {
 							projectId,
 							triggerId: admission.triggerId,
@@ -4257,7 +4319,7 @@ const create_ticket$1 = defineTool({
 							throw new Error(`触发 ${source} 的发送者不是管理员且当前权限档位不允许发起建单提案：只能正常聊天或礼貌婉拒，不得建票，也不要发起建单审批卡片。如需干活，请提示由管理员亲自 @ 发起。`);
 						}
 					}
-				} else if (admission.strength !== "self") {
+				} else if (strength !== "self") {
 					if (await resolveEffectiveTicketPolicy(thread.channelId, thread.id, (id) => isBotChannelId(id) ? bot.loadConfig(id) : chat.loadConfig(id)) === "require_approval") {
 						approvalGrant = await findTicketApprovalGrant(thread.channelId, {
 							projectId,
@@ -4268,8 +4330,12 @@ const create_ticket$1 = defineTool({
 						if (!approvalGrant) throw new Error(`触发 ${source} 来自群聊被动监听（inferred），当前建单策略为 require_approval，未经人工确认不能直接建票。请先调用 ask_user（带上 triggerId: "${source}" 与 approval: { title, projectId, summary }）发起建单确认，待收到批准回复后再调用 create_ticket。`);
 					}
 				}
+				if (!authorized && strength === "inferred" && !approvalGrant && matched.length === 0) throw new Error(`触发 ${source} 是 inferred 候选，自动建票必须至少命中一条启用的自动接单规则。请按邮件中的规则评估，命中后在 matchedRules 记录 ruleId 与 reason；未命中不要建票。`);
 				approvalChannel = thread.channelId;
-			} else if (!ticketAllowed(admission.strength, settings.inferred, authorized)) throw new Error(`触发 ${source} 没有 @ bot，只是 inferred 候选，当前 inferred 模式不是 auto：只能做分诊记录，不能建票。要开工请让人 @ bot 一次，或由管理员在会话里明确要求开工并传入 authorizedBy；也可以在设置里把 inferred 改成 auto。你自己开的 issue 强度是 self，不走这条限制。`);
+			} else if (!ticketAllowed(strength, settings.inferred, authorized, matched.length)) {
+				if (strength === "inferred" && settings.inferred === "auto" && matched.length === 0) throw new Error(`触发 ${source} 是 inferred 候选，自动接单必须至少命中一条启用的自动接单规则。请按邮件中的规则评估，命中后在 matchedRules 记录 ruleId 与 reason；未命中不要建票。`);
+				throw new Error(`触发 ${source} 只是 inferred 候选，当前 inferred 模式不是 auto：只能做分诊记录，不能建票。要开工请让人 @ bot 一次，或由管理员在会话里明确要求开工并传入 authorizedBy；也可以在设置里把 inferred 改成 auto。你自己开的 issue 强度是 self，不走这条限制。`);
+			}
 		}
 		let basis = "manual";
 		let actorName = null;
@@ -4279,12 +4345,12 @@ const create_ticket$1 = defineTool({
 			actorName = args.authorizedBy.trim();
 			actorId = actorName.toLowerCase();
 		} else if (admission && trigger) {
-			if (admission.strength === "self") basis = "self";
+			if (strength === "self") basis = "self";
 			else if (approvalGrant) {
 				basis = "approval";
 				actorName = approvalGrant.approvedBy;
 				actorId = approvalGrant.approvedActorId ?? (approvalGrant.approvedOrigin === "web" ? "web" : approvalGrant.approvedBy);
-			} else if (admission.strength === "explicit") basis = trigger.mentioned ? "admin_mention" : "subscribed_follow";
+			} else if (strength === "explicit") basis = trigger && await isListedTriggerActor(trigger, thread) ? trigger.mentioned ? "admin_mention" : "subscribed_follow" : "admission";
 			else basis = "inferred";
 		}
 		const prepared = await authorization.prepareGrant({
@@ -4309,7 +4375,10 @@ const create_ticket$1 = defineTool({
 		});
 		if (!("id" in result)) return formatTicketCreated(refs, result);
 		const createdFrom = trigger?.id ?? admission?.triggerId;
-		if (createdFrom) await triggerRouting.recordTicket(createdFrom, result.id, (/* @__PURE__ */ new Date()).toISOString());
+		if (createdFrom) {
+			await triggerRouting.recordTicket(createdFrom, result.id, (/* @__PURE__ */ new Date()).toISOString());
+			if (matched.length && strength === "inferred" && !authorized && !approvalGrant) await triggerRouting.recordRuleMatches(createdFrom, result.id, matched);
+		}
 		if (approvalChannel && trigger) await consumeTicketApprovalGrant(approvalChannel, {
 			projectId,
 			triggerId: trigger.id,

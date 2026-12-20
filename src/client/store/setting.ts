@@ -1,7 +1,9 @@
-import type { InferredMode } from '@/types/admission'
+import type { AutoAcceptRule, InferredMode, SourceAdmissionConfigs } from '@/types/admission'
 
 export interface RuntimeSettings {
   administrators: string[]
+  admission: SourceAdmissionConfigs
+  autoAcceptRules: AutoAcceptRule[]
   inferred: InferredMode
   maxWorkers: number
   humanReservedSlots: number
@@ -16,7 +18,7 @@ export interface RuntimeSettings {
   memoryMaxEntryChars: number
 }
 
-export type Section = 'general' | 'mainAgents' | 'projects' | 'agents' | 'runtime'
+export type Section = 'general' | 'admission' | 'mainAgents' | 'projects' | 'agents' | 'runtime'
 
 export const GROUPS = {
   runtime: [
@@ -68,7 +70,7 @@ export function administratorSignature(administrators: string[]): string {
 }
 
 export function validSettings(settings: RuntimeSettings): boolean {
-  return Array.isArray(settings.administrators) && settings.administrators.length <= 100 && settings.administrators.every(name => typeof name === 'string' && /^[a-z0-9][\w.-]{0,254}$/i.test(name.trim())) && (INFERRED_MODES as readonly string[]).includes(settings.inferred) && typeof settings.autoMerge === 'boolean' && typeof settings.autoArchiveWorkers === 'boolean' && Object.entries(LIMITS).every(([key, limits]) => {
+  return Array.isArray(settings.administrators) && settings.administrators.length <= 100 && settings.administrators.every(name => typeof name === 'string' && /^[a-z0-9][\w.-]{0,254}$/i.test(name.trim())) && (INFERRED_MODES as readonly string[]).includes(settings.inferred) && Boolean(settings.admission) && typeof settings.admission === 'object' && !Array.isArray(settings.admission) && Array.isArray(settings.autoAcceptRules) && typeof settings.autoMerge === 'boolean' && typeof settings.autoArchiveWorkers === 'boolean' && Object.entries(LIMITS).every(([key, limits]) => {
     const value = settings[key as keyof typeof LIMITS]
     return Number.isInteger(value) && value >= limits.min && value <= limits.max
   })

@@ -27,6 +27,7 @@ import { session } from '@/service/session'
 import { setting } from '@/service/setting'
 import { triggerRouting } from '@/service/trigger-routing'
 import { worker as workerService } from '@/service/worker'
+import { enabledAutoAcceptRules } from '@/types/admission'
 import { summarizeAuthorization } from '@/utils/authorization'
 import { isOpaqueIdentifier, sanitizeChatTitle } from '@/utils/display'
 import { repositoryOf } from '@/utils/repository'
@@ -285,7 +286,8 @@ export const inbox = defineService({
       actorName: string | null
       human: boolean
       mentioned: boolean
-      strength: TriggerStrength
+      strength: TriggerStrength | null
+      rules?: { id: string, name: string, description: string }[]
       senderRole?: ChatActorRole
       permission?: 'admin' | ChatMemberPermission
       canReadRepo?: boolean
@@ -307,6 +309,8 @@ export const inbox = defineService({
     const chatConfigCache = new Map<MessagingChannelId, ChatChannelConfig>()
     const chatArchiveCache = new Map<string, Awaited<ReturnType<typeof readChatArchive>>>()
     const passiveTriggerIds = new Set<string>()
+    const admissionSettings = await setting.load()
+    const enabledRules = enabledAutoAcceptRules(admissionSettings.autoAcceptRules).map(({ id, name, description }) => ({ id, name, description }))
     for (const triggerId of new Set(rows.map(message => message.triggerId).filter(Boolean) as string[])) {
       const trigger = await db.trigger.findById(triggerId)
       if (trigger) {
@@ -334,6 +338,7 @@ export const inbox = defineService({
           human: Boolean(trigger.human),
           mentioned: Boolean(trigger.mentioned),
           strength,
+          ...(strength === 'inferred' && enabledRules.length ? { rules: enabledRules } : {}),
           ...(round ? { round } : {}),
           ...(authority
             ? {
@@ -653,7 +658,7 @@ async function recipient(message: Message): Promise<string> {
 }
 
 function orchestratorMessagePriority(
-  message: Message & { trigger?: { mentioned: boolean, strength: TriggerStrength } },
+  message: Message & { trigger?: { mentioned: boolean, strength: TriggerStrength | null } },
   passiveTriggerIds: ReadonlySet<string>,
 ): number {
   const isPassive = Boolean(message.triggerId && passiveTriggerIds.has(message.triggerId))

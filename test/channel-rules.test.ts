@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addressedToBot, channelTriggerRejection, channelTriggerStrength, latestTrigger, ticketAllowed, triggerStrengthOf } from '@/channel/_shared/admission'
+import { addressedToBot, channelTriggerRejection, channelTriggerStrength, latestTrigger, ticketAllowed } from '@/channel/_shared/admission'
 
 describe('渠道准入强度', () => {
   const base = { self: false, human: true, historical: false, subscribed: false, admin: false, mentioned: false, kind: 'comment', issue: false, ignored: false, inferred: 'observe' } as const
@@ -77,7 +77,7 @@ describe('准入拒绝原因', () => {
   it('被拒绝的消息给出可诊断原因，放行的消息没有原因', () => {
     expect(channelTriggerRejection({ ...base, mentioned: true })).toBe('not_administrator')
     expect(channelTriggerRejection({ ...base, admin: true })).toBe('not_mentioned')
-    expect(channelTriggerRejection({ ...base, admin: true, kind: 'open', inferred: 'off' })).toBe('not_mentioned')
+    expect(channelTriggerRejection({ ...base, admin: true, kind: 'open', inferred: 'off' })).toBe('inference_disabled')
     expect(channelTriggerRejection({ ...base, admin: true, kind: 'open', ignored: true })).toBe('ignored_thread')
     expect(channelTriggerRejection({ ...base, admin: true, mentioned: true, historical: true })).toBe('historical')
     expect(channelTriggerRejection({ ...base, admin: true, mentioned: true, human: false })).toBe('bot_actor')
@@ -108,29 +108,12 @@ describe('准入拒绝原因', () => {
   })
 })
 
-describe('已投递触发的强度', () => {
-  it('管理员点名或管理员在订阅话题上的跟进是 explicit，其余只能是 inferred', () => {
-    expect(triggerStrengthOf({ self: false, kind: 'comment', issue: false, human: true, mentioned: true, subscribed: false, admin: true })).toBe('explicit')
-    expect(triggerStrengthOf({ self: false, kind: 'comment', issue: false, human: true, mentioned: false, subscribed: true, admin: true })).toBe('explicit')
-    expect(triggerStrengthOf({ self: false, kind: 'comment', issue: false, human: true, mentioned: false, subscribed: true, admin: false })).toBe('inferred')
-    expect(triggerStrengthOf({ self: false, kind: 'comment', issue: false, human: true, mentioned: true, subscribed: false, admin: false })).toBe('inferred')
-    expect(triggerStrengthOf({ self: false, kind: 'comment', issue: false, human: false, mentioned: false, subscribed: true, admin: true })).toBe('inferred')
-  })
-
-  it('自己开的 issue 是 self，其余 self 触发仍只是 inferred', () => {
-    expect(triggerStrengthOf({ self: true, kind: 'open', issue: true, human: false, mentioned: false, subscribed: false, admin: false })).toBe('self')
-    expect(triggerStrengthOf({ self: true, kind: 'open', issue: true, human: false, mentioned: false, subscribed: false, admin: true })).toBe('self')
-    expect(triggerStrengthOf({ self: true, kind: 'comment', issue: true, human: false, mentioned: false, subscribed: false, admin: false })).toBe('inferred')
-    expect(triggerStrengthOf({ self: true, kind: 'open', issue: false, human: false, mentioned: false, subscribed: false, admin: false })).toBe('inferred')
-    expect(triggerStrengthOf({ self: true, kind: 'open', issue: true, human: false, mentioned: false, subscribed: true, admin: false })).toBe('inferred')
-  })
-})
-
 describe('建票闸', () => {
-  it('inferred 候选只有 auto 模式允许建票，explicit、self 与人工建票不受限', () => {
+  it('inferred 候选只有 auto 模式且命中启用规则才允许建票，explicit、self 与人工建票不受限', () => {
     expect(ticketAllowed('inferred', 'off')).toBe(false)
     expect(ticketAllowed('inferred', 'observe')).toBe(false)
-    expect(ticketAllowed('inferred', 'auto')).toBe(true)
+    expect(ticketAllowed('inferred', 'auto')).toBe(false)
+    expect(ticketAllowed('inferred', 'auto', false, 1)).toBe(true)
     expect(ticketAllowed('explicit', 'off')).toBe(true)
     expect(ticketAllowed('self', 'off')).toBe(true)
     expect(ticketAllowed('self', 'observe')).toBe(true)

@@ -120,9 +120,10 @@ describe('管理员名单（全部渠道 + 渠道专属追加）', () => {
     expect(ticketAllowed('inferred', 'off', stranger)).toBe(false)
   })
 
-  it('inferred=auto、explicit 与 self 行为保持不变', () => {
-    expect(ticketAllowed('inferred', 'auto')).toBe(true)
-    expect(ticketAllowed('inferred', 'auto', false)).toBe(true)
+  it('inferred=auto 必须命中启用规则，explicit、self 与管理员授权保持不变', () => {
+    expect(ticketAllowed('inferred', 'auto')).toBe(false)
+    expect(ticketAllowed('inferred', 'auto', false)).toBe(false)
+    expect(ticketAllowed('inferred', 'auto', false, 1)).toBe(true)
     expect(ticketAllowed('inferred', 'auto', true)).toBe(true)
     expect(ticketAllowed('explicit', 'off')).toBe(true)
     expect(ticketAllowed('explicit', 'observe', false)).toBe(true)
@@ -134,7 +135,8 @@ describe('管理员名单（全部渠道 + 渠道专属追加）', () => {
   it('只有闸门本来会拒绝时才需要 authorizedBy：explicit / self / auto / 人工建票直接忽略该字段', () => {
     expect(ticketAuthorizationRequired('inferred', 'off')).toBe(true)
     expect(ticketAuthorizationRequired('inferred', 'observe')).toBe(true)
-    expect(ticketAuthorizationRequired('inferred', 'auto')).toBe(false)
+    expect(ticketAuthorizationRequired('inferred', 'auto')).toBe(true)
+    expect(ticketAuthorizationRequired('inferred', 'auto', 1)).toBe(false)
     expect(ticketAuthorizationRequired('explicit', 'off')).toBe(false)
     expect(ticketAuthorizationRequired('explicit', 'observe')).toBe(false)
     expect(ticketAuthorizationRequired('self', 'observe')).toBe(false)

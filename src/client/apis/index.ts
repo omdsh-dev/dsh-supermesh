@@ -355,6 +355,18 @@ export async function putApiSupermeshChannelIdAdministrators(paths: Types.PutApi
   return response.json() as Promise<Types.PutApiSupermeshChannelidAdministratorsResponse>;
 }
 
+/** @method post */
+export async function postApiSupermeshChannelIdAdministratorsSync(paths: Types.PostApiSupermeshChannelidAdministratorsSyncPath, body: Types.PostApiSupermeshChannelidAdministratorsSyncBody, config?: RequestInit) {
+  const response = await fetch(`/api/supermesh/channel/${paths.id}/administrators/sync`, {
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+    body: JSON.stringify(body),
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.PostApiSupermeshChannelidAdministratorsSyncResponse>;
+}
+
 /** @method delete */
 export async function deleteApiSupermeshChannelIdCredential(paths: Types.DeleteApiSupermeshChannelidCredentialPath, config?: RequestInit) {
   const response = await fetch(`/api/supermesh/channel/${paths.id}/credential`, {

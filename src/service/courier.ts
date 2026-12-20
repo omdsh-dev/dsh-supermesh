@@ -17,7 +17,7 @@ import type {
   TriggerTarget,
 } from '@/service/courier.types'
 import type { TriggerDeliveryEntry } from '@/service/trigger-routing'
-import { channelTriggerRejection, channelTriggerStrength } from '@/channel/_shared/admission'
+import { channelTriggerRejection, channelTriggerStrength, gitAdmissionScope } from '@/channel/_shared/admission'
 import { ChannelError, sanitizePlatformText } from '@/channel/_shared/error'
 import { digest, identity, now, timestamp } from '@/channel/_shared/primitives'
 import { repositoryAnswers, repositoryQuestion, repositoryReplies } from '@/channel/_shared/repository-answers'
@@ -29,6 +29,7 @@ import { authorization } from '@/service/authorization'
 import { mainAgent } from '@/service/main-agent'
 import { setting } from '@/service/setting'
 import { ticketTarget, triggerRouting } from '@/service/trigger-routing'
+import { isBotListed, resolveAdmissionRow } from '@/types/admission'
 import { formatDeliveryError, formatDeliveryTarget } from '@/utils/display'
 import { repositoryOf } from '@/utils/repository'
 import { defineService } from '@/utils/service'
@@ -166,9 +167,25 @@ export const courier = defineService({
     const subscriptions = links.filter(link => link.relation !== 'context').map(link => link.ticketId)
     const relationByTicket = new Map(links.map(link => [link.ticketId, link.relation]))
     const historical = port.createdAt(row) < baseline
-    const { inferred } = await setting.load()
+    const { inferred, admission: admissionConfigs } = await setting.load()
+    const sourceConfig = admissionConfigs[port.channel]
+    const cells = resolveAdmissionRow(sourceConfig, port.channel, gitAdmissionScope(kind, thread.kind))
     const admin = await administrator.isAdministrator(port.channel, actorName)
-    const admission = { self, human, historical, subscribed: subscriptions.length > 0, admin, mentioned, kind, issue: thread.kind === 'issue', ignored: thread.triage === 'ignored', inferred }
+    const admission = {
+      self,
+      human,
+      historical,
+      subscribed: subscriptions.length > 0,
+      admin,
+      mentioned,
+      kind,
+      issue: thread.kind === 'issue',
+      ignored: thread.triage === 'ignored',
+      inferred,
+      cells,
+      botListed: isBotListed(sourceConfig, [actorName]),
+      receivesAll: true,
+    }
     const strength = channelTriggerStrength(admission)
     if (!strength) {
       const rejection = channelTriggerRejection(admission) ?? 'rejected'
@@ -185,7 +202,11 @@ export const courier = defineService({
           : admission.mentioned ? '已订阅话题上的 @ 提及跟进' : '已订阅话题上的消息跟进'
         : mentioned && admin
           ? '管理员 @ 提及，进入评估'
-          : '管理员新建话题，按自动分诊规则进入评估'
+          : admin
+            ? '管理员新建话题，按自动分诊规则进入评估'
+            : strength === 'explicit'
+              ? '来源准入设为明确点名，进入评估'
+              : '来源准入候选，进入评估'
     await triggerRouting.recordAdmitted(id, passedReason, now())
     let resolvedMainAgentId = thread.mainAgentId ?? null
     if (!resolvedMainAgentId && isGitChannelId(port.channel)) {

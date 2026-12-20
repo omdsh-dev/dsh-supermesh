@@ -29,6 +29,7 @@ export default defineHandler(async (event) => {
   const threads = (await Promise.all(subscriptions.map(link => db.thread.findById(link.threadId)))).filter(topic => topic !== undefined)
   const topics = await Promise.all(threads.map(async thread => ({ ...thread, issueState: await db.ticketThread.issueState(thread) })))
   const triggers = (await Promise.all(topics.map(topic => db.trigger.listByThread(topic.id)))).flat()
+  const ruleMatches = (await db.triggerDisposition.listByTicket(id)).filter(row => row.stage === 'rule')
   const contexts = await Promise.all(contextLinks.map(async (context) => {
     const topic = (await db.thread.findById(context.threadId)) ?? context.thread
     return {
@@ -55,6 +56,7 @@ export default defineHandler(async (event) => {
     topics,
     contexts,
     triggers,
+    ruleMatches: ruleMatches.map(row => ({ ruleId: row.outcome, reason: row.reason, at: row.at, triggerId: row.triggerId })),
     inbox,
     authorizations,
     followups,

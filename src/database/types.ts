@@ -7,6 +7,7 @@ export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 export const TicketAuthorizationBasis = {
     admin_mention: "admin_mention",
     subscribed_follow: "subscribed_follow",
+    admission: "admission",
     inferred: "inferred",
     approval: "approval",
     self: "self",

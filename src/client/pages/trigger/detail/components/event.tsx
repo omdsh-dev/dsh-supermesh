@@ -44,7 +44,7 @@ export function Event({ event, focused = false }: { event: EventRecord, focused?
   const stageTone = (stage: string): 'neutral' | 'info' | 'warning' | 'success' => {
     if (stage === 'handback' || stage === 'reassess')
       return 'warning'
-    if (stage === 'attach' || stage === 'ticket')
+    if (stage === 'attach' || stage === 'ticket' || stage === 'rule')
       return 'success'
     if (stage === 'evaluation' || stage === 'delivery')
       return 'info'
@@ -53,6 +53,8 @@ export function Event({ event, focused = false }: { event: EventRecord, focused?
   const outcomeLabel = (stage: string, outcome: string): string | null => {
     if (stage === 'admission')
       return t(outcome === 'admitted' ? 'triggerOutcomePassed' : 'triggerOutcomeBlocked')
+    if (stage === 'rule')
+      return t('triggerOutcomeMatched')
     const key = OUTCOMES[outcome]
     return key ? t(key) : null
   }

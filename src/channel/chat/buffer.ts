@@ -14,6 +14,7 @@ export interface BufferedChatMessage {
   messageId: string
   senderId: string
   senderName: string
+  isBot?: boolean
   text: string
   createdAt: string
   rootId?: string

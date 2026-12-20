@@ -27,6 +27,7 @@ import type {
 import type { ArchivedChatMessage } from '@/channel/chat/archive'
 import type { ChatActorRole, ChatApprovalAdminNotice, ChatApprovalSummary, ChatScope } from '@/types/chat'
 import { createHash } from 'node:crypto'
+import { channelTriggerRejection, channelTriggerStrength, chatAdmissionScope } from '@/channel/_shared/admission'
 import { questionReplyHint, resolveQuestionReply } from '@/channel/_shared/answers'
 import { ChannelError } from '@/channel/_shared/error'
 import { now } from '@/channel/_shared/primitives'
@@ -58,6 +59,7 @@ import { courier } from '@/service/courier'
 import { inbox } from '@/service/inbox'
 import { setting } from '@/service/setting'
 import { triggerRouting } from '@/service/trigger-routing'
+import { resolveAdmissionRow } from '@/types/admission'
 import { formatActorDisplay, sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
 import { checkBotUserAccess, evaluateBotAccess, extractBotScopeAndId, isMeshBotSender } from './config'
 import { dsBotQuoteKey, parseDsBotChatId } from './inbound'
@@ -942,6 +944,35 @@ export function createDsBotChannel(driver: BotDriver, deps: BotChannelDeps): Bot
     if (!directAllowed) {
       await recordRejectedTrigger(message, resolvedRef, threadId, actorLabel, 'direct_disabled', effectiveMentioned, seenAt)
       return { action: 'ignored', reason: 'direct_disabled', threadId }
+    }
+
+    if (!message.isBot) {
+      const settings = await setting.load()
+      const sourceConfig = settings.admission[driver.id]
+      const existingThread = await db.thread.findByRef(driver.id, resolvedRef.refId)
+      const subscribed = existingThread
+        ? (await db.ticketThread.listFollowers(existingThread.id)).some(row => !['done', 'completed', 'cancelled'].includes(row.status))
+        : false
+      const admissionInput = {
+        self: false,
+        human: true,
+        historical: false,
+        subscribed,
+        admin: access.role === 'admin',
+        mentioned: effectiveMentioned,
+        kind: 'comment',
+        issue: false,
+        ignored: false,
+        inferred: settings.inferred,
+        cells: resolveAdmissionRow(sourceConfig, driver.id, chatAdmissionScope(message.scope, message.chatId)),
+        botListed: false,
+        receivesAll: true,
+      }
+      if (!channelTriggerStrength(admissionInput)) {
+        const reason = channelTriggerRejection(admissionInput) ?? 'rejected'
+        await recordRejectedTrigger(message, resolvedRef, threadId, actorLabel, reason, effectiveMentioned, seenAt)
+        return { action: 'dropped', reason, threadId }
+      }
     }
 
     const fullText = message.text.trim()

@@ -2874,7 +2874,8 @@ const cases = {
     await courier.ingest(createGitBinding(githubProvider, github).ingestor, comment, commentRow, 'comment', baseline, 'comment')
     const commentTriggerId = `${comment.id}:comment:9102`
     assert.equal(await db.trigger.exists(commentTriggerId), true)
-    assert.equal(await triggerStrength(await db.trigger.findById(commentTriggerId)), 'inferred')
+    assert.equal(await triggerStrength(await db.trigger.findById(commentTriggerId)), null)
+    assert.equal((await db.triggerDisposition.listByTrigger(commentTriggerId)).some(row => row.stage === 'admission' && row.outcome === 'self_actor'), true, 'the self bot comment stays on the timeline as rejected')
     assert.equal(await db.inbox.findById(`${commentTriggerId}:inbox:main`), undefined, 'a bot comment must not wake the orchestrator')
     assert.equal(await db.inbox.findById(`${commentTriggerId}:inbox:${p.id}`), undefined)
     await courier.ingest(createGitBinding(githubProvider, github).ingestor, thread, { ...issue(1), id: 9201, body: '票建好之后再评论' }, 'comment', baseline, 'comment')
@@ -4035,6 +4036,61 @@ const cases = {
     await workers.recover()
     await waitFor(async () => !existsSync(orphan.worktree) && (await db.worker.findById(orphan.id)).worktree === null)
     assert.equal(runtime.ctx.workspaceRegistry.archivedSessionIds.includes(orphan.id), true, '重启回收历史结单票遗留的会话')
+  },
+  async autoAcceptRules() {
+    const { setting } = await import('@/service/setting.ts')
+    const { authorization } = await import('@/service/authorization.ts')
+    const rules = [
+      { id: 'fix', name: '修复缺陷', description: '修复已确认的缺陷', enabled: true },
+      { id: 'docs', name: '补充文档', description: '补充使用文档', enabled: true },
+      { id: 'off', name: '停用规则', description: '停用规则', enabled: false },
+    ]
+    await setting.save({
+      inferred: 'auto',
+      administrators: [],
+      autoAcceptRules: rules,
+      admission: { github: { scopes: { comment: { unlistedUnaddressed: 'inferred' } } } },
+    })
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    const p = await project('auto-accept-project')
+    await db.project.setRemoteUrl(p.id, 'https://github.com/example/auto-accept', now)
+    const threadId = 'github:example/auto-accept:1'
+    await db.thread.record({ id: threadId, channelId: 'github', refId: 'example/auto-accept:1', kind: 'issue', title: '自动接单', url: 'https://github.com/example/auto-accept/issues/1', createdAt: now, updatedAt: now, projectId: p.id, triage: 'pending', triagedAt: null })
+    const triggerId = `${threadId}:comment:1`
+    await db.trigger.ingest({ id: triggerId, channelId: 'github', threadId, kind: 'comment', actorName: 'bob', human: 1, mentioned: 0, text: '请修复这个缺陷并补文档', url: 'https://github.com/example/auto-accept/issues/1#issuecomment-1', at: now, ref: null })
+    const orchestrator = await session.activate(await session.create('orchestrator', {}))
+    let sequence = 0
+    const createTicket = async (args) => {
+      const outcome = await runtime.ctx.tools.execute({
+        calls: [{ type: 'tool-call', id: `auto-${++sequence}`, name: 'create_ticket', arguments: JSON.stringify({ title: '自动接单', projectId: p.id, threadIds: [threadId], triggerId, ...args }) }],
+        signal: AbortSignal.timeout(15000),
+        agent: orchestrator,
+      })
+      return outcome.results[0].result
+    }
+    const unmatched = await createTicket({})
+    assert.equal(unmatched.isError, true, '自动模式下未命中规则不能建票')
+    assert.match(JSON.stringify(unmatched), /规则/)
+    const disabled = await createTicket({ matchedRules: [{ ruleId: 'off', reason: '停用规则不能作为依据' }] })
+    assert.equal(disabled.isError, true, '停用规则不能作为自动接单依据')
+    const unknown = await createTicket({ matchedRules: [{ ruleId: 'missing', reason: '不存在的规则' }] })
+    assert.equal(unknown.isError, true, '未知规则不能作为自动接单依据')
+    const created = await createTicket({ matchedRules: [{ ruleId: 'fix', reason: '描述的是缺陷修复' }, { ruleId: 'docs', reason: '要求补充文档' }] })
+    assert.equal(created.isError, false, `命中多条启用规则时应能自动建票：${JSON.stringify(created)}`)
+    const ticket = (await db.ticket.listAll()).find(row => row.projectId === p.id)
+    assert.equal(typeof ticket?.id, 'string')
+    const recorded = await db.triggerDisposition.listByTrigger(triggerId)
+    const matches = recorded.filter(row => row.stage === 'rule' && row.ticketId === ticket.id)
+    assert.equal(matches.length, 2, '多条命中规则都记录到票和触发')
+    assert.equal(matches.some(row => row.outcome === 'fix' && row.reason.includes('修复缺陷') && row.reason.includes('描述的是缺陷修复')), true)
+    assert.equal(matches.some(row => row.outcome === 'docs' && row.reason.includes('补充文档') && row.reason.includes('要求补充文档')), true)
+    const grants = await authorization.list(ticket.id)
+    assert.equal(grants[0].basis, 'inferred')
+    assert.equal((await authorization.recheck(ticket.id)).allowed, true)
+    await setting.save({ autoAcceptRules: rules.map(rule => ({ ...rule, enabled: false })) })
+    const denied = await authorization.recheck(ticket.id)
+    assert.equal(denied.allowed, false, '命中规则停用后复核拒绝')
+    assert.equal(denied.reason, 'inference_disabled')
   },
   async authorizationRecheck() {
     const { setting } = await import('@/service/setting.ts')

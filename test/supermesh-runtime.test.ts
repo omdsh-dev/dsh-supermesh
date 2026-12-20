@@ -155,6 +155,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['managerLinkTicket', 'manager link_ticket records depends and relates in the declared direction'],
     ['delegateManagerWorkflow', 'delegate_manager resolves targets by project or ticket, routes workflows without tickets, keeps ticket fact notifications free of workflow side effects, and enforces admission for triggered facts'],
     ['authorizationRecheck', 'create_ticket snapshots authorization, dispatch_manager rechecks it, admin removal blocks redispatch, and reconfirmation restores it'],
+    ['autoAcceptRules', 'auto mode requires enabled matched rules, records every match on the trigger and ticket, and denies recheck after rules are disabled'],
   ])('%s: %s', async (name) => {
     const output = await runCase(name)
     expect(output).toContain(`SUPERMESH_RUNTIME_PASS ${name} DSH=`)

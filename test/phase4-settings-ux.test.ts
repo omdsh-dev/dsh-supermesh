@@ -18,6 +18,8 @@ describe('phase 4: settings UX, presets, group overrides & i18n parity', () => {
   it('validates recommended runtime defaults cleanly', () => {
     expect(validSettings({
       administrators: ['alice'],
+      admission: {},
+      autoAcceptRules: [],
       inferred: 'observe',
       autoArchiveWorkers: false,
       ...RECOMMENDED_RUNTIME_DEFAULTS,

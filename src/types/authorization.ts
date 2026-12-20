@@ -1,4 +1,4 @@
-export type AuthorizationBasis = 'admin_mention' | 'subscribed_follow' | 'inferred' | 'approval' | 'self' | 'manual'
+export type AuthorizationBasis = 'admin_mention' | 'subscribed_follow' | 'admission' | 'inferred' | 'approval' | 'self' | 'manual'
 
 export type AuthorizationRecheckResult = 'allowed' | 'denied'
 
@@ -6,6 +6,7 @@ export type AuthorizationReason
   = | 'administrator_removed'
     | 'permission_denied'
     | 'group_disabled'
+    | 'admission_revoked'
     | 'inference_disabled'
     | 'approval_invalid'
     | 'trigger_missing'

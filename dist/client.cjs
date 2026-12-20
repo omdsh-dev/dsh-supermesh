@@ -4929,6 +4929,17 @@ async function putApiSupermeshChannelIdAdministrators(paths, body, config) {
 	if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
 	return response.json();
 }
+/** @method post */
+async function postApiSupermeshChannelIdAdministratorsSync(paths, body, config) {
+	const response = await fetch(`/api/supermesh/channel/${paths.id}/administrators/sync`, {
+		headers: { "Content-Type": "application/json" },
+		method: "POST",
+		body: JSON.stringify(body),
+		...config
+	});
+	if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+	return response.json();
+}
 /** @method delete */
 async function deleteApiSupermeshChannelIdCredential(paths, config) {
 	const response = await fetch(`/api/supermesh/channel/${paths.id}/credential`, {
@@ -6868,8 +6879,55 @@ const dicts = {
 		settingGeneral: "通用设置",
 		settingChat: "聊天设置",
 		settingGeneralDescription: "配置管理员白名单、触发策略与会话归档。",
+		settingAdmission: "准入与接单",
+		settingAdmissionTitle: "准入与自动接单",
+		settingAdmissionDescription: "按来源和接收范围决定谁可以点名或成为候选，并用命名规则约束自动建票。",
+		settingAutoAcceptRules: "自动接单规则",
+		settingAutoAcceptRulesHelp: "inferred 候选在自动模式下必须至少命中一条启用规则才会自动建票；命中多条时全部记录到票和触发。",
+		settingAutoAcceptRulesAdd: "添加规则",
+		settingAutoAcceptRulesInvalid: "每条规则都需要唯一 id、名称和说明；名称不超过 80 字，说明不超过 2000 字。",
+		settingAutoAcceptRulesEmpty: "还没有规则。自动模式下未命中规则的候选不会自动建票。",
+		settingAutoAcceptRuleEnabled: "启用规则 {index}",
+		settingAutoAcceptRuleName: "规则 {index} 名称",
+		settingAutoAcceptRuleNamePlaceholder: "规则名称，例如：修复缺陷",
+		settingAutoAcceptRuleRemove: "移除规则 {name}",
+		settingAutoAcceptRuleDescription: "规则 {index} 说明",
+		settingAutoAcceptRuleDescriptionPlaceholder: "说明哪类工作命中这条规则、允许做什么",
+		settingAdmissionSourceTitle: "来源准入",
+		settingAdmissionSourceHelp: "每个来源按接收范围配置矩阵：在名单/不在名单 × 点名/未点名，各可为明确请求、候选或忽略。",
+		settingAdmissionChannel: "来源渠道",
+		settingAdmissionChannelEmpty: "暂无可配置渠道",
+		settingAdmissionChannelsLoading: "正在载入渠道…",
+		settingAdmissionScope: "接收范围",
+		settingAdmissionScopeIssue: "新 Issue",
+		settingAdmissionScopePull: "新合并请求",
+		settingAdmissionScopeComment: "评论与评审",
+		settingAdmissionScopeCi: "默认分支 CI",
+		settingAdmissionScopeOtherGroups: "其他群",
+		settingAdmissionScopeDirect: "私聊",
+		settingAdmissionCellListedAddressed: "在名单·点名",
+		settingAdmissionCellListedUnaddressed: "在名单·未点名",
+		settingAdmissionCellUnlistedAddressed: "不在名单·点名",
+		settingAdmissionCellUnlistedUnaddressed: "不在名单·未点名",
+		settingAdmissionDecisionExplicit: "明确请求 explicit",
+		settingAdmissionDecisionInferred: "候选 inferred",
+		settingAdmissionDecisionIgnore: "忽略 ignore",
+		settingAdmissionBots: "机器人候选名单",
+		settingAdmissionBotsHelp: "名单内第三方机器人的消息可作为 inferred 候选，不能发明确请求或停止工单；未列出的机器人默认拒绝。",
+		settingAdmissionBotsPlaceholder: "输入 bot 身份，回车确认",
+		settingAdmissionBotsInvalid: "每个机器人身份不能为空、不能含空格或逗号，最多 100 个。",
+		settingAdmissionSyncTitle: "飞书成员同步",
+		settingAdmissionSyncHelp: "从指定群同步成员到该来源的管理员名单；同步后名单以群成员为准，手动添加仍可在通用设置中进行。",
+		settingAdmissionSyncChat: "同步来源群 ID",
+		settingAdmissionSyncNow: "立即同步",
+		settingAdmissionSyncRunning: "正在同步…",
+		settingAdmissionSyncSaved: "成员名单已同步。",
+		settingAdmissionSyncFailed: "成员同步失败，请检查渠道登录、机器人权限与群 ID。",
+		settingAdmissionSyncMembers: "当前渠道专属管理员 {count} 人。",
+		settingAdmissionSyncUnsupported: "仅飞书群支持成员同步；其他来源继续在通用设置中手动维护名单。",
+		settingAdmissionSaveFailed: "准入与接单设置保存失败，请重试。",
 		settingAdministrators: "管理员",
-		settingAdministratorsHelp: "仅名单内的人类账号可触发新任务，留空则暂停新派工。",
+		settingAdministratorsHelp: "全局管理员对所有渠道生效；具体谁能点名、谁成为候选，在「准入与接单」按来源配置。",
 		settingAdministratorsScope: "管理范围",
 		settingAdministratorsAllChannels: "全部渠道",
 		settingAdministratorsAllHelp: "在此添加的管理员对所有渠道生效；如需只在某个渠道追加，可切换上面的渠道。",
@@ -6883,14 +6941,14 @@ const dicts = {
 		settingChannelAdministratorsSaved: "{name} 渠道专属管理员已保存",
 		settingChannelAdministratorsSaveFailed: "保存渠道专属管理员失败，请重试。",
 		settingChannelAdministratorsLoadFailed: "加载渠道专属管理员失败，请重试。",
-		settingInferred: "非提及消息策略",
-		settingInferredHelp: "收到未 @ bot 的评论或 Issue 时的处理方式。",
-		settingInferredOff: "只记录",
+		settingInferred: "自动接单模式",
+		settingInferredHelp: "控制 inferred 候选（未 @ 提及、第三方机器人等）是否进入流程及能否自动建票。",
+		settingInferredOff: "关闭",
 		settingInferredOffDesc: "仅保留在触发时间线，不进入流程",
 		settingInferredObserve: "只分诊",
-		settingInferredObserveDesc: "进入流程分诊，但不自动建票",
-		settingInferredAuto: "允许建票",
-		settingInferredAutoDesc: "允许作为候选自动开票派工",
+		settingInferredObserveDesc: "候选进入分诊，但不自动建票",
+		settingInferredAuto: "自动接单",
+		settingInferredAutoDesc: "命中至少一条启用规则的候选可自动建票",
 		settingGeneralSaveFailed: "通用设置保存失败，请重试。",
 		settingSaveFailed: "设置保存失败，请重试。",
 		settingAddRepository: "新增仓库",
@@ -7105,6 +7163,8 @@ const dicts = {
 		authorizationReconfirm: "重新确认授权",
 		authorizationReconfirming: "正在确认…",
 		authorizationReconfirmFailed: "重新确认失败，请重试。",
+		ruleMatchTitle: "命中规则",
+		ruleMatchCount: "{count} 条",
 		authorizationBasis: "授权依据",
 		authorizationActor: "发送者身份",
 		authorizationActorUnknown: "未知",
@@ -7122,6 +7182,7 @@ const dicts = {
 		authorizationReasonAdministratorRemoved: "管理员身份已被移除",
 		authorizationReasonPermissionDenied: "当前渠道权限不足",
 		authorizationReasonGroupDisabled: "来源群已停用或权限降级",
+		authorizationReasonAdmissionRevoked: "来源准入规则已不再允许该请求",
 		authorizationReasonInferenceDisabled: "自动推断已关闭或不再允许",
 		authorizationReasonApprovalInvalid: "审批确认已失效",
 		authorizationReasonTriggerMissing: "来源触发已不存在",
@@ -7129,6 +7190,7 @@ const dicts = {
 		authorizationReasonSourceUnlinked: "来源话题已解除关联",
 		authorizationBasisAdminMention: "管理员点名",
 		authorizationBasisSubscribedFollow: "已订阅跟进",
+		authorizationBasisAdmission: "来源准入明确请求",
 		authorizationBasisInferred: "自动推断",
 		authorizationBasisApproval: "审批确认",
 		authorizationBasisSelf: "自己创建的 Issue",
@@ -7370,6 +7432,7 @@ const dicts = {
 		triggerFiltered: "已过滤",
 		triggerDisposition: "处置记录",
 		triggerStageAdmission: "来源准入",
+		triggerStageRule: "规则命中",
 		triggerStageEvaluation: "评估",
 		triggerStageDelivery: "投递",
 		triggerStageHandback: "交回",
@@ -7387,6 +7450,7 @@ const dicts = {
 		triggerOutcomeSkipped: "已跳过",
 		triggerOutcomeReattached: "已重挂",
 		triggerOutcomeCreated: "已创建",
+		triggerOutcomeMatched: "命中",
 		triggerSearch: "搜索内容、话题、发送者或任务编号",
 		triggerChannelFilter: "按渠道筛选",
 		triggerKindFilter: "按事件类型筛选",
@@ -8086,6 +8150,53 @@ const dicts = {
 		settingGeneral: "General",
 		settingChat: "Chat settings",
 		settingGeneralDescription: "Configure administrator allowlist, trigger rules, and session archiving.",
+		settingAdmission: "Admission & Accept",
+		settingAdmissionTitle: "Admission & Auto Accept",
+		settingAdmissionDescription: "Decide by source and receiving scope who may mention or become a candidate, and constrain auto tickets with named rules.",
+		settingAutoAcceptRules: "Auto accept rules",
+		settingAutoAcceptRulesHelp: "Inferred candidates in automatic mode need at least one enabled matching rule to create a ticket; every match is recorded on the trigger and ticket.",
+		settingAutoAcceptRulesAdd: "Add rule",
+		settingAutoAcceptRulesInvalid: "Every rule needs a unique id, a name of at most 80 characters, and a description of at most 2000 characters.",
+		settingAutoAcceptRulesEmpty: "No rules yet. In automatic mode, candidates matching no rule will not create tickets.",
+		settingAutoAcceptRuleEnabled: "Enable rule {index}",
+		settingAutoAcceptRuleName: "Rule {index} name",
+		settingAutoAcceptRuleNamePlaceholder: "Rule name, for example: Bug fixes",
+		settingAutoAcceptRuleRemove: "Remove rule {name}",
+		settingAutoAcceptRuleDescription: "Rule {index} description",
+		settingAutoAcceptRuleDescriptionPlaceholder: "Describe what kind of work matches this rule and what it permits",
+		settingAdmissionSourceTitle: "Source admission",
+		settingAdmissionSourceHelp: "Each source maps listed/unlisted and addressed/unaddressed cells per receiving scope to explicit, inferred, or ignore.",
+		settingAdmissionChannel: "Source channel",
+		settingAdmissionChannelEmpty: "No channels to configure",
+		settingAdmissionChannelsLoading: "Loading channels…",
+		settingAdmissionScope: "Receiving scope",
+		settingAdmissionScopeIssue: "New issues",
+		settingAdmissionScopePull: "New pull requests",
+		settingAdmissionScopeComment: "Comments & reviews",
+		settingAdmissionScopeCi: "Default-branch CI",
+		settingAdmissionScopeOtherGroups: "Other groups",
+		settingAdmissionScopeDirect: "Direct messages",
+		settingAdmissionCellListedAddressed: "Listed · addressed",
+		settingAdmissionCellListedUnaddressed: "Listed · unaddressed",
+		settingAdmissionCellUnlistedAddressed: "Unlisted · addressed",
+		settingAdmissionCellUnlistedUnaddressed: "Unlisted · unaddressed",
+		settingAdmissionDecisionExplicit: "Explicit request",
+		settingAdmissionDecisionInferred: "Inferred candidate",
+		settingAdmissionDecisionIgnore: "Ignore",
+		settingAdmissionBots: "Bot candidates",
+		settingAdmissionBotsHelp: "Messages from listed third-party bots become inferred candidates only; they cannot make explicit requests or stop tickets. Unlisted bots are rejected by default.",
+		settingAdmissionBotsPlaceholder: "Enter bot identity and press Enter",
+		settingAdmissionBotsInvalid: "Each bot identity must be non-empty without spaces or commas, up to 100 bots.",
+		settingAdmissionSyncTitle: "Feishu member sync",
+		settingAdmissionSyncHelp: "Sync members of a Feishu group into this source administrator list. Syncing replaces the channel list with current group members; manual entries remain available in General.",
+		settingAdmissionSyncChat: "Sync source chat ID",
+		settingAdmissionSyncNow: "Sync now",
+		settingAdmissionSyncRunning: "Syncing…",
+		settingAdmissionSyncSaved: "Member list synced.",
+		settingAdmissionSyncFailed: "Member sync failed; check channel sign-in, bot permissions, and chat ID.",
+		settingAdmissionSyncMembers: "{count} channel-specific administrators.",
+		settingAdmissionSyncUnsupported: "Only Feishu groups support member sync; maintain other sources manually in General.",
+		settingAdmissionSaveFailed: "Failed to save admission and accept settings.",
 		settingAdministrators: "Administrators",
 		settingAdministratorsHelp: "Only listed human accounts can start new tasks; leave empty to pause new dispatches.",
 		settingAdministratorsScope: "Scope",
@@ -8101,14 +8212,14 @@ const dicts = {
 		settingChannelAdministratorsSaved: "{name} channel-only administrators saved",
 		settingChannelAdministratorsSaveFailed: "Saving channel-only administrators failed. Please retry.",
 		settingChannelAdministratorsLoadFailed: "Loading channel-only administrators failed. Please retry.",
-		settingInferred: "Unmentioned message policy",
-		settingInferredHelp: "How to handle comments or issues that do not @mention the bot.",
-		settingInferredOff: "Record only",
+		settingInferred: "Auto-accept mode",
+		settingInferredHelp: "Control whether inferred candidates (unmentioned messages, third-party bots, and so on) enter the flow and may create tickets automatically.",
+		settingInferredOff: "Off",
 		settingInferredOffDesc: "Keep on the trigger timeline without entering the flow",
 		settingInferredObserve: "Triage only",
-		settingInferredObserveDesc: "Enter triage without creating tickets automatically",
-		settingInferredAuto: "Allow tickets",
-		settingInferredAutoDesc: "Allow creating tickets and dispatching work",
+		settingInferredObserveDesc: "Candidates enter triage without creating tickets automatically",
+		settingInferredAuto: "Auto accept",
+		settingInferredAutoDesc: "Candidates matching at least one enabled rule may create tickets automatically",
 		settingGeneralSaveFailed: "Could not save general settings. Try again.",
 		settingSaveFailed: "Could not save settings. Try again.",
 		settingAddRepository: "Add repository",
@@ -8323,6 +8434,8 @@ const dicts = {
 		authorizationReconfirm: "Reconfirm authorization",
 		authorizationReconfirming: "Confirming…",
 		authorizationReconfirmFailed: "Reconfirmation failed. Please retry.",
+		ruleMatchTitle: "Matched rules",
+		ruleMatchCount: "{count} matches",
 		authorizationBasis: "Basis",
 		authorizationActor: "Sender identity",
 		authorizationActorUnknown: "Unknown",
@@ -8340,6 +8453,7 @@ const dicts = {
 		authorizationReasonAdministratorRemoved: "Administrator identity was removed",
 		authorizationReasonPermissionDenied: "Current channel permission denied",
 		authorizationReasonGroupDisabled: "Source group was disabled or its permission was downgraded",
+		authorizationReasonAdmissionRevoked: "Source admission rules no longer allow this request",
 		authorizationReasonInferenceDisabled: "Automatic inference was disabled or no longer allowed",
 		authorizationReasonApprovalInvalid: "Approval confirmation is no longer valid",
 		authorizationReasonTriggerMissing: "Source trigger no longer exists",
@@ -8347,6 +8461,7 @@ const dicts = {
 		authorizationReasonSourceUnlinked: "Source thread was unlinked",
 		authorizationBasisAdminMention: "Administrator mention",
 		authorizationBasisSubscribedFollow: "Subscribed follow-up",
+		authorizationBasisAdmission: "Explicit admission request",
 		authorizationBasisInferred: "Automatic inference",
 		authorizationBasisApproval: "Approval confirmation",
 		authorizationBasisSelf: "Own issue",
@@ -8588,6 +8703,7 @@ const dicts = {
 		triggerFiltered: "Filtered",
 		triggerDisposition: "Disposition",
 		triggerStageAdmission: "Admission",
+		triggerStageRule: "Rule match",
 		triggerStageEvaluation: "Evaluation",
 		triggerStageDelivery: "Delivery",
 		triggerStageHandback: "Handback",
@@ -8605,6 +8721,7 @@ const dicts = {
 		triggerOutcomeSkipped: "Skipped",
 		triggerOutcomeReattached: "Reattached",
 		triggerOutcomeCreated: "Created",
+		triggerOutcomeMatched: "Matched",
 		triggerSearch: "Search content, topics, senders, or task IDs",
 		triggerChannelFilter: "Filter by channel",
 		triggerKindFilter: "Filter by event type",
@@ -9271,7 +9388,7 @@ function Else(props) {
 	const { children, as, ...rest } = props;
 	return Object.keys(props).includes("cond") ? wrapper(If, props, children) : wrapper(as, rest, children);
 }
-function Switch$11(props) {
+function Switch$12(props) {
 	const { as, value, children, ...rest } = props;
 	const isUseValue = props.value !== void 0;
 	let matchingCase;
@@ -10800,7 +10917,7 @@ function ChatAccessTab(t0) {
 					disabled,
 					"aria-haspopup": "menu",
 					"aria-expanded": memberPermissionMenuOpen,
-					onClick: () => setMemberPermissionMenuOpen(_temp$43),
+					onClick: () => setMemberPermissionMenuOpen(_temp$45),
 					children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 						className: "inline-flex items-center gap-1.5",
 						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: permissionLabel[form.memberPermission] }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
@@ -11036,7 +11153,7 @@ function ChatAccessTab(t0) {
 	} else t34 = $[93];
 	return t34;
 }
-function _temp$43(prev) {
+function _temp$45(prev) {
 	return !prev;
 }
 // src/client/pages/channel/detail/components/chat-groups.tsx
@@ -11165,7 +11282,7 @@ function ObserverTopicList(t0) {
 	const [draft, setDraft] = (0, react.useState)("");
 	const [draftError, setDraftError] = (0, react.useState)(false);
 	const inputRef = (0, react.useRef)(null);
-	const items = value.map(_temp$42).filter(Boolean);
+	const items = value.map(_temp$44).filter(Boolean);
 	let t1;
 	let t2;
 	if ($[0] !== adding) {
@@ -11183,7 +11300,7 @@ function ObserverTopicList(t0) {
 	(0, react.useEffect)(t1, t2);
 	const commit = (raw, t3) => {
 		const keepOpen = t3 === void 0 ? false : t3;
-		const tokens = raw.split(/[,，\r\n]+/).map(_temp2$29).filter(Boolean);
+		const tokens = raw.split(/[,，\r\n]+/).map(_temp2$30).filter(Boolean);
 		if (tokens.length === 0) {
 			setDraft("");
 			setDraftError(false);
@@ -11191,7 +11308,7 @@ function ObserverTopicList(t0) {
 			return true;
 		}
 		const next = [...items];
-		const seen = new Set(items.map(_temp3$17));
+		const seen = new Set(items.map(_temp3$18));
 		const invalidTokens = [];
 		for (const token_0 of tokens) {
 			if (token_0.length > 100 || next.length >= 50) {
@@ -11320,13 +11437,13 @@ function ObserverTopicList(t0) {
 	} else t10 = $[22];
 	return t10;
 }
-function _temp3$17(entry_0) {
+function _temp3$18(entry_0) {
 	return entry_0.toLowerCase();
 }
-function _temp2$29(token) {
+function _temp2$30(token) {
 	return token.trim();
 }
-function _temp$42(entry) {
+function _temp$44(entry) {
 	return entry.trim();
 }
 function InlineChoiceMenu(t0) {
@@ -11335,7 +11452,7 @@ function InlineChoiceMenu(t0) {
 	const [open, setOpen] = (0, react.useState)(false);
 	let t1;
 	if ($[0] !== options) {
-		t1 = options.map(_temp4$13);
+		t1 = options.map(_temp4$14);
 		$[0] = options;
 		$[1] = t1;
 	} else t1 = $[1];
@@ -11366,7 +11483,7 @@ function InlineChoiceMenu(t0) {
 	const t5 = `${label}: ${currentLabel}`;
 	let t6;
 	if ($[9] === Symbol.for("react.memo_cache_sentinel")) {
-		t6 = () => setOpen(_temp5$10);
+		t6 = () => setOpen(_temp5$11);
 		$[9] = t6;
 	} else t6 = $[9];
 	let t7;
@@ -11431,10 +11548,10 @@ function InlineChoiceMenu(t0) {
 	} else t11 = $[25];
 	return t11;
 }
-function _temp5$10(prev) {
+function _temp5$11(prev) {
 	return !prev;
 }
-function _temp4$13(option) {
+function _temp4$14(option) {
 	return {
 		id: option.id,
 		label: option.label
@@ -12822,7 +12939,7 @@ function ChatConnectionSection(t0) {
 	let t3;
 	if ($[0] !== appSecret || $[1] !== bindMethod || $[2] !== busy || $[3] !== channel || $[4] !== credentialsDirty || $[5] !== credentialsValid || $[6] !== editingCredentials || $[7] !== effectiveAppId || $[8] !== hasCredential || $[9] !== id || $[10] !== onAppIdChange || $[11] !== onAppSecretChange || $[12] !== onEditingCredentialsChange || $[13] !== onSaveCredentials || $[14] !== savingCredentials || $[15] !== supportsManual || $[16] !== supportsQr || $[17] !== t) {
 		const status = channelStatus(channel);
-		const botAccount = channel?.accounts.find(_temp$41)?.name;
+		const botAccount = channel?.accounts.find(_temp$43)?.name;
 		effectiveMethod = supportsQr && supportsManual ? bindMethod ?? "qr" : supportsQr ? "qr" : "manual";
 		showCredentialForm = !hasCredential || editingCredentials;
 		let t4;
@@ -13283,7 +13400,7 @@ function ChatConnectionSection(t0) {
 						"aria-haspopup": "menu",
 						"aria-expanded": personaModeMenuOpen,
 						"aria-label": t("channelPersonaModeLabel"),
-						onClick: () => setPersonaModeMenuOpen(_temp2$28),
+						onClick: () => setPersonaModeMenuOpen(_temp2$29),
 						className: "inline-flex h-8 min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2) pr-2 pl-2.5 text-xs leading-4 font-normal text-(--dsw-alias-label-primary) outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) focus-visible:ring-2 focus-visible:ring-(--dsw-alias-state-business-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)",
 						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 							className: "truncate",
@@ -13382,10 +13499,10 @@ function ChatConnectionSection(t0) {
 	} else t8 = $[150];
 	return t8;
 }
-function _temp2$28(open) {
+function _temp2$29(open) {
 	return !open;
 }
-function _temp$41(account) {
+function _temp$43(account) {
 	return account.role === "bot";
 }
 // src/client/pages/channel/detail/components/chat-groups-tab.tsx
@@ -13741,7 +13858,7 @@ function ChatGroupsTab(t0) {
 	} else t43 = $[89];
 	let t44;
 	if ($[90] === Symbol.for("react.memo_cache_sentinel")) {
-		t44 = () => setPolicyMenuOpen(_temp$40);
+		t44 = () => setPolicyMenuOpen(_temp$42);
 		$[90] = t44;
 	} else t44 = $[90];
 	const t45 = form.passiveTicketPolicy === "auto_create" ? "channelChatPolicyAutoCreate" : "channelChatPolicyRequireApproval";
@@ -14368,7 +14485,7 @@ function ChatGroupsTab(t0) {
 	} else t123 = $[279];
 	return t123;
 }
-function _temp$40(open) {
+function _temp$42(open) {
 	return !open;
 }
 // src/client/pages/channel/detail/components/chat-model.ts
@@ -14793,7 +14910,7 @@ function ChatDetail(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.channel,
-			queryFn: _temp$39,
+			queryFn: _temp$41,
 			refetchInterval: 8e3,
 			staleTime: 0,
 			gcTime: 0,
@@ -14826,7 +14943,7 @@ function ChatDetail(t0) {
 	} else t3 = $[8];
 	return t3;
 }
-function _temp$39(t0) {
+function _temp$41(t0) {
 	const { signal } = t0;
 	return getApiSupermeshChannel({ signal });
 }
@@ -14888,7 +15005,7 @@ function ChatDetailForm(t0) {
 	if ($[14] !== t7) {
 		t8 = {
 			queryKey: keys.project,
-			queryFn: _temp2$27,
+			queryFn: _temp2$28,
 			enabled: t7
 		};
 		$[14] = t7;
@@ -14933,7 +15050,7 @@ function ChatDetailForm(t0) {
 	const knownMembers = t12;
 	let t13;
 	if ($[26] !== projects.data) {
-		t13 = (projects.data ?? []).filter(_temp3$16).map(_temp4$12);
+		t13 = (projects.data ?? []).filter(_temp3$17).map(_temp4$13);
 		$[26] = projects.data;
 		$[27] = t13;
 	} else t13 = $[27];
@@ -15207,8 +15324,8 @@ function ChatDetailForm(t0) {
 				groupListenMode: effectiveForm.groupListenMode,
 				groups: fromGroupDrafts(effectiveForm.groups),
 				access: {
-					allowUsers: effectiveForm.allowUsers.map(_temp5$9).filter(Boolean),
-					denyUsers: effectiveForm.denyUsers.map(_temp6$7).filter(Boolean),
+					allowUsers: effectiveForm.allowUsers.map(_temp5$10).filter(Boolean),
+					denyUsers: effectiveForm.denyUsers.map(_temp6$8).filter(Boolean),
 					bindings: fromBindingDrafts(effectiveForm.bindings)
 				},
 				passiveGroupEnabled: effectiveForm.passiveGroupEnabled,
@@ -15226,8 +15343,8 @@ function ChatDetailForm(t0) {
 					keywordBypassCooldown: effectiveForm.observer.keywordBypassCooldown ?? true,
 					criteria: {
 						instructions: effectiveForm.observer.criteria.instructions.trim(),
-						focusTopics: effectiveForm.observer.criteria.focusTopics.map(_temp7$5).filter(Boolean),
-						ignoreTopics: effectiveForm.observer.criteria.ignoreTopics.map(_temp8$3).filter(Boolean),
+						focusTopics: effectiveForm.observer.criteria.focusTopics.map(_temp7$6).filter(Boolean),
+						ignoreTopics: effectiveForm.observer.criteria.ignoreTopics.map(_temp8$4).filter(Boolean),
 						triggerKeywords: (effectiveForm.observer.criteria.triggerKeywords ?? []).map(_temp9$3).filter(Boolean)
 					}
 				}
@@ -15898,28 +16015,28 @@ function _temp0$1(item_4) {
 function _temp9$3(item_3) {
 	return item_3.trim();
 }
-function _temp8$3(item_2) {
+function _temp8$4(item_2) {
 	return item_2.trim();
 }
-function _temp7$5(item_1) {
+function _temp7$6(item_1) {
 	return item_1.trim();
 }
-function _temp6$7(item_0) {
+function _temp6$8(item_0) {
 	return item_0.trim();
 }
-function _temp5$9(item) {
+function _temp5$10(item) {
 	return item.trim();
 }
-function _temp4$12(project_0) {
+function _temp4$13(project_0) {
 	return {
 		id: project_0.id,
 		name: project_0.name
 	};
 }
-function _temp3$16(project) {
+function _temp3$17(project) {
 	return project.available !== false;
 }
-function _temp2$27() {
+function _temp2$28() {
 	return getApiSupermeshProject();
 }
 // src/client/pages/channel/detail/components/admission.tsx
@@ -15932,7 +16049,7 @@ function AdmissionNotice(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.setting,
-			queryFn: _temp$38
+			queryFn: _temp$40
 		};
 		$[0] = t1;
 	} else t1 = $[0];
@@ -15941,7 +16058,7 @@ function AdmissionNotice(t0) {
 	if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
 		t2 = {
 			queryKey: keys.administrator,
-			queryFn: _temp2$26
+			queryFn: _temp2$27
 		};
 		$[1] = t2;
 	} else t2 = $[1];
@@ -16005,10 +16122,10 @@ function AdmissionNotice(t0) {
 	} else t6 = $[16];
 	return t6;
 }
-function _temp2$26() {
+function _temp2$27() {
 	return getApiSupermeshAdministrator();
 }
-function _temp$38() {
+function _temp$40() {
 	return getApiSupermeshSetting();
 }
 // src/client/pages/channel/detail/components/mesh-bot-create.tsx
@@ -17243,12 +17360,12 @@ function ChannelDetail() {
 	const $ = (0, import_dist.c)(23);
 	const { t } = useTranslation();
 	const { go } = useActions();
-	const selected = useStore(_temp$37);
+	const selected = useStore(_temp$39);
 	let t0;
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.channel,
-			queryFn: _temp2$25
+			queryFn: _temp2$26
 		};
 		$[0] = t0;
 	} else t0 = $[0];
@@ -17344,11 +17461,11 @@ function ChannelDetail() {
 	} else t5 = $[22];
 	return t5;
 }
-function _temp2$25(t0) {
+function _temp2$26(t0) {
 	const { signal } = t0;
 	return getApiSupermeshChannel({ signal });
 }
-function _temp$37(state) {
+function _temp$39(state) {
 	return state.channel.selected;
 }
 // src/client/pages/channel/components/card.tsx
@@ -17548,7 +17665,7 @@ function Channel() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.channel,
-			queryFn: _temp$36
+			queryFn: _temp$38
 		};
 		$[0] = t0;
 	} else t0 = $[0];
@@ -17557,7 +17674,7 @@ function Channel() {
 	if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.mainAgent,
-			queryFn: _temp2$24
+			queryFn: _temp2$25
 		};
 		$[1] = t1;
 	} else t1 = $[1];
@@ -17572,7 +17689,7 @@ function Channel() {
 	let t2;
 	if ($[2] !== client) {
 		t2 = {
-			mutationFn: _temp3$15,
+			mutationFn: _temp3$16,
 			onSettled: () => {
 				client.invalidateQueries({ queryKey: keys.channel });
 				client.invalidateQueries({ queryKey: keys.mainAgent });
@@ -17585,9 +17702,9 @@ function Channel() {
 	const channelList = channels ?? [];
 	const dynamicPlatforms = [];
 	for (const item of channelList) if (item.category === "chat" && item.supportsMultiInstance && isChatPlatformId(item.kind) && !dynamicPlatforms.includes(item.kind)) dynamicPlatforms.push(item.kind);
-	const availablePlatforms = dynamicPlatforms.length > 0 ? dynamicPlatforms : channelKinds.filter(_temp4$11);
+	const availablePlatforms = dynamicPlatforms.length > 0 ? dynamicPlatforms : channelKinds.filter(_temp4$12);
 	const platform = selectedPlatform && availablePlatforms.includes(selectedPlatform) ? selectedPlatform : availablePlatforms[0] ?? "feishu";
-	const effectiveTargetAgent = targetMainAgentId || mainAgents.find(_temp5$8)?.id || mainAgents[0]?.id || "default";
+	const effectiveTargetAgent = targetMainAgentId || mainAgents.find(_temp5$9)?.id || mainAgents[0]?.id || "default";
 	const handleCreate = () => {
 		if (createMutation.isPending) return;
 		setCreateError(null);
@@ -17604,9 +17721,9 @@ function Channel() {
 			onError: (err) => setCreateError(err instanceof Error ? err.message : t("channelSaveFailed"))
 		});
 	};
-	const agentNameById = new Map(mainAgents.map(_temp6$6));
+	const agentNameById = new Map(mainAgents.map(_temp6$7));
 	const entriesByCategory = (category) => {
-		if (channelList.length === 0) return channelKinds.filter((kind_0) => CHANNELS[kind_0].category === category).map(_temp7$4);
+		if (channelList.length === 0) return channelKinds.filter((kind_0) => CHANNELS[kind_0].category === category).map(_temp7$5);
 		return channelList.filter((item_0) => {
 			if (item_0.category !== category) return false;
 			if (category === "git" || !hasMultiAgents || agentFilter === "all") return true;
@@ -17664,7 +17781,7 @@ function Channel() {
 		size: "sm",
 		variant: "outline",
 		icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconPlusOutlineRegular, { size: 14 }),
-		onClick: () => setCreating(_temp8$2),
+		onClick: () => setCreating(_temp8$3),
 		children: t(creating ? "settingCancel" : "channelAddInstance")
 	});
 	let t10;
@@ -17841,10 +17958,10 @@ function _temp9$2(agent_1) {
 		children: agent_1.name
 	}, agent_1.id);
 }
-function _temp8$2(prev) {
+function _temp8$3(prev) {
 	return !prev;
 }
-function _temp7$4(kind_1) {
+function _temp7$5(kind_1) {
 	return {
 		key: kind_1,
 		kind: kind_1,
@@ -17853,22 +17970,22 @@ function _temp7$4(kind_1) {
 		mainAgentName: null
 	};
 }
-function _temp6$6(agent) {
+function _temp6$7(agent) {
 	return [agent.id, agent.name];
 }
-function _temp5$8(a) {
+function _temp5$9(a) {
 	return !a.isDefault;
 }
-function _temp4$11(kind) {
+function _temp4$12(kind) {
 	return CHANNELS[kind].category === "chat" && isChatPlatformId(kind);
 }
-function _temp3$15(body) {
+function _temp3$16(body) {
 	return postApiSupermeshChannel(body);
 }
-function _temp2$24() {
+function _temp2$25() {
 	return getApiSupermeshMainAgent();
 }
-function _temp$36() {
+function _temp$38() {
 	return getApiSupermeshChannel();
 }
 // src/client/hooks/use-debounced-value.ts
@@ -18659,7 +18776,7 @@ function ObserverHistory(t0) {
 							}),
 							run.keyQuotes && run.keyQuotes.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 								className: "flex flex-col gap-1 border-l-2 border-(--dsw-alias-border-l2) pl-2.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-								children: run.keyQuotes.map(_temp$35)
+								children: run.keyQuotes.map(_temp$37)
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 								className: "flex flex-wrap items-center gap-2 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
@@ -18699,7 +18816,7 @@ function ObserverHistory(t0) {
 	} else t31 = $[80];
 	return t31;
 }
-function _temp$35(quote) {
+function _temp$37(quote) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: `「${sanitizeChatText(quote)}」` }, quote);
 }
 // src/client/pages/chat/components/observer-rules.tsx
@@ -18773,7 +18890,7 @@ function ObserverRules(t0) {
 	let t3;
 	if ($[10] !== client) {
 		t3 = {
-			mutationFn: _temp$34,
+			mutationFn: _temp$36,
 			onSettled: () => {
 				client.invalidateQueries({ queryKey: keys.chat });
 				client.invalidateQueries({ queryKey: keys.channel });
@@ -18797,9 +18914,9 @@ function ObserverRules(t0) {
 					scope: "group"
 				} : { scope: "channel" },
 				instructions: draft.instructions.trim(),
-				replaceFocusTopics: draft.focusTopics.map(_temp2$23).filter(Boolean),
-				replaceIgnoreTopics: draft.ignoreTopics.map(_temp3$14).filter(Boolean),
-				replaceTriggerKeywords: draft.triggerKeywords.map(_temp4$10).filter(Boolean),
+				replaceFocusTopics: draft.focusTopics.map(_temp2$24).filter(Boolean),
+				replaceIgnoreTopics: draft.ignoreTopics.map(_temp3$15).filter(Boolean),
+				replaceTriggerKeywords: draft.triggerKeywords.map(_temp4$11).filter(Boolean),
 				...draft.reason.trim() ? { reason: draft.reason.trim() } : {}
 			};
 			saveMutation.mutate(body_0, {
@@ -19077,7 +19194,7 @@ function ObserverRules(t0) {
 	} else t27 = $[94];
 	let t28;
 	if ($[95] !== t27) {
-		t28 = t27.map(_temp5$7);
+		t28 = t27.map(_temp5$8);
 		$[95] = t27;
 		$[96] = t28;
 	} else t28 = $[96];
@@ -19294,7 +19411,7 @@ function ObserverRules(t0) {
 	const t37 = `${baseId}-ch-panel`;
 	let t38;
 	if ($[127] !== setChannelOpen) {
-		t38 = () => setChannelOpen(_temp6$5);
+		t38 = () => setChannelOpen(_temp6$6);
 		$[127] = setChannelOpen;
 		$[128] = t38;
 	} else t38 = $[128];
@@ -19598,25 +19715,25 @@ function ObserverRules(t0) {
 	} else t53 = $[178];
 	return t53;
 }
-function _temp6$5(open) {
+function _temp6$6(open) {
 	return !open;
 }
-function _temp5$7(keyword) {
+function _temp5$8(keyword) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 		className: "inline-flex items-center gap-1 rounded-md border border-(--dsw-alias-state-business-primary) bg-(--dsw-alias-card-fill) px-2 py-0.5 text-xs text-(--dsw-alias-label-primary)",
 		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: keyword })
 	}, `eff-kw-${keyword}`);
 }
-function _temp4$10(item_1) {
+function _temp4$11(item_1) {
 	return item_1.trim();
 }
-function _temp3$14(item_0) {
+function _temp3$15(item_0) {
 	return item_0.trim();
 }
-function _temp2$23(item) {
+function _temp2$24(item) {
 	return item.trim();
 }
-function _temp$34(body) {
+function _temp$36(body) {
 	return patchApiSupermeshChatObserverCriteria(body);
 }
 // src/client/components/compact-id.tsx
@@ -20660,7 +20777,7 @@ function RoomDetailPane(t0) {
 function Chat() {
 	const $ = (0, import_dist.c)(76);
 	const { t } = useTranslation();
-	const chatState = useStore(_temp$33);
+	const chatState = useStore(_temp$35);
 	const { selectChatRoom, setChatFilters, go } = useActions();
 	const [mobileDetailOpen, setMobileDetailOpen] = (0, react.useState)(false);
 	let t0;
@@ -20965,7 +21082,7 @@ function Chat() {
 	} else t30 = $[75];
 	return t30;
 }
-function _temp$33(state) {
+function _temp$35(state) {
 	return state.chat;
 }
 // node_modules/.pnpm/clsx@2.1.1/node_modules/clsx/dist/clsx.js
@@ -71516,7 +71633,7 @@ function ActivityCard(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.trigger,
-			queryFn: _temp$32,
+			queryFn: _temp$34,
 			refetchInterval: 3e4
 		};
 		$[0] = t1;
@@ -71526,7 +71643,7 @@ function ActivityCard(t0) {
 	if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
 		t2 = {
 			queryKey: keys.triggerDisposition,
-			queryFn: _temp2$22,
+			queryFn: _temp2$23,
 			refetchInterval: 3e4
 		};
 		$[1] = t2;
@@ -71546,10 +71663,10 @@ function ActivityCard(t0) {
 			$[7] = t6;
 		} else t6 = $[7];
 		const recent = (triggers ?? []).filter(t6);
-		const traceById = new Map((traceQuery.data ?? []).map(_temp3$13));
+		const traceById = new Map((traceQuery.data ?? []).map(_temp3$14));
 		let filtered = 0;
 		for (const trigger_0 of recent) {
-			const admission = traceById.get(trigger_0.id)?.dispositions.filter(_temp4$9).at(-1);
+			const admission = traceById.get(trigger_0.id)?.dispositions.filter(_temp4$10).at(-1);
 			if (!admission || admission.outcome === "admitted") continue;
 			filtered++;
 		}
@@ -71681,16 +71798,16 @@ function ActivityCard(t0) {
 	} else t13 = $[34];
 	return t13;
 }
-function _temp4$9(item) {
+function _temp4$10(item) {
 	return item.stage === "admission";
 }
-function _temp3$13(trace) {
+function _temp3$14(trace) {
 	return [trace.triggerId, trace];
 }
-function _temp2$22() {
+function _temp2$23() {
 	return getApiSupermeshTriggerDisposition();
 }
-function _temp$32() {
+function _temp$34() {
 	return getApiSupermeshTrigger();
 }
 // src/client/pages/overview/components/ask-card.tsx
@@ -71703,7 +71820,7 @@ function AskCard() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.pending,
-			queryFn: _temp$31,
+			queryFn: _temp$33,
 			refetchInterval: 15e3
 		};
 		$[0] = t0;
@@ -71712,7 +71829,7 @@ function AskCard() {
 	let t1;
 	if ($[1] !== client) {
 		t1 = {
-			mutationFn: _temp2$21,
+			mutationFn: _temp2$22,
 			onSettled: () => client.invalidateQueries({ queryKey: keys.pending })
 		};
 		$[1] = client;
@@ -71728,7 +71845,7 @@ function AskCard() {
 	if ($[3] !== answer || $[4] !== failure || $[5] !== openThread || $[6] !== pending || $[7] !== pendingError || $[8] !== t) {
 		t6 = Symbol.for("react.early_return_sentinel");
 		bb0: {
-			const asks = pending?.filter(_temp3$12) ?? [];
+			const asks = pending?.filter(_temp3$13) ?? [];
 			let t7;
 			if ($[14] !== answer || $[15] !== t) {
 				t7 = (id, body) => {
@@ -71948,13 +72065,13 @@ function AskCard() {
 	} else t9 = $[39];
 	return t9;
 }
-function _temp3$12(message) {
+function _temp3$13(message) {
 	return message.kind === "ask";
 }
-function _temp2$21(input) {
+function _temp2$22(input) {
 	return postApiSupermeshAskIdAnswer({ id: encodeURIComponent(input.id) }, input.body);
 }
-function _temp$31() {
+function _temp$33() {
 	return getApiSupermeshPending();
 }
 // src/client/pages/overview/components/blocked-card.tsx
@@ -72007,7 +72124,7 @@ function BlockedCard() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.delivery,
-			queryFn: _temp$30,
+			queryFn: _temp$32,
 			refetchInterval: 15e3
 		};
 		$[0] = t0;
@@ -72017,13 +72134,13 @@ function BlockedCard() {
 	if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.thread,
-			queryFn: _temp2$20,
+			queryFn: _temp2$21,
 			refetchInterval: 3e4
 		};
 		$[1] = t1;
 	} else t1 = $[1];
 	const thread = useQuery(t1);
-	const threads = new Map((thread.data ?? []).map(_temp3$11));
+	const threads = new Map((thread.data ?? []).map(_temp3$12));
 	const groups = groupBlocked(delivery.data ?? [], threads, t("overviewDeliveryFallback"));
 	let t2;
 	if ($[2] !== client) {
@@ -72039,7 +72156,7 @@ function BlockedCard() {
 	if ($[4] !== acknowledge || $[5] !== openTriggerDelivery) {
 		t3 = (group) => {
 			if (!group.threadId || !group.triggerId) return;
-			const ids_0 = group.targets.map(_temp4$8);
+			const ids_0 = group.targets.map(_temp4$9);
 			const navigate = () => openTriggerDelivery(group.threadId, group.triggerId);
 			if (!ids_0.length) {
 				navigate();
@@ -72125,8 +72242,8 @@ function BlockedCard() {
 		const threadRow = group_0.threadId ? threads.get(group_0.threadId) : void 0;
 		const target = threadRow ? formatDeliveryTarget(threadRow) : void 0;
 		const first = group_0.targets[0];
-		const retrying = group_0.targets.some(_temp5$6);
-		const nextRetryAt = group_0.targets.map(_temp6$4).filter(_temp7$3).sort()[0] ?? null;
+		const retrying = group_0.targets.some(_temp5$7);
+		const nextRetryAt = group_0.targets.map(_temp6$5).filter(_temp7$4).sort()[0] ?? null;
 		const nextStep = retrying ? t("overviewDeliveryRetrying", { time: retryTime$1(nextRetryAt) }) : t("overviewDeliveryExhausted");
 		const open = Boolean(group_0.threadId && group_0.triggerId);
 		return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
@@ -72234,25 +72351,25 @@ function BlockedCard() {
 	} else t14 = $[30];
 	return t14;
 }
-function _temp7$3(value) {
+function _temp7$4(value) {
 	return Boolean(value);
 }
-function _temp6$4(item_1) {
+function _temp6$5(item_1) {
 	return item_1.nextRetryAt;
 }
-function _temp5$6(item_0) {
+function _temp5$7(item_0) {
 	return isDeliveryRetrying(item_0);
 }
-function _temp4$8(item) {
+function _temp4$9(item) {
 	return item.id;
 }
-function _temp3$11(row) {
+function _temp3$12(row) {
 	return [row.id, row];
 }
-function _temp2$20() {
+function _temp2$21() {
 	return getApiSupermeshThread();
 }
-function _temp$30() {
+function _temp$32() {
 	return getApiSupermeshDelivery();
 }
 // src/client/pages/overview/components/channel-tile.tsx
@@ -72341,7 +72458,7 @@ function ChannelCard(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.channel,
-			queryFn: _temp$29
+			queryFn: _temp$31
 		};
 		$[0] = t1;
 	} else t1 = $[0];
@@ -72354,7 +72471,7 @@ function ChannelCard(t0) {
 	let t6;
 	let t7;
 	if ($[1] !== channels || $[2] !== error || $[3] !== isLoading || $[4] !== onMore || $[5] !== t) {
-		const items = (channels ?? []).map(_temp2$19).sort(_temp3$10);
+		const items = (channels ?? []).map(_temp2$20).sort(_temp3$11);
 		const displayed = items.slice(0, 3);
 		T0 = SummaryCard;
 		if ($[13] !== t) {
@@ -72362,7 +72479,7 @@ function ChannelCard(t0) {
 			$[13] = t;
 			$[14] = t2;
 		} else t2 = $[14];
-		t3 = `${items.filter(_temp4$7).length}/${items.length}`;
+		t3 = `${items.filter(_temp4$8).length}/${items.length}`;
 		if ($[15] === Symbol.for("react.memo_cache_sentinel")) {
 			t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChannelsIcon, {
 				width: 18,
@@ -72387,7 +72504,7 @@ function ChannelCard(t0) {
 			children: "加载中…"
 		}) : items.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "mt-auto grid min-h-[83px] grid-cols-3 gap-2",
-			children: displayed.map(_temp5$5)
+			children: displayed.map(_temp5$6)
 		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
 			title: t("overviewChannelsEmpty"),
 			description: t("overviewChannelsEmptyDescription"),
@@ -72454,23 +72571,23 @@ function ChannelCard(t0) {
 	} else t10 = $[30];
 	return t10;
 }
-function _temp5$5(channel_1) {
+function _temp5$6(channel_1) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChannelTile, { channel: channel_1 }, channel_1.kind);
 }
-function _temp4$7(channel_0) {
+function _temp4$8(channel_0) {
 	return channel_0.connected;
 }
-function _temp3$10(left, right) {
+function _temp3$11(left, right) {
 	return Number(right.connected) - Number(left.connected);
 }
-function _temp2$19(channel) {
+function _temp2$20(channel) {
 	return {
 		kind: channel.kind,
 		name: channel.name,
 		connected: channel.status === "online"
 	};
 }
-function _temp$29() {
+function _temp$31() {
 	return getApiSupermeshChannel();
 }
 // src/client/pages/overview/components/task-chart.tsx
@@ -72493,7 +72610,7 @@ function TaskChart(t0) {
 	} else t1 = $[2];
 	let t2;
 	if ($[5] !== segments) {
-		t2 = segments.some(_temp$28) ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(import_lib.ResponsiveContainer, {
+		t2 = segments.some(_temp$30) ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(import_lib.ResponsiveContainer, {
 			width: "100%",
 			height: "100%",
 			minWidth: 0,
@@ -72514,7 +72631,7 @@ function TaskChart(t0) {
 					cornerRadius: 4,
 					stroke: "none",
 					isAnimationActive: false,
-					children: segments.map(_temp2$18)
+					children: segments.map(_temp2$19)
 				})
 			})
 		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("svg", {
@@ -72548,10 +72665,10 @@ function TaskChart(t0) {
 	} else t3 = $[9];
 	return t3;
 }
-function _temp2$18(segment_0) {
+function _temp2$19(segment_0) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(import_lib.Cell, { fill: segment_0.color }, segment_0.name);
 }
-function _temp$28(segment_1) {
+function _temp$30(segment_1) {
 	return segment_1.value > 0;
 }
 // src/client/pages/overview/components/task-card.tsx
@@ -73806,13 +73923,13 @@ function GraphCanvas({ nodes, edges, groups, containers = [], onToggleExpand }) 
 function Graph() {
 	const $ = (0, import_dist.c)(31);
 	const { t } = useTranslation();
-	const fullscreen = useStore(_temp$27);
-	const [expanded, setExpanded] = (0, react.useState)(_temp2$17);
+	const fullscreen = useStore(_temp$29);
+	const [expanded, setExpanded] = (0, react.useState)(_temp2$18);
 	let t0;
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.node,
-			queryFn: _temp3$9,
+			queryFn: _temp3$10,
 			refetchInterval: 15e3
 		};
 		$[0] = t0;
@@ -73822,7 +73939,7 @@ function Graph() {
 	if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.edge,
-			queryFn: _temp4$6,
+			queryFn: _temp4$7,
 			refetchInterval: 15e3
 		};
 		$[1] = t1;
@@ -73832,7 +73949,7 @@ function Graph() {
 	if ($[2] === Symbol.for("react.memo_cache_sentinel")) {
 		t2 = {
 			queryKey: keys.group,
-			queryFn: _temp5$4,
+			queryFn: _temp5$5,
 			refetchInterval: 15e3
 		};
 		$[2] = t2;
@@ -73956,19 +74073,19 @@ function Graph() {
 	} else t12 = $[30];
 	return t12;
 }
-function _temp5$4() {
+function _temp5$5() {
 	return getApiSupermeshGroup();
 }
-function _temp4$6() {
+function _temp4$7() {
 	return getApiSupermeshEdge();
 }
-function _temp3$9() {
+function _temp3$10() {
 	return getApiSupermeshNode();
 }
-function _temp2$17() {
+function _temp2$18() {
 	return /* @__PURE__ */ new Set();
 }
-function _temp$27(state) {
+function _temp$29(state) {
 	return state.graph.fullscreen;
 }
 // src/client/pages/overview/components/status-tag.tsx
@@ -73979,7 +74096,7 @@ function StatusTag() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.status,
-			queryFn: _temp$26,
+			queryFn: _temp$28,
 			refetchInterval: 1e4
 		};
 		$[0] = t0;
@@ -74047,7 +74164,7 @@ function StatusTag() {
 	} else t6 = $[16];
 	return t6;
 }
-function _temp$26() {
+function _temp$28() {
 	return getApiSupermeshStatus();
 }
 // src/client/pages/ticket/model.ts
@@ -74320,7 +74437,7 @@ function TaskList() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.ticketPage(1, 5),
-			queryFn: _temp$25,
+			queryFn: _temp$27,
 			refetchInterval: 15e3
 		};
 		$[0] = t0;
@@ -74437,7 +74554,7 @@ function TaskList() {
 	} else t10 = $[26];
 	return t10;
 }
-function _temp$25() {
+function _temp$27() {
 	return getApiSupermeshTicket({
 		page: "1",
 		pageSize: "5"
@@ -74448,7 +74565,7 @@ function TaskViewCard() {
 	const $ = (0, import_dist.c)(39);
 	const { t } = useTranslation();
 	const { setOverviewView } = useActions();
-	const view = useStore(_temp$24);
+	const view = useStore(_temp$26);
 	const t0 = (0, react.useId)();
 	let t1;
 	if ($[0] !== t0) {
@@ -74584,7 +74701,7 @@ function TaskViewCard() {
 	} else t20 = $[38];
 	return t20;
 }
-function _temp$24(state) {
+function _temp$26(state) {
 	return state.overview.view;
 }
 // src/client/pages/overview/page.tsx
@@ -74657,6 +74774,1045 @@ function Overview() {
 		$[14] = t7;
 	} else t7 = $[14];
 	return t7;
+}
+// src/client/pages/setting/components/administrators-input.tsx
+const USERNAME_PATTERN = /^[a-z0-9][\w.-]{0,254}$/i;
+const CHANNEL_IDENTITY_PATTERN = /^[^\s,]{1,256}$/;
+function isValidAdministrator(name) {
+	return USERNAME_PATTERN.test(name);
+}
+function isValidChannelAdministrator(name) {
+	const trimmed = name.trim();
+	return trimmed.length > 0 && CHANNEL_IDENTITY_PATTERN.test(trimmed);
+}
+function AdministratorsInput({ id, value, disabled, invalid, describedBy, onChange, opaque = false, placeholderKey = "settingAdministratorsPlaceholder", invalidKey = "settingAdministratorsInvalid" }) {
+	const { t } = useTranslation();
+	const [adding, setAdding] = (0, react.useState)(false);
+	const [draft, setDraft] = (0, react.useState)("");
+	const [draftError, setDraftError] = (0, react.useState)(false);
+	const inputRef = (0, react.useRef)(null);
+	const items = value.map((name) => name.trim()).filter(Boolean);
+	(0, react.useEffect)(() => {
+		if (adding) inputRef.current?.focus();
+	}, [adding]);
+	const commit = (raw, keepOpen = false) => {
+		const tokens = raw.split(/[,\s]+/).map((token) => token.trim()).filter(Boolean);
+		if (tokens.length === 0) {
+			setDraft("");
+			setDraftError(false);
+			if (!keepOpen) setAdding(false);
+			return true;
+		}
+		const next = [...items];
+		const seen = new Set(items.map((name_0) => name_0.toLowerCase()));
+		const bad = [];
+		const validate = opaque ? isValidChannelAdministrator : isValidAdministrator;
+		for (const token_0 of tokens) {
+			if (!validate(token_0) || next.length >= 100) {
+				bad.push(token_0);
+				continue;
+			}
+			if (!seen.has(token_0.toLowerCase())) {
+				seen.add(token_0.toLowerCase());
+				next.push(token_0);
+			}
+		}
+		if (next.length !== items.length) onChange(next);
+		setDraft(bad.join(" "));
+		setDraftError(bad.length > 0);
+		if (bad.length === 0 && !keepOpen) setAdding(false);
+		return bad.length === 0;
+	};
+	const remove = (target) => {
+		onChange(items.filter((item) => item !== target));
+	};
+	const hasError = invalid || draftError;
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		className: "flex flex-col gap-1.5",
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex flex-wrap items-center gap-1.5",
+			"aria-describedby": describedBy,
+			children: [items.map((name_1) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+				className: "inline-flex h-7 max-w-full items-center gap-1 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) pr-1.5 pl-2.5 font-mono text-xs text-(--dsw-alias-label-primary)",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: "truncate",
+					children: name_1
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+					type: "button",
+					disabled,
+					"aria-label": t("settingAdministratorsRemove", { name: name_1 }),
+					onClick: () => remove(name_1),
+					className: "inline-flex size-4 cursor-pointer items-center justify-center rounded border-0 bg-transparent p-0 text-(--dsw-alias-label-tertiary) hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary) focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary) disabled:cursor-default",
+					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconCloseOutlineRegular, { size: 11 })
+				})]
+			}, name_1)), adding ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+				ref: inputRef,
+				id,
+				type: "text",
+				value: draft,
+				disabled,
+				autoComplete: "off",
+				spellCheck: false,
+				"aria-invalid": hasError,
+				"aria-describedby": describedBy,
+				placeholder: t(placeholderKey),
+				onChange: (event) => {
+					const nextValue = event.target.value;
+					if (/[,\s]$/.test(nextValue)) {
+						commit(nextValue, true);
+						return;
+					}
+					setDraft(nextValue);
+					setDraftError(false);
+				},
+				onKeyDown: (event_0) => {
+					if (event_0.key === "Enter" || event_0.key === ",") {
+						event_0.preventDefault();
+						commit(draft, false);
+					} else if (event_0.key === "Escape") {
+						event_0.preventDefault();
+						setDraft("");
+						setDraftError(false);
+						setAdding(false);
+					}
+				},
+				onBlur: () => {
+					commit(draft, false);
+				},
+				className: `h-7 w-44 rounded-lg border bg-(--dsw-alias-bg-layer-1) px-2.5 font-[inherit] text-xs text-(--dsw-alias-label-primary) outline-none placeholder:text-(--dsw-alias-label-tertiary) ${hasError ? "border-(--dsw-alias-state-error-primary)" : "border-(--dsw-alias-state-business-primary)"}`
+			}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+				id,
+				type: "button",
+				disabled: disabled || items.length >= 100,
+				onClick: () => setAdding(true),
+				className: "inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-dashed border-(--dsw-alias-border-l2) bg-transparent px-2.5 font-[inherit] text-xs text-(--dsw-alias-label-secondary) outline-none transition-colors hover:border-(--dsw-alias-border-l1) hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary) focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary) disabled:cursor-default disabled:opacity-50",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconPlusOutlineRegular, { size: 12 }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("settingAdministratorsAdd") })]
+			})]
+		}), hasError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			role: "alert",
+			className: "m-0 text-xs text-(--dsw-alias-state-error-primary)",
+			children: t(invalidKey)
+		})]
+	});
+}
+// src/types/admission.ts
+const ADMISSION_CELLS = [
+	"listedAddressed",
+	"listedUnaddressed",
+	"unlistedAddressed",
+	"unlistedUnaddressed"
+];
+const ADMISSION_DECISIONS = [
+	"explicit",
+	"inferred",
+	"ignore"
+];
+const GIT_CHANNELS = /* @__PURE__ */ new Set(["github", "gitlab"]);
+function isGitAdmissionChannel(channelId) {
+	return GIT_CHANNELS.has(channelId);
+}
+function defaultAdmissionRow(channelId, scope) {
+	if (isGitAdmissionChannel(channelId)) return {
+		listedAddressed: "explicit",
+		listedUnaddressed: scope === "issue" || scope === "pull" ? "inferred" : "ignore",
+		unlistedAddressed: "ignore",
+		unlistedUnaddressed: "ignore"
+	};
+	return {
+		listedAddressed: "explicit",
+		listedUnaddressed: "inferred",
+		unlistedAddressed: "inferred",
+		unlistedUnaddressed: "inferred"
+	};
+}
+function admissionRowLookup(scopes, scope) {
+	if (!scopes) return void 0;
+	if (scopes[scope]) return scopes[scope];
+	if (scope.startsWith("group:")) return scopes["group:*"];
+}
+function resolveAdmissionRow(source, channelId, scope) {
+	const base = defaultAdmissionRow(channelId, scope);
+	const configured = admissionRowLookup(source?.scopes, scope);
+	if (!configured) return base;
+	return {
+		listedAddressed: configured.listedAddressed ?? base.listedAddressed,
+		listedUnaddressed: configured.listedUnaddressed ?? base.listedUnaddressed,
+		unlistedAddressed: configured.unlistedAddressed ?? base.unlistedAddressed,
+		unlistedUnaddressed: configured.unlistedUnaddressed ?? base.unlistedUnaddressed
+	};
+}
+// src/client/pages/setting/components/admission.tsx
+const CELL_LABELS = {
+	listedAddressed: "settingAdmissionCellListedAddressed",
+	listedUnaddressed: "settingAdmissionCellListedUnaddressed",
+	unlistedAddressed: "settingAdmissionCellUnlistedAddressed",
+	unlistedUnaddressed: "settingAdmissionCellUnlistedUnaddressed"
+};
+const DECISION_LABELS = {
+	explicit: "settingAdmissionDecisionExplicit",
+	inferred: "settingAdmissionDecisionInferred",
+	ignore: "settingAdmissionDecisionIgnore"
+};
+const GIT_SCOPES = [
+	{
+		id: "issue",
+		label: "settingAdmissionScopeIssue"
+	},
+	{
+		id: "pull",
+		label: "settingAdmissionScopePull"
+	},
+	{
+		id: "comment",
+		label: "settingAdmissionScopeComment"
+	},
+	{
+		id: "ci",
+		label: "settingAdmissionScopeCi"
+	}
+];
+function validRules(rules) {
+	const ids = /* @__PURE__ */ new Set();
+	return rules.every((rule) => {
+		const id = rule.id.trim();
+		const name = rule.name.trim();
+		const description = rule.description.trim();
+		if (!id || ids.has(id) || !name || name.length > 80 || !description || description.length > 2e3) return false;
+		ids.add(id);
+		return true;
+	});
+}
+function Admission(t0) {
+	const $ = (0, import_dist.c)(147);
+	const { value, baseline, pending, failed, onChange, onDiscard, onSave } = t0;
+	const { t } = useTranslation();
+	const id = (0, react.useId)();
+	const client = useQueryClient();
+	const [selectedChannelId, setSelectedChannelId] = (0, react.useState)("");
+	const [syncNotice, setSyncNotice] = (0, react.useState)(null);
+	const [channelsOpen, setChannelsOpen] = (0, react.useState)(false);
+	let t1;
+	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
+		t1 = {
+			queryKey: keys.channel,
+			queryFn: _temp$25
+		};
+		$[0] = t1;
+	} else t1 = $[0];
+	const channels = useQuery(t1);
+	let t2;
+	if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
+		t2 = {
+			queryKey: keys.administrator,
+			queryFn: _temp2$17
+		};
+		$[1] = t2;
+	} else t2 = $[1];
+	const administrators = useQuery(t2);
+	let t3;
+	if ($[2] !== channels.data) {
+		t3 = channels.data ?? [];
+		$[2] = channels.data;
+		$[3] = t3;
+	} else t3 = $[3];
+	const channelList = t3;
+	let t4;
+	if ($[4] !== channelList || $[5] !== selectedChannelId) {
+		t4 = channelList.some((channel_0) => channel_0.id === selectedChannelId) ? selectedChannelId : channelList.find(_temp3$9)?.id ?? channelList[0]?.id ?? "";
+		$[4] = channelList;
+		$[5] = selectedChannelId;
+		$[6] = t4;
+	} else t4 = $[6];
+	const channelId = t4;
+	let t5;
+	if ($[7] !== channelId) {
+		t5 = (item) => item.id === channelId;
+		$[7] = channelId;
+		$[8] = t5;
+	} else t5 = $[8];
+	const channel_1 = channelList.find(t5);
+	let rules;
+	let rulesValid;
+	let source;
+	let syncChat;
+	let t6;
+	if ($[9] !== channelId || $[10] !== value.admission || $[11] !== value.autoAcceptRules) {
+		source = value.admission[channelId] ?? {};
+		rules = value.autoAcceptRules;
+		let t7;
+		if ($[17] !== rules) {
+			t7 = validRules(rules);
+			$[17] = rules;
+			$[18] = t7;
+		} else t7 = $[18];
+		rulesValid = t7;
+		syncChat = source.syncChat ?? "";
+		t6 = syncChat.trim() === "" || /^oc_[A-Za-z0-9]+$/.test(syncChat.trim());
+		$[9] = channelId;
+		$[10] = value.admission;
+		$[11] = value.autoAcceptRules;
+		$[12] = rules;
+		$[13] = rulesValid;
+		$[14] = source;
+		$[15] = syncChat;
+		$[16] = t6;
+	} else {
+		rules = $[12];
+		rulesValid = $[13];
+		source = $[14];
+		syncChat = $[15];
+		t6 = $[16];
+	}
+	const syncChatValid = t6;
+	const valid = rulesValid && syncChatValid;
+	let t7;
+	if ($[19] !== baseline.admission || $[20] !== baseline.autoAcceptRules || $[21] !== value.admission || $[22] !== value.autoAcceptRules) {
+		t7 = JSON.stringify(value.admission) !== JSON.stringify(baseline.admission) || JSON.stringify(value.autoAcceptRules) !== JSON.stringify(baseline.autoAcceptRules);
+		$[19] = baseline.admission;
+		$[20] = baseline.autoAcceptRules;
+		$[21] = value.admission;
+		$[22] = value.autoAcceptRules;
+		$[23] = t7;
+	} else t7 = $[23];
+	const dirty = t7;
+	let t8;
+	if ($[24] !== channelId) {
+		t8 = (row) => row.channelId === channelId && row.enabled;
+		$[24] = channelId;
+		$[25] = t8;
+	} else t8 = $[25];
+	const channelAdmins = (administrators.data ?? []).filter(t8);
+	let t9;
+	if ($[26] !== channelId) {
+		t9 = channelId === "feishu" || channelId.startsWith("feishu:");
+		$[26] = channelId;
+		$[27] = t9;
+	} else t9 = $[27];
+	const isFeishu = t9;
+	let t10;
+	bb0: {
+		if (channel_1?.category === "git") {
+			let t11;
+			if ($[28] !== t) {
+				t11 = (scope) => ({
+					id: scope.id,
+					label: t(scope.label)
+				});
+				$[28] = t;
+				$[29] = t11;
+			} else t11 = $[29];
+			t10 = GIT_SCOPES.map(t11);
+			break bb0;
+		}
+		const groups = /* @__PURE__ */ new Map();
+		for (const group of channel_1?.chatConfig?.groups ?? []) groups.set(group.chatId, group.name?.trim() || group.chatId);
+		for (const room of channel_1?.knownRooms ?? []) if (!groups.has(room.chatId)) groups.set(room.chatId, room.name);
+		for (const room_0 of channel_1?.meshRooms ?? []) if (!groups.has(room_0.chatId)) groups.set(room_0.chatId, room_0.name);
+		t10 = [
+			...[...groups].map(_temp4$6),
+			{
+				id: "group:*",
+				label: t("settingAdmissionScopeOtherGroups")
+			},
+			{
+				id: "direct",
+				label: t("settingAdmissionScopeDirect")
+			}
+		];
+	}
+	const scopeRows = t10;
+	let t11;
+	if ($[30] !== channelId || $[31] !== onChange || $[32] !== value.admission) {
+		t11 = (next) => {
+			onChange({ admission: {
+				...value.admission,
+				[channelId]: next
+			} });
+		};
+		$[30] = channelId;
+		$[31] = onChange;
+		$[32] = value.admission;
+		$[33] = t11;
+	} else t11 = $[33];
+	const setSource = t11;
+	let t12;
+	if ($[34] !== setSource || $[35] !== source) {
+		t12 = (scope_0, cell, decision) => {
+			const scopes = { ...source.scopes ?? {} };
+			scopes[scope_0] = {
+				...scopes[scope_0] ?? {},
+				[cell]: decision
+			};
+			setSource({
+				...source,
+				scopes
+			});
+		};
+		$[34] = setSource;
+		$[35] = source;
+		$[36] = t12;
+	} else t12 = $[36];
+	const setCell = t12;
+	let t13;
+	if ($[37] !== setSource || $[38] !== source) {
+		t13 = (patch) => {
+			setSource({
+				...source,
+				...patch
+			});
+		};
+		$[37] = setSource;
+		$[38] = source;
+		$[39] = t13;
+	} else t13 = $[39];
+	const setSourcePatch = t13;
+	let t14;
+	if ($[40] !== onChange || $[41] !== rules) {
+		t14 = (ruleId, patch_0) => {
+			onChange({ autoAcceptRules: rules.map((rule) => rule.id === ruleId ? {
+				...rule,
+				...patch_0
+			} : rule) });
+		};
+		$[40] = onChange;
+		$[41] = rules;
+		$[42] = t14;
+	} else t14 = $[42];
+	const updateRule = t14;
+	let t15;
+	if ($[43] !== onChange || $[44] !== rules) {
+		t15 = () => {
+			onChange({ autoAcceptRules: [...rules, {
+				id: crypto.randomUUID(),
+				name: "",
+				description: "",
+				enabled: true
+			}] });
+		};
+		$[43] = onChange;
+		$[44] = rules;
+		$[45] = t15;
+	} else t15 = $[45];
+	const addRule = t15;
+	let t16;
+	if ($[46] !== onChange || $[47] !== rules) {
+		t16 = (ruleId_0) => {
+			onChange({ autoAcceptRules: rules.filter((rule_0) => rule_0.id !== ruleId_0) });
+		};
+		$[46] = onChange;
+		$[47] = rules;
+		$[48] = t16;
+	} else t16 = $[48];
+	const removeRule = t16;
+	let t17;
+	if ($[49] !== channelId) {
+		t17 = (chatId_0) => postApiSupermeshChannelIdAdministratorsSync({ id: encodeURIComponent(channelId) }, { chatId: chatId_0 });
+		$[49] = channelId;
+		$[50] = t17;
+	} else t17 = $[50];
+	let t18;
+	let t19;
+	let t20;
+	if ($[51] === Symbol.for("react.memo_cache_sentinel")) {
+		t18 = () => setSyncNotice(null);
+		t19 = () => setSyncNotice("saved");
+		t20 = () => setSyncNotice("failed");
+		$[51] = t18;
+		$[52] = t19;
+		$[53] = t20;
+	} else {
+		t18 = $[51];
+		t19 = $[52];
+		t20 = $[53];
+	}
+	let t21;
+	if ($[54] !== client) {
+		t21 = () => {
+			client.invalidateQueries({ queryKey: keys.administrator });
+			client.invalidateQueries({ queryKey: keys.channel });
+		};
+		$[54] = client;
+		$[55] = t21;
+	} else t21 = $[55];
+	let t22;
+	if ($[56] !== t17 || $[57] !== t21) {
+		t22 = {
+			mutationFn: t17,
+			onMutate: t18,
+			onSuccess: t19,
+			onError: t20,
+			onSettled: t21
+		};
+		$[56] = t17;
+		$[57] = t21;
+		$[58] = t22;
+	} else t22 = $[58];
+	const sync = useMutation(t22);
+	const syncChatId = `${id}-sync-chat`;
+	const syncHelpId = `${id}-sync-chat-help`;
+	let t23;
+	if ($[59] !== dirty || $[60] !== onChange || $[61] !== onSave || $[62] !== pending || $[63] !== valid || $[64] !== value.admission || $[65] !== value.autoAcceptRules) {
+		t23 = (event) => {
+			event.preventDefault();
+			if (!dirty || !valid || pending) return;
+			const admission = Object.fromEntries(Object.entries(value.admission).map(_temp6$4));
+			const autoAcceptRules = value.autoAcceptRules.map(_temp7$3);
+			onChange({
+				admission,
+				autoAcceptRules
+			});
+			onSave({
+				admission,
+				autoAcceptRules
+			});
+		};
+		$[59] = dirty;
+		$[60] = onChange;
+		$[61] = onSave;
+		$[62] = pending;
+		$[63] = valid;
+		$[64] = value.admission;
+		$[65] = value.autoAcceptRules;
+		$[66] = t23;
+	} else t23 = $[66];
+	const t24 = `${id}-title`;
+	let t25;
+	if ($[67] !== t) {
+		t25 = t("settingAdmissionTitle");
+		$[67] = t;
+		$[68] = t25;
+	} else t25 = $[68];
+	let t26;
+	if ($[69] !== t24 || $[70] !== t25) {
+		t26 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
+			id: t24,
+			className: "m-0 text-sm font-medium text-(--dsw-alias-label-primary)",
+			children: t25
+		});
+		$[69] = t24;
+		$[70] = t25;
+		$[71] = t26;
+	} else t26 = $[71];
+	let t27;
+	if ($[72] !== t) {
+		t27 = t("settingAdmissionDescription");
+		$[72] = t;
+		$[73] = t27;
+	} else t27 = $[73];
+	let t28;
+	if ($[74] !== t27) {
+		t28 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			children: t27
+		});
+		$[74] = t27;
+		$[75] = t28;
+	} else t28 = $[75];
+	let t29;
+	if ($[76] !== t26 || $[77] !== t28) {
+		t29 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
+			className: "px-5 py-4",
+			children: [t26, t28]
+		});
+		$[76] = t26;
+		$[77] = t28;
+		$[78] = t29;
+	} else t29 = $[78];
+	let t30;
+	if ($[79] !== t) {
+		t30 = t("settingAutoAcceptRules");
+		$[79] = t;
+		$[80] = t30;
+	} else t30 = $[80];
+	let t31;
+	if ($[81] !== t30) {
+		t31 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+			className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+			children: t30
+		});
+		$[81] = t30;
+		$[82] = t31;
+	} else t31 = $[82];
+	let t32;
+	if ($[83] !== t) {
+		t32 = t("settingAutoAcceptRulesHelp");
+		$[83] = t;
+		$[84] = t32;
+	} else t32 = $[84];
+	let t33;
+	if ($[85] !== t32) {
+		t33 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			children: t32
+		});
+		$[85] = t32;
+		$[86] = t33;
+	} else t33 = $[86];
+	let t34;
+	if ($[87] !== t31 || $[88] !== t33) {
+		t34 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "min-w-0",
+			children: [t31, t33]
+		});
+		$[87] = t31;
+		$[88] = t33;
+		$[89] = t34;
+	} else t34 = $[89];
+	const t35 = pending || rules.length >= 50;
+	let t36;
+	if ($[90] === Symbol.for("react.memo_cache_sentinel")) {
+		t36 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconPlusOutlineRegular, { size: 13 });
+		$[90] = t36;
+	} else t36 = $[90];
+	let t37;
+	if ($[91] !== t) {
+		t37 = t("settingAutoAcceptRulesAdd");
+		$[91] = t;
+		$[92] = t37;
+	} else t37 = $[92];
+	let t38;
+	if ($[93] !== addRule || $[94] !== t35 || $[95] !== t37) {
+		t38 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+			type: "button",
+			size: "sm",
+			variant: "outline",
+			disabled: t35,
+			onClick: addRule,
+			icon: t36,
+			children: t37
+		});
+		$[93] = addRule;
+		$[94] = t35;
+		$[95] = t37;
+		$[96] = t38;
+	} else t38 = $[96];
+	let t39;
+	if ($[97] !== t34 || $[98] !== t38) {
+		t39 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex flex-wrap items-start justify-between gap-3",
+			children: [t34, t38]
+		});
+		$[97] = t34;
+		$[98] = t38;
+		$[99] = t39;
+	} else t39 = $[99];
+	let t40;
+	if ($[100] !== rulesValid || $[101] !== t) {
+		t40 = !rulesValid && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			role: "alert",
+			className: "m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
+			children: t("settingAutoAcceptRulesInvalid")
+		});
+		$[100] = rulesValid;
+		$[101] = t;
+		$[102] = t40;
+	} else t40 = $[102];
+	let t41;
+	if ($[103] !== pending || $[104] !== removeRule || $[105] !== rules || $[106] !== t || $[107] !== updateRule) {
+		t41 = rules.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			role: "status",
+			className: "m-0 rounded-xl border border-dashed border-(--dsw-alias-border-l2) px-3 py-3 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			children: t("settingAutoAcceptRulesEmpty")
+		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+			className: "m-0 flex list-none flex-col gap-2 p-0",
+			children: rules.map((rule_2, index) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+				className: "flex min-w-0 flex-col gap-2 rounded-xl border border-(--dsw-alias-border-l3) px-3 py-3",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex flex-wrap items-center gap-2",
+					children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
+							checked: rule_2.enabled,
+							disabled: pending,
+							label: t("settingAutoAcceptRuleEnabled", { index: index + 1 }),
+							onChange: (enabled) => updateRule(rule_2.id, { enabled })
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+							"aria-label": t("settingAutoAcceptRuleName", { index: index + 1 }),
+							value: rule_2.name,
+							disabled: pending,
+							maxLength: 80,
+							placeholder: t("settingAutoAcceptRuleNamePlaceholder"),
+							onChange: (event_0) => updateRule(rule_2.id, { name: event_0.target.value }),
+							className: "h-8 min-w-0 flex-1 basis-44 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 font-[inherit] text-xs text-(--dsw-alias-label-primary) outline-none focus:border-(--dsw-alias-state-business-primary)"
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+							type: "button",
+							size: "sm",
+							variant: "ghost",
+							disabled: pending,
+							"aria-label": t("settingAutoAcceptRuleRemove", { name: rule_2.name || String(index + 1) }),
+							onClick: () => removeRule(rule_2.id),
+							icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconCloseOutlineRegular, { size: 13 })
+						})
+					]
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("textarea", {
+					"aria-label": t("settingAutoAcceptRuleDescription", { index: index + 1 }),
+					value: rule_2.description,
+					disabled: pending,
+					rows: 2,
+					maxLength: 2e3,
+					placeholder: t("settingAutoAcceptRuleDescriptionPlaceholder"),
+					onChange: (event_1) => updateRule(rule_2.id, { description: event_1.target.value }),
+					className: "w-full resize-y rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 py-2 font-[inherit] text-xs leading-5 text-(--dsw-alias-label-primary) outline-none focus:border-(--dsw-alias-state-business-primary)"
+				})]
+			}, rule_2.id))
+		});
+		$[103] = pending;
+		$[104] = removeRule;
+		$[105] = rules;
+		$[106] = t;
+		$[107] = updateRule;
+		$[108] = t41;
+	} else t41 = $[108];
+	let t42;
+	if ($[109] !== t39 || $[110] !== t40 || $[111] !== t41) {
+		t42 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex flex-col gap-3 border-t border-(--dsw-alias-border-l3) px-5 py-4",
+			children: [
+				t39,
+				t40,
+				t41
+			]
+		});
+		$[109] = t39;
+		$[110] = t40;
+		$[111] = t41;
+		$[112] = t42;
+	} else t42 = $[112];
+	let t43;
+	if ($[113] !== t29 || $[114] !== t42) {
+		t43 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)",
+			children: [t29, t42]
+		});
+		$[113] = t29;
+		$[114] = t42;
+		$[115] = t43;
+	} else t43 = $[115];
+	let t44;
+	if ($[116] !== t) {
+		t44 = t("settingAdmissionSourceTitle");
+		$[116] = t;
+		$[117] = t44;
+	} else t44 = $[117];
+	let t45;
+	if ($[118] !== t44) {
+		t45 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
+			className: "m-0 text-sm font-medium text-(--dsw-alias-label-primary)",
+			children: t44
+		});
+		$[118] = t44;
+		$[119] = t45;
+	} else t45 = $[119];
+	let t46;
+	if ($[120] !== t) {
+		t46 = t("settingAdmissionSourceHelp");
+		$[120] = t;
+		$[121] = t46;
+	} else t46 = $[121];
+	let t47;
+	if ($[122] !== t46) {
+		t47 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			children: t46
+		});
+		$[122] = t46;
+		$[123] = t47;
+	} else t47 = $[123];
+	let t48;
+	if ($[124] !== t45 || $[125] !== t47) {
+		t48 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
+			className: "px-5 py-4",
+			children: [t45, t47]
+		});
+		$[124] = t45;
+		$[125] = t47;
+		$[126] = t48;
+	} else t48 = $[126];
+	let t49;
+	if ($[127] !== t) {
+		t49 = t("settingAdmissionChannel");
+		$[127] = t;
+		$[128] = t49;
+	} else t49 = $[128];
+	let t50;
+	if ($[129] !== t49) {
+		t50 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			children: t49
+		});
+		$[129] = t49;
+		$[130] = t50;
+	} else t50 = $[130];
+	let t51;
+	if ($[131] === Symbol.for("react.memo_cache_sentinel")) {
+		t51 = () => setChannelsOpen(_temp8$2);
+		$[131] = t51;
+	} else t51 = $[131];
+	let t52;
+	if ($[132] === Symbol.for("react.memo_cache_sentinel")) {
+		t52 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
+			size: 14,
+			className: "text-(--dsw-alias-label-tertiary)"
+		});
+		$[132] = t52;
+	} else t52 = $[132];
+	let t53;
+	if ($[133] !== channelId || $[134] !== channelList || $[135] !== channelsOpen || $[136] !== t) {
+		t53 = channelsOpen && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+			role: "listbox",
+			"aria-label": t("settingAdmissionChannel"),
+			className: "absolute z-20 mt-1 flex max-h-64 min-w-52 flex-col overflow-y-auto rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-1 shadow-lg",
+			children: channelList.map((item_0) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("li", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+				type: "button",
+				role: "option",
+				"aria-selected": item_0.id === channelId,
+				className: `w-full cursor-pointer rounded-lg border-0 bg-transparent px-2.5 py-1.5 text-left font-[inherit] text-xs ${item_0.id === channelId ? "bg-(--dsw-alias-card-fill) text-(--dsw-alias-label-primary)" : "text-(--dsw-alias-label-secondary) hover:bg-(--dsw-alias-interactive-bg-hover)"}`,
+				onClick: () => {
+					setSelectedChannelId(item_0.id);
+					setChannelsOpen(false);
+					setSyncNotice(null);
+				},
+				children: item_0.name || item_0.id
+			}) }, item_0.id))
+		});
+		$[133] = channelId;
+		$[134] = channelList;
+		$[135] = channelsOpen;
+		$[136] = t;
+		$[137] = t53;
+	} else t53 = $[137];
+	let t54;
+	if ($[138] !== failed || $[139] !== t) {
+		t54 = failed ? t("settingAdmissionSaveFailed") : null;
+		$[138] = failed;
+		$[139] = t;
+		$[140] = t54;
+	} else t54 = $[140];
+	let t55;
+	if ($[141] !== dirty || $[142] !== onDiscard || $[143] !== pending || $[144] !== t54 || $[145] !== valid) {
+		t55 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(StickySaveBar, {
+			dirty,
+			valid,
+			pending,
+			submit: true,
+			error: t54,
+			onDiscard
+		});
+		$[141] = dirty;
+		$[142] = onDiscard;
+		$[143] = pending;
+		$[144] = t54;
+		$[145] = valid;
+		$[146] = t55;
+	} else t55 = $[146];
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("form", {
+		className: "flex flex-col gap-4",
+		"aria-labelledby": `${id}-title`,
+		onSubmit: t23,
+		children: [
+			t43,
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)",
+				children: [t48, /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex flex-col gap-4 border-t border-(--dsw-alias-border-l3) px-5 py-4",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "flex flex-wrap items-center gap-2",
+						children: [
+							t50,
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "relative",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+									type: "button",
+									size: "sm",
+									variant: "outline",
+									disabled: pending || channelList.length === 0,
+									"aria-haspopup": "listbox",
+									"aria-expanded": channelsOpen,
+									onClick: t51,
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: channel_1 ? channel_1.name || channel_1.id : t("settingAdmissionChannelEmpty") }), t52]
+								}), t53]
+							}),
+							channel_1 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+								tone: "quiet",
+								children: channel_1.id
+							})
+						]
+					}), !channel_1 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						role: "status",
+						className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+						children: channels.isLoading ? t("settingAdmissionChannelsLoading") : t("settingAdmissionChannelEmpty")
+					}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+							className: "overflow-x-auto",
+							children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("table", {
+								className: "w-full min-w-[560px] border-separate border-spacing-0 text-left text-xs",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("tr", {
+									className: "text-(--dsw-alias-label-tertiary)",
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", {
+										className: "border-b border-(--dsw-alias-border-l3) pb-2 pr-3 font-normal",
+										children: t("settingAdmissionScope")
+									}), ADMISSION_CELLS.map((cell_0) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", {
+										className: "border-b border-(--dsw-alias-border-l3) px-2 pb-2 font-normal",
+										children: t(CELL_LABELS[cell_0])
+									}, cell_0))]
+								}) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("tbody", { children: scopeRows.map((scope_1) => {
+									const resolved = resolveAdmissionRow(source, channelId, scope_1.id);
+									return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("tr", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("th", {
+										scope: "row",
+										className: "border-b border-(--dsw-alias-border-l3) py-2 pr-3 align-middle font-normal text-(--dsw-alias-label-primary)",
+										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+											className: "block max-w-56 truncate",
+											title: scope_1.label,
+											children: scope_1.label
+										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+											className: "block font-mono text-[10px] text-(--dsw-alias-label-tertiary)",
+											children: scope_1.id
+										})]
+									}), ADMISSION_CELLS.map((cell_1) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+										className: "border-b border-(--dsw-alias-border-l3) px-2 py-2",
+										children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("select", {
+											"aria-label": `${scope_1.label} · ${t(CELL_LABELS[cell_1])}`,
+											value: resolved[cell_1],
+											disabled: pending,
+											onChange: (event_2) => setCell(scope_1.id, cell_1, event_2.target.value),
+											className: "h-8 w-full min-w-24 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2 font-[inherit] text-xs text-(--dsw-alias-label-primary) outline-none focus:border-(--dsw-alias-state-business-primary)",
+											children: ADMISSION_DECISIONS.map((decision_0) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+												value: decision_0,
+												children: t(DECISION_LABELS[decision_0])
+											}, decision_0))
+										})
+									}, cell_1))] }, scope_1.id);
+								}) })]
+							})
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-4",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+								className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+								children: t("settingAdmissionBots")
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+								id: `${id}-bots-help`,
+								className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+								children: t("settingAdmissionBotsHelp")
+							})] }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(AdministratorsInput, {
+								id: `${id}-bots`,
+								value: source.bots ?? [],
+								disabled: pending,
+								invalid: (source.bots ?? []).length > 100,
+								describedBy: `${id}-bots-help`,
+								onChange: (bots_0) => setSourcePatch({ bots: bots_0 }),
+								opaque: true,
+								placeholderKey: "settingAdmissionBotsPlaceholder",
+								invalidKey: "settingAdmissionBotsInvalid"
+							})]
+						}),
+						isFeishu && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-4",
+							children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+									className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+									children: t("settingAdmissionSyncTitle")
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+									id: syncHelpId,
+									className: "m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+									children: t("settingAdmissionSyncHelp")
+								})] }),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									className: "flex flex-wrap items-end gap-2",
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
+										htmlFor: syncChatId,
+										className: "flex min-w-56 flex-1 flex-col gap-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+										children: [t("settingAdmissionSyncChat"), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+											id: syncChatId,
+											value: syncChat,
+											disabled: pending,
+											"aria-describedby": syncHelpId,
+											"aria-invalid": !syncChatValid,
+											placeholder: "oc_...",
+											onChange: (event_3) => setSourcePatch(event_3.target.value.trim() === "" ? { syncChat: void 0 } : { syncChat: event_3.target.value }),
+											className: `h-8 rounded-lg border bg-(--dsw-alias-bg-layer-1) px-2.5 font-mono text-xs text-(--dsw-alias-label-primary) outline-none ${syncChatValid ? "border-(--dsw-alias-border-l3) focus:border-(--dsw-alias-state-business-primary)" : "border-(--dsw-alias-state-error-primary)"}`
+										})]
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+										type: "button",
+										size: "sm",
+										variant: "outline",
+										disabled: pending || sync.isPending || !syncChatValid || syncChat.trim() === "",
+										icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconRefreshOutlineRegular, { size: 13 }),
+										onClick: () => {
+											setSyncNotice(null);
+											sync.mutate(syncChat.trim());
+										},
+										children: t(sync.isPending ? "settingAdmissionSyncRunning" : "settingAdmissionSyncNow")
+									})]
+								}),
+								syncNotice === "saved" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+									role: "status",
+									className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+									children: t("settingAdmissionSyncSaved")
+								}),
+								syncNotice === "failed" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+									role: "alert",
+									className: "m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
+									children: t("settingAdmissionSyncFailed")
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+									className: "m-0 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
+									children: t("settingAdmissionSyncMembers", { count: channelAdmins.length })
+								})
+							]
+						}),
+						!isFeishu && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							className: "m-0 border-t border-(--dsw-alias-border-l3) pt-3 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
+							children: t("settingAdmissionSyncUnsupported")
+						})
+					] })]
+				})]
+			}),
+			t55
+		]
+	});
+}
+function _temp8$2(open) {
+	return !open;
+}
+function _temp7$3(rule_1) {
+	return {
+		...rule_1,
+		id: rule_1.id.trim(),
+		name: rule_1.name.trim(),
+		description: rule_1.description.trim()
+	};
+}
+function _temp6$4(t0) {
+	const [sourceId, config] = t0;
+	const { syncChat: rawSyncChat, ...rest } = config;
+	const bots = (rest.bots ?? []).map(_temp5$4).filter(Boolean);
+	const syncChat_0 = rawSyncChat?.trim() ?? "";
+	return [sourceId, {
+		...rest,
+		...bots.length ? { bots } : {},
+		...syncChat_0 ? { syncChat: syncChat_0 } : {}
+	}];
+}
+function _temp5$4(bot) {
+	return bot.trim();
+}
+function _temp4$6(t0) {
+	const [chatId, name] = t0;
+	return {
+		id: `group:${chatId}`,
+		label: name
+	};
+}
+function _temp3$9(channel) {
+	return channel.id === "github";
+}
+function _temp2$17() {
+	return getApiSupermeshAdministrator();
+}
+function _temp$25() {
+	return getApiSupermeshChannel();
 }
 // src/client/pages/setting/components/preset-select.tsx
 const BUILTIN_COPY = {
@@ -74921,7 +76077,7 @@ function CompactSelect(t0) {
 	const [open, setOpen] = (0, react.useState)(false);
 	let t1;
 	if ($[0] !== options) {
-		t1 = options.map(_temp$23);
+		t1 = options.map(_temp$24);
 		$[0] = options;
 		$[1] = t1;
 	} else t1 = $[1];
@@ -75018,7 +76174,7 @@ function CompactSelect(t0) {
 function _temp2$16(prev) {
 	return !prev;
 }
-function _temp$23(opt) {
+function _temp$24(opt) {
 	return {
 		id: opt.id,
 		label: opt.label
@@ -75368,126 +76524,6 @@ function Agents({ onNotice }) {
 		})]
 	});
 }
-// src/client/pages/setting/components/administrators-input.tsx
-const USERNAME_PATTERN = /^[a-z0-9][\w.-]{0,254}$/i;
-const CHANNEL_IDENTITY_PATTERN = /^[^\s,]{1,256}$/;
-function isValidAdministrator(name) {
-	return USERNAME_PATTERN.test(name);
-}
-function isValidChannelAdministrator(name) {
-	const trimmed = name.trim();
-	return trimmed.length > 0 && CHANNEL_IDENTITY_PATTERN.test(trimmed);
-}
-function AdministratorsInput({ id, value, disabled, invalid, describedBy, onChange, opaque = false, placeholderKey = "settingAdministratorsPlaceholder", invalidKey = "settingAdministratorsInvalid" }) {
-	const { t } = useTranslation();
-	const [adding, setAdding] = (0, react.useState)(false);
-	const [draft, setDraft] = (0, react.useState)("");
-	const [draftError, setDraftError] = (0, react.useState)(false);
-	const inputRef = (0, react.useRef)(null);
-	const items = value.map((name) => name.trim()).filter(Boolean);
-	(0, react.useEffect)(() => {
-		if (adding) inputRef.current?.focus();
-	}, [adding]);
-	const commit = (raw, keepOpen = false) => {
-		const tokens = raw.split(/[,\s]+/).map((token) => token.trim()).filter(Boolean);
-		if (tokens.length === 0) {
-			setDraft("");
-			setDraftError(false);
-			if (!keepOpen) setAdding(false);
-			return true;
-		}
-		const next = [...items];
-		const seen = new Set(items.map((name_0) => name_0.toLowerCase()));
-		const bad = [];
-		const validate = opaque ? isValidChannelAdministrator : isValidAdministrator;
-		for (const token_0 of tokens) {
-			if (!validate(token_0) || next.length >= 100) {
-				bad.push(token_0);
-				continue;
-			}
-			if (!seen.has(token_0.toLowerCase())) {
-				seen.add(token_0.toLowerCase());
-				next.push(token_0);
-			}
-		}
-		if (next.length !== items.length) onChange(next);
-		setDraft(bad.join(" "));
-		setDraftError(bad.length > 0);
-		if (bad.length === 0 && !keepOpen) setAdding(false);
-		return bad.length === 0;
-	};
-	const remove = (target) => {
-		onChange(items.filter((item) => item !== target));
-	};
-	const hasError = invalid || draftError;
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-		className: "flex flex-col gap-1.5",
-		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-wrap items-center gap-1.5",
-			"aria-describedby": describedBy,
-			children: [items.map((name_1) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-				className: "inline-flex h-7 max-w-full items-center gap-1 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) pr-1.5 pl-2.5 font-mono text-xs text-(--dsw-alias-label-primary)",
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-					className: "truncate",
-					children: name_1
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-					type: "button",
-					disabled,
-					"aria-label": t("settingAdministratorsRemove", { name: name_1 }),
-					onClick: () => remove(name_1),
-					className: "inline-flex size-4 cursor-pointer items-center justify-center rounded border-0 bg-transparent p-0 text-(--dsw-alias-label-tertiary) hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary) focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary) disabled:cursor-default",
-					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconCloseOutlineRegular, { size: 11 })
-				})]
-			}, name_1)), adding ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-				ref: inputRef,
-				id,
-				type: "text",
-				value: draft,
-				disabled,
-				autoComplete: "off",
-				spellCheck: false,
-				"aria-invalid": hasError,
-				"aria-describedby": describedBy,
-				placeholder: t(placeholderKey),
-				onChange: (event) => {
-					const nextValue = event.target.value;
-					if (/[,\s]$/.test(nextValue)) {
-						commit(nextValue, true);
-						return;
-					}
-					setDraft(nextValue);
-					setDraftError(false);
-				},
-				onKeyDown: (event_0) => {
-					if (event_0.key === "Enter" || event_0.key === ",") {
-						event_0.preventDefault();
-						commit(draft, false);
-					} else if (event_0.key === "Escape") {
-						event_0.preventDefault();
-						setDraft("");
-						setDraftError(false);
-						setAdding(false);
-					}
-				},
-				onBlur: () => {
-					commit(draft, false);
-				},
-				className: `h-7 w-44 rounded-lg border bg-(--dsw-alias-bg-layer-1) px-2.5 font-[inherit] text-xs text-(--dsw-alias-label-primary) outline-none placeholder:text-(--dsw-alias-label-tertiary) ${hasError ? "border-(--dsw-alias-state-error-primary)" : "border-(--dsw-alias-state-business-primary)"}`
-			}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
-				id,
-				type: "button",
-				disabled: disabled || items.length >= 100,
-				onClick: () => setAdding(true),
-				className: "inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-dashed border-(--dsw-alias-border-l2) bg-transparent px-2.5 font-[inherit] text-xs text-(--dsw-alias-label-secondary) outline-none transition-colors hover:border-(--dsw-alias-border-l1) hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary) focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary) disabled:cursor-default disabled:opacity-50",
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconPlusOutlineRegular, { size: 12 }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("settingAdministratorsAdd") })]
-			})]
-		}), hasError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			role: "alert",
-			className: "m-0 text-xs text-(--dsw-alias-state-error-primary)",
-			children: t(invalidKey)
-		})]
-	});
-}
 // src/client/store/setting.ts
 const GROUPS = {
 	runtime: [
@@ -75575,7 +76611,7 @@ function administratorSignature(administrators) {
 	return [...new Set(administrators.join(",").split(/[,\s]+/).filter(Boolean).map((name) => name.toLowerCase()))].sort().join(",");
 }
 function validSettings(settings) {
-	return Array.isArray(settings.administrators) && settings.administrators.length <= 100 && settings.administrators.every((name) => typeof name === "string" && /^[a-z0-9][\w.-]{0,254}$/i.test(name.trim())) && INFERRED_MODES.includes(settings.inferred) && typeof settings.autoMerge === "boolean" && typeof settings.autoArchiveWorkers === "boolean" && Object.entries(LIMITS).every(([key, limits]) => {
+	return Array.isArray(settings.administrators) && settings.administrators.length <= 100 && settings.administrators.every((name) => typeof name === "string" && /^[a-z0-9][\w.-]{0,254}$/i.test(name.trim())) && INFERRED_MODES.includes(settings.inferred) && Boolean(settings.admission) && typeof settings.admission === "object" && !Array.isArray(settings.admission) && Array.isArray(settings.autoAcceptRules) && typeof settings.autoMerge === "boolean" && typeof settings.autoArchiveWorkers === "boolean" && Object.entries(LIMITS).every(([key, limits]) => {
 		const value = settings[key];
 		return Number.isInteger(value) && value >= limits.min && value <= limits.max;
 	});
@@ -75595,7 +76631,7 @@ function AdministratorsSetting(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.administrator,
-			queryFn: _temp$22
+			queryFn: _temp$23
 		};
 		$[0] = t1;
 	} else t1 = $[0];
@@ -75939,7 +76975,7 @@ function _temp3$8(name) {
 function _temp2$15(row_0) {
 	return row_0.identity;
 }
-function _temp$22() {
+function _temp$23() {
 	return getApiSupermeshAdministrator();
 }
 // src/client/pages/setting/components/general.tsx
@@ -75966,7 +77002,7 @@ function General(t0) {
 	let names;
 	let t1;
 	if ($[0] !== value.administrators) {
-		names = value.administrators.map(_temp$21).filter(Boolean);
+		names = value.administrators.map(_temp$22).filter(Boolean);
 		t1 = names.length <= 100 && names.every(isValidAdministrator);
 		$[0] = value.administrators;
 		$[1] = names;
@@ -76445,7 +77481,7 @@ function General(t0) {
 function _temp2$14(open) {
 	return !open;
 }
-function _temp$21(name) {
+function _temp$22(name) {
 	return name.trim();
 }
 // src/client/pages/setting/components/main-agent-memory.tsx
@@ -76849,7 +77885,7 @@ function MainAgentMemorySummary(t0) {
 							setMaxTotalDraft(String(quota.maxTotalChars));
 							setMaxEntriesDraft(String(quota.maxEntries));
 							setMaxEntryDraft(String(quota.maxEntryChars));
-							setLimitsOpen(_temp$20);
+							setLimitsOpen(_temp$21);
 						},
 						children: t("settingMainAgentMemoryLimitsToggle")
 					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
@@ -77101,7 +78137,7 @@ function MainAgentMemorySummary(t0) {
 function _temp2$13(prev_0) {
 	return !prev_0;
 }
-function _temp$20(prev) {
+function _temp$21(prev) {
 	return !prev;
 }
 // src/client/pages/setting/components/main-agents.tsx
@@ -77421,7 +78457,7 @@ function MainAgents(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.mainAgent,
-			queryFn: _temp$19
+			queryFn: _temp$20
 		};
 		$[0] = t1;
 	} else t1 = $[0];
@@ -77687,7 +78723,7 @@ function _temp3$7(body) {
 function _temp2$12() {
 	return getApiSupermeshAgentModelCatalog();
 }
-function _temp$19() {
+function _temp$20() {
 	return getApiSupermeshMainAgent();
 }
 // src/utils/repository.ts
@@ -78852,7 +79888,7 @@ function Runtime(t0) {
 	} else t43 = $[119];
 	let t44;
 	if ($[120] === Symbol.for("react.memo_cache_sentinel")) {
-		t44 = () => setDeliveryOpen(_temp$18);
+		t44 = () => setDeliveryOpen(_temp$19);
 		$[120] = t44;
 	} else t44 = $[120];
 	const t45 = `text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${deliveryOpen ? "" : "-rotate-90"}`;
@@ -79006,7 +80042,7 @@ function Runtime(t0) {
 	} else t58 = $[168];
 	return t58;
 }
-function _temp$18(prev) {
+function _temp$19(prev) {
 	return !prev;
 }
 // src/client/pages/setting/page.tsx
@@ -79024,9 +80060,11 @@ const NUMERIC = [
 	"memoryMaxEntryChars"
 ];
 function toRuntime(value) {
-	const { administrators, inferred, maxWorkers, humanReservedSlots, backgroundLimitMinutes, autoMerge, autoMergeMaxLines, autoArchiveWorkers, deliveryMaxAttempts, deliveryRetryCeilingSeconds, memoryLimits } = value;
+	const { administrators, admission, autoAcceptRules, inferred, maxWorkers, humanReservedSlots, backgroundLimitMinutes, autoMerge, autoMergeMaxLines, autoArchiveWorkers, deliveryMaxAttempts, deliveryRetryCeilingSeconds, memoryLimits } = value;
 	return {
 		administrators,
+		admission: admission ?? {},
+		autoAcceptRules: autoAcceptRules ?? [],
 		inferred,
 		maxWorkers,
 		humanReservedSlots,
@@ -79042,7 +80080,7 @@ function toRuntime(value) {
 	};
 }
 function sameSettings(left, right) {
-	return administratorSignature(left.administrators) === administratorSignature(right.administrators) && left.inferred === right.inferred && NUMERIC.every((key) => left[key] === right[key]);
+	return administratorSignature(left.administrators) === administratorSignature(right.administrators) && left.inferred === right.inferred && JSON.stringify(left.admission) === JSON.stringify(right.admission) && JSON.stringify(left.autoAcceptRules) === JSON.stringify(right.autoAcceptRules) && NUMERIC.every((key) => left[key] === right[key]);
 }
 function numbersValid(value) {
 	return Object.entries(LIMITS).every(([key, limits]) => {
@@ -79051,9 +80089,9 @@ function numbersValid(value) {
 	});
 }
 function Setting() {
-	const $ = (0, import_dist.c)(144);
+	const $ = (0, import_dist.c)(162);
 	const { t } = useTranslation();
-	const activeSection = useStore(_temp$17);
+	const activeSection = useStore(_temp$18);
 	const { setSettingSection } = useActions();
 	let t0;
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
@@ -79147,6 +80185,10 @@ function Setting() {
 				administrators: [...baseline.administrators],
 				inferred: baseline.inferred,
 				autoArchiveWorkers: baseline.autoArchiveWorkers
+			} : section === "admission" ? {
+				...current_1,
+				admission: structuredClone(baseline.admission),
+				autoAcceptRules: structuredClone(baseline.autoAcceptRules)
 			} : {
 				...current_1,
 				...Object.fromEntries(GROUPS.runtime.map((key) => [key, baseline[key]]))
@@ -79184,14 +80226,21 @@ function Setting() {
 	const generalDirty = t10;
 	let t11;
 	if ($[20] !== baseline || $[21] !== draft) {
-		t11 = draft !== null && baseline !== null && GROUPS.runtime.some((key_0) => draft[key_0] !== baseline[key_0]);
+		t11 = draft !== null && baseline !== null && (JSON.stringify(draft.admission) !== JSON.stringify(baseline.admission) || JSON.stringify(draft.autoAcceptRules) !== JSON.stringify(baseline.autoAcceptRules));
 		$[20] = baseline;
 		$[21] = draft;
 		$[22] = t11;
 	} else t11 = $[22];
-	const runtimeDirty = t11;
-	const id = (0, react.useId)();
+	const admissionDirty = t11;
 	let t12;
+	if ($[23] !== baseline || $[24] !== draft) {
+		t12 = draft !== null && baseline !== null && GROUPS.runtime.some((key_0) => draft[key_0] !== baseline[key_0]);
+		$[23] = baseline;
+		$[24] = draft;
+		$[25] = t12;
+	} else t12 = $[25];
+	const runtimeDirty = t12;
+	const id = (0, react.useId)();
 	let t13;
 	let t14;
 	let t15;
@@ -79202,23 +80251,29 @@ function Setting() {
 	let t20;
 	let t21;
 	let t22;
-	if ($[23] !== activeSection || $[24] !== baseline || $[25] !== change || $[26] !== discard || $[27] !== draft || $[28] !== failed || $[29] !== generalDirty || $[30] !== id || $[31] !== notice || $[32] !== runtimeDirty || $[33] !== save || $[34] !== saveSetting || $[35] !== setSettingSection || $[36] !== setting.error || $[37] !== t) {
+	let t23;
+	if ($[26] !== activeSection || $[27] !== admissionDirty || $[28] !== baseline || $[29] !== change || $[30] !== discard || $[31] !== draft || $[32] !== failed || $[33] !== generalDirty || $[34] !== id || $[35] !== notice || $[36] !== runtimeDirty || $[37] !== save || $[38] !== saveSetting || $[39] !== setSettingSection || $[40] !== setting.error || $[41] !== t) {
 		const notices = {
 			saved: "settingSaved",
 			refreshed: "settingRefreshed",
 			project: "settingProjectSaved"
 		};
 		let content;
-		let t23;
 		let t24;
 		let t25;
 		let t26;
-		if ($[49] !== activeSection || $[50] !== baseline || $[51] !== change || $[52] !== discard || $[53] !== draft || $[54] !== failed || $[55] !== generalDirty || $[56] !== id || $[57] !== runtimeDirty || $[58] !== save || $[59] !== saveSetting || $[60] !== setSettingSection || $[61] !== setting.error || $[62] !== t) {
+		let t27;
+		if ($[53] !== activeSection || $[54] !== admissionDirty || $[55] !== baseline || $[56] !== change || $[57] !== discard || $[58] !== draft || $[59] !== failed || $[60] !== generalDirty || $[61] !== id || $[62] !== runtimeDirty || $[63] !== save || $[64] !== saveSetting || $[65] !== setSettingSection || $[66] !== setting.error || $[67] !== t) {
 			const sections = [
 				{
 					value: "general",
 					label: "settingGeneral",
 					icon: _deepseek_ai_dsh_client_ui_primitives.IconSettingsOutlineRegular
+				},
+				{
+					value: "admission",
+					label: "settingAdmission",
+					icon: _deepseek_ai_dsh_client_ui_primitives.IconContextInjectionOutlineRegular
 				},
 				{
 					value: "mainAgents",
@@ -79243,196 +80298,238 @@ function Setting() {
 			];
 			const dirty = {
 				general: generalDirty,
+				admission: admissionDirty,
 				mainAgents: false,
 				projects: false,
 				agents: false,
 				runtime: runtimeDirty
 			};
 			if (activeSection === "projects") {
-				let t27;
-				if ($[72] === Symbol.for("react.memo_cache_sentinel")) {
-					t27 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Projects, { onNotice: setNotice });
-					$[72] = t27;
-				} else t27 = $[72];
-				content = t27;
-			} else if (activeSection === "agents") {
-				let t27;
-				if ($[73] === Symbol.for("react.memo_cache_sentinel")) {
-					t27 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Agents, { onNotice: () => setNotice("saved") });
-					$[73] = t27;
-				} else t27 = $[73];
-				content = t27;
-			} else if (activeSection === "mainAgents") {
-				let t27;
-				if ($[74] === Symbol.for("react.memo_cache_sentinel")) {
-					t27 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(MainAgents, { onNotice: () => setNotice("saved") });
-					$[74] = t27;
-				} else t27 = $[74];
-				content = t27;
-			} else if (setting.error) {
-				const t27 = setting.error.message || "设置加载失败";
 				let t28;
-				if ($[75] !== t27) {
-					t28 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				if ($[77] === Symbol.for("react.memo_cache_sentinel")) {
+					t28 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Projects, { onNotice: setNotice });
+					$[77] = t28;
+				} else t28 = $[77];
+				content = t28;
+			} else if (activeSection === "agents") {
+				let t28;
+				if ($[78] === Symbol.for("react.memo_cache_sentinel")) {
+					t28 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Agents, { onNotice: () => setNotice("saved") });
+					$[78] = t28;
+				} else t28 = $[78];
+				content = t28;
+			} else if (activeSection === "mainAgents") {
+				let t28;
+				if ($[79] === Symbol.for("react.memo_cache_sentinel")) {
+					t28 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(MainAgents, { onNotice: () => setNotice("saved") });
+					$[79] = t28;
+				} else t28 = $[79];
+				content = t28;
+			} else if (setting.error) {
+				const t28 = setting.error.message || "设置加载失败";
+				let t29;
+				if ($[80] !== t28) {
+					t29 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 						role: "alert",
 						className: "m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
-						children: t27
+						children: t28
 					});
-					$[75] = t27;
-					$[76] = t28;
-				} else t28 = $[76];
-				content = t28;
+					$[80] = t28;
+					$[81] = t29;
+				} else t29 = $[81];
+				content = t29;
 			} else if (!draft || !baseline) {
-				let t27;
-				if ($[77] === Symbol.for("react.memo_cache_sentinel")) {
-					t27 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				let t28;
+				if ($[82] === Symbol.for("react.memo_cache_sentinel")) {
+					t28 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 						role: "status",
 						className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 						children: "正在载入设置…"
 					});
-					$[77] = t27;
-				} else t27 = $[77];
-				content = t27;
+					$[82] = t28;
+				} else t28 = $[82];
+				content = t28;
 			} else {
-				const t27 = failed === "general";
-				let t28;
-				if ($[78] !== discard) {
-					t28 = () => discard("general");
-					$[78] = discard;
-					$[79] = t28;
-				} else t28 = $[79];
+				const t28 = failed === "general";
 				let t29;
-				if ($[80] !== save) {
-					t29 = (patch_1) => save(patch_1, "general");
-					$[80] = save;
-					$[81] = t29;
-				} else t29 = $[81];
+				if ($[83] !== discard) {
+					t29 = () => discard("general");
+					$[83] = discard;
+					$[84] = t29;
+				} else t29 = $[84];
 				let t30;
-				if ($[82] !== baseline || $[83] !== change || $[84] !== draft || $[85] !== saveSetting.isPending || $[86] !== t27 || $[87] !== t28 || $[88] !== t29) {
-					t30 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
+				if ($[85] !== save) {
+					t30 = (patch_1) => save(patch_1, "general");
+					$[85] = save;
+					$[86] = t30;
+				} else t30 = $[86];
+				let t31;
+				if ($[87] !== baseline || $[88] !== change || $[89] !== draft || $[90] !== saveSetting.isPending || $[91] !== t28 || $[92] !== t29 || $[93] !== t30) {
+					t31 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
 						cond: "general",
 						children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(General, {
 							value: draft,
 							baseline,
 							pending: saveSetting.isPending,
-							failed: t27,
+							failed: t28,
 							onChange: change,
-							onDiscard: t28,
-							onSave: t29
+							onDiscard: t29,
+							onSave: t30
 						})
 					});
-					$[82] = baseline;
-					$[83] = change;
-					$[84] = draft;
-					$[85] = saveSetting.isPending;
-					$[86] = t27;
-					$[87] = t28;
-					$[88] = t29;
-					$[89] = t30;
-				} else t30 = $[89];
-				const t31 = failed === "runtime";
-				let t32;
-				if ($[90] !== discard) {
-					t32 = () => discard("runtime");
-					$[90] = discard;
-					$[91] = t32;
-				} else t32 = $[91];
+					$[87] = baseline;
+					$[88] = change;
+					$[89] = draft;
+					$[90] = saveSetting.isPending;
+					$[91] = t28;
+					$[92] = t29;
+					$[93] = t30;
+					$[94] = t31;
+				} else t31 = $[94];
+				const t32 = failed === "admission";
 				let t33;
-				if ($[92] !== save) {
-					t33 = (patch_2) => save(patch_2, "runtime");
-					$[92] = save;
-					$[93] = t33;
-				} else t33 = $[93];
+				if ($[95] !== discard) {
+					t33 = () => discard("admission");
+					$[95] = discard;
+					$[96] = t33;
+				} else t33 = $[96];
 				let t34;
-				if ($[94] !== baseline || $[95] !== change || $[96] !== draft || $[97] !== saveSetting.isPending || $[98] !== t31 || $[99] !== t32 || $[100] !== t33) {
-					t34 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
+				if ($[97] !== save) {
+					t34 = (patch_2) => save(patch_2, "admission");
+					$[97] = save;
+					$[98] = t34;
+				} else t34 = $[98];
+				let t35;
+				if ($[99] !== baseline || $[100] !== change || $[101] !== draft || $[102] !== saveSetting.isPending || $[103] !== t32 || $[104] !== t33 || $[105] !== t34) {
+					t35 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
+						cond: "admission",
+						children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Admission, {
+							value: draft,
+							baseline,
+							pending: saveSetting.isPending,
+							failed: t32,
+							onChange: change,
+							onDiscard: t33,
+							onSave: t34
+						})
+					});
+					$[99] = baseline;
+					$[100] = change;
+					$[101] = draft;
+					$[102] = saveSetting.isPending;
+					$[103] = t32;
+					$[104] = t33;
+					$[105] = t34;
+					$[106] = t35;
+				} else t35 = $[106];
+				const t36 = failed === "runtime";
+				let t37;
+				if ($[107] !== discard) {
+					t37 = () => discard("runtime");
+					$[107] = discard;
+					$[108] = t37;
+				} else t37 = $[108];
+				let t38;
+				if ($[109] !== save) {
+					t38 = (patch_3) => save(patch_3, "runtime");
+					$[109] = save;
+					$[110] = t38;
+				} else t38 = $[110];
+				let t39;
+				if ($[111] !== baseline || $[112] !== change || $[113] !== draft || $[114] !== saveSetting.isPending || $[115] !== t36 || $[116] !== t37 || $[117] !== t38) {
+					t39 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Case, {
 						cond: "runtime",
 						children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Runtime, {
 							value: draft,
 							baseline,
 							pending: saveSetting.isPending,
-							failed: t31,
+							failed: t36,
 							onChange: change,
-							onDiscard: t32,
-							onSave: t33
+							onDiscard: t37,
+							onSave: t38
 						})
 					});
-					$[94] = baseline;
-					$[95] = change;
-					$[96] = draft;
-					$[97] = saveSetting.isPending;
-					$[98] = t31;
-					$[99] = t32;
-					$[100] = t33;
-					$[101] = t34;
-				} else t34 = $[101];
-				let t35;
-				if ($[102] !== activeSection || $[103] !== t30 || $[104] !== t34) {
-					t35 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Switch$11, {
+					$[111] = baseline;
+					$[112] = change;
+					$[113] = draft;
+					$[114] = saveSetting.isPending;
+					$[115] = t36;
+					$[116] = t37;
+					$[117] = t38;
+					$[118] = t39;
+				} else t39 = $[118];
+				let t40;
+				if ($[119] !== activeSection || $[120] !== t31 || $[121] !== t35 || $[122] !== t39) {
+					t40 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Switch$12, {
 						value: activeSection,
-						children: [t30, t34]
+						children: [
+							t31,
+							t35,
+							t39
+						]
 					});
-					$[102] = activeSection;
-					$[103] = t30;
-					$[104] = t34;
-					$[105] = t35;
-				} else t35 = $[105];
-				content = t35;
+					$[119] = activeSection;
+					$[120] = t31;
+					$[121] = t35;
+					$[122] = t39;
+					$[123] = t40;
+				} else t40 = $[123];
+				content = t40;
 			}
-			t20 = "@container flex min-w-0 flex-col gap-5 pb-10";
-			if ($[106] !== t) {
-				t21 = t("tabSettings");
-				$[106] = t;
-				$[107] = t21;
-			} else t21 = $[107];
-			let t27;
-			if ($[108] !== t) {
-				t27 = t("tabSettings");
-				$[108] = t;
-				$[109] = t27;
-			} else t27 = $[109];
+			t21 = "@container flex min-w-0 flex-col gap-5 pb-10";
+			if ($[124] !== t) {
+				t22 = t("tabSettings");
+				$[124] = t;
+				$[125] = t22;
+			} else t22 = $[125];
 			let t28;
-			if ($[110] !== t27) {
-				t28 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-					className: "m-0 text-base font-medium text-(--dsw-alias-label-primary)",
-					children: t27
-				});
-				$[110] = t27;
-				$[111] = t28;
-			} else t28 = $[111];
+			if ($[126] !== t) {
+				t28 = t("tabSettings");
+				$[126] = t;
+				$[127] = t28;
+			} else t28 = $[127];
 			let t29;
-			if ($[112] !== t) {
-				t29 = t("settingDescription");
-				$[112] = t;
-				$[113] = t29;
-			} else t29 = $[113];
+			if ($[128] !== t28) {
+				t29 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
+					className: "m-0 text-base font-medium text-(--dsw-alias-label-primary)",
+					children: t28
+				});
+				$[128] = t28;
+				$[129] = t29;
+			} else t29 = $[129];
 			let t30;
-			if ($[114] !== t29) {
-				t30 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			if ($[130] !== t) {
+				t30 = t("settingDescription");
+				$[130] = t;
+				$[131] = t30;
+			} else t30 = $[131];
+			let t31;
+			if ($[132] !== t30) {
+				t31 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 					className: "m-0 mt-1 text-[13px] leading-5 text-(--dsw-alias-label-secondary)",
-					children: t29
+					children: t30
 				});
-				$[114] = t29;
-				$[115] = t30;
-			} else t30 = $[115];
-			if ($[116] !== t28 || $[117] !== t30) {
-				t22 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("header", {
+				$[132] = t30;
+				$[133] = t31;
+			} else t31 = $[133];
+			if ($[134] !== t29 || $[135] !== t31) {
+				t23 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("header", {
 					className: "flex flex-wrap items-start justify-between gap-3",
-					children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [t28, t30] })
+					children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [t29, t31] })
 				});
-				$[116] = t28;
-				$[117] = t30;
-				$[118] = t22;
-			} else t22 = $[118];
-			t18 = "grid min-w-0 gap-5 @min-[740px]:grid-cols-[172px_minmax(0,1fr)] @min-[940px]:gap-6";
-			t26 = "self-start @min-[740px]:sticky @min-[740px]:top-4";
-			if ($[119] !== t) {
-				t23 = t("settingNavigation");
-				$[119] = t;
-				$[120] = t23;
-			} else t23 = $[120];
-			t24 = "flex flex-wrap gap-1 rounded-xl bg-(--dsw-alias-card-fill) p-1 @min-[740px]:flex-col @min-[740px]:bg-transparent @min-[740px]:p-0";
-			t25 = sections.map((section_1) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+				$[134] = t29;
+				$[135] = t31;
+				$[136] = t23;
+			} else t23 = $[136];
+			t19 = "grid min-w-0 gap-5 @min-[740px]:grid-cols-[172px_minmax(0,1fr)] @min-[940px]:gap-6";
+			t27 = "self-start @min-[740px]:sticky @min-[740px]:top-4";
+			if ($[137] !== t) {
+				t24 = t("settingNavigation");
+				$[137] = t;
+				$[138] = t24;
+			} else t24 = $[138];
+			t25 = "flex flex-wrap gap-1 rounded-xl bg-(--dsw-alias-card-fill) p-1 @min-[740px]:flex-col @min-[740px]:bg-transparent @min-[740px]:p-0";
+			t26 = sections.map((section_1) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
 				id: `${id}-${section_1.value}`,
 				type: "button",
 				"aria-current": activeSection === section_1.value ? "page" : void 0,
@@ -79451,152 +80548,154 @@ function Setting() {
 					})
 				]
 			}, section_1.value));
-			$[49] = activeSection;
-			$[50] = baseline;
-			$[51] = change;
-			$[52] = discard;
-			$[53] = draft;
-			$[54] = failed;
-			$[55] = generalDirty;
-			$[56] = id;
-			$[57] = runtimeDirty;
-			$[58] = save;
-			$[59] = saveSetting;
-			$[60] = setSettingSection;
-			$[61] = setting.error;
-			$[62] = t;
-			$[63] = content;
-			$[64] = t18;
-			$[65] = t20;
-			$[66] = t21;
-			$[67] = t22;
-			$[68] = t23;
-			$[69] = t24;
-			$[70] = t25;
-			$[71] = t26;
+			$[53] = activeSection;
+			$[54] = admissionDirty;
+			$[55] = baseline;
+			$[56] = change;
+			$[57] = discard;
+			$[58] = draft;
+			$[59] = failed;
+			$[60] = generalDirty;
+			$[61] = id;
+			$[62] = runtimeDirty;
+			$[63] = save;
+			$[64] = saveSetting;
+			$[65] = setSettingSection;
+			$[66] = setting.error;
+			$[67] = t;
+			$[68] = content;
+			$[69] = t19;
+			$[70] = t21;
+			$[71] = t22;
+			$[72] = t23;
+			$[73] = t24;
+			$[74] = t25;
+			$[75] = t26;
+			$[76] = t27;
 		} else {
-			content = $[63];
-			t18 = $[64];
-			t20 = $[65];
-			t21 = $[66];
-			t22 = $[67];
-			t23 = $[68];
-			t24 = $[69];
-			t25 = $[70];
-			t26 = $[71];
+			content = $[68];
+			t19 = $[69];
+			t21 = $[70];
+			t22 = $[71];
+			t23 = $[72];
+			t24 = $[73];
+			t25 = $[74];
+			t26 = $[75];
+			t27 = $[76];
 		}
-		let t27;
-		if ($[121] !== t23 || $[122] !== t24 || $[123] !== t25) {
-			t27 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("nav", {
-				"aria-label": t23,
-				className: t24,
-				children: t25
+		let t28;
+		if ($[139] !== t24 || $[140] !== t25 || $[141] !== t26) {
+			t28 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("nav", {
+				"aria-label": t24,
+				className: t25,
+				children: t26
 			});
-			$[121] = t23;
-			$[122] = t24;
-			$[123] = t25;
-			$[124] = t27;
-		} else t27 = $[124];
-		if ($[125] !== t26 || $[126] !== t27) {
-			t19 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("aside", {
-				className: t26,
-				children: t27
+			$[139] = t24;
+			$[140] = t25;
+			$[141] = t26;
+			$[142] = t28;
+		} else t28 = $[142];
+		if ($[143] !== t27 || $[144] !== t28) {
+			t20 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("aside", {
+				className: t27,
+				children: t28
 			});
-			$[125] = t26;
-			$[126] = t27;
-			$[127] = t19;
-		} else t19 = $[127];
-		t12 = `${id}-content`;
-		t13 = "region";
-		t14 = `${id}-${activeSection}`;
-		t15 = "flex min-w-0 flex-col gap-3";
-		t16 = content;
-		t17 = notice && !failed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			$[143] = t27;
+			$[144] = t28;
+			$[145] = t20;
+		} else t20 = $[145];
+		t13 = `${id}-content`;
+		t14 = "region";
+		t15 = `${id}-${activeSection}`;
+		t16 = "flex min-w-0 flex-col gap-3";
+		t17 = content;
+		t18 = notice && !failed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "status",
 			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 			children: t(notices[notice])
 		});
-		$[23] = activeSection;
-		$[24] = baseline;
-		$[25] = change;
-		$[26] = discard;
-		$[27] = draft;
-		$[28] = failed;
-		$[29] = generalDirty;
-		$[30] = id;
-		$[31] = notice;
-		$[32] = runtimeDirty;
-		$[33] = save;
-		$[34] = saveSetting;
-		$[35] = setSettingSection;
-		$[36] = setting.error;
-		$[37] = t;
-		$[38] = t12;
-		$[39] = t13;
-		$[40] = t14;
-		$[41] = t15;
-		$[42] = t16;
-		$[43] = t17;
-		$[44] = t18;
-		$[45] = t19;
-		$[46] = t20;
-		$[47] = t21;
-		$[48] = t22;
+		$[26] = activeSection;
+		$[27] = admissionDirty;
+		$[28] = baseline;
+		$[29] = change;
+		$[30] = discard;
+		$[31] = draft;
+		$[32] = failed;
+		$[33] = generalDirty;
+		$[34] = id;
+		$[35] = notice;
+		$[36] = runtimeDirty;
+		$[37] = save;
+		$[38] = saveSetting;
+		$[39] = setSettingSection;
+		$[40] = setting.error;
+		$[41] = t;
+		$[42] = t13;
+		$[43] = t14;
+		$[44] = t15;
+		$[45] = t16;
+		$[46] = t17;
+		$[47] = t18;
+		$[48] = t19;
+		$[49] = t20;
+		$[50] = t21;
+		$[51] = t22;
+		$[52] = t23;
 	} else {
-		t12 = $[38];
-		t13 = $[39];
-		t14 = $[40];
-		t15 = $[41];
-		t16 = $[42];
-		t17 = $[43];
-		t18 = $[44];
-		t19 = $[45];
-		t20 = $[46];
-		t21 = $[47];
-		t22 = $[48];
+		t13 = $[42];
+		t14 = $[43];
+		t15 = $[44];
+		t16 = $[45];
+		t17 = $[46];
+		t18 = $[47];
+		t19 = $[48];
+		t20 = $[49];
+		t21 = $[50];
+		t22 = $[51];
+		t23 = $[52];
 	}
-	let t23;
-	if ($[128] !== t12 || $[129] !== t13 || $[130] !== t14 || $[131] !== t15 || $[132] !== t16 || $[133] !== t17) {
-		t23 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			id: t12,
-			role: t13,
-			"aria-labelledby": t14,
-			className: t15,
-			children: [t16, t17]
-		});
-		$[128] = t12;
-		$[129] = t13;
-		$[130] = t14;
-		$[131] = t15;
-		$[132] = t16;
-		$[133] = t17;
-		$[134] = t23;
-	} else t23 = $[134];
 	let t24;
-	if ($[135] !== t18 || $[136] !== t19 || $[137] !== t23) {
+	if ($[146] !== t13 || $[147] !== t14 || $[148] !== t15 || $[149] !== t16 || $[150] !== t17 || $[151] !== t18) {
 		t24 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: t18,
-			children: [t19, t23]
+			id: t13,
+			role: t14,
+			"aria-labelledby": t15,
+			className: t16,
+			children: [t17, t18]
 		});
-		$[135] = t18;
-		$[136] = t19;
-		$[137] = t23;
-		$[138] = t24;
-	} else t24 = $[138];
+		$[146] = t13;
+		$[147] = t14;
+		$[148] = t15;
+		$[149] = t16;
+		$[150] = t17;
+		$[151] = t18;
+		$[152] = t24;
+	} else t24 = $[152];
 	let t25;
-	if ($[139] !== t20 || $[140] !== t21 || $[141] !== t22 || $[142] !== t24) {
-		t25 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-			className: t20,
-			"aria-label": t21,
-			children: [t22, t24]
+	if ($[153] !== t19 || $[154] !== t20 || $[155] !== t24) {
+		t25 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: t19,
+			children: [t20, t24]
 		});
-		$[139] = t20;
-		$[140] = t21;
-		$[141] = t22;
-		$[142] = t24;
-		$[143] = t25;
-	} else t25 = $[143];
-	return t25;
+		$[153] = t19;
+		$[154] = t20;
+		$[155] = t24;
+		$[156] = t25;
+	} else t25 = $[156];
+	let t26;
+	if ($[157] !== t21 || $[158] !== t22 || $[159] !== t23 || $[160] !== t25) {
+		t26 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+			className: t21,
+			"aria-label": t22,
+			children: [t23, t25]
+		});
+		$[157] = t21;
+		$[158] = t22;
+		$[159] = t23;
+		$[160] = t25;
+		$[161] = t26;
+	} else t26 = $[161];
+	return t26;
 }
 function _temp3$6(input) {
 	return patchApiSupermeshSetting(input);
@@ -79604,7 +80703,7 @@ function _temp3$6(input) {
 function _temp2$11() {
 	return getApiSupermeshSetting();
 }
-function _temp$17(state) {
+function _temp$18(state) {
 	return state.setting.section;
 }
 // src/client/pages/ticket/detail/components/arrivals.tsx
@@ -79623,7 +80722,7 @@ function Arrivals(t0) {
 				$[5] = triggers;
 				$[6] = t3;
 			} else t3 = $[6];
-			const arrivals = [...triggers.map(_temp$16), ...inbox.filter(t3).map(_temp2$10)].sort(_temp3$5);
+			const arrivals = [...triggers.map(_temp$17), ...inbox.filter(t3).map(_temp2$10)].sort(_temp3$5);
 			let t4;
 			if ($[7] !== t) {
 				t4 = (arrival) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
@@ -79728,7 +80827,7 @@ function _temp2$10(message_0) {
 		answer: message_0.answer
 	};
 }
-function _temp$16(trigger) {
+function _temp$17(trigger) {
 	return {
 		id: `trigger-${trigger.id}`,
 		message: sanitizeChatText(trigger.text),
@@ -79815,6 +80914,7 @@ function parseAuthorizationScope(value) {
 const BASIS_KEYS = {
 	admin_mention: "authorizationBasisAdminMention",
 	subscribed_follow: "authorizationBasisSubscribedFollow",
+	admission: "authorizationBasisAdmission",
 	inferred: "authorizationBasisInferred",
 	approval: "authorizationBasisApproval",
 	self: "authorizationBasisSelf",
@@ -79822,6 +80922,7 @@ const BASIS_KEYS = {
 };
 const REASON_KEYS = {
 	administrator_removed: "authorizationReasonAdministratorRemoved",
+	admission_revoked: "authorizationReasonAdmissionRevoked",
 	permission_denied: "authorizationReasonPermissionDenied",
 	group_disabled: "authorizationReasonGroupDisabled",
 	inference_disabled: "authorizationReasonInferenceDisabled",
@@ -80182,6 +81283,7 @@ const STAGES = {
 	reassess: "triggerStageReassess",
 	attach: "triggerStageAttach",
 	ticket: "triggerStageTicket",
+	rule: "triggerStageRule",
 	approval: "triggerStageApproval"
 };
 const OUTCOMES = {
@@ -80486,7 +81588,7 @@ function FollowupSummary(t0) {
 	const role = t1;
 	let t2;
 	if ($[3] !== followup.owner || $[4] !== followup.owners || $[5] !== role || $[6] !== t) {
-		t2 = followup.owner?.role === "manager" && followup.owner.ticketId ? `${followup.owner.ticketId} · ${role}` : followup.owner ? role : followup.owners.length ? `${t("mailboxFollowupPendingOwner")} · ${followup.owners.map(_temp$15).join("、")}（${t("mailboxFollowupRoleManager")}）` : t("mailboxFollowupNone");
+		t2 = followup.owner?.role === "manager" && followup.owner.ticketId ? `${followup.owner.ticketId} · ${role}` : followup.owner ? role : followup.owners.length ? `${t("mailboxFollowupPendingOwner")} · ${followup.owners.map(_temp$16).join("、")}（${t("mailboxFollowupRoleManager")}）` : t("mailboxFollowupNone");
 		$[3] = followup.owner;
 		$[4] = followup.owners;
 		$[5] = role;
@@ -80609,7 +81711,7 @@ function FollowupSummary(t0) {
 	} else t18 = $[41];
 	return t18;
 }
-function _temp$15(item) {
+function _temp$16(item) {
 	return item.ticketId;
 }
 // src/client/pages/ticket/detail/components/followups.tsx
@@ -80637,7 +81739,7 @@ function Followups(t0) {
 	}
 	let t1;
 	if ($[4] !== followups) {
-		t1 = followups.map(_temp$14);
+		t1 = followups.map(_temp$15);
 		$[4] = followups;
 		$[5] = t1;
 	} else t1 = $[5];
@@ -80652,7 +81754,7 @@ function Followups(t0) {
 	} else t2 = $[7];
 	return t2;
 }
-function _temp$14(item) {
+function _temp$15(item) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
 		className: "flex min-w-0 flex-col gap-1.5 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-3 py-2.5",
 		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
@@ -80897,7 +81999,7 @@ function Relations(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.ticketPage(1, 100),
-			queryFn: _temp$13
+			queryFn: _temp$14
 		};
 		$[0] = t1;
 	} else t1 = $[0];
@@ -80972,11 +82074,81 @@ function Relations(t0) {
 	} else t2 = $[10];
 	return t2;
 }
-function _temp$13() {
+function _temp$14() {
 	return getApiSupermeshTicket({
 		page: "1",
 		pageSize: "100"
 	});
+}
+// src/client/pages/ticket/detail/components/rule-matches.tsx
+function RuleMatches(t0) {
+	const $ = (0, import_dist.c)(15);
+	const { matches } = t0;
+	const { t } = useTranslation();
+	if (!matches.length) return null;
+	let t1;
+	if ($[0] !== t) {
+		t1 = t("ruleMatchTitle");
+		$[0] = t;
+		$[1] = t1;
+	} else t1 = $[1];
+	let t2;
+	if ($[2] !== matches.length || $[3] !== t) {
+		t2 = t("ruleMatchCount", { count: matches.length });
+		$[2] = matches.length;
+		$[3] = t;
+		$[4] = t2;
+	} else t2 = $[4];
+	let t3;
+	if ($[5] !== t2) {
+		t3 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "text-xs font-normal text-(--dsw-alias-label-tertiary)",
+			children: t2
+		});
+		$[5] = t2;
+		$[6] = t3;
+	} else t3 = $[6];
+	let t4;
+	if ($[7] !== matches) {
+		t4 = matches.map(_temp$13);
+		$[7] = matches;
+		$[8] = t4;
+	} else t4 = $[8];
+	let t5;
+	if ($[9] !== t4) {
+		t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ol", {
+			className: "m-0 flex list-none flex-col gap-1.5 p-0",
+			children: t4
+		});
+		$[9] = t4;
+		$[10] = t5;
+	} else t5 = $[10];
+	let t6;
+	if ($[11] !== t1 || $[12] !== t3 || $[13] !== t5) {
+		t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
+			title: t1,
+			meta: t3,
+			children: t5
+		});
+		$[11] = t1;
+		$[12] = t3;
+		$[13] = t5;
+		$[14] = t6;
+	} else t6 = $[14];
+	return t6;
+}
+function _temp$13(match, index) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+		className: "flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs leading-5",
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("time", {
+			dateTime: match.at,
+			className: "shrink-0 tabular-nums text-(--dsw-alias-label-tertiary)",
+			children: new Date(match.at).toLocaleString()
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "min-w-0 flex-1 text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]",
+			children: match.reason
+		})]
+	}, `${match.ruleId}-${match.triggerId}-${index}`);
 }
 // src/client/pages/ticket/detail/page.tsx
 function TicketDetail() {
@@ -81432,6 +82604,7 @@ function TicketDetail() {
 							authorizations: detail.authorizations,
 							closed
 						}, task.id),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(RuleMatches, { matches: detail.ruleMatches }),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Issues, { issues: detail.topics.filter(_temp5$2) }),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Contexts, { contexts: detail.contexts }),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
@@ -82953,12 +84126,13 @@ function Event$1({ event, focused = false }) {
 	const noDeliveryReason = admission && admission.outcome !== "admitted" ? admission.reason : evaluation?.outcome === "skipped" ? evaluation.reason : null;
 	const stageTone = (stage) => {
 		if (stage === "handback" || stage === "reassess") return "warning";
-		if (stage === "attach" || stage === "ticket") return "success";
+		if (stage === "attach" || stage === "ticket" || stage === "rule") return "success";
 		if (stage === "evaluation" || stage === "delivery") return "info";
 		return "neutral";
 	};
 	const outcomeLabel = (stage_0, outcome) => {
 		if (stage_0 === "admission") return t(outcome === "admitted" ? "triggerOutcomePassed" : "triggerOutcomeBlocked");
+		if (stage_0 === "rule") return t("triggerOutcomeMatched");
 		const key = OUTCOMES[outcome];
 		return key ? t(key) : null;
 	};
@@ -85638,7 +86812,7 @@ function Panel$1() {
 	} else t67 = $[135];
 	let t68;
 	if ($[136] !== page || $[137] !== t61) {
-		t68 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Switch$11, {
+		t68 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Switch$12, {
 			value: page,
 			children: [
 				t58,
@@ -85747,6 +86921,8 @@ const store = (0, _deepseek_ai_dsh_client_store.defineStore)({
 	init: () => {
 		const saved = {
 			administrators: [],
+			admission: {},
+			autoAcceptRules: [],
 			inferred: "observe",
 			maxWorkers: 10,
 			humanReservedSlots: 1,

@@ -100,6 +100,7 @@ import {
   supportsMultiInstance,
 } from '@/channel/chat'
 import { feishuDriver } from '@/channel/chat/providers/feishu'
+import { fetchFeishuChatMembersComplete } from '@/channel/chat/providers/feishu/api'
 import { qqDriver } from '@/channel/chat/providers/qq'
 import { wechatDriver } from '@/channel/chat/providers/wechat'
 import { db } from '@/database'
@@ -1338,6 +1339,20 @@ export const chat = defineService({
       }
     })
     return { channelId: id, members }
+  },
+
+  async fetchMemberIdentities(id: ChatChannelId, chatId: string): Promise<{ identity: string, name: string }[]> {
+    ensureBooted()
+    if (!isChatChannelId(id) || isPrivateChatChannel(id))
+      throw new TypeError('sync_unsupported')
+    const driver = getChatDriver(id)
+    if (!driver || driver.id !== 'feishu')
+      throw new TypeError('sync_unsupported')
+    const credentials = await resolveStoredCredentials(id)
+    if (!credentials)
+      throw new Error('not_logged_in')
+    const members = await fetchFeishuChatMembersComplete(credentials, chatId)
+    return members.map(member => ({ identity: member.memberId, name: member.name }))
   },
 
   async listKnownGroups(id: ChatChannelId): Promise<ChatGroupInfo[]> {

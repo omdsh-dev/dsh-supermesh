@@ -695,6 +695,46 @@ export async function fetchFeishuChatMembers(
   return members
 }
 
+export async function fetchFeishuChatMembersComplete(
+  credentials: ChatCredentials,
+  chatId: string,
+  signal?: AbortSignal,
+): Promise<FeishuChatMemberInfo[]> {
+  const members: FeishuChatMemberInfo[] = []
+  const seenMembers = new Set<string>()
+  const seenTokens = new Set<string>()
+  let pageToken = ''
+  for (let page = 0; page < 100; page++) {
+    const params = new URLSearchParams({ member_id_type: 'open_id', page_size: '100' })
+    if (pageToken)
+      params.set('page_token', pageToken)
+    const path = `/open-apis/im/v1/chats/${encodeURIComponent(chatId)}/members?${params.toString()}`
+    const answer = await requestJson<FeishuEnvelope & {
+      data?: {
+        items?: { member_id?: string, name?: string }[]
+        has_more?: boolean
+        page_token?: string
+      }
+    }>(credentials, 'GET', path, undefined, signal)
+    for (const item of answer.data?.items ?? []) {
+      const memberId = item.member_id?.trim() ?? ''
+      const name = item.name?.trim() ?? ''
+      if (!memberId || seenMembers.has(memberId))
+        continue
+      seenMembers.add(memberId)
+      members.push({ memberId, name: name || memberId })
+    }
+    if (!answer.data?.has_more)
+      return members
+    const next = answer.data.page_token?.trim() ?? ''
+    if (!next || seenTokens.has(next))
+      throw new FeishuApiError(path, 0, 0, 'incomplete member list pagination', 'remote_rejected')
+    seenTokens.add(next)
+    pageToken = next
+  }
+  throw new FeishuApiError('/open-apis/im/v1/chats/members', 0, 0, 'member list exceeded pagination limit', 'remote_rejected')
+}
+
 export async function sendFeishuMessage(
   credentials: ChatCredentials,
   options: FeishuSendOptions,

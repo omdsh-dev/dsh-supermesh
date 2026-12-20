@@ -65,6 +65,7 @@ export type GetApiSupermeshTicketidResponse = {
   topics: { issueState: null | "closed" | "open"; id: string; mainAgentId: null | string; projectId: null | string; kind: "issue" | "pull" | "chat" | "ci"; channelId: string; title: string; createdAt: string; refId: string; url: null | string; updatedAt: string; triage: "pending" | "claimed" | "ignored"; triagedAt: null | string }[];
   contexts: { thread: { issueState: null | "closed" | "open"; id: string; mainAgentId: null | string; projectId: null | string; kind: "issue" | "pull" | "chat" | "ci"; channelId: string; title: string; createdAt: string; refId: string; url: null | string; updatedAt: string; triage: "pending" | "claimed" | "ignored"; triagedAt: null | string }; triggers: ({ human: number; text: string; id: string; kind: "ci" | "comment" | "open" | "close" | "push"; channelId: string; url: null | string; actorName: null | string; mentioned: number; at: string; ref: null | string } & { threadId: string })[]; ticketId: string; threadId: string; createdAt: string }[];
   triggers: ({ human: number; text: string; id: string; kind: "ci" | "comment" | "open" | "close" | "push"; channelId: string; url: null | string; actorName: null | string; mentioned: number; at: string; ref: null | string } & { threadId: string })[];
+  ruleMatches: { ruleId: string; reason: string; at: string; triggerId: string }[];
   inbox: ({
     answer: null | string;
     id: string;
@@ -103,7 +104,7 @@ export type GetApiSupermeshTicketidResponse = {
     ticketId: null | string;
     workerId: null | string;
   } & { type: "user" | "reception" | "supervisor" | "orchestrator" | "manager"; origin: "reception" | "supervisor" | "channel" | "worker" | "system" | "orchestrator" | "manager"; answeredBy: null | "user" | "reception" | "supervisor" | "worker" | "orchestrator" | "manager"; replyPurpose: null | "notice" | "ack" | "answer" | "result" | "attention" })[];
-  authorizations: { id: string; channelId: string; createdAt: string; triggerId: null | string; threadId: null | string; ticketId: string; actorName: null | string; actorId: null | string; basis: "admin_mention" | "subscribed_follow" | "inferred" | "approval" | "self" | "manual"; scope: string; policyDigest: string; recheckedAt: null | string; recheckResult: null | string; recheckReason: null | string; revokedAt: null | string }[];
+  authorizations: { id: string; channelId: string; createdAt: string; triggerId: null | string; threadId: null | string; ticketId: string; actorName: null | string; actorId: null | string; basis: "admin_mention" | "subscribed_follow" | "admission" | "inferred" | "approval" | "self" | "manual"; scope: string; policyDigest: string; recheckedAt: null | string; recheckResult: null | string; recheckReason: null | string; revokedAt: null | string }[];
   followups: ({
     answer: null | string;
     id: string;
@@ -146,7 +147,7 @@ export type GetApiSupermeshTicketidResponse = {
   })[];
   queue: { waitingForSlot: false | true; running: number; capacity: number; maxWorkers: number; humanReservedSlots: number; queued: number; position: null | number; priority: null | "human" | "background"; humanRunning: number; backgroundRunning: number };
 };
-export type PostApiSupermeshTicketidAuthorizationResponse = { authorizations: { id: string; channelId: string; createdAt: string; triggerId: null | string; threadId: null | string; ticketId: string; actorName: null | string; actorId: null | string; basis: "admin_mention" | "subscribed_follow" | "inferred" | "approval" | "self" | "manual"; scope: string; policyDigest: string; recheckedAt: null | string; recheckResult: null | string; recheckReason: null | string; revokedAt: null | string }[] };
+export type PostApiSupermeshTicketidAuthorizationResponse = { authorizations: { id: string; channelId: string; createdAt: string; triggerId: null | string; threadId: null | string; ticketId: string; actorName: null | string; actorId: null | string; basis: "admin_mention" | "subscribed_follow" | "admission" | "inferred" | "approval" | "self" | "manual"; scope: string; policyDigest: string; recheckedAt: null | string; recheckResult: null | string; recheckReason: null | string; revokedAt: null | string }[] };
 export type PatchApiSupermeshTicketidResponse = undefined | { id: string; mainAgentId: null | string; projectId: string; status: "done" | "cancelled" | "queued" | "running" | "idle" | "review" | "completed"; channelId: string; title: string; createdAt: string; updatedAt: string; description: null | string; startedAt: null | string; endedAt: null | string; prUrl: null | string; prState: null | "closed" | "open" | "merged"; ciState: null | "pending" | "running" | "passing" | "failing"; paused: number; prepareError: null | string };
 export type GetApiSupermeshAdministratorResponse = { enabled: false | true; id: string; channelId: string; createdAt: string; name: string; identity: string }[];
 export type PostApiSupermeshAskidAnswerResponse = {
@@ -612,6 +613,7 @@ export type PutApiSupermeshChannelidConfigurationResponse = {
   };
 };
 export type PutApiSupermeshChannelidAdministratorsResponse = { channelId: string; administrators: { enabled: false | true; id: string; channelId: string; createdAt: string; name: string; identity: string }[] };
+export type PostApiSupermeshChannelidAdministratorsSyncResponse = { channelId: string; chatId: string; administrators: { enabled: false | true; id: string; channelId: string; createdAt: string; name: string; identity: string }[] };
 export type DeleteApiSupermeshChannelidCredentialResponse = {
   channel: {
     id: string;
@@ -1112,6 +1114,8 @@ export type GetApiSupermeshSettingResponse = {
   memoryLimits: { maxEntries: number; maxEntryChars: number; maxTotalChars: number };
   workerPreset: null | string;
   administrators: string[];
+  admission: { [key: string]: { scopes?: undefined | { [key: string]: { listedAddressed?: undefined | "inferred" | "ignore" | "explicit"; listedUnaddressed?: undefined | "inferred" | "ignore" | "explicit"; unlistedAddressed?: undefined | "inferred" | "ignore" | "explicit"; unlistedUnaddressed?: undefined | "inferred" | "ignore" | "explicit" } }; bots?: undefined | string[]; syncChat?: undefined | string } };
+  autoAcceptRules: { id: string; name: string; description: string; enabled: false | true }[];
   inferred: "auto" | "off" | "observe";
   maxWorkers: number;
   humanReservedSlots: number;
@@ -1131,6 +1135,8 @@ export type PatchApiSupermeshSettingResponse = {
   memoryLimits: { maxEntries: number; maxEntryChars: number; maxTotalChars: number };
   workerPreset: null | string;
   administrators: string[];
+  admission: { [key: string]: { scopes?: undefined | { [key: string]: { listedAddressed?: undefined | "inferred" | "ignore" | "explicit"; listedUnaddressed?: undefined | "inferred" | "ignore" | "explicit"; unlistedAddressed?: undefined | "inferred" | "ignore" | "explicit"; unlistedUnaddressed?: undefined | "inferred" | "ignore" | "explicit" } }; bots?: undefined | string[]; syncChat?: undefined | string } };
+  autoAcceptRules: { id: string; name: string; description: string; enabled: false | true }[];
   inferred: "auto" | "off" | "observe";
   maxWorkers: number;
   humanReservedSlots: number;
@@ -1164,7 +1170,7 @@ export type PatchApiSupermeshAgentModelResponse = {
   models: { reception: null | { provider: string; model: string; reasoningEffort?: undefined | string }; supervisor: null | { provider: string; model: string; reasoningEffort?: undefined | string }; worker: null | { provider: string; model: string; reasoningEffort?: undefined | string }; orchestrator: null | { provider: string; model: string; reasoningEffort?: undefined | string }; manager: null | { provider: string; model: string; reasoningEffort?: undefined | string }; observer: null | { provider: string; model: string; reasoningEffort?: undefined | string } };
   effectiveModels: { reception: null | { provider: string; model: string; reasoningEffort?: undefined | string }; supervisor: null | { provider: string; model: string; reasoningEffort?: undefined | string }; worker: null | { provider: string; model: string; reasoningEffort?: undefined | string }; orchestrator: null | { provider: string; model: string; reasoningEffort?: undefined | string }; manager: null | { provider: string; model: string; reasoningEffort?: undefined | string }; observer: null | { provider: string; model: string; reasoningEffort?: undefined | string } };
 };
-export type GetApiSupermeshAgentModelCatalogResponse = { default: { provider: string; model: string; reasoningEffort?: undefined | (string & { "__@BRAND@13579": "ReasoningEffortId" }) }; routableProviders: string[]; groups: { id: string; name: string; models: { id: string; name: string; description?: undefined | string; reasoning?: undefined | { efforts: { id: string; name: string; description?: undefined | string }[]; defaultEffort?: undefined | string }; badge?: undefined | { text: string | { en: string; [key: string]: string }; tone: "info" | "success" | "neutral" | "warning" } }[] }[]; failures: { id: string; name: string; message: string }[] };
+export type GetApiSupermeshAgentModelCatalogResponse = { default: { provider: string; model: string; reasoningEffort?: undefined | (string & { "__@BRAND@13797": "ReasoningEffortId" }) }; routableProviders: string[]; groups: { id: string; name: string; models: { id: string; name: string; description?: undefined | string; reasoning?: undefined | { efforts: { id: string; name: string; description?: undefined | string }[]; defaultEffort?: undefined | string }; badge?: undefined | { text: string | { en: string; [key: string]: string }; tone: "info" | "success" | "neutral" | "warning" } }[] }[]; failures: { id: string; name: string; message: string }[] };
 export type GetApiSupermeshAgentPresetResponse = { selected: null | string; defaultId: null | string; presets: { id: string; isDefault: false | true; name?: undefined | string; description?: undefined | string; broken?: undefined | string }[] };
 export type PatchApiSupermeshAgentPresetResponse = { selected: null | string };
 export type PutApiSupermeshSessionOrchestratorResponse = { sessionId: string };
@@ -1189,7 +1195,8 @@ export type GetApiSupermeshSessionidMailboxResponse = {
             actorName: null | string;
             human: false | true;
             mentioned: false | true;
-            strength: "inferred" | "self" | "explicit";
+            strength: null | "inferred" | "self" | "explicit";
+            rules?: undefined | { id: string; name: string; description: string }[];
             senderRole?: undefined | "admin" | "member";
             permission?: undefined | "admin" | "disabled" | "chat_only" | "readonly" | "propose";
             canReadRepo?: undefined | false | true;
@@ -1325,6 +1332,9 @@ export interface PutApiSupermeshChannelidConfigurationBody {
 export interface PutApiSupermeshChannelidAdministratorsBody {
   administrators?: undefined | string[];
 }
+export interface PostApiSupermeshChannelidAdministratorsSyncBody {
+  chatId?: undefined | string;
+}
 export interface PostApiSupermeshChannelidAuthenticationBody {
   host?: undefined | string;
 }
@@ -1359,6 +1369,8 @@ export interface PatchApiSupermeshSettingBody {
   memoryLimits?: undefined | { maxEntries?: undefined | number; maxEntryChars?: undefined | number; maxTotalChars?: undefined | number };
   workerPreset?: undefined | null | string;
   administrators?: undefined | string[];
+  admission?: undefined | { [key: string]: { scopes?: undefined | { [key: string]: { listedAddressed?: undefined | "inferred" | "ignore" | "explicit"; listedUnaddressed?: undefined | "inferred" | "ignore" | "explicit"; unlistedAddressed?: undefined | "inferred" | "ignore" | "explicit"; unlistedUnaddressed?: undefined | "inferred" | "ignore" | "explicit" } }; bots?: undefined | string[]; syncChat?: undefined | string } };
+  autoAcceptRules?: undefined | { id: string; name: string; description: string; enabled: false | true }[];
   inferred?: undefined | "auto" | "off" | "observe";
   maxWorkers?: undefined | number;
   humanReservedSlots?: undefined | number;
@@ -1463,6 +1475,9 @@ export interface PutApiSupermeshChannelidConfigurationPath {
   id: string;
 }
 export interface PutApiSupermeshChannelidAdministratorsPath {
+  id: string;
+}
+export interface PostApiSupermeshChannelidAdministratorsSyncPath {
   id: string;
 }
 export interface DeleteApiSupermeshChannelidCredentialPath {

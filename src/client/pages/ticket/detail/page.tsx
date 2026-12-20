@@ -18,6 +18,7 @@ import { Issues } from '@/client/pages/ticket/detail/components/issues'
 import { Metric } from '@/client/pages/ticket/detail/components/metric'
 import { PrStatus } from '@/client/pages/ticket/detail/components/pr-status'
 import { Relations } from '@/client/pages/ticket/detail/components/relations'
+import { RuleMatches } from '@/client/pages/ticket/detail/components/rule-matches'
 import { Section } from '@/client/pages/ticket/detail/components/section'
 import { executionFailure, latestExecution, ticketStageMeta } from '@/client/pages/ticket/model'
 
@@ -174,6 +175,7 @@ export function TicketDetail(): ReactNode {
           <div className="grid min-w-0 gap-4 @min-[740px]:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
             <div className="flex min-w-0 flex-col gap-4">
               <Authorization key={task.id} ticketId={task.id} authorizations={detail.authorizations} closed={closed} />
+              <RuleMatches matches={detail.ruleMatches} />
               <Issues issues={detail.topics.filter(topic => topic.kind === 'issue')} />
               <Contexts contexts={detail.contexts} />
               <Section title={t('ticketDependencies')}><Relations links={detail.dependencies.filter(link => link.kind === 'depends')} ticketId={task.id} empty={t('ticketDependenciesEmpty')} clear /></Section>

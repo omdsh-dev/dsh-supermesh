@@ -57,7 +57,9 @@ import { git } from '@/service/git'
 import { inbox } from '@/service/inbox'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
+import { setting } from '@/service/setting'
 import { triggerRouting } from '@/service/trigger-routing'
+import { enabledAutoAcceptRules } from '@/types/admission'
 
 type ReadChannelView = 'messages' | 'meta' | 'message' | 'parent' | 'root' | 'around'
 
@@ -320,8 +322,10 @@ export const read_channel = defineTool({
         const chatContext = items.length ? channelContext(refs, await readChatContext(thread, identity)) : undefined
         const strength = await triggerStrength(trigger)
         const authority = await resolveChatTriggerAuthority(trigger, thread)
+        const rules = strength === 'inferred' ? enabledAutoAcceptRules((await setting.load()).autoAcceptRules).map(({ id, name, description }) => ({ id, name, description })) : []
         const facts = {
           strength,
+          ...(rules.length ? { rules } : {}),
           ...(authority
             ? {
                 senderRole: authority.role,

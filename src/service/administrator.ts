@@ -36,6 +36,23 @@ function normalizeEntries(identities: readonly string[]): { identity: string, na
   return [...unique.entries()].map(([identity, name]) => ({ identity, name }))
 }
 
+function normalizeMemberEntries(members: readonly { identity: string, name: string }[]): { identity: string, name: string }[] {
+  if (!Array.isArray(members) || members.length > MAX_ADMINISTRATORS)
+    throw new TypeError('invalid_administrators')
+  const unique = new Map<string, { identity: string, name: string }>()
+  for (const raw of members) {
+    if (!raw || typeof raw !== 'object' || typeof raw.identity !== 'string' || typeof raw.name !== 'string')
+      throw new TypeError('invalid_administrators')
+    const identity = normalizeIdentity(raw.identity)
+    if (!identity || identity.length > MAX_IDENTITY_LENGTH || /[\s,]/.test(identity))
+      throw new TypeError('invalid_administrators')
+    const name = raw.name.trim().slice(0, MAX_IDENTITY_LENGTH) || identity
+    if (!unique.has(identity))
+      unique.set(identity, { identity, name })
+  }
+  return [...unique.values()]
+}
+
 async function effectiveIdentities(channelId: string): Promise<string[]> {
   const [settings, channelIdentities] = await Promise.all([
     setting.load(),
@@ -60,6 +77,13 @@ export const administrator = defineService({
     if (!validChannelId(channelId))
       throw new TypeError('invalid_channel')
     const entries = normalizeEntries(identities)
+    await db.sourceAdmin.replaceChannel(channelId, entries, new Date().toISOString())
+    return (await db.sourceAdmin.listByChannel(channelId)).map(row => ({ ...row, enabled: Boolean(row.enabled) }))
+  },
+  async replaceMembers(channelId: string, members: readonly { identity: string, name: string }[]) {
+    if (!validChannelId(channelId))
+      throw new TypeError('invalid_channel')
+    const entries = normalizeMemberEntries(members)
     await db.sourceAdmin.replaceChannel(channelId, entries, new Date().toISOString())
     return (await db.sourceAdmin.listByChannel(channelId)).map(row => ({ ...row, enabled: Boolean(row.enabled) }))
   },

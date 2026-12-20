@@ -16,7 +16,7 @@ import {
   resolveEffectiveTicketPolicy,
 } from '@/channel/chat'
 import { db } from '@/database'
-import { isChannelAdministrator, latestTriggerStrength, resolveChatTriggerAuthority } from '@/service/admission'
+import { isChannelAdministrator, isListedTriggerActor, latestTriggerStrength, resolveChatTriggerAuthority } from '@/service/admission'
 import { authorization } from '@/service/authorization'
 import { bot } from '@/service/bot'
 import { chat } from '@/service/chat'
@@ -25,10 +25,11 @@ import { session } from '@/service/session'
 import { setting } from '@/service/setting'
 import { ticketIssues } from '@/service/ticket-issues'
 import { triggerRouting } from '@/service/trigger-routing'
+import { resolveAutoAcceptMatches } from '@/types/admission'
 
 export const create_ticket = defineTool({
   name: 'create_ticket',
-  description: '开一张票。任务一旦存在，projectId 就必须确定。同一话题可以有多张票；订阅消息仍由相关活票判断归属，只有它们都交回或确认无人占有后才由你重评建票。没 @ bot 的触发只是 inferred 候选，inferred 模式不是 auto 时会被拒绝，除非由管理员在会话里明确要求开工并传入经数据校验的 authorizedBy；inferred 为 auto 时，未入库但形式合法的来源话题会先登记再建票；聊天群聊被动触发（require_approval）须先经 ask_user(approval) 获批；strength 为 self（你自己开的 issue）不是 inferred，不受这条限制。',
+  description: '开一张票。任务一旦存在，projectId 就必须确定。同一话题可以有多张票；订阅消息仍由相关活票判断归属，只有它们都交回或确认无人占有后才由你重评建票。inferred 候选在 inferred 模式不是 auto 时会被拒绝，除非管理员在会话里明确要求开工并传入经数据校验的 authorizedBy；auto 模式下以及聊天 auto_create 的自动建票必须至少命中一条启用的自动接单规则，并在 matchedRules 逐条记录规则与理由，未命中不建票。未入库但形式合法的来源话题在 auto 下会先登记再建票；聊天群聊被动触发（require_approval）须先经 ask_user(approval) 获批。explicit、self 与人工建票不走规则限制。',
   parameters: {
     title: {
       type: 'string',
@@ -57,7 +58,19 @@ export const create_ticket = defineTool({
     },
     authorizedBy: {
       type: 'string',
-      description: '人明确要求开工时，填这个人的身份（GitHub 登录名或渠道用户名）。只有它匹配设置里配置的管理员，非 explicit 且 inferred 不是 auto 的触发才允许建票；填了但不是管理员会直接拒绝。',
+      description: '人明确要求开工时填写其身份（GitHub 登录名或渠道身份）；仅对原本会被拒绝的 inferred 触发生效，且必须是当前渠道管理员。',
+    },
+    matchedRules: {
+      type: 'array',
+      description: '自动建票的 inferred 候选必填：列出每条命中的启用规则与理由，至少一条，命中多条全部传入；未命中不要建票。其他触发无需填写。',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          ruleId: { type: 'string', required: true, description: '设置中的规则 id。' },
+          reason: { type: 'string', required: true, description: '命中这条规则的理由，最多 1000 字。' },
+        },
+      },
     },
   },
   output: {
@@ -83,7 +96,11 @@ export const create_ticket = defineTool({
     const thread = trigger
       ? await db.thread.findById(trigger.threadId)
       : (threadIds[0] ? await db.thread.findById(threadIds[0]) : undefined)
-    const needsAuthorization = Boolean(admission) && ticketAuthorizationRequired(admission!.strength, settings.inferred)
+    if (admission && admission.strength === null)
+      throw new Error('该触发未通过当前来源准入，不能建票；请重新 @ bot 或检查来源准入规则。')
+    const strength = admission?.strength ?? undefined
+    const matched = resolveAutoAcceptMatches(settings.autoAcceptRules, args.matchedRules)
+    const needsAuthorization = Boolean(admission) && ticketAuthorizationRequired(strength, settings.inferred, matched.length)
     const authorized = needsAuthorization && args.authorizedBy !== undefined
       ? await isChannelAdministrator(trigger?.channelId ?? thread?.channelId ?? '', args.authorizedBy)
       : false
@@ -94,8 +111,8 @@ export const create_ticket = defineTool({
     if (admission) {
       const source = refs.short('tr', admission.triggerId)
       if (thread?.kind === 'chat' && (isChatChannelId(thread.channelId) || isBotChannelId(thread.channelId))) {
-        if (Boolean(trigger?.mentioned) && admission.strength !== 'self') {
-          if (admission.strength !== 'explicit') {
+        if (Boolean(trigger?.mentioned) && strength !== 'self') {
+          if (strength !== 'explicit') {
             approvalGrant = await findTicketApprovalGrant(thread.channelId, {
               projectId,
               triggerId: admission.triggerId,
@@ -111,7 +128,7 @@ export const create_ticket = defineTool({
             }
           }
         }
-        else if (admission.strength !== 'self') {
+        else if (strength !== 'self') {
           const policy = await resolveEffectiveTicketPolicy(thread.channelId, thread.id, id => isBotChannelId(id) ? bot.loadConfig(id) : chat.loadConfig(id))
           if (policy === 'require_approval') {
             approvalGrant = await findTicketApprovalGrant(thread.channelId, {
@@ -125,10 +142,14 @@ export const create_ticket = defineTool({
             }
           }
         }
+        if (!authorized && strength === 'inferred' && !approvalGrant && matched.length === 0)
+          throw new Error(`触发 ${source} 是 inferred 候选，自动建票必须至少命中一条启用的自动接单规则。请按邮件中的规则评估，命中后在 matchedRules 记录 ruleId 与 reason；未命中不要建票。`)
         approvalChannel = thread.channelId
       }
-      else if (!ticketAllowed(admission.strength, settings.inferred, authorized)) {
-        throw new Error(`触发 ${source} 没有 @ bot，只是 inferred 候选，当前 inferred 模式不是 auto：只能做分诊记录，不能建票。要开工请让人 @ bot 一次，或由管理员在会话里明确要求开工并传入 authorizedBy；也可以在设置里把 inferred 改成 auto。你自己开的 issue 强度是 self，不走这条限制。`)
+      else if (!ticketAllowed(strength, settings.inferred, authorized, matched.length)) {
+        if (strength === 'inferred' && settings.inferred === 'auto' && matched.length === 0)
+          throw new Error(`触发 ${source} 是 inferred 候选，自动接单必须至少命中一条启用的自动接单规则。请按邮件中的规则评估，命中后在 matchedRules 记录 ruleId 与 reason；未命中不要建票。`)
+        throw new Error(`触发 ${source} 只是 inferred 候选，当前 inferred 模式不是 auto：只能做分诊记录，不能建票。要开工请让人 @ bot 一次，或由管理员在会话里明确要求开工并传入 authorizedBy；也可以在设置里把 inferred 改成 auto。你自己开的 issue 强度是 self，不走这条限制。`)
       }
     }
 
@@ -141,7 +162,7 @@ export const create_ticket = defineTool({
       actorId = actorName.toLowerCase()
     }
     else if (admission && trigger) {
-      if (admission.strength === 'self') {
+      if (strength === 'self') {
         basis = 'self'
       }
       else if (approvalGrant) {
@@ -149,8 +170,8 @@ export const create_ticket = defineTool({
         actorName = approvalGrant.approvedBy
         actorId = approvalGrant.approvedActorId ?? (approvalGrant.approvedOrigin === 'web' ? 'web' : approvalGrant.approvedBy)
       }
-      else if (admission.strength === 'explicit') {
-        basis = trigger.mentioned ? 'admin_mention' : 'subscribed_follow'
+      else if (strength === 'explicit') {
+        basis = trigger && await isListedTriggerActor(trigger, thread) ? (trigger.mentioned ? 'admin_mention' : 'subscribed_follow') : 'admission'
       }
       else {
         basis = 'inferred'
@@ -171,8 +192,11 @@ export const create_ticket = defineTool({
     if (!('id' in result))
       return formatTicketCreated(refs, result)
     const createdFrom = trigger?.id ?? admission?.triggerId
-    if (createdFrom)
+    if (createdFrom) {
       await triggerRouting.recordTicket(createdFrom, result.id, new Date().toISOString())
+      if (matched.length && strength === 'inferred' && !authorized && !approvalGrant)
+        await triggerRouting.recordRuleMatches(createdFrom, result.id, matched)
+    }
     if (approvalChannel && trigger)
       await consumeTicketApprovalGrant(approvalChannel, { projectId, triggerId: trigger.id, threadId: trigger.threadId, threadIds })
     return formatTicketCreated(refs, { ...result, warning: issueWarning(result.issueRefs, args.title, args.description, trigger?.text) })

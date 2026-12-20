@@ -26,6 +26,8 @@ enum TicketAuthorizationBasis {
   admin_mention
   /// 已订阅话题上的跟进
   subscribed_follow
+  /// 来源准入表明确允许的非管理员点名
+  admission
   /// 自动推断 / 被动监听允许
   inferred
   /// 人工审批确认（含管理员授权的 authorizedBy）

@@ -17,10 +17,11 @@ interface MailTrigger {
   actorName?: string | null
   human?: boolean
   mentioned?: boolean
-  strength?: string
+  strength?: string | null
   senderRole?: string
   canDispatch?: boolean
   scope?: string
+  rules?: { id: string, name: string, description: string }[]
 }
 
 interface MailMessage {
@@ -139,6 +140,9 @@ function renderSelected(message: MailMessage): string {
     `strength=${trigger?.strength ?? 'null'}`,
     `canDispatch=${trigger?.canDispatch ?? 'null'}`,
   )
+  const rules = trigger?.rules?.length
+    ? `rules=${trigger.rules.map(rule => `${rule.id}:${rule.name}（${rule.description}）`).join(' | ')}`
+    : undefined
   const refs = line(
     `triggerId=${message.triggerId ?? 'null'}`,
     `thread=${message.threadId ?? 'null'}`,
@@ -179,6 +183,7 @@ function renderSelected(message: MailMessage): string {
   return [
     header,
     authority,
+    rules,
     refs,
     threadLine,
     delivery || undefined,
@@ -251,6 +256,7 @@ export function formatMailbox(refs: ShortIds, mailbox: MailboxView, options: { s
       const channelAuth = channelMessages.some(message => message.authorization)
       const channelFollowup = channelMessages.some(message => message.followup)
       const channelContexts = channelMessages.some(message => message.contexts?.length)
+      const channelRules = channelMessages.some(message => message.trigger?.rules?.length)
       lines.push(toon({
         messages: channelMessages.map((message) => {
           const summary = summaryOf(message)
@@ -267,6 +273,7 @@ export function formatMailbox(refs: ShortIds, mailbox: MailboxView, options: { s
             senderRole: message.trigger?.senderRole ?? null,
             strength: message.trigger?.strength ?? null,
             canDispatch: message.trigger?.canDispatch ?? null,
+            ...(channelRules ? { rules: message.trigger?.rules?.map(rule => `${rule.id}:${rule.name}（${rule.description}）`) ?? [] } : {}),
             status,
             ...(channelAuth ? { authorization: authorizationOf(message) } : {}),
             ...(channelFollowup ? { followup: message.followup ? formatFollowup(message.followup) : null } : {}),

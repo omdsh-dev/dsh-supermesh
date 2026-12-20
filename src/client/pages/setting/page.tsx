@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react'
 import type { PatchApiSupermeshSettingBody } from '@/client/apis/index.type'
 import type { RuntimeSettings } from '@/client/store/setting'
-import type { InferredMode } from '@/types/admission'
+import type { AutoAcceptRule, InferredMode, SourceAdmissionConfigs } from '@/types/admission'
 import {
   IconAgentPresetOutlineRegular,
   IconBranchOutlineRegular,
+  IconContextInjectionOutlineRegular,
   IconNewChatOutlineRegular,
   IconSettingsOutlineRegular,
   IconSlidersTwoOutlineRegular,
@@ -16,6 +17,7 @@ import { getApiSupermeshSetting, patchApiSupermeshSetting } from '@/client/apis'
 import { keys } from '@/client/config/query-keys'
 import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
+import { Admission } from '@/client/pages/setting/components/admission'
 import { Agents } from '@/client/pages/setting/components/agents'
 import { General } from '@/client/pages/setting/components/general'
 import { MainAgents } from '@/client/pages/setting/components/main-agents'
@@ -24,12 +26,14 @@ import { Runtime } from '@/client/pages/setting/components/runtime'
 import { administratorSignature, GROUPS, LIMITS } from '@/client/store/setting'
 
 export type SettingNotice = 'saved' | 'refreshed' | 'project'
-type Failed = 'general' | 'runtime'
+type Failed = 'general' | 'admission' | 'runtime'
 
 const NUMERIC = ['maxWorkers', 'humanReservedSlots', 'backgroundLimitMinutes', 'autoMerge', 'autoMergeMaxLines', 'autoArchiveWorkers', 'deliveryMaxAttempts', 'deliveryRetryCeilingSeconds', 'memoryMaxTotalChars', 'memoryMaxEntries', 'memoryMaxEntryChars'] as const
 
 function toRuntime(value: {
   administrators: string[]
+  admission?: SourceAdmissionConfigs
+  autoAcceptRules?: AutoAcceptRule[]
   inferred: InferredMode
   maxWorkers: number
   humanReservedSlots: number
@@ -41,9 +45,11 @@ function toRuntime(value: {
   deliveryRetryCeilingSeconds: number
   memoryLimits?: { maxTotalChars: number, maxEntries: number, maxEntryChars: number }
 }): RuntimeSettings {
-  const { administrators, inferred, maxWorkers, humanReservedSlots, backgroundLimitMinutes, autoMerge, autoMergeMaxLines, autoArchiveWorkers, deliveryMaxAttempts, deliveryRetryCeilingSeconds, memoryLimits } = value
+  const { administrators, admission, autoAcceptRules, inferred, maxWorkers, humanReservedSlots, backgroundLimitMinutes, autoMerge, autoMergeMaxLines, autoArchiveWorkers, deliveryMaxAttempts, deliveryRetryCeilingSeconds, memoryLimits } = value
   return {
     administrators,
+    admission: admission ?? {},
+    autoAcceptRules: autoAcceptRules ?? [],
     inferred,
     maxWorkers,
     humanReservedSlots,
@@ -62,6 +68,8 @@ function toRuntime(value: {
 function sameSettings(left: RuntimeSettings, right: RuntimeSettings): boolean {
   return administratorSignature(left.administrators) === administratorSignature(right.administrators)
     && left.inferred === right.inferred
+    && JSON.stringify(left.admission) === JSON.stringify(right.admission)
+    && JSON.stringify(left.autoAcceptRules) === JSON.stringify(right.autoAcceptRules)
     && NUMERIC.every(key => left[key] === right[key])
 }
 
@@ -105,12 +113,14 @@ export function Setting(): ReactNode {
     setNotice(null)
     setFailed(null)
   }
-  const discard = (section: 'general' | 'runtime'): void => {
+  const discard = (section: 'general' | 'admission' | 'runtime'): void => {
     if (!baseline)
       return
     setDraft(current => current && (section === 'general'
       ? { ...current, administrators: [...baseline.administrators], inferred: baseline.inferred, autoArchiveWorkers: baseline.autoArchiveWorkers }
-      : { ...current, ...Object.fromEntries(GROUPS.runtime.map(key => [key, baseline[key]])) }))
+      : section === 'admission'
+        ? { ...current, admission: structuredClone(baseline.admission), autoAcceptRules: structuredClone(baseline.autoAcceptRules) }
+        : { ...current, ...Object.fromEntries(GROUPS.runtime.map(key => [key, baseline[key]])) }))
     setNotice(null)
     setFailed(null)
   }
@@ -126,17 +136,19 @@ export function Setting(): ReactNode {
     }
   }
   const generalDirty = draft !== null && baseline !== null && (administratorSignature(draft.administrators) !== administratorSignature(baseline.administrators) || draft.inferred !== baseline.inferred || draft.autoArchiveWorkers !== baseline.autoArchiveWorkers)
+  const admissionDirty = draft !== null && baseline !== null && (JSON.stringify(draft.admission) !== JSON.stringify(baseline.admission) || JSON.stringify(draft.autoAcceptRules) !== JSON.stringify(baseline.autoAcceptRules))
   const runtimeDirty = draft !== null && baseline !== null && GROUPS.runtime.some(key => draft[key] !== baseline[key])
   const id = useId()
   const notices = { saved: 'settingSaved', refreshed: 'settingRefreshed', project: 'settingProjectSaved' } as const
   const sections = [
     { value: 'general', label: 'settingGeneral', icon: IconSettingsOutlineRegular },
+    { value: 'admission', label: 'settingAdmission', icon: IconContextInjectionOutlineRegular },
     { value: 'mainAgents', label: 'settingMainAgents', icon: IconNewChatOutlineRegular },
     { value: 'projects', label: 'settingProjects', icon: IconBranchOutlineRegular },
     { value: 'agents', label: 'settingAgents', icon: IconAgentPresetOutlineRegular },
     { value: 'runtime', label: 'settingRuntime', icon: IconSlidersTwoOutlineRegular },
   ] as const
-  const dirty = { general: generalDirty, mainAgents: false, projects: false, agents: false, runtime: runtimeDirty }
+  const dirty = { general: generalDirty, admission: admissionDirty, mainAgents: false, projects: false, agents: false, runtime: runtimeDirty }
 
   let content: ReactNode
   if (activeSection === 'projects') {
@@ -158,6 +170,7 @@ export function Setting(): ReactNode {
     content = (
       <Switch value={activeSection}>
         <Case cond="general"><General value={draft} baseline={baseline} pending={saveSetting.isPending} failed={failed === 'general'} onChange={change} onDiscard={() => discard('general')} onSave={patch => save(patch, 'general')} /></Case>
+        <Case cond="admission"><Admission value={draft} baseline={baseline} pending={saveSetting.isPending} failed={failed === 'admission'} onChange={change} onDiscard={() => discard('admission')} onSave={patch => save(patch, 'admission')} /></Case>
         <Case cond="runtime"><Runtime value={draft} baseline={baseline} pending={saveSetting.isPending} failed={failed === 'runtime'} onChange={change} onDiscard={() => discard('runtime')} onSave={patch => save(patch, 'runtime')} /></Case>
       </Switch>
     )

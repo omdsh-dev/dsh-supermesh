@@ -9,6 +9,7 @@ import { checkUserAccess, evaluateChatAccess, extractChatScopeAndId, isGroupList
 import { isChatChannelId, isPrivateChatChannel } from '@/channel/chat/registry'
 import { db } from '@/database'
 import { administrator } from '@/service/administrator'
+import { triggerAdmission } from '@/service/admission'
 import { bot } from '@/service/bot'
 import { chat } from '@/service/chat'
 import { setting } from '@/service/setting'
@@ -21,6 +22,7 @@ const REASON_LABELS: Record<AuthorizationReason, string> = {
   administrator_removed: '管理员身份已被移除',
   permission_denied: '当前渠道权限不足',
   group_disabled: '来源群已停用或权限降级',
+  admission_revoked: '来源准入规则已不再允许该请求',
   inference_disabled: '自动推断已关闭或不再允许',
   approval_invalid: '审批确认已失效',
   trigger_missing: '来源触发已不存在',
@@ -116,13 +118,15 @@ async function policyDigest(channelId: string, scope: AuthorizationScope): Promi
   const settings = await setting.load()
   const admins = (await administrator.identities(channelId)).sort()
   if (!isMessagingChannelId(channelId))
-    return sha256({ version: 1, inferred: settings.inferred, admins })
+    return sha256({ version: 1, inferred: settings.inferred, admins, rules: settings.autoAcceptRules, admission: settings.admission[channelId] ?? null })
   const config = await loadChatConfig(channelId)
   const chatId = scope.chatId ?? ''
   const group = chatId ? resolveGroupPolicy(config, chatId) : null
   return sha256({
     version: 1,
     inferred: settings.inferred,
+    rules: settings.autoAcceptRules,
+    admission: settings.admission[channelId] ?? null,
     admins,
     channelId,
     chatScope: scope.chatScope ?? null,
@@ -297,6 +301,13 @@ async function evaluateChatInferred(channelId: MessagingChannelId, grant: Select
 async function evaluateGrant(grant: Selectable<DB['ticket_authorization']>, ticket: Selectable<DB['ticket']>, scope: AuthorizationScope): Promise<Verdict> {
   if (grant.basis === 'manual' || grant.basis === 'self')
     return { allowed: true }
+  if (grant.basis === 'admission') {
+    const trigger = grant.triggerId ? await db.trigger.findById(grant.triggerId) : undefined
+    if (!trigger)
+      return { allowed: false, reason: 'trigger_missing' }
+    const admission = await triggerAdmission(trigger)
+    return admission.strength === 'explicit' ? { allowed: true } : { allowed: false, reason: 'admission_revoked' }
+  }
   const channelId = grant.channelId
   if (grant.basis === 'approval') {
     const actorId = grant.actorId ?? (grant.actorName === 'web' ? 'web' : null)
@@ -309,12 +320,19 @@ async function evaluateGrant(grant: Selectable<DB['ticket_authorization']>, tick
     return await administrator.isAdministrator(channelId, actorId) ? { allowed: true } : { allowed: false, reason: 'administrator_removed' }
   }
   if (grant.basis === 'inferred') {
+    const settings = await setting.load()
     if (isMessagingChannelId(channelId)) {
       const denied = await evaluateChatInferred(channelId, grant, scope)
-      return denied ? { allowed: false, reason: denied } : { allowed: true }
+      if (denied)
+        return { allowed: false, reason: denied }
     }
-    const settings = await setting.load()
-    return settings.inferred === 'auto' ? { allowed: true } : { allowed: false, reason: 'inference_disabled' }
+    else if (settings.inferred !== 'auto') {
+      return { allowed: false, reason: 'inference_disabled' }
+    }
+    const matches = (await db.triggerDisposition.listByTicket(ticket.id)).filter(row => row.stage === 'rule')
+    if (matches.length && !matches.some(row => settings.autoAcceptRules.some(rule => rule.id === row.outcome && rule.enabled)))
+      return { allowed: false, reason: 'inference_disabled' }
+    return { allowed: true }
   }
   const trigger = grant.triggerId ? await db.trigger.findById(grant.triggerId) : undefined
   if (!trigger)

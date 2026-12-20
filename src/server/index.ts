@@ -12,6 +12,7 @@ import agentPresetGet from '@/server/routes/agent.preset.get'
 import agentPresetPatch from '@/server/routes/agent.preset.patch'
 import askAnswerPost from '@/server/routes/ask.[id].answer.post'
 import channelAdministratorsPut from '@/server/routes/channel.[id].administrators.put'
+import channelAdministratorsSyncPost from '@/server/routes/channel.[id].administrators.sync.post'
 import channelAuthenticationGet from '@/server/routes/channel.[id].authentication.[authenticationId].get'
 import channelAuthenticationPost from '@/server/routes/channel.[id].authentication.post'
 import channelConfigurationPut from '@/server/routes/channel.[id].configuration.put'
@@ -128,6 +129,7 @@ export const server = defineWebServer<ServerOptions>((app) => {
   app.delete('/api/supermesh/channel/:id', channelDelete)
   app.put('/api/supermesh/channel/:id/configuration', channelConfigurationPut)
   app.put('/api/supermesh/channel/:id/administrators', channelAdministratorsPut)
+  app.post('/api/supermesh/channel/:id/administrators/sync', channelAdministratorsSyncPost)
   app.delete('/api/supermesh/channel/:id/credential', channelCredentialDelete)
   app.delete('/api/supermesh/channel/ds-bot/role/:botId', channelDsBotRoleDelete)
   app.post('/api/supermesh/channel/:id/authentication', channelAuthenticationPost)

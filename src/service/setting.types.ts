@@ -1,6 +1,6 @@
 import type { MemoryLimits } from '@/service/memory.types'
 import type { RoleModel, RoleModels } from '@/service/role-model.types'
-import type { InferredMode } from '@/types/admission'
+import type { AutoAcceptRule, InferredMode, SourceAdmissionConfigs } from '@/types/admission'
 
 export interface Settings {
   defaultModel: RoleModel | null
@@ -8,6 +8,8 @@ export interface Settings {
   memoryLimits: MemoryLimits
   workerPreset: string | null
   administrators: string[]
+  admission: SourceAdmissionConfigs
+  autoAcceptRules: AutoAcceptRule[]
   inferred: InferredMode
   maxWorkers: number
   humanReservedSlots: number
@@ -28,6 +30,8 @@ export interface SettingsPatch {
   memoryLimits?: Partial<MemoryLimits>
   workerPreset?: string | null
   administrators?: string[]
+  admission?: SourceAdmissionConfigs
+  autoAcceptRules?: AutoAcceptRule[]
   inferred?: InferredMode
   maxWorkers?: number
   humanReservedSlots?: number

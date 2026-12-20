@@ -4,6 +4,7 @@ import type { InboxRow } from '@/database/inbox-roles'
 import type { FanoutInput, TriggerRouteState } from '@/database/models/trigger-route'
 import type { DB, TicketThreadRelation } from '@/database/types'
 import type { TriggerTarget } from '@/service/courier.types'
+import type { AutoAcceptMatch } from '@/types/admission'
 import type { TriggerDispositionView, TriggerTraceView } from '@/types/trigger-trace'
 import { db } from '@/database'
 import { Inbox } from '@/database/models/inbox'
@@ -185,6 +186,26 @@ export const triggerRouting = defineService({
   },
   async recordEvaluationSkipped(triggerId: string, reason: string, at = new Date().toISOString()): Promise<void> {
     await db.triggerDisposition.appendIfLatestDiffers({ triggerId, stage: 'evaluation', outcome: 'skipped', reason, at })
+  },
+  async recordRuleMatches(triggerId: string, ticketId: string | null, matches: readonly AutoAcceptMatch[], at = new Date().toISOString()): Promise<void> {
+    if (!matches.length)
+      return
+    const existing = ticketId
+      ? await db.triggerDisposition.listByTicket(ticketId)
+      : await db.triggerDisposition.listByTrigger(triggerId)
+    const recorded = new Set(existing.filter(row => row.stage === 'rule' && (!ticketId || row.ticketId === ticketId)).map(row => row.outcome))
+    for (const match of matches) {
+      if (recorded.has(match.rule.id))
+        continue
+      await db.triggerDisposition.append({
+        triggerId,
+        stage: 'rule',
+        outcome: match.rule.id,
+        reason: `${match.rule.name}：${match.reason}`,
+        at,
+        ticketId,
+      })
+    }
   },
   async recordTicket(triggerId: string, ticketId: string, at = new Date().toISOString(), note?: string): Promise<void> {
     const detail = note ? conciseReason(note, '', 120) : ''

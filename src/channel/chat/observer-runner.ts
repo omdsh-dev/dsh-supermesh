@@ -120,6 +120,7 @@ export function createChatObserverRunner(ctx: ChatRuntimeContext) {
       return null
 
     const lastMsg = state.messages.at(-1)!
+    const lead = [...state.messages].reverse().find(item => !item.isBot) ?? lastMsg
     const refId = formatGroupRef(ctx.driver, state.chatId, state.anchorRootId)
     const canonicalThreadId = `${ctx.driver.id}:${refId}`
     const existingThread = await db.thread.findByRef(ctx.driver.id, refId)
@@ -152,8 +153,8 @@ export function createChatObserverRunner(ctx: ChatRuntimeContext) {
       channelId: ctx.driver.id,
       threadId: thread.id,
       kind: existingThread ? 'comment' : 'open',
-      actorName: lastMsg.senderName || lastMsg.senderId,
-      human: 1,
+      actorName: lead.senderName || lead.senderId,
+      human: lead.isBot ? 0 : 1,
       mentioned: 0,
       text: bodyText,
       url: thread.url ?? url,
@@ -166,7 +167,7 @@ export function createChatObserverRunner(ctx: ChatRuntimeContext) {
       ...(state.anchorRootId ? { rootId: state.anchorRootId } : {}),
       chatId: state.chatId,
       scope: 'group',
-      senderId: lastMsg.senderId,
+      senderId: lead.senderId,
       batchMessageIds: state.messages.map(item => item.messageId),
       batchMessages: state.messages,
       ...(decision ? { observerDecision: decision } : {}),

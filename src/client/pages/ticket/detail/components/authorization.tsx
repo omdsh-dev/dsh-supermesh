@@ -15,6 +15,7 @@ type AuthorizationRow = GetApiSupermeshTicketidResponse['authorizations'][number
 const BASIS_KEYS: Record<string, DshSupermeshKey> = {
   admin_mention: 'authorizationBasisAdminMention',
   subscribed_follow: 'authorizationBasisSubscribedFollow',
+  admission: 'authorizationBasisAdmission',
   inferred: 'authorizationBasisInferred',
   approval: 'authorizationBasisApproval',
   self: 'authorizationBasisSelf',
@@ -23,6 +24,7 @@ const BASIS_KEYS: Record<string, DshSupermeshKey> = {
 
 const REASON_KEYS: Record<string, DshSupermeshKey> = {
   administrator_removed: 'authorizationReasonAdministratorRemoved',
+  admission_revoked: 'authorizationReasonAdmissionRevoked',
   permission_denied: 'authorizationReasonPermissionDenied',
   group_disabled: 'authorizationReasonGroupDisabled',
   inference_disabled: 'authorizationReasonInferenceDisabled',

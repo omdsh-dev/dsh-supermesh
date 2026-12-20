@@ -14,6 +14,7 @@ import type {
   ChatInteractionAction,
   ChatInteractionResult,
 } from '@/channel/chat/types'
+import { channelTriggerRejection, channelTriggerStrength, chatAdmissionScope } from '@/channel/_shared/admission'
 import { resolveQuestionReply } from '@/channel/_shared/answers'
 import { now } from '@/channel/_shared/primitives'
 import { recordThread } from '@/channel/_shared/thread'
@@ -58,7 +59,9 @@ import { db } from '@/database'
 import { isOpenAsk } from '@/database/inbox-roles'
 import { chatAdministratorsFor } from '@/service/admission'
 import { courier } from '@/service/courier'
+import { setting } from '@/service/setting'
 import { triggerRouting } from '@/service/trigger-routing'
+import { isBotListed, resolveAdmissionRow } from '@/types/admission'
 import { sanitizeChatTitle } from '@/utils/display'
 
 export interface ChatInboundHelpers {
@@ -288,7 +291,8 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
         return { action: 'deduped', reason: 'duplicate_message' }
     }
 
-    if (message.isBot)
+    const settings = await setting.load()
+    if (message.isBot && !isBotListed(settings.admission[ctx.driver.id], [message.senderId, message.senderName]))
       return { action: 'ignored', reason: 'bot_message' }
 
     if (ctx.privateOnly && message.scope !== 'direct')
@@ -301,7 +305,7 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
     const quotedBotAddressed = !message.mentionedOthers
     const effectiveMentioned = message.scope === 'direct' || message.mentionedBot || (quotedBotAddressed && (quotedBot || Boolean(quotedAskRef)))
 
-    if (!ctx.privateOnly && effectiveMentioned && ctx.deps.redeemAdminBind) {
+    if (!ctx.privateOnly && !message.isBot && effectiveMentioned && ctx.deps.redeemAdminBind) {
       const bindCode = extractAdminBindCode(message.text)
       if (bindCode) {
         const resolvedBindRef = resolveThreadRef(ctx.driver, message)
@@ -376,13 +380,15 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
     const threadId = `${ctx.driver.id}:${resolvedRef.refId}`
     const access: ChatInboundAccessDecision = ctx.privateOnly
       ? { allowed: true, denied: false, role: 'admin', permission: 'admin', canReadRepo: true, canPropose: true, canDispatch: true }
-      : evaluateChatAccess(config, {
-          channelId: ctx.driver.id,
-          userId: message.senderId,
-          scope: message.scope,
-          chatId: message.chatId,
-          administrators: await chatAdministratorsFor(ctx.driver.id, message.senderId),
-        })
+      : message.isBot
+        ? { allowed: true, denied: false, role: 'member', permission: 'chat_only', canReadRepo: false, canPropose: false, canDispatch: false }
+        : evaluateChatAccess(config, {
+            channelId: ctx.driver.id,
+            userId: message.senderId,
+            scope: message.scope,
+            chatId: message.chatId,
+            administrators: await chatAdministratorsFor(ctx.driver.id, message.senderId),
+          })
     const actorLabel = access.account || message.senderName || message.senderId
     const seenAt = normalizeIsoTimestamp(message.createdAt)
 
@@ -400,12 +406,12 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
       const reason = access.reason ?? 'user_not_allowed'
       if (access.denied || effectiveMentioned)
         await recordRejectedChatTrigger(message, resolvedRef, threadId, actorLabel, reason, effectiveMentioned, seenAt)
-      if (effectiveMentioned)
+      if (effectiveMentioned && !message.isBot)
         await helpers.sendRejectionReply(message, resolvedRef.refId, threadId, reason, signal)
       return { action: 'dropped', reason, threadId }
     }
 
-    const answered = await tryResolveAnswerOrApproval(message, threadId, quotedAskRef, effectiveMentioned, ctx.privateOnly ? undefined : config, access.canDispatch)
+    const answered = !message.isBot && await tryResolveAnswerOrApproval(message, threadId, quotedAskRef, effectiveMentioned, ctx.privateOnly ? undefined : config, access.canDispatch)
     if (answered) {
       if (message.text.trim()) {
         const answeredAt = normalizeIsoTimestamp(message.createdAt)
@@ -432,6 +438,32 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
         })
       }
       return answered
+    }
+
+    const existingAdmissionThread = await db.thread.findByRef(ctx.driver.id, resolvedRef.refId)
+    const subscribed = existingAdmissionThread
+      ? (await db.ticketThread.listFollowers(existingAdmissionThread.id)).some(row => !['done', 'completed', 'cancelled'].includes(row.status))
+      : false
+    const sourceConfig = settings.admission[ctx.driver.id]
+    const admissionInput = {
+      self: false,
+      human: !message.isBot,
+      historical: false,
+      subscribed,
+      admin: !message.isBot && access.role === 'admin',
+      mentioned: effectiveMentioned,
+      kind: 'comment',
+      issue: false,
+      ignored: false,
+      inferred: settings.inferred,
+      cells: resolveAdmissionRow(sourceConfig, ctx.driver.id, chatAdmissionScope(message.scope, message.chatId)),
+      botListed: message.isBot && isBotListed(sourceConfig, [message.senderId, message.senderName]),
+      receivesAll: true,
+    }
+    if (!channelTriggerStrength(admissionInput)) {
+      const reason = channelTriggerRejection(admissionInput) ?? 'rejected'
+      await recordRejectedChatTrigger(message, resolvedRef, threadId, actorLabel, reason, effectiveMentioned, seenAt)
+      return { action: 'dropped', reason, threadId }
     }
 
     if (effectiveMentioned) {
@@ -497,6 +529,7 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
               messageId: effectiveMessage.messageId,
               senderId: effectiveMessage.senderId,
               senderName: actorLabel,
+              ...(effectiveMessage.isBot ? { isBot: true } : {}),
               text: effectiveMessage.text,
               createdAt,
               ...(effectiveMessage.rootId ? { rootId: effectiveMessage.rootId } : {}),
@@ -540,7 +573,7 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
           threadId: thread.id,
           kind: existingThread ? 'comment' : 'open',
           actorName: actorLabel,
-          human: 1,
+          human: message.isBot ? 0 : 1,
           mentioned: Number(effectiveMentioned),
           text: fullText,
           url: thread.url ?? url,
@@ -723,6 +756,7 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
           messageId: message.messageId,
           senderId: message.senderId,
           senderName: actorLabel,
+          ...(message.isBot ? { isBot: true } : {}),
           text: passiveText,
           createdAt,
           rootId: message.rootId,
