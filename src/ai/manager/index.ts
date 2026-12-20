@@ -21,7 +21,7 @@ export const manager = definePreset({
     channel.read_channel,
     channel.send_channel,
 
-    inbox.read_mailbox,
+    inbox.inbox_read,
     inbox.inbox_list,
     inbox.inbox_kill,
 
@@ -39,7 +39,7 @@ export const manager = definePreset({
     ticketTools.stop_ticket,
     ticketTools.retry_ticket,
 
-    workerTools.create_worker,
+    workerTools.dispatch_worker,
     workerTools.send,
     workerTools.view,
     workerTools.cancel,
@@ -58,7 +58,7 @@ export const manager = definePreset({
     plugins.timeContext,
     plugins.toolBash,
     plugins.toolRegistryPtc,
-    plugins.toolFs,
+    plugins.toolFsRead,
     plugins.toolFsSearch,
     plugins.toolJobs,
     plugins.toolPresent,

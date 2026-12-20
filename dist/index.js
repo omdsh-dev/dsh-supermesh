@@ -1,4 +1,4 @@
-import { $ as addressedToBot, A as chatEnvironment, B as setting, C as githubResource, D as inbox, E as bot, F as registerMissingThreads, G as isThreadSubscribedForTrigger, H as channelResource, I as resolveChatTriggerAuthority, J as relayChatReplyToReception, K as markThread, L as triggerStrength, M as authorizationDenialMessage, N as isChannelAdministrator, O as session, P as latestTriggerStrength, Q as questionParameters, R as chat, S as isGitChannelId, T as worktree, U as filterContextThreadsForRole, V as assertRoleCanReadThread, W as filterTicketThreadsForRole, X as requireObserved, Y as replyKey, Z as shortKind, _ as isBotChannelId, _t as record, a as worker$1, at as extractChatScopeAndId, b as shell, bt as ChannelError, c as isMemorySection, ct as resolveGroupPolicy, d as consumeTicketApprovalGrant, dt as readChatArchive, et as ticketAllowed, f as findTicketApprovalGrant, ft as db, g as resolveEffectiveTicketPolicy, gt as number, h as registerTicketApproval, ht as now, i as extractBotScopeAndId, it as CHAT_SCENARIO_PRESET_LABELS, j as authorization, k as references, l as memory, lt as isChatChannelId, m as normalizeAndValidateTicketApproval, mt as DSH_PLUGIN_HOME, n as formatRoundContext, nt as triggerRouting, o as archive, ot as isGroupListened, p as hasTicketApprovalGrant, pt as isOpenAsk, q as relayChatAskToReception, r as enqueueQuestion, rt as defineService, s as server, st as resolveEffectivePersona, t as registerDsBot, tt as ticketAuthorizationRequired, u as channel, ut as listChatChannelIds, v as courier, vt as text, w as project, x as hasGitCapability, y as git, yt as timestamp, z as roleModel } from "./room-AzD91cb4.js";
+import { $ as addressedToBot, A as chatEnvironment, B as setting, C as githubResource, D as inbox, E as bot, F as registerMissingThreads, G as isThreadSubscribedForTrigger, H as channelResource, I as resolveChatTriggerAuthority, J as relayChatReplyToReception, K as markThread, L as triggerStrength, M as authorizationDenialMessage, N as isChannelAdministrator, O as session, P as latestTriggerStrength, Q as questionParameters, R as chat, S as isGitChannelId, T as worktree, U as filterContextThreadsForRole, V as assertRoleCanReadThread, W as filterTicketThreadsForRole, X as requireObserved, Y as replyKey, Z as shortKind, _ as isBotChannelId, _t as record, a as worker$1, at as extractChatScopeAndId, b as shell, bt as ChannelError, c as isMemorySection, ct as resolveGroupPolicy, d as consumeTicketApprovalGrant, dt as readChatArchive, et as ticketAllowed, f as findTicketApprovalGrant, ft as db, g as resolveEffectiveTicketPolicy, gt as number, h as registerTicketApproval, ht as now, i as extractBotScopeAndId, it as CHAT_SCENARIO_PRESET_LABELS, j as authorization, k as references, l as memory, lt as isChatChannelId, m as normalizeAndValidateTicketApproval, mt as DSH_PLUGIN_HOME, n as formatRoundContext, nt as triggerRouting, o as archive, ot as isGroupListened, p as hasTicketApprovalGrant, pt as isOpenAsk, q as relayChatAskToReception, r as enqueueQuestion, rt as defineService, s as server, st as resolveEffectivePersona, t as registerDsBot, tt as ticketAuthorizationRequired, u as channel, ut as listChatChannelIds, v as courier, vt as text, w as project, x as hasGitCapability, y as git, yt as timestamp, z as roleModel } from "./room-YQLxuHIV.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -178,47 +178,6 @@ const compaction = {
 				headChars: 4096,
 				tailChars: 1024
 			}
-		}
-	]
-};
-const delegation = {
-	id: "delegation",
-	name: "cordis:group",
-	group: true,
-	isolate: { workflowEngine: true },
-	config: [
-		{
-			id: "tool-subagent-control",
-			name: "@deepseek-ai/dsh-tool-subagent-control"
-		},
-		{
-			id: "tool-subagent",
-			name: "@deepseek-ai/dsh-tool-subagent",
-			config: {
-				provider: "spawn",
-				toolName: "subagent",
-				modelSelection: true,
-				modelDiscovery: true
-			}
-		},
-		{
-			id: "tool-subagent-fork",
-			name: "@deepseek-ai/dsh-tool-subagent",
-			config: {
-				provider: "fork",
-				toolName: "subagent_fork"
-			}
-		},
-		{
-			id: "workflow-ptc",
-			name: "@deepseek-ai/dsh-workflow-ptc",
-			disabled: true,
-			config: { provider: "spawn" }
-		},
-		{
-			id: "tool-workflow",
-			name: "@deepseek-ai/dsh-tool-workflow",
-			disabled: true
 		}
 	]
 };
@@ -1719,7 +1678,7 @@ function formatMailbox(refs, mailbox, options = {}) {
 	}
 	if (truncated.length) {
 		const ids = truncated.slice(0, 8);
-		lines.push(`原文：read_mailbox {"ids":[${ids.map((id) => JSON.stringify(id)).join(",")}]}${truncated.length > ids.length ? " …" : ""}`);
+		lines.push(`原文：inbox_read {"ids":[${ids.map((id) => JSON.stringify(id)).join(",")}]}${truncated.length > ids.length ? " …" : ""}`);
 	}
 	return lines.join("\n");
 }
@@ -1731,15 +1690,12 @@ async function mailRefs(sessionId) {
 }
 const inbox_list = defineTool({
 	name: "inbox_list",
-	description: "读取当前角色未处理邮件，默认返回摘要；detail=true 返回完整 JSON。读取只标已读，不会完成邮件。",
-	parameters: { detail: {
-		type: "boolean",
-		description: "true 返回邮件详情；默认返回摘要。"
-	} },
+	description: "只读摘要当前角色未处理邮件，不标已读、不完成邮件。",
+	parameters: {},
 	output: {
 		schema: {
 			type: "string",
-			description: "未处理邮件摘要或完整 JSON。"
+			description: "未处理邮件摘要。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -1749,8 +1705,8 @@ const inbox_list = defineTool({
 	execute: async (args, exec) => {
 		const id = exec.agent?.session.id ?? "";
 		const refs = await mailRefs(id);
-		const mailbox = await inbox.read(id);
-		if (args.detail) return shortJson(refs, mailbox.messages, "i");
+		const mailbox = await inbox.peek(id);
+		if (!mailbox) throw new Error("unknown_session");
 		return toon({ messages: shortenValue(refs, mailbox.messages.map((row) => {
 			const summary = row.title ?? row.message.split("\n")[0];
 			return {
@@ -1762,42 +1718,46 @@ const inbox_list = defineTool({
 		}), "i") });
 	}
 });
-const read_mailbox = defineTool({
-	name: "read_mailbox",
-	description: "读取当前角色未处理邮件和投递失败的回复。默认按项目/话题分组返回精简摘要，传 ids 返回所选邮件完整正文，response_format=detailed 返回完整 JSON。渠道邮件带 trigger（聊天权限 senderRole、permission、canReadRepo、canPropose、canDispatch）及 thread（channelId、triage、project、repository）。原文足够时可直接接话；需要渠道资料、群项目或历史消息时用 read_channel。strength=inferred 只是候选，strength=self 是你自己开的 issue。读取标为已读，处理完用 inbox_kill，ask 按当前角色协议作答。",
-	parameters: {
-		ids: {
-			type: "array",
-			items: { type: "string" },
-			description: "只读取这些邮件 id；省略则读取全部未处理邮件。"
+function defineMailboxReader(name) {
+	return defineTool({
+		name,
+		description: "读取当前角色未处理邮件和投递失败的回复。默认按项目/话题分组返回精简摘要，传 ids 返回所选邮件完整正文，response_format=detailed 返回完整 JSON。渠道邮件带 trigger（聊天权限 senderRole、permission、canReadRepo、canPropose、canDispatch）及 thread（channelId、triage、project、repository）。原文足够时可直接接话；需要渠道资料、群项目或历史消息时用 read_channel。strength=inferred 只是候选，strength=self 是你自己开的 issue。读取标为已读，处理完用 inbox_kill，ask 按当前角色协议作答。",
+		parameters: {
+			ids: {
+				type: "array",
+				items: { type: "string" },
+				description: "只读取这些邮件 id；省略则读取全部未处理邮件。"
+			},
+			response_format: responseFormat
 		},
-		response_format: responseFormat
-	},
-	output: {
-		schema: {
-			type: "string",
-			description: "邮件摘要、所选邮件正文或完整 JSON。"
+		output: {
+			schema: {
+				type: "string",
+				description: "邮件摘要、所选邮件正文或完整 JSON。"
+			},
+			render: (_args, value) => [{
+				type: "text",
+				text: value
+			}]
 		},
-		render: (_args, value) => [{
-			type: "text",
-			text: value
-		}]
-	},
-	execute: async (args, exec) => {
-		const id = exec.agent?.session.id ?? "";
-		const refs = await mailRefs(id);
-		const ids = args.ids?.map((value) => refs.resolve("i", value));
-		const mailbox = await inbox.read(id, ids);
-		const chatThreadIds = new Set(mailbox.messages.filter((message) => message.thread?.kind === "chat" && message.threadId).map((message) => message.threadId));
-		for (const threadId of chatThreadIds) await markThread(exec, threadId);
-		if ("missing" in mailbox && args.ids) {
-			const missing = new Set(mailbox.missing);
-			mailbox.missing = args.ids.filter((value) => missing.has(refs.resolve("i", value)));
+		execute: async (args, exec) => {
+			const id = exec.agent?.session.id ?? "";
+			const refs = await mailRefs(id);
+			const ids = args.ids?.map((value) => refs.resolve("i", value));
+			const mailbox = await inbox.read(id, ids);
+			const chatThreadIds = new Set(mailbox.messages.filter((message) => message.thread?.kind === "chat" && message.threadId).map((message) => message.threadId));
+			for (const threadId of chatThreadIds) await markThread(exec, threadId);
+			if ("missing" in mailbox && args.ids) {
+				const missing = new Set(mailbox.missing);
+				mailbox.missing = args.ids.filter((value) => missing.has(refs.resolve("i", value)));
+			}
+			if (wantsDetailed(args.response_format)) return shortJson(refs, mailbox);
+			return formatMailbox(refs, mailbox, { selected: Boolean(args.ids?.length) });
 		}
-		if (wantsDetailed(args.response_format)) return shortJson(refs, mailbox);
-		return formatMailbox(refs, mailbox, { selected: Boolean(args.ids?.length) });
-	}
-});
+	});
+}
+const inbox_read = defineMailboxReader("inbox_read");
+const read_mailbox = defineMailboxReader("read_mailbox");
 const inbox_kill = defineTool({
 	name: "inbox_kill",
 	description: "将自己的邮件显式标为 done；未回答的 ask 不能跳过。",
@@ -2176,7 +2136,7 @@ const list_ticket$2 = defineTool({
 });
 const link_ticket$1 = defineTool({
 	name: "link_ticket",
-	description: "建一张工单到另一张工单的关联。限本项目；跨项目依赖由 Supervisor 的 link_dependency 记。",
+	description: "建一张工单到另一张工单的关联。限本项目。",
 	parameters: {
 		ticketId: {
 			type: "string",
@@ -2321,8 +2281,8 @@ const retry_ticket = defineTool({
 	}
 });
 // src/ai/manager/tools/worker.ts
-const create_worker = defineTool({
-	name: "create_worker",
+const dispatch_worker = defineTool({
+	name: "dispatch_worker",
 	description: "给本项目的一张票开 Worker；人工触发或人工跟进的任务优先派工，其余并发满了就留在 queued。",
 	parameters: {
 		ticketId: {
@@ -2646,7 +2606,7 @@ const manager = definePreset({
 	tools: [
 		read_channel,
 		send_channel,
-		read_mailbox,
+		inbox_read,
 		inbox_list,
 		inbox_kill,
 		report$2,
@@ -2660,7 +2620,7 @@ const manager = definePreset({
 		unlink_context_thread,
 		stop_ticket,
 		retry_ticket,
-		create_worker,
+		dispatch_worker,
 		send,
 		view,
 		cancel,
@@ -2677,7 +2637,7 @@ const manager = definePreset({
 		timeContext,
 		toolBash,
 		toolRegistryPtc,
-		toolFs,
+		toolFsRead,
 		toolFsSearch,
 		toolJobs,
 		toolPresent,
@@ -2837,47 +2797,51 @@ const memory_delete = defineTool$1({
 	}
 });
 // src/ai/_shared/tools/ticket.ts
-const dispatch_ticket = defineTool({
-	name: "dispatch_ticket",
-	description: "把票派给它的项目编排：写一条 Inbox(type=manager, kind=ticket)。",
-	parameters: {
-		ticketId: {
-			type: "string",
-			required: true,
-			description: "要派下去的票。归属由票自己决定，不用另外传项目。"
+function defineDispatchTool(name) {
+	return defineTool({
+		name,
+		description: "把票派给它的项目编排：写一条 Inbox(type=manager, kind=ticket)。",
+		parameters: {
+			ticketId: {
+				type: "string",
+				required: true,
+				description: "要派下去的票。归属由票自己决定，不用另外传项目。"
+			},
+			message: {
+				type: "string",
+				description: "附带给该项目编排的话。派新票时可省；只是提醒或调整时，写清楚要它做什么 —— 只说场景和约束，不要附实现方案。"
+			}
 		},
-		message: {
-			type: "string",
-			description: "附带给该项目编排的话。派新票时可省；只是提醒或调整时，写清楚要它做什么 —— 只说场景和约束，不要附实现方案。"
+		output: {
+			schema: {
+				type: "string",
+				description: "单行入队回执；不代表项目编排已开工。"
+			},
+			render: (_args, value) => [{
+				type: "text",
+				text: value
+			}]
+		},
+		execute: async (args, exec) => {
+			const identity = await session.resolve(exec.agent?.session.id ?? "");
+			if (!identity) throw new Error("当前会话没有 Supermesh 身份");
+			if (identity.role !== "orchestrator" && identity.role !== "supervisor") throw new Error("仅主编排或 Supervisor 可派票");
+			const ticket = await db.ticket.requireOpen(args.ticketId);
+			if (identity.role === "supervisor" && !(await db.supervisorTicket.listBySupervisor(identity.supervisorId)).some((row) => row.ticketId === ticket.id)) throw new Error("工单不属于当前 Supervisor");
+			const decision = await authorization.recheck(ticket.id);
+			if (!decision.allowed) throw new Error(authorizationDenialMessage(ticket.id, decision.reason));
+			const refs = await references.load(identity);
+			const row = await worker$1.notifyDispatch(ticket.id, {
+				origin: identity.role,
+				supervisorId: identity.supervisorId ?? null,
+				message: args.message
+			});
+			return `queued ${ticket.id} → manager · ${refs.short("i", row.id)}`;
 		}
-	},
-	output: {
-		schema: {
-			type: "string",
-			description: "单行入队回执；不代表项目编排已开工。"
-		},
-		render: (_args, value) => [{
-			type: "text",
-			text: value
-		}]
-	},
-	execute: async (args, exec) => {
-		const identity = await session.resolve(exec.agent?.session.id ?? "");
-		if (!identity) throw new Error("当前会话没有 Supermesh 身份");
-		if (identity.role !== "orchestrator" && identity.role !== "supervisor") throw new Error("仅主编排或 Supervisor 可派票");
-		const ticket = await db.ticket.requireOpen(args.ticketId);
-		if (identity.role === "supervisor" && !(await db.supervisorTicket.listBySupervisor(identity.supervisorId)).some((row) => row.ticketId === ticket.id)) throw new Error("工单不属于当前 Supervisor");
-		const decision = await authorization.recheck(ticket.id);
-		if (!decision.allowed) throw new Error(authorizationDenialMessage(ticket.id, decision.reason));
-		const refs = await references.load(identity);
-		const row = await worker$1.notifyDispatch(ticket.id, {
-			origin: identity.role,
-			supervisorId: identity.supervisorId ?? null,
-			message: args.message
-		});
-		return `queued ${ticket.id} → manager · ${refs.short("i", row.id)}`;
-	}
-});
+	});
+}
+const dispatch_manager = defineDispatchTool("dispatch_manager");
+const dispatch_ticket = defineDispatchTool("dispatch_ticket");
 const note_ticket = defineTool({
 	name: "note_ticket",
 	description: "把在别处得到的事实告诉这张票的项目编排：只传信息，不给授权，不改任何状态。",
@@ -4073,12 +4037,15 @@ const unlink_thread = defineTool({
 });
 const delegate_manager = defineTool({
 	name: "delegate_manager",
-	description: "把只读查询（query：查仓库代码/issue/PR/日志，无副作用，允许有只读权限的普通成员触发）或仓库级写工作流（triage/review/simplify 及一般项目级请求，须遵守管理员或审批准入边界）路由给目标项目编排，不额外建票。",
+	description: "把仓库级工作流（workflow=query/triage/review/simplify）或项目级请求路由给目标项目编排；省略 workflow 且带 ticketId 时只发送事实通知，不建票、不派工、不授权。projectId 与 ticketId 至少提供一个：只传 ticketId 时解析所属项目，同传时校验工单隶属。带 threadId 或 triggerId 时执行准入、审批与权限校验。",
 	parameters: {
 		projectId: {
 			type: "string",
-			required: true,
-			description: "目标已启用项目的 id。"
+			description: "目标已启用项目的 id；与 ticketId 至少提供一个。"
+		},
+		ticketId: {
+			type: "string",
+			description: "目标工单号；传入时解析或校验项目。省略 workflow 时作为事实通知，不建票、不派工、不授权。"
 		},
 		workflow: {
 			type: "string",
@@ -4088,16 +4055,16 @@ const delegate_manager = defineTool({
 				"review",
 				"simplify"
 			],
-			description: "建议项目编排执行的内置工作流：query 表示严格只读查询（查代码、查 issue/PR、排障答疑，不建票、不派 Worker、不改动代码与远端状态）；triage/review/simplify 为仓库级写/评审工作流；省略表示一般项目级请求。"
+			description: "建议项目编排执行的内置工作流：query 为严格只读查询（查代码、查 issue/PR、排障答疑，不建票、不派 Worker、不改动代码与远端状态）；triage/review/simplify 为仓库级写/评审工作流；省略且无 ticketId 为项目级请求，省略且有 ticketId 为事实通知。"
 		},
 		title: {
 			type: "string",
-			description: "一行摘要；省略时优先取关联话题标题。"
+			description: "一行摘要；省略时优先取关联工单或话题标题。"
 		},
 		message: {
 			type: "string",
 			required: true,
-			description: "分诊结论、目标、范围与约束，以及相关上下文（不写实现方案）。"
+			description: "工作流或项目级请求写分诊结论、目标、范围与约束（不写实现方案）；事实通知只写发生了什么，不写成任务要求或实现建议。"
 		},
 		threadId: {
 			type: "string",
@@ -4122,12 +4089,18 @@ const delegate_manager = defineTool({
 		const identity = await session.resolve(exec.agent?.session.id ?? "");
 		if (!identity) throw new Error("当前会话没有 Supermesh 身份");
 		if (identity.role !== "orchestrator") throw new Error("仅主编排可调用");
+		if (args.projectId === void 0 && args.ticketId === void 0) throw new Error("projectId 与 ticketId 至少提供一个");
 		const refs = await references.load(identity);
 		const threadId = args.threadId && refs.resolve("th", args.threadId);
 		const triggerId = args.triggerId && refs.resolve("tr", args.triggerId);
-		const project = await db.project.findById(refs.resolve("p", args.projectId));
+		const requestedProjectId = args.projectId === void 0 ? void 0 : refs.resolve("p", args.projectId);
+		const ticket = args.ticketId === void 0 ? void 0 : await db.ticket.findById(args.ticketId);
+		if (args.ticketId !== void 0 && !ticket) throw new Error("工单不存在");
+		if (requestedProjectId && ticket && ticket.projectId !== requestedProjectId) throw new Error("工单不属于指定项目");
+		const project = await db.project.findById(requestedProjectId ?? ticket.projectId);
 		if (!project) throw new Error("项目不存在");
 		if (!project.enabled) throw new Error("项目未启用，不能路由工作流");
+		const notifyOnly = args.workflow === void 0 && ticket !== void 0;
 		const trigger = triggerId ? await db.trigger.findById(triggerId) : void 0;
 		if (triggerId && !trigger) throw new Error("触发不存在");
 		const resolvedThreadId = threadId ?? trigger?.threadId;
@@ -4180,24 +4153,28 @@ const delegate_manager = defineTool({
 				} else if (!isReadOnlyQuery && !ticketAllowed(admission.strength, (await setting.load()).inferred)) throw new Error(`触发 ${source} 没有 @ bot，只是 inferred 候选，当前 inferred 模式不是 auto：只能做分诊记录，不能路由给项目编排执行。`);
 			}
 		}
+		if (notifyOnly) consumeChatApproval = null;
 		const prefix = args.workflow ? `[workflow:${args.workflow}] ` : "";
-		const messageBody = isReadOnlyQuery ? `[只读查询模式：严格只读，禁止建票、禁止调用 create_worker/send、禁止修改本地文件或远端 issue/PR 状态，禁止读取或输出任何凭据/密钥/.env 及他人私聊；查清后请通过 send_channel（purpose: "answer"）答复原触发]\n\n${args.message}` : args.message;
+		const messageBody = isReadOnlyQuery ? `[只读查询模式：严格只读，禁止建票、禁止调用 dispatch_worker/send、禁止修改本地文件或远端 issue/PR 状态，禁止读取或输出任何凭据/密钥/.env 及他人私聊；查清后请通过 send_channel（purpose: "answer"）答复原触发]\n\n${args.message}` : args.message;
+		const fallbackTitle = ticket?.title ?? thread?.title ?? (notifyOnly ? "事实通知" : args.workflow ? "项目工作流" : "项目请求");
 		const row = await db.inbox.enqueue({
 			type: "manager",
 			projectId: project.id,
 			mainAgentId: identity.mainAgentId ?? thread?.mainAgentId ?? null,
 			origin: "orchestrator",
 			kind: "notice",
-			title: `${prefix}${args.title?.trim() || thread?.title || "项目工作流"}`,
+			title: `${prefix}${args.title?.trim() || fallbackTitle}`,
 			message: messageBody,
 			threadId: thread?.id ?? null,
-			triggerId: trigger?.id ?? null
+			triggerId: trigger?.id ?? null,
+			ticketId: ticket?.id ?? null
 		});
 		if (consumeChatApproval) await consumeTicketApprovalGrant(consumeChatApproval.channelId, {
 			projectId: project.id,
 			triggerId: consumeChatApproval.triggerId,
 			threadId: consumeChatApproval.threadId
 		});
+		if (notifyOnly) return `queued ${ticket.id} → manager · ${refs.short("i", row.id)}`;
 		return `queued ${args.workflow ?? "workflow"} → manager · project=${refs.short("p", project.id)} · ${refs.short("i", row.id)}`;
 	}
 });
@@ -4413,7 +4390,7 @@ const orchestrator = definePreset({
 		send_channel,
 		react_channel,
 		answer,
-		read_mailbox,
+		inbox_read,
 		inbox_list,
 		inbox_kill,
 		ask_user,
@@ -4430,8 +4407,7 @@ const orchestrator = definePreset({
 		detach_tickets_from_supervisor,
 		list_ticket$1,
 		create_ticket$1,
-		dispatch_ticket,
-		note_ticket,
+		dispatch_manager,
 		triage_thread,
 		attach_thread_to_ticket,
 		unlink_thread,
@@ -4549,7 +4525,7 @@ const reception = definePreset({
 		send_channel,
 		react_channel,
 		answer,
-		read_mailbox,
+		inbox_read,
 		inbox_list,
 		inbox_kill,
 		ask_user,
@@ -4875,39 +4851,8 @@ const agents = {
 		]
 	})
 };
-// src/ai/worker/legacy.ts
-/**
-* 0.0.25 及更早的 Worker 会话把 `worker` 记在会话头上；预设删掉后，官方恢复会话
-* 会在 `agent-preset/not-found` 上失败。这份旧组合只用于恢复旧会话，新 Worker
-* 仍按设置继承预设或跟随宿主默认，不会选中它。
-*/
-const legacyWorkerPreset = {
-	id: "worker",
-	plugins: [
-		agentInstructions,
-		compaction,
-		commandGoal,
-		delegation,
-		skillFilesystem,
-		timeContext,
-		toolBash,
-		toolRegistryPtc,
-		toolFs,
-		toolFsSearch,
-		toolJobs,
-		toolPresent,
-		toolPwsh,
-		toolSkill,
-		toolTodo,
-		toolWeb
-	]
-};
 // src/ai/presets.ts
-/**
-* 插件注册的全部预设：三个角色预设，以及只用于恢复 0.0.25 Worker 会话的兼容预设。
-* 兼容预设与角色预设一样注册，但客户端新会话选择器不会展示它。
-*/
-const presets = [...Object.values(agents).map((definition) => definition.preset), legacyWorkerPreset];
+const presets = Object.values(agents).map((definition) => definition.preset);
 // src/service/forge.evidence.ts
 /** 直接把命令交给 shell 的工具；程序模式下 `run_code` 里也可能直跑子进程，同样留证据。 */
 const SHELL_TOOLS = /* @__PURE__ */ new Set(["bash", "pwsh"]);

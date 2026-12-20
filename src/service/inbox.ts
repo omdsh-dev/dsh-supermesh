@@ -156,7 +156,7 @@ export const inbox = defineService({
         return
       }
 
-      const headline = `你有${mailbox.pendingCount}个未处理邮件。用 read_mailbox 读取邮件和项目上下文，处理完成后显式完成邮件。`
+      const headline = `你有${mailbox.pendingCount}个未处理邮件。用 inbox_read 读取邮件和项目上下文，处理完成后显式完成邮件。`
       const textParts: string[] = [headline]
 
       if (mailbox.role === 'reception' && mailbox.messages.length > 0 && mailbox.messages.length <= 3) {
@@ -165,7 +165,7 @@ export const inbox = defineService({
         if (unreadIds.length > 0)
           await db.inbox.markRead(unreadIds, nowIso).catch(() => undefined)
         const inlineParts: string[] = [
-          `你有 ${mailbox.pendingCount} 条待处理聊天/协作消息（已内联全文与近期上下文，可直接 send_channel / delegate_to_orchestrator / inbox_kill，无需额外调 read_mailbox）：`,
+          `你有 ${mailbox.pendingCount} 条待处理聊天/协作消息（已内联全文与近期上下文，可直接 send_channel / delegate_to_orchestrator / inbox_kill，无需额外调 inbox_read）：`,
         ]
         for (const item of mailbox.messages) {
           if (item.thread?.kind === 'chat' && item.threadId)
@@ -567,7 +567,7 @@ export const inbox = defineService({
       if (!message.answer || (message.nextRetryAt && message.nextRetryAt > new Date().toISOString()))
         continue
       try {
-        // 编排会话只收紧凑通知：答案落成一条邮件，由收件人自己 read_mailbox 取。
+        // 编排会话只收紧凑通知：答案落成一条邮件，由收件人自己 inbox_read 取。
         if (message.origin !== 'worker') {
           await db.inbox.enqueueAnswer(message)
           await db.inbox.settleAnswer(message.id, new Date().toISOString())
