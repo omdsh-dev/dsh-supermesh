@@ -40,6 +40,8 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  await administrator?.replaceMembers?.('feishu', []).catch(() => undefined)
+  await db?.deleteFrom('channel_account').where('id', '=', 'github:admissionbot').execute().catch(() => undefined)
   await storage?.dispose()
   await db?.destroy().catch(() => undefined)
   if (previousDshHome === undefined)
@@ -279,7 +281,7 @@ describe('设置持久化、飞书成员同步与命中记录', () => {
     const { recordThread } = await import('@/channel/_shared/thread')
     const at = new Date().toISOString()
     await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
-    await db.insertInto('channel_account').values({ id: 'github:meshbot-test', channelId: 'github', role: 'bot', name: 'meshbot', avatar: null, status: 'online', createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
+    await db.insertInto('channel_account').values({ id: 'github:admissionbot', channelId: 'github', role: 'bot', name: 'admissionbot', avatar: null, status: 'online', createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
     await setting.save({
       administrators: [],
       inferred: 'observe',
@@ -301,7 +303,7 @@ describe('设置持久化、飞书成员同步与命中记录', () => {
     })
 
     const explicitId = `${thread.id}:comment:1`
-    await courier.ingest(ingestor, thread, comment(1, 'guest', '@meshbot 请修复这个问题'), 'comment', baseline, 'comment')
+    await courier.ingest(ingestor, thread, comment(1, 'guest', '@admissionbot 请修复这个问题'), 'comment', baseline, 'comment')
     const explicitTrigger = await db.trigger.findById(explicitId)
     expect(explicitTrigger).toMatchObject({ actorName: 'guest', human: 1, mentioned: 1 })
     expect(await admission.triggerStrength(explicitTrigger!)).toBe('explicit')
@@ -318,7 +320,7 @@ describe('设置持久化、飞书成员同步与命中记录', () => {
     expect(await admission.triggerStrength((await db.trigger.findById(otherBotId))!)).toBeNull()
     expect(await db.triggerDisposition.listByTrigger(otherBotId)).toEqual(expect.arrayContaining([expect.objectContaining({ stage: 'admission', outcome: 'bot_actor' })]))
 
-    await courier.ingest(ingestor, thread, comment(4, 'guest', '@meshbot 再帮我修复'), 'comment', baseline, 'comment')
+    await courier.ingest(ingestor, thread, comment(4, 'guest', '@admissionbot 再帮我修复'), 'comment', baseline, 'comment')
     await setting.save({ admission: { github: { scopes: { comment: { unlistedAddressed: 'ignore' } } } } })
     const ignoredId = `${thread.id}:comment:4`
     expect(await admission.triggerStrength((await db.trigger.findById(ignoredId))!)).toBeNull()
