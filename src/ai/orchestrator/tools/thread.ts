@@ -3,9 +3,11 @@ import { issueRefs } from '@/ai/_shared/tools/issue-refs'
 import { requireMeshProject } from '@/ai/_shared/tools/mesh'
 import { formatTicketChange } from '@/ai/_shared/tools/receipts'
 import { ticketAllowed } from '@/channel/_shared/admission'
+import { isBotChannelId } from '@/channel/bot'
 import { consumeTicketApprovalGrant, hasTicketApprovalGrant, isChatChannelId, resolveEffectiveTicketPolicy } from '@/channel/chat'
 import { db } from '@/database'
 import { latestTriggerStrength, resolveChatTriggerAuthority } from '@/service/admission'
+import { bot } from '@/service/bot'
 import { chat } from '@/service/chat'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
@@ -132,7 +134,7 @@ export const attach_thread_to_ticket = defineTool({
       if (!thread)
         throw new Error('话题不存在')
     }
-    if (thread?.kind === 'chat' && isChatChannelId(thread.channelId)) {
+    if (thread?.kind === 'chat' && (isChatChannelId(thread.channelId) || isBotChannelId(thread.channelId))) {
       const admission = await latestTriggerStrength([thread.id])
       if (admission) {
         const trigger = await db.trigger.findById(admission.triggerId)
@@ -290,7 +292,7 @@ export const delegate_manager = defineTool({
           ? await db.thread.findById(admittedTrigger.threadId)
           : thread
 
-        if (admittedThread?.kind === 'chat' && isChatChannelId(admittedThread.channelId)) {
+        if (admittedThread?.kind === 'chat' && (isChatChannelId(admittedThread.channelId) || isBotChannelId(admittedThread.channelId))) {
           if (isReadOnlyQuery) {
             const authority = admittedTrigger ? await resolveChatTriggerAuthority(admittedTrigger, admittedThread) : null
             if (authority && !authority.canReadRepo)
@@ -318,7 +320,7 @@ export const delegate_manager = defineTool({
             }
           }
           else if (admission.strength !== 'self') {
-            const policy = await resolveEffectiveTicketPolicy(admittedThread.channelId, admittedThread.id, id => chat.loadConfig(id))
+            const policy = await resolveEffectiveTicketPolicy(admittedThread.channelId, admittedThread.id, id => isBotChannelId(id) ? bot.loadConfig(id) : chat.loadConfig(id))
             if (policy === 'require_approval') {
               const granted = await hasTicketApprovalGrant(admittedThread.channelId, {
                 projectId: project.id,

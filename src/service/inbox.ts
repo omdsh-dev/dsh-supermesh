@@ -1,22 +1,25 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Selectable } from 'kysely'
 import type { ThreadRow } from '@/channel/_shared/types'
-import type { ChatRoundContext } from '@/channel/chat/types'
+import type { ChatRoundContext } from '@/channel/bot/types'
 import type { InboxRow as Message } from '@/database/inbox-roles'
 import type { DB, ThreadKind, ThreadTriage } from '@/database/types'
 import type { TriggerStrength } from '@/types/admission'
-import type { ChatActorRole, ChatChannelConfig, ChatChannelId, ChatMemberPermission, ChatScope } from '@/types/chat'
+import type { ChatActorRole, ChatChannelConfig, ChatMemberPermission, ChatScope, MessagingChannelId } from '@/types/chat'
 import type {} from '@/types/mailbox'
 import type { TriggerDispositionView, TriggerFanoutView, TriggerHandbackView } from '@/types/trigger-trace'
 import type { ShortIds } from '@/utils/short-ids'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { markThread } from '@/ai/_shared/tools/channel.utils'
-import { chatPlatformOf, isChatChannelId, normalizeChatConfig, readChatArchive, resolveEffectivePersona } from '@/channel/chat'
+import { isBotChannelId } from '@/channel/bot'
+import { getChatDriver, isChatChannelId, normalizeChatConfig, readChatArchive, resolveEffectivePersona } from '@/channel/chat'
+import { isGitChannelId } from '@/channel/git'
 import { db } from '@/database'
 import { DEFAULT_MAIN_AGENT_ID } from '@/database/models/main-agent'
 import { singlet } from '@/runtime/singlet'
 import { resolveChatTriggerAuthority, triggerStrength } from '@/service/admission'
 import { authorization, authorizationReasonLabel } from '@/service/authorization'
+import { bot } from '@/service/bot'
 import { chat } from '@/service/chat'
 import { chatEnvironment } from '@/service/chat-environment'
 import { references } from '@/service/references'
@@ -36,15 +39,23 @@ const MAX_CHAT_CONTEXT_TEXT_LENGTH = 300
 const remindedExplicitChatTriggers = new Set<string>()
 let stopped = false
 
+function isBotThreadId(threadId: string | null | undefined): boolean {
+  if (!threadId)
+    return false
+  const sep = threadId.indexOf(':')
+  return sep > 0 && isBotChannelId(threadId.slice(0, sep))
+}
+
 function chatNotices(items: (Message & { thread?: { title: string } })[], refs: ShortIds, seen: Set<string>): string[] {
   const lines: string[] = []
   for (const [threadId, group] of Map.groupBy(items, item => item.threadId)) {
-    const title = sanitizeChatTitle(group[0]!.thread?.title ?? '', threadId?.startsWith('ds-bot:') ? 'DS Bot' : '')
+    const botThread = isBotThreadId(threadId)
+    const title = sanitizeChatTitle(group[0]!.thread?.title ?? '', botThread ? 'DS Bot' : '')
     const ids = new Set(group.map(item => refs.short('tr', item.triggerId!)))
     const first = threadId && !seen.has(threadId)
     if (first) {
       seen.add(threadId)
-      if (!threadId.startsWith('ds-bot:'))
+      if (!botThread)
         ids.add(refs.short('th', threadId))
     }
     const label = first && title && !isOpaqueIdentifier(title) ? `[${refs.text(title)}] ` : ''
@@ -286,20 +297,22 @@ export const inbox = defineService({
       route?: { requeued: boolean, requeuedAt: string | null, fanout: TriggerFanoutView[], handbacks: TriggerHandbackView[] }
     }>()
     const chatContexts = new Map<string, {
-      channel: ChatChannelId
+      channel: MessagingChannelId
       scope: ChatScope
       chatId: string
       recentMessages: { senderName: string, isBot: boolean, text: string, createdAt: string }[]
       persona?: string
       replyBudgetHint?: string
     }>()
-    const chatConfigCache = new Map<ChatChannelId, ChatChannelConfig>()
+    const chatConfigCache = new Map<MessagingChannelId, ChatChannelConfig>()
     const chatArchiveCache = new Map<string, Awaited<ReturnType<typeof readChatArchive>>>()
     const passiveTriggerIds = new Set<string>()
     for (const triggerId of new Set(rows.map(message => message.triggerId).filter(Boolean) as string[])) {
       const trigger = await db.trigger.findById(triggerId)
       if (trigger) {
-        const authority = isChatChannelId(trigger.channelId) ? await resolveChatTriggerAuthority(trigger) : null
+        const isChat = isChatChannelId(trigger.channelId)
+        const isBot = !isChat && isBotChannelId(trigger.channelId)
+        const authority = (isChat || isBot) ? await resolveChatTriggerAuthority(trigger) : null
         const meta = await db.sourceState.find(trigger.channelId, `trigger_meta:${trigger.id}`)
         let round: ChatRoundContext | undefined
         if (meta) {
@@ -344,16 +357,19 @@ export const inbox = defineService({
               }
             : {}),
         })
-        if (scope.type === 'reception' && authority && isChatChannelId(trigger.channelId)) {
-          let channelConfig = chatConfigCache.get(trigger.channelId)
+        if (scope.type === 'reception' && authority && (isChat || isBot)) {
+          const messagingChannelId = trigger.channelId as MessagingChannelId
+          let channelConfig = chatConfigCache.get(messagingChannelId)
           if (!channelConfig) {
-            channelConfig = await chat.loadConfig(trigger.channelId).catch(() => normalizeChatConfig(null))
-            chatConfigCache.set(trigger.channelId, channelConfig)
+            channelConfig = isBot
+              ? await bot.loadConfig(messagingChannelId as Parameters<typeof bot.loadConfig>[0]).catch(() => normalizeChatConfig(null))
+              : await chat.loadConfig(messagingChannelId as Parameters<typeof chat.loadConfig>[0]).catch(() => normalizeChatConfig(null))
+            chatConfigCache.set(messagingChannelId, channelConfig)
           }
-          const archiveKey = `${trigger.channelId}:${authority.chatId}`
+          const archiveKey = `${messagingChannelId}:${authority.chatId}`
           let archive = chatArchiveCache.get(archiveKey)
           if (!archive) {
-            archive = await readChatArchive(trigger.channelId, authority.chatId).catch(() => [])
+            archive = await readChatArchive(messagingChannelId, authority.chatId).catch(() => [])
             chatArchiveCache.set(archiveKey, archive)
           }
           const recentMessages = archive
@@ -376,13 +392,16 @@ export const inbox = defineService({
             groupPersona: groupOverride?.chatPersona,
             groupPersonaMode: groupOverride?.chatPersonaMode,
           })
+          const replyBudgetHint = isChat
+            ? getChatDriver(messagingChannelId)?.facets.quote?.replyBudgetHint
+            : undefined
           chatContexts.set(triggerId, {
-            channel: trigger.channelId,
+            channel: messagingChannelId,
             scope: authority.scope,
             chatId: authority.chatId,
             recentMessages,
             ...(effectivePersona ? { persona: effectivePersona } : {}),
-            ...(chatPlatformOf(trigger.channelId) === 'qq' ? { replyBudgetHint: 'QQ 官方单条消息 5 分钟内最多回复 4 条，请发纯文本短句，避免刷屏与 Markdown' } : {}),
+            ...(replyBudgetHint ? { replyBudgetHint } : {}),
           })
         }
         if (trigger.ref === 'passive_batch')
@@ -394,7 +413,7 @@ export const inbox = defineService({
     const threadInfo = async (thread: ThreadRow) => {
       const projectId = isMeshGroup(thread.id) ? null : thread.projectId
       const owner = projectId ? await db.project.findById(projectId) : undefined
-      return { id: thread.id, channelId: thread.channelId, kind: thread.kind, refId: thread.refId, title: thread.title, url: thread.url, triage: thread.triage, projectId, repository: thread.channelId === 'github' || thread.channelId === 'gitlab' ? repositoryOf(thread.url) : null, project: owner ? { id: owner.id, name: owner.name, enabled: Boolean(owner.enabled) } : null }
+      return { id: thread.id, channelId: thread.channelId, kind: thread.kind, refId: thread.refId, title: thread.title, url: thread.url, triage: thread.triage, projectId, repository: isGitChannelId(thread.channelId) ? repositoryOf(thread.url) : null, project: owner ? { id: owner.id, name: owner.name, enabled: Boolean(owner.enabled) } : null }
     }
     for (const threadId of new Set(rows.map(message => message.threadId).filter(Boolean) as string[])) {
       const thread = await db.thread.findById(threadId)
@@ -615,7 +634,10 @@ async function resumeWorker(worker: Selectable<DB['worker']>, human: boolean): P
 }
 
 function isMeshGroup(threadId: string | null): boolean {
-  return threadId?.startsWith('ds-bot:group:') ?? false
+  if (!threadId)
+    return false
+  const sep = threadId.indexOf(':')
+  return sep > 0 && isBotChannelId(threadId.slice(0, sep)) && threadId.slice(sep + 1).startsWith('group:')
 }
 
 async function recipient(message: Message): Promise<string> {

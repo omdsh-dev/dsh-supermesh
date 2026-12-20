@@ -1,12 +1,12 @@
 import type { SegmentedTab } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ReactNode } from 'react'
 import type { ChatRoomItem } from '@/client/pages/chat/model'
-import type { ChatChannelId } from '@/types/chat'
+import type { MessagingChannelId } from '@/types/chat'
 import { Button, Input, SegmentedTabs, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useId } from 'react'
 import { Empty } from '@/client/components/empty'
 import { UsersRoundIcon } from '@/client/components/icons'
-import { channelMeta } from '@/client/config/channels'
+import { channelKindOf, channelMeta, CHANNELS } from '@/client/config/channels'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { formatChatRoomPreview, formatChatRoomTitle, formatShortTime, phaseMeta } from '@/client/pages/chat/model'
 import { middleEllipsis } from '@/utils/display'
@@ -26,13 +26,13 @@ export function RoomList({
   onOpenChannels,
 }: {
   rooms: readonly ChatRoomItem[]
-  selected: { channelId: ChatChannelId, chatId: string } | null
-  channelFilter: 'all' | ChatChannelId
+  selected: { channelId: MessagingChannelId, chatId: string } | null
+  channelFilter: 'all' | MessagingChannelId
   scopeFilter: 'group' | 'all'
   query: string
   loading: boolean
   error: string | null
-  onChannelFilterChange: (next: 'all' | ChatChannelId) => void
+  onChannelFilterChange: (next: 'all' | MessagingChannelId) => void
   onScopeFilterChange: (next: 'group' | 'all') => void
   onQueryChange: (next: string) => void
   onSelect: (room: ChatRoomItem) => void
@@ -41,7 +41,7 @@ export function RoomList({
   const { t } = useTranslation()
   const baseId = useId().replaceAll(':', '')
 
-  const channelTabs: [SegmentedTab<'all' | ChatChannelId>, ...SegmentedTab<'all' | ChatChannelId>[]] = [
+  const channelTabs: [SegmentedTab<'all' | MessagingChannelId>, ...SegmentedTab<'all' | MessagingChannelId>[]] = [
     { value: 'all', label: t('chatFilterAllChannels'), id: `${baseId}-ch-all`, panelId: `${baseId}-list` },
     { value: 'feishu', label: t('triggerFeishu'), id: `${baseId}-ch-feishu`, panelId: `${baseId}-list` },
     { value: 'qq', label: t('triggerQq'), id: `${baseId}-ch-qq`, panelId: `${baseId}-list` },
@@ -148,7 +148,7 @@ export function RoomList({
                             </div>
 
                             <div className="flex flex-wrap items-center gap-1.5">
-                              {room.scope === 'direct' || room.channelId === 'ds-bot'
+                              {room.scope === 'direct' || CHANNELS[channelKindOf(room.channelId)].category === 'bot'
                                 ? <Tag tone="quiet">{t(room.scope === 'direct' ? 'chatRoomScopeDirect' : 'chatRoomScopeGroup')}</Tag>
                                 : (
                                     <Tag tone={phase.tone}>

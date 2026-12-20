@@ -6,10 +6,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import {
   deleteApiSupermeshChannelDsBotRoleBotId,
+  getApiSupermeshChannel,
   getApiSupermeshChatMember,
   getApiSupermeshProject,
   putApiSupermeshChannelIdConfiguration,
 } from '@/client/apis'
+import { StickySaveBar } from '@/client/components/sticky-save-bar'
 import { keys } from '@/client/config/query-keys'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
@@ -113,15 +115,23 @@ const statusTone: Record<RoomProjectStatus, 'success' | 'info' | 'danger' | 'qui
   none: 'quiet',
 }
 
-export function DsBotDetail({ channel, loading, loadError }: {
-  channel?: Channel
-  loading: boolean
-  loadError: Error | null
-}): ReactNode {
+export function DsBotDetail({ channelId = 'ds-bot' }: { channelId?: string }): ReactNode {
   const { t } = useTranslation()
   const id = useId()
   const client = useQueryClient()
   const { go, setSettingSection } = useActions()
+  const encodedId = encodeURIComponent(channelId)
+
+  const channels = useQuery({
+    queryKey: keys.channel,
+    queryFn: ({ signal }) => getApiSupermeshChannel({ signal }),
+    refetchInterval: 8_000,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: 'always',
+  })
+  const channel = channels.data?.find(item => item.id === channelId)
+
   const [saved, setSaved] = useState<DsBotDraft | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
@@ -134,18 +144,19 @@ export function DsBotDetail({ channel, loading, loadError }: {
     enabled: Boolean(channel?.hasCredential),
   })
   const members = useQuery({
-    queryKey: keys.chatMembers('ds-bot', channel?.appId),
-    queryFn: ({ signal }) => getApiSupermeshChatMember({ channel: 'ds-bot' }, { signal }),
+    queryKey: keys.chatMembers(channelId, channel?.appId),
+    queryFn: ({ signal }) => getApiSupermeshChatMember({ channel: channelId }, { signal }),
     enabled: Boolean(channel?.hasCredential),
     refetchInterval: 8_000,
   })
 
   const refresh = () => Promise.all([
     client.invalidateQueries({ queryKey: keys.channel }),
-    client.invalidateQueries({ queryKey: keys.chatMembers('ds-bot', channel?.appId) }),
+    client.invalidateQueries({ queryKey: keys.chatMembers(channelId, channel?.appId) }),
   ])
   const save = useMutation({
-    mutationFn: (body: Parameters<typeof putApiSupermeshChannelIdConfiguration>[1]) => putApiSupermeshChannelIdConfiguration({ id: 'ds-bot' }, body),
+    mutationFn: (body: Parameters<typeof putApiSupermeshChannelIdConfiguration>[1]) =>
+      putApiSupermeshChannelIdConfiguration({ id: encodedId }, body),
     onSettled: refresh,
   })
   const remove = useMutation({
@@ -166,7 +177,7 @@ export function DsBotDetail({ channel, loading, loadError }: {
     .map(project => ({ id: project.id, label: project.name }))
   const personaValid = draft.chatPersona.trim().length <= MAX_CHAT_PERSONA_LENGTH
   const roomsValid = new Set(draft.rooms.map(room => room.chatId)).size === draft.rooms.length
-  const canSave = dirty && personaValid && roomsValid && !busy
+  const formValid = personaValid && roomsValid
   const hasCredential = Boolean(channel?.hasCredential)
 
   const edit = (patch: Partial<DsBotDraft>): void => {
@@ -185,7 +196,7 @@ export function DsBotDetail({ channel, loading, loadError }: {
   }
 
   const saveDraft = (): void => {
-    if (!canSave)
+    if (!dirty || !formValid || busy)
       return
     setNotice(null)
     setErrorMessage(null)
@@ -267,10 +278,10 @@ export function DsBotDetail({ channel, loading, loadError }: {
         {t('channelDsBotAvailability')}
       </p>
 
-      {loading && <p role="status" className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelLoading')}</p>}
-      {loadError && (
+      {channels.isLoading && <p role="status" className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelLoading')}</p>}
+      {channels.error && (
         <p role="alert" className="m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)">
-          {t('channelLoadFailed', { error: loadError.message })}
+          {t('channelLoadFailed', { error: channels.error.message })}
         </p>
       )}
       {channel?.connectionError && (
@@ -285,23 +296,21 @@ export function DsBotDetail({ channel, loading, loadError }: {
         <div className="flex min-w-0 flex-col gap-4">
           <Section title={t('channelDsBotTitle')} description={t('channelDsBotStatusHelp')}>
             {hasCredential && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-3.5 py-2.5">
-                <div className="flex min-w-0 flex-col gap-0.5">
-                  <span className="inline-flex flex-wrap items-center gap-2 text-xs font-medium text-(--dsw-alias-label-primary)">
-                    <StateDot state={status.dot} size={status.dot === 'ongoing' ? 12 : 8} />
-                    <span>{t(status.label)}</span>
-                    {botAccount && (
-                      <span className="font-normal break-all text-(--dsw-alias-label-secondary)">
-                        {`· ${t('channelChatBotIdentity', { name: botAccount })}`}
-                      </span>
-                    )}
-                  </span>
-                  <span className="text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">{t('channelDsBotEnableHelp')}</span>
-                </div>
+              <div className="flex flex-col gap-1 border-b border-(--dsw-alias-border-l3) pb-3.5">
+                <span className="inline-flex flex-wrap items-center gap-2 text-xs font-medium text-(--dsw-alias-label-primary)">
+                  <StateDot state={status.dot} size={status.dot === 'ongoing' ? 12 : 8} />
+                  <span>{t(status.label)}</span>
+                  {botAccount && (
+                    <span className="font-normal break-all text-(--dsw-alias-label-secondary)">
+                      {`· ${t('channelChatBotIdentity', { name: botAccount })}`}
+                    </span>
+                  )}
+                </span>
+                <span className="text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">{t('channelDsBotEnableHelp')}</span>
               </div>
             )}
 
-            {!hasCredential && channel && !loadError && (
+            {!hasCredential && channel && !channels.error && (
               <MeshBotCreate
                 available={channel.dsBotAvailable === true}
                 recreate={channel.configured}
@@ -364,72 +373,74 @@ export function DsBotDetail({ channel, loading, loadError }: {
 
               <Section title={t('channelDsBotRoomsTitle')} description={t('channelDsBotRoomsHelp')}>
                 <p className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{statusLabel}</p>
-                <ul className="m-0 flex list-none flex-col gap-3 p-0">
-                  {draft.rooms.map((room) => {
-                    const selected = room.defaultProjectId.trim()
-                    const options = [
-                      { id: '', label: t('channelDsBotProjectAuto') },
-                      ...projectOptions,
-                      ...(selected && !projectOptions.some(option => option.id === selected)
-                        ? [{ id: selected, label: t('channelDsBotProjectUnavailable') }]
-                        : []),
-                    ]
-                    const statusText = {
-                      matched: t('channelDsBotProjectMatched'),
-                      ambiguous: t('channelDsBotProjectAmbiguous'),
-                      disabled: t('channelDsBotProjectDisabled'),
-                      unregistered: t('channelDsBotProjectUnregistered'),
-                      unmatched: t('channelDsBotProjectUnmatched'),
-                      none: t('channelDsBotProjectNoDirectory'),
-                    }[room.projectStatus]
-                    return (
-                      <li key={room.chatId} className="flex flex-col gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) p-3.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex min-w-0 flex-col gap-0.5">
-                            <span className="truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{room.name}</span>
-                            <span className="truncate font-mono text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">{middleEllipsis(room.chatId, { head: 16, tail: 8 })}</span>
+                {draft.rooms.length > 0 && (
+                  <ul className="m-0 flex list-none flex-col divide-y divide-(--dsw-alias-border-l3) border-t border-(--dsw-alias-border-l3) p-0">
+                    {draft.rooms.map((room) => {
+                      const selected = room.defaultProjectId.trim()
+                      const options = [
+                        { id: '', label: t('channelDsBotProjectAuto') },
+                        ...projectOptions,
+                        ...(selected && !projectOptions.some(option => option.id === selected)
+                          ? [{ id: selected, label: t('channelDsBotProjectUnavailable') }]
+                          : []),
+                      ]
+                      const statusText = {
+                        matched: t('channelDsBotProjectMatched'),
+                        ambiguous: t('channelDsBotProjectAmbiguous'),
+                        disabled: t('channelDsBotProjectDisabled'),
+                        unregistered: t('channelDsBotProjectUnregistered'),
+                        unmatched: t('channelDsBotProjectUnmatched'),
+                        none: t('channelDsBotProjectNoDirectory'),
+                      }[room.projectStatus]
+                      return (
+                        <li key={room.chatId} className="flex flex-col gap-3 py-3.5 first:pt-3.5 last:pb-0">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex min-w-0 flex-col gap-0.5">
+                              <span className="truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{room.name}</span>
+                              <span className="truncate font-mono text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">{middleEllipsis(room.chatId, { head: 16, tail: 8 })}</span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              {!room.joined && <Tag tone="quiet">{t('channelDsBotGroupUnavailable')}</Tag>}
+                              <Tag tone={room.enabled ? statusTone[room.projectStatus] : 'quiet'}>
+                                {room.enabled ? statusText : t('channelDsBotGroupDisabled')}
+                              </Tag>
+                              <Switch
+                                checked={room.enabled}
+                                disabled={busy || !room.joined}
+                                label={`${room.name} · ${t('channelChatGroupEnabled')}`}
+                                onChange={enabled => editRoom(room.chatId, { enabled })}
+                              />
+                            </div>
                           </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            {!room.joined && <Tag tone="quiet">{t('channelDsBotGroupUnavailable')}</Tag>}
-                            <Tag tone={room.enabled ? statusTone[room.projectStatus] : 'quiet'}>
-                              {room.enabled ? statusText : t('channelDsBotGroupDisabled')}
-                            </Tag>
-                            <Switch
-                              checked={room.enabled}
-                              disabled={busy || !room.joined}
-                              label={`${room.name} · ${t('channelChatGroupEnabled')}`}
-                              onChange={enabled => editRoom(room.chatId, { enabled })}
-                            />
-                          </div>
-                        </div>
 
-                        <div className="grid gap-2.5 border-t border-(--dsw-alias-border-l3) pt-3 @min-[620px]:grid-cols-2">
-                          <div className="flex flex-col gap-1">
-                            <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelDsBotRoomProject')}</span>
-                            <InlineChoiceMenu
-                              label={t('channelDsBotRoomProject')}
-                              value={selected}
-                              placeholder={t('channelDsBotProjectAuto')}
-                              options={options}
-                              disabled={busy || !room.joined}
-                              onChange={defaultProjectId => editRoom(room.chatId, { defaultProjectId })}
-                            />
-                            {room.projectSource === 'override' && selected && (
-                              <span className="text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">{t('channelDsBotProjectManual')}</span>
-                            )}
+                          <div className="grid gap-2.5 @min-[620px]:grid-cols-2">
+                            <div className="flex flex-col gap-1">
+                              <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelDsBotRoomProject')}</span>
+                              <InlineChoiceMenu
+                                label={t('channelDsBotRoomProject')}
+                                value={selected}
+                                placeholder={t('channelDsBotProjectAuto')}
+                                options={options}
+                                disabled={busy || !room.joined}
+                                onChange={defaultProjectId => editRoom(room.chatId, { defaultProjectId })}
+                              />
+                              {room.projectSource === 'override' && selected && (
+                                <span className="text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">{t('channelDsBotProjectManual')}</span>
+                              )}
+                            </div>
+                            <div className="flex flex-col gap-1">
+                              <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelDsBotRoomWorkspace')}</span>
+                              <span title={room.directories[0]} className="truncate text-xs leading-5 text-(--dsw-alias-label-primary)">
+                                {room.directories[0] ?? t('channelDsBotProjectNoDirectory')}
+                              </span>
+                              <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{statusText}</span>
+                            </div>
                           </div>
-                          <div className="flex flex-col gap-1">
-                            <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelDsBotRoomWorkspace')}</span>
-                            <span title={room.directories[0]} className="truncate text-xs leading-5 text-(--dsw-alias-label-primary)">
-                              {room.directories[0] ?? t('channelDsBotProjectNoDirectory')}
-                            </span>
-                            <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{statusText}</span>
-                          </div>
-                        </div>
-                      </li>
-                    )
-                  })}
-                </ul>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
               </Section>
 
               <section className="flex flex-col gap-3 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-5">
@@ -497,27 +508,20 @@ export function DsBotDetail({ channel, loading, loadError }: {
                 )}
               </section>
 
-              <div className="flex flex-wrap items-center justify-end gap-2 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-5 py-3.5">
-                {notice && <p role="status" className="m-0 mr-auto text-xs leading-5 text-(--dsw-alias-label-secondary)">{notice}</p>}
-                {errorMessage && <p role="alert" className="m-0 mr-auto text-xs leading-5 text-(--dsw-alias-state-error-primary)">{errorMessage}</p>}
-                {!errorMessage && !personaValid && <p role="alert" className="m-0 mr-auto text-xs leading-5 text-(--dsw-alias-state-error-primary)">{t('channelChatPersonaInvalid')}</p>}
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy || !dirty}
-                  onClick={() => {
-                    setSaved(null)
-                    setNotice(null)
-                    setErrorMessage(null)
-                  }}
-                >
-                  {t('settingDiscard')}
-                </Button>
-                <Button type="button" size="sm" variant="primary" disabled={!canSave} onClick={saveDraft}>
-                  {t(save.isPending ? 'channelSaving' : 'channelSaveConfiguration')}
-                </Button>
-              </div>
+              <StickySaveBar
+                dirty={dirty}
+                valid={formValid}
+                pending={busy}
+                saveLabel={t('channelSaveConfiguration')}
+                notice={notice}
+                error={errorMessage ?? (!personaValid ? t('channelChatPersonaInvalid') : null)}
+                onDiscard={() => {
+                  setSaved(null)
+                  setNotice(null)
+                  setErrorMessage(null)
+                }}
+                onSave={saveDraft}
+              />
             </>
           )}
         </div>

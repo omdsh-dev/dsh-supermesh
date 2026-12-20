@@ -1,62 +1,67 @@
+import type { GitChannelInstance, GitProvider, GitRemoteTarget, GitResource } from '@/channel/git'
 import type { ThreadRow } from '@/service/courier.types'
 import { ChannelError } from '@/channel/_shared/error'
-import { record, text, timestamp } from '@/channel/_shared/primitives'
-import { github } from '@/channel/github/channel'
-import { resource as gh } from '@/channel/github/service/resource'
-import { gitlab } from '@/channel/gitlab/channel'
-import { resource as gl } from '@/channel/gitlab/service/resource'
+import { number, record, text, timestamp } from '@/channel/_shared/primitives'
 import { db } from '@/database'
+import { git } from '@/service/git'
 import { defineService } from '@/utils/service'
 
-type Repository = { channelId: 'github', repository: string } | { channelId: 'gitlab', repository: string, site: string }
-interface Issue { number: number, thread: ThreadRow, existing: boolean, state?: 'open' | 'closed' }
-
-async function repositoryFor(remoteUrl: string | null): Promise<Repository> {
-  const repository = gh.of(remoteUrl)
-  if (repository)
-    return { channelId: 'github', repository }
-  const remote = gl.remote(remoteUrl, await gitlab.site())
-  if (!remote)
-    throw new ChannelError('unknown_repository')
-  return { channelId: 'gitlab', ...remote }
+interface ResolvedRepository {
+  provider: GitProvider
+  channel: GitChannelInstance
+  target: GitRemoteTarget
 }
 
-function validateUrl(repo: Repository, number: number, url: string) {
-  const target = repo.channelId === 'github' ? gh.parse(url) : gl.parse(url, repo.site)
-  if (target.kind !== 'issue')
+interface Issue {
+  number: number
+  thread: ThreadRow
+  existing: boolean
+  state?: 'open' | 'closed'
+}
+
+async function repositoryFor(remoteUrl: string | null): Promise<ResolvedRepository> {
+  const resolved = await git.resolveForRemote(remoteUrl)
+  if (!resolved)
+    throw new ChannelError('unknown_repository')
+  return resolved
+}
+
+function validateUrl(repo: ResolvedRepository, issueNumber: number, url: string): void {
+  const parsed = repo.provider.parse(url, repo.target.site)
+  if (parsed.kind !== 'issue')
     throw new ChannelError('not_issue')
-  if (target.repository !== repo.repository || target.number !== number)
+  if (parsed.repository !== repo.target.repository || parsed.number !== issueNumber)
     throw new ChannelError('source_repository_mismatch')
 }
 
-async function resolve(projectId: string, repo: Repository, number: number, signal?: AbortSignal): Promise<Issue> {
-  const { channelId, repository } = repo
-  const refId = repo.channelId === 'github' ? `${repository}:${number}` : `${gl.source(repo)}:issue:${number}`
-  const existing = await db.thread.findByRef(channelId, refId)
+async function resolve(projectId: string, repo: ResolvedRepository, issueNumber: number, signal?: AbortSignal): Promise<Issue> {
+  const { provider, channel: gitChannel, target } = repo
+  const issueTarget: GitResource = { ...target, kind: 'issue', number: issueNumber }
+  const refId = provider.threadRefId(issueTarget)
+  const existing = await db.thread.findByRef(provider.id, refId)
   if (existing) {
     if (existing.kind !== 'issue')
       throw new ChannelError('not_issue')
     if (existing.projectId && existing.projectId !== projectId)
       throw new ChannelError('source_repository_mismatch')
-    validateUrl(repo, number, text(existing.url))
-    if (existing.title !== `#${number}`)
-      return { number, thread: existing, existing: true }
+    validateUrl(repo, issueNumber, text(existing.url))
+    if (existing.title !== `#${issueNumber}`)
+      return { number: issueNumber, thread: existing, existing: true }
   }
-  const row = record(repo.channelId === 'github'
-    ? await github.request(`repos/${repository}/issues/${number}`, signal)
-    : await gitlab.request(repo.site, gl.apiRoot({ ...repo, kind: 'issue', number }), signal))
+  const row = record(await gitChannel.request(target.site, provider.apiRoot(issueTarget), signal))
   if (row.pull_request)
     throw new ChannelError('not_issue')
-  if ((channelId === 'github' ? row.number : row.iid) !== number)
+  const remoteNumber = provider.topicNumber ? provider.topicNumber(row) : number(row.number ?? row.iid)
+  if (remoteNumber !== issueNumber)
     throw new ChannelError('source_repository_mismatch')
-  const url = text(channelId === 'github' ? row.html_url : row.web_url)
-  validateUrl(repo, number, url)
+  const url = provider.topicUrl ? provider.topicUrl(row) : text(row.html_url ?? row.web_url)
+  validateUrl(repo, issueNumber, url)
   const state = row.state === 'opened' ? 'open' : row.state
   if (state !== 'open' && state !== 'closed')
     throw new ChannelError('invalid_response')
   const thread: ThreadRow = {
-    id: existing?.id ?? `${channelId}:${refId}`,
-    channelId,
+    id: existing?.id ?? `${provider.id}:${refId}`,
+    channelId: provider.id,
     mainAgentId: existing?.mainAgentId ?? null,
     projectId,
     refId,
@@ -68,7 +73,7 @@ async function resolve(projectId: string, repo: Repository, number: number, sign
     triage: existing?.triage ?? 'pending',
     triagedAt: existing?.triagedAt ?? null,
   }
-  return { number, thread, existing: Boolean(existing), state }
+  return { number: issueNumber, thread, existing: Boolean(existing), state }
 }
 
 function reason(error: unknown): string {
@@ -90,12 +95,12 @@ export const issueRefs = defineService({
       return { issues, errors, remoteUrl: undefined }
     const project = await db.project.findById(projectId)
     const remoteUrl = project?.remoteUrl
-    let repo: Repository
+    let repo: ResolvedRepository
     try {
       if (!project?.enabled)
         throw new ChannelError(project ? 'project_disabled' : 'unknown_project')
       repo = await repositoryFor(project.remoteUrl)
-      if (!(await db.channel.findById(repo.channelId))?.enabled)
+      if (!(await db.channel.findById(repo.provider.id))?.enabled)
         throw new ChannelError('channel_disabled')
     }
     catch (error) {

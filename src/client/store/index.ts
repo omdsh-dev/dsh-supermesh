@@ -2,7 +2,7 @@ import type { TicketFilters } from '@/client/pages/ticket/model'
 import type { Filters } from '@/client/pages/trigger/model'
 import type { RuntimeSettings, Section } from '@/client/store/setting'
 import type { OverviewView } from '@/client/types'
-import type { ChatChannelId } from '@/types/chat'
+import type { MessagingChannelId } from '@/types/chat'
 import { defineStore } from '@deepseek-ai/dsh-client-store'
 import { AGENT_GRAPH } from '@/client/config/constants'
 import { GROUPS, validSettings } from '@/client/store/setting'
@@ -18,8 +18,8 @@ export const store = defineStore({
       navigation: { page: 'overview' as Page, ticketId: null as string | null, returnTo: 'overview' as 'overview' | 'ticket' | 'trigger' | 'trigger/detail' },
       channel: { selected: null as string | null },
       chat: {
-        selected: null as { channelId: ChatChannelId, chatId: string } | null,
-        channelFilter: 'all' as 'all' | ChatChannelId,
+        selected: null as { channelId: MessagingChannelId, chatId: string } | null,
+        channelFilter: 'all' as 'all' | MessagingChannelId,
         scopeFilter: 'group' as 'group' | 'all',
         query: '',
         subTab: 'messages' as ChatDetailSubTab,
@@ -159,10 +159,10 @@ export const store = defineStore({
     selectAgent: (draft, id: string | null) => {
       draft.graph.selectedId = id
     },
-    selectChatRoom: (draft, room: { channelId: ChatChannelId, chatId: string } | null) => {
+    selectChatRoom: (draft, room: { channelId: MessagingChannelId, chatId: string } | null) => {
       draft.chat.selected = room
     },
-    setChatFilters: (draft, patch: Partial<{ channelFilter: 'all' | ChatChannelId, scopeFilter: 'group' | 'all', query: string }>) => {
+    setChatFilters: (draft, patch: Partial<{ channelFilter: 'all' | MessagingChannelId, scopeFilter: 'group' | 'all', query: string }>) => {
       Object.assign(draft.chat, patch)
     },
     setChatSubTab: (draft, subTab: ChatDetailSubTab) => {

@@ -1,14 +1,14 @@
 import type { ChannelView } from '@/service/channel.types'
 import { defineHandler, getRouterParam, HTTPError } from 'h3'
 import { ChannelError } from '@/channel/_shared/error'
-import { chat } from '@/service/chat'
+import { bot } from '@/service/bot'
 
 export default defineHandler(async (event): Promise<{ channel: ChannelView }> => {
   const botId = getRouterParam(event, 'botId')
   if (!botId)
     throw new HTTPError({ status: 400, message: 'invalid_channel_config' })
   try {
-    return { channel: await chat.deleteMeshBot(botId) }
+    return { channel: await bot.deleteRole(botId) }
   }
   catch (error) {
     if (error instanceof ChannelError) {

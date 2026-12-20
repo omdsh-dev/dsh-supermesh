@@ -1,4 +1,4 @@
-import { $ as addressedToBot, A as channelProxyEnvironment, B as resolveChatTriggerAuthority, C as server, Ct as CHAT_SCENARIO_PRESET_LABELS, D as memory, Dt as resolveGroupPolicy, E as isMemorySection, Et as resolveEffectivePersona, F as chatEnvironment, G as authorization, H as courier, I as readChatArchive, J as chat, K as authorizationDenialMessage, L as isChannelAdministrator, M as inbox, N as references, O as devops, Ot as isChatChannelId, P as shortKind, Q as parseDsBotChatId, R as latestTriggerStrength, S as archive, St as formatRoundContext, T as worktree, Tt as isGroupListened, U as ticketTarget, V as triggerStrength, W as triggerRouting, X as readDsBotGroupHistory, Y as meshRoomContext, Z as registerDsBot, _ as resolveEffectiveTicketPolicy, _t as record, a as isThreadSubscribedForTrigger, at as defineService, b as recordThread, bt as ChannelError, c as relayChatReplyToReception, ct as isOpenAsk, d as enqueueQuestion, dt as cursorAt, et as ticketAllowed, f as consumeTicketApprovalGrant, ft as digest, g as registerTicketApproval, gt as number, h as normalizeAndValidateTicketApproval, ht as now, i as filterTicketThreadsForRole, it as setting, j as session, k as shell, kt as listChatChannelIds, l as replyKey, lt as DSH_PLUGIN_HOME, m as hasTicketApprovalGrant, mt as identity, n as channelResource, nt as roleModel, o as markThread, ot as singlet, p as findTicketApprovalGrant, pt as escapeRegex, q as channel, r as filterContextThreadsForRole, rt as administrator, s as relayChatAskToReception, st as db, t as assertRoleCanReadThread, tt as ticketAuthorizationRequired, u as requireObserved, ut as array, v as bindThreads, vt as text, w as project, wt as extractChatScopeAndId, x as worker$1, xt as questionParameters, y as closeThread, yt as timestamp, z as registerMissingThreads } from "./channel.utils-C9L6QopG.js";
+import { $ as addressedToBot, A as chatEnvironment, B as setting, C as githubResource, D as inbox, E as bot, F as registerMissingThreads, G as isThreadSubscribedForTrigger, H as channelResource, I as resolveChatTriggerAuthority, J as relayChatReplyToReception, K as markThread, L as triggerStrength, M as authorizationDenialMessage, N as isChannelAdministrator, O as session, P as latestTriggerStrength, Q as questionParameters, R as chat, S as isGitChannelId, T as worktree, U as filterContextThreadsForRole, V as assertRoleCanReadThread, W as filterTicketThreadsForRole, X as requireObserved, Y as replyKey, Z as shortKind, _ as isBotChannelId, _t as record, a as worker$1, at as extractChatScopeAndId, b as shell, bt as ChannelError, c as isMemorySection, ct as resolveGroupPolicy, d as consumeTicketApprovalGrant, dt as readChatArchive, et as ticketAllowed, f as findTicketApprovalGrant, ft as db, g as resolveEffectiveTicketPolicy, gt as number, h as registerTicketApproval, ht as now, i as extractBotScopeAndId, it as CHAT_SCENARIO_PRESET_LABELS, j as authorization, k as references, l as memory, lt as isChatChannelId, m as normalizeAndValidateTicketApproval, mt as DSH_PLUGIN_HOME, n as formatRoundContext, nt as triggerRouting, o as archive, ot as isGroupListened, p as hasTicketApprovalGrant, pt as isOpenAsk, q as relayChatAskToReception, r as enqueueQuestion, rt as defineService, s as server, st as resolveEffectivePersona, t as registerDsBot, tt as ticketAuthorizationRequired, u as channel, ut as listChatChannelIds, v as courier, vt as text, w as project, x as hasGitCapability, y as git, yt as timestamp, z as roleModel } from "./room-YQLxuHIV.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,9 +8,6 @@ import { randomUUID } from "node:crypto";
 import { boundContextSummary, createUserMessage } from "@deepseek-ai/dsh-llm";
 import { getServerContext } from "dsh-h3/utils";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { execFile } from "node:child_process";
-import { createRouteDispatcher } from "@deepseek-ai/dsh-http-proxy";
-import { fetch } from "undici";
 import { defineTool as defineTool$1 } from "@deepseek-ai/dsh-tools";
 import { Cron } from "croner";
 // src/utils/package-root.ts
@@ -261,7 +258,7 @@ function channelUrl(refs, url, threadId) {
 }
 function channelThread(refs, thread) {
 	const group = thread.id.startsWith("ds-bot:group:");
-	const address = thread.kind === "chat" && isChatChannelId(thread.channelId) ? extractChatScopeAndId(thread.channelId, thread.refId) : void 0;
+	const address = thread.kind !== "chat" ? void 0 : isBotChannelId(thread.channelId) ? extractBotScopeAndId(thread.channelId, thread.refId) : isChatChannelId(thread.channelId) ? extractChatScopeAndId(thread.channelId, thread.refId) : void 0;
 	return {
 		...thread,
 		id: refs.short("th", thread.id),
@@ -605,8 +602,8 @@ function shortenValue(refs, value, kind) {
 				result[name] = visit(child, register, "r");
 				continue;
 			}
-			if (name === "refId" && type === "th" && typeof child === "string" && "channelId" in item && typeof item.channelId === "string" && isChatChannelId(item.channelId)) {
-				const { scope, chatId } = extractChatScopeAndId(item.channelId, child);
+			if (name === "refId" && type === "th" && typeof child === "string" && "channelId" in item && typeof item.channelId === "string" && (isChatChannelId(item.channelId) || isBotChannelId(item.channelId))) {
+				const { scope, chatId } = isBotChannelId(item.channelId) ? extractBotScopeAndId(item.channelId, child) : extractChatScopeAndId(item.channelId, child);
 				if (scope === "group") result.roomId = visit(chatId, register, "r");
 				continue;
 			}
@@ -628,1569 +625,17 @@ function resolveSources(refs, input) {
 		triggerId: input.triggerId === void 0 ? void 0 : refs.resolve("tr", input.triggerId)
 	};
 }
-const POLL_INTERVAL_MAX = 3600;
-function clampInterval(seconds) {
-	if (!Number.isFinite(seconds)) return 60;
-	return Math.min(POLL_INTERVAL_MAX, Math.max(60, Math.trunc(seconds)));
-}
-/** 服务端只要求「不早于这个间隔」轮询：比配置短的忽略，长的照办。 */
-function pollInterval(configured, requested) {
-	return Math.max(clampInterval(configured), clampInterval(requested ?? 60));
-}
-/** 距离上次采集是否已到点。last 是上次采集开始的毫秒时间戳，0 表示还没采过。 */
-function pollDue(last, intervalSeconds, now = Date.now()) {
-	return now - last >= intervalSeconds * 1e3;
-}
-// src/channel/github/response.ts
-/** gh 的 --include 输出是 HTTP 头 + 空行 + 正文；304 只有头没有正文。 */
-function parseResponse(raw) {
-	const text = raw.replaceAll("\r\n", "\n");
-	const separator = text.indexOf("\n\n");
-	const header = separator < 0 ? text : text.slice(0, separator);
-	const body = separator < 0 ? "" : text.slice(separator + 2).trim();
-	const status = Number(/^HTTP\/\S+ (\d+)/m.exec(header)?.[1]);
-	if (!Number.isSafeInteger(status)) throw new ChannelError("invalid_response");
-	const headers = {};
-	for (const line of header.split("\n")) {
-		const colon = line.indexOf(":");
-		if (colon <= 0) continue;
-		const name = line.slice(0, colon).trim().toLowerCase();
-		if (!/^[\w-]+$/.test(name)) continue;
-		headers[name] = line.slice(colon + 1).trim();
-	}
-	if (!body) return {
-		status,
-		headers,
-		body: null
-	};
-	try {
-		return {
-			status,
-			headers,
-			body: JSON.parse(body)
-		};
-	} catch {
-		throw new ChannelError("invalid_response");
-	}
-}
-// src/channel/github/runner.ts
-var GhError = class extends ChannelError {};
-var ExecFileGhRunner = class {
-	async request(request) {
-		if (request.signal?.aborted) throw new GhError("interrupted");
-		const token = await channel.resolveCredential("github");
-		if (request.signal?.aborted) throw new GhError("interrupted");
-		if (!token?.trim()) throw new GhError("not_logged_in");
-		const env = await channelProxyEnvironment(new URL(`https://${request.site}`), shell.commandEnvironment());
-		for (const key of Object.keys(env)) if ([
-			"GH_TOKEN",
-			"GITHUB_TOKEN",
-			"GH_ENTERPRISE_TOKEN",
-			"GITHUB_ENTERPRISE_TOKEN"
-		].includes(key.toUpperCase())) delete env[key];
-		env.GH_TOKEN = token;
-		const args = [
-			"api",
-			"--hostname",
-			request.site,
-			"--method",
-			request.method,
-			"--include",
-			request.path
-		];
-		for (const [key, value] of Object.entries(request.headers ?? {})) args.push("-H", `${key}: ${value}`);
-		if (request.body) args.push("--input", "-");
-		const location = `${request.method} ${request.path.split("?")[0]}`;
-		return new Promise((resolve, reject) => {
-			const child = execFile("gh", args, {
-				signal: request.signal,
-				timeout: 3e4,
-				maxBuffer: 16777216,
-				env
-			}, (error, stdout, stderr) => {
-				let parsed;
-				try {
-					parsed = parseResponse(stdout);
-				} catch {}
-				if (parsed?.status === 304) {
-					resolve(metadata(parsed, true));
-					return;
-				}
-				if (error) {
-					const code = error.code;
-					const status = parsed?.status;
-					const retryAfter = parsed?.headers["retry-after"];
-					reject(new GhError(code === "ENOENT" ? "gh_missing" : status === 401 || /gh auth login|not logged/i.test(stderr) ? "not_logged_in" : status === 429 || /rate limit/i.test(stderr) ? "rate_limited" : status === 403 ? "forbidden" : status === 404 ? "not_found" : status !== void 0 && status >= 400 && status < 500 ? "remote_rejected" : code === "ABORT_ERR" ? "interrupted" : "transport_unknown", retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) : void 0, location));
-					return;
-				}
-				if (!parsed) {
-					reject(new GhError("invalid_response", void 0, location));
-					return;
-				}
-				resolve(request.withEtag ? metadata(parsed, false) : parsed.body);
-			});
-			if (request.body) child.stdin.end(JSON.stringify(request.body));
-		});
-	}
-};
-function metadata(parsed, notModified) {
-	const poll = parsed.headers["x-poll-interval"];
-	return {
-		body: notModified ? null : parsed.body,
-		etag: parsed.headers.etag ?? null,
-		pollInterval: poll && /^\d+$/.test(poll) ? Number(poll) : null,
-		notModified
-	};
-}
-// src/channel/_shared/mention.ts
-const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
-const QUOTE_LINE = /^ {0,3}>/;
-/**
-* 平台不会把围栏代码块、行内代码和引用块里的 @ 解析成 mention，
-* 判定点名之前先剥掉这些区域，避免「引用 bot 名字」被当成点名。
-*/
-function stripCodeAndQuotes(body) {
-	const visible = [];
-	let close = null;
-	for (const line of body.split("\n")) {
-		if (close) {
-			if (close.test(line)) close = null;
-			continue;
-		}
-		const open = FENCE_OPEN.exec(line);
-		if (open) {
-			const marker = open[1];
-			close = new RegExp(`^ {0,3}${marker[0]}{${marker.length},}\\s*$`);
-			continue;
-		}
-		if (QUOTE_LINE.test(line)) continue;
-		visible.push(line);
-	}
-	return stripInlineCode(visible.join("\n"));
-}
-function stripInlineCode(text) {
-	let visible = "";
-	let index = 0;
-	while (index < text.length) {
-		if (text[index] !== "`") {
-			visible += text[index];
-			index += 1;
-			continue;
-		}
-		let size = 1;
-		while (text[index + size] === "`") size += 1;
-		const marker = "`".repeat(size);
-		let cursor = index + size;
-		let end = -1;
-		while (cursor < text.length) {
-			const found = text.indexOf(marker, cursor);
-			if (found < 0) break;
-			cursor = found + size;
-			if (text[found - 1] !== "`" && text[cursor] !== "`") {
-				end = cursor;
-				break;
-			}
-		}
-		if (end < 0) {
-			visible += marker;
-			index += size;
-			continue;
-		}
-		visible += " ";
-		index = end;
-	}
-	return visible;
-}
-/** GitHub 的 @ 只要求后面不是用户名字符。 */
-function githubMentioned(body, bots) {
-	const visible = stripCodeAndQuotes(body);
-	return bots.some((bot) => new RegExp(`@${escapeRegex(bot.name)}(?![a-z0-9-])`, "i").test(visible));
-}
-/** GitLab 的 @ 还要求前面不是用户名字符，避免把邮箱当成点名。 */
-function gitlabMentioned(body, bots) {
-	const visible = stripCodeAndQuotes(body);
-	return bots.some((bot) => new RegExp(`(?:^|[^a-z0-9_@])@${escapeRegex(bot.name)}(?![a-z0-9_.-])`, "i").test(visible));
-}
-// src/channel/_shared/ci.ts
-/** 分支 CI 变更落成 ciWatch、ci 话题与触发；只有订阅了这条话题的票才收到通知。 */
-async function notifyBranchCi(input) {
-	const { row: watch } = await db.ciWatch.recordRevision({
-		id: `${input.channel}:${input.ref}`,
-		channelId: input.channel,
-		kind: "branch",
-		ref: input.ref,
-		fingerprint: input.fingerprint,
-		head: input.head,
-		updatedAt: now()
-	});
-	if (input.silent && watch.revision === 0) return;
-	const threadId = `${input.channel}:${input.ref}`;
-	await db.thread.record({
-		id: threadId,
-		channelId: input.channel,
-		refId: input.ref,
-		kind: "ci",
-		title: input.title,
-		url: null,
-		projectId: input.projectId,
-		triage: "claimed",
-		triagedAt: now(),
-		createdAt: now(),
-		updatedAt: now()
-	});
-	const triggerId = `${watch.id}:revision:${watch.revision}`;
-	const at = now();
-	await db.trigger.ingest({
-		id: triggerId,
-		channelId: input.channel,
-		threadId,
-		kind: "ci",
-		actorName: null,
-		human: 0,
-		mentioned: 0,
-		text: input.message,
-		url: input.url,
-		at,
-		ref: input.head
-	});
-	await triggerRouting.recordAdmitted(triggerId, "分支 CI 检查结果变化，进入关联工单评估", at);
-	const deliveries = [];
-	for (const ticketId of await db.ticketThread.listTicketIds(threadId)) {
-		const ticket = await db.ticket.findById(ticketId);
-		if (!ticket || [
-			"done",
-			"completed",
-			"cancelled"
-		].includes(ticket.status)) continue;
-		deliveries.push({
-			target: ticketTarget(ticket),
-			inboxId: `${triggerId}:ticket:${ticketId}`,
-			origin: "system",
-			kind: "notice",
-			title: input.message,
-			message: input.message,
-			threadId,
-			reason: `发给工单 ${ticketId} 的项目编排`
-		});
-	}
-	if (deliveries.length) await triggerRouting.deliver(triggerId, deliveries, void 0, at);
-	else await triggerRouting.recordEvaluationSkipped(triggerId, "没有订阅该话题的活工单，仅记录 CI 变化", at);
-}
-// src/channel/github/service/resource.ts
-const resource$1 = defineService({
-	of(remoteUrl) {
-		if (!remoteUrl) return null;
-		const ssh = /^git@github\.com:([\w.-]+\/[\w.-]+?)(?:\.git)?$/i.exec(remoteUrl);
-		if (ssh) return ssh[1].toLowerCase();
-		try {
-			const url = new URL(remoteUrl);
-			if (!["https:", "ssh:"].includes(url.protocol) || url.hostname !== "github.com" || url.password || url.search || url.hash || url.port) return null;
-			return /^\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(url.pathname)?.[1]?.toLowerCase() ?? null;
-		} catch {
-			return null;
-		}
-	},
-	/**
-	* 仓库改名或转移后，GitHub 对旧全名仍返回 200，只是 full_name 变成新名。
-	* 返回新全名，未改名时返回 null；调用方必须跟随，否则采集会在 probe 阶段永久失败。
-	*/
-	renamed(configured, fullName) {
-		const canonical = resource$1.of(`https://github.com/${fullName}`);
-		if (!canonical) throw new GhError("invalid_response");
-		return canonical === configured ? null : canonical;
-	},
-	parse(value) {
-		const short = /^github:([^/:]+\/[^/:]+):(issue|pull):([1-9]\d*)$/.exec(value);
-		if (short) return {
-			repository: short[1].toLowerCase(),
-			kind: short[2],
-			number: Number(short[3])
-		};
-		let url;
-		try {
-			url = new URL(value);
-		} catch {
-			throw new GhError("invalid_resource");
-		}
-		const match = /^\/([\w.-]+\/[\w.-]+)\/(issues|pull)\/([1-9]\d*)\/?$/i.exec(url.pathname);
-		if (url.protocol !== "https:" || url.hostname !== "github.com" || url.username || url.password || url.port || !match) throw new GhError("invalid_resource");
-		return {
-			repository: match[1].toLowerCase(),
-			kind: match[2] === "pull" ? "pull" : "issue",
-			number: Number(match[3])
-		};
-	},
-	validate(row, target) {
-		const url = resource$1.parse(text(row.html_url));
-		if (number(row.number) !== target.number || url.repository !== target.repository || url.kind !== target.kind) throw new GhError("source_repository_mismatch");
-	},
-	item(row, kind) {
-		const replyToId = row.in_reply_to_id;
-		const replyTo = kind === "review_comment" && typeof replyToId === "number" && Number.isSafeInteger(replyToId) && replyToId > 0 ? String(replyToId) : void 0;
-		return {
-			id: identity(row.id),
-			kind,
-			actor: text(record(row.user).login),
-			body: typeof row.body === "string" ? row.body : typeof row.state === "string" ? row.state : "",
-			url: text(row.html_url),
-			createdAt: timestamp(row.created_at ?? row.submitted_at),
-			updatedAt: timestamp(row.updated_at ?? row.submitted_at ?? row.created_at),
-			...replyTo ? { replyTo } : {}
-		};
-	}
-});
-// src/channel/github/service/ci.ts
-const ci$1 = defineService({
-	async snapshot(remote, root, head, signal) {
-		const previous = await courier.state("github", root.slice(6), `ci_runs:${head}`);
-		const checks = /* @__PURE__ */ new Map();
-		const statuses = /* @__PURE__ */ new Map();
-		const acceptCheck = (check) => {
-			if (check.head_sha !== head) return;
-			const key = `${identity(record(check.app).id)}:${text(check.name)}`;
-			const prior = checks.get(key);
-			if (!prior || number(check.id) > number(prior.id) || check.id === prior.id && !(prior.status === "completed" && check.status !== "completed") && timestamp(check.completed_at ?? check.started_at ?? check.created_at) >= timestamp(prior.completed_at ?? prior.started_at ?? prior.created_at)) checks.set(key, check);
-		};
-		const acceptStatus = (status) => {
-			const key = text(status.context);
-			const prior = statuses.get(key);
-			if (!prior || timestamp(status.updated_at ?? status.created_at) > timestamp(prior.updated_at ?? prior.created_at) || timestamp(status.updated_at ?? status.created_at) === timestamp(prior.updated_at ?? prior.created_at) && number(status.id) > number(prior.id)) statuses.set(key, status);
-		};
-		for (const check of previous?.checks ?? []) acceptCheck(check);
-		for (const status of previous?.statuses ?? []) acceptStatus(status);
-		for (const kind of ["check-runs", "status"]) for (let page = 1;; page++) {
-			const response = record(await remote.request(`${root}/commits/${encodeURIComponent(head)}/${kind}?per_page=100&page=${page}`, signal));
-			if (kind === "status" && response.sha !== head) throw new GhError("ci_head_mismatch");
-			const rows = array(response[kind === "check-runs" ? "check_runs" : "statuses"]).map(record);
-			for (const row of rows) (kind === "check-runs" ? acceptCheck : acceptStatus)(row);
-			if (rows.length < 100) break;
-		}
-		const states = [...checks.values()].map((check) => check.status === "in_progress" ? "running" : check.status !== "completed" ? "pending" : [
-			"success",
-			"neutral",
-			"skipped"
-		].includes(String(check.conclusion)) ? "passing" : "failing");
-		states.push(...[...statuses.values()].map((status) => status.state === "success" ? "passing" : status.state === "pending" ? "pending" : "failing"));
-		const result = {
-			state: states.includes("failing") ? "failing" : states.includes("running") ? "running" : !states.length || states.includes("pending") ? "pending" : "passing",
-			checks: [...checks.values()],
-			statuses: [...statuses.values()]
-		};
-		await courier.record("github", root.slice(6), `ci_runs:${head}`, result);
-		return result;
-	},
-	async branch(remote, projectId, branch, signal) {
-		const project = await remote.project(projectId);
-		const repository = resource$1.of(project.remoteUrl);
-		if (!await observed(projectId, repository, branch)) return;
-		await remote.probe(projectId, signal);
-		const commit = record(await remote.request(`repos/${repository}/commits/${encodeURIComponent(branch)}`, signal));
-		const head = text(commit.sha);
-		const snapshot = await ci$1.snapshot(remote, `repos/${repository}`, head, signal);
-		const failing = snapshot.checks.filter((check) => check.status === "completed" && ![
-			"success",
-			"neutral",
-			"skipped"
-		].includes(String(check.conclusion))).map((check) => text(check.name));
-		failing.push(...snapshot.statuses.filter((status) => !["success", "pending"].includes(String(status.state))).map((status) => text(status.context)));
-		await notifyBranchCi({
-			channel: "github",
-			projectId,
-			ref: `${repository}:branch:${branch}`,
-			fingerprint: digest({
-				state: snapshot.state,
-				failing: failing.sort()
-			}),
-			head,
-			title: `CI ${branch}`,
-			message: `${branch} CI ${snapshot.state}${failing.length ? `: ${failing.join(", ")}` : ""}`,
-			url: `https://github.com/${repository}/commit/${head}`,
-			silent: !failing.length
-		});
-	}
-});
-/**
-* 分支 CI 只有挂了活票才有消费方：没人订阅时不再每轮为它花 5 个请求。
-* 每个分支第一次观察时仍会跑一次，把话题和 ciWatch 基线落下来，之后订阅了才会继续轮询。
-*/
-async function observed(projectId, repository, branch) {
-	const ref = `${repository}:branch:${branch}`;
-	const threadId = `github:${ref}`;
-	if ((await db.ticketThread.listFollowers(threadId)).some((follower) => ![
-		"done",
-		"completed",
-		"cancelled"
-	].includes(follower.status))) return true;
-	const known = await db.ciWatch.findTarget("github", "branch", ref);
-	const thread = await db.thread.findById(threadId);
-	if (known && thread) return false;
-	if (!thread) {
-		const at = now();
-		await db.thread.record({
-			id: threadId,
-			channelId: "github",
-			refId: ref,
-			kind: "ci",
-			title: `CI ${branch}`,
-			url: null,
-			projectId,
-			triage: "claimed",
-			triagedAt: at,
-			createdAt: at,
-			updatedAt: at
-		});
-	}
-	return !known;
-}
-// src/channel/github/service/binding.ts
-const binding$1 = defineService({ of(channel) {
-	return {
-		delivery: {
-			channel: "github",
-			detail: false,
-			parse: async (value) => resource$1.parse(value),
-			scope: (target) => target.repository,
-			projectFor: (target) => channel.projectForRepository(target.repository),
-			probe: (projectId, signal) => channel.probe(projectId, signal),
-			comments: (target, signal) => channel.pages(`repos/${target.repository}/issues/${target.number}/comments`, signal),
-			authorId: (row) => record(row.user).id != null ? identity(record(row.user).id) : null,
-			body: (row) => typeof row.body === "string" ? row.body : "",
-			post: async (target, body, signal) => record(await channel.request(`repos/${target.repository}/issues/${target.number}/comments`, signal, "POST", { body })),
-			commentUrl: (row, target) => {
-				const url = text(row.html_url);
-				const remote = resource$1.parse(url);
-				if (remote.repository !== target.repository || remote.number !== target.number) throw new GhError("managed_comment_mismatch");
-				return url;
-			},
-			skipReasons: []
-		},
-		collector: {
-			channel: "github",
-			detail: false,
-			status: true,
-			scope: async (project) => resource$1.of(project.remoteUrl),
-			project: (projectId) => channel.project(projectId),
-			probe: (projectId, signal) => channel.probe(projectId, signal),
-			collect: (context, signal) => channel.collectProject(context, signal),
-			collectBranch: (projectId, branch, signal) => ci$1.branch(channel, projectId, branch, signal),
-			onFailure: (project, reason) => console.error(`[github:collect] ${project.name} ${project.remoteUrl} -> ${reason}`)
-		},
-		ingestor: {
-			channel: "github",
-			bots: async () => (await db.channelAccount.findByChannel("github")).filter((account) => account.role === "bot"),
-			actor: (row) => text(record(row.user).login),
-			human: (row, bots) => {
-				const author = record(row.user);
-				const name = text(author.login);
-				return author.type !== "Bot" && !name.endsWith("[bot]") && !bots.some((bot) => bot.name.toLowerCase() === name.toLowerCase());
-			},
-			body: (row) => typeof row.body === "string" ? row.body : typeof row.state === "string" ? row.state : "",
-			url: (row) => text(row.html_url),
-			ref: (row) => row.head ? text(record(row.head).ref) : null,
-			at: (row, kind) => kind === "close" ? timestamp(row.closed_at ?? row.updated_at ?? row.created_at) : timestamp(row.created_at ?? row.submitted_at),
-			createdAt: (row) => timestamp(row.created_at ?? row.submitted_at),
-			mentioned: githubMentioned,
-			onSubscribedTicket: async (ticket) => {
-				if (ticket.status !== "review" || ticket.paused) return;
-				const decision = await authorization.recheck(ticket.id);
-				if (!decision.allowed) {
-					await authorization.notifyDenied(ticket.id, decision);
-					return;
-				}
-				await db.worker.queue(ticket.id, ticket.projectId, void 0, false, "human").catch(() => void 0);
-			}
-		},
-		answerer: {
-			channel: "github",
-			admin: async (row) => {
-				const author = record(row.user);
-				const login = text(author.login);
-				const accounts = await db.channelAccount.findByChannel("github");
-				if (author.type !== "User" || login.endsWith("[bot]") || accounts.some((account) => account.role === "bot" && account.name.toLowerCase() === login.toLowerCase())) return false;
-				return administrator.isAdministrator("github", login);
-			},
-			scope: async (thread) => resource$1.parse(thread.url).repository
-		}
-	};
-} });
-// src/channel/github/service/pull.ts
-const pull = defineService({
-	async collect(remote, projectId, threadId, signal) {
-		return singlet.immediate(`github:exclusive:pull:${threadId}`, async () => {
-			const project = await remote.project(projectId);
-			await remote.probe(projectId, signal);
-			const thread = await db.thread.findById(threadId);
-			if (!thread?.url || thread.kind !== "pull") throw new GhError("invalid_pull_request");
-			const target = resource$1.parse(thread.url);
-			if (target.repository !== resource$1.of(project.remoteUrl)) throw new GhError("source_repository_mismatch");
-			const root = `repos/${target.repository}`;
-			const detail = record(await remote.request(`${root}/pulls/${target.number}`, signal));
-			resource$1.validate(detail, target);
-			const head = text(record(detail.head).sha);
-			const base = record(detail.base);
-			if (text(record(base.repo).full_name).toLowerCase() !== target.repository) throw new GhError("pull_request_mismatch");
-			const state = detail.merged === true ? "merged" : detail.state === "open" ? "open" : detail.state === "closed" ? "closed" : null;
-			if (!state) throw new GhError("invalid_response");
-			const previous = await courier.state("github", target.repository, `pr_fact:${target.number}`);
-			const updatedAt = timestamp(detail.updated_at);
-			if (previous && (previous.updatedAt > updatedAt || previous.state === "merged" && state !== "merged")) return {
-				ok: false,
-				reason: "stale_pr_snapshot"
-			};
-			let ciState = previous?.head === head ? previous.ciState : "pending";
-			let ciError;
-			let ciLocation;
-			let snapshot;
-			try {
-				snapshot = await ci$1.snapshot(remote, root, head, signal);
-				ciState = snapshot.state;
-			} catch (error) {
-				if (signal?.aborted) throw error;
-				ciError = courier.failure(error, false);
-				ciLocation = `pull:${target.number}:ci`;
-			}
-			const fact = {
-				head,
-				base: text(base.ref),
-				state,
-				ciState,
-				collectedAt: now(),
-				updatedAt,
-				ciError,
-				url: text(detail.html_url)
-			};
-			await courier.record("github", target.repository, `pr_fact:${target.number}`, fact);
-			if (typeof detail.title === "string" && detail.title && thread.title !== detail.title) await db.thread.setTitle(thread.id, detail.title);
-			for (const ticket of await db.ticket.listByPullRequest(projectId, thread.url)) {
-				await db.ticketThread.link(ticket.id, thread.id, now());
-				await db.ticket.setPullRequest(ticket.id, thread.url, state, ciState);
-			}
-			const subscriptions = await db.ticketThread.listTicketIds(thread.id);
-			for (const ticketId of subscriptions) {
-				const ticket = await db.ticket.findById(ticketId);
-				if (ticket?.projectId === projectId && ticket.prUrl === thread.url) await db.ticket.setPullRequest(ticketId, thread.url, state, ciState);
-			}
-			if (state === "merged" || state === "closed") await pull.closed(remote, projectId, thread, state, detail.merged === true ? timestamp(detail.merged_at ?? detail.closed_at ?? detail.updated_at) : timestamp(detail.closed_at ?? detail.updated_at));
-			const fingerprint = digest({
-				head,
-				state,
-				ciState,
-				ciError,
-				checks: snapshot?.checks,
-				statuses: snapshot?.statuses
-			});
-			const ref = `${target.repository}:${target.number}`;
-			const { row: watch } = await db.ciWatch.recordRevision({
-				id: `github:pull:${ref}`,
-				channelId: "github",
-				kind: "pull",
-				ref,
-				fingerprint,
-				head,
-				updatedAt: now()
-			});
-			const triggerId = `${watch.id}:revision:${watch.revision}`;
-			const message = `PR #${target.number}: ${state}, CI ${ciState}${ciError ? ` (${ciError})` : ""}`;
-			const at = now();
-			let created = false;
-			if (!await db.trigger.exists(triggerId)) {
-				await db.trigger.ingest({
-					id: triggerId,
-					channelId: "github",
-					threadId,
-					kind: "ci",
-					actorName: null,
-					human: 0,
-					mentioned: 0,
-					text: message,
-					url: thread.url,
-					at,
-					ref: head
-				});
-				await triggerRouting.recordAdmitted(triggerId, "PR 检查状态变化，进入关联工单评估", at);
-				created = true;
-			}
-			const deliveries = [];
-			for (const ticketId of subscriptions) {
-				const ticket = await db.ticket.findById(ticketId);
-				if (ticket?.projectId === projectId && ![
-					"done",
-					"completed",
-					"cancelled"
-				].includes(ticket.status)) deliveries.push({
-					target: ticketTarget(ticket),
-					inboxId: `${triggerId}:ticket:${ticketId}`,
-					origin: "system",
-					kind: "notice",
-					title: message,
-					message,
-					threadId,
-					reason: `发给工单 ${ticketId} 的项目编排`
-				});
-			}
-			if (deliveries.length) await triggerRouting.deliver(triggerId, deliveries, void 0, at);
-			else if (created) await triggerRouting.recordEvaluationSkipped(triggerId, "没有可接收该 CI 变化的工单", at);
-			return {
-				ok: !ciError,
-				...ciError ? {
-					reason: ciError,
-					location: ciLocation
-				} : {}
-			};
-		});
-	},
-	async closed(remote, projectId, thread, outcome, at) {
-		await closeThread({
-			channel: "github",
-			projectId,
-			thread,
-			outcome,
-			at,
-			closeIssue: async (url) => {
-				const target = resource$1.parse(url);
-				if (target.kind !== "issue") return;
-				await remote.request(`repos/${target.repository}/issues/${target.number}`, void 0, "PATCH", { state: "closed" });
-			}
-		});
-	}
-});
-// src/channel/github/channel.ts
-/** 身份与仓库校验按项目缓存：闲置项目每轮为它重复花 2 个请求。 */
-const PROBE_TTL_MS = 6e5;
-/** GitHub 的 x-poll-interval 只在 notifications 响应里，低频刷新即可。 */
-const SERVER_POLL_TTL_MS = 3e5;
-var GitHubChannel = class {
-	runner;
-	delivery;
-	collector;
-	ingestor;
-	answerer;
-	probes = /* @__PURE__ */ new Map();
-	serverPoll = null;
-	constructor(runner = new ExecFileGhRunner()) {
-		this.runner = runner;
-		const ports = binding$1.of(this);
-		this.delivery = ports.delivery;
-		this.collector = ports.collector;
-		this.ingestor = ports.ingestor;
-		this.answerer = ports.answerer;
-	}
-	async request(path, signal, method = "GET", body, headers) {
-		signal?.throwIfAborted();
-		return this.runner.request({
-			site: "github.com",
-			path,
-			method,
-			body,
-			headers,
-			signal
-		});
-	}
-	/** 读一次响应头：仓库级流要 ETag，通知接口要 x-poll-interval。 */
-	async requestValue(path, signal, headers) {
-		const value = await this.runner.request({
-			site: "github.com",
-			method: "GET",
-			path,
-			headers,
-			signal,
-			withEtag: true
-		});
-		if (!value || typeof value !== "object") throw new GhError("invalid_response");
-		return value;
-	}
-	/**
-	* GitHub 通过 notifications 的 x-poll-interval 要求不早于某个间隔轮询。
-	* 我们只取这个头，不消费通知内容；失败时退回配置间隔，并按 TTL 缓存，避免每轮重试。
-	*/
-	async pollInterval(signal) {
-		if (this.serverPoll && Date.now() - this.serverPoll.at < SERVER_POLL_TTL_MS) return this.serverPoll.seconds;
-		try {
-			const value = await this.requestValue("notifications?per_page=1", signal);
-			this.serverPoll = {
-				at: Date.now(),
-				seconds: value.pollInterval ?? 60
-			};
-		} catch (error) {
-			if (signal?.aborted) throw error;
-			this.serverPoll = {
-				at: Date.now(),
-				seconds: 60
-			};
-		}
-		return this.serverPoll.seconds;
-	}
-	/** 最近一次读到的服务端间隔，不发请求；调度器先用它判断是否到点。 */
-	pollIntervalSeconds() {
-		return this.serverPoll?.seconds ?? 60;
-	}
-	async project(projectId) {
-		const project = await db.project.findById(projectId);
-		if (!project || !resource$1.of(project.remoteUrl)) throw new GhError("unknown_repository");
-		if (!project.enabled) throw new GhError("project_disabled");
-		return project;
-	}
-	/** 仓库唯一对应一个启用项目时返回它；没有项目或不止一个都不猜。 */
-	async bindingProject(repository) {
-		const projects = (await db.project.listAll()).filter((project) => project.enabled && resource$1.of(project.remoteUrl) === repository);
-		return projects.length === 1 ? projects[0].id : null;
-	}
-	async projectForRepository(repository) {
-		const match = async (name) => (await db.project.listAll()).filter((project) => project.enabled && resource$1.of(project.remoteUrl) === name);
-		let projects = await match(repository);
-		if (!projects.length) {
-			const canonical = await this.canonicalRepository(repository);
-			if (canonical) projects = await match(canonical);
-		}
-		if (projects.length !== 1) throw new GhError(projects.length ? "ambiguous_repository" : "unknown_repository");
-		return projects[0];
-	}
-	async canonicalRepository(repository) {
-		try {
-			const remote = record(await this.request(`repos/${repository}`));
-			return resource$1.renamed(repository, text(remote.full_name));
-		} catch {
-			return null;
-		}
-	}
-	async probe(projectId, signal) {
-		const cached = this.probes.get(projectId);
-		if (cached && Date.now() - cached.at < PROBE_TTL_MS) return cached.identity;
-		const identity = this.verify(projectId, signal);
-		const entry = {
-			at: Date.now(),
-			identity
-		};
-		this.probes.set(projectId, entry);
-		identity.catch(() => {
-			if (this.probes.get(projectId) === entry) this.probes.delete(projectId);
-		});
-		return identity;
-	}
-	async verify(projectId, signal) {
-		const project = await this.project(projectId);
-		if (!(await db.channel.findById("github"))?.enabled) throw new GhError("channel_disabled");
-		const bots = (await db.channelAccount.findByRole("github", "bot")).filter((account) => account.status === "online");
-		const account = record(await this.request("user", signal));
-		const providerId = identity(account.id);
-		const login = text(account.login);
-		if (!bots.some((bot) => bot.name.toLowerCase() === login.toLowerCase())) throw new GhError("account_mismatch");
-		const repository = resource$1.of(project.remoteUrl);
-		const remote = record(await this.request(`repos/${repository}`, signal));
-		const canonical = resource$1.renamed(repository, text(remote.full_name)) ?? repository;
-		if (canonical !== repository) {
-			await db.project.setRemoteUrl(project.id, `https://github.com/${canonical}`, now());
-			await db.sourceState.renameScope("github", repository, canonical, now());
-			await courier.record("github", canonical, "repository_renamed", {
-				from: repository,
-				to: canonical
-			});
-		}
-		const result = {
-			providerId,
-			login,
-			repositoryId: identity(remote.id),
-			defaultBranch: typeof remote.default_branch === "string" ? remote.default_branch : null
-		};
-		const previous = await courier.state("github", canonical, "verified_environment");
-		if (previous && (previous.providerId !== providerId || previous.repositoryId !== result.repositoryId)) throw new GhError("environment_identity_changed");
-		await courier.record("github", canonical, "verified_environment", result);
-		return result;
-	}
-	async pages(path, signal) {
-		return (await courier.pages(async (page) => ({ rows: array(await this.request(`${path + (path.includes("?") ? "&" : "?")}per_page=100&page=${page}`, signal)).map(record) }))).rows;
-	}
-	async read(value, offset = 0, limit = 50, signal) {
-		const target = resource$1.parse(value);
-		const project = await this.projectForRepository(target.repository);
-		await this.probe(project.id, signal);
-		const root = `repos/${target.repository}`;
-		const main = record(await this.request(root + (target.kind === "pull" ? "/pulls/" : "/issues/") + target.number, signal));
-		resource$1.validate(main, target);
-		const items = [resource$1.item(main, target.kind)];
-		for (const row of await this.pages(`${root}/issues/${target.number}/comments`, signal)) items.push(resource$1.item(row, "comment"));
-		if (target.kind === "pull") {
-			for (const row of await this.pages(`${root}/pulls/${target.number}/reviews`, signal)) items.push(resource$1.item(row, "review"));
-			for (const row of await this.pages(`${root}/pulls/${target.number}/comments`, signal)) items.push(resource$1.item(row, "review_comment"));
-		}
-		items.splice(1, items.length - 1, ...items.slice(1).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)));
-		return {
-			...courier.page(items, offset, limit),
-			next_resource: null
-		};
-	}
-	async normalize(value) {
-		const target = resource$1.parse(value);
-		return `https://github.com/${target.repository}/${target.kind === "pull" ? "pull" : "issues"}/${target.number}`;
-	}
-	async readable(value) {
-		try {
-			await this.normalize(value);
-			return true;
-		} catch {
-			return false;
-		}
-	}
-	async harvest(signal) {
-		return courier.harvest(this.collector, signal);
-	}
-	async collect(projectId, branch, signal) {
-		return courier.collect(this.collector, projectId, branch, signal);
-	}
-	async collectProject(context, signal) {
-		const repo = context.scope;
-		const { attempt, fail, baseline, environment } = context;
-		const owner = await this.bindingProject(repo);
-		if (owner) await bindThreads({
-			channel: "github",
-			refPrefix: `${repo}:`,
-			projectId: owner
-		});
-		await attempt("topics", () => this.stream(repo, "topics", `repos/${repo}/issues?state=all&sort=updated&direction=asc`, baseline, async (row) => {
-			const target = {
-				repository: repo,
-				number: number(row.number),
-				kind: row.pull_request ? "pull" : "issue"
-			};
-			resource$1.validate(row, target);
-			const thread = await this.ensureThread(target, row, owner);
-			const kind = target.kind === "issue" && row.state === "closed" ? "close" : "open";
-			await courier.ingest(this.ingestor, thread, row, kind, baseline, kind);
-			if (target.kind === "pull") await this.collectPullRequest(context.projectId, thread.id, target.number, signal);
-		}, signal));
-		await attempt("comments", () => this.stream(repo, "comments", `repos/${repo}/issues/comments?sort=updated&direction=asc`, baseline, async (row) => {
-			const match = /^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(text(row.issue_url));
-			if (!match || match[1].toLowerCase() !== repo) throw new GhError("source_repository_mismatch");
-			const thread = await db.thread.findByRef("github", `${repo}:${match[2]}`);
-			if (thread) {
-				await courier.answers(this.answerer, thread, row, environment, "comment");
-				await courier.ingest(this.ingestor, thread, row, "comment", baseline, "comment");
-			}
-		}, signal));
-		for (const thread of await db.thread.listByChannel("github")) {
-			if (thread.kind !== "pull" || !thread.url) continue;
-			const ticketIds = await db.ticketThread.listTicketIds(thread.id);
-			if (!ticketIds.length) continue;
-			if (!await courier.polled(ticketIds, thread.updatedAt)) continue;
-			if ((await Promise.all(ticketIds.map((id) => db.ticket.findById(id)))).every((ticket) => !!ticket && [
-				"done",
-				"completed",
-				"cancelled"
-			].includes(ticket.status) && !!ticket.prState && ["merged", "closed"].includes(ticket.prState))) continue;
-			let target;
-			try {
-				target = resource$1.parse(thread.url);
-			} catch (error) {
-				fail(error, "pull");
-				continue;
-			}
-			if (target.repository !== repo) continue;
-			await attempt(`pull:${target.number}`, async () => {
-				const root = `repos/${repo}/pulls/${target.number}`;
-				for (const [path, kind] of [["reviews", "review"], ["comments", "review_comment"]]) await attempt(`pull:${target.number}:${path}`, async () => {
-					await this.stream(repo, `pull:${target.number}:${path}`, `${root}/${path}?sort=updated&direction=asc`, baseline, async (row) => {
-						await courier.answers(this.answerer, thread, row, environment, kind);
-						await courier.ingest(this.ingestor, thread, row, "comment", baseline, kind);
-					}, signal);
-				});
-				await this.collectPullRequest(context.projectId, thread.id, target.number, signal);
-			});
-		}
-		if (environment.defaultBranch) await attempt("ci", () => ci$1.branch(this, context.projectId, environment.defaultBranch, signal));
-	}
-	async stream(repository, name, path, baseline, accept, signal) {
-		await courier.stream({
-			channel: "github",
-			scope: repository,
-			name,
-			initial: { since: baseline },
-			read: async (cursor) => {
-				const conditional = cursor.etag && cursor.etagSince === cursor.since ? { "If-None-Match": cursor.etag } : void 0;
-				const value = await this.requestValue(`${path}&since=${encodeURIComponent(cursor.since)}&per_page=100`, signal, conditional);
-				if (value.notModified) return {
-					rows: [],
-					notModified: true,
-					etag: cursor.etag ?? value.etag
-				};
-				return {
-					rows: array(value.body).map(record),
-					notModified: false,
-					etag: value.etag
-				};
-			},
-			advance: (cursor, rows) => {
-				const newest = Math.max(...rows.map((row) => Date.parse(timestamp(row.updated_at ?? row.submitted_at ?? row.created_at))).filter(Number.isFinite));
-				const moved = Number.isFinite(newest) ? (/* @__PURE__ */ new Date(newest - 5e3)).toISOString() : cursor.since;
-				return {
-					since: moved > cursor.since ? moved : cursor.since,
-					etagSince: cursor.since
-				};
-			},
-			accept,
-			signal
-		});
-	}
-	async ensureThread(target, row, projectId) {
-		return recordThread({
-			channel: "github",
-			refId: `${target.repository}:${target.number}`,
-			kind: target.kind,
-			title: text(row.title),
-			url: text(row.html_url),
-			createdAt: timestamp(row.created_at),
-			updatedAt: timestamp(row.updated_at),
-			projectId
-		});
-	}
-	async collectPullRequest(projectId, threadId, number, signal) {
-		try {
-			const result = await pull.collect(this, projectId, threadId, signal);
-			if (!result.ok) throw new GhError(result.reason, void 0, result.location ?? `pull:${number}`);
-		} catch (error) {
-			if (error instanceof ChannelError && !error.location) error.location = `pull:${number}`;
-			throw error;
-		}
-	}
-	async publish(inboxId, signal) {
-		return courier.publish(this.delivery, inboxId, signal);
-	}
-	async flush(signal) {
-		return courier.flush(this.delivery, signal);
-	}
-};
-const github = new GitHubChannel();
-// src/channel/gitlab/runner.ts
-var GitLabError = class extends ChannelError {};
-var FetchGitLabRunner = class {
-	async request(request) {
-		if (request.signal?.aborted) throw new GitLabError("interrupted");
-		const configured = await channel.connection("gitlab");
-		if (!configured?.enabled) throw new GitLabError("channel_disabled");
-		const site = gitlabSite(configured.host);
-		if (request.site !== site || !/^(?:user$|projects(?:\/|$))/.test(request.path) || request.path.includes("\\") || request.path.includes("#") || /[\r\n]/.test(request.path)) throw new GitLabError("scope_denied");
-		const url = new URL(`${site}/api/v4/${request.path}`);
-		if (url.origin !== site || !url.pathname.startsWith("/api/v4/")) throw new GitLabError("scope_denied");
-		const token = configured.token;
-		if (!token?.trim()) throw new GitLabError("not_logged_in");
-		if (request.signal?.aborted) throw new GitLabError("interrupted");
-		const env = await channelProxyEnvironment(url, process.env);
-		const dispatcher = await createRouteDispatcher({ get: (name) => env[name] === void 0 ? void 0 : { value: env[name] } }, { allowH2: false });
-		try {
-			let response;
-			try {
-				response = await fetch(url.href, {
-					dispatcher,
-					method: request.method,
-					headers: {
-						"private-token": token,
-						"accept": "application/json",
-						...request.body ? { "content-type": "application/json" } : {},
-						...request.headers
-					},
-					...request.body ? { body: JSON.stringify(request.body) } : {},
-					redirect: "follow",
-					signal: request.signal ? AbortSignal.any([request.signal, AbortSignal.timeout(3e4)]) : AbortSignal.timeout(3e4)
-				});
-			} catch (error) {
-				const cause = error.cause;
-				const detail = [
-					error instanceof Error ? error.message : String(error),
-					cause?.message,
-					cause?.code
-				].filter(Boolean).join(" / ");
-				throw new GitLabError(request.signal?.aborted ? "interrupted" : `transport_unknown: ${detail.slice(0, 200)}`);
-			}
-			if (response.status === 304) {
-				await response.body?.cancel();
-				return {
-					body: null,
-					etag: response.headers.get("etag") ?? null,
-					notModified: true
-				};
-			}
-			if (!response.ok) {
-				await response.body?.cancel();
-				const retry = response.headers.get("retry-after");
-				const retryAfter = retry && /^\d+$/.test(retry) ? Number(retry) : retry ? Math.max(0, Math.ceil((Date.parse(retry) - Date.now()) / 1e3)) : void 0;
-				throw new GitLabError(response.status === 401 ? "not_logged_in" : response.status === 429 ? "rate_limited" : response.status === 403 ? "forbidden" : response.status === 404 ? "not_found" : response.status >= 400 && response.status < 500 ? "remote_rejected" : "transport_unknown", Number.isFinite(retryAfter) ? retryAfter : void 0);
-			}
-			let body;
-			try {
-				body = await response.json();
-			} catch {
-				throw new GitLabError("invalid_response");
-			}
-			return request.withEtag ? {
-				body,
-				etag: response.headers.get("etag") ?? null
-			} : body;
-		} finally {
-			await dispatcher.close();
-		}
-	}
-};
-function gitlabSite(host) {
-	let url;
-	try {
-		url = new URL(host ?? "https://gitlab.com");
-	} catch {
-		throw new GitLabError("invalid_channel_host");
-	}
-	if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.pathname !== "/" || url.search || url.hash) throw new GitLabError("invalid_channel_host");
-	return url.origin;
-}
-// src/channel/gitlab/service/hosts.ts
-const STATE = "web_hosts";
-let stored = null;
-let loading;
-/**
-* 自建 GitLab 常把 API 放在 IP、`external_url` 用域名，API 返回的 `web_url` 因此与配置的站点不同源。
-* 这里保存从已认证 API 学到的网页 host，让同一实例的两种形态都能解析。
-*/
-const hosts = defineService({
-	ready() {
-		loading ??= load();
-		return loading;
-	},
-	allowed(site) {
-		const configured = new URL(gitlabSite(site));
-		const aliases = stored?.site === configured.origin ? stored.hosts : [];
-		return [.../* @__PURE__ */ new Set([configured.host, ...aliases])];
-	},
-	async learn(site, webUrl) {
-		const configured = new URL(gitlabSite(site));
-		let host;
-		try {
-			host = new URL(webUrl).host;
-		} catch {
-			return;
-		}
-		const aliases = stored?.site === configured.origin ? stored.hosts : [];
-		if (!host || host === configured.host || aliases.includes(host)) return;
-		const next = {
-			site: configured.origin,
-			hosts: [...aliases, host]
-		};
-		stored = next;
-		await db.sourceState.set("gitlab", STATE, JSON.stringify(next), (/* @__PURE__ */ new Date()).toISOString());
-	}
-});
-async function load() {
-	const row = await db.sourceState.find("gitlab", STATE);
-	if (!row) return;
-	try {
-		const value = JSON.parse(row.value);
-		if (value && typeof value === "object" && !Array.isArray(value) && "site" in value && "hosts" in value && typeof value.site === "string" && Array.isArray(value.hosts)) stored = {
-			site: value.site,
-			hosts: value.hosts.filter((host) => typeof host === "string")
-		};
-	} catch {}
-}
-// src/channel/gitlab/service/resource.ts
-const resource = defineService({
-	remote(remoteUrl, host) {
-		if (!remoteUrl) return null;
-		const site = gitlabSite(host);
-		const allowed = hosts.allowed(site);
-		const scp = /^git@([^/:]+):(.+)$/.exec(remoteUrl);
-		if (scp) {
-			if (!allowed.some((entry) => hostnameOf(entry) === scp[1].toLowerCase())) return null;
-			const repository = resource.path(scp[2].replace(/\.git$/, ""));
-			return repository ? {
-				site,
-				repository
-			} : null;
-		}
-		try {
-			const url = new URL(remoteUrl);
-			if (![
-				"http:",
-				"https:",
-				"ssh:"
-			].includes(url.protocol) || !allowed.includes(url.host) || url.password || url.search || url.hash) return null;
-			if (url.protocol === "ssh:" ? url.username !== "git" : Boolean(url.username)) return null;
-			const repository = resource.path(url.pathname.replace(/^\//, "").replace(/\/$/, "").replace(/\.git$/, ""));
-			return repository ? {
-				site,
-				repository
-			} : null;
-		} catch {
-			return null;
-		}
-	},
-	path(value) {
-		const segments = value.split("/");
-		return segments.length >= 2 && segments.every((segment) => /^\w[\w.-]*$/.test(segment) && segment !== "." && segment !== "..") ? value : null;
-	},
-	parse(value, site) {
-		const short = /^gitlab:([^:]+):(issue|pull|mr):([1-9]\d*)$/.exec(value);
-		if (short) {
-			const repository = resource.path(short[1]);
-			const number = Number(short[3]);
-			if (repository && Number.isSafeInteger(number)) return {
-				site,
-				repository,
-				kind: short[2] === "issue" ? "issue" : "pull",
-				number
-			};
-			throw new GitLabError("invalid_resource");
-		}
-		let url;
-		try {
-			url = new URL(value.startsWith("gitlab/") ? `${site}/${value.slice(7)}` : value);
-		} catch {
-			throw new GitLabError("invalid_resource");
-		}
-		const match = /^\/(.+?)(?:\/-\/(issues|work_items|merge_requests)|\/(issues|merge_requests))\/([1-9]\d*)\/?$/.exec(url.pathname);
-		const repository = match && resource.path(match[1]);
-		const number = Number(match?.[4]);
-		if (!["http:", "https:"].includes(url.protocol) || !hosts.allowed(site).includes(url.host) || url.username || url.password || url.search || url.hash && !/^#note_[1-9]\d*$/.test(url.hash) || !repository || !Number.isSafeInteger(number)) throw new GitLabError("invalid_resource");
-		return {
-			site,
-			repository,
-			kind: (match[2] ?? match[3]) === "merge_requests" ? "pull" : "issue",
-			number
-		};
-	},
-	source(target) {
-		return `${target.site}/${target.repository}`;
-	},
-	url(target) {
-		return `${resource.source(target)}/${target.kind === "issue" ? "issues" : "merge_requests"}/${target.number}`;
-	},
-	apiRoot(target) {
-		return `projects/${encodeURIComponent(target.repository)}/${target.kind === "issue" ? "issues" : "merge_requests"}/${target.number}`;
-	},
-	validateTopic(row, target) {
-		const remote = resource.parse(text(row.web_url), target.site);
-		if (number(row.iid) !== target.number || resource.url(remote) !== resource.url(target)) throw new GitLabError("source_repository_mismatch");
-	},
-	validateNote(row, target) {
-		identity(row.id);
-		if (row.noteable_iid !== void 0 && number(row.noteable_iid) !== target.number) throw new GitLabError("source_repository_mismatch");
-		if (row.noteable_type !== void 0 && row.noteable_type !== (target.kind === "issue" ? "Issue" : "MergeRequest")) throw new GitLabError("source_repository_mismatch");
-		if (row.web_url !== void 0 && resource.url(resource.parse(text(row.web_url), target.site)) !== resource.url(target)) throw new GitLabError("source_repository_mismatch");
-	},
-	item(row, kind, target) {
-		if (kind === "comment") resource.validateNote(row, target);
-		return {
-			id: identity(row.id),
-			kind,
-			actor: text(record(row.author).username),
-			body: typeof row.body === "string" ? row.body : typeof row.description === "string" ? row.description : typeof row.state === "string" ? row.state : "",
-			url: kind === "comment" ? `${resource.url(target)}#note_${identity(row.id)}` : text(row.web_url),
-			createdAt: timestamp(row.created_at),
-			updatedAt: timestamp(row.updated_at ?? row.created_at)
-		};
-	}
-});
-function hostnameOf(host) {
-	try {
-		return new URL(`http://${host}`).hostname;
-	} catch {
-		return host;
-	}
-}
-// src/channel/gitlab/service/ci.ts
-const ci = defineService({
-	async branch(remote, projectId, branch, signal) {
-		const project = await remote.project(projectId);
-		const site = await remote.site();
-		const target = resource.remote(project.remoteUrl, site);
-		if (!target) return;
-		const path = `projects/${encodeURIComponent(target.repository)}/pipelines?ref=${encodeURIComponent(branch)}&per_page=1`;
-		const latest = array(await remote.request(site, path, signal)).map(record)[0];
-		if (!latest) return;
-		const state = text(latest.status);
-		const head = text(latest.sha);
-		await notifyBranchCi({
-			channel: "gitlab",
-			projectId,
-			ref: `${target.repository}:branch:${branch}`,
-			fingerprint: digest({
-				state,
-				head
-			}),
-			head,
-			title: `CI ${branch}`,
-			message: `${branch} CI ${state}`,
-			url: text(latest.web_url),
-			silent: [
-				"success",
-				"skipped",
-				"manual"
-			].includes(state)
-		});
-	},
-	async activeBranches(remote, site, repository, signal) {
-		const path = `projects/${encodeURIComponent(repository)}/merge_requests?state=opened&per_page=100`;
-		const rows = array(await remote.request(site, path, signal)).map(record);
-		return [...new Set(rows.map((row) => text(row.source_branch)).filter(Boolean))];
-	},
-	async defaultBranch(remote, site, repository, signal) {
-		const row = record(await remote.request(site, `projects/${encodeURIComponent(repository)}`, signal));
-		return (typeof row.default_branch === "string" ? row.default_branch.trim() : "") || null;
-	}
-});
-// src/channel/gitlab/service/binding.ts
-const binding = defineService({ of(channel) {
-	return {
-		collect: collectPort(channel),
-		delivery: deliveryPort(channel),
-		ingest: ingestPort(),
-		answer: answerPort(channel)
-	};
-} });
-function collectPort(channel) {
-	return {
-		channel: "gitlab",
-		detail: true,
-		status: true,
-		scope: (project) => channel.scopeOf(project),
-		project: (projectId) => channel.project(projectId),
-		probe: (projectId, signal) => channel.probe(projectId, signal),
-		collect: (context, signal) => channel.collectProject(context, signal),
-		collectBranch: (projectId, branch, signal) => ci.branch(channel, projectId, branch, signal),
-		onFailure: (project, reason) => console.error(`[gitlab:collect] ${project.name} ${project.remoteUrl} -> ${reason}`)
-	};
-}
-function deliveryPort(channel) {
-	return {
-		channel: "gitlab",
-		detail: true,
-		parse: async (value) => resource.parse(value, await channel.site()),
-		scope: (target) => resource.source(target),
-		projectFor: (target) => channel.projectForRepository(resource.source(target)),
-		probe: (projectId, signal) => channel.probe(projectId, signal),
-		comments: async (target, signal) => (await channel.pages(target.site, `${resource.apiRoot(target)}/notes`, signal)).rows,
-		authorId: (row) => {
-			const author = record(row.author);
-			return author.id != null ? identity(author.id) : null;
-		},
-		body: (row) => typeof row.body === "string" ? row.body : "",
-		post: async (target, body, signal) => record(await channel.request(target.site, `${resource.apiRoot(target)}/notes`, signal, "POST", { body })),
-		commentUrl: (row, target) => {
-			resource.validateNote(row, target);
-			return `${resource.url(target)}#note_${identity(row.id)}`;
-		},
-		skipReasons: ["project_unavailable"]
-	};
-}
-function ingestPort() {
-	return {
-		channel: "gitlab",
-		bots: async () => (await db.channelAccount.findByChannel("gitlab")).filter((account) => account.role === "bot"),
-		actor: (row) => text(record(row.author).username),
-		human: (row, bots) => {
-			const author = record(row.author);
-			const login = text(author.username);
-			return author.bot !== true && row.system !== true && !bots.some((bot) => bot.name.toLowerCase() === login.toLowerCase());
-		},
-		body: (row) => typeof row.body === "string" ? row.body : typeof row.description === "string" ? row.description : typeof row.state === "string" ? row.state : "",
-		url: (row, sourceKind, thread) => sourceKind === "note" ? `${thread.url}#note_${identity(row.id)}` : text(row.web_url),
-		ref: (row) => typeof row.source_branch === "string" ? row.source_branch : null,
-		at: (row, kind) => kind === "close" ? timestamp(row.closed_at ?? row.updated_at ?? row.created_at) : timestamp(row.created_at),
-		createdAt: (row) => timestamp(row.created_at),
-		mentioned: gitlabMentioned
-	};
-}
-function answerPort(channel) {
-	return {
-		channel: "gitlab",
-		admin: async (row) => {
-			const author = record(row.author);
-			const login = text(author.username);
-			const accounts = await db.channelAccount.findByChannel("gitlab");
-			if (author.bot === true || row.system === true || accounts.some((account) => account.role === "bot" && account.name.toLowerCase() === login.toLowerCase())) return false;
-			return administrator.isAdministrator("gitlab", login);
-		},
-		scope: async (thread) => resource.source(resource.parse(thread.url, await channel.site()))
-	};
-}
-// src/channel/gitlab/service/merge-request.ts
-const mergeRequest = defineService({ async observe(remote, projectId, thread, row) {
-	const target = resource.parse(thread.url, await remote.site());
-	if (target.kind !== "pull") return;
-	resource.validateTopic(row, target);
-	const state = row.state === "merged" ? "merged" : row.state === "closed" ? "closed" : row.state === "opened" ? "open" : null;
-	if (!state) throw new GitLabError("invalid_response");
-	if (typeof row.title === "string" && row.title && thread.title !== row.title) await db.thread.setTitle(thread.id, row.title);
-	for (const ticket of await db.ticket.listByPullRequest(projectId, thread.url)) {
-		await db.ticketThread.link(ticket.id, thread.id, now());
-		await db.ticket.setPullRequest(ticket.id, thread.url, state, ticket.ciState);
-	}
-	for (const ticketId of await db.ticketThread.listTicketIds(thread.id)) {
-		const ticket = await db.ticket.findById(ticketId);
-		if (!ticket || ticket.projectId !== projectId || ticket.prUrl !== thread.url || [
-			"done",
-			"completed",
-			"cancelled"
-		].includes(ticket.status)) continue;
-		await db.ticket.setPullRequest(ticketId, thread.url, state, ticket.ciState);
-	}
-	if (state === "open") return;
-	await remote.threadClosed(projectId, thread, state, timestamp(row.merged_at ?? row.closed_at ?? row.updated_at));
-} });
-// src/channel/gitlab/channel.ts
-const INITIAL_CURSOR = { since: "1970-01-01T00:00:00.000Z" };
-var GitLabChannel = class {
-	runner;
-	ports;
-	constructor(runner = new FetchGitLabRunner()) {
-		this.runner = runner;
-		this.ports = binding.of(this);
-	}
-	async site() {
-		await hosts.ready();
-		return gitlabSite((await db.channel.findById("gitlab"))?.host ?? null);
-	}
-	async normalize(value) {
-		return resource.url(resource.parse(value, await this.site()));
-	}
-	async readable(value) {
-		try {
-			await this.normalize(value);
-			return true;
-		} catch {
-			return false;
-		}
-	}
-	async request(site, path, signal, method = "GET", body) {
-		signal?.throwIfAborted();
-		return this.runner.request({
-			site,
-			path,
-			method,
-			body,
-			signal
-		});
-	}
-	async project(projectId) {
-		const project$1 = (await project.list()).find((project) => project.id === projectId);
-		if (!project$1 || !resource.remote(project$1.remoteUrl, await this.site())) throw new GitLabError("unknown_repository");
-		if (!project$1.enabled) throw new GitLabError("project_disabled");
-		if (project$1.available === false) throw new GitLabError("project_unavailable");
-		return project$1;
-	}
-	/** 仓库唯一对应一个启用项目时返回它；没有项目或不止一个都不猜。 */
-	async bindingProject(site, repository) {
-		const projects = (await db.project.listAll()).filter((project) => project.enabled && resource.remote(project.remoteUrl, site)?.repository === repository);
-		return projects.length === 1 ? projects[0].id : null;
-	}
-	async projectForRepository(repository) {
-		const site = await this.site();
-		const matches = (await db.project.listAll()).filter((project) => {
-			if (!project.enabled) return false;
-			const remote = resource.remote(project.remoteUrl, site);
-			return remote && resource.source(remote) === repository;
-		});
-		if (matches.length !== 1) throw new GitLabError(matches.length ? "ambiguous_repository" : "unknown_repository");
-		return matches[0];
-	}
-	async scopeOf(project$2) {
-		const current = "available" in project$2 ? project$2 : (await project.list()).find((row) => row.id === project$2.id);
-		if (!current || current.available === false) return null;
-		const target = resource.remote(current.remoteUrl, await this.site());
-		return target ? resource.source(target) : null;
-	}
-	async probe(projectId, signal) {
-		const project = await this.project(projectId);
-		const channel = await db.channel.findById("gitlab");
-		if (!channel?.enabled) throw new GitLabError("channel_disabled");
-		const site = gitlabSite(channel.host);
-		await hosts.ready();
-		const target = resource.remote(project.remoteUrl, site);
-		const bots = (await db.channelAccount.findByRole("gitlab", "bot")).filter((account) => account.status === "online");
-		const account = record(await this.request(site, "user", signal));
-		const providerId = identity(account.id);
-		const login = text(account.username);
-		if (!bots.some((bot) => bot.name.toLowerCase() === login.toLowerCase()) || account.state !== void 0 && account.state !== "active") throw new GitLabError("account_mismatch");
-		const remote = record(await this.request(site, `projects/${encodeURIComponent(target.repository)}`, signal));
-		const webUrl = text(remote.web_url);
-		await hosts.learn(site, webUrl);
-		if (text(remote.path_with_namespace) !== target.repository || resource.source(resource.remote(webUrl, site) ?? {
-			site: "",
-			repository: ""
-		}) !== resource.source(target)) throw new GitLabError("repository_mismatch");
-		const result = {
-			providerId,
-			login,
-			repositoryId: identity(remote.id)
-		};
-		const previous = await courier.state("gitlab", resource.source(target), "verified_environment");
-		if (previous && (previous.providerId !== providerId || previous.repositoryId !== result.repositoryId)) throw new GitLabError("environment_identity_changed");
-		await courier.record("gitlab", resource.source(target), "verified_environment", result);
-		return result;
-	}
-	async requestValue(site, path, signal, headers) {
-		const value = await this.runner.request({
-			site,
-			method: "GET",
-			path,
-			withEtag: true,
-			...headers ? { headers } : {},
-			...signal ? { signal } : {}
-		});
-		return {
-			body: value?.body ?? null,
-			etag: value?.etag ?? null,
-			notModified: value?.notModified === true
-		};
-	}
-	async pages(site, path, signal, since, etag) {
-		const stamp = since && /(?:^|\/)projects\/[^/]+\/(?:issues|merge_requests)(?:\?|$)/.test(path) ? `&updated_after=${encodeURIComponent(since)}` : "";
-		return courier.pages(async (page) => {
-			const url = `${path + (path.includes("?") ? "&" : "?")}per_page=100&page=${page}${stamp}`;
-			const headers = page === 1 && etag ? { "if-none-match": etag } : void 0;
-			const value = await this.requestValue(site, url, signal, headers);
-			if (value.notModified) return {
-				rows: [],
-				notModified: true,
-				etag: value.etag
-			};
-			return {
-				rows: array(value.body).map(record),
-				notModified: false,
-				etag: value.etag
-			};
-		});
-	}
-	async read(value, offset = 0, limit = 50, signal) {
-		const target = resource.parse(value, await this.site());
-		const project = await this.projectForRepository(resource.source(target));
-		await this.probe(project.id, signal);
-		const main = record(await this.request(target.site, resource.apiRoot(target), signal));
-		resource.validateTopic(main, target);
-		const notes = (await this.pages(target.site, `${resource.apiRoot(target)}/notes?sort=asc&order_by=updated_at`, signal)).rows;
-		const items = [resource.item(main, target.kind, target), ...notes.map((row) => resource.item(row, "comment", target)).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))];
-		return {
-			...courier.page(items, offset, limit),
-			next_resource: null
-		};
-	}
-	async harvest(signal) {
-		return courier.harvest(this.ports.collect, signal);
-	}
-	async collect(projectId, branch, signal) {
-		return courier.collect(this.ports.collect, projectId, branch, signal);
-	}
-	async publish(inboxId, signal) {
-		return courier.publish(this.ports.delivery, inboxId, signal);
-	}
-	async flush(signal) {
-		return courier.flush(this.ports.delivery, signal);
-	}
-	advance(_cursor, _rows, startedAt) {
-		return { since: cursorAt(startedAt) };
-	}
-	async collectProject(context, signal) {
-		const site = await this.site();
-		const scope = context.scope;
-		const project = await this.project(context.projectId);
-		const target = resource.remote(project.remoteUrl, site);
-		if (!target) throw new GitLabError("unknown_repository");
-		const repository = target.repository;
-		const owner = await this.bindingProject(site, repository);
-		if (owner) await bindThreads({
-			channel: "gitlab",
-			refPrefix: `${resource.source(target)}:`,
-			projectId: owner
-		});
-		for (const kind of ["issue", "pull"]) await context.attempt(kind, async () => {
-			await courier.stream({
-				channel: "gitlab",
-				scope,
-				name: kind,
-				initial: INITIAL_CURSOR,
-				read: (cursor) => this.pages(site, `projects/${encodeURIComponent(repository)}/${kind === "issue" ? "issues" : "merge_requests"}?state=all&scope=all&order_by=updated_at&sort=asc`, signal, cursor.since, cursor.etag ?? void 0),
-				advance: (cursor, rows, startedAt) => this.advance(cursor, rows, startedAt),
-				accept: async (row) => {
-					const resourceTarget = {
-						site,
-						repository,
-						kind,
-						number: number(row.iid)
-					};
-					resource.validateTopic(row, resourceTarget);
-					const thread = await this.ensureThread(resourceTarget, row, owner);
-					await courier.ingest(this.ports.ingest, thread, row, row.state === "closed" || row.state === "merged" ? "close" : "open", context.baseline, kind);
-					if (kind === "pull") await mergeRequest.observe(this, context.projectId, thread, row);
-				},
-				signal
-			});
-		});
-		for (const thread of await db.thread.listByChannel("gitlab")) {
-			const url = thread.url;
-			if (!url || !["issue", "pull"].includes(thread.kind)) continue;
-			const ticketIds = await db.ticketThread.listTicketIds(thread.id);
-			if (!await courier.polled(ticketIds, thread.updatedAt)) continue;
-			await context.attempt(thread.refId, async () => {
-				const threadTarget = resource.parse(url, site);
-				if (threadTarget.repository !== repository) return;
-				if (threadTarget.kind === "pull" && ticketIds.length) {
-					const current = record(await this.request(site, resource.apiRoot(threadTarget), signal));
-					await mergeRequest.observe(this, context.projectId, thread, current);
-				}
-				await courier.stream({
-					channel: "gitlab",
-					scope,
-					name: `notes:${threadTarget.kind}:${threadTarget.number}`,
-					initial: INITIAL_CURSOR,
-					read: (cursor) => this.pages(site, `${resource.apiRoot(threadTarget)}/notes?sort=asc&order_by=updated_at`, signal, cursor.since, cursor.etag ?? void 0),
-					advance: (cursor, rows, startedAt) => this.advance(cursor, rows, startedAt),
-					accept: async (row) => {
-						resource.validateNote(row, threadTarget);
-						await courier.answers(this.ports.answer, thread, row, context.environment, "note");
-						await courier.ingest(this.ports.ingest, thread, row, "comment", context.baseline, "note");
-					},
-					signal
-				});
-			});
-		}
-		const branch = await ci.defaultBranch(this, site, repository, signal);
-		if (branch) await this.ciBranch(context, branch, signal);
-		for (const ref of await ci.activeBranches(this, site, repository, signal)) {
-			if (ref === branch) continue;
-			await this.ciBranch(context, ref, signal);
-		}
-	}
-	async ciBranch(context, branch, signal) {
-		try {
-			await ci.branch(this, context.projectId, branch, signal);
-		} catch (error) {
-			if (signal?.aborted) return;
-			context.fail(error, `ci:${branch}`);
-		}
-	}
-	async ensureThread(target, row, projectId) {
-		return recordThread({
-			channel: "gitlab",
-			refId: `${resource.source(target)}:${target.kind}:${target.number}`,
-			kind: target.kind,
-			title: text(row.title),
-			url: text(row.web_url),
-			createdAt: timestamp(row.created_at),
-			updatedAt: timestamp(row.updated_at),
-			projectId
-		});
-	}
-	async threadClosed(projectId, thread, outcome, at) {
-		await closeThread({
-			channel: "gitlab",
-			projectId,
-			thread,
-			outcome,
-			at,
-			closeIssue: async (url) => {
-				const target = resource.parse(url, await this.site());
-				if (target.kind !== "issue") return;
-				await this.request(target.site, resource.apiRoot(target), void 0, "PUT", { state_event: "close" });
-			}
-		});
-	}
-};
-const gitlab = new GitLabChannel();
 // src/ai/_shared/tools/channel.ts
+function isMessagingChannelId(value) {
+	return isChatChannelId(value) || isBotChannelId(value);
+}
+function getMessagingChannel(channelId) {
+	if (isBotChannelId(channelId)) return bot.getChannel(channelId);
+	if (isChatChannelId(channelId)) return chat.getChannel(channelId);
+}
+function extractScopeAndId(channelId, refId) {
+	return isBotChannelId(channelId) ? extractBotScopeAndId(channelId, refId) : extractChatScopeAndId(channelId, refId);
+}
 async function triggerRound(trigger) {
 	const row = await db.sourceState.find(trigger.channelId, `trigger_meta:${trigger.id}`);
 	if (!row) return;
@@ -2200,21 +645,21 @@ async function triggerRound(trigger) {
 	} catch {}
 }
 async function readGroupTarget(refs, target, offset, limit, exec, detailed) {
-	if (!isChatChannelId(target.channelId)) throw new Error("目标渠道不可用");
-	const chatChannel = chat.getChannel(target.channelId);
-	if (!chatChannel) throw new Error(`聊天渠道 ${target.channelId} 不可用`);
-	if (target.channelId === "ds-bot") {
-		const address = parseDsBotChatId(target.targetId);
+	if (!isMessagingChannelId(target.channelId)) throw new Error("目标渠道不可用");
+	const messagingChannel = getMessagingChannel(target.channelId);
+	if (!messagingChannel) throw new Error(`聊天渠道 ${target.channelId} 不可用`);
+	if (isBotChannelId(target.channelId)) {
+		const address = bot.parseChatId(target.targetId);
 		if (address?.scope === "group") {
-			const threadId = `ds-bot:group:${target.targetId}`;
+			const threadId = `${target.channelId}:group:${target.targetId}`;
 			const thread = await db.thread.findById(threadId);
 			if (thread) {
 				await markThread(exec, thread.id);
-				const rendered = channelMessages(refs, await chatChannel.readThread(thread.id, offset, limit, exec.signal), thread);
+				const rendered = channelMessages(refs, await messagingChannel.readThread(thread.id, offset, limit, exec.signal), thread);
 				if (detailed) return JSON.stringify(rendered);
 				return renderChatTimeline(rendered.thread, rendered.items, rendered.next_offset, rendered.next_resource, rendered.trigger);
 			}
-			const live = readDsBotGroupHistory(address.roomId, address.botId);
+			const live = bot.readGroupHistory(address.roomId, address.botId);
 			if (!live) return detailed ? JSON.stringify({
 				thread: null,
 				items: [],
@@ -2227,7 +672,7 @@ async function readGroupTarget(refs, target, offset, limit, exec, detailed) {
 			const nextOffset = offset + page.length < live.items.length ? offset + page.length : null;
 			const threadView = {
 				id: refs.short("th", threadId),
-				channelId: "ds-bot",
+				channelId: target.channelId,
 				kind: "chat",
 				title: live.title,
 				url: `thread/${threadId}`
@@ -2245,10 +690,10 @@ async function readGroupTarget(refs, target, offset, limit, exec, detailed) {
 			return renderChatTimeline(threadView, items, nextOffset, null);
 		}
 	}
-	const thread = (await db.thread.listByChannel(target.channelId)).filter((thread) => thread.kind === "chat" && extractChatScopeAndId(target.channelId, thread.refId).scope === "group" && extractChatScopeAndId(target.channelId, thread.refId).chatId === target.targetId).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
+	const thread = (await db.thread.listByChannel(target.channelId)).filter((thread) => thread.kind === "chat" && extractScopeAndId(target.channelId, thread.refId).scope === "group" && extractScopeAndId(target.channelId, thread.refId).chatId === target.targetId).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
 	if (thread) {
 		await markThread(exec, thread.id);
-		const rendered = channelMessages(refs, await chatChannel.readThread(thread.id, offset, limit, exec.signal), thread);
+		const rendered = channelMessages(refs, await messagingChannel.readThread(thread.id, offset, limit, exec.signal), thread);
 		if (detailed) return JSON.stringify(rendered);
 		return renderChatTimeline(rendered.thread, rendered.items, rendered.next_offset, rendered.next_resource, rendered.trigger);
 	}
@@ -2284,9 +729,10 @@ function buildChatReadOptions(args) {
 }
 async function readChatContext(thread, identity) {
 	const channel = thread.channelId;
-	if (thread.kind !== "chat" || !isChatChannelId(channel)) return;
-	const { scope, chatId } = extractChatScopeAndId(channel, thread.refId);
-	const config = await chat.loadConfig(channel);
+	if (thread.kind !== "chat" || !isMessagingChannelId(channel)) return;
+	const isBot = isBotChannelId(channel);
+	const { scope, chatId } = extractScopeAndId(channel, thread.refId);
+	const config = isBot ? await bot.loadConfig(channel) : await chat.loadConfig(channel);
 	const ownerAgentId = identity.mainAgentId ?? thread.mainAgentId;
 	const ownerAgent = ownerAgentId ? await db.mainAgent.findById(ownerAgentId) : void 0;
 	const groupOverride = scope === "group" ? config.groups.find((g) => g.chatId === chatId) : void 0;
@@ -2303,8 +749,8 @@ async function readChatContext(thread, identity) {
 		chatId,
 		...effectivePersona && { persona: effectivePersona }
 	};
-	if (channel !== "ds-bot" || scope !== "group") return context;
-	const facts = isGroupListened(config, chatId) && thread.id === `ds-bot:group:${chatId}` ? await meshRoomContext(chatId, resolveGroupPolicy(config, chatId).defaultProjectId) : void 0;
+	if (!isBot || scope !== "group") return context;
+	const facts = isGroupListened(config, chatId) && thread.id === `${channel}:group:${chatId}` ? await bot.roomContext(chatId, resolveGroupPolicy(config, chatId).defaultProjectId) : void 0;
 	if (!facts) return {
 		...context,
 		room: null
@@ -2451,18 +897,18 @@ const read_channel = defineTool({
 					...facts
 				}, channelThread(refs, thread), chatContext);
 			}
-			if (thread.kind === "chat" && isChatChannelId(thread.channelId)) {
-				const chatChannel = chat.getChannel(thread.channelId);
-				if (!chatChannel) throw new Error(`聊天渠道 ${thread.channelId} 不可用`);
+			if (thread.kind === "chat" && isMessagingChannelId(thread.channelId)) {
+				const messagingChannel = getMessagingChannel(thread.channelId);
+				if (!messagingChannel) throw new Error(`聊天渠道 ${thread.channelId} 不可用`);
 				const mode = targetView === "messages" ? "thread" : targetView;
-				const rendered = channelMessages(refs, await chatChannel.readTrigger(trigger.id, mode, offset, limit, exec.signal, chatReadOptions), thread, trigger, { round: await triggerRound(trigger) });
+				const rendered = channelMessages(refs, await messagingChannel.readTrigger(trigger.id, mode, offset, limit, exec.signal, chatReadOptions), thread, trigger, { round: await triggerRound(trigger) });
 				if (detailed) return JSON.stringify(rendered);
 				return renderChatTimeline(rendered.thread, rendered.items, rendered.next_offset, rendered.next_resource, rendered.trigger);
 			}
-			if ((thread.channelId === "github" || thread.channelId === "gitlab") && thread.url) {
+			if (isGitChannelId(thread.channelId) && thread.url) {
 				if (targetView !== "messages") throw new Error(`view=${targetView} 仅适用于聊天渠道触发`);
 				assertNoChatOnlyOptions(args, "GitHub/GitLab 触发");
-				const adapter = thread.channelId === "gitlab" ? gitlab : github;
+				const adapter = git.getChannel(thread.channelId);
 				const normalized = await adapter.normalize(thread.url);
 				const result = await adapter.read(normalized, offset, limit, exec.signal);
 				const triggerOut = channelTrigger(refs, trigger, thread, { round: await triggerRound(trigger) });
@@ -2513,16 +959,16 @@ const read_channel = defineTool({
 				if (!items.length) return "items=0";
 				return renderThreadMeta(metadata, chatContext, nextResource);
 			}
-			if (thread.kind === "chat" && isChatChannelId(thread.channelId)) {
-				const chatChannel = chat.getChannel(thread.channelId);
-				if (!chatChannel) throw new Error(`聊天渠道 ${thread.channelId} 不可用`);
-				const rendered = channelMessages(refs, await chatChannel.readThread(thread.id, offset, limit, exec.signal, chatReadOptions), thread);
+			if (thread.kind === "chat" && isMessagingChannelId(thread.channelId)) {
+				const messagingChannel = getMessagingChannel(thread.channelId);
+				if (!messagingChannel) throw new Error(`聊天渠道 ${thread.channelId} 不可用`);
+				const rendered = channelMessages(refs, await messagingChannel.readThread(thread.id, offset, limit, exec.signal, chatReadOptions), thread);
 				if (detailed) return JSON.stringify(rendered);
 				return renderChatTimeline(rendered.thread, rendered.items, rendered.next_offset, rendered.next_resource, rendered.trigger);
 			}
-			if ((thread.channelId === "github" || thread.channelId === "gitlab") && thread.url) {
+			if (isGitChannelId(thread.channelId) && thread.url) {
 				assertNoChatOnlyOptions(args, "GitHub/GitLab 话题");
-				const adapter = thread.channelId === "gitlab" ? gitlab : github;
+				const adapter = git.getChannel(thread.channelId);
 				const normalized = await adapter.normalize(thread.url);
 				const result = await adapter.read(normalized, offset, limit, exec.signal);
 				const threadOut = channelThread(refs, thread);
@@ -2587,26 +1033,16 @@ const read_channel = defineTool({
 			}));
 			return renderTicketDetail(shortened.items, pendingAsks, nextOffset, shortened.followups);
 		}
-		const gitResource = resource.startsWith("github/") ? `https://github.com/${resource.slice(7)}` : resource;
-		const isGitHub = gitResource.startsWith("github:") || (() => {
-			try {
-				const url = new URL(gitResource);
-				return url.origin === "https://github.com" && !url.username && !url.password;
-			} catch {
-				return false;
-			}
-		})();
-		const isGitLab = !isGitHub && await gitlab.readable(gitResource);
-		if (!isGitHub && !isGitLab) throw new Error("不支持的渠道资源（支持 thread/<id>、trigger/<id>、ticket/<id> 以及 GitHub/GitLab 地址）");
+		const resolvedGit = await git.resolveForResource(resource);
+		if (!resolvedGit) throw new Error("不支持的渠道资源（支持 thread/<id>、trigger/<id>、ticket/<id> 以及 GitHub/GitLab 地址）");
 		if (view !== void 0 && view !== "messages") throw new Error("读取外部 GitHub/GitLab 地址时 view 仅支持 messages 或省略");
 		assertNoChatOnlyOptions(args, "GitHub/GitLab 资源");
-		const adapter = isGitLab ? gitlab : github;
-		const target = await adapter.normalize(gitResource);
+		const target = await resolvedGit.channel.normalize(resource);
 		try {
-			const matched = await db.thread.findByRef(isGitLab ? "gitlab" : "github", gitResource.replace(/^https?:\/\/[^/]+\//, "").replace(/\/pull\//, ":").replace(/\/issues\//, ":"));
+			const matched = await db.thread.findByRef(resolvedGit.provider.id, resolvedGit.provider.threadRefId(resolvedGit.resource));
 			if (matched) await markThread(exec, matched.id);
 		} catch {}
-		const result = await adapter.read(target, offset, limit, exec.signal);
+		const result = await resolvedGit.channel.read(target, offset, limit, exec.signal);
 		if (detailed) return JSON.stringify(result);
 		return renderDiscussion(shortenChannelItems(refs, result.items), result.next_offset, result.next_resource);
 	}
@@ -2638,10 +1074,7 @@ async function assertResultReady(triggerId, threadId, identity) {
 	throw new Error(`result 只能在工单就绪或结束后发送：当前工单未就绪（${summary}）`);
 }
 function isDirectBotDelegation(thread) {
-	if (thread.channelId !== "ds-bot" || thread.kind !== "chat") return false;
-	const refId = thread.refId.startsWith("c2c:") ? thread.refId.slice(4) : thread.refId;
-	const address = parseDsBotChatId(refId);
-	return address?.scope === "direct" && Boolean(address.workId);
+	return thread.kind === "chat" && isBotChannelId(thread.channelId) && bot.isDirectBotDelegation(thread);
 }
 async function noticeReply(args, identity, exec, refs) {
 	const targetHandle = args.target?.trim();
@@ -2655,7 +1088,7 @@ async function noticeReply(args, identity, exec, refs) {
 	if (resolved.status === "denied") throw new Error("scope_denied: 当前角色无权向该目标发送");
 	if (resolved.status !== "ok") throw new Error("target_gone: 目标已删除或已移出群");
 	const target = resolved.target;
-	if (!isChatChannelId(target.channelId)) throw new Error("notice 只能发往聊天渠道目标");
+	if (!isMessagingChannelId(target.channelId)) throw new Error("notice 只能发往聊天渠道目标");
 	const idempotency = args.idempotencyKey?.trim();
 	const dedupeKey = replyKey(JSON.stringify([
 		target.channelId,
@@ -2683,7 +1116,7 @@ async function noticeReply(args, identity, exec, refs) {
 		ticketId: null,
 		message: args.text
 	});
-	if (row.status === "pending") chat.getChannel(target.channelId)?.publish(row.id).catch(() => void 0);
+	if (row.status === "pending") getMessagingChannel(target.channelId)?.publish(row.id).catch(() => void 0);
 	return replyResponse(refs, row, "notice");
 }
 const send_channel = defineTool({
@@ -2804,12 +1237,12 @@ const send_channel = defineTool({
 			message: args.text
 		});
 		if (identity.role === "manager" && identity.projectId) await triggerRouting.claimForReply(identity.projectId, trigger.id);
-		if (row.status === "pending" && thread.kind === "chat" && isChatChannelId(thread.channelId)) {
+		if (row.status === "pending" && thread.kind === "chat" && isMessagingChannelId(thread.channelId)) {
 			if (mentionUserIds.length > 0 || cardMode) await courier.record(thread.channelId, "reply_meta", row.id, {
 				...mentionUserIds.length > 0 ? { mentionUserIds } : {},
 				...cardMode ? { cardMode } : {}
 			});
-			chat.getChannel(thread.channelId)?.publish(row.id).catch(() => void 0);
+			getMessagingChannel(thread.channelId)?.publish(row.id).catch(() => void 0);
 		}
 		return replyResponse(refs, row, purpose);
 	}
@@ -4456,8 +2889,7 @@ const note_ticket = defineTool({
 });
 // src/ai/_shared/tools/mesh.ts
 async function currentRoom(chatId) {
-	const policy = resolveGroupPolicy(await chat.loadConfig("ds-bot"), chatId);
-	return meshRoomContext(chatId, policy.defaultProjectId);
+	return bot.roomContext(chatId);
 }
 const prefix = "ds-bot:group:";
 function requireMeshSource(threadIds, source) {
@@ -4527,8 +2959,9 @@ const ask_user = defineTool({
 		if (triggerId && !trigger) throw new Error("触发不存在");
 		const thread = trigger ? await db.thread.findById(trigger.threadId) : null;
 		if (trigger && (!thread || thread.kind === "ci" || thread.kind !== "chat" && !thread.url)) throw new Error("该触发没有可回复地址");
-		const triggerAuthority = trigger && thread?.kind === "chat" && isChatChannelId(thread.channelId) ? await resolveChatTriggerAuthority(trigger, thread) : null;
-		if (request && trigger && thread?.kind === "chat" && isChatChannelId(thread.channelId) && Boolean(trigger.mentioned)) {
+		const isMessagingChannel = Boolean(thread && (isChatChannelId(thread.channelId) || isBotChannelId(thread.channelId)));
+		const triggerAuthority = trigger && thread?.kind === "chat" && isMessagingChannel ? await resolveChatTriggerAuthority(trigger, thread) : null;
+		if (request && trigger && thread?.kind === "chat" && isMessagingChannel && Boolean(trigger.mentioned)) {
 			if (triggerAuthority && !triggerAuthority.canPropose) throw new Error(`触发 ${refs.short("tr", trigger.id)} 的发送者当前权限档位不允许发起建单审批提案（canPropose=false）：请直接用 send_channel 自然婉拒，提示由管理员亲自 @ 发起任务。`);
 		}
 		const approval = request ? await normalizeAndValidateTicketApproval({
@@ -4570,7 +3003,7 @@ const ask_user = defineTool({
 			threadId: thread?.id ?? null,
 			projectId
 		}, approval ? { question: args.question } : args);
-		if (approval && trigger && thread?.kind === "chat" && isChatChannelId(thread.channelId)) {
+		if (approval && trigger && thread?.kind === "chat" && (isChatChannelId(thread.channelId) || isBotChannelId(thread.channelId))) {
 			try {
 				await registerTicketApproval({
 					askId: row.id,
@@ -4589,8 +3022,8 @@ const ask_user = defineTool({
 				await db.inbox.markDone(row.id, (/* @__PURE__ */ new Date()).toISOString()).catch(() => void 0);
 				throw error;
 			}
-			chat.getChannel(thread.channelId)?.publish(row.id).catch(() => void 0);
-		} else if (trigger && thread?.kind === "chat" && isChatChannelId(thread.channelId)) chat.getChannel(thread.channelId)?.publish(row.id).catch(() => void 0);
+			(isBotChannelId(thread.channelId) ? bot.getChannel(thread.channelId) : chat.getChannel(thread.channelId))?.publish(row.id).catch(() => void 0);
+		} else if (trigger && thread?.kind === "chat" && (isChatChannelId(thread.channelId) || isBotChannelId(thread.channelId))) (isBotChannelId(thread.channelId) ? bot.getChannel(thread.channelId) : chat.getChannel(thread.channelId))?.publish(row.id).catch(() => void 0);
 		return `ask ${refs.short("i", row.id)} · pending · delivery=${row.triggerId ? "queued" : "panel"}`;
 	}
 });
@@ -5156,53 +3589,46 @@ function issueWarning(linked, ...texts) {
 }
 // src/service/issue-refs.ts
 async function repositoryFor(remoteUrl) {
-	const repository = resource$1.of(remoteUrl);
-	if (repository) return {
-		channelId: "github",
-		repository
-	};
-	const remote = resource.remote(remoteUrl, await gitlab.site());
-	if (!remote) throw new ChannelError("unknown_repository");
-	return {
-		channelId: "gitlab",
-		...remote
-	};
+	const resolved = await git.resolveForRemote(remoteUrl);
+	if (!resolved) throw new ChannelError("unknown_repository");
+	return resolved;
 }
-function validateUrl(repo, number, url) {
-	const target = repo.channelId === "github" ? resource$1.parse(url) : resource.parse(url, repo.site);
-	if (target.kind !== "issue") throw new ChannelError("not_issue");
-	if (target.repository !== repo.repository || target.number !== number) throw new ChannelError("source_repository_mismatch");
+function validateUrl(repo, issueNumber, url) {
+	const parsed = repo.provider.parse(url, repo.target.site);
+	if (parsed.kind !== "issue") throw new ChannelError("not_issue");
+	if (parsed.repository !== repo.target.repository || parsed.number !== issueNumber) throw new ChannelError("source_repository_mismatch");
 }
-async function resolve(projectId, repo, number, signal) {
-	const { channelId, repository } = repo;
-	const refId = repo.channelId === "github" ? `${repository}:${number}` : `${resource.source(repo)}:issue:${number}`;
-	const existing = await db.thread.findByRef(channelId, refId);
+async function resolve(projectId, repo, issueNumber, signal) {
+	const { provider, channel: gitChannel, target } = repo;
+	const issueTarget = {
+		...target,
+		kind: "issue",
+		number: issueNumber
+	};
+	const refId = provider.threadRefId(issueTarget);
+	const existing = await db.thread.findByRef(provider.id, refId);
 	if (existing) {
 		if (existing.kind !== "issue") throw new ChannelError("not_issue");
 		if (existing.projectId && existing.projectId !== projectId) throw new ChannelError("source_repository_mismatch");
-		validateUrl(repo, number, text(existing.url));
-		if (existing.title !== `#${number}`) return {
-			number,
+		validateUrl(repo, issueNumber, text(existing.url));
+		if (existing.title !== `#${issueNumber}`) return {
+			number: issueNumber,
 			thread: existing,
 			existing: true
 		};
 	}
-	const row = record(repo.channelId === "github" ? await github.request(`repos/${repository}/issues/${number}`, signal) : await gitlab.request(repo.site, resource.apiRoot({
-		...repo,
-		kind: "issue",
-		number
-	}), signal));
+	const row = record(await gitChannel.request(target.site, provider.apiRoot(issueTarget), signal));
 	if (row.pull_request) throw new ChannelError("not_issue");
-	if ((channelId === "github" ? row.number : row.iid) !== number) throw new ChannelError("source_repository_mismatch");
-	const url = text(channelId === "github" ? row.html_url : row.web_url);
-	validateUrl(repo, number, url);
+	if ((provider.topicNumber ? provider.topicNumber(row) : number(row.number ?? row.iid)) !== issueNumber) throw new ChannelError("source_repository_mismatch");
+	const url = provider.topicUrl ? provider.topicUrl(row) : text(row.html_url ?? row.web_url);
+	validateUrl(repo, issueNumber, url);
 	const state = row.state === "opened" ? "open" : row.state;
 	if (state !== "open" && state !== "closed") throw new ChannelError("invalid_response");
 	return {
-		number,
+		number: issueNumber,
 		thread: {
-			id: existing?.id ?? `${channelId}:${refId}`,
-			channelId,
+			id: existing?.id ?? `${provider.id}:${refId}`,
+			channelId: provider.id,
 			mainAgentId: existing?.mainAgentId ?? null,
 			projectId,
 			refId,
@@ -5241,7 +3667,7 @@ const issueRefs = defineService({ async prepare(projectId, refs, signal) {
 	try {
 		if (!project?.enabled) throw new ChannelError(project ? "project_disabled" : "unknown_project");
 		repo = await repositoryFor(project.remoteUrl);
-		if (!(await db.channel.findById(repo.channelId))?.enabled) throw new ChannelError("channel_disabled");
+		if (!(await db.channel.findById(repo.provider.id))?.enabled) throw new ChannelError("channel_disabled");
 	} catch (error) {
 		return {
 			issues,
@@ -5539,7 +3965,7 @@ const attach_thread_to_ticket = defineTool({
 			thread = await db.thread.findById(trigger.threadId);
 			if (!thread) throw new Error("话题不存在");
 		}
-		if (thread?.kind === "chat" && isChatChannelId(thread.channelId)) {
+		if (thread?.kind === "chat" && (isChatChannelId(thread.channelId) || isBotChannelId(thread.channelId))) {
 			const admission = await latestTriggerStrength([thread.id]);
 			if (admission) {
 				const trigger = await db.trigger.findById(admission.triggerId);
@@ -5690,7 +4116,7 @@ const delegate_manager = defineTool({
 				const source = refs.short("tr", admission.triggerId);
 				const admittedTrigger = await db.trigger.findById(admission.triggerId);
 				const admittedThread = admittedTrigger ? await db.thread.findById(admittedTrigger.threadId) : thread;
-				if (admittedThread?.kind === "chat" && isChatChannelId(admittedThread.channelId)) {
+				if (admittedThread?.kind === "chat" && (isChatChannelId(admittedThread.channelId) || isBotChannelId(admittedThread.channelId))) {
 					if (isReadOnlyQuery) {
 						const authority = admittedTrigger ? await resolveChatTriggerAuthority(admittedTrigger, admittedThread) : null;
 						if (authority && !authority.canReadRepo) throw new Error(`触发 ${source} 的发送者当前权限档位不允许只读查询仓库（canReadRepo=false）：请直接自然婉拒。`);
@@ -5711,7 +4137,7 @@ const delegate_manager = defineTool({
 							};
 						}
 					} else if (admission.strength !== "self") {
-						if (await resolveEffectiveTicketPolicy(admittedThread.channelId, admittedThread.id, (id) => chat.loadConfig(id)) === "require_approval") {
+						if (await resolveEffectiveTicketPolicy(admittedThread.channelId, admittedThread.id, (id) => isBotChannelId(id) ? bot.loadConfig(id) : chat.loadConfig(id)) === "require_approval") {
 							if (!await hasTicketApprovalGrant(admittedThread.channelId, {
 								projectId: project.id,
 								triggerId: admission.triggerId,
@@ -5817,7 +4243,7 @@ const create_ticket$1 = defineTool({
 		let approvalGrant;
 		if (admission) {
 			const source = refs.short("tr", admission.triggerId);
-			if (thread?.kind === "chat" && isChatChannelId(thread.channelId)) {
+			if (thread?.kind === "chat" && (isChatChannelId(thread.channelId) || isBotChannelId(thread.channelId))) {
 				if (Boolean(trigger?.mentioned) && admission.strength !== "self") {
 					if (admission.strength !== "explicit") {
 						approvalGrant = await findTicketApprovalGrant(thread.channelId, {
@@ -5832,7 +4258,7 @@ const create_ticket$1 = defineTool({
 						}
 					}
 				} else if (admission.strength !== "self") {
-					if (await resolveEffectiveTicketPolicy(thread.channelId, thread.id, (id) => chat.loadConfig(id)) === "require_approval") {
+					if (await resolveEffectiveTicketPolicy(thread.channelId, thread.id, (id) => isBotChannelId(id) ? bot.loadConfig(id) : chat.loadConfig(id)) === "require_approval") {
 						approvalGrant = await findTicketApprovalGrant(thread.channelId, {
 							projectId,
 							triggerId: admission.triggerId,
@@ -6480,7 +4906,7 @@ function changeRequestUrls(text) {
 function githubEvidence(events, repository) {
 	const evidence = shellEvidence(events);
 	const pushed = evidence.branches.flatMap((entry) => {
-		const remote = resource$1.of(entry.remote);
+		const remote = githubResource.of(entry.remote);
 		return remote === null ? [] : [{
 			entry,
 			remote
@@ -6495,7 +4921,7 @@ function githubEvidence(events, repository) {
 }
 function pullRepositoryOf(url) {
 	try {
-		const target = resource$1.parse(url);
+		const target = githubResource.parse(url);
 		return target.kind === "pull" ? target.repository : null;
 	} catch {
 		return null;
@@ -6591,15 +5017,9 @@ function codeOf(raw) {
 	return typeof code === "string" ? code : void 0;
 }
 // src/service/forge.ts
-/** 已经补挂过的票：同一个运行时里不重复读会话日志。 */
 const reconciled = /* @__PURE__ */ new Set();
-/** 确认过不是 Worker 的会话：主编排、项目编排的每条工具结果都查一次库没有意义。 */
 const outsiders = /* @__PURE__ */ new Set();
 const forge = defineService({
-	/**
-	* Worker 会话里出现开单证据时把变更请求挂到票上。
-	* 分支名是模型的自由发挥，不能当唯一依据；这里读的是会话自己的 shell 结果。
-	*/
 	async observe(source, event) {
 		if (event.type !== "tool/result" && event.type !== "turn/end") return;
 		if (outsiders.has(source.id)) return;
@@ -6624,7 +5044,6 @@ const forge = defineService({
 			getServerContext(server).logger.warn("supermesh: forge binding failed for %s: %s", source.id, error instanceof Error ? error.message : String(error));
 		}
 	},
-	/** 补挂历史票：Worker 早就开过 PR，但当时没挂上。每个运行时每张票只补一次。 */
 	async reconcile() {
 		for (const ticket of await db.ticket.listOpen()) {
 			if (ticket.prUrl || reconciled.has(ticket.id)) continue;
@@ -6642,10 +5061,6 @@ const forge = defineService({
 			}
 		}
 	},
-	/**
-	* Worker 在 report 里带上的变更请求地址：会话证据链漏掉时靠它兜底挂票。
-	* 地址必须属于这张票的项目仓库，且这条变更请求还没被别的票认领，否则什么都不写。
-	*/
 	async bind(ticketId, url) {
 		const target = url.trim();
 		if (!target) return {
@@ -6670,128 +5085,75 @@ const forge = defineService({
 		return attach(ticket, project, [target]);
 	}
 });
-/**
-* 官方 forge 会话把 `gh pr view` / `edit` / `checkout` 选中的 PR 记成 `referenced`，
-* 那只是「看过」，不是这张票的活。只有 Worker 自己开出来的（`created`）
-* 和按自己推的分支反查到的（`discovered`）才构成归属，`tracked` 同理不算。
-*/
 function ownedChangeRequestUrls(entries, repository) {
 	return entries.filter((entry) => entry.origin === "created" || entry.origin === "discovered").map((entry) => entry.url).filter((url) => repository !== null && githubRepositoryOf(url) === repository);
 }
-/** 回合结束才回读整份会话日志；只有活着的会话才值得让官方按分支反查。 */
 async function evidenceOf(source, project, branch, settled, live) {
-	if (resource$1.of(project.remoteUrl)) return githubUrls(source, project, branch, settled, live);
-	const site = await gitlab.site();
-	if (settled && project.remoteUrl && resource.remote(project.remoteUrl, site)) return gitlabUrls(source, project, branch);
-	return [];
-}
-/**
-* GitHub 走官方 forge-session：绑定来自会话自己的 `gh pr create`、`gh pr view` 等
-* 命令结果，以及推送后按分支反查到的打开状态 PR。官方投影只认 `tool/call` 里的
-* `bash` / `pwsh`，Worker 在程序模式下用 `run_code` 调 shell 时它看不到，
-* 所以再叠一份会话自己的 shell 证据；官方绑定在前，仍是权威来源。
-*/
-async function githubUrls(source, project, branch, settled, live) {
-	const service = getServerContext(server).forgeSession;
-	const repository = project.remoteUrl ? resource$1.of(project.remoteUrl) : null;
-	const evidence = settled && repository ? githubEvidence((await session.history(source.id)).events, repository) : {
-		urls: [],
-		branches: [],
-		forks: [],
-		pushed: false
-	};
-	if (live && service) {
-		for (const entry of evidence.branches) await service.discoverBranch(source, entry.remote, entry.branch);
-		if (evidence.pushed && branch && project.remoteUrl) await service.discoverBranch(source, project.remoteUrl, branch);
+	const resolved = await git.resolveForRemote(project.remoteUrl);
+	if (!resolved) return [];
+	const { provider, channel: gitChannel, target } = resolved;
+	if (hasGitCapability(provider.capabilities, "official_forge_session")) {
+		const service = getServerContext(server).forgeSession;
+		const repository = target.repository;
+		const evidence = settled ? githubEvidence((await session.history(source.id)).events, repository) : {
+			urls: [],
+			branches: [],
+			forks: [],
+			pushed: false
+		};
+		if (live && service) {
+			for (const entry of evidence.branches) await service.discoverBranch(source, entry.remote, entry.branch);
+			if (evidence.pushed && branch && project.remoteUrl) await service.discoverBranch(source, project.remoteUrl, branch);
+		}
+		const official = service ? ownedChangeRequestUrls(service.changeRequests(source), repository) : [];
+		const urls = [.../* @__PURE__ */ new Set([...official, ...evidence.urls])];
+		if (urls.length) return urls;
+		if (provider.openChangeRequestsByHead) {
+			for (const entry of [...evidence.branches, ...evidence.forks]) {
+				const head = provider.remote(entry.remote, target.site);
+				if (!head) continue;
+				const owner = head.repository.split("/")[0];
+				for (const url of await provider.openChangeRequestsByHead(gitChannel, project, entry.branch, void 0, owner).catch(() => [])) if (!urls.includes(url)) urls.push(url);
+			}
+			if (evidence.pushed && branch) {
+				for (const url of await provider.openChangeRequestsByHead(gitChannel, project, branch).catch(() => [])) if (!urls.includes(url)) urls.push(url);
+			}
+		}
+		return urls;
 	}
-	const official = service && repository ? ownedChangeRequestUrls(service.changeRequests(source), repository) : [];
-	const urls = [.../* @__PURE__ */ new Set([...official, ...evidence.urls])];
-	if (urls.length || !repository) return urls;
-	for (const entry of [...evidence.branches, ...evidence.forks]) {
-		const head = resource$1.of(entry.remote);
-		if (!head) continue;
-		for (const url of await openPullRequests(repository, head.split("/")[0], entry.branch).catch(() => [])) if (!urls.includes(url)) urls.push(url);
-	}
-	if (evidence.pushed && branch) {
-		for (const url of await openPullRequestsByHead(repository, branch).catch(() => [])) if (!urls.includes(url)) urls.push(url);
-	}
-	return urls;
-}
-/** 按 head 分支查这个仓库里打开的 PR：push 之后没走 create 命令时，绑定只能靠这一步。 */
-async function openPullRequests(repository, owner, branch) {
-	const rows = await github.pages(`repos/${repository}/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`);
-	const urls = [];
-	for (const row of rows) {
-		if (text(row.state) !== "open" || text(record(row.head).ref) !== branch) continue;
-		const url = text(row.html_url);
-		if (githubRepositoryOf(url) === repository && !urls.includes(url)) urls.push(url);
-	}
-	return urls;
-}
-/** head 的 owner 未知时（fork PR、直 spawn 的 push）只能列打开的 PR，再按 head 分支匹配。 */
-async function openPullRequestsByHead(repository, branch) {
-	const rows = await github.pages(`repos/${repository}/pulls?state=open`);
-	const urls = [];
-	for (const row of rows) {
-		if (text(row.state) !== "open" || text(record(row.head).ref) !== branch) continue;
-		const url = text(row.html_url);
-		if (githubRepositoryOf(url) === repository && !urls.includes(url)) urls.push(url);
+	if (!settled) return [];
+	const scope = provider.source(target);
+	const { events } = await session.history(source.id);
+	const evidence = shellEvidence(events);
+	const urls = evidence.urls.filter((url) => changeRequestScopeOf(provider, url, target.site) === scope);
+	const branches = new Set(evidence.branches.map((entry) => entry.branch));
+	if (evidence.pushed && branch) branches.add(branch);
+	if (provider.openChangeRequestsByHead) {
+		for (const name of branches) for (const url of await provider.openChangeRequestsByHead(gitChannel, project, name)) if (!urls.includes(url)) urls.push(url);
 	}
 	return urls;
 }
 function githubRepositoryOf(url) {
 	try {
-		const target = resource$1.parse(url);
+		const target = githubResource.parse(url);
 		return target.kind === "pull" ? target.repository : null;
 	} catch {
 		return null;
 	}
 }
-/**
-* GitLab 没有官方 provider，按同一套证据自己做：`glab mr create` 打印的地址，
-* 以及 `git push` 之后按源分支反查到的打开状态 MR。
-*/
-async function gitlabUrls(source, project, branch) {
-	const site = await gitlab.site();
-	const remote = project.remoteUrl ? resource.remote(project.remoteUrl, site) : null;
-	if (!remote) return [];
-	const scope = resource.source(remote);
-	const { events } = await session.history(source.id);
-	const evidence = shellEvidence(events);
-	const urls = evidence.urls.filter((url) => gitlabScopeOf(url, site) === scope);
-	const branches = new Set(evidence.branches.map((entry) => entry.branch));
-	if (evidence.pushed && branch) branches.add(branch);
-	for (const name of branches) for (const url of await openMergeRequests(site, scope, name)) if (!urls.includes(url)) urls.push(url);
-	return urls;
-}
-function gitlabScopeOf(url, site) {
+function changeRequestScopeOf(provider, url, site) {
 	try {
-		const target = resource.parse(url, site);
-		return target.kind === "pull" ? resource.source(target) : null;
+		const target = provider.parse(url, site);
+		return target.kind === "pull" ? provider.source(target) : null;
 	} catch {
 		return null;
 	}
 }
-async function openMergeRequests(site, scope, branch) {
-	const repository = scope.slice(site.length + 1);
-	if (!repository) return [];
-	const { rows } = await gitlab.pages(site, `projects/${encodeURIComponent(repository)}/merge_requests?state=opened&source_branch=${encodeURIComponent(branch)}`);
-	const urls = [];
-	for (const row of rows) {
-		if (row.state !== "opened" || row.source_branch !== branch || typeof row.web_url !== "string") continue;
-		if (gitlabScopeOf(row.web_url, site) === scope) urls.push(row.web_url);
-	}
-	return urls;
-}
-/** report 兜底来的地址同样要过两道校验：属于这张票的项目仓库，且还没被别的票认领。 */
 async function changeRequestOf(project, url) {
-	const repository = resource$1.of(project.remoteUrl);
-	if (repository) return githubRepositoryOf(url) === repository;
-	const site = await gitlab.site();
-	const remote = project.remoteUrl ? resource.remote(project.remoteUrl, site) : null;
-	return remote !== null && gitlabScopeOf(url, site) === resource.source(remote);
+	const resolved = await git.resolveForRemote(project.remoteUrl);
+	if (!resolved) return false;
+	return changeRequestScopeOf(resolved.provider, url, resolved.target.site) === resolved.provider.source(resolved.target);
 }
-/** 挂票并订阅 PR 话题：采集只轮询有票订阅的 PR，不建这条链接就永远等不到状态与结单。 */
 async function attach(ticket, project, urls) {
 	let refusal = {
 		ok: false,
@@ -6823,53 +5185,28 @@ async function attach(ticket, project, urls) {
 	return refusal;
 }
 async function ensureThread(ticket, project, url) {
-	const repository = resource$1.of(project.remoteUrl);
-	if (repository) {
-		const target = resource$1.parse(url);
-		if (target.kind !== "pull" || target.repository !== repository) return null;
-		const refId = `${target.repository}:${target.number}`;
-		const existing = await db.thread.findByRef("github", refId);
-		if (existing) return existing.id;
-		const at = now();
-		return (await db.thread.record({
-			id: `github:${refId}`,
-			channelId: "github",
-			refId,
-			kind: "pull",
-			title: `PR #${target.number}`,
-			url: `https://github.com/${target.repository}/pull/${target.number}`,
-			createdAt: at,
-			updatedAt: at,
-			projectId: ticket.projectId,
-			triage: "claimed",
-			triagedAt: at
-		})).id;
-	}
-	const site = await gitlab.site();
-	const remote = project.remoteUrl ? resource.remote(project.remoteUrl, site) : null;
-	if (remote) {
-		const scope = resource.source(remote);
-		const target = resource.parse(url, site);
-		if (target.kind !== "pull" || resource.source(target) !== scope) return null;
-		const refId = `${resource.source(target)}:${target.kind}:${target.number}`;
-		const existing = await db.thread.findByRef("gitlab", refId);
-		if (existing) return existing.id;
-		const at = now();
-		return (await db.thread.record({
-			id: `gitlab:${refId}`,
-			channelId: "gitlab",
-			refId,
-			kind: "pull",
-			title: `MR !${target.number}`,
-			url: resource.url(target),
-			createdAt: at,
-			updatedAt: at,
-			projectId: ticket.projectId,
-			triage: "claimed",
-			triagedAt: at
-		})).id;
-	}
-	return null;
+	const resolved = await git.resolveForRemote(project.remoteUrl);
+	if (!resolved) return null;
+	const { provider, target: remoteTarget } = resolved;
+	const parsed = provider.parse(url, remoteTarget.site);
+	if (parsed.kind !== "pull" || provider.source(parsed) !== provider.source(remoteTarget)) return null;
+	const refId = provider.threadRefId(parsed);
+	const existing = await db.thread.findByRef(provider.id, refId);
+	if (existing) return existing.id;
+	const at = now();
+	return (await db.thread.record({
+		id: `${provider.id}:${refId}`,
+		channelId: provider.id,
+		refId,
+		kind: "pull",
+		title: `${provider.changeRequestLabel} ${provider.changeRequestSymbol}${parsed.number}`,
+		url: provider.url(parsed),
+		createdAt: at,
+		updatedAt: at,
+		projectId: ticket.projectId,
+		triage: "claimed",
+		triagedAt: at
+	})).id;
 }
 // src/ai/worker/tools/index.ts
 const report = defineTool({
@@ -7438,7 +5775,7 @@ async function activate() {
 		return task;
 	}
 	try {
-		stops.push(() => devops.cleanup());
+		stops.push(() => channel.cleanup());
 		stops.push(session.start(), worktree.start(), project.start(), inbox.start(), worker$1.start());
 		await scheduler.ready();
 		await session.workspace();
@@ -7446,6 +5783,8 @@ async function activate() {
 		await project.sync();
 		restoreShell = await shell.start();
 		stops.push(await chat.start(controller.signal));
+		await bot.start(controller.signal);
+		stops.push(() => bot.stop());
 		await worker$1.recover();
 		await triggerRouting.reconcileClosed();
 		unregister.push(scheduler.use({
@@ -7477,48 +5816,24 @@ async function activate() {
 			await project.sync();
 			await shell.refresh();
 		})));
-		let collectedGithubAt = 0;
-		let collectedGitlabAt = 0;
 		unregister.push(scheduler.use({
-			id: "supermesh:github",
+			id: "supermesh:git:collect",
 			cron: "*/10 * * * * *"
 		}, () => track(async () => {
 			const configured = (await setting.load()).collectIntervalSeconds;
-			if (!pollDue(collectedGithubAt, Math.max(configured, github.pollIntervalSeconds()))) return;
-			const interval = pollInterval(configured, await github.pollInterval(controller.signal));
-			if (!pollDue(collectedGithubAt, interval)) return;
-			try {
+			let synced = false;
+			const failures = (await git.harvestDue(configured, controller.signal, { beforeHarvest: async () => {
+				if (synced) return;
+				synced = true;
 				await project.sync();
-				const failures = (await github.harvest?.(controller.signal) ?? []).filter((result) => !result.ok);
-				if (failures.length) throw new Error(failures.map((result) => result.reason ?? "channel_operation_failed").join(", "));
-			} finally {
-				collectedGithubAt = Date.now();
-			}
-		})));
-		unregister.push(scheduler.use({
-			id: "supermesh:github:flush",
-			cron: "*/10 * * * * *"
-		}, () => track(async () => {
-			const failures = (await github.flush(controller.signal)).filter((result) => !result.ok);
+			} })).flatMap((entry) => entry.outcomes).filter((result) => !result.ok);
 			if (failures.length) throw new Error(failures.map((result) => result.reason ?? "channel_operation_failed").join(", "));
 		})));
 		unregister.push(scheduler.use({
-			id: "supermesh:gitlab",
+			id: "supermesh:git:flush",
 			cron: "*/10 * * * * *"
 		}, () => track(async () => {
-			if (!pollDue(collectedGitlabAt, (await setting.load()).collectIntervalSeconds)) return;
-			try {
-				const failures = (await gitlab.harvest?.(controller.signal) ?? []).filter((result) => !result.ok);
-				if (failures.length) throw new Error(failures.map((result) => result.reason ?? "channel_operation_failed").join(", "));
-			} finally {
-				collectedGitlabAt = Date.now();
-			}
-		})));
-		unregister.push(scheduler.use({
-			id: "supermesh:gitlab:flush",
-			cron: "*/10 * * * * *"
-		}, () => track(async () => {
-			const failures = (await gitlab.flush(controller.signal)).filter((result) => !result.ok);
+			const failures = (await git.flushAll(controller.signal)).filter((result) => !result.ok);
 			if (failures.length) throw new Error(failures.map((result) => result.reason ?? "channel_operation_failed").join(", "));
 		})));
 		unregister.push(scheduler.use({
@@ -7526,7 +5841,7 @@ async function activate() {
 			cron: "*/5 * * * * *"
 		}, () => track(async () => {
 			await chat.tickPassiveAll();
-			const flushed = await chat.flushAll(controller.signal);
+			const flushed = [...await chat.flushAll(controller.signal), ...await bot.flushAll(controller.signal)];
 			const seen = /* @__PURE__ */ new Set();
 			for (const outcome of flushed) {
 				const key = `${outcome.channelId}:${outcome.id}`;

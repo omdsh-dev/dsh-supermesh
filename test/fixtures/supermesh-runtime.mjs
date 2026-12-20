@@ -2801,8 +2801,7 @@ const cases = {
   },
   async triggerAttribution() {
     const { courier } = await import('@/service/courier.ts')
-    const { github } = await import('@/channel/github/channel.ts')
-    const { binding } = await import('@/channel/github/service/binding.ts')
+    const { createGitBinding, github, githubProvider } = await import('@/channel/git/index.ts')
     const { recordThread } = await import('@/channel/_shared/thread.ts')
     await seedSourceAdmins('github', ['hairyf'])
     await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
@@ -2811,7 +2810,7 @@ const cases = {
     const issue = (number, repository) => ({ id: number, number, title: `Issue ${number}`, html_url: `https://github.com/${repository}/issues/${number}`, body: '修复一下', user: { login: 'hairyf', type: 'User' }, created_at: now, updated_at: now })
     const baseline = '1970-01-01T00:00:00.000Z'
     const thread = await recordThread({ channel: 'github', refId: 'example/attribution:5', kind: 'issue', title: 'Attribution', url: 'https://github.com/example/attribution/issues/5', createdAt: now, updatedAt: now, projectId: p.id })
-    await courier.ingest(binding.of(github).ingestor, thread, issue(5, 'example/attribution'), 'open', baseline, 'open')
+    await courier.ingest(createGitBinding(githubProvider, github).ingestor, thread, issue(5, 'example/attribution'), 'open', baseline, 'open')
     const orchestrator = await session.create('orchestrator', {})
     const mailbox = await inbox.read(orchestrator)
     const mail = mailbox.messages.find(message => message.threadId === thread.id)
@@ -2825,7 +2824,7 @@ const cases = {
     assert.equal(mailbox.projects.find(item => item.id === p.id)?.repository, 'example/attribution', 'projects expose the same normalized repository key as threads')
     // 仓库没有对应项目时邮件里就是空归属：主编排看到的是服务端事实，不需要凭记忆判断。
     const orphan = await recordThread({ channel: 'github', refId: 'example/orphan:6', kind: 'issue', title: 'Orphan', url: 'https://github.com/example/orphan/issues/6', createdAt: now, updatedAt: now })
-    await courier.ingest(binding.of(github).ingestor, orphan, issue(6, 'example/orphan'), 'open', baseline, 'open')
+    await courier.ingest(createGitBinding(githubProvider, github).ingestor, orphan, issue(6, 'example/orphan'), 'open', baseline, 'open')
     const orphanMail = (await inbox.read(orchestrator)).messages.find(message => message.threadId === orphan.id)
     assert.equal(orphanMail?.projectId, null)
     assert.equal(orphanMail?.thread?.project, null)
@@ -2834,8 +2833,7 @@ const cases = {
   async selfTrigger() {
     const { courier } = await import('@/service/courier.ts')
     const { triggerStrength } = await import('@/service/admission.ts')
-    const { github } = await import('@/channel/github/channel.ts')
-    const { binding } = await import('@/channel/github/service/binding.ts')
+    const { createGitBinding, github, githubProvider } = await import('@/channel/git/index.ts')
     const { recordThread } = await import('@/channel/_shared/thread.ts')
     await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', false, { commitName: 'Supermesh bot', commitEmail: 'bot@example.invalid' }, { name: 'hairyfbot', avatar: null })
     const p = await project('self-trigger-project')
@@ -2845,7 +2843,7 @@ const cases = {
     const thread = await recordThread({ channel: 'github', refId: 'example/self-trigger:1', kind: 'issue', title: 'Self opened', url: 'https://github.com/example/self-trigger/issues/1', createdAt: now, updatedAt: now, projectId: p.id })
     await db.thread.claim(thread.id, p.id, now)
     const claimed = await db.thread.findById(thread.id)
-    await courier.ingest(binding.of(github).ingestor, claimed, issue(1), 'open', baseline, 'open')
+    await courier.ingest(createGitBinding(githubProvider, github).ingestor, claimed, issue(1), 'open', baseline, 'open')
     const triggerId = `${thread.id}:open:9001`
     const trigger = await db.trigger.findById(triggerId)
     assert.equal(trigger?.actorName, 'hairyfbot')
@@ -2873,19 +2871,18 @@ const cases = {
     assert.equal((await db.inbox.listByTicket(ticket.id)).filter(row => row.origin === 'system').length, 0, 'create_ticket 不得自动入队系统回执')
     const comment = await recordThread({ channel: 'github', refId: 'example/self-trigger:2', kind: 'issue', title: 'Self comment', url: 'https://github.com/example/self-trigger/issues/2', createdAt: now, updatedAt: now, projectId: p.id })
     const commentRow = { id: 9102, body: '自己补一条评论', html_url: `${comment.url}#issuecomment-9102`, user: { login: 'hairyfbot', type: 'User' }, created_at: now, updated_at: now }
-    await courier.ingest(binding.of(github).ingestor, comment, commentRow, 'comment', baseline, 'comment')
+    await courier.ingest(createGitBinding(githubProvider, github).ingestor, comment, commentRow, 'comment', baseline, 'comment')
     const commentTriggerId = `${comment.id}:comment:9102`
     assert.equal(await db.trigger.exists(commentTriggerId), true)
     assert.equal(await triggerStrength(await db.trigger.findById(commentTriggerId)), 'inferred')
     assert.equal(await db.inbox.findById(`${commentTriggerId}:inbox:main`), undefined, 'a bot comment must not wake the orchestrator')
     assert.equal(await db.inbox.findById(`${commentTriggerId}:inbox:${p.id}`), undefined)
-    await courier.ingest(binding.of(github).ingestor, thread, { ...issue(1), id: 9201, body: '票建好之后再评论' }, 'comment', baseline, 'comment')
+    await courier.ingest(createGitBinding(githubProvider, github).ingestor, thread, { ...issue(1), id: 9201, body: '票建好之后再评论' }, 'comment', baseline, 'comment')
     assert.equal(await db.inbox.findById(`${thread.id}:comment:9201:inbox:main`), undefined, 'an already subscribed thread must not let a self comment through')
   },
   async cancelledThread() {
     const { courier } = await import('@/service/courier.ts')
-    const { github } = await import('@/channel/github/channel.ts')
-    const { binding } = await import('@/channel/github/service/binding.ts')
+    const { createGitBinding, github, githubProvider } = await import('@/channel/git/index.ts')
     const { recordThread } = await import('@/channel/_shared/thread.ts')
     await seedSourceAdmins('github', ['hairyf'])
     await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', false, { commitName: 'Supermesh bot', commitEmail: 'bot@example.invalid' }, { name: 'hairyfbot', avatar: null })
@@ -2898,7 +2895,7 @@ const cases = {
     await db.ticket.create({ id: cancelledId, projectId: p.id, channelId: 'github', title: '被人叫停的活', description: null, status: 'cancelled', createdAt: now, updatedAt: now, startedAt: now, endedAt: now, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
     await db.ticketThread.link(cancelledId, thread.id, now)
     const comment = (id, login, body, type = 'User') => ({ id, body, html_url: `${thread.url}#issuecomment-${id}`, user: { login, type }, created_at: now, updated_at: now })
-    const ingestor = binding.of(github).ingestor
+    const ingestor = createGitBinding(githubProvider, github).ingestor
     // 人叫停的票保留订阅，但那条线已经停了：票收不到东西，人的话要回到主编排重新分诊。
     await courier.ingest(ingestor, thread, comment(7001, 'hairyf', '这个再开一下'), 'comment', baseline, 'comment')
     const humanTrigger = `${thread.id}:comment:7001`
@@ -2957,8 +2954,7 @@ const cases = {
   },
   async completedThread() {
     const { courier } = await import('@/service/courier.ts')
-    const { github } = await import('@/channel/github/channel.ts')
-    const { binding } = await import('@/channel/github/service/binding.ts')
+    const { createGitBinding, github, githubProvider } = await import('@/channel/git/index.ts')
     const { recordThread } = await import('@/channel/_shared/thread.ts')
     await seedSourceAdmins('github', ['hairyf'])
     await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', false, { commitName: 'Supermesh bot', commitEmail: 'bot@example.invalid' }, { name: 'hairyfbot', avatar: null })
@@ -2971,7 +2967,7 @@ const cases = {
     await db.ticket.create({ id: researchId, projectId: p.id, channelId: 'github', title: '调研兼容方案', description: null, status: 'completed', createdAt: now, updatedAt: now, startedAt: now, endedAt: now, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
     await db.ticketThread.link(researchId, thread.id, now)
     const comment = (id, login, body, type = 'User') => ({ id, body, html_url: `${thread.url}#issuecomment-${id}`, user: { login, type }, created_at: now, updated_at: now })
-    const ingestor = binding.of(github).ingestor
+    const ingestor = createGitBinding(githubProvider, github).ingestor
     // 做完的票保留订阅：人没 @ bot 时那条线保持结束，也不改投主编排。
     await courier.ingest(ingestor, thread, comment(8001, 'hairyf', '就按你这个方向做'), 'comment', baseline, 'comment')
     const approvalTrigger = `${thread.id}:comment:8001`
@@ -3229,9 +3225,11 @@ const cases = {
   },
   async workerSkillAccess() {
     await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
-    const p = await project('worker-skills')
-    await initRepository(p.directory)
-    await git('git', ['remote', 'add', 'origin', 'https://github.com/example/worker-skills.git'], { cwd: p.directory })
+    const directory = join(process.cwd(), 'worker-skills')
+    await mkdir(directory, { recursive: true })
+    await initRepository(directory)
+    await git('git', ['remote', 'add', 'origin', 'https://github.com/example/worker-skills.git'], { cwd: directory })
+    const p = await project('worker-skills', true, 'https://github.com/example/worker-skills.git')
     const ticketId = 'worker-skills-ticket'
     await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: ticketId, status: 'queued', createdAt: now, updatedAt: now })
     const { id } = await db.worker.queue(ticketId, p.id, 'dsh/worker-skills')

@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
+import type { Selectable } from 'kysely'
 import type {
   ChatBotProfile,
   ChatChannelInstance,
@@ -9,7 +10,9 @@ import type {
   ChatGroupInfo,
   PassiveGroupBufferState,
 } from '@/channel/chat'
-import type { ChannelConfiguration, ChannelView } from '@/service/channel.types'
+import type { LatestRejectedTrigger } from '@/database/models/trigger-disposition'
+import type { DB } from '@/database/types'
+import type { ChannelConfiguration, ChannelDrop, ChannelView } from '@/service/channel.types'
 import type {
   ChatAdminBindCreateInput,
   ChatAdminBindCreateResult,
@@ -46,12 +49,12 @@ import type {
   ChatObserverCriteria,
   ChatObserverCriteriaChangeRecord,
   ChatObserverRunRecord,
+  ChatPlatformId,
   ChatScope,
 } from '@/types/chat'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { getServerContext } from 'dsh-h3/utils'
-import { ChannelError } from '@/channel/_shared/error'
 import { now } from '@/channel/_shared/primitives'
 import {
   applyAdminBindToConfig,
@@ -60,10 +63,13 @@ import {
   createAdminBindToken,
   createChatChannel,
   createDshLlmObserverEvaluator,
+  deriveDriverAuthMethods,
+  deriveDriverCapabilities,
   evaluateBufferReadiness,
   extractChatScopeAndId,
   getChatDriver,
   isChatChannelId,
+  isChatPlatformId,
   isGroupListened,
   isPrivateChatChannel,
   listAdminBindTokens,
@@ -76,6 +82,7 @@ import {
   mapDismissedIndices,
   mergeObserverCriteria,
   normalizeChatConfig,
+  proactiveNote,
   readChatArchive,
   readChatKnownMembers,
   readChatRoomMeta,
@@ -89,16 +96,15 @@ import {
   resolveBoundAccount,
   resolveGroupPolicy,
   revokeAdminBindToken,
-  sanitizeDsBotConfig,
+  serializeByKey,
+  supportsMultiInstance,
 } from '@/channel/chat'
-import { createMeshBot, deleteMeshBot, dsBotDriver } from '@/channel/ds-bot/driver'
-import { feishuDriver } from '@/channel/feishu'
-import { qqDriver, startQqQrBind } from '@/channel/qq'
-import { startWechatQrBind, wechatDriver } from '@/channel/wechat'
+import { feishuDriver } from '@/channel/chat/providers/feishu'
+import { qqDriver } from '@/channel/chat/providers/qq'
+import { wechatDriver } from '@/channel/chat/providers/wechat'
 import { db } from '@/database'
 import { DEFAULT_MAIN_AGENT_ID } from '@/database/models/main-agent'
 import { server } from '@/server'
-import { channel } from '@/service/channel'
 import { inbox } from '@/service/inbox'
 import { mainAgent } from '@/service/main-agent'
 import { storage } from '@/storage'
@@ -114,9 +120,13 @@ interface ChatAuthSession {
 
 const AUTH_RETENTION_MS = 10 * 60_000
 const INITIAL_QR_WAIT_MS = 4_000
+const OBSERVER_LAST_SPEAK_PREFIX = 'observer_last_speak:'
+const MAX_GROUP_INFO_LOOKUPS = 20
+const GROUP_INFO_CONCURRENCY = 5
+const MAX_USER_NAME_LOOKUPS = 30
 
 const instances = new Map<ChatChannelId, ChatChannelInstance>()
-const configLocks = new Map<ChatChannelId, Promise<void>>()
+const configLocks = new Map<string, Promise<unknown>>()
 const accountLocks = new Map<ChatChannelId, Promise<void>>()
 const authById = new Map<string, ChatAuthSession>()
 const activeAuthByChannel = new Map<ChatChannelId, ChatAuthSession>()
@@ -128,7 +138,6 @@ function ensureBooted(): void {
   registerChatDriver(feishuDriver)
   registerChatDriver(qqDriver)
   registerChatDriver(wechatDriver)
-  registerChatDriver(dsBotDriver)
   for (const driver of listChatDrivers()) {
     if (!instances.has(driver.id))
       instances.set(driver.id, buildChannelInstance(driver, driver.id))
@@ -159,22 +168,12 @@ async function syncCustomInstancesFromDb(): Promise<void> {
 }
 
 function credentialKeys(id: ChatChannelId) {
-  if (id === 'feishu') {
+  ensureBooted()
+  const driver = getChatDriver(id)
+  if (driver && id === driver.id) {
     return {
-      appId: credentialRef('SUPERMESH_FEISHU_APP_ID'),
-      appSecret: credentialRef('SUPERMESH_FEISHU_APP_SECRET'),
-    }
-  }
-  if (id === 'wechat') {
-    return {
-      appId: credentialRef('SUPERMESH_WECHAT_ACCOUNT_ID'),
-      appSecret: credentialRef('SUPERMESH_WECHAT_BOT_TOKEN'),
-    }
-  }
-  if (id === 'qq') {
-    return {
-      appId: credentialRef('SUPERMESH_QQ_APP_ID'),
-      appSecret: credentialRef('SUPERMESH_QQ_APP_SECRET'),
+      appId: credentialRef(driver.credentialKeys.appId),
+      appSecret: credentialRef(driver.credentialKeys.appSecret),
     }
   }
   const slug = id.toUpperCase().replace(/[^A-Z0-9]+/g, '_')
@@ -197,23 +196,12 @@ function requireCredentials() {
   return getServerContext<Context>(server).credentials
 }
 
-async function configStorageKey(id: ChatChannelId): Promise<string> {
-  if (chatPlatformOf(id) === 'ds-bot') {
-    const { appId } = await channel.meshBot()
-    return `chat-config:${id}:${encodeURIComponent(appId)}.json`
-  }
+function configStorageKey(id: ChatChannelId): string {
   return `chat-config:${id}.json`
 }
 
 function serializeConfigWrite<T>(id: ChatChannelId, fn: () => Promise<T>): Promise<T> {
-  const prev = configLocks.get(id) ?? Promise.resolve()
-  const task = prev.then(fn)
-  const barrier = task.then(() => undefined, () => undefined)
-  configLocks.set(id, barrier)
-  return task.finally(() => {
-    if (configLocks.get(id) === barrier)
-      configLocks.delete(id)
-  })
+  return serializeByKey(configLocks, id, fn)
 }
 
 function serializeAccountSync(id: ChatChannelId, fn: () => Promise<void>): Promise<void> {
@@ -228,10 +216,6 @@ function serializeAccountSync(id: ChatChannelId, fn: () => Promise<void>): Promi
 }
 
 async function resolveStoredCredentials(id: ChatChannelId): Promise<ChatCredentials | null> {
-  if (chatPlatformOf(id) === 'ds-bot') {
-    const { appId } = await channel.meshBot()
-    return appId ? { appId, appSecret: '' } : null
-  }
   const creds = tryCredentials()
   if (!creds)
     return null
@@ -270,7 +254,7 @@ async function syncBotAccountStatus(driver: ChatDriver, status: ChatDriverStatus
       }
       return
     }
-    if (chatPlatformOf(driver.id) !== 'ds-bot' && online && status.botName) {
+    if (online && status.botName) {
       await db.channelAccount.create({
         id: `${driver.id}:bot`,
         channelId: driver.id,
@@ -286,7 +270,7 @@ async function syncBotAccountStatus(driver: ChatDriver, status: ChatDriverStatus
 
 async function channelEnabled(id: ChatChannelId): Promise<boolean> {
   const row = await db.channel.findById(id)
-  return Boolean(row?.enabled) && (chatPlatformOf(id) !== 'ds-bot' || (await channel.meshBot()).hasCredential)
+  return Boolean(row?.enabled)
 }
 
 function buildChannelInstance(driver: ChatDriver, instanceId: ChatChannelId): ChatChannelInstance {
@@ -296,7 +280,7 @@ function buildChannelInstance(driver: ChatDriver, instanceId: ChatChannelId): Ch
     loadConfig: () => loadStoredConfig(instanceId),
     isEnabled: () => channelEnabled(instanceId),
     targetRole: 'reception',
-    defaultInboundDebounceSeconds: chatPlatformOf(instanceId) === 'ds-bot' ? 0 : 1.8,
+    defaultInboundDebounceSeconds: 1.8,
     resolveMainAgentId: () => mainAgent.resolveChannelOwner(instanceId),
     onStatusChange: (status) => {
       void syncBotAccountStatus(boundDriver, status)
@@ -310,8 +294,8 @@ function buildChannelInstance(driver: ChatDriver, instanceId: ChatChannelId): Ch
       const outcome = await redeemAdminBindToken(input)
       if (outcome.status !== 'bound')
         return outcome
-      await channel.serialize(async () => {
-        const key = await configStorageKey(input.channelId)
+      await serializeConfigWrite(input.channelId, async () => {
+        const key = configStorageKey(input.channelId)
         const current = await loadStoredConfig(input.channelId, key)
         const updated = applyAdminBindToConfig(current, {
           senderId: input.senderId,
@@ -323,8 +307,6 @@ function buildChannelInstance(driver: ChatDriver, instanceId: ChatChannelId): Ch
     },
   })
 }
-
-const OBSERVER_LAST_SPEAK_PREFIX = 'observer_last_speak:'
 
 async function readLastSpeakAtMs(channelId: ChatChannelId, chatId: string): Promise<number | undefined> {
   const row = await db.sourceState.find(channelId, `${OBSERVER_LAST_SPEAK_PREFIX}${chatId}`)
@@ -570,9 +552,6 @@ function criteriaEqual(left: Partial<ChatObserverCriteria> | undefined, right: P
   return JSON.stringify(normalize(left)) === JSON.stringify(normalize(right))
 }
 
-const MAX_GROUP_INFO_LOOKUPS = 20
-const GROUP_INFO_CONCURRENCY = 5
-
 function pickBestRoomTitle(candidates: {
   overrideName?: string
   platformName?: string
@@ -602,7 +581,8 @@ async function resolvePlatformGroupNames(
 ): Promise<{ names: Map<string, string>, listed: ChatGroupInfo[] }> {
   const names = new Map<string, string>()
   const driver = instances.get(id)?.driver ?? getChatDriver(id)
-  if (!driver || (!driver.listGroups && !driver.fetchGroupInfo))
+  const directory = driver?.facets.directory
+  if (!directory || (!directory.listGroups && !directory.fetchGroupInfo))
     return { names, listed: [] }
 
   const credentials = await resolveStoredCredentials(id).catch(() => null)
@@ -610,8 +590,8 @@ async function resolvePlatformGroupNames(
     return { names, listed: [] }
 
   let listed: ChatGroupInfo[] = []
-  if (driver.listGroups) {
-    listed = await driver.listGroups(credentials).catch(() => [])
+  if (directory.listGroups) {
+    listed = await directory.listGroups(credentials).catch(() => [])
     for (const item of listed) {
       const chatId = item.chatId.trim()
       const name = item.name.trim()
@@ -620,13 +600,13 @@ async function resolvePlatformGroupNames(
     }
   }
 
-  if (driver.fetchGroupInfo) {
+  if (directory.fetchGroupInfo) {
     const missing = [...new Set(groupChatIds.map(chatId => chatId.trim()).filter(chatId => chatId && !names.has(chatId)))]
       .slice(0, MAX_GROUP_INFO_LOOKUPS)
     for (let i = 0; i < missing.length; i += GROUP_INFO_CONCURRENCY) {
       const batch = missing.slice(i, i + GROUP_INFO_CONCURRENCY)
       const resolved = await Promise.all(
-        batch.map(chatId => driver.fetchGroupInfo!(chatId, credentials).catch(() => null)),
+        batch.map(chatId => directory.fetchGroupInfo!(chatId, credentials).catch(() => null)),
       )
       for (const item of resolved) {
         if (item?.chatId?.trim() && item.name?.trim())
@@ -641,15 +621,14 @@ async function resolvePlatformGroupNames(
   }
 }
 
-const MAX_USER_NAME_LOOKUPS = 30
-
 async function resolvePlatformUserNames(
   id: ChatChannelId,
   entries: readonly { userId: string, chatId?: string }[],
 ): Promise<Map<string, string>> {
   const names = new Map<string, string>()
   const driver = instances.get(id)?.driver ?? getChatDriver(id)
-  if (!driver?.fetchUserName || entries.length === 0)
+  const fetchUserName = driver?.facets.directory?.fetchUserName
+  if (!fetchUserName || entries.length === 0)
     return names
 
   const credentials = await resolveStoredCredentials(id).catch(() => null)
@@ -672,7 +651,7 @@ async function resolvePlatformUserNames(
     const resolved = await Promise.all(
       batch.map(async ([userId, chatId]) => ({
         userId,
-        name: await driver.fetchUserName!(userId, credentials, chatId ? { chatId } : undefined).catch(() => null),
+        name: await fetchUserName(userId, credentials, chatId ? { chatId } : undefined).catch(() => null),
       })),
     )
     for (const item of resolved) {
@@ -683,16 +662,12 @@ async function resolvePlatformUserNames(
   return names
 }
 
-function normalizeScopeFromRef(channelId: ChatChannelId, refId: string): { scope: ChatScope, chatId: string } {
-  return extractChatScopeAndId(channelId, refId)
-}
-
 async function buildChannelOverviewAndRooms(
   id: ChatChannelId,
   nowMs: number,
 ): Promise<{ overview: ChatChannelOverview, config: ChatChannelConfig, rooms: ChatRoomSummary[] }> {
   ensureBooted()
-  const driver = instances.get(id)?.driver
+  const driver = instances.get(id)?.driver ?? getChatDriver(id)
   const [row, config, metas, buffers, archivedIds, threads] = await Promise.all([
     db.channel.findById(id),
     loadStoredConfig(id),
@@ -702,24 +677,22 @@ async function buildChannelOverviewAndRooms(
     db.thread.listByChannel(id),
   ])
   const runtimeState = await getRuntimeStateSafe(id, config, nowMs)
-  const channelEnabled = Boolean(row?.enabled) && (chatPlatformOf(id) !== 'ds-bot' || (await channel.meshBot()).hasCredential)
+  const enabled = Boolean(row?.enabled)
   const connectionStatus = instances.get(id)?.connectionStatus().status ?? 'disconnected'
 
   const overview: ChatChannelOverview = {
     channelId: id,
     name: row?.name ?? driver?.name ?? formatChannelName(id),
-    enabled: channelEnabled,
+    enabled,
     connectionStatus,
-    observerEnabled: chatPlatformOf(id) !== 'ds-bot' && config.observer.enabled,
-    budget: chatPlatformOf(id) === 'ds-bot' ? { used: 0, limit: 0, remaining: null, windowResetAt: null } : runtimeState.budget,
-    criteria: chatPlatformOf(id) === 'ds-bot'
-      ? { instructions: '', focusTopics: [], ignoreTopics: [] }
-      : {
-          instructions: config.observer.criteria.instructions,
-          focusTopics: [...config.observer.criteria.focusTopics],
-          ignoreTopics: [...config.observer.criteria.ignoreTopics],
-          ...(config.observer.criteria.triggerKeywords?.length ? { triggerKeywords: [...config.observer.criteria.triggerKeywords] } : {}),
-        },
+    observerEnabled: config.observer.enabled,
+    budget: runtimeState.budget,
+    criteria: {
+      instructions: config.observer.criteria.instructions,
+      focusTopics: [...config.observer.criteria.focusTopics],
+      ignoreTopics: [...config.observer.criteria.ignoreTopics],
+      ...(config.observer.criteria.triggerKeywords?.length ? { triggerKeywords: [...config.observer.criteria.triggerKeywords] } : {}),
+    },
   }
 
   const groupMap = new Map<string, ChatGroupOverride>()
@@ -738,7 +711,7 @@ async function buildChannelOverviewAndRooms(
   for (const thread of threads) {
     if (thread.kind !== 'chat')
       continue
-    const { scope, chatId } = normalizeScopeFromRef(id, thread.refId)
+    const { scope, chatId } = extractChatScopeAndId(id, thread.refId)
     if (!chatId)
       continue
     const prev = threadMetaByChat.get(chatId)
@@ -822,7 +795,7 @@ async function buildChannelOverviewAndRooms(
       ...(lastMessagePreview ? { lastMessagePreview } : {}),
       ...(lastSenderName ? { lastSenderName } : {}),
       live: buildLiveState({
-        channelEnabled,
+        channelEnabled: enabled,
         scope,
         listened,
         policy,
@@ -946,9 +919,8 @@ async function buildChannelObserverSummary(
 }
 
 async function loadStoredConfig(id: ChatChannelId, key?: string): Promise<ChatChannelConfig> {
-  const value: unknown = await storage.getItem(key ?? await configStorageKey(id))
-  const config = normalizeChatConfig(value)
-  return id === 'ds-bot' ? sanitizeDsBotConfig(config) : config
+  const value: unknown = await storage.getItem(key ?? configStorageKey(id))
+  return normalizeChatConfig(value)
 }
 
 function mergeChatConfigPatch(
@@ -1021,7 +993,9 @@ function normalizeOptionalHost(id: ChatChannelId, rawHost: string | undefined, c
   }
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash || parsed.pathname !== '/')
     throw new TypeError('invalid_channel_host')
-  if (chatPlatformOf(id) === 'qq')
+  ensureBooted()
+  const driver = getChatDriver(id)
+  if (!driver?.facets.auth?.customHost)
     return null
   return parsed.origin
 }
@@ -1060,6 +1034,46 @@ async function restoreCredentialPair(
     await creds.set(keys.appSecret, backup.previousAppSecret)
   else
     await creds.unset(keys.appSecret)
+}
+
+function readMetadata(raw: string | undefined): { commitName: string, commitEmail: string, providerId: string } {
+  if (!raw)
+    return { commitName: '', commitEmail: '', providerId: '' }
+  try {
+    const value: unknown = JSON.parse(raw)
+    if (!value || typeof value !== 'object')
+      return { commitName: '', commitEmail: '', providerId: '' }
+    const obj = value as Record<string, unknown>
+    return {
+      commitName: typeof obj.commitName === 'string' ? obj.commitName : '',
+      commitEmail: typeof obj.commitEmail === 'string' ? obj.commitEmail : '',
+      providerId: typeof obj.providerId === 'string' ? obj.providerId : '',
+    }
+  }
+  catch {
+    return { commitName: '', commitEmail: '', providerId: '' }
+  }
+}
+
+async function dropOf(channelId: ChatChannelId, rejected: LatestRejectedTrigger | undefined): Promise<ChannelDrop | null> {
+  if (!rejected)
+    return null
+  let senderId: string | undefined
+  const meta = await db.sourceState.find(channelId, `trigger_meta:${rejected.triggerId}`)
+  if (meta) {
+    try {
+      const parsed: unknown = JSON.parse(meta.value)
+      if (parsed && typeof parsed === 'object' && 'senderId' in parsed && typeof parsed.senderId === 'string' && parsed.senderId.trim())
+        senderId = parsed.senderId.trim()
+    }
+    catch {}
+  }
+  return {
+    reason: rejected.outcome,
+    actor: rejected.actorName?.trim() || 'unknown',
+    ...(senderId ? { senderId } : {}),
+    at: rejected.at,
+  }
 }
 
 export const chat = defineService({
@@ -1121,9 +1135,85 @@ export const chat = defineService({
     return [...instances.values()]
   },
 
-  async createInstance(input: { platform: 'feishu' | 'qq' | 'wechat', name?: string, mainAgentId: string }): Promise<ChannelView> {
+  listPresets(): { id: ChatPlatformId, name: string }[] {
     ensureBooted()
-    if (!['feishu', 'qq', 'wechat'].includes(input.platform))
+    return listChatDrivers().map(driver => ({ id: driver.id as ChatPlatformId, name: driver.name }))
+  },
+
+  isPrivateChannel(id: ChatChannelId): boolean {
+    ensureBooted()
+    return isPrivateChatChannel(id)
+  },
+
+  async buildChannelView(
+    id: ChatChannelId,
+    row?: Selectable<DB['channel']>,
+    members?: ChannelView['accounts'],
+  ): Promise<ChannelView> {
+    ensureBooted()
+    const platform = chatPlatformOf(id)
+    if (!platform)
+      throw new TypeError('channel_unsupported')
+
+    const [resolvedRow, resolvedMembers, credSummary, chatConfig, stored, rejected] = await Promise.all([
+      row !== undefined ? Promise.resolve(row) : db.channel.findById(id),
+      members !== undefined
+        ? Promise.resolve(members)
+        : db.channelAccount.listAll().then(all => all
+            .filter(account => account.channelId === id)
+            .map(({ id: accountId, channelId, role, name, avatar, status, createdAt }) => ({ id: accountId, channelId, role, name, avatar, status, createdAt }))),
+      chat.getCredentialsSummary(id),
+      chat.loadConfig(id).catch(() => normalizeChatConfig(null)),
+      db.sourceState.find(id, 'configuration'),
+      db.triggerDisposition.latestRejected(id),
+    ])
+
+    const knownRooms = credSummary.hasCredential
+      ? await chat.listKnownGroups(id).catch(() => [])
+      : []
+    const driver = getChatDriver(id)
+    const driverStatus = chat.statusOf(id)
+    const enabled = Boolean(resolvedRow?.enabled)
+    const configured = credSummary.hasCredential || resolvedMembers.length > 0 || Boolean(stored)
+    const metadata = readMetadata(stored?.value)
+    const isOnline = driverStatus.status === 'connected' || resolvedMembers.some(account => account.role === 'bot' && account.status === 'online')
+    const lastDrop = await dropOf(id, rejected)
+
+    return {
+      id,
+      kind: platform,
+      category: 'chat',
+      mainAgentId: resolvedRow?.mainAgentId ?? DEFAULT_MAIN_AGENT_ID,
+      name: resolvedRow?.name ?? driver?.name ?? formatChannelName(id),
+      host: resolvedRow?.host ?? null,
+      enabled,
+      createdAt: resolvedRow?.createdAt ?? '',
+      accounts: resolvedMembers,
+      configured,
+      supported: Boolean(driver),
+      hasCredential: credSummary.hasCredential,
+      status: !driver ? 'unsupported' : !configured ? 'unconfigured' : !enabled ? 'disabled' : isOnline ? 'online' : 'offline',
+      commitName: metadata.commitName,
+      commitEmail: metadata.commitEmail,
+      commitEmailSuggestion: '',
+      providerId: metadata.providerId || driverStatus.botId || credSummary.appId,
+      lastDrop,
+      capabilities: driver ? deriveDriverCapabilities(driver) : [],
+      authMethods: driver ? deriveDriverAuthMethods(driver) : [],
+      defaultHost: null,
+      supportsMultiInstance: driver ? supportsMultiInstance(driver) : true,
+      proactiveNote: driver ? proactiveNote(driver) : null,
+      appId: credSummary.appId,
+      ...(knownRooms.length > 0 ? { knownRooms } : {}),
+      chatConfig,
+      connectionStatus: driverStatus.status,
+      connectionError: driverStatus.lastError ?? null,
+    }
+  },
+
+  async createInstance(input: { platform: ChatPlatformId, name?: string, mainAgentId: string }): Promise<ChannelView> {
+    ensureBooted()
+    if (!isChatPlatformId(input.platform))
       throw new TypeError('channel_unsupported')
     const owner = await db.mainAgent.findById(input.mainAgentId)
     if (!owner)
@@ -1142,8 +1232,7 @@ export const chat = defineService({
       enabled: false,
     })
     ensureInstance(id)
-    const listed = await channel.list(id)
-    return listed[0]!
+    return chat.buildChannelView(id)
   },
 
   async deleteInstance(id: ChatChannelId): Promise<boolean> {
@@ -1161,7 +1250,7 @@ export const chat = defineService({
       await creds.unset(keys.appId).catch(() => undefined)
       await creds.unset(keys.appSecret).catch(() => undefined)
     }
-    await storage.removeItem(await configStorageKey(id)).catch(() => undefined)
+    await storage.removeItem(configStorageKey(id)).catch(() => undefined)
     return db.channel.removeInstance(id)
   },
 
@@ -1170,6 +1259,7 @@ export const chat = defineService({
   },
 
   async listAdminBindTokens(channelId?: ChatChannelId): Promise<ChatAdminBindListResult> {
+    ensureBooted()
     if (channelId !== undefined && (!isChatChannelId(channelId) || isPrivateChatChannel(channelId)))
       throw new TypeError('channel_unsupported')
     const tokens = await listAdminBindTokens(channelId)
@@ -1177,6 +1267,7 @@ export const chat = defineService({
   },
 
   async createAdminBindToken(input: ChatAdminBindCreateInput = {}): Promise<ChatAdminBindCreateResult> {
+    ensureBooted()
     if (input.channelId !== undefined && (!isChatChannelId(input.channelId) || isPrivateChatChannel(input.channelId)))
       throw new TypeError('channel_unsupported')
     const account = input.account?.trim()
@@ -1201,11 +1292,10 @@ export const chat = defineService({
     ensureBooted()
     if (!isChatChannelId(id) || isPrivateChatChannel(id))
       throw new TypeError('channel_unsupported')
-    const [config, rawMembers, metas, mesh] = await Promise.all([
+    const [config, rawMembers, metas] = await Promise.all([
       loadStoredConfig(id),
       readChatKnownMembers(id),
       listChatRoomMetas(id),
-      chatPlatformOf(id) === 'ds-bot' ? channel.meshBot() : undefined,
     ])
     const groupNames = new Map<string, string>()
     for (const group of config.groups) {
@@ -1217,9 +1307,8 @@ export const chat = defineService({
       if (meta.title?.trim())
         metaTitles.set(meta.chatId, meta.title.trim())
     }
-    const currentMembers = mesh ? rawMembers.filter(item => item.senderId === `ds-bot:${mesh.appId}:user` || item.senderId.startsWith(`ds-bot:${mesh.appId}:bot:`)) : rawMembers
-    const groupIds = currentMembers.filter(item => item.scope === 'group').map(item => item.chatId)
-    const opaqueUsers = currentMembers
+    const groupIds = rawMembers.filter(item => item.scope === 'group').map(item => item.chatId)
+    const opaqueUsers = rawMembers
       .filter(item => !item.senderName || item.senderName === item.senderId || isOpaqueIdentifier(item.senderName))
       .map(item => ({ userId: item.senderId, chatId: item.chatId }))
     const [{ names: platformNames }, resolvedUserNames] = await Promise.all([
@@ -1230,7 +1319,7 @@ export const chat = defineService({
         ? resolvePlatformUserNames(id, opaqueUsers)
         : Promise.resolve(new Map<string, string>()),
     ])
-    const members: ChatMemberView[] = currentMembers.map((item) => {
+    const members: ChatMemberView[] = rawMembers.map((item) => {
       const chatTitle = pickBestRoomTitle({
         overrideName: groupNames.get(item.chatId),
         platformName: item.scope === 'group' ? platformNames.get(item.chatId) : undefined,
@@ -1252,7 +1341,8 @@ export const chat = defineService({
   },
 
   async listKnownGroups(id: ChatChannelId): Promise<ChatGroupInfo[]> {
-    if (!isChatChannelId(id) || isPrivateChatChannel(id) || chatPlatformOf(id) === 'ds-bot')
+    ensureBooted()
+    if (!isChatChannelId(id) || isPrivateChatChannel(id))
       return []
     const [config, metas, archivedIds] = await Promise.all([
       loadStoredConfig(id).catch(() => normalizeChatConfig(null)),
@@ -1388,8 +1478,6 @@ export const chat = defineService({
     })
     if (!resolved.channelId || isPrivateChatChannel(resolved.channelId))
       throw new TypeError('channel_unsupported')
-    if (resolved.channelId === 'ds-bot')
-      throw new TypeError('channel_unsupported')
 
     const targetChannelId = resolved.channelId
     const targetChatId = resolved.chatId
@@ -1398,7 +1486,7 @@ export const chat = defineService({
     let afterSnapshot: Partial<ChatObserverCriteria> = {}
 
     await serializeConfigWrite(targetChannelId, async () => {
-      const key = await configStorageKey(targetChannelId)
+      const key = configStorageKey(targetChannelId)
       const current = await loadStoredConfig(targetChannelId, key)
       let updatedRaw: ChatChannelConfig
 
@@ -1645,7 +1733,7 @@ export const chat = defineService({
     const groupOverride = config.groups.find(group => group.chatId === targetChatId)
     const runtimeState = await getRuntimeStateSafe(channelId, config, nowMs)
     const existingRoom = rooms.find(item => item.chatId === targetChatId)
-    const scope: ChatScope = existingRoom?.scope ?? roomMeta?.scope ?? (groupOverride ? 'group' : 'group')
+    const scope: ChatScope = existingRoom?.scope ?? roomMeta?.scope ?? 'group'
     const listened = scope === 'group' ? isGroupListened(config, targetChatId) : true
     const fallbackPlatformNames = !existingRoom && scope === 'group'
       ? (await resolvePlatformGroupNames(channelId, [targetChatId], { includeListed: false })).names
@@ -1845,8 +1933,6 @@ export const chat = defineService({
     ensureBooted()
     if (!isChatChannelId(channelId) || isPrivateChatChannel(channelId))
       throw new TypeError('channel_unsupported')
-    if (channelId === 'ds-bot')
-      throw new TypeError('channel_unsupported')
     const instance = instances.get(channelId)
     if (!instance)
       throw new TypeError('channel_unsupported')
@@ -1854,10 +1940,6 @@ export const chat = defineService({
   },
 
   async getCredentialsSummary(id: ChatChannelId): Promise<ChatCredentialsSummary> {
-    if (id === 'ds-bot') {
-      const { appId, hasCredential } = await channel.meshBot()
-      return { hasCredential, appId }
-    }
     const creds = tryCredentials()
     if (!creds)
       return { hasCredential: false, appId: '' }
@@ -1886,21 +1968,11 @@ export const chat = defineService({
     if (!patch || typeof patch !== 'object' || Array.isArray(patch))
       throw new TypeError('invalid_channel_config')
 
-    const native = chatPlatformOf(id) === 'ds-bot'
-    const allowedKeys = new Set(native
-      ? ['enabled', 'createMeshBot', 'meshBotName', 'chatConfig']
-      : ['host', 'enabled', 'appId', 'appSecret', 'chatConfig', 'commitName', 'commitEmail'])
+    const allowedKeys = new Set(['host', 'enabled', 'appId', 'appSecret', 'chatConfig', 'commitName', 'commitEmail'])
     if (Object.keys(patch).some(key => !allowedKeys.has(key)))
       throw new TypeError('invalid_channel_config')
     if (patch.enabled !== undefined && typeof patch.enabled !== 'boolean')
       throw new TypeError('invalid_channel_config')
-    if (patch.createMeshBot !== undefined && (patch.createMeshBot !== true || patch.enabled !== true || patch.chatConfig !== undefined))
-      throw new TypeError('invalid_channel_config')
-    if (patch.meshBotName !== undefined && !patch.createMeshBot)
-      throw new TypeError('invalid_channel_config')
-    const meshBotName = patch.meshBotName === undefined ? 'Mesh' : typeof patch.meshBotName === 'string' ? patch.meshBotName.trim() : ''
-    if (!meshBotName || meshBotName.length > 40 || /[@`\r\n]/.test(meshBotName) || ['all', 'everyone', '所有人', '全体', 'user', 'you'].includes(meshBotName.toLowerCase()))
-      throw new TypeError('invalid_mesh_bot_name')
     if (patch.host !== undefined && typeof patch.host !== 'string')
       throw new TypeError('invalid_channel_config')
     if (patch.appId !== undefined && typeof patch.appId !== 'string')
@@ -1908,39 +1980,25 @@ export const chat = defineService({
     if (patch.appSecret !== undefined && typeof patch.appSecret !== 'string')
       throw new TypeError('invalid_channel_config')
 
-    if (native && patch.enabled === false && patch.chatConfig === undefined)
-      return chat.removeCredentials(id)
-    const instance = ensureInstance(id)!
+    const instance = ensureInstance(id)
+    if (!instance)
+      throw new TypeError('channel_unsupported')
     const existingRow = await db.channel.findById(id)
     const platformKind = chatPlatformOf(id) ?? id
     const ownerMainAgentId = existingRow?.mainAgentId ?? DEFAULT_MAIN_AGENT_ID
     const storedCreds = await resolveStoredCredentials(id)
-    const nextHost = native ? null : normalizeOptionalHost(id, patch.host, existingRow?.host ?? null)
+    const nextHost = normalizeOptionalHost(id, patch.host, existingRow?.host ?? null)
     const hostChanged = (existingRow?.host ?? null) !== nextHost
 
-    let probed: ChatBotProfile | undefined
-    if (native && !storedCreds) {
-      if (!patch.createMeshBot)
-        throw new TypeError('channel_account_required')
-      try {
-        probed = await createMeshBot(meshBotName)
-      }
-      catch (error) {
-        if (error instanceof ChannelError && error.code === 'bot_name_taken')
-          throw new TypeError('bot_name_taken')
-        if (error instanceof ChannelError && (error.code === 'not_logged_in' || error.code === 'not_found'))
-          throw new TypeError('channel_account_required')
-        throw new Error('channel_save_failed')
-      }
-    }
     const updatingCreds = patch.appId !== undefined || patch.appSecret !== undefined
-    const nextAppId = probed?.botId ?? patch.appId?.trim() ?? storedCreds?.appId ?? ''
+    const nextAppId = patch.appId?.trim() ?? storedCreds?.appId ?? ''
     const nextAppSecret = patch.appSecret?.trim() ?? storedCreds?.appSecret ?? ''
-    const hasEffectiveCreds = Boolean(nextAppId && (native || nextAppSecret))
+    const hasEffectiveCreds = Boolean(nextAppId && nextAppSecret)
     if (updatingCreds && (!hasEffectiveCreds || nextAppId.length > 512 || nextAppSecret.length > 2048 || /[\r\n]/.test(`${nextAppId}${nextAppSecret}`)))
       throw new TypeError('invalid_channel_token')
 
-    if (!native && (updatingCreds || (hostChanged && hasEffectiveCreds))) {
+    let probed: ChatBotProfile | undefined
+    if (updatingCreds || (hostChanged && hasEffectiveCreds)) {
       try {
         probed = await instance.driver.probe(
           { appId: nextAppId, appSecret: nextAppSecret, ...(nextHost ? { domain: nextHost } : {}) },
@@ -1966,7 +2024,7 @@ export const chat = defineService({
       mergeChatConfigPatch(await loadStoredConfig(id), chatConfigPatch)
     }
 
-    const backup = updatingCreds && !native ? await storeCredentialPair(id, nextAppId, nextAppSecret) : undefined
+    const backup = updatingCreds ? await storeCredentialPair(id, nextAppId, nextAppSecret) : undefined
     try {
       const existingAccount = await db.channelAccount.findById(`${id}:bot`)
       const providerId = probed?.botId ?? nextAppId
@@ -1979,22 +2037,18 @@ export const chat = defineService({
         existingRow?.name ?? instance.driver.name,
         nextHost,
         enabled,
-        { commitName: '', commitEmail: '', providerId, ...(native ? { meshBot: true as const } : {}) },
+        { commitName: '', commitEmail: '', providerId },
         botAccount,
         hostChanged,
         { kind: platformKind, mainAgentId: ownerMainAgentId },
       )
-      if (native && !enabled)
-        await instance.stop()
 
       if (chatConfigPatch !== undefined) {
         const recordedChanges: ChatObserverCriteriaChangeRecord[] = []
         await serializeConfigWrite(id, async () => {
-          const key = await configStorageKey(id)
+          const key = configStorageKey(id)
           const latestConfig = await loadStoredConfig(id, key)
-          const mergedConfig = native
-            ? sanitizeDsBotConfig(mergeChatConfigPatch(latestConfig, chatConfigPatch))
-            : mergeChatConfigPatch(latestConfig, chatConfigPatch)
+          const mergedConfig = mergeChatConfigPatch(latestConfig, chatConfigPatch)
           await storage.setItem(key, mergedConfig)
 
           const changeTime = now()
@@ -2035,46 +2089,25 @@ export const chat = defineService({
       }
     }
     catch (error) {
-      if (backup && !native)
+      if (backup)
         await restoreCredentialPair(id, backup).catch(() => undefined)
       if (error instanceof TypeError)
         throw error
       throw new Error('channel_save_failed')
     }
 
-    if (!native || enabled)
-      await instance.reconcile().catch(() => undefined)
+    await instance.reconcile().catch(() => undefined)
     await accountLocks.get(id)
-    return (await channel.list(id))[0]!
-  },
-
-  deleteMeshBot(botId: string): Promise<ChannelView> {
-    return channel.serialize(async () => {
-      ensureBooted()
-      const mesh = await channel.meshBot()
-      if (!mesh.dsBotAvailable)
-        throw new ChannelError('mesh_bot_unavailable')
-      if (!mesh.hasCredential || mesh.appId !== botId)
-        throw new ChannelError('mesh_bot_changed')
-      await deleteMeshBot(botId)
-      await instances.get('ds-bot')!.stop()
-      await accountLocks.get('ds-bot')
-      await db.channel.removeMeshBinding()
-      return (await channel.list('ds-bot'))[0]!
-    })
+    return chat.buildChannelView(id)
   },
 
   async removeCredentials(id: ChatChannelId): Promise<ChannelView> {
     ensureBooted()
     if (!isChatChannelId(id))
       throw new TypeError('channel_unsupported')
-    const instance = ensureInstance(id)!
-    if (chatPlatformOf(id) === 'ds-bot') {
-      await db.channel.removeCredentials(id)
-      await instance.stop()
-      await accountLocks.get(id)
-      return (await channel.list(id))[0]!
-    }
+    const instance = ensureInstance(id)
+    if (!instance)
+      throw new TypeError('channel_unsupported')
     await instance.stop()
 
     const creds = requireCredentials()
@@ -2092,15 +2125,17 @@ export const chat = defineService({
       await restoreCredentialPair(id, { previousAppId: prevId?.value, previousAppSecret: prevSecret?.value }).catch(() => undefined)
       throw new Error('channel_credentials_delete_failed')
     }
-    if (chatPlatformOf(id) === 'wechat')
-      await wechatDriver.stateStore.clearSessionData().catch(() => undefined)
-    return (await channel.list(id))[0]!
+    await instance.driver.facets.auth?.resetSession?.().catch(() => undefined)
+    return chat.buildChannelView(id)
   },
 
   async startAuth(id: ChatChannelId): Promise<ChannelAuthentication> {
     ensureBooted()
-    const platform = chatPlatformOf(id)
-    if (platform !== 'qq' && platform !== 'wechat')
+    if (!isChatChannelId(id))
+      throw new TypeError('channel_unsupported')
+    const driver = getChatDriver(id)
+    const startQr = driver?.facets.auth?.startQr
+    if (!driver || !startQr)
       throw new TypeError('channel_unsupported')
 
     const existing = activeAuthByChannel.get(id)
@@ -2114,7 +2149,7 @@ export const chat = defineService({
         id: randomUUID(),
         channelId: id,
         status: 'pending',
-        output: platform === 'wechat' ? '正在生成微信扫码登录二维码…' : 'Generating QQ Bot QR code...',
+        output: `正在生成${driver.name}扫码登录二维码…`,
       },
       controller: new AbortController(),
     }
@@ -2136,190 +2171,107 @@ export const chat = defineService({
       settleFirstEvent?.()
     }
 
-    if (platform === 'wechat') {
-      session.stopQr = startWechatQrBind(
-        {
-          onQr: ({ qrUrl, qrCodeDataUrl }) => {
-            if (session.controller.signal.aborted || session.view.status !== 'pending')
-              return
-            session.view = {
-              ...session.view,
-              qrUrl,
-              qrCodeDataUrl,
-              qrStatus: 'wait',
-              output: '请使用微信扫描二维码登录。',
-            }
-            settleFirstEvent?.()
-          },
-          onScanned: () => {
-            if (session.controller.signal.aborted || session.view.status !== 'pending')
-              return
-            session.view = {
-              ...session.view,
-              qrStatus: 'scanned',
-              output: '已扫码，请在手机微信中确认登录。',
-            }
-            settleFirstEvent?.()
-          },
-          onExpired: () => {
-            if (session.controller.signal.aborted || session.view.status !== 'pending')
-              return
-            session.view = {
-              ...session.view,
-              qrStatus: 'wait',
-              output: '二维码已过期，正在刷新二维码…',
-            }
-          },
-          onSuccess: (creds) => {
-            if (session.controller.signal.aborted)
-              return
-            void (async () => {
-              try {
-                const accountId = creds.accountId.trim()
-                const token = creds.token.trim()
-                const host = normalizeOptionalHost('wechat', creds.baseUrl, null)
-                await storeCredentialPair('wechat', accountId, token)
-                await wechatDriver.stateStore.resetForRelogin().catch(() => undefined)
-                const instance = instances.get('wechat')!
-                const profile = await instance.driver.probe(
-                  { appId: accountId, appSecret: token, ...(host ? { domain: host } : {}) },
-                  AbortSignal.timeout(15_000),
-                ).catch(() => ({
-                  botId: accountId,
-                  botName: '微信 ClawBot',
-                  botAvatar: null,
-                }))
-                await db.channel.saveConfiguration(
-                  'wechat',
-                  '微信',
-                  host,
-                  true,
-                  { commitName: '', commitEmail: '', providerId: profile.botId },
-                  { name: profile.botName, avatar: profile.botAvatar ?? null, providerId: profile.botId },
-                )
-                await instance.reconcile().catch(() => undefined)
-                session.view = {
-                  ...session.view,
-                  status: 'succeeded',
-                  output: '微信已登录并连接。',
-                  account: { login: profile.botName },
-                }
-              }
-              catch (error) {
-                const message = error instanceof Error ? error.message : 'qr_save_failed'
-                session.view = {
-                  ...session.view,
-                  status: 'failed',
-                  error: message,
-                  output: `微信登录保存失败：${message}`,
-                }
-              }
-              finally {
-                finishSession()
-              }
-            })()
-          },
-          onFailure: (error) => {
-            if (session.controller.signal.aborted || session.view.status !== 'pending')
-              return
-            session.view = {
-              ...session.view,
-              status: 'failed',
-              error: error.message || 'qr_bind_failed',
-              output: error.message === 'qr_expired'
-                ? '二维码多次过期，请重新生成二维码。'
-                : (error.message || '微信扫码登录失败。'),
-            }
-            finishSession()
-          },
+    session.stopQr = startQr(
+      {
+        onQr: ({ qrUrl, qrCodeDataUrl }) => {
+          if (session.controller.signal.aborted || session.view.status !== 'pending')
+            return
+          session.view = {
+            ...session.view,
+            qrUrl,
+            qrCodeDataUrl,
+            qrStatus: 'wait',
+            output: `请使用${driver.name}扫描二维码登录。`,
+          }
+          settleFirstEvent?.()
         },
-        { signal: session.controller.signal },
-      )
-    }
-    else {
-      session.stopQr = startQqQrBind(
-        {
-          onQr: ({ qrUrl, qrCodeDataUrl }) => {
-            if (session.controller.signal.aborted || session.view.status !== 'pending')
-              return
-            session.view = {
-              ...session.view,
-              qrUrl,
-              qrCodeDataUrl,
-              output: 'Scan the QR code with mobile QQ to bind the bot.',
-            }
-            settleFirstEvent?.()
-          },
-          onSuccess: (creds) => {
-            if (session.controller.signal.aborted)
-              return
-            void (async () => {
-              try {
-                const appId = creds.appId.trim()
-                const appSecret = creds.appSecret.trim()
-                await storeCredentialPair('qq', appId, appSecret)
-                const instance = instances.get('qq')!
-                const profile = await instance.driver.probe({ appId, appSecret }, AbortSignal.timeout(15_000)).catch(() => ({
-                  botId: appId,
-                  botName: 'QQ Bot',
-                  botAvatar: null,
-                }))
-                await db.channel.saveConfiguration(
-                  'qq',
-                  'QQ',
-                  null,
-                  true,
-                  { commitName: '', commitEmail: '', providerId: profile.botId },
-                  { name: profile.botName, avatar: profile.botAvatar ?? null, providerId: profile.botId },
-                )
-                await instance.reconcile().catch(() => undefined)
-                session.view = {
-                  ...session.view,
-                  status: 'succeeded',
-                  output: 'QQ Bot bound and connected.',
-                  account: { login: profile.botName },
-                }
-              }
-              catch (error) {
-                const message = error instanceof Error ? error.message : 'qr_save_failed'
-                session.view = {
-                  ...session.view,
-                  status: 'failed',
-                  error: message,
-                  output: `QQ Bot binding failed: ${message}`,
-                }
-              }
-              finally {
-                finishSession()
-              }
-            })()
-          },
-          onExpired: () => {
-            if (session.controller.signal.aborted || session.view.status !== 'pending')
-              return
-            session.view = {
-              ...session.view,
-              status: 'failed',
-              error: 'qr_expired',
-              output: 'QR code expired. Please generate a new QR code.',
-            }
-            finishSession()
-          },
-          onFailure: (error) => {
-            if (session.controller.signal.aborted || session.view.status !== 'pending')
-              return
-            session.view = {
-              ...session.view,
-              status: 'failed',
-              error: error.message || 'qr_bind_failed',
-              output: error.message || 'QR code binding failed.',
-            }
-            finishSession()
-          },
+        onScanned: () => {
+          if (session.controller.signal.aborted || session.view.status !== 'pending')
+            return
+          session.view = {
+            ...session.view,
+            qrStatus: 'scanned',
+            output: `已扫码，请在手机${driver.name}中确认登录。`,
+          }
+          settleFirstEvent?.()
         },
-        session.controller.signal,
-      )
-    }
+        onExpired: () => {
+          if (session.controller.signal.aborted || session.view.status !== 'pending')
+            return
+          session.view = {
+            ...session.view,
+            qrStatus: 'wait',
+            output: '二维码已过期，正在刷新二维码…',
+          }
+        },
+        onSuccess: (creds) => {
+          if (session.controller.signal.aborted)
+            return
+          void (async () => {
+            try {
+              const appId = creds.appId.trim()
+              const appSecret = creds.appSecret.trim()
+              const host = creds.domain ? normalizeOptionalHost(id, creds.domain, null) : null
+              await storeCredentialPair(id, appId, appSecret)
+              const instance = ensureInstance(id)!
+              const existingRow = await db.channel.findById(id)
+              const platformKind = chatPlatformOf(id) ?? id
+              const profile = await instance.driver.probe(
+                { appId, appSecret, ...(host ? { domain: host } : {}) },
+                AbortSignal.timeout(15_000),
+              ).catch(() => ({
+                botId: appId,
+                botName: instance.driver.name,
+                botAvatar: null,
+              }))
+              await db.channel.saveConfiguration(
+                id,
+                existingRow?.name ?? instance.driver.name,
+                host,
+                true,
+                { commitName: '', commitEmail: '', providerId: profile.botId },
+                { name: profile.botName, avatar: profile.botAvatar ?? null, providerId: profile.botId },
+                false,
+                { kind: platformKind, mainAgentId: existingRow?.mainAgentId ?? DEFAULT_MAIN_AGENT_ID },
+              )
+              await instance.reconcile().catch(() => undefined)
+              session.view = {
+                ...session.view,
+                status: 'succeeded',
+                output: `${driver.name}已登录并连接。`,
+                account: { login: profile.botName },
+              }
+            }
+            catch (error) {
+              const message = error instanceof Error ? error.message : 'qr_save_failed'
+              session.view = {
+                ...session.view,
+                status: 'failed',
+                error: message,
+                output: `${driver.name}登录保存失败：${message}`,
+              }
+            }
+            finally {
+              finishSession()
+            }
+          })()
+        },
+        onFailure: (error) => {
+          if (session.controller.signal.aborted || session.view.status !== 'pending')
+            return
+          session.view = {
+            ...session.view,
+            status: 'failed',
+            error: error.message || 'qr_bind_failed',
+            output: error.message === 'qr_expired'
+              ? '二维码已过期，请重新生成二维码。'
+              : (error.message || `${driver.name}扫码登录失败。`),
+          }
+          finishSession()
+        },
+      },
+      { signal: session.controller.signal },
+    )
 
     await Promise.race([
       firstEventReady,
@@ -2349,7 +2301,7 @@ export const chat = defineService({
     if (!['inherit', 'quiet', 'smart', 'active', 'custom'].includes(targetPreset))
       throw new TypeError('invalid_scenario_preset')
 
-    const key = await configStorageKey(channelId)
+    const key = configStorageKey(channelId)
     return serializeConfigWrite(channelId, async () => {
       const current = await loadStoredConfig(channelId, key)
       const existing = current.groups.find(item => item.chatId === trimmedChatId)

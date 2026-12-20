@@ -1,10 +1,9 @@
 import type { UserQuestion } from '@/channel/_shared/question'
-import type { ChannelAdapter, ResourceReaded } from '@/channel/_shared/types'
+import type { ChannelIdentity, MessagingChannelRuntime, ResourceReaded } from '@/channel/_shared/types'
 import type { RedeemAdminBindOutcome, RedeemAdminBindTokenInput } from '@/channel/chat/admin-bind'
 import type { BufferedChatMessage } from '@/channel/chat/buffer'
 import type {
   ChatApprovalSummary,
-  ChatCapability,
   ChatChannelConfig,
   ChatChannelId,
   ChatConnectionStatus,
@@ -21,6 +20,31 @@ export interface ChatCredentials {
   appId: string
   appSecret: string
   domain?: string
+}
+
+export interface ChatQrInfo {
+  qrUrl: string
+  qrCodeDataUrl: string
+}
+
+export interface ChatQrCredentials {
+  appId: string
+  appSecret: string
+  domain?: string
+  userOpenid?: string
+}
+
+export interface ChatQrCallbacks {
+  onQr: (info: ChatQrInfo) => void
+  onScanned?: () => void
+  onSuccess: (credentials: ChatQrCredentials) => void
+  onExpired?: () => void
+  onFailure: (error: Error) => void
+}
+
+export interface ChatQrStartOptions {
+  signal?: AbortSignal
+  baseUrl?: string
 }
 
 export interface ChatAttachment {
@@ -53,11 +77,9 @@ export interface ChatInboundMessage {
   isBot?: boolean
   isSelf?: boolean
   mentionedBot: boolean
-  /** 这条消息 @ 了 bot 以外的人（@all 不算）：引用 bot 时用来区分是在对 bot 说话还是在找别人。 */
   mentionedOthers?: boolean
   text: string
   replyText?: string
-  nativeAnswer?: boolean
   attachments?: ChatAttachment[]
   replyToMessageId?: string
   rootId?: string
@@ -66,32 +88,6 @@ export interface ChatInboundMessage {
   url?: string
   createdAt: string
   raw?: Record<string, unknown>
-  round?: ChatRoundContext
-}
-
-export interface ChatRoundOrderSeat {
-  id: string
-  name: string
-  self?: boolean
-  status?: string
-}
-
-export interface ChatRoundMessage {
-  seq: number
-  speaker: string
-  text: string
-  isBot?: boolean
-  self?: boolean
-  createdAt?: string
-}
-
-export interface ChatRoundContext {
-  mode: 'ordered' | 'direct'
-  startSeq: number
-  seat?: { index: number, total: number }
-  order: ChatRoundOrderSeat[]
-  messages: ChatRoundMessage[]
-  previousRound?: { from: number, to: number }
 }
 
 export interface ChatInteractionAction {
@@ -242,6 +238,123 @@ export interface ChatGroupInfo {
   name: string
 }
 
+export interface ChatAuthFacet {
+  modes: readonly ('credentials' | 'qr')[]
+  customHost?: boolean
+  startQr?: (callbacks: ChatQrCallbacks, options?: ChatQrStartOptions) => () => void
+  resetSession?: () => Promise<void>
+  isValidAdminId?: (id: string) => boolean
+}
+
+export interface ChatGroupFacet {
+  supported: boolean
+  passiveSupported?: boolean
+}
+
+export interface ChatThreadingFacet {
+  perMessageRoot?: boolean
+  parseRef: (refId: string) => { scope: ChatScope, chatId: string, rootId?: string }
+  formatDirectRef: (chatId: string) => string
+  formatGroupRef: (chatId: string, rootId?: string) => string
+  resolveThreadRef?: (message: ChatInboundMessage) => { refId: string, title?: string, url?: string }
+}
+
+export interface ChatQuoteFacet {
+  replyHint?: { direct?: string, group?: string }
+  replyBudgetHint?: string
+}
+
+export interface ChatMentionFacet {
+  supportsOutboundMention?: boolean
+}
+
+export interface ChatHistoryFacet {
+  fetch: (
+    query: ChatHistoryQuery,
+    credentials: ChatCredentials,
+    signal?: AbortSignal,
+  ) => Promise<ChatHistoryItem[]>
+}
+
+export interface ChatInteractiveFacet {
+  kind: 'card' | 'inline_keyboard'
+  updatable?: boolean
+  updateMessage?: (
+    messageId: string,
+    card: unknown,
+    credentials: ChatCredentials,
+    signal?: AbortSignal,
+  ) => Promise<void>
+  buildApprovalDecisionCard?: (summary: ChatApprovalSummary, statusText: string) => unknown
+}
+
+export interface ChatReactionFacet {
+  add: (
+    messageId: string,
+    emojiType: string,
+    credentials: ChatCredentials,
+    signal?: AbortSignal,
+  ) => Promise<string | null>
+  remove?: (
+    messageId: string,
+    reactionId: string,
+    credentials: ChatCredentials,
+    signal?: AbortSignal,
+  ) => Promise<void>
+}
+
+export interface ChatMediaFacet {
+  download: (
+    attachment: ChatAttachment,
+    credentials: ChatCredentials,
+    signal?: AbortSignal,
+  ) => Promise<Uint8Array | ArrayBuffer | { data: Uint8Array, mimeType?: string }>
+}
+
+export interface ChatDirectoryFacet {
+  fetchGroupInfo?: (
+    chatId: string,
+    credentials: ChatCredentials,
+    signal?: AbortSignal,
+  ) => Promise<ChatGroupInfo | null>
+  listGroups?: (
+    credentials: ChatCredentials,
+    signal?: AbortSignal,
+  ) => Promise<ChatGroupInfo[]>
+  fetchUserName?: (
+    userId: string,
+    credentials: ChatCredentials,
+    options?: { chatId?: string },
+    signal?: AbortSignal,
+  ) => Promise<string | null>
+}
+
+export interface ChatStreamingFacet {
+  supported: boolean
+}
+
+export interface ChatProactiveFacet {
+  supported: boolean
+  note?: string
+}
+
+export interface ChatDriverFacets {
+  auth?: ChatAuthFacet
+  group?: ChatGroupFacet
+  threading?: ChatThreadingFacet
+  quote?: ChatQuoteFacet
+  mention?: ChatMentionFacet
+  history?: ChatHistoryFacet
+  interactive?: ChatInteractiveFacet
+  reaction?: ChatReactionFacet
+  media?: ChatMediaFacet
+  directory?: ChatDirectoryFacet
+  streaming?: ChatStreamingFacet
+  proactive?: ChatProactiveFacet
+}
+
+export type ChatFacetName = keyof ChatDriverFacets
+
 export interface ChatDriverHooks {
   onMessage: (message: ChatInboundMessage) => Promise<ChatInboundOutcome | void>
   onInteraction: (action: ChatInteractionAction) => Promise<ChatInteractionResult>
@@ -260,56 +373,13 @@ export interface ChatDriverHandle {
 export interface ChatDriver {
   readonly id: ChatChannelId
   readonly name: string
-  readonly capabilities: ReadonlySet<ChatCapability> | readonly ChatCapability[]
+  readonly category: 'chat'
+  readonly credentialKeys: { appId: string, appSecret: string }
+  readonly facets: ChatDriverFacets
   probe: (credentials: ChatCredentials, signal?: AbortSignal) => Promise<ChatBotProfile>
   connect: (credentials: ChatCredentials, hooks: ChatDriverHooks, signal?: AbortSignal) => Promise<ChatDriverHandle>
   send: (request: ChatOutboundRequest, credentials: ChatCredentials, signal?: AbortSignal) => Promise<ChatOutboundResult>
-  addReaction?: (
-    messageId: string,
-    emojiType: string,
-    credentials: ChatCredentials,
-    signal?: AbortSignal,
-  ) => Promise<string | null>
-  removeReaction?: (
-    messageId: string,
-    reactionId: string,
-    credentials: ChatCredentials,
-    signal?: AbortSignal,
-  ) => Promise<void>
-  updateMessage?: (
-    messageId: string,
-    card: unknown,
-    credentials: ChatCredentials,
-    signal?: AbortSignal,
-  ) => Promise<void>
-  buildApprovalDecisionCard?: (summary: ChatApprovalSummary, statusText: string) => unknown
-  downloadAttachment?: (
-    attachment: ChatAttachment,
-    credentials: ChatCredentials,
-    signal?: AbortSignal,
-  ) => Promise<Uint8Array | ArrayBuffer | { data: Uint8Array, mimeType?: string }>
-  fetchHistory?: (
-    query: ChatHistoryQuery,
-    credentials: ChatCredentials,
-    signal?: AbortSignal,
-  ) => Promise<ChatHistoryItem[]>
-  fetchGroupInfo?: (
-    chatId: string,
-    credentials: ChatCredentials,
-    signal?: AbortSignal,
-  ) => Promise<ChatGroupInfo | null>
-  listGroups?: (
-    credentials: ChatCredentials,
-    signal?: AbortSignal,
-  ) => Promise<ChatGroupInfo[]>
-  fetchUserName?: (
-    userId: string,
-    credentials: ChatCredentials,
-    options?: { chatId?: string },
-    signal?: AbortSignal,
-  ) => Promise<string | null>
   isGoneError?: (error: unknown) => boolean
-  resolveThreadRef?: (message: ChatInboundMessage) => { refId: string, title?: string, url?: string }
 }
 
 export interface ChatChannelDeps {
@@ -335,12 +405,11 @@ export interface ChatInboundOutcome {
   askId?: string
 }
 
-export interface ChatChannelInstance extends ChannelAdapter {
+export interface ChatChannelInstance extends MessagingChannelRuntime {
   readonly id: ChatChannelId
+  readonly category: 'chat'
   readonly driver: ChatDriver
-  start: (signal?: AbortSignal) => Promise<void>
-  stop: () => Promise<void>
-  reconcile: (signal?: AbortSignal) => Promise<void>
+  probe: (projectId?: string, signal?: AbortSignal) => Promise<ChannelIdentity>
   tickPassiveFlush: (nowMs?: number) => Promise<string[]>
   getObserverRuntimeState: (nowMs?: number) => Promise<ChatChannelObserverRuntimeState>
   triggerManualObserver: (chatId: string, signal?: AbortSignal) => Promise<ChatManualObserverResult>

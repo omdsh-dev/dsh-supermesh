@@ -1,11 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { github } from '@/channel/github/channel'
-import { binding as githubBinding } from '@/channel/github/service/binding'
-import { gitlab } from '@/channel/gitlab/channel'
-import { binding as gitlabBinding } from '@/channel/gitlab/service/binding'
+import { createGitBinding, github, githubProvider, gitlab, gitlabProvider } from '@/channel/git'
 
-const githubIngestor = githubBinding.of(github).ingestor
-const gitlabIngestor = gitlabBinding.of(gitlab).ingest
+const githubIngestor = createGitBinding(githubProvider, github).ingestor
+const gitlabIngestor = createGitBinding(gitlabProvider, gitlab).ingestor
 
 describe('触发记的是事件发生时间', () => {
   // 评论会把 issue 的 updated_at 刷新成评论时刻：拿它当发生时间，

@@ -1,12 +1,12 @@
-import type { ChatHistoryItem, ChatHistoryQuery } from '@/channel/chat/types'
+import type { BotHistoryItem, BotHistoryQuery } from '@/channel/bot/types'
 import { describe, expect, it } from 'vitest'
-import { dsBotDriver } from '@/channel/ds-bot/driver'
-import { selectHistory } from '@/channel/ds-bot/history'
-import { dsBotQuoteKey } from '@/channel/ds-bot/inbound'
+import { dsBotDriver } from '@/channel/bot/ds-bot/driver'
+import { selectHistory } from '@/channel/bot/ds-bot/history'
+import { dsBotQuoteKey } from '@/channel/bot/ds-bot/inbound'
 
 const chatId = 'room:mesh:dev'
-const query: ChatHistoryQuery = { mode: 'thread', scope: 'group', chatId, threadId: `ds-bot:group:${chatId}`, refId: `group:${chatId}`, limit: 1 }
-const items: ChatHistoryItem[] = Array.from({ length: 101 }, (_, index) => ({
+const query: BotHistoryQuery = { mode: 'thread', scope: 'group', chatId, threadId: `ds-bot:group:${chatId}`, refId: `group:${chatId}`, limit: 1 }
+const items: BotHistoryItem[] = Array.from({ length: 101 }, (_, index) => ({
   messageId: `${chatId}:${index + 1}`,
   senderId: 'ds-bot:mesh:bot:chief',
   senderName: 'Chief',
@@ -26,7 +26,7 @@ describe('dS Bot 群消息查询', () => {
   })
 
   it('引文只认本群唯一正文，重复引文不猜来源', () => {
-    const parent: ChatHistoryQuery = { ...query, mode: 'parent', messageId: dsBotQuoteKey(chatId, '发布进度 20') }
+    const parent: BotHistoryQuery = { ...query, mode: 'parent', messageId: dsBotQuoteKey(chatId, '发布进度 20') }
     expect(selectHistory(items, parent)).toEqual([items[19]])
     expect(selectHistory(items, { ...parent, messageId: dsBotQuoteKey('room:mesh:other', '发布进度 20') })).toEqual([])
     expect(selectHistory([...items, { ...items[19]!, messageId: `${chatId}:102` }], parent)).toEqual([])

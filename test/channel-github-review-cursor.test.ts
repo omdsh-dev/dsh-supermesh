@@ -1,7 +1,7 @@
-import type { GhRunner } from '@/channel/github/types'
+import type { GitRunner } from '@/channel/git'
 import { randomUUID } from 'node:crypto'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { GitHubChannel } from '@/channel/github/channel'
+import { createGitChannel, githubProvider } from '@/channel/git'
 import { db } from '@/database'
 import { courier } from '@/service/courier'
 
@@ -17,7 +17,7 @@ const at = '2026-12-01T00:00:00.000Z'
 const reviewedAt = '2026-12-01T00:05:00.000Z'
 const reviewId = 6145676018
 
-const runner: GhRunner = {
+const runner: GitRunner = {
   async request(request) {
     const { path } = request
     const reply = (body: unknown, tag: string): unknown => request.withEtag
@@ -47,7 +47,7 @@ const runner: GhRunner = {
   },
 }
 
-const channel = new GitHubChannel(runner)
+const channel = createGitChannel(githubProvider, runner)
 const errors: string[] = []
 
 function context() {

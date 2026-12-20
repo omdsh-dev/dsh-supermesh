@@ -9,16 +9,17 @@ import type {
   ChatEnvironmentMember,
   ChatEnvironmentTarget,
 } from '@/service/chat-environment.types'
-import type { ChatChannelId } from '@/types/chat'
+import type { MessagingChannelId } from '@/types/chat'
 import { createHash } from 'node:crypto'
 import { isAbsolute, relative } from 'node:path'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { extractBotScopeAndId, isBotChannelId, listBotChannelIds, sanitizeDsBotConfig } from '@/channel/bot'
 import { listChatRoomMetas } from '@/channel/chat/archive'
-import { extractChatScopeAndId, normalizeChatConfig, sanitizeDsBotConfig } from '@/channel/chat/config'
-import { isPrivateChatChannel, listChatChannelIds } from '@/channel/chat/registry'
-import { listDsBots, readDsBotDirectory } from '@/channel/ds-bot/driver'
+import { extractChatScopeAndId, normalizeChatConfig } from '@/channel/chat/config'
+import { isChatChannelId, listChatChannelIds } from '@/channel/chat/registry'
 import { db } from '@/database'
-import { storage } from '@/storage'
+import { bot } from '@/service/bot'
+import { chat } from '@/service/chat'
 import { formatChannelName, sanitizeChatTitle } from '@/utils/display'
 import { defineService } from '@/utils/service'
 
@@ -32,7 +33,7 @@ declare module '@deepseek-ai/dsh-llm' {
   }
 }
 
-const CHAT_ORDER: readonly ChatChannelId[] = ['ds-bot', 'qq', 'feishu', 'wechat']
+const CHAT_ORDER: readonly MessagingChannelId[] = ['ds-bot', 'qq', 'feishu', 'wechat']
 
 interface FullGroup extends ChatEnvironmentGroup {
   key: string
@@ -56,7 +57,7 @@ interface FullDsBot {
 }
 
 interface FullChannel {
-  id: ChatChannelId
+  id: MessagingChannelId
   name: string
   enabled: boolean
   privateOnly: boolean
@@ -82,15 +83,15 @@ let fullSignature = ''
 let revision = 0
 let refreshing: Promise<FullEnvironment> | undefined
 
-function groupKey(channelId: ChatChannelId, chatId: string): string {
+function groupKey(channelId: MessagingChannelId, chatId: string): string {
   return `${channelId}:${chatId}`
 }
 
-function targetHandle(channelId: ChatChannelId, type: 'bot' | 'group', id: string): string {
+function targetHandle(channelId: MessagingChannelId, type: 'bot' | 'group', id: string): string {
   return `tgt_${type}_${createHash('sha256').update(`${channelId}:${type}:${id}`).digest('hex').slice(0, 12)}`
 }
 
-function makeTarget(channelId: ChatChannelId, type: 'bot' | 'group', id: string, name: string, unavailable = false): ChatEnvironmentTarget {
+function makeTarget(channelId: MessagingChannelId, type: 'bot' | 'group', id: string, name: string, unavailable = false): ChatEnvironmentTarget {
   return {
     target: targetHandle(channelId, type, id),
     channelId,
@@ -105,41 +106,14 @@ function identityKey(identity: ChatEnvironmentIdentity): string {
   return [identity.role, identity.mainAgentId ?? '', identity.projectId ?? '', identity.ticketId ?? '', identity.supervisorId ?? ''].join(':')
 }
 
-async function readChatConfig(id: ChatChannelId) {
-  try {
-    let key = `chat-config:${id}.json`
-    if (id === 'ds-bot') {
-      const meta = await readDsConfiguration()
-      key = `chat-config:ds-bot:${encodeURIComponent(meta.providerId)}.json`
-    }
-    const raw = await storage.getItem(key)
-    const config = normalizeChatConfig(raw)
-    return id === 'ds-bot' ? sanitizeDsBotConfig(config) : config
+async function readChatConfig(id: MessagingChannelId) {
+  if (isBotChannelId(id)) {
+    return bot.loadConfig(id).catch(() => sanitizeDsBotConfig(normalizeChatConfig(null)))
   }
-  catch {
-    return id === 'ds-bot' ? sanitizeDsBotConfig(normalizeChatConfig(null)) : normalizeChatConfig(null)
-  }
+  return chat.loadConfig(id).catch(() => normalizeChatConfig(null))
 }
 
-async function readDsConfiguration(): Promise<{ providerId: string, meshBot: boolean }> {
-  const row = await db.sourceState.find('ds-bot', 'configuration')
-  if (!row)
-    return { providerId: '', meshBot: false }
-  try {
-    const value: unknown = JSON.parse(row.value)
-    if (value && typeof value === 'object' && !Array.isArray(value)) {
-      const record = value as { providerId?: unknown, meshBot?: unknown }
-      return {
-        providerId: typeof record.providerId === 'string' ? record.providerId : '',
-        meshBot: record.meshBot === true,
-      }
-    }
-  }
-  catch {}
-  return { providerId: '', meshBot: false }
-}
-
-function isGeneratedGroupTitle(channelId: ChatChannelId, value: string | undefined): boolean {
+function isGeneratedGroupTitle(channelId: MessagingChannelId, value: string | undefined): boolean {
   if (!value)
     return false
   const trimmed = value.trim()
@@ -147,7 +121,7 @@ function isGeneratedGroupTitle(channelId: ChatChannelId, value: string | undefin
   return !trimmed || trimmed === label || new RegExp(`^(?:${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})群聊(?:[：:]|$)`).test(trimmed)
 }
 
-function groupName(value: string | undefined, channelId: ChatChannelId): string | undefined {
+function groupName(value: string | undefined, channelId: MessagingChannelId): string | undefined {
   if (!value)
     return
   const clean = sanitizeChatTitle(value)
@@ -170,12 +144,11 @@ function describeBot(bot: ChatEnvironmentBot): string {
 }
 
 async function buildFullEnvironment(): Promise<FullEnvironment> {
-  const [rows, projects] = await Promise.all([db.channel.listAll(), db.project.listAll()])
-  const dsMeta = await readDsConfiguration()
-  const channelIds = [...new Set([...CHAT_ORDER, ...listChatChannelIds()])]
+  const [rows, projects, mesh] = await Promise.all([db.channel.listAll(), db.project.listAll(), bot.meshBot()])
+  const channelIds = [...new Set<MessagingChannelId>([...CHAT_ORDER, ...listBotChannelIds(), ...listChatChannelIds()])]
   const channels: FullChannel[] = []
-  const threadsByChannel = new Map<ChatChannelId, Awaited<ReturnType<typeof db.thread.listByChannel>>>()
-  const configs = new Map<ChatChannelId, Awaited<ReturnType<typeof readChatConfig>>>()
+  const threadsByChannel = new Map<MessagingChannelId, Awaited<ReturnType<typeof db.thread.listByChannel>>>()
+  const configs = new Map<MessagingChannelId, Awaited<ReturnType<typeof readChatConfig>>>()
   await Promise.all(channelIds.map(async (id) => {
     const [threads, config] = await Promise.all([db.thread.listByChannel(id), readChatConfig(id)])
     threadsByChannel.set(id, threads)
@@ -186,42 +159,43 @@ async function buildFullEnvironment(): Promise<FullEnvironment> {
     const row = rows.find(item => item.id === id)
     const config = configs.get(id)!
     const threads = threadsByChannel.get(id) ?? []
-    const privateOnly = isPrivateChatChannel(id)
-    const enabled = Boolean(row?.enabled) && (id !== 'ds-bot' || Boolean(dsMeta.meshBot && dsMeta.providerId))
+    const isBot = isBotChannelId(id)
+    const privateOnly = isChatChannelId(id) && chat.isPrivateChannel(id)
+    const enabled = Boolean(row?.enabled) && (!isBot || mesh.configured)
     const channel: FullChannel = {
       id,
       name: row?.name ?? formatChannelName(id),
       enabled,
       privateOnly,
     }
-    if (id === 'ds-bot') {
+    if (isBot) {
       if (!enabled) {
         channel.dsBot = { self: null, admin: null, bots: new Map(), groups: new Map() }
       }
       else {
-        const botId = dsMeta.providerId || listDsBots()[0]?.botId
-        const directory = botId ? readDsBotDirectory(botId) : undefined
+        const botId = mesh.appId || (!mesh.configured ? bot.listBots()[0]?.botId : undefined)
+        const directory = botId ? bot.readDirectory(botId) : undefined
         if (!directory) {
           channel.dsBot = { self: null, admin: null, bots: null, groups: null, unavailable: true }
         }
         else {
           const bots = new Map<string, FullBot>()
-          for (const bot of directory.bots) {
-            bots.set(bot.id, {
-              ...makeTarget('ds-bot', 'bot', bot.id, bot.name),
+          for (const entry of directory.bots) {
+            bots.set(entry.id, {
+              ...makeTarget(id, 'bot', entry.id, entry.name),
               targetType: 'bot',
-              id: bot.id,
-              name: bot.name,
-              ...(bot.role ? { role: bot.role } : {}),
-              self: bot.self,
-              main: bot.main,
+              id: entry.id,
+              name: entry.name,
+              ...(entry.role ? { role: entry.role } : {}),
+              self: entry.self,
+              main: entry.main,
               memberGroupKeys: new Set(),
             })
           }
           const groups = new Map<string, FullGroup>()
           for (const group of directory.groups) {
-            const key = groupKey('ds-bot', group.chatId)
-            const target = makeTarget('ds-bot', 'group', group.chatId, group.name)
+            const key = groupKey(id, group.chatId)
+            const target = makeTarget(id, 'group', group.chatId, group.name)
             const members = group.members.map(member => ({
               id: member.id,
               name: member.name,
@@ -333,7 +307,7 @@ async function buildFullEnvironment(): Promise<FullEnvironment> {
     for (const group of groups.values()) {
       if (group.defaultProjectId)
         group.projectIds.add(group.defaultProjectId)
-      if (channel.id === 'ds-bot' && group.directories.length) {
+      if (isBotChannelId(channel.id) && group.directories.length) {
         for (const project of projects) {
           if (project.enabled && isAbsolute(project.directory) && group.directories.some(dir => isAbsolute(dir) && relative(dir, project.directory) === ''))
             group.projectIds.add(project.id)
@@ -342,7 +316,9 @@ async function buildFullEnvironment(): Promise<FullEnvironment> {
       for (const thread of allChatThreads) {
         if (thread.channelId !== channel.id)
           continue
-        const { scope, chatId } = extractChatScopeAndId(channel.id, thread.refId)
+        const { scope, chatId } = isBotChannelId(channel.id)
+          ? extractBotScopeAndId(channel.id, thread.refId)
+          : extractChatScopeAndId(channel.id, thread.refId)
         if (scope !== 'group' || chatId !== group.chatId)
           continue
         group.threadIds.add(thread.id)

@@ -1,24 +1,16 @@
 import type { ReactNode } from 'react'
-import type { DshSupermeshKey } from '@/client/locale'
+import type { OverviewChannelKind } from '@/client/types'
 import { Button, IconChevronDownOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { getApiSupermeshAdministrator, putApiSupermeshChannelIdAdministrators } from '@/client/apis'
+import { channelKinds, CHANNELS } from '@/client/config/channels'
 import { keys } from '@/client/config/query-keys'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { AdministratorsInput, isValidChannelAdministrator } from '@/client/pages/setting/components/administrators-input'
 import { administratorSignature } from '@/client/store/setting'
 
-const CHANNEL_SCOPES = [
-  { id: 'github', labelKey: 'triggerGithub' },
-  { id: 'gitlab', labelKey: 'triggerGitlab' },
-  { id: 'feishu', labelKey: 'triggerFeishu' },
-  { id: 'qq', labelKey: 'triggerQq' },
-  { id: 'wechat', labelKey: 'triggerWechat' },
-  { id: 'ds-bot', labelKey: 'triggerDsBot' },
-] as const satisfies readonly { id: string, labelKey: DshSupermeshKey }[]
-
-type ChannelScope = (typeof CHANNEL_SCOPES)[number]['id']
+type ChannelScope = OverviewChannelKind
 type Scope = 'all' | ChannelScope
 
 export function AdministratorsSetting({
@@ -64,7 +56,7 @@ export function AdministratorsSetting({
   })
   const options = [
     { id: 'all', label: t('settingAdministratorsAllChannels') },
-    ...CHANNEL_SCOPES.map(item => ({ id: item.id, label: t(item.labelKey) })),
+    ...channelKinds.map(kind => ({ id: kind, label: t(CHANNELS[kind].label) })),
   ]
   const currentLabel = options.find(item => item.id === scope)?.label ?? ''
   const selectScope = (next: Scope): void => {

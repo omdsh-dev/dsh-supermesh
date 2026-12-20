@@ -1,7 +1,6 @@
 import type {
   ChatActorRole,
   ChatChannelConfig,
-  ChatChannelId,
   ChatGroupListenMode,
   ChatGroupMemberPermission,
   ChatGroupOverride,
@@ -15,10 +14,11 @@ import type {
   ChatScope,
   ChatTriggerPolicy,
   ChatUserBinding,
+  MessagingChannelId,
   PassiveTicketPolicy,
 } from '@/types/chat'
 
-import { chatPlatformOf } from '@/channel/chat/registry'
+import { getChatDriver } from '@/channel/chat/registry'
 
 export const DEFAULT_KEYWORD_COALESCE_SECONDS = 3
 export const DEFAULT_INBOUND_DEBOUNCE_SECONDS = 1.8
@@ -687,39 +687,6 @@ export function normalizeChatConfig(raw: unknown): ChatChannelConfig {
   }
 }
 
-export function sanitizeDsBotConfig(config: ChatChannelConfig): ChatChannelConfig {
-  const memberPermission = resolveEffectiveMemberPermission(config, 'group')
-  return {
-    directEnabled: config.directEnabled,
-    publicGroupChatEnabled: memberPermission !== 'disabled',
-    memberPermission,
-    passiveGroupEnabled: false,
-    passiveIntervalSeconds: 0,
-    passiveMessageCount: 0,
-    passiveTicketPolicy: 'require_approval',
-    groupListenMode: 'all',
-    groups: config.groups.map(group => ({
-      chatId: group.chatId,
-      ...(group.name ? { name: group.name } : {}),
-      ...(group.enabled !== undefined ? { enabled: group.enabled } : {}),
-      ...(group.defaultProjectId ? { defaultProjectId: group.defaultProjectId } : {}),
-    })),
-    access: {
-      allowUsers: [...config.access.allowUsers],
-      denyUsers: [...config.access.denyUsers],
-      ...(config.access.bindings?.length ? { bindings: config.access.bindings.map(binding => ({ account: binding.account, userIds: [...binding.userIds] })) } : {}),
-    },
-    observer: {
-      ...DEFAULT_OBSERVER_CONFIG,
-      enabled: false,
-      criteria: { instructions: '', focusTopics: [], ignoreTopics: [] },
-    },
-    ...(config.chatPersonaMode ? { chatPersonaMode: config.chatPersonaMode } : {}),
-    ...(config.chatPersona ? { chatPersona: config.chatPersona } : {}),
-    ...(config.updatedAt ? { updatedAt: config.updatedAt } : {}),
-  }
-}
-
 export function resolveGroupPolicy(
   config: ChatChannelConfig,
   chatId: string,
@@ -826,15 +793,11 @@ export function resolveBoundAccount(config: ChatChannelConfig, userId: string): 
   return undefined
 }
 
-export function isMeshBotSender(channelId: ChatChannelId | undefined, userId: string): boolean {
-  return channelId === 'ds-bot' && /^ds-bot:[^:\s]+:bot:/i.test(userId.trim())
-}
-
 export function checkUserAccess(
   config: ChatChannelConfig,
   userId: string,
   administrators: readonly string[] = [],
-  channelId?: ChatChannelId,
+  _channelId?: MessagingChannelId,
 ): ChatAccessDecision {
   const normalized = userId.trim().toLowerCase()
   if (!normalized)
@@ -843,8 +806,6 @@ export function checkUserAccess(
   const candidates = account ? [normalized, account.toLowerCase()] : [normalized]
   if (config.access.denyUsers.some(entry => candidates.includes(entry.trim().toLowerCase())))
     return { allowed: false, denied: true, isAdmin: false, reason: 'user_denied', ...(account ? { account } : {}) }
-  if (isMeshBotSender(channelId, userId))
-    return { allowed: false, denied: false, isAdmin: false, reason: 'user_not_allowed' }
   const inAllowList = config.access.allowUsers.some(entry => candidates.includes(entry.trim().toLowerCase()))
   const inGlobalAdmins = administrators.some(entry => candidates.includes(entry.trim().toLowerCase()))
   if (!inAllowList && !inGlobalAdmins)
@@ -855,7 +816,7 @@ export function checkUserAccess(
 export function evaluateChatAccess(
   config: ChatChannelConfig,
   input: {
-    channelId?: ChatChannelId
+    channelId?: MessagingChannelId
     userId: string
     scope: ChatScope
     chatId?: string
@@ -889,34 +850,13 @@ export function evaluateChatAccess(
     }
   }
   const effectivePermission = resolveEffectiveMemberPermission(config, input.scope, input.chatId)
-  const isDsBot = Boolean(input.channelId && chatPlatformOf(input.channelId) === 'ds-bot')
-  const isDsBotDirect = input.scope === 'direct' && isDsBot
-  if (isMeshBotSender(input.channelId, input.userId)) {
-    const allowed = isDsBotDirect
-      || config.access.allowUsers.some(entry => entry.trim().toLowerCase() === input.userId.trim().toLowerCase())
-      || effectivePermission !== 'disabled'
-    return {
-      allowed,
-      denied: false,
-      role: 'member',
-      permission: allowed ? 'chat_only' : 'disabled',
-      canReadRepo: false,
-      canPropose: false,
-      canDispatch: false,
-      ...(!allowed ? { reason: 'user_not_allowed' as const } : {}),
-      ...(base.account ? { account: base.account } : {}),
-    }
-  }
-  const resolvedPermission: ChatMemberPermission = isDsBot && effectivePermission === 'disabled'
-    ? 'chat_only'
-    : effectivePermission
-  if (resolvedPermission !== 'disabled') {
-    const caps = memberPermissionCapabilities(resolvedPermission)
+  if (effectivePermission !== 'disabled') {
+    const caps = memberPermissionCapabilities(effectivePermission)
     return {
       allowed: true,
       denied: false,
       role: 'member',
-      permission: resolvedPermission,
+      permission: effectivePermission,
       ...caps,
       ...(base.account ? { account: base.account } : {}),
     }
@@ -948,25 +888,23 @@ export function isApprovalAllowed(
   config: ChatChannelConfig,
   userId: string,
   administrators: readonly string[] = [],
-  channelId?: ChatChannelId,
+  channelId?: MessagingChannelId,
 ): boolean {
   return checkUserAccess(config, userId, administrators, channelId).isAdmin
 }
 
-export function extractChatScopeAndId(channelId: ChatChannelId, threadIdOrRefId: string): { scope: ChatScope, chatId: string } {
+export function extractChatScopeAndId(channelId: MessagingChannelId, threadIdOrRefId: string): { scope: ChatScope, chatId: string } {
   const prefix = `${channelId}:`
   const refId = threadIdOrRefId.startsWith(prefix) ? threadIdOrRefId.slice(prefix.length) : threadIdOrRefId
-  if (chatPlatformOf(channelId) === 'feishu') {
-    if (refId.startsWith('dm:'))
-      return { scope: 'direct', chatId: refId.slice(3) }
-    const sep = refId.indexOf(':')
-    return { scope: 'group', chatId: sep >= 0 ? refId.slice(0, sep) : refId }
-  }
+  const parsed = getChatDriver(channelId)?.facets.threading?.parseRef(refId)
+  if (parsed)
+    return { scope: parsed.scope, chatId: parsed.chatId }
   if (refId.startsWith('c2c:'))
     return { scope: 'direct', chatId: refId.slice(4) }
   if (refId.startsWith('dm:'))
     return { scope: 'direct', chatId: refId.slice(3) }
   if (refId.startsWith('group:'))
     return { scope: 'group', chatId: refId.slice(6) }
-  return { scope: 'group', chatId: refId }
+  const sep = refId.indexOf(':')
+  return { scope: 'group', chatId: sep >= 0 ? refId.slice(0, sep) : refId }
 }

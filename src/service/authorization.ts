@@ -2,13 +2,14 @@ import type { Selectable } from 'kysely'
 import type { DB } from '@/database/types'
 import type { AuthorizationDecision, AuthorizationGrantInput, PreparedAuthorization } from '@/service/authorization.types'
 import type { AuthorizationBasis, AuthorizationReason, AuthorizationScope } from '@/types/authorization'
-import type { ChatChannelId, ChatScope } from '@/types/chat'
+import type { ChatScope, MessagingChannelId } from '@/types/chat'
 import { createHash, randomUUID } from 'node:crypto'
+import { extractBotScopeAndId, isBotChannelId } from '@/channel/bot'
 import { checkUserAccess, evaluateChatAccess, extractChatScopeAndId, isGroupListened, normalizeChatConfig, resolveGroupPolicy } from '@/channel/chat/config'
 import { isChatChannelId, isPrivateChatChannel } from '@/channel/chat/registry'
 import { db } from '@/database'
 import { administrator } from '@/service/administrator'
-import { channel } from '@/service/channel'
+import { bot } from '@/service/bot'
 import { chat } from '@/service/chat'
 import { setting } from '@/service/setting'
 import { parseAuthorizationScope } from '@/utils/authorization'
@@ -49,8 +50,20 @@ function sha256(value: unknown): string {
   return createHash('sha256').update(canonical(value)).digest('hex')
 }
 
-async function loadChatConfig(channelId: ChatChannelId) {
-  return chat.loadConfig(channelId).catch(() => normalizeChatConfig(null))
+function isMessagingChannelId(value: string): value is MessagingChannelId {
+  return isChatChannelId(value) || isBotChannelId(value)
+}
+
+function extractScopeAndId(channelId: MessagingChannelId, threadIdOrRefId: string) {
+  return isBotChannelId(channelId)
+    ? extractBotScopeAndId(channelId, threadIdOrRefId)
+    : extractChatScopeAndId(channelId, threadIdOrRefId)
+}
+
+async function loadChatConfig(channelId: MessagingChannelId) {
+  return isBotChannelId(channelId)
+    ? bot.loadConfig(channelId).catch(() => normalizeChatConfig(null))
+    : chat.loadConfig(channelId).catch(() => normalizeChatConfig(null))
 }
 
 async function triggerMeta(channelId: string, triggerId: string): Promise<{ senderId?: string, chatId?: string, scope?: ChatScope } | undefined> {
@@ -66,25 +79,15 @@ async function triggerMeta(channelId: string, triggerId: string): Promise<{ send
   }
 }
 
-async function isMeshBotSender(channelId: ChatChannelId, userId: string): Promise<boolean> {
-  return channelId === 'ds-bot' && /^ds-bot:[^:\s]+:bot:/i.test(userId.trim())
+async function chatAdminsFor(channelId: MessagingChannelId, senderId?: string): Promise<string[]> {
+  if (isBotChannelId(channelId))
+    return bot.administratorsFor(channelId, senderId)
+  return administrator.identities(channelId)
 }
 
-async function chatAdminsFor(channelId: ChatChannelId, senderId?: string): Promise<string[]> {
-  const identities = await administrator.identities(channelId)
-  if (channelId === 'ds-bot' && senderId) {
-    if (await isMeshBotSender(channelId, senderId))
-      return []
-    const { appId } = await channel.meshBot()
-    if (appId && senderId === `ds-bot:${appId}:user`)
-      return [...identities, senderId]
-  }
-  return identities
-}
-
-async function effectiveTicketPolicy(channelId: ChatChannelId, threadId: string) {
+async function effectiveTicketPolicy(channelId: MessagingChannelId, threadId: string) {
   const config = await loadChatConfig(channelId)
-  const { scope, chatId } = extractChatScopeAndId(channelId, threadId)
+  const { scope, chatId } = extractScopeAndId(channelId, threadId)
   if (scope === 'direct')
     return 'auto_create' as const
   return resolveGroupPolicy(config, chatId).passiveTicketPolicy
@@ -94,7 +97,7 @@ async function actorIsAdmin(trigger: Selectable<DB['trigger']>, scope: Authoriza
   if (!trigger.human)
     return false
   const channelId = trigger.channelId
-  if (!isChatChannelId(channelId))
+  if (!isMessagingChannelId(channelId))
     return administrator.isAdministrator(channelId, trigger.actorName)
   const meta = await triggerMeta(channelId, trigger.id)
   const sender = meta?.senderId ?? trigger.actorName ?? ''
@@ -104,13 +107,15 @@ async function actorIsAdmin(trigger: Selectable<DB['trigger']>, scope: Authoriza
   const administrators = await chatAdminsFor(channelId, sender)
   if ((scope.chatScope ?? 'group') === 'group' && scope.chatId && !isGroupListened(config, scope.chatId))
     return false
-  return checkUserAccess(config, sender, administrators, channelId).isAdmin
+  return isBotChannelId(channelId)
+    ? bot.checkAccess(config, sender, administrators, channelId).isAdmin
+    : checkUserAccess(config, sender, administrators, channelId).isAdmin
 }
 
 async function policyDigest(channelId: string, scope: AuthorizationScope): Promise<string> {
   const settings = await setting.load()
   const admins = (await administrator.identities(channelId)).sort()
-  if (!isChatChannelId(channelId))
+  if (!isMessagingChannelId(channelId))
     return sha256({ version: 1, inferred: settings.inferred, admins })
   const config = await loadChatConfig(channelId)
   const chatId = scope.chatId ?? ''
@@ -149,30 +154,31 @@ async function scopeFor(ticketId: string, channelId: string, threadId: string | 
   const links = await db.ticketThread.listByTicket(ticketId)
   const ticket = await db.ticket.findById(ticketId)
   const threadIds = [...new Set(links.map(link => link.threadId))].sort()
-  if (!isChatChannelId(channelId) || (chatScope && chatId))
+  if (!isMessagingChannelId(channelId) || (chatScope && chatId))
     return { projectId: ticket?.projectId ?? '', threadIds, ...(chatScope ? { chatScope } : {}), ...(chatId ? { chatId } : {}) }
   const thread = threadId ? await db.thread.findById(threadId) : undefined
   if (!thread)
     return { projectId: ticket?.projectId ?? '', threadIds }
-  const extracted = extractChatScopeAndId(channelId, thread.refId)
+  const extracted = extractScopeAndId(channelId, thread.refId)
   return { projectId: ticket?.projectId ?? '', threadIds, chatScope: extracted.scope, chatId: extracted.chatId }
 }
 
 async function prepareGrant(input: AuthorizationGrantInput): Promise<PreparedAuthorization> {
   const trigger = input.triggerId ? await db.trigger.findById(input.triggerId) : undefined
   const threadId = input.threadId ?? trigger?.threadId ?? input.threadIds[0] ?? null
-  const meta = trigger && isChatChannelId(input.channelId)
+  const messaging = isMessagingChannelId(input.channelId)
+  const meta = trigger && messaging
     ? await triggerMeta(input.channelId, trigger.id)
     : undefined
   let chatScope: ChatScope | undefined
   let chatId: string | undefined
-  if (isChatChannelId(input.channelId)) {
+  if (messaging) {
     chatScope = meta?.scope
     chatId = meta?.chatId
     if ((!chatScope || !chatId) && threadId) {
       const thread = await db.thread.findById(threadId)
       if (thread) {
-        const extracted = extractChatScopeAndId(input.channelId, thread.refId)
+        const extracted = extractScopeAndId(input.channelId as MessagingChannelId, thread.refId)
         chatScope ??= extracted.scope
         chatId ??= extracted.chatId
       }
@@ -181,7 +187,7 @@ async function prepareGrant(input: AuthorizationGrantInput): Promise<PreparedAut
   let actorName = input.actorName ?? trigger?.actorName ?? null
   let actorId = input.actorId
   if (actorId === undefined) {
-    actorId = isChatChannelId(input.channelId)
+    actorId = messaging
       ? meta?.senderId ?? trigger?.actorName ?? null
       : trigger?.actorName ?? null
   }
@@ -208,13 +214,13 @@ async function prepareGrant(input: AuthorizationGrantInput): Promise<PreparedAut
 async function resolvedScope(grant: Selectable<DB['ticket_authorization']>): Promise<AuthorizationScope> {
   const fallback = await scopeFor(grant.ticketId, grant.channelId, grant.threadId)
   const parsed = parseAuthorizationScope(grant.scope) ?? fallback
-  if (!isChatChannelId(grant.channelId) || (parsed.chatScope && parsed.chatId))
+  if (!isMessagingChannelId(grant.channelId) || (parsed.chatScope && parsed.chatId))
     return parsed
   const threadId = grant.threadId ?? parsed.threadIds[0]
   const thread = threadId ? await db.thread.findById(threadId) : undefined
   if (!thread)
     return parsed
-  const extracted = extractChatScopeAndId(grant.channelId, thread.refId)
+  const extracted = extractScopeAndId(grant.channelId, thread.refId)
   return {
     projectId: parsed.projectId,
     threadIds: parsed.threadIds,
@@ -243,17 +249,19 @@ async function appendGrant(ticketId: string, prepared: PreparedAuthorization): P
 
 type Verdict = { allowed: true } | { allowed: false, reason: AuthorizationReason }
 
-async function evaluateChatAdmin(channelId: ChatChannelId, actorId: string | null, scope: AuthorizationScope): Promise<AuthorizationReason | null> {
+async function evaluateChatAdmin(channelId: MessagingChannelId, actorId: string | null, scope: AuthorizationScope): Promise<AuthorizationReason | null> {
   const config = await loadChatConfig(channelId)
   if ((scope.chatScope ?? 'group') === 'group' && scope.chatId && !isGroupListened(config, scope.chatId))
     return 'group_disabled'
-  if (isPrivateChatChannel(channelId))
+  if (isChatChannelId(channelId) && isPrivateChatChannel(channelId))
     return null
   const sender = actorId ?? ''
   if (!sender)
     return 'actor_mismatch'
   const administrators = await chatAdminsFor(channelId, sender)
-  const decision = checkUserAccess(config, sender, administrators, channelId)
+  const decision = isBotChannelId(channelId)
+    ? bot.checkAccess(config, sender, administrators, channelId)
+    : checkUserAccess(config, sender, administrators, channelId)
   if (decision.denied)
     return 'permission_denied'
   if (!decision.isAdmin)
@@ -261,16 +269,18 @@ async function evaluateChatAdmin(channelId: ChatChannelId, actorId: string | nul
   return null
 }
 
-async function evaluateChatInferred(channelId: ChatChannelId, grant: Selectable<DB['ticket_authorization']>, scope: AuthorizationScope): Promise<AuthorizationReason | null> {
+async function evaluateChatInferred(channelId: MessagingChannelId, grant: Selectable<DB['ticket_authorization']>, scope: AuthorizationScope): Promise<AuthorizationReason | null> {
   const config = await loadChatConfig(channelId)
   if ((scope.chatScope ?? 'group') === 'group' && scope.chatId && !isGroupListened(config, scope.chatId))
     return 'group_disabled'
-  if (!isPrivateChatChannel(channelId)) {
+  if (!isChatChannelId(channelId) || !isPrivateChatChannel(channelId)) {
     const sender = grant.actorId ?? ''
     if (!sender)
       return 'actor_mismatch'
     const administrators = await chatAdminsFor(channelId, sender)
-    const access = evaluateChatAccess(config, { channelId, userId: sender, scope: scope.chatScope ?? 'group', chatId: scope.chatId, administrators })
+    const access = isBotChannelId(channelId)
+      ? bot.evaluateAccess(config, { channelId, userId: sender, scope: scope.chatScope ?? 'group', chatId: scope.chatId, administrators })
+      : evaluateChatAccess(config, { channelId, userId: sender, scope: scope.chatScope ?? 'group', chatId: scope.chatId, administrators })
     if (!access.allowed) {
       const group = scope.chatId ? resolveGroupPolicy(config, scope.chatId) : config
       if ((scope.chatScope ?? 'group') === 'group' && !group.publicGroupChatEnabled && !access.denied)
@@ -292,14 +302,14 @@ async function evaluateGrant(grant: Selectable<DB['ticket_authorization']>, tick
     const actorId = grant.actorId ?? (grant.actorName === 'web' ? 'web' : null)
     if (!actorId || actorId === 'web' || actorId === 'owner')
       return { allowed: true }
-    if (isChatChannelId(channelId)) {
+    if (isMessagingChannelId(channelId)) {
       const denied = await evaluateChatAdmin(channelId, actorId, scope)
       return denied ? { allowed: false, reason: denied } : { allowed: true }
     }
     return await administrator.isAdministrator(channelId, actorId) ? { allowed: true } : { allowed: false, reason: 'administrator_removed' }
   }
   if (grant.basis === 'inferred') {
-    if (isChatChannelId(channelId)) {
+    if (isMessagingChannelId(channelId)) {
       const denied = await evaluateChatInferred(channelId, grant, scope)
       return denied ? { allowed: false, reason: denied } : { allowed: true }
     }
@@ -313,7 +323,7 @@ async function evaluateGrant(grant: Selectable<DB['ticket_authorization']>, tick
     return { allowed: false, reason: 'actor_mismatch' }
   if (grant.basis === 'subscribed_follow' && !(await db.ticketThread.listByTicket(ticket.id)).some(link => link.threadId === trigger.threadId))
     return { allowed: false, reason: 'source_unlinked' }
-  if (isChatChannelId(channelId)) {
+  if (isMessagingChannelId(channelId)) {
     let sender = grant.actorId
     if (sender) {
       const meta = await triggerMeta(channelId, trigger.id)

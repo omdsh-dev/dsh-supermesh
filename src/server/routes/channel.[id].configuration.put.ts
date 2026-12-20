@@ -1,6 +1,6 @@
 import type { ChannelConfiguration, ChannelView } from '@/service/channel.types'
 import { defineHandler, getRouterParam, HTTPError, readBody } from 'h3'
-import { devops } from '@/service/devops'
+import { channel } from '@/service/channel'
 
 export default defineHandler(async (event): Promise<{ channel: ChannelView }> => {
   const id = getRouterParam(event, 'id')
@@ -8,7 +8,7 @@ export default defineHandler(async (event): Promise<{ channel: ChannelView }> =>
   if (!id || !body)
     throw new HTTPError({ status: 400, message: 'invalid_channel_config' })
   try {
-    return { channel: await devops.save(id, body) }
+    return { channel: await channel.save(id, body) }
   }
   catch (error) {
     const allowed = [

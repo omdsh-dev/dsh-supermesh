@@ -21,6 +21,7 @@ import { channelTriggerRejection, channelTriggerStrength } from '@/channel/_shar
 import { ChannelError, sanitizePlatformText } from '@/channel/_shared/error'
 import { digest, identity, now, timestamp } from '@/channel/_shared/primitives'
 import { repositoryAnswers, repositoryQuestion, repositoryReplies } from '@/channel/_shared/repository-answers'
+import { isGitChannelId } from '@/channel/git'
 import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
 import { administrator } from '@/service/administrator'
@@ -187,7 +188,7 @@ export const courier = defineService({
           : '管理员新建话题，按自动分诊规则进入评估'
     await triggerRouting.recordAdmitted(id, passedReason, now())
     let resolvedMainAgentId = thread.mainAgentId ?? null
-    if (!resolvedMainAgentId && (port.channel === 'github' || port.channel === 'gitlab')) {
+    if (!resolvedMainAgentId && isGitChannelId(port.channel)) {
       const boundProject = thread.projectId ? await db.project.findById(thread.projectId) : undefined
       const classified = await mainAgent.classifyGitTrigger({
         projectId: thread.projectId,

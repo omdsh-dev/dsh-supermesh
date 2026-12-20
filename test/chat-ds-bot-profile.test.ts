@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { meshProfile, meshProfilePatch } from '@/channel/ds-bot/profile'
+import { meshProfile, meshProfilePatch } from '@/channel/bot/ds-bot/profile'
 
 const previousProfile = {
   role: 'Workspaces·GitHub/GitLab',

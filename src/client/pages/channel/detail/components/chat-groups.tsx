@@ -21,7 +21,6 @@ import {
   Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useEffect, useId, useRef, useState } from 'react'
-import { chatPlatformOf } from '@/channel/chat/registry'
 import { Empty } from '@/client/components/empty'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { middleEllipsis } from '@/utils/display'
@@ -412,7 +411,6 @@ export function InlineChoiceMenu<V extends string>({
 }
 
 export function ChatGroupOverrides({
-  kind,
   rooms = [],
   listenMode,
   rows,
@@ -420,7 +418,7 @@ export function ChatGroupOverrides({
   disabled,
   onChange,
 }: {
-  kind: ChatChannelId
+  kind?: ChatChannelId
   rooms?: readonly { chatId: string, name: string }[]
   listenMode: ChatGroupListenMode
   rows: ChatGroupDraft[]
@@ -430,7 +428,6 @@ export function ChatGroupOverrides({
 }): ReactNode {
   const { t } = useTranslation()
   const baseId = useId()
-  const platform = chatPlatformOf(kind)
   const [activeCriteriaKey, setActiveCriteriaKey] = useState<string | null>(null)
   const [openAdvanced, setOpenAdvanced] = useState<Record<string, boolean>>({})
   const [knownPickerOpen, setKnownPickerOpen] = useState(false)
@@ -519,9 +516,7 @@ export function ChatGroupOverrides({
       idCounts.set(trimmed, (idCounts.get(trimmed) ?? 0) + 1)
   }
 
-  const availableKnownRooms = platform !== 'ds-bot'
-    ? rooms.filter(room => room.chatId.trim() && !idCounts.has(room.chatId.trim()))
-    : []
+  const availableKnownRooms = rooms.filter(room => room.chatId.trim() && !idCounts.has(room.chatId.trim()))
   const knownPickerItems: MenuEntry[] = availableKnownRooms.map(room => ({
     id: room.chatId,
     label: (
@@ -588,7 +583,6 @@ export function ChatGroupOverrides({
               {rows.map((row, index) => {
                 const trimmedId = row.chatId.trim()
                 const roomName = rooms.find(room => room.chatId === trimmedId)?.name
-                const roomOptions = rooms.filter(room => room.chatId === trimmedId || !idCounts.has(room.chatId))
                 const idInvalid = !trimmedId || /\s/.test(trimmedId) || (idCounts.get(trimmedId) ?? 0) > 1
                 const intervalInvalid = !isOptionalWholeNumberInRange(row.passiveIntervalSeconds, MAX_CHAT_INTERVAL_SECONDS)
                 const countInvalid = !isOptionalWholeNumberInRange(row.passiveMessageCount, MAX_CHAT_MESSAGE_COUNT)
@@ -597,7 +591,7 @@ export function ChatGroupOverrides({
                   { id: '', label: t('channelChatGroupProjectUnbound') },
                   ...projects.map(project => ({ id: project.id, label: project.name })),
                   ...(selectedProjectId && !projects.some(project => project.id === selectedProjectId)
-                    ? [{ id: selectedProjectId, label: kind === 'ds-bot' ? t('channelDsBotMissingProject') : selectedProjectId }]
+                    ? [{ id: selectedProjectId, label: selectedProjectId }]
                     : []),
                 ]
                 const hasCustomObserver = Boolean(
@@ -619,68 +613,46 @@ export function ChatGroupOverrides({
                 return (
                   <li key={row.key} className="flex flex-col gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) p-3.5">
                     <div className="flex flex-wrap items-end gap-3">
-                      {kind === 'ds-bot'
-                        ? (
-                            <div className="flex min-w-44 flex-1 flex-col gap-1.5">
-                              <span className="text-xs font-medium text-(--dsw-alias-label-primary)">{t('channelDsBotRoom')}</span>
-                              <InlineChoiceMenu
-                                label={t('channelDsBotRoom')}
-                                value={trimmedId}
-                                placeholder={t(trimmedId ? 'channelDsBotMissingRoom' : !rooms.length ? 'channelDsBotNoRooms' : !roomOptions.length ? 'channelDsBotAllRooms' : 'channelDsBotSelectRoom')}
-                                options={roomOptions.map(room => ({ id: room.chatId, label: room.name }))}
-                                disabled={disabled || !roomOptions.length}
-                                onChange={(chatId) => {
-                                  const room = roomOptions.find(item => item.chatId === chatId)
-                                  if (room)
-                                    updateRow(row.key, { chatId, name: room.name })
-                                }}
-                              />
-                            </div>
-                          )
-                        : (
-                            <>
-                              <div className="flex min-w-44 flex-1 flex-col gap-1.5">
-                                <div className="flex items-center gap-1.5">
-                                  <label htmlFor={`${rowPrefix}-chat-id`} className="text-xs font-medium text-(--dsw-alias-label-primary)">{t('channelChatGroupIdLabel')}</label>
-                                  {roomName && roomName !== trimmedId && (
-                                    <span title={roomName} className="max-w-40 truncate rounded bg-(--dsw-alias-bg-layer-1) px-1.5 py-0.5 text-[11px] leading-3.5 text-(--dsw-alias-label-secondary)">
-                                      {roomName}
-                                    </span>
-                                  )}
-                                </div>
-                                <Input
-                                  id={`${rowPrefix}-chat-id`}
-                                  value={row.chatId}
-                                  disabled={disabled}
-                                  aria-invalid={idInvalid}
-                                  placeholder={t(platform === 'feishu' ? 'channelChatGroupIdPlaceholderFeishu' : 'channelChatGroupIdPlaceholderQq')}
-                                  autoComplete="off"
-                                  spellCheck={false}
-                                  className="font-mono !text-xs"
-                                  onChange={event => updateRow(row.key, { chatId: event.target.value })}
-                                />
-                              </div>
-                              <div className="flex min-w-36 flex-1 flex-col gap-1.5">
-                                <label htmlFor={`${rowPrefix}-name`} className="text-xs font-medium text-(--dsw-alias-label-primary)">{t('channelChatGroupNameLabel')}</label>
-                                <Input
-                                  id={`${rowPrefix}-name`}
-                                  value={row.name}
-                                  disabled={disabled}
-                                  placeholder={roomName && roomName !== trimmedId ? t('channelChatGroupNameResolvedPlaceholder', { name: roomName }) : t('channelChatGroupNamePlaceholder')}
-                                  autoComplete="off"
-                                  maxLength={120}
-                                  className="!text-xs"
-                                  onChange={event => updateRow(row.key, { name: event.target.value })}
-                                />
-                              </div>
-                            </>
+                      <div className="flex min-w-44 flex-1 flex-col gap-1.5">
+                        <div className="flex items-center gap-1.5">
+                          <label htmlFor={`${rowPrefix}-chat-id`} className="text-xs font-medium text-(--dsw-alias-label-primary)">{t('channelChatGroupIdLabel')}</label>
+                          {roomName && roomName !== trimmedId && (
+                            <span title={roomName} className="max-w-40 truncate rounded bg-(--dsw-alias-bg-layer-1) px-1.5 py-0.5 text-[11px] leading-3.5 text-(--dsw-alias-label-secondary)">
+                              {roomName}
+                            </span>
                           )}
+                        </div>
+                        <Input
+                          id={`${rowPrefix}-chat-id`}
+                          value={row.chatId}
+                          disabled={disabled}
+                          aria-invalid={idInvalid}
+                          placeholder={t('channelChatGroupIdPlaceholder')}
+                          autoComplete="off"
+                          spellCheck={false}
+                          className="font-mono !text-xs"
+                          onChange={event => updateRow(row.key, { chatId: event.target.value })}
+                        />
+                      </div>
+                      <div className="flex min-w-36 flex-1 flex-col gap-1.5">
+                        <label htmlFor={`${rowPrefix}-name`} className="text-xs font-medium text-(--dsw-alias-label-primary)">{t('channelChatGroupNameLabel')}</label>
+                        <Input
+                          id={`${rowPrefix}-name`}
+                          value={row.name}
+                          disabled={disabled}
+                          placeholder={roomName && roomName !== trimmedId ? t('channelChatGroupNameResolvedPlaceholder', { name: roomName }) : t('channelChatGroupNamePlaceholder')}
+                          autoComplete="off"
+                          maxLength={120}
+                          className="!text-xs"
+                          onChange={event => updateRow(row.key, { name: event.target.value })}
+                        />
+                      </div>
                       <div className="flex h-8 items-center gap-2.5">
                         <span className="text-xs text-(--dsw-alias-label-secondary)">{t('channelChatGroupEnabled')}</span>
                         <Switch
                           checked={row.enabled}
                           disabled={disabled}
-                          label={`${t('channelChatGroupEnabled')} ${(kind === 'ds-bot' ? roomName : trimmedId) || index + 1}`}
+                          label={`${t('channelChatGroupEnabled')} ${trimmedId || index + 1}`}
                           onChange={enabled => updateRow(row.key, { enabled })}
                         />
                         <Button size="sm" variant="ghost" className="text-(--dsw-alias-state-error-primary)!" disabled={disabled} onClick={() => removeRow(row.key)}>

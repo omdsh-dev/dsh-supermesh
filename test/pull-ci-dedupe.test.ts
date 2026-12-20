@@ -1,9 +1,9 @@
 import type { Selectable } from 'kysely'
-import type { RemotePort } from '@/channel/github/service/ci.types'
+import type { GitHubPullRemote } from '@/channel/git'
 import type { DB } from '@/database/types'
 import { randomUUID } from 'node:crypto'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { pull } from '@/channel/github/service/pull'
+import { githubPull as pull } from '@/channel/git'
 import { db } from '@/database'
 
 const suffix = randomUUID().slice(0, 8)
@@ -18,10 +18,11 @@ const at = '2026-11-26T10:00:00.000Z'
 let project: Selectable<DB['project']>
 let conclusion: 'success' | 'failure' = 'success'
 
-const remote: RemotePort = {
+const remote: GitHubPullRemote = {
   project: async () => project,
   probe: async () => ({ providerId: '1', login: 'hairyfbot', repositoryId: '2', defaultBranch: 'main' }),
-  request: async (path) => {
+  threadClosed: async () => {},
+  request: async (_site, path) => {
     if (path === `repos/${repository}/pulls/7`)
       return { number: 7, state: 'open', merged: false, updated_at: '2026-11-26T10:11:14.000Z', html_url: prUrl, title: 'PR 7', head: { sha: head }, base: { ref: 'main', repo: { full_name: repository } } }
     if (path.includes('/check-runs'))

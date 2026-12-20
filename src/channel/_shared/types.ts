@@ -1,8 +1,12 @@
 import type { Selectable } from 'kysely'
 import type { DB } from '@/database/types'
+import type { BotChannelId } from '@/types/bot'
 import type { ChatChannelId } from '@/types/chat'
+import type { GitPlatformId } from '@/types/git'
 
-export type ChannelId = 'github' | 'gitlab' | ChatChannelId
+export type ChannelCategory = 'chat' | 'git' | 'bot'
+
+export type ChannelId = GitPlatformId | ChatChannelId | BotChannelId
 
 export type ThreadRow = Selectable<DB['thread']>
 export type TriggerRow = Selectable<DB['trigger']> & { threadId: string }
@@ -50,17 +54,12 @@ export interface ChannelIdentity {
   defaultBranch?: string | null
 }
 
-/**
- * 渠道适配器契约。两个托管平台渠道各自 implements，方法名与签名由编译器强制一致；
- * 采集能力对聊天渠道（例如飞书）不存在，因此 harvest / collect 可选。
- */
-export interface ChannelAdapter {
-  probe: (projectId: string, signal?: AbortSignal) => Promise<ChannelIdentity>
-  read: (resource: string, offset?: number, limit?: number, signal?: AbortSignal) => Promise<ResourceReaded>
+export interface MessagingChannelRuntime {
+  start: (signal?: AbortSignal) => Promise<void>
+  stop: () => Promise<void>
+  reconcile: (signal?: AbortSignal) => Promise<void>
   normalize: (resource: string) => Promise<string>
   readable: (resource: string) => Promise<boolean>
-  harvest?: (signal?: AbortSignal) => Promise<CollectOutcome[]>
-  collect?: (projectId: string, branch?: string, signal?: AbortSignal) => Promise<CollectOutcome>
   publish: (inboxId: string, signal?: AbortSignal) => Promise<DeliveryResult>
   flush: (signal?: AbortSignal) => Promise<({ id: string } & DeliveryResult)[]>
 }

@@ -2,7 +2,7 @@ import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { describe, expect, it } from 'vitest'
 import { requireMeshProject, requireMeshSource } from '@/ai/_shared/tools/mesh'
-import { meshProjectOverrideStatus, meshProjectScope, meshProjectStatus } from '@/channel/ds-bot/room'
+import { meshProjectOverrideStatus, meshProjectScope, meshProjectStatus } from '@/channel/bot/ds-bot/room'
 
 const directory = resolve('.temp/rooms/Atlas')
 const projects = [

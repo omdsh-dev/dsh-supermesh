@@ -2,7 +2,6 @@ import type { ChannelItem } from '@/channel/_shared/types'
 import type { BufferedChatMessage } from '@/channel/chat/buffer'
 import type { ChatAttachmentRecord, ChatHistoryItem, ChatReadOptions } from '@/channel/chat/types'
 import type {
-  ChatChannelId,
   ChatDismissedRange,
   ChatKnownMember,
   ChatObserverCriteria,
@@ -10,6 +9,7 @@ import type {
   ChatObserverRunRecord,
   ChatRoomMeta,
   ChatScope,
+  MessagingChannelId,
 } from '@/types/chat'
 import { ChannelError } from '@/channel/_shared/error'
 import { now } from '@/channel/_shared/primitives'
@@ -67,7 +67,7 @@ export interface RenderChatHistoryOptions extends ChatReadOptions {
   fallbackUrl?: string
 }
 
-function serializeArchiveState<T>(channelId: ChatChannelId, chatId: string, fn: () => Promise<T>): Promise<T> {
+function serializeArchiveState<T>(channelId: MessagingChannelId, chatId: string, fn: () => Promise<T>): Promise<T> {
   const lockKey = `${channelId}:${chatId}`
   const prev = stateLocks.get(lockKey) ?? Promise.resolve()
   const task = prev.then(fn)
@@ -159,7 +159,7 @@ function parseArchiveArray(raw: string): ArchivedChatMessage[] {
   }
 }
 
-async function readArchiveUnlocked(channelId: ChatChannelId, chatId: string): Promise<ArchivedChatMessage[]> {
+async function readArchiveUnlocked(channelId: MessagingChannelId, chatId: string): Promise<ArchivedChatMessage[]> {
   const row = await db.sourceState.find(channelId, `${ARCHIVE_KEY_PREFIX}${chatId}`)
   if (!row)
     return []
@@ -190,12 +190,12 @@ function mergeIntoArchive(
   return sorted.length > maxMessages ? sorted.slice(sorted.length - maxMessages) : sorted
 }
 
-export async function readChatArchive(channelId: ChatChannelId, chatId: string): Promise<ArchivedChatMessage[]> {
+export async function readChatArchive(channelId: MessagingChannelId, chatId: string): Promise<ArchivedChatMessage[]> {
   return readArchiveUnlocked(channelId, chatId)
 }
 
 export async function recordChatArchiveMessage(
-  channelId: ChatChannelId,
+  channelId: MessagingChannelId,
   chatId: string,
   message: ArchivedChatMessage,
   maxMessages = MAX_CHAT_ARCHIVE_MESSAGES,
@@ -204,7 +204,7 @@ export async function recordChatArchiveMessage(
 }
 
 export async function recordChatArchiveBatch(
-  channelId: ChatChannelId,
+  channelId: MessagingChannelId,
   chatId: string,
   messages: readonly ArchivedChatMessage[],
   maxMessages = MAX_CHAT_ARCHIVE_MESSAGES,
@@ -219,7 +219,7 @@ export async function recordChatArchiveBatch(
   })
 }
 
-export async function listArchivedChatIds(channelId: ChatChannelId): Promise<string[]> {
+export async function listArchivedChatIds(channelId: MessagingChannelId): Promise<string[]> {
   const rows = await db.sourceState.listByChannel(channelId)
   const ids: string[] = []
   for (const row of rows) {
@@ -254,14 +254,14 @@ function parseRoomMeta(raw: string, fallbackChatId: string): ChatRoomMeta | unde
   }
 }
 
-export async function readChatRoomMeta(channelId: ChatChannelId, chatId: string): Promise<ChatRoomMeta | undefined> {
+export async function readChatRoomMeta(channelId: MessagingChannelId, chatId: string): Promise<ChatRoomMeta | undefined> {
   const row = await db.sourceState.find(channelId, `${ROOM_META_KEY_PREFIX}${chatId}`)
   if (!row)
     return undefined
   return parseRoomMeta(row.value, chatId)
 }
 
-export async function listChatRoomMetas(channelId: ChatChannelId): Promise<ChatRoomMeta[]> {
+export async function listChatRoomMetas(channelId: MessagingChannelId): Promise<ChatRoomMeta[]> {
   const rows = await db.sourceState.listByChannel(channelId)
   const items: ChatRoomMeta[] = []
   for (const row of rows) {
@@ -275,7 +275,7 @@ export async function listChatRoomMetas(channelId: ChatChannelId): Promise<ChatR
   return items
 }
 
-export async function recordChatRoomMeta(channelId: ChatChannelId, meta: ChatRoomMeta): Promise<ChatRoomMeta> {
+export async function recordChatRoomMeta(channelId: MessagingChannelId, meta: ChatRoomMeta): Promise<ChatRoomMeta> {
   const chatId = meta.chatId.trim()
   return serializeArchiveState(channelId, `meta:${chatId}`, async () => {
     const existing = await readChatRoomMeta(channelId, chatId)
@@ -332,7 +332,7 @@ function parseObserverRunArray(raw: string): ChatObserverRunRecord[] {
       }
       items.push({
         id: obj.id,
-        channelId: obj.channelId as ChatChannelId,
+        channelId: obj.channelId as MessagingChannelId,
         chatId: obj.chatId,
         ...(typeof obj.chatTitle === 'string' && obj.chatTitle ? { chatTitle: obj.chatTitle } : {}),
         startedAt: obj.startedAt,
@@ -367,7 +367,7 @@ function parseObserverRunArray(raw: string): ChatObserverRunRecord[] {
   }
 }
 
-async function readObserverRunsUnlocked(channelId: ChatChannelId, chatId: string): Promise<ChatObserverRunRecord[]> {
+async function readObserverRunsUnlocked(channelId: MessagingChannelId, chatId: string): Promise<ChatObserverRunRecord[]> {
   const row = await db.sourceState.find(channelId, `${OBSERVER_RUNS_KEY_PREFIX}${chatId}`)
   if (!row)
     return []
@@ -375,7 +375,7 @@ async function readObserverRunsUnlocked(channelId: ChatChannelId, chatId: string
 }
 
 export async function recordObserverRun(
-  channelId: ChatChannelId,
+  channelId: MessagingChannelId,
   chatId: string,
   run: ChatObserverRunRecord,
   maxRuns = MAX_OBSERVER_RUNS,
@@ -392,7 +392,7 @@ export async function recordObserverRun(
 }
 
 export async function readObserverRuns(
-  channelId: ChatChannelId,
+  channelId: MessagingChannelId,
   chatId: string,
   limit = MAX_OBSERVER_RUNS,
 ): Promise<ChatObserverRunRecord[]> {
@@ -402,7 +402,7 @@ export async function readObserverRuns(
 }
 
 export async function listRecentObserverRuns(
-  channelId: ChatChannelId,
+  channelId: MessagingChannelId,
   limit = 20,
 ): Promise<ChatObserverRunRecord[]> {
   const rows = await db.sourceState.listByChannel(channelId)
@@ -444,7 +444,7 @@ function parseCriteriaChangeArray(raw: string): ChatObserverCriteriaChangeRecord
         continue
       items.push({
         id: obj.id,
-        channelId: obj.channelId as ChatChannelId,
+        channelId: obj.channelId as MessagingChannelId,
         ...(typeof obj.chatId === 'string' && obj.chatId ? { chatId: obj.chatId } : {}),
         scope: obj.scope === 'group' ? 'group' : 'channel',
         actor: obj.actor === 'reception' ? 'reception' : (obj.actor === 'orchestrator' || obj.actor === 'main' ? 'orchestrator' : 'human'),
@@ -462,7 +462,7 @@ function parseCriteriaChangeArray(raw: string): ChatObserverCriteriaChangeRecord
 }
 
 export async function recordObserverCriteriaChange(
-  channelId: ChatChannelId,
+  channelId: MessagingChannelId,
   record: ChatObserverCriteriaChangeRecord,
   maxRecords = MAX_OBSERVER_CRITERIA_CHANGES,
 ): Promise<ChatObserverCriteriaChangeRecord[]> {
@@ -479,7 +479,7 @@ export async function recordObserverCriteriaChange(
 }
 
 export async function readObserverCriteriaChanges(
-  channelId: ChatChannelId,
+  channelId: MessagingChannelId,
   chatId?: string,
   limit = MAX_OBSERVER_CRITERIA_CHANGES,
 ): Promise<ChatObserverCriteriaChangeRecord[]> {
@@ -517,7 +517,7 @@ function parseWatermark(raw: string): ChatObserverWatermark | undefined {
   }
 }
 
-async function readWatermarkUnlocked(channelId: ChatChannelId, chatId: string): Promise<ChatObserverWatermark | undefined> {
+async function readWatermarkUnlocked(channelId: MessagingChannelId, chatId: string): Promise<ChatObserverWatermark | undefined> {
   const row = await db.sourceState.find(channelId, `${WATERMARK_KEY_PREFIX}${chatId}`)
   if (!row)
     return undefined
@@ -525,14 +525,14 @@ async function readWatermarkUnlocked(channelId: ChatChannelId, chatId: string): 
 }
 
 export async function readObserverWatermark(
-  channelId: ChatChannelId,
+  channelId: MessagingChannelId,
   chatId: string,
 ): Promise<ChatObserverWatermark | undefined> {
   return readWatermarkUnlocked(channelId, chatId)
 }
 
 export async function advanceObserverWatermark(
-  channelId: ChatChannelId,
+  channelId: MessagingChannelId,
   chatId: string,
   messages: readonly BufferedChatMessage[],
 ): Promise<ChatObserverWatermark | undefined> {
@@ -599,7 +599,7 @@ function parseDismissedRanges(raw: string): ChatDismissedRange[] {
   }
 }
 
-async function readDismissedUnlocked(channelId: ChatChannelId, chatId: string): Promise<ChatDismissedRange[]> {
+async function readDismissedUnlocked(channelId: MessagingChannelId, chatId: string): Promise<ChatDismissedRange[]> {
   const row = await db.sourceState.find(channelId, `${DISMISSED_KEY_PREFIX}${chatId}`)
   if (!row)
     return []
@@ -640,14 +640,14 @@ function areDismissedRangesAdjacent(
 }
 
 export async function readDismissedRanges(
-  channelId: ChatChannelId,
+  channelId: MessagingChannelId,
   chatId: string,
 ): Promise<ChatDismissedRange[]> {
   return readDismissedUnlocked(channelId, chatId)
 }
 
 export async function recordDismissedChitchat(
-  channelId: ChatChannelId,
+  channelId: MessagingChannelId,
   chatId: string,
   messages: readonly Pick<ArchivedChatMessage, 'messageId' | 'createdAt'>[],
   reason: string,
@@ -948,7 +948,7 @@ function mergeKnownMember(existing: ChatKnownMember | undefined, incoming: ChatK
 }
 
 export async function recordChatKnownMember(
-  channelId: ChatChannelId,
+  channelId: MessagingChannelId,
   member: ChatKnownMember,
   maxMembers = MAX_KNOWN_MEMBERS,
 ): Promise<ChatKnownMember[]> {
@@ -978,7 +978,7 @@ export async function recordChatKnownMember(
   })
 }
 
-export async function readChatKnownMembers(channelId: ChatChannelId): Promise<ChatKnownMember[]> {
+export async function readChatKnownMembers(channelId: MessagingChannelId): Promise<ChatKnownMember[]> {
   const rows = await db.sourceState.listByChannel(channelId)
   const roomMetaById = new Map<string, ChatRoomMeta>()
   const byId = new Map<string, ChatKnownMember>()

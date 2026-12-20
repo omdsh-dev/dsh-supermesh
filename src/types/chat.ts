@@ -1,9 +1,14 @@
-export type ChatPlatformId = 'feishu' | 'qq' | 'wechat' | 'ds-bot'
+import type { BotChannelId } from '@/types/bot'
+
+export type ChatPlatformId = 'feishu' | 'qq' | 'wechat'
 
 export type ChatChannelId = ChatPlatformId | `${ChatPlatformId}:${string}`
 
+export type MessagingChannelId = ChatChannelId | BotChannelId
+
 export type ChatCapability
   = | 'text'
+    | 'group'
     | 'mention'
     | 'quote'
     | 'thread'
@@ -16,6 +21,7 @@ export type ChatCapability
     | 'file_attachment'
     | 'qr_bind'
     | 'streaming'
+    | 'proactive'
     | 'private_only'
 
 export type ChatScope = 'group' | 'direct'
@@ -78,7 +84,7 @@ export interface ChatObserverBudgetSnapshot {
 
 export interface ChatObserverRunRecord {
   id: string
-  channelId: ChatChannelId
+  channelId: MessagingChannelId
   chatId: string
   chatTitle?: string
   startedAt: string
@@ -106,7 +112,7 @@ export interface ChatObserverRunRecord {
 
 export interface ChatObserverCriteriaChangeRecord {
   id: string
-  channelId: ChatChannelId
+  channelId: MessagingChannelId
   chatId?: string
   scope: 'channel' | 'group'
   actor: 'human' | 'orchestrator' | 'reception'
@@ -223,7 +229,7 @@ export interface ChatApprovalAdminNotice {
 export interface ChatApprovalSummary {
   askId: string
   kind?: ChatApprovalKind
-  channelId: ChatChannelId
+  channelId: MessagingChannelId
   threadId: string
   triggerId: string
   scope?: ChatScope

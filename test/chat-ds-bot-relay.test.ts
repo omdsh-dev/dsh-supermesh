@@ -1,7 +1,7 @@
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { describe, expect, it } from 'vitest'
-import { relayStream } from '@/channel/ds-bot/relay'
+import { relayStream } from '@/channel/bot/ds-bot/relay'
 
 const round = '1797107982377-9ee88d0e-4bf4-4d74-b2c1-77039a8f14e3'
 const call = `await tools.group_relay({ roundId: "${round}" })`

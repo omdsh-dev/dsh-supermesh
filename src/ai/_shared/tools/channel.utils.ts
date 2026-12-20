@@ -2,6 +2,7 @@ import type { ChatApprovalPayload } from '@/types/chat'
 import type { ShortIds } from '@/utils/short-ids'
 import { createHash } from 'node:crypto'
 import { formatQuestion } from '@/channel/_shared/question'
+import { extractBotScopeAndId, isBotChannelId } from '@/channel/bot'
 import { extractChatScopeAndId, isChatChannelId } from '@/channel/chat'
 import { db } from '@/database'
 import { DEFAULT_MAIN_AGENT_ID } from '@/database/models/main-agent'
@@ -78,9 +79,13 @@ export async function channelResource(refs: ShortIds, value: string) {
 }
 
 export function isPrivateChatThread(thread: { kind: string, channelId: string, refId: string }): boolean {
-  if (thread.kind !== 'chat' || !isChatChannelId(thread.channelId))
+  if (thread.kind !== 'chat')
     return false
-  return extractChatScopeAndId(thread.channelId, thread.refId).scope === 'direct'
+  if (isBotChannelId(thread.channelId))
+    return extractBotScopeAndId(thread.channelId, thread.refId).scope === 'direct'
+  if (isChatChannelId(thread.channelId))
+    return extractChatScopeAndId(thread.channelId, thread.refId).scope === 'direct'
+  return false
 }
 
 export function assertRoleCanReadThread(

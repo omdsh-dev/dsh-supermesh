@@ -150,7 +150,12 @@ describe('one-time admin bind secret lifecycle and inbound redemption', () => {
     const driver: ChatDriver = {
       id: 'qq',
       name: 'QQ',
-      capabilities: ['text', 'mention'],
+      category: 'chat',
+      credentialKeys: { appId: 'SUPERMESH_QQ_APP_ID', appSecret: 'SUPERMESH_QQ_APP_SECRET' },
+      facets: {
+        group: { supported: true, passiveSupported: true },
+        mention: {},
+      },
       async probe() {
         return { botId: 'bot-qq', botName: 'QQ Bot' }
       },

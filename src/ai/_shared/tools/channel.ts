@@ -2,10 +2,11 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ChannelTriggerView } from '@/ai/_shared/tools/channel.output'
 import type { ResponseFormat } from '@/ai/_shared/tools/output'
 import type { ThreadRow } from '@/channel/_shared/types'
+import type { ChatRoundContext } from '@/channel/bot/types'
 import type { ChatReadMode, ChatReadOptions } from '@/channel/chat'
-import type { ChatRoundContext } from '@/channel/chat/types'
 import type { InboxRow } from '@/database/inbox-roles'
 import type { ChatEnvironmentIdentity, ChatEnvironmentTarget } from '@/service/chat-environment.types'
+import type { MessagingChannelId } from '@/types/chat'
 import type { ShortIds } from '@/utils/short-ids'
 import {
   channelContext,
@@ -35,6 +36,7 @@ import { defineTool } from '@/ai/_shared/tools/define'
 import { line, responseFormat, wantsDetailed } from '@/ai/_shared/tools/output'
 import { shortenValue, shortJson } from '@/ai/_shared/tools/rows'
 import { addressedToBot } from '@/channel/_shared/admission'
+import { extractBotScopeAndId, isBotChannelId } from '@/channel/bot'
 import {
   extractChatScopeAndId,
   isChatChannelId,
@@ -43,23 +45,39 @@ import {
   resolveGroupPolicy,
 } from '@/channel/chat'
 import { readChatArchive } from '@/channel/chat/archive'
-import { readDsBotGroupHistory } from '@/channel/ds-bot/driver'
-import { parseDsBotChatId } from '@/channel/ds-bot/inbound'
-import { meshRoomContext } from '@/channel/ds-bot/room'
-import { github } from '@/channel/github/channel'
-import { gitlab } from '@/channel/gitlab/channel'
+import { isGitChannelId } from '@/channel/git'
 import { db } from '@/database'
 import { isOpenAsk } from '@/database/inbox-roles'
 import { resolveChatTriggerAuthority, triggerStrength } from '@/service/admission'
+import { bot } from '@/service/bot'
 import { chat } from '@/service/chat'
 import { chatEnvironment } from '@/service/chat-environment'
 import { courier } from '@/service/courier'
+import { git } from '@/service/git'
 import { inbox } from '@/service/inbox'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { triggerRouting } from '@/service/trigger-routing'
 
 type ReadChannelView = 'messages' | 'meta' | 'message' | 'parent' | 'root' | 'around'
+
+function isMessagingChannelId(value: string): value is MessagingChannelId {
+  return isChatChannelId(value) || isBotChannelId(value)
+}
+
+function getMessagingChannel(channelId: string) {
+  if (isBotChannelId(channelId))
+    return bot.getChannel(channelId)
+  if (isChatChannelId(channelId))
+    return chat.getChannel(channelId)
+  return undefined
+}
+
+function extractScopeAndId(channelId: MessagingChannelId, refId: string) {
+  return isBotChannelId(channelId)
+    ? extractBotScopeAndId(channelId, refId)
+    : extractChatScopeAndId(channelId, refId)
+}
 
 async function triggerRound(trigger: { id: string, channelId: string }): Promise<ChatRoundContext | undefined> {
   const row = await db.sourceState.find(trigger.channelId, `trigger_meta:${trigger.id}`)
@@ -82,25 +100,25 @@ async function readGroupTarget(
   exec: { agent?: { session?: object }, signal?: AbortSignal },
   detailed: boolean,
 ): Promise<string> {
-  if (!isChatChannelId(target.channelId))
+  if (!isMessagingChannelId(target.channelId))
     throw new Error('目标渠道不可用')
-  const chatChannel = chat.getChannel(target.channelId)
-  if (!chatChannel)
+  const messagingChannel = getMessagingChannel(target.channelId)
+  if (!messagingChannel)
     throw new Error(`聊天渠道 ${target.channelId} 不可用`)
-  if (target.channelId === 'ds-bot') {
-    const address = parseDsBotChatId(target.targetId)
+  if (isBotChannelId(target.channelId)) {
+    const address = bot.parseChatId(target.targetId)
     if (address?.scope === 'group') {
-      const threadId = `ds-bot:group:${target.targetId}`
+      const threadId = `${target.channelId}:group:${target.targetId}`
       const thread = await db.thread.findById(threadId)
       if (thread) {
         await markThread(exec, thread.id)
-        const result = await chatChannel.readThread(thread.id, offset, limit, exec.signal)
+        const result = await messagingChannel.readThread(thread.id, offset, limit, exec.signal)
         const rendered = channelMessages(refs, result, thread)
         if (detailed)
           return JSON.stringify(rendered)
         return renderChatTimeline(rendered.thread, rendered.items, rendered.next_offset, rendered.next_resource, rendered.trigger)
       }
-      const live = readDsBotGroupHistory(address.roomId, address.botId)
+      const live = bot.readGroupHistory(address.roomId, address.botId)
       if (!live) {
         return detailed
           ? JSON.stringify({ thread: null, items: [], next_offset: null, next_resource: null, unavailable: 'history_unavailable' })
@@ -111,7 +129,7 @@ async function readGroupTarget(
       const nextOffset = offset + page.length < live.items.length ? offset + page.length : null
       const threadView = {
         id: refs.short('th', threadId),
-        channelId: 'ds-bot',
+        channelId: target.channelId,
         kind: 'chat',
         title: live.title,
         url: `thread/${threadId}`,
@@ -123,13 +141,13 @@ async function readGroupTarget(
     }
   }
   const threads = (await db.thread.listByChannel(target.channelId))
-    .filter(thread => thread.kind === 'chat' && extractChatScopeAndId(target.channelId, thread.refId).scope === 'group'
-      && extractChatScopeAndId(target.channelId, thread.refId).chatId === target.targetId)
+    .filter(thread => thread.kind === 'chat' && extractScopeAndId(target.channelId, thread.refId).scope === 'group'
+      && extractScopeAndId(target.channelId, thread.refId).chatId === target.targetId)
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
   const thread = threads[0]
   if (thread) {
     await markThread(exec, thread.id)
-    const result = await chatChannel.readThread(thread.id, offset, limit, exec.signal)
+    const result = await messagingChannel.readThread(thread.id, offset, limit, exec.signal)
     const rendered = channelMessages(refs, result, thread)
     if (detailed)
       return JSON.stringify(rendered)
@@ -172,10 +190,13 @@ function buildChatReadOptions(args: { includeDismissed?: boolean, pattern?: stri
 
 export async function readChatContext(thread: ThreadRow, identity: { role: string, projectId?: string, mainAgentId?: string }) {
   const channel = thread.channelId
-  if (thread.kind !== 'chat' || !isChatChannelId(channel))
+  if (thread.kind !== 'chat' || !isMessagingChannelId(channel))
     return
-  const { scope, chatId } = extractChatScopeAndId(channel, thread.refId)
-  const config = await chat.loadConfig(channel)
+  const isBot = isBotChannelId(channel)
+  const { scope, chatId } = extractScopeAndId(channel, thread.refId)
+  const config = isBot
+    ? await bot.loadConfig(channel)
+    : await chat.loadConfig(channel)
   const ownerAgentId = identity.mainAgentId ?? thread.mainAgentId
   const ownerAgent = ownerAgentId ? await db.mainAgent.findById(ownerAgentId) : undefined
   const groupOverride = scope === 'group' ? config.groups.find(g => g.chatId === chatId) : undefined
@@ -187,10 +208,10 @@ export async function readChatContext(thread: ThreadRow, identity: { role: strin
     groupPersonaMode: groupOverride?.chatPersonaMode,
   })
   const context = { channel, scope, chatId, ...(effectivePersona && { persona: effectivePersona }) }
-  if (channel !== 'ds-bot' || scope !== 'group')
+  if (!isBot || scope !== 'group')
     return context
-  const facts = isGroupListened(config, chatId) && thread.id === `ds-bot:group:${chatId}`
-    ? await meshRoomContext(chatId, resolveGroupPolicy(config, chatId).defaultProjectId)
+  const facts = isGroupListened(config, chatId) && thread.id === `${channel}:group:${chatId}`
+    ? await bot.roomContext(chatId, resolveGroupPolicy(config, chatId).defaultProjectId)
     : undefined
   if (!facts)
     return { ...context, room: null }
@@ -319,12 +340,12 @@ export const read_channel = defineTool({
         return renderTriggerMeta({ ...items[0]!, ...facts } as ChannelTriggerView, channelThread(refs, thread), chatContext)
       }
 
-      if (thread.kind === 'chat' && isChatChannelId(thread.channelId)) {
-        const chatChannel = chat.getChannel(thread.channelId)
-        if (!chatChannel)
+      if (thread.kind === 'chat' && isMessagingChannelId(thread.channelId)) {
+        const messagingChannel = getMessagingChannel(thread.channelId)
+        if (!messagingChannel)
           throw new Error(`聊天渠道 ${thread.channelId} 不可用`)
         const mode: ChatReadMode = targetView === 'messages' ? 'thread' : targetView
-        const result = await chatChannel.readTrigger(trigger.id, mode, offset, limit, exec.signal, chatReadOptions)
+        const result = await messagingChannel.readTrigger(trigger.id, mode, offset, limit, exec.signal, chatReadOptions)
         const round = await triggerRound(trigger)
         const rendered = channelMessages(refs, result, thread, trigger, { round })
         if (detailed)
@@ -332,11 +353,11 @@ export const read_channel = defineTool({
         return renderChatTimeline(rendered.thread, rendered.items, rendered.next_offset, rendered.next_resource, rendered.trigger)
       }
 
-      if ((thread.channelId === 'github' || thread.channelId === 'gitlab') && thread.url) {
+      if (isGitChannelId(thread.channelId) && thread.url) {
         if (targetView !== 'messages')
           throw new Error(`view=${targetView} 仅适用于聊天渠道触发`)
         assertNoChatOnlyOptions(args, 'GitHub/GitLab 触发')
-        const adapter = thread.channelId === 'gitlab' ? gitlab : github
+        const adapter = git.getChannel(thread.channelId)
         const normalized = await adapter.normalize(thread.url)
         const result = await adapter.read(normalized, offset, limit, exec.signal)
         const round = await triggerRound(trigger)
@@ -382,20 +403,20 @@ export const read_channel = defineTool({
         return renderThreadMeta(metadata, chatContext, nextResource)
       }
 
-      if (thread.kind === 'chat' && isChatChannelId(thread.channelId)) {
-        const chatChannel = chat.getChannel(thread.channelId)
-        if (!chatChannel)
+      if (thread.kind === 'chat' && isMessagingChannelId(thread.channelId)) {
+        const messagingChannel = getMessagingChannel(thread.channelId)
+        if (!messagingChannel)
           throw new Error(`聊天渠道 ${thread.channelId} 不可用`)
-        const result = await chatChannel.readThread(thread.id, offset, limit, exec.signal, chatReadOptions)
+        const result = await messagingChannel.readThread(thread.id, offset, limit, exec.signal, chatReadOptions)
         const rendered = channelMessages(refs, result, thread)
         if (detailed)
           return JSON.stringify(rendered)
         return renderChatTimeline(rendered.thread, rendered.items, rendered.next_offset, rendered.next_resource, rendered.trigger)
       }
 
-      if ((thread.channelId === 'github' || thread.channelId === 'gitlab') && thread.url) {
+      if (isGitChannelId(thread.channelId) && thread.url) {
         assertNoChatOnlyOptions(args, 'GitHub/GitLab 话题')
-        const adapter = thread.channelId === 'gitlab' ? gitlab : github
+        const adapter = git.getChannel(thread.channelId)
         const normalized = await adapter.normalize(thread.url)
         const result = await adapter.read(normalized, offset, limit, exec.signal)
         const threadOut = channelThread(refs, thread)
@@ -465,34 +486,25 @@ export const read_channel = defineTool({
       return renderTicketDetail(shortened.items, pendingAsks, nextOffset, shortened.followups)
     }
 
-    const gitResource = resource.startsWith('github/') ? `https://github.com/${resource.slice(7)}` : resource
-    const isGitHub = gitResource.startsWith('github:') || (() => {
-      try {
-        const url = new URL(gitResource)
-        return url.origin === 'https://github.com' && !url.username && !url.password
-      }
-      catch { return false }
-    })()
-    const isGitLab = !isGitHub && await gitlab.readable(gitResource)
-    if (!isGitHub && !isGitLab)
+    const resolvedGit = await git.resolveForResource(resource)
+    if (!resolvedGit)
       throw new Error('不支持的渠道资源（支持 thread/<id>、trigger/<id>、ticket/<id> 以及 GitHub/GitLab 地址）')
 
     if (view !== undefined && view !== 'messages')
       throw new Error('读取外部 GitHub/GitLab 地址时 view 仅支持 messages 或省略')
     assertNoChatOnlyOptions(args, 'GitHub/GitLab 资源')
 
-    const adapter = isGitLab ? gitlab : github
-    const target = await adapter.normalize(gitResource)
+    const target = await resolvedGit.channel.normalize(resource)
     try {
       const matched = await db.thread.findByRef(
-        isGitLab ? 'gitlab' : 'github',
-        gitResource.replace(/^https?:\/\/[^/]+\//, '').replace(/\/pull\//, ':').replace(/\/issues\//, ':'),
+        resolvedGit.provider.id,
+        resolvedGit.provider.threadRefId(resolvedGit.resource),
       )
       if (matched)
         await markThread(exec, matched.id)
     }
     catch {}
-    const result = await adapter.read(target, offset, limit, exec.signal)
+    const result = await resolvedGit.channel.read(target, offset, limit, exec.signal)
     if (detailed)
       return JSON.stringify(result)
     return renderDiscussion(shortenChannelItems(refs, result.items), result.next_offset, result.next_resource)
@@ -552,11 +564,7 @@ async function assertResultReady(triggerId: string, threadId: string, identity: 
 }
 
 function isDirectBotDelegation(thread: Pick<ThreadRow, 'channelId' | 'kind' | 'refId'>): boolean {
-  if (thread.channelId !== 'ds-bot' || thread.kind !== 'chat')
-    return false
-  const refId = thread.refId.startsWith('c2c:') ? thread.refId.slice(4) : thread.refId
-  const address = parseDsBotChatId(refId)
-  return address?.scope === 'direct' && Boolean(address.workId)
+  return thread.kind === 'chat' && isBotChannelId(thread.channelId) && bot.isDirectBotDelegation(thread)
 }
 
 async function noticeReply(args: ReplyArgs, identity: ChatEnvironmentIdentity, exec: { agent?: Agent }, refs: ShortIds): Promise<string> {
@@ -576,7 +584,7 @@ async function noticeReply(args: ReplyArgs, identity: ChatEnvironmentIdentity, e
   if (resolved.status !== 'ok')
     throw new Error('target_gone: 目标已删除或已移出群')
   const target = resolved.target
-  if (!isChatChannelId(target.channelId))
+  if (!isMessagingChannelId(target.channelId))
     throw new Error('notice 只能发往聊天渠道目标')
   const idempotency = args.idempotencyKey?.trim()
   const dedupeKey = replyKey(JSON.stringify([
@@ -606,7 +614,7 @@ async function noticeReply(args: ReplyArgs, identity: ChatEnvironmentIdentity, e
     message: args.text,
   })
   if (row.status === 'pending')
-    void chat.getChannel(target.channelId)?.publish(row.id).catch(() => undefined)
+    void getMessagingChannel(target.channelId)?.publish(row.id).catch(() => undefined)
   return replyResponse(refs, row, 'notice')
 }
 
@@ -741,14 +749,14 @@ export const send_channel = defineTool({
     if (identity.role === 'manager' && identity.projectId)
       await triggerRouting.claimForReply(identity.projectId, trigger.id)
 
-    if (row.status === 'pending' && thread.kind === 'chat' && isChatChannelId(thread.channelId)) {
+    if (row.status === 'pending' && thread.kind === 'chat' && isMessagingChannelId(thread.channelId)) {
       if (mentionUserIds.length > 0 || cardMode) {
         await courier.record(thread.channelId, 'reply_meta', row.id, {
           ...(mentionUserIds.length > 0 ? { mentionUserIds } : {}),
           ...(cardMode ? { cardMode } : {}),
         })
       }
-      void chat.getChannel(thread.channelId)?.publish(row.id).catch(() => undefined)
+      void getMessagingChannel(thread.channelId)?.publish(row.id).catch(() => undefined)
     }
 
     return replyResponse(refs, row, purpose)

@@ -11,9 +11,11 @@ import {
   lookupTicketApproval,
   MAX_PENDING_APPROVALS_PER_REQUESTER,
   normalizeChatConfig,
+  registerChatDriver,
   registerTicketApproval,
   resolveEffectiveMemberPermission,
 } from '@/channel/chat'
+import { feishuDriver } from '@/channel/chat/providers/feishu'
 import { db } from '@/database'
 import { resolveChatTriggerAuthority, triggerStrength } from '@/service/admission'
 
@@ -93,6 +95,7 @@ describe('member 4-tier permissions, requester Q&A, DM approval broadcast, and r
   })
 
   it('collects reachable platform admin IDs from allowUsers and bindings while skipping non-platform usernames and denied users', () => {
+    registerChatDriver(feishuDriver)
     const feishuConfig = normalizeChatConfig({
       access: {
         allowUsers: ['ou_admin_a', 'Menghuan1918', 'ou_denied'],
@@ -126,7 +129,16 @@ describe('member 4-tier permissions, requester Q&A, DM approval broadcast, and r
     const driver: ChatDriver = {
       id: 'feishu',
       name: '飞书',
-      capabilities: ['text', 'mention', 'quote', 'interactive_card', 'card_update'],
+      category: 'chat',
+      credentialKeys: { appId: 'SUPERMESH_FEISHU_APP_ID', appSecret: 'SUPERMESH_FEISHU_APP_SECRET' },
+      facets: {
+        auth: feishuDriver.facets.auth,
+        group: { supported: true, passiveSupported: true },
+        threading: feishuDriver.facets.threading,
+        mention: { supportsOutboundMention: true },
+        quote: {},
+        interactive: { kind: 'card', updatable: true },
+      },
       async probe() {
         return { botId: 'cli_qa', botName: 'QA Bot' }
       },
@@ -208,7 +220,25 @@ describe('member 4-tier permissions, requester Q&A, DM approval broadcast, and r
     const driver: ChatDriver = {
       id: 'feishu',
       name: '飞书',
-      capabilities: ['text', 'mention', 'quote', 'interactive_card', 'card_update'],
+      category: 'chat',
+      credentialKeys: { appId: 'SUPERMESH_FEISHU_APP_ID', appSecret: 'SUPERMESH_FEISHU_APP_SECRET' },
+      facets: {
+        auth: feishuDriver.facets.auth,
+        group: { supported: true, passiveSupported: true },
+        threading: feishuDriver.facets.threading,
+        mention: { supportsOutboundMention: true },
+        quote: {},
+        interactive: {
+          kind: 'card',
+          updatable: true,
+          async updateMessage(messageId, card) {
+            updatedCards.push({ messageId, card })
+          },
+          buildApprovalDecisionCard(summary: ChatApprovalSummary, statusText: string) {
+            return { status: summary.status, statusText }
+          },
+        },
+      },
       async probe() {
         return { botId: 'cli_dm', botName: 'DM Bot' }
       },
@@ -218,12 +248,6 @@ describe('member 4-tier permissions, requester Q&A, DM approval broadcast, and r
       async send(req) {
         sent.push(req)
         return { remoteId: `om_dm_${sent.length}_${suffix}` }
-      },
-      async updateMessage(messageId, card) {
-        updatedCards.push({ messageId, card })
-      },
-      buildApprovalDecisionCard(summary: ChatApprovalSummary, statusText: string) {
-        return { status: summary.status, statusText }
       },
     }
 

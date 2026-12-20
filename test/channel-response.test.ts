@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseResponse } from '@/channel/github/response'
+import { parseResponse } from '@/channel/git/github/response'
 
 describe('gh --include 响应解析', () => {
   it('解析状态、响应头与 JSON 正文', () => {

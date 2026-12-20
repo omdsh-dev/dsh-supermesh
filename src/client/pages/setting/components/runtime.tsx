@@ -86,6 +86,38 @@ function NumericControl({
   )
 }
 
+function NumericFieldRow({
+  prefix,
+  field,
+  value,
+  disabled,
+  onChange,
+}: {
+  prefix: string
+  field: NumericFieldSpec
+  value: number
+  disabled: boolean
+  onChange: (next: number) => void
+}): ReactNode {
+  const { t } = useTranslation()
+  const id = `${prefix}-${field.key}`
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-4 py-3 first:pt-0 last:pb-0">
+      <div className="min-w-0 flex-1 basis-52">
+        <label htmlFor={id} className="text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t(field.label)}</label>
+        <p id={`${id}-help`} className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t(field.help)}</p>
+      </div>
+      <NumericControl
+        id={id}
+        field={field}
+        value={value}
+        disabled={disabled}
+        onChange={onChange}
+      />
+    </div>
+  )
+}
+
 export function Runtime({ value, baseline, pending, failed, onChange, onDiscard, onSave }: {
   value: RuntimeSettings
   baseline: RuntimeSettings
@@ -148,40 +180,36 @@ export function Runtime({ value, baseline, pending, failed, onChange, onDiscard,
             {t('settingResetRecommended')}
           </Button>
         </header>
-        {EXECUTION_FIELDS.map((field) => {
-          const id = `${prefix}-${field.key}`
-          return (
-            <div key={field.key} className="flex flex-wrap items-center justify-between gap-4 border-t border-(--dsw-alias-border-l3) px-5 py-4">
-              <div className="min-w-0 flex-1 basis-52">
-                <label htmlFor={id} className="text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t(field.label)}</label>
-                <p id={`${id}-help`} className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t(field.help)}</p>
-              </div>
-              <NumericControl
-                id={id}
+
+        <div className="border-t border-(--dsw-alias-border-l3) px-5 py-4">
+          <h4 className="m-0 mb-3 text-xs font-medium tracking-wide text-(--dsw-alias-label-tertiary)">{t('settingRuntimeSectionExecution')}</h4>
+          <div className="flex flex-col divide-y divide-(--dsw-alias-border-l3)">
+            {EXECUTION_FIELDS.map(field => (
+              <NumericFieldRow
+                key={field.key}
+                prefix={prefix}
                 field={field}
                 value={value[field.key]}
                 disabled={pending}
                 onChange={next => onChange({ [field.key]: next })}
               />
-            </div>
-          )
-        })}
+            ))}
+          </div>
+        </div>
+
         <div className="border-t border-(--dsw-alias-border-l3) px-5 py-4">
+          <h4 className="m-0 mb-3 text-xs font-medium tracking-wide text-(--dsw-alias-label-tertiary)">{t('settingRuntimeSectionAutoMerge')}</h4>
           <div className="flex items-center justify-between gap-4">
             <div className="min-w-0">
-              <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('settingAutoMerge')}</h4>
+              <h5 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('settingAutoMerge')}</h5>
               <p className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('settingAutoMergeHelp')}</p>
             </div>
             <Switch disabled={pending} checked={value.autoMerge} label={t('settingAutoMerge')} onChange={autoMerge => onChange({ autoMerge })} />
           </div>
           {value.autoMerge && (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-3.5 py-3">
-              <div className="min-w-0 flex-1 basis-48">
-                <label htmlFor={`${prefix}-${AUTO_MERGE_LINES_FIELD.key}`} className="text-xs leading-5 font-medium text-(--dsw-alias-label-primary)">{t(AUTO_MERGE_LINES_FIELD.label)}</label>
-                <p id={`${prefix}-${AUTO_MERGE_LINES_FIELD.key}-help`} className="m-0 text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t(AUTO_MERGE_LINES_FIELD.help)}</p>
-              </div>
-              <NumericControl
-                id={`${prefix}-${AUTO_MERGE_LINES_FIELD.key}`}
+            <div className="mt-3 border-t border-(--dsw-alias-border-l3) pt-3">
+              <NumericFieldRow
+                prefix={prefix}
                 field={AUTO_MERGE_LINES_FIELD}
                 value={value.autoMergeMaxLines}
                 disabled={pending}
@@ -190,32 +218,26 @@ export function Runtime({ value, baseline, pending, failed, onChange, onDiscard,
             </div>
           )}
         </div>
+
         <div className="border-t border-(--dsw-alias-border-l3) px-5 py-4">
           <div className="mb-3">
-            <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('settingMemoryLimitsTitle')}</h4>
-            <p className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('settingMemoryLimitsDesc')}</p>
+            <h4 className="m-0 text-xs font-medium tracking-wide text-(--dsw-alias-label-tertiary)">{t('settingRuntimeSectionMemory')}</h4>
+            <p className="m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('settingMemoryLimitsDesc')}</p>
           </div>
-          <div className="flex flex-col divide-y divide-(--dsw-alias-border-l3) rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill)">
-            {MEMORY_LIMIT_FIELDS.map((field) => {
-              const id = `${prefix}-${field.key}`
-              return (
-                <div key={field.key} className="flex flex-wrap items-center justify-between gap-4 px-4 py-3">
-                  <div className="min-w-0 flex-1 basis-52">
-                    <label htmlFor={id} className="text-xs leading-5 font-medium text-(--dsw-alias-label-primary)">{t(field.label)}</label>
-                    <p id={`${id}-help`} className="m-0 mt-0.5 text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t(field.help)}</p>
-                  </div>
-                  <NumericControl
-                    id={id}
-                    field={field}
-                    value={value[field.key]}
-                    disabled={pending}
-                    onChange={next => onChange({ [field.key]: next })}
-                  />
-                </div>
-              )
-            })}
+          <div className="flex flex-col divide-y divide-(--dsw-alias-border-l3)">
+            {MEMORY_LIMIT_FIELDS.map(field => (
+              <NumericFieldRow
+                key={field.key}
+                prefix={prefix}
+                field={field}
+                value={value[field.key]}
+                disabled={pending}
+                onChange={next => onChange({ [field.key]: next })}
+              />
+            ))}
           </div>
         </div>
+
         <div className="border-t border-(--dsw-alias-border-l3) px-5 py-3.5">
           <button
             type="button"
@@ -225,34 +247,27 @@ export function Runtime({ value, baseline, pending, failed, onChange, onDiscard,
           >
             <span className="inline-flex items-center gap-1.5">
               <IconChevronDownOutlineRegular size={14} className={`text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${deliveryOpen ? '' : '-rotate-90'}`} />
-              <span>{t('settingRuntimeDeliveryAdvanced')}</span>
+              <span>{t('settingRuntimeSectionDelivery')}</span>
             </span>
             <span className="text-[11px] font-normal text-(--dsw-alias-label-tertiary)">{t('channelChatAdvancedHint')}</span>
           </button>
           {deliveryOpen && (
-            <div className="mt-3 flex flex-col divide-y divide-(--dsw-alias-border-l3) rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill)">
-              {DELIVERY_FIELDS.map((field) => {
-                const id = `${prefix}-${field.key}`
-                return (
-                  <div key={field.key} className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
-                    <div className="min-w-0 flex-1 basis-52">
-                      <label htmlFor={id} className="text-xs leading-5 font-medium text-(--dsw-alias-label-primary)">{t(field.label)}</label>
-                      <p id={`${id}-help`} className="m-0 mt-0.5 text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t(field.help)}</p>
-                    </div>
-                    <NumericControl
-                      id={id}
-                      field={field}
-                      value={value[field.key]}
-                      disabled={pending}
-                      onChange={next => onChange({ [field.key]: next })}
-                    />
-                  </div>
-                )
-              })}
+            <div className="mt-3 flex flex-col divide-y divide-(--dsw-alias-border-l3) border-t border-(--dsw-alias-border-l3) pt-3">
+              {DELIVERY_FIELDS.map(field => (
+                <NumericFieldRow
+                  key={field.key}
+                  prefix={prefix}
+                  field={field}
+                  value={value[field.key]}
+                  disabled={pending}
+                  onChange={next => onChange({ [field.key]: next })}
+                />
+              ))}
             </div>
           )}
         </div>
       </div>
+
       <StickySaveBar
         dirty={dirty}
         valid={valid}
