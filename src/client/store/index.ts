@@ -1,16 +1,16 @@
-import type { TicketFilters } from '@/client/pages/ticket/model'
+import type { TicketFilters, TicketViewMode } from '@/client/pages/ticket/model'
 import type { Filters } from '@/client/pages/trigger/model'
 import type { ReturnPage } from '@/client/router/hash'
 import type { RuntimeSettings, Section } from '@/client/store/setting'
-import type { OverviewView } from '@/client/types'
 import type { MessagingChannelId } from '@/types/chat'
 import { defineStore } from '@deepseek-ai/dsh-client-store'
 import { AGENT_GRAPH } from '@/client/config/constants'
 import { parseLocationHash, syncBrowserHash } from '@/client/router/hash'
 import { GROUPS, validSettings } from '@/client/store/setting'
 
-export type TabKind = 'overview' | 'ticket' | 'project' | 'channel' | 'setting'
-export type Page = TabKind | 'trigger' | 'chat' | 'channel/detail' | 'ticket/detail' | 'result/detail' | 'trigger/detail'
+export type TabKind = 'overview' | 'ticket' | 'activity' | 'project' | 'channel' | 'setting'
+export type ActivitySubTab = 'chat' | 'trigger'
+export type Page = TabKind | 'chat' | 'trigger' | 'channel/detail' | 'ticket/detail' | 'result/detail' | 'trigger/detail'
 export type ChatDetailSubTab = 'messages' | 'observer' | 'rules'
 
 function initialRoute() {
@@ -23,7 +23,7 @@ function initialRoute() {
 }
 
 function toReturnPage(page: Page): ReturnPage {
-  if (page === 'overview' || page === 'ticket' || page === 'project' || page === 'trigger' || page === 'trigger/detail')
+  if (page === 'overview' || page === 'ticket' || page === 'activity' || page === 'project' || page === 'chat' || page === 'trigger' || page === 'trigger/detail')
     return page
   return 'ticket'
 }
@@ -47,12 +47,15 @@ export const store = defineStore({
       memoryMaxEntryChars: 200,
     }
     const route = initialRoute()
+    const initialActivitySubTab: ActivitySubTab = route.page === 'trigger' || route.page === 'trigger/detail' ? 'trigger' : 'chat'
+    const initialPage: Page = route.page === 'chat' || route.page === 'trigger' ? 'activity' : route.page
     return ({
       navigation: {
-        page: route.page as Page,
+        page: initialPage as Page,
         ticketId: route.ticketId,
         returnTo: 'overview' as ReturnPage,
       },
+      activity: { subTab: initialActivitySubTab },
       channel: { selected: route.channelId },
       chat: {
         selected: null as { channelId: MessagingChannelId, chatId: string } | null,
@@ -61,9 +64,10 @@ export const store = defineStore({
         query: '',
         subTab: 'messages' as ChatDetailSubTab,
       },
-      overview: { view: 'recent' as OverviewView },
       setting: { section: 'general' as Section, saved, draft: { ...saved }, notice: null as 'saved' | 'reset' | null, invalid: false },
       ticket: {
+        viewMode: 'hierarchy' as TicketViewMode,
+        fullscreen: false,
         openFilter: null as 'channel' | 'projectId' | null,
         filters: { query: '', channel: 'all', projectId: 'all', showCancelled: false } as TicketFilters,
       },
@@ -90,34 +94,63 @@ export const store = defineStore({
       const parsed = parseLocationHash(hash)
       if (!parsed)
         return
-      draft.navigation.page = parsed.page
+      if (parsed.page === 'chat' || parsed.page === 'trigger') {
+        draft.activity.subTab = parsed.page
+        draft.navigation.page = 'activity'
+      }
+      else {
+        if (parsed.page === 'trigger/detail')
+          draft.activity.subTab = 'trigger'
+        draft.navigation.page = parsed.page
+      }
       draft.navigation.ticketId = parsed.ticketId
       draft.channel.selected = parsed.channelId
       if (parsed.threadId)
         draft.trigger.selectedId = parsed.threadId
       draft.graph.fullscreen = false
+      draft.ticket.fullscreen = false
     },
     go: (draft, page: Page) => {
-      draft.navigation.page = page
+      let targetPage: Page = page
+      let hashPage: Page = page
+      if (page === 'chat' || page === 'trigger') {
+        draft.activity.subTab = page
+        targetPage = 'activity'
+        hashPage = page
+      }
+      else if (page === 'activity') {
+        hashPage = draft.activity.subTab
+      }
+      else if (page === 'trigger/detail') {
+        draft.activity.subTab = 'trigger'
+      }
+      draft.navigation.page = targetPage
       draft.ticket.openFilter = null
       draft.trigger.openFilter = null
       draft.trigger.focusTriggerId = null
       draft.graph.fullscreen = false
-      if (page !== 'ticket/detail' && page !== 'result/detail')
+      draft.ticket.fullscreen = false
+      if (targetPage !== 'ticket/detail' && targetPage !== 'result/detail')
         draft.navigation.ticketId = null
-      if (page !== 'channel/detail')
+      if (targetPage !== 'channel/detail')
         draft.channel.selected = null
       syncBrowserHash({
-        page,
+        page: hashPage,
         ticketId: draft.navigation.ticketId,
         channelId: draft.channel.selected,
         threadId: draft.trigger.selectedId,
       })
     },
+    setActivitySubTab: (draft, subTab: ActivitySubTab) => {
+      draft.activity.subTab = subTab
+      if (draft.navigation.page === 'activity' || draft.navigation.page === 'chat' || draft.navigation.page === 'trigger')
+        syncBrowserHash({ page: subTab })
+    },
     openChannel: (draft, id: string) => {
       draft.channel.selected = id
       draft.navigation.ticketId = null
       draft.graph.fullscreen = false
+      draft.ticket.fullscreen = false
       draft.navigation.page = 'channel/detail'
       syncBrowserHash({ page: 'channel/detail', channelId: id })
     },
@@ -127,6 +160,7 @@ export const store = defineStore({
       draft.navigation.ticketId = id
       draft.channel.selected = null
       draft.graph.fullscreen = false
+      draft.ticket.fullscreen = false
       draft.navigation.page = 'ticket/detail'
       syncBrowserHash({ page: 'ticket/detail', ticketId: id })
     },
@@ -136,26 +170,42 @@ export const store = defineStore({
       draft.navigation.ticketId = id
       draft.channel.selected = null
       draft.graph.fullscreen = false
+      draft.ticket.fullscreen = false
       draft.navigation.page = 'result/detail'
       syncBrowserHash({ page: 'result/detail', ticketId: id })
     },
     openThread: (draft, id: string) => {
+      draft.activity.subTab = 'trigger'
       draft.trigger.selectedId = id
       draft.trigger.focusTriggerId = null
       draft.navigation.ticketId = null
       draft.channel.selected = null
       draft.graph.fullscreen = false
+      draft.ticket.fullscreen = false
       draft.navigation.page = 'trigger/detail'
       syncBrowserHash({ page: 'trigger/detail', threadId: id })
     },
     openTriggerDelivery: (draft, threadId: string, triggerId: string) => {
+      draft.activity.subTab = 'trigger'
       draft.trigger.selectedId = threadId
       draft.trigger.focusTriggerId = triggerId
       draft.navigation.ticketId = null
       draft.channel.selected = null
       draft.graph.fullscreen = false
+      draft.ticket.fullscreen = false
       draft.navigation.page = 'trigger/detail'
       syncBrowserHash({ page: 'trigger/detail', threadId })
+    },
+    setTicketViewMode: (draft, viewMode: TicketViewMode) => {
+      const wasFullscreen = draft.graph.fullscreen || draft.ticket.fullscreen
+      draft.ticket.viewMode = viewMode
+      draft.graph.fullscreen = viewMode === 'hierarchy' ? wasFullscreen : false
+      draft.ticket.fullscreen = viewMode !== 'hierarchy' ? wasFullscreen : false
+    },
+    setTicketFullscreen: (draft, fullscreen: boolean) => {
+      draft.ticket.fullscreen = fullscreen
+      if (fullscreen)
+        draft.graph.fullscreen = false
     },
     setTicketFilterMenu: (draft, filter: 'channel' | 'projectId' | null) => {
       draft.ticket.openFilter = filter
@@ -200,11 +250,6 @@ export const store = defineStore({
       draft.setting.invalid = false
       draft.setting.notice = null
     },
-    setOverviewView: (draft, view: OverviewView) => {
-      draft.overview.view = view
-      if (view !== 'hierarchy')
-        draft.graph.fullscreen = false
-    },
     zoomGraph: (draft, delta: number) => {
       draft.graph.zoom = Math.max(AGENT_GRAPH.zoomMin, Math.min(AGENT_GRAPH.zoomMax, draft.graph.zoom + delta))
     },
@@ -224,6 +269,8 @@ export const store = defineStore({
     },
     setGraphFullscreen: (draft, fullscreen: boolean) => {
       draft.graph.fullscreen = fullscreen
+      if (fullscreen)
+        draft.ticket.fullscreen = false
     },
     selectAgent: (draft, id: string | null) => {
       draft.graph.selectedId = id

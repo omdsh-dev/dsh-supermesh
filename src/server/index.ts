@@ -62,7 +62,9 @@ import statusGet from '@/server/routes/status.get'
 import subscriptionGet from '@/server/routes/subscription.get'
 import threadGet from '@/server/routes/thread.get'
 import ticketAcceptPost from '@/server/routes/ticket.[id].accept.post'
+import ticketArtifactGet from '@/server/routes/ticket.[id].artifact.[name].get'
 import ticketAuthorizationPost from '@/server/routes/ticket.[id].authorization.post'
+import ticketExportPost from '@/server/routes/ticket.[id].export.post'
 import ticketGet from '@/server/routes/ticket.[id].get'
 import ticketMergePost from '@/server/routes/ticket.[id].merge.post'
 import ticketPatch from '@/server/routes/ticket.[id].patch'
@@ -97,6 +99,7 @@ export const authorize = defineHandler(async (event) => {
 
 export const server = defineWebServer<ServerOptions>((app) => {
   app.use(authorize)
+  app.use(ticketArtifactGet)
 
   app.get('/api/supermesh/project', projectGet)
   app.post('/api/supermesh/project', projectPost)
@@ -114,6 +117,7 @@ export const server = defineWebServer<ServerOptions>((app) => {
   app.get('/api/supermesh/ticket/current', ticketCurrentGet)
   app.get('/api/supermesh/ticket/:id', ticketGet)
   app.get('/api/supermesh/ticket/:id/result', ticketResultGet)
+  app.post('/api/supermesh/ticket/:id/export', ticketExportPost)
   app.post('/api/supermesh/ticket/:id/merge', ticketMergePost)
   app.post('/api/supermesh/ticket/:id/reject', ticketRejectPost)
   app.post('/api/supermesh/ticket/:id/accept', ticketAcceptPost)

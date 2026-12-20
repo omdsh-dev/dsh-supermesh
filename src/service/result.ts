@@ -16,8 +16,10 @@ import { access } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
+import { finalizeFeishuProgressCard, reopenFeishuProgressCard } from '@/channel/chat/progress-card'
 import { refreshResultCard } from '@/channel/chat/result-card'
 import { db } from '@/database'
+import { deliverable } from '@/service/deliverable'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
 import { shell } from '@/service/shell'
@@ -320,29 +322,34 @@ function looksLikeConflict(text: string): boolean {
   return /conflict|not mergeable|cannot be merged|mergeability/i.test(text)
 }
 
-async function mergePullRequest(repo: TicketRepositoryWithRepo): Promise<void> {
+async function mergePullRequest(repo: TicketRepositoryWithRepo, strategy: 'merge' | 'squash' = 'merge'): Promise<void> {
   if (!repo.prUrl)
     throw new Error('pull_request_url_missing')
-  const env = shell.commandEnvironment()
+  const env = shell.botCommandEnvironment()
   const isGithub = /github\.com/i.test(repo.prUrl)
   if (isGithub) {
-    await execute('gh', ['pr', 'merge', repo.prUrl, '--merge'], {
+    await execute('gh', ['pr', 'merge', repo.prUrl, strategy === 'squash' ? '--squash' : '--merge'], {
       cwd: repo.directory,
       timeout: 60_000,
       windowsHide: true,
       env,
     })
+    await git(repo.directory, ['fetch', 'origin']).catch(() => undefined)
     return
   }
   const mrNumber = /\/merge_requests\/(\d+)/.exec(repo.prUrl)?.[1]
   if (!mrNumber)
     throw new Error('unsupported_pull_request_url')
-  await execute('glab', ['mr', 'merge', mrNumber, '--yes'], {
+  const args = ['mr', 'merge', mrNumber, '--yes']
+  if (strategy === 'squash')
+    args.push('--squash')
+  await execute('glab', args, {
     cwd: repo.directory,
     timeout: 60_000,
     windowsHide: true,
     env,
   })
+  await git(repo.directory, ['fetch', 'origin']).catch(() => undefined)
 }
 
 async function finishTicketIfAllSettled(ticketId: string, now: string): Promise<boolean> {
@@ -361,15 +368,21 @@ export const result = defineService({
     const base = normalizeOrigin(setting.publicBaseUrl()) ?? normalizeOrigin(origin)
     return base ? `${base}/#/result/${encoded}` : `/result/${encoded}`
   },
+  buildTicketUrl(ticketId: string, origin?: string): string {
+    const encoded = encodeURIComponent(ticketId)
+    const base = normalizeOrigin(setting.publicBaseUrl()) ?? normalizeOrigin(origin)
+    return base ? `${base}/#/ticket/${encoded}` : `/ticket/${encoded}`
+  },
   async getTicketResult(ticketId: string, origin?: string): Promise<TicketResultView> {
     const ticket = await db.ticket.findById(ticketId)
     if (!ticket)
       throw new Error('ticket_not_found')
-    const [projectRow, repoRows, workers, timelineSnapshot] = await Promise.all([
+    const [projectRow, repoRows, workers, timelineSnapshot, deliverables] = await Promise.all([
       db.project.findById(ticket.projectId),
       db.ticketRepository.listWithRepositoryByTicket(ticket.id),
       db.worker.listByTicket(ticket.id),
       timeline.readForTicket(ticket.id),
+      deliverable.load(ticket.id),
       setting.load().catch(() => null),
     ])
     const latest = [...workers].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id)).at(-1)
@@ -427,6 +440,7 @@ export const result = defineService({
       repositories,
       totals,
       timeline: timelineSnapshot,
+      deliverables,
     }
   },
   async mergeRepository(ticketId: string, repositoryId: string, options: MergeOptions = {}): Promise<MergeResult> {
@@ -452,12 +466,16 @@ export const result = defineService({
       }
     }
 
-    if (method === 'pr') {
+    const hasOpenPr = Boolean(repo.prUrl && repo.prState !== 'merged' && repo.prState !== 'closed')
+    const usePrMerge = method === 'pr' || (repo.sourceKind === 'clone' && hasOpenPr)
+
+    if (usePrMerge) {
       const now = new Date().toISOString()
+      const prStrategy: 'merge' | 'squash' = method === 'squash' ? 'squash' : 'merge'
       try {
-        await mergePullRequest(repo)
+        await mergePullRequest(repo, prStrategy)
         await db.ticketRepository.setPullRequest(ticketId, repositoryId, repo.prUrl, 'merged', repo.ciState, now)
-        await db.ticketRepository.setStatus(ticketId, repositoryId, 'merged', now, { mergeMethod: 'pr', mergedAt: now, mergeError: null })
+        await db.ticketRepository.setStatus(ticketId, repositoryId, 'merged', now, { mergeMethod: method, mergedAt: now, mergeError: null })
         if (ticket.prUrl === repo.prUrl)
           await db.ticket.setPullRequest(ticketId, repo.prUrl, 'merged', ticket.ciState)
         if (repo.worktreePath) {
@@ -470,7 +488,7 @@ export const result = defineService({
           ok: true,
           repositoryId,
           repositoryName: repo.repositoryName,
-          method: 'pr',
+          method,
           conflict: false,
           conflictFiles: [],
           error: null,
@@ -481,12 +499,12 @@ export const result = defineService({
       catch (error) {
         const message = extractCommandError(error)
         await db.ticketRepository.setMergeError(ticketId, repositoryId, message, now)
-        await refreshResultCard(ticketId).catch(() => undefined)
+        await refreshResultCard(ticketId, { note: `合入失败：${message.slice(0, 140)}` }).catch(() => undefined)
         return {
           ok: false,
           repositoryId,
           repositoryName: repo.repositoryName,
-          method: 'pr',
+          method,
           conflict: looksLikeConflict(message),
           conflictFiles: [],
           error: message,
@@ -520,9 +538,11 @@ export const result = defineService({
       }
       const baseBranch = repo.baseBranch?.trim() || repo.defaultBranch?.trim() || await worktree.detectDefaultBranch(repo.directory)
       const currentMainBranch = await gitTrim(repo.directory, ['branch', '--show-current']).catch(() => '')
+      let preMergeHead = ''
       try {
         if (currentMainBranch !== baseBranch)
           await git(repo.directory, ['checkout', baseBranch])
+        preMergeHead = await gitTrim(repo.directory, ['rev-parse', 'HEAD']).catch(() => '')
         if (method === 'squash') {
           await git(repo.directory, ['merge', '--squash', branch])
           const hasStaged = await git(repo.directory, ['diff', '--cached', '--quiet']).then(() => false, () => true)
@@ -572,6 +592,35 @@ export const result = defineService({
           error: message,
           mergedAt: null,
           ticketDone: false,
+        }
+      }
+
+      if (repo.sourceKind === 'clone' && repo.remoteUrl) {
+        try {
+          await execute('git', ['push', 'origin', baseBranch], {
+            cwd: repo.directory,
+            timeout: 60_000,
+            windowsHide: true,
+            env: shell.botCommandEnvironment(),
+          })
+        }
+        catch (error) {
+          if (preMergeHead)
+            await git(repo.directory, ['reset', '--hard', preMergeHead]).catch(() => undefined)
+          const pushError = `远端推送 ${baseBranch} 失败（已回滚本地合入，请检查推送权限）：${extractCommandError(error)}`
+          await db.ticketRepository.setMergeError(ticketId, repositoryId, pushError, now)
+          await refreshResultCard(ticketId, { note: pushError.slice(0, 160) }).catch(() => undefined)
+          return {
+            ok: false,
+            repositoryId,
+            repositoryName: repo.repositoryName,
+            method,
+            conflict: false,
+            conflictFiles: [],
+            error: pushError,
+            mergedAt: null,
+            ticketDone: false,
+          }
         }
       }
 
@@ -693,7 +742,9 @@ export const result = defineService({
         message: prompt,
       }).catch(() => undefined)
     }
-    await refreshResultCard(ticketId).catch(() => undefined)
+    const reopened = await reopenFeishuProgressCard(ticketId).catch(() => false)
+    if (!reopened)
+      await refreshResultCard(ticketId).catch(() => undefined)
   },
   async accept(ticketId: string): Promise<void> {
     const ticket = await db.ticket.findById(ticketId)
@@ -735,5 +786,6 @@ export const result = defineService({
     await worktree.cleanupTicketWorkspace(ticketId, repos)
     await worker.archiveSessions(ticketId).catch(() => undefined)
     await refreshResultCard(ticketId).catch(() => undefined)
+    await finalizeFeishuProgressCard(ticketId, 'cancelled', reason).catch(() => undefined)
   },
 })

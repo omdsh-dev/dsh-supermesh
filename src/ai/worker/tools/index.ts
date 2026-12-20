@@ -1,6 +1,11 @@
+import type { DeliveryInput, VisualBlockInput } from '@/service/deliverable.types'
 import { defineTool } from '@/ai/_shared/tools/define'
+import { visualBlockParameterSpec } from '@/ai/_shared/tools/visual-schema'
 import { db } from '@/database'
+import { askScopeKeyOf, askWait } from '@/service/ask-wait'
+import { deliverable } from '@/service/deliverable'
 import { forge } from '@/service/forge'
+import { inbox } from '@/service/inbox'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
 
@@ -17,7 +22,11 @@ export const report = defineTool({
     summary: {
       type: 'string',
       required: true,
-      description: '面向人类的清晰交付摘要（写入 Ticket.resultSummary 供 Web 独立结果页与聊天结果卡片展示）：写明用户可见变化、各仓库改动要点、验证命令与结果及已知限制。',
+      description: '面向人类的简洁交付摘要（写入 Ticket.resultSummary）：用结果视角写清完成了什么、核心成果与验证结论，避免堆砌繁琐代码细节。',
+    },
+    deliverables: {
+      ...visualBlockParameterSpec,
+      description: '可选可视化交付成果（用于 Web 成果页与飞书/微信/QQ 图片及 PDF 交付展示）：UI 改动优先附真实截图或前后对比图，非 UI 任务按需附关键指标对比、变更全景雷达、Mermaid 流程图或报告/PDF 产物。',
     },
     changeRequest: {
       type: 'string',
@@ -106,8 +115,20 @@ export const report = defineTool({
       }
     }
 
-    if (args.state === 'ready')
+    if (args.state === 'ready') {
       await db.ticket.setResultSummary(identity.ticketId, summary)
+      const project = await db.project.findById(ticket.projectId)
+      const rawDeliverables = args.deliverables && typeof args.deliverables === 'object'
+        ? args.deliverables as DeliveryInput
+        : undefined
+      if (rawDeliverables) {
+        await deliverable.save(identity.ticketId, summary, rawDeliverables, {
+          workspaceDir: worker.workspaceDir ?? ticket.workspaceDir,
+          title: ticket.title,
+          projectName: project?.name,
+        }).catch(() => undefined)
+      }
+    }
 
     await db.worker.reportProgress(worker.id, args.state, summary)
     return `recorded ${identity.ticketId} · ${args.state}`
@@ -116,16 +137,24 @@ export const report = defineTool({
 
 export const ask = defineTool({
   name: 'ask',
-  description: '问项目编排。发完这条工作线停下，等答案被 prompt 回来。不要一边问一边继续做。',
+  description: '问项目编排。运行中默认原地异步阻塞等待答复（可被新消息打断并传 waitAskId 续等）；传 wait=false 仅排队立即返回。',
   parameters: {
     question: {
       type: 'string',
-      required: true,
-      description: '要问的问题，一句话说清卡在哪。',
+      description: '要问的问题，一句话说清卡在哪。首次提问必填；传 waitAskId 恢复等待时可省略。',
     },
+    waitAskId: {
+      type: 'string',
+      description: '恢复等待此前被中断的待答 ask（传原 ask 短 ID 或完整 ID）。',
+    },
+    wait: {
+      type: 'boolean',
+      description: '是否阻塞等待答复；运行中默认 true，传 false 仅排队后立即返回。',
+    },
+    visual: visualBlockParameterSpec,
   },
   output: {
-    schema: { type: 'string', description: '单行回执：已排队给项目编排的 ask 短 id。' },
+    schema: { type: 'string', description: '单行回执：答复内容、关闭原因、打断提示或已排队 ask 短 id。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -139,16 +168,55 @@ export const ask = defineTool({
     if (!worker || worker.status === 'ended')
       throw new Error('Worker 已结束')
     const refs = await references.load(identity)
-    const row = await db.inbox.enqueueAsk({
-      type: 'manager',
-      projectId: ticket.projectId,
-      mainAgentId: ticket.mainAgentId,
-      origin: 'worker',
-      kind: 'ask',
-      ticketId: ticket.id,
-      workerId: worker.id,
-      message: args.question,
+
+    let askId: string
+    const resumeId = args.waitAskId?.trim()
+    if (resumeId) {
+      const resolvedId = refs.resolve('i', resumeId)
+      const existing = await db.inbox.findById(resolvedId)
+      if (!existing || existing.kind !== 'ask' || existing.workerId !== worker.id)
+        throw new Error('找不到属于当前 Worker 的待答 ask')
+      askId = existing.id
+    }
+    else {
+      const question = args.question?.trim()
+      if (!question)
+        throw new Error('提问必须提供 question，或传 waitAskId 恢复等待')
+      const row = await db.inbox.enqueueAsk({
+        type: 'manager',
+        projectId: ticket.projectId,
+        mainAgentId: ticket.mainAgentId,
+        origin: 'worker',
+        kind: 'ask',
+        ticketId: ticket.id,
+        workerId: worker.id,
+        message: question,
+      })
+      if (args.visual && typeof args.visual === 'object') {
+        await deliverable.saveVisualPackage(row.id, args.visual as VisualBlockInput, {
+          workspaceDir: worker.workspaceDir ?? ticket.workspaceDir,
+          title: ticket.title,
+          summary: question,
+        }).catch(() => undefined)
+      }
+      void inbox.deliver().catch(() => undefined)
+      askId = row.id
+    }
+
+    const shouldWait = args.wait === true || (args.wait !== false && (Boolean(resumeId) || Boolean(exec.toolStep)))
+    if (!shouldWait)
+      return `queued ask ${refs.short('i', askId)} → manager`
+
+    const outcome = await askWait.wait({
+      askId,
+      sessionId: exec.agent?.session.id ?? worker.id,
+      scopeKey: askScopeKeyOf({ role: 'worker', workerId: worker.id }),
+      signal: exec.signal,
     })
-    return `queued ask ${refs.short('i', row.id)} → manager`
+    if (outcome.status === 'answered')
+      return `answered ${refs.short('i', askId)} · ${outcome.answer}`
+    if (outcome.status === 'dismissed')
+      return `dismissed ${refs.short('i', askId)} · ${outcome.reason}`
+    return `interrupted ${refs.short('i', askId)} · reason=${outcome.reason}${outcome.detail ? ` (${outcome.detail})` : ''} · 原提问保持待答，处理完新消息后可传 waitAskId="${refs.short('i', askId)}" 继续等待`
   },
 })

@@ -6,6 +6,7 @@ import type { ChatRoundContext } from '@/channel/bot/types'
 import type { ChatReadMode, ChatReadOptions } from '@/channel/chat'
 import type { InboxRow } from '@/database/inbox-roles'
 import type { ChatEnvironmentIdentity, ChatEnvironmentTarget } from '@/service/chat-environment.types'
+import type { VisualBlockInput } from '@/service/deliverable.types'
 import type { MessagingChannelId } from '@/types/chat'
 import type { ShortIds } from '@/utils/short-ids'
 import {
@@ -35,6 +36,7 @@ import {
 import { defineTool } from '@/ai/_shared/tools/define'
 import { line, responseFormat, wantsDetailed } from '@/ai/_shared/tools/output'
 import { shortenValue, shortJson } from '@/ai/_shared/tools/rows'
+import { visualBlockParameterSpec } from '@/ai/_shared/tools/visual-schema'
 import { addressedToBot } from '@/channel/_shared/admission'
 import { extractBotScopeAndId, isBotChannelId } from '@/channel/bot'
 import {
@@ -45,6 +47,7 @@ import {
   resolveGroupPolicy,
 } from '@/channel/chat'
 import { readChatArchive } from '@/channel/chat/archive'
+import { notifyTicketReady } from '@/channel/chat/result-card'
 import { isGitChannelId } from '@/channel/git'
 import { db } from '@/database'
 import { isOpenAsk } from '@/database/inbox-roles'
@@ -53,6 +56,7 @@ import { bot } from '@/service/bot'
 import { chat } from '@/service/chat'
 import { chatEnvironment } from '@/service/chat-environment'
 import { courier } from '@/service/courier'
+import { deliverable } from '@/service/deliverable'
 import { git } from '@/service/git'
 import { inbox } from '@/service/inbox'
 import { references } from '@/service/references'
@@ -529,6 +533,7 @@ interface ReplyArgs {
   text?: string
   mentionUserIds?: string[]
   cardMode?: 'auto' | 'text' | 'card'
+  visual?: VisualBlockInput
 }
 
 function replyResponse(refs: ShortIds, row: InboxRow, purpose: ReplyPurpose, delivery?: 'queued' | 'panel'): string {
@@ -543,7 +548,7 @@ function replyResponse(refs: ShortIds, row: InboxRow, purpose: ReplyPurpose, del
   )
 }
 
-async function assertResultReady(triggerId: string, threadId: string, identity: { role: string, projectId?: string }): Promise<void> {
+async function assertResultReady(triggerId: string, threadId: string, identity: { role: string, projectId?: string }) {
   const linked = await db.inbox.listTriggerTicketIds(triggerId)
   let tickets = (await Promise.all(linked.map(id => db.ticket.findById(id))))
     .filter((ticket): ticket is NonNullable<typeof ticket> => Boolean(ticket))
@@ -560,12 +565,12 @@ async function assertResultReady(triggerId: string, threadId: string, identity: 
     if (ticket.status === 'cancelled')
       continue
     if (['ready', 'done'].includes(ticket.status) || ticket.prState === 'merged')
-      return
+      return ticket
     const latest = (await db.worker.listByTicket(ticket.id))
       .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id))
       .at(-1)
     if (latest && (latest.reportState === 'ready' || latest.reportState === 'dropped'))
-      return
+      return ticket
   }
   const summary = tickets.map(ticket => `${ticket.id}(${ticket.status})`).join('、')
   throw new Error(`result 只能在工单就绪或结束后发送：当前工单未就绪（${summary}）`)
@@ -620,6 +625,12 @@ async function noticeReply(args: ReplyArgs, identity: ChatEnvironmentIdentity, e
     ticketId: null,
     message: args.text,
   })
+  if (args.visual && typeof args.visual === 'object') {
+    await deliverable.saveVisualPackage(row.id, args.visual, {
+      title: args.text?.slice(0, 60),
+      summary: args.text,
+    }).catch(() => undefined)
+  }
   if (row.status === 'pending')
     void getMessagingChannel(target.channelId)?.publish(row.id).catch(() => undefined)
   return replyResponse(refs, row, 'notice')
@@ -661,6 +672,7 @@ export const send_channel = defineTool({
       enum: ['auto', 'text', 'card'],
       description: '可选，飞书卡片呈现模式：auto（默认，长文本/代码块/表格自动卡片）、text（强制纯文本/富文本）、card（强制卡片）。',
     },
+    visual: visualBlockParameterSpec,
   },
   output: {
     schema: { type: 'string', description: '单行回执：状态、消息短 id、purpose 与 role；投递失败时附 error。' },
@@ -676,7 +688,7 @@ export const send_channel = defineTool({
     const refs = await references.load(identity)
     const purpose = args.purpose
     if (purpose === 'notice')
-      return noticeReply(args, identity, exec, refs)
+      return noticeReply(args as ReplyArgs, identity, exec, refs)
     if (!args.triggerId?.trim())
       throw new Error(`${purpose} 必须提供 triggerId`)
     if (!args.text?.trim())
@@ -699,13 +711,29 @@ export const send_channel = defineTool({
         throw new Error('触发不属于当前项目')
     }
 
-    if (purpose === 'result' && !isDirectBotDelegation(thread))
-      await assertResultReady(trigger.id, thread.id, identity)
+    const resultTicket = purpose === 'result' && !isDirectBotDelegation(thread)
+      ? await assertResultReady(trigger.id, thread.id, identity)
+      : undefined
     const subscribed = await isThreadSubscribedForTrigger(thread.id, trigger.at)
     if (!addressedToBot({ mentioned: Boolean(trigger.mentioned), subscribed })) {
       if (thread.kind === 'chat')
         throw new Error('这条群聊消息没有 @ bot，也没有对应建单订阅，不能直接对外发言：若需人工确认建单请调用 ask_user（附 triggerId 与 approval），无需跟进则保持静默并结束邮件')
       throw new Error('这条消息没有 @ bot，也不是已订阅话题上的跟进：只做分诊记录，不对外发言')
+    }
+
+    if (resultTicket && thread.kind === 'chat' && isChatChannelId(thread.channelId) && !isDirectBotDelegation(thread)) {
+      await deliverable.ensureForTicket(resultTicket.id).catch(() => undefined)
+      const sent = await notifyTicketReady(resultTicket.id, { forceNew: true, triggerId: trigger.id })
+      if (identity.role === 'manager' && identity.projectId)
+        await triggerRouting.claimForReply(identity.projectId, trigger.id)
+      if (sent) {
+        return line(
+          `sent_result_card ${resultTicket.id}`,
+          refs.short('i', sent.inboxId),
+          'purpose=result',
+          `role=${identity.role}`,
+        )
+      }
     }
 
     const mentionUserIds = Array.isArray(args.mentionUserIds)
@@ -732,6 +760,12 @@ export const send_channel = defineTool({
         mentionUserIds,
         cardMode,
       })
+      if (args.visual && typeof args.visual === 'object') {
+        await deliverable.saveVisualPackage(row.id, args.visual as VisualBlockInput, {
+          title: args.text?.slice(0, 60),
+          summary: args.text,
+        }).catch(() => undefined)
+      }
       void inbox.deliver().catch(() => undefined)
       return line(`relayed_to_reception ${refs.short('i', row.id)}`, `purpose=${purpose}`, `target=reception`, `mainAgentId=${mainAgentId}`)
     }
@@ -755,6 +789,12 @@ export const send_channel = defineTool({
       await triggerRouting.claimForReply(identity.projectId, trigger.id)
 
     if (row.status === 'pending' && thread.kind === 'chat' && isMessagingChannelId(thread.channelId)) {
+      if (args.visual && typeof args.visual === 'object') {
+        await deliverable.saveVisualPackage(row.id, args.visual as VisualBlockInput, {
+          title: args.text?.slice(0, 60),
+          summary: args.text,
+        }).catch(() => undefined)
+      }
       if (mentionUserIds.length > 0 || cardMode) {
         await courier.record(thread.channelId, 'reply_meta', row.id, {
           ...(mentionUserIds.length > 0 ? { mentionUserIds } : {}),

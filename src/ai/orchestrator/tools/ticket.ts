@@ -15,6 +15,7 @@ import {
   findTicketApprovalGrant,
   hasTicketApprovalGrant,
   isChatChannelId,
+  notifyFeishuTicketCreated,
   resolveEffectiveTicketPolicy,
 } from '@/channel/chat'
 import { db } from '@/database'
@@ -429,6 +430,9 @@ export const dispatch_ticket = defineTool({
       await consumeTicketApprovalGrant(approvalChannel, { projectId, triggerId: trigger.id, threadId: trigger.threadId, threadIds })
 
     const dispatchRow = await worker.notifyDispatch(result.id, { origin: 'orchestrator', message: args.message })
+    void notifyFeishuTicketCreated(result.id, {
+      ...(approvalGrant?.cardMessageId ? { fromApprovalMessageId: approvalGrant.cardMessageId } : {}),
+    }).catch(() => undefined)
 
     return formatTicketCreated(refs, {
       ...result,

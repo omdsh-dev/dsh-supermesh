@@ -21,6 +21,7 @@ import {
   BoundedFifoSet,
   FIFO_LIMIT,
   OWN_MESSAGES_STATE_KEY,
+  PARTICIPATED_THREADS_STATE_KEY,
   SEEN_INBOUND_STATE_KEY,
   serializeByKey,
 } from '@/channel/chat/state'
@@ -50,6 +51,7 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     privateOnly: isPrivateOnly(driver),
     ownMessageIds: new BoundedFifoSet(driver.id, OWN_MESSAGES_STATE_KEY, FIFO_LIMIT),
     seenInboundIds: new BoundedFifoSet(driver.id, SEEN_INBOUND_STATE_KEY, FIFO_LIMIT),
+    participatedThreadIds: new BoundedFifoSet(driver.id, PARTICIPATED_THREADS_STATE_KEY, FIFO_LIMIT),
     budgetTracker: new HourlyBudgetTracker({ channelId: driver.id, stateKey: 'observer_budget' }),
     chatFlushLocks,
     inFlightObserver: new Map<string, Promise<SingleFlightStepResult>>(),
@@ -141,6 +143,13 @@ export function createChatChannel(driver: ChatDriver, deps: ChatChannelDeps): Ch
     handleInteraction: inboundRef.handleInteraction,
     updateMessage: outbound.updateMessage,
     updateResultCard: outbound.updateResultCard,
+    async rememberParticipatedThread(ids: readonly (string | undefined)[]): Promise<void> {
+      for (const id of ids) {
+        const trimmed = id?.trim()
+        if (trimmed)
+          await ctx.participatedThreadIds.add(trimmed)
+      }
+    },
     syncApprovalDecision: outbound.syncApprovalDecision,
     publish: outbound.publish,
     flush: outbound.flush,

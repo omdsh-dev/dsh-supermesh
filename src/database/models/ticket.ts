@@ -42,6 +42,9 @@ export interface TicketListItem extends Selectable<DB['ticket']> {
   activeSessionStatus: string | null
   latestWorkerId: string | null
   latestWorkerEndedAt: string | null
+  latestWorkerEndedReason: string | null
+  latestWorkerReportState: string | null
+  pendingAsk: boolean
   stage: TicketStage
   latestTriggerRef: string | null
   latestTriggerKind: string | null
@@ -118,7 +121,12 @@ export class Ticket extends Model<DB, 'ticket'> {
   async start(id: string, startedAt: string, updatedAt: string): Promise<void> {
     await this.db
       .updateTable('ticket')
-      .set({ status: 'running', startedAt, updatedAt, prepareError: null })
+      .set({
+        status: 'running',
+        startedAt: sql<string>`coalesce("startedAt", ${startedAt})`,
+        updatedAt,
+        prepareError: null,
+      })
       .where('id', '=', id)
       .where('status', 'not in', [...CLOSED_STATUS])
       .where(eb => eb.or([eb('prState', 'is', null), eb('prState', 'not in', ['merged', 'closed'])]))
@@ -509,6 +517,9 @@ export class Ticket extends Model<DB, 'ticket'> {
         activeSessionStatus: active?.status ?? null,
         latestWorkerId: latest && (latest.status === 'running' || latest.startedAt) ? latest.id : null,
         latestWorkerEndedAt: latest?.endedAt ?? null,
+        latestWorkerEndedReason: latest?.endedReason ?? null,
+        latestWorkerReportState: latest?.reportState ?? null,
+        pendingAsk: facts.pendingAskTicketIds.has(row.id),
         latestTriggerRef: latestTrigger?.ref ?? null,
         latestTriggerKind: latestTrigger?.kind ?? null,
         latestTriggerActor: latestTrigger?.actor ?? null,

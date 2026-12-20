@@ -1,6 +1,11 @@
 import type { ChatRepoAddPrompt, ChatResultCardData } from '@/channel/chat/types'
+import type { DeliveryPackage } from '@/service/deliverable.types'
 import { randomUUID } from 'node:crypto'
 import { afterAll, describe, expect, it } from 'vitest'
+import {
+  collectDeliverableImageFiles,
+  collectDeliverablePdfFiles,
+} from '@/channel/chat/deliverable-media'
 import {
   buildFeishuRepoAddCard,
   buildFeishuRepoAddDecisionCard,
@@ -101,25 +106,100 @@ afterAll(async () => {
     await db.deleteFrom('project').where('id', '=', projectId).execute().catch(() => undefined)
 })
 
+function sampleDeliverables(overrides: Partial<DeliveryPackage> = {}): DeliveryPackage {
+  return {
+    version: 1,
+    ticketId: 'T-501',
+    headline: '多仓交付结果验收与可视化展示上线',
+    highlights: [
+      '完成成果图与前后对比并排视图渲染',
+      '构建耗时由 11.2s 降至 3.7s',
+      '同步输出 PDF 验收报告',
+    ],
+    metrics: [
+      { label: '构建耗时', before: '11.2s', value: '3.7s', delta: '-67%', tone: 'good' },
+      { label: '首屏渲染', before: '640ms', value: '290ms', delta: '-55%', tone: 'good' },
+      { label: '内存峰值', value: '412MB', delta: '+4%', tone: 'warn' },
+    ],
+    visuals: [
+      {
+        id: 'vis-img-1',
+        kind: 'image',
+        title: '新版成果总览页',
+        caption: '首屏卡片与指标区实拍',
+        fileName: 'img-overview.png',
+        mimeType: 'image/png',
+        url: '/api/supermesh/ticket/T-501/artifact/img-overview.png',
+      },
+      {
+        id: 'vis-cmp-1',
+        kind: 'compare',
+        title: '列表布局前后对比',
+        beforeLabel: '改动前',
+        afterLabel: '改动后',
+        beforeFileName: 'before-list.png',
+        afterFileName: 'after-list.png',
+        beforeMimeType: 'image/png',
+        afterMimeType: 'image/png',
+        beforeUrl: '/api/supermesh/ticket/T-501/artifact/before-list.png',
+        afterUrl: '/api/supermesh/ticket/T-501/artifact/after-list.png',
+      },
+      {
+        id: 'vis-mmd-1',
+        kind: 'mermaid',
+        title: '交付流转架构图',
+        diagram: 'graph LR; A-->B;',
+        renderedFileName: 'mermaid-flow.png',
+        renderedUrl: '/api/supermesh/ticket/T-501/artifact/mermaid-flow.png',
+      },
+    ],
+    artifacts: [
+      {
+        id: 'art-pdf-1',
+        title: '完整验收报告',
+        kind: 'pdf',
+        fileName: 'art-report.pdf',
+        mimeType: 'application/pdf',
+        url: '/api/supermesh/ticket/T-501/artifact/art-report.pdf',
+      },
+      {
+        id: 'art-url-1',
+        title: '在线预览环境',
+        kind: 'url',
+        url: 'https://preview.example.com/T-501',
+      },
+    ],
+    createdAt: '2026-12-19T12:00:00.000Z',
+    ...overrides,
+  }
+}
+
 describe('飞书 V2 结果卡片与仓库变更确认卡片', () => {
-  it('buildFeishuResultCard 按状态生成 V2 交互卡片并区分本地/无仓按钮与冲突告警', () => {
+  it('buildFeishuResultCard 按状态生成 V2 交互卡片、不含代码 Diff 统计并区分本地/无仓按钮与冲突告警', () => {
     const readyCard = buildFeishuResultCard(sampleResultCardData())
     expect(readyCard.schema).toBe('2.0')
     expect(readyCard.header?.template).toBe('blue')
     expect(readyCard.header?.title.content).toContain('T-501')
 
-    const bodyMd = readyCard.body.elements[0] as { content: string }
-    expect(bodyMd.content).toContain('backend')
-    expect(bodyMd.content).toContain('+120/-18')
-    expect(bodyMd.content).toContain('[查看 PR](https://github.com/acme/frontend/pull/88)')
+    const serializedReady = JSON.stringify(readyCard)
+    expect(serializedReady).toContain('backend')
+    expect(serializedReady).toContain('[PR](https://github.com/acme/frontend/pull/88)')
+    expect(serializedReady).not.toContain('+120/-18')
+    expect(serializedReady).not.toContain('+45/-6')
+    expect(serializedReady).not.toContain('个文件')
 
-    const columnSet = readyCard.body.elements.find(el => el.tag === 'column_set') as { columns: { elements: { text: { content: string }, behaviors: unknown[] }[] }[] }
+    const findButtonSet = (card: ReturnType<typeof buildFeishuResultCard>) => card.body.elements.find(
+      el => el.tag === 'column_set' && Array.isArray((el as { columns?: unknown[] }).columns) && ((el as { columns: Array<{ elements?: Array<{ tag?: string }> }> }).columns[0]?.elements?.[0]?.tag === 'button'),
+    ) as { columns: { elements: { text: { content: string }, behaviors: unknown[] }[] }[] }
+
+    const columnSet = findButtonSet(readyCard)
     expect(columnSet.columns).toHaveLength(3)
-    expect(columnSet.columns.map(col => col.elements[0]!.text.content)).toEqual(['查看结果', '一键合入', '放弃'])
+    expect(columnSet.columns.map(col => col.elements[0]!.text.content)).toEqual(['同意合入', '放弃', '查看详情'])
 
     const noRepoCard = buildFeishuResultCard(sampleResultCardData({ repositories: [], resultUrl: '/result/T-501' }))
-    const noRepoColumns = (noRepoCard.body.elements.find(el => el.tag === 'column_set') as { columns: { elements: { text: { content: string } }[] }[] }).columns
+    const noRepoColumns = findButtonSet(noRepoCard).columns
     expect(noRepoColumns.map(col => col.elements[0]!.text.content)).toEqual(['确认完成', '放弃'])
+    expect(JSON.stringify(noRepoCard)).not.toContain('单测')
 
     const conflictCard = buildFeishuResultCard(sampleResultCardData({ hasConflicts: true, conflictFiles: ['合入冲突（app.ts）'] }))
     expect(conflictCard.header?.template).toBe('orange')
@@ -127,11 +207,70 @@ describe('飞书 V2 结果卡片与仓库变更确认卡片', () => {
 
     const doneCard = buildFeishuResultCard(sampleResultCardData({ status: 'done' }))
     expect(doneCard.header?.template).toBe('green')
-    const doneColumns = (doneCard.body.elements.find(el => el.tag === 'column_set') as { columns: { elements: { text: { content: string } }[] }[] }).columns
-    expect(doneColumns.map(col => col.elements[0]!.text.content)).toEqual(['查看结果'])
+    const doneColumns = findButtonSet(doneCard).columns
+    expect(doneColumns.map(col => col.elements[0]!.text.content)).toEqual(['查看详情'])
 
     const cancelledCard = buildFeishuResultCard(sampleResultCardData({ status: 'cancelled' }))
     expect(cancelledCard.header?.template).toBe('grey')
+  })
+
+  it('buildFeishuResultCard 方案 A 首屏展示结论/短指标/首图，更多图与细节进折叠面板，且不重复嵌入 exportedImage 或 PDF', () => {
+    const richCard = buildFeishuResultCard(sampleResultCardData({
+      deliverables: sampleDeliverables(),
+      feishuImageKeys: {
+        'img-overview.png': 'img_key_overview',
+        'before-list.png': 'img_key_before',
+        'after-list.png': 'img_key_after',
+        'mermaid-flow.png': 'img_key_mermaid',
+      },
+    }))
+
+    const serialized = JSON.stringify(richCard)
+    expect(serialized).not.toContain('+120/-18')
+    expect(serialized).not.toContain('个文件')
+    expect(serialized).not.toContain('PDF 报告')
+    expect(serialized).toContain('多仓交付结果验收与可视化展示上线')
+    expect(serialized).toContain('完成成果图与前后对比并排视图渲染')
+    expect(serialized).toContain('[在线预览环境](https://preview.example.com/T-501)')
+
+    const kpiColumnSet = richCard.body.elements.find(
+      el => el.tag === 'column_set' && el.flex_mode === 'trisect',
+    ) as { columns: Array<{ elements: Array<{ content: string }> }> } | undefined
+    expect(kpiColumnSet).toBeDefined()
+    expect(kpiColumnSet!.columns).toHaveLength(3)
+    expect(kpiColumnSet!.columns[0]!.elements[0]!.content).toContain('11.2s → **3.7s**')
+    expect(kpiColumnSet!.columns[0]!.elements[0]!.content).toContain('<text_tag color=\'green\'>-67%</text_tag>')
+
+    const directImages = richCard.body.elements.filter(el => el.tag === 'img') as Array<{ img_key: string, preview: boolean }>
+    expect(directImages.map(el => el.img_key)).toEqual(['img_key_overview'])
+    expect(directImages.every(el => el.preview === true)).toBe(true)
+
+    const detailPanel = richCard.body.elements.find(el => el.tag === 'collapsible_panel') as {
+      expanded: boolean
+      elements: Record<string, unknown>[]
+    } | undefined
+    expect(detailPanel).toBeDefined()
+    expect(detailPanel!.expanded).toBe(false)
+    const detailSerialized = JSON.stringify(detailPanel!.elements)
+    expect(detailSerialized).toContain('img_key_before')
+    expect(detailSerialized).toContain('img_key_after')
+    expect(detailSerialized).toContain('img_key_mermaid')
+
+    const noDuplicatePosterCard = buildFeishuResultCard(sampleResultCardData({
+      deliverables: sampleDeliverables({
+        visuals: [],
+        exportedImage: {
+          fileName: 'export-summary.png',
+          mimeType: 'image/png',
+          url: '/api/supermesh/ticket/T-501/artifact/export-summary.png',
+        },
+      }),
+      feishuImageKeys: {
+        'export-summary.png': 'img_key_export',
+      },
+    }))
+    const exportImgs = noDuplicatePosterCard.body.elements.filter(el => el.tag === 'img') as Array<{ img_key: string }>
+    expect(exportImgs).toHaveLength(0)
   })
 
   it('buildFeishuRepoAddCard 与 buildFeishuRepoAddDecisionCard 构造仓库接入确认卡片并能被回调解析', () => {
@@ -190,10 +329,20 @@ describe('qq 结果卡片 Markdown / InlineKeyboard / 降级纯文本与回调�
     expect(md).toContain('**【结果待验收】T-501 · 支持双仓协同合入**')
     expect(md).toContain('[查看完整结果](https://mesh.example.com/#/result/T-501)')
     expect(md).toContain('backend')
+    expect(md).not.toContain('+120/-18')
+    expect(md).not.toContain('文件')
+
+    const richMd = formatQqResultMarkdown(sampleResultCardData({ deliverables: sampleDeliverables() }))
+    expect(richMd).toContain('多仓交付结果验收与可视化展示上线')
+    expect(richMd).toContain('构建耗时: 11.2s → 3.7s (-67%)')
+    expect(richMd).toContain('已附带 4 张成果图 / 1 份产物附件')
+    expect(richMd).not.toContain('PDF 报告')
+    expect(richMd).not.toContain('+120/-18')
 
     const fallback = formatQqResultFallbackText(data)
     expect(fallback).toContain('【结果待验收】T-501 · 支持双仓协同合入')
     expect(fallback).toContain('查看结果：https://mesh.example.com/#/result/T-501')
+    expect(fallback).not.toContain('+120/-18')
 
     const repoKb = buildQqRepoAddKeyboard(sampleRepoPrompt)
     expect(repoKb.content.rows[0]!.buttons.map(btn => btn.id)).toEqual(['repo-add-approve', 'repo-add-reject'])
@@ -235,11 +384,18 @@ describe('qq 结果卡片 Markdown / InlineKeyboard / 降级纯文本与回调�
 })
 
 describe('纯文本结果卡片、自然回复与仓库载荷解析', () => {
-  it('formatPlainResultCard 区分纯文本渠道与交互卡片渠道提示并在终态省略操作提示', () => {
-    const data = sampleResultCardData()
+  it('formatPlainResultCard 区分纯文本渠道与交互卡片渠道、展示成果包且移除代码 Diff 统计', () => {
+    const data = sampleResultCardData({ deliverables: sampleDeliverables() })
     const wechatText = formatPlainResultCard(data, { channelPlatform: 'wechat' })
     expect(wechatText).toContain('可回复「合入」一键合入')
-    expect(wechatText).toContain('backend [supermesh/T-501]: +120/-18 (4 个文件)')
+    expect(wechatText).toContain('多仓交付结果验收与可视化展示上线')
+    expect(wechatText).toContain('构建耗时: 11.2s → 3.7s (-67%)')
+    expect(wechatText).toContain('已附带 4 张成果图 / 1 份产物附件')
+    expect(wechatText).not.toContain('PDF 报告')
+    expect(wechatText).toContain('- backend · 待合入')
+    expect(wechatText).toContain('- frontend · 待合入 · PR: https://github.com/acme/frontend/pull/88')
+    expect(wechatText).not.toContain('+120/-18')
+    expect(wechatText).not.toContain('个文件')
 
     const feishuText = formatPlainResultCard(data, { channelPlatform: 'feishu' })
     expect(feishuText).toContain('可点击卡片按钮操作')
@@ -247,6 +403,61 @@ describe('纯文本结果卡片、自然回复与仓库载荷解析', () => {
     const doneText = formatPlainResultCard(sampleResultCardData({ status: 'done' }), { channelPlatform: 'ds-bot' })
     expect(doneText).toContain('【已合入完成】T-501')
     expect(doneText).not.toContain('可回复「合入」')
+    expect(doneText).not.toContain('+120/-18')
+  })
+
+  it('collectDeliverableImageFiles 与 collectDeliverablePdfFiles 过滤 SVG、限制上限并支持导出图回退', () => {
+    const pkgWithSvg = sampleDeliverables({
+      visuals: [
+        {
+          id: 'svg-1',
+          kind: 'image',
+          title: '矢量图',
+          fileName: 'diagram.svg',
+          mimeType: 'image/svg+xml',
+          url: '/api/supermesh/ticket/T-501/artifact/diagram.svg',
+        },
+        ...sampleDeliverables().visuals,
+      ],
+      exportedImage: {
+        fileName: 'export.png',
+        mimeType: 'image/png',
+        url: '/api/supermesh/ticket/T-501/artifact/export.png',
+      },
+      exportedPdf: {
+        fileName: 'export.pdf',
+        mimeType: 'application/pdf',
+        url: '/api/supermesh/ticket/T-501/artifact/export.pdf',
+      },
+    })
+    expect(collectDeliverableImageFiles(pkgWithSvg, 3)).toEqual([
+      'img-overview.png',
+      'before-list.png',
+      'after-list.png',
+    ])
+    expect(collectDeliverablePdfFiles(pkgWithSvg)).toEqual([
+      'art-report.pdf',
+      'export.pdf',
+    ])
+
+    const svgOnlyPkg = sampleDeliverables({
+      visuals: [
+        {
+          id: 'svg-only',
+          kind: 'image',
+          title: '仅矢量图',
+          fileName: 'only.svg',
+          mimeType: 'image/svg+xml',
+          url: '/api/supermesh/ticket/T-501/artifact/only.svg',
+        },
+      ],
+      exportedImage: {
+        fileName: 'export-fallback.png',
+        mimeType: 'image/png',
+        url: '/api/supermesh/ticket/T-501/artifact/export-fallback.png',
+      },
+    })
+    expect(collectDeliverableImageFiles(svgOnlyPkg, 6)).toEqual(['export-fallback.png'])
   })
 
   it('parseNaturalResultReply 准确识别合入、放弃与带反馈打回，忽略普通讨论', () => {

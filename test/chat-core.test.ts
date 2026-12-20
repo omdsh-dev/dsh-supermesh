@@ -1870,7 +1870,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
     expect(harness.sent[1]!.text).not.toContain('answer')
 
     const flushedAgain = await channel.flush()
-    expect(flushedAgain.find(item => item.id === askCard.id)).toMatchObject({ ok: true, remoteId: `remote-feishu-${suffix}-2` })
+    expect(flushedAgain.find(item => item.id === askCard.id)).toBeUndefined()
     expect(harness.sent).toHaveLength(2)
 
     const cardDecision = await channel.handleInteraction({

@@ -38,6 +38,7 @@ import {
   buildFeishuApprovalDecisionCard,
   buildFeishuAskAnsweredCard,
   buildFeishuAskCard,
+  buildFeishuAskClosedCard,
   buildFeishuRepoAddCard,
   buildFeishuRepoAddDecisionCard,
   buildFeishuResultCard,
@@ -45,6 +46,10 @@ import {
   parseFeishuCardAction,
   shouldUseFeishuRichCard,
 } from '@/channel/chat/providers/feishu/card'
+import {
+  prepareFeishuDeliverableMedia,
+  prepareFeishuVisualMedia,
+} from '@/channel/chat/providers/feishu/deliverables'
 import { getFeishuNameCache, listFeishuChatsCached, resolveFeishuChatName, resolveFeishuMemberNameCached } from '@/channel/chat/providers/feishu/names'
 import {
   normalizeFeishuHistoryItem,
@@ -56,6 +61,7 @@ const OWN_MESSAGE_FIFO_LIMIT = 256
 const WS_HANDSHAKE_TIMEOUT_MS = 15_000
 const WS_PING_TIMEOUT_SEC = 90
 const FEISHU_FORMAT_ERROR_CODE = 230001
+const FEISHU_CARD_RETRY_CODES = new Set([200621, 200810, 230001, 230099])
 const FEISHU_APP_ID_RE = /^cli_[0-9a-f]{16}$/i
 const FEISHU_ADMIN_ID_RE = /^o[un]_[\w-]+$/i
 
@@ -127,15 +133,46 @@ export function buildFeishuCardCallbackResponse(
 ): FeishuCardCallbackResponse {
   const actor = result.summary?.decidedBy || action.senderName || action.senderId
 
-  if (action.decision === 'result_merge' || action.decision === 'result_dismiss') {
+  if (action.decision === 'result_merge' || action.decision === 'result_dismiss' || action.decision === 'result_reject') {
     if (result.status === 'denied')
       return { toast: { type: 'error', content: '当前账号无权执行该操作' } }
     if (result.status === 'not_found')
       return { toast: { type: 'warning', content: '未找到对应工单或已失效' } }
-    if (result.status === 'merged') {
-      const note = actor ? `已合入完成 · 操作人：${actor}` : '已合入完成'
+    if (action.decision === 'result_reject') {
+      if (result.status === 'failed' && result.reason === 'reject_feedback_required')
+        return { toast: { type: 'warning', content: '请先填写打回修改原因' } }
+      if (result.status === 'rejected') {
+        const reasonPreview = (result.answerText || action.answerText || '').trim().slice(0, 60)
+        const note = actor
+          ? `已打回修改${reasonPreview ? `（${reasonPreview}）` : ''} · 操作人：${actor}`
+          : `已打回修改${reasonPreview ? `（${reasonPreview}）` : ''}`
+        return {
+          toast: { type: 'success', content: '已打回 Worker 继续修改' },
+          ...(result.resultCard ? { card: { type: 'raw', data: buildFeishuResultCard(result.resultCard, { note }) } } : {}),
+        }
+      }
+      if (result.status === 'already_decided') {
+        return {
+          toast: { type: 'info', content: '该工单结果已处理' },
+          ...(result.resultCard ? { card: { type: 'raw', data: buildFeishuResultCard(result.resultCard) } } : {}),
+        }
+      }
       return {
-        toast: { type: 'success', content: '已合入完成' },
+        toast: { type: 'error', content: result.reason ? `打回失败：${result.reason}` : '打回修改失败' },
+        ...(result.resultCard ? { card: { type: 'raw', data: buildFeishuResultCard(result.resultCard, { note: result.reason }) } } : {}),
+      }
+    }
+    if (result.status === 'merged') {
+      const methodLabel = action.mergeMethod === 'pr'
+        ? 'PR 已合入'
+        : action.mergeMethod === 'squash'
+          ? 'Squash 合入完成'
+          : action.mergeMethod === 'merge'
+            ? 'Merge 合入完成'
+            : '已合入完成'
+      const note = actor ? `${methodLabel} · 操作人：${actor}` : methodLabel
+      return {
+        toast: { type: 'success', content: methodLabel },
         ...(result.resultCard ? { card: { type: 'raw', data: buildFeishuResultCard(result.resultCard, { note }) } } : {}),
       }
     }
@@ -233,6 +270,27 @@ export function buildFeishuCardCallbackResponse(
     }
   }
 
+  if (action.decision === 'ask_dismiss') {
+    if (result.status === 'denied')
+      return { toast: { type: 'error', content: '当前账号无权执行该操作' } }
+    if (result.status === 'not_found')
+      return { toast: { type: 'warning', content: '未找到对应的提问或已失效' } }
+    if (result.status === 'already_decided')
+      return { toast: { type: 'info', content: '该问题已处理' } }
+    const note = actor ? `已关闭 / 已忽略 · 操作人：${actor}` : '已关闭 / 已忽略'
+    return {
+      toast: { type: 'info', content: '已关闭该提问' },
+      card: {
+        type: 'raw',
+        data: buildFeishuAskClosedCard({
+          question: result.question || '',
+          status: 'dismissed',
+          note,
+        }),
+      },
+    }
+  }
+
   if (result.status === 'answered') {
     const selected = result.answerText || action.answerText || '已确认'
     return {
@@ -269,6 +327,51 @@ export function buildFeishuCardCallbackResponse(
   }
 }
 
+function isFeishuCardRejectionError(error: unknown): error is FeishuApiError {
+  if (!(error instanceof FeishuApiError))
+    return false
+  if (isFeishuGoneError(error))
+    return false
+  return error.code === 'remote_rejected' || FEISHU_CARD_RETRY_CODES.has(error.feishuCode)
+}
+
+function stripFormsFromFeishuCard(card: unknown): { stripped: unknown, removed: boolean } {
+  if (!card || typeof card !== 'object' || Array.isArray(card))
+    return { stripped: card, removed: false }
+  const rec = card as Record<string, unknown>
+  let removed = false
+  const stripArray = (items: unknown[]): unknown[] => {
+    const next: unknown[] = []
+    for (const item of items) {
+      if (item && typeof item === 'object' && !Array.isArray(item)) {
+        const el = item as Record<string, unknown>
+        if (el.tag === 'form') {
+          removed = true
+          continue
+        }
+        if (Array.isArray(el.elements)) {
+          next.push({ ...el, elements: stripArray(el.elements) })
+          continue
+        }
+      }
+      next.push(item)
+    }
+    return next
+  }
+  if (rec.body && typeof rec.body === 'object' && !Array.isArray(rec.body)) {
+    const body = rec.body as Record<string, unknown>
+    if (Array.isArray(body.elements)) {
+      const elements = stripArray(body.elements)
+      return { stripped: { ...rec, body: { ...body, elements } }, removed }
+    }
+  }
+  if (Array.isArray(rec.elements)) {
+    const elements = stripArray(rec.elements)
+    return { stripped: { ...rec, elements }, removed }
+  }
+  return { stripped: card, removed: false }
+}
+
 async function sendOutboundRequest(
   request: ChatOutboundRequest,
   credentials: ChatCredentials,
@@ -279,9 +382,11 @@ async function sendOutboundRequest(
 
   let msgType: 'text' | 'post' | 'interactive'
   let content: unknown
+  let preparedResultCard = request.resultCard
   if (request.kind === 'result' && request.resultCard) {
+    preparedResultCard = await prepareFeishuDeliverableMedia(credentials, request.resultCard, signal)
     msgType = 'interactive'
-    content = buildFeishuResultCard(request.resultCard)
+    content = buildFeishuResultCard(preparedResultCard)
   }
   else if (request.kind === 'repo_add' && request.repoAction) {
     msgType = 'interactive'
@@ -289,19 +394,56 @@ async function sendOutboundRequest(
   }
   else if (request.kind === 'approval' && request.approval) {
     msgType = 'interactive'
-    content = buildFeishuApprovalCard(request.approval, request.rawMessage || request.approval.question)
-  }
-  else if (request.kind === 'ask') {
-    const askCard = buildFeishuAskCard(request.inboxId, request.rawMessage || request.text)
-    if (askCard) {
-      msgType = 'interactive'
-      content = askCard
+    if (request.visualPackage) {
+      const visualImageKeys = await prepareFeishuVisualMedia(
+        credentials,
+        request.visualPackage,
+        signal,
+        request.feishuImageKeys,
+      )
+      content = buildFeishuApprovalCard(
+        request.approval,
+        request.rawMessage || request.approval.question,
+        { visualPackage: request.visualPackage, feishuImageKeys: visualImageKeys },
+      )
     }
     else {
-      const formatted = formatFeishuTextOrPost(request.text, request.mentionUserIds)
-      msgType = formatted.msgType
-      content = formatted.content
+      content = buildFeishuApprovalCard(request.approval, request.rawMessage || request.approval.question)
     }
+  }
+  else if (request.kind === 'ask') {
+    msgType = 'interactive'
+    if (request.visualPackage) {
+      const visualImageKeys = await prepareFeishuVisualMedia(
+        credentials,
+        request.visualPackage,
+        signal,
+        request.feishuImageKeys,
+      )
+      content = buildFeishuAskCard(
+        request.inboxId,
+        request.rawMessage || request.text,
+        undefined,
+        { visualPackage: request.visualPackage, feishuImageKeys: visualImageKeys },
+      )
+    }
+    else {
+      content = buildFeishuAskCard(request.inboxId, request.rawMessage || request.text)
+    }
+  }
+  else if (request.visualPackage) {
+    const visualImageKeys = await prepareFeishuVisualMedia(
+      credentials,
+      request.visualPackage,
+      signal,
+      request.feishuImageKeys,
+    )
+    msgType = 'interactive'
+    content = buildFeishuRichReplyCard(request.text, {
+      mentionUserIds: request.mentionUserIds,
+      visualPackage: request.visualPackage,
+      feishuImageKeys: visualImageKeys,
+    })
   }
   else if (
     request.cardMode === 'card'
@@ -349,9 +491,45 @@ async function sendOutboundRequest(
   try {
     const sent = await dispatchOnce(msgType, content, request.inboxId)
     rememberFeishuOwnMessage(sent.messageId)
-    return { remoteId: sent.messageId }
+    return {
+      remoteId: sent.messageId,
+      ...(sent.threadId ? { platformThreadId: sent.threadId } : {}),
+      ...(sent.rootId ? { rootId: sent.rootId } : {}),
+    }
   }
   catch (error) {
+    if (msgType === 'interactive' && isFeishuCardRejectionError(error)) {
+      console.warn(
+        `[feishu] interactive card rejected (code=${error.feishuCode}, kind=${request.kind}, inbox=${request.inboxId}): ${error.message}`,
+      )
+      const { stripped, removed } = stripFormsFromFeishuCard(content)
+      if (removed) {
+        try {
+          const retried = await dispatchOnce('interactive', stripped, `${request.inboxId}:noform`)
+          rememberFeishuOwnMessage(retried.messageId)
+          return {
+            remoteId: retried.messageId,
+            ...(retried.threadId ? { platformThreadId: retried.threadId } : {}),
+            ...(retried.rootId ? { rootId: retried.rootId } : {}),
+          }
+        }
+        catch (retryError) {
+          if (retryError instanceof FeishuApiError) {
+            console.warn(
+              `[feishu] stripped interactive card rejected (code=${retryError.feishuCode}, inbox=${request.inboxId}): ${retryError.message}`,
+            )
+          }
+        }
+      }
+      const fallback = await dispatchOnce('text', { text: request.text }, `${request.inboxId}:txt`)
+      rememberFeishuOwnMessage(fallback.messageId)
+      return {
+        remoteId: fallback.messageId,
+        ...(fallback.threadId ? { platformThreadId: fallback.threadId } : {}),
+        ...(fallback.rootId ? { rootId: fallback.rootId } : {}),
+        usedFallback: true,
+      }
+    }
     if (
       msgType !== 'text'
       && error instanceof FeishuApiError
@@ -361,6 +539,8 @@ async function sendOutboundRequest(
       rememberFeishuOwnMessage(fallback.messageId)
       return {
         remoteId: fallback.messageId,
+        ...(fallback.threadId ? { platformThreadId: fallback.threadId } : {}),
+        ...(fallback.rootId ? { rootId: fallback.rootId } : {}),
         usedFallback: true,
       }
     }
@@ -515,6 +695,7 @@ export const feishuDriver: ChatDriver = {
     },
     threading: {
       perMessageRoot: true,
+      engagedThreadAutoTrigger: true,
       parseRef(refId: string) {
         if (refId.startsWith('dm:'))
           return { scope: 'direct', chatId: refId.slice(3) }
@@ -557,11 +738,17 @@ export const feishuDriver: ChatDriver = {
       buildApprovalDecisionCard(summary: ChatApprovalSummary, statusText: string): unknown {
         return buildFeishuApprovalDecisionCard(summary, statusText)
       },
+      prepareResultCard(data, credentials, signal) {
+        return prepareFeishuDeliverableMedia(credentials, data, signal)
+      },
       buildResultCard(data, options): unknown {
         return buildFeishuResultCard(data, options)
       },
       buildRepoAddDecisionCard(payload, status, note): unknown {
         return buildFeishuRepoAddDecisionCard(payload, status, note)
+      },
+      buildAskClosedCard(input): unknown {
+        return buildFeishuAskClosedCard(input)
       },
     },
     reaction: {
@@ -641,6 +828,9 @@ export const feishuDriver: ChatDriver = {
         const resolved = await resolveFeishuMemberNameCached(credentials, userId, options?.chatId ?? '', signal)
         return resolved ?? null
       },
+    },
+    streaming: {
+      supported: true,
     },
     proactive: {
       supported: true,
@@ -738,8 +928,23 @@ export const feishuDriver: ChatDriver = {
         if (!action)
           return undefined
         const outcome = await hooks.onInteraction(action)
+        if (outcome.resultCard?.deliverables) {
+          outcome.resultCard = await prepareFeishuDeliverableMedia(credentials, outcome.resultCard).catch(() => outcome.resultCard!)
+        }
         const response = buildFeishuCardCallbackResponse(action, outcome)
-        if (action.messageId && response.card?.data && (action.decision === 'result_merge' || action.decision === 'result_dismiss' || action.decision === 'repo_add_approve' || action.decision === 'repo_add_reject')) {
+        if (
+          action.messageId
+          && response.card?.data
+          && (
+            action.decision === 'result_merge'
+            || action.decision === 'result_dismiss'
+            || action.decision === 'result_reject'
+            || action.decision === 'repo_add_approve'
+            || action.decision === 'repo_add_reject'
+            || action.decision === 'ask_dismiss'
+            || action.decision === 'answer'
+          )
+        ) {
           void updateFeishuMessage(credentials, action.messageId, response.card.data).catch(() => undefined)
         }
         return response

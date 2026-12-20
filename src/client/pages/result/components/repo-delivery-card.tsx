@@ -4,7 +4,6 @@ import { Button, IconRightUpOutlineRegular, SegmentedControl, Tag } from '@deeps
 import { useId, useState } from 'react'
 import { GitBranchIcon } from '@/client/components/icons'
 import { useTranslation } from '@/client/hooks/use-translation'
-import { DiffViewer } from '@/client/pages/result/components/diff-viewer'
 
 export type MergeMethod = 'merge' | 'squash' | 'pr'
 export type ResultRepoItem = GetApiSupermeshTicketidResultResponse['repositories'][number]
@@ -14,12 +13,6 @@ export interface RepoConflictState {
   conflictFiles: string[]
   error: string | null
 }
-
-const SOURCE_LABELS = {
-  local: 'repoAddSourceLocal',
-  clone: 'repoAddSourceClone',
-  init: 'repoAddSourceInit',
-} as const
 
 const REPO_STATUS_META = {
   pending: { label: 'resultPageRepoStatusPending', tone: 'quiet' },
@@ -62,46 +55,39 @@ export function RepoDeliveryCard({
   const statusMeta = REPO_STATUS_META[repo.status]
   const canMerge = !ticketClosed && repo.status !== 'merged' && repo.status !== 'closed'
   const prUrl = repo.prUrl && /^https?:\/\//i.test(repo.prUrl) ? repo.prUrl : null
+  const isPrDelivery = Boolean(prUrl || repo.availableMergeMethods.includes('pr'))
   const conflictFiles = conflictState?.conflictFiles ?? []
   const errorText = conflictState?.error ?? repo.mergeError
   const hasConflictOrError = Boolean(conflictState?.conflict || conflictFiles.length > 0 || errorText)
 
   return (
-    <section className="flex flex-col gap-4 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-5">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <GitBranchIcon width={15} height={15} className="shrink-0 text-(--dsw-alias-label-secondary)" />
-            <h3 className="m-0 text-sm leading-5 font-semibold text-(--dsw-alias-label-primary)">{repo.repositoryName}</h3>
-            <Tag tone="neutral">{t(SOURCE_LABELS[repo.sourceKind])}</Tag>
-            <Tag tone={statusMeta.tone}>{t(statusMeta.label)}</Tag>
-            {repo.ciState && (
-              <Tag tone={repo.ciState === 'passing' ? 'success' : repo.ciState === 'failing' ? 'danger' : 'info'}>
-                {`CI: ${repo.ciState}`}
-              </Tag>
-            )}
-          </div>
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-(--dsw-alias-label-secondary)">
-            {repo.branch && (
-              <span className="font-mono text-[11px] text-(--dsw-alias-label-primary)">
-                {repo.baseBranch ? `${repo.branch} → ${repo.baseBranch}` : repo.branch}
-              </span>
-            )}
-            <span className="truncate font-mono text-[11px] text-(--dsw-alias-label-tertiary)" title={repo.directory}>
-              {repo.directory}
+    <div className="flex flex-col gap-2.5 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          <GitBranchIcon width={14} height={14} className="shrink-0 text-(--dsw-alias-label-secondary)" />
+          <span className="text-[13px] font-semibold text-(--dsw-alias-label-primary)">{repo.repositoryName}</span>
+          <Tag tone={isPrDelivery ? 'info' : 'neutral'} className="px-1.5! py-0! text-[10px]! leading-4!">
+            {t(isPrDelivery ? 'resultPageRepoKindPr' : 'resultPageRepoKindLocal')}
+          </Tag>
+          {repo.branch && (
+            <span className="truncate font-mono text-[11px] text-(--dsw-alias-label-secondary)">
+              {repo.baseBranch ? `${repo.branch} → ${repo.baseBranch}` : repo.branch}
             </span>
-            {prUrl && (
-              <a
-                href={prUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-0.5 text-(--dsw-alias-state-business-primary) underline-offset-4 hover:underline"
-              >
-                <span>{t('overviewOpenPr')}</span>
-                <IconRightUpOutlineRegular size={12} />
-              </a>
-            )}
-          </div>
+          )}
+          <Tag tone={statusMeta.tone} className="px-1.5! py-0! text-[10px]! leading-4!">
+            {t(statusMeta.label)}
+          </Tag>
+          {prUrl && (
+            <a
+              href={prUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-0.5 text-xs text-(--dsw-alias-state-business-primary) underline-offset-4 hover:underline"
+            >
+              <span>{t('overviewOpenPr')}</span>
+              <IconRightUpOutlineRegular size={12} />
+            </a>
+          )}
         </div>
 
         {canMerge && (
@@ -126,10 +112,10 @@ export function RepoDeliveryCard({
             </Button>
           </div>
         )}
-      </header>
+      </div>
 
       {hasConflictOrError && (
-        <div role="alert" className="flex flex-col gap-2.5 rounded-xl border border-(--dsw-alias-state-error-primary)/50 bg-(--dsw-alias-state-error-primary)/5 p-3.5 text-xs">
+        <div role="alert" className="flex flex-col gap-2 rounded-lg border border-(--dsw-alias-state-error-primary)/50 bg-(--dsw-alias-state-error-primary)/5 px-3 py-2.5 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold text-(--dsw-alias-state-error-primary)">
               {t(conflictState?.conflict || conflictFiles.length > 0 ? 'resultPageConflictTitle' : 'resultPageMergeErrorTitle')}
@@ -166,8 +152,6 @@ export function RepoDeliveryCard({
           )}
         </div>
       )}
-
-      <DiffViewer diff={repo.diff} />
-    </section>
+    </div>
   )
 }

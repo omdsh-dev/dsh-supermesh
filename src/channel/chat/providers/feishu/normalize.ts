@@ -440,6 +440,7 @@ export function normalizeFeishuMessage(
 
   const parentId = typeof message.parent_id === 'string' && message.parent_id.trim() ? message.parent_id.trim() : undefined
   const rootId = typeof message.root_id === 'string' && message.root_id.trim() ? message.root_id.trim() : undefined
+  const platformThreadId = typeof message.thread_id === 'string' && message.thread_id.trim() ? message.thread_id.trim() : undefined
   const replyToMessageId = parentId ?? rootId
 
   const directMention = mentions.some(m => isBotMention(m, ctx))
@@ -474,6 +475,7 @@ export function normalizeFeishuMessage(
     ...(replyToMessageId ? { replyToMessageId } : {}),
     ...(rootId ? { rootId } : {}),
     ...(parentId ? { parentId } : {}),
+    ...(platformThreadId ? { platformThreadId } : {}),
     refId,
     createdAt,
   }

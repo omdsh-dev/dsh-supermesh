@@ -1,6 +1,8 @@
+import type { TagTone } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ReactNode } from 'react'
 import type { GetApiSupermeshPendingResponse } from '@/client/apis/index.type'
-import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { ChangeRadarDimension, ChangeRadarStatus, DeliveryChangeOverview } from '@/service/deliverable.types'
+import { Button, IconDownloadOutlineRegular, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { postApiSupermeshTicketIdAccept, postApiSupermeshTicketIdMerge } from '@/client/apis'
@@ -11,6 +13,48 @@ import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 
 type ReadyResultItem = GetApiSupermeshPendingResponse['readyResults'][number]
+type ReadyResultDeliverables = NonNullable<ReadyResultItem['deliverables']> & {
+  changeOverview?: DeliveryChangeOverview
+}
+type PreviewMetric = ReadyResultDeliverables['metrics'][number]
+
+const RADAR_PREVIEW_PRIORITY: Record<ChangeRadarStatus, number> = {
+  risk: 0,
+  changed: 1,
+  unchanged: 2,
+}
+
+const RADAR_PREVIEW_META: Record<ChangeRadarStatus, {
+  label: 'resultPageRadarStatusChanged' | 'resultPageRadarStatusUnchanged' | 'resultPageRadarStatusRisk'
+  tone: TagTone
+}> = {
+  risk: { label: 'resultPageRadarStatusRisk', tone: 'warning' },
+  changed: { label: 'resultPageRadarStatusChanged', tone: 'info' },
+  unchanged: { label: 'resultPageRadarStatusUnchanged', tone: 'quiet' },
+}
+
+function selectPreviewRadarDimensions(dimensions: readonly ChangeRadarDimension[]): ChangeRadarDimension[] {
+  return [...dimensions]
+    .sort((a, b) => RADAR_PREVIEW_PRIORITY[a.status] - RADAR_PREVIEW_PRIORITY[b.status])
+    .slice(0, 3)
+}
+
+function safePreviewUrl(url: string | undefined | null): string | null {
+  if (!url)
+    return null
+  const trimmed = url.trim()
+  if (trimmed.startsWith('/api/supermesh/') || /^https?:\/\//i.test(trimmed))
+    return trimmed
+  return null
+}
+
+function metricDeltaClass(tone: PreviewMetric['tone']): string {
+  if (tone === 'good')
+    return 'text-(--dsw-alias-state-success-primary)'
+  if (tone === 'warn')
+    return 'text-(--dsw-alias-state-warn-primary)'
+  return 'text-(--dsw-alias-label-tertiary)'
+}
 
 const REPO_STATUS_META = {
   pending: { label: 'resultPageRepoStatusPending', tone: 'quiet' },
@@ -153,6 +197,17 @@ export function ReadyResultsCard({
                     const busy = busyTicketId === item.ticketId && (mergeAll.isPending || acceptTicket.isPending)
                     const hasMergeableRepos = item.repositories.some(repo => repo.status !== 'merged' && repo.status !== 'closed')
                     const feedback = feedbackByTicket[item.ticketId]
+                    const deliverables: ReadyResultDeliverables | null = item.deliverables
+                    const previewRadar = selectPreviewRadarDimensions(deliverables?.changeOverview?.dimensions ?? [])
+                    const changedModuleCount = deliverables?.changeOverview?.modules.length ?? 0
+                    const previewThumbnails = (deliverables?.thumbnails ?? [])
+                      .map(thumb => ({ title: thumb.title, url: safePreviewUrl(thumb.url) }))
+                      .filter((thumb): thumb is { title: string, url: string } => Boolean(thumb.url))
+                      .slice(0, 3)
+                    const previewMetrics = (deliverables?.metrics ?? [])
+                      .filter(metric => metric.label.trim() && metric.value.trim())
+                      .slice(0, 3)
+                    const exportedImageUrl = safePreviewUrl(deliverables?.exportedImageUrl)
 
                     return (
                       <li key={item.ticketId} className="flex flex-col gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 p-4">
@@ -210,9 +265,95 @@ export function ReadyResultsCard({
                           </div>
                         </div>
 
-                        <p className="m-0 line-clamp-3 whitespace-pre-wrap text-xs leading-5 text-(--dsw-alias-label-secondary)">
-                          {item.resultSummary?.trim() || t('actionCenterNoSummary')}
-                        </p>
+                        {deliverables
+                          ? (
+                              <div className="flex flex-col gap-2.5">
+                                <p className="m-0 line-clamp-2 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]">
+                                  {deliverables.headline.trim() || item.resultSummary?.trim() || t('actionCenterNoSummary')}
+                                </p>
+
+                                {(previewRadar.length > 0 || changedModuleCount > 0) && (
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {previewRadar.map((dim, index) => {
+                                      const meta = RADAR_PREVIEW_META[dim.status]
+                                      return (
+                                        <span key={`${index}:${dim.key}:${dim.label}`} title={dim.detail}>
+                                          <Tag tone={meta.tone} className="px-1.5! py-0! text-[10px]! leading-4!">
+                                            {`${dim.label} · ${t(meta.label)}`}
+                                          </Tag>
+                                        </span>
+                                      )
+                                    })}
+                                    {changedModuleCount > 0 && (
+                                      <Tag tone="neutral" className="px-1.5! py-0! text-[10px]! leading-4!">
+                                        {t('actionCenterChangedModulesCount', { count: changedModuleCount })}
+                                      </Tag>
+                                    )}
+                                  </div>
+                                )}
+
+                                {previewMetrics.length > 0 && (
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {previewMetrics.map((metric, index) => (
+                                      <span
+                                        key={`${index}:${metric.label}`}
+                                        className="inline-flex max-w-full min-w-0 items-center gap-1 overflow-hidden rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2 py-0.5 text-xs"
+                                      >
+                                        <span className="min-w-0 truncate text-(--dsw-alias-label-secondary)" title={metric.label}>{`${metric.label}:`}</span>
+                                        <span className="min-w-0 truncate font-semibold tabular-nums text-(--dsw-alias-label-primary)" title={metric.value}>{metric.value}</span>
+                                        {metric.delta && (
+                                          <span className={`shrink-0 tabular-nums ${metricDeltaClass(metric.tone)}`}>
+                                            {`(${metric.delta})`}
+                                          </span>
+                                        )}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+
+                                {previewThumbnails.length > 0 && (
+                                  <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+                                    {previewThumbnails.map((thumb, index) => (
+                                      <button
+                                        key={`${index}:${thumb.url}`}
+                                        type="button"
+                                        onClick={() => openResult(item.ticketId)}
+                                        className="group relative h-20 w-32 shrink-0 cursor-pointer overflow-hidden rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-0 transition-colors hover:border-(--dsw-alias-state-business-primary)"
+                                      >
+                                        <img
+                                          src={thumb.url}
+                                          alt={thumb.title}
+                                          loading="lazy"
+                                          className="h-full w-full object-cover"
+                                        />
+                                        <span className="absolute inset-x-0 bottom-0 truncate border-t border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)/90 px-1.5 py-0.5 text-left text-[10px] leading-4 text-(--dsw-alias-label-primary)">
+                                          {thumb.title}
+                                        </span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+
+                                {exportedImageUrl && (
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <a
+                                      href={exportedImageUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 rounded-md border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2 py-0.5 text-[11px] font-medium text-(--dsw-alias-label-secondary) no-underline transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary)"
+                                    >
+                                      <IconDownloadOutlineRegular size={11} />
+                                      <span>{t('actionCenterQuickImage')}</span>
+                                    </a>
+                                  </div>
+                                )}
+                              </div>
+                            )
+                          : (
+                              <p className="m-0 line-clamp-2 whitespace-pre-wrap text-xs leading-5 text-(--dsw-alias-label-secondary)">
+                                {item.resultSummary?.trim() || t('actionCenterNoSummary')}
+                              </p>
+                            )}
 
                         {item.repositories.length > 0 && (
                           <div className="flex flex-wrap items-center gap-2">

@@ -1,7 +1,20 @@
-import type { ChatInteractionAction, ChatRepoAddPrompt, ChatResultCardData } from '@/channel/chat/types'
+import type { ChatInteractionAction, ChatRepoAddPrompt, ChatResultCardData, ChatResultCardRepo } from '@/channel/chat/types'
+import type { TicketRepositoryStatus, TicketStatus } from '@/database/types'
+import type {
+  ChangeRadarDimension,
+  DeliveryChangeOverview,
+  DeliveryMetric,
+  DeliveryPackage,
+  DeliveryVisual,
+  VerificationBadge,
+  VisualPlanStepStatus,
+} from '@/service/deliverable.types'
 import type { RepoActionPayload } from '@/service/repository.types'
+import type { MergeMethod } from '@/service/result.types'
+import type { TimelineReportItem, TimelineSnapshot, TimelineTaskItem } from '@/service/timeline.types'
 import type { ChatApprovalSummary } from '@/types/chat'
 import { CHAT_SCENARIO_PRESET_LABELS } from '@/channel/chat/config'
+import { CHANGE_MODULE_ACTION_LABELS } from '@/channel/chat/deliverable-media'
 import {
   formatRepoActionSummaryLines,
   isAbsoluteHttpUrl,
@@ -9,6 +22,7 @@ import {
   REPO_STATUS_LABELS,
   RESULT_STATUS_LABELS,
 } from '@/channel/chat/result-card'
+import { filterValidTimelineReports } from '@/service/timeline'
 
 export type FeishuCardActionValue
   = | {
@@ -23,8 +37,14 @@ export type FeishuCardActionValue
     channelId: 'feishu'
   }
   | {
-    action: 'result_merge' | 'result_dismiss'
+    action: 'ask_dismiss'
+    askId: string
+    channelId: 'feishu'
+  }
+  | {
+    action: 'result_merge' | 'result_dismiss' | 'result_reject'
     ticketId: string
+    mergeMethod?: MergeMethod
     channelId: 'feishu'
   }
   | {
@@ -69,6 +89,15 @@ export interface FeishuV2Card {
   config: {
     wide_screen_mode?: boolean
     update_multi?: boolean
+    streaming_mode?: boolean
+    summary?: {
+      content: string
+    }
+    streaming_config?: {
+      print_frequency_ms?: { default: number }
+      print_step?: { default: number }
+      print_strategy?: 'fast' | 'delay'
+    }
   }
   header?: {
     title: {
@@ -80,6 +109,23 @@ export interface FeishuV2Card {
   body: {
     elements: Record<string, unknown>[]
   }
+}
+
+export const FEISHU_PROGRESS_ELEMENT_ID = 'progress_md'
+
+export interface FeishuProgressCardData {
+  ticketId: string
+  title: string
+  description?: string | null
+  projectName: string
+  status: TicketStatus | 'failed'
+  paused?: boolean
+  startedAt: string
+  nowMs?: number
+  detailUrl: string
+  repositories: Array<{ name: string, branch?: string | null }>
+  timeline: TimelineSnapshot | null
+  note?: string
 }
 
 export type FeishuInteractiveCard = FeishuV1Card | FeishuV2Card
@@ -146,13 +192,101 @@ function buildApprovalBodyMarkdown(approval: ChatApprovalSummary, question?: str
 export function buildFeishuApprovalCard(
   approval: ChatApprovalSummary,
   question?: string,
-): FeishuV1Card {
+): FeishuV1Card
+export function buildFeishuApprovalCard(
+  approval: ChatApprovalSummary,
+  question: string | undefined,
+  options: { visualPackage?: DeliveryPackage | null, feishuImageKeys?: Record<string, string> },
+): FeishuInteractiveCard
+export function buildFeishuApprovalCard(
+  approval: ChatApprovalSummary,
+  question?: string,
+  options?: { visualPackage?: DeliveryPackage | null, feishuImageKeys?: Record<string, string> },
+): FeishuInteractiveCard {
   const isPreset = approval.kind === 'group_preset'
   const presetLabel = approval.targetPreset ? CHAT_SCENARIO_PRESET_LABELS[approval.targetPreset] : '自定义'
   const headerTitle = isPreset
     ? `群聊预设切换确认 · ${presetLabel}`
     : (approval.title?.trim() ? `建单确认 · ${approval.title.trim()}` : '建单确认')
   const markdown = buildApprovalBodyMarkdown(approval, question)
+
+  if (options?.visualPackage) {
+    const visualElements = buildFeishuVisualElements(
+      options.visualPackage,
+      options.feishuImageKeys ?? {},
+      { fallbackAlt: headerTitle },
+    )
+    return {
+      schema: '2.0',
+      config: {
+        wide_screen_mode: true,
+        update_multi: true,
+      },
+      header: {
+        title: {
+          tag: 'plain_text',
+          content: headerTitle.slice(0, 80),
+        },
+        template: 'blue',
+      },
+      body: {
+        elements: [
+          {
+            tag: 'markdown',
+            content: markdown,
+          },
+          ...visualElements,
+          { tag: 'hr' },
+          {
+            tag: 'column_set',
+            flex_mode: 'none',
+            horizontal_spacing: 'small',
+            columns: [
+              v2ButtonColumn({
+                tag: 'button',
+                text: { tag: 'plain_text', content: isPreset ? '同意切换' : '确认执行' },
+                type: 'primary',
+                behaviors: [
+                  {
+                    type: 'callback',
+                    value: {
+                      action: 'approve',
+                      askId: approval.askId,
+                      channelId: 'feishu',
+                    } satisfies FeishuCardActionValue,
+                  },
+                ],
+              }),
+              v2ButtonColumn({
+                tag: 'button',
+                text: { tag: 'plain_text', content: isPreset ? '保持不变' : '忽略' },
+                type: 'danger',
+                behaviors: [
+                  {
+                    type: 'callback',
+                    value: {
+                      action: 'reject',
+                      askId: approval.askId,
+                      channelId: 'feishu',
+                    } satisfies FeishuCardActionValue,
+                  },
+                ],
+              }),
+            ],
+          },
+          {
+            tag: 'markdown',
+            content: `<font color="grey">${
+              isPreset
+                ? `仅管理员可操作；也可引用回复「同意」或「保持不变」（ID: ${approval.askId}）`
+                : `也可引用回复「同意」或「忽略」（ID: ${approval.askId}）`
+            }</font>`,
+            text_size: 'notation',
+          },
+        ],
+      },
+    }
+  }
 
   const actions: FeishuCardButton[] = [
     {
@@ -273,10 +407,6 @@ export function buildFeishuApprovalDecisionCard(
 const OPTION_LINE_RE = /^\s*(?:\d+[.)、]|[A-D][.)、]|[-*]\s*\[?\d+\]?)\s+(\S.*)$/i
 const RECOMMENDED_MARKER_RE = /\((?:recommended|推荐)\)|（推荐）|【推荐】/i
 
-/**
- * 从 ask_user 提问正文中提取 2–4 个结构化选项（兼容编号 1./2.、字母 A./B. 与推荐标记），
- * 用于在飞书直接渲染可点击选项按钮卡片。
- */
 export function parseFeishuAskOptions(question: string): { prompt: string, options: FeishuParsedOption[] } {
   const lines = question.split(/\r?\n/)
   const options: FeishuParsedOption[] = []
@@ -288,7 +418,7 @@ export function parseFeishuAskOptions(question: string): { prompt: string, optio
       const recommended = RECOMMENDED_MARKER_RE.test(text)
       const cleaned = text.replace(RECOMMENDED_MARKER_RE, '').replace(/\s+/g, ' ').trim()
       const labelSource = cleaned || text
-      const shortLabel = labelSource.length > 24 ? `${labelSource.slice(0, 23)}…` : labelSource
+      const shortLabel = labelSource.length > 12 ? `${labelSource.slice(0, 11)}…` : labelSource
       options.push({
         label: recommended ? `${shortLabel} (推荐)` : shortLabel,
         value: labelSource,
@@ -310,24 +440,179 @@ export function buildFeishuAskCard(
   askId: string,
   question: string,
   explicitOptions?: readonly FeishuParsedOption[],
-): FeishuV1Card | null {
+): FeishuV1Card
+export function buildFeishuAskCard(
+  askId: string,
+  question: string,
+  explicitOptions: readonly FeishuParsedOption[] | undefined,
+  options: { visualPackage?: DeliveryPackage | null, feishuImageKeys?: Record<string, string> },
+): FeishuInteractiveCard
+export function buildFeishuAskCard(
+  askId: string,
+  question: string,
+  explicitOptions?: readonly FeishuParsedOption[],
+  options?: { visualPackage?: DeliveryPackage | null, feishuImageKeys?: Record<string, string> },
+): FeishuInteractiveCard {
   const parsed = explicitOptions?.length
     ? { prompt: question.trim(), options: [...explicitOptions] }
     : parseFeishuAskOptions(question)
-  if (parsed.options.length < 2)
-    return null
 
-  const actions: FeishuCardButton[] = parsed.options.slice(0, 4).map(opt => ({
+  const hasOptions = parsed.options.length >= 2
+
+  if (options?.visualPackage) {
+    const visualElements = buildFeishuVisualElements(
+      options.visualPackage,
+      options.feishuImageKeys ?? {},
+      { fallbackAlt: options.visualPackage.headline || '附图' },
+    )
+    const v2Elements: Record<string, unknown>[] = [
+      {
+        tag: 'markdown',
+        content: question.trim(),
+      },
+      ...visualElements,
+      { tag: 'hr' },
+    ]
+    if (hasOptions) {
+      v2Elements.push({
+        tag: 'column_set',
+        flex_mode: 'none',
+        horizontal_spacing: 'small',
+        columns: parsed.options.slice(0, 4).map(opt => v2ButtonColumn({
+          tag: 'button',
+          text: { tag: 'plain_text', content: opt.label },
+          type: opt.recommended ? 'primary' : 'default',
+          behaviors: [
+            {
+              type: 'callback',
+              value: {
+                action: 'answer',
+                askId,
+                optionText: opt.value,
+                channelId: 'feishu',
+              } satisfies FeishuCardActionValue,
+            },
+          ],
+        })),
+      })
+    }
+    v2Elements.push(
+      {
+        tag: 'column_set',
+        flex_mode: 'none',
+        horizontal_spacing: 'small',
+        columns: [
+          v2ButtonColumn({
+            tag: 'button',
+            text: { tag: 'plain_text', content: '关闭 / 忽略' },
+            type: 'default',
+            behaviors: [
+              {
+                type: 'callback',
+                value: {
+                  action: 'ask_dismiss',
+                  askId,
+                  channelId: 'feishu',
+                } satisfies FeishuCardActionValue,
+              },
+            ],
+          }),
+        ],
+      },
+      {
+        tag: 'markdown',
+        content: `<font color="grey">${
+          hasOptions
+            ? `点击按钮作答或关闭，也可在话题内直接回复（ID: ${askId}）`
+            : `直接在话题内回复即可作答；无需处理可点击关闭（ID: ${askId}）`
+        }</font>`,
+        text_size: 'notation',
+      },
+    )
+    return {
+      schema: '2.0',
+      config: {
+        wide_screen_mode: true,
+        update_multi: true,
+      },
+      header: {
+        title: {
+          tag: 'plain_text',
+          content: hasOptions ? '需要你确认选择' : '需要你的回复',
+        },
+        template: 'blue',
+      },
+      body: {
+        elements: v2Elements,
+      },
+    }
+  }
+
+  const dismissButton: FeishuCardButton = {
     tag: 'button',
-    text: { tag: 'plain_text', content: opt.label },
-    type: opt.recommended ? 'primary' : 'default',
+    text: { tag: 'plain_text', content: '关闭 / 忽略' },
+    type: 'default',
     value: {
-      action: 'answer',
+      action: 'ask_dismiss',
       askId,
-      optionText: opt.value,
       channelId: 'feishu',
     },
-  }))
+  }
+
+  const optionActions: FeishuCardButton[] = hasOptions
+    ? parsed.options.slice(0, 4).map(opt => ({
+        tag: 'button',
+        text: { tag: 'plain_text', content: opt.label },
+        type: opt.recommended ? 'primary' : 'default',
+        value: {
+          action: 'answer',
+          askId,
+          optionText: opt.value,
+          channelId: 'feishu',
+        },
+      }))
+    : []
+
+  const elements: Record<string, unknown>[] = [
+    {
+      tag: 'markdown',
+      content: question.trim(),
+    },
+    {
+      tag: 'hr',
+    },
+  ]
+
+  if (hasOptions) {
+    elements.push(
+      {
+        tag: 'action',
+        actions: optionActions,
+      },
+      {
+        tag: 'action',
+        actions: [dismissButton],
+      },
+    )
+  }
+  else {
+    elements.push({
+      tag: 'action',
+      actions: [dismissButton],
+    })
+  }
+
+  elements.push({
+    tag: 'note',
+    elements: [
+      {
+        tag: 'plain_text',
+        content: hasOptions
+          ? `点击按钮作答或关闭，也可在话题内直接回复（ID: ${askId}）`
+          : `直接在话题内回复即可作答；无需处理可点击关闭（ID: ${askId}）`,
+      },
+    ],
+  })
 
   return {
     config: {
@@ -337,28 +622,57 @@ export function buildFeishuAskCard(
     header: {
       title: {
         tag: 'plain_text',
-        content: '需要你确认选择',
+        content: hasOptions ? '需要你确认选择' : '需要你的回复',
       },
       template: 'blue',
+    },
+    elements,
+  }
+}
+
+export function buildFeishuAskClosedCard(input: {
+  question: string
+  status: 'answered' | 'dismissed'
+  answer?: string
+  note: string
+}): FeishuV1Card {
+  const isAnswered = input.status === 'answered'
+  const baseQuestion = input.question.trim()
+  const answerText = input.answer?.trim()
+  const markdownParts: string[] = []
+  if (baseQuestion)
+    markdownParts.push(baseQuestion)
+  if (isAnswered && answerText)
+    markdownParts.push(`**已回复：** ${answerText.slice(0, 500)}`)
+  const content = markdownParts.join('\n\n') || (isAnswered ? '该提问已回答。' : '该提问已关闭/忽略。')
+  const noteText = input.note.trim() || (isAnswered ? '已回答' : '已关闭 / 已忽略')
+
+  return {
+    config: {
+      wide_screen_mode: true,
+      update_multi: true,
+    },
+    header: {
+      title: {
+        tag: 'plain_text',
+        content: isAnswered ? '已回答' : '已关闭',
+      },
+      template: isAnswered ? 'green' : 'grey',
     },
     elements: [
       {
         tag: 'markdown',
-        content: question.trim(),
+        content,
       },
       {
         tag: 'hr',
-      },
-      {
-        tag: 'action',
-        actions,
       },
       {
         tag: 'note',
         elements: [
           {
             tag: 'plain_text',
-            content: `点击上方按钮快速作答，也可引用本卡片自由补充（ID: ${askId}）`,
+            content: noteText,
           },
         ],
       },
@@ -374,37 +688,12 @@ export function buildFeishuAskAnsweredCard(
   const noteParts = [`已选择：${selectedText}`]
   if (actor?.trim())
     noteParts.push(`操作人：${actor.trim()}`)
-  return {
-    config: {
-      wide_screen_mode: true,
-      update_multi: true,
-    },
-    header: {
-      title: {
-        tag: 'plain_text',
-        content: '已确认选择',
-      },
-      template: 'green',
-    },
-    elements: [
-      {
-        tag: 'markdown',
-        content: question.trim() || `已确认：${selectedText}`,
-      },
-      {
-        tag: 'hr',
-      },
-      {
-        tag: 'note',
-        elements: [
-          {
-            tag: 'plain_text',
-            content: noteParts.join(' · '),
-          },
-        ],
-      },
-    ],
-  }
+  return buildFeishuAskClosedCard({
+    question,
+    status: 'answered',
+    answer: selectedText,
+    note: noteParts.join(' · '),
+  })
 }
 
 function v2ButtonColumn(button: Record<string, unknown>): Record<string, unknown> {
@@ -415,6 +704,972 @@ function v2ButtonColumn(button: Record<string, unknown>): Record<string, unknown
   }
 }
 
+function formatElapsedDuration(startedAt: string, nowMs: number): string {
+  const startMs = Date.parse(startedAt)
+  if (!Number.isFinite(startMs))
+    return '0s'
+  const seconds = Math.max(0, Math.floor((nowMs - startMs) / 1000))
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  const secs = seconds % 60
+  if (hours > 0)
+    return `${hours}h ${minutes}m`
+  if (minutes > 0)
+    return `${minutes}m ${secs}s`
+  return `${secs}s`
+}
+
+function clampSingleLine(value: string, maxLen: number): string {
+  const normalized = value.replace(/\s+/g, ' ').trim()
+  if (normalized.length <= maxLen)
+    return normalized
+  return `${normalized.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`
+}
+
+function renderProgressDots(done: number, total: number): string {
+  if (total <= 0)
+    return ''
+  const ratio = Math.max(0, Math.min(1, done / total))
+  const slots = 5
+  const filled = Math.round(ratio * slots)
+  const pct = Math.round(ratio * 100)
+  const dots = `${'●'.repeat(filled)}${'○'.repeat(slots - filled)}`
+  return `${done} / ${total}（${pct}%） ${dots}`
+}
+
+function renderCompactDots(done: number, total: number): string {
+  if (total <= 0)
+    return ''
+  const ratio = Math.max(0, Math.min(1, done / total))
+  const slots = 5
+  const filled = Math.round(ratio * slots)
+  return `${'●'.repeat(filled)}${'○'.repeat(slots - filled)}`
+}
+
+interface OrderedProgressChild {
+  task: TimelineTaskItem
+  depth: number
+  isLast: boolean
+}
+
+interface OrderedProgressPhase {
+  root: TimelineTaskItem
+  children: OrderedProgressChild[]
+}
+
+function groupProgressPhases(tasks: readonly TimelineTaskItem[]): OrderedProgressPhase[] {
+  const activeTasks = tasks.filter(item => item.status !== 'retired')
+  const ids = new Set(activeTasks.map(item => item.id))
+  const byParent = new Map<string | null, TimelineTaskItem[]>()
+  for (const task of activeTasks) {
+    const key = task.parent && ids.has(task.parent) ? task.parent : null
+    const list = byParent.get(key)
+    if (list)
+      list.push(task)
+    else
+      byParent.set(key, [task])
+  }
+
+  const visited = new Set<string>()
+  const phases: OrderedProgressPhase[] = []
+
+  const collectChildren = (parentId: string, depth: number, acc: Array<{ task: TimelineTaskItem, depth: number }>): void => {
+    const siblings = byParent.get(parentId) ?? []
+    for (const item of siblings) {
+      if (visited.has(item.id))
+        continue
+      visited.add(item.id)
+      acc.push({ task: item, depth })
+      collectChildren(item.id, Math.min(depth + 1, 2), acc)
+    }
+  }
+
+  const addRoot = (root: TimelineTaskItem): void => {
+    if (visited.has(root.id))
+      return
+    visited.add(root.id)
+    const rawChildren: Array<{ task: TimelineTaskItem, depth: number }> = []
+    collectChildren(root.id, 1, rawChildren)
+    const children: OrderedProgressChild[] = rawChildren.map((entry, idx) => ({
+      task: entry.task,
+      depth: entry.depth,
+      isLast: idx === rawChildren.length - 1,
+    }))
+    phases.push({ root, children })
+  }
+
+  for (const root of byParent.get(null) ?? [])
+    addRoot(root)
+  for (const task of activeTasks) {
+    if (!visited.has(task.id))
+      addRoot(task)
+  }
+
+  return phases
+}
+
+function formatRootIcon(status: TimelineTaskItem['status']): string {
+  switch (status) {
+    case 'done':
+      return '<font color="green">✓</font>'
+    case 'active':
+      return '<font color="blue">▸</font>'
+    case 'paused':
+      return '<font color="orange">‖</font>'
+    case 'blocked':
+      return '<font color="red">✕</font>'
+    default:
+      return '<font color="grey">●</font>'
+  }
+}
+
+function formatAttentionTag(status: TimelineTaskItem['status']): string {
+  if (status === 'active')
+    return ' <text_tag color=\'blue\'>进行中</text_tag>'
+  if (status === 'blocked')
+    return ' <text_tag color=\'red\'>受阻</text_tag>'
+  if (status === 'paused')
+    return ' <text_tag color=\'orange\'>已暂停</text_tag>'
+  return ''
+}
+
+function formatProgressTreeLines(phases: readonly OrderedProgressPhase[], maxItems = 14): string[] {
+  const lines: string[] = []
+  const hasAnyChildren = phases.some(phase => phase.children.length > 0)
+  let totalItems = 0
+  for (const phase of phases)
+    totalItems += 1 + phase.children.length
+
+  let emitted = 0
+  for (let i = 0; i < phases.length; i += 1) {
+    if (emitted >= maxItems)
+      break
+    const phase = phases[i]!
+    if (hasAnyChildren && i > 0)
+      lines.push('')
+
+    const root = phase.root
+    const icon = formatRootIcon(root.status)
+    const priority = root.priority ? ` \`${root.priority}\`` : ''
+    const childTotal = phase.children.length
+    const childDone = phase.children.filter(c => c.task.status === 'done').length
+    const countSuffix = childTotal > 0 ? ` <font color="grey">(${childDone}/${childTotal})</font>` : ''
+    const tag = formatAttentionTag(root.status)
+    const rootNote = childTotal === 0 && root.note?.trim() && (root.status === 'active' || root.status === 'blocked' || root.status === 'paused')
+      ? ` <font color="grey">— ${clampSingleLine(root.note, 50)}</font>`
+      : ''
+    lines.push(`${icon} **${i + 1}. ${root.title}**${priority}${countSuffix}${tag}${rootNote}`)
+    emitted += 1
+
+    for (const child of phase.children) {
+      if (emitted >= maxItems)
+        break
+      const indent = child.depth > 1 ? '\u00A0\u00A0\u00A0\u00A0' : '\u00A0\u00A0'
+      const branch = child.isLast ? '└ ' : '│ '
+      const prefix = `${indent}${branch}`
+      const t = child.task
+      const shortNote = t.note?.trim() ? ` <font color="grey">— ${clampSingleLine(t.note, 50)}</font>` : ''
+
+      if (t.status === 'done') {
+        lines.push(`${prefix}<font color="green">✓</font> <font color="grey">${t.title}</font>`)
+      }
+      else if (t.status === 'active') {
+        lines.push(`${prefix}<font color="blue">●</font> **${t.title}**${shortNote}`)
+      }
+      else if (t.status === 'blocked') {
+        lines.push(`${prefix}<font color="red">✕</font> <text_tag color='red'>受阻</text_tag> **${t.title}**${shortNote}`)
+      }
+      else if (t.status === 'paused') {
+        lines.push(`${prefix}<font color="orange">‖</font> <text_tag color='orange'>已暂停</text_tag> **${t.title}**${shortNote}`)
+      }
+      else {
+        lines.push(`${prefix}<font color="grey">○ ${t.title}</font>`)
+      }
+      emitted += 1
+    }
+  }
+
+  if (totalItems > emitted)
+    lines.push(`<font color="grey">… 另有 ${totalItems - emitted} 个步骤</font>`)
+
+  return lines
+}
+
+function extractAttentionItems(reports: readonly TimelineReportItem[]): string[] {
+  const latest = reports.at(-1)
+  if (!latest)
+    return []
+  return [
+    ...latest.summary.uncertainties,
+    ...latest.summary.userActions,
+  ]
+    .map(item => item.trim())
+    .filter(Boolean)
+}
+
+function formatReportClock(report: TimelineReportItem): string {
+  const raw = report.createdAt ?? report.end ?? report.start
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0)
+    return ''
+  const ms = raw >= 1_000_000_000_000
+    ? raw
+    : (raw >= 1_000_000_000 ? raw * 1000 : 0)
+  if (!ms)
+    return ''
+  const date = new Date(ms)
+  if (Number.isNaN(date.getTime()))
+    return ''
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+}
+
+function buildStageReportPanelTitle(reports: readonly TimelineReportItem[]): string {
+  const latest = reports.at(-1)
+  const base = `阶段播报（${reports.length}）`
+  if (!latest)
+    return base
+  const clock = formatReportClock(latest)
+  const firstBullet = latest.summary.progress.map(item => item.trim()).find(Boolean)
+  const teaser = firstBullet ? clampSingleLine(firstBullet, 26) : ''
+  const suffix = [clock, teaser].filter(Boolean).join(' ')
+  return suffix ? `${base} · ${suffix}` : base
+}
+
+function formatTimelineReportsMarkdown(reports: readonly TimelineReportItem[], isFinished: boolean): string {
+  const latest = reports.at(-1)
+  if (!latest)
+    return ''
+  const lines: string[] = []
+  const latestClock = formatReportClock(latest)
+  lines.push(latestClock ? `**最新进展** <font color="grey">· ${latestClock}</font>` : '**最新进展**')
+  for (const item of latest.summary.progress.slice(0, 3)) {
+    const cleaned = clampSingleLine(item, 90)
+    if (cleaned)
+      lines.push(`• ${cleaned}`)
+  }
+  if (!isFinished && latest.summary.uncertainties.length > 0) {
+    const items = latest.summary.uncertainties.slice(0, 2).map(s => clampSingleLine(s, 80)).filter(Boolean)
+    if (items.length > 0)
+      lines.push(`<font color="orange">风险/待确认：</font>${items.join('；')}`)
+  }
+  if (!isFinished && latest.summary.userActions.length > 0) {
+    const items = latest.summary.userActions.slice(0, 2).map(s => clampSingleLine(s, 80)).filter(Boolean)
+    if (items.length > 0)
+      lines.push(`<font color="orange">建议关注：</font>${items.join('；')}`)
+  }
+
+  if (reports.length > 1) {
+    const earlier = reports.slice(0, -1)
+    const recentEarlier = earlier.slice(-3).reverse()
+    lines.push('')
+    for (let i = 0; i < recentEarlier.length; i += 1) {
+      const report = recentEarlier[i]!
+      const num = earlier.length - i
+      const clock = formatReportClock(report)
+      const firstBullet = report.summary.progress.map(item => item.trim()).find(Boolean)
+      const teaser = firstBullet ? clampSingleLine(firstBullet, 48) : '阶段更新'
+      const prefix = clock ? `历史 #${num} · ${clock} ` : `历史 #${num} · `
+      lines.push(`<font color="grey">${prefix}${teaser}</font>`)
+    }
+  }
+
+  return lines.join('\n')
+}
+
+function resolveProgressStatusMeta(data: FeishuProgressCardData): {
+  template: 'blue' | 'green' | 'grey' | 'orange' | 'red'
+  headerPrefix: string
+  statusTag: string
+} {
+  const hasBlocked = Boolean(data.timeline?.tasks.some(task => task.status === 'blocked'))
+  if (data.status === 'failed') {
+    return {
+      template: 'red',
+      headerPrefix: '执行失败',
+      statusTag: '<text_tag color=\'red\'>执行失败</text_tag>',
+    }
+  }
+  if (data.status === 'cancelled') {
+    return {
+      template: 'grey',
+      headerPrefix: '已取消',
+      statusTag: '<text_tag color=\'neutral\'>已取消</text_tag>',
+    }
+  }
+  if (data.status === 'done') {
+    return {
+      template: 'green',
+      headerPrefix: '已完成',
+      statusTag: '<text_tag color=\'green\'>已完成</text_tag>',
+    }
+  }
+  if (data.status === 'ready') {
+    return {
+      template: 'green',
+      headerPrefix: '已完成执行',
+      statusTag: '<text_tag color=\'green\'>已完成执行</text_tag>',
+    }
+  }
+  if (data.paused) {
+    return {
+      template: 'orange',
+      headerPrefix: '已暂停',
+      statusTag: '<text_tag color=\'orange\'>已暂停</text_tag>',
+    }
+  }
+  if (hasBlocked) {
+    return {
+      template: 'orange',
+      headerPrefix: '执行受阻',
+      statusTag: '<text_tag color=\'orange\'>执行受阻</text_tag>',
+    }
+  }
+  if (data.status === 'queued') {
+    return {
+      template: 'blue',
+      headerPrefix: '已创建工单',
+      statusTag: '<text_tag color=\'blue\'>排队中</text_tag>',
+    }
+  }
+  return {
+    template: 'blue',
+    headerPrefix: '执行中',
+    statusTag: '<text_tag color=\'blue\'>执行中</text_tag>',
+  }
+}
+
+function isProgressFinished(data: FeishuProgressCardData): boolean {
+  const [done, total] = data.timeline?.progress ?? [0, 0]
+  return data.status === 'ready'
+    || data.status === 'done'
+    || data.status === 'cancelled'
+    || (total > 0 && done >= total)
+}
+
+function buildProgressBodyMarkdown(data: FeishuProgressCardData, validReports: readonly TimelineReportItem[]): string {
+  const lines: string[] = []
+  const phases = data.timeline ? groupProgressPhases(data.timeline.tasks) : []
+  if (phases.length > 0) {
+    lines.push(...formatProgressTreeLines(phases))
+  }
+  else {
+    const desc = data.description?.trim()
+    if (desc) {
+      const compactDesc = desc.length > 300 ? `${desc.slice(0, 299)}…` : desc
+      lines.push(`**${data.title}**`, compactDesc, '')
+    }
+    else {
+      lines.push(`**${data.title}**`, '')
+    }
+    lines.push(
+      data.status === 'queued'
+        ? '<font color="grey">排队中，等待 Worker 接单执行…</font>'
+        : '<font color="grey">Worker 已启动，正在分析需求并规划执行步骤…</font>',
+    )
+  }
+
+  const finished = isProgressFinished(data)
+  const attention = finished ? [] : extractAttentionItems(validReports)
+  if (attention.length > 0)
+    lines.push('', `<font color="orange">⚠ 待关注：${attention.slice(0, 2).map(item => clampSingleLine(item, 80)).join('；')}</font>`)
+
+  if (data.note?.trim())
+    lines.push('', `**说明：** ${data.note.trim()}`)
+
+  return lines.join('\n')
+}
+
+export function formatFeishuProgressMarkdown(data: FeishuProgressCardData): string {
+  const nowMs = data.nowMs ?? Date.now()
+  const elapsed = formatElapsedDuration(data.startedAt, nowMs)
+  const [done, total] = data.timeline?.progress ?? [0, 0]
+  const progressText = renderProgressDots(done, total)
+  const validReports = filterValidTimelineReports(data.timeline?.reports ?? [])
+
+  const metaParts = [
+    data.projectName ? `**项目：** ${data.projectName}` : '',
+    progressText ? `**进度：** ${progressText}` : '',
+    `**已耗时：** ${elapsed}`,
+  ].filter(Boolean)
+
+  const lines: string[] = [metaParts.join(' · ')]
+
+  if (data.repositories.length > 0) {
+    const repoText = data.repositories
+      .slice(0, 4)
+      .map(repo => repo.branch ? `\`${repo.name}\` (${repo.branch})` : `\`${repo.name}\``)
+      .join('、')
+    lines.push(`**仓库：** ${repoText}${data.repositories.length > 4 ? ` 等 ${data.repositories.length} 个` : ''}`)
+  }
+
+  lines.push('', buildProgressBodyMarkdown(data, validReports))
+  if (!isAbsoluteHttpUrl(data.detailUrl) && data.detailUrl)
+    lines.push('', `<font color="grey">详情：${data.detailUrl}</font>`)
+  return lines.join('\n')
+}
+
+export function buildFeishuProgressCard(
+  data: FeishuProgressCardData,
+  _options?: { streaming?: boolean },
+): FeishuV2Card {
+  const nowMs = data.nowMs ?? Date.now()
+  const elapsed = formatElapsedDuration(data.startedAt, nowMs)
+  const [done, total] = data.timeline?.progress ?? [0, 0]
+  const validReports = filterValidTimelineReports(data.timeline?.reports ?? [])
+  const finished = isProgressFinished(data)
+  const { template, headerPrefix, statusTag } = resolveProgressStatusMeta(data)
+  const headerTitle = clampSingleLine(`${headerPrefix} · ${data.ticketId} ${data.title}`, 72)
+
+  const compactRepoSummary = data.repositories.length > 0
+    ? `${data.repositories.slice(0, 2).map(repo => repo.branch ? `\`${repo.name}\` (${repo.branch})` : `\`${repo.name}\``).join('、')}${data.repositories.length > 2 ? ` 等 ${data.repositories.length} 个` : ''}`
+    : '<font color="grey">无绑定仓库</font>'
+
+  const compactDots = renderCompactDots(done, total)
+  const progressColumnContent = total > 0
+    ? `<font color="grey">执行进度</font>\n**${done} / ${total}** ${compactDots}\n${statusTag}`
+    : `<font color="grey">执行进度</font>\n${statusTag}`
+
+  const metricsColumnSet: Record<string, unknown> = {
+    tag: 'column_set',
+    flex_mode: 'trisect',
+    background_style: 'grey',
+    horizontal_spacing: 'small',
+    columns: [
+      {
+        tag: 'column',
+        width: 'weighted',
+        weight: 1,
+        elements: [
+          {
+            tag: 'markdown',
+            content: `<font color="grey">项目与仓库</font>\n**${data.projectName || '未指定'}**\n${compactRepoSummary}`,
+          },
+        ],
+      },
+      {
+        tag: 'column',
+        width: 'weighted',
+        weight: 1,
+        elements: [
+          {
+            tag: 'markdown',
+            content: progressColumnContent,
+          },
+        ],
+      },
+      {
+        tag: 'column',
+        width: 'weighted',
+        weight: 1,
+        elements: [
+          {
+            tag: 'markdown',
+            content: `<font color="grey">已耗时</font>\n**${elapsed}**`,
+          },
+        ],
+      },
+    ],
+  }
+
+  const elements: Record<string, unknown>[] = [
+    metricsColumnSet,
+    {
+      tag: 'markdown',
+      element_id: FEISHU_PROGRESS_ELEMENT_ID,
+      content: buildProgressBodyMarkdown(data, validReports),
+    },
+  ]
+
+  if (validReports.length > 0) {
+    elements.push({
+      tag: 'collapsible_panel',
+      expanded: false,
+      border: { color: 'grey', corner_radius: '8px' },
+      header: {
+        title: {
+          tag: 'plain_text',
+          content: buildStageReportPanelTitle(validReports),
+        },
+      },
+      elements: [
+        {
+          tag: 'markdown',
+          content: formatTimelineReportsMarkdown(validReports, finished),
+        },
+      ],
+    })
+  }
+
+  const hasHttpDetailUrl = isAbsoluteHttpUrl(data.detailUrl)
+  if (hasHttpDetailUrl) {
+    elements.push(
+      { tag: 'hr' },
+      {
+        tag: 'column_set',
+        flex_mode: 'none',
+        horizontal_spacing: 'small',
+        columns: [
+          v2ButtonColumn({
+            tag: 'button',
+            text: { tag: 'plain_text', content: '查看详情' },
+            type: 'default',
+            behaviors: [{ type: 'open_url', default_url: data.detailUrl }],
+          }),
+        ],
+      },
+    )
+  }
+
+  const baseFooter = data.status === 'failed'
+    ? `工单 ${data.ticketId} 执行异常，请前往 Web 详情页排查`
+    : data.status === 'cancelled'
+      ? `工单 ${data.ticketId} 已取消`
+      : data.status === 'ready'
+        ? `工单 ${data.ticketId} 已完成执行，请在验收卡片确认合入或打回`
+        : data.status === 'done'
+          ? `工单 ${data.ticketId} 已完成`
+          : data.status === 'queued'
+            ? `工单 ${data.ticketId} 已创建并排队 · Worker 启动后将自动原地更新`
+            : '时间线变化或每分钟自动刷新'
+  const footerNote = !hasHttpDetailUrl && data.detailUrl
+    ? `${baseFooter} · 详情：${data.detailUrl}`
+    : baseFooter
+
+  elements.push({
+    tag: 'markdown',
+    content: `<font color="grey">${footerNote}</font>`,
+    text_size: 'notation',
+  })
+
+  return {
+    schema: '2.0',
+    config: {
+      wide_screen_mode: true,
+      update_multi: true,
+    },
+    header: {
+      title: {
+        tag: 'plain_text',
+        content: headerTitle,
+      },
+      template,
+    },
+    body: {
+      elements,
+    },
+  }
+}
+
+const RESULT_REPO_STATUS_TAGS: Record<TicketRepositoryStatus, string> = {
+  pending: '<text_tag color=\'neutral\'>待处理</text_tag>',
+  ready: '<text_tag color=\'blue\'>待合入</text_tag>',
+  merged: '<text_tag color=\'green\'>已合入</text_tag>',
+  closed: '<text_tag color=\'neutral\'>已关闭</text_tag>',
+  rejected: '<text_tag color=\'orange\'>已打回</text_tag>',
+}
+
+function buildFeishuStatColumn(content: string): Record<string, unknown> {
+  return {
+    tag: 'column',
+    width: 'weighted',
+    weight: 1,
+    elements: [
+      {
+        tag: 'markdown',
+        content,
+      },
+    ],
+  }
+}
+
+function formatCompactMetricColumn(metric: DeliveryMetric): Record<string, unknown> {
+  const lines = [`<font color="grey">${clampSingleLine(metric.label, 18)}</font>`]
+  const valuePart = metric.before
+    ? `${clampSingleLine(metric.before, 14)} → **${clampSingleLine(metric.value, 22)}**`
+    : `**${clampSingleLine(metric.value, 22)}**`
+  lines.push(valuePart)
+  if (metric.delta) {
+    const color = metric.tone === 'good' ? 'green' : metric.tone === 'warn' ? 'orange' : 'neutral'
+    lines.push(`<text_tag color='${color}'>${clampSingleLine(metric.delta, 14)}</text_tag>`)
+  }
+  return buildFeishuStatColumn(lines.join('\n'))
+}
+
+function buildDynamicStatColumns(
+  pkg: DeliveryPackage | null,
+  repositories: readonly ChatResultCardRepo[],
+): Record<string, unknown>[] {
+  const columns: Record<string, unknown>[] = []
+  const metrics = pkg?.metrics ?? []
+  for (const metric of metrics.slice(0, 2))
+    columns.push(formatCompactMetricColumn(metric))
+
+  const verifications = pkg?.changeOverview?.verifications ?? []
+  if (columns.length < 3 && verifications.length > 0) {
+    const passed = verifications.filter(item => item.status === 'passed').length
+    const failed = verifications.filter(item => item.status === 'failed').length
+    const valueLine = failed > 0
+      ? '<font color="red">**有失败项**</font>'
+      : `<font color="green">**${passed}/${verifications.length} 通过**</font>`
+    columns.push(buildFeishuStatColumn(`<font color="grey">验证</font>\n${valueLine}`))
+  }
+
+  const dimensions = pkg?.changeOverview?.dimensions ?? []
+  if (columns.length < 3 && dimensions.length > 0) {
+    const fw = dimensions.find(dim => dim.key === 'framework')
+    const deps = dimensions.find(dim => dim.key === 'dependencies')
+    const risk = dimensions.find(dim => dim.status === 'risk')
+    const changed = dimensions.filter(dim => dim.status === 'changed')
+    if (fw?.status === 'unchanged' && deps?.status === 'unchanged') {
+      columns.push(buildFeishuStatColumn('<font color="grey">框架与依赖</font>\n**均未变更**'))
+    }
+    else if (risk) {
+      columns.push(buildFeishuStatColumn(`<font color="grey">风险提示</font>\n<font color="orange">**${clampSingleLine(risk.label, 14)}**</font>`))
+    }
+    else if (changed.length > 0) {
+      const label = clampSingleLine(changed.slice(0, 2).map(dim => dim.label).join(' / '), 18)
+      columns.push(buildFeishuStatColumn(`<font color="grey">主要变更</font>\n**${label}**`))
+    }
+  }
+
+  if (columns.length < 3 && repositories.length > 0) {
+    const prRepo = repositories.find(repo => repo.prUrl)
+    if (prRepo?.prUrl) {
+      const match = /\/(?:pull|pulls|merge_requests)\/(\d+)/i.exec(prRepo.prUrl)
+      const label = match ? `PR #${match[1]}` : '待合入'
+      columns.push(buildFeishuStatColumn(`<font color="grey">变更请求</font>\n**${label}**`))
+    }
+  }
+
+  return columns.slice(0, 3)
+}
+
+function buildCompactRadarTagStrip(dimensions: readonly ChangeRadarDimension[]): string | null {
+  if (!dimensions.length)
+    return null
+  const ordered = [
+    ...dimensions.filter(dim => dim.status === 'risk'),
+    ...dimensions.filter(dim => dim.status === 'changed'),
+    ...dimensions.filter(dim => dim.status === 'unchanged'),
+  ].slice(0, 6)
+  return ordered.map((dim) => {
+    if (dim.status === 'risk')
+      return `<text_tag color='orange'>! ${dim.label}</text_tag>`
+    if (dim.status === 'changed')
+      return `<text_tag color='blue'>● ${dim.label}</text_tag>`
+    return `<text_tag color='neutral'>${dim.label}未变</text_tag>`
+  }).join(' ')
+}
+
+function buildVerificationBullets(verifications: readonly VerificationBadge[]): string[] {
+  return verifications.map((item) => {
+    const detail = item.detail ? ` <font color="grey">· ${clampSingleLine(item.detail, 40)}</font>` : ''
+    if (item.status === 'passed')
+      return `<font color="green">✓</font> ${clampSingleLine(item.name, 28)}${detail}`
+    if (item.status === 'failed')
+      return `<font color="red">✕</font> ${clampSingleLine(item.name, 28)}${detail}`
+    return `<font color="grey">○ ${clampSingleLine(item.name, 28)}${item.detail ? ` · ${clampSingleLine(item.detail, 40)}` : ''}</font>`
+  })
+}
+
+function buildRenderableVisualBlocks(
+  visuals: readonly DeliveryVisual[],
+  imageKeys: Record<string, string>,
+): Record<string, unknown>[][] {
+  const blocks: Record<string, unknown>[][] = []
+  for (const visual of visuals) {
+    const shortTitle = clampSingleLine(visual.title, 40)
+    if (visual.kind === 'image') {
+      const imgKey = imageKeys[visual.fileName]
+      if (!imgKey)
+        continue
+      blocks.push([
+        { tag: 'markdown', content: `**${shortTitle}**` },
+        {
+          tag: 'img',
+          img_key: imgKey,
+          alt: { tag: 'plain_text', content: shortTitle },
+          preview: true,
+        },
+      ])
+    }
+    else if (visual.kind === 'mermaid') {
+      const imgKey = visual.renderedFileName ? imageKeys[visual.renderedFileName] : undefined
+      if (!imgKey)
+        continue
+      blocks.push([
+        { tag: 'markdown', content: `**${shortTitle}**` },
+        {
+          tag: 'img',
+          img_key: imgKey,
+          alt: { tag: 'plain_text', content: shortTitle },
+          preview: true,
+        },
+      ])
+    }
+    else if (visual.kind === 'compare') {
+      const beforeKey = imageKeys[visual.beforeFileName]
+      const afterKey = imageKeys[visual.afterFileName]
+      const beforeLabel = clampSingleLine(visual.beforeLabel || '改动前', 20)
+      const afterLabel = clampSingleLine(visual.afterLabel || '改动后', 20)
+      if (beforeKey && afterKey) {
+        blocks.push([
+          { tag: 'markdown', content: `**${shortTitle}**` },
+          {
+            tag: 'column_set',
+            flex_mode: 'bisect',
+            horizontal_spacing: 'small',
+            columns: [
+              {
+                tag: 'column',
+                width: 'weighted',
+                weight: 1,
+                elements: [
+                  { tag: 'markdown', content: `<font color="grey">${beforeLabel}</font>` },
+                  {
+                    tag: 'img',
+                    img_key: beforeKey,
+                    alt: { tag: 'plain_text', content: beforeLabel },
+                    preview: true,
+                  },
+                ],
+              },
+              {
+                tag: 'column',
+                width: 'weighted',
+                weight: 1,
+                elements: [
+                  { tag: 'markdown', content: `<font color="grey">${afterLabel}</font>` },
+                  {
+                    tag: 'img',
+                    img_key: afterKey,
+                    alt: { tag: 'plain_text', content: afterLabel },
+                    preview: true,
+                  },
+                ],
+              },
+            ],
+          },
+        ])
+      }
+      else if (afterKey || beforeKey) {
+        const singleKey = afterKey ?? beforeKey!
+        blocks.push([
+          { tag: 'markdown', content: `**${shortTitle}**` },
+          {
+            tag: 'img',
+            img_key: singleKey,
+            alt: { tag: 'plain_text', content: shortTitle },
+            preview: true,
+          },
+        ])
+      }
+    }
+  }
+  return blocks
+}
+
+function buildChangeOverviewDetailLines(overview: DeliveryChangeOverview | undefined): string[] {
+  if (!overview)
+    return []
+  const sections: string[] = []
+
+  if (overview.dimensions.length > 0) {
+    const dimLines: string[] = ['**改动明细**']
+    const active = overview.dimensions.filter(dim => dim.status !== 'unchanged')
+    for (const dim of active.slice(0, 6)) {
+      const prefix = dim.status === 'risk' ? '<font color="orange">!</font> ' : '<font color="blue">●</font> '
+      dimLines.push(`${prefix}**${dim.label}**：${clampSingleLine(dim.detail, 90)}`)
+    }
+    const unchanged = overview.dimensions.filter(dim => dim.status === 'unchanged')
+    if (unchanged.length > 0)
+      dimLines.push(`<font color="grey">未变更：${unchanged.map(dim => dim.label).join('、')}</font>`)
+    sections.push(dimLines.join('\n'))
+  }
+
+  if (overview.modules.length > 0) {
+    const modLines: string[] = ['**涉及模块**']
+    for (const mod of overview.modules.slice(0, 8)) {
+      const actionLabel = CHANGE_MODULE_ACTION_LABELS[mod.action] ?? mod.action
+      modLines.push(`• [${actionLabel}] **${clampSingleLine(mod.area, 36)}** — ${clampSingleLine(mod.summary, 64)}`)
+    }
+    sections.push(modLines.join('\n'))
+  }
+
+  if (overview.verifications.length > 0) {
+    const verifyLines = ['**验证记录**', ...buildVerificationBullets(overview.verifications.slice(0, 8))]
+    sections.push(verifyLines.join('\n'))
+  }
+
+  return sections
+}
+
+function extractHeadlineFromSummary(raw: string): string {
+  const firstLine = raw
+    .split(/\r?\n/)
+    .map(line => line.replace(/^[#>*\-\s]+/, '').trim())
+    .find(Boolean)
+  return firstLine ?? raw.trim()
+}
+
+const VISUAL_STEP_STATUS_TAGS: Record<VisualPlanStepStatus, string> = {
+  pending: '<text_tag color=\'neutral\'>待执行</text_tag>',
+  active: '<text_tag color=\'blue\'>进行中</text_tag>',
+  done: '<text_tag color=\'green\'>已完成</text_tag>',
+  risk: '<text_tag color=\'orange\'>需关注</text_tag>',
+}
+
+function collectAvailableMergeMethods(repositories: readonly ChatResultCardRepo[]): MergeMethod[] {
+  const actionable = repositories.filter(repo => repo.status === 'ready' || repo.status === 'rejected')
+  const source = actionable.length > 0 ? actionable : repositories
+  const found = new Set<MergeMethod>()
+  for (const repo of source) {
+    for (const method of repo.availableMergeMethods ?? [])
+      found.add(method)
+  }
+  const ordered: MergeMethod[] = []
+  if (found.has('pr'))
+    ordered.push('pr')
+  if (found.has('merge'))
+    ordered.push('merge')
+  if (found.has('squash'))
+    ordered.push('squash')
+  return ordered
+}
+
+export function buildFeishuVisualElements(
+  pkg: DeliveryPackage,
+  imageKeys: Record<string, string> = {},
+  options?: {
+    fallbackAlt?: string
+    includeHeadlineAndHighlights?: boolean
+    includeArtifactNote?: boolean
+  },
+): Record<string, unknown>[] {
+  const elements: Record<string, unknown>[] = []
+  const detailSections: string[] = []
+
+  if (options?.includeHeadlineAndHighlights !== false) {
+    if (pkg.headline?.trim()) {
+      elements.push({
+        tag: 'column_set',
+        flex_mode: 'none',
+        background_style: 'grey',
+        columns: [
+          {
+            tag: 'column',
+            width: 'weighted',
+            weight: 1,
+            elements: [
+              {
+                tag: 'markdown',
+                content: `**${clampSingleLine(pkg.headline, 160)}**`,
+              },
+            ],
+          },
+        ],
+      })
+    }
+    if (pkg.highlights.length > 0) {
+      const topHighlights = pkg.highlights.slice(0, 3)
+      elements.push({
+        tag: 'markdown',
+        content: topHighlights.map(item => `• ${clampSingleLine(item, 46)}`).join('\n'),
+      })
+      const hasOverflow = pkg.highlights.length > 3 || topHighlights.some(item => item.replace(/\s+/g, ' ').trim().length > 46)
+      if (hasOverflow) {
+        detailSections.push([
+          '**全部核心要点**',
+          ...pkg.highlights.slice(0, 8).map(item => `• ${clampSingleLine(item, 140)}`),
+        ].join('\n'))
+      }
+    }
+  }
+
+  const statColumns = buildDynamicStatColumns(pkg, [])
+  if (statColumns.length > 0) {
+    elements.push({
+      tag: 'column_set',
+      flex_mode: statColumns.length === 3 ? 'trisect' : statColumns.length === 2 ? 'bisect' : 'none',
+      background_style: 'grey',
+      horizontal_spacing: 'small',
+      columns: statColumns,
+    })
+  }
+  if (pkg.metrics.length > 2) {
+    detailSections.push([
+      '**更多指标**',
+      ...pkg.metrics.slice(2).map((m) => {
+        const val = m.before ? `${m.before} → ${m.value}` : m.value
+        const delta = m.delta ? ` (${m.delta})` : ''
+        return `• **${m.label}**：${val}${delta}`
+      }),
+    ].join('\n'))
+  }
+
+  const radarStrip = buildCompactRadarTagStrip(pkg.changeOverview?.dimensions ?? [])
+  if (radarStrip) {
+    elements.push({
+      tag: 'markdown',
+      content: radarStrip,
+    })
+  }
+
+  if (pkg.steps?.length) {
+    const stepLines = ['**执行步骤**']
+    pkg.steps.forEach((step, idx) => {
+      const tag = step.status ? `${VISUAL_STEP_STATUS_TAGS[step.status]} ` : ''
+      const detail = step.detail?.trim() ? ` — ${clampSingleLine(step.detail, 80)}` : ''
+      stepLines.push(`${idx + 1}. ${tag}**${clampSingleLine(step.title, 60)}**${detail}`)
+    })
+    elements.push({
+      tag: 'markdown',
+      content: stepLines.join('\n'),
+    })
+  }
+
+  const visualBlocks = buildRenderableVisualBlocks(pkg.visuals, imageKeys)
+  if (visualBlocks.length > 0)
+    elements.push(...visualBlocks[0]!)
+
+  detailSections.push(...buildChangeOverviewDetailLines(pkg.changeOverview))
+  const extraVisualBlocks = visualBlocks.slice(1)
+  if (detailSections.length > 0 || extraVisualBlocks.length > 0) {
+    const panelElements: Record<string, unknown>[] = []
+    if (detailSections.length > 0) {
+      panelElements.push({
+        tag: 'markdown',
+        content: detailSections.join('\n\n'),
+      })
+    }
+    for (const block of extraVisualBlocks)
+      panelElements.push(...block)
+    elements.push({
+      tag: 'collapsible_panel',
+      expanded: false,
+      border: { color: 'grey', corner_radius: '8px' },
+      header: {
+        title: {
+          tag: 'plain_text',
+          content: extraVisualBlocks.length > 0 ? '查看改动明细、验证与更多截图' : '查看改动明细与验证',
+        },
+      },
+      elements: panelElements,
+    })
+  }
+
+  if (options?.includeArtifactNote !== false) {
+    const urlArtifacts = (pkg.artifacts ?? []).filter(artifact => artifact.kind === 'url' && isAbsoluteHttpUrl(artifact.url))
+    if (urlArtifacts.length > 0) {
+      elements.push({
+        tag: 'markdown',
+        content: `**相关链接：** ${urlArtifacts.slice(0, 4).map(a => `[${a.title}](${a.url})`).join(' · ')}`,
+      })
+    }
+  }
+
+  return elements
+}
+
 export function buildFeishuResultCard(
   data: ChatResultCardData,
   options?: { note?: string },
@@ -423,80 +1678,277 @@ export function buildFeishuResultCard(
   const isDone = data.status === 'done'
   const isCancelled = data.status === 'cancelled'
   const isRunning = data.status === 'running'
+  const hasConflictKeyword = data.conflictFiles.some(item => /conflict|冲突/i.test(item))
+  const hasMergeError = data.hasConflicts || data.conflictFiles.length > 0
   const template: 'blue' | 'green' | 'grey' | 'orange' | 'red' = isDone
     ? 'green'
     : isCancelled
       ? 'grey'
-      : data.hasConflicts || isRunning
-        ? 'orange'
-        : 'blue'
+      : hasMergeError
+        ? (hasConflictKeyword ? 'orange' : 'red')
+        : isRunning
+          ? 'orange'
+          : 'blue'
   const headerPrefix = isDone
     ? '已合入完成'
     : isCancelled
       ? '已放弃'
       : isRunning
         ? '已打回修改'
-        : data.hasConflicts
-          ? '合入遇冲突'
+        : hasMergeError
+          ? (hasConflictKeyword ? '合入遇冲突' : '合入失败')
           : (RESULT_STATUS_LABELS[data.status] || '结果待验收')
-  const headerTitle = `${headerPrefix} · ${data.ticketId} ${data.title}`.slice(0, 80)
+  const headerTitle = clampSingleLine(`${headerPrefix} · ${data.ticketId} ${data.title}`, 72)
 
-  const lines: string[] = []
-  if (data.projectName)
-    lines.push(`**所属项目：** ${data.projectName}`)
-  if (data.summary)
-    lines.push('', data.summary.slice(0, 1200))
-  else
-    lines.push('', '已完成执行，请查看结果详情。')
+  const pkg = data.deliverables ?? null
+  const imageKeys = data.feishuImageKeys ?? {}
+  const summaryTrimmed = (data.summary || '').trim()
+  const rawHeadline = pkg?.headline?.trim() || extractHeadlineFromSummary(summaryTrimmed) || '已完成执行，请查看结果详情。'
+  const headlineText = clampSingleLine(rawHeadline, 160)
+  const topHeadlineContent = data.projectName
+    ? `**${headlineText}**\n<font color="grey">项目：${data.projectName}</font>`
+    : `**${headlineText}**`
+
+  const elements: Record<string, unknown>[] = [
+    {
+      tag: 'column_set',
+      flex_mode: 'none',
+      background_style: 'grey',
+      columns: [
+        {
+          tag: 'column',
+          width: 'weighted',
+          weight: 1,
+          elements: [
+            {
+              tag: 'markdown',
+              content: topHeadlineContent,
+            },
+          ],
+        },
+      ],
+    },
+  ]
+
+  const statColumns = buildDynamicStatColumns(pkg, data.repositories)
+  if (statColumns.length > 0) {
+    elements.push({
+      tag: 'column_set',
+      flex_mode: statColumns.length === 3 ? 'trisect' : statColumns.length === 2 ? 'bisect' : 'none',
+      background_style: 'grey',
+      horizontal_spacing: 'small',
+      columns: statColumns,
+    })
+  }
+
+  const detailSections: string[] = []
+
+  if (pkg?.highlights.length) {
+    const topHighlights = pkg.highlights.slice(0, 3)
+    elements.push({
+      tag: 'markdown',
+      content: topHighlights.map(item => `• ${clampSingleLine(item, 46)}`).join('\n'),
+    })
+    const hasHighlightOverflow = pkg.highlights.length > 3
+      || topHighlights.some(item => item.replace(/\s+/g, ' ').trim().length > 46)
+    if (hasHighlightOverflow) {
+      detailSections.push([
+        '**全部核心要点**',
+        ...pkg.highlights.slice(0, 8).map(item => `• ${clampSingleLine(item, 140)}`),
+      ].join('\n'))
+    }
+  }
+
+  if (pkg && pkg.metrics.length > 2) {
+    detailSections.push([
+      '**更多指标**',
+      ...pkg.metrics.slice(2).map((m) => {
+        const val = m.before ? `${m.before} → ${m.value}` : m.value
+        const delta = m.delta ? ` (${m.delta})` : ''
+        return `• **${m.label}**：${val}${delta}`
+      }),
+    ].join('\n'))
+  }
+
+  const radarStrip = buildCompactRadarTagStrip(pkg?.changeOverview?.dimensions ?? [])
+  if (radarStrip) {
+    elements.push({
+      tag: 'markdown',
+      content: radarStrip,
+    })
+  }
+
+  const visualBlocks = pkg ? buildRenderableVisualBlocks(pkg.visuals, imageKeys) : []
+  if (visualBlocks.length > 0)
+    elements.push(...visualBlocks[0]!)
+
+  detailSections.push(...buildChangeOverviewDetailLines(pkg?.changeOverview))
+
+  if (pkg?.steps?.length) {
+    const stepLines = ['**执行步骤**']
+    pkg.steps.forEach((step, idx) => {
+      const detail = step.detail?.trim() ? ` — ${clampSingleLine(step.detail, 80)}` : ''
+      stepLines.push(`${idx + 1}. **${clampSingleLine(step.title, 60)}**${detail}`)
+    })
+    detailSections.push(stepLines.join('\n'))
+  }
+
+  if (summaryTrimmed && summaryTrimmed.length > headlineText.length + 12) {
+    detailSections.push(`**完整报告**\n${summaryTrimmed.slice(0, 6_000)}`)
+  }
+
+  const extraVisualBlocks = visualBlocks.slice(1)
+  if (detailSections.length > 0 || extraVisualBlocks.length > 0) {
+    const panelElements: Record<string, unknown>[] = []
+    if (detailSections.length > 0) {
+      panelElements.push({
+        tag: 'markdown',
+        content: detailSections.join('\n\n'),
+      })
+    }
+    for (const block of extraVisualBlocks)
+      panelElements.push(...block)
+    elements.push({
+      tag: 'collapsible_panel',
+      expanded: false,
+      border: { color: 'grey', corner_radius: '8px' },
+      header: {
+        title: {
+          tag: 'plain_text',
+          content: extraVisualBlocks.length > 0 ? '查看改动明细、验证与更多截图' : '查看改动明细与验证',
+        },
+      },
+      elements: panelElements,
+    })
+  }
+
+  const tailLines: string[] = []
+  const urlArtifacts = (pkg?.artifacts ?? []).filter(artifact => artifact.kind === 'url' && isAbsoluteHttpUrl(artifact.url))
+  if (urlArtifacts.length > 0) {
+    tailLines.push(`**相关链接：** ${urlArtifacts.slice(0, 4).map(a => `[${a.title}](${a.url})`).join(' · ')}`)
+  }
 
   if (data.repositories.length > 0) {
-    lines.push('', '**仓库改动：**')
+    if (tailLines.length > 0)
+      tailLines.push('')
     for (const repo of data.repositories) {
-      const ref = repo.branch ? ` (\`${repo.branch}\`)` : ''
-      const stat = `+${repo.additions}/-${repo.deletions} · ${repo.filesChanged} 个文件`
-      const status = REPO_STATUS_LABELS[repo.status] ?? repo.status
-      const pr = repo.prUrl ? ` · [查看 PR](${repo.prUrl})` : ''
-      const err = repo.mergeError ? ` · **冲突/错误：** ${repo.mergeError}` : ''
-      lines.push(`- **${repo.name}**${ref}：${stat} · ${status}${pr}${err}`)
+      const statusTag = RESULT_REPO_STATUS_TAGS[repo.status] ?? `<text_tag color='neutral'>${REPO_STATUS_LABELS[repo.status] ?? repo.status}</text_tag>`
+      const pr = repo.prUrl ? ` · [PR](${repo.prUrl})` : ''
+      const err = repo.mergeError ? `\n<font color="red">⚠ ${clampSingleLine(repo.mergeError, 220)}</font>` : ''
+      tailLines.push(`• **${repo.name}** ${statusTag}${pr}${err}`)
     }
   }
 
   const hasHttpUrl = isAbsoluteHttpUrl(data.resultUrl)
-  if (!hasHttpUrl && data.resultUrl)
-    lines.push('', `**结果页路径：** \`${data.resultUrl}\``)
+  if (!hasHttpUrl && data.resultUrl) {
+    if (tailLines.length > 0)
+      tailLines.push('')
+    tailLines.push(`<font color="grey">结果路径：\`${data.resultUrl}\`</font>`)
+  }
 
-  const elements: Record<string, unknown>[] = [
-    {
+  if (tailLines.length > 0) {
+    elements.push({
       tag: 'markdown',
-      content: lines.join('\n'),
-    },
-  ]
+      content: tailLines.join('\n'),
+    })
+  }
 
   const actionColumns: Record<string, unknown>[] = []
-  if (hasHttpUrl) {
-    actionColumns.push(v2ButtonColumn({
-      tag: 'button',
-      text: { tag: 'plain_text', content: '查看结果' },
-      type: isReady ? 'default' : 'primary',
-      behaviors: [{ type: 'open_url', default_url: data.resultUrl }],
-    }))
-  }
   if (isReady) {
-    actionColumns.push(v2ButtonColumn({
-      tag: 'button',
-      text: { tag: 'plain_text', content: data.repositories.length > 0 ? '一键合入' : '确认完成' },
-      type: 'primary',
-      behaviors: [
-        {
-          type: 'callback',
-          value: {
-            action: 'result_merge',
-            ticketId: data.ticketId,
-            channelId: 'feishu',
-          } satisfies FeishuCardActionValue,
-        },
-      ],
-    }))
+    if (data.repositories.length === 0) {
+      actionColumns.push(v2ButtonColumn({
+        tag: 'button',
+        text: { tag: 'plain_text', content: '确认完成' },
+        type: 'primary',
+        behaviors: [
+          {
+            type: 'callback',
+            value: {
+              action: 'result_merge',
+              ticketId: data.ticketId,
+              channelId: 'feishu',
+            } satisfies FeishuCardActionValue,
+          },
+        ],
+      }))
+    }
+    else {
+      const methods = collectAvailableMergeMethods(data.repositories)
+      if (methods.length === 0) {
+        actionColumns.push(v2ButtonColumn({
+          tag: 'button',
+          text: { tag: 'plain_text', content: '同意合入' },
+          type: 'primary',
+          behaviors: [
+            {
+              type: 'callback',
+              value: {
+                action: 'result_merge',
+                ticketId: data.ticketId,
+                channelId: 'feishu',
+              } satisfies FeishuCardActionValue,
+            },
+          ],
+        }))
+      }
+      else {
+        const hasPr = methods.includes('pr')
+        if (hasPr) {
+          actionColumns.push(v2ButtonColumn({
+            tag: 'button',
+            text: { tag: 'plain_text', content: '合入 PR' },
+            type: 'primary',
+            behaviors: [
+              {
+                type: 'callback',
+                value: {
+                  action: 'result_merge',
+                  ticketId: data.ticketId,
+                  mergeMethod: 'pr',
+                  channelId: 'feishu',
+                } satisfies FeishuCardActionValue,
+              },
+            ],
+          }))
+        }
+        if (methods.includes('merge')) {
+          actionColumns.push(v2ButtonColumn({
+            tag: 'button',
+            text: { tag: 'plain_text', content: 'Merge 合入' },
+            type: hasPr ? 'default' : 'primary',
+            behaviors: [
+              {
+                type: 'callback',
+                value: {
+                  action: 'result_merge',
+                  ticketId: data.ticketId,
+                  mergeMethod: 'merge',
+                  channelId: 'feishu',
+                } satisfies FeishuCardActionValue,
+              },
+            ],
+          }))
+        }
+        if (methods.includes('squash')) {
+          actionColumns.push(v2ButtonColumn({
+            tag: 'button',
+            text: { tag: 'plain_text', content: 'Squash 合入' },
+            type: 'default',
+            behaviors: [
+              {
+                type: 'callback',
+                value: {
+                  action: 'result_merge',
+                  ticketId: data.ticketId,
+                  mergeMethod: 'squash',
+                  channelId: 'feishu',
+                } satisfies FeishuCardActionValue,
+              },
+            ],
+          }))
+        }
+      }
+    }
     actionColumns.push(v2ButtonColumn({
       tag: 'button',
       text: { tag: 'plain_text', content: '放弃' },
@@ -513,6 +1965,14 @@ export function buildFeishuResultCard(
       ],
     }))
   }
+  if (hasHttpUrl) {
+    actionColumns.push(v2ButtonColumn({
+      tag: 'button',
+      text: { tag: 'plain_text', content: '查看详情' },
+      type: isReady ? 'default' : 'primary',
+      behaviors: [{ type: 'open_url', default_url: data.resultUrl }],
+    }))
+  }
 
   if (actionColumns.length > 0) {
     elements.push(
@@ -526,6 +1986,41 @@ export function buildFeishuResultCard(
     )
   }
 
+  if (isReady) {
+    elements.push({
+      tag: 'form',
+      name: `result_reject_form_${data.ticketId.replace(/[^\w-]/g, '_')}`,
+      elements: [
+        {
+          tag: 'input',
+          name: 'reject_reason',
+          placeholder: {
+            tag: 'plain_text',
+            content: '如需打回修改，请填写修改原因或具体意见…',
+          },
+          width: 'fill',
+        },
+        {
+          tag: 'button',
+          name: 'submit_reject',
+          text: { tag: 'plain_text', content: '提交打回' },
+          type: 'danger',
+          form_action_type: 'submit',
+          behaviors: [
+            {
+              type: 'callback',
+              value: {
+                action: 'result_reject',
+                ticketId: data.ticketId,
+                channelId: 'feishu',
+              } satisfies FeishuCardActionValue,
+            },
+          ],
+        },
+      ],
+    })
+  }
+
   const footerNote = options?.note?.trim()
     || (isDone
       ? `工单 ${data.ticketId} 已完成收口`
@@ -535,7 +2030,7 @@ export function buildFeishuResultCard(
           ? `工单 ${data.ticketId} 已打回 Worker 继续修改`
           : data.hasConflicts
             ? '检测到合入冲突，请前往 Web 结果页解冲突或交回 Worker 处理'
-            : '也可引用回复「修改：<意见>」打回继续修改')
+            : '也可直接 @bot 回复「合入」/「拒绝：<原因>」/「放弃」')
   elements.push({
     tag: 'markdown',
     content: `<font color="grey">${footerNote}</font>`,
@@ -696,7 +2191,12 @@ export function shouldUseFeishuRichCard(text: string): boolean {
 
 export function buildFeishuRichReplyCard(
   text: string,
-  options?: { title?: string, mentionUserIds?: readonly string[] },
+  options?: {
+    title?: string
+    mentionUserIds?: readonly string[]
+    visualPackage?: DeliveryPackage | null
+    feishuImageKeys?: Record<string, string>
+  },
 ): FeishuV2Card {
   const mentions = [...new Set((options?.mentionUserIds ?? []).map(id => id.trim()).filter(Boolean))]
   const mentionLine = mentions.length > 0 ? `${mentions.map(id => `<at id="${id}"></at>`).join(' ')}\n\n` : ''
@@ -735,6 +2235,14 @@ export function buildFeishuRichReplyCard(
       tag: 'markdown',
       content: `${mentionLine}${text}`,
     })
+  }
+
+  if (options?.visualPackage) {
+    elements.push(...buildFeishuVisualElements(
+      options.visualPackage,
+      options.feishuImageKeys ?? {},
+      { fallbackAlt: options.title || options.visualPackage.headline || '附图' },
+    ))
   }
 
   return {
@@ -787,10 +2295,14 @@ export function parseFeishuCardAction(event: unknown): ChatInteractionAction | n
     decision = 'reject'
   else if (rawAction === 'answer' || rawAction === 'select')
     decision = 'answer'
+  else if (rawAction === 'ask_dismiss')
+    decision = 'ask_dismiss'
   else if (rawAction === 'result_merge')
     decision = 'result_merge'
   else if (rawAction === 'result_dismiss')
     decision = 'result_dismiss'
+  else if (rawAction === 'result_reject')
+    decision = 'result_reject'
   else if (rawAction === 'repo_add_approve')
     decision = 'repo_add_approve'
   else if (rawAction === 'repo_add_reject')
@@ -799,7 +2311,7 @@ export function parseFeishuCardAction(event: unknown): ChatInteractionAction | n
   if (!decision)
     return null
 
-  const isResultAction = decision === 'result_merge' || decision === 'result_dismiss'
+  const isResultAction = decision === 'result_merge' || decision === 'result_dismiss' || decision === 'result_reject'
   const ticketId = typeof value.ticketId === 'string' ? value.ticketId.trim() : ''
   const askId = isResultAction
     ? ticketId
@@ -807,9 +2319,27 @@ export function parseFeishuCardAction(event: unknown): ChatInteractionAction | n
   if (!askId)
     return null
 
-  const answerText = decision === 'answer' && typeof value.optionText === 'string' ? value.optionText.trim() : undefined
-  if (decision === 'answer' && !answerText)
-    return null
+  let mergeMethod: MergeMethod | undefined
+  if (decision === 'result_merge') {
+    const rawMethod = typeof value.mergeMethod === 'string' ? value.mergeMethod.trim().toLowerCase() : ''
+    if (rawMethod === 'pr' || rawMethod === 'merge' || rawMethod === 'squash')
+      mergeMethod = rawMethod
+  }
+
+  const formValue = isRecord(actionObj.form_value) ? actionObj.form_value : undefined
+  let answerText: string | undefined
+  if (decision === 'answer') {
+    answerText = typeof value.optionText === 'string' ? value.optionText.trim() : undefined
+    if (!answerText)
+      return null
+  }
+  else if (decision === 'result_reject') {
+    const rawReason = (typeof formValue?.reject_reason === 'string' && formValue.reject_reason.trim())
+      || (typeof value.reject_reason === 'string' && value.reject_reason.trim())
+      || (typeof value.reason === 'string' && value.reason.trim())
+      || ''
+    answerText = rawReason
+  }
 
   const operator = isRecord(body.operator)
     ? body.operator
@@ -857,6 +2387,7 @@ export function parseFeishuCardAction(event: unknown): ChatInteractionAction | n
     askId,
     ...(ticketId ? { ticketId } : {}),
     decision,
+    ...(mergeMethod ? { mergeMethod } : {}),
     ...(answerText ? { answerText } : {}),
     senderId,
     ...(senderName ? { senderName } : {}),

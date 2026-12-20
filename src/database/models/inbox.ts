@@ -117,6 +117,16 @@ export class Inbox extends Model<DB, 'inbox'> {
     return row && inboxRow(row)
   }
 
+  async findByTriggerAndPurpose(triggerId: string, replyPurpose: InboxReplyPurpose): Promise<InboxRow | undefined> {
+    const row = await this.db
+      .selectFrom('inbox')
+      .selectAll()
+      .where('triggerId', '=', triggerId)
+      .where('replyPurpose', '=', replyPurpose)
+      .executeTakeFirst()
+    return row && inboxRow(row)
+  }
+
   async findLatestResultByTicket(ticketId: string, channelId?: string): Promise<InboxRow | undefined> {
     let query = this.db
       .selectFrom('inbox')
@@ -516,6 +526,62 @@ export class Inbox extends Model<DB, 'inbox'> {
     return row && inboxRow(row)
   }
 
+  async dismissByUser(id: string, reason: string, closedAt: string): Promise<InboxRow | undefined> {
+    const row = await this.db
+      .updateTable('inbox')
+      .set({
+        status: 'cancelled',
+        closedAt,
+        closedReason: reason.trim() || 'user_dismissed',
+        deliveryState: 'cancelled',
+        nextRetryAt: null,
+        deliveryError: null,
+      })
+      .where('id', '=', id)
+      .where('type', '=', 'user')
+      .where('kind', '=', 'ask')
+      .where('status', '=', 'pending')
+      .returningAll()
+      .executeTakeFirst()
+    return row && inboxRow(row)
+  }
+
+  async closeRelatedPendingAsks(source: InboxRow, closedAt: string, reason: string): Promise<number> {
+    if (source.kind !== 'ask')
+      return 0
+    let query = this.db
+      .updateTable('inbox')
+      .set({
+        status: 'cancelled',
+        closedAt,
+        closedReason: reason,
+        deliveryState: 'cancelled',
+        nextRetryAt: null,
+        deliveryError: null,
+      })
+      .where('id', '!=', source.id)
+      .where('kind', '=', 'ask')
+      .where('status', '=', 'pending')
+    if (source.ticketId) {
+      query = query.where('ticketId', '=', source.ticketId)
+    }
+    else if (source.threadId) {
+      query = query.where('threadId', '=', source.threadId)
+    }
+    else if (source.triggerId) {
+      query = query.where('triggerId', '=', source.triggerId)
+    }
+    else {
+      return 0
+    }
+    if (source.type === 'user')
+      query = query.where('type', 'in', [storedRole.reception, storedRole.orchestrator, storedRole.manager, 'user'])
+    else
+      query = query.where('type', '=', 'user')
+    const result = await query.executeTakeFirst()
+    return Number(result.numUpdatedRows ?? 0)
+  }
+
   async enqueueAnswer(row: InboxRow): Promise<void> {
     if (!row.answer || !row.answeredBy || (row.origin !== 'reception' && row.origin !== 'orchestrator' && row.origin !== 'manager'))
       return
@@ -590,6 +656,7 @@ export class Inbox extends Model<DB, 'inbox'> {
       .where(eb => eb.or([eb('triggerId', 'is not', null), eb('replyPurpose', '=', 'notice'), eb('replyPurpose', '=', 'result')]))
       .where('kind', 'in', ['notice', 'ask'])
       .where('status', '=', 'pending')
+      .where(eb => eb.or([eb('kind', '!=', 'ask'), eb('deliveryState', '!=', 'sent')]))
       .orderBy('seq')
       .execute()
     return rows.map(inboxRow)

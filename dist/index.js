@@ -1,4 +1,4 @@
-import { $ as addressedToBot, A as chatEnvironment, B as setting, C as githubResource, D as repository, E as inbox, F as registerMissingThreads, G as isThreadSubscribedForTrigger, H as channelResource, I as resolveChatTriggerAuthority, J as relayChatReplyToReception, K as markThread, L as triggerStrength, M as authorizationDenialMessage, N as isChannelAdministrator, O as worktree, P as latestTriggerStrength, Q as questionParameters, R as chat, S as isGitChannelId, St as ChannelError, T as bot, U as filterContextThreadsForRole, V as assertRoleCanReadThread, W as filterTicketThreadsForRole, X as requireObserved, Y as replyKey, Z as shortKind, _ as isBotChannelId, _t as now, a as worker$1, at as CHAT_SCENARIO_PRESET_LABELS, b as shell, bt as text, c as isMemorySection, ct as resolveEffectivePersona, d as consumeTicketApprovalGrant, dt as listChatChannelIds, et as ticketAllowed, f as findTicketApprovalGrant, ft as db, g as resolveEffectiveTicketPolicy, gt as digest, h as registerTicketApproval, ht as isForbiddenRepoPath, i as extractBotScopeAndId, it as readChatArchive, j as authorization, k as references, l as memory, lt as resolveGroupPolicy, m as normalizeAndValidateTicketApproval, mt as DSH_PLUGIN_HOME, n as formatRoundContext, nt as triggerRouting, o as session, ot as extractChatScopeAndId, p as hasTicketApprovalGrant, pt as isOpenAsk, q as relayChatAskToReception, r as enqueueQuestion, rt as defineService, s as server, st as isGroupListened, t as registerDsBot, tt as ticketAuthorizationRequired, u as channel, ut as isChatChannelId, v as courier, vt as number, w as project, x as hasGitCapability, xt as timestamp, y as git, yt as record, z as roleModel } from "./room-Y_WgmcFR.js";
+import { $ as relayChatReplyToReception, A as repository, B as registerMissingThreads, C as shell, Ct as now, D as project, Dt as timestamp, E as githubResource, Et as text, F as authorizationDenialMessage, G as setting, H as triggerStrength, I as askScopeKeyOf, J as filterContextThreadsForRole, K as assertRoleCanReadThread, L as askWait, M as references, N as chatEnvironment, O as bot, Ot as ChannelError, P as authorization, Q as relayChatAskToReception, R as isChannelAdministrator, S as git, St as digest, T as isGitChannelId, Tt as record, U as chat, V as resolveChatTriggerAuthority, W as roleModel, X as isThreadSubscribedForTrigger, Y as filterTicketThreadsForRole, Z as markThread, _ as normalizeAndValidateTicketApproval, _t as listChatChannelIds, a as worker$1, at as ticketAllowed, b as isBotChannelId, bt as DSH_PLUGIN_HOME, c as notifyTicketReady, ct as readChatArchive, d as isMemorySection, dt as CHAT_SCENARIO_PRESET_LABELS, et as replyKey, f as memory, ft as extractChatScopeAndId, g as hasTicketApprovalGrant, gt as isChatChannelId, h as findTicketApprovalGrant, ht as resolveGroupPolicy, i as extractBotScopeAndId, it as addressedToBot, j as worktree, k as inbox, l as session, lt as deliverable, m as consumeTicketApprovalGrant, mt as resolveEffectivePersona, n as formatRoundContext, nt as shortKind, o as notifyFeishuTicketCreated, ot as ticketAuthorizationRequired, p as channel, pt as isGroupListened, q as channelResource, r as enqueueQuestion, rt as questionParameters, s as syncRunningFeishuProgressCards, st as triggerRouting, t as registerDsBot, tt as requireObserved, u as server, ut as defineService, v as registerTicketApproval, vt as db, w as hasGitCapability, wt as number, x as courier, xt as isForbiddenRepoPath, y as resolveEffectiveTicketPolicy, yt as isOpenAsk, z as latestTriggerStrength } from "./room-CrZvMG0q.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -674,6 +674,246 @@ function resolveSources(refs, input) {
 		triggerId: input.triggerId === void 0 ? void 0 : refs.resolve("tr", input.triggerId)
 	};
 }
+// src/ai/_shared/tools/visual-schema.ts
+const visualBlockParameterSpec = {
+	type: "object",
+	additionalProperties: false,
+	description: "可选统一可视化块（用于 Web 成果页/行动中心及飞书/微信/QQ 卡片与长图/PDF 渲染）：支持核心结论、要点、指标对比、执行步骤计划、变更全景雷达、图片/前后对比图/Mermaid 流程图与产物链接。",
+	properties: {
+		headline: {
+			type: "string",
+			description: "一句话核心结论（展示在卡片与可视化面板顶部）。"
+		},
+		highlights: {
+			type: "array",
+			items: { type: "string" },
+			description: "2-5 条用户可见的核心要点。"
+		},
+		metrics: {
+			type: "array",
+			description: "关键量化指标对比（如耗时、通过率、体积变化）。",
+			items: {
+				type: "object",
+				additionalProperties: false,
+				properties: {
+					label: {
+						type: "string",
+						required: true
+					},
+					value: {
+						type: "string",
+						required: true
+					},
+					before: { type: "string" },
+					delta: { type: "string" },
+					tone: {
+						type: "string",
+						enum: [
+							"good",
+							"warn",
+							"neutral"
+						]
+					}
+				}
+			}
+		},
+		steps: {
+			type: "array",
+			description: "方案计划或关键步骤清单（适用于方案确认、拆解说明与阶段进度）。",
+			items: {
+				type: "object",
+				additionalProperties: false,
+				properties: {
+					title: {
+						type: "string",
+						required: true
+					},
+					detail: { type: "string" },
+					status: {
+						type: "string",
+						enum: [
+							"pending",
+							"active",
+							"done",
+							"risk"
+						]
+					}
+				}
+			}
+		},
+		changeOverview: {
+			type: "object",
+			additionalProperties: false,
+			description: "工程变更全景概览：变更维度雷达、核心改动模块与验证通过状态。",
+			properties: {
+				dimensions: {
+					type: "array",
+					description: "架构/依赖/数据层/接口/配置/UI/测试/兼容性影响雷达。",
+					items: {
+						type: "object",
+						additionalProperties: false,
+						properties: {
+							key: {
+								type: "string",
+								enum: [
+									"framework",
+									"dependencies",
+									"schema",
+									"api",
+									"config",
+									"ui",
+									"tests",
+									"breaking"
+								],
+								required: true
+							},
+							label: {
+								type: "string",
+								required: true
+							},
+							status: {
+								type: "string",
+								enum: [
+									"changed",
+									"unchanged",
+									"risk"
+								],
+								required: true
+							},
+							detail: {
+								type: "string",
+								required: true
+							}
+						}
+					}
+				},
+				modules: {
+					type: "array",
+					description: "核心变动模块列表。",
+					items: {
+						type: "object",
+						additionalProperties: false,
+						properties: {
+							area: {
+								type: "string",
+								required: true
+							},
+							action: {
+								type: "string",
+								enum: [
+									"added",
+									"modified",
+									"refactored",
+									"removed",
+									"fixed"
+								],
+								required: true
+							},
+							summary: {
+								type: "string",
+								required: true
+							}
+						}
+					}
+				},
+				verifications: {
+					type: "array",
+					description: "验证项与通过徽章。",
+					items: {
+						type: "object",
+						additionalProperties: false,
+						properties: {
+							name: {
+								type: "string",
+								required: true
+							},
+							status: {
+								type: "string",
+								enum: [
+									"passed",
+									"failed",
+									"skipped"
+								],
+								required: true
+							},
+							detail: { type: "string" }
+						}
+					}
+				}
+			}
+		},
+		visuals: {
+			type: "array",
+			description: "可视化视觉成果：image（单图截图/效果图）、compare（改动前/后双图对比）、mermaid（架构/流程图）。本地文件路径将自动持久化托管。",
+			items: {
+				type: "object",
+				additionalProperties: false,
+				properties: {
+					kind: {
+						type: "string",
+						enum: [
+							"image",
+							"compare",
+							"mermaid"
+						],
+						required: true
+					},
+					title: {
+						type: "string",
+						required: true
+					},
+					caption: { type: "string" },
+					path: {
+						type: "string",
+						description: "kind=image 时本地图片路径（PNG/JPG/WebP/SVG）。"
+					},
+					beforePath: {
+						type: "string",
+						description: "kind=compare 时改动前图片路径。"
+					},
+					afterPath: {
+						type: "string",
+						description: "kind=compare 时改动后图片路径。"
+					},
+					beforeLabel: { type: "string" },
+					afterLabel: { type: "string" },
+					diagram: {
+						type: "string",
+						description: "kind=mermaid 时 Mermaid 图源码。"
+					}
+				}
+			}
+		},
+		artifacts: {
+			type: "array",
+			description: "可供预览或下载的交付产物（如 Markdown 报告、PDF、HTML 预览页或线上 URL）。",
+			items: {
+				type: "object",
+				additionalProperties: false,
+				properties: {
+					title: {
+						type: "string",
+						required: true
+					},
+					kind: {
+						type: "string",
+						enum: [
+							"pdf",
+							"report",
+							"html",
+							"file",
+							"url"
+						]
+					},
+					pathOrUrl: {
+						type: "string",
+						required: true
+					}
+				}
+			}
+		}
+	}
+};
 // src/ai/_shared/tools/channel.ts
 function isMessagingChannelId(value) {
 	return isChatChannelId(value) || isBotChannelId(value);
@@ -1118,9 +1358,9 @@ async function assertResultReady(triggerId, threadId, identity) {
 	if (!tickets.length) throw new Error("result 需要关联工单支撑：当前触发没有属于本项目的工单，不能交付最终结果");
 	for (const ticket of tickets) {
 		if (ticket.status === "cancelled") continue;
-		if (["ready", "done"].includes(ticket.status) || ticket.prState === "merged") return;
+		if (["ready", "done"].includes(ticket.status) || ticket.prState === "merged") return ticket;
 		const latest = (await db.worker.listByTicket(ticket.id)).toSorted((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id)).at(-1);
-		if (latest && (latest.reportState === "ready" || latest.reportState === "dropped")) return;
+		if (latest && (latest.reportState === "ready" || latest.reportState === "dropped")) return ticket;
 	}
 	const summary = tickets.map((ticket) => `${ticket.id}(${ticket.status})`).join("、");
 	throw new Error(`result 只能在工单就绪或结束后发送：当前工单未就绪（${summary}）`);
@@ -1167,6 +1407,10 @@ async function noticeReply(args, identity, exec, refs) {
 		ticketId: null,
 		message: args.text
 	});
+	if (args.visual && typeof args.visual === "object") await deliverable.saveVisualPackage(row.id, args.visual, {
+		title: args.text?.slice(0, 60),
+		summary: args.text
+	}).catch(() => void 0);
 	if (row.status === "pending") getMessagingChannel(target.channelId)?.publish(row.id).catch(() => void 0);
 	return replyResponse(refs, row, "notice");
 }
@@ -1214,7 +1458,8 @@ const send_channel = defineTool({
 				"card"
 			],
 			description: "可选，飞书卡片呈现模式：auto（默认，长文本/代码块/表格自动卡片）、text（强制纯文本/富文本）、card（强制卡片）。"
-		}
+		},
+		visual: visualBlockParameterSpec
 	},
 	output: {
 		schema: {
@@ -1244,7 +1489,7 @@ const send_channel = defineTool({
 			const tickets = await Promise.all((await db.ticketThread.listByThread(thread.id)).filter((link) => link.relation !== "context").map((link) => db.ticket.findById(link.ticketId)));
 			if (!(identity.projectId ? await db.inbox.isRoutedToManager(identity.projectId, trigger.id) : false) && !tickets.some((ticket) => ticket?.projectId === identity.projectId)) throw new Error("触发不属于当前项目");
 		}
-		if (purpose === "result" && !isDirectBotDelegation(thread)) await assertResultReady(trigger.id, thread.id, identity);
+		const resultTicket = purpose === "result" && !isDirectBotDelegation(thread) ? await assertResultReady(trigger.id, thread.id, identity) : void 0;
 		const subscribed = await isThreadSubscribedForTrigger(thread.id, trigger.at);
 		if (!addressedToBot({
 			mentioned: Boolean(trigger.mentioned),
@@ -1252,6 +1497,15 @@ const send_channel = defineTool({
 		})) {
 			if (thread.kind === "chat") throw new Error("这条群聊消息没有 @ bot，也没有对应建单订阅，不能直接对外发言：若需人工确认建单请调用 ask_user（附 triggerId 与 approval），无需跟进则保持静默并结束邮件");
 			throw new Error("这条消息没有 @ bot，也不是已订阅话题上的跟进：只做分诊记录，不对外发言");
+		}
+		if (resultTicket && thread.kind === "chat" && isChatChannelId(thread.channelId) && !isDirectBotDelegation(thread)) {
+			await deliverable.ensureForTicket(resultTicket.id).catch(() => void 0);
+			const sent = await notifyTicketReady(resultTicket.id, {
+				forceNew: true,
+				triggerId: trigger.id
+			});
+			if (identity.role === "manager" && identity.projectId) await triggerRouting.claimForReply(identity.projectId, trigger.id);
+			if (sent) return line(`sent_result_card ${resultTicket.id}`, refs.short("i", sent.inboxId), "purpose=result", `role=${identity.role}`);
 		}
 		const mentionUserIds = Array.isArray(args.mentionUserIds) ? args.mentionUserIds.map((id) => id.trim()).filter(Boolean) : [];
 		const cardMode = args.cardMode === "auto" || args.cardMode === "text" || args.cardMode === "card" ? args.cardMode : void 0;
@@ -1267,6 +1521,10 @@ const send_channel = defineTool({
 				mentionUserIds,
 				cardMode
 			});
+			if (args.visual && typeof args.visual === "object") await deliverable.saveVisualPackage(row.id, args.visual, {
+				title: args.text?.slice(0, 60),
+				summary: args.text
+			}).catch(() => void 0);
 			inbox.deliver().catch(() => void 0);
 			return line(`relayed_to_reception ${refs.short("i", row.id)}`, `purpose=${purpose}`, `target=reception`, `mainAgentId=${mainAgentId}`);
 		}
@@ -1287,6 +1545,10 @@ const send_channel = defineTool({
 		});
 		if (identity.role === "manager" && identity.projectId) await triggerRouting.claimForReply(identity.projectId, trigger.id);
 		if (row.status === "pending" && thread.kind === "chat" && isMessagingChannelId(thread.channelId)) {
+			if (args.visual && typeof args.visual === "object") await deliverable.saveVisualPackage(row.id, args.visual, {
+				title: args.text?.slice(0, 60),
+				summary: args.text
+			}).catch(() => void 0);
 			if (mentionUserIds.length > 0 || cardMode) await courier.record(thread.channelId, "reply_meta", row.id, {
 				...mentionUserIds.length > 0 ? { mentionUserIds } : {},
 				...cardMode ? { cardMode } : {}
@@ -1947,22 +2209,30 @@ const report$1 = defineTool({
 });
 const ask$1 = defineTool({
 	name: "ask",
-	description: "向主编排提问。发完这条工作线停下，答案到了会被 prompt 回来；会话本身继续处理别的票。",
+	description: "向主编排提问。运行中默认原地异步阻塞等待答复（有新消息到达时自动让出并可传 waitAskId 续等）；传 wait=false 仅排队立即返回。",
 	parameters: {
 		question: {
 			type: "string",
-			required: true,
-			description: "要主编排回答或转问人类的问题，一句话说清。"
+			description: "要主编排回答或转问人类的问题，一句话说清。首次提问必填；传 waitAskId 恢复等待时可省略。"
 		},
 		ticketId: {
 			type: "string",
 			description: "只做溯源，写进 Inbox.ticketId，不参与路由。"
-		}
+		},
+		waitAskId: {
+			type: "string",
+			description: "恢复等待此前被中断的待答 ask（传原 ask 短 ID 或完整 ID）。"
+		},
+		wait: {
+			type: "boolean",
+			description: "是否阻塞等待答复；运行中默认 true，传 false 仅排队后立即返回。"
+		},
+		visual: visualBlockParameterSpec
 	},
 	output: {
 		schema: {
 			type: "string",
-			description: "单行回执：已排队 ask 的短 id 与去向。"
+			description: "单行回执：答复内容、关闭原因、打断提示或已排队 ask 的短 id 与去向。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -1973,19 +2243,50 @@ const ask$1 = defineTool({
 		const identity = await session.resolve(exec.agent?.session.id ?? "");
 		if (!identity) throw new Error("当前会话没有 Supermesh 身份");
 		if (identity.role !== "manager" || !identity.projectId) throw new Error("仅项目编排可调用");
-		const ticket = args.ticketId ? await db.ticket.requireOpen(args.ticketId, identity.projectId) : void 0;
-		const project = await db.project.findById(identity.projectId);
 		const refs = await references.load(identity);
-		const row = await db.inbox.enqueueAsk({
-			type: "orchestrator",
-			projectId: identity.projectId,
-			mainAgentId: ticket?.mainAgentId ?? project?.defaultMainAgentId ?? null,
-			origin: "manager",
-			kind: "ask",
-			ticketId: args.ticketId ?? null,
-			message: args.question
+		let askId;
+		const resumeId = args.waitAskId?.trim();
+		if (resumeId) {
+			const resolvedId = refs.resolve("i", resumeId);
+			const existing = await db.inbox.findById(resolvedId);
+			if (!existing || existing.kind !== "ask" || existing.origin !== "manager" || existing.projectId !== identity.projectId) throw new Error("找不到属于当前项目的待答 ask");
+			askId = existing.id;
+		} else {
+			const question = args.question?.trim();
+			if (!question) throw new Error("提问必须提供 question，或传 waitAskId 恢复等待");
+			const ticket = args.ticketId ? await db.ticket.requireOpen(args.ticketId, identity.projectId) : void 0;
+			const project = await db.project.findById(identity.projectId);
+			const row = await db.inbox.enqueueAsk({
+				type: "orchestrator",
+				projectId: identity.projectId,
+				mainAgentId: ticket?.mainAgentId ?? project?.defaultMainAgentId ?? null,
+				origin: "manager",
+				kind: "ask",
+				ticketId: args.ticketId ?? null,
+				message: question
+			});
+			if (args.visual && typeof args.visual === "object") await deliverable.saveVisualPackage(row.id, args.visual, {
+				workspaceDir: ticket?.workspaceDir,
+				title: ticket?.title ?? project?.name,
+				projectName: project?.name,
+				summary: question
+			}).catch(() => void 0);
+			inbox.deliver().catch(() => void 0);
+			askId = row.id;
+		}
+		if (!(args.wait === true || args.wait !== false && (Boolean(resumeId) || Boolean(exec.toolStep)))) return `queued ask ${refs.short("i", askId)} → orchestrator`;
+		const outcome = await askWait.wait({
+			askId,
+			sessionId: exec.agent?.session.id ?? "",
+			scopeKey: askScopeKeyOf({
+				role: "manager",
+				projectId: identity.projectId
+			}),
+			signal: exec.signal
 		});
-		return `queued ask ${refs.short("i", row.id)} → orchestrator`;
+		if (outcome.status === "answered") return `answered ${refs.short("i", askId)} · ${outcome.answer}`;
+		if (outcome.status === "dismissed") return `dismissed ${refs.short("i", askId)} · ${outcome.reason}`;
+		return `interrupted ${refs.short("i", askId)} · reason=${outcome.reason}${outcome.detail ? ` (${outcome.detail})` : ""} · 原提问保持待答，处理完新消息后可传 waitAskId="${refs.short("i", askId)}" 继续等待`;
 	}
 });
 const escalate = defineTool({
@@ -2733,23 +3034,26 @@ const manager = definePreset({
 // src/ai/_shared/tools/communicate.ts
 const answer = defineTool({
 	name: "answer",
-	description: "回答下面升上来的 ask：填 answer，标 status=done，答案由投递队列送回发起方。Worker 这一轮已结束也会被重新拉起；会话已归档才改投项目编排。",
+	description: "回答下面升上来的 ask，或由前台接待/主编排代为结案或关闭用户侧待答卡片（传入 dismiss: true 可直接忽略并关闭异常/过期提问卡）。回答后由投递队列送回发起方，Worker 这一轮已结束也会被重新拉起。",
 	parameters: {
 		askId: {
 			type: "string",
 			required: true,
-			description: "要回答的那条 ask 的 Inbox id。"
+			description: "要回答或关闭的那条 ask 的 Inbox id（支持 i: 短 ID）。"
 		},
 		text: {
 			type: "string",
-			required: true,
-			description: "答案正文。发起方会原样收到。"
+			description: "答案正文或关闭原因。普通回答时必填；dismiss=true 时可选。"
+		},
+		dismiss: {
+			type: "boolean",
+			description: "true 时关闭/忽略用户侧待答提问卡（原地更新飞书卡片并级联收口关联 ask），不把正文当作有效答复送回执行层。"
 		}
 	},
 	output: {
 		schema: {
 			type: "string",
-			description: "单行回执：答案已记录并进入投递队列。"
+			description: "单行回执：答案已记录并进入投递队列，或待答卡片已关闭。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -2764,7 +3068,45 @@ const answer = defineTool({
 		if (!scope) throw new Error("会话身份不完整");
 		const refs = await references.load(identity);
 		const askId = refs.resolve("i", args.askId);
-		await db.inbox.answerScoped(askId, args.text, scope, (/* @__PURE__ */ new Date()).toISOString());
+		const text = (args.text ?? "").trim();
+		const target = await db.inbox.findById(askId);
+		const now = (/* @__PURE__ */ new Date()).toISOString();
+		if (target && target.type === "user" && target.kind === "ask" && isOpenAsk(target) && (identity.role === "reception" || identity.role === "orchestrator") && (!identity.mainAgentId || !target.mainAgentId || target.mainAgentId === identity.mainAgentId)) {
+			if (args.dismiss) {
+				const reason = text || "已由前台关闭该提问";
+				if (!await inbox.dismissAskByUser(askId, reason, now)) throw new Error("提问已处理或已关闭");
+				if (target.externalMessageId && target.channelId && isChatChannelId(target.channelId)) {
+					const channel = chat.getChannel(target.channelId);
+					const buildAskClosed = channel?.driver.facets.interactive?.buildAskClosedCard;
+					if (buildAskClosed && channel?.updateMessage) await channel.updateMessage(target.externalMessageId, buildAskClosed({
+						question: target.message,
+						status: "dismissed",
+						note: reason
+					})).catch(() => void 0);
+				}
+				return `dismissed ${refs.short("i", askId)} · cancelled`;
+			}
+			if (!text) throw new Error("回答待答问题时必须提供 text");
+			if (!await inbox.answerAskByUser(askId, text, now)) throw new Error("提问已处理或已关闭");
+			if (target.externalMessageId && target.channelId && isChatChannelId(target.channelId)) {
+				const channel = chat.getChannel(target.channelId);
+				const buildAskClosed = channel?.driver.facets.interactive?.buildAskClosedCard;
+				if (buildAskClosed && channel?.updateMessage) await channel.updateMessage(target.externalMessageId, buildAskClosed({
+					question: target.message,
+					status: "answered",
+					answer: text,
+					note: "已收口回答"
+				})).catch(() => void 0);
+			}
+			await inbox.deliverAnswers();
+			return `answered ${refs.short("i", askId)} · done · delivery=queued`;
+		}
+		if (!text) throw new Error("回答待答问题时必须提供 text");
+		const answered = await db.inbox.answerScoped(askId, text, scope, now);
+		if (askWait.resolveAnswered(askId, text)) {
+			if (answered.origin === "worker") await db.inbox.finishAnswer(askId, now);
+			else await db.inbox.settleAnswer(askId, now);
+		}
 		return `answered ${refs.short("i", askId)} · done · delivery=queued`;
 	}
 });
@@ -2895,11 +3237,27 @@ async function requireMeshProject(threadIds, projectId) {
 	}
 }
 // src/ai/orchestrator/tools/communicate.ts
+function formatAskWaitResult(refs, askId, outcome) {
+	if (outcome.status === "answered") return `answered ${refs.short("i", askId)} · ${outcome.answer}`;
+	if (outcome.status === "dismissed") return `dismissed ${refs.short("i", askId)} · ${outcome.reason}`;
+	return `interrupted ${refs.short("i", askId)} · reason=${outcome.reason}${outcome.detail ? ` (${outcome.detail})` : ""} · 原提问保持待答，处理完新消息后可传 waitAskId="${refs.short("i", askId)}" 继续等待`;
+}
+function summarizeVisualNote(visual) {
+	const parts = [];
+	if (visual.headline?.trim()) parts.push(`结论：${visual.headline.trim()}`);
+	if (visual.steps?.length) parts.push(`步骤(${visual.steps.length})：${visual.steps.map((step) => step.title).slice(0, 4).join(" → ")}`);
+	if (visual.visuals?.length) parts.push(`图表(${visual.visuals.length})：${visual.visuals.map((item) => `${item.kind}:${item.title}`).slice(0, 3).join("、")}`);
+	return `[附带可视化块] ${parts.join("；") || "含结构化可视化内容"}（转交 ask_user 时可同步附带 visual 参数）`;
+}
 const ask_user = defineTool({
 	name: "ask_user",
 	description: "向用户提问或发起建单审批确认（前台接待直接发出，主编排在聊天话题自动中继前台发声）。省略 triggerId 时仅留在 Web 行动中心。",
 	parameters: {
 		...questionParameters,
+		question: {
+			type: "string",
+			description: "用一句话提问，选项放在 options，不在问题中编号。首次提问必填；传 waitAskId 恢复等待时可省略。"
+		},
 		triggerId: {
 			type: "string",
 			description: "问题发到哪个渠道；给了就锚在这条触发上，省略则只留在面板里。"
@@ -2923,12 +3281,21 @@ const ask_user = defineTool({
 					description: "简短背景摘要。"
 				}
 			}
-		}
+		},
+		waitAskId: {
+			type: "string",
+			description: "恢复等待此前被中断的待答 ask（传原 ask 短 ID 或完整 ID）。"
+		},
+		wait: {
+			type: "boolean",
+			description: "是否阻塞等待用户答复；运行中默认 true，传 false 仅发出后立即返回。"
+		},
+		visual: visualBlockParameterSpec
 	},
 	output: {
 		schema: {
 			type: "string",
-			description: "单行回执：ask 短 id 与 delivery=queued/panel。"
+			description: "单行回执：答复内容、关闭原因、打断提示或 ask 短 id 与 delivery=queued/panel。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -2940,6 +3307,28 @@ const ask_user = defineTool({
 		if (!identity) throw new Error("当前会话没有 Supermesh 身份");
 		if (identity.role !== "orchestrator" && identity.role !== "reception") throw new Error("仅前台接待或主编排可调用");
 		const refs = await references.load(identity);
+		const resumeId = args.waitAskId?.trim();
+		const shouldWait = args.wait === true || args.wait !== false && (Boolean(resumeId) || Boolean(exec.toolStep));
+		if (resumeId) {
+			const resolvedId = refs.resolve("i", resumeId);
+			const existing = await db.inbox.findById(resolvedId);
+			if (!existing || existing.kind !== "ask") throw new Error("找不到对应的待答 ask");
+			if (identity.mainAgentId && existing.mainAgentId && existing.mainAgentId !== identity.mainAgentId) throw new Error("该 ask 不属于当前主代理");
+			if (!shouldWait) return `ask ${refs.short("i", existing.id)} · ${existing.status} · delivery=${existing.triggerId ? "queued" : "panel"}`;
+			const outcome = await askWait.wait({
+				askId: existing.id,
+				sessionId: exec.agent?.session.id ?? "",
+				scopeKey: askScopeKeyOf({
+					role: identity.role,
+					mainAgentId: identity.mainAgentId
+				}),
+				signal: exec.signal
+			});
+			return formatAskWaitResult(refs, existing.id, outcome);
+		}
+		const question = args.question?.trim();
+		if (!question) throw new Error("提问必须提供 question，或传 waitAskId 恢复等待");
+		const visualInput = args.visual && typeof args.visual === "object" ? args.visual : void 0;
 		const triggerId = args.triggerId && refs.resolve("tr", args.triggerId);
 		const approvalProject = args.approval?.projectId?.trim();
 		const request = approvalProject ? {
@@ -2966,20 +3355,37 @@ const ask_user = defineTool({
 		const projectId = approval?.projectId ?? (meshGroup ? (await currentRoom(meshGroup))?.defaultProjectId : thread?.projectId) ?? null;
 		const targetMainAgentId = identity.mainAgentId ?? thread?.mainAgentId ?? void 0;
 		if (identity.role === "orchestrator" && trigger && thread?.kind === "chat" && await session.findReception(targetMainAgentId)) {
+			const relayDetail = visualInput ? [args.detail?.trim(), summarizeVisualNote(visualInput)].filter(Boolean).join("\n") : args.detail;
 			const { row, mainAgentId } = await relayChatAskToReception({
 				origin: "orchestrator",
 				mainAgentId: identity.mainAgentId ?? thread.mainAgentId ?? null,
 				projectId,
 				triggerId: trigger.id,
 				threadId: thread.id,
-				question: args.question,
-				detail: args.detail,
+				question,
+				detail: relayDetail,
 				options: args.options,
 				multiSelect: args.multiSelect,
 				allowCustom: args.allowCustom,
 				approval
 			});
+			if (visualInput) await deliverable.saveVisualPackage(row.id, visualInput, {
+				title: approval?.title || question.slice(0, 60),
+				summary: approval?.summary || question
+			}).catch(() => void 0);
 			inbox.deliver().catch(() => void 0);
+			if (shouldWait) {
+				const outcome = await askWait.wait({
+					askId: row.id,
+					sessionId: exec.agent?.session.id ?? "",
+					scopeKey: askScopeKeyOf({
+						role: identity.role,
+						mainAgentId: identity.mainAgentId
+					}),
+					signal: exec.signal
+				});
+				return formatAskWaitResult(refs, row.id, outcome);
+			}
 			return JSON.stringify({
 				id: row.id,
 				status: "relayed_to_reception",
@@ -2993,7 +3399,14 @@ const ask_user = defineTool({
 			triggerId: trigger?.id ?? null,
 			threadId: thread?.id ?? null,
 			projectId
-		}, approval ? { question: args.question } : args);
+		}, approval ? { question } : {
+			...args,
+			question
+		});
+		if (visualInput) await deliverable.saveVisualPackage(row.id, visualInput, {
+			title: approval?.title || question.slice(0, 60),
+			summary: approval?.summary || question
+		}).catch(() => void 0);
 		if (approval && trigger && thread?.kind === "chat" && (isChatChannelId(thread.channelId) || isBotChannelId(thread.channelId))) {
 			try {
 				await registerTicketApproval({
@@ -3005,7 +3418,7 @@ const ask_user = defineTool({
 					chatId: triggerAuthority?.chatId,
 					requesterId: triggerAuthority?.senderId || void 0,
 					requesterName: trigger.actorName ?? void 0,
-					question: args.question,
+					question,
 					payload: approval,
 					skipRateLimit: triggerAuthority?.canDispatch === true
 				});
@@ -3015,6 +3428,18 @@ const ask_user = defineTool({
 			}
 			(isBotChannelId(thread.channelId) ? bot.getChannel(thread.channelId) : chat.getChannel(thread.channelId))?.publish(row.id).catch(() => void 0);
 		} else if (trigger && thread?.kind === "chat" && (isChatChannelId(thread.channelId) || isBotChannelId(thread.channelId))) (isBotChannelId(thread.channelId) ? bot.getChannel(thread.channelId) : chat.getChannel(thread.channelId))?.publish(row.id).catch(() => void 0);
+		if (shouldWait) {
+			const outcome = await askWait.wait({
+				askId: row.id,
+				sessionId: exec.agent?.session.id ?? "",
+				scopeKey: askScopeKeyOf({
+					role: identity.role,
+					mainAgentId: identity.mainAgentId
+				}),
+				signal: exec.signal
+			});
+			return formatAskWaitResult(refs, row.id, outcome);
+		}
 		return `ask ${refs.short("i", row.id)} · pending · delivery=${row.triggerId ? "queued" : "panel"}`;
 	}
 });
@@ -3099,7 +3524,7 @@ const get_chat_observer = defineTool({
 });
 const update_chat_observer = defineTool({
 	name: "update_chat_observer",
-	description: "自主调优聊天渠道全局或单群的旁听语义规则（关注主题、忽略闲聊主题、立即触发关键词、补充指令）。支持增量增删（优先使用，防止误删已有主题/关键词）与全量替换；每次修改都会记录变更日志。前台接待与主编排可调用，不能修改凭据、用户黑白名单、建单审批策略或渠道开关。",
+	description: "自主调优聊天渠道全局或单群的非安全类旁听配置（关注主题、忽略闲聊主题、立即触发关键词、补充指令、群聊旁听开关、场景预设 inherit/quiet/smart/active、评估间隔与消息条数、以及渠道级静默防抖/冷却时间/小时预算）。支持增量增删与直接生效，每次修改均写入完整审计日志。严禁修改管理员、黑白名单、成员权限档位、建单审批策略或渠道凭据。",
 	parameters: {
 		threadId: {
 			type: "string",
@@ -3167,16 +3592,50 @@ const update_chat_observer = defineTool({
 			items: { type: "string" },
 			description: "全量替换立即触发旁听关键词列表（与 addTriggerKeywords / removeTriggerKeywords 互斥）。"
 		},
+		passiveGroupEnabled: {
+			type: "boolean",
+			description: "开启或关闭群聊被动旁听开关（单群或渠道全局均可调整）。"
+		},
+		scenarioPreset: {
+			type: "string",
+			enum: [
+				"inherit",
+				"quiet",
+				"smart",
+				"active"
+			],
+			description: "群聊/渠道旁听场景预设：inherit（单群跟随渠道全局）、quiet（安静助手）、smart（智能旁听）、active（活跃值守）。"
+		},
+		passiveIntervalSeconds: {
+			type: "integer",
+			description: "旁听时间间隔阈值（秒，自动限定在 10–3600）。"
+		},
+		passiveMessageCount: {
+			type: "integer",
+			description: "旁听累计消息条数阈值（自动限定在 1–200）。"
+		},
+		quietSeconds: {
+			type: "integer",
+			description: "渠道级发言静默防抖秒数（0–3600，仅 scope=channel 或未指定群聊时可用）。"
+		},
+		cooldownSeconds: {
+			type: "integer",
+			description: "渠道级旁听冷却时间（秒，0–86400，仅 scope=channel 或未指定群聊时可用）。"
+		},
+		hourlyBudget: {
+			type: "integer",
+			description: "渠道级每小时旁听评估预算上限（0–1000，0 表示不限；仅 scope=channel 或未指定群聊时可用）。"
+		},
 		reason: {
 			type: "string",
 			required: true,
-			description: "简明说明本次调整旁听规则的原因，将写入变更日志供人工追溯。"
+			description: "简明说明本次调整旁听配置的原因，将写入变更日志供人工追溯。"
 		}
 	},
 	output: {
 		schema: {
 			type: "string",
-			description: "更新后的群聊旁听语义规则与变更记录 JSON。"
+			description: "更新后的群聊旁听配置与变更记录 JSON。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -3194,14 +3653,16 @@ const update_chat_observer = defineTool({
 		if (args.replaceFocusTopics !== void 0 && (args.addFocusTopics !== void 0 || args.removeFocusTopics !== void 0)) throw new Error("replaceFocusTopics 不能与 addFocusTopics 或 removeFocusTopics 同时传入");
 		if (args.replaceIgnoreTopics !== void 0 && (args.addIgnoreTopics !== void 0 || args.removeIgnoreTopics !== void 0)) throw new Error("replaceIgnoreTopics 不能与 addIgnoreTopics 或 removeIgnoreTopics 同时传入");
 		if (args.replaceTriggerKeywords !== void 0 && (args.addTriggerKeywords !== void 0 || args.removeTriggerKeywords !== void 0)) throw new Error("replaceTriggerKeywords 不能与 addTriggerKeywords 或 removeTriggerKeywords 同时传入");
-		if (!(args.instructions !== void 0 || args.addFocusTopics !== void 0 || args.removeFocusTopics !== void 0 || args.replaceFocusTopics !== void 0 || args.addIgnoreTopics !== void 0 || args.removeIgnoreTopics !== void 0 || args.replaceIgnoreTopics !== void 0 || args.addTriggerKeywords !== void 0 || args.removeTriggerKeywords !== void 0 || args.replaceTriggerKeywords !== void 0)) throw new Error("至少需要提供 instructions 或一项 focusTopics / ignoreTopics / triggerKeywords 修改参数");
+		if (args.hourlyBudget !== void 0 && (!Number.isFinite(args.hourlyBudget) || args.hourlyBudget < 0 || args.hourlyBudget > 1e3)) throw new Error("hourlyBudget 必须是 0–1000 之间的数字");
+		if (!(args.instructions !== void 0 || args.addFocusTopics !== void 0 || args.removeFocusTopics !== void 0 || args.replaceFocusTopics !== void 0 || args.addIgnoreTopics !== void 0 || args.removeIgnoreTopics !== void 0 || args.replaceIgnoreTopics !== void 0 || args.addTriggerKeywords !== void 0 || args.removeTriggerKeywords !== void 0 || args.replaceTriggerKeywords !== void 0 || args.passiveGroupEnabled !== void 0 || args.scenarioPreset !== void 0 || args.passiveIntervalSeconds !== void 0 || args.passiveMessageCount !== void 0 || args.quietSeconds !== void 0 || args.cooldownSeconds !== void 0 || args.hourlyBudget !== void 0)) throw new Error("至少需要提供一项旁听规则或旁听参数修改项");
 		const refs = await references.load(identity);
+		const target = await observerTarget(refs, {
+			threadId: args.threadId,
+			channelId: args.channelId,
+			chatId: args.chatId
+		});
 		return shortJson(refs, await chat.updateObserverCriteria({
-			...await observerTarget(refs, {
-				threadId: args.threadId,
-				channelId: args.channelId,
-				chatId: args.chatId
-			}),
+			...target,
 			...args.scope !== void 0 ? { scope: args.scope } : {},
 			...args.instructions !== void 0 ? { instructions: args.instructions } : {},
 			...args.addFocusTopics !== void 0 ? { addFocusTopics: args.addFocusTopics } : {},
@@ -3213,6 +3674,13 @@ const update_chat_observer = defineTool({
 			...args.addTriggerKeywords !== void 0 ? { addTriggerKeywords: args.addTriggerKeywords } : {},
 			...args.removeTriggerKeywords !== void 0 ? { removeTriggerKeywords: args.removeTriggerKeywords } : {},
 			...args.replaceTriggerKeywords !== void 0 ? { replaceTriggerKeywords: args.replaceTriggerKeywords } : {},
+			...args.passiveGroupEnabled !== void 0 ? { passiveGroupEnabled: args.passiveGroupEnabled } : {},
+			...args.scenarioPreset !== void 0 ? { scenarioPreset: args.scenarioPreset } : {},
+			...args.passiveIntervalSeconds !== void 0 ? { passiveIntervalSeconds: args.passiveIntervalSeconds } : {},
+			...args.passiveMessageCount !== void 0 ? { passiveMessageCount: args.passiveMessageCount } : {},
+			...args.quietSeconds !== void 0 ? { quietSeconds: args.quietSeconds } : {},
+			...args.cooldownSeconds !== void 0 ? { cooldownSeconds: args.cooldownSeconds } : {},
+			...args.hourlyBudget !== void 0 ? { hourlyBudget: args.hourlyBudget } : {},
 			actor: identity.role,
 			reason
 		}));
@@ -4456,6 +4924,7 @@ const dispatch_ticket = defineTool({
 			origin: "orchestrator",
 			message: args.message
 		});
+		notifyFeishuTicketCreated(result.id, { ...approvalGrant?.cardMessageId ? { fromApprovalMessageId: approvalGrant.cardMessageId } : {} }).catch(() => void 0);
 		return formatTicketCreated(refs, {
 			...result,
 			repositories: selectedRepos.slugs,
@@ -5202,7 +5671,11 @@ const report = defineTool({
 		summary: {
 			type: "string",
 			required: true,
-			description: "面向人类的清晰交付摘要（写入 Ticket.resultSummary 供 Web 独立结果页与聊天结果卡片展示）：写明用户可见变化、各仓库改动要点、验证命令与结果及已知限制。"
+			description: "面向人类的简洁交付摘要（写入 Ticket.resultSummary）：用结果视角写清完成了什么、核心成果与验证结论，避免堆砌繁琐代码细节。"
+		},
+		deliverables: {
+			...visualBlockParameterSpec,
+			description: "可选可视化交付成果（用于 Web 成果页与飞书/微信/QQ 图片及 PDF 交付展示）：UI 改动优先附真实截图或前后对比图，非 UI 任务按需附关键指标对比、变更全景雷达、Mermaid 流程图或报告/PDF 产物。"
 		},
 		changeRequest: {
 			type: "string",
@@ -5279,23 +5752,42 @@ const report = defineTool({
 				}
 			}
 		}
-		if (args.state === "ready") await db.ticket.setResultSummary(identity.ticketId, summary);
+		if (args.state === "ready") {
+			await db.ticket.setResultSummary(identity.ticketId, summary);
+			const project = await db.project.findById(ticket.projectId);
+			const rawDeliverables = args.deliverables && typeof args.deliverables === "object" ? args.deliverables : void 0;
+			if (rawDeliverables) await deliverable.save(identity.ticketId, summary, rawDeliverables, {
+				workspaceDir: worker.workspaceDir ?? ticket.workspaceDir,
+				title: ticket.title,
+				projectName: project?.name
+			}).catch(() => void 0);
+		}
 		await db.worker.reportProgress(worker.id, args.state, summary);
 		return `recorded ${identity.ticketId} · ${args.state}`;
 	}
 });
 const ask = defineTool({
 	name: "ask",
-	description: "问项目编排。发完这条工作线停下，等答案被 prompt 回来。不要一边问一边继续做。",
-	parameters: { question: {
-		type: "string",
-		required: true,
-		description: "要问的问题，一句话说清卡在哪。"
-	} },
+	description: "问项目编排。运行中默认原地异步阻塞等待答复（可被新消息打断并传 waitAskId 续等）；传 wait=false 仅排队立即返回。",
+	parameters: {
+		question: {
+			type: "string",
+			description: "要问的问题，一句话说清卡在哪。首次提问必填；传 waitAskId 恢复等待时可省略。"
+		},
+		waitAskId: {
+			type: "string",
+			description: "恢复等待此前被中断的待答 ask（传原 ask 短 ID 或完整 ID）。"
+		},
+		wait: {
+			type: "boolean",
+			description: "是否阻塞等待答复；运行中默认 true，传 false 仅排队后立即返回。"
+		},
+		visual: visualBlockParameterSpec
+	},
 	output: {
 		schema: {
 			type: "string",
-			description: "单行回执：已排队给项目编排的 ask 短 id。"
+			description: "单行回执：答复内容、关闭原因、打断提示或已排队 ask 短 id。"
 		},
 		render: (_args, value) => [{
 			type: "text",
@@ -5310,17 +5802,47 @@ const ask = defineTool({
 		const worker = await db.worker.findById(identity.workerId);
 		if (!worker || worker.status === "ended") throw new Error("Worker 已结束");
 		const refs = await references.load(identity);
-		const row = await db.inbox.enqueueAsk({
-			type: "manager",
-			projectId: ticket.projectId,
-			mainAgentId: ticket.mainAgentId,
-			origin: "worker",
-			kind: "ask",
-			ticketId: ticket.id,
-			workerId: worker.id,
-			message: args.question
+		let askId;
+		const resumeId = args.waitAskId?.trim();
+		if (resumeId) {
+			const resolvedId = refs.resolve("i", resumeId);
+			const existing = await db.inbox.findById(resolvedId);
+			if (!existing || existing.kind !== "ask" || existing.workerId !== worker.id) throw new Error("找不到属于当前 Worker 的待答 ask");
+			askId = existing.id;
+		} else {
+			const question = args.question?.trim();
+			if (!question) throw new Error("提问必须提供 question，或传 waitAskId 恢复等待");
+			const row = await db.inbox.enqueueAsk({
+				type: "manager",
+				projectId: ticket.projectId,
+				mainAgentId: ticket.mainAgentId,
+				origin: "worker",
+				kind: "ask",
+				ticketId: ticket.id,
+				workerId: worker.id,
+				message: question
+			});
+			if (args.visual && typeof args.visual === "object") await deliverable.saveVisualPackage(row.id, args.visual, {
+				workspaceDir: worker.workspaceDir ?? ticket.workspaceDir,
+				title: ticket.title,
+				summary: question
+			}).catch(() => void 0);
+			inbox.deliver().catch(() => void 0);
+			askId = row.id;
+		}
+		if (!(args.wait === true || args.wait !== false && (Boolean(resumeId) || Boolean(exec.toolStep)))) return `queued ask ${refs.short("i", askId)} → manager`;
+		const outcome = await askWait.wait({
+			askId,
+			sessionId: exec.agent?.session.id ?? worker.id,
+			scopeKey: askScopeKeyOf({
+				role: "worker",
+				workerId: worker.id
+			}),
+			signal: exec.signal
 		});
-		return `queued ask ${refs.short("i", row.id)} → manager`;
+		if (outcome.status === "answered") return `answered ${refs.short("i", askId)} · ${outcome.answer}`;
+		if (outcome.status === "dismissed") return `dismissed ${refs.short("i", askId)} · ${outcome.reason}`;
+		return `interrupted ${refs.short("i", askId)} · reason=${outcome.reason}${outcome.detail ? ` (${outcome.detail})` : ""} · 原提问保持待答，处理完新消息后可传 waitAskId="${refs.short("i", askId)}" 继续等待`;
 	}
 });
 // src/ai/worker/index.ts
@@ -5843,6 +6365,7 @@ async function activate() {
 			cron: "*/5 * * * * *"
 		}, () => track(async () => {
 			await chat.tickPassiveAll();
+			await syncRunningFeishuProgressCards().catch(() => void 0);
 			const flushed = [...await chat.flushAll(controller.signal), ...await bot.flushAll(controller.signal)];
 			const seen = /* @__PURE__ */ new Set();
 			for (const outcome of flushed) {

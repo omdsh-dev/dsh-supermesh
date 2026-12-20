@@ -1,13 +1,14 @@
 import type { MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ReactNode } from 'react'
 import type { MergeMethod, RepoConflictState } from '@/client/pages/result/components/repo-delivery-card'
-import { Button, MarkdownText, Modal, SegmentedControl, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Modal, SegmentedControl, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useMemo, useState } from 'react'
 import {
   getApiSupermeshTicketIdResult,
   patchApiSupermeshTicketId,
   postApiSupermeshTicketIdAccept,
+  postApiSupermeshTicketIdExport,
   postApiSupermeshTicketIdMerge,
   postApiSupermeshTicketIdReject,
 } from '@/client/apis'
@@ -17,6 +18,7 @@ import { keys } from '@/client/config/query-keys'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
+import { DeliverableShowcase } from '@/client/pages/result/components/deliverable-showcase'
 import { RepoDeliveryCard } from '@/client/pages/result/components/repo-delivery-card'
 import { TimelineSummary } from '@/client/pages/result/components/timeline-summary'
 import { TICKET_STATUS_META } from '@/client/pages/ticket/model'
@@ -75,6 +77,11 @@ export function ResultPage(): ReactNode {
 
   const dismissMutation = useMutation({
     mutationFn: () => patchApiSupermeshTicketId({ id: encodeURIComponent(ticketId ?? '') }, { status: 'cancelled', reason: 'cancelled_by_user' }),
+    onSettled: invalidateAll,
+  })
+
+  const exportMutation = useMutation({
+    mutationFn: () => postApiSupermeshTicketIdExport({ id: encodeURIComponent(ticketId ?? '') }),
     onSettled: invalidateAll,
   })
 
@@ -221,6 +228,19 @@ export function ResultPage(): ReactNode {
     try {
       await dismissMutation.mutateAsync()
       setDismissModalOpen(false)
+    }
+    catch (reason) {
+      setBanner({ tone: 'error', text: reason instanceof Error ? reason.message : t('commonError') })
+    }
+  }
+
+  const handleExport = async (): Promise<void> => {
+    if (!ticketId)
+      return
+    setBanner(null)
+    try {
+      await exportMutation.mutateAsync()
+      setBanner({ tone: 'success', text: t('resultPageExportSuccess') })
     }
     catch (reason) {
       setBanner({ tone: 'error', text: reason instanceof Error ? reason.message : t('commonError') })
@@ -380,50 +400,47 @@ export function ResultPage(): ReactNode {
             )}
           </header>
 
-          <section className="flex flex-col gap-3 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-5" aria-label={t('resultPageSummaryTitle')}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="m-0 text-sm font-semibold text-(--dsw-alias-label-primary)">{t('resultPageSummaryTitle')}</h3>
-              {data.repositories.length > 0 && (
-                <span className="font-mono text-xs tabular-nums text-(--dsw-alias-label-secondary)">
-                  {t('resultPageTotalChanges', {
-                    files: data.totals.filesChanged,
-                    additions: data.totals.additions,
-                    deletions: data.totals.deletions,
-                  })}
-                </span>
-              )}
-            </div>
-            {summaryMarkdown
-              ? (
-                  <div className="min-w-0 text-[13px] leading-6 text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]">
-                    <MarkdownText text={summaryMarkdown} labels={markdownLabels} />
-                  </div>
-                )
-              : <p className="m-0 text-xs text-(--dsw-alias-label-tertiary)">{t('resultPageSummaryEmpty')}</p>}
-          </section>
+          <DeliverableShowcase
+            deliverables={data.deliverables}
+            summaryMarkdown={summaryMarkdown}
+            markdownLabels={markdownLabels}
+            exporting={exportMutation.isPending}
+            onExport={() => void handleExport()}
+          />
 
           {data.repositories.length === 0
             ? (
-                <section className="rounded-2xl border border-dashed border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-6 text-center">
-                  <h3 className="m-0 text-sm font-medium text-(--dsw-alias-label-primary)">{t('resultPageNoReposTitle')}</h3>
-                  <p className="m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('resultPageNoReposDesc')}</p>
+                <section className="rounded-xl border border-dashed border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-4 py-3 text-xs text-(--dsw-alias-label-secondary)">
+                  <span className="font-medium text-(--dsw-alias-label-primary)">{t('resultPageNoReposTitle')}</span>
+                  <span className="mx-1.5 text-(--dsw-alias-label-tertiary)">·</span>
+                  <span>{t('resultPageNoReposDesc')}</span>
                 </section>
               )
             : (
-                <div className="flex flex-col gap-4">
-                  {data.repositories.map(repo => (
-                    <RepoDeliveryCard
-                      key={repo.repositoryId}
-                      repo={repo}
-                      ticketClosed={ticketClosed}
-                      merging={mergeMutation.isPending && (mergingRepoId === repo.repositoryId || mergingRepoId === '__all__')}
-                      resolving={rejectMutation.isPending && resolvingRepoId === repo.repositoryId}
-                      conflictState={conflictsByRepo[repo.repositoryId]}
-                      onMerge={(repositoryId, method) => void handleMergeSingle(repositoryId, method)}
-                      onResolveConflict={(repositoryId, files, err) => void handleResolveConflict(repositoryId, files, err)}
-                    />
-                  ))}
-                </div>
+                <section className="flex flex-col gap-2" aria-label={t('resultPageReposTitle')}>
+                  <div className="flex items-center gap-2 px-0.5">
+                    <h3 className="m-0 text-xs font-semibold text-(--dsw-alias-label-secondary)">
+                      {t('resultPageReposTitle')}
+                    </h3>
+                    <Tag tone="quiet" className="px-1.5! py-0! text-[10px]! leading-4!">
+                      {data.repositories.length}
+                    </Tag>
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    {data.repositories.map(repo => (
+                      <RepoDeliveryCard
+                        key={repo.repositoryId}
+                        repo={repo}
+                        ticketClosed={ticketClosed}
+                        merging={mergeMutation.isPending && (mergingRepoId === repo.repositoryId || mergingRepoId === '__all__')}
+                        resolving={rejectMutation.isPending && resolvingRepoId === repo.repositoryId}
+                        conflictState={conflictsByRepo[repo.repositoryId]}
+                        onMerge={(repositoryId, method) => void handleMergeSingle(repositoryId, method)}
+                        onResolveConflict={(repositoryId, files, err) => void handleResolveConflict(repositoryId, files, err)}
+                      />
+                    ))}
+                  </div>
+                </section>
               )}
 
           <TimelineSummary timeline={data.timeline} />

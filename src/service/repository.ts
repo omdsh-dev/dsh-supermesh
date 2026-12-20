@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
+import type { RepositorySourceKind } from '@/database/types'
 import type {
   AddLocalRepositoryInput,
   CloneRemoteRepositoryInput,
@@ -93,6 +94,94 @@ function normalizeRemoteUrl(raw: string | null | undefined, gitlabHost?: string)
   return tryParseGitRemote(trimmed, gitlabHost)?.webUrl ?? trimmed
 }
 
+async function persistCreatedRepository(input: {
+  projectId: string
+  name: string
+  slug: string
+  directory: string
+  remoteUrl: string | null
+  defaultBranch: string | null
+  sourceKind: RepositorySourceKind
+}): Promise<RepositoryRow> {
+  const now = new Date().toISOString()
+  const existingByDir = await db.repository.findByDirectory(input.directory)
+  if (existingByDir) {
+    const workspaceId = existingByDir.workspaceId ?? await registerWorkspaceIfAvailable(input.directory, input.name)
+    const updated = await db.repository.save(existingByDir.id, {
+      projectId: input.projectId,
+      name: input.name,
+      remoteUrl: input.remoteUrl ?? existingByDir.remoteUrl,
+      defaultBranch: input.defaultBranch ?? existingByDir.defaultBranch,
+      workspaceId,
+      enabled: 1,
+      updatedAt: now,
+    })
+    return updated ?? existingByDir
+  }
+
+  let created: RepositoryRow
+  try {
+    created = await db.repository.createRepository({
+      id: `repo_${randomUUID().replaceAll('-', '').slice(0, 12)}`,
+      projectId: input.projectId,
+      name: input.name,
+      slug: input.slug,
+      workspaceId: null,
+      directory: input.directory,
+      remoteUrl: input.remoteUrl,
+      defaultBranch: input.defaultBranch,
+      sourceKind: input.sourceKind,
+      enabled: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+  }
+  catch (error) {
+    const raced = await db.repository.findByDirectory(input.directory)
+      ?? await db.repository.findByProjectSlug(input.projectId, input.slug)
+    if (!raced)
+      throw error
+    if (samePath(raced.directory, input.directory)) {
+      const reconciled = await db.repository.save(raced.id, {
+        projectId: input.projectId,
+        name: input.name,
+        remoteUrl: input.remoteUrl ?? raced.remoteUrl,
+        defaultBranch: input.defaultBranch ?? raced.defaultBranch,
+        enabled: 1,
+        updatedAt: now,
+      })
+      created = reconciled ?? raced
+    }
+    else {
+      const nextSlug = await allocateSlug(input.projectId, `${input.slug}-${randomUUID().slice(0, 4)}`)
+      created = await db.repository.createRepository({
+        id: `repo_${randomUUID().replaceAll('-', '').slice(0, 12)}`,
+        projectId: input.projectId,
+        name: input.name,
+        slug: nextSlug,
+        workspaceId: null,
+        directory: input.directory,
+        remoteUrl: input.remoteUrl,
+        defaultBranch: input.defaultBranch,
+        sourceKind: input.sourceKind,
+        enabled: 1,
+        createdAt: now,
+        updatedAt: now,
+      })
+    }
+  }
+
+  if (!created.workspaceId) {
+    const workspaceId = await registerWorkspaceIfAvailable(input.directory, input.name)
+    if (workspaceId) {
+      const withWorkspace = await db.repository.save(created.id, { workspaceId, updatedAt: new Date().toISOString() })
+      if (withWorkspace)
+        return withWorkspace
+    }
+  }
+  return created
+}
+
 export const repository = defineService({
   async list(projectId?: string): Promise<RepositoryRow[]> {
     return projectId ? db.repository.listByProject(projectId) : db.repository.listAll()
@@ -128,21 +217,14 @@ export const repository = defineService({
     const slug = await allocateSlug(project.id, input.slug || repoName)
     const remoteUrl = normalizeRemoteUrl(facts.remoteUrl, gitlabHost)
     const defaultBranch = input.defaultBranch?.trim() || facts.defaultBranch || await worktree.detectDefaultBranch(facts.directory)
-    const workspaceId = await registerWorkspaceIfAvailable(facts.directory, repoName)
-    const now = new Date().toISOString()
-    const created = await db.repository.createRepository({
-      id: `repo_${randomUUID().replaceAll('-', '').slice(0, 12)}`,
+    const created = await persistCreatedRepository({
       projectId: project.id,
       name: repoName,
       slug,
-      workspaceId,
       directory: facts.directory,
       remoteUrl,
       defaultBranch,
       sourceKind: 'local',
-      enabled: 1,
-      createdAt: now,
-      updatedAt: now,
     })
     return { project, repository: created }
   },
@@ -179,21 +261,14 @@ export const repository = defineService({
 
     const remoteUrl = normalizeRemoteUrl(cloned.remoteUrl || rawUrl, gitlabHost)
     const defaultBranch = input.defaultBranch?.trim() || cloned.defaultBranch || await worktree.detectDefaultBranch(cloned.directory)
-    const workspaceId = await registerWorkspaceIfAvailable(cloned.directory, repoName)
-    const now = new Date().toISOString()
-    const created = await db.repository.createRepository({
-      id: `repo_${randomUUID().replaceAll('-', '').slice(0, 12)}`,
+    const created = await persistCreatedRepository({
       projectId: project.id,
       name: repoName,
       slug,
-      workspaceId,
       directory: cloned.directory,
       remoteUrl,
       defaultBranch,
       sourceKind: 'clone',
-      enabled: 1,
-      createdAt: now,
-      updatedAt: now,
     })
     return { project, repository: created }
   },
@@ -214,21 +289,14 @@ export const repository = defineService({
     }
 
     const initialized = await worktree.init(targetDir, input.defaultBranch?.trim() || 'main', signal)
-    const workspaceId = await registerWorkspaceIfAvailable(initialized.directory, repoName)
-    const now = new Date().toISOString()
-    const created = await db.repository.createRepository({
-      id: `repo_${randomUUID().replaceAll('-', '').slice(0, 12)}`,
+    const created = await persistCreatedRepository({
       projectId: project.id,
       name: repoName,
       slug,
-      workspaceId,
       directory: initialized.directory,
       remoteUrl: null,
       defaultBranch: initialized.defaultBranch,
       sourceKind: 'init',
-      enabled: 1,
-      createdAt: now,
-      updatedAt: now,
     })
     return { project, repository: created }
   },

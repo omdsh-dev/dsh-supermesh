@@ -1,6 +1,6 @@
 import type { Page } from '@/client/store'
 
-export type ReturnPage = 'overview' | 'ticket' | 'project' | 'trigger' | 'trigger/detail'
+export type ReturnPage = 'overview' | 'ticket' | 'activity' | 'project' | 'chat' | 'trigger' | 'trigger/detail'
 
 export interface ParsedRoute {
   page: Page
@@ -52,6 +52,8 @@ export function parseLocationHash(hash: string): ParsedRoute | null {
       return { page: 'channel/detail', ticketId: null, channelId: safeDecode(second), threadId: null }
     return { page: 'channel', ticketId: null, channelId: null, threadId: null }
   }
+  if (head === 'activity')
+    return { page: 'activity', ticketId: null, channelId: null, threadId: null }
   if (head === 'trigger') {
     if (second)
       return { page: 'trigger/detail', ticketId: null, channelId: null, threadId: safeDecode(second) }
@@ -92,6 +94,8 @@ export function formatLocationHash(route: {
       return '#/channel'
     case 'channel/detail':
       return route.channelId ? `#/channel/${encodeURIComponent(route.channelId)}` : '#/channel'
+    case 'activity':
+      return '#/activity'
     case 'trigger':
       return '#/trigger'
     case 'trigger/detail':

@@ -11,6 +11,7 @@ import type {
   ChatChannelConfig,
   ChatChannelId,
   ChatConnectionStatus,
+  ChatGroupScenarioPreset,
   ChatKnownMember,
   ChatMessageStatus,
   ChatObserverBudgetSnapshot,
@@ -173,6 +174,9 @@ export interface ChatGroupObserverSummary {
   name?: string
   enabled: boolean
   passiveGroupEnabled: boolean
+  scenarioPreset?: ChatGroupScenarioPreset
+  passiveIntervalSeconds?: number
+  passiveMessageCount?: number
   defaultProjectId?: string
   observerCriteria?: Partial<ChatObserverCriteria>
   effectiveCriteria: ChatObserverCriteria
@@ -185,6 +189,12 @@ export interface ChatChannelObserverRules {
   channelEnabled: boolean
   connectionStatus: ChatConnectionStatus
   observerEnabled: boolean
+  passiveGroupEnabled?: boolean
+  passiveIntervalSeconds?: number
+  passiveMessageCount?: number
+  quietSeconds?: number
+  cooldownSeconds?: number
+  hourlyBudget?: number
   budget: ChatObserverBudgetSnapshot
   criteria: ChatObserverCriteria
   groups: ChatGroupObserverSummary[]
@@ -227,6 +237,13 @@ export interface UpdateChatObserverCriteriaInput {
   addTriggerKeywords?: string[]
   removeTriggerKeywords?: string[]
   replaceTriggerKeywords?: string[]
+  passiveGroupEnabled?: boolean
+  scenarioPreset?: 'inherit' | 'quiet' | 'smart' | 'active'
+  passiveIntervalSeconds?: number
+  passiveMessageCount?: number
+  quietSeconds?: number
+  cooldownSeconds?: number
+  hourlyBudget?: number
   actor?: 'human' | 'orchestrator' | 'reception'
   reason?: string
 }

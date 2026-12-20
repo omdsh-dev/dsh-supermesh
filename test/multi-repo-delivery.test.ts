@@ -20,6 +20,7 @@ const { db } = await import('@/database')
 const { repository } = await import('@/service/repository')
 const { worktree } = await import('@/service/worktree')
 const { result } = await import('@/service/result')
+const { filterValidTimelineReports } = await import('@/service/timeline')
 
 const createdProjectIds: string[] = []
 const createdTicketIds: string[] = []
@@ -83,10 +84,12 @@ describe('多仓库管理、共享工单工作区与双模合入', () => {
     expect(paths.isForbiddenRepoPath(paths.DSH_PLUGIN_HOME)).toBe(true)
     expect(paths.isForbiddenRepoPath(paths.DSH_TICKET_WORKSPACES_HOME)).toBe(true)
     expect(paths.isForbiddenRepoPath(paths.DSH_MANAGED_REPOS_HOME)).toBe(true)
+    expect(paths.isForbiddenRepoPath(paths.DSH_LEGACY_REPOS_HOME)).toBe(true)
     expect(paths.isForbiddenRepoPath(join(paths.DSH_HOME, 'profiles', 'default'))).toBe(true)
     expect(paths.isForbiddenRepoPath(paths.ticketWorkspaceDir('T-900'))).toBe(true)
 
     expect(paths.isForbiddenRepoPath(paths.managedRepoDir('proj-1', 'repo-a'))).toBe(false)
+    expect(paths.isForbiddenRepoPath(join(paths.DSH_LEGACY_REPOS_HOME, 'github', 'github.com', 'org', 'repo'))).toBe(false)
     expect(paths.isForbiddenRepoPath(join(sandboxRoot, 'external-repo'))).toBe(false)
   })
 
@@ -301,5 +304,167 @@ describe('多仓库管理、共享工单工作区与双模合入', () => {
     expect((await db.ticketRepository.find(ticketId, repoB.id))?.mergeMethod).toBe('squash')
     expect(existsSync(entryB.worktreePath)).toBe(false)
     expect(existsSync(prepared.workspaceDir)).toBe(false)
+  })
+
+  it('clone 仓远端 push 失败时回滚本地合入、返回失败错误并保留工单待验收与工作树', async () => {
+    const dir = await createSeedRepo(join(sandboxRoot, `clone-push-fail-${randomUUID().slice(0, 6)}`), { 'index.ts': 'export const v = 1\n' })
+    const badRemote = join(sandboxRoot, 'missing-remote.git')
+    await git(dir, ['remote', 'add', 'origin', badRemote])
+    const preMergeHead = (await git(dir, ['rev-parse', 'HEAD'])).trim()
+
+    const project = await db.project.createProject({
+      id: `proj_${randomUUID().slice(0, 8)}`,
+      name: 'Clone Push Fail Project',
+    })
+    createdProjectIds.push(project.id)
+
+    const now = new Date().toISOString()
+    const repoId = `repo_${randomUUID().slice(0, 8)}`
+    await db.repository.create({
+      id: repoId,
+      projectId: project.id,
+      name: 'clone-push-fail',
+      slug: 'clone-push-fail',
+      directory: dir,
+      remoteUrl: badRemote,
+      sourceKind: 'clone',
+      defaultBranch: 'main',
+      createdAt: now,
+      updatedAt: now,
+    })
+
+    const ticketId = `T-PF-${randomUUID().slice(0, 6)}`
+    createdTicketIds.push(ticketId)
+    await db.ticket.create({
+      id: ticketId,
+      projectId: project.id,
+      channelId: 'feishu',
+      title: '测试远端推送失败回滚',
+      status: 'running',
+      createdAt: now,
+      updatedAt: now,
+    })
+    await db.ticketRepository.attachMany(ticketId, [repoId], now)
+
+    const prepared = await worktree.prepareTicketWorkspace(ticketId, [{
+      repositoryId: repoId,
+      slug: 'clone-push-fail',
+      directory: dir,
+      defaultBranch: 'main',
+    }])
+    const entry = prepared.entries[0]!
+    await db.ticketRepository.setWorktree(ticketId, repoId, {
+      worktreePath: entry.worktreePath,
+      branch: entry.branch,
+      baseBranch: entry.baseBranch,
+    })
+
+    await writeFile(join(entry.worktreePath, 'index.ts'), 'export const v = 2\n', 'utf8')
+    await git(entry.worktreePath, ['add', '.'])
+    await git(entry.worktreePath, ['commit', '-m', 'feat: bump version'])
+    await db.ticket.markReady(ticketId, '版本已升级', new Date().toISOString())
+    await db.ticketRepository.markAllReady(ticketId)
+
+    const outcome = await result.mergeAll(ticketId, { method: 'squash' })
+    expect(outcome.ok).toBe(false)
+    expect(outcome.ticketDone).toBe(false)
+    expect(outcome.results).toHaveLength(1)
+    expect(outcome.results[0]!.ok).toBe(false)
+    expect(outcome.results[0]!.error).toContain('远端推送 main 失败（已回滚本地合入')
+    expect((await git(dir, ['rev-parse', 'HEAD'])).trim()).toBe(preMergeHead)
+    expect(await readFile(join(dir, 'index.ts'), 'utf8')).toBe('export const v = 1\n')
+    expect((await db.ticket.findById(ticketId))?.status).toBe('ready')
+    expect((await db.ticketRepository.find(ticketId, repoId))?.status).toBe('ready')
+    expect((await db.ticketRepository.find(ticketId, repoId))?.mergeError).toContain('远端推送 main 失败')
+    expect(existsSync(entry.worktreePath)).toBe(true)
+
+    await worktree.cleanupTicketWorkspace(ticketId, await db.ticketRepository.listWithRepositoryByTicket(ticketId)).catch(() => undefined)
+  })
+
+  it('db.ticket.start 保留首次 startedAt 且 filterValidTimelineReports 过滤异常草稿并去重', async () => {
+    const project = await db.project.createProject({
+      id: `proj_${randomUUID().slice(0, 8)}`,
+      name: 'StartedAt Preserve Project',
+    })
+    createdProjectIds.push(project.id)
+
+    const ticketId = `T-ST-${randomUUID().slice(0, 6)}`
+    createdTicketIds.push(ticketId)
+    const createdAt = '2026-12-19T10:00:00.000Z'
+    const firstStart = '2026-12-19T10:01:00.000Z'
+    const secondStart = '2026-12-19T10:30:00.000Z'
+    await db.ticket.create({
+      id: ticketId,
+      projectId: project.id,
+      channelId: 'feishu',
+      title: 'Preserve startedAt',
+      status: 'queued',
+      createdAt,
+      updatedAt: createdAt,
+    })
+
+    await db.ticket.start(ticketId, firstStart, firstStart)
+    expect((await db.ticket.findById(ticketId))?.startedAt).toBe(firstStart)
+
+    await db.ticket.start(ticketId, secondStart, secondStart)
+    const afterResume = await db.ticket.findById(ticketId)
+    expect(afterResume?.startedAt).toBe(firstStart)
+    expect(afterResume?.updatedAt).toBe(secondStart)
+
+    const filtered = filterValidTimelineReports([
+      {
+        id: 'r1',
+        level: 0,
+        start: 1,
+        end: 2,
+        source: 'model',
+        toolCount: 1,
+        summary: {
+          progress: ['报告未生成：草稿内容是未解析的工具调用标记，不是有效的 JSON'],
+          uncertainties: [],
+          userActions: [],
+        },
+      },
+      {
+        id: 'r2',
+        level: 0,
+        start: 2,
+        end: 3,
+        source: 'model',
+        toolCount: 2,
+        summary: {
+          progress: ['完成接口改造并通过 lint'],
+          uncertainties: [],
+          userActions: [],
+        },
+      },
+      {
+        id: 'r3',
+        level: 0,
+        start: 3,
+        end: 4,
+        source: 'model',
+        toolCount: 2,
+        summary: {
+          progress: ['完成接口改造并通过 lint'],
+          uncertainties: [],
+          userActions: [],
+        },
+      },
+      {
+        id: 'r4',
+        level: 0,
+        start: 4,
+        end: 5,
+        source: 'model',
+        toolCount: 3,
+        summary: {
+          progress: ['全部验证完成'],
+          uncertainties: ['缺少 workflow 权限'],
+          userActions: ['请补充 GitHub 授权'],
+        },
+      },
+    ])
+    expect(filtered.map(item => item.id)).toEqual(['r2', 'r4'])
   })
 })

@@ -8,7 +8,11 @@ import { keys } from '@/client/config/query-keys'
 import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 
-export function Filters({ cancelledCount }: { cancelledCount?: number }): ReactNode {
+export function Filters({
+  cancelledCount,
+}: {
+  cancelledCount?: number
+}): ReactNode {
   const { t } = useTranslation()
   const { filters, openFilter } = useStore(state => state.ticket)
   const { setTicketFilters, resetTicketFilters, setTicketFilterMenu } = useActions()
@@ -33,7 +37,7 @@ export function Filters({ cancelledCount }: { cancelledCount?: number }): ReactN
         onChange={event => setTicketFilters({ query: event.currentTarget.value })}
         placeholder={t('ticketSearch')}
         aria-label={t('ticketSearch')}
-        className="min-w-48 flex-1 !text-xs"
+        className="min-w-44 flex-1 !text-xs"
       />
       {menus.map((menu) => {
         const currentLabel = menu.items.find(item => item.id === filters[menu.key])?.label ?? menu.items[0]?.label ?? ''

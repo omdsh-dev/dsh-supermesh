@@ -163,6 +163,16 @@ export async function getApiSupermeshTicketIdResult(paths: Types.GetApiSupermesh
 }
 
 /** @method post */
+export async function postApiSupermeshTicketIdExport(paths: Types.PostApiSupermeshTicketidExportPath, config?: RequestInit) {
+  const response = await fetch(`/api/supermesh/ticket/${paths.id}/export`, {
+    method: "POST",
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.PostApiSupermeshTicketidExportResponse>;
+}
+
+/** @method post */
 export async function postApiSupermeshTicketIdMerge(paths: Types.PostApiSupermeshTicketidMergePath, body: Types.PostApiSupermeshTicketidMergeBody, config?: RequestInit) {
   const response = await fetch(`/api/supermesh/ticket/${paths.id}/merge`, {
     headers: { "Content-Type": "application/json" },

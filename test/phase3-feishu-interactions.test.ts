@@ -59,7 +59,11 @@ describe('phase 3: Feishu interactive cards, reactions, mentions, names & file a
       channelId: 'feishu',
     })
 
-    expect(buildFeishuAskCard('ask-plain', '请问这个问题在哪个环境复现？')).toBeNull()
+    const plainCard = buildFeishuAskCard('ask-plain', '请问这个问题在哪个环境复现？')
+    expect(plainCard).not.toBeNull()
+    const plainActions = plainCard!.elements?.find(el => el.tag === 'action') as { actions: { value: { action: string, askId: string } }[] }
+    expect(plainActions.actions).toHaveLength(1)
+    expect(plainActions.actions[0]!.value).toMatchObject({ action: 'ask_dismiss', askId: 'ask-plain' })
   })
 
   it('builds Card 2.0 rich reply with collapsible_panel for long text and mentions', () => {

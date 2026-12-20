@@ -3,7 +3,9 @@ import type { ChannelIdentity, MessagingChannelRuntime, ResourceReaded } from '@
 import type { RedeemAdminBindOutcome, RedeemAdminBindTokenInput } from '@/channel/chat/admin-bind'
 import type { BufferedChatMessage } from '@/channel/chat/buffer'
 import type { CiState, PullRequestState, RepositorySourceKind, TicketRepositoryStatus, TicketStatus } from '@/database/types'
+import type { DeliveryPackage } from '@/service/deliverable.types'
 import type { RepoActionOutcome, RepoActionPayload } from '@/service/repository.types'
+import type { MergeMethod } from '@/service/result.types'
 import type {
   ChatApprovalSummary,
   ChatChannelConfig,
@@ -33,6 +35,7 @@ export interface ChatResultCardRepo {
   additions: number
   deletions: number
   mergeError: string | null
+  availableMergeMethods?: MergeMethod[]
 }
 
 export interface ChatResultCardData {
@@ -51,6 +54,8 @@ export interface ChatResultCardData {
   hasConflicts: boolean
   conflictFiles: string[]
   canMerge: boolean
+  deliverables?: DeliveryPackage | null
+  feishuImageKeys?: Record<string, string>
 }
 
 export interface ChatRepoAddPrompt {
@@ -127,6 +132,7 @@ export interface ChatInboundMessage {
   replyToMessageId?: string
   rootId?: string
   parentId?: string
+  platformThreadId?: string
   refId?: string
   url?: string
   createdAt: string
@@ -137,7 +143,8 @@ export interface ChatInteractionAction {
   actionId?: string
   askId: string
   ticketId?: string
-  decision: 'approve' | 'reject' | 'answer' | 'result_merge' | 'result_dismiss' | 'repo_add_approve' | 'repo_add_reject'
+  decision: 'approve' | 'reject' | 'answer' | 'ask_dismiss' | 'result_merge' | 'result_dismiss' | 'result_reject' | 'repo_add_approve' | 'repo_add_reject'
+  mergeMethod?: MergeMethod
   answerText?: string
   senderId: string
   senderName?: string
@@ -176,6 +183,8 @@ export interface ChatOutboundRequest {
   rootId?: string
   approval?: ChatApprovalSummary
   resultCard?: ChatResultCardData
+  visualPackage?: DeliveryPackage | null
+  feishuImageKeys?: Record<string, string>
   repoAction?: ChatRepoAddPrompt
   target?: { type: 'bot' | 'group', id: string }
   mentionUserIds?: string[]
@@ -185,6 +194,8 @@ export interface ChatOutboundRequest {
 export interface ChatOutboundResult {
   remoteId: string
   remoteIdAliases?: string[]
+  platformThreadId?: string
+  rootId?: string
   url?: string
   usedFallback?: boolean
 }
@@ -303,6 +314,7 @@ export interface ChatGroupFacet {
 
 export interface ChatThreadingFacet {
   perMessageRoot?: boolean
+  engagedThreadAutoTrigger?: boolean
   parseRef: (refId: string) => { scope: ChatScope, chatId: string, rootId?: string }
   formatDirectRef: (chatId: string) => string
   formatGroupRef: (chatId: string, rootId?: string) => string
@@ -336,8 +348,10 @@ export interface ChatInteractiveFacet {
     signal?: AbortSignal,
   ) => Promise<void>
   buildApprovalDecisionCard?: (summary: ChatApprovalSummary, statusText: string) => unknown
+  prepareResultCard?: (data: ChatResultCardData, credentials: ChatCredentials, signal?: AbortSignal) => Promise<ChatResultCardData>
   buildResultCard?: (data: ChatResultCardData, options?: { note?: string }) => unknown
   buildRepoAddDecisionCard?: (payload: RepoActionPayload, status: 'approved' | 'rejected' | 'failed', note: string) => unknown
+  buildAskClosedCard?: (input: { question: string, status: 'answered' | 'dismissed', answer?: string, note: string }) => unknown
 }
 
 export interface ChatReactionFacet {
@@ -471,6 +485,7 @@ export interface ChatChannelInstance extends MessagingChannelRuntime {
   syncApprovalDecision?: (summary: ChatApprovalSummary, options?: { excludeMessageId?: string }) => Promise<void>
   updateResultCard?: (messageId: string, data: ChatResultCardData, options?: { note?: string }) => Promise<void>
   updateMessage?: (messageId: string, card: unknown) => Promise<void>
+  rememberParticipatedThread?: (ids: readonly (string | undefined)[]) => Promise<void>
   reactMessage?: (messageId: string, emojiType: string, signal?: AbortSignal) => Promise<string | null>
   read: (
     resource: string,

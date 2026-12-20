@@ -19,6 +19,7 @@ import { db } from '@/database'
 import { DEFAULT_MAIN_AGENT_ID } from '@/database/models/main-agent'
 import { singlet } from '@/runtime/singlet'
 import { resolveChatTriggerAuthority, triggerStrength } from '@/service/admission'
+import { askScopeKeyOf, askWait } from '@/service/ask-wait'
 import { authorization, authorizationReasonLabel } from '@/service/authorization'
 import { bot } from '@/service/bot'
 import { chat } from '@/service/chat'
@@ -576,6 +577,16 @@ export const inbox = defineService({
         const id = await recipient(message)
         if (!id)
           throw new Error('recipient_session_unavailable')
+        if (askWait.isSessionWaiting(id)) {
+          const detail = message.title || message.message.slice(0, 80)
+          const scopeKey = message.type === 'manager'
+            ? askScopeKeyOf({ role: 'manager', projectId: message.projectId })
+            : message.type === 'reception'
+              ? askScopeKeyOf({ role: 'reception', mainAgentId: message.mainAgentId })
+              : askScopeKeyOf({ role: 'orchestrator', mainAgentId: message.mainAgentId })
+          if (askWait.interruptScope(scopeKey, detail) === 0)
+            askWait.interruptSession(id, detail)
+        }
         const agent = await session.activate(id)
         if (stopped)
           break
@@ -605,7 +616,48 @@ export const inbox = defineService({
     if (!row)
       return undefined
     const repoAction = await maybeExecuteRepoAddAction(row)
+    const resolvedAnswer = repoAction ? formatRepoActionAnswer(answer, repoAction) : answer
+    if (askWait.resolveAnswered(id, resolvedAnswer)) {
+      if (row.origin === 'worker')
+        await db.inbox.finishAnswer(id, at)
+      else
+        await db.inbox.settleAnswer(id, at)
+    }
     return { inbox: row, ...(repoAction ? { repoAction } : {}) }
+  },
+  async dismissAskByUser(id: string, reason = '用户已关闭该提问', at = new Date().toISOString()): Promise<Message | undefined> {
+    const row = await db.inbox.dismissByUser(id, reason, at)
+    if (!row)
+      return undefined
+    const dismissedDirect = askWait.resolveDismissed(id, reason)
+    const relatedOpen = row.ticketId
+      ? (await db.inbox.listByTicket(row.ticketId)).filter(item => item.id !== row.id && item.kind === 'ask' && item.status === 'pending')
+      : (await db.inbox.listRecent(200)).filter(item =>
+          item.id !== row.id
+          && item.kind === 'ask'
+          && item.status === 'pending'
+          && ((row.threadId && item.threadId === row.threadId) || (!row.threadId && row.triggerId && item.triggerId === row.triggerId)),
+        )
+    await db.inbox.closeRelatedPendingAsks(row, at, 'parent_ask_dismissed').catch(() => undefined)
+    for (const related of relatedOpen)
+      askWait.resolveDismissed(related.id, reason)
+    if (!dismissedDirect && (row.origin === 'reception' || row.origin === 'orchestrator' || row.origin === 'manager')) {
+      await db.inbox.enqueue({
+        id: `supermesh:dismiss:${row.id}`,
+        type: row.origin,
+        origin: 'channel',
+        kind: 'notice',
+        title: row.title,
+        message: `用户已关闭/忽略提问「${row.title || row.message.slice(0, 60)}」：${reason}`,
+        mainAgentId: row.mainAgentId,
+        projectId: row.projectId,
+        ticketId: row.ticketId,
+        workerId: row.workerId,
+        threadId: row.threadId,
+        triggerId: row.triggerId,
+      }).catch(() => undefined)
+    }
+    return row
   },
   deliverAnswers: singlet('inbox:answers', async () => {
     for (const message of await db.inbox.listAnswered()) {
@@ -616,7 +668,12 @@ export const inbox = defineService({
       try {
         if (message.origin !== 'worker') {
           const outcome = await maybeExecuteRepoAddAction(message)
-          const relayed = outcome ? { ...message, answer: formatRepoActionAnswer(message.answer, outcome) } : message
+          const resolvedAnswer = outcome ? formatRepoActionAnswer(message.answer, outcome) : message.answer
+          if (askWait.hasWaiterForAsk(message.id) && askWait.resolveAnswered(message.id, resolvedAnswer)) {
+            await db.inbox.settleAnswer(message.id, new Date().toISOString())
+            continue
+          }
+          const relayed = outcome ? { ...message, answer: resolvedAnswer } : message
           await db.inbox.enqueueAnswer(relayed)
           await db.inbox.settleAnswer(message.id, new Date().toISOString())
           continue
@@ -638,6 +695,10 @@ export const inbox = defineService({
             await db.inbox.relayAnswer(message.id, `授权复核未通过（${authorizationReasonLabel(decision.reason)}），答案未送达 Worker`, new Date().toISOString())
             continue
           }
+        }
+        if (askWait.hasWaiterForAsk(message.id) && askWait.resolveAnswered(message.id, message.answer)) {
+          await db.inbox.finishAnswer(message.id, new Date().toISOString())
+          continue
         }
         // ended 只是「这一轮跑完了」，会话还在就还能续：把 Worker 重新拉起来把答案送回去。
         // 只有会话已经归档（resolve 不到）才改投项目编排，并说明退回原因。

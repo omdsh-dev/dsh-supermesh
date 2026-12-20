@@ -11,6 +11,7 @@ import { joinAssistantStreamText } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { getServerContext } from 'dsh-h3/utils'
 import { isBotChannelId } from '@/channel/bot'
+import { finalizeFeishuProgressCard, startFeishuProgressCard } from '@/channel/chat/progress-card'
 import { isChatChannelId } from '@/channel/chat/registry'
 import { notifyTicketReady } from '@/channel/chat/result-card'
 import { ticketWorkspaceDir } from '@/config/paths'
@@ -19,7 +20,9 @@ import { isOpenAsk } from '@/database/inbox-roles'
 import { singlet } from '@/runtime/singlet'
 import { server } from '@/server'
 import { archive } from '@/service/archive'
+import { askWait } from '@/service/ask-wait'
 import { authorization, authorizationDenialMessage } from '@/service/authorization'
+import { deliverable } from '@/service/deliverable'
 import { inbox } from '@/service/inbox'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
@@ -197,14 +200,20 @@ const finish = singlet(
     await db.worker.end(workerRow.id, reason ?? (workerRow.reportState === 'failed' ? 'failed' : 'completed'), now)
     const ticket = await db.ticket.findById(workerRow.ticketId)
     if (ticket && !closed(ticket)) {
-      if (ticket.prState === 'merged' || ticket.prState === 'closed')
+      if (ticket.prState === 'merged' || ticket.prState === 'closed') {
         await finishTicket(ticket.id, 'done', now, now)
-      else if (!reason && workerRow.reportState === 'dropped')
+      }
+      else if (!reason && workerRow.reportState === 'dropped') {
         await finishTicket(ticket.id, 'done', now, now)
-      else if (!reason && workerRow.reportState === 'ready')
+      }
+      else if (!reason && workerRow.reportState === 'ready') {
         await settleReady(ticket, workerRow, now)
-      else
+      }
+      else {
         await db.ticket.setOpenStatus(ticket.id, 'running', now)
+        if (reason === 'failed' || workerRow.reportState === 'failed')
+          void finalizeFeishuProgressCard(ticket.id, 'failed', workerRow.report ?? undefined).catch(() => undefined)
+      }
     }
     const ended = await db.ticket.findById(workerRow.ticketId)
     if (ended && closed(ended))
@@ -340,6 +349,8 @@ export const worker = defineService({
         }
         if (ticket.paused)
           continue
+        if (askWait.isSessionWaiting(workerRow.id))
+          continue
         const activity = await session.activity(workerRow.id).catch(() => null)
         if (!activity || activity.running || activity.background || activity.queued)
           continue
@@ -425,6 +436,7 @@ export const worker = defineService({
             }
           }
           const prepAt = new Date().toISOString()
+          await db.ticket.start(ticket.id, prepAt, prepAt)
           let targetDir: string
           if (direct) {
             targetDir = attached[0]?.directory ?? ticketWorkspaceDir(ticket.id)
@@ -531,6 +543,7 @@ export const worker = defineService({
           if (!(await db.worker.start(workerRow.id, now)))
             continue
           await db.ticket.start(ticket.id, now, now)
+          void startFeishuProgressCard(ticket.id, workerRow.id).catch(() => undefined)
           counts = priority === 'human'
             ? { ...counts, humanRunning: counts.humanRunning + 1 }
             : { ...counts, backgroundRunning: counts.backgroundRunning + 1 }
@@ -823,6 +836,7 @@ async function settleReady(ticket: Selectable<DB['ticket']>, workerRow: Selectab
   const summary = ticket.resultSummary?.trim() || workerRow.report?.trim() || null
   await db.ticketRepository.markAllReady(ticket.id, now)
   await db.ticket.markReady(ticket.id, summary, now)
+  await deliverable.ensureForTicket(ticket.id).catch(() => undefined)
   if (isChatChannelId(ticket.channelId) || isBotChannelId(ticket.channelId))
     await notifyTicketReady(ticket.id).catch(() => undefined)
 }
@@ -900,6 +914,8 @@ async function directInputNotice(ticket: Selectable<DB['ticket']>, workerRow: Se
 
 async function finishTicket(id: string, status: 'done' | 'cancelled', endedAt: string, updatedAt: string): Promise<void> {
   await db.ticket.finish(id, status, endedAt, updatedAt)
+  if (status === 'cancelled')
+    void finalizeFeishuProgressCard(id, 'cancelled').catch(() => undefined)
   await archiveEndedWorkers(id)
 }
 
@@ -990,13 +1006,15 @@ async function deferWhileWaiting(current: Selectable<DB['worker']>): Promise<voi
     await finishTicket(ticket.id, 'done', now, now)
   else
     await db.ticket.setOpenStatus(ticket.id, 'running', now)
-  await notifyRouter(current)
+  await notifyRouter(current, 'waiting')
 }
 
-type SettlementStopReason = 'completed' | 'aborted' | 'error'
+type SettlementStopReason = 'completed' | 'aborted' | 'error' | 'waiting'
 
 function settlementSummary(name: string, stopReason: SettlementStopReason): string {
   const subject = `Worker ${name}`
+  if (stopReason === 'waiting')
+    return `${subject} paused waiting for an answer. It will automatically resume once answered.`
   if (stopReason === 'completed')
     return `${subject} finished. It cannot receive follow-up messages.`
   if (stopReason === 'aborted')
@@ -1022,7 +1040,7 @@ async function closingText(id: string): Promise<string[]> {
   return message.length ? message : streamed ? [streamed] : []
 }
 
-async function notifyRouter(current: Selectable<DB['worker']>, reason?: 'failed' | 'stopped'): Promise<void> {
+async function notifyRouter(current: Selectable<DB['worker']>, reason?: 'failed' | 'stopped' | 'waiting'): Promise<void> {
   try {
     const ticket = await db.ticket.findById(current.ticketId)
     if (!ticket)
@@ -1030,7 +1048,7 @@ async function notifyRouter(current: Selectable<DB['worker']>, reason?: 'failed'
     const project = await db.project.findById(ticket.projectId)
     if (!project?.enabled)
       return
-    const stopReason: SettlementStopReason = reason === 'failed' ? 'error' : reason === 'stopped' ? 'aborted' : 'completed'
+    const stopReason: SettlementStopReason = reason === 'waiting' ? 'waiting' : reason === 'failed' ? 'error' : reason === 'stopped' ? 'aborted' : 'completed'
     const summary = settlementSummary(ticket.id, stopReason)
     const closing = await closingText(current.id)
     const settledAt = (await db.worker.findById(current.id))?.endedAt ?? new Date().toISOString()

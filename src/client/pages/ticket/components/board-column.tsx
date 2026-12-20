@@ -33,16 +33,17 @@ export function BoardColumn({
       page: '1',
       pageSize: String(limit),
     }),
-    refetchInterval: status === 'running' || status === 'queued' || status === 'ready' ? 15_000 : 30_000,
+    refetchInterval: status === 'running' || status === 'queued' || status === 'ready' ? 4_000 : 30_000,
     placeholderData: keepPreviousData,
   })
   const items = query.data?.data ?? []
   const total = query.data?.total ?? count ?? 0
   const remaining = Math.max(0, total - items.length)
+  const refreshedAt = query.dataUpdatedAt ? new Date(query.dataUpdatedAt).toISOString() : null
 
   return (
     <section
-      className="flex min-w-0 flex-col gap-3 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 p-3"
+      className="flex min-w-[280px] flex-1 shrink-0 flex-col gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 p-3 @min-[1120px]:min-w-0"
       aria-label={title}
     >
       <header className="flex items-center justify-between gap-2 px-1">
@@ -69,7 +70,7 @@ export function BoardColumn({
               )
             : (
                 <div className="flex flex-col gap-2.5">
-                  {items.map(task => <BoardCard key={task.id} task={task} />)}
+                  {items.map(task => <BoardCard key={task.id} task={task} refreshedAt={refreshedAt} />)}
                   {remaining > 0 && (
                     <Button
                       type="button"

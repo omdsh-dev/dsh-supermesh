@@ -7,10 +7,21 @@ import { setting } from '@/service/setting'
 import { timeline } from '@/service/timeline'
 import { workerQueueStatus } from '@/utils/worker-slots'
 
+export interface TicketTimelineTaskItem {
+  id: string
+  parent: string | null
+  title: string
+  status: TimelineTaskStatus
+  priority: TimelinePriority
+  note: string
+  done: [number, number]
+}
+
 export interface TicketTimelineSummary {
   available: boolean
   activeTreeId: string | null
   progress: [number, number]
+  tasks: TicketTimelineTaskItem[]
   activeTask: {
     id: string
     title: string
@@ -42,6 +53,15 @@ function summarizeTimeline(snapshot: TimelineSnapshot | null): TicketTimelineSum
     available: snapshot.available,
     activeTreeId: snapshot.activeTreeId,
     progress: snapshot.progress,
+    tasks: snapshot.tasks.map(task => ({
+      id: task.id,
+      parent: task.parent,
+      title: task.title,
+      status: task.status,
+      priority: task.priority,
+      note: task.note,
+      done: task.done,
+    })),
     activeTask: activeTask
       ? {
           id: activeTask.id,

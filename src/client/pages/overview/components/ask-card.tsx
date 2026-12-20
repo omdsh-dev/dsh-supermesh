@@ -40,6 +40,8 @@ export function AskCard({
       void client.invalidateQueries({ queryKey: keys.pending })
       void client.invalidateQueries({ queryKey: keys.project })
       void client.invalidateQueries({ queryKey: keys.ticket })
+      void client.invalidateQueries({ queryKey: keys.status })
+      void client.invalidateQueries({ queryKey: keys.node })
     },
   })
 
@@ -52,7 +54,8 @@ export function AskCard({
     })
     try {
       const result = await answer.mutateAsync({ id, body })
-      if (!result || result.id !== id || (!result.answeredBy && !result.answeredAt))
+      const settled = Boolean(result && (result.answeredBy || result.answeredAt || result.closedAt || result.status === 'cancelled' || result.status === 'done'))
+      if (!result || result.id !== id || !settled)
         throw new Error(t('askSubmitFailed'))
       if (result.repoAction && !result.repoAction.ok)
         throw new Error(t('repoAddFailed', { error: result.repoAction.error ?? t('commonError') }))
@@ -134,9 +137,21 @@ export function AskCard({
                               </button>
                             )}
                           </div>
-                          <time dateTime={message.createdAt} className="text-[11px] tabular-nums text-(--dsw-alias-label-tertiary)">
-                            {new Date(message.createdAt).toLocaleString()}
-                          </time>
+                          <div className="flex items-center gap-2">
+                            <time dateTime={message.createdAt} className="text-[11px] tabular-nums text-(--dsw-alias-label-tertiary)">
+                              {new Date(message.createdAt).toLocaleString()}
+                            </time>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              disabled={busy}
+                              className="h-6! px-1.5! text-[11px]! text-(--dsw-alias-label-tertiary)! hover:text-(--dsw-alias-label-primary)!"
+                              onClick={() => void submitBody(message.id, { decision: 'dismiss' })}
+                            >
+                              {t('askDismissButton')}
+                            </Button>
+                          </div>
                         </div>
 
                         {isRepoAdd && repoAction && (

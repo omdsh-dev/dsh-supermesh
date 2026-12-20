@@ -73,6 +73,7 @@ export interface TicketApprovalGrant {
   approvedActorId?: string
   approvedOrigin: 'channel' | 'web'
   approvedAt: string
+  cardMessageId?: string
 }
 
 export interface DecideTicketApprovalInput {
@@ -510,6 +511,7 @@ async function writeApprovalGrant(summary: ChatApprovalSummary, decidedBy: strin
     approvedActorId: actorId ?? (origin === 'web' ? 'web' : undefined),
     approvedOrigin: origin,
     approvedAt: decidedAt,
+    ...(summary.remoteMessageId?.trim() ? { cardMessageId: summary.remoteMessageId.trim() } : {}),
   }
   const serialized = JSON.stringify(grant)
   await db.sourceState.set(summary.channelId, `${GRANT_KEY_PREFIX}${summary.triggerId}`, serialized, decidedAt)

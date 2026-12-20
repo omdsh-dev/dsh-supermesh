@@ -1,5 +1,10 @@
+import type { VisualBlockInput } from '@/service/deliverable.types'
 import { defineTool } from '@/ai/_shared/tools/define'
+import { visualBlockParameterSpec } from '@/ai/_shared/tools/visual-schema'
 import { db } from '@/database'
+import { askScopeKeyOf, askWait } from '@/service/ask-wait'
+import { deliverable } from '@/service/deliverable'
+import { inbox } from '@/service/inbox'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
 
@@ -57,20 +62,28 @@ export const report = defineTool({
 
 export const ask = defineTool({
   name: 'ask',
-  description: '向主编排提问。发完这条工作线停下，答案到了会被 prompt 回来；会话本身继续处理别的票。',
+  description: '向主编排提问。运行中默认原地异步阻塞等待答复（有新消息到达时自动让出并可传 waitAskId 续等）；传 wait=false 仅排队立即返回。',
   parameters: {
     question: {
       type: 'string',
-      required: true,
-      description: '要主编排回答或转问人类的问题，一句话说清。',
+      description: '要主编排回答或转问人类的问题，一句话说清。首次提问必填；传 waitAskId 恢复等待时可省略。',
     },
     ticketId: {
       type: 'string',
       description: '只做溯源，写进 Inbox.ticketId，不参与路由。',
     },
+    waitAskId: {
+      type: 'string',
+      description: '恢复等待此前被中断的待答 ask（传原 ask 短 ID 或完整 ID）。',
+    },
+    wait: {
+      type: 'boolean',
+      description: '是否阻塞等待答复；运行中默认 true，传 false 仅排队后立即返回。',
+    },
+    visual: visualBlockParameterSpec,
   },
   output: {
-    schema: { type: 'string', description: '单行回执：已排队 ask 的短 id 与去向。' },
+    schema: { type: 'string', description: '单行回执：答复内容、关闭原因、打断提示或已排队 ask 的短 id 与去向。' },
     render: (_args, value) => [{ type: 'text', text: value }],
   },
   execute: async (args, exec) => {
@@ -79,19 +92,59 @@ export const ask = defineTool({
       throw new Error('当前会话没有 Supermesh 身份')
     if (identity.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
-    const ticket = args.ticketId ? await db.ticket.requireOpen(args.ticketId, identity.projectId) : undefined
-    const project = await db.project.findById(identity.projectId)
     const refs = await references.load(identity)
-    const row = await db.inbox.enqueueAsk({
-      type: 'orchestrator',
-      projectId: identity.projectId,
-      mainAgentId: ticket?.mainAgentId ?? project?.defaultMainAgentId ?? null,
-      origin: 'manager',
-      kind: 'ask',
-      ticketId: args.ticketId ?? null,
-      message: args.question,
+
+    let askId: string
+    const resumeId = args.waitAskId?.trim()
+    if (resumeId) {
+      const resolvedId = refs.resolve('i', resumeId)
+      const existing = await db.inbox.findById(resolvedId)
+      if (!existing || existing.kind !== 'ask' || existing.origin !== 'manager' || existing.projectId !== identity.projectId)
+        throw new Error('找不到属于当前项目的待答 ask')
+      askId = existing.id
+    }
+    else {
+      const question = args.question?.trim()
+      if (!question)
+        throw new Error('提问必须提供 question，或传 waitAskId 恢复等待')
+      const ticket = args.ticketId ? await db.ticket.requireOpen(args.ticketId, identity.projectId) : undefined
+      const project = await db.project.findById(identity.projectId)
+      const row = await db.inbox.enqueueAsk({
+        type: 'orchestrator',
+        projectId: identity.projectId,
+        mainAgentId: ticket?.mainAgentId ?? project?.defaultMainAgentId ?? null,
+        origin: 'manager',
+        kind: 'ask',
+        ticketId: args.ticketId ?? null,
+        message: question,
+      })
+      if (args.visual && typeof args.visual === 'object') {
+        await deliverable.saveVisualPackage(row.id, args.visual as VisualBlockInput, {
+          workspaceDir: ticket?.workspaceDir,
+          title: ticket?.title ?? project?.name,
+          projectName: project?.name,
+          summary: question,
+        }).catch(() => undefined)
+      }
+      void inbox.deliver().catch(() => undefined)
+      askId = row.id
+    }
+
+    const shouldWait = args.wait === true || (args.wait !== false && (Boolean(resumeId) || Boolean(exec.toolStep)))
+    if (!shouldWait)
+      return `queued ask ${refs.short('i', askId)} → orchestrator`
+
+    const outcome = await askWait.wait({
+      askId,
+      sessionId: exec.agent?.session.id ?? '',
+      scopeKey: askScopeKeyOf({ role: 'manager', projectId: identity.projectId }),
+      signal: exec.signal,
     })
-    return `queued ask ${refs.short('i', row.id)} → orchestrator`
+    if (outcome.status === 'answered')
+      return `answered ${refs.short('i', askId)} · ${outcome.answer}`
+    if (outcome.status === 'dismissed')
+      return `dismissed ${refs.short('i', askId)} · ${outcome.reason}`
+    return `interrupted ${refs.short('i', askId)} · reason=${outcome.reason}${outcome.detail ? ` (${outcome.detail})` : ''} · 原提问保持待答，处理完新消息后可传 waitAskId="${refs.short('i', askId)}" 继续等待`
   },
 })
 

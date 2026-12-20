@@ -18,6 +18,7 @@ import { db } from '@/database'
 import { DEFAULT_MAIN_AGENT_ID } from '@/database/models/main-agent'
 import { singlet } from '@/runtime/singlet'
 import { server } from '@/server'
+import { askWait } from '@/service/ask-wait'
 import { inbox } from '@/service/inbox'
 import { mainAgent } from '@/service/main-agent'
 import { references } from '@/service/references'
@@ -354,6 +355,8 @@ export const session = defineService({
       // 会让答案、追问在 Worker 结束后全部丢失。真正投不出去的是会话已归档（resolve 不到）。
       if (!identity)
         throw new Error(await db.worker.findById(id) ? 'worker_session_unavailable' : 'unknown_session')
+      if (mode !== 'reply')
+        askWait.interruptSession(id, text.slice(0, 80))
       const ctx = getServerContext<Context>(server)
       if (mode === 'interrupt')
         await session.cancel(id, true)

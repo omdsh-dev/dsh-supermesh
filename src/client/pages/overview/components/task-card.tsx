@@ -34,7 +34,7 @@ export function TaskCard({ onMore }: { onMore: () => void }): ReactNode {
               <div className="flex min-h-0 flex-1 items-center justify-between gap-3">
                 <div className="flex h-full min-w-0 flex-col">
                   <p className="flex items-baseline gap-1.5 tabular-nums">
-                    <span className="text-[32px] leading-10 font-semibold tracking-tight">{counts?.all ?? 0}</span>
+                    <span className="text-[34px] leading-10 font-semibold tracking-tight">{counts?.all ?? 0}</span>
                     <span className="text-xs text-(--dsw-alias-label-secondary)">{t('ticketItemsUnit')}</span>
                   </p>
                   <dl className="mt-auto grid grid-cols-[auto_max-content] gap-x-5 gap-y-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">

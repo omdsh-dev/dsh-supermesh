@@ -126,6 +126,24 @@ export const shell = defineService({
   commandEnvironment(): NodeJS.ProcessEnv {
     return { ...process.env }
   },
+  botCommandEnvironment(): NodeJS.ProcessEnv {
+    const env: NodeJS.ProcessEnv = { ...process.env }
+    for (const key of tokens)
+      delete env[key]
+    const currentPath = basePath || (process.env.PATH ?? '').split(delimiter).filter(path => resolve(path).toLowerCase() !== resolve(bin).toLowerCase()).join(delimiter)
+    env.PATH = currentPath ? [bin, currentPath].join(delimiter) : bin
+    env[ROLE_MARKER] = 'worker'
+    env.GIT_CONFIG_GLOBAL = gitconfig
+    env.GIT_CONFIG_NOSYSTEM = '1'
+    env.GIT_ASKPASS = ''
+    env.GIT_TERMINAL_PROMPT = '0'
+    for (const provider of listGitProviders()) {
+      env[provider.cliEnv.configEnv] = join(directory, provider.cliName)
+      for (const [key, value] of Object.entries(provider.cliEnv.keyringEnv ?? {}))
+        env[key] = value
+    }
+    return env
+  },
   refresh(): Promise<void> {
     if (!restore)
       return Promise.resolve()

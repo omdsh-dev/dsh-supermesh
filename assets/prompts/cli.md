@@ -1,3 +1,3 @@
-远端监听限于部署配置的仓库。项目编排与 Worker 可在需要时用机器人身份调用 `gh` / `glab` 读取相关只读上下文；只读操作不得改动远端状态、授权或配置。
-每次调用 `gh` / `glab` 均显式指定 `--repo <owner>/<repo>`（或 `-R <group/project>`）或完整 API 路径。
-内容取不到时如实上报限制，禁止切换到人类账号或读取/打印凭据。纯本地无远端仓库不使用 `gh` / `glab`。
+在 `bash` / `pwsh` 本机 Shell 工具中，Supermesh 已自动在 `PATH` 前置注入机器人专用 `gh` / `glab` 包装器与 `git` 凭据配置（不依赖宿主机默认 `PATH` 上的 `gh` 登录态）。只要对应 GitHub / GitLab 渠道已启用，项目编排与 Worker 均已具备机器人身份的完整读写、推送分支、创建/更新 PR/MR 与读写 Issue/评论权限，可直接执行 `gh` / `glab` 与 `git push`。
+每次调用 `gh` / `glab` 均显式指定 `--repo <owner>/<repo>`（或 `-R <group/project>`）或完整 API 路径；不要在 `run_code` 子进程中调用 `git` / `gh` / `glab`。
+严禁运行 `gh auth login/logout/switch`、修改凭据配置或读取/打印 token；遇到真实权限不足（如缺 `workflow` scope 或无仓库写权限）时如实上报具体报错。纯本地无远端仓库不使用 `gh` / `glab`。

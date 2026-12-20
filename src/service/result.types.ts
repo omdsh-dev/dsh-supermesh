@@ -1,4 +1,5 @@
 import type { CiState, PullRequestState, RepositorySourceKind, TicketRepositoryStatus, TicketStatus } from '@/database/types'
+import type { DeliveryPackage } from '@/service/deliverable.types'
 import type { TimelineSnapshot } from '@/service/timeline.types'
 
 export type MergeMethod = 'merge' | 'squash' | 'pr'
@@ -75,6 +76,7 @@ export interface TicketResultView {
     deletions: number
   }
   timeline: TimelineSnapshot | null
+  deliverables: DeliveryPackage | null
 }
 
 export interface MergeOptions {

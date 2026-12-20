@@ -11,8 +11,8 @@ import { Model } from "kysely-model";
 import { LlmAdapter, LlmError, ReasoningEffortId, ToolCallId, boundContextSummary, createUserMessage, isAgentLoopRequest, joinAssistantStreamText } from "@deepseek-ai/dsh-llm";
 import { SessionId, checkSessionLog } from "@deepseek-ai/dsh-session";
 import { getServerContext, getServerOptions } from "dsh-h3/utils";
+import { access as access$1, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { execFile, spawn } from "node:child_process";
-import { access as access$1, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { promisify, stripVTControlCharacters } from "node:util";
 import { agentPresetProjectionDefinition } from "@deepseek-ai/dsh-agent-preset-registry";
 import { ArraySessionData } from "@deepseek-ai/dsh-session-data";
@@ -158,6 +158,8 @@ const DSH_PLUGIN_HOME = `${DSH_HOME}/.supermesh`;
 const DSH_WORKSPACE_HOME = join(DSH_PLUGIN_HOME, "workspace");
 const DSH_TICKET_WORKSPACES_HOME = join(DSH_PLUGIN_HOME, "workspaces");
 const DSH_MANAGED_REPOS_HOME = join(DSH_PLUGIN_HOME, "repos");
+const DSH_LEGACY_REPOS_HOME = join(DSH_PLUGIN_HOME, "repositories");
+const DSH_ARTIFACTS_HOME = join(DSH_PLUGIN_HOME, "artifacts");
 function assertSafePathSegment(segment, label) {
 	const trimmed = segment.trim();
 	if (!trimmed || trimmed === "." || trimmed === ".." || /[/\\\0]/.test(trimmed)) throw new Error(`invalid_${label}`);
@@ -168,6 +170,9 @@ function ticketWorkspaceDir(ticketId) {
 }
 function ticketRepoWorktreeDir(ticketId, repoSlug) {
 	return join(ticketWorkspaceDir(ticketId), assertSafePathSegment(repoSlug, "repo_slug"));
+}
+function ticketArtifactsDir(ticketId) {
+	return join(DSH_ARTIFACTS_HOME, assertSafePathSegment(ticketId, "ticket_id"));
 }
 function managedRepoDir(projectId, repoSlug) {
 	return join(DSH_MANAGED_REPOS_HOME, assertSafePathSegment(projectId, "project_id"), assertSafePathSegment(repoSlug, "repo_slug"));
@@ -183,17 +188,22 @@ function isForbiddenRepoPath(candidatePath) {
 	const workspaceHome = resolve(DSH_WORKSPACE_HOME);
 	const ticketWorkspacesHome = resolve(DSH_TICKET_WORKSPACES_HOME);
 	const managedReposHome = resolve(DSH_MANAGED_REPOS_HOME);
+	const legacyReposHome = resolve(DSH_LEGACY_REPOS_HOME);
+	const artifactsHome = resolve(DSH_ARTIFACTS_HOME);
 	if ((/* @__PURE__ */ new Set([
 		home,
 		dshHome,
 		pluginHome,
 		workspaceHome,
 		ticketWorkspacesHome,
-		managedReposHome
+		managedReposHome,
+		legacyReposHome,
+		artifactsHome
 	])).has(resolved)) return true;
 	const insideDshHome = resolved.startsWith(`${dshHome}${sep}`);
 	const insideManagedRepos = resolved.startsWith(`${managedReposHome}${sep}`);
-	if (insideDshHome && !insideManagedRepos) return true;
+	const insideLegacyRepos = resolved.startsWith(`${legacyReposHome}${sep}`);
+	if (insideDshHome && !insideManagedRepos && !insideLegacyRepos) return true;
 	return false;
 }
 // src/database/migrations.ts
@@ -1879,6 +1889,10 @@ var Inbox = class Inbox extends Model {
 		const row = await this.db.selectFrom("inbox").selectAll().where("externalMessageId", "=", externalMessageId).orderBy("createdAt", "desc").executeTakeFirst();
 		return row && inboxRow(row);
 	}
+	async findByTriggerAndPurpose(triggerId, replyPurpose) {
+		const row = await this.db.selectFrom("inbox").selectAll().where("triggerId", "=", triggerId).where("replyPurpose", "=", replyPurpose).executeTakeFirst();
+		return row && inboxRow(row);
+	}
 	async findLatestResultByTicket(ticketId, channelId) {
 		let query = this.db.selectFrom("inbox").selectAll().where("ticketId", "=", ticketId).where("type", "=", "user").where("replyPurpose", "=", "result");
 		if (channelId) query = query.where("channelId", "=", channelId);
@@ -2219,6 +2233,41 @@ var Inbox = class Inbox extends Model {
 		}).where("id", "=", id).where("type", "=", "user").where("kind", "=", "ask").where("status", "=", "pending").where((eb) => eb.or([eb("deliveryState", "!=", "failed"), eb("nextRetryAt", "is not", null)])).returningAll().executeTakeFirst();
 		return row && inboxRow(row);
 	}
+	async dismissByUser(id, reason, closedAt) {
+		const row = await this.db.updateTable("inbox").set({
+			status: "cancelled",
+			closedAt,
+			closedReason: reason.trim() || "user_dismissed",
+			deliveryState: "cancelled",
+			nextRetryAt: null,
+			deliveryError: null
+		}).where("id", "=", id).where("type", "=", "user").where("kind", "=", "ask").where("status", "=", "pending").returningAll().executeTakeFirst();
+		return row && inboxRow(row);
+	}
+	async closeRelatedPendingAsks(source, closedAt, reason) {
+		if (source.kind !== "ask") return 0;
+		let query = this.db.updateTable("inbox").set({
+			status: "cancelled",
+			closedAt,
+			closedReason: reason,
+			deliveryState: "cancelled",
+			nextRetryAt: null,
+			deliveryError: null
+		}).where("id", "!=", source.id).where("kind", "=", "ask").where("status", "=", "pending");
+		if (source.ticketId) query = query.where("ticketId", "=", source.ticketId);
+		else if (source.threadId) query = query.where("threadId", "=", source.threadId);
+		else if (source.triggerId) query = query.where("triggerId", "=", source.triggerId);
+		else return 0;
+		if (source.type === "user") query = query.where("type", "in", [
+			storedRole.reception,
+			storedRole.orchestrator,
+			storedRole.manager,
+			"user"
+		]);
+		else query = query.where("type", "=", "user");
+		const result = await query.executeTakeFirst();
+		return Number(result.numUpdatedRows ?? 0);
+	}
 	async enqueueAnswer(row) {
 		if (!row.answer || !row.answeredBy || row.origin !== "reception" && row.origin !== "orchestrator" && row.origin !== "manager") return;
 		const origin = row.answeredBy === "user" ? "channel" : row.answeredBy;
@@ -2298,7 +2347,7 @@ var Inbox = class Inbox extends Model {
 			eb("triggerId", "is not", null),
 			eb("replyPurpose", "=", "notice"),
 			eb("replyPurpose", "=", "result")
-		])).where("kind", "in", ["notice", "ask"]).where("status", "=", "pending").orderBy("seq").execute()).map(inboxRow);
+		])).where("kind", "in", ["notice", "ask"]).where("status", "=", "pending").where((eb) => eb.or([eb("kind", "!=", "ask"), eb("deliveryState", "!=", "sent")])).orderBy("seq").execute()).map(inboxRow);
 	}
 	async enqueueAsk(value) {
 		const insert = async (trx) => {
@@ -3963,7 +4012,7 @@ var Ticket = class Ticket extends Model {
 	async start(id, startedAt, updatedAt) {
 		await this.db.updateTable("ticket").set({
 			status: "running",
-			startedAt,
+			startedAt: sql`coalesce("startedAt", ${startedAt})`,
 			updatedAt,
 			prepareError: null
 		}).where("id", "=", id).where("status", "not in", [...CLOSED_STATUS$3]).where((eb) => eb.or([eb("prState", "is", null), eb("prState", "not in", ["merged", "closed"])])).execute();
@@ -4261,6 +4310,9 @@ var Ticket = class Ticket extends Model {
 					activeSessionStatus: active?.status ?? null,
 					latestWorkerId: latest && (latest.status === "running" || latest.startedAt) ? latest.id : null,
 					latestWorkerEndedAt: latest?.endedAt ?? null,
+					latestWorkerEndedReason: latest?.endedReason ?? null,
+					latestWorkerReportState: latest?.reportState ?? null,
+					pendingAsk: facts.pendingAskTicketIds.has(row.id),
 					latestTriggerRef: latestTrigger?.ref ?? null,
 					latestTriggerKind: latestTrigger?.kind ?? null,
 					latestTriggerActor: latestTrigger?.actor ?? null,
@@ -5811,73 +5863,6 @@ function extractChatScopeAndId(channelId, threadIdOrRefId) {
 		chatId: sep >= 0 ? refId.slice(0, sep) : refId
 	};
 }
-// src/runtime/singlet.ts
-const pending = /* @__PURE__ */ new Map();
-/** 超过这个时长还占着 key 的，视为卡死：不再复用它的 Promise，改为重新执行。 */
-const STALE_MS = 12e4;
-function resolveKey(keyOrGen, args) {
-	return typeof keyOrGen === "function" ? keyOrGen(...args) : keyOrGen;
-}
-/**
-* 【单飞原语】同一 key 正在执行时复用同一个 Promise，不排队、不阻塞调用方。
-*
-* 超过 `STALE_MS` 仍未结束的记录判定为卡死并让位：新调用重新执行，
-* 而不是继续等一个可能永不 settle 的 Promise。原任务之后才结束时，
-* 它的 settle 不会误删新记录（按记录身份比对）。
-*
-* @param keyOrGen 静态 key 或按入参生成 key 的函数
-* @param fn 需要单飞保护的异步函数
-*
-* @example
-* export const worker = defineService({
-*   reconcile: singlet('worker:slots', async () => {
-*     await db.worker.listRunning()
-*   }),
-*   process: singlet(id => `worker:process:${id}`, async (id: string) => {
-*     await runFor(id)
-*   }),
-* })
-*/
-function singlet(keyOrGen, fn) {
-	return ((...args) => {
-		const key = resolveKey(keyOrGen, args);
-		const current = pending.get(key);
-		if (current && Date.now() - current.startedAt < 12e4) return current.promise;
-		const task = Promise.resolve().then(() => fn(...args));
-		const record = {
-			promise: task,
-			startedAt: Date.now(),
-			key
-		};
-		pending.set(key, record);
-		const settle = () => {
-			if (pending.get(key) === record) pending.delete(key);
-		};
-		task.then(settle, settle);
-		return task;
-	});
-}
-/** 立即执行一次，等价于 `singlet(key, fn)(...args)`，省掉尾随的调用括号。 */
-singlet.immediate = function immediate(keyOrGen, fn, ...args) {
-	return singlet(keyOrGen, fn)(...args);
-};
-singlet.busy = function busy(key) {
-	return key === void 0 ? pending.size > 0 : pending.has(key);
-};
-singlet.keys = function keys() {
-	return [...pending.keys()];
-};
-/** 卡住超过 `STALE_MS` 的 key 与已运行时长，用于排查采集或投递停摆。 */
-singlet.stale = function stale() {
-	const now = Date.now();
-	return [...pending.values()].map((record) => ({
-		key: record.key,
-		runningMs: now - record.startedAt
-	})).filter((record) => record.runningMs >= STALE_MS);
-};
-singlet.drain = async function drain() {
-	while (pending.size) await Promise.allSettled([...pending.values()].map((record) => record.promise));
-};
 // src/channel/chat/media.ts
 const CHAT_IMAGE_MAX_BYTES = 10485760;
 const CHAT_IMAGE_TIMEOUT_MS = 15e3;
@@ -6206,6 +6191,2342 @@ function formatAttachmentPreview(records, imageCount = 0) {
 	if (first.localPath) return `[${attachmentKindLabel(first.kind, true)}x${records.length}]`;
 	return sanitizeDisplayName(formatAttachmentLine(first)).slice(0, 140);
 }
+// src/channel/chat/providers/feishu/api.ts
+const DEFAULT_FEISHU_DOMAIN = "https://open.feishu.cn";
+const DEFAULT_LARK_DOMAIN = "https://open.larksuite.com";
+const REQUEST_TIMEOUT_MS = 15e3;
+const TOKEN_SAFETY_MARGIN_MS = 6e4;
+const TOKEN_FALLBACK_EXPIRE_SEC = 7200;
+const TOKEN_CACHE_MAX_ENTRIES = 32;
+const HISTORY_PAGE_MAX = 50;
+const UUID_MAX_LENGTH = 50;
+const GONE_ERROR_CODES = /* @__PURE__ */ new Set([
+	230002,
+	230011,
+	230013,
+	230017,
+	230020,
+	234001
+]);
+const TOKEN_INVALID_CODES = /* @__PURE__ */ new Set([
+	99991661,
+	99991663,
+	99991664,
+	99991668
+]);
+const AUTH_REJECTED_CODES = /* @__PURE__ */ new Set([
+	10003,
+	10014,
+	...TOKEN_INVALID_CODES
+]);
+const FORBIDDEN_CODES = /* @__PURE__ */ new Set([
+	99991672,
+	230006,
+	230027
+]);
+const RATE_LIMITED_CODES = /* @__PURE__ */ new Set([99991400, 99991401]);
+const tokenCache = /* @__PURE__ */ new Map();
+const inFlightTokens = /* @__PURE__ */ new Map();
+var FeishuApiError = class extends ChannelError {
+	path;
+	feishuCode;
+	httpStatus;
+	description;
+	name = "FeishuApiError";
+	constructor(path, feishuCode, httpStatus, description, channelCode, retryAfterSeconds) {
+		super(channelCode, retryAfterSeconds, path);
+		this.path = path;
+		this.feishuCode = feishuCode;
+		this.httpStatus = httpStatus;
+		this.description = description;
+		this.message = `feishu ${path} failed (${feishuCode || httpStatus}): ${description}`;
+	}
+};
+var FeishuTransportError = class extends Error {
+	path;
+	description;
+	name = "FeishuTransportError";
+	constructor(path, description) {
+		super(`feishu ${path} transport failed: ${description}`);
+		this.path = path;
+		this.description = description;
+	}
+};
+function resolveFeishuBaseUrl(domain) {
+	const trimmed = domain?.trim() ?? "";
+	if (!trimmed || trimmed.toLowerCase() === "feishu") return DEFAULT_FEISHU_DOMAIN;
+	if (trimmed.toLowerCase() === "lark") return DEFAULT_LARK_DOMAIN;
+	let parsed;
+	try {
+		parsed = new URL(trimmed);
+	} catch {
+		throw new FeishuApiError("domain", 0, 400, "invalid_domain_url", "remote_rejected");
+	}
+	if (parsed.protocol !== "https:" && parsed.protocol !== "http:" || parsed.username || parsed.password) throw new FeishuApiError("domain", 0, 400, "invalid_domain_protocol", "remote_rejected");
+	const cleanPath = parsed.pathname.replace(/\/+$/, "");
+	return `${parsed.origin}${cleanPath}`;
+}
+function deriveFeishuUuid(inboxId, suffix = "") {
+	const trimmed = (suffix ? `${inboxId}:${suffix}` : inboxId).trim();
+	if (!trimmed) return createHash("sha256").update(String(Date.now())).digest("hex").slice(0, 40);
+	if (trimmed.length <= UUID_MAX_LENGTH && /^[\w-]+$/.test(trimmed)) return trimmed;
+	return `sm-${createHash("sha256").update(trimmed).digest("hex").slice(0, 40)}`;
+}
+function isFeishuGoneError(error) {
+	if (!error || typeof error !== "object") return false;
+	if (error instanceof FeishuApiError) {
+		if (error.code === "gone" || GONE_ERROR_CODES.has(error.feishuCode)) return true;
+		return isGoneDescription(error.description);
+	}
+	if (error instanceof ChannelError && error.code === "gone") return true;
+	const candidate = error;
+	const numericCode = typeof candidate.feishuCode === "number" ? candidate.feishuCode : typeof candidate.code === "number" ? candidate.code : void 0;
+	if (numericCode !== void 0 && GONE_ERROR_CODES.has(numericCode)) return true;
+	return isGoneDescription(typeof candidate.message === "string" ? candidate.message : typeof candidate.msg === "string" ? candidate.msg : "");
+}
+function isGoneDescription(text) {
+	if (!text) return false;
+	return /withdrawn|recalled|message.*(?:deleted|not\s*found|not\s*exist)|not\s+in\s+chat|chat.*(?:disband|dissolv)/i.test(text) || /已撤回|消息不存在|消息已被删除|不在群聊中|群聊已解散/.test(text);
+}
+function classifyChannelCode(feishuCode, httpStatus, description) {
+	if (GONE_ERROR_CODES.has(feishuCode) || isGoneDescription(description)) return "gone";
+	if (AUTH_REJECTED_CODES.has(feishuCode) || httpStatus === 401) return "not_logged_in";
+	if (RATE_LIMITED_CODES.has(feishuCode) || httpStatus === 429) return "rate_limited";
+	if (FORBIDDEN_CODES.has(feishuCode) || httpStatus === 403) return "forbidden";
+	if (httpStatus === 404) return "not_found";
+	return "remote_rejected";
+}
+function parseRetryAfterSeconds(headers) {
+	const raw = headers.get("retry-after") ?? headers.get("x-ogw-ratelimit-reset");
+	if (!raw) return void 0;
+	const seconds = Number(raw);
+	return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : void 0;
+}
+function credentialCacheKey(credentials) {
+	const baseUrl = resolveFeishuBaseUrl(credentials.domain);
+	const secretDigest = createHash("sha256").update(credentials.appSecret).digest("hex");
+	return `${baseUrl}\0${credentials.appId.trim()}\0${secretDigest}`;
+}
+function invalidateTenantAccessToken(credentials) {
+	tokenCache.delete(credentialCacheKey(credentials));
+}
+function composeSignal(timeoutMs, signal) {
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(/* @__PURE__ */ new Error("request_timeout")), timeoutMs);
+	if (!signal) return {
+		signal: controller.signal,
+		cleanup: () => clearTimeout(timer)
+	};
+	return {
+		signal: AbortSignal.any([signal, controller.signal]),
+		cleanup: () => clearTimeout(timer)
+	};
+}
+function raceWithSignal(promise, signal) {
+	if (!signal) return promise;
+	signal.throwIfAborted();
+	return new Promise((resolve, reject) => {
+		const onAbort = () => {
+			reject(signal.reason instanceof Error ? signal.reason : new DOMException("The operation was aborted.", "AbortError"));
+		};
+		signal.addEventListener("abort", onAbort, { once: true });
+		promise.then((value) => {
+			signal.removeEventListener("abort", onAbort);
+			resolve(value);
+		}, (error) => {
+			signal.removeEventListener("abort", onAbort);
+			reject(error);
+		});
+	});
+}
+async function rawFetch(baseUrl, path, init, timeoutMs, callerSignal) {
+	callerSignal?.throwIfAborted();
+	const { signal, cleanup } = composeSignal(timeoutMs, callerSignal);
+	try {
+		return await fetch(`${baseUrl}${path}`, {
+			...init,
+			redirect: init.redirect ?? "error",
+			signal
+		});
+	} catch (error) {
+		if (callerSignal?.aborted) {
+			if (error instanceof Error && error.name === "AbortError") throw error;
+			throw new DOMException("The operation was aborted.", "AbortError");
+		}
+		throw new FeishuTransportError(path, signal.aborted ? `timed out after ${timeoutMs}ms` : error instanceof Error ? error.message : "network_error");
+	} finally {
+		cleanup();
+	}
+}
+async function unwrapEnvelope(path, response) {
+	const retryAfter = parseRetryAfterSeconds(response.headers);
+	let parsed;
+	try {
+		parsed = await response.json();
+	} catch {
+		const channelCode = classifyChannelCode(0, response.status, "");
+		throw new FeishuApiError(path, 0, response.status, `non-json response (HTTP ${response.status})`, channelCode, retryAfter);
+	}
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new FeishuApiError(path, 0, response.status, "invalid json envelope", "remote_rejected", retryAfter);
+	const envelope = parsed;
+	if (typeof envelope.code !== "number") {
+		const channelCode = classifyChannelCode(0, response.status, "");
+		throw new FeishuApiError(path, 0, response.status, "missing code in response", channelCode, retryAfter);
+	}
+	if (envelope.code !== 0) {
+		const description = typeof envelope.msg === "string" && envelope.msg.trim() ? envelope.msg.trim() : "feishu_api_error";
+		const channelCode = classifyChannelCode(envelope.code, response.status, description);
+		throw new FeishuApiError(path, envelope.code, response.status, description, channelCode, retryAfter);
+	}
+	return envelope;
+}
+async function getTenantAccessToken(credentials, signal) {
+	const appId = credentials.appId.trim();
+	const appSecret = credentials.appSecret.trim();
+	if (!appId || !appSecret) throw new ChannelError("not_logged_in");
+	const key = credentialCacheKey(credentials);
+	const cached = tokenCache.get(key);
+	if (cached && cached.expiresAt > Date.now()) return cached.value;
+	let pending = inFlightTokens.get(key);
+	if (!pending) {
+		const baseUrl = resolveFeishuBaseUrl(credentials.domain);
+		const path = "/open-apis/auth/v3/tenant_access_token/internal";
+		pending = (async () => {
+			const response = await rawFetch(baseUrl, path, {
+				method: "POST",
+				headers: { "content-type": "application/json; charset=utf-8" },
+				body: JSON.stringify({
+					app_id: appId,
+					app_secret: appSecret
+				})
+			}, REQUEST_TIMEOUT_MS);
+			const data = await unwrapEnvelope(path, response);
+			const token = data.tenant_access_token?.trim() ?? "";
+			if (!token) throw new FeishuApiError(path, data.code || -1, response.status, "missing tenant_access_token", "not_logged_in");
+			const expireSec = typeof data.expire === "number" && data.expire > 0 ? data.expire : TOKEN_FALLBACK_EXPIRE_SEC;
+			const ttlMs = Math.max(expireSec * 1e3 - TOKEN_SAFETY_MARGIN_MS, 5e3);
+			if (tokenCache.size >= TOKEN_CACHE_MAX_ENTRIES) {
+				const oldestKey = tokenCache.keys().next().value;
+				if (oldestKey !== void 0) tokenCache.delete(oldestKey);
+			}
+			tokenCache.set(key, {
+				value: token,
+				expiresAt: Date.now() + ttlMs
+			});
+			return token;
+		})().finally(() => {
+			inFlightTokens.delete(key);
+		});
+		inFlightTokens.set(key, pending);
+	}
+	return raceWithSignal(pending, signal);
+}
+async function requestJson(credentials, method, path, body, signal) {
+	const baseUrl = resolveFeishuBaseUrl(credentials.domain);
+	for (let attempt = 0; attempt < 2; attempt++) {
+		const headers = { authorization: `Bearer ${await getTenantAccessToken(credentials, signal)}` };
+		let serializedBody;
+		if (body !== void 0) {
+			headers["content-type"] = "application/json; charset=utf-8";
+			serializedBody = JSON.stringify(body);
+		}
+		const response = await rawFetch(baseUrl, path, {
+			method,
+			headers,
+			...serializedBody !== void 0 ? { body: serializedBody } : {}
+		}, REQUEST_TIMEOUT_MS, signal);
+		try {
+			return await unwrapEnvelope(path, response);
+		} catch (error) {
+			if (attempt === 0 && error instanceof FeishuApiError && TOKEN_INVALID_CODES.has(error.feishuCode)) {
+				invalidateTenantAccessToken(credentials);
+				continue;
+			}
+			throw error;
+		}
+	}
+	throw new FeishuApiError(path, -1, 401, "token_refresh_exhausted", "not_logged_in");
+}
+function inferReceiveIdType(targetId) {
+	if (targetId.startsWith("oc_")) return "chat_id";
+	if (targetId.startsWith("ou_")) return "open_id";
+	if (targetId.startsWith("on_")) return "union_id";
+	if (targetId.includes("@")) return "email";
+	return "chat_id";
+}
+async function fetchBotInfo(credentials, signal) {
+	const path = "/open-apis/bot/v3/info";
+	const answer = await requestJson(credentials, "GET", path, void 0, signal);
+	const bot = answer.bot ?? answer.data?.bot;
+	const openId = bot?.open_id?.trim() ?? "";
+	if (!openId) throw new FeishuApiError(path, -1, 200, "bot capability is not enabled on this Feishu app", "remote_rejected");
+	return {
+		botId: openId,
+		botName: bot?.app_name?.trim() || openId,
+		botAvatar: bot?.avatar_url?.trim() || null
+	};
+}
+function formatFeishuTextOrPost(text, mentionUserIds) {
+	const uniqueMentions = [...new Set((mentionUserIds ?? []).map((id) => id.trim()).filter(Boolean))];
+	const mentionPrefix = uniqueMentions.map((id) => `<at user_id="${id}"></at>`).join(" ");
+	const composed = mentionPrefix ? `${mentionPrefix} ${text}` : text;
+	if (/```|`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]]+\]\(https?:\/\/[^)]+\)|^#{1,6}\s|^[-*]\s/m.test(text)) return {
+		msgType: "post",
+		content: { zh_cn: {
+			title: "",
+			content: [[{
+				tag: "md",
+				text: uniqueMentions.length > 0 ? `${uniqueMentions.map((id) => `<at id="${id}"></at>`).join(" ")}\n${text}` : text
+			}]]
+		} }
+	};
+	return {
+		msgType: "text",
+		content: { text: composed }
+	};
+}
+async function updateFeishuMessage(credentials, messageId, card, signal) {
+	await requestJson(credentials, "PATCH", `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}`, { content: typeof card === "string" ? card : JSON.stringify(card) }, signal);
+}
+async function createFeishuCardEntity(credentials, card, signal) {
+	const path = "/open-apis/cardkit/v1/cards";
+	const cardId = (await requestJson(credentials, "POST", path, {
+		type: "card_json",
+		data: typeof card === "string" ? card : JSON.stringify(card)
+	}, signal)).data?.card_id?.trim() ?? "";
+	if (!cardId) throw new FeishuApiError(path, -1, 200, "missing card_id in cardkit create response", "remote_rejected");
+	return cardId;
+}
+async function updateFeishuCardEntity(credentials, cardId, card, sequence, options, signal) {
+	await requestJson(credentials, "PUT", `/open-apis/cardkit/v1/cards/${encodeURIComponent(cardId)}`, {
+		card: {
+			type: "card_json",
+			data: typeof card === "string" ? card : JSON.stringify(card)
+		},
+		sequence,
+		...options?.uuid ? { uuid: options.uuid.slice(0, UUID_MAX_LENGTH) } : {}
+	}, signal);
+}
+async function addFeishuReaction(credentials, messageId, emojiType, signal) {
+	return (await requestJson(credentials, "POST", `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/reactions`, { reaction_type: { emoji_type: emojiType } }, signal)).data?.reaction_id?.trim() || null;
+}
+async function deleteFeishuReaction(credentials, messageId, reactionId, signal) {
+	await requestJson(credentials, "DELETE", `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/reactions/${encodeURIComponent(reactionId)}`, void 0, signal);
+}
+const FEISHU_INVALID_CHAT_ID_CODE = 99992356;
+async function fetchFeishuChatInfo(credentials, chatId, signal) {
+	const trimmedId = chatId.trim();
+	if (!trimmedId) return null;
+	const path = `/open-apis/im/v1/chats/${encodeURIComponent(trimmedId)}`;
+	try {
+		const name = (await requestJson(credentials, "GET", path, void 0, signal)).data?.name?.trim() ?? "";
+		return name ? {
+			chatId: trimmedId,
+			name
+		} : null;
+	} catch (error) {
+		if (isFeishuGoneError(error) || error instanceof FeishuApiError && (error.httpStatus === 404 || error.feishuCode === FEISHU_INVALID_CHAT_ID_CODE)) return null;
+		throw error;
+	}
+}
+async function fetchFeishuChats(credentials, signal) {
+	const chats = [];
+	const seen = /* @__PURE__ */ new Set();
+	let pageToken = "";
+	for (let page = 0; page < 5; page++) {
+		const params = new URLSearchParams({ page_size: "100" });
+		if (pageToken) params.set("page_token", pageToken);
+		const answer = await requestJson(credentials, "GET", `/open-apis/im/v1/chats?${params.toString()}`, void 0, signal);
+		for (const item of answer.data?.items ?? []) {
+			const chatId = item.chat_id?.trim() ?? "";
+			const name = item.name?.trim() ?? "";
+			if (!chatId || !name || seen.has(chatId)) continue;
+			seen.add(chatId);
+			chats.push({
+				chatId,
+				name
+			});
+		}
+		if (!answer.data?.has_more || !answer.data.page_token) break;
+		pageToken = answer.data.page_token;
+	}
+	return chats;
+}
+async function fetchFeishuUserName(credentials, userId, signal) {
+	const trimmedId = userId.trim();
+	if (!trimmedId || !trimmedId.startsWith("ou_")) return null;
+	const path = `/open-apis/contact/v3/users/${encodeURIComponent(trimmedId)}?user_id_type=open_id`;
+	try {
+		const user = (await requestJson(credentials, "GET", path, void 0, signal)).data?.user;
+		return user?.name?.trim() || user?.nickname?.trim() || user?.en_name?.trim() || null;
+	} catch (error) {
+		if (isFeishuGoneError(error) || error instanceof FeishuApiError && error.httpStatus === 404) return null;
+		throw error;
+	}
+}
+async function fetchFeishuChatMembers(credentials, chatId, signal) {
+	const members = [];
+	let pageToken = "";
+	for (let page = 0; page < 3; page++) {
+		const params = new URLSearchParams({
+			member_id_type: "open_id",
+			page_size: "100"
+		});
+		if (pageToken) params.set("page_token", pageToken);
+		const answer = await requestJson(credentials, "GET", `/open-apis/im/v1/chats/${encodeURIComponent(chatId)}/members?${params.toString()}`, void 0, signal);
+		for (const item of answer.data?.items ?? []) {
+			const memberId = item.member_id?.trim() ?? "";
+			const name = item.name?.trim() ?? "";
+			if (memberId && name) members.push({
+				memberId,
+				name
+			});
+		}
+		if (!answer.data?.has_more || !answer.data.page_token) break;
+		pageToken = answer.data.page_token;
+	}
+	return members;
+}
+async function sendFeishuMessage(credentials, options, signal) {
+	const receiveIdType = options.receiveIdType ?? inferReceiveIdType(options.chatId);
+	const path = `/open-apis/im/v1/messages?receive_id_type=${encodeURIComponent(receiveIdType)}`;
+	const uuid = options.uuid ? options.uuid.slice(0, UUID_MAX_LENGTH) : options.inboxId ? deriveFeishuUuid(options.inboxId) : void 0;
+	const serializedContent = typeof options.content === "string" ? options.content : JSON.stringify(options.content);
+	const answer = await requestJson(credentials, "POST", path, {
+		receive_id: options.chatId,
+		msg_type: options.msgType,
+		content: serializedContent,
+		...uuid ? { uuid } : {}
+	}, signal);
+	const messageId = answer.data?.message_id?.trim() ?? "";
+	if (!messageId) throw new FeishuApiError(path, -1, 200, "missing message_id in send response", "remote_rejected");
+	return {
+		messageId,
+		rootId: answer.data?.root_id,
+		parentId: answer.data?.parent_id,
+		threadId: answer.data?.thread_id,
+		chatId: answer.data?.chat_id
+	};
+}
+async function replyFeishuMessage(credentials, options, signal) {
+	const path = `/open-apis/im/v1/messages/${encodeURIComponent(options.messageId)}/reply`;
+	const uuid = options.uuid ? options.uuid.slice(0, UUID_MAX_LENGTH) : options.inboxId ? deriveFeishuUuid(options.inboxId) : void 0;
+	const serializedContent = typeof options.content === "string" ? options.content : JSON.stringify(options.content);
+	const answer = await requestJson(credentials, "POST", path, {
+		msg_type: options.msgType,
+		content: serializedContent,
+		reply_in_thread: Boolean(options.replyInThread),
+		...uuid ? { uuid } : {}
+	}, signal);
+	const messageId = answer.data?.message_id?.trim() ?? "";
+	if (!messageId) throw new FeishuApiError(path, -1, 200, "missing message_id in reply response", "remote_rejected");
+	return {
+		messageId,
+		rootId: answer.data?.root_id,
+		parentId: answer.data?.parent_id,
+		threadId: answer.data?.thread_id,
+		chatId: answer.data?.chat_id
+	};
+}
+async function fetchFeishuMessageItems(credentials, messageId, signal) {
+	const path = `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}`;
+	try {
+		const answer = await requestJson(credentials, "GET", path, void 0, signal);
+		return answer.data?.items ? [...answer.data.items] : [];
+	} catch (error) {
+		if (isFeishuGoneError(error) || error instanceof FeishuApiError && error.httpStatus === 404) return [];
+		throw error;
+	}
+}
+async function fetchFeishuMessage(credentials, messageId, signal) {
+	const items = await fetchFeishuMessageItems(credentials, messageId, signal);
+	return items.find((item) => item.message_id === messageId) ?? items[0] ?? null;
+}
+async function fetchFeishuMessages(credentials, containerId, options = {}, signal) {
+	const containerType = options.containerType ?? "chat";
+	const pageSize = Math.max(1, Math.min(options.limit ?? HISTORY_PAGE_MAX, HISTORY_PAGE_MAX));
+	const params = new URLSearchParams({
+		container_id_type: containerType,
+		container_id: containerId,
+		page_size: String(pageSize),
+		sort_type: options.sortType ?? "ByCreateTimeDesc"
+	});
+	if (options.startTime) params.set("start_time", options.startTime);
+	if (options.endTime) params.set("end_time", options.endTime);
+	if (options.pageToken) params.set("page_token", options.pageToken);
+	const path = `/open-apis/im/v1/messages?${params.toString()}`;
+	try {
+		const answer = await requestJson(credentials, "GET", path, void 0, signal);
+		return answer.data?.items ? [...answer.data.items] : [];
+	} catch (error) {
+		if (isFeishuGoneError(error) || error instanceof FeishuApiError && error.httpStatus === 404) return [];
+		throw error;
+	}
+}
+async function readBoundedBytes(response, maxBytes) {
+	const declared = response.headers.get("content-length");
+	if (declared !== null) {
+		const length = Number(declared);
+		if (Number.isFinite(length) && length > maxBytes) throw new Error("attachment_too_large");
+	}
+	if (!response.body) {
+		const bytes = new Uint8Array(await response.arrayBuffer());
+		if (bytes.byteLength > maxBytes) throw new Error("attachment_too_large");
+		return bytes;
+	}
+	const reader = response.body.getReader();
+	const chunks = [];
+	let total = 0;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			if (value) {
+				total += value.byteLength;
+				if (total > maxBytes) {
+					await reader.cancel().catch(() => void 0);
+					throw new Error("attachment_too_large");
+				}
+				chunks.push(value);
+			}
+		}
+	} finally {
+		reader.releaseLock();
+	}
+	const out = new Uint8Array(total);
+	let offset = 0;
+	for (const chunk of chunks) {
+		out.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return out;
+}
+const FEISHU_FILE_MAX_BYTES = CHAT_FILE_MAX_BYTES;
+async function downloadFeishuResource(credentials, messageId, fileKey, type = "image", maxBytes = type === "image" ? CHAT_IMAGE_MAX_BYTES : FEISHU_FILE_MAX_BYTES, signal) {
+	const baseUrl = resolveFeishuBaseUrl(credentials.domain);
+	const path = `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/resources/${encodeURIComponent(fileKey)}?type=${encodeURIComponent(type)}`;
+	const timeoutMs = type === "image" ? CHAT_IMAGE_TIMEOUT_MS : CHAT_FILE_TIMEOUT_MS;
+	for (let attempt = 0; attempt < 2; attempt++) {
+		let response = await rawFetch(baseUrl, path, {
+			method: "GET",
+			headers: { authorization: `Bearer ${await getTenantAccessToken(credentials, signal)}` },
+			redirect: "manual"
+		}, timeoutMs, signal);
+		if (response.status >= 300 && response.status < 400) {
+			const location = response.headers.get("location");
+			if (!location) throw new FeishuApiError(path, 0, response.status, "redirect without location", "remote_rejected");
+			const targetUrl = new URL(location, `${baseUrl}${path}`);
+			if (targetUrl.protocol !== "https:" && targetUrl.protocol !== "http:" || targetUrl.username || targetUrl.password) throw new FeishuApiError(path, 0, 400, "invalid redirect target", "remote_rejected");
+			const { signal: redirectSignal, cleanup } = composeSignal(timeoutMs, signal);
+			try {
+				response = await fetch(targetUrl, {
+					method: "GET",
+					redirect: "follow",
+					signal: redirectSignal
+				});
+			} finally {
+				cleanup();
+			}
+		}
+		const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
+		if (!response.ok || type === "image" && contentType.includes("application/json")) {
+			try {
+				await unwrapEnvelope(path, response);
+			} catch (error) {
+				if (attempt === 0 && error instanceof FeishuApiError && TOKEN_INVALID_CODES.has(error.feishuCode)) {
+					invalidateTenantAccessToken(credentials);
+					continue;
+				}
+				throw error;
+			}
+			throw new FeishuApiError(path, 0, response.status, `unexpected json response for ${type} download`, "remote_rejected");
+		}
+		return readBoundedBytes(response, maxBytes);
+	}
+	throw new FeishuApiError(path, -1, 401, "token_refresh_exhausted", "not_logged_in");
+}
+async function downloadFeishuAttachment(credentials, messageId, fileKey, signal, resourceType = "image") {
+	return downloadFeishuResource(credentials, messageId, fileKey, resourceType, void 0, signal);
+}
+async function uploadFeishuImage(credentials, data, signal) {
+	const baseUrl = resolveFeishuBaseUrl(credentials.domain);
+	const path = "/open-apis/im/v1/images";
+	for (let attempt = 0; attempt < 2; attempt++) {
+		const token = await getTenantAccessToken(credentials, signal);
+		const form = new FormData();
+		form.set("image_type", "message");
+		const copy = new Uint8Array(data.byteLength);
+		copy.set(data);
+		form.set("image", new Blob([copy]), "image.png");
+		const response = await rawFetch(baseUrl, path, {
+			method: "POST",
+			headers: { authorization: `Bearer ${token}` },
+			body: form
+		}, CHAT_IMAGE_TIMEOUT_MS, signal);
+		try {
+			const imageKey = (await unwrapEnvelope(path, response)).data?.image_key?.trim() ?? "";
+			if (!imageKey) throw new FeishuApiError(path, -1, 200, "missing image_key in upload response", "remote_rejected");
+			return imageKey;
+		} catch (error) {
+			if (attempt === 0 && error instanceof FeishuApiError && TOKEN_INVALID_CODES.has(error.feishuCode)) {
+				invalidateTenantAccessToken(credentials);
+				continue;
+			}
+			throw error;
+		}
+	}
+	throw new FeishuApiError(path, -1, 401, "token_refresh_exhausted", "not_logged_in");
+}
+// src/service/deliverable-render.ts
+function clampText(value, maxLen) {
+	const normalized = value.replace(/\s+/g, " ").trim();
+	if (normalized.length <= maxLen) return normalized;
+	return `${normalized.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`;
+}
+function escapeHtml(value) {
+	return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;").replaceAll("'", "&#39;");
+}
+async function toDataUri(filesDir, fileName, mimeType) {
+	try {
+		return `data:${mimeType};base64,${(await readFile(join(filesDir, fileName))).toString("base64")}`;
+	} catch {
+		return null;
+	}
+}
+function buildPosterStatItems(pkg) {
+	const stats = [];
+	for (const metric of pkg.metrics.slice(0, 3)) stats.push({
+		label: clampText(metric.label, 20),
+		value: clampText(metric.value, 24),
+		...metric.before ? { before: clampText(metric.before, 16) } : {},
+		...metric.delta ? { delta: clampText(metric.delta, 16) } : {},
+		tone: metric.tone ?? "neutral"
+	});
+	const verifications = pkg.changeOverview?.verifications ?? [];
+	if (stats.length < 3 && verifications.length > 0) {
+		const passed = verifications.filter((v) => v.status === "passed").length;
+		const failed = verifications.filter((v) => v.status === "failed").length;
+		stats.push({
+			label: "验证状态",
+			value: failed > 0 ? `${failed} 项失败` : `${passed}/${verifications.length} 通过`,
+			tone: failed > 0 ? "risk" : "good"
+		});
+	}
+	const dimensions = pkg.changeOverview?.dimensions ?? [];
+	if (stats.length < 3 && dimensions.length > 0) {
+		const fw = dimensions.find((d) => d.key === "framework");
+		const deps = dimensions.find((d) => d.key === "dependencies");
+		const risks = dimensions.filter((d) => d.status === "risk");
+		const changed = dimensions.filter((d) => d.status === "changed");
+		if (risks.length > 0) stats.push({
+			label: "风险提示",
+			value: clampText(risks[0].label, 18),
+			delta: `${risks.length} 项关注`,
+			tone: "warn"
+		});
+		else if (fw?.status === "unchanged" && deps?.status === "unchanged" && changed.length === 0) stats.push({
+			label: "框架与依赖",
+			value: "均未变更",
+			tone: "neutral"
+		});
+		else if (changed.length > 0) stats.push({
+			label: "改动维度",
+			value: `${changed.length} 项变更`,
+			tone: "neutral"
+		});
+		else if (fw?.status === "unchanged" && deps?.status === "unchanged") stats.push({
+			label: "框架与依赖",
+			value: "均未变更",
+			tone: "neutral"
+		});
+	}
+	return stats;
+}
+async function buildDeliveryReportHtml(pkg, filesDir, meta) {
+	const headline = clampText(pkg.headline.trim() || meta.summary?.trim() || meta.title, 200);
+	const statItems = buildPosterStatItems(pkg);
+	const statColsClass = statItems.length === 1 ? "cols-1" : statItems.length === 2 ? "cols-2" : "cols-3";
+	const statCards = statItems.map((item) => {
+		const toneClass = item.tone === "good" ? "tone-good" : item.tone === "warn" ? "tone-warn" : item.tone === "risk" ? "tone-risk" : "tone-neutral";
+		const valueToneClass = item.tone === "good" ? "val-good" : item.tone === "risk" ? "val-risk" : item.tone === "warn" ? "val-warn" : "";
+		const beforeHtml = item.before ? `<span class="stat-before">${escapeHtml(item.before)} →</span>` : "";
+		const deltaHtml = item.delta ? `<span class="stat-delta ${toneClass}">${escapeHtml(item.delta)}</span>` : "";
+		return `
+      <div class="stat-card">
+        <div class="stat-label">${escapeHtml(item.label)}</div>
+        <div class="stat-value-row">
+          ${beforeHtml}
+          <span class="stat-value ${valueToneClass}">${escapeHtml(item.value)}</span>
+          ${deltaHtml}
+        </div>
+      </div>
+    `;
+	}).join("");
+	const highlightItems = pkg.highlights.slice(0, 6).map((item) => `<li>${escapeHtml(clampText(item, 120))}</li>`).join("");
+	const changeOverview = pkg.changeOverview;
+	const radarChips = (changeOverview ? [
+		...changeOverview.dimensions.filter((d) => d.status === "risk"),
+		...changeOverview.dimensions.filter((d) => d.status === "changed"),
+		...changeOverview.dimensions.filter((d) => d.status === "unchanged")
+	].slice(0, 8) : []).map((dim) => {
+		const cls = dim.status === "risk" ? "chip-risk" : dim.status === "changed" ? "chip-changed" : "chip-unchanged";
+		const prefix = dim.status === "risk" ? "! " : dim.status === "changed" ? "● " : "";
+		const suffix = dim.status === "unchanged" ? "未变" : "";
+		return `<span class="radar-pill ${cls}">${prefix}${escapeHtml(dim.label)}${suffix}</span>`;
+	}).join("");
+	const moduleRows = changeOverview?.modules.slice(0, 8).map((mod) => {
+		const actionLabel = mod.action === "added" ? "新增" : mod.action === "refactored" ? "重构" : mod.action === "removed" ? "移除" : mod.action === "fixed" ? "修复" : "修改";
+		return `
+      <div class="module-row">
+        <span class="module-action action-${escapeHtml(mod.action)}">${actionLabel}</span>
+        <span class="module-area">${escapeHtml(clampText(mod.area, 40))}</span>
+        <span class="module-summary">${escapeHtml(clampText(mod.summary, 96))}</span>
+      </div>
+    `;
+	}).join("") ?? "";
+	const verifyBadges = changeOverview?.verifications.slice(0, 8).map((item) => {
+		return `<span class="verify-pill ${item.status === "passed" ? "tone-good" : item.status === "failed" ? "tone-risk" : "tone-neutral"}">${item.status === "passed" ? "✓" : item.status === "failed" ? "✕" : "○"} ${escapeHtml(clampText(item.name, 28))}${item.detail ? ` · ${escapeHtml(clampText(item.detail, 40))}` : ""}</span>`;
+	}).join("") ?? "";
+	const stepItems = (pkg.steps ?? []).slice(0, 8).map((step, index) => {
+		return `
+      <div class="step-row">
+        <span class="step-num ${step.status === "done" ? "step-done" : step.status === "active" ? "step-active" : step.status === "risk" ? "step-risk" : "step-pending"}">${index + 1}</span>
+        <div class="step-body">
+          <div class="step-title">${escapeHtml(clampText(step.title, 80))}</div>
+          ${step.detail ? `<div class="step-detail">${escapeHtml(clampText(step.detail, 140))}</div>` : ""}
+        </div>
+      </div>
+    `;
+	}).join("");
+	const compareBlocks = [];
+	const singleVisualCards = [];
+	for (const visual of pkg.visuals.slice(0, 6)) if (visual.kind === "compare") {
+		const [beforeUri, afterUri] = await Promise.all([toDataUri(filesDir, visual.beforeFileName, visual.beforeMimeType), toDataUri(filesDir, visual.afterFileName, visual.afterMimeType)]);
+		if (!beforeUri && !afterUri) continue;
+		compareBlocks.push(`
+        <figure class="visual-card">
+          <figcaption class="visual-title">${escapeHtml(clampText(visual.title, 60))}</figcaption>
+          <div class="compare-grid">
+            <div class="compare-pane">
+              <div class="compare-label">${escapeHtml(visual.beforeLabel)}</div>
+              ${beforeUri ? `<img class="visual-img" src="${beforeUri}" alt="${escapeHtml(visual.beforeLabel)}" />` : ""}
+            </div>
+            <div class="compare-pane">
+              <div class="compare-label after">${escapeHtml(visual.afterLabel)}</div>
+              ${afterUri ? `<img class="visual-img" src="${afterUri}" alt="${escapeHtml(visual.afterLabel)}" />` : ""}
+            </div>
+          </div>
+        </figure>
+      `);
+	} else if (visual.kind === "image") {
+		const dataUri = await toDataUri(filesDir, visual.fileName, visual.mimeType);
+		if (!dataUri) continue;
+		singleVisualCards.push(`
+        <figure class="visual-card">
+          <figcaption class="visual-title">${escapeHtml(clampText(visual.title, 60))}</figcaption>
+          <img class="visual-img" src="${dataUri}" alt="${escapeHtml(visual.title)}" />
+        </figure>
+      `);
+	} else if (visual.kind === "mermaid") {
+		const renderedUri = visual.renderedFileName ? await toDataUri(filesDir, visual.renderedFileName, "image/png") : null;
+		if (renderedUri) singleVisualCards.push(`
+          <figure class="visual-card">
+            <figcaption class="visual-title">${escapeHtml(clampText(visual.title, 60))}</figcaption>
+            <img class="visual-img" src="${renderedUri}" alt="${escapeHtml(visual.title)}" />
+          </figure>
+        `);
+		else singleVisualCards.push(`
+          <figure class="visual-card">
+            <figcaption class="visual-title">${escapeHtml(clampText(visual.title, 60))}</figcaption>
+            <pre class="diagram-code">${escapeHtml(visual.diagram.slice(0, 1200))}</pre>
+          </figure>
+        `);
+	}
+	const singleGridHtml = singleVisualCards.length > 1 ? `<div class="image-grid">${singleVisualCards.join("")}</div>` : singleVisualCards.join("");
+	const visualsHtml = `${compareBlocks.join("")}${singleGridHtml}`;
+	const footerMeta = meta.projectName ? `${escapeHtml(meta.ticketId)} · ${escapeHtml(meta.projectName)}` : escapeHtml(meta.ticketId);
+	return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>${escapeHtml(meta.ticketId)} · ${escapeHtml(meta.title)}</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 20px;
+    background: #f2f4f7;
+    color: #111827;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+  .poster {
+    max-width: 720px;
+    margin: 0 auto;
+    background: #ffffff;
+    border: 1px solid #e5e7eb;
+    border-radius: 14px;
+    overflow: hidden;
+  }
+  .header-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 14px 24px;
+    background: #111827;
+    color: #f9fafb;
+  }
+  .header-badges {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .badge {
+    display: inline-block;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+  }
+  .badge-ticket {
+    background: #2563eb;
+    color: #ffffff;
+  }
+  .badge-project {
+    background: rgba(255, 255, 255, 0.14);
+    color: #e5e7eb;
+  }
+  .header-tag {
+    font-size: 11.5px;
+    color: #9ca3af;
+    white-space: nowrap;
+  }
+  .content {
+    padding: 22px 24px 20px;
+  }
+  h1 {
+    margin: 0 0 14px;
+    font-size: 19px;
+    line-height: 1.35;
+    font-weight: 700;
+    color: #0f172a;
+  }
+  .headline-box {
+    margin: 0;
+    padding: 12px 16px;
+    border-radius: 10px;
+    background: #f4f5f7;
+    border: 1px solid #e5e7eb;
+    font-size: 14px;
+    font-weight: 500;
+    color: #1f2937;
+  }
+  .section {
+    margin-top: 16px;
+  }
+  .section-title {
+    margin: 0 0 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #6b7280;
+    letter-spacing: 0.02em;
+  }
+  .stat-strip {
+    display: grid;
+    gap: 10px;
+  }
+  .stat-strip.cols-1 { grid-template-columns: 1fr; }
+  .stat-strip.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat-strip.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .stat-card {
+    padding: 10px 13px;
+    border-radius: 10px;
+    border: 1px solid #e5e7eb;
+    background: #fafafa;
+  }
+  .stat-label {
+    font-size: 11.5px;
+    color: #6b7280;
+  }
+  .stat-value-row {
+    margin-top: 4px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 5px;
+  }
+  .stat-before {
+    font-size: 11.5px;
+    color: #9ca3af;
+  }
+  .stat-value {
+    font-size: 16px;
+    font-weight: 700;
+    color: #111827;
+  }
+  .stat-value.val-good { color: #15803d; }
+  .stat-value.val-warn { color: #b45309; }
+  .stat-value.val-risk { color: #b91c1c; }
+  .stat-delta {
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-weight: 600;
+  }
+  .tone-good { background: #dcfce7; color: #15803d; }
+  .tone-warn { background: #fef3c7; color: #b45309; }
+  .tone-risk { background: #fee2e2; color: #b91c1c; }
+  .tone-neutral { background: #e5e7eb; color: #374151; }
+  .radar-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .radar-pill {
+    display: inline-block;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 500;
+    border: 1px solid #e5e7eb;
+  }
+  .chip-changed {
+    background: #eff6ff;
+    border-color: #bfdbfe;
+    color: #1d4ed8;
+  }
+  .chip-risk {
+    background: #fff7ed;
+    border-color: #fed7aa;
+    color: #c2410c;
+  }
+  .chip-unchanged {
+    background: #f9fafb;
+    border-color: #e5e7eb;
+    color: #6b7280;
+  }
+  .highlights {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 13px;
+    color: #1f2937;
+  }
+  .highlights li + li { margin-top: 5px; }
+  .module-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .module-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    border: 1px solid #e5e7eb;
+    background: #f9fafb;
+    font-size: 12.5px;
+  }
+  .module-action {
+    flex-shrink: 0;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: #e5e7eb;
+    color: #374151;
+  }
+  .action-added { background: #dcfce7; color: #15803d; }
+  .action-modified { background: #dbeafe; color: #1d4ed8; }
+  .action-refactored { background: #ede9fe; color: #6d28d9; }
+  .action-fixed { background: #fef3c7; color: #b45309; }
+  .action-removed { background: #fee2e2; color: #b91c1c; }
+  .module-area {
+    flex-shrink: 0;
+    font-weight: 600;
+    color: #111827;
+  }
+  .module-summary {
+    color: #4b5563;
+  }
+  .verify-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .verify-pill {
+    display: inline-block;
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 3px 9px;
+    border-radius: 999px;
+  }
+  .step-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .step-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid #e5e7eb;
+    background: #f9fafb;
+  }
+  .step-num {
+    flex-shrink: 0;
+    width: 20px;
+    height: 20px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    font-weight: 600;
+    background: #e5e7eb;
+    color: #374151;
+  }
+  .step-done { background: #dcfce7; color: #15803d; }
+  .step-active { background: #dbeafe; color: #1d4ed8; }
+  .step-risk { background: #fee2e2; color: #b91c1c; }
+  .step-title { font-size: 12.5px; font-weight: 600; color: #111827; }
+  .step-detail { margin-top: 2px; font-size: 11.5px; color: #6b7280; }
+  .visual-card {
+    margin: 0 0 10px;
+    padding: 10px;
+    border-radius: 10px;
+    border: 1px solid #e5e7eb;
+    background: #ffffff;
+  }
+  .visual-card:last-child { margin-bottom: 0; }
+  .visual-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: #1f2937;
+    margin-bottom: 8px;
+  }
+  .visual-img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 6px;
+    border: 1px solid #e5e7eb;
+  }
+  .compare-grid, .image-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .image-grid .visual-card { margin-bottom: 0; }
+  .compare-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: #6b7280;
+    margin-bottom: 5px;
+  }
+  .compare-label.after { color: #1d4ed8; }
+  .diagram-code {
+    margin: 0;
+    padding: 10px;
+    border-radius: 6px;
+    background: #f4f4f5;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11.5px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: #27272a;
+  }
+  .footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 24px;
+    border-top: 1px solid #e5e7eb;
+    background: #fafafa;
+    font-size: 11.5px;
+    color: #9ca3af;
+  }
+</style>
+</head>
+<body>
+  <article class="poster">
+    <header class="header-bar">
+      <div class="header-badges">
+        <span class="badge badge-ticket">${escapeHtml(meta.ticketId)}</span>
+        ${meta.projectName ? `<span class="badge badge-project">${escapeHtml(meta.projectName)}</span>` : ""}
+      </div>
+      <span class="header-tag">交付成果</span>
+    </header>
+    <div class="content">
+      <h1>${escapeHtml(meta.title)}</h1>
+      <p class="headline-box">${escapeHtml(headline)}</p>
+      ${statCards ? `<section class="section"><div class="stat-strip ${statColsClass}">${statCards}</div></section>` : ""}
+      ${highlightItems ? `<section class="section"><h2 class="section-title">核心要点</h2><ul class="highlights">${highlightItems}</ul></section>` : ""}
+      ${radarChips ? `<section class="section"><h2 class="section-title">改动影响面</h2><div class="radar-strip">${radarChips}</div></section>` : ""}
+      ${moduleRows ? `<section class="section"><h2 class="section-title">涉及模块</h2><div class="module-list">${moduleRows}</div></section>` : ""}
+      ${verifyBadges ? `<section class="section"><h2 class="section-title">验证状态</h2><div class="verify-row">${verifyBadges}</div></section>` : ""}
+      ${stepItems ? `<section class="section"><h2 class="section-title">执行步骤</h2><div class="step-list">${stepItems}</div></section>` : ""}
+      ${visualsHtml ? `<section class="section"><h2 class="section-title">效果预览</h2>${visualsHtml}</section>` : ""}
+    </div>
+    <footer class="footer">
+      <span>${footerMeta}</span>
+      <span>SuperMesh</span>
+    </footer>
+  </article>
+</body>
+</html>`;
+}
+function buildMermaidCardHtml(visual) {
+	return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<style>
+  body {
+    margin: 0;
+    padding: 20px;
+    background: #ffffff;
+    color: #18181b;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+  }
+  .card {
+    max-width: 780px;
+    border: 1px solid #e4e4e7;
+    border-radius: 12px;
+    padding: 18px 20px;
+    background: #fafafa;
+  }
+  .title { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
+  .caption { font-size: 12px; color: #71717a; margin: 0 0 12px; }
+  pre {
+    margin: 0;
+    padding: 14px;
+    border-radius: 8px;
+    background: #ffffff;
+    border: 1px solid #e4e4e7;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1 class="title">${escapeHtml(visual.title)}</h1>
+    ${visual.caption ? `<p class="caption">${escapeHtml(visual.caption)}</p>` : ""}
+    <pre>${escapeHtml(visual.diagram)}</pre>
+  </div>
+</body>
+</html>`;
+}
+async function loadPlaywrightChromium() {
+	for (const name of ["playwright", "playwright-core"]) try {
+		const mod = await import(
+			/* @vite-ignore */
+			name
+);
+		if (mod?.chromium && typeof mod.chromium.launch === "function") return mod.chromium;
+	} catch {
+		continue;
+	}
+	return null;
+}
+async function renderDeliveryVisualExports(pkg, filesDir, meta, options) {
+	const outputs = { mermaidFiles: /* @__PURE__ */ new Map() };
+	const chromium = await loadPlaywrightChromium();
+	if (!chromium) return outputs;
+	const timeoutMs = options?.timeoutMs ?? 15e3;
+	let browser = null;
+	try {
+		browser = await Promise.race([chromium.launch({ headless: true }), new Promise((_resolve, reject) => setTimeout(() => reject(/* @__PURE__ */ new Error("chromium_launch_timeout")), timeoutMs))]);
+		for (const visual of pkg.visuals) {
+			if (visual.kind !== "mermaid") continue;
+			const page = await browser.newPage({
+				viewport: {
+					width: 820,
+					height: 600
+				},
+				deviceScaleFactor: 2
+			});
+			try {
+				await page.setContent(buildMermaidCardHtml(visual), {
+					waitUntil: "load",
+					timeout: timeoutMs
+				});
+				const png = await page.screenshot({
+					fullPage: true,
+					type: "png",
+					timeout: timeoutMs
+				});
+				const fileName = `mermaid-${visual.id}.png`;
+				await writeFile(join(filesDir, fileName), png);
+				outputs.mermaidFiles.set(visual.id, fileName);
+			} finally {
+				await page.close().catch(() => void 0);
+			}
+		}
+		const html = await buildDeliveryReportHtml(pkg, filesDir, meta);
+		const page = await browser.newPage({
+			viewport: {
+				width: 760,
+				height: 640
+			},
+			deviceScaleFactor: 2
+		});
+		try {
+			await page.setContent(html, {
+				waitUntil: "load",
+				timeout: timeoutMs
+			});
+			const png = await page.screenshot({
+				fullPage: true,
+				type: "png",
+				timeout: timeoutMs
+			});
+			const imageFile = "summary-card.png";
+			await writeFile(join(filesDir, imageFile), png);
+			outputs.exportedImageFile = imageFile;
+		} finally {
+			await page.close().catch(() => void 0);
+		}
+	} catch {
+		return outputs;
+	} finally {
+		if (browser) await browser.close().catch(() => void 0);
+	}
+	return outputs;
+}
+// src/utils/service.ts
+function defineService(service) {
+	return service;
+}
+// src/service/deliverable.ts
+const execGit = promisify(execFile);
+const MAX_ARTIFACT_BYTES = 20971520;
+const MAX_PREVIEW_CHARS = 24e3;
+const MAX_HIGHLIGHTS = 8;
+const MAX_METRICS = 8;
+const MAX_VISUALS = 12;
+const MAX_ARTIFACTS = 12;
+const MAX_STEPS = 12;
+const MAX_RADAR_DIMENSIONS = 8;
+const MAX_CHANGE_MODULES = 10;
+const MAX_VERIFICATIONS = 8;
+const VALID_RADAR_KEYS = /* @__PURE__ */ new Set([
+	"framework",
+	"dependencies",
+	"schema",
+	"api",
+	"config",
+	"ui",
+	"tests",
+	"breaking"
+]);
+const VALID_RADAR_STATUSES = /* @__PURE__ */ new Set([
+	"changed",
+	"unchanged",
+	"risk"
+]);
+const VALID_MODULE_ACTIONS = /* @__PURE__ */ new Set([
+	"added",
+	"modified",
+	"refactored",
+	"removed",
+	"fixed"
+]);
+const VALID_VERIFY_STATUSES = /* @__PURE__ */ new Set([
+	"passed",
+	"failed",
+	"skipped"
+]);
+const VALID_STEP_STATUSES = /* @__PURE__ */ new Set([
+	"pending",
+	"active",
+	"done",
+	"risk"
+]);
+const MIME_BY_EXT = {
+	".png": "image/png",
+	".jpg": "image/jpeg",
+	".jpeg": "image/jpeg",
+	".webp": "image/webp",
+	".gif": "image/gif",
+	".svg": "image/svg+xml",
+	".pdf": "application/pdf",
+	".md": "text/markdown; charset=utf-8",
+	".markdown": "text/markdown; charset=utf-8",
+	".txt": "text/plain; charset=utf-8",
+	".html": "text/html; charset=utf-8",
+	".htm": "text/html; charset=utf-8",
+	".json": "application/json; charset=utf-8",
+	".csv": "text/csv; charset=utf-8"
+};
+const IMAGE_EXTS = /* @__PURE__ */ new Set([
+	".png",
+	".jpg",
+	".jpeg",
+	".webp",
+	".gif",
+	".svg"
+]);
+const PREVIEWABLE_TEXT_EXTS = /* @__PURE__ */ new Set([
+	".md",
+	".markdown",
+	".txt",
+	".json",
+	".csv"
+]);
+const SENSITIVE_PATH_RE = /(?:^|[/\\])(?:\.env(?:\.[^/\\]+)?|\.credentials(?:\.[^/\\]+)?|id_rsa|id_ed25519|known_hosts|hosts\.yml|auth\.json|secrets?\.ya?ml|private\.key|.*\.pem)$/i;
+function isHttpUrl(value) {
+	return /^https?:\/\//i.test(value.trim());
+}
+function safeArtifactUrl(ticketId, fileName) {
+	return `/api/supermesh/ticket/${encodeURIComponent(ticketId)}/artifact/${encodeURIComponent(fileName)}`;
+}
+function isSafeFileName(fileName) {
+	const trimmed = fileName.trim();
+	return Boolean(trimmed) && !trimmed.includes("/") && !trimmed.includes("\\") && !trimmed.includes("..") && !trimmed.includes("\0");
+}
+function mimeForFile(fileName) {
+	return MIME_BY_EXT[extname(fileName).toLowerCase()] ?? "application/octet-stream";
+}
+function resolveSourcePath(rawPath, workspaceDir) {
+	const trimmed = rawPath.trim();
+	if (!trimmed || trimmed.includes("\0")) return null;
+	const resolved = isAbsolute(trimmed) ? resolve(trimmed) : workspaceDir?.trim() ? resolve(workspaceDir.trim(), trimmed) : null;
+	if (!resolved) return null;
+	if (SENSITIVE_PATH_RE.test(resolved)) return null;
+	const dshSecretsRoot = resolve(DSH_HOME, ".supermesh", "role-cli");
+	if (resolved.startsWith(`${dshSecretsRoot}/`) || resolved === dshSecretsRoot) return null;
+	return resolved;
+}
+async function copyManagedFile(filesDir, sourcePath, prefix, allowedExtensions) {
+	const info = await stat(sourcePath).catch(() => null);
+	if (!info || !info.isFile() || info.size <= 0 || info.size > MAX_ARTIFACT_BYTES) return null;
+	const ext = extname(sourcePath).toLowerCase();
+	if (allowedExtensions && !allowedExtensions.has(ext)) return null;
+	const fileName = `${prefix}-${basename(sourcePath, ext).replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32) || "file"}-${randomUUID().slice(0, 6)}${ext}`;
+	await copyFile(sourcePath, join(filesDir, fileName));
+	return {
+		fileName,
+		mimeType: mimeForFile(fileName)
+	};
+}
+function inferArtifactKind(pathOrUrl, explicit) {
+	if (explicit) return explicit;
+	if (isHttpUrl(pathOrUrl)) return "url";
+	const ext = extname(pathOrUrl).toLowerCase();
+	if (ext === ".pdf") return "pdf";
+	if (ext === ".html" || ext === ".htm") return "html";
+	if (ext === ".md" || ext === ".markdown" || ext === ".txt") return "report";
+	return "file";
+}
+const KNOWN_VERIFICATION_RUNNERS = /* @__PURE__ */ new Set([
+	"node",
+	"pnpm",
+	"npm",
+	"npx",
+	"yarn",
+	"bun",
+	"vitest",
+	"jest",
+	"pytest",
+	"cargo",
+	"go",
+	"tsc",
+	"eslint",
+	"biome",
+	"tsdown",
+	"vite",
+	"playwright",
+	"python",
+	"python3",
+	"bash",
+	"sh",
+	"zsh",
+	"make"
+]);
+function clampSingleLine$1(value, maxLen) {
+	const normalized = value.replace(/\s+/g, " ").trim();
+	if (normalized.length <= maxLen) return normalized;
+	return `${normalized.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`;
+}
+function cleanVerificationName(raw) {
+	let cleaned = raw.replace(/\s+/g, " ").trim();
+	while (/^cd\s+\S+\s*&&\s*/i.test(cleaned)) cleaned = cleaned.replace(/^cd\s+\S+\s*&&\s*/i, "").trim();
+	for (let i = 0; i < 6; i += 1) {
+		const next = cleaned.replace(/^(?:env\s+)?(?:[A-Z_]\w*=(?:"[^"]*"|'[^']*'|[^\s"']+)\s+)+/i, "").trim();
+		if (next === cleaned) break;
+		cleaned = next;
+	}
+	const pathWithRest = /^(~?\/\S+|\.\.?\/\S+)\s+(\S[\s\S]*)$/.exec(cleaned);
+	if (pathWithRest) {
+		const firstToken = pathWithRest[1];
+		const rest = pathWithRest[2].trim();
+		if (firstToken.endsWith("/")) cleaned = rest;
+		else {
+			const base = basename(firstToken);
+			if (KNOWN_VERIFICATION_RUNNERS.has(base.toLowerCase()) || /\.(?:sh|mjs|cjs|js|ts|py)$/i.test(base)) cleaned = `${base} ${rest}`;
+			else cleaned = rest;
+		}
+	} else if (/^(?:~?\/|\.\.?\/)\S+$/.test(cleaned)) {
+		const base = basename(cleaned);
+		if (base) cleaned = base;
+	}
+	return clampSingleLine$1(cleaned, 28);
+}
+function sanitizeMetrics(items) {
+	if (!Array.isArray(items)) return [];
+	const result = [];
+	for (const item of items.slice(0, MAX_METRICS)) {
+		const label = item?.label?.trim();
+		const value = item?.value?.trim();
+		if (!label || !value) continue;
+		result.push({
+			label: clampSingleLine$1(label, 24),
+			value: clampSingleLine$1(value, 32),
+			...item.before?.trim() ? { before: clampSingleLine$1(item.before, 24) } : {},
+			...item.delta?.trim() ? { delta: clampSingleLine$1(item.delta, 20) } : {},
+			...item.tone === "good" || item.tone === "warn" || item.tone === "neutral" ? { tone: item.tone } : {}
+		});
+	}
+	return result;
+}
+function extractHeadlineFallback(summary) {
+	return (summary.split(/\r?\n/).map((line) => line.replace(/^[#>*\-\s]+/, "").trim()).find(Boolean) ?? summary.trim()).slice(0, 220);
+}
+function sanitizeSteps(items) {
+	if (!Array.isArray(items)) return [];
+	const result = [];
+	for (const item of items.slice(0, MAX_STEPS)) {
+		const title = item?.title?.trim();
+		if (!title) continue;
+		result.push({
+			title: title.slice(0, 140),
+			...item.detail?.trim() ? { detail: item.detail.trim().slice(0, 320) } : {},
+			...item.status && VALID_STEP_STATUSES.has(item.status) ? { status: item.status } : {}
+		});
+	}
+	return result;
+}
+function sanitizeChangeOverview(input) {
+	if (!input || typeof input !== "object") return void 0;
+	const dimensions = [];
+	if (Array.isArray(input.dimensions)) for (const item of input.dimensions.slice(0, MAX_RADAR_DIMENSIONS)) {
+		const label = item?.label?.trim();
+		const detail = item?.detail?.trim();
+		if (!label || !detail) continue;
+		const key = VALID_RADAR_KEYS.has(item.key) ? item.key : "config";
+		const status = VALID_RADAR_STATUSES.has(item.status) ? item.status : "unchanged";
+		dimensions.push({
+			key,
+			label: label.slice(0, 32),
+			status,
+			detail: detail.slice(0, 120)
+		});
+	}
+	const modules = [];
+	if (Array.isArray(input.modules)) for (const item of input.modules.slice(0, MAX_CHANGE_MODULES)) {
+		const area = item?.area?.trim();
+		const summary = item?.summary?.trim();
+		if (!area || !summary) continue;
+		const action = VALID_MODULE_ACTIONS.has(item.action) ? item.action : "modified";
+		modules.push({
+			area: area.slice(0, 64),
+			action,
+			summary: summary.slice(0, 180)
+		});
+	}
+	const verifications = [];
+	if (Array.isArray(input.verifications)) for (const item of input.verifications.slice(0, MAX_VERIFICATIONS)) {
+		const rawName = item?.name?.trim();
+		if (!rawName) continue;
+		const name = cleanVerificationName(rawName);
+		if (!name) continue;
+		const status = VALID_VERIFY_STATUSES.has(item.status) ? item.status : "passed";
+		verifications.push({
+			name,
+			status,
+			...item.detail?.trim() ? { detail: clampSingleLine$1(item.detail, 40) } : {}
+		});
+	}
+	if (!dimensions.length && !modules.length && !verifications.length) return void 0;
+	return {
+		dimensions,
+		modules,
+		verifications,
+		...input.autoGenerated ? { autoGenerated: true } : {}
+	};
+}
+async function gitChangedFiles(cwd, baseBranch, headBranch) {
+	const run = async (args) => {
+		const { stdout } = await execGit("git", args, {
+			cwd,
+			timeout: 15e3,
+			maxBuffer: 4194304,
+			windowsHide: true,
+			env: {
+				...process.env,
+				LC_ALL: "C",
+				GIT_TERMINAL_PROMPT: "0"
+			}
+		});
+		return stdout;
+	};
+	const parseLines = (raw) => {
+		const entries = [];
+		for (const line of raw.split(/\r?\n/)) {
+			const trimmed = line.trim();
+			if (!trimmed) continue;
+			const parts = trimmed.split("	");
+			if (parts.length < 2) continue;
+			const status = parts[0].trim().charAt(0).toUpperCase() || "M";
+			const filePath = (parts[2] ?? parts[1]).trim();
+			if (filePath) entries.push({
+				status,
+				path: filePath
+			});
+		}
+		return entries;
+	};
+	const candidates = [];
+	if (baseBranch) candidates.push(baseBranch, `origin/${baseBranch}`);
+	candidates.push("main", "origin/main", "master", "origin/master", "dev", "origin/dev");
+	let baseRef = null;
+	for (const ref of candidates) if (await run([
+		"rev-parse",
+		"--verify",
+		"--quiet",
+		ref
+	]).then(() => true, () => false)) {
+		baseRef = ref;
+		break;
+	}
+	const targetRef = headBranch && await run([
+		"rev-parse",
+		"--verify",
+		"--quiet",
+		`refs/heads/${headBranch}`
+	]).then(() => true, () => false) ? headBranch : "HEAD";
+	if (baseRef) {
+		const parsed = parseLines(await run([
+			"diff",
+			"--name-status",
+			`${baseRef}...${targetRef}`
+		]).catch(() => ""));
+		if (parsed.length > 0) return parsed;
+	}
+	return (await run(["status", "--porcelain=v1"]).catch(() => "")).split(/\r?\n/).map((line) => line.trimEnd()).filter(Boolean).map((line) => {
+		const code = line.slice(0, 2).trim().charAt(0).toUpperCase() || "M";
+		const filePath = line.slice(3).trim();
+		return {
+			status: code === "?" ? "A" : code,
+			path: filePath
+		};
+	}).filter((item) => Boolean(item.path));
+}
+function classifyArea(filePath) {
+	const parts = filePath.replaceAll("\\", "/").split("/").filter(Boolean);
+	if (parts.length === 1) return "根目录配置";
+	if (parts[0] === "src" && parts.length >= 3) return `${parts[1]}/${parts[2]}`;
+	if (parts[0] === "src" && parts.length === 2) return parts[1];
+	if (parts[0] === "packages" && parts.length >= 3) return `${parts[1]}/${parts[2]}`;
+	return parts.slice(0, 2).join("/");
+}
+function inferVerificationsFromSummary(summary) {
+	const text = summary.trim();
+	if (!text) return [];
+	const badges = [];
+	for (const item of [
+		{
+			name: "类型检查",
+			re: /(?:typecheck|tsc|类型检查)[^。；\n]*(?:通过|pass|0\s*err|正常)/i
+		},
+		{
+			name: "代码规范",
+			re: /(?:lint|eslint)[^。；\n]*(?:通过|pass|0\s*err|无误)/i
+		},
+		{
+			name: "单元测试",
+			re: /(?:单测|单元测试|vitest|pytest|cargo\s+test|测试)[^。；\n]*(?:通过|pass|全部通过)/i
+		},
+		{
+			name: "集成验证",
+			re: /(?:集成测试|e2e|真机|host\s*集成)[^。；\n]*(?:通过|pass)/i
+		},
+		{
+			name: "构建产物",
+			re: /(?:build|构建|编译|打包)[^。；\n]*(?:通过|成功|pass)/i
+		}
+	]) if (item.re.test(text)) badges.push({
+		name: item.name,
+		status: "passed"
+	});
+	return badges;
+}
+async function synthesizeChangeOverviewFromRepos(ticketId, summary) {
+	const repos = await db.ticketRepository.listWithRepositoryByTicket(ticketId);
+	const collected = [];
+	for (const repo of repos) {
+		const cwd = repo.worktreePath && await access$1(repo.worktreePath).then(() => true, () => false) ? repo.worktreePath : await access$1(repo.directory).then(() => true, () => false) ? repo.directory : null;
+		if (!cwd) continue;
+		const files = await gitChangedFiles(cwd, repo.baseBranch ?? repo.defaultBranch, repo.branch).catch(() => []);
+		for (const file of files) collected.push({
+			repo: repo.repositoryName,
+			status: file.status,
+			path: file.path
+		});
+	}
+	const verifications = inferVerificationsFromSummary(summary);
+	if (collected.length === 0 && verifications.length === 0) return void 0;
+	const paths = collected.map((item) => item.path.toLowerCase());
+	const hasFramework = paths.some((p) => /(?:^|\/)(?:vite|next|nuxt|webpack|rollup|tsdown|tsconfig|eslint|biome|babel|tailwind|postcss|cargo|pyproject)\./i.test(p));
+	const hasDeps = paths.some((p) => /(?:^|\/)(?:package\.json|pnpm-lock\.yaml|package-lock\.json|yarn\.lock|cargo\.toml|cargo\.lock|go\.mod|go\.sum|requirements.*\.txt|pyproject\.toml)$/i.test(p));
+	const hasSchema = paths.some((p) => /database|migrations?|schema|prisma|\.sql$/i.test(p));
+	const hasApi = paths.some((p) => /routes?\/|api\/|server\/|tools\/|controllers?\/|endpoints?\/|openapi/i.test(p));
+	const hasConfig = paths.some((p) => /\.github\/|config\/|dockerfile|makefile|scripts\/|\.ya?ml$/i.test(p));
+	const hasUi = paths.some((p) => /client\/|pages\/|components\/|views\/|styles?\/|\.css$|\.tsx$|\.vue$|\.svelte$/i.test(p));
+	const hasTests = paths.some((p) => /(?:^|\/)(?:tests?\/|__tests__\/)|\.(?:test|spec)\.[^/]+$/i.test(p));
+	const hasBreakingHint = /破坏性|不兼容|breaking\s*change|迁移步骤|需重启迁移/i.test(summary);
+	const dimensions = [
+		{
+			key: "framework",
+			label: "框架与构建",
+			status: hasFramework ? "changed" : "unchanged",
+			detail: hasFramework ? "涉及框架/构建配置调整" : "未改动底层框架"
+		},
+		{
+			key: "dependencies",
+			label: "依赖清单",
+			status: hasDeps ? "changed" : "unchanged",
+			detail: hasDeps ? "已更新依赖声明或锁文件" : "无新增或升级依赖"
+		},
+		{
+			key: "schema",
+			label: "数据层",
+			status: hasSchema ? "changed" : "unchanged",
+			detail: hasSchema ? "涉及数据结构或持久化逻辑" : "无数据库迁移变更"
+		},
+		{
+			key: "api",
+			label: "接口与工具",
+			status: hasApi ? "changed" : "unchanged",
+			detail: hasApi ? "调整服务端接口或工具契约" : "对外接口保持不变"
+		},
+		{
+			key: "ui",
+			label: "界面与交互",
+			status: hasUi ? "changed" : "unchanged",
+			detail: hasUi ? "包含前端界面或交互展示更新" : "不涉及界面层变动"
+		},
+		{
+			key: "breaking",
+			label: "兼容性风险",
+			status: hasBreakingHint ? "risk" : "unchanged",
+			detail: hasBreakingHint ? "摘要提示存在兼容性/迁移注意点" : "向后兼容，无已知破坏性变更"
+		}
+	];
+	if (hasConfig) dimensions.push({
+		key: "config",
+		label: "配置与流程",
+		status: "changed",
+		detail: "涉及配置项、脚本或 CI 流程"
+	});
+	if (hasTests) dimensions.push({
+		key: "tests",
+		label: "测试覆盖",
+		status: "changed",
+		detail: "已同步补充或更新自动化测试"
+	});
+	const areaBuckets = /* @__PURE__ */ new Map();
+	for (const item of collected) {
+		const area = repos.length > 1 ? `${item.repo} · ${classifyArea(item.path)}` : classifyArea(item.path);
+		const bucket = areaBuckets.get(area) ?? {
+			added: 0,
+			modified: 0,
+			removed: 0
+		};
+		if (item.status === "A") bucket.added += 1;
+		else if (item.status === "D") bucket.removed += 1;
+		else bucket.modified += 1;
+		areaBuckets.set(area, bucket);
+	}
+	const modules = [...areaBuckets.entries()].sort((a, b) => b[1].added + b[1].modified + b[1].removed - (a[1].added + a[1].modified + a[1].removed)).slice(0, 6).map(([area, counts]) => {
+		const action = counts.added > 0 && counts.modified === 0 && counts.removed === 0 ? "added" : counts.removed > 0 && counts.added === 0 && counts.modified === 0 ? "removed" : "modified";
+		const parts = [];
+		if (counts.added > 0) parts.push("新增能力");
+		if (counts.modified > 0) parts.push("逻辑调整");
+		if (counts.removed > 0) parts.push("清理旧实现");
+		return {
+			area,
+			action,
+			summary: parts.join("、") || "功能更新"
+		};
+	});
+	return {
+		dimensions: dimensions.slice(0, MAX_RADAR_DIMENSIONS),
+		modules,
+		verifications,
+		autoGenerated: true
+	};
+}
+function manifestPath(ticketId) {
+	return join(ticketArtifactsDir(ticketId), "manifest.json");
+}
+function filesDirOf(ticketId) {
+	return join(ticketArtifactsDir(ticketId), "files");
+}
+function visualPackageDir(visualId) {
+	return join(DSH_ARTIFACTS_HOME, "_visuals", visualId.replace(/[^\w.-]/g, "_"));
+}
+function visualArtifactUrl(visualId, fileName) {
+	return `/api/supermesh/visual/${encodeURIComponent(visualId)}/artifact/${encodeURIComponent(fileName)}`;
+}
+function summarizeDeliveryPreview(pkg) {
+	if (!pkg) return null;
+	const thumbnails = [];
+	for (const visual of pkg.visuals) {
+		if (thumbnails.length >= 3) break;
+		if (visual.kind === "image") thumbnails.push({
+			title: visual.title,
+			url: visual.url
+		});
+		else if (visual.kind === "compare") thumbnails.push({
+			title: visual.title,
+			url: visual.afterUrl
+		});
+		else if (visual.kind === "mermaid" && visual.renderedUrl) thumbnails.push({
+			title: visual.title,
+			url: visual.renderedUrl
+		});
+	}
+	return {
+		headline: pkg.headline,
+		highlights: pkg.highlights.slice(0, 3),
+		metrics: pkg.metrics.slice(0, 3),
+		...pkg.changeOverview ? { changeOverview: pkg.changeOverview } : {},
+		thumbnails,
+		visualCount: pkg.visuals.length,
+		artifactCount: pkg.artifacts.length,
+		...pkg.exportedImage ? { exportedImageUrl: pkg.exportedImage.url } : {}
+	};
+}
+const deliverable = defineService({
+	async save(ticketId, summary, input, options) {
+		if (!input) return null;
+		const headline = input.headline?.trim() || extractHeadlineFallback(summary);
+		const highlights = Array.isArray(input.highlights) ? input.highlights.map((item) => item.trim()).filter(Boolean).slice(0, MAX_HIGHLIGHTS) : [];
+		const metrics = sanitizeMetrics(input.metrics);
+		const steps = sanitizeSteps(input.steps);
+		const changeOverview = sanitizeChangeOverview(input.changeOverview);
+		const filesDir = filesDirOf(ticketId);
+		await mkdir(filesDir, { recursive: true });
+		const visuals = [];
+		if (Array.isArray(input.visuals)) for (const raw of input.visuals.slice(0, MAX_VISUALS)) {
+			const title = raw?.title?.trim();
+			if (!title) continue;
+			const caption = raw.caption?.trim() || void 0;
+			const id = randomUUID().slice(0, 8);
+			if (raw.kind === "image" && raw.path) {
+				const resolved = resolveSourcePath(raw.path, options?.workspaceDir);
+				if (!resolved) continue;
+				const copied = await copyManagedFile(filesDir, resolved, `img-${id}`, IMAGE_EXTS);
+				if (!copied) continue;
+				visuals.push({
+					id,
+					kind: "image",
+					title,
+					...caption ? { caption } : {},
+					fileName: copied.fileName,
+					mimeType: copied.mimeType,
+					url: safeArtifactUrl(ticketId, copied.fileName)
+				});
+			} else if (raw.kind === "compare" && raw.beforePath && raw.afterPath) {
+				const resolvedBefore = resolveSourcePath(raw.beforePath, options?.workspaceDir);
+				const resolvedAfter = resolveSourcePath(raw.afterPath, options?.workspaceDir);
+				if (!resolvedBefore || !resolvedAfter) continue;
+				const [beforeCopied, afterCopied] = await Promise.all([copyManagedFile(filesDir, resolvedBefore, `before-${id}`, IMAGE_EXTS), copyManagedFile(filesDir, resolvedAfter, `after-${id}`, IMAGE_EXTS)]);
+				if (!beforeCopied || !afterCopied) continue;
+				visuals.push({
+					id,
+					kind: "compare",
+					title,
+					...caption ? { caption } : {},
+					beforeLabel: raw.beforeLabel?.trim() || "改动前",
+					afterLabel: raw.afterLabel?.trim() || "改动后",
+					beforeFileName: beforeCopied.fileName,
+					afterFileName: afterCopied.fileName,
+					beforeMimeType: beforeCopied.mimeType,
+					afterMimeType: afterCopied.mimeType,
+					beforeUrl: safeArtifactUrl(ticketId, beforeCopied.fileName),
+					afterUrl: safeArtifactUrl(ticketId, afterCopied.fileName)
+				});
+			} else if (raw.kind === "mermaid" && raw.diagram?.trim()) visuals.push({
+				id,
+				kind: "mermaid",
+				title,
+				...caption ? { caption } : {},
+				diagram: raw.diagram.trim().slice(0, 12e3)
+			});
+		}
+		const artifacts = [];
+		if (Array.isArray(input.artifacts)) for (const raw of input.artifacts.slice(0, MAX_ARTIFACTS)) {
+			const title = raw?.title?.trim();
+			const pathOrUrl = raw?.pathOrUrl?.trim();
+			if (!title || !pathOrUrl) continue;
+			const id = randomUUID().slice(0, 8);
+			const kind = inferArtifactKind(pathOrUrl, raw.kind);
+			if (isHttpUrl(pathOrUrl)) {
+				artifacts.push({
+					id,
+					title,
+					kind: "url",
+					url: pathOrUrl
+				});
+				continue;
+			}
+			const resolved = resolveSourcePath(pathOrUrl, options?.workspaceDir);
+			if (!resolved) continue;
+			const copied = await copyManagedFile(filesDir, resolved, `art-${id}`);
+			if (!copied) continue;
+			let previewText;
+			if (PREVIEWABLE_TEXT_EXTS.has(extname(copied.fileName).toLowerCase())) {
+				const text = await readFile(join(filesDir, copied.fileName), "utf8").catch(() => "");
+				if (text.trim()) previewText = text.slice(0, MAX_PREVIEW_CHARS);
+			}
+			artifacts.push({
+				id,
+				title,
+				kind,
+				fileName: copied.fileName,
+				mimeType: copied.mimeType,
+				url: safeArtifactUrl(ticketId, copied.fileName),
+				...previewText ? { previewText } : {}
+			});
+		}
+		if (!headline && !highlights.length && !metrics.length && !steps.length && !changeOverview && !visuals.length && !artifacts.length) return null;
+		const pkg = {
+			version: 1,
+			ticketId,
+			headline,
+			highlights,
+			metrics,
+			...steps.length ? { steps } : {},
+			...changeOverview ? { changeOverview } : {},
+			visuals,
+			artifacts,
+			createdAt: (/* @__PURE__ */ new Date()).toISOString()
+		};
+		if (options?.renderExports !== false) {
+			const rendered = await renderDeliveryVisualExports(pkg, filesDir, {
+				ticketId,
+				title: options?.title ?? ticketId,
+				projectName: options?.projectName,
+				summary
+			}).catch(() => ({ mermaidFiles: /* @__PURE__ */ new Map() }));
+			for (const visual of pkg.visuals) if (visual.kind === "mermaid") {
+				const renderedFile = rendered.mermaidFiles.get(visual.id);
+				if (renderedFile) {
+					visual.renderedFileName = renderedFile;
+					visual.renderedUrl = safeArtifactUrl(ticketId, renderedFile);
+				}
+			}
+			if ("exportedImageFile" in rendered && rendered.exportedImageFile) pkg.exportedImage = {
+				fileName: rendered.exportedImageFile,
+				mimeType: "image/png",
+				url: safeArtifactUrl(ticketId, rendered.exportedImageFile)
+			};
+		}
+		await writeFile(manifestPath(ticketId), JSON.stringify(pkg, null, 2), "utf8");
+		return pkg;
+	},
+	async load(ticketId) {
+		try {
+			const raw = await readFile(manifestPath(ticketId), "utf8");
+			const parsed = JSON.parse(raw);
+			if (!parsed || parsed.version !== 1 || parsed.ticketId !== ticketId) return null;
+			return parsed;
+		} catch {
+			return null;
+		}
+	},
+	async readArtifactFile(ticketId, fileName) {
+		if (!isSafeFileName(fileName)) return null;
+		const fullPath = join(filesDirOf(ticketId), fileName);
+		try {
+			return {
+				bytes: await readFile(fullPath),
+				mimeType: mimeForFile(fileName),
+				fileName
+			};
+		} catch {
+			return null;
+		}
+	},
+	async exportNow(ticketId) {
+		const ticket = await db.ticket.findById(ticketId);
+		if (!ticket) return null;
+		const project = await db.project.findById(ticket.projectId);
+		const filesDir = filesDirOf(ticketId);
+		await mkdir(filesDir, { recursive: true });
+		const pkg = await deliverable.load(ticketId) ?? {
+			version: 1,
+			ticketId,
+			headline: extractHeadlineFallback(ticket.resultSummary || ticket.title),
+			highlights: [],
+			metrics: [],
+			visuals: [],
+			artifacts: [],
+			createdAt: (/* @__PURE__ */ new Date()).toISOString()
+		};
+		const rendered = await renderDeliveryVisualExports(pkg, filesDir, {
+			ticketId,
+			title: ticket.title,
+			projectName: project?.name,
+			summary: ticket.resultSummary ?? void 0
+		});
+		for (const visual of pkg.visuals) if (visual.kind === "mermaid") {
+			const renderedFile = rendered.mermaidFiles.get(visual.id);
+			if (renderedFile) {
+				visual.renderedFileName = renderedFile;
+				visual.renderedUrl = safeArtifactUrl(ticketId, renderedFile);
+			}
+		}
+		if (rendered.exportedImageFile) pkg.exportedImage = {
+			fileName: rendered.exportedImageFile,
+			mimeType: "image/png",
+			url: safeArtifactUrl(ticketId, rendered.exportedImageFile)
+		};
+		delete pkg.exportedPdf;
+		await writeFile(manifestPath(ticketId), JSON.stringify(pkg, null, 2), "utf8");
+		return pkg;
+	},
+	async ensureForTicket(ticketId, options) {
+		const ticket = await db.ticket.findById(ticketId);
+		if (!ticket) return null;
+		const [project, existing, workers] = await Promise.all([
+			db.project.findById(ticket.projectId),
+			deliverable.load(ticketId),
+			db.worker.listByTicket(ticketId)
+		]);
+		const summary = ticket.resultSummary?.trim() || workers.at(-1)?.report?.trim() || ticket.title;
+		const autoOverview = existing?.changeOverview ? void 0 : await synthesizeChangeOverviewFromRepos(ticketId, summary).catch(() => void 0);
+		if (existing && !autoOverview) return existing;
+		const filesDir = filesDirOf(ticketId);
+		await mkdir(filesDir, { recursive: true });
+		const pkg = existing ? {
+			...existing,
+			...autoOverview ? { changeOverview: autoOverview } : {}
+		} : {
+			version: 1,
+			ticketId,
+			headline: extractHeadlineFallback(summary),
+			highlights: summary.split(/\r?\n/).map((line) => line.replace(/^[•\-*\d.)\s]+/, "").trim()).filter((line) => line.length >= 6 && line !== extractHeadlineFallback(summary)).slice(0, 4),
+			metrics: [],
+			...autoOverview ? { changeOverview: autoOverview } : {},
+			visuals: [],
+			artifacts: [],
+			createdAt: (/* @__PURE__ */ new Date()).toISOString()
+		};
+		if (options?.renderExports !== false && (!pkg.exportedImage || autoOverview)) {
+			const rendered = await renderDeliveryVisualExports(pkg, filesDir, {
+				ticketId,
+				title: ticket.title,
+				projectName: project?.name,
+				summary
+			}).catch(() => ({ mermaidFiles: /* @__PURE__ */ new Map() }));
+			if ("exportedImageFile" in rendered && rendered.exportedImageFile) pkg.exportedImage = {
+				fileName: rendered.exportedImageFile,
+				mimeType: "image/png",
+				url: safeArtifactUrl(ticketId, rendered.exportedImageFile)
+			};
+		}
+		delete pkg.exportedPdf;
+		await writeFile(manifestPath(ticketId), JSON.stringify(pkg, null, 2), "utf8");
+		return pkg;
+	},
+	async saveVisualPackage(visualId, input, options) {
+		if (!input) return null;
+		const headline = input.headline?.trim() || (options?.summary ? extractHeadlineFallback(options.summary) : "");
+		const highlights = Array.isArray(input.highlights) ? input.highlights.map((item) => item.trim()).filter(Boolean).slice(0, MAX_HIGHLIGHTS) : [];
+		const metrics = sanitizeMetrics(input.metrics);
+		const steps = sanitizeSteps(input.steps);
+		const changeOverview = sanitizeChangeOverview(input.changeOverview);
+		const dir = visualPackageDir(visualId);
+		const filesDir = join(dir, "files");
+		await mkdir(filesDir, { recursive: true });
+		const visuals = [];
+		if (Array.isArray(input.visuals)) for (const raw of input.visuals.slice(0, MAX_VISUALS)) {
+			const title = raw?.title?.trim();
+			if (!title) continue;
+			const caption = raw.caption?.trim() || void 0;
+			const id = randomUUID().slice(0, 8);
+			if (raw.kind === "image" && raw.path) {
+				const resolved = resolveSourcePath(raw.path, options?.workspaceDir);
+				if (!resolved) continue;
+				const copied = await copyManagedFile(filesDir, resolved, `img-${id}`, IMAGE_EXTS);
+				if (!copied) continue;
+				visuals.push({
+					id,
+					kind: "image",
+					title,
+					...caption ? { caption } : {},
+					fileName: copied.fileName,
+					mimeType: copied.mimeType,
+					url: visualArtifactUrl(visualId, copied.fileName)
+				});
+			} else if (raw.kind === "compare" && raw.beforePath && raw.afterPath) {
+				const resolvedBefore = resolveSourcePath(raw.beforePath, options?.workspaceDir);
+				const resolvedAfter = resolveSourcePath(raw.afterPath, options?.workspaceDir);
+				if (!resolvedBefore || !resolvedAfter) continue;
+				const [beforeCopied, afterCopied] = await Promise.all([copyManagedFile(filesDir, resolvedBefore, `before-${id}`, IMAGE_EXTS), copyManagedFile(filesDir, resolvedAfter, `after-${id}`, IMAGE_EXTS)]);
+				if (!beforeCopied || !afterCopied) continue;
+				visuals.push({
+					id,
+					kind: "compare",
+					title,
+					...caption ? { caption } : {},
+					beforeLabel: raw.beforeLabel?.trim() || "改动前",
+					afterLabel: raw.afterLabel?.trim() || "改动后",
+					beforeFileName: beforeCopied.fileName,
+					afterFileName: afterCopied.fileName,
+					beforeMimeType: beforeCopied.mimeType,
+					afterMimeType: afterCopied.mimeType,
+					beforeUrl: visualArtifactUrl(visualId, beforeCopied.fileName),
+					afterUrl: visualArtifactUrl(visualId, afterCopied.fileName)
+				});
+			} else if (raw.kind === "mermaid" && raw.diagram?.trim()) visuals.push({
+				id,
+				kind: "mermaid",
+				title,
+				...caption ? { caption } : {},
+				diagram: raw.diagram.trim().slice(0, 12e3)
+			});
+		}
+		const artifacts = [];
+		if (Array.isArray(input.artifacts)) for (const raw of input.artifacts.slice(0, MAX_ARTIFACTS)) {
+			const title = raw?.title?.trim();
+			const pathOrUrl = raw?.pathOrUrl?.trim();
+			if (!title || !pathOrUrl) continue;
+			const id = randomUUID().slice(0, 8);
+			const kind = inferArtifactKind(pathOrUrl, raw.kind);
+			if (isHttpUrl(pathOrUrl)) {
+				artifacts.push({
+					id,
+					title,
+					kind: "url",
+					url: pathOrUrl
+				});
+				continue;
+			}
+			const resolved = resolveSourcePath(pathOrUrl, options?.workspaceDir);
+			if (!resolved) continue;
+			const copied = await copyManagedFile(filesDir, resolved, `art-${id}`);
+			if (!copied) continue;
+			let previewText;
+			if (PREVIEWABLE_TEXT_EXTS.has(extname(copied.fileName).toLowerCase())) {
+				const text = await readFile(join(filesDir, copied.fileName), "utf8").catch(() => "");
+				if (text.trim()) previewText = text.slice(0, MAX_PREVIEW_CHARS);
+			}
+			artifacts.push({
+				id,
+				title,
+				kind,
+				fileName: copied.fileName,
+				mimeType: copied.mimeType,
+				url: visualArtifactUrl(visualId, copied.fileName),
+				...previewText ? { previewText } : {}
+			});
+		}
+		if (!headline && !highlights.length && !metrics.length && !steps.length && !changeOverview && !visuals.length && !artifacts.length) return null;
+		const pkg = {
+			version: 1,
+			ticketId: visualId,
+			headline,
+			highlights,
+			metrics,
+			...steps.length ? { steps } : {},
+			...changeOverview ? { changeOverview } : {},
+			visuals,
+			artifacts,
+			createdAt: (/* @__PURE__ */ new Date()).toISOString()
+		};
+		if (options?.renderExports !== false) {
+			const rendered = await renderDeliveryVisualExports(pkg, filesDir, {
+				ticketId: visualId,
+				title: options?.title ?? headline,
+				projectName: options?.projectName,
+				summary: options?.summary
+			}).catch(() => ({ mermaidFiles: /* @__PURE__ */ new Map() }));
+			for (const visual of pkg.visuals) if (visual.kind === "mermaid") {
+				const renderedFile = rendered.mermaidFiles.get(visual.id);
+				if (renderedFile) {
+					visual.renderedFileName = renderedFile;
+					visual.renderedUrl = visualArtifactUrl(visualId, renderedFile);
+				}
+			}
+			if ("exportedImageFile" in rendered && rendered.exportedImageFile) pkg.exportedImage = {
+				fileName: rendered.exportedImageFile,
+				mimeType: "image/png",
+				url: visualArtifactUrl(visualId, rendered.exportedImageFile)
+			};
+		}
+		await writeFile(join(dir, "manifest.json"), JSON.stringify(pkg, null, 2), "utf8");
+		return pkg;
+	},
+	async loadVisualPackage(visualId) {
+		try {
+			const raw = await readFile(join(visualPackageDir(visualId), "manifest.json"), "utf8");
+			const parsed = JSON.parse(raw);
+			if (!parsed || parsed.version !== 1) return null;
+			return parsed;
+		} catch {
+			return null;
+		}
+	},
+	async readVisualArtifactFile(visualId, fileName) {
+		if (!isSafeFileName(fileName)) return null;
+		const fullPath = join(visualPackageDir(visualId), "files", fileName);
+		try {
+			return {
+				bytes: await readFile(fullPath),
+				mimeType: mimeForFile(fileName),
+				fileName
+			};
+		} catch {
+			return null;
+		}
+	}
+});
+// src/channel/chat/deliverable-media.ts
+const UPLOADABLE_IMAGE_EXTS = /* @__PURE__ */ new Set([
+	".png",
+	".jpg",
+	".jpeg",
+	".webp",
+	".gif"
+]);
+const CHANGE_MODULE_ACTION_LABELS = {
+	added: "新增",
+	modified: "调整",
+	refactored: "重构",
+	removed: "移除",
+	fixed: "修复"
+};
+const VISUAL_STEP_STATUS_LABELS = {
+	pending: "待执行",
+	active: "进行中",
+	done: "已完成",
+	risk: "需关注"
+};
+async function readDeliverableAsset(id, fileName) {
+	const fromTicket = await deliverable.readArtifactFile(id, fileName).catch(() => null);
+	if (fromTicket && fromTicket.bytes.byteLength > 0) return fromTicket;
+	const fromVisual = await deliverable.readVisualArtifactFile(id, fileName).catch(() => null);
+	if (fromVisual && fromVisual.bytes.byteLength > 0) return fromVisual;
+	return null;
+}
+function isUploadableDeliverableImage(fileName) {
+	return UPLOADABLE_IMAGE_EXTS.has(extname(fileName.trim()).toLowerCase());
+}
+function collectDeliverableImageFiles(pkg, maxCount, options) {
+	if (!pkg || maxCount <= 0) return [];
+	const result = [];
+	const seen = /* @__PURE__ */ new Set();
+	const push = (fileName) => {
+		const trimmed = fileName?.trim();
+		if (!trimmed || seen.has(trimmed) || !isUploadableDeliverableImage(trimmed)) return;
+		seen.add(trimmed);
+		result.push(trimmed);
+	};
+	for (const visual of pkg.visuals) if (visual.kind === "image") push(visual.fileName);
+	else if (visual.kind === "compare") {
+		push(visual.beforeFileName);
+		push(visual.afterFileName);
+	} else if (visual.kind === "mermaid") push(visual.renderedFileName);
+	if (options?.includeExportedImage !== false && result.length === 0 && pkg.exportedImage?.fileName) push(pkg.exportedImage.fileName);
+	return result.slice(0, maxCount);
+}
+function collectNonCardDeliverableImageFiles(pkg, maxVisualCount = 2) {
+	if (!pkg) return [];
+	const result = [];
+	const seen = /* @__PURE__ */ new Set();
+	const push = (fileName) => {
+		const trimmed = fileName?.trim();
+		if (!trimmed || seen.has(trimmed) || !isUploadableDeliverableImage(trimmed)) return;
+		seen.add(trimmed);
+		result.push(trimmed);
+	};
+	if (pkg.exportedImage?.fileName) push(pkg.exportedImage.fileName);
+	const visualFiles = collectDeliverableImageFiles(pkg, maxVisualCount, { includeExportedImage: false });
+	for (const fileName of visualFiles) push(fileName);
+	return result;
+}
+function formatDeliveryMetricLine(metric) {
+	const valuePart = metric.before ? `${metric.before} → ${metric.value}` : metric.value;
+	const deltaPart = metric.delta ? ` (${metric.delta})` : "";
+	return `${metric.label}: ${valuePart}${deltaPart}`;
+}
+function formatChangeRadarLines(dimensions) {
+	return dimensions.map((dim) => {
+		return `${dim.status === "risk" ? "⚠ " : dim.status === "changed" ? "● " : ""}${dim.label}：${dim.detail}`;
+	});
+}
+function formatChangeModuleLines(modules) {
+	return modules.map((mod) => {
+		return `[${CHANGE_MODULE_ACTION_LABELS[mod.action] ?? mod.action}] ${mod.area} — ${mod.summary}`;
+	});
+}
+function formatVerificationBadgesLine(verifications) {
+	if (!verifications.length) return null;
+	return verifications.map((item) => {
+		return `${item.status === "passed" ? "✓" : item.status === "failed" ? "✕" : "○"} ${item.name}${item.detail ? ` (${item.detail})` : ""}`;
+	}).join(" · ");
+}
+function formatChangeOverviewLines(overview) {
+	if (!overview) return [];
+	const lines = [];
+	if (overview.dimensions.length) {
+		lines.push("改动维度：");
+		for (const line of formatChangeRadarLines(overview.dimensions)) lines.push(`• ${line}`);
+	}
+	if (overview.modules.length) {
+		if (lines.length > 0) lines.push("");
+		lines.push("涉及模块：");
+		for (const line of formatChangeModuleLines(overview.modules)) lines.push(`• ${line}`);
+	}
+	const verifyLine = formatVerificationBadgesLine(overview.verifications);
+	if (verifyLine) {
+		if (lines.length > 0) lines.push("");
+		lines.push(`验证情况：${verifyLine}`);
+	}
+	return lines;
+}
+function formatVisualPlanStepLines(steps) {
+	if (!steps?.length) return [];
+	return steps.map((step, index) => {
+		const statusTag = step.status ? ` [${VISUAL_STEP_STATUS_LABELS[step.status] ?? step.status}]` : "";
+		const detail = step.detail?.trim() ? ` — ${step.detail.trim()}` : "";
+		return `${index + 1}. ${step.title}${statusTag}${detail}`;
+	});
+}
+function formatVisualPackageSummaryLines(pkg, options) {
+	if (!pkg) return [];
+	const lines = [];
+	if (!options?.omitHeadline && pkg.headline?.trim()) lines.push(pkg.headline.trim());
+	if (pkg.highlights.length) {
+		if (lines.length > 0) lines.push("");
+		lines.push("核心要点：");
+		for (const item of pkg.highlights.slice(0, 6)) lines.push(`• ${item}`);
+	}
+	const overviewLines = formatChangeOverviewLines(pkg.changeOverview);
+	if (overviewLines.length) {
+		if (lines.length > 0) lines.push("");
+		lines.push(...overviewLines);
+	}
+	const stepLines = formatVisualPlanStepLines(pkg.steps);
+	if (stepLines.length) {
+		if (lines.length > 0) lines.push("");
+		lines.push("执行步骤：", ...stepLines);
+	}
+	if (pkg.metrics.length) {
+		if (lines.length > 0) lines.push("");
+		lines.push("关键指标：");
+		for (const metric of pkg.metrics) lines.push(`• ${formatDeliveryMetricLine(metric)}`);
+	}
+	const attachmentSummary = summarizeDeliverableAttachments(pkg);
+	if (attachmentSummary) {
+		if (lines.length > 0) lines.push("");
+		lines.push(attachmentSummary);
+	}
+	return lines;
+}
+function summarizeDeliverableAttachments(pkg) {
+	if (!pkg) return null;
+	const imageCount = collectDeliverableImageFiles(pkg, 24).length;
+	const otherArtifactCount = pkg.artifacts.filter((artifact) => !(artifact.kind === "pdf" || artifact.fileName && extname(artifact.fileName).toLowerCase() === ".pdf")).length;
+	const parts = [];
+	if (imageCount > 0) parts.push(`${imageCount} 张成果图`);
+	if (otherArtifactCount > 0) parts.push(`${otherArtifactCount} 份产物附件`);
+	return parts.length > 0 ? `已附带 ${parts.join(" / ")}` : null;
+}
+// src/runtime/singlet.ts
+const pending = /* @__PURE__ */ new Map();
+/** 超过这个时长还占着 key 的，视为卡死：不再复用它的 Promise，改为重新执行。 */
+const STALE_MS = 12e4;
+function resolveKey(keyOrGen, args) {
+	return typeof keyOrGen === "function" ? keyOrGen(...args) : keyOrGen;
+}
+/**
+* 【单飞原语】同一 key 正在执行时复用同一个 Promise，不排队、不阻塞调用方。
+*
+* 超过 `STALE_MS` 仍未结束的记录判定为卡死并让位：新调用重新执行，
+* 而不是继续等一个可能永不 settle 的 Promise。原任务之后才结束时，
+* 它的 settle 不会误删新记录（按记录身份比对）。
+*
+* @param keyOrGen 静态 key 或按入参生成 key 的函数
+* @param fn 需要单飞保护的异步函数
+*
+* @example
+* export const worker = defineService({
+*   reconcile: singlet('worker:slots', async () => {
+*     await db.worker.listRunning()
+*   }),
+*   process: singlet(id => `worker:process:${id}`, async (id: string) => {
+*     await runFor(id)
+*   }),
+* })
+*/
+function singlet(keyOrGen, fn) {
+	return ((...args) => {
+		const key = resolveKey(keyOrGen, args);
+		const current = pending.get(key);
+		if (current && Date.now() - current.startedAt < 12e4) return current.promise;
+		const task = Promise.resolve().then(() => fn(...args));
+		const record = {
+			promise: task,
+			startedAt: Date.now(),
+			key
+		};
+		pending.set(key, record);
+		const settle = () => {
+			if (pending.get(key) === record) pending.delete(key);
+		};
+		task.then(settle, settle);
+		return task;
+	});
+}
+/** 立即执行一次，等价于 `singlet(key, fn)(...args)`，省掉尾随的调用括号。 */
+singlet.immediate = function immediate(keyOrGen, fn, ...args) {
+	return singlet(keyOrGen, fn)(...args);
+};
+singlet.busy = function busy(key) {
+	return key === void 0 ? pending.size > 0 : pending.has(key);
+};
+singlet.keys = function keys() {
+	return [...pending.keys()];
+};
+/** 卡住超过 `STALE_MS` 的 key 与已运行时长，用于排查采集或投递停摆。 */
+singlet.stale = function stale() {
+	const now = Date.now();
+	return [...pending.values()].map((record) => ({
+		key: record.key,
+		runningMs: now - record.startedAt
+	})).filter((record) => record.runningMs >= STALE_MS);
+};
+singlet.drain = async function drain() {
+	while (pending.size) await Promise.allSettled([...pending.values()].map((record) => record.promise));
+};
 const ARCHIVE_KEY_PREFIX = "chat_archive:";
 const ROOM_META_KEY_PREFIX = "chat_meta:";
 const KNOWN_MEMBERS_KEY = "chat_members";
@@ -6934,10 +9255,6 @@ function admissionReason(code) {
 function conciseReason(value, fallback, maxLength = 160) {
 	return Array.from(value, (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127 ? " " : char).join("").replace(/\s+/g, " ").replace(/([?&](?:access_token|token|secret|password|key)=)[^&\s]+/gi, "$1***").trim().slice(0, maxLength) || fallback;
 }
-// src/utils/service.ts
-function defineService(service) {
-	return service;
-}
 // src/service/trigger-routing.ts
 const CLOSED_STATUS$1 = ["done", "cancelled"];
 function isLiveTicket(ticket) {
@@ -7466,6 +9783,7 @@ const triggerRouting = defineService({
 });
 const OWN_MESSAGES_STATE_KEY$1 = "own_messages";
 const SEEN_INBOUND_STATE_KEY$1 = "seen_inbound";
+const PARTICIPATED_THREADS_STATE_KEY = "participated_threads";
 const ASK_MSG_PREFIX$1 = "ask_msg:";
 const OBSERVER_LAST_SPEAK_PREFIX$1 = "observer_last_speak:";
 const OBSERVER_LAST_SKIP_PREFIX = "observer_last_skip:";
@@ -8209,1113 +10527,52 @@ function placeholderThread(id, at) {
 	}
 	return null;
 }
-// src/channel/chat/providers/feishu/api.ts
-const DEFAULT_FEISHU_DOMAIN = "https://open.feishu.cn";
-const DEFAULT_LARK_DOMAIN = "https://open.larksuite.com";
-const REQUEST_TIMEOUT_MS = 15e3;
-const TOKEN_SAFETY_MARGIN_MS = 6e4;
-const TOKEN_FALLBACK_EXPIRE_SEC = 7200;
-const TOKEN_CACHE_MAX_ENTRIES = 32;
-const HISTORY_PAGE_MAX = 50;
-const UUID_MAX_LENGTH = 50;
-const GONE_ERROR_CODES = /* @__PURE__ */ new Set([
-	230002,
-	230011,
-	230013,
-	230017,
-	230020,
-	234001
-]);
-const TOKEN_INVALID_CODES = /* @__PURE__ */ new Set([
-	99991661,
-	99991663,
-	99991664,
-	99991668
-]);
-const AUTH_REJECTED_CODES = /* @__PURE__ */ new Set([
-	10003,
-	10014,
-	...TOKEN_INVALID_CODES
-]);
-const FORBIDDEN_CODES = /* @__PURE__ */ new Set([
-	99991672,
-	230006,
-	230027
-]);
-const RATE_LIMITED_CODES = /* @__PURE__ */ new Set([99991400, 99991401]);
-const tokenCache = /* @__PURE__ */ new Map();
-const inFlightTokens = /* @__PURE__ */ new Map();
-var FeishuApiError = class extends ChannelError {
-	path;
-	feishuCode;
-	httpStatus;
-	description;
-	name = "FeishuApiError";
-	constructor(path, feishuCode, httpStatus, description, channelCode, retryAfterSeconds) {
-		super(channelCode, retryAfterSeconds, path);
-		this.path = path;
-		this.feishuCode = feishuCode;
-		this.httpStatus = httpStatus;
-		this.description = description;
-		this.message = `feishu ${path} failed (${feishuCode || httpStatus}): ${description}`;
+const FEISHU_IMAGE_CACHE_LIMIT = 256;
+const feishuImageKeyCache = /* @__PURE__ */ new Map();
+function rememberImageKey(cacheKey, imageKey) {
+	if (feishuImageKeyCache.has(cacheKey)) feishuImageKeyCache.delete(cacheKey);
+	else while (feishuImageKeyCache.size >= FEISHU_IMAGE_CACHE_LIMIT) {
+		const oldest = feishuImageKeyCache.keys().next().value;
+		if (oldest === void 0) break;
+		feishuImageKeyCache.delete(oldest);
 	}
-};
-var FeishuTransportError = class extends Error {
-	path;
-	description;
-	name = "FeishuTransportError";
-	constructor(path, description) {
-		super(`feishu ${path} transport failed: ${description}`);
-		this.path = path;
-		this.description = description;
-	}
-};
-function resolveFeishuBaseUrl(domain) {
-	const trimmed = domain?.trim() ?? "";
-	if (!trimmed || trimmed.toLowerCase() === "feishu") return DEFAULT_FEISHU_DOMAIN;
-	if (trimmed.toLowerCase() === "lark") return DEFAULT_LARK_DOMAIN;
-	let parsed;
-	try {
-		parsed = new URL(trimmed);
-	} catch {
-		throw new FeishuApiError("domain", 0, 400, "invalid_domain_url", "remote_rejected");
-	}
-	if (parsed.protocol !== "https:" && parsed.protocol !== "http:" || parsed.username || parsed.password) throw new FeishuApiError("domain", 0, 400, "invalid_domain_protocol", "remote_rejected");
-	const cleanPath = parsed.pathname.replace(/\/+$/, "");
-	return `${parsed.origin}${cleanPath}`;
+	feishuImageKeyCache.set(cacheKey, imageKey);
 }
-function deriveFeishuUuid(inboxId, suffix = "") {
-	const trimmed = (suffix ? `${inboxId}:${suffix}` : inboxId).trim();
-	if (!trimmed) return createHash("sha256").update(String(Date.now())).digest("hex").slice(0, 40);
-	if (trimmed.length <= UUID_MAX_LENGTH && /^[\w-]+$/.test(trimmed)) return trimmed;
-	return `sm-${createHash("sha256").update(trimmed).digest("hex").slice(0, 40)}`;
-}
-function isFeishuGoneError(error) {
-	if (!error || typeof error !== "object") return false;
-	if (error instanceof FeishuApiError) {
-		if (error.code === "gone" || GONE_ERROR_CODES.has(error.feishuCode)) return true;
-		return isGoneDescription(error.description);
-	}
-	if (error instanceof ChannelError && error.code === "gone") return true;
-	const candidate = error;
-	const numericCode = typeof candidate.feishuCode === "number" ? candidate.feishuCode : typeof candidate.code === "number" ? candidate.code : void 0;
-	if (numericCode !== void 0 && GONE_ERROR_CODES.has(numericCode)) return true;
-	return isGoneDescription(typeof candidate.message === "string" ? candidate.message : typeof candidate.msg === "string" ? candidate.msg : "");
-}
-function isGoneDescription(text) {
-	if (!text) return false;
-	return /withdrawn|recalled|message.*(?:deleted|not\s*found|not\s*exist)|not\s+in\s+chat|chat.*(?:disband|dissolv)/i.test(text) || /已撤回|消息不存在|消息已被删除|不在群聊中|群聊已解散/.test(text);
-}
-function classifyChannelCode(feishuCode, httpStatus, description) {
-	if (GONE_ERROR_CODES.has(feishuCode) || isGoneDescription(description)) return "gone";
-	if (AUTH_REJECTED_CODES.has(feishuCode) || httpStatus === 401) return "not_logged_in";
-	if (RATE_LIMITED_CODES.has(feishuCode) || httpStatus === 429) return "rate_limited";
-	if (FORBIDDEN_CODES.has(feishuCode) || httpStatus === 403) return "forbidden";
-	if (httpStatus === 404) return "not_found";
-	return "remote_rejected";
-}
-function parseRetryAfterSeconds(headers) {
-	const raw = headers.get("retry-after") ?? headers.get("x-ogw-ratelimit-reset");
-	if (!raw) return void 0;
-	const seconds = Number(raw);
-	return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : void 0;
-}
-function credentialCacheKey(credentials) {
+async function prepareFeishuVisualMedia(credentials, pkg, signal, existingKeys) {
+	const keys = { ...existingKeys ?? {} };
+	if (!pkg) return keys;
+	const candidates = collectDeliverableImageFiles(pkg, 6, { includeExportedImage: false });
+	if (candidates.length === 0) return keys;
 	const baseUrl = resolveFeishuBaseUrl(credentials.domain);
-	const secretDigest = createHash("sha256").update(credentials.appSecret).digest("hex");
-	return `${baseUrl}\0${credentials.appId.trim()}\0${secretDigest}`;
-}
-function invalidateTenantAccessToken(credentials) {
-	tokenCache.delete(credentialCacheKey(credentials));
-}
-function composeSignal(timeoutMs, signal) {
-	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(/* @__PURE__ */ new Error("request_timeout")), timeoutMs);
-	if (!signal) return {
-		signal: controller.signal,
-		cleanup: () => clearTimeout(timer)
-	};
-	return {
-		signal: AbortSignal.any([signal, controller.signal]),
-		cleanup: () => clearTimeout(timer)
-	};
-}
-function raceWithSignal(promise, signal) {
-	if (!signal) return promise;
-	signal.throwIfAborted();
-	return new Promise((resolve, reject) => {
-		const onAbort = () => {
-			reject(signal.reason instanceof Error ? signal.reason : new DOMException("The operation was aborted.", "AbortError"));
-		};
-		signal.addEventListener("abort", onAbort, { once: true });
-		promise.then((value) => {
-			signal.removeEventListener("abort", onAbort);
-			resolve(value);
-		}, (error) => {
-			signal.removeEventListener("abort", onAbort);
-			reject(error);
-		});
-	});
-}
-async function rawFetch(baseUrl, path, init, timeoutMs, callerSignal) {
-	callerSignal?.throwIfAborted();
-	const { signal, cleanup } = composeSignal(timeoutMs, callerSignal);
-	try {
-		return await fetch(`${baseUrl}${path}`, {
-			...init,
-			redirect: init.redirect ?? "error",
-			signal
-		});
-	} catch (error) {
-		if (callerSignal?.aborted) {
-			if (error instanceof Error && error.name === "AbortError") throw error;
-			throw new DOMException("The operation was aborted.", "AbortError");
-		}
-		throw new FeishuTransportError(path, signal.aborted ? `timed out after ${timeoutMs}ms` : error instanceof Error ? error.message : "network_error");
-	} finally {
-		cleanup();
-	}
-}
-async function unwrapEnvelope(path, response) {
-	const retryAfter = parseRetryAfterSeconds(response.headers);
-	let parsed;
-	try {
-		parsed = await response.json();
-	} catch {
-		const channelCode = classifyChannelCode(0, response.status, "");
-		throw new FeishuApiError(path, 0, response.status, `non-json response (HTTP ${response.status})`, channelCode, retryAfter);
-	}
-	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new FeishuApiError(path, 0, response.status, "invalid json envelope", "remote_rejected", retryAfter);
-	const envelope = parsed;
-	if (typeof envelope.code !== "number") {
-		const channelCode = classifyChannelCode(0, response.status, "");
-		throw new FeishuApiError(path, 0, response.status, "missing code in response", channelCode, retryAfter);
-	}
-	if (envelope.code !== 0) {
-		const description = typeof envelope.msg === "string" && envelope.msg.trim() ? envelope.msg.trim() : "feishu_api_error";
-		const channelCode = classifyChannelCode(envelope.code, response.status, description);
-		throw new FeishuApiError(path, envelope.code, response.status, description, channelCode, retryAfter);
-	}
-	return envelope;
-}
-async function getTenantAccessToken(credentials, signal) {
 	const appId = credentials.appId.trim();
-	const appSecret = credentials.appSecret.trim();
-	if (!appId || !appSecret) throw new ChannelError("not_logged_in");
-	const key = credentialCacheKey(credentials);
-	const cached = tokenCache.get(key);
-	if (cached && cached.expiresAt > Date.now()) return cached.value;
-	let pending = inFlightTokens.get(key);
-	if (!pending) {
-		const baseUrl = resolveFeishuBaseUrl(credentials.domain);
-		const path = "/open-apis/auth/v3/tenant_access_token/internal";
-		pending = (async () => {
-			const response = await rawFetch(baseUrl, path, {
-				method: "POST",
-				headers: { "content-type": "application/json; charset=utf-8" },
-				body: JSON.stringify({
-					app_id: appId,
-					app_secret: appSecret
-				})
-			}, REQUEST_TIMEOUT_MS);
-			const data = await unwrapEnvelope(path, response);
-			const token = data.tenant_access_token?.trim() ?? "";
-			if (!token) throw new FeishuApiError(path, data.code || -1, response.status, "missing tenant_access_token", "not_logged_in");
-			const expireSec = typeof data.expire === "number" && data.expire > 0 ? data.expire : TOKEN_FALLBACK_EXPIRE_SEC;
-			const ttlMs = Math.max(expireSec * 1e3 - TOKEN_SAFETY_MARGIN_MS, 5e3);
-			if (tokenCache.size >= TOKEN_CACHE_MAX_ENTRIES) {
-				const oldestKey = tokenCache.keys().next().value;
-				if (oldestKey !== void 0) tokenCache.delete(oldestKey);
-			}
-			tokenCache.set(key, {
-				value: token,
-				expiresAt: Date.now() + ttlMs
-			});
-			return token;
-		})().finally(() => {
-			inFlightTokens.delete(key);
-		});
-		inFlightTokens.set(key, pending);
-	}
-	return raceWithSignal(pending, signal);
-}
-async function requestJson(credentials, method, path, body, signal) {
-	const baseUrl = resolveFeishuBaseUrl(credentials.domain);
-	for (let attempt = 0; attempt < 2; attempt++) {
-		const headers = { authorization: `Bearer ${await getTenantAccessToken(credentials, signal)}` };
-		let serializedBody;
-		if (body !== void 0) {
-			headers["content-type"] = "application/json; charset=utf-8";
-			serializedBody = JSON.stringify(body);
-		}
-		const response = await rawFetch(baseUrl, path, {
-			method,
-			headers,
-			...serializedBody !== void 0 ? { body: serializedBody } : {}
-		}, REQUEST_TIMEOUT_MS, signal);
-		try {
-			return await unwrapEnvelope(path, response);
-		} catch (error) {
-			if (attempt === 0 && error instanceof FeishuApiError && TOKEN_INVALID_CODES.has(error.feishuCode)) {
-				invalidateTenantAccessToken(credentials);
-				continue;
-			}
-			throw error;
-		}
-	}
-	throw new FeishuApiError(path, -1, 401, "token_refresh_exhausted", "not_logged_in");
-}
-function inferReceiveIdType(targetId) {
-	if (targetId.startsWith("oc_")) return "chat_id";
-	if (targetId.startsWith("ou_")) return "open_id";
-	if (targetId.startsWith("on_")) return "union_id";
-	if (targetId.includes("@")) return "email";
-	return "chat_id";
-}
-async function fetchBotInfo(credentials, signal) {
-	const path = "/open-apis/bot/v3/info";
-	const answer = await requestJson(credentials, "GET", path, void 0, signal);
-	const bot = answer.bot ?? answer.data?.bot;
-	const openId = bot?.open_id?.trim() ?? "";
-	if (!openId) throw new FeishuApiError(path, -1, 200, "bot capability is not enabled on this Feishu app", "remote_rejected");
-	return {
-		botId: openId,
-		botName: bot?.app_name?.trim() || openId,
-		botAvatar: bot?.avatar_url?.trim() || null
-	};
-}
-function formatFeishuTextOrPost(text, mentionUserIds) {
-	const uniqueMentions = [...new Set((mentionUserIds ?? []).map((id) => id.trim()).filter(Boolean))];
-	const mentionPrefix = uniqueMentions.map((id) => `<at user_id="${id}"></at>`).join(" ");
-	const composed = mentionPrefix ? `${mentionPrefix} ${text}` : text;
-	if (/```|`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]]+\]\(https?:\/\/[^)]+\)|^#{1,6}\s|^[-*]\s/m.test(text)) return {
-		msgType: "post",
-		content: { zh_cn: {
-			title: "",
-			content: [[{
-				tag: "md",
-				text: uniqueMentions.length > 0 ? `${uniqueMentions.map((id) => `<at id="${id}"></at>`).join(" ")}\n${text}` : text
-			}]]
-		} }
-	};
-	return {
-		msgType: "text",
-		content: { text: composed }
-	};
-}
-async function updateFeishuMessage(credentials, messageId, card, signal) {
-	await requestJson(credentials, "PATCH", `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}`, { content: typeof card === "string" ? card : JSON.stringify(card) }, signal);
-}
-async function addFeishuReaction(credentials, messageId, emojiType, signal) {
-	return (await requestJson(credentials, "POST", `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/reactions`, { reaction_type: { emoji_type: emojiType } }, signal)).data?.reaction_id?.trim() || null;
-}
-async function deleteFeishuReaction(credentials, messageId, reactionId, signal) {
-	await requestJson(credentials, "DELETE", `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/reactions/${encodeURIComponent(reactionId)}`, void 0, signal);
-}
-const FEISHU_INVALID_CHAT_ID_CODE = 99992356;
-async function fetchFeishuChatInfo(credentials, chatId, signal) {
-	const trimmedId = chatId.trim();
-	if (!trimmedId) return null;
-	const path = `/open-apis/im/v1/chats/${encodeURIComponent(trimmedId)}`;
-	try {
-		const name = (await requestJson(credentials, "GET", path, void 0, signal)).data?.name?.trim() ?? "";
-		return name ? {
-			chatId: trimmedId,
-			name
-		} : null;
-	} catch (error) {
-		if (isFeishuGoneError(error) || error instanceof FeishuApiError && (error.httpStatus === 404 || error.feishuCode === FEISHU_INVALID_CHAT_ID_CODE)) return null;
-		throw error;
-	}
-}
-async function fetchFeishuChats(credentials, signal) {
-	const chats = [];
-	const seen = /* @__PURE__ */ new Set();
-	let pageToken = "";
-	for (let page = 0; page < 5; page++) {
-		const params = new URLSearchParams({ page_size: "100" });
-		if (pageToken) params.set("page_token", pageToken);
-		const answer = await requestJson(credentials, "GET", `/open-apis/im/v1/chats?${params.toString()}`, void 0, signal);
-		for (const item of answer.data?.items ?? []) {
-			const chatId = item.chat_id?.trim() ?? "";
-			const name = item.name?.trim() ?? "";
-			if (!chatId || !name || seen.has(chatId)) continue;
-			seen.add(chatId);
-			chats.push({
-				chatId,
-				name
-			});
-		}
-		if (!answer.data?.has_more || !answer.data.page_token) break;
-		pageToken = answer.data.page_token;
-	}
-	return chats;
-}
-async function fetchFeishuUserName(credentials, userId, signal) {
-	const trimmedId = userId.trim();
-	if (!trimmedId || !trimmedId.startsWith("ou_")) return null;
-	const path = `/open-apis/contact/v3/users/${encodeURIComponent(trimmedId)}?user_id_type=open_id`;
-	try {
-		const user = (await requestJson(credentials, "GET", path, void 0, signal)).data?.user;
-		return user?.name?.trim() || user?.nickname?.trim() || user?.en_name?.trim() || null;
-	} catch (error) {
-		if (isFeishuGoneError(error) || error instanceof FeishuApiError && error.httpStatus === 404) return null;
-		throw error;
-	}
-}
-async function fetchFeishuChatMembers(credentials, chatId, signal) {
-	const members = [];
-	let pageToken = "";
-	for (let page = 0; page < 3; page++) {
-		const params = new URLSearchParams({
-			member_id_type: "open_id",
-			page_size: "100"
-		});
-		if (pageToken) params.set("page_token", pageToken);
-		const answer = await requestJson(credentials, "GET", `/open-apis/im/v1/chats/${encodeURIComponent(chatId)}/members?${params.toString()}`, void 0, signal);
-		for (const item of answer.data?.items ?? []) {
-			const memberId = item.member_id?.trim() ?? "";
-			const name = item.name?.trim() ?? "";
-			if (memberId && name) members.push({
-				memberId,
-				name
-			});
-		}
-		if (!answer.data?.has_more || !answer.data.page_token) break;
-		pageToken = answer.data.page_token;
-	}
-	return members;
-}
-async function sendFeishuMessage(credentials, options, signal) {
-	const receiveIdType = options.receiveIdType ?? inferReceiveIdType(options.chatId);
-	const path = `/open-apis/im/v1/messages?receive_id_type=${encodeURIComponent(receiveIdType)}`;
-	const uuid = options.uuid ? options.uuid.slice(0, UUID_MAX_LENGTH) : options.inboxId ? deriveFeishuUuid(options.inboxId) : void 0;
-	const serializedContent = typeof options.content === "string" ? options.content : JSON.stringify(options.content);
-	const answer = await requestJson(credentials, "POST", path, {
-		receive_id: options.chatId,
-		msg_type: options.msgType,
-		content: serializedContent,
-		...uuid ? { uuid } : {}
-	}, signal);
-	const messageId = answer.data?.message_id?.trim() ?? "";
-	if (!messageId) throw new FeishuApiError(path, -1, 200, "missing message_id in send response", "remote_rejected");
-	return {
-		messageId,
-		rootId: answer.data?.root_id,
-		parentId: answer.data?.parent_id,
-		threadId: answer.data?.thread_id,
-		chatId: answer.data?.chat_id
-	};
-}
-async function replyFeishuMessage(credentials, options, signal) {
-	const path = `/open-apis/im/v1/messages/${encodeURIComponent(options.messageId)}/reply`;
-	const uuid = options.uuid ? options.uuid.slice(0, UUID_MAX_LENGTH) : options.inboxId ? deriveFeishuUuid(options.inboxId) : void 0;
-	const serializedContent = typeof options.content === "string" ? options.content : JSON.stringify(options.content);
-	const answer = await requestJson(credentials, "POST", path, {
-		msg_type: options.msgType,
-		content: serializedContent,
-		reply_in_thread: Boolean(options.replyInThread),
-		...uuid ? { uuid } : {}
-	}, signal);
-	const messageId = answer.data?.message_id?.trim() ?? "";
-	if (!messageId) throw new FeishuApiError(path, -1, 200, "missing message_id in reply response", "remote_rejected");
-	return {
-		messageId,
-		rootId: answer.data?.root_id,
-		parentId: answer.data?.parent_id,
-		threadId: answer.data?.thread_id,
-		chatId: answer.data?.chat_id
-	};
-}
-async function fetchFeishuMessageItems(credentials, messageId, signal) {
-	const path = `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}`;
-	try {
-		const answer = await requestJson(credentials, "GET", path, void 0, signal);
-		return answer.data?.items ? [...answer.data.items] : [];
-	} catch (error) {
-		if (isFeishuGoneError(error) || error instanceof FeishuApiError && error.httpStatus === 404) return [];
-		throw error;
-	}
-}
-async function fetchFeishuMessage(credentials, messageId, signal) {
-	const items = await fetchFeishuMessageItems(credentials, messageId, signal);
-	return items.find((item) => item.message_id === messageId) ?? items[0] ?? null;
-}
-async function fetchFeishuMessages(credentials, containerId, options = {}, signal) {
-	const containerType = options.containerType ?? "chat";
-	const pageSize = Math.max(1, Math.min(options.limit ?? HISTORY_PAGE_MAX, HISTORY_PAGE_MAX));
-	const params = new URLSearchParams({
-		container_id_type: containerType,
-		container_id: containerId,
-		page_size: String(pageSize),
-		sort_type: options.sortType ?? "ByCreateTimeDesc"
-	});
-	if (options.startTime) params.set("start_time", options.startTime);
-	if (options.endTime) params.set("end_time", options.endTime);
-	if (options.pageToken) params.set("page_token", options.pageToken);
-	const path = `/open-apis/im/v1/messages?${params.toString()}`;
-	try {
-		const answer = await requestJson(credentials, "GET", path, void 0, signal);
-		return answer.data?.items ? [...answer.data.items] : [];
-	} catch (error) {
-		if (isFeishuGoneError(error) || error instanceof FeishuApiError && error.httpStatus === 404) return [];
-		throw error;
-	}
-}
-async function readBoundedBytes(response, maxBytes) {
-	const declared = response.headers.get("content-length");
-	if (declared !== null) {
-		const length = Number(declared);
-		if (Number.isFinite(length) && length > maxBytes) throw new Error("attachment_too_large");
-	}
-	if (!response.body) {
-		const bytes = new Uint8Array(await response.arrayBuffer());
-		if (bytes.byteLength > maxBytes) throw new Error("attachment_too_large");
-		return bytes;
-	}
-	const reader = response.body.getReader();
-	const chunks = [];
-	let total = 0;
-	try {
-		for (;;) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			if (value) {
-				total += value.byteLength;
-				if (total > maxBytes) {
-					await reader.cancel().catch(() => void 0);
-					throw new Error("attachment_too_large");
-				}
-				chunks.push(value);
-			}
-		}
-	} finally {
-		reader.releaseLock();
-	}
-	const out = new Uint8Array(total);
-	let offset = 0;
-	for (const chunk of chunks) {
-		out.set(chunk, offset);
-		offset += chunk.byteLength;
-	}
-	return out;
-}
-const FEISHU_FILE_MAX_BYTES = CHAT_FILE_MAX_BYTES;
-async function downloadFeishuResource(credentials, messageId, fileKey, type = "image", maxBytes = type === "image" ? CHAT_IMAGE_MAX_BYTES : FEISHU_FILE_MAX_BYTES, signal) {
-	const baseUrl = resolveFeishuBaseUrl(credentials.domain);
-	const path = `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/resources/${encodeURIComponent(fileKey)}?type=${encodeURIComponent(type)}`;
-	const timeoutMs = type === "image" ? CHAT_IMAGE_TIMEOUT_MS : CHAT_FILE_TIMEOUT_MS;
-	for (let attempt = 0; attempt < 2; attempt++) {
-		let response = await rawFetch(baseUrl, path, {
-			method: "GET",
-			headers: { authorization: `Bearer ${await getTenantAccessToken(credentials, signal)}` },
-			redirect: "manual"
-		}, timeoutMs, signal);
-		if (response.status >= 300 && response.status < 400) {
-			const location = response.headers.get("location");
-			if (!location) throw new FeishuApiError(path, 0, response.status, "redirect without location", "remote_rejected");
-			const targetUrl = new URL(location, `${baseUrl}${path}`);
-			if (targetUrl.protocol !== "https:" && targetUrl.protocol !== "http:" || targetUrl.username || targetUrl.password) throw new FeishuApiError(path, 0, 400, "invalid redirect target", "remote_rejected");
-			const { signal: redirectSignal, cleanup } = composeSignal(timeoutMs, signal);
-			try {
-				response = await fetch(targetUrl, {
-					method: "GET",
-					redirect: "follow",
-					signal: redirectSignal
-				});
-			} finally {
-				cleanup();
-			}
-		}
-		const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
-		if (!response.ok || type === "image" && contentType.includes("application/json")) {
-			try {
-				await unwrapEnvelope(path, response);
-			} catch (error) {
-				if (attempt === 0 && error instanceof FeishuApiError && TOKEN_INVALID_CODES.has(error.feishuCode)) {
-					invalidateTenantAccessToken(credentials);
-					continue;
-				}
-				throw error;
-			}
-			throw new FeishuApiError(path, 0, response.status, `unexpected json response for ${type} download`, "remote_rejected");
-		}
-		return readBoundedBytes(response, maxBytes);
-	}
-	throw new FeishuApiError(path, -1, 401, "token_refresh_exhausted", "not_logged_in");
-}
-async function downloadFeishuAttachment(credentials, messageId, fileKey, signal, resourceType = "image") {
-	return downloadFeishuResource(credentials, messageId, fileKey, resourceType, void 0, signal);
-}
-// src/channel/chat/providers/feishu/card.ts
-function isRecord$2(value) {
-	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-function parseValueRecord(raw) {
-	if (isRecord$2(raw)) return raw;
-	if (typeof raw !== "string" || !raw.trim()) return null;
-	try {
-		const parsed = JSON.parse(raw);
-		return isRecord$2(parsed) ? parsed : null;
-	} catch {
-		return null;
-	}
-}
-function buildApprovalBodyMarkdown(approval, question) {
-	const lines = [];
-	if (approval.kind === "group_preset") {
-		const presetLabel = approval.targetPreset ? CHAT_SCENARIO_PRESET_LABELS[approval.targetPreset] : "自定义";
-		if (approval.chatName?.trim()) lines.push(`**目标群聊：** ${approval.chatName.trim()}`);
-		lines.push(`**拟切换预设：** ${presetLabel}`);
-		const detail = approval.summary?.trim() || question?.trim() || approval.question.trim();
-		if (detail) lines.push("", detail);
-		return lines.join("\n");
-	}
-	if (approval.title?.trim()) lines.push(`**拟建工单：** ${approval.title.trim()}`);
-	if (approval.requesterName?.trim()) lines.push(`**发起人：** ${approval.requesterName.trim()}${approval.scope === "direct" ? "（私聊）" : ""}`);
-	if (approval.projectId?.trim()) lines.push(`**所属项目：** \`${approval.projectId.trim()}\``);
-	const detail = approval.summary?.trim() || question?.trim() || approval.question.trim();
-	if (detail) {
-		if (lines.length > 0) lines.push("");
-		lines.push(detail);
-	}
-	return lines.join("\n") || "检测到可跟进事项，请确认是否创建工单。";
-}
-function buildFeishuApprovalCard(approval, question) {
-	const isPreset = approval.kind === "group_preset";
-	const presetLabel = approval.targetPreset ? CHAT_SCENARIO_PRESET_LABELS[approval.targetPreset] : "自定义";
-	const headerTitle = isPreset ? `群聊预设切换确认 · ${presetLabel}` : approval.title?.trim() ? `建单确认 · ${approval.title.trim()}` : "建单确认";
-	const markdown = buildApprovalBodyMarkdown(approval, question);
-	const actions = [{
-		tag: "button",
-		text: {
-			tag: "plain_text",
-			content: isPreset ? "同意切换" : "允许建单"
-		},
-		type: "primary",
-		value: {
-			action: "approve",
-			askId: approval.askId,
-			channelId: "feishu"
-		}
-	}, {
-		tag: "button",
-		text: {
-			tag: "plain_text",
-			content: isPreset ? "保持不变" : "忽略"
-		},
-		type: "danger",
-		value: {
-			action: "reject",
-			askId: approval.askId,
-			channelId: "feishu"
-		}
-	}];
-	return {
-		config: {
-			wide_screen_mode: true,
-			update_multi: true
-		},
-		header: {
-			title: {
-				tag: "plain_text",
-				content: headerTitle
-			},
-			template: "blue"
-		},
-		elements: [
-			{
-				tag: "markdown",
-				content: markdown
-			},
-			{ tag: "hr" },
-			{
-				tag: "action",
-				actions
-			},
-			{
-				tag: "note",
-				elements: [{
-					tag: "plain_text",
-					content: isPreset ? `仅管理员可操作；也可引用回复「同意」或「保持不变」（ID: ${approval.askId}）` : `也可引用回复「同意」或「忽略」（ID: ${approval.askId}）`
-				}]
-			}
-		]
-	};
-}
-function buildFeishuApprovalDecisionCard(summary, statusText) {
-	const isApproved = summary.status === "approved";
-	const isRejected = summary.status === "rejected";
-	const isPreset = summary.kind === "group_preset";
-	const presetLabel = summary.targetPreset ? CHAT_SCENARIO_PRESET_LABELS[summary.targetPreset] : "自定义";
-	const template = isApproved ? "green" : isRejected ? "grey" : "blue";
-	const titlePrefix = isPreset ? isApproved ? `已切换群聊预设 · ${presetLabel}` : isRejected ? "已保持原预设" : "群聊预设切换确认" : isApproved ? "已允许建单" : isRejected ? "已忽略建单" : "建单确认";
-	const headerTitle = isPreset ? titlePrefix : summary.title?.trim() ? `${titlePrefix} · ${summary.title.trim()}` : titlePrefix;
-	const markdown = buildApprovalBodyMarkdown(summary);
-	const noteParts = [statusText.trim() || titlePrefix];
-	if (summary.decidedBy?.trim() && !noteParts[0].includes(summary.decidedBy.trim())) noteParts.push(`操作人：${summary.decidedBy.trim()}`);
-	return {
-		config: {
-			wide_screen_mode: true,
-			update_multi: true
-		},
-		header: {
-			title: {
-				tag: "plain_text",
-				content: headerTitle
-			},
-			template
-		},
-		elements: [
-			{
-				tag: "markdown",
-				content: markdown
-			},
-			{ tag: "hr" },
-			{
-				tag: "note",
-				elements: [{
-					tag: "plain_text",
-					content: noteParts.join(" · ")
-				}]
-			}
-		]
-	};
-}
-const OPTION_LINE_RE = /^\s*(?:\d+[.)、]|[A-D][.)、]|[-*]\s*\[?\d+\]?)\s+(\S.*)$/i;
-const RECOMMENDED_MARKER_RE = /\((?:recommended|推荐)\)|（推荐）|【推荐】/i;
-/**
-* 从 ask_user 提问正文中提取 2–4 个结构化选项（兼容编号 1./2.、字母 A./B. 与推荐标记），
-* 用于在飞书直接渲染可点击选项按钮卡片。
-*/
-function parseFeishuAskOptions(question) {
-	const lines = question.split(/\r?\n/);
-	const options = [];
-	const promptLines = [];
-	for (const rawLine of lines) {
-		const match = OPTION_LINE_RE.exec(rawLine);
-		if (match && options.length < 4) {
-			const text = match[1].trim();
-			const recommended = RECOMMENDED_MARKER_RE.test(text);
-			const labelSource = text.replace(RECOMMENDED_MARKER_RE, "").replace(/\s+/g, " ").trim() || text;
-			const shortLabel = labelSource.length > 24 ? `${labelSource.slice(0, 23)}…` : labelSource;
-			options.push({
-				label: recommended ? `${shortLabel} (推荐)` : shortLabel,
-				value: labelSource,
-				recommended
-			});
+	for (const fileName of candidates) {
+		if (signal?.aborted) break;
+		if (keys[fileName]) continue;
+		const cacheKey = `${baseUrl}\0${appId}\0${pkg.ticketId}\0${fileName}`;
+		const cached = feishuImageKeyCache.get(cacheKey);
+		if (cached) {
+			keys[fileName] = cached;
 			continue;
 		}
-		promptLines.push(rawLine);
+		const file = await readDeliverableAsset(pkg.ticketId, fileName);
+		if (!file || file.bytes.byteLength === 0) continue;
+		try {
+			const imageKey = await uploadFeishuImage(credentials, file.bytes, signal);
+			if (imageKey) {
+				rememberImageKey(cacheKey, imageKey);
+				keys[fileName] = imageKey;
+			}
+		} catch {}
 	}
-	if (options.length < 2) return {
-		prompt: question.trim(),
-		options: []
-	};
-	return {
-		prompt: promptLines.join("\n").trim() || question.trim(),
-		options
-	};
+	return keys;
 }
-function buildFeishuAskCard(askId, question, explicitOptions) {
-	const parsed = explicitOptions?.length ? {
-		prompt: question.trim(),
-		options: [...explicitOptions]
-	} : parseFeishuAskOptions(question);
-	if (parsed.options.length < 2) return null;
-	const actions = parsed.options.slice(0, 4).map((opt) => ({
-		tag: "button",
-		text: {
-			tag: "plain_text",
-			content: opt.label
-		},
-		type: opt.recommended ? "primary" : "default",
-		value: {
-			action: "answer",
-			askId,
-			optionText: opt.value,
-			channelId: "feishu"
-		}
-	}));
-	return {
-		config: {
-			wide_screen_mode: true,
-			update_multi: true
-		},
-		header: {
-			title: {
-				tag: "plain_text",
-				content: "需要你确认选择"
-			},
-			template: "blue"
-		},
-		elements: [
-			{
-				tag: "markdown",
-				content: question.trim()
-			},
-			{ tag: "hr" },
-			{
-				tag: "action",
-				actions
-			},
-			{
-				tag: "note",
-				elements: [{
-					tag: "plain_text",
-					content: `点击上方按钮快速作答，也可引用本卡片自由补充（ID: ${askId}）`
-				}]
-			}
-		]
-	};
-}
-function buildFeishuAskAnsweredCard(question, selectedText, actor) {
-	const noteParts = [`已选择：${selectedText}`];
-	if (actor?.trim()) noteParts.push(`操作人：${actor.trim()}`);
-	return {
-		config: {
-			wide_screen_mode: true,
-			update_multi: true
-		},
-		header: {
-			title: {
-				tag: "plain_text",
-				content: "已确认选择"
-			},
-			template: "green"
-		},
-		elements: [
-			{
-				tag: "markdown",
-				content: question.trim() || `已确认：${selectedText}`
-			},
-			{ tag: "hr" },
-			{
-				tag: "note",
-				elements: [{
-					tag: "plain_text",
-					content: noteParts.join(" · ")
-				}]
-			}
-		]
-	};
-}
-function v2ButtonColumn(button) {
-	return {
-		tag: "column",
-		width: "auto",
-		elements: [button]
-	};
-}
-function buildFeishuResultCard(data, options) {
-	const isReady = data.status === "ready";
-	const isDone = data.status === "done";
-	const isCancelled = data.status === "cancelled";
-	const isRunning = data.status === "running";
-	const template = isDone ? "green" : isCancelled ? "grey" : data.hasConflicts || isRunning ? "orange" : "blue";
-	const headerTitle = `${isDone ? "已合入完成" : isCancelled ? "已放弃" : isRunning ? "已打回修改" : data.hasConflicts ? "合入遇冲突" : RESULT_STATUS_LABELS[data.status] || "结果待验收"} · ${data.ticketId} ${data.title}`.slice(0, 80);
-	const lines = [];
-	if (data.projectName) lines.push(`**所属项目：** ${data.projectName}`);
-	if (data.summary) lines.push("", data.summary.slice(0, 1200));
-	else lines.push("", "已完成执行，请查看结果详情。");
-	if (data.repositories.length > 0) {
-		lines.push("", "**仓库改动：**");
-		for (const repo of data.repositories) {
-			const ref = repo.branch ? ` (\`${repo.branch}\`)` : "";
-			const stat = `+${repo.additions}/-${repo.deletions} · ${repo.filesChanged} 个文件`;
-			const status = REPO_STATUS_LABELS[repo.status] ?? repo.status;
-			const pr = repo.prUrl ? ` · [查看 PR](${repo.prUrl})` : "";
-			const err = repo.mergeError ? ` · **冲突/错误：** ${repo.mergeError}` : "";
-			lines.push(`- **${repo.name}**${ref}：${stat} · ${status}${pr}${err}`);
-		}
-	}
-	const hasHttpUrl = isAbsoluteHttpUrl(data.resultUrl);
-	if (!hasHttpUrl && data.resultUrl) lines.push("", `**结果页路径：** \`${data.resultUrl}\``);
-	const elements = [{
-		tag: "markdown",
-		content: lines.join("\n")
-	}];
-	const actionColumns = [];
-	if (hasHttpUrl) actionColumns.push(v2ButtonColumn({
-		tag: "button",
-		text: {
-			tag: "plain_text",
-			content: "查看结果"
-		},
-		type: isReady ? "default" : "primary",
-		behaviors: [{
-			type: "open_url",
-			default_url: data.resultUrl
-		}]
-	}));
-	if (isReady) {
-		actionColumns.push(v2ButtonColumn({
-			tag: "button",
-			text: {
-				tag: "plain_text",
-				content: data.repositories.length > 0 ? "一键合入" : "确认完成"
-			},
-			type: "primary",
-			behaviors: [{
-				type: "callback",
-				value: {
-					action: "result_merge",
-					ticketId: data.ticketId,
-					channelId: "feishu"
-				}
-			}]
-		}));
-		actionColumns.push(v2ButtonColumn({
-			tag: "button",
-			text: {
-				tag: "plain_text",
-				content: "放弃"
-			},
-			type: "danger",
-			behaviors: [{
-				type: "callback",
-				value: {
-					action: "result_dismiss",
-					ticketId: data.ticketId,
-					channelId: "feishu"
-				}
-			}]
-		}));
-	}
-	if (actionColumns.length > 0) elements.push({ tag: "hr" }, {
-		tag: "column_set",
-		flex_mode: "none",
-		horizontal_spacing: "small",
-		columns: actionColumns
-	});
-	const footerNote = options?.note?.trim() || (isDone ? `工单 ${data.ticketId} 已完成收口` : isCancelled ? `工单 ${data.ticketId} 已放弃并清理工作区` : isRunning ? `工单 ${data.ticketId} 已打回 Worker 继续修改` : data.hasConflicts ? "检测到合入冲突，请前往 Web 结果页解冲突或交回 Worker 处理" : "也可引用回复「修改：<意见>」打回继续修改");
-	elements.push({
-		tag: "markdown",
-		content: `<font color="grey">${footerNote}</font>`,
-		text_size: "notation"
-	});
-	return {
-		schema: "2.0",
-		config: {
-			wide_screen_mode: true,
-			update_multi: true
-		},
-		header: {
-			title: {
-				tag: "plain_text",
-				content: headerTitle
-			},
-			template
-		},
-		body: { elements }
-	};
-}
-function buildFeishuRepoAddCard(prompt) {
-	const kindLabel = REPO_SOURCE_KIND_LABELS[prompt.payload.sourceKind];
-	const lines = [...formatRepoActionSummaryLines(prompt.payload).map((line) => {
-		const idx = line.indexOf("：");
-		return idx > 0 ? `**${line.slice(0, idx + 1)}** ${line.slice(idx + 1)}` : line;
-	})];
-	if (prompt.question.trim()) lines.push("", prompt.question.trim());
-	return {
-		schema: "2.0",
-		config: {
-			wide_screen_mode: true,
-			update_multi: true
-		},
-		header: {
-			title: {
-				tag: "plain_text",
-				content: `仓库变更确认 · ${kindLabel}`.slice(0, 80)
-			},
-			template: "orange"
-		},
-		body: { elements: [
-			{
-				tag: "markdown",
-				content: lines.join("\n")
-			},
-			{ tag: "hr" },
-			{
-				tag: "column_set",
-				flex_mode: "none",
-				horizontal_spacing: "small",
-				columns: [v2ButtonColumn({
-					tag: "button",
-					text: {
-						tag: "plain_text",
-						content: "批准执行"
-					},
-					type: "primary",
-					behaviors: [{
-						type: "callback",
-						value: {
-							action: "repo_add_approve",
-							askId: prompt.askId,
-							channelId: "feishu"
-						}
-					}]
-				}), v2ButtonColumn({
-					tag: "button",
-					text: {
-						tag: "plain_text",
-						content: "拒绝"
-					},
-					type: "danger",
-					behaviors: [{
-						type: "callback",
-						value: {
-							action: "repo_add_reject",
-							askId: prompt.askId,
-							channelId: "feishu"
-						}
-					}]
-				})]
-			},
-			{
-				tag: "markdown",
-				content: `<font color="grey">仅管理员可批准；也可引用回复「批准」或「拒绝」（ID: ${prompt.askId}）</font>`,
-				text_size: "notation"
-			}
-		] }
-	};
-}
-function buildFeishuRepoAddDecisionCard(payload, status, note) {
-	const kindLabel = REPO_SOURCE_KIND_LABELS[payload.sourceKind];
-	const titlePrefix = status === "approved" ? "已批准仓库变更" : status === "rejected" ? "已拒绝仓库变更" : "仓库变更执行失败";
-	const template = status === "approved" ? "green" : status === "rejected" ? "grey" : "red";
-	const lines = formatRepoActionSummaryLines(payload).map((line) => {
-		const idx = line.indexOf("：");
-		return idx > 0 ? `**${line.slice(0, idx + 1)}** ${line.slice(idx + 1)}` : line;
-	});
-	return {
-		schema: "2.0",
-		config: {
-			wide_screen_mode: true,
-			update_multi: true
-		},
-		header: {
-			title: {
-				tag: "plain_text",
-				content: `${titlePrefix} · ${kindLabel}`.slice(0, 80)
-			},
-			template
-		},
-		body: { elements: [
-			{
-				tag: "markdown",
-				content: lines.join("\n")
-			},
-			{ tag: "hr" },
-			{
-				tag: "markdown",
-				content: `<font color="grey">${note}</font>`,
-				text_size: "notation"
-			}
-		] }
-	};
-}
-const LONG_CARD_THRESHOLD_CHARS = 800;
-const COLLAPSE_DETAIL_THRESHOLD_CHARS = 1500;
-function shouldUseFeishuRichCard(text) {
-	if (text.length >= LONG_CARD_THRESHOLD_CHARS) return true;
-	if (/```[\s\S]*```/.test(text) && text.length >= 300) return true;
-	if (/^\|.+\|\n\|[-:| ]+\|/m.test(text)) return true;
-	return false;
-}
-function buildFeishuRichReplyCard(text, options) {
-	const mentions = [...new Set((options?.mentionUserIds ?? []).map((id) => id.trim()).filter(Boolean))];
-	const mentionLine = mentions.length > 0 ? `${mentions.map((id) => `<at id="${id}"></at>`).join(" ")}\n\n` : "";
-	const elements = [];
-	if (text.length > COLLAPSE_DETAIL_THRESHOLD_CHARS) {
-		const splitAt = text.indexOf("\n\n", 400);
-		const cut = splitAt > 0 && splitAt < 900 ? splitAt : 600;
-		const summaryPart = `${mentionLine}${text.slice(0, cut).trim()}`;
-		const detailPart = text.slice(cut).trim();
-		elements.push({
-			tag: "markdown",
-			content: summaryPart
-		});
-		if (detailPart) elements.push({
-			tag: "collapsible_panel",
-			expanded: false,
-			header: { title: {
-				tag: "plain_text",
-				content: "展开完整详情"
-			} },
-			elements: [{
-				tag: "markdown",
-				content: detailPart.slice(0, 12e3)
-			}]
-		});
-	} else elements.push({
-		tag: "markdown",
-		content: `${mentionLine}${text}`
-	});
-	return {
-		schema: "2.0",
-		config: {
-			wide_screen_mode: true,
-			update_multi: true
-		},
-		...options?.title?.trim() ? { header: {
-			title: {
-				tag: "plain_text",
-				content: options.title.trim().slice(0, 80)
-			},
-			template: "blue"
-		} } : {},
-		body: { elements }
-	};
-}
-function parseFeishuCardAction(event) {
-	if (!isRecord$2(event)) return null;
-	const header = isRecord$2(event.header) ? event.header : void 0;
-	const body = isRecord$2(event.event) ? event.event : event;
-	const actionObj = isRecord$2(body.action) ? body.action : isRecord$2(event.action) ? event.action : null;
-	if (!actionObj) return null;
-	const value = parseValueRecord(actionObj.value);
-	if (!value) return null;
-	if (typeof value.channelId === "string" && value.channelId !== "feishu") return null;
-	const rawAction = typeof value.action === "string" ? value.action.trim().toLowerCase() : typeof value.decision === "string" ? value.decision.trim().toLowerCase() : "";
-	let decision = null;
-	if (rawAction === "approve" || rawAction === "approved") decision = "approve";
-	else if (rawAction === "reject" || rawAction === "rejected" || rawAction === "ignore") decision = "reject";
-	else if (rawAction === "answer" || rawAction === "select") decision = "answer";
-	else if (rawAction === "result_merge") decision = "result_merge";
-	else if (rawAction === "result_dismiss") decision = "result_dismiss";
-	else if (rawAction === "repo_add_approve") decision = "repo_add_approve";
-	else if (rawAction === "repo_add_reject") decision = "repo_add_reject";
-	if (!decision) return null;
-	const isResultAction = decision === "result_merge" || decision === "result_dismiss";
-	const ticketId = typeof value.ticketId === "string" ? value.ticketId.trim() : "";
-	const askId = isResultAction ? ticketId : typeof value.askId === "string" ? value.askId.trim() : "";
-	if (!askId) return null;
-	const answerText = decision === "answer" && typeof value.optionText === "string" ? value.optionText.trim() : void 0;
-	if (decision === "answer" && !answerText) return null;
-	const operator = isRecord$2(body.operator) ? body.operator : isRecord$2(event.operator) ? event.operator : void 0;
-	const senderId = typeof operator?.open_id === "string" && operator.open_id.trim() || typeof operator?.user_id === "string" && operator.user_id.trim() || typeof operator?.union_id === "string" && operator.union_id.trim() || typeof body.open_id === "string" && body.open_id.trim() || typeof body.user_id === "string" && body.user_id.trim() || "";
-	if (!senderId) return null;
-	const senderName = typeof operator?.name === "string" && operator.name.trim() ? operator.name.trim() : void 0;
-	const context = isRecord$2(body.context) ? body.context : isRecord$2(event.context) ? event.context : void 0;
-	const messageId = typeof context?.open_message_id === "string" && context.open_message_id.trim() || typeof body.open_message_id === "string" && body.open_message_id.trim() || typeof event.open_message_id === "string" && event.open_message_id.trim() || void 0;
-	const chatId = typeof context?.open_chat_id === "string" && context.open_chat_id.trim() || typeof body.open_chat_id === "string" && body.open_chat_id.trim() || typeof event.open_chat_id === "string" && event.open_chat_id.trim() || void 0;
-	const actionId = typeof header?.event_id === "string" && header.event_id.trim() || typeof event.event_id === "string" && event.event_id.trim() || typeof body.token === "string" && body.token.trim() || typeof event.token === "string" && event.token.trim() || void 0;
-	const triggerId = typeof value.triggerId === "string" && value.triggerId.trim() ? value.triggerId.trim() : void 0;
-	const threadId = typeof value.threadId === "string" && value.threadId.trim() ? value.threadId.trim() : void 0;
-	return {
-		...actionId ? { actionId } : {},
-		askId,
-		...ticketId ? { ticketId } : {},
-		decision,
-		...answerText ? { answerText } : {},
-		senderId,
-		...senderName ? { senderName } : {},
-		...chatId ? { chatId } : {},
-		...messageId ? { messageId } : {},
-		...triggerId ? { triggerId } : {},
-		...threadId ? { threadId } : {}
-	};
+async function prepareFeishuDeliverableMedia(credentials, cardData, signal) {
+	if (!cardData.deliverables) return cardData;
+	const keys = await prepareFeishuVisualMedia(credentials, cardData.deliverables, signal, cardData.feishuImageKeys);
+	return Object.keys(keys).length > 0 ? {
+		...cardData,
+		feishuImageKeys: keys
+	} : cardData;
 }
 // src/channel/chat/providers/feishu/names.ts
 const NAME_TTL_MS = 864e5;
@@ -9582,15 +10839,15 @@ function listFeishuChatsCached(credentials, signal) {
 // src/channel/chat/providers/feishu/normalize.ts
 const MENTION_PLACEHOLDER_RE = /@_user_\d+/g;
 const MENTION_ALL_RE = /@_all\b/g;
-function isRecord$1(value) {
+function isRecord$2(value) {
 	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 function parseJsonObject(raw) {
-	if (isRecord$1(raw)) return raw;
+	if (isRecord$2(raw)) return raw;
 	if (typeof raw !== "string" || !raw.trim()) return null;
 	try {
 		const parsed = JSON.parse(raw);
-		return isRecord$1(parsed) ? parsed : null;
+		return isRecord$2(parsed) ? parsed : null;
 	} catch {
 		return null;
 	}
@@ -9599,14 +10856,14 @@ function extractMentions(rawMentions) {
 	if (!Array.isArray(rawMentions)) return [];
 	const out = [];
 	for (const item of rawMentions) {
-		if (!isRecord$1(item)) continue;
+		if (!isRecord$2(item)) continue;
 		const key = typeof item.key === "string" ? item.key : "";
 		const name = typeof item.name === "string" && item.name.trim() ? item.name.trim() : void 0;
 		let openId;
 		let userId;
 		let unionId;
 		if (typeof item.id === "string" && item.id.trim()) openId = item.id.trim();
-		else if (isRecord$1(item.id)) {
+		else if (isRecord$2(item.id)) {
 			openId = typeof item.id.open_id === "string" && item.id.open_id.trim() ? item.id.open_id.trim() : void 0;
 			userId = typeof item.id.user_id === "string" && item.id.user_id.trim() ? item.id.user_id.trim() : void 0;
 			unionId = typeof item.id.union_id === "string" && item.id.union_id.trim() ? item.id.union_id.trim() : void 0;
@@ -9635,7 +10892,7 @@ function resolveMentionPlaceholders(text, mentions) {
 	return resolved;
 }
 function unwrapPostLocale(obj) {
-	const candidate = isRecord$1(obj.post) ? obj.post : obj;
+	const candidate = isRecord$2(obj.post) ? obj.post : obj;
 	if (Array.isArray(candidate.content) || typeof candidate.title === "string") return {
 		title: typeof candidate.title === "string" ? candidate.title : "",
 		content: Array.isArray(candidate.content) ? candidate.content : []
@@ -9646,12 +10903,12 @@ function unwrapPostLocale(obj) {
 		"ja_jp"
 	]) {
 		const block = candidate[locale];
-		if (isRecord$1(block) && (Array.isArray(block.content) || typeof block.title === "string")) return {
+		if (isRecord$2(block) && (Array.isArray(block.content) || typeof block.title === "string")) return {
 			title: typeof block.title === "string" ? block.title : "",
 			content: Array.isArray(block.content) ? block.content : []
 		};
 	}
-	for (const value of Object.values(candidate)) if (isRecord$1(value) && (Array.isArray(value.content) || typeof value.title === "string")) return {
+	for (const value of Object.values(candidate)) if (isRecord$2(value) && (Array.isArray(value.content) || typeof value.title === "string")) return {
 		title: typeof value.title === "string" ? value.title : "",
 		content: Array.isArray(value.content) ? value.content : []
 	};
@@ -9678,7 +10935,7 @@ function flattenFeishuPost(content, rawMentions, messageId) {
 		if (!Array.isArray(paragraph)) continue;
 		const parts = [];
 		for (const rawEl of paragraph) {
-			if (!isRecord$1(rawEl)) continue;
+			if (!isRecord$2(rawEl)) continue;
 			const tag = typeof rawEl.tag === "string" ? rawEl.tag : "";
 			if (tag === "text" || tag === "md") {
 				const text = typeof rawEl.text === "string" ? rawEl.text : "";
@@ -9855,7 +11112,7 @@ function flattenFeishuContent(messageType, rawContent, mentions, rawMentions, me
 	};
 	if (messageType === "interactive") {
 		const parsed = parseJsonObject(rawContent);
-		const title = isRecord$1(parsed?.header) && isRecord$1(parsed.header.title) && typeof parsed.header.title.content === "string" ? parsed.header.title.content.trim() : typeof parsed?.title === "string" ? parsed.title.trim() : "";
+		const title = isRecord$2(parsed?.header) && isRecord$2(parsed.header.title) && typeof parsed.header.title.content === "string" ? parsed.header.title.content.trim() : typeof parsed?.title === "string" ? parsed.title.trim() : "";
 		return {
 			text: title ? `[卡片: ${title}]` : "[卡片]",
 			attachments: []
@@ -9910,19 +11167,19 @@ function resolveFeishuThreadRefId(scope, chatId, rootId, messageId) {
 	return `${chatId}:${rootId || messageId}`;
 }
 function normalizeFeishuMessage(event, ctx = {}) {
-	if (!isRecord$1(event)) return null;
-	const header = isRecord$1(event.header) ? event.header : void 0;
+	if (!isRecord$2(event)) return null;
+	const header = isRecord$2(event.header) ? event.header : void 0;
 	if (header && typeof header.event_type === "string" && header.event_type !== "im.message.receive_v1") return null;
-	const body = isRecord$1(event.event) ? event.event : event;
-	const message = isRecord$1(body.message) ? body.message : void 0;
+	const body = isRecord$2(event.event) ? event.event : event;
+	const message = isRecord$2(body.message) ? body.message : void 0;
 	if (!message) return null;
 	const messageId = typeof message.message_id === "string" ? message.message_id.trim() : "";
 	const chatId = typeof message.chat_id === "string" ? message.chat_id.trim() : "";
 	const messageType = typeof message.message_type === "string" ? message.message_type.trim() : "";
 	if (!messageId || !chatId || !messageType) return null;
 	const scope = (typeof message.chat_type === "string" ? message.chat_type.trim() : "group") === "p2p" ? "direct" : "group";
-	const sender = isRecord$1(body.sender) ? body.sender : void 0;
-	const senderIds = isRecord$1(sender?.sender_id) ? sender.sender_id : void 0;
+	const sender = isRecord$2(body.sender) ? body.sender : void 0;
+	const senderIds = isRecord$2(sender?.sender_id) ? sender.sender_id : void 0;
 	const senderType = typeof sender?.sender_type === "string" ? sender.sender_type.trim() : "";
 	const isBot = senderType === "app" || senderType === "bot";
 	const openId = typeof senderIds?.open_id === "string" ? senderIds.open_id.trim() : "";
@@ -9939,6 +11196,7 @@ function normalizeFeishuMessage(event, ctx = {}) {
 	if (!flattened.text && flattened.attachments.length === 0) return null;
 	const parentId = typeof message.parent_id === "string" && message.parent_id.trim() ? message.parent_id.trim() : void 0;
 	const rootId = typeof message.root_id === "string" && message.root_id.trim() ? message.root_id.trim() : void 0;
+	const platformThreadId = typeof message.thread_id === "string" && message.thread_id.trim() ? message.thread_id.trim() : void 0;
 	const replyToMessageId = parentId ?? rootId;
 	const directMention = mentions.some((m) => isBotMention$1(m, ctx));
 	const mentionedOthers = mentions.some((m) => !isBotMention$1(m, ctx) && !isAllMention$1(m));
@@ -9963,6 +11221,7 @@ function normalizeFeishuMessage(event, ctx = {}) {
 		...replyToMessageId ? { replyToMessageId } : {},
 		...rootId ? { rootId } : {},
 		...parentId ? { parentId } : {},
+		...platformThreadId ? { platformThreadId } : {},
 		refId,
 		createdAt
 	};
@@ -10022,6 +11281,12 @@ const OWN_MESSAGE_FIFO_LIMIT = 256;
 const WS_HANDSHAKE_TIMEOUT_MS = 15e3;
 const WS_PING_TIMEOUT_SEC = 90;
 const FEISHU_FORMAT_ERROR_CODE = 230001;
+const FEISHU_CARD_RETRY_CODES = /* @__PURE__ */ new Set([
+	200621,
+	200810,
+	230001,
+	230099
+]);
 const FEISHU_APP_ID_RE = /^cli_[0-9a-f]{16}$/i;
 const FEISHU_ADMIN_ID_RE = /^o[un]_[\w-]+$/i;
 const MERGE_FORWARD_MAX_ITEMS = 30;
@@ -10066,7 +11331,7 @@ function rememberFeishuOwnMessage(messageId) {
 }
 function buildFeishuCardCallbackResponse(action, result) {
 	const actor = result.summary?.decidedBy || action.senderName || action.senderId;
-	if (action.decision === "result_merge" || action.decision === "result_dismiss") {
+	if (action.decision === "result_merge" || action.decision === "result_dismiss" || action.decision === "result_reject") {
 		if (result.status === "denied") return { toast: {
 			type: "error",
 			content: "当前账号无权执行该操作"
@@ -10075,12 +11340,53 @@ function buildFeishuCardCallbackResponse(action, result) {
 			type: "warning",
 			content: "未找到对应工单或已失效"
 		} };
+		if (action.decision === "result_reject") {
+			if (result.status === "failed" && result.reason === "reject_feedback_required") return { toast: {
+				type: "warning",
+				content: "请先填写打回修改原因"
+			} };
+			if (result.status === "rejected") {
+				const reasonPreview = (result.answerText || action.answerText || "").trim().slice(0, 60);
+				const note = actor ? `已打回修改${reasonPreview ? `（${reasonPreview}）` : ""} · 操作人：${actor}` : `已打回修改${reasonPreview ? `（${reasonPreview}）` : ""}`;
+				return {
+					toast: {
+						type: "success",
+						content: "已打回 Worker 继续修改"
+					},
+					...result.resultCard ? { card: {
+						type: "raw",
+						data: buildFeishuResultCard(result.resultCard, { note })
+					} } : {}
+				};
+			}
+			if (result.status === "already_decided") return {
+				toast: {
+					type: "info",
+					content: "该工单结果已处理"
+				},
+				...result.resultCard ? { card: {
+					type: "raw",
+					data: buildFeishuResultCard(result.resultCard)
+				} } : {}
+			};
+			return {
+				toast: {
+					type: "error",
+					content: result.reason ? `打回失败：${result.reason}` : "打回修改失败"
+				},
+				...result.resultCard ? { card: {
+					type: "raw",
+					data: buildFeishuResultCard(result.resultCard, { note: result.reason })
+				} } : {}
+			};
+		}
 		if (result.status === "merged") {
-			const note = actor ? `已合入完成 · 操作人：${actor}` : "已合入完成";
+			const methodLabel = action.mergeMethod === "pr" ? "PR 已合入" : action.mergeMethod === "squash" ? "Squash 合入完成" : action.mergeMethod === "merge" ? "Merge 合入完成" : "已合入完成";
+			const note = actor ? `${methodLabel} · 操作人：${actor}` : methodLabel;
 			return {
 				toast: {
 					type: "success",
-					content: "已合入完成"
+					content: methodLabel
 				},
 				...result.resultCard ? { card: {
 					type: "raw",
@@ -10227,6 +11533,35 @@ function buildFeishuCardCallbackResponse(action, result) {
 			}, actor ? `已忽略建单请求 · 操作人：${actor}` : "已忽略建单请求")
 		}
 	};
+	if (action.decision === "ask_dismiss") {
+		if (result.status === "denied") return { toast: {
+			type: "error",
+			content: "当前账号无权执行该操作"
+		} };
+		if (result.status === "not_found") return { toast: {
+			type: "warning",
+			content: "未找到对应的提问或已失效"
+		} };
+		if (result.status === "already_decided") return { toast: {
+			type: "info",
+			content: "该问题已处理"
+		} };
+		const note = actor ? `已关闭 / 已忽略 · 操作人：${actor}` : "已关闭 / 已忽略";
+		return {
+			toast: {
+				type: "info",
+				content: "已关闭该提问"
+			},
+			card: {
+				type: "raw",
+				data: buildFeishuAskClosedCard({
+					question: result.question || "",
+					status: "dismissed",
+					note
+				})
+			}
+		};
+	}
 	if (result.status === "answered") {
 		const selected = result.answerText || action.answerText || "已确认";
 		return {
@@ -10266,30 +11601,109 @@ function buildFeishuCardCallbackResponse(action, result) {
 		content: "未找到对应的待确认请求或已失效"
 	} };
 }
+function isFeishuCardRejectionError(error) {
+	if (!(error instanceof FeishuApiError)) return false;
+	if (isFeishuGoneError(error)) return false;
+	return error.code === "remote_rejected" || FEISHU_CARD_RETRY_CODES.has(error.feishuCode);
+}
+function stripFormsFromFeishuCard(card) {
+	if (!card || typeof card !== "object" || Array.isArray(card)) return {
+		stripped: card,
+		removed: false
+	};
+	const rec = card;
+	let removed = false;
+	const stripArray = (items) => {
+		const next = [];
+		for (const item of items) {
+			if (item && typeof item === "object" && !Array.isArray(item)) {
+				const el = item;
+				if (el.tag === "form") {
+					removed = true;
+					continue;
+				}
+				if (Array.isArray(el.elements)) {
+					next.push({
+						...el,
+						elements: stripArray(el.elements)
+					});
+					continue;
+				}
+			}
+			next.push(item);
+		}
+		return next;
+	};
+	if (rec.body && typeof rec.body === "object" && !Array.isArray(rec.body)) {
+		const body = rec.body;
+		if (Array.isArray(body.elements)) {
+			const elements = stripArray(body.elements);
+			return {
+				stripped: {
+					...rec,
+					body: {
+						...body,
+						elements
+					}
+				},
+				removed
+			};
+		}
+	}
+	if (Array.isArray(rec.elements)) {
+		const elements = stripArray(rec.elements);
+		return {
+			stripped: {
+				...rec,
+				elements
+			},
+			removed
+		};
+	}
+	return {
+		stripped: card,
+		removed: false
+	};
+}
 async function sendOutboundRequest(request, credentials, signal) {
 	const replyTargetId = request.replyToMessageId ?? (request.scope === "group" ? request.rootId : void 0);
 	const replyInThread = request.scope === "group";
 	let msgType;
 	let content;
+	let preparedResultCard = request.resultCard;
 	if (request.kind === "result" && request.resultCard) {
+		preparedResultCard = await prepareFeishuDeliverableMedia(credentials, request.resultCard, signal);
 		msgType = "interactive";
-		content = buildFeishuResultCard(request.resultCard);
+		content = buildFeishuResultCard(preparedResultCard);
 	} else if (request.kind === "repo_add" && request.repoAction) {
 		msgType = "interactive";
 		content = buildFeishuRepoAddCard(request.repoAction);
 	} else if (request.kind === "approval" && request.approval) {
 		msgType = "interactive";
-		content = buildFeishuApprovalCard(request.approval, request.rawMessage || request.approval.question);
+		if (request.visualPackage) {
+			const visualImageKeys = await prepareFeishuVisualMedia(credentials, request.visualPackage, signal, request.feishuImageKeys);
+			content = buildFeishuApprovalCard(request.approval, request.rawMessage || request.approval.question, {
+				visualPackage: request.visualPackage,
+				feishuImageKeys: visualImageKeys
+			});
+		} else content = buildFeishuApprovalCard(request.approval, request.rawMessage || request.approval.question);
 	} else if (request.kind === "ask") {
-		const askCard = buildFeishuAskCard(request.inboxId, request.rawMessage || request.text);
-		if (askCard) {
-			msgType = "interactive";
-			content = askCard;
-		} else {
-			const formatted = formatFeishuTextOrPost(request.text, request.mentionUserIds);
-			msgType = formatted.msgType;
-			content = formatted.content;
-		}
+		msgType = "interactive";
+		if (request.visualPackage) {
+			const visualImageKeys = await prepareFeishuVisualMedia(credentials, request.visualPackage, signal, request.feishuImageKeys);
+			content = buildFeishuAskCard(request.inboxId, request.rawMessage || request.text, void 0, {
+				visualPackage: request.visualPackage,
+				feishuImageKeys: visualImageKeys
+			});
+		} else content = buildFeishuAskCard(request.inboxId, request.rawMessage || request.text);
+	} else if (request.visualPackage) {
+		const visualImageKeys = await prepareFeishuVisualMedia(credentials, request.visualPackage, signal, request.feishuImageKeys);
+		msgType = "interactive";
+		content = buildFeishuRichReplyCard(request.text, {
+			mentionUserIds: request.mentionUserIds,
+			visualPackage: request.visualPackage,
+			feishuImageKeys: visualImageKeys
+		});
 	} else if (request.cardMode === "card" || request.cardMode !== "text" && shouldUseFeishuRichCard(request.text)) {
 		msgType = "interactive";
 		content = buildFeishuRichReplyCard(request.text, { mentionUserIds: request.mentionUserIds });
@@ -10316,13 +11730,42 @@ async function sendOutboundRequest(request, credentials, signal) {
 	try {
 		const sent = await dispatchOnce(msgType, content, request.inboxId);
 		rememberFeishuOwnMessage(sent.messageId);
-		return { remoteId: sent.messageId };
+		return {
+			remoteId: sent.messageId,
+			...sent.threadId ? { platformThreadId: sent.threadId } : {},
+			...sent.rootId ? { rootId: sent.rootId } : {}
+		};
 	} catch (error) {
+		if (msgType === "interactive" && isFeishuCardRejectionError(error)) {
+			console.warn(`[feishu] interactive card rejected (code=${error.feishuCode}, kind=${request.kind}, inbox=${request.inboxId}): ${error.message}`);
+			const { stripped, removed } = stripFormsFromFeishuCard(content);
+			if (removed) try {
+				const retried = await dispatchOnce("interactive", stripped, `${request.inboxId}:noform`);
+				rememberFeishuOwnMessage(retried.messageId);
+				return {
+					remoteId: retried.messageId,
+					...retried.threadId ? { platformThreadId: retried.threadId } : {},
+					...retried.rootId ? { rootId: retried.rootId } : {}
+				};
+			} catch (retryError) {
+				if (retryError instanceof FeishuApiError) console.warn(`[feishu] stripped interactive card rejected (code=${retryError.feishuCode}, inbox=${request.inboxId}): ${retryError.message}`);
+			}
+			const fallback = await dispatchOnce("text", { text: request.text }, `${request.inboxId}:txt`);
+			rememberFeishuOwnMessage(fallback.messageId);
+			return {
+				remoteId: fallback.messageId,
+				...fallback.threadId ? { platformThreadId: fallback.threadId } : {},
+				...fallback.rootId ? { rootId: fallback.rootId } : {},
+				usedFallback: true
+			};
+		}
 		if (msgType !== "text" && error instanceof FeishuApiError && error.feishuCode === FEISHU_FORMAT_ERROR_CODE) {
 			const fallback = await dispatchOnce("text", { text: request.text }, `${request.inboxId}:txt`);
 			rememberFeishuOwnMessage(fallback.messageId);
 			return {
 				remoteId: fallback.messageId,
+				...fallback.threadId ? { platformThreadId: fallback.threadId } : {},
+				...fallback.rootId ? { rootId: fallback.rootId } : {},
 				usedFallback: true
 			};
 		}
@@ -10417,6 +11860,7 @@ const feishuDriver = {
 		},
 		threading: {
 			perMessageRoot: true,
+			engagedThreadAutoTrigger: true,
 			parseRef(refId) {
 				if (refId.startsWith("dm:")) return {
 					scope: "direct",
@@ -10458,11 +11902,17 @@ const feishuDriver = {
 			buildApprovalDecisionCard(summary, statusText) {
 				return buildFeishuApprovalDecisionCard(summary, statusText);
 			},
+			prepareResultCard(data, credentials, signal) {
+				return prepareFeishuDeliverableMedia(credentials, data, signal);
+			},
 			buildResultCard(data, options) {
 				return buildFeishuResultCard(data, options);
 			},
 			buildRepoAddDecisionCard(payload, status, note) {
 				return buildFeishuRepoAddDecisionCard(payload, status, note);
+			},
+			buildAskClosedCard(input) {
+				return buildFeishuAskClosedCard(input);
 			}
 		},
 		reaction: {
@@ -10504,6 +11954,7 @@ const feishuDriver = {
 				return await resolveFeishuMemberNameCached(credentials, userId, options?.chatId ?? "", signal) ?? null;
 			}
 		},
+		streaming: { supported: true },
 		proactive: { supported: true }
 	},
 	async probe(credentials, signal) {
@@ -10563,8 +12014,10 @@ const feishuDriver = {
 				if (stopped) return void 0;
 				const action = parseFeishuCardAction(data);
 				if (!action) return void 0;
-				const response = buildFeishuCardCallbackResponse(action, await hooks.onInteraction(action));
-				if (action.messageId && response.card?.data && (action.decision === "result_merge" || action.decision === "result_dismiss" || action.decision === "repo_add_approve" || action.decision === "repo_add_reject")) updateFeishuMessage(credentials, action.messageId, response.card.data).catch(() => void 0);
+				const outcome = await hooks.onInteraction(action);
+				if (outcome.resultCard?.deliverables) outcome.resultCard = await prepareFeishuDeliverableMedia(credentials, outcome.resultCard).catch(() => outcome.resultCard);
+				const response = buildFeishuCardCallbackResponse(action, outcome);
+				if (action.messageId && response.card?.data && (action.decision === "result_merge" || action.decision === "result_dismiss" || action.decision === "result_reject" || action.decision === "repo_add_approve" || action.decision === "repo_add_reject" || action.decision === "ask_dismiss" || action.decision === "answer")) updateFeishuMessage(credentials, action.messageId, response.card.data).catch(() => void 0);
 				return response;
 			}
 		});
@@ -10885,7 +12338,7 @@ function buildQqApprovalKeyboard(approval) {
 		group_id: "approval"
 	}] }] } };
 }
-function formatQqApprovalMarkdown(approval, question) {
+function formatQqApprovalMarkdown(approval, question, visualPackage) {
 	const lines = [approval.title ? `**【建单确认】${approval.title}**` : "**【建单确认】检测到可跟进事项**"];
 	if (approval.requesterName?.trim()) lines.push(`发起人：${approval.requesterName.trim()}${approval.scope === "direct" ? "（私聊）" : ""}`);
 	if (approval.projectId) lines.push(`项目：\`${approval.projectId}\``);
@@ -10894,48 +12347,190 @@ function formatQqApprovalMarkdown(approval, question) {
 		lines.push("");
 		lines.push(detail);
 	}
+	if (visualPackage) {
+		const visualLines = formatVisualPackageSummaryLines(visualPackage, { omitHeadline: Boolean(detail && visualPackage.headline?.trim() && detail.includes(visualPackage.headline.trim())) });
+		if (visualLines.length > 0) lines.push("", ...visualLines);
+	}
 	lines.push("");
 	lines.push("> 请点击下方按钮，或引用本消息回复「允许」或「忽略」。");
 	return lines.join("\n");
 }
-function formatQqApprovalFallbackText(approval, question) {
+function formatQqApprovalFallbackText(approval, question, visualPackage) {
 	const lines = [approval.title ? `【建单确认】${approval.title}` : "【建单确认】检测到可跟进事项"];
 	if (approval.requesterName?.trim()) lines.push(`发起人：${approval.requesterName.trim()}${approval.scope === "direct" ? "（私聊）" : ""}`);
 	if (approval.projectId) lines.push(`项目：${approval.projectId}`);
 	const detail = nonEmpty$2(approval.summary) ?? nonEmpty$2(question);
 	if (detail) lines.push(detail);
+	if (visualPackage) {
+		const visualLines = formatVisualPackageSummaryLines(visualPackage, { omitHeadline: Boolean(detail && visualPackage.headline?.trim() && detail.includes(visualPackage.headline.trim())) });
+		if (visualLines.length > 0) lines.push("", ...visualLines);
+	}
 	lines.push("");
 	lines.push("请引用本消息回复「允许」确认建单，或回复「忽略」取消。");
 	return lines.join("\n");
 }
+function formatQqVisualMarkdown(text, pkg) {
+	const lines = [];
+	const trimmed = text.trim();
+	if (trimmed) lines.push(trimmed);
+	const visualLines = formatVisualPackageSummaryLines(pkg, { omitHeadline: Boolean(trimmed && pkg.headline?.trim() && trimmed.includes(pkg.headline.trim())) });
+	if (visualLines.length > 0) {
+		if (lines.length > 0) lines.push("");
+		lines.push(...visualLines);
+	}
+	const urlArtifacts = (pkg.artifacts ?? []).filter((artifact) => artifact.kind === "url" && isAbsoluteHttpUrl(artifact.url));
+	if (urlArtifacts.length > 0) lines.push("", urlArtifacts.slice(0, 3).map((artifact) => `[${artifact.title}](${artifact.url})`).join(" · "));
+	return lines.join("\n");
+}
+function formatQqVisualFallbackText(text, pkg) {
+	const lines = [];
+	const trimmed = text.trim();
+	if (trimmed) lines.push(trimmed);
+	const visualLines = formatVisualPackageSummaryLines(pkg, { omitHeadline: Boolean(trimmed && pkg.headline?.trim() && trimmed.includes(pkg.headline.trim())) });
+	if (visualLines.length > 0) {
+		if (lines.length > 0) lines.push("");
+		lines.push(...visualLines);
+	}
+	return lines.join("\n");
+}
+function collectQqAvailableMergeMethods(repositories) {
+	const actionable = repositories.filter((repo) => repo.status === "ready" || repo.status === "rejected");
+	const source = actionable.length > 0 ? actionable : repositories;
+	const found = /* @__PURE__ */ new Set();
+	for (const repo of source) for (const method of repo.availableMergeMethods ?? []) found.add(method);
+	const ordered = [];
+	if (found.has("pr")) ordered.push("pr");
+	if (found.has("merge")) ordered.push("merge");
+	if (found.has("squash")) ordered.push("squash");
+	return ordered;
+}
 function buildQqResultKeyboard(data) {
-	const buttons = [];
+	const mergeButtons = [];
+	const secondaryButtons = [];
 	if (data.status === "ready") {
-		const mergePayload = {
-			t: "result",
-			a: "merge",
-			id: data.ticketId
-		};
+		if (data.repositories.length === 0) {
+			const mergePayload = {
+				t: "result",
+				a: "merge",
+				id: data.ticketId
+			};
+			mergeButtons.push({
+				id: "result-merge",
+				render_data: {
+					label: "确认完成",
+					visited_label: "已处理",
+					style: 1
+				},
+				action: {
+					type: 1,
+					permission: { type: 2 },
+					click_limit: 1,
+					data: JSON.stringify(mergePayload)
+				},
+				group_id: "result"
+			});
+		} else {
+			const methods = collectQqAvailableMergeMethods(data.repositories);
+			if (methods.length === 0) {
+				const mergePayload = {
+					t: "result",
+					a: "merge",
+					id: data.ticketId
+				};
+				mergeButtons.push({
+					id: "result-merge",
+					render_data: {
+						label: "一键合入",
+						visited_label: "已处理",
+						style: 1
+					},
+					action: {
+						type: 1,
+						permission: { type: 2 },
+						click_limit: 1,
+						data: JSON.stringify(mergePayload)
+					},
+					group_id: "result"
+				});
+			} else {
+				const hasPr = methods.includes("pr");
+				if (hasPr) {
+					const payload = {
+						t: "result",
+						a: "merge",
+						id: data.ticketId,
+						m: "pr"
+					};
+					mergeButtons.push({
+						id: "result-merge-pr",
+						render_data: {
+							label: "合入 PR",
+							visited_label: "已处理",
+							style: 1
+						},
+						action: {
+							type: 1,
+							permission: { type: 2 },
+							click_limit: 1,
+							data: JSON.stringify(payload)
+						},
+						group_id: "result"
+					});
+				}
+				if (methods.includes("merge")) {
+					const payload = {
+						t: "result",
+						a: "merge",
+						id: data.ticketId,
+						m: "merge"
+					};
+					mergeButtons.push({
+						id: "result-merge",
+						render_data: {
+							label: "Merge 合入",
+							visited_label: "已处理",
+							style: hasPr ? 0 : 1
+						},
+						action: {
+							type: 1,
+							permission: { type: 2 },
+							click_limit: 1,
+							data: JSON.stringify(payload)
+						},
+						group_id: "result"
+					});
+				}
+				if (methods.includes("squash")) {
+					const payload = {
+						t: "result",
+						a: "merge",
+						id: data.ticketId,
+						m: "squash"
+					};
+					mergeButtons.push({
+						id: "result-merge-squash",
+						render_data: {
+							label: "Squash 合入",
+							visited_label: "已处理",
+							style: 0
+						},
+						action: {
+							type: 1,
+							permission: { type: 2 },
+							click_limit: 1,
+							data: JSON.stringify(payload)
+						},
+						group_id: "result"
+					});
+				}
+			}
+		}
 		const dismissPayload = {
 			t: "result",
 			a: "dismiss",
 			id: data.ticketId
 		};
-		buttons.push({
-			id: "result-merge",
-			render_data: {
-				label: data.repositories.length > 0 ? "一键合入" : "确认完成",
-				visited_label: "已处理",
-				style: 1
-			},
-			action: {
-				type: 1,
-				permission: { type: 2 },
-				click_limit: 1,
-				data: JSON.stringify(mergePayload)
-			},
-			group_id: "result"
-		}, {
+		secondaryButtons.push({
 			id: "result-dismiss",
 			render_data: {
 				label: "放弃",
@@ -10951,7 +12546,7 @@ function buildQqResultKeyboard(data) {
 			group_id: "result"
 		});
 	}
-	if (isAbsoluteHttpUrl(data.resultUrl)) buttons.push({
+	if (isAbsoluteHttpUrl(data.resultUrl)) secondaryButtons.push({
 		id: "result-view",
 		render_data: {
 			label: "查看结果",
@@ -10965,25 +12560,47 @@ function buildQqResultKeyboard(data) {
 		},
 		group_id: "result"
 	});
-	return { content: { rows: buttons.length ? [{ buttons }] : [] } };
+	const combined = [...mergeButtons, ...secondaryButtons];
+	return { content: { rows: combined.length === 0 ? [] : combined.length <= 4 ? [{ buttons: combined }] : [...mergeButtons.length ? [{ buttons: mergeButtons }] : [], ...secondaryButtons.length ? [{ buttons: secondaryButtons }] : []] } };
 }
 function formatQqResultMarkdown(data) {
 	const lines = [`**【${data.status === "ready" ? "结果待验收" : RESULT_STATUS_LABELS[data.status] ?? data.status}】${data.ticketId} · ${data.title}**`];
 	if (data.projectName) lines.push(`项目：${data.projectName}`);
-	if (data.summary) lines.push("", data.summary.slice(0, 600));
+	const pkg = data.deliverables ?? null;
+	const headline = pkg?.headline?.trim() || data.summary.trim().slice(0, 600);
+	if (headline) lines.push("", headline);
+	if (pkg?.highlights.length) {
+		lines.push("");
+		for (const item of pkg.highlights.slice(0, 4)) lines.push(`- ${item}`);
+	}
+	const overviewLines = formatChangeOverviewLines(pkg?.changeOverview);
+	if (overviewLines.length) lines.push("", ...overviewLines);
+	const stepLines = formatVisualPlanStepLines(pkg?.steps);
+	if (stepLines.length) lines.push("", "**执行步骤**", ...stepLines);
+	if (pkg?.metrics.length) {
+		lines.push("");
+		for (const metric of pkg.metrics) lines.push(`- ${formatDeliveryMetricLine(metric)}`);
+	}
+	const attachmentSummary = summarizeDeliverableAttachments(pkg);
+	const urlArtifacts = (pkg?.artifacts ?? []).filter((artifact) => artifact.kind === "url" && isAbsoluteHttpUrl(artifact.url));
+	if (attachmentSummary || urlArtifacts.length > 0) {
+		const parts = [];
+		if (attachmentSummary) parts.push(attachmentSummary);
+		for (const artifact of urlArtifacts.slice(0, 3)) parts.push(`[${artifact.title}](${artifact.url})`);
+		lines.push("", parts.join(" · "));
+	}
 	if (data.repositories.length > 0) {
 		lines.push("");
 		for (const repo of data.repositories) {
-			const ref = repo.branch ? ` (\`${repo.branch}\`)` : "";
-			const stat = `+${repo.additions}/-${repo.deletions} · ${repo.filesChanged} 文件`;
 			const status = REPO_STATUS_LABELS[repo.status] ?? repo.status;
 			const pr = repo.prUrl ? ` · [PR](${repo.prUrl})` : "";
-			lines.push(`- **${repo.name}**${ref}：${stat} · ${status}${pr}`);
+			const err = repo.mergeError ? ` · 冲突/错误：${repo.mergeError}` : "";
+			lines.push(`- **${repo.name}** · ${status}${pr}${err}`);
 		}
 	}
 	lines.push("");
 	lines.push(isAbsoluteHttpUrl(data.resultUrl) ? `[查看完整结果](${data.resultUrl})` : `结果页：\`${data.resultUrl}\``);
-	if (data.status === "ready") lines.push("> 可点击下方按钮操作，或回复「合入」「放弃」「修改：<意见>」。");
+	if (data.status === "ready") lines.push("> 可点击下方按钮操作，或回复「合入」「拒绝：<原因>」「放弃」。");
 	return lines.join("\n");
 }
 function formatQqResultFallbackText(data) {
@@ -11052,10 +12669,15 @@ function parseQqInteractionAction(event) {
 	const record = parsed;
 	let decision = null;
 	let ticketId;
+	let mergeMethod;
 	if (record.t === "approval" && (record.a === "approve" || record.a === "reject")) decision = record.a;
 	else if (record.t === "result" && (record.a === "merge" || record.a === "dismiss")) {
 		decision = record.a === "merge" ? "result_merge" : "result_dismiss";
 		ticketId = nonEmpty$2(record.id);
+		if (record.a === "merge") {
+			const rawMethod = nonEmpty$2(record.m)?.toLowerCase();
+			if (rawMethod === "pr" || rawMethod === "merge" || rawMethod === "squash") mergeMethod = rawMethod;
+		}
 	} else if (record.t === "repo_add" && (record.a === "approve" || record.a === "reject")) decision = record.a === "approve" ? "repo_add_approve" : "repo_add_reject";
 	if (!decision) return null;
 	const askId = nonEmpty$2(record.id);
@@ -11071,6 +12693,7 @@ function parseQqInteractionAction(event) {
 		askId,
 		...ticketId ? { ticketId } : {},
 		decision,
+		...mergeMethod ? { mergeMethod } : {},
 		senderId,
 		...chatId ? { chatId } : {},
 		...messageId ? { messageId } : {},
@@ -11678,9 +13301,43 @@ async function sendWithBotInner(bot, appId, request, signal) {
 			};
 		}
 	}
-	if (request.kind === "result" && request.resultCard) return sendMarkdownWithFallback(formatQqResultMarkdown(request.resultCard), buildQqResultKeyboard(request.resultCard), formatQqResultFallbackText(request.resultCard));
+	async function sendVisualImages(pkg) {
+		if (!pkg) return;
+		const imageFiles = collectNonCardDeliverableImageFiles(pkg, 2);
+		for (const fileName of imageFiles) {
+			if (signal?.aborted) break;
+			const imgResolved = resolveReplyTarget({
+				scope: qqScope,
+				targetId: request.chatId,
+				explicitMsgId: request.replyToMessageId,
+				cache: msgIdCache,
+				limiter: replyLimiter
+			});
+			if (imgResolved.mode !== "passive") break;
+			const file = await readDeliverableAsset(pkg.ticketId, fileName);
+			if (!file || file.bytes.byteLength === 0) continue;
+			try {
+				const sentImg = await bot.sendImage(toSdkReplyTarget(imgResolved).target, { buffer: file.bytes });
+				if (sentImg.message) recordOutboundMessage(sentImg.message, appId, fileName);
+			} catch {}
+		}
+	}
+	if (request.kind === "result" && request.resultCard) {
+		const primary = await sendMarkdownWithFallback(formatQqResultMarkdown(request.resultCard), buildQqResultKeyboard(request.resultCard), formatQqResultFallbackText(request.resultCard));
+		if (request.resultCard.deliverables) await sendVisualImages(request.resultCard.deliverables);
+		return primary;
+	}
 	if (request.kind === "repo_add" && request.repoAction) return sendMarkdownWithFallback(formatQqRepoAddMarkdown(request.repoAction), buildQqRepoAddKeyboard(request.repoAction), formatQqRepoAddFallbackText(request.repoAction));
-	if (request.kind === "approval" && request.approval) return sendMarkdownWithFallback(formatQqApprovalMarkdown(request.approval, request.rawMessage || request.text), buildQqApprovalKeyboard(request.approval), formatQqApprovalFallbackText(request.approval, request.rawMessage || request.text));
+	if (request.kind === "approval" && request.approval) {
+		const primary = await sendMarkdownWithFallback(formatQqApprovalMarkdown(request.approval, request.rawMessage || request.text, request.visualPackage), buildQqApprovalKeyboard(request.approval), formatQqApprovalFallbackText(request.approval, request.rawMessage || request.text, request.visualPackage));
+		if (request.visualPackage) await sendVisualImages(request.visualPackage);
+		return primary;
+	}
+	if (request.visualPackage) {
+		const primary = await sendMarkdownWithFallback(formatQqVisualMarkdown(request.text, request.visualPackage), { content: { rows: [] } }, formatQqVisualFallbackText(request.text, request.visualPackage));
+		await sendVisualImages(request.visualPackage);
+		return primary;
+	}
 	const content = sanitizeQqPlainText(request.text);
 	return recordOutboundMessage(await bot.send({
 		target,
@@ -12581,8 +14238,15 @@ function toSdkCredentials(credentials) {
 	};
 }
 function formatOutboundText(request) {
-	if (request.kind === "approval" && request.approval) return `${request.approval.title ? `建单确认：${request.approval.title}` : "建单确认"}${request.approval.summary ? `\n${request.approval.summary}` : ""}\n${request.text}\n（直接回复「允许」或「忽略」）`;
-	return request.text;
+	let baseText;
+	if (request.kind === "approval" && request.approval) baseText = `${request.approval.title ? `建单确认：${request.approval.title}` : "建单确认"}${request.approval.summary ? `\n${request.approval.summary}` : ""}\n${request.text}\n（直接回复「允许」或「忽略」）`;
+	else baseText = request.text;
+	if (request.kind !== "result" && request.visualPackage) {
+		const omitHeadline = Boolean(request.visualPackage.headline?.trim() && baseText.includes(request.visualPackage.headline.trim()));
+		const visualLines = formatVisualPackageSummaryLines(request.visualPackage, { omitHeadline });
+		if (visualLines.length > 0) return `${baseText}\n\n${visualLines.join("\n")}`;
+	}
+	return baseText;
 }
 function formatWechatSendError(error) {
 	if (error instanceof NoContextError) return /* @__PURE__ */ new Error(`wechat_context_token_missing: 缺少用户 ${error.userId} 的会话上下文，请先在微信向机器人发一条消息`);
@@ -12644,6 +14308,18 @@ function createWechatDriver(options) {
 		await bot.contextStore?.load();
 		return bot;
 	}
+	async function deliverWechatVisualMedia(bot, userId, pkg, signal) {
+		if (!pkg) return;
+		const imageFiles = collectNonCardDeliverableImageFiles(pkg, 2);
+		for (const fileName of imageFiles) {
+			if (signal?.aborted) return;
+			const file = await readDeliverableAsset(pkg.ticketId, fileName);
+			if (!file || file.bytes.byteLength === 0) continue;
+			try {
+				addOwnMessageId((await bot.send(userId, { image: file.bytes })).messageId);
+			} catch {}
+		}
+	}
 	async function sendTextWithBot(bot, request, signal) {
 		signal?.throwIfAborted();
 		await stateStore.load();
@@ -12655,6 +14331,8 @@ function createWechatDriver(options) {
 		try {
 			const remoteId = (await bot.send(request.chatId, text)).messageId?.trim() || `wechat:${randomUUID()}`;
 			addOwnMessageId(remoteId);
+			const mediaPkg = request.kind === "result" ? request.resultCard?.deliverables : request.visualPackage;
+			if (mediaPkg) await deliverWechatVisualMedia(bot, request.chatId, mediaPkg, signal).catch(() => void 0);
 			bot.stopTyping(request.chatId).catch(() => void 0);
 			return { remoteId };
 		} catch (error) {
@@ -14375,11 +16053,15 @@ async function buildChannelObserverSummary(channelId, options) {
 	const configuredIds = new Set(config.groups.map((item) => item.chatId));
 	const groups = config.groups.map((group) => {
 		const liveRoom = roomById.get(group.chatId);
+		const resolved = resolveGroupPolicy(config, group.chatId);
 		return {
 			chatId: group.chatId,
 			...group.name || liveRoom?.title ? { name: group.name ?? liveRoom?.title } : {},
 			enabled: group.enabled !== false,
-			passiveGroupEnabled: group.passiveGroupEnabled ?? config.passiveGroupEnabled,
+			passiveGroupEnabled: resolved.passiveGroupEnabled,
+			scenarioPreset: resolved.scenarioPreset,
+			passiveIntervalSeconds: resolved.passiveIntervalSeconds,
+			passiveMessageCount: resolved.passiveMessageCount,
 			...group.defaultProjectId ? { defaultProjectId: group.defaultProjectId } : {},
 			...group.observerCriteria ? { observerCriteria: { ...group.observerCriteria } } : {},
 			effectiveCriteria: mergeObserverCriteria(config.observer.criteria, group.observerCriteria),
@@ -14394,6 +16076,9 @@ async function buildChannelObserverSummary(channelId, options) {
 			...room.title !== room.chatId ? { name: room.title } : {},
 			enabled: room.listened,
 			passiveGroupEnabled: resolved.passiveGroupEnabled,
+			scenarioPreset: resolved.scenarioPreset,
+			passiveIntervalSeconds: resolved.passiveIntervalSeconds,
+			passiveMessageCount: resolved.passiveMessageCount,
 			...resolved.defaultProjectId ? { defaultProjectId: resolved.defaultProjectId } : {},
 			effectiveCriteria: resolved.observer.criteria,
 			live: room.live
@@ -14410,6 +16095,9 @@ async function buildChannelObserverSummary(channelId, options) {
 				chatId: trimmedChatId,
 				enabled: isGroupListened(config, trimmedChatId),
 				passiveGroupEnabled: resolved.passiveGroupEnabled,
+				scenarioPreset: resolved.scenarioPreset,
+				passiveIntervalSeconds: resolved.passiveIntervalSeconds,
+				passiveMessageCount: resolved.passiveMessageCount,
 				...resolved.defaultProjectId ? { defaultProjectId: resolved.defaultProjectId } : {},
 				effectiveCriteria: resolved.observer.criteria
 			};
@@ -14421,6 +16109,12 @@ async function buildChannelObserverSummary(channelId, options) {
 		channelEnabled: overview.enabled,
 		connectionStatus: overview.connectionStatus,
 		observerEnabled: overview.observerEnabled,
+		passiveGroupEnabled: config.passiveGroupEnabled,
+		passiveIntervalSeconds: config.passiveIntervalSeconds,
+		passiveMessageCount: config.passiveMessageCount,
+		quietSeconds: config.observer.quietSeconds,
+		cooldownSeconds: config.observer.cooldownSeconds,
+		hourlyBudget: config.observer.hourlyBudget,
 		budget: overview.budget,
 		criteria: overview.criteria,
 		groups,
@@ -14596,6 +16290,10 @@ const chat = defineService({
 	},
 	getChannel(id) {
 		return isChatChannelId(id) ? ensureInstance$1(id) : void 0;
+	},
+	async loadCredentials(id) {
+		if (!isChatChannelId(id)) return null;
+		return resolveStoredCredentials$1(id);
 	},
 	listChannels() {
 		ensureBooted$2();
@@ -14861,6 +16559,13 @@ const chat = defineService({
 			"addTriggerKeywords",
 			"removeTriggerKeywords",
 			"replaceTriggerKeywords",
+			"passiveGroupEnabled",
+			"scenarioPreset",
+			"passiveIntervalSeconds",
+			"passiveMessageCount",
+			"quietSeconds",
+			"cooldownSeconds",
+			"hourlyBudget",
 			"actor",
 			"reason"
 		]);
@@ -14870,8 +16575,25 @@ const chat = defineService({
 		if (input.chatId !== void 0 && typeof input.chatId !== "string") throw new TypeError("invalid_observer_criteria");
 		if (input.scope !== void 0 && input.scope !== "channel" && input.scope !== "group") throw new TypeError("invalid_observer_criteria");
 		if (input.instructions !== void 0 && typeof input.instructions !== "string") throw new TypeError("invalid_observer_criteria");
+		if (input.passiveGroupEnabled !== void 0 && typeof input.passiveGroupEnabled !== "boolean") throw new TypeError("invalid_observer_criteria");
+		if (input.scenarioPreset !== void 0 && ![
+			"inherit",
+			"quiet",
+			"smart",
+			"active"
+		].includes(input.scenarioPreset)) throw new TypeError("invalid_observer_criteria");
+		if (input.passiveIntervalSeconds !== void 0 && (typeof input.passiveIntervalSeconds !== "number" || !Number.isFinite(input.passiveIntervalSeconds))) throw new TypeError("invalid_observer_criteria");
+		if (input.passiveMessageCount !== void 0 && (typeof input.passiveMessageCount !== "number" || !Number.isFinite(input.passiveMessageCount))) throw new TypeError("invalid_observer_criteria");
+		if (input.quietSeconds !== void 0 && (typeof input.quietSeconds !== "number" || !Number.isFinite(input.quietSeconds))) throw new TypeError("invalid_observer_criteria");
+		if (input.cooldownSeconds !== void 0 && (typeof input.cooldownSeconds !== "number" || !Number.isFinite(input.cooldownSeconds))) throw new TypeError("invalid_observer_criteria");
+		if (input.hourlyBudget !== void 0 && (typeof input.hourlyBudget !== "number" || !Number.isFinite(input.hourlyBudget) || input.hourlyBudget < 0 || input.hourlyBudget > 1e3)) throw new TypeError("invalid_observer_criteria");
 		if (input.actor !== void 0 && input.actor !== "human" && input.actor !== "orchestrator" && input.actor !== "reception") throw new TypeError("invalid_observer_criteria");
 		if (input.reason !== void 0 && typeof input.reason !== "string") throw new TypeError("invalid_observer_criteria");
+		const clampedInterval = input.passiveIntervalSeconds !== void 0 ? Math.max(10, Math.min(3600, Math.trunc(input.passiveIntervalSeconds))) : void 0;
+		const clampedMessageCount = input.passiveMessageCount !== void 0 ? Math.max(1, Math.min(200, Math.trunc(input.passiveMessageCount))) : void 0;
+		const clampedQuietSeconds = input.quietSeconds !== void 0 ? Math.max(0, Math.min(3600, Math.trunc(input.quietSeconds))) : void 0;
+		const clampedCooldownSeconds = input.cooldownSeconds !== void 0 ? Math.max(0, Math.min(86400, Math.trunc(input.cooldownSeconds))) : void 0;
+		const clampedHourlyBudget = input.hourlyBudget !== void 0 ? Math.trunc(input.hourlyBudget) : void 0;
 		const replaceFocusTopics = validateOptionalStringArray(input.replaceFocusTopics ?? input.focusTopics);
 		const addFocusTopics = validateOptionalStringArray(input.addFocusTopics);
 		const removeFocusTopics = validateOptionalStringArray(input.removeFocusTopics);
@@ -14881,7 +16603,9 @@ const chat = defineService({
 		const replaceTriggerKeywords = validateOptionalStringArray(input.replaceTriggerKeywords ?? input.triggerKeywords);
 		const addTriggerKeywords = validateOptionalStringArray(input.addTriggerKeywords);
 		const removeTriggerKeywords = validateOptionalStringArray(input.removeTriggerKeywords);
-		if (!(input.instructions !== void 0 || replaceFocusTopics !== void 0 || addFocusTopics !== void 0 || removeFocusTopics !== void 0 || replaceIgnoreTopics !== void 0 || addIgnoreTopics !== void 0 || removeIgnoreTopics !== void 0 || replaceTriggerKeywords !== void 0 || addTriggerKeywords !== void 0 || removeTriggerKeywords !== void 0)) throw new TypeError("invalid_observer_criteria");
+		const hasCriteriaMutation = input.instructions !== void 0 || replaceFocusTopics !== void 0 || addFocusTopics !== void 0 || removeFocusTopics !== void 0 || replaceIgnoreTopics !== void 0 || addIgnoreTopics !== void 0 || removeIgnoreTopics !== void 0 || replaceTriggerKeywords !== void 0 || addTriggerKeywords !== void 0 || removeTriggerKeywords !== void 0;
+		const hasPassiveMutation = input.passiveGroupEnabled !== void 0 || input.scenarioPreset !== void 0 || clampedInterval !== void 0 || clampedMessageCount !== void 0 || clampedQuietSeconds !== void 0 || clampedCooldownSeconds !== void 0 || clampedHourlyBudget !== void 0;
+		if (!hasCriteriaMutation && !hasPassiveMutation) throw new TypeError("invalid_observer_criteria");
 		const resolved = await resolveChatTarget({
 			threadId: input.threadId,
 			channelId: input.channelId,
@@ -14891,7 +16615,10 @@ const chat = defineService({
 		if (!resolved.channelId || isPrivateChatChannel(resolved.channelId)) throw new TypeError("channel_unsupported");
 		const targetChannelId = resolved.channelId;
 		const targetChatId = resolved.chatId;
+		if (targetChatId && (clampedQuietSeconds !== void 0 || clampedCooldownSeconds !== void 0 || clampedHourlyBudget !== void 0)) throw new TypeError("channel_scope_required");
+		if (!targetChatId && input.scenarioPreset === "inherit") throw new TypeError("invalid_observer_criteria");
 		const notes = [];
+		const passiveDiffs = [];
 		let beforeSnapshot = {};
 		let afterSnapshot = {};
 		await serializeConfigWrite$1(targetChannelId, async () => {
@@ -14899,6 +16626,7 @@ const chat = defineService({
 			const current = await loadStoredConfig$1(targetChannelId, key);
 			let updatedRaw;
 			if (targetChatId) {
+				const priorPolicy = resolveGroupPolicy(current, targetChatId);
 				const nextGroups = current.groups.map((group) => ({ ...group }));
 				const idx = nextGroups.findIndex((group) => group.chatId === targetChatId);
 				const priorCriteria = idx >= 0 ? { ...nextGroups[idx].observerCriteria } : {};
@@ -14942,14 +16670,33 @@ const chat = defineService({
 					...ignoreResult ? { ignoreTopics: ignoreResult.next } : {},
 					...keywordResult ? { triggerKeywords: keywordResult.next } : {}
 				};
-				if (idx >= 0) nextGroups[idx] = {
-					...nextGroups[idx],
-					observerCriteria: mergedGroupCriteria
-				};
-				else nextGroups.push({
-					chatId: targetChatId,
-					observerCriteria: mergedGroupCriteria
-				});
+				const nextGroup = idx >= 0 ? { ...nextGroups[idx] } : { chatId: targetChatId };
+				if (hasCriteriaMutation) nextGroup.observerCriteria = mergedGroupCriteria;
+				if (input.scenarioPreset === "inherit") {
+					delete nextGroup.scenarioPreset;
+					delete nextGroup.passiveGroupEnabled;
+					delete nextGroup.passiveIntervalSeconds;
+					delete nextGroup.passiveMessageCount;
+				} else if (input.scenarioPreset) {
+					nextGroup.scenarioPreset = input.scenarioPreset;
+					delete nextGroup.passiveGroupEnabled;
+					delete nextGroup.passiveIntervalSeconds;
+					delete nextGroup.passiveMessageCount;
+				}
+				if (input.passiveGroupEnabled !== void 0 || clampedInterval !== void 0 || clampedMessageCount !== void 0) {
+					if (nextGroup.scenarioPreset && nextGroup.scenarioPreset !== "inherit" && nextGroup.scenarioPreset !== "custom") {
+						const spec = CHAT_SCENARIO_PRESET_SPECS[nextGroup.scenarioPreset];
+						nextGroup.scenarioPreset = "custom";
+						nextGroup.passiveGroupEnabled = spec.passiveGroupEnabled;
+						nextGroup.passiveIntervalSeconds = spec.passiveIntervalSeconds;
+						nextGroup.passiveMessageCount = spec.passiveMessageCount;
+					}
+					if (input.passiveGroupEnabled !== void 0) nextGroup.passiveGroupEnabled = input.passiveGroupEnabled;
+					if (clampedInterval !== void 0) nextGroup.passiveIntervalSeconds = clampedInterval;
+					if (clampedMessageCount !== void 0) nextGroup.passiveMessageCount = clampedMessageCount;
+				}
+				if (idx >= 0) nextGroups[idx] = nextGroup;
+				else nextGroups.push(nextGroup);
 				updatedRaw = normalizeChatConfig({
 					...current,
 					groups: nextGroups,
@@ -14957,6 +16704,13 @@ const chat = defineService({
 				});
 				const savedGroup = updatedRaw.groups.find((group) => group.chatId === targetChatId);
 				afterSnapshot = savedGroup?.observerCriteria ? { ...savedGroup.observerCriteria } : {};
+				if (hasPassiveMutation) {
+					const afterPolicy = resolveGroupPolicy(updatedRaw, targetChatId);
+					if (priorPolicy.scenarioPreset !== afterPolicy.scenarioPreset) passiveDiffs.push(`scenarioPreset: ${priorPolicy.scenarioPreset} → ${afterPolicy.scenarioPreset}`);
+					if (priorPolicy.passiveGroupEnabled !== afterPolicy.passiveGroupEnabled) passiveDiffs.push(`passiveGroupEnabled: ${priorPolicy.passiveGroupEnabled} → ${afterPolicy.passiveGroupEnabled}`);
+					if (priorPolicy.passiveIntervalSeconds !== afterPolicy.passiveIntervalSeconds) passiveDiffs.push(`passiveIntervalSeconds: ${priorPolicy.passiveIntervalSeconds} → ${afterPolicy.passiveIntervalSeconds}`);
+					if (priorPolicy.passiveMessageCount !== afterPolicy.passiveMessageCount) passiveDiffs.push(`passiveMessageCount: ${priorPolicy.passiveMessageCount} → ${afterPolicy.passiveMessageCount}`);
+				}
 			} else {
 				beforeSnapshot = {
 					instructions: current.observer.criteria.instructions,
@@ -14985,17 +16739,63 @@ const chat = defineService({
 					replace: replaceTriggerKeywords,
 					label: "立即触发关键词"
 				}) : null;
+				const nextCriteria = {
+					instructions: input.instructions !== void 0 ? input.instructions : current.observer.criteria.instructions,
+					focusTopics: focusResult ? focusResult.next : current.observer.criteria.focusTopics,
+					ignoreTopics: ignoreResult ? ignoreResult.next : current.observer.criteria.ignoreTopics,
+					triggerKeywords: keywordResult ? keywordResult.next : current.observer.criteria.triggerKeywords ?? []
+				};
+				let nextScenarioPreset = current.scenarioPreset;
+				let nextPassiveGroupEnabled = current.passiveGroupEnabled;
+				let nextPassiveIntervalSeconds = current.passiveIntervalSeconds;
+				let nextPassiveMessageCount = current.passiveMessageCount;
+				let nextObserver = {
+					...current.observer,
+					criteria: nextCriteria
+				};
+				if (input.scenarioPreset && input.scenarioPreset !== "inherit") {
+					const spec = CHAT_SCENARIO_PRESET_SPECS[input.scenarioPreset];
+					nextScenarioPreset = input.scenarioPreset;
+					nextPassiveGroupEnabled = spec.passiveGroupEnabled;
+					nextPassiveIntervalSeconds = spec.passiveIntervalSeconds;
+					nextPassiveMessageCount = spec.passiveMessageCount;
+					nextObserver = {
+						...nextObserver,
+						...spec.observer,
+						criteria: nextCriteria
+					};
+				}
+				if (input.passiveGroupEnabled !== void 0 || clampedInterval !== void 0 || clampedMessageCount !== void 0 || clampedQuietSeconds !== void 0 || clampedCooldownSeconds !== void 0 || clampedHourlyBudget !== void 0) {
+					if (nextScenarioPreset && nextScenarioPreset !== "custom") nextScenarioPreset = "custom";
+					if (input.passiveGroupEnabled !== void 0) {
+						nextPassiveGroupEnabled = input.passiveGroupEnabled;
+						if (input.passiveGroupEnabled) nextObserver = {
+							...nextObserver,
+							enabled: true
+						};
+					}
+					if (clampedInterval !== void 0) nextPassiveIntervalSeconds = clampedInterval;
+					if (clampedMessageCount !== void 0) nextPassiveMessageCount = clampedMessageCount;
+					if (clampedQuietSeconds !== void 0) nextObserver = {
+						...nextObserver,
+						quietSeconds: clampedQuietSeconds
+					};
+					if (clampedCooldownSeconds !== void 0) nextObserver = {
+						...nextObserver,
+						cooldownSeconds: clampedCooldownSeconds
+					};
+					if (clampedHourlyBudget !== void 0) nextObserver = {
+						...nextObserver,
+						hourlyBudget: clampedHourlyBudget
+					};
+				}
 				updatedRaw = normalizeChatConfig({
 					...current,
-					observer: {
-						...current.observer,
-						criteria: {
-							instructions: input.instructions !== void 0 ? input.instructions : current.observer.criteria.instructions,
-							focusTopics: focusResult ? focusResult.next : current.observer.criteria.focusTopics,
-							ignoreTopics: ignoreResult ? ignoreResult.next : current.observer.criteria.ignoreTopics,
-							triggerKeywords: keywordResult ? keywordResult.next : current.observer.criteria.triggerKeywords ?? []
-						}
-					},
+					...nextScenarioPreset ? { scenarioPreset: nextScenarioPreset } : {},
+					passiveGroupEnabled: nextPassiveGroupEnabled,
+					passiveIntervalSeconds: nextPassiveIntervalSeconds,
+					passiveMessageCount: nextPassiveMessageCount,
+					observer: nextObserver,
 					updatedAt: now()
 				});
 				afterSnapshot = {
@@ -15004,17 +16804,28 @@ const chat = defineService({
 					ignoreTopics: [...updatedRaw.observer.criteria.ignoreTopics],
 					...updatedRaw.observer.criteria.triggerKeywords?.length ? { triggerKeywords: [...updatedRaw.observer.criteria.triggerKeywords] } : {}
 				};
+				if (hasPassiveMutation) {
+					if (current.scenarioPreset !== updatedRaw.scenarioPreset) passiveDiffs.push(`scenarioPreset: ${current.scenarioPreset ?? "default"} → ${updatedRaw.scenarioPreset ?? "default"}`);
+					if (current.passiveGroupEnabled !== updatedRaw.passiveGroupEnabled) passiveDiffs.push(`passiveGroupEnabled: ${current.passiveGroupEnabled} → ${updatedRaw.passiveGroupEnabled}`);
+					if (current.passiveIntervalSeconds !== updatedRaw.passiveIntervalSeconds) passiveDiffs.push(`passiveIntervalSeconds: ${current.passiveIntervalSeconds} → ${updatedRaw.passiveIntervalSeconds}`);
+					if (current.passiveMessageCount !== updatedRaw.passiveMessageCount) passiveDiffs.push(`passiveMessageCount: ${current.passiveMessageCount} → ${updatedRaw.passiveMessageCount}`);
+					if (current.observer.quietSeconds !== updatedRaw.observer.quietSeconds) passiveDiffs.push(`quietSeconds: ${current.observer.quietSeconds} → ${updatedRaw.observer.quietSeconds}`);
+					if (current.observer.cooldownSeconds !== updatedRaw.observer.cooldownSeconds) passiveDiffs.push(`cooldownSeconds: ${current.observer.cooldownSeconds} → ${updatedRaw.observer.cooldownSeconds}`);
+					if (current.observer.hourlyBudget !== updatedRaw.observer.hourlyBudget) passiveDiffs.push(`hourlyBudget: ${current.observer.hourlyBudget} → ${updatedRaw.observer.hourlyBudget}`);
+				}
 			}
 			await storage.setItem(key, updatedRaw);
 			return updatedRaw;
 		});
+		if (passiveDiffs.length > 0) notes.push(`已更新旁听参数：${passiveDiffs.join("，")}`);
+		const defaultReason = passiveDiffs.length > 0 ? `调整旁听配置：${passiveDiffs.join("，")}` : input.actor === "orchestrator" || input.actor === "reception" ? "代理自主调优旁听规则" : "人工更新旁听规则";
 		const change = {
 			id: randomUUID(),
 			channelId: targetChannelId,
 			...targetChatId ? { chatId: targetChatId } : {},
 			scope: targetChatId ? "group" : "channel",
 			actor: input.actor ?? "human",
-			reason: (input.reason?.trim() || (input.actor === "orchestrator" || input.actor === "reception" ? "代理自主调优旁听规则" : "人工更新旁听规则")).slice(0, 300),
+			reason: (input.reason?.trim() || defaultReason).slice(0, 300),
 			at: now(),
 			before: beforeSnapshot,
 			after: afterSnapshot
@@ -15722,6 +17533,187 @@ async function latestTriggerStrength(threadIds, triggerId) {
 		triggerId: trigger.id
 	} : void 0;
 }
+// src/service/ask-wait.ts
+const waitersByAskId = /* @__PURE__ */ new Map();
+const waitersByScope = /* @__PURE__ */ new Map();
+const waitersBySession = /* @__PURE__ */ new Map();
+function addToIndex(map, key, waiter) {
+	let set = map.get(key);
+	if (!set) {
+		set = /* @__PURE__ */ new Set();
+		map.set(key, set);
+	}
+	set.add(waiter);
+}
+function removeFromIndex(map, key, waiter) {
+	const set = map.get(key);
+	if (!set) return;
+	set.delete(waiter);
+	if (set.size === 0) map.delete(key);
+}
+function unregister(waiter) {
+	removeFromIndex(waitersByAskId, waiter.askId, waiter);
+	removeFromIndex(waitersByScope, waiter.scopeKey, waiter);
+	removeFromIndex(waitersBySession, waiter.sessionId, waiter);
+}
+function settle(waiter, outcome) {
+	if (waiter.settled) return;
+	waiter.settled = true;
+	unregister(waiter);
+	waiter.resolve(outcome);
+}
+function askScopeKeyOf(input) {
+	if (input.role === "worker") return `worker:${input.workerId ?? input.sessionId ?? ""}`;
+	if (input.role === "manager") return `manager:${input.projectId ?? input.sessionId ?? ""}`;
+	if (input.role === "reception") return `reception:${input.mainAgentId || "default"}`;
+	return `orchestrator:${input.mainAgentId || "default"}`;
+}
+const askWait = defineService({
+	async wait(params) {
+		const existing = await db.inbox.findById(params.askId);
+		if (!existing) return {
+			status: "interrupted",
+			askId: params.askId,
+			reason: "closed",
+			detail: "ask_not_found"
+		};
+		if (existing.status === "cancelled") return {
+			status: "dismissed",
+			askId: params.askId,
+			reason: existing.answer?.trim() || "提问已关闭/忽略"
+		};
+		if (existing.answer?.trim()) return {
+			status: "answered",
+			askId: params.askId,
+			answer: existing.answer.trim()
+		};
+		if (!isOpenAsk(existing)) return {
+			status: "interrupted",
+			askId: params.askId,
+			reason: "closed",
+			detail: `status=${existing.status}`
+		};
+		if (params.signal?.aborted) return {
+			status: "interrupted",
+			askId: params.askId,
+			reason: "aborted"
+		};
+		return new Promise((resolve) => {
+			const waiter = {
+				askId: params.askId,
+				sessionId: params.sessionId,
+				scopeKey: params.scopeKey,
+				resolve,
+				settled: false
+			};
+			addToIndex(waitersByAskId, waiter.askId, waiter);
+			addToIndex(waitersByScope, waiter.scopeKey, waiter);
+			addToIndex(waitersBySession, waiter.sessionId, waiter);
+			let timer;
+			let keepAlive;
+			const clearTimers = () => {
+				if (timer) {
+					clearTimeout(timer);
+					timer = void 0;
+				}
+				if (keepAlive) {
+					clearInterval(keepAlive);
+					keepAlive = void 0;
+				}
+			};
+			const onAbort = () => {
+				clearTimers();
+				settle(waiter, {
+					status: "interrupted",
+					askId: params.askId,
+					reason: "aborted"
+				});
+			};
+			const cleanup = () => {
+				clearTimers();
+				params.signal?.removeEventListener("abort", onAbort);
+			};
+			const wrappedResolve = waiter.resolve;
+			waiter.resolve = (outcome) => {
+				cleanup();
+				wrappedResolve(outcome);
+			};
+			if (params.signal) params.signal.addEventListener("abort", onAbort, { once: true });
+			if (params.timeoutMs && params.timeoutMs > 0) timer = setTimeout(() => {
+				settle(waiter, {
+					status: "interrupted",
+					askId: params.askId,
+					reason: "aborted",
+					detail: "timeout"
+				});
+			}, params.timeoutMs);
+			else keepAlive = setInterval(() => void 0, 6e4);
+		});
+	},
+	resolveAnswered(askId, answer) {
+		const set = waitersByAskId.get(askId);
+		if (!set || set.size === 0) return false;
+		const list = [...set];
+		for (const waiter of list) settle(waiter, {
+			status: "answered",
+			askId,
+			answer
+		});
+		return true;
+	},
+	resolveDismissed(askId, reason = "提问已关闭/忽略") {
+		const set = waitersByAskId.get(askId);
+		if (!set || set.size === 0) return false;
+		const list = [...set];
+		for (const waiter of list) settle(waiter, {
+			status: "dismissed",
+			askId,
+			reason
+		});
+		return true;
+	},
+	interruptScope(scopeKey, detail) {
+		const set = waitersByScope.get(scopeKey);
+		if (!set || set.size === 0) return 0;
+		const list = [...set];
+		for (const waiter of list) settle(waiter, {
+			status: "interrupted",
+			askId: waiter.askId,
+			reason: "new_incoming_message",
+			detail
+		});
+		return list.length;
+	},
+	interruptSession(sessionId, detail) {
+		const set = waitersBySession.get(sessionId);
+		if (!set || set.size === 0) return 0;
+		const list = [...set];
+		for (const waiter of list) settle(waiter, {
+			status: "interrupted",
+			askId: waiter.askId,
+			reason: "new_incoming_message",
+			detail
+		});
+		return list.length;
+	},
+	isSessionWaiting(sessionId) {
+		const set = waitersBySession.get(sessionId);
+		return Boolean(set && set.size > 0);
+	},
+	hasWaiterForAsk(askId) {
+		const set = waitersByAskId.get(askId);
+		return Boolean(set && set.size > 0);
+	},
+	interruptAll(detail = "shutdown") {
+		const all = [...waitersByAskId.values()].flatMap((set) => [...set]);
+		for (const waiter of all) settle(waiter, {
+			status: "interrupted",
+			askId: waiter.askId,
+			reason: "aborted",
+			detail
+		});
+	}
+});
 // src/utils/authorization.ts
 function summarizeAuthorization(rows) {
 	const history = [...rows].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
@@ -17626,6 +19618,78 @@ function normalizeRemoteUrl(raw, gitlabHost) {
 	if (!trimmed) return null;
 	return tryParseGitRemote(trimmed, gitlabHost)?.webUrl ?? trimmed;
 }
+async function persistCreatedRepository(input) {
+	const now = (/* @__PURE__ */ new Date()).toISOString();
+	const existingByDir = await db.repository.findByDirectory(input.directory);
+	if (existingByDir) {
+		const workspaceId = existingByDir.workspaceId ?? await registerWorkspaceIfAvailable(input.directory, input.name);
+		return await db.repository.save(existingByDir.id, {
+			projectId: input.projectId,
+			name: input.name,
+			remoteUrl: input.remoteUrl ?? existingByDir.remoteUrl,
+			defaultBranch: input.defaultBranch ?? existingByDir.defaultBranch,
+			workspaceId,
+			enabled: 1,
+			updatedAt: now
+		}) ?? existingByDir;
+	}
+	let created;
+	try {
+		created = await db.repository.createRepository({
+			id: `repo_${randomUUID().replaceAll("-", "").slice(0, 12)}`,
+			projectId: input.projectId,
+			name: input.name,
+			slug: input.slug,
+			workspaceId: null,
+			directory: input.directory,
+			remoteUrl: input.remoteUrl,
+			defaultBranch: input.defaultBranch,
+			sourceKind: input.sourceKind,
+			enabled: 1,
+			createdAt: now,
+			updatedAt: now
+		});
+	} catch (error) {
+		const raced = await db.repository.findByDirectory(input.directory) ?? await db.repository.findByProjectSlug(input.projectId, input.slug);
+		if (!raced) throw error;
+		if (samePath$2(raced.directory, input.directory)) created = await db.repository.save(raced.id, {
+			projectId: input.projectId,
+			name: input.name,
+			remoteUrl: input.remoteUrl ?? raced.remoteUrl,
+			defaultBranch: input.defaultBranch ?? raced.defaultBranch,
+			enabled: 1,
+			updatedAt: now
+		}) ?? raced;
+		else {
+			const nextSlug = await allocateSlug(input.projectId, `${input.slug}-${randomUUID().slice(0, 4)}`);
+			created = await db.repository.createRepository({
+				id: `repo_${randomUUID().replaceAll("-", "").slice(0, 12)}`,
+				projectId: input.projectId,
+				name: input.name,
+				slug: nextSlug,
+				workspaceId: null,
+				directory: input.directory,
+				remoteUrl: input.remoteUrl,
+				defaultBranch: input.defaultBranch,
+				sourceKind: input.sourceKind,
+				enabled: 1,
+				createdAt: now,
+				updatedAt: now
+			});
+		}
+	}
+	if (!created.workspaceId) {
+		const workspaceId = await registerWorkspaceIfAvailable(input.directory, input.name);
+		if (workspaceId) {
+			const withWorkspace = await db.repository.save(created.id, {
+				workspaceId,
+				updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+			});
+			if (withWorkspace) return withWorkspace;
+		}
+	}
+	return created;
+}
 const repository = defineService({
 	async list(projectId) {
 		return projectId ? db.repository.listByProject(projectId) : db.repository.listAll();
@@ -17656,23 +19720,16 @@ const repository = defineService({
 		const slug = await allocateSlug(project.id, input.slug || repoName);
 		const remoteUrl = normalizeRemoteUrl(facts.remoteUrl, gitlabHost);
 		const defaultBranch = input.defaultBranch?.trim() || facts.defaultBranch || await worktree.detectDefaultBranch(facts.directory);
-		const workspaceId = await registerWorkspaceIfAvailable(facts.directory, repoName);
-		const now = (/* @__PURE__ */ new Date()).toISOString();
 		return {
 			project,
-			repository: await db.repository.createRepository({
-				id: `repo_${randomUUID().replaceAll("-", "").slice(0, 12)}`,
+			repository: await persistCreatedRepository({
 				projectId: project.id,
 				name: repoName,
 				slug,
-				workspaceId,
 				directory: facts.directory,
 				remoteUrl,
 				defaultBranch,
-				sourceKind: "local",
-				enabled: 1,
-				createdAt: now,
-				updatedAt: now
+				sourceKind: "local"
 			})
 		};
 	},
@@ -17701,23 +19758,16 @@ const repository = defineService({
 		}
 		const remoteUrl = normalizeRemoteUrl(cloned.remoteUrl || rawUrl, gitlabHost);
 		const defaultBranch = input.defaultBranch?.trim() || cloned.defaultBranch || await worktree.detectDefaultBranch(cloned.directory);
-		const workspaceId = await registerWorkspaceIfAvailable(cloned.directory, repoName);
-		const now = (/* @__PURE__ */ new Date()).toISOString();
 		return {
 			project,
-			repository: await db.repository.createRepository({
-				id: `repo_${randomUUID().replaceAll("-", "").slice(0, 12)}`,
+			repository: await persistCreatedRepository({
 				projectId: project.id,
 				name: repoName,
 				slug,
-				workspaceId,
 				directory: cloned.directory,
 				remoteUrl,
 				defaultBranch,
-				sourceKind: "clone",
-				enabled: 1,
-				createdAt: now,
-				updatedAt: now
+				sourceKind: "clone"
 			})
 		};
 	},
@@ -17732,23 +19782,16 @@ const repository = defineService({
 			targetDir = candidate;
 		} else targetDir = managedRepoDir(project.id, slug);
 		const initialized = await worktree.init(targetDir, input.defaultBranch?.trim() || "main", signal);
-		const workspaceId = await registerWorkspaceIfAvailable(initialized.directory, repoName);
-		const now = (/* @__PURE__ */ new Date()).toISOString();
 		return {
 			project,
-			repository: await db.repository.createRepository({
-				id: `repo_${randomUUID().replaceAll("-", "").slice(0, 12)}`,
+			repository: await persistCreatedRepository({
 				projectId: project.id,
 				name: repoName,
 				slug,
-				workspaceId,
 				directory: initialized.directory,
 				remoteUrl: null,
 				defaultBranch: initialized.defaultBranch,
-				sourceKind: "init",
-				enabled: 1,
-				createdAt: now,
-				updatedAt: now
+				sourceKind: "init"
 			})
 		};
 	},
@@ -18252,6 +20295,20 @@ const inbox = defineService({
 			try {
 				const id = await recipient(message);
 				if (!id) throw new Error("recipient_session_unavailable");
+				if (askWait.isSessionWaiting(id)) {
+					const detail = message.title || message.message.slice(0, 80);
+					const scopeKey = message.type === "manager" ? askScopeKeyOf({
+						role: "manager",
+						projectId: message.projectId
+					}) : message.type === "reception" ? askScopeKeyOf({
+						role: "reception",
+						mainAgentId: message.mainAgentId
+					}) : askScopeKeyOf({
+						role: "orchestrator",
+						mainAgentId: message.mainAgentId
+					});
+					if (askWait.interruptScope(scopeKey, detail) === 0) askWait.interruptSession(id, detail);
+				}
 				const agent = await session.activate(id);
 				if (stopped$3) break;
 				if (agent.status === "idle" && !woken.has(id)) {
@@ -18274,10 +20331,38 @@ const inbox = defineService({
 		const row = await db.inbox.answerByUser(id, answer, at);
 		if (!row) return void 0;
 		const repoAction = await maybeExecuteRepoAddAction(row);
+		const resolvedAnswer = repoAction ? formatRepoActionAnswer(answer, repoAction) : answer;
+		if (askWait.resolveAnswered(id, resolvedAnswer)) {
+			if (row.origin === "worker") await db.inbox.finishAnswer(id, at);
+			else await db.inbox.settleAnswer(id, at);
+		}
 		return {
 			inbox: row,
 			...repoAction ? { repoAction } : {}
 		};
+	},
+	async dismissAskByUser(id, reason = "用户已关闭该提问", at = (/* @__PURE__ */ new Date()).toISOString()) {
+		const row = await db.inbox.dismissByUser(id, reason, at);
+		if (!row) return void 0;
+		const dismissedDirect = askWait.resolveDismissed(id, reason);
+		const relatedOpen = row.ticketId ? (await db.inbox.listByTicket(row.ticketId)).filter((item) => item.id !== row.id && item.kind === "ask" && item.status === "pending") : (await db.inbox.listRecent(200)).filter((item) => item.id !== row.id && item.kind === "ask" && item.status === "pending" && (row.threadId && item.threadId === row.threadId || !row.threadId && row.triggerId && item.triggerId === row.triggerId));
+		await db.inbox.closeRelatedPendingAsks(row, at, "parent_ask_dismissed").catch(() => void 0);
+		for (const related of relatedOpen) askWait.resolveDismissed(related.id, reason);
+		if (!dismissedDirect && (row.origin === "reception" || row.origin === "orchestrator" || row.origin === "manager")) await db.inbox.enqueue({
+			id: `supermesh:dismiss:${row.id}`,
+			type: row.origin,
+			origin: "channel",
+			kind: "notice",
+			title: row.title,
+			message: `用户已关闭/忽略提问「${row.title || row.message.slice(0, 60)}」：${reason}`,
+			mainAgentId: row.mainAgentId,
+			projectId: row.projectId,
+			ticketId: row.ticketId,
+			workerId: row.workerId,
+			threadId: row.threadId,
+			triggerId: row.triggerId
+		}).catch(() => void 0);
+		return row;
 	},
 	deliverAnswers: singlet("inbox:answers", async () => {
 		for (const message of await db.inbox.listAnswered()) {
@@ -18286,9 +20371,14 @@ const inbox = defineService({
 			try {
 				if (message.origin !== "worker") {
 					const outcome = await maybeExecuteRepoAddAction(message);
+					const resolvedAnswer = outcome ? formatRepoActionAnswer(message.answer, outcome) : message.answer;
+					if (askWait.hasWaiterForAsk(message.id) && askWait.resolveAnswered(message.id, resolvedAnswer)) {
+						await db.inbox.settleAnswer(message.id, (/* @__PURE__ */ new Date()).toISOString());
+						continue;
+					}
 					const relayed = outcome ? {
 						...message,
-						answer: formatRepoActionAnswer(message.answer, outcome)
+						answer: resolvedAnswer
 					} : message;
 					await db.inbox.enqueueAnswer(relayed);
 					await db.inbox.settleAnswer(message.id, (/* @__PURE__ */ new Date()).toISOString());
@@ -18309,6 +20399,10 @@ const inbox = defineService({
 						await db.inbox.relayAnswer(message.id, `授权复核未通过（${authorizationReasonLabel(decision.reason)}），答案未送达 Worker`, (/* @__PURE__ */ new Date()).toISOString());
 						continue;
 					}
+				}
+				if (askWait.hasWaiterForAsk(message.id) && askWait.resolveAnswered(message.id, message.answer)) {
+					await db.inbox.finishAnswer(message.id, (/* @__PURE__ */ new Date()).toISOString());
+					continue;
 				}
 				if (!await session.resolve(worker.id)) {
 					await db.inbox.relayAnswer(message.id, `${worker.id} 的会话已归档或日志缺失，答案没能送到它手里`, (/* @__PURE__ */ new Date()).toISOString());
@@ -20402,6 +22496,22 @@ const shell = defineService({
 	commandEnvironment() {
 		return { ...process.env };
 	},
+	botCommandEnvironment() {
+		const env = { ...process.env };
+		for (const key of tokens) delete env[key];
+		const currentPath = basePath || (process.env.PATH ?? "").split(delimiter).filter((path) => resolve(path).toLowerCase() !== resolve(bin).toLowerCase()).join(delimiter);
+		env.PATH = currentPath ? [bin, currentPath].join(delimiter) : bin;
+		env[ROLE_MARKER] = "worker";
+		env.GIT_CONFIG_GLOBAL = gitconfig;
+		env.GIT_CONFIG_NOSYSTEM = "1";
+		env.GIT_ASKPASS = "";
+		env.GIT_TERMINAL_PROMPT = "0";
+		for (const provider of listGitProviders()) {
+			env[provider.cliEnv.configEnv] = join(directory, provider.cliName);
+			for (const [key, value] of Object.entries(provider.cliEnv.keyringEnv ?? {})) env[key] = value;
+		}
+		return env;
+	},
 	refresh() {
 		if (!restore) return Promise.resolve();
 		const next = writing$2.then(refresh);
@@ -21090,7 +23200,18 @@ async function authenticate(task) {
 		env = await channelProxyEnvironment(new URL(task.origin), env);
 		if (!hasGitCapability(provider.capabilities, "device_auth")) throw new TypeError(provider.id === "gitlab" ? "channel_gitlab_token_only" : "channel_device_auth_unsupported");
 		const hostname = new URL(task.origin).host;
-		await runAuthCommand(task, [
+		await runAuthCommand(task, provider.id === "github" ? [
+			"auth",
+			"login",
+			"--hostname",
+			hostname,
+			"--git-protocol",
+			"https",
+			"--scopes",
+			"repo,read:org,workflow",
+			"--web",
+			"--insecure-storage"
+		] : [
 			"auth",
 			"login",
 			"--hostname",
@@ -23725,7 +25846,8 @@ async function writeApprovalGrant(summary, decidedBy, origin, decidedAt, actorId
 		approvedBy: decidedBy,
 		approvedActorId: actorId ?? (origin === "web" ? "web" : void 0),
 		approvedOrigin: origin,
-		approvedAt: decidedAt
+		approvedAt: decidedAt,
+		...summary.remoteMessageId?.trim() ? { cardMessageId: summary.remoteMessageId.trim() } : {}
 	};
 	const serialized = JSON.stringify(grant);
 	await db.sourceState.set(summary.channelId, `${GRANT_KEY_PREFIX}${summary.triggerId}`, serialized, decidedAt);
@@ -23748,7 +25870,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-vgYHD46c.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-Dpkg40I4.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -23796,7 +25918,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-CB_fDU97.js");
+					const { chat } = await import("./chat-kefoCaN7.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -23816,10 +25938,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-CB_fDU97.js");
+			const { chat } = await import("./chat-kefoCaN7.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-vgYHD46c.js");
+			const { bot } = await import("./bot-Dpkg40I4.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -24040,6 +26162,11 @@ async function listBufferedChats(channelId) {
 	return result;
 }
 // src/channel/chat/inbound.ts
+const ASK_DISMISS_KEYWORDS = /^(?:忽略|关闭|不用了|算了|取消|不需要|ignore|dismiss|close)$/i;
+function isAskDismissText(value) {
+	const cleaned = value.trim().replace(/^(?:@\S+\s+)+/, "").replace(/[。.!！,，~～]+$/g, "").trim();
+	return Boolean(cleaned) && ASK_DISMISS_KEYWORDS.test(cleaned);
+}
 function createChatInbound(ctx, helpers) {
 	const passiveSupported = !ctx.privateOnly && ctx.driver.facets.group?.passiveSupported !== false;
 	async function recordRejectedChatTrigger(message, resolvedRef, threadId, actorLabel, reason, mentioned, createdAt) {
@@ -24094,7 +26221,7 @@ function createChatInbound(ctx, helpers) {
 		let askId = quotedRef?.askId ?? parsed?.askId;
 		let answer = parsed?.isExplicitAnswerCommand ? parsed.answerText : text;
 		if (!askId) {
-			if (message.replyToMessageId || message.parentId || /(?:^|\s)\/[a-z][\w-]*(?:\s|$)/i.test(text) || text.startsWith(">")) return null;
+			if (Boolean(message.replyToMessageId && !quotedRef && message.replyToMessageId !== message.rootId && !ctx.ownMessageIds.has(message.replyToMessageId)) || /(?:^|\s)\/[a-z][\w-]*(?:\s|$)/i.test(text) || text.startsWith(">")) return null;
 			const pending = (await db.inbox.listPendingAsk()).filter((ask) => ask.threadId === threadId);
 			const reply = resolveQuestionReply(answer, pending);
 			if (!reply) return null;
@@ -24171,11 +26298,44 @@ function createChatInbound(ctx, helpers) {
 			const askMeta = ask.triggerId ? await courier.state(ctx.driver.id, "trigger_meta", ask.triggerId) : void 0;
 			if (!Boolean(askMeta?.senderId && askMeta.senderId.trim().toLowerCase() === message.senderId.trim().toLowerCase())) return null;
 		}
+		const actor = message.senderName || message.senderId;
+		const buildAskClosed = ctx.driver.facets.interactive?.buildAskClosedCard;
+		if (isAskDismissText(answer)) {
+			if (!await inbox.dismissAskByUser(askId, `用户关闭/忽略：${answer}`, now())) return {
+				action: "ignored",
+				reason: "already_answered",
+				threadId
+			};
+			if (ask.externalMessageId && buildAskClosed) {
+				const card = buildAskClosed({
+					question: ask.message,
+					status: "dismissed",
+					note: `已关闭 / 已忽略 · 操作人：${actor}`
+				});
+				await helpers.updateCardMessage(ask.externalMessageId, card).catch(() => void 0);
+			}
+			await ctx.wakeAnswerMailboxes();
+			return {
+				action: "rejected",
+				reason: "ask_dismissed",
+				askId,
+				threadId
+			};
+		}
 		if (!await db.inbox.answerByUser(askId, answer, now())) return {
 			action: "ignored",
 			reason: "already_answered",
 			threadId
 		};
+		if (ask.externalMessageId && buildAskClosed) {
+			const card = buildAskClosed({
+				question: ask.message,
+				status: "answered",
+				answer,
+				note: `已回答 · 操作人：${actor}`
+			});
+			await helpers.updateCardMessage(ask.externalMessageId, card).catch(() => void 0);
+		}
 		await ctx.wakeAnswerMailboxes();
 		return {
 			action: "answered",
@@ -24213,7 +26373,7 @@ function createChatInbound(ctx, helpers) {
 					threadId
 				};
 			}
-			const outcome = await result.mergeAll(ticket.id);
+			const outcome = await result.mergeAll(ticket.id, parsed.mergeMethod ? { method: parsed.mergeMethod } : void 0);
 			if (outcome.ok) await helpers.sendSystemReply(message, resolvedRef.refId, threadId, `result-merge:${message.messageId}`, `已完成工单 ${ticket.id}（${ticket.title}）的全部仓库合入。`, signal);
 			else {
 				const conflicts = outcome.results.flatMap((item) => item.conflictFiles);
@@ -24267,7 +26427,7 @@ function createChatInbound(ctx, helpers) {
 			denied: false,
 			isAdmin: true
 		};
-		if (action.senderId && config) userAccess = checkUserAccess(config, action.senderId, await chatAdministratorsFor(ctx.driver.id, action.senderId));
+		if (action.senderId && config) userAccess = checkUserAccess(config, action.senderId, await chatAdministratorsFor(ctx.driver.id, action.senderId), ctx.driver.id);
 		if (action.senderId && action.chatId) {
 			const extracted = action.threadId ? extractChatScopeAndId(ctx.driver.id, action.threadId) : void 0;
 			await recordChatKnownMember(ctx.driver.id, {
@@ -24279,7 +26439,7 @@ function createChatInbound(ctx, helpers) {
 				...!userAccess.allowed ? { lastDroppedReason: userAccess.reason ?? "user_not_allowed" } : {}
 			});
 		}
-		if (action.decision === "result_merge" || action.decision === "result_dismiss") {
+		if (action.decision === "result_merge" || action.decision === "result_dismiss" || action.decision === "result_reject") {
 			if (!userAccess.isAdmin) return {
 				ok: false,
 				status: "denied",
@@ -24299,6 +26459,32 @@ function createChatInbound(ctx, helpers) {
 					...cardData ? { resultCard: cardData } : {}
 				};
 			}
+			if (action.decision === "result_reject") {
+				const feedback = action.answerText?.trim() ?? "";
+				if (!feedback) return {
+					ok: false,
+					status: "failed",
+					reason: "reject_feedback_required"
+				};
+				try {
+					await result.reject(ticket.id, { feedback });
+					const cardData = await buildResultCardData(ticket.id);
+					return {
+						ok: true,
+						status: "rejected",
+						answerText: feedback,
+						...cardData ? { resultCard: cardData } : {}
+					};
+				} catch (error) {
+					const cardData = await buildResultCardData(ticket.id).catch(() => null);
+					return {
+						ok: false,
+						status: "failed",
+						reason: error instanceof Error ? error.message : String(error),
+						...cardData ? { resultCard: cardData } : {}
+					};
+				}
+			}
 			if (action.decision === "result_merge") try {
 				if ((await db.ticketRepository.listByTicket(ticket.id)).length === 0) {
 					await result.accept(ticket.id);
@@ -24309,7 +26495,7 @@ function createChatInbound(ctx, helpers) {
 						...cardData ? { resultCard: cardData } : {}
 					};
 				}
-				const outcome = await result.mergeAll(ticket.id);
+				const outcome = await result.mergeAll(ticket.id, action.mergeMethod ? { method: action.mergeMethod } : void 0);
 				const cardData = await buildResultCardData(ticket.id);
 				if (outcome.ok) return {
 					ok: true,
@@ -24397,6 +26583,52 @@ function createChatInbound(ctx, helpers) {
 				...repoPayload ? { repoPayload } : {}
 			};
 		}
+		if (action.decision === "ask_dismiss") {
+			const ask = await db.inbox.findById(action.askId);
+			if (!ask || ask.type !== "user" || ask.kind !== "ask") return {
+				ok: false,
+				status: "not_found"
+			};
+			if (!userAccess.isAdmin) {
+				if (userAccess.denied) return {
+					ok: false,
+					status: "denied",
+					reason: "user_denied"
+				};
+				const askMeta = ask.triggerId ? await courier.state(ctx.driver.id, "trigger_meta", ask.triggerId) : void 0;
+				if (!Boolean(askMeta?.senderId && action.senderId && askMeta.senderId.trim().toLowerCase() === action.senderId.trim().toLowerCase())) return {
+					ok: false,
+					status: "denied",
+					reason: userAccess.reason ?? "user_not_allowed"
+				};
+			}
+			if (ask.status !== "pending") return {
+				ok: true,
+				status: "already_decided",
+				question: ask.message
+			};
+			const actor = action.senderName || action.senderId;
+			if (!await inbox.dismissAskByUser(ask.id, `用户已关闭该提问（${actor}）`, now())) return {
+				ok: true,
+				status: "already_decided",
+				question: ask.message
+			};
+			const buildAskClosed = ctx.driver.facets.interactive?.buildAskClosedCard;
+			if (ask.externalMessageId && ask.externalMessageId !== action.messageId && buildAskClosed) {
+				const card = buildAskClosed({
+					question: ask.message,
+					status: "dismissed",
+					note: `已关闭 / 已忽略 · 操作人：${actor}`
+				});
+				await helpers.updateCardMessage(ask.externalMessageId, card).catch(() => void 0);
+			}
+			await ctx.wakeAnswerMailboxes();
+			return {
+				ok: true,
+				status: "dismissed",
+				question: ask.message
+			};
+		}
 		if (action.decision === "answer") {
 			const ask = await db.inbox.findById(action.askId);
 			if (!ask || ask.type !== "user" || ask.kind !== "ask") return {
@@ -24431,6 +26663,17 @@ function createChatInbound(ctx, helpers) {
 				status: "already_decided",
 				question: ask.message
 			};
+			const buildAskClosed = ctx.driver.facets.interactive?.buildAskClosedCard;
+			if (ask.externalMessageId && ask.externalMessageId !== action.messageId && buildAskClosed) {
+				const actor = action.senderName || action.senderId;
+				const card = buildAskClosed({
+					question: ask.message,
+					status: "answered",
+					answer: answerText,
+					note: `已回答 · 操作人：${actor}`
+				});
+				await helpers.updateCardMessage(ask.externalMessageId, card).catch(() => void 0);
+			}
 			await ctx.wakeAnswerMailboxes();
 			return {
 				ok: true,
@@ -24456,7 +26699,11 @@ function createChatInbound(ctx, helpers) {
 			action: "ignored",
 			reason: "channel_disabled"
 		};
-		await Promise.all([ctx.ownMessageIds.hydrate(), ctx.seenInboundIds.hydrate()]);
+		await Promise.all([
+			ctx.ownMessageIds.hydrate(),
+			ctx.seenInboundIds.hydrate(),
+			ctx.participatedThreadIds.hydrate()
+		]);
 		const statusState = ctx.getStatusState();
 		if (message.isSelf || statusState.botId && message.senderId === statusState.botId) {
 			if (message.messageId) await ctx.ownMessageIds.add(message.messageId);
@@ -24490,7 +26737,7 @@ function createChatInbound(ctx, helpers) {
 		const quotedBot = quotedIds.some((id) => ctx.ownMessageIds.has(id));
 		const quotedAskRef = quotedIds.length > 0 ? await lookupAskMessageRef(ctx.driver.id, quotedIds) : void 0;
 		const quotedBotAddressed = !message.mentionedOthers;
-		const effectiveMentioned = message.scope === "direct" || message.mentionedBot || quotedBotAddressed && (quotedBot || Boolean(quotedAskRef));
+		let effectiveMentioned = message.scope === "direct" || message.mentionedBot || quotedBotAddressed && (quotedBot || Boolean(quotedAskRef));
 		if (!ctx.privateOnly && effectiveMentioned && ctx.deps.redeemAdminBind) {
 			const bindCode = extractAdminBindCode(message.text);
 			if (bindCode) {
@@ -24554,6 +26801,17 @@ function createChatInbound(ctx, helpers) {
 		};
 		const resolvedRef = resolveThreadRef(ctx.driver, message);
 		const threadId = `${ctx.driver.id}:${resolvedRef.refId}`;
+		if (!effectiveMentioned && message.scope === "group" && !message.mentionedOthers && ctx.driver.facets.threading?.engagedThreadAutoTrigger && (message.platformThreadId || message.rootId)) {
+			let engaged = Boolean(message.platformThreadId && ctx.participatedThreadIds.has(message.platformThreadId) || message.rootId && ctx.participatedThreadIds.has(message.rootId));
+			if (!engaged) {
+				const existingThread = await db.thread.findByRef(ctx.driver.id, resolvedRef.refId);
+				if (existingThread) {
+					const [linkedTickets, triggers] = await Promise.all([db.ticketThread.listTicketIds(existingThread.id), db.trigger.listByThread(existingThread.id)]);
+					engaged = linkedTickets.length > 0 || triggers.some((item) => item.mentioned === 1 || item.human === 0);
+				}
+			}
+			if (engaged) effectiveMentioned = true;
+		}
 		const access = ctx.privateOnly ? {
 			allowed: true,
 			denied: false,
@@ -24730,6 +26988,9 @@ function createChatInbound(ctx, helpers) {
 					mainAgentId
 				});
 				const triggerId = thread.id === threadId ? directTriggerId : chatTriggerId(thread.id, "msg", effectiveMessage.messageId);
+				if (effectiveMessage.scope === "group") {
+					for (const id of [effectiveMessage.platformThreadId, effectiveMessage.rootId ?? effectiveMessage.messageId]) if (id) await ctx.participatedThreadIds.add(id);
+				}
 				await db.trigger.ingest({
 					id: triggerId,
 					channelId: ctx.driver.id,
@@ -25974,6 +28235,7 @@ function createChatObserverRunner(ctx) {
 }
 // src/channel/chat/outbound.ts
 function createChatOutbound(ctx, clearTypingReaction) {
+	const inboxPublishLocks = /* @__PURE__ */ new Map();
 	function resolveReplyHint(scope) {
 		const quoteFacet = ctx.driver.facets.quote;
 		if (!quoteFacet) return "请直接";
@@ -26002,6 +28264,14 @@ function createChatOutbound(ctx, clearTypingReaction) {
 				if (credentials) sent = await ctx.driver.send(request, credentials, signal);
 			}
 			if (sent?.remoteId) await ctx.ownMessageIds.add(sent.remoteId);
+			if (message.scope === "group") {
+				for (const id of [
+					sent?.platformThreadId,
+					sent?.rootId,
+					message.platformThreadId,
+					message.rootId
+				]) if (id) await ctx.participatedThreadIds.add(id);
+			}
 		} catch {}
 	}
 	async function sendRejectionReply(message, refId, threadId, reason, signal) {
@@ -26060,18 +28330,36 @@ function createChatOutbound(ctx, clearTypingReaction) {
 				reason: "delivery_superseded"
 			};
 			const targetType = current.targetType === "bot" ? "bot" : "group";
+			const thread = current.threadId ? await db.thread.findById(current.threadId) : void 0;
+			const refId = thread?.refId ?? "";
+			const scope = targetType === "bot" ? "direct" : "group";
+			let rootId = scope === "group" && refId ? parseRootId(ctx.driver, refId) : void 0;
+			let replyToMessageId;
+			if (thread && current.replyPurpose === "result") {
+				const latestTriggers = await db.trigger.listByThread(thread.id, 10);
+				const latestHuman = latestTriggers.find((item) => item.human === 1) ?? latestTriggers[0];
+				if (latestHuman) {
+					const meta = await courier.state(ctx.driver.id, "trigger_meta", latestHuman.id);
+					replyToMessageId = meta?.messageId ?? (latestHuman.ref && latestHuman.ref !== "passive_batch" ? latestHuman.ref : void 0);
+					rootId = meta?.rootId ?? rootId;
+				}
+			}
 			const resultCard = current.replyPurpose === "result" && current.ticketId ? await buildResultCardData(current.ticketId) : null;
+			const visualPackage = !resultCard ? await deliverable.loadVisualPackage(current.id).catch(() => null) : null;
 			const request = {
 				inboxId: current.id,
 				kind: resultCard ? "result" : "notice",
-				scope: targetType === "bot" ? "direct" : "group",
+				scope,
 				chatId: String(current.targetId),
 				threadId: current.threadId ?? "",
-				refId: "",
+				refId,
 				triggerId: "",
 				text: resultCard ? formatPlainResultCard(resultCard, { channelPlatform: chatPlatformOf(ctx.driver.id) ?? void 0 }) : current.message,
 				rawMessage: current.message,
+				...replyToMessageId ? { replyToMessageId } : {},
+				...rootId ? { rootId } : {},
 				...resultCard ? { resultCard } : {},
+				...visualPackage ? { visualPackage } : {},
 				target: {
 					type: targetType,
 					id: String(current.targetId)
@@ -26176,7 +28464,7 @@ function createChatOutbound(ctx, clearTypingReaction) {
 						ok: false,
 						reason: "gone"
 					};
-					await db.inbox.resetDelivery(row.id, now());
+					if (row.deliveryState !== "sent") await db.inbox.resetDelivery(row.id, now());
 					if (row.kind === "notice") await db.inbox.markDone(row.id, now());
 					return {
 						ok: true,
@@ -26253,6 +28541,7 @@ function createChatOutbound(ctx, clearTypingReaction) {
 				}
 				if (current.kind === "ask" && !isMemberDirectApproval && (await db.inbox.listPendingAsk()).some((ask) => ask.threadId === thread.id && ask.id !== current.id)) text += questionReplyHint;
 				const replyMeta = await courier.state(ctx.driver.id, "reply_meta", current.id);
+				const visualPackage = outboundKind === "notice" || outboundKind === "approval" || outboundKind === "ask" ? await deliverable.loadVisualPackage(current.id).catch(() => null) : null;
 				const request = {
 					inboxId: current.id,
 					kind: outboundKind,
@@ -26267,6 +28556,7 @@ function createChatOutbound(ctx, clearTypingReaction) {
 					...rootId ? { rootId } : {},
 					...approval && !isMemberDirectApproval ? { approval } : {},
 					...resultCard ? { resultCard } : {},
+					...visualPackage && !isMemberDirectApproval ? { visualPackage } : {},
 					...repoAction ? { repoAction } : {},
 					...ctx.driver.facets.mention?.supportsOutboundMention && replyMeta?.mentionUserIds?.length ? { mentionUserIds: replyMeta.mentionUserIds } : {},
 					...replyMeta?.cardMode ? { cardMode: replyMeta.cardMode } : {}
@@ -26275,7 +28565,14 @@ function createChatOutbound(ctx, clearTypingReaction) {
 				posting = true;
 				const handle = ctx.getActiveHandle();
 				const sent = handle?.send ? await handle.send(request, signal) : await ctx.driver.send(request, credentials, signal);
-				if (sent.remoteId && (isResultCard || repoAction)) await db.inbox.setExternalMessageId(current.id, sent.remoteId);
+				if (sent.remoteId && (isResultCard || repoAction || current.kind === "ask" && !isMemberDirectApproval)) await db.inbox.setExternalMessageId(current.id, sent.remoteId);
+				if (scope === "group") {
+					for (const id of [
+						sent.platformThreadId,
+						sent.rootId,
+						rootId
+					]) if (id) await ctx.participatedThreadIds.add(id);
+				}
 				clearTypingReaction(replyToMessageId);
 				if (isMemberDirectApproval && approval && config) {
 					const globalAdmins = await chatAdministratorsFor(ctx.driver.id);
@@ -26297,7 +28594,8 @@ function createChatOutbound(ctx, clearTypingReaction) {
 							triggerId: trigger.id,
 							text: adminText,
 							rawMessage: current.message,
-							approval
+							approval,
+							...visualPackage ? { visualPackage } : {}
 						};
 						try {
 							const adminSent = handle?.send ? await handle.send(adminRequest, signal) : await ctx.driver.send(adminRequest, credentials, signal);
@@ -26422,7 +28720,7 @@ function createChatOutbound(ctx, clearTypingReaction) {
 				};
 			}
 		};
-		return singlet.immediate(`${ctx.driver.id}:exclusive:publish:${inboxId}`, async () => {
+		return serializeByKey(inboxPublishLocks, inboxId, () => singlet.immediate(`${ctx.driver.id}:exclusive:publish:${inboxId}`, async () => {
 			const row = await db.inbox.findById(inboxId);
 			const trigger = row?.triggerId ? await db.trigger.findById(row.triggerId) : void 0;
 			const key = `${ctx.driver.id}:${trigger ? trigger.threadId : inboxId}`;
@@ -26434,7 +28732,7 @@ function createChatOutbound(ctx, clearTypingReaction) {
 			} finally {
 				if (ctx.publishLocks.get(key) === barrier) ctx.publishLocks.delete(key);
 			}
-		});
+		}));
 	}
 	async function syncApprovalDecision(summary, options) {
 		const credentials = await ctx.deps.loadCredentials().catch(() => null);
@@ -26512,9 +28810,15 @@ function createChatOutbound(ctx, clearTypingReaction) {
 		await updateCardMessage(messageId, card);
 	}
 	async function updateResultCard(messageId, data, options) {
-		const buildResult = ctx.driver.facets.interactive?.buildResultCard;
+		const interactive = ctx.driver.facets.interactive;
+		const buildResult = interactive?.buildResultCard;
 		if (!buildResult) return;
-		await updateCardMessage(messageId, buildResult(data, options));
+		let prepared = data;
+		if (interactive?.prepareResultCard && data.deliverables) {
+			const credentials = await ctx.deps.loadCredentials().catch(() => null);
+			if (credentials) prepared = await interactive.prepareResultCard(data, credentials).catch(() => data);
+		}
+		await updateCardMessage(messageId, buildResult(prepared, options));
 	}
 	return {
 		sendSystemReply,
@@ -26548,6 +28852,7 @@ function createChatChannel(driver, deps) {
 		privateOnly: isPrivateOnly(driver),
 		ownMessageIds: new BoundedFifoSet$1(driver.id, OWN_MESSAGES_STATE_KEY$1, 256),
 		seenInboundIds: new BoundedFifoSet$1(driver.id, SEEN_INBOUND_STATE_KEY$1, 256),
+		participatedThreadIds: new BoundedFifoSet$1(driver.id, PARTICIPATED_THREADS_STATE_KEY, 256),
 		budgetTracker: new HourlyBudgetTracker({
 			channelId: driver.id,
 			stateKey: "observer_budget"
@@ -26637,6 +28942,12 @@ function createChatChannel(driver, deps) {
 		handleInteraction: inboundRef.handleInteraction,
 		updateMessage: outbound.updateMessage,
 		updateResultCard: outbound.updateResultCard,
+		async rememberParticipatedThread(ids) {
+			for (const id of ids) {
+				const trimmed = id?.trim();
+				if (trimmed) await ctx.participatedThreadIds.add(trimmed);
+			}
+		},
 		syncApprovalDecision: outbound.syncApprovalDecision,
 		publish: outbound.publish,
 		flush: outbound.flush,
@@ -26838,7 +29149,7 @@ var agent_preset_patch_default = defineHandler(async (event) => {
 var ask__id__answer_post_default = defineHandler(async (event) => {
 	const id = getRouterParam(event, "id", { decode: true });
 	const body = await readBody(event);
-	const validDecision = body?.decision === void 0 || body?.decision === "approve" || body?.decision === "reject";
+	const validDecision = body?.decision === void 0 || body?.decision === "approve" || body?.decision === "reject" || body?.decision === "dismiss";
 	const validAnswer = body?.answer === void 0 || typeof body.answer === "string";
 	const rawAnswer = typeof body?.answer === "string" ? body.answer.trim() : "";
 	if (!id?.trim() || !body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((key) => key !== "answer" && key !== "decision") || !validDecision || !validAnswer || !rawAnswer && !body.decision) throw new HTTPError({
@@ -26867,6 +29178,44 @@ var ask__id__answer_post_default = defineHandler(async (event) => {
 		status: 409,
 		message: "already_answered"
 	});
+	if (body.decision === "dismiss") {
+		const approval = await lookupTicketApproval(id);
+		if (approval && approval.status === "pending") {
+			const result = await decideTicketApproval({
+				askId: id,
+				decision: "reject",
+				origin: "web",
+				actorName: "Web 用户",
+				answerText: rawAnswer || "已关闭"
+			});
+			if (!result.ok) throw new HTTPError({
+				status: 409,
+				message: result.reason ?? "already_answered"
+			});
+			return await db.inbox.findById(id) ?? current;
+		}
+		const dismissed = await inbox.dismissAskByUser(id, rawAnswer || "已在 Web 面板关闭", (/* @__PURE__ */ new Date()).toISOString());
+		if (!dismissed) throw new HTTPError({
+			status: 409,
+			message: "already_answered"
+		});
+		if (current.externalMessageId && current.channelId && isChatChannelId(current.channelId)) {
+			const channelInstance = chat.getChannel(current.channelId);
+			if (current.actionKind === "repo_add") {
+				const payload = parseRepoActionPayload(current.actionPayload);
+				const buildRepoDecision = channelInstance?.driver.facets.interactive?.buildRepoAddDecisionCard;
+				if (payload && buildRepoDecision && channelInstance?.updateMessage) await channelInstance.updateMessage(current.externalMessageId, buildRepoDecision(payload, "rejected", "已在 Web 面板关闭仓库变更确认")).catch(() => void 0);
+			} else if (channelInstance?.updateMessage) {
+				const buildAskClosed = channelInstance.driver.facets.interactive?.buildAskClosedCard;
+				if (buildAskClosed) await channelInstance.updateMessage(current.externalMessageId, buildAskClosed({
+					question: current.message,
+					status: "dismissed",
+					note: rawAnswer ? `已在 Web 面板关闭：${rawAnswer}` : "已在 Web 面板关闭该提问"
+				})).catch(() => void 0);
+			}
+		}
+		return dismissed;
+	}
 	if (current.actionKind === "repo_add") {
 		const decision = body.decision ?? parseApprovalTextReply(rawAnswer)?.decision;
 		const resolvedAnswer = rawAnswer || (decision === "approve" ? "批准" : decision === "reject" ? "拒绝" : "");
@@ -26922,6 +29271,16 @@ var ask__id__answer_post_default = defineHandler(async (event) => {
 		status: 409,
 		message: "already_answered"
 	});
+	if (current.externalMessageId && current.channelId && isChatChannelId(current.channelId)) {
+		const channelInstance = chat.getChannel(current.channelId);
+		const buildAskClosed = channelInstance?.driver.facets.interactive?.buildAskClosedCard;
+		if (buildAskClosed && channelInstance?.updateMessage) await channelInstance.updateMessage(current.externalMessageId, buildAskClosed({
+			question: current.message,
+			status: "answered",
+			answer: rawAnswer,
+			note: "已在 Web 面板回答"
+		})).catch(() => void 0);
+	}
 	await inbox.deliverAnswers();
 	return {
 		...answered.inbox,
@@ -28099,8 +30458,9 @@ var pending_get_default = defineHandler(async (event) => {
 				projectName
 			};
 		})),
-		readyResults: readyTickets.map((ticket) => {
+		readyResults: await Promise.all(readyTickets.map(async (ticket) => {
 			const repositories = reposByTicket.get(ticket.id) ?? [];
+			const pkg = await deliverable.load(ticket.id).catch(() => null);
 			return {
 				ticketId: ticket.id,
 				projectId: ticket.projectId,
@@ -28114,9 +30474,10 @@ var pending_get_default = defineHandler(async (event) => {
 				ciState: ticket.ciState,
 				updatedAt: ticket.updatedAt,
 				repositories,
-				hasMergeError: repositories.some((repo) => Boolean(repo.mergeError))
+				hasMergeError: repositories.some((repo) => Boolean(repo.mergeError)),
+				deliverables: summarizeDeliveryPreview(pkg)
 			};
-		})
+		}))
 	};
 });
 // src/server/routes/project.[id].delete.ts
@@ -28622,6 +30983,46 @@ var ticket__id__accept_post_default = defineHandler(async (event) => {
 		throw error;
 	}
 });
+// src/server/routes/ticket.[id].artifact.[name].get.ts
+const ARTIFACT_PATH_RE = /^\/api\/supermesh\/ticket\/([^/]+)\/artifact\/([^/]+)$/;
+const VISUAL_ARTIFACT_PATH_RE = /^\/api\/supermesh\/visual\/([^/]+)\/artifact\/([^/]+)$/;
+var ticket__id__artifact__name__get_default = defineHandler(async (event) => {
+	if (event.req.method !== "GET" && event.req.method !== "HEAD") return void 0;
+	const ticketMatch = ARTIFACT_PATH_RE.exec(event.url.pathname);
+	const visualMatch = ticketMatch ? null : VISUAL_ARTIFACT_PATH_RE.exec(event.url.pathname);
+	const match = ticketMatch ?? visualMatch;
+	if (!match) return void 0;
+	let id;
+	let name;
+	try {
+		id = decodeURIComponent(match[1]);
+		name = decodeURIComponent(match[2]);
+	} catch {
+		throw new HTTPError({
+			status: 400,
+			message: "invalid_artifact"
+		});
+	}
+	if (!id.trim() || !name.trim()) throw new HTTPError({
+		status: 400,
+		message: "invalid_artifact"
+	});
+	const file = visualMatch ? await deliverable.readVisualArtifactFile(id, name) : await deliverable.readArtifactFile(id, name);
+	if (!file) throw new HTTPError({
+		status: 404,
+		message: "not_found"
+	});
+	const headers = {
+		"content-type": file.mimeType,
+		"x-content-type-options": "nosniff",
+		"cache-control": "private, max-age=300"
+	};
+	if (file.mimeType.startsWith("text/html") || file.mimeType.startsWith("image/svg+xml")) headers["content-security-policy"] = "sandbox";
+	return new Response(event.req.method === "HEAD" ? null : new Uint8Array(file.bytes), {
+		status: 200,
+		headers
+	});
+});
 // src/server/routes/ticket.[id].authorization.post.ts
 var ticket__id__authorization_post_default = defineHandler(async (event) => {
 	const id = getRouterParam(event, "id", { decode: true });
@@ -28645,6 +31046,19 @@ var ticket__id__authorization_post_default = defineHandler(async (event) => {
 		throw error;
 	}
 	return { authorizations: await db.ticketAuthorization.listByTicket(id) };
+});
+// src/server/routes/ticket.[id].export.post.ts
+var ticket__id__export_post_default = defineHandler(async (event) => {
+	const id = getRouterParam(event, "id", { decode: true });
+	if (!id?.trim()) throw new HTTPError({
+		status: 400,
+		message: "invalid_ticket"
+	});
+	if (!await db.ticket.findById(id)) throw new HTTPError({
+		status: 404,
+		message: "not_found"
+	});
+	return { deliverables: await deliverable.exportNow(id) };
 });
 // src/service/timeline.ts
 function getTimelineApi() {
@@ -28685,6 +31099,42 @@ async function resolveSessionInstance(sessionId) {
 	if (live) return live.session;
 	return session.instance(sessionId);
 }
+const INVALID_REPORT_RE = /报告未生成|未解析的工具调用标记|不是有效的\s*JSON|invalid\s+json|failed\s+to\s+parse/i;
+function isValidTimelineReport(report) {
+	const progress = report.summary.progress.map((item) => item.trim()).filter(Boolean);
+	const uncertainties = report.summary.uncertainties.map((item) => item.trim()).filter(Boolean);
+	const userActions = report.summary.userActions.map((item) => item.trim()).filter(Boolean);
+	const combined = [
+		...progress,
+		...uncertainties,
+		...userActions
+	];
+	if (combined.length === 0) return false;
+	if (combined.every((item) => INVALID_REPORT_RE.test(item))) return false;
+	return true;
+}
+function filterValidTimelineReports(reports) {
+	const result = [];
+	let lastKey = "";
+	for (const report of reports) {
+		if (!isValidTimelineReport(report)) continue;
+		const cleanProgress = report.summary.progress.map((item) => item.trim()).filter((item) => item && !INVALID_REPORT_RE.test(item));
+		const cleanUncertainties = report.summary.uncertainties.map((item) => item.trim()).filter((item) => item && !INVALID_REPORT_RE.test(item));
+		const cleanActions = report.summary.userActions.map((item) => item.trim()).filter((item) => item && !INVALID_REPORT_RE.test(item));
+		const key = `${cleanProgress.join("|")}::${cleanUncertainties.join("|")}::${cleanActions.join("|")}`;
+		if (key === lastKey) continue;
+		lastKey = key;
+		result.push({
+			...report,
+			summary: {
+				progress: cleanProgress,
+				uncertainties: cleanUncertainties,
+				userActions: cleanActions
+			}
+		});
+	}
+	return result;
+}
 const timeline = defineService({
 	async readForSession(sessionId) {
 		if (!sessionId?.trim()) return null;
@@ -28704,7 +31154,7 @@ const timeline = defineService({
 				progress: computeProgress(tasks),
 				trees,
 				tasks,
-				reports: Array.isArray(view.reports) ? view.reports : [],
+				reports: filterValidTimelineReports(Array.isArray(view.reports) ? view.reports : []),
 				annotations: Array.isArray(view.annotations) ? view.annotations : [],
 				error: view.error ?? null
 			};
@@ -29278,6 +31728,15 @@ function summarizeTimeline(snapshot) {
 		available: snapshot.available,
 		activeTreeId: snapshot.activeTreeId,
 		progress: snapshot.progress,
+		tasks: snapshot.tasks.map((task) => ({
+			id: task.id,
+			parent: task.parent,
+			title: task.title,
+			status: task.status,
+			priority: task.priority,
+			note: task.note,
+			done: task.done
+		})),
 		activeTask: activeTask ? {
 			id: activeTask.id,
 			title: activeTask.title,
@@ -29553,6 +32012,7 @@ const authorize = defineHandler(async (event) => {
 });
 const server = defineWebServer((app) => {
 	app.use(authorize);
+	app.use(ticket__id__artifact__name__get_default);
 	app.get("/api/supermesh/project", project_get_default);
 	app.post("/api/supermesh/project", project_post_default);
 	app.post("/api/supermesh/project/sync", project_sync_post_default);
@@ -29567,6 +32027,7 @@ const server = defineWebServer((app) => {
 	app.get("/api/supermesh/ticket/current", ticket_current_get_default);
 	app.get("/api/supermesh/ticket/:id", ticket__id__get_default);
 	app.get("/api/supermesh/ticket/:id/result", ticket__id__result_get_default);
+	app.post("/api/supermesh/ticket/:id/export", ticket__id__export_post_default);
 	app.post("/api/supermesh/ticket/:id/merge", ticket__id__merge_post_default);
 	app.post("/api/supermesh/ticket/:id/reject", ticket__id__reject_post_default);
 	app.post("/api/supermesh/ticket/:id/accept", ticket__id__accept_post_default);
@@ -29898,6 +32359,7 @@ const session = defineService({
 		if (!text.trim()) throw new Error("empty_message");
 		if (stopped$1) throw new Error("runtime_stopping");
 		if (!await session.resolve(id)) throw new Error(await db.worker.findById(id) ? "worker_session_unavailable" : "unknown_session");
+		if (mode !== "reply") askWait.interruptSession(id, text.slice(0, 80));
 		const ctx = getServerContext(server);
 		if (mode === "interrupt") await session.cancel(id, true);
 		const live = ctx.agents.get(SessionId(id));
@@ -30374,36 +32836,40 @@ function extractCommandError(error) {
 function looksLikeConflict(text) {
 	return /conflict|not mergeable|cannot be merged|mergeability/i.test(text);
 }
-async function mergePullRequest(repo) {
+async function mergePullRequest(repo, strategy = "merge") {
 	if (!repo.prUrl) throw new Error("pull_request_url_missing");
-	const env = shell.commandEnvironment();
+	const env = shell.botCommandEnvironment();
 	if (/github\.com/i.test(repo.prUrl)) {
 		await execute("gh", [
 			"pr",
 			"merge",
 			repo.prUrl,
-			"--merge"
+			strategy === "squash" ? "--squash" : "--merge"
 		], {
 			cwd: repo.directory,
 			timeout: 6e4,
 			windowsHide: true,
 			env
 		});
+		await git(repo.directory, ["fetch", "origin"]).catch(() => void 0);
 		return;
 	}
 	const mrNumber = /\/merge_requests\/(\d+)/.exec(repo.prUrl)?.[1];
 	if (!mrNumber) throw new Error("unsupported_pull_request_url");
-	await execute("glab", [
+	const args = [
 		"mr",
 		"merge",
 		mrNumber,
 		"--yes"
-	], {
+	];
+	if (strategy === "squash") args.push("--squash");
+	await execute("glab", args, {
 		cwd: repo.directory,
 		timeout: 6e4,
 		windowsHide: true,
 		env
 	});
+	await git(repo.directory, ["fetch", "origin"]).catch(() => void 0);
 }
 async function finishTicketIfAllSettled(ticketId, now) {
 	if (!await db.ticketRepository.areAllSettled(ticketId)) return false;
@@ -30419,14 +32885,20 @@ const result = defineService({
 		const base = normalizeOrigin(setting.publicBaseUrl()) ?? normalizeOrigin(origin);
 		return base ? `${base}/#/result/${encoded}` : `/result/${encoded}`;
 	},
+	buildTicketUrl(ticketId, origin) {
+		const encoded = encodeURIComponent(ticketId);
+		const base = normalizeOrigin(setting.publicBaseUrl()) ?? normalizeOrigin(origin);
+		return base ? `${base}/#/ticket/${encoded}` : `/ticket/${encoded}`;
+	},
 	async getTicketResult(ticketId, origin) {
 		const ticket = await db.ticket.findById(ticketId);
 		if (!ticket) throw new Error("ticket_not_found");
-		const [projectRow, repoRows, workers, timelineSnapshot] = await Promise.all([
+		const [projectRow, repoRows, workers, timelineSnapshot, deliverables] = await Promise.all([
 			db.project.findById(ticket.projectId),
 			db.ticketRepository.listWithRepositoryByTicket(ticket.id),
 			db.worker.listByTicket(ticket.id),
 			timeline.readForTicket(ticket.id),
+			deliverable.load(ticket.id),
 			setting.load().catch(() => null)
 		]);
 		const latest = [...workers].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id)).at(-1);
@@ -30484,7 +32956,8 @@ const result = defineService({
 			latestWorkerReport: latest?.report ?? null,
 			repositories,
 			totals,
-			timeline: timelineSnapshot
+			timeline: timelineSnapshot,
+			deliverables
 		};
 	},
 	async mergeRepository(ticketId, repositoryId, options = {}) {
@@ -30504,13 +32977,15 @@ const result = defineService({
 			mergedAt: repo.mergedAt,
 			ticketDone: ticket.status === "done"
 		};
-		if (method === "pr") {
+		const hasOpenPr = Boolean(repo.prUrl && repo.prState !== "merged" && repo.prState !== "closed");
+		if (method === "pr" || repo.sourceKind === "clone" && hasOpenPr) {
 			const now = (/* @__PURE__ */ new Date()).toISOString();
+			const prStrategy = method === "squash" ? "squash" : "merge";
 			try {
-				await mergePullRequest(repo);
+				await mergePullRequest(repo, prStrategy);
 				await db.ticketRepository.setPullRequest(ticketId, repositoryId, repo.prUrl, "merged", repo.ciState, now);
 				await db.ticketRepository.setStatus(ticketId, repositoryId, "merged", now, {
-					mergeMethod: "pr",
+					mergeMethod: method,
 					mergedAt: now,
 					mergeError: null
 				});
@@ -30529,7 +33004,7 @@ const result = defineService({
 					ok: true,
 					repositoryId,
 					repositoryName: repo.repositoryName,
-					method: "pr",
+					method,
 					conflict: false,
 					conflictFiles: [],
 					error: null,
@@ -30539,12 +33014,12 @@ const result = defineService({
 			} catch (error) {
 				const message = extractCommandError(error);
 				await db.ticketRepository.setMergeError(ticketId, repositoryId, message, now);
-				await refreshResultCard(ticketId).catch(() => void 0);
+				await refreshResultCard(ticketId, { note: `合入失败：${message.slice(0, 140)}` }).catch(() => void 0);
 				return {
 					ok: false,
 					repositoryId,
 					repositoryName: repo.repositoryName,
-					method: "pr",
+					method,
 					conflict: looksLikeConflict(message),
 					conflictFiles: [],
 					error: message,
@@ -30609,8 +33084,10 @@ const result = defineService({
 			}
 			const baseBranch = repo.baseBranch?.trim() || repo.defaultBranch?.trim() || await worktree.detectDefaultBranch(repo.directory);
 			const currentMainBranch = await gitTrim(repo.directory, ["branch", "--show-current"]).catch(() => "");
+			let preMergeHead = "";
 			try {
 				if (currentMainBranch !== baseBranch) await git(repo.directory, ["checkout", baseBranch]);
+				preMergeHead = await gitTrim(repo.directory, ["rev-parse", "HEAD"]).catch(() => "");
 				if (method === "squash") {
 					await git(repo.directory, [
 						"merge",
@@ -30660,6 +33137,38 @@ const result = defineService({
 					conflict,
 					conflictFiles,
 					error: message,
+					mergedAt: null,
+					ticketDone: false
+				};
+			}
+			if (repo.sourceKind === "clone" && repo.remoteUrl) try {
+				await execute("git", [
+					"push",
+					"origin",
+					baseBranch
+				], {
+					cwd: repo.directory,
+					timeout: 6e4,
+					windowsHide: true,
+					env: shell.botCommandEnvironment()
+				});
+			} catch (error) {
+				if (preMergeHead) await git(repo.directory, [
+					"reset",
+					"--hard",
+					preMergeHead
+				]).catch(() => void 0);
+				const pushError = `远端推送 ${baseBranch} 失败（已回滚本地合入，请检查推送权限）：${extractCommandError(error)}`;
+				await db.ticketRepository.setMergeError(ticketId, repositoryId, pushError, now);
+				await refreshResultCard(ticketId, { note: pushError.slice(0, 160) }).catch(() => void 0);
+				return {
+					ok: false,
+					repositoryId,
+					repositoryName: repo.repositoryName,
+					method,
+					conflict: false,
+					conflictFiles: [],
+					error: pushError,
 					mergedAt: null,
 					ticketDone: false
 				};
@@ -30774,7 +33283,7 @@ const result = defineService({
 				message: prompt
 			}).catch(() => void 0);
 		}
-		await refreshResultCard(ticketId).catch(() => void 0);
+		if (!await reopenFeishuProgressCard(ticketId).catch(() => false)) await refreshResultCard(ticketId).catch(() => void 0);
 	},
 	async accept(ticketId) {
 		const ticket = await db.ticket.findById(ticketId);
@@ -30818,6 +33327,7 @@ const result = defineService({
 		await worktree.cleanupTicketWorkspace(ticketId, repos);
 		await worker.archiveSessions(ticketId).catch(() => void 0);
 		await refreshResultCard(ticketId).catch(() => void 0);
+		await finalizeFeishuProgressCard(ticketId, "cancelled", reason).catch(() => void 0);
 	}
 });
 // src/channel/chat/result-card.ts
@@ -30840,9 +33350,12 @@ const REPO_SOURCE_KIND_LABELS = {
 	clone: "克隆远程仓库",
 	init: "初始化新本地仓库"
 };
-const MERGE_REPLY_RE = /^(?:合入|一键合入|确认合入|合并|确认合并|验收通过|通过|merge|accept)$/i;
+const MERGE_PR_REPLY_RE = /^(?:(?:合入|合并|同意合入|确认合入)\s*pr|merge\s+pr|pr\s*(?:合入|合并))$/i;
+const MERGE_SQUASH_REPLY_RE = /^(?:squash(?:\s*(?:合入|合并|merge))?|压缩(?:合入|合并))$/i;
+const MERGE_EXPLICIT_REPLY_RE = /^(?:merge\s*(?:合入|合并)|(?:普通|直接)(?:合入|合并))$/i;
+const MERGE_REPLY_RE = /^(?:合入|一键合入|同意合入|确认合入|合并|确认合并|验收通过|通过|merge|accept)$/i;
 const DISMISS_REPLY_RE = /^(?:放弃|取消工单|放弃结果|dismiss|drop)$/i;
-const REJECT_REPLY_RE = /^(?:修改|打回|重做|改一下|reject)\s*[:：]\s*(\S[\s\S]*)$/i;
+const REJECT_REPLY_RE = /^(?:修改|打回|重做|改一下|拒绝|不同意|驳回|reject)(?:\s*[:：,，]\s*|\s+)(\S[\s\S]*)$/i;
 function parseNaturalResultReply(body) {
 	const cleaned = body.trim().replace(/^(?:@\S+\s+)+/, "").trim();
 	if (!cleaned) return null;
@@ -30856,6 +33369,18 @@ function parseNaturalResultReply(body) {
 	}
 	const single = cleaned.replace(/[。.!！,，~～]+$/g, "").trim();
 	if (!single || /[\r\n]/.test(single)) return null;
+	if (MERGE_PR_REPLY_RE.test(single)) return {
+		action: "merge",
+		mergeMethod: "pr"
+	};
+	if (MERGE_SQUASH_REPLY_RE.test(single)) return {
+		action: "merge",
+		mergeMethod: "squash"
+	};
+	if (MERGE_EXPLICIT_REPLY_RE.test(single)) return {
+		action: "merge",
+		mergeMethod: "merge"
+	};
 	if (MERGE_REPLY_RE.test(single)) return { action: "merge" };
 	if (DISMISS_REPLY_RE.test(single)) return { action: "dismiss" };
 	return null;
@@ -30903,22 +33428,36 @@ function isAbsoluteHttpUrl(value) {
 function formatPlainResultCard(data, options) {
 	const lines = [`【${data.status === "ready" ? "结果待验收" : data.status === "done" ? "已合入完成" : data.status === "cancelled" ? "已放弃" : data.status === "running" ? "已打回修改" : RESULT_STATUS_LABELS[data.status]}】${data.ticketId} · ${data.title}`];
 	if (data.projectName) lines.push(`项目：${data.projectName}`);
-	if (data.summary) lines.push("", data.summary.slice(0, 600));
+	const pkg = data.deliverables ?? null;
+	const headline = pkg?.headline?.trim() || data.summary.trim().slice(0, 600);
+	if (headline) lines.push("", headline);
+	if (pkg?.highlights.length) {
+		lines.push("", "核心要点：");
+		for (const item of pkg.highlights.slice(0, 4)) lines.push(`• ${item}`);
+	}
+	const overviewLines = formatChangeOverviewLines(pkg?.changeOverview);
+	if (overviewLines.length) lines.push("", ...overviewLines);
+	const stepLines = formatVisualPlanStepLines(pkg?.steps);
+	if (stepLines.length) lines.push("", "执行步骤：", ...stepLines);
+	if (pkg?.metrics.length) {
+		lines.push("", "关键指标：");
+		for (const metric of pkg.metrics) lines.push(`• ${formatDeliveryMetricLine(metric)}`);
+	}
+	const attachmentSummary = summarizeDeliverableAttachments(pkg);
+	if (attachmentSummary) lines.push("", attachmentSummary);
 	if (data.repositories.length > 0) {
-		lines.push("", "仓库改动：");
+		lines.push("", "涉及仓库：");
 		for (const repo of data.repositories) {
-			const stat = `+${repo.additions}/-${repo.deletions} (${repo.filesChanged} 个文件)`;
-			const ref = repo.branch ? ` [${repo.branch}]` : "";
 			const status = REPO_STATUS_LABELS[repo.status] ?? repo.status;
 			const pr = repo.prUrl ? ` · PR: ${repo.prUrl}` : "";
 			const err = repo.mergeError ? ` · 冲突/错误: ${repo.mergeError}` : "";
-			lines.push(`- ${repo.name}${ref}: ${stat} · ${status}${pr}${err}`);
+			lines.push(`- ${repo.name} · ${status}${pr}${err}`);
 		}
 	}
 	lines.push("", `查看结果：${data.resultUrl}`);
 	if (data.status === "ready") {
 		const isTextFirst = options?.channelPlatform === "ds-bot" || options?.channelPlatform === "wechat";
-		lines.push(isTextFirst ? "可回复「合入」一键合入、回复「放弃」取消，或回复「修改：<你的意见>」打回继续修改。" : "可点击卡片按钮操作，或回复「合入」/「放弃」/「修改：<意见>」。");
+		lines.push(isTextFirst ? "可回复「合入」一键合入、回复「放弃」取消，或回复「拒绝：<原因>」/「修改：<你的意见>」打回继续修改。" : "可点击卡片按钮操作，或回复「合入」/「拒绝：<原因>」/「放弃」。");
 	}
 	return lines.join("\n");
 }
@@ -30941,7 +33480,8 @@ async function buildResultCardData(ticketId) {
 			filesChanged: repo.diff.filesChanged,
 			additions: repo.diff.additions,
 			deletions: repo.diff.deletions,
-			mergeError: repo.mergeError
+			mergeError: repo.mergeError,
+			availableMergeMethods: repo.availableMergeMethods
 		}));
 		const conflictFiles = repositories.map((repo) => repo.mergeError).filter((err) => Boolean(err?.trim()));
 		const summary = view.resultSummary?.trim() || view.latestWorkerReport?.trim() || "";
@@ -30956,13 +33496,15 @@ async function buildResultCardData(ticketId) {
 			totals: view.totals,
 			hasConflicts: conflictFiles.length > 0,
 			conflictFiles,
-			canMerge: view.status === "ready" && (repositories.length === 0 || repositories.some((repo) => repo.status === "ready" || repo.status === "rejected"))
+			canMerge: view.status === "ready" && (repositories.length === 0 || repositories.some((repo) => repo.status === "ready" || repo.status === "rejected")),
+			deliverables: view.deliverables ?? null
 		};
 	} catch {
-		const [project, repoLinks, workers] = await Promise.all([
+		const [project, repoLinks, workers, deliverables] = await Promise.all([
 			db.project.findById(ticket.projectId),
 			db.ticketRepository.listWithRepositoryByTicket(ticket.id),
-			db.worker.listByTicket(ticket.id)
+			db.worker.listByTicket(ticket.id),
+			deliverable.load(ticket.id).catch(() => null)
 		]);
 		const latestWorker = workers.at(-1);
 		const repositories = repoLinks.map((repo) => ({
@@ -30979,7 +33521,12 @@ async function buildResultCardData(ticketId) {
 			filesChanged: 0,
 			additions: 0,
 			deletions: 0,
-			mergeError: repo.mergeError
+			mergeError: repo.mergeError,
+			availableMergeMethods: repo.status === "merged" || repo.status === "closed" ? [] : repo.prUrl && repo.prState !== "merged" && repo.prState !== "closed" ? [
+				"pr",
+				"merge",
+				"squash"
+			] : ["merge", "squash"]
 		}));
 		const conflictFiles = repositories.map((repo) => repo.mergeError).filter((err) => Boolean(err?.trim()));
 		return {
@@ -30997,11 +33544,22 @@ async function buildResultCardData(ticketId) {
 			},
 			hasConflicts: conflictFiles.length > 0,
 			conflictFiles,
-			canMerge: ticket.status === "ready" && (repositories.length === 0 || repositories.some((repo) => repo.status === "ready" || repo.status === "rejected"))
+			canMerge: ticket.status === "ready" && (repositories.length === 0 || repositories.some((repo) => repo.status === "ready" || repo.status === "rejected")),
+			deliverables
 		};
 	}
 }
-async function resolveResultChatTarget(ticketId, channelId) {
+async function resolveResultChatTarget(ticketId, channelId, preferredTriggerId) {
+	if (preferredTriggerId) {
+		const trigger = await db.trigger.findById(preferredTriggerId);
+		if (trigger) {
+			const thread = await db.thread.findById(trigger.threadId);
+			if (thread && thread.kind === "chat" && thread.channelId === channelId) return {
+				thread,
+				trigger
+			};
+		}
+	}
 	const links = await db.ticketThread.listByTicket(ticketId);
 	const ordered = [...links.filter((link) => link.relation === "source"), ...links.filter((link) => link.relation !== "source")];
 	for (const link of ordered) {
@@ -31010,51 +33568,59 @@ async function resolveResultChatTarget(ticketId, channelId) {
 		const triggers = await db.trigger.listByThread(thread.id);
 		return {
 			thread,
-			trigger: [...triggers].reverse().find((item) => item.human === 1) ?? triggers.at(-1)
+			trigger: triggers.find((item) => item.human === 1) ?? triggers[0]
 		};
 	}
 	return null;
 }
-async function notifyTicketReady(ticketId) {
+async function notifyTicketReady(ticketId, options) {
 	const ticket = await db.ticket.findById(ticketId);
-	if (!ticket) return;
+	if (!ticket) return null;
 	const channelId = ticket.channelId;
 	const isChat = isChatChannelId(channelId);
 	const isBot = !isChat && isBotChannelId(channelId);
-	if (!isChat && !isBot) return;
-	const target = await resolveResultChatTarget(ticket.id, channelId);
-	if (!target) return;
+	if (!isChat && !isBot) return null;
+	const target = await resolveResultChatTarget(ticket.id, channelId, options?.triggerId);
+	if (!target) return null;
 	const cardData = await buildResultCardData(ticket.id);
-	if (!cardData) return;
-	const message = formatPlainResultCard(cardData, { channelPlatform: isBot ? "ds-bot" : chatPlatformOf(channelId) ?? void 0 });
+	if (!cardData) return null;
+	const platform = isBot ? "ds-bot" : chatPlatformOf(channelId) ?? void 0;
+	const message = formatPlainResultCard(cardData, { channelPlatform: platform });
 	const latestWorker = (await db.worker.listByTicket(ticket.id)).at(-1);
 	const revisionKey = latestWorker?.reportAt ?? latestWorker?.endedAt ?? ticket.updatedAt;
-	const dedupeKey = `result:${ticket.id}:${revisionKey}`;
+	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-vgYHD46c.js");
+			const { bot } = await import("./bot-Dpkg40I4.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-CB_fDU97.js");
+			const { chat } = await import("./chat-kefoCaN7.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
-	const existing = await db.inbox.findLatestResultByTicket(ticket.id, channelId);
-	if (existing && (existing.status === "pending" || existing.dedupeKey === dedupeKey)) {
-		if (existing.externalMessageId) {
-			await refreshResultCard(ticket.id);
-			return;
+	if (platform === "feishu") await finalizeFeishuProgressCard(ticket.id, "ready").catch(() => void 0);
+	if (!options?.forceNew) {
+		const existing = await db.inbox.findLatestResultByTicket(ticket.id, channelId);
+		if (existing && (existing.status === "pending" || existing.dedupeKey === dedupeKey)) {
+			if (existing.externalMessageId) {
+				await refreshResultCard(ticket.id);
+				return { inboxId: existing.id };
+			}
+			if (existing.status === "pending") {
+				await publishRow(existing.id);
+				return { inboxId: existing.id };
+			}
+			return { inboxId: existing.id };
 		}
-		if (existing.status === "pending") {
-			await publishRow(existing.id);
-			return;
-		}
-		return;
 	}
 	const extracted = isBotChannelId(channelId) ? extractBotScopeAndId(channelId, target.thread.refId) : extractChatScopeAndId(channelId, target.thread.refId);
-	await publishRow((await db.inbox.enqueue({
+	let effectiveTriggerId = target.trigger?.id ?? null;
+	if (effectiveTriggerId) {
+		if (await db.inbox.findByTriggerAndPurpose(effectiveTriggerId, "result")) effectiveTriggerId = null;
+	}
+	const row = await db.inbox.enqueue({
 		type: "user",
 		origin: "system",
 		kind: "notice",
@@ -31065,14 +33631,16 @@ async function notifyTicketReady(ticketId) {
 		projectId: ticket.projectId,
 		ticketId: ticket.id,
 		threadId: target.thread.id,
-		triggerId: target.trigger?.id ?? null,
-		...!target.trigger ? {
+		triggerId: effectiveTriggerId,
+		...!effectiveTriggerId ? {
 			targetType: extracted.scope === "direct" ? "bot" : "group",
 			targetId: extracted.chatId
 		} : {},
 		title: `结果待验收 · ${ticket.id} ${ticket.title}`,
 		message
-	})).id);
+	});
+	await publishRow(row.id);
+	return { inboxId: row.id };
 }
 async function refreshResultCard(ticketId, options) {
 	const ticket = await db.ticket.findById(ticketId);
@@ -31081,8 +33649,1964 @@ async function refreshResultCard(ticketId, options) {
 	if (!latest?.externalMessageId) return;
 	const cardData = await buildResultCardData(ticket.id);
 	if (!cardData) return;
-	const { chat } = await import("./chat-CB_fDU97.js");
+	if (chatPlatformOf(ticket.channelId) === "feishu") {
+		if (await refreshFeishuCardKitResult(ticket.id, cardData, {
+			...options,
+			messageId: latest.externalMessageId
+		}).catch(() => false)) return;
+	}
+	const { chat } = await import("./chat-kefoCaN7.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
+}
+// src/channel/chat/providers/feishu/card.ts
+const FEISHU_PROGRESS_ELEMENT_ID = "progress_md";
+function isRecord$1(value) {
+	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+function parseValueRecord(raw) {
+	if (isRecord$1(raw)) return raw;
+	if (typeof raw !== "string" || !raw.trim()) return null;
+	try {
+		const parsed = JSON.parse(raw);
+		return isRecord$1(parsed) ? parsed : null;
+	} catch {
+		return null;
+	}
+}
+function buildApprovalBodyMarkdown(approval, question) {
+	const lines = [];
+	if (approval.kind === "group_preset") {
+		const presetLabel = approval.targetPreset ? CHAT_SCENARIO_PRESET_LABELS[approval.targetPreset] : "自定义";
+		if (approval.chatName?.trim()) lines.push(`**目标群聊：** ${approval.chatName.trim()}`);
+		lines.push(`**拟切换预设：** ${presetLabel}`);
+		const detail = approval.summary?.trim() || question?.trim() || approval.question.trim();
+		if (detail) lines.push("", detail);
+		return lines.join("\n");
+	}
+	if (approval.title?.trim()) lines.push(`**拟建工单：** ${approval.title.trim()}`);
+	if (approval.requesterName?.trim()) lines.push(`**发起人：** ${approval.requesterName.trim()}${approval.scope === "direct" ? "（私聊）" : ""}`);
+	if (approval.projectId?.trim()) lines.push(`**所属项目：** \`${approval.projectId.trim()}\``);
+	const detail = approval.summary?.trim() || question?.trim() || approval.question.trim();
+	if (detail) {
+		if (lines.length > 0) lines.push("");
+		lines.push(detail);
+	}
+	return lines.join("\n") || "检测到可跟进事项，请确认是否创建工单。";
+}
+function buildFeishuApprovalCard(approval, question, options) {
+	const isPreset = approval.kind === "group_preset";
+	const presetLabel = approval.targetPreset ? CHAT_SCENARIO_PRESET_LABELS[approval.targetPreset] : "自定义";
+	const headerTitle = isPreset ? `群聊预设切换确认 · ${presetLabel}` : approval.title?.trim() ? `建单确认 · ${approval.title.trim()}` : "建单确认";
+	const markdown = buildApprovalBodyMarkdown(approval, question);
+	if (options?.visualPackage) {
+		const visualElements = buildFeishuVisualElements(options.visualPackage, options.feishuImageKeys ?? {}, { fallbackAlt: headerTitle });
+		return {
+			schema: "2.0",
+			config: {
+				wide_screen_mode: true,
+				update_multi: true
+			},
+			header: {
+				title: {
+					tag: "plain_text",
+					content: headerTitle.slice(0, 80)
+				},
+				template: "blue"
+			},
+			body: { elements: [
+				{
+					tag: "markdown",
+					content: markdown
+				},
+				...visualElements,
+				{ tag: "hr" },
+				{
+					tag: "column_set",
+					flex_mode: "none",
+					horizontal_spacing: "small",
+					columns: [v2ButtonColumn({
+						tag: "button",
+						text: {
+							tag: "plain_text",
+							content: isPreset ? "同意切换" : "确认执行"
+						},
+						type: "primary",
+						behaviors: [{
+							type: "callback",
+							value: {
+								action: "approve",
+								askId: approval.askId,
+								channelId: "feishu"
+							}
+						}]
+					}), v2ButtonColumn({
+						tag: "button",
+						text: {
+							tag: "plain_text",
+							content: isPreset ? "保持不变" : "忽略"
+						},
+						type: "danger",
+						behaviors: [{
+							type: "callback",
+							value: {
+								action: "reject",
+								askId: approval.askId,
+								channelId: "feishu"
+							}
+						}]
+					})]
+				},
+				{
+					tag: "markdown",
+					content: `<font color="grey">${isPreset ? `仅管理员可操作；也可引用回复「同意」或「保持不变」（ID: ${approval.askId}）` : `也可引用回复「同意」或「忽略」（ID: ${approval.askId}）`}</font>`,
+					text_size: "notation"
+				}
+			] }
+		};
+	}
+	const actions = [{
+		tag: "button",
+		text: {
+			tag: "plain_text",
+			content: isPreset ? "同意切换" : "允许建单"
+		},
+		type: "primary",
+		value: {
+			action: "approve",
+			askId: approval.askId,
+			channelId: "feishu"
+		}
+	}, {
+		tag: "button",
+		text: {
+			tag: "plain_text",
+			content: isPreset ? "保持不变" : "忽略"
+		},
+		type: "danger",
+		value: {
+			action: "reject",
+			askId: approval.askId,
+			channelId: "feishu"
+		}
+	}];
+	return {
+		config: {
+			wide_screen_mode: true,
+			update_multi: true
+		},
+		header: {
+			title: {
+				tag: "plain_text",
+				content: headerTitle
+			},
+			template: "blue"
+		},
+		elements: [
+			{
+				tag: "markdown",
+				content: markdown
+			},
+			{ tag: "hr" },
+			{
+				tag: "action",
+				actions
+			},
+			{
+				tag: "note",
+				elements: [{
+					tag: "plain_text",
+					content: isPreset ? `仅管理员可操作；也可引用回复「同意」或「保持不变」（ID: ${approval.askId}）` : `也可引用回复「同意」或「忽略」（ID: ${approval.askId}）`
+				}]
+			}
+		]
+	};
+}
+function buildFeishuApprovalDecisionCard(summary, statusText) {
+	const isApproved = summary.status === "approved";
+	const isRejected = summary.status === "rejected";
+	const isPreset = summary.kind === "group_preset";
+	const presetLabel = summary.targetPreset ? CHAT_SCENARIO_PRESET_LABELS[summary.targetPreset] : "自定义";
+	const template = isApproved ? "green" : isRejected ? "grey" : "blue";
+	const titlePrefix = isPreset ? isApproved ? `已切换群聊预设 · ${presetLabel}` : isRejected ? "已保持原预设" : "群聊预设切换确认" : isApproved ? "已允许建单" : isRejected ? "已忽略建单" : "建单确认";
+	const headerTitle = isPreset ? titlePrefix : summary.title?.trim() ? `${titlePrefix} · ${summary.title.trim()}` : titlePrefix;
+	const markdown = buildApprovalBodyMarkdown(summary);
+	const noteParts = [statusText.trim() || titlePrefix];
+	if (summary.decidedBy?.trim() && !noteParts[0].includes(summary.decidedBy.trim())) noteParts.push(`操作人：${summary.decidedBy.trim()}`);
+	return {
+		config: {
+			wide_screen_mode: true,
+			update_multi: true
+		},
+		header: {
+			title: {
+				tag: "plain_text",
+				content: headerTitle
+			},
+			template
+		},
+		elements: [
+			{
+				tag: "markdown",
+				content: markdown
+			},
+			{ tag: "hr" },
+			{
+				tag: "note",
+				elements: [{
+					tag: "plain_text",
+					content: noteParts.join(" · ")
+				}]
+			}
+		]
+	};
+}
+const OPTION_LINE_RE = /^\s*(?:\d+[.)、]|[A-D][.)、]|[-*]\s*\[?\d+\]?)\s+(\S.*)$/i;
+const RECOMMENDED_MARKER_RE = /\((?:recommended|推荐)\)|（推荐）|【推荐】/i;
+function parseFeishuAskOptions(question) {
+	const lines = question.split(/\r?\n/);
+	const options = [];
+	const promptLines = [];
+	for (const rawLine of lines) {
+		const match = OPTION_LINE_RE.exec(rawLine);
+		if (match && options.length < 4) {
+			const text = match[1].trim();
+			const recommended = RECOMMENDED_MARKER_RE.test(text);
+			const labelSource = text.replace(RECOMMENDED_MARKER_RE, "").replace(/\s+/g, " ").trim() || text;
+			const shortLabel = labelSource.length > 12 ? `${labelSource.slice(0, 11)}…` : labelSource;
+			options.push({
+				label: recommended ? `${shortLabel} (推荐)` : shortLabel,
+				value: labelSource,
+				recommended
+			});
+			continue;
+		}
+		promptLines.push(rawLine);
+	}
+	if (options.length < 2) return {
+		prompt: question.trim(),
+		options: []
+	};
+	return {
+		prompt: promptLines.join("\n").trim() || question.trim(),
+		options
+	};
+}
+function buildFeishuAskCard(askId, question, explicitOptions, options) {
+	const parsed = explicitOptions?.length ? {
+		prompt: question.trim(),
+		options: [...explicitOptions]
+	} : parseFeishuAskOptions(question);
+	const hasOptions = parsed.options.length >= 2;
+	if (options?.visualPackage) {
+		const visualElements = buildFeishuVisualElements(options.visualPackage, options.feishuImageKeys ?? {}, { fallbackAlt: options.visualPackage.headline || "附图" });
+		const v2Elements = [
+			{
+				tag: "markdown",
+				content: question.trim()
+			},
+			...visualElements,
+			{ tag: "hr" }
+		];
+		if (hasOptions) v2Elements.push({
+			tag: "column_set",
+			flex_mode: "none",
+			horizontal_spacing: "small",
+			columns: parsed.options.slice(0, 4).map((opt) => v2ButtonColumn({
+				tag: "button",
+				text: {
+					tag: "plain_text",
+					content: opt.label
+				},
+				type: opt.recommended ? "primary" : "default",
+				behaviors: [{
+					type: "callback",
+					value: {
+						action: "answer",
+						askId,
+						optionText: opt.value,
+						channelId: "feishu"
+					}
+				}]
+			}))
+		});
+		v2Elements.push({
+			tag: "column_set",
+			flex_mode: "none",
+			horizontal_spacing: "small",
+			columns: [v2ButtonColumn({
+				tag: "button",
+				text: {
+					tag: "plain_text",
+					content: "关闭 / 忽略"
+				},
+				type: "default",
+				behaviors: [{
+					type: "callback",
+					value: {
+						action: "ask_dismiss",
+						askId,
+						channelId: "feishu"
+					}
+				}]
+			})]
+		}, {
+			tag: "markdown",
+			content: `<font color="grey">${hasOptions ? `点击按钮作答或关闭，也可在话题内直接回复（ID: ${askId}）` : `直接在话题内回复即可作答；无需处理可点击关闭（ID: ${askId}）`}</font>`,
+			text_size: "notation"
+		});
+		return {
+			schema: "2.0",
+			config: {
+				wide_screen_mode: true,
+				update_multi: true
+			},
+			header: {
+				title: {
+					tag: "plain_text",
+					content: hasOptions ? "需要你确认选择" : "需要你的回复"
+				},
+				template: "blue"
+			},
+			body: { elements: v2Elements }
+		};
+	}
+	const dismissButton = {
+		tag: "button",
+		text: {
+			tag: "plain_text",
+			content: "关闭 / 忽略"
+		},
+		type: "default",
+		value: {
+			action: "ask_dismiss",
+			askId,
+			channelId: "feishu"
+		}
+	};
+	const optionActions = hasOptions ? parsed.options.slice(0, 4).map((opt) => ({
+		tag: "button",
+		text: {
+			tag: "plain_text",
+			content: opt.label
+		},
+		type: opt.recommended ? "primary" : "default",
+		value: {
+			action: "answer",
+			askId,
+			optionText: opt.value,
+			channelId: "feishu"
+		}
+	})) : [];
+	const elements = [{
+		tag: "markdown",
+		content: question.trim()
+	}, { tag: "hr" }];
+	if (hasOptions) elements.push({
+		tag: "action",
+		actions: optionActions
+	}, {
+		tag: "action",
+		actions: [dismissButton]
+	});
+	else elements.push({
+		tag: "action",
+		actions: [dismissButton]
+	});
+	elements.push({
+		tag: "note",
+		elements: [{
+			tag: "plain_text",
+			content: hasOptions ? `点击按钮作答或关闭，也可在话题内直接回复（ID: ${askId}）` : `直接在话题内回复即可作答；无需处理可点击关闭（ID: ${askId}）`
+		}]
+	});
+	return {
+		config: {
+			wide_screen_mode: true,
+			update_multi: true
+		},
+		header: {
+			title: {
+				tag: "plain_text",
+				content: hasOptions ? "需要你确认选择" : "需要你的回复"
+			},
+			template: "blue"
+		},
+		elements
+	};
+}
+function buildFeishuAskClosedCard(input) {
+	const isAnswered = input.status === "answered";
+	const baseQuestion = input.question.trim();
+	const answerText = input.answer?.trim();
+	const markdownParts = [];
+	if (baseQuestion) markdownParts.push(baseQuestion);
+	if (isAnswered && answerText) markdownParts.push(`**已回复：** ${answerText.slice(0, 500)}`);
+	const content = markdownParts.join("\n\n") || (isAnswered ? "该提问已回答。" : "该提问已关闭/忽略。");
+	const noteText = input.note.trim() || (isAnswered ? "已回答" : "已关闭 / 已忽略");
+	return {
+		config: {
+			wide_screen_mode: true,
+			update_multi: true
+		},
+		header: {
+			title: {
+				tag: "plain_text",
+				content: isAnswered ? "已回答" : "已关闭"
+			},
+			template: isAnswered ? "green" : "grey"
+		},
+		elements: [
+			{
+				tag: "markdown",
+				content
+			},
+			{ tag: "hr" },
+			{
+				tag: "note",
+				elements: [{
+					tag: "plain_text",
+					content: noteText
+				}]
+			}
+		]
+	};
+}
+function buildFeishuAskAnsweredCard(question, selectedText, actor) {
+	const noteParts = [`已选择：${selectedText}`];
+	if (actor?.trim()) noteParts.push(`操作人：${actor.trim()}`);
+	return buildFeishuAskClosedCard({
+		question,
+		status: "answered",
+		answer: selectedText,
+		note: noteParts.join(" · ")
+	});
+}
+function v2ButtonColumn(button) {
+	return {
+		tag: "column",
+		width: "auto",
+		elements: [button]
+	};
+}
+function formatElapsedDuration(startedAt, nowMs) {
+	const startMs = Date.parse(startedAt);
+	if (!Number.isFinite(startMs)) return "0s";
+	const seconds = Math.max(0, Math.floor((nowMs - startMs) / 1e3));
+	const hours = Math.floor(seconds / 3600);
+	const minutes = Math.floor(seconds % 3600 / 60);
+	const secs = seconds % 60;
+	if (hours > 0) return `${hours}h ${minutes}m`;
+	if (minutes > 0) return `${minutes}m ${secs}s`;
+	return `${secs}s`;
+}
+function clampSingleLine(value, maxLen) {
+	const normalized = value.replace(/\s+/g, " ").trim();
+	if (normalized.length <= maxLen) return normalized;
+	return `${normalized.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`;
+}
+function renderCompactDots(done, total) {
+	if (total <= 0) return "";
+	const ratio = Math.max(0, Math.min(1, done / total));
+	const slots = 5;
+	const filled = Math.round(ratio * slots);
+	return `${"●".repeat(filled)}${"○".repeat(slots - filled)}`;
+}
+function groupProgressPhases(tasks) {
+	const activeTasks = tasks.filter((item) => item.status !== "retired");
+	const ids = new Set(activeTasks.map((item) => item.id));
+	const byParent = /* @__PURE__ */ new Map();
+	for (const task of activeTasks) {
+		const key = task.parent && ids.has(task.parent) ? task.parent : null;
+		const list = byParent.get(key);
+		if (list) list.push(task);
+		else byParent.set(key, [task]);
+	}
+	const visited = /* @__PURE__ */ new Set();
+	const phases = [];
+	const collectChildren = (parentId, depth, acc) => {
+		const siblings = byParent.get(parentId) ?? [];
+		for (const item of siblings) {
+			if (visited.has(item.id)) continue;
+			visited.add(item.id);
+			acc.push({
+				task: item,
+				depth
+			});
+			collectChildren(item.id, Math.min(depth + 1, 2), acc);
+		}
+	};
+	const addRoot = (root) => {
+		if (visited.has(root.id)) return;
+		visited.add(root.id);
+		const rawChildren = [];
+		collectChildren(root.id, 1, rawChildren);
+		const children = rawChildren.map((entry, idx) => ({
+			task: entry.task,
+			depth: entry.depth,
+			isLast: idx === rawChildren.length - 1
+		}));
+		phases.push({
+			root,
+			children
+		});
+	};
+	for (const root of byParent.get(null) ?? []) addRoot(root);
+	for (const task of activeTasks) if (!visited.has(task.id)) addRoot(task);
+	return phases;
+}
+function formatRootIcon(status) {
+	switch (status) {
+		case "done": return "<font color=\"green\">✓</font>";
+		case "active": return "<font color=\"blue\">▸</font>";
+		case "paused": return "<font color=\"orange\">‖</font>";
+		case "blocked": return "<font color=\"red\">✕</font>";
+		default: return "<font color=\"grey\">●</font>";
+	}
+}
+function formatAttentionTag(status) {
+	if (status === "active") return " <text_tag color='blue'>进行中</text_tag>";
+	if (status === "blocked") return " <text_tag color='red'>受阻</text_tag>";
+	if (status === "paused") return " <text_tag color='orange'>已暂停</text_tag>";
+	return "";
+}
+function formatProgressTreeLines(phases, maxItems = 14) {
+	const lines = [];
+	const hasAnyChildren = phases.some((phase) => phase.children.length > 0);
+	let totalItems = 0;
+	for (const phase of phases) totalItems += 1 + phase.children.length;
+	let emitted = 0;
+	for (let i = 0; i < phases.length; i += 1) {
+		if (emitted >= maxItems) break;
+		const phase = phases[i];
+		if (hasAnyChildren && i > 0) lines.push("");
+		const root = phase.root;
+		const icon = formatRootIcon(root.status);
+		const priority = root.priority ? ` \`${root.priority}\`` : "";
+		const childTotal = phase.children.length;
+		const childDone = phase.children.filter((c) => c.task.status === "done").length;
+		const countSuffix = childTotal > 0 ? ` <font color="grey">(${childDone}/${childTotal})</font>` : "";
+		const tag = formatAttentionTag(root.status);
+		const rootNote = childTotal === 0 && root.note?.trim() && (root.status === "active" || root.status === "blocked" || root.status === "paused") ? ` <font color="grey">— ${clampSingleLine(root.note, 50)}</font>` : "";
+		lines.push(`${icon} **${i + 1}. ${root.title}**${priority}${countSuffix}${tag}${rootNote}`);
+		emitted += 1;
+		for (const child of phase.children) {
+			if (emitted >= maxItems) break;
+			const prefix = `${child.depth > 1 ? "\xA0\xA0\xA0\xA0" : "\xA0\xA0"}${child.isLast ? "└ " : "│ "}`;
+			const t = child.task;
+			const shortNote = t.note?.trim() ? ` <font color="grey">— ${clampSingleLine(t.note, 50)}</font>` : "";
+			if (t.status === "done") lines.push(`${prefix}<font color="green">✓</font> <font color="grey">${t.title}</font>`);
+			else if (t.status === "active") lines.push(`${prefix}<font color="blue">●</font> **${t.title}**${shortNote}`);
+			else if (t.status === "blocked") lines.push(`${prefix}<font color="red">✕</font> <text_tag color='red'>受阻</text_tag> **${t.title}**${shortNote}`);
+			else if (t.status === "paused") lines.push(`${prefix}<font color="orange">‖</font> <text_tag color='orange'>已暂停</text_tag> **${t.title}**${shortNote}`);
+			else lines.push(`${prefix}<font color="grey">○ ${t.title}</font>`);
+			emitted += 1;
+		}
+	}
+	if (totalItems > emitted) lines.push(`<font color="grey">… 另有 ${totalItems - emitted} 个步骤</font>`);
+	return lines;
+}
+function extractAttentionItems(reports) {
+	const latest = reports.at(-1);
+	if (!latest) return [];
+	return [...latest.summary.uncertainties, ...latest.summary.userActions].map((item) => item.trim()).filter(Boolean);
+}
+function formatReportClock(report) {
+	const raw = report.createdAt ?? report.end ?? report.start;
+	if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) return "";
+	const ms = raw >= 0xe8d4a51000 ? raw : raw >= 1e9 ? raw * 1e3 : 0;
+	if (!ms) return "";
+	const date = new Date(ms);
+	if (Number.isNaN(date.getTime())) return "";
+	return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+function buildStageReportPanelTitle(reports) {
+	const latest = reports.at(-1);
+	const base = `阶段播报（${reports.length}）`;
+	if (!latest) return base;
+	const clock = formatReportClock(latest);
+	const firstBullet = latest.summary.progress.map((item) => item.trim()).find(Boolean);
+	const suffix = [clock, firstBullet ? clampSingleLine(firstBullet, 26) : ""].filter(Boolean).join(" ");
+	return suffix ? `${base} · ${suffix}` : base;
+}
+function formatTimelineReportsMarkdown(reports, isFinished) {
+	const latest = reports.at(-1);
+	if (!latest) return "";
+	const lines = [];
+	const latestClock = formatReportClock(latest);
+	lines.push(latestClock ? `**最新进展** <font color="grey">· ${latestClock}</font>` : "**最新进展**");
+	for (const item of latest.summary.progress.slice(0, 3)) {
+		const cleaned = clampSingleLine(item, 90);
+		if (cleaned) lines.push(`• ${cleaned}`);
+	}
+	if (!isFinished && latest.summary.uncertainties.length > 0) {
+		const items = latest.summary.uncertainties.slice(0, 2).map((s) => clampSingleLine(s, 80)).filter(Boolean);
+		if (items.length > 0) lines.push(`<font color="orange">风险/待确认：</font>${items.join("；")}`);
+	}
+	if (!isFinished && latest.summary.userActions.length > 0) {
+		const items = latest.summary.userActions.slice(0, 2).map((s) => clampSingleLine(s, 80)).filter(Boolean);
+		if (items.length > 0) lines.push(`<font color="orange">建议关注：</font>${items.join("；")}`);
+	}
+	if (reports.length > 1) {
+		const earlier = reports.slice(0, -1);
+		const recentEarlier = earlier.slice(-3).reverse();
+		lines.push("");
+		for (let i = 0; i < recentEarlier.length; i += 1) {
+			const report = recentEarlier[i];
+			const num = earlier.length - i;
+			const clock = formatReportClock(report);
+			const firstBullet = report.summary.progress.map((item) => item.trim()).find(Boolean);
+			const teaser = firstBullet ? clampSingleLine(firstBullet, 48) : "阶段更新";
+			const prefix = clock ? `历史 #${num} · ${clock} ` : `历史 #${num} · `;
+			lines.push(`<font color="grey">${prefix}${teaser}</font>`);
+		}
+	}
+	return lines.join("\n");
+}
+function resolveProgressStatusMeta(data) {
+	const hasBlocked = Boolean(data.timeline?.tasks.some((task) => task.status === "blocked"));
+	if (data.status === "failed") return {
+		template: "red",
+		headerPrefix: "执行失败",
+		statusTag: "<text_tag color='red'>执行失败</text_tag>"
+	};
+	if (data.status === "cancelled") return {
+		template: "grey",
+		headerPrefix: "已取消",
+		statusTag: "<text_tag color='neutral'>已取消</text_tag>"
+	};
+	if (data.status === "done") return {
+		template: "green",
+		headerPrefix: "已完成",
+		statusTag: "<text_tag color='green'>已完成</text_tag>"
+	};
+	if (data.status === "ready") return {
+		template: "green",
+		headerPrefix: "已完成执行",
+		statusTag: "<text_tag color='green'>已完成执行</text_tag>"
+	};
+	if (data.paused) return {
+		template: "orange",
+		headerPrefix: "已暂停",
+		statusTag: "<text_tag color='orange'>已暂停</text_tag>"
+	};
+	if (hasBlocked) return {
+		template: "orange",
+		headerPrefix: "执行受阻",
+		statusTag: "<text_tag color='orange'>执行受阻</text_tag>"
+	};
+	if (data.status === "queued") return {
+		template: "blue",
+		headerPrefix: "已创建工单",
+		statusTag: "<text_tag color='blue'>排队中</text_tag>"
+	};
+	return {
+		template: "blue",
+		headerPrefix: "执行中",
+		statusTag: "<text_tag color='blue'>执行中</text_tag>"
+	};
+}
+function isProgressFinished(data) {
+	const [done, total] = data.timeline?.progress ?? [0, 0];
+	return data.status === "ready" || data.status === "done" || data.status === "cancelled" || total > 0 && done >= total;
+}
+function buildProgressBodyMarkdown(data, validReports) {
+	const lines = [];
+	const phases = data.timeline ? groupProgressPhases(data.timeline.tasks) : [];
+	if (phases.length > 0) lines.push(...formatProgressTreeLines(phases));
+	else {
+		const desc = data.description?.trim();
+		if (desc) {
+			const compactDesc = desc.length > 300 ? `${desc.slice(0, 299)}…` : desc;
+			lines.push(`**${data.title}**`, compactDesc, "");
+		} else lines.push(`**${data.title}**`, "");
+		lines.push(data.status === "queued" ? "<font color=\"grey\">排队中，等待 Worker 接单执行…</font>" : "<font color=\"grey\">Worker 已启动，正在分析需求并规划执行步骤…</font>");
+	}
+	const attention = isProgressFinished(data) ? [] : extractAttentionItems(validReports);
+	if (attention.length > 0) lines.push("", `<font color="orange">⚠ 待关注：${attention.slice(0, 2).map((item) => clampSingleLine(item, 80)).join("；")}</font>`);
+	if (data.note?.trim()) lines.push("", `**说明：** ${data.note.trim()}`);
+	return lines.join("\n");
+}
+function buildFeishuProgressCard(data, _options) {
+	const nowMs = data.nowMs ?? Date.now();
+	const elapsed = formatElapsedDuration(data.startedAt, nowMs);
+	const [done, total] = data.timeline?.progress ?? [0, 0];
+	const validReports = filterValidTimelineReports(data.timeline?.reports ?? []);
+	const finished = isProgressFinished(data);
+	const { template, headerPrefix, statusTag } = resolveProgressStatusMeta(data);
+	const headerTitle = clampSingleLine(`${headerPrefix} · ${data.ticketId} ${data.title}`, 72);
+	const compactRepoSummary = data.repositories.length > 0 ? `${data.repositories.slice(0, 2).map((repo) => repo.branch ? `\`${repo.name}\` (${repo.branch})` : `\`${repo.name}\``).join("、")}${data.repositories.length > 2 ? ` 等 ${data.repositories.length} 个` : ""}` : "<font color=\"grey\">无绑定仓库</font>";
+	const compactDots = renderCompactDots(done, total);
+	const progressColumnContent = total > 0 ? `<font color="grey">执行进度</font>\n**${done} / ${total}** ${compactDots}\n${statusTag}` : `<font color="grey">执行进度</font>\n${statusTag}`;
+	const elements = [{
+		tag: "column_set",
+		flex_mode: "trisect",
+		background_style: "grey",
+		horizontal_spacing: "small",
+		columns: [
+			{
+				tag: "column",
+				width: "weighted",
+				weight: 1,
+				elements: [{
+					tag: "markdown",
+					content: `<font color="grey">项目与仓库</font>\n**${data.projectName || "未指定"}**\n${compactRepoSummary}`
+				}]
+			},
+			{
+				tag: "column",
+				width: "weighted",
+				weight: 1,
+				elements: [{
+					tag: "markdown",
+					content: progressColumnContent
+				}]
+			},
+			{
+				tag: "column",
+				width: "weighted",
+				weight: 1,
+				elements: [{
+					tag: "markdown",
+					content: `<font color="grey">已耗时</font>\n**${elapsed}**`
+				}]
+			}
+		]
+	}, {
+		tag: "markdown",
+		element_id: FEISHU_PROGRESS_ELEMENT_ID,
+		content: buildProgressBodyMarkdown(data, validReports)
+	}];
+	if (validReports.length > 0) elements.push({
+		tag: "collapsible_panel",
+		expanded: false,
+		border: {
+			color: "grey",
+			corner_radius: "8px"
+		},
+		header: { title: {
+			tag: "plain_text",
+			content: buildStageReportPanelTitle(validReports)
+		} },
+		elements: [{
+			tag: "markdown",
+			content: formatTimelineReportsMarkdown(validReports, finished)
+		}]
+	});
+	const hasHttpDetailUrl = isAbsoluteHttpUrl(data.detailUrl);
+	if (hasHttpDetailUrl) elements.push({ tag: "hr" }, {
+		tag: "column_set",
+		flex_mode: "none",
+		horizontal_spacing: "small",
+		columns: [v2ButtonColumn({
+			tag: "button",
+			text: {
+				tag: "plain_text",
+				content: "查看详情"
+			},
+			type: "default",
+			behaviors: [{
+				type: "open_url",
+				default_url: data.detailUrl
+			}]
+		})]
+	});
+	const baseFooter = data.status === "failed" ? `工单 ${data.ticketId} 执行异常，请前往 Web 详情页排查` : data.status === "cancelled" ? `工单 ${data.ticketId} 已取消` : data.status === "ready" ? `工单 ${data.ticketId} 已完成执行，请在验收卡片确认合入或打回` : data.status === "done" ? `工单 ${data.ticketId} 已完成` : data.status === "queued" ? `工单 ${data.ticketId} 已创建并排队 · Worker 启动后将自动原地更新` : "时间线变化或每分钟自动刷新";
+	const footerNote = !hasHttpDetailUrl && data.detailUrl ? `${baseFooter} · 详情：${data.detailUrl}` : baseFooter;
+	elements.push({
+		tag: "markdown",
+		content: `<font color="grey">${footerNote}</font>`,
+		text_size: "notation"
+	});
+	return {
+		schema: "2.0",
+		config: {
+			wide_screen_mode: true,
+			update_multi: true
+		},
+		header: {
+			title: {
+				tag: "plain_text",
+				content: headerTitle
+			},
+			template
+		},
+		body: { elements }
+	};
+}
+const RESULT_REPO_STATUS_TAGS = {
+	pending: "<text_tag color='neutral'>待处理</text_tag>",
+	ready: "<text_tag color='blue'>待合入</text_tag>",
+	merged: "<text_tag color='green'>已合入</text_tag>",
+	closed: "<text_tag color='neutral'>已关闭</text_tag>",
+	rejected: "<text_tag color='orange'>已打回</text_tag>"
+};
+function buildFeishuStatColumn(content) {
+	return {
+		tag: "column",
+		width: "weighted",
+		weight: 1,
+		elements: [{
+			tag: "markdown",
+			content
+		}]
+	};
+}
+function formatCompactMetricColumn(metric) {
+	const lines = [`<font color="grey">${clampSingleLine(metric.label, 18)}</font>`];
+	const valuePart = metric.before ? `${clampSingleLine(metric.before, 14)} → **${clampSingleLine(metric.value, 22)}**` : `**${clampSingleLine(metric.value, 22)}**`;
+	lines.push(valuePart);
+	if (metric.delta) {
+		const color = metric.tone === "good" ? "green" : metric.tone === "warn" ? "orange" : "neutral";
+		lines.push(`<text_tag color='${color}'>${clampSingleLine(metric.delta, 14)}</text_tag>`);
+	}
+	return buildFeishuStatColumn(lines.join("\n"));
+}
+function buildDynamicStatColumns(pkg, repositories) {
+	const columns = [];
+	const metrics = pkg?.metrics ?? [];
+	for (const metric of metrics.slice(0, 2)) columns.push(formatCompactMetricColumn(metric));
+	const verifications = pkg?.changeOverview?.verifications ?? [];
+	if (columns.length < 3 && verifications.length > 0) {
+		const passed = verifications.filter((item) => item.status === "passed").length;
+		const valueLine = verifications.filter((item) => item.status === "failed").length > 0 ? "<font color=\"red\">**有失败项**</font>" : `<font color="green">**${passed}/${verifications.length} 通过**</font>`;
+		columns.push(buildFeishuStatColumn(`<font color="grey">验证</font>\n${valueLine}`));
+	}
+	const dimensions = pkg?.changeOverview?.dimensions ?? [];
+	if (columns.length < 3 && dimensions.length > 0) {
+		const fw = dimensions.find((dim) => dim.key === "framework");
+		const deps = dimensions.find((dim) => dim.key === "dependencies");
+		const risk = dimensions.find((dim) => dim.status === "risk");
+		const changed = dimensions.filter((dim) => dim.status === "changed");
+		if (fw?.status === "unchanged" && deps?.status === "unchanged") columns.push(buildFeishuStatColumn("<font color=\"grey\">框架与依赖</font>\n**均未变更**"));
+		else if (risk) columns.push(buildFeishuStatColumn(`<font color="grey">风险提示</font>\n<font color="orange">**${clampSingleLine(risk.label, 14)}**</font>`));
+		else if (changed.length > 0) {
+			const label = clampSingleLine(changed.slice(0, 2).map((dim) => dim.label).join(" / "), 18);
+			columns.push(buildFeishuStatColumn(`<font color="grey">主要变更</font>\n**${label}**`));
+		}
+	}
+	if (columns.length < 3 && repositories.length > 0) {
+		const prRepo = repositories.find((repo) => repo.prUrl);
+		if (prRepo?.prUrl) {
+			const match = /\/(?:pull|pulls|merge_requests)\/(\d+)/i.exec(prRepo.prUrl);
+			const label = match ? `PR #${match[1]}` : "待合入";
+			columns.push(buildFeishuStatColumn(`<font color="grey">变更请求</font>\n**${label}**`));
+		}
+	}
+	return columns.slice(0, 3);
+}
+function buildCompactRadarTagStrip(dimensions) {
+	if (!dimensions.length) return null;
+	return [
+		...dimensions.filter((dim) => dim.status === "risk"),
+		...dimensions.filter((dim) => dim.status === "changed"),
+		...dimensions.filter((dim) => dim.status === "unchanged")
+	].slice(0, 6).map((dim) => {
+		if (dim.status === "risk") return `<text_tag color='orange'>! ${dim.label}</text_tag>`;
+		if (dim.status === "changed") return `<text_tag color='blue'>● ${dim.label}</text_tag>`;
+		return `<text_tag color='neutral'>${dim.label}未变</text_tag>`;
+	}).join(" ");
+}
+function buildVerificationBullets(verifications) {
+	return verifications.map((item) => {
+		const detail = item.detail ? ` <font color="grey">· ${clampSingleLine(item.detail, 40)}</font>` : "";
+		if (item.status === "passed") return `<font color="green">✓</font> ${clampSingleLine(item.name, 28)}${detail}`;
+		if (item.status === "failed") return `<font color="red">✕</font> ${clampSingleLine(item.name, 28)}${detail}`;
+		return `<font color="grey">○ ${clampSingleLine(item.name, 28)}${item.detail ? ` · ${clampSingleLine(item.detail, 40)}` : ""}</font>`;
+	});
+}
+function buildRenderableVisualBlocks(visuals, imageKeys) {
+	const blocks = [];
+	for (const visual of visuals) {
+		const shortTitle = clampSingleLine(visual.title, 40);
+		if (visual.kind === "image") {
+			const imgKey = imageKeys[visual.fileName];
+			if (!imgKey) continue;
+			blocks.push([{
+				tag: "markdown",
+				content: `**${shortTitle}**`
+			}, {
+				tag: "img",
+				img_key: imgKey,
+				alt: {
+					tag: "plain_text",
+					content: shortTitle
+				},
+				preview: true
+			}]);
+		} else if (visual.kind === "mermaid") {
+			const imgKey = visual.renderedFileName ? imageKeys[visual.renderedFileName] : void 0;
+			if (!imgKey) continue;
+			blocks.push([{
+				tag: "markdown",
+				content: `**${shortTitle}**`
+			}, {
+				tag: "img",
+				img_key: imgKey,
+				alt: {
+					tag: "plain_text",
+					content: shortTitle
+				},
+				preview: true
+			}]);
+		} else if (visual.kind === "compare") {
+			const beforeKey = imageKeys[visual.beforeFileName];
+			const afterKey = imageKeys[visual.afterFileName];
+			const beforeLabel = clampSingleLine(visual.beforeLabel || "改动前", 20);
+			const afterLabel = clampSingleLine(visual.afterLabel || "改动后", 20);
+			if (beforeKey && afterKey) blocks.push([{
+				tag: "markdown",
+				content: `**${shortTitle}**`
+			}, {
+				tag: "column_set",
+				flex_mode: "bisect",
+				horizontal_spacing: "small",
+				columns: [{
+					tag: "column",
+					width: "weighted",
+					weight: 1,
+					elements: [{
+						tag: "markdown",
+						content: `<font color="grey">${beforeLabel}</font>`
+					}, {
+						tag: "img",
+						img_key: beforeKey,
+						alt: {
+							tag: "plain_text",
+							content: beforeLabel
+						},
+						preview: true
+					}]
+				}, {
+					tag: "column",
+					width: "weighted",
+					weight: 1,
+					elements: [{
+						tag: "markdown",
+						content: `<font color="grey">${afterLabel}</font>`
+					}, {
+						tag: "img",
+						img_key: afterKey,
+						alt: {
+							tag: "plain_text",
+							content: afterLabel
+						},
+						preview: true
+					}]
+				}]
+			}]);
+			else if (afterKey || beforeKey) {
+				const singleKey = afterKey ?? beforeKey;
+				blocks.push([{
+					tag: "markdown",
+					content: `**${shortTitle}**`
+				}, {
+					tag: "img",
+					img_key: singleKey,
+					alt: {
+						tag: "plain_text",
+						content: shortTitle
+					},
+					preview: true
+				}]);
+			}
+		}
+	}
+	return blocks;
+}
+function buildChangeOverviewDetailLines(overview) {
+	if (!overview) return [];
+	const sections = [];
+	if (overview.dimensions.length > 0) {
+		const dimLines = ["**改动明细**"];
+		const active = overview.dimensions.filter((dim) => dim.status !== "unchanged");
+		for (const dim of active.slice(0, 6)) {
+			const prefix = dim.status === "risk" ? "<font color=\"orange\">!</font> " : "<font color=\"blue\">●</font> ";
+			dimLines.push(`${prefix}**${dim.label}**：${clampSingleLine(dim.detail, 90)}`);
+		}
+		const unchanged = overview.dimensions.filter((dim) => dim.status === "unchanged");
+		if (unchanged.length > 0) dimLines.push(`<font color="grey">未变更：${unchanged.map((dim) => dim.label).join("、")}</font>`);
+		sections.push(dimLines.join("\n"));
+	}
+	if (overview.modules.length > 0) {
+		const modLines = ["**涉及模块**"];
+		for (const mod of overview.modules.slice(0, 8)) {
+			const actionLabel = CHANGE_MODULE_ACTION_LABELS[mod.action] ?? mod.action;
+			modLines.push(`• [${actionLabel}] **${clampSingleLine(mod.area, 36)}** — ${clampSingleLine(mod.summary, 64)}`);
+		}
+		sections.push(modLines.join("\n"));
+	}
+	if (overview.verifications.length > 0) {
+		const verifyLines = ["**验证记录**", ...buildVerificationBullets(overview.verifications.slice(0, 8))];
+		sections.push(verifyLines.join("\n"));
+	}
+	return sections;
+}
+function extractHeadlineFromSummary(raw) {
+	return raw.split(/\r?\n/).map((line) => line.replace(/^[#>*\-\s]+/, "").trim()).find(Boolean) ?? raw.trim();
+}
+const VISUAL_STEP_STATUS_TAGS = {
+	pending: "<text_tag color='neutral'>待执行</text_tag>",
+	active: "<text_tag color='blue'>进行中</text_tag>",
+	done: "<text_tag color='green'>已完成</text_tag>",
+	risk: "<text_tag color='orange'>需关注</text_tag>"
+};
+function collectAvailableMergeMethods(repositories) {
+	const actionable = repositories.filter((repo) => repo.status === "ready" || repo.status === "rejected");
+	const source = actionable.length > 0 ? actionable : repositories;
+	const found = /* @__PURE__ */ new Set();
+	for (const repo of source) for (const method of repo.availableMergeMethods ?? []) found.add(method);
+	const ordered = [];
+	if (found.has("pr")) ordered.push("pr");
+	if (found.has("merge")) ordered.push("merge");
+	if (found.has("squash")) ordered.push("squash");
+	return ordered;
+}
+function buildFeishuVisualElements(pkg, imageKeys = {}, options) {
+	const elements = [];
+	const detailSections = [];
+	if (options?.includeHeadlineAndHighlights !== false) {
+		if (pkg.headline?.trim()) elements.push({
+			tag: "column_set",
+			flex_mode: "none",
+			background_style: "grey",
+			columns: [{
+				tag: "column",
+				width: "weighted",
+				weight: 1,
+				elements: [{
+					tag: "markdown",
+					content: `**${clampSingleLine(pkg.headline, 160)}**`
+				}]
+			}]
+		});
+		if (pkg.highlights.length > 0) {
+			const topHighlights = pkg.highlights.slice(0, 3);
+			elements.push({
+				tag: "markdown",
+				content: topHighlights.map((item) => `• ${clampSingleLine(item, 46)}`).join("\n")
+			});
+			if (pkg.highlights.length > 3 || topHighlights.some((item) => item.replace(/\s+/g, " ").trim().length > 46)) detailSections.push(["**全部核心要点**", ...pkg.highlights.slice(0, 8).map((item) => `• ${clampSingleLine(item, 140)}`)].join("\n"));
+		}
+	}
+	const statColumns = buildDynamicStatColumns(pkg, []);
+	if (statColumns.length > 0) elements.push({
+		tag: "column_set",
+		flex_mode: statColumns.length === 3 ? "trisect" : statColumns.length === 2 ? "bisect" : "none",
+		background_style: "grey",
+		horizontal_spacing: "small",
+		columns: statColumns
+	});
+	if (pkg.metrics.length > 2) detailSections.push(["**更多指标**", ...pkg.metrics.slice(2).map((m) => {
+		const val = m.before ? `${m.before} → ${m.value}` : m.value;
+		const delta = m.delta ? ` (${m.delta})` : "";
+		return `• **${m.label}**：${val}${delta}`;
+	})].join("\n"));
+	const radarStrip = buildCompactRadarTagStrip(pkg.changeOverview?.dimensions ?? []);
+	if (radarStrip) elements.push({
+		tag: "markdown",
+		content: radarStrip
+	});
+	if (pkg.steps?.length) {
+		const stepLines = ["**执行步骤**"];
+		pkg.steps.forEach((step, idx) => {
+			const tag = step.status ? `${VISUAL_STEP_STATUS_TAGS[step.status]} ` : "";
+			const detail = step.detail?.trim() ? ` — ${clampSingleLine(step.detail, 80)}` : "";
+			stepLines.push(`${idx + 1}. ${tag}**${clampSingleLine(step.title, 60)}**${detail}`);
+		});
+		elements.push({
+			tag: "markdown",
+			content: stepLines.join("\n")
+		});
+	}
+	const visualBlocks = buildRenderableVisualBlocks(pkg.visuals, imageKeys);
+	if (visualBlocks.length > 0) elements.push(...visualBlocks[0]);
+	detailSections.push(...buildChangeOverviewDetailLines(pkg.changeOverview));
+	const extraVisualBlocks = visualBlocks.slice(1);
+	if (detailSections.length > 0 || extraVisualBlocks.length > 0) {
+		const panelElements = [];
+		if (detailSections.length > 0) panelElements.push({
+			tag: "markdown",
+			content: detailSections.join("\n\n")
+		});
+		for (const block of extraVisualBlocks) panelElements.push(...block);
+		elements.push({
+			tag: "collapsible_panel",
+			expanded: false,
+			border: {
+				color: "grey",
+				corner_radius: "8px"
+			},
+			header: { title: {
+				tag: "plain_text",
+				content: extraVisualBlocks.length > 0 ? "查看改动明细、验证与更多截图" : "查看改动明细与验证"
+			} },
+			elements: panelElements
+		});
+	}
+	if (options?.includeArtifactNote !== false) {
+		const urlArtifacts = (pkg.artifacts ?? []).filter((artifact) => artifact.kind === "url" && isAbsoluteHttpUrl(artifact.url));
+		if (urlArtifacts.length > 0) elements.push({
+			tag: "markdown",
+			content: `**相关链接：** ${urlArtifacts.slice(0, 4).map((a) => `[${a.title}](${a.url})`).join(" · ")}`
+		});
+	}
+	return elements;
+}
+function buildFeishuResultCard(data, options) {
+	const isReady = data.status === "ready";
+	const isDone = data.status === "done";
+	const isCancelled = data.status === "cancelled";
+	const isRunning = data.status === "running";
+	const hasConflictKeyword = data.conflictFiles.some((item) => /conflict|冲突/i.test(item));
+	const hasMergeError = data.hasConflicts || data.conflictFiles.length > 0;
+	const template = isDone ? "green" : isCancelled ? "grey" : hasMergeError ? hasConflictKeyword ? "orange" : "red" : isRunning ? "orange" : "blue";
+	const headerTitle = clampSingleLine(`${isDone ? "已合入完成" : isCancelled ? "已放弃" : isRunning ? "已打回修改" : hasMergeError ? hasConflictKeyword ? "合入遇冲突" : "合入失败" : RESULT_STATUS_LABELS[data.status] || "结果待验收"} · ${data.ticketId} ${data.title}`, 72);
+	const pkg = data.deliverables ?? null;
+	const imageKeys = data.feishuImageKeys ?? {};
+	const summaryTrimmed = (data.summary || "").trim();
+	const headlineText = clampSingleLine(pkg?.headline?.trim() || extractHeadlineFromSummary(summaryTrimmed) || "已完成执行，请查看结果详情。", 160);
+	const elements = [{
+		tag: "column_set",
+		flex_mode: "none",
+		background_style: "grey",
+		columns: [{
+			tag: "column",
+			width: "weighted",
+			weight: 1,
+			elements: [{
+				tag: "markdown",
+				content: data.projectName ? `**${headlineText}**\n<font color="grey">项目：${data.projectName}</font>` : `**${headlineText}**`
+			}]
+		}]
+	}];
+	const statColumns = buildDynamicStatColumns(pkg, data.repositories);
+	if (statColumns.length > 0) elements.push({
+		tag: "column_set",
+		flex_mode: statColumns.length === 3 ? "trisect" : statColumns.length === 2 ? "bisect" : "none",
+		background_style: "grey",
+		horizontal_spacing: "small",
+		columns: statColumns
+	});
+	const detailSections = [];
+	if (pkg?.highlights.length) {
+		const topHighlights = pkg.highlights.slice(0, 3);
+		elements.push({
+			tag: "markdown",
+			content: topHighlights.map((item) => `• ${clampSingleLine(item, 46)}`).join("\n")
+		});
+		if (pkg.highlights.length > 3 || topHighlights.some((item) => item.replace(/\s+/g, " ").trim().length > 46)) detailSections.push(["**全部核心要点**", ...pkg.highlights.slice(0, 8).map((item) => `• ${clampSingleLine(item, 140)}`)].join("\n"));
+	}
+	if (pkg && pkg.metrics.length > 2) detailSections.push(["**更多指标**", ...pkg.metrics.slice(2).map((m) => {
+		const val = m.before ? `${m.before} → ${m.value}` : m.value;
+		const delta = m.delta ? ` (${m.delta})` : "";
+		return `• **${m.label}**：${val}${delta}`;
+	})].join("\n"));
+	const radarStrip = buildCompactRadarTagStrip(pkg?.changeOverview?.dimensions ?? []);
+	if (radarStrip) elements.push({
+		tag: "markdown",
+		content: radarStrip
+	});
+	const visualBlocks = pkg ? buildRenderableVisualBlocks(pkg.visuals, imageKeys) : [];
+	if (visualBlocks.length > 0) elements.push(...visualBlocks[0]);
+	detailSections.push(...buildChangeOverviewDetailLines(pkg?.changeOverview));
+	if (pkg?.steps?.length) {
+		const stepLines = ["**执行步骤**"];
+		pkg.steps.forEach((step, idx) => {
+			const detail = step.detail?.trim() ? ` — ${clampSingleLine(step.detail, 80)}` : "";
+			stepLines.push(`${idx + 1}. **${clampSingleLine(step.title, 60)}**${detail}`);
+		});
+		detailSections.push(stepLines.join("\n"));
+	}
+	if (summaryTrimmed && summaryTrimmed.length > headlineText.length + 12) detailSections.push(`**完整报告**\n${summaryTrimmed.slice(0, 6e3)}`);
+	const extraVisualBlocks = visualBlocks.slice(1);
+	if (detailSections.length > 0 || extraVisualBlocks.length > 0) {
+		const panelElements = [];
+		if (detailSections.length > 0) panelElements.push({
+			tag: "markdown",
+			content: detailSections.join("\n\n")
+		});
+		for (const block of extraVisualBlocks) panelElements.push(...block);
+		elements.push({
+			tag: "collapsible_panel",
+			expanded: false,
+			border: {
+				color: "grey",
+				corner_radius: "8px"
+			},
+			header: { title: {
+				tag: "plain_text",
+				content: extraVisualBlocks.length > 0 ? "查看改动明细、验证与更多截图" : "查看改动明细与验证"
+			} },
+			elements: panelElements
+		});
+	}
+	const tailLines = [];
+	const urlArtifacts = (pkg?.artifacts ?? []).filter((artifact) => artifact.kind === "url" && isAbsoluteHttpUrl(artifact.url));
+	if (urlArtifacts.length > 0) tailLines.push(`**相关链接：** ${urlArtifacts.slice(0, 4).map((a) => `[${a.title}](${a.url})`).join(" · ")}`);
+	if (data.repositories.length > 0) {
+		if (tailLines.length > 0) tailLines.push("");
+		for (const repo of data.repositories) {
+			const statusTag = RESULT_REPO_STATUS_TAGS[repo.status] ?? `<text_tag color='neutral'>${REPO_STATUS_LABELS[repo.status] ?? repo.status}</text_tag>`;
+			const pr = repo.prUrl ? ` · [PR](${repo.prUrl})` : "";
+			const err = repo.mergeError ? `\n<font color="red">⚠ ${clampSingleLine(repo.mergeError, 220)}</font>` : "";
+			tailLines.push(`• **${repo.name}** ${statusTag}${pr}${err}`);
+		}
+	}
+	const hasHttpUrl = isAbsoluteHttpUrl(data.resultUrl);
+	if (!hasHttpUrl && data.resultUrl) {
+		if (tailLines.length > 0) tailLines.push("");
+		tailLines.push(`<font color="grey">结果路径：\`${data.resultUrl}\`</font>`);
+	}
+	if (tailLines.length > 0) elements.push({
+		tag: "markdown",
+		content: tailLines.join("\n")
+	});
+	const actionColumns = [];
+	if (isReady) {
+		if (data.repositories.length === 0) actionColumns.push(v2ButtonColumn({
+			tag: "button",
+			text: {
+				tag: "plain_text",
+				content: "确认完成"
+			},
+			type: "primary",
+			behaviors: [{
+				type: "callback",
+				value: {
+					action: "result_merge",
+					ticketId: data.ticketId,
+					channelId: "feishu"
+				}
+			}]
+		}));
+		else {
+			const methods = collectAvailableMergeMethods(data.repositories);
+			if (methods.length === 0) actionColumns.push(v2ButtonColumn({
+				tag: "button",
+				text: {
+					tag: "plain_text",
+					content: "同意合入"
+				},
+				type: "primary",
+				behaviors: [{
+					type: "callback",
+					value: {
+						action: "result_merge",
+						ticketId: data.ticketId,
+						channelId: "feishu"
+					}
+				}]
+			}));
+			else {
+				const hasPr = methods.includes("pr");
+				if (hasPr) actionColumns.push(v2ButtonColumn({
+					tag: "button",
+					text: {
+						tag: "plain_text",
+						content: "合入 PR"
+					},
+					type: "primary",
+					behaviors: [{
+						type: "callback",
+						value: {
+							action: "result_merge",
+							ticketId: data.ticketId,
+							mergeMethod: "pr",
+							channelId: "feishu"
+						}
+					}]
+				}));
+				if (methods.includes("merge")) actionColumns.push(v2ButtonColumn({
+					tag: "button",
+					text: {
+						tag: "plain_text",
+						content: "Merge 合入"
+					},
+					type: hasPr ? "default" : "primary",
+					behaviors: [{
+						type: "callback",
+						value: {
+							action: "result_merge",
+							ticketId: data.ticketId,
+							mergeMethod: "merge",
+							channelId: "feishu"
+						}
+					}]
+				}));
+				if (methods.includes("squash")) actionColumns.push(v2ButtonColumn({
+					tag: "button",
+					text: {
+						tag: "plain_text",
+						content: "Squash 合入"
+					},
+					type: "default",
+					behaviors: [{
+						type: "callback",
+						value: {
+							action: "result_merge",
+							ticketId: data.ticketId,
+							mergeMethod: "squash",
+							channelId: "feishu"
+						}
+					}]
+				}));
+			}
+		}
+		actionColumns.push(v2ButtonColumn({
+			tag: "button",
+			text: {
+				tag: "plain_text",
+				content: "放弃"
+			},
+			type: "danger",
+			behaviors: [{
+				type: "callback",
+				value: {
+					action: "result_dismiss",
+					ticketId: data.ticketId,
+					channelId: "feishu"
+				}
+			}]
+		}));
+	}
+	if (hasHttpUrl) actionColumns.push(v2ButtonColumn({
+		tag: "button",
+		text: {
+			tag: "plain_text",
+			content: "查看详情"
+		},
+		type: isReady ? "default" : "primary",
+		behaviors: [{
+			type: "open_url",
+			default_url: data.resultUrl
+		}]
+	}));
+	if (actionColumns.length > 0) elements.push({ tag: "hr" }, {
+		tag: "column_set",
+		flex_mode: "none",
+		horizontal_spacing: "small",
+		columns: actionColumns
+	});
+	if (isReady) elements.push({
+		tag: "form",
+		name: `result_reject_form_${data.ticketId.replace(/[^\w-]/g, "_")}`,
+		elements: [{
+			tag: "input",
+			name: "reject_reason",
+			placeholder: {
+				tag: "plain_text",
+				content: "如需打回修改，请填写修改原因或具体意见…"
+			},
+			width: "fill"
+		}, {
+			tag: "button",
+			name: "submit_reject",
+			text: {
+				tag: "plain_text",
+				content: "提交打回"
+			},
+			type: "danger",
+			form_action_type: "submit",
+			behaviors: [{
+				type: "callback",
+				value: {
+					action: "result_reject",
+					ticketId: data.ticketId,
+					channelId: "feishu"
+				}
+			}]
+		}]
+	});
+	const footerNote = options?.note?.trim() || (isDone ? `工单 ${data.ticketId} 已完成收口` : isCancelled ? `工单 ${data.ticketId} 已放弃并清理工作区` : isRunning ? `工单 ${data.ticketId} 已打回 Worker 继续修改` : data.hasConflicts ? "检测到合入冲突，请前往 Web 结果页解冲突或交回 Worker 处理" : "也可直接 @bot 回复「合入」/「拒绝：<原因>」/「放弃」");
+	elements.push({
+		tag: "markdown",
+		content: `<font color="grey">${footerNote}</font>`,
+		text_size: "notation"
+	});
+	return {
+		schema: "2.0",
+		config: {
+			wide_screen_mode: true,
+			update_multi: true
+		},
+		header: {
+			title: {
+				tag: "plain_text",
+				content: headerTitle
+			},
+			template
+		},
+		body: { elements }
+	};
+}
+function buildFeishuRepoAddCard(prompt) {
+	const kindLabel = REPO_SOURCE_KIND_LABELS[prompt.payload.sourceKind];
+	const lines = [...formatRepoActionSummaryLines(prompt.payload).map((line) => {
+		const idx = line.indexOf("：");
+		return idx > 0 ? `**${line.slice(0, idx + 1)}** ${line.slice(idx + 1)}` : line;
+	})];
+	if (prompt.question.trim()) lines.push("", prompt.question.trim());
+	return {
+		schema: "2.0",
+		config: {
+			wide_screen_mode: true,
+			update_multi: true
+		},
+		header: {
+			title: {
+				tag: "plain_text",
+				content: `仓库变更确认 · ${kindLabel}`.slice(0, 80)
+			},
+			template: "orange"
+		},
+		body: { elements: [
+			{
+				tag: "markdown",
+				content: lines.join("\n")
+			},
+			{ tag: "hr" },
+			{
+				tag: "column_set",
+				flex_mode: "none",
+				horizontal_spacing: "small",
+				columns: [v2ButtonColumn({
+					tag: "button",
+					text: {
+						tag: "plain_text",
+						content: "批准执行"
+					},
+					type: "primary",
+					behaviors: [{
+						type: "callback",
+						value: {
+							action: "repo_add_approve",
+							askId: prompt.askId,
+							channelId: "feishu"
+						}
+					}]
+				}), v2ButtonColumn({
+					tag: "button",
+					text: {
+						tag: "plain_text",
+						content: "拒绝"
+					},
+					type: "danger",
+					behaviors: [{
+						type: "callback",
+						value: {
+							action: "repo_add_reject",
+							askId: prompt.askId,
+							channelId: "feishu"
+						}
+					}]
+				})]
+			},
+			{
+				tag: "markdown",
+				content: `<font color="grey">仅管理员可批准；也可引用回复「批准」或「拒绝」（ID: ${prompt.askId}）</font>`,
+				text_size: "notation"
+			}
+		] }
+	};
+}
+function buildFeishuRepoAddDecisionCard(payload, status, note) {
+	const kindLabel = REPO_SOURCE_KIND_LABELS[payload.sourceKind];
+	const titlePrefix = status === "approved" ? "已批准仓库变更" : status === "rejected" ? "已拒绝仓库变更" : "仓库变更执行失败";
+	const template = status === "approved" ? "green" : status === "rejected" ? "grey" : "red";
+	const lines = formatRepoActionSummaryLines(payload).map((line) => {
+		const idx = line.indexOf("：");
+		return idx > 0 ? `**${line.slice(0, idx + 1)}** ${line.slice(idx + 1)}` : line;
+	});
+	return {
+		schema: "2.0",
+		config: {
+			wide_screen_mode: true,
+			update_multi: true
+		},
+		header: {
+			title: {
+				tag: "plain_text",
+				content: `${titlePrefix} · ${kindLabel}`.slice(0, 80)
+			},
+			template
+		},
+		body: { elements: [
+			{
+				tag: "markdown",
+				content: lines.join("\n")
+			},
+			{ tag: "hr" },
+			{
+				tag: "markdown",
+				content: `<font color="grey">${note}</font>`,
+				text_size: "notation"
+			}
+		] }
+	};
+}
+const LONG_CARD_THRESHOLD_CHARS = 800;
+const COLLAPSE_DETAIL_THRESHOLD_CHARS = 1500;
+function shouldUseFeishuRichCard(text) {
+	if (text.length >= LONG_CARD_THRESHOLD_CHARS) return true;
+	if (/```[\s\S]*```/.test(text) && text.length >= 300) return true;
+	if (/^\|.+\|\n\|[-:| ]+\|/m.test(text)) return true;
+	return false;
+}
+function buildFeishuRichReplyCard(text, options) {
+	const mentions = [...new Set((options?.mentionUserIds ?? []).map((id) => id.trim()).filter(Boolean))];
+	const mentionLine = mentions.length > 0 ? `${mentions.map((id) => `<at id="${id}"></at>`).join(" ")}\n\n` : "";
+	const elements = [];
+	if (text.length > COLLAPSE_DETAIL_THRESHOLD_CHARS) {
+		const splitAt = text.indexOf("\n\n", 400);
+		const cut = splitAt > 0 && splitAt < 900 ? splitAt : 600;
+		const summaryPart = `${mentionLine}${text.slice(0, cut).trim()}`;
+		const detailPart = text.slice(cut).trim();
+		elements.push({
+			tag: "markdown",
+			content: summaryPart
+		});
+		if (detailPart) elements.push({
+			tag: "collapsible_panel",
+			expanded: false,
+			header: { title: {
+				tag: "plain_text",
+				content: "展开完整详情"
+			} },
+			elements: [{
+				tag: "markdown",
+				content: detailPart.slice(0, 12e3)
+			}]
+		});
+	} else elements.push({
+		tag: "markdown",
+		content: `${mentionLine}${text}`
+	});
+	if (options?.visualPackage) elements.push(...buildFeishuVisualElements(options.visualPackage, options.feishuImageKeys ?? {}, { fallbackAlt: options.title || options.visualPackage.headline || "附图" }));
+	return {
+		schema: "2.0",
+		config: {
+			wide_screen_mode: true,
+			update_multi: true
+		},
+		...options?.title?.trim() ? { header: {
+			title: {
+				tag: "plain_text",
+				content: options.title.trim().slice(0, 80)
+			},
+			template: "blue"
+		} } : {},
+		body: { elements }
+	};
+}
+function parseFeishuCardAction(event) {
+	if (!isRecord$1(event)) return null;
+	const header = isRecord$1(event.header) ? event.header : void 0;
+	const body = isRecord$1(event.event) ? event.event : event;
+	const actionObj = isRecord$1(body.action) ? body.action : isRecord$1(event.action) ? event.action : null;
+	if (!actionObj) return null;
+	const value = parseValueRecord(actionObj.value);
+	if (!value) return null;
+	if (typeof value.channelId === "string" && value.channelId !== "feishu") return null;
+	const rawAction = typeof value.action === "string" ? value.action.trim().toLowerCase() : typeof value.decision === "string" ? value.decision.trim().toLowerCase() : "";
+	let decision = null;
+	if (rawAction === "approve" || rawAction === "approved") decision = "approve";
+	else if (rawAction === "reject" || rawAction === "rejected" || rawAction === "ignore") decision = "reject";
+	else if (rawAction === "answer" || rawAction === "select") decision = "answer";
+	else if (rawAction === "ask_dismiss") decision = "ask_dismiss";
+	else if (rawAction === "result_merge") decision = "result_merge";
+	else if (rawAction === "result_dismiss") decision = "result_dismiss";
+	else if (rawAction === "result_reject") decision = "result_reject";
+	else if (rawAction === "repo_add_approve") decision = "repo_add_approve";
+	else if (rawAction === "repo_add_reject") decision = "repo_add_reject";
+	if (!decision) return null;
+	const isResultAction = decision === "result_merge" || decision === "result_dismiss" || decision === "result_reject";
+	const ticketId = typeof value.ticketId === "string" ? value.ticketId.trim() : "";
+	const askId = isResultAction ? ticketId : typeof value.askId === "string" ? value.askId.trim() : "";
+	if (!askId) return null;
+	let mergeMethod;
+	if (decision === "result_merge") {
+		const rawMethod = typeof value.mergeMethod === "string" ? value.mergeMethod.trim().toLowerCase() : "";
+		if (rawMethod === "pr" || rawMethod === "merge" || rawMethod === "squash") mergeMethod = rawMethod;
+	}
+	const formValue = isRecord$1(actionObj.form_value) ? actionObj.form_value : void 0;
+	let answerText;
+	if (decision === "answer") {
+		answerText = typeof value.optionText === "string" ? value.optionText.trim() : void 0;
+		if (!answerText) return null;
+	} else if (decision === "result_reject") answerText = typeof formValue?.reject_reason === "string" && formValue.reject_reason.trim() || typeof value.reject_reason === "string" && value.reject_reason.trim() || typeof value.reason === "string" && value.reason.trim() || "";
+	const operator = isRecord$1(body.operator) ? body.operator : isRecord$1(event.operator) ? event.operator : void 0;
+	const senderId = typeof operator?.open_id === "string" && operator.open_id.trim() || typeof operator?.user_id === "string" && operator.user_id.trim() || typeof operator?.union_id === "string" && operator.union_id.trim() || typeof body.open_id === "string" && body.open_id.trim() || typeof body.user_id === "string" && body.user_id.trim() || "";
+	if (!senderId) return null;
+	const senderName = typeof operator?.name === "string" && operator.name.trim() ? operator.name.trim() : void 0;
+	const context = isRecord$1(body.context) ? body.context : isRecord$1(event.context) ? event.context : void 0;
+	const messageId = typeof context?.open_message_id === "string" && context.open_message_id.trim() || typeof body.open_message_id === "string" && body.open_message_id.trim() || typeof event.open_message_id === "string" && event.open_message_id.trim() || void 0;
+	const chatId = typeof context?.open_chat_id === "string" && context.open_chat_id.trim() || typeof body.open_chat_id === "string" && body.open_chat_id.trim() || typeof event.open_chat_id === "string" && event.open_chat_id.trim() || void 0;
+	const actionId = typeof header?.event_id === "string" && header.event_id.trim() || typeof event.event_id === "string" && event.event_id.trim() || typeof body.token === "string" && body.token.trim() || typeof event.token === "string" && event.token.trim() || void 0;
+	const triggerId = typeof value.triggerId === "string" && value.triggerId.trim() ? value.triggerId.trim() : void 0;
+	const threadId = typeof value.threadId === "string" && value.threadId.trim() ? value.threadId.trim() : void 0;
+	return {
+		...actionId ? { actionId } : {},
+		askId,
+		...ticketId ? { ticketId } : {},
+		decision,
+		...mergeMethod ? { mergeMethod } : {},
+		...answerText ? { answerText } : {},
+		senderId,
+		...senderName ? { senderName } : {},
+		...chatId ? { chatId } : {},
+		...messageId ? { messageId } : {},
+		...triggerId ? { triggerId } : {},
+		...threadId ? { threadId } : {}
+	};
+}
+// src/channel/chat/progress-card.ts
+const PROGRESS_CARD_STATE_KIND = "progress_card";
+const ticketLocks = /* @__PURE__ */ new Map();
+let syncingRunning = false;
+function isFeishuChannel(channelId) {
+	return isChatChannelId(channelId) && chatPlatformOf(channelId) === "feishu";
+}
+async function loadState(channelId, ticketId) {
+	const stored = await courier.state(channelId, PROGRESS_CARD_STATE_KIND, ticketId);
+	return stored && typeof stored.messageId === "string" && stored.messageId.trim() ? stored : null;
+}
+async function saveState(state) {
+	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
+}
+async function loadCredentials(channelId) {
+	const { chat } = await import("./chat-kefoCaN7.js");
+	return chat.loadCredentials(channelId);
+}
+function progressDigestOf(data) {
+	const tasksKey = (data.timeline?.tasks ?? []).filter((task) => task.status !== "retired").map((task) => `${task.id}:${task.parent ?? ""}:${task.status}:${task.title}:${task.priority ?? ""}:${task.note}`).join("|");
+	const validReports = filterValidTimelineReports(data.timeline?.reports ?? []);
+	const latestReport = validReports.at(-1);
+	const reportsKey = latestReport ? `${validReports.length}:${latestReport.id}:${latestReport.summary.progress.join(",")}:${latestReport.summary.uncertainties.join(",")}:${latestReport.summary.userActions.join(",")}` : "0";
+	const reposKey = data.repositories.map((repo) => `${repo.name}:${repo.branch ?? ""}`).join(",");
+	return [
+		data.status,
+		data.paused ? "1" : "0",
+		data.title,
+		data.description ?? "",
+		reposKey,
+		data.timeline ? `${data.timeline.progress[0]}/${data.timeline.progress[1]}` : "none",
+		tasksKey,
+		reportsKey,
+		data.note ?? ""
+	].join("::");
+}
+async function buildProgressCardData(ticketId, options) {
+	const ticket = await db.ticket.findById(ticketId);
+	if (!ticket || !isFeishuChannel(ticket.channelId)) return null;
+	const [project, repos, workers] = await Promise.all([
+		db.project.findById(ticket.projectId),
+		db.ticketRepository.listWithRepositoryByTicket(ticket.id),
+		db.worker.listByTicket(ticket.id)
+	]);
+	const latestWorker = options?.workerId ? workers.find((item) => item.id === options.workerId) ?? workers.at(-1) : [...workers].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)).at(-1);
+	const snapshot = latestWorker ? await timeline.readForSession(latestWorker.id).catch(() => null) : null;
+	return {
+		channelId: ticket.channelId,
+		data: {
+			ticketId: ticket.id,
+			title: ticket.title,
+			description: ticket.description,
+			projectName: project?.name ?? ticket.projectId,
+			status: options?.statusOverride ?? ticket.status,
+			paused: Boolean(ticket.paused),
+			startedAt: options?.startedAt ?? ticket.startedAt ?? latestWorker?.startedAt ?? ticket.createdAt,
+			nowMs: Date.now(),
+			detailUrl: result.buildTicketUrl(ticket.id),
+			repositories: repos.map((repo) => ({
+				name: repo.repositoryName,
+				branch: repo.branch
+			})),
+			timeline: snapshot,
+			...options?.note ? { note: options.note } : {}
+		}
+	};
+}
+async function sendInitialProgressMessage(channelId, credentials, ticketId, data) {
+	const target = await resolveResultChatTarget(ticketId, channelId);
+	if (!target) return null;
+	const meta = target.trigger ? await courier.state(channelId, "trigger_meta", target.trigger.id) : void 0;
+	const extracted = extractChatScopeAndId(channelId, target.thread.refId);
+	const scope = meta?.scope ?? extracted.scope;
+	const chatId = meta?.chatId ?? extracted.chatId;
+	const replyToMessageId = meta?.messageId ?? (target.trigger?.ref && target.trigger.ref !== "passive_batch" ? target.trigger.ref : void 0) ?? (scope === "group" ? meta?.rootId : void 0);
+	const replyInThread = scope === "group";
+	const sendCardContent = async (content, inboxKey) => {
+		if (replyToMessageId) return replyFeishuMessage(credentials, {
+			messageId: replyToMessageId,
+			msgType: "interactive",
+			content,
+			replyInThread,
+			inboxId: inboxKey
+		});
+		return sendFeishuMessage(credentials, {
+			chatId,
+			msgType: "interactive",
+			content,
+			inboxId: inboxKey
+		});
+	};
+	let mode = "cardkit";
+	let cardId;
+	let sent;
+	const nowMs = Date.now();
+	const inboxKey = `progress:${ticketId}:${nowMs}`;
+	const card = buildFeishuProgressCard(data, { streaming: false });
+	try {
+		cardId = await createFeishuCardEntity(credentials, card);
+		sent = await sendCardContent({
+			type: "card",
+			data: { card_id: cardId }
+		}, inboxKey);
+	} catch {
+		mode = "patch";
+		cardId = void 0;
+		sent = await sendCardContent(card, `${inboxKey}:patch`);
+	}
+	rememberFeishuOwnMessage(sent.messageId);
+	if (scope === "group") {
+		const { chat } = await import("./chat-kefoCaN7.js");
+		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
+			sent.threadId,
+			sent.rootId,
+			meta?.rootId
+		]);
+	}
+	const state = {
+		ticketId,
+		channelId,
+		mode,
+		messageId: sent.messageId,
+		...cardId ? { cardId } : {},
+		sequence: 1,
+		startedAt: data.startedAt,
+		streamOpenedAtMs: nowMs,
+		lastDigest: progressDigestOf(data),
+		lastUpdatedAtMs: nowMs,
+		streamingClosed: true,
+		finalized: false
+	};
+	await saveState(state);
+	return state;
+}
+async function applyProgressUpdate(state, credentials, data) {
+	const nowMs = Date.now();
+	const nextSeq = state.sequence + 1;
+	const fullCard = buildFeishuProgressCard(data, { streaming: false });
+	if (state.mode === "cardkit" && state.cardId) try {
+		await updateFeishuCardEntity(credentials, state.cardId, fullCard, nextSeq, { uuid: `prog-full-${state.ticketId}-${nextSeq}` });
+		const updated = {
+			...state,
+			sequence: nextSeq,
+			streamingClosed: true,
+			lastDigest: progressDigestOf(data),
+			lastUpdatedAtMs: nowMs
+		};
+		await saveState(updated);
+		return updated;
+	} catch {
+		await updateFeishuMessage(credentials, state.messageId, fullCard);
+		const updated = {
+			...state,
+			mode: "patch",
+			cardId: void 0,
+			sequence: nextSeq,
+			streamingClosed: true,
+			lastDigest: progressDigestOf(data),
+			lastUpdatedAtMs: nowMs
+		};
+		await saveState(updated);
+		return updated;
+	}
+	await updateFeishuMessage(credentials, state.messageId, fullCard);
+	const updated = {
+		...state,
+		sequence: nextSeq,
+		streamingClosed: true,
+		lastDigest: progressDigestOf(data),
+		lastUpdatedAtMs: nowMs
+	};
+	await saveState(updated);
+	return updated;
+}
+async function notifyFeishuTicketCreated(ticketId, options) {
+	return serializeByKey(ticketLocks, ticketId, async () => {
+		const built = await buildProgressCardData(ticketId);
+		if (!built) return false;
+		const credentials = options?.credentials ?? await loadCredentials(built.channelId);
+		if (!credentials) return false;
+		const existing = await loadState(built.channelId, ticketId);
+		if (existing && !existing.finalized) {
+			await applyProgressUpdate(existing, credentials, built.data).catch(() => void 0);
+			return true;
+		}
+		const fromMessageId = options?.fromApprovalMessageId?.trim();
+		if (fromMessageId) {
+			const card = buildFeishuProgressCard(built.data, { streaming: false });
+			try {
+				await updateFeishuMessage(credentials, fromMessageId, card);
+				rememberFeishuOwnMessage(fromMessageId);
+				const nowMs = Date.now();
+				await saveState({
+					ticketId,
+					channelId: built.channelId,
+					mode: "patch",
+					messageId: fromMessageId,
+					sequence: 1,
+					startedAt: built.data.startedAt,
+					streamOpenedAtMs: nowMs,
+					lastDigest: progressDigestOf(built.data),
+					lastUpdatedAtMs: nowMs,
+					streamingClosed: true,
+					finalized: false
+				});
+				return true;
+			} catch {}
+		}
+		const created = await sendInitialProgressMessage(built.channelId, credentials, ticketId, built.data);
+		return Boolean(created);
+	});
+}
+async function startFeishuProgressCard(ticketId, workerId, options) {
+	return serializeByKey(ticketLocks, ticketId, async () => {
+		const built = await buildProgressCardData(ticketId, { workerId });
+		if (!built) return false;
+		const credentials = options?.credentials ?? await loadCredentials(built.channelId);
+		if (!credentials) return false;
+		const existing = await loadState(built.channelId, ticketId);
+		if (existing && !existing.finalized) {
+			await applyProgressUpdate(existing, credentials, {
+				...built.data,
+				startedAt: existing.startedAt
+			}).catch(() => void 0);
+			return true;
+		}
+		if (existing && existing.finalized) {
+			await applyProgressUpdate({
+				...existing,
+				finalized: false,
+				startedAt: built.data.startedAt
+			}, credentials, built.data).catch(() => void 0);
+			return true;
+		}
+		const created = await sendInitialProgressMessage(built.channelId, credentials, ticketId, built.data);
+		return Boolean(created);
+	});
+}
+async function syncFeishuProgressCard(ticketId, workerId, options) {
+	return serializeByKey(ticketLocks, ticketId, async () => {
+		const built = await buildProgressCardData(ticketId, { workerId });
+		if (!built) return false;
+		if (built.data.status !== "running" && built.data.status !== "queued") return false;
+		const credentials = options?.credentials ?? await loadCredentials(built.channelId);
+		if (!credentials) return false;
+		const existing = await loadState(built.channelId, ticketId);
+		if (!existing) {
+			const created = await sendInitialProgressMessage(built.channelId, credentials, ticketId, built.data);
+			return Boolean(created);
+		}
+		if (existing.finalized) return false;
+		const nowMs = Date.now();
+		const digest = progressDigestOf(built.data);
+		const elapsedSinceUpdate = nowMs - existing.lastUpdatedAtMs;
+		const digestChanged = digest !== existing.lastDigest;
+		if (!digestChanged && elapsedSinceUpdate < 6e4) return false;
+		if (digestChanged && elapsedSinceUpdate < 2e3) return false;
+		await applyProgressUpdate(existing, credentials, {
+			...built.data,
+			startedAt: existing.startedAt
+		});
+		return true;
+	});
+}
+async function syncRunningFeishuProgressCards() {
+	if (syncingRunning) return;
+	syncingRunning = true;
+	try {
+		const runningWorkers = await db.worker.listRunning();
+		const seen = /* @__PURE__ */ new Set();
+		for (const workerRow of runningWorkers) {
+			if (seen.has(workerRow.ticketId)) continue;
+			seen.add(workerRow.ticketId);
+			const ticket = await db.ticket.findById(workerRow.ticketId);
+			if (!ticket || !isFeishuChannel(ticket.channelId) || ticket.status !== "running") continue;
+			await syncFeishuProgressCard(ticket.id, workerRow.id).catch(() => void 0);
+		}
+	} finally {
+		syncingRunning = false;
+	}
+}
+async function refreshFeishuCardKitResult(ticketId, cardData, options) {
+	return serializeByKey(ticketLocks, ticketId, async () => {
+		const ticket = await db.ticket.findById(ticketId);
+		if (!ticket || !isFeishuChannel(ticket.channelId)) return false;
+		const existing = await loadState(ticket.channelId, ticketId);
+		if (!existing || existing.mode !== "cardkit" || !existing.cardId) return false;
+		if (options?.messageId && existing.messageId !== options.messageId) return false;
+		const credentials = options?.credentials ?? await loadCredentials(ticket.channelId);
+		if (!credentials) return false;
+		const resultCard = buildFeishuResultCard(await prepareFeishuDeliverableMedia(credentials, cardData), options);
+		const closedCard = {
+			...resultCard,
+			config: {
+				...resultCard.config,
+				streaming_mode: false
+			}
+		};
+		const nextSeq = existing.sequence + 1;
+		await updateFeishuCardEntity(credentials, existing.cardId, closedCard, nextSeq, { uuid: `res-ref-${ticketId}-${nextSeq}` });
+		await saveState({
+			...existing,
+			sequence: nextSeq,
+			streamingClosed: true,
+			finalized: cardData.status !== "running",
+			lastUpdatedAtMs: Date.now()
+		});
+		return true;
+	});
+}
+async function reopenFeishuProgressCard(ticketId) {
+	return serializeByKey(ticketLocks, ticketId, async () => {
+		const built = await buildProgressCardData(ticketId);
+		if (!built) return false;
+		const existing = await loadState(built.channelId, ticketId);
+		if (!existing) return false;
+		const credentials = await loadCredentials(built.channelId);
+		if (!credentials) return false;
+		await applyProgressUpdate({
+			...existing,
+			finalized: false
+		}, credentials, {
+			...built.data,
+			startedAt: existing.startedAt
+		});
+		return true;
+	});
+}
+async function finalizeFeishuProgressCard(ticketId, status, note, options) {
+	return serializeByKey(ticketLocks, ticketId, async () => {
+		const built = await buildProgressCardData(ticketId, {
+			statusOverride: status,
+			note
+		});
+		if (!built) return false;
+		const existing = await loadState(built.channelId, ticketId);
+		if (!existing || existing.finalized) return false;
+		const credentials = options?.credentials ?? await loadCredentials(built.channelId);
+		if (!credentials) return false;
+		await saveState({
+			...await applyProgressUpdate(existing, credentials, {
+				...built.data,
+				startedAt: existing.startedAt
+			}),
+			finalized: true
+		});
+		return true;
+	});
 }
 // src/service/archive.ts
 const archive = defineService({ async session(id, options) {
@@ -31326,7 +35850,10 @@ const finish = singlet((current) => `worker:finish:${current.id}`, async (curren
 		if (ticket.prState === "merged" || ticket.prState === "closed") await finishTicket(ticket.id, "done", now, now);
 		else if (!reason && workerRow.reportState === "dropped") await finishTicket(ticket.id, "done", now, now);
 		else if (!reason && workerRow.reportState === "ready") await settleReady(ticket, workerRow, now);
-		else await db.ticket.setOpenStatus(ticket.id, "running", now);
+		else {
+			await db.ticket.setOpenStatus(ticket.id, "running", now);
+			if (reason === "failed" || workerRow.reportState === "failed") finalizeFeishuProgressCard(ticket.id, "failed", workerRow.report ?? void 0).catch(() => void 0);
+		}
 	}
 	const ended = await db.ticket.findById(workerRow.ticketId);
 	if (ended && closed(ended)) await archiveEndedWorkers(ended.id);
@@ -31475,6 +36002,7 @@ const worker = defineService({
 					continue;
 				}
 				if (ticket.paused) continue;
+				if (askWait.isSessionWaiting(workerRow.id)) continue;
 				const activity = await session.activity(workerRow.id).catch(() => null);
 				if (!activity || activity.running || activity.background || activity.queued) continue;
 				const started = workerRow.startedAt ? Date.parse(workerRow.startedAt) : NaN;
@@ -31543,6 +36071,7 @@ const worker = defineService({
 						}
 					}
 					const prepAt = (/* @__PURE__ */ new Date()).toISOString();
+					await db.ticket.start(ticket.id, prepAt, prepAt);
 					let targetDir;
 					if (direct) {
 						targetDir = attached[0]?.directory ?? ticketWorkspaceDir(ticket.id);
@@ -31637,6 +36166,7 @@ const worker = defineService({
 					const now = (/* @__PURE__ */ new Date()).toISOString();
 					if (!await db.worker.start(workerRow.id, now)) continue;
 					await db.ticket.start(ticket.id, now, now);
+					startFeishuProgressCard(ticket.id, workerRow.id).catch(() => void 0);
 					counts = priority === "human" ? {
 						...counts,
 						humanRunning: counts.humanRunning + 1
@@ -31867,6 +36397,7 @@ async function settleReady(ticket, workerRow, now) {
 	const summary = ticket.resultSummary?.trim() || workerRow.report?.trim() || null;
 	await db.ticketRepository.markAllReady(ticket.id, now);
 	await db.ticket.markReady(ticket.id, summary, now);
+	await deliverable.ensureForTicket(ticket.id).catch(() => void 0);
 	if (isChatChannelId(ticket.channelId) || isBotChannelId(ticket.channelId)) await notifyTicketReady(ticket.id).catch(() => void 0);
 }
 async function restoreInterruptedWorker(previous) {
@@ -31920,6 +36451,7 @@ async function directInputNotice(ticket, workerRow, projectId) {
 }
 async function finishTicket(id, status, endedAt, updatedAt) {
 	await db.ticket.finish(id, status, endedAt, updatedAt);
+	if (status === "cancelled") finalizeFeishuProgressCard(id, "cancelled").catch(() => void 0);
 	await archiveEndedWorkers(id);
 }
 function isDispatchNotice(row) {
@@ -31996,10 +36528,11 @@ async function deferWhileWaiting(current) {
 	await db.worker.end(current.id, "completed", now);
 	if (ticket.prState === "merged") await finishTicket(ticket.id, "done", now, now);
 	else await db.ticket.setOpenStatus(ticket.id, "running", now);
-	await notifyRouter(current);
+	await notifyRouter(current, "waiting");
 }
 function settlementSummary(name, stopReason) {
 	const subject = `Worker ${name}`;
+	if (stopReason === "waiting") return `${subject} paused waiting for an answer. It will automatically resume once answered.`;
 	if (stopReason === "completed") return `${subject} finished. It cannot receive follow-up messages.`;
 	if (stopReason === "aborted") return `${subject} was stopped before it finished.`;
 	return `${subject} failed before it finished.`;
@@ -32021,7 +36554,7 @@ async function notifyRouter(current, reason) {
 		if (!ticket) return;
 		const project = await db.project.findById(ticket.projectId);
 		if (!project?.enabled) return;
-		const stopReason = reason === "failed" ? "error" : reason === "stopped" ? "aborted" : "completed";
+		const stopReason = reason === "waiting" ? "waiting" : reason === "failed" ? "error" : reason === "stopped" ? "aborted" : "completed";
 		const summary = settlementSummary(ticket.id, stopReason);
 		const closing = await closingText(current.id);
 		const settledAt = (await db.worker.findById(current.id))?.endedAt ?? (/* @__PURE__ */ new Date()).toISOString();
@@ -35451,4 +39984,4 @@ async function meshRoomProject(chatId, defaultProjectId, workspaceDirectories) {
 		projectStatus: defaultProjectId ? meshProjectOverrideStatus(projects, defaultProjectId) : meshProjectStatus(projects, room.directories, workspaceDirectories)
 	};
 }
-export { addressedToBot as $, chatEnvironment as A, setting as B, githubResource as C, repository as D, inbox as E, registerMissingThreads as F, isThreadSubscribedForTrigger as G, channelResource as H, resolveChatTriggerAuthority as I, relayChatReplyToReception as J, markThread as K, triggerStrength as L, authorizationDenialMessage as M, isChannelAdministrator as N, worktree as O, latestTriggerStrength as P, questionParameters as Q, chat as R, isGitChannelId as S, ChannelError as St, bot as T, filterContextThreadsForRole as U, assertRoleCanReadThread as V, filterTicketThreadsForRole as W, requireObserved as X, replyKey as Y, shortKind as Z, isBotChannelId as _, now as _t, worker as a, CHAT_SCENARIO_PRESET_LABELS as at, shell as b, text as bt, isMemorySection as c, resolveEffectivePersona as ct, consumeTicketApprovalGrant as d, listChatChannelIds as dt, ticketAllowed as et, findTicketApprovalGrant as f, db as ft, resolveEffectiveTicketPolicy as g, digest as gt, registerTicketApproval as h, isForbiddenRepoPath as ht, extractBotScopeAndId as i, readChatArchive as it, authorization as j, references as k, memory as l, resolveGroupPolicy as lt, normalizeAndValidateTicketApproval as m, DSH_PLUGIN_HOME as mt, formatRoundContext as n, triggerRouting as nt, session as o, extractChatScopeAndId as ot, hasTicketApprovalGrant as p, isOpenAsk as pt, relayChatAskToReception as q, enqueueQuestion as r, defineService as rt, server as s, isGroupListened as st, registerDsBot as t, ticketAuthorizationRequired as tt, channel as u, isChatChannelId as ut, courier as v, number as vt, project as w, hasGitCapability as x, timestamp as xt, git$1 as y, record$2 as yt, roleModel as z };
+export { relayChatReplyToReception as $, repository as A, registerMissingThreads as B, shell as C, now as Ct, project as D, timestamp as Dt, githubResource as E, text as Et, authorizationDenialMessage as F, setting as G, triggerStrength as H, askScopeKeyOf as I, filterContextThreadsForRole as J, assertRoleCanReadThread as K, askWait as L, references as M, chatEnvironment as N, bot as O, ChannelError as Ot, authorization as P, relayChatAskToReception as Q, isChannelAdministrator as R, git$1 as S, digest as St, isGitChannelId as T, record$2 as Tt, chat as U, resolveChatTriggerAuthority as V, roleModel as W, isThreadSubscribedForTrigger as X, filterTicketThreadsForRole as Y, markThread as Z, normalizeAndValidateTicketApproval as _, listChatChannelIds as _t, worker as a, ticketAllowed as at, isBotChannelId as b, DSH_PLUGIN_HOME as bt, notifyTicketReady as c, readChatArchive as ct, isMemorySection as d, CHAT_SCENARIO_PRESET_LABELS as dt, replyKey as et, memory as f, extractChatScopeAndId as ft, hasTicketApprovalGrant as g, isChatChannelId as gt, findTicketApprovalGrant as h, resolveGroupPolicy as ht, extractBotScopeAndId as i, addressedToBot as it, worktree as j, inbox as k, session as l, deliverable as lt, consumeTicketApprovalGrant as m, resolveEffectivePersona as mt, formatRoundContext as n, shortKind as nt, notifyFeishuTicketCreated as o, ticketAuthorizationRequired as ot, channel as p, isGroupListened as pt, channelResource as q, enqueueQuestion as r, questionParameters as rt, syncRunningFeishuProgressCards as s, triggerRouting as st, registerDsBot as t, requireObserved as tt, server as u, defineService as ut, registerTicketApproval as v, db as vt, hasGitCapability as w, number as wt, courier as x, isForbiddenRepoPath as xt, resolveEffectiveTicketPolicy as y, isOpenAsk as yt, latestTriggerStrength as z };

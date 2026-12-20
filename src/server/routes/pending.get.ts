@@ -1,11 +1,13 @@
 import type { InboxRow } from '@/database/inbox-roles'
 import type { TicketRepositoryWithRepo } from '@/database/models/ticket-repository'
 import type { CiState, PullRequestState } from '@/database/types'
+import type { DeliveryPreviewSummary } from '@/service/deliverable.types'
 import type { RepoActionPayload } from '@/service/repository.types'
 import type { ChatApprovalSummary } from '@/types/chat'
 import { defineHandler } from 'h3'
 import { lookupTicketApproval, parseRepoActionPayload } from '@/channel/chat'
 import { db } from '@/database'
+import { deliverable, summarizeDeliveryPreview } from '@/service/deliverable'
 import { result } from '@/service/result'
 
 export interface PendingInboxItem extends InboxRow {
@@ -29,6 +31,7 @@ export interface ReadyResultSummaryItem {
   updatedAt: string
   repositories: TicketRepositoryWithRepo[]
   hasMergeError: boolean
+  deliverables: DeliveryPreviewSummary | null
 }
 
 export interface PendingActionCenterResponse {
@@ -76,8 +79,9 @@ export default defineHandler(async (event): Promise<PendingActionCenterResponse>
     }
   }))
 
-  const readyResults: ReadyResultSummaryItem[] = readyTickets.map((ticket) => {
+  const readyResults: ReadyResultSummaryItem[] = await Promise.all(readyTickets.map(async (ticket) => {
     const repositories = reposByTicket.get(ticket.id) ?? []
+    const pkg = await deliverable.load(ticket.id).catch(() => null)
     return {
       ticketId: ticket.id,
       projectId: ticket.projectId,
@@ -92,8 +96,9 @@ export default defineHandler(async (event): Promise<PendingActionCenterResponse>
       updatedAt: ticket.updatedAt,
       repositories,
       hasMergeError: repositories.some(repo => Boolean(repo.mergeError)),
+      deliverables: summarizeDeliveryPreview(pkg),
     }
-  })
+  }))
 
   return {
     pendingAsks,

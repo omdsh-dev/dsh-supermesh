@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { getServerContext } from 'dsh-h3/utils'
+import { syncRunningFeishuProgressCards } from '@/channel/chat/progress-card'
 import { scheduler } from '@/runtime/scheduler'
 import { server } from '@/server'
 import { bot } from '@/service/bot'
@@ -124,6 +125,7 @@ async function activate(): Promise<() => Promise<void>> {
     })))
     unregister.push(scheduler.use({ id: 'supermesh:chat:flush', cron: '*/5 * * * * *' }, () => track(async () => {
       await chat.tickPassiveAll()
+      await syncRunningFeishuProgressCards().catch(() => undefined)
       const flushed = [
         ...await chat.flushAll(controller.signal),
         ...await bot.flushAll(controller.signal),

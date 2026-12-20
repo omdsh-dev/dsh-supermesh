@@ -139,6 +139,45 @@ async function resolveSessionInstance(sessionId: string): Promise<Session | null
   return session.instance(sessionId)
 }
 
+const INVALID_REPORT_RE = /报告未生成|未解析的工具调用标记|不是有效的\s*JSON|invalid\s+json|failed\s+to\s+parse/i
+
+export function isValidTimelineReport(report: TimelineReportItem): boolean {
+  const progress = report.summary.progress.map(item => item.trim()).filter(Boolean)
+  const uncertainties = report.summary.uncertainties.map(item => item.trim()).filter(Boolean)
+  const userActions = report.summary.userActions.map(item => item.trim()).filter(Boolean)
+  const combined = [...progress, ...uncertainties, ...userActions]
+  if (combined.length === 0)
+    return false
+  if (combined.every(item => INVALID_REPORT_RE.test(item)))
+    return false
+  return true
+}
+
+export function filterValidTimelineReports(reports: readonly TimelineReportItem[]): TimelineReportItem[] {
+  const result: TimelineReportItem[] = []
+  let lastKey = ''
+  for (const report of reports) {
+    if (!isValidTimelineReport(report))
+      continue
+    const cleanProgress = report.summary.progress.map(item => item.trim()).filter(item => item && !INVALID_REPORT_RE.test(item))
+    const cleanUncertainties = report.summary.uncertainties.map(item => item.trim()).filter(item => item && !INVALID_REPORT_RE.test(item))
+    const cleanActions = report.summary.userActions.map(item => item.trim()).filter(item => item && !INVALID_REPORT_RE.test(item))
+    const key = `${cleanProgress.join('|')}::${cleanUncertainties.join('|')}::${cleanActions.join('|')}`
+    if (key === lastKey)
+      continue
+    lastKey = key
+    result.push({
+      ...report,
+      summary: {
+        progress: cleanProgress,
+        uncertainties: cleanUncertainties,
+        userActions: cleanActions,
+      },
+    })
+  }
+  return result
+}
+
 export const timeline = defineService({
   async readForSession(sessionId: string | null | undefined): Promise<TimelineSnapshot | null> {
     if (!sessionId?.trim())
@@ -163,7 +202,7 @@ export const timeline = defineService({
         progress: computeProgress(tasks),
         trees,
         tasks,
-        reports: Array.isArray(view.reports) ? view.reports : [],
+        reports: filterValidTimelineReports(Array.isArray(view.reports) ? view.reports : []),
         annotations: Array.isArray(view.annotations) ? view.annotations : [],
         error: view.error ?? null,
       }
