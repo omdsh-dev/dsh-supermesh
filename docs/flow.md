@@ -22,7 +22,7 @@ flowchart TB
     MAIN -->|dispatch_ticket| PROJ
     MAIN -->|ask_user（提问 / 审批 / 仓库确认）| REC
     MAIN -->|ask_user（面板待办）| WEB
-    PROJ -->|create_worker / send| W
+    PROJ -->|dispatch_worker / send| W
     W -->|timeline_tree / timeline_tasks| WEB
     W -->|report: ready / failed / dropped & ask| PROJ
     PROJ -->|escalate / ask| MAIN
@@ -31,7 +31,7 @@ flowchart TB
     WEB -->|一键合入 / 打回修改 / 解冲突| PROJ
 ```
 
-Worker 无独立收件箱，由项目编排通过 `create_worker` / `send` 驱动；其余角色通过 `Inbox` 异步投递。
+Worker 无独立收件箱，由项目编排通过 `dispatch_worker` / `send` 驱动；其余角色通过 `Inbox` 异步投递。
 
 ## 触发与分诊
 
@@ -67,7 +67,7 @@ stateDiagram-v2
 - **共享工作区**：工单工作区位于 `<pluginDataDir>/workspaces/<ticketId>`；系统为每个参与仓库（`TicketRepository`）创建独立 worktree `<workspaceDir>/<repo.slug>`（分支 `supermesh/<ticketId>`），以 `<workspaceDir>` 作为单 Worker 的 `cwd`。
 - **仓库级状态（`TicketRepository.status`）**：`pending | ready | merged | closed | rejected`。
 - **双模交付与合入**：
-  - **远端仓（GitHub / GitLab）**：Worker 推本票分支并开 PR/MR，在 `report` 绑定真实 `prUrl`；Web 结果页 `/result/:id` 同时呈现 PR/CI 状态与本地 Diff，支持一键合入 PR 或仅验收；Git 渠道维持原样评论通知。
+  - **远端仓（GitHub / GitLab）**：Worker 推本票分支并开 PR/MR，在 `report` 绑定真实 `changeRequest` / `pullRequests`（单票可跟踪多条 PR/MR）；Web 结果页 `/result/:id` 同时呈现 PR/CI 状态与本地 Diff，支持一键合入 PR 或仅验收；Git 渠道维持原样评论通知。
   - **本地仓（无 `remoteUrl`）**：Worker 在 `<repo.slug>` 的工单分支上做出干净提交并验证后直接报 `ready`；Web 结果页实时展示相对 `baseBranch` 的 Diff（文件列表、增删行数、patch），支持人类一键本地 `merge` 或 `squash` 合入目标分支。若发生冲突，系统自动中止合入、返回冲突文件列表并支持一键「交回 Worker 解冲突」；合入成功后自动清理 worktree。
   - **多仓收口与打回**：多仓工单支持单仓独立操作或一键全部合入，所有参与仓库收口后工单自动流转 `done`；任意仓库支持「打回修改」，将人类反馈续推原 Worker 在原分支继续修复。
 
@@ -94,6 +94,7 @@ stateDiagram-v2
 
 ## 在途 PR 与 CI 运维
 
-- 渠道采集 PR/MR、review 评论与 CI 状态变化；项目编排在唤醒时巡检在途 PR，外部新提交与 review 均视为不可信数据，防范提示词注入。
+- 渠道采集 PR/MR、review 评论与 CI 状态变化，已绑定的每条 PR/MR 的 CI 变化均进入对应编排收件箱；项目编排在唤醒时巡检在途 PR，外部新提交与 review 均视为不可信数据，防范提示词注入。
+- 「已合并」与「已解决评审讨论」是不同事实；固定分支名不构成 PR 归属，Worker 通过 `report` 绑定真实 PR/MR 地址。
 - 维护者/协作者明确提出的缺陷交 Worker 修复验证；自动 bot 反馈核实真伪且每个 PR 对每个自动 reviewer 最多处理 3 轮；CI 失败自愈最多 3 轮，严禁跳过或弱化测试/类型/lint。
 - GitHub 自动合并仅在配置开启、PR 由本票 Worker 打开且已 `ready`、改动行数严格小于上限且全部必需审批覆盖当前 head 时，由 Worker 通过 `gh-default pr merge --auto --merge --match-head-commit <sha>` 启用；每次 push 前必须先 `--disable-auto`。GitLab 交由人工合并。

@@ -80,6 +80,7 @@ model TicketThread {
   ticketId  String
   threadId  String
   relation  TicketThreadRelation @default(followed)
+  ownsPullRequest Boolean @default(false)
   /// 关联建立时间；最早的那条就是该任务的「触发来源」
   createdAt String
 

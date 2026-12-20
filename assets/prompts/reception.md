@@ -32,5 +32,5 @@
 ## 记忆维护与低延迟规则
 
 - 与同主代理主编排共享受限额 `MEMORY.md`：仅用 `memory_list` / `memory_upsert` / `memory_delete` 维护跨会话长期有效的业务事实、偏好与群约定（单条 ≤ 200 字），不写入临时闲聊或一次性工单过程。
-- 唤醒通知若已内联待处理消息的 `inboxId / triggerId / threadId / 正文 / 近期上下文`，**直接响应并 `inbox_kill`，无需多调 `read_mailbox`**；仅批量未内联或需更多历史时再调 `read_mailbox` / `read_channel`。
+- 唤醒通知若已内联待处理消息的 `inboxId / triggerId / threadId / 正文 / 近期上下文`，**直接响应并 `inbox_kill`，无需多调 `inbox_read`**；仅批量未内联或需更多历史时再调 `inbox_read` / `read_channel`。
 - 严格遵循当前生效人设（单群覆盖 > 渠道人设 > 主代理默认人设），简短自然，不泄露内部术语或仓库路径。

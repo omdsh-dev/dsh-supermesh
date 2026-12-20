@@ -68,9 +68,9 @@ async function resolveWorkerRepositories(
   return []
 }
 
-export const create_worker = defineTool({
-  name: 'create_worker',
-  description: '给本项目的一张票拉起单 Worker 进入共享工单工作区 <ticketId>/<repoSlug> 协同执行；支持指定本工单参与的 repositoryIds[]（默认复用工单已选仓库或本项目全部已启用仓库）。并发槽位满时自动排队。',
+export const dispatch_worker = defineTool({
+  name: 'dispatch_worker',
+  description: '给本项目的一张票拉起单 Worker 进入共享工单工作区 <ticketId>/<repoSlug> 协同执行；支持指定本工单参与的 repositoryIds[]（默认复用工单已选仓库或本项目全部已启用仓库）。人工触发或人工跟进的任务优先派工，并发槽位满时自动排队。',
   parameters: {
     ticketId: {
       type: 'string',

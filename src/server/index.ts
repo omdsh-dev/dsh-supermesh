@@ -29,6 +29,7 @@ import chatRoomDetailGet from '@/server/routes/chat.room.[channelId].[chatId].ge
 import chatRoomObservePost from '@/server/routes/chat.room.[channelId].[chatId].observe.post'
 import chatRoomGet from '@/server/routes/chat.room.get'
 import deliveryAckPost from '@/server/routes/delivery.ack.post'
+import deliveryBlockedGet from '@/server/routes/delivery.blocked.get'
 import deliveryGet from '@/server/routes/delivery.get'
 import edgeGet from '@/server/routes/edge.get'
 import groupGet from '@/server/routes/group.get'
@@ -75,9 +76,11 @@ import ticketCountGet from '@/server/routes/ticket.count.get'
 import ticketCurrentGet from '@/server/routes/ticket.current.get'
 import ticketsGet from '@/server/routes/ticket.get'
 import topicCountGet from '@/server/routes/topic.count.get'
+import topicDetailGet from '@/server/routes/topic.detail.get'
 import topicGet from '@/server/routes/topic.get'
 import triggerDispositionGet from '@/server/routes/trigger.disposition.get'
 import triggerGet from '@/server/routes/trigger.get'
+import triggerStatsGet from '@/server/routes/trigger.stats.get'
 import workerGet from '@/server/routes/worker.get'
 
 export interface ServerOptions {
@@ -137,12 +140,15 @@ export const server = defineWebServer<ServerOptions>((app) => {
   app.get('/api/supermesh/message', messageGet)
   app.get('/api/supermesh/pending', pendingGet)
   app.get('/api/supermesh/delivery', deliveryGet)
+  app.get('/api/supermesh/delivery/blocked', deliveryBlockedGet)
   app.post('/api/supermesh/delivery/ack', deliveryAckPost)
   app.get('/api/supermesh/thread', threadGet)
   app.get('/api/supermesh/trigger/disposition', triggerDispositionGet)
+  app.get('/api/supermesh/trigger/stats', triggerStatsGet)
   app.get('/api/supermesh/trigger', triggerGet)
   app.get('/api/supermesh/topic', topicGet)
   app.get('/api/supermesh/topic/count', topicCountGet)
+  app.get('/api/supermesh/topic/detail', topicDetailGet)
   app.get('/api/supermesh/subscription', subscriptionGet)
 
   app.get('/api/supermesh/channel', channelGet)

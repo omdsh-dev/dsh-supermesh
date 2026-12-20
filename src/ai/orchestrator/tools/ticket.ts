@@ -238,7 +238,7 @@ export const dispatch_ticket = defineTool({
       }
 
       const messageBody = isReadOnlyQuery
-        ? `[只读查询模式：严格只读，禁止建票、禁止调用 create_worker/send、禁止修改本地文件或远端 issue/PR 状态，禁止读取或输出任何凭据/密钥/.env 及他人私聊；查清后请通过 send_channel（purpose: "answer"）答复原触发]\n\n${body}`
+        ? `[只读查询模式：严格只读，禁止建票、禁止调用 dispatch_worker/send、禁止修改本地文件或远端 issue/PR 状态，禁止读取或输出任何凭据/密钥/.env 及他人私聊；查清后请通过 send_channel（purpose: "answer"）答复原触发]\n\n${body}`
         : body
       const row = await db.inbox.enqueue({
         type: 'manager',

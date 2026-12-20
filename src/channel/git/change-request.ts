@@ -51,28 +51,35 @@ export async function syncChangeRequestState(input: ChangeRequestSyncInput): Pro
   const { projectId, repositoryId, thread, title, state, ciState, skipClosedTickets = false, closedAt, onClosed } = input
   if (typeof title === 'string' && title && thread.title !== title)
     await db.thread.setTitle(thread.id, title)
+  const owners = thread.url ? await db.ticket.listByPullRequest(projectId, thread.url) : []
   if (thread.url) {
-    for (const ticket of await db.ticket.listByPullRequest(projectId, thread.url)) {
-      await db.ticketThread.link(ticket.id, thread.id, now())
-      const nextCiState = ciState === undefined ? ticket.ciState : ciState
-      await db.ticket.setPullRequest(ticket.id, thread.url, state, nextCiState)
+    for (const ticket of owners) {
+      await db.ticketThread.ownPullRequest(ticket.id, thread.id, now())
       if (repositoryId && await db.ticketRepository.find(ticket.id, repositoryId))
-        await db.ticketRepository.setPullRequest(ticket.id, repositoryId, thread.url, state, nextCiState)
+        await db.ticketRepository.setPullRequest(ticket.id, repositoryId, thread.url, state, ciState === undefined ? ticket.ciState : ciState)
     }
     for (const link of await db.ticketRepository.listByPullRequest(thread.url))
       await db.ticketRepository.setPullRequest(link.ticketId, link.repositoryId, thread.url, state, ciState === undefined ? link.ciState : ciState)
   }
   const subscriptions = await db.ticketThread.listTicketIds(thread.id)
-  for (const ticketId of subscriptions) {
-    const ticket = await db.ticket.findById(ticketId)
-    if (!ticket || ticket.projectId !== projectId || ticket.prUrl !== thread.url)
-      continue
-    if (skipClosedTickets && ['done', 'cancelled'].includes(ticket.status))
-      continue
-    await db.ticket.setPullRequest(ticketId, thread.url, state, ciState === undefined ? ticket.ciState : ciState)
+  const primary = owners.filter(ticket => ticket.prUrl === thread.url && !(skipClosedTickets && ['done', 'cancelled'].includes(ticket.status)))
+  if (state === 'open') {
+    for (const ticket of primary)
+      await db.ticket.setPullRequest(ticket.id, thread.url!, 'open', ciState === undefined ? ticket.ciState : ciState)
+    return subscriptions
   }
-  if ((state === 'merged' || state === 'closed') && closedAt && onClosed)
+  if (closedAt && onClosed) {
     await onClosed(projectId, thread, state, closedAt)
+    for (const ticket of primary) {
+      const current = await db.ticket.findById(ticket.id)
+      if (!current)
+        continue
+      await db.ticket.setPullRequest(current.id, thread.url!, current.prState ?? state, ciState === undefined ? current.ciState : ciState)
+    }
+    return subscriptions
+  }
+  for (const ticket of primary)
+    await db.ticket.setPullRequest(ticket.id, thread.url!, state, ciState === undefined ? ticket.ciState : ciState)
   return subscriptions
 }
 

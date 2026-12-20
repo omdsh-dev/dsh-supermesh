@@ -18,7 +18,7 @@ import {
   patchApiSupermeshAgentModel,
   patchApiSupermeshAgentPreset,
 } from '@/client/apis'
-import { AgentIcon, GitForkIcon, Layers2Icon } from '@/client/components/icons'
+import { AgentIcon, GitForkIcon, Layers2Icon, ReceptionIcon } from '@/client/components/icons'
 import { StickySaveBar } from '@/client/components/sticky-save-bar'
 import { keys } from '@/client/config/query-keys'
 import { useTranslation } from '@/client/hooks/use-translation'
@@ -30,14 +30,6 @@ function ObserverIcon(props: SVGProps<SVGSVGElement>): ReactNode {
     <svg width={16} height={16} xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
       <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
       <circle cx="12" cy="12" r="3" />
-    </svg>
-  )
-}
-
-function ReceptionIcon(props: SVGProps<SVGSVGElement>): ReactNode {
-  return (
-    <svg width={16} height={16} xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
-      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
     </svg>
   )
 }

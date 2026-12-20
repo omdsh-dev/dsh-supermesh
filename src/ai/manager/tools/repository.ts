@@ -8,7 +8,7 @@ import { session } from '@/service/session'
 
 export const list_repositories = defineTool({
   name: 'list_repositories',
-  description: '列出当前项目绑定的全部 Git 仓库（含本地路径、slug、远端地址、默认分支、来源类型与启停状态），供多仓核对与 create_worker 选择参与仓库。',
+  description: '列出当前项目绑定的全部 Git 仓库（含本地路径、slug、远端地址、默认分支、来源类型与启停状态），供多仓核对与 dispatch_worker 选择参与仓库。',
   parameters: {
     enabledOnly: {
       type: 'boolean',

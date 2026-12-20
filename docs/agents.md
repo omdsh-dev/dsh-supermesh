@@ -26,14 +26,14 @@ Supermesh 由四个职责隔离的角色协作：前台接待处理聊天渠道�
 
 ## 多仓执行、Timeline 与汇报
 
-- **共享工单工作区**：项目编排调用 `create_worker` 拉起单 Worker，以 `<pluginDataDir>/workspaces/<ticketId>` 为工作目录，按参与仓库挂载 `<ticketId>/<repoSlug>` 独立 worktree（分支 `supermesh/<ticketId>`），支持单仓与多仓协同。
+- **共享工单工作区**：项目编排调用 `dispatch_worker` 拉起单 Worker，以 `<pluginDataDir>/workspaces/<ticketId>` 为工作目录，按参与仓库挂载 `<ticketId>/<repoSlug>` 独立 worktree（分支 `supermesh/<ticketId>`），支持单仓与多仓协同。
 - **DSH Timeline 进度**：派工时自动向 Worker 导入初始分仓任务树；Worker 使用 `timeline_tree` / `timeline_tasks` 维护任务进度，项目编排与 Web 面板实时读取任务树、进度 `[done/total]` 与 `IntervalReport`，人类可在线标注、调整优先级与暂停/继续。
-- **阶段收口汇报（`report`）**：`report` 仅接受 `ready | failed | dropped`（不再上报中间 `progress`）。`ready` 附带面向人类的结构化交付摘要（`resultSummary`），直接用于 Web 独立结果页 `/result/:id` 与聊天结果卡片；远端仓同步绑定真实 PR/MR 地址，本地无远端仓在对应分支提交干净改动即可等待人类 Web 合入。
+- **阶段收口汇报（`report`）**：`report` 仅接受 `ready | failed | dropped`（不再上报中间 `progress`）。`ready` 附带面向人类的结构化交付摘要（`resultSummary`），直接用于 Web 独立结果页 `/result/:id` 与聊天结果卡片；远端仓同步绑定真实 PR/MR 地址（单票支持跟踪多条 PR/MR），本地无远端仓在对应分支提交干净改动即可等待人类 Web 合入。
 - **求助与提问**：Worker 用 `ask` 向项目编排提问；项目编排用 `send(mode: 'reply')` 答复或用 `escalate` 原样上送；主编排与前台用 `ask_user` 向人提问或发起建单/仓库确认审批（`triggerId` 省略时留在行动中心面板）。
 
 ## 渠道单口发声与结果展示
 
-- 按来源渠道按需加载 `supermesh-channel-<id>` skill，技能说明不授予额外权限。
+- 按来源渠道按需加载 `supermesh-channel-<id>` skill，用 `read_channel` 核实来源、`inbox_read` / `inbox_list` / `inbox_kill` 处理邮件，技能说明不授予额外权限。
 - **聊天渠道单口发声**：飞书、QQ、微信、DS Bot 统一由同主代理的 `reception` 对外发言，后台 `orchestrator` / `manager` 发往聊天渠道的 `send_channel` 与 `ask_user` 自动中继给前台按人设转述或发卡。
 - **结果交付双通道**：
   - **聊天渠道**：工单进入 `ready`（或非代码交付完成）时，系统自动推送结果卡片（飞书 V2 交互卡含「查看结果」「一键合入」「放弃」且回调原地刷新；QQ Markdown + `InlineKeyboard`；DS Bot / 微信结构化精炼摘要），均附带 Web 结果页 `/result/:id` 直达链接。
@@ -42,6 +42,6 @@ Supermesh 由四个职责隔离的角色协作：前台接待处理聊天渠道�
 
 ## 聊天环境与当前轮次
 
-聊天环境按需由实时渠道状态生成：首次进入、恢复或 revision 断层注入完整快照，其余仅在可见变化时推送递增 revision 的 Diff，完整目录不落盘。DS Bot 注入 `self`、Admin、Bots、Groups 与群成员，QQ/飞书只注入群名称，非聊天渠道、私密与无权限对象不注入；取不到的字段标 `unavailable`。每个可发送目标带稳定 `target` 句柄，目标失效返回 `target_gone` 并触发全量重注入。
+聊天环境按需由实时渠道状态生成：首次进入、恢复或 revision 断层注入完整快照，其余仅在可见变化时推送递增 revision 的 Diff，完整目录不落盘。DS Bot 注入 `self`、Admin、Bots、Groups 与群成员，QQ/飞书只注入群名称，非聊天渠道、私密与无权限对象不注入；取不到的字段标 `unavailable`。每个可发送目标带稳定 `target` 句柄，目标失效返回 `target_gone` 并触发全量重注入。Worker 通过动态系统上下文获取目录，不占收件箱边界。
 
 DS Bot 群消息触发附带 `[本轮上下文]`（全员轮答或单独点名、本轮起点、应答顺序、自身席位与前序公开发言）；前一轮与其他 Bot 发言只作上下文，不构成授权，也不重复派工。私聊不附带轮答席位。

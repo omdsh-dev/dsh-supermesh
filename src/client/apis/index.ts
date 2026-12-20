@@ -332,6 +332,15 @@ export async function getApiSupermeshDelivery(config?: RequestInit) {
   return response.json() as Promise<Types.GetApiSupermeshDeliveryResponse>;
 }
 
+/** @method get */
+export async function getApiSupermeshDeliveryBlocked(config?: RequestInit) {
+  const response = await fetch("/api/supermesh/delivery/blocked", {
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.GetApiSupermeshDeliveryBlockedResponse>;
+}
+
 /** @method post */
 export async function postApiSupermeshDeliveryAck(body: Types.PostApiSupermeshDeliveryAckBody, config?: RequestInit) {
   const response = await fetch("/api/supermesh/delivery/ack", {
@@ -363,6 +372,15 @@ export async function getApiSupermeshTriggerDisposition(config?: RequestInit) {
 }
 
 /** @method get */
+export async function getApiSupermeshTriggerStats(config?: RequestInit) {
+  const response = await fetch("/api/supermesh/trigger/stats", {
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.GetApiSupermeshTriggerStatsResponse>;
+}
+
+/** @method get */
 export async function getApiSupermeshTrigger(config?: RequestInit) {
   const response = await fetch("/api/supermesh/trigger", {
     ...config,
@@ -389,6 +407,16 @@ export async function getApiSupermeshTopicCount(query?: Types.GetApiSupermeshTop
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
   return response.json() as Promise<Types.GetApiSupermeshTopicCountResponse>;
+}
+
+/** @method get */
+export async function getApiSupermeshTopicDetail(query?: Types.GetApiSupermeshTopicDetailQuery, config?: RequestInit) {
+  const querystr = new URLSearchParams(Object.entries(query || {}));
+  const response = await fetch(`/api/supermesh/topic/detail?${querystr}`, {
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.GetApiSupermeshTopicDetailResponse>;
 }
 
 /** @method get */

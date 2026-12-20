@@ -8,8 +8,12 @@ const running = { status: 'running' as const, reportState: null as 'ready' | 'fa
 describe('工单阶段派生', () => {
   it('历史已完成工单忽略过期的准备错误并显示已结束', () => {
     expect(deriveTicketState({
-      ticket: { ...ticket, prepareError: 'worktree_branch_conflict' },
+      ticket: { ...ticket, status: 'done', prepareError: 'worktree_branch_conflict' },
       latestWorker: ended,
+      pendingAsk: false,
+    })).toEqual({ stage: 'ended', prepareError: null, pendingAsk: false })
+    expect(deriveTicketState({
+      ticket: { ...ticket, status: 'done', prepareError: 'worktree_branch_conflict' },
       pendingAsk: false,
     })).toEqual({ stage: 'ended', prepareError: null, pendingAsk: false })
   })
@@ -39,6 +43,10 @@ describe('工单阶段派生', () => {
     expect(deriveTicketState({
       ticket: { ...ticket, status: 'ready', prUrl: 'https://github.com/o/r/pull/1', prState: 'open' },
       latestWorker: { status: 'ended', reportState: 'ready', endedReason: 'completed' },
+      pendingAsk: false,
+    })).toMatchObject({ stage: 'review', prepareError: null })
+    expect(deriveTicketState({
+      ticket: { ...ticket, status: 'ready' },
       pendingAsk: false,
     })).toMatchObject({ stage: 'review', prepareError: null })
     expect(deriveTicketState({

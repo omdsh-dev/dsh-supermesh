@@ -20,7 +20,7 @@ export type GetApiSupermeshTicketResponse = {
     latestWorkerEndedReason: null | string;
     latestWorkerReportState: null | string;
     pendingAsk: false | true;
-    stage: "cancelled" | "queued" | "running" | "ended" | "review" | "needs_human";
+    stage: "cancelled" | "queued" | "running" | "ended" | "review" | "needs_human" | "idle";
     latestTriggerRef: null | string;
     latestTriggerKind: null | string;
     latestTriggerActor: null | string;
@@ -67,10 +67,10 @@ export type GetApiSupermeshTicketCountQueryChannel = undefined | string;
 export type GetApiSupermeshTicketCountQueryProjectId = undefined | string;
 export type GetApiSupermeshTicketCountQueryMainAgentId = undefined | string;
 export type GetApiSupermeshTicketCountQueryHasPrOnly = undefined | string;
-export type GetApiSupermeshTicketCurrentResponse = { prepareError: null | string; stage: "cancelled" | "queued" | "running" | "ended" | "review" | "needs_human"; id: string; mainAgentId: null | string; projectId: string; status: "done" | "cancelled" | "queued" | "ready" | "running"; channelId: string; title: string; createdAt: string; updatedAt: string; description: null | string; resultSummary: null | string; workspaceDir: null | string; startedAt: null | string; endedAt: null | string; prUrl: null | string; prState: null | "open" | "merged" | "closed"; ciState: null | "pending" | "running" | "passing" | "failing"; paused: number }[];
+export type GetApiSupermeshTicketCurrentResponse = { prepareError: null | string; stage: "cancelled" | "queued" | "running" | "ended" | "review" | "needs_human" | "idle"; id: string; mainAgentId: null | string; projectId: string; status: "done" | "cancelled" | "queued" | "ready" | "running"; channelId: string; title: string; createdAt: string; updatedAt: string; description: null | string; resultSummary: null | string; workspaceDir: null | string; startedAt: null | string; endedAt: null | string; prUrl: null | string; prState: null | "open" | "merged" | "closed"; ciState: null | "pending" | "running" | "passing" | "failing"; paused: number }[];
 export type GetApiSupermeshTicketidResponse = {
   ticket: { prepareError: null | string; id: string; mainAgentId: null | string; projectId: string; status: "done" | "cancelled" | "queued" | "ready" | "running"; channelId: string; title: string; createdAt: string; updatedAt: string; description: null | string; resultSummary: null | string; workspaceDir: null | string; startedAt: null | string; endedAt: null | string; prUrl: null | string; prState: null | "open" | "merged" | "closed"; ciState: null | "pending" | "running" | "passing" | "failing"; paused: number };
-  stage: "cancelled" | "queued" | "running" | "ended" | "review" | "needs_human";
+  stage: "cancelled" | "queued" | "running" | "ended" | "review" | "needs_human" | "idle";
   project: null | { id: string; createdAt: string; updatedAt: string; name: string; enabled: number; orchestratorSessionId: null | string; defaultMainAgentId: null | string };
   repositories: { repositoryName: string; repositorySlug: string; directory: string; remoteUrl: null | string; defaultBranch: null | string; sourceKind: "local" | "clone" | "init"; status: "pending" | "ready" | "merged" | "closed" | "rejected"; createdAt: string; ticketId: string; updatedAt: string; prUrl: null | string; prState: null | "open" | "merged" | "closed"; ciState: null | "pending" | "running" | "passing" | "failing"; branch: null | string; repositoryId: string; worktreePath: null | string; baseBranch: null | string; mergeMethod: null | string; mergedAt: null | string; mergeError: null | string }[];
   timeline: null | {
@@ -86,9 +86,9 @@ export type GetApiSupermeshTicketidResponse = {
   resultUrl: string;
   executions: { id: string; status: "queued" | "running" | "ended"; title: null | string; createdAt: string; ticketId: string; workspaceDir: null | string; startedAt: null | string; endedAt: null | string; report: null | string; priority: "human" | "background"; endedReason: null | "failed" | "completed" | "stopped" | "restarted"; branch: null | string; worktree: null | string; reportState: null | "failed" | "ready" | "dropped"; reportAt: null | string; backgroundUntil: null | string; recoveryNote: null | string }[];
   dependencies: { kind: "depends" | "relates"; createdAt: string; ticketId: string; relatedId: string }[];
-  subscriptions: { createdAt: string; threadId: string; ticketId: string; relation: "context" | "source" | "followed" }[];
+  subscriptions: { createdAt: string; threadId: string; ticketId: string; relation: "context" | "source" | "followed"; ownsPullRequest: number }[];
   topics: { issueState: null | "open" | "closed"; id: string; mainAgentId: null | string; projectId: null | string; kind: "issue" | "pull" | "chat" | "ci"; channelId: string; title: string; createdAt: string; refId: string; url: null | string; updatedAt: string; triage: "pending" | "claimed" | "ignored"; triagedAt: null | string }[];
-  contexts: { thread: { issueState: null | "open" | "closed"; id: string; mainAgentId: null | string; projectId: null | string; kind: "issue" | "pull" | "chat" | "ci"; channelId: string; title: string; createdAt: string; refId: string; url: null | string; updatedAt: string; triage: "pending" | "claimed" | "ignored"; triagedAt: null | string }; triggers: ({ human: number; text: string; id: string; kind: "ci" | "comment" | "open" | "close" | "push"; channelId: string; url: null | string; actorName: null | string; mentioned: number; at: string; ref: null | string } & { threadId: string })[]; createdAt: string; threadId: string; ticketId: string; relation: "context" | "source" | "followed" }[];
+  contexts: { thread: { issueState: null | "open" | "closed"; id: string; mainAgentId: null | string; projectId: null | string; kind: "issue" | "pull" | "chat" | "ci"; channelId: string; title: string; createdAt: string; refId: string; url: null | string; updatedAt: string; triage: "pending" | "claimed" | "ignored"; triagedAt: null | string }; triggers: ({ human: number; text: string; id: string; kind: "ci" | "comment" | "open" | "close" | "push"; channelId: string; url: null | string; actorName: null | string; mentioned: number; at: string; ref: null | string } & { threadId: string })[]; createdAt: string; threadId: string; ticketId: string; relation: "context" | "source" | "followed"; ownsPullRequest: number }[];
   triggers: ({ human: number; text: string; id: string; kind: "ci" | "comment" | "open" | "close" | "push"; channelId: string; url: null | string; actorName: null | string; mentioned: number; at: string; ref: null | string } & { threadId: string })[];
   inbox: ({
     answer: null | string;
@@ -503,10 +503,51 @@ export type GetApiSupermeshDeliveryResponse = ({
   ticketId: null | string;
   workerId: null | string;
 } & { type: "user" | "reception" | "orchestrator" | "manager"; origin: "reception" | "channel" | "worker" | "system" | "orchestrator" | "manager"; answeredBy: null | "user" | "reception" | "worker" | "orchestrator" | "manager"; replyPurpose: null | "notice" | "ack" | "answer" | "result" | "attention" } & { deliveryAcknowledged: false | true })[];
+export type GetApiSupermeshDeliveryBlockedResponse = ({
+  answer: null | string;
+  id: string;
+  seq: number;
+  mainAgentId: null | string;
+  projectId: null | string;
+  status: "pending" | "done" | "cancelled";
+  deliveryState: "cancelled" | "none" | "queued" | "sending" | "sent" | "failed";
+  kind: "trigger" | "ticket" | "ask" | "notice";
+  dedupeKey: null | string;
+  channelId: null | string;
+  targetType: null | "bot" | "group";
+  targetId: null | string;
+  externalMessageId: null | string;
+  actionKind: null | string;
+  actionPayload: null | string;
+  title: null | string;
+  message: string;
+  createdAt: string;
+  doneAt: null | string;
+  closedAt: null | string;
+  closedReason: null | string;
+  deliveryAttempts: number;
+  deliveryError: null | string;
+  nextRetryAt: null | string;
+  deliveredAt: null | string;
+  readAt: null | string;
+  claimedAt: null | string;
+  releasedAt: null | string;
+  releaseReason: null | string;
+  releasedTo: null | string;
+  escalations: number;
+  lastEscalatedAt: null | string;
+  answeredAt: null | string;
+  answerRelayedAt: null | string;
+  triggerId: null | string;
+  threadId: null | string;
+  ticketId: null | string;
+  workerId: null | string;
+} & { type: "user" | "reception" | "orchestrator" | "manager"; origin: "reception" | "channel" | "worker" | "system" | "orchestrator" | "manager"; answeredBy: null | "user" | "reception" | "worker" | "orchestrator" | "manager"; replyPurpose: null | "notice" | "ack" | "answer" | "result" | "attention" } & { deliveryAcknowledged: false | true } & { thread: null | { id: string; mainAgentId: null | string; projectId: null | string; kind: "issue" | "pull" | "chat" | "ci"; channelId: string; title: string; createdAt: string; refId: string; url: null | string; updatedAt: string; triage: "pending" | "claimed" | "ignored"; triagedAt: null | string } })[];
 export type PostApiSupermeshDeliveryAckResponse = { acknowledged: number };
 export type GetApiSupermeshThreadResponse = { id: string; mainAgentId: null | string; projectId: null | string; kind: "issue" | "pull" | "chat" | "ci"; channelId: string; title: string; createdAt: string; refId: string; url: null | string; updatedAt: string; triage: "pending" | "claimed" | "ignored"; triagedAt: null | string }[];
 export type GetApiSupermeshTriggerDispositionResponse = { triggerId: string; requeued: false | true; requeuedAt: null | string; fanout: { ticketId: string; role: "follow" | "revive" | "attach"; createdAt: string }[]; handbacks: { ticketId: string; reason: string; at: string }[]; dispositions: { id: string; triggerId: string; stage: string; outcome: string; reason: string; at: string; ticketId: null | string }[] }[];
-export type GetApiSupermeshTriggerResponse = { contexts: { triggerId: string; threadId: string; relation: "primary" | "correlation" | "context"; createdAt: string; thread: { id: string; mainAgentId: null | string; projectId: null | string; kind: "issue" | "pull" | "chat" | "ci"; channelId: string; title: string; createdAt: string; refId: string; url: null | string; updatedAt: string; triage: "pending" | "claimed" | "ignored"; triagedAt: null | string } }[]; human: number; text: string; id: string; kind: "ci" | "comment" | "open" | "close" | "push"; channelId: string; url: null | string; actorName: null | string; mentioned: number; at: string; ref: null | string; threadId: string }[];
+export type GetApiSupermeshTriggerStatsResponse = { received: number; rate: number; filtered: number; filterReasons: { outcome: string; reason: string; count: number }[]; buckets: { start: string; end: string; count: number }[] };
+export type GetApiSupermeshTriggerResponse = { contexts: { triggerId: string; threadId: string; relation: "correlation" | "context"; createdAt: string; thread: { id: string; mainAgentId: null | string; projectId: null | string; kind: "issue" | "pull" | "chat" | "ci"; channelId: string; title: string; createdAt: string; refId: string; url: null | string; updatedAt: string; triage: "pending" | "claimed" | "ignored"; triagedAt: null | string } }[]; human: number; text: string; id: string; kind: "ci" | "comment" | "open" | "close" | "push"; channelId: string; url: null | string; actorName: null | string; mentioned: number; at: string; ref: null | string; threadId: string }[];
 export type GetApiSupermeshTopicResponse = {
   data: {
     latest: {
@@ -525,6 +566,7 @@ export type GetApiSupermeshTopicResponse = {
       deliveries: { target: "user" | "reception" | "orchestrator" | "manager"; project?: undefined | string; ticketId?: undefined | string; status: "pending" | "done" | "stalled"; read: false | true; attempts?: undefined | number; error?: undefined | string }[];
       dispositions: { id: string; triggerId: string; stage: string; outcome: string; reason: string; at: string; ticketId: null | string }[];
       route: { requeued: false | true; requeuedAt: null | string; fanout: { ticketId: string; role: "follow" | "revive" | "attach"; createdAt: string }[]; handbacks: { ticketId: string; reason: string; at: string }[] };
+      contexts: { relation: "correlation" | "context"; createdAt: string; thread: { id: string; kind: "issue" | "pull" | "chat" | "ci"; ref: string; title: string; triage: "pending" | "claimed" | "ignored"; project?: undefined | string; url?: undefined | string } & { channel: string } }[];
     };
     events: {
       id: string;
@@ -542,6 +584,7 @@ export type GetApiSupermeshTopicResponse = {
       deliveries: { target: "user" | "reception" | "orchestrator" | "manager"; project?: undefined | string; ticketId?: undefined | string; status: "pending" | "done" | "stalled"; read: false | true; attempts?: undefined | number; error?: undefined | string }[];
       dispositions: { id: string; triggerId: string; stage: string; outcome: string; reason: string; at: string; ticketId: null | string }[];
       route: { requeued: false | true; requeuedAt: null | string; fanout: { ticketId: string; role: "follow" | "revive" | "attach"; createdAt: string }[]; handbacks: { ticketId: string; reason: string; at: string }[] };
+      contexts: { relation: "correlation" | "context"; createdAt: string; thread: { id: string; kind: "issue" | "pull" | "chat" | "ci"; ref: string; title: string; triage: "pending" | "claimed" | "ignored"; project?: undefined | string; url?: undefined | string } & { channel: string } }[];
     }[];
   }[];
   total: number;
@@ -560,7 +603,26 @@ export type GetApiSupermeshTopicCountQueryQuery = undefined | string;
 export type GetApiSupermeshTopicCountQueryChannel = undefined | string;
 export type GetApiSupermeshTopicCountQueryKind = undefined | string;
 export type GetApiSupermeshTopicCountQueryMentionedOnly = undefined | string;
-export type GetApiSupermeshSubscriptionResponse = { createdAt: string; threadId: string; ticketId: string; relation: "context" | "source" | "followed" }[];
+export type GetApiSupermeshTopicDetailResponse = {
+  id: string;
+  channel: string;
+  kind: "ci" | "comment" | "open" | "close" | "push";
+  actor: string;
+  human: false | true;
+  mentioned: false | true;
+  text: string;
+  at: string;
+  ref?: undefined | string;
+  url?: undefined | string;
+  thread: { id: string; kind: "issue" | "pull" | "chat" | "ci"; ref: string; title: string; triage: "pending" | "claimed" | "ignored"; project?: undefined | string; url?: undefined | string };
+  tickets: string[];
+  deliveries: { target: "user" | "reception" | "orchestrator" | "manager"; project?: undefined | string; ticketId?: undefined | string; status: "pending" | "done" | "stalled"; read: false | true; attempts?: undefined | number; error?: undefined | string }[];
+  dispositions: { id: string; triggerId: string; stage: string; outcome: string; reason: string; at: string; ticketId: null | string }[];
+  route: { requeued: false | true; requeuedAt: null | string; fanout: { ticketId: string; role: "follow" | "revive" | "attach"; createdAt: string }[]; handbacks: { ticketId: string; reason: string; at: string }[] };
+  contexts: { relation: "correlation" | "context"; createdAt: string; thread: { id: string; kind: "issue" | "pull" | "chat" | "ci"; ref: string; title: string; triage: "pending" | "claimed" | "ignored"; project?: undefined | string; url?: undefined | string } & { channel: string } }[];
+}[];
+export type GetApiSupermeshTopicDetailQueryId = undefined | string;
+export type GetApiSupermeshSubscriptionResponse = { createdAt: string; threadId: string; ticketId: string; relation: "context" | "source" | "followed"; ownsPullRequest: number }[];
 export type GetApiSupermeshChannelResponse = {
   id: string;
   kind: "ds-bot" | "feishu" | "qq" | "wechat" | "github" | "gitlab";
@@ -1343,7 +1405,7 @@ export type PatchApiSupermeshAgentModelResponse = {
   models: { reception: null | { provider: string; model: string; reasoningEffort?: undefined | string }; worker: null | { provider: string; model: string; reasoningEffort?: undefined | string }; orchestrator: null | { provider: string; model: string; reasoningEffort?: undefined | string }; manager: null | { provider: string; model: string; reasoningEffort?: undefined | string }; observer: null | { provider: string; model: string; reasoningEffort?: undefined | string } };
   effectiveModels: { reception: null | { provider: string; model: string; reasoningEffort?: undefined | string }; worker: null | { provider: string; model: string; reasoningEffort?: undefined | string }; orchestrator: null | { provider: string; model: string; reasoningEffort?: undefined | string }; manager: null | { provider: string; model: string; reasoningEffort?: undefined | string }; observer: null | { provider: string; model: string; reasoningEffort?: undefined | string } };
 };
-export type GetApiSupermeshAgentModelCatalogResponse = { default: { provider: string; model: string; reasoningEffort?: undefined | (string & { "__@BRAND@15929": "ReasoningEffortId" }) }; routableProviders: string[]; groups: { id: string; name: string; models: { id: string; name: string; description?: undefined | string; reasoning?: undefined | { efforts: { id: string; name: string; description?: undefined | string }[]; defaultEffort?: undefined | string }; badge?: undefined | { text: string | { en: string; [key: string]: string }; tone: "neutral" | "info" | "success" | "warning" } }[] }[]; failures: { id: string; name: string; message: string }[] };
+export type GetApiSupermeshAgentModelCatalogResponse = { default: { provider: string; model: string; reasoningEffort?: undefined | (string & { "__@BRAND@16182": "ReasoningEffortId" }) }; routableProviders: string[]; groups: { id: string; name: string; models: { id: string; name: string; description?: undefined | string; reasoning?: undefined | { efforts: { id: string; name: string; description?: undefined | string }[]; defaultEffort?: undefined | string }; badge?: undefined | { text: string | { en: string; [key: string]: string }; tone: "neutral" | "info" | "success" | "warning" } }[] }[]; failures: { id: string; name: string; message: string }[] };
 export type GetApiSupermeshAgentPresetResponse = { selected: null | string; defaultId: null | string; presets: { id: string; isDefault: false | true; name?: undefined | string; description?: undefined | string; broken?: undefined | string }[] };
 export type PatchApiSupermeshAgentPresetResponse = { selected: null | string };
 export type PutApiSupermeshSessionOrchestratorResponse = { sessionId: string };
@@ -1710,6 +1772,9 @@ export interface GetApiSupermeshTopicCountQuery {
   channel?: GetApiSupermeshTopicCountQueryChannel;
   kind?: GetApiSupermeshTopicCountQueryKind;
   mentionedOnly?: GetApiSupermeshTopicCountQueryMentionedOnly;
+}
+export interface GetApiSupermeshTopicDetailQuery {
+  id?: GetApiSupermeshTopicDetailQueryId;
 }
 export interface DeleteApiSupermeshChannelidPath {
   id: string;

@@ -17,15 +17,15 @@ async function mailRefs(sessionId: string) {
 
 export const inbox_list = defineTool({
   name: 'inbox_list',
-  description: '读取当前角色未处理邮件，默认返回摘要；detail=true 返回完整 JSON。读取只标已读，不会完成邮件。',
-  parameters: { detail: { type: 'boolean', description: 'true 返回邮件详情；默认返回摘要。' } },
-  output: { schema: { type: 'string', description: '未处理邮件摘要或完整 JSON。' }, render: (_args, value) => [{ type: 'text', text: value }] },
+  description: '只读摘要当前角色未处理邮件，不标已读、不完成邮件。',
+  parameters: {},
+  output: { schema: { type: 'string', description: '未处理邮件摘要。' }, render: (_args, value) => [{ type: 'text', text: value }] },
   execute: async (args, exec) => {
     const id = exec.agent?.session.id ?? ''
     const refs = await mailRefs(id)
-    const mailbox = await inbox.read(id)
-    if (args.detail)
-      return shortJson(refs, mailbox.messages, 'i')
+    const mailbox = await inbox.peek(id)
+    if (!mailbox)
+      throw new Error('unknown_session')
     const rows = mailbox.messages.map((row) => {
       const summary = row.title ?? row.message.split('\n')[0]
       return {
@@ -39,8 +39,8 @@ export const inbox_list = defineTool({
   },
 })
 
-export const read_mailbox = defineTool({
-  name: 'read_mailbox',
+export const inbox_read = defineTool({
+  name: 'inbox_read',
   description: '读取当前角色未处理邮件和投递失败的回复。默认按项目/话题分组返回精简摘要，传 ids 返回所选邮件完整正文，response_format=detailed 返回完整 JSON。渠道邮件带 trigger（聊天权限 senderRole、permission、canReadRepo、canPropose、canDispatch）及 thread（channelId、triage、project、repositories）。原文足够时可直接接话；需要渠道资料、群项目或历史消息时用 read_channel。strength=inferred 只是候选，strength=self 是你自己开的 issue。读取标为已读，处理完用 inbox_kill，ask 按当前角色协议作答。',
   parameters: {
     ids: {

@@ -25,6 +25,7 @@ import { TicketAuthorization } from '@/database/models/ticket-authorization'
 import { TicketLink } from '@/database/models/ticket-link'
 import { TicketRepository } from '@/database/models/ticket-repository'
 import { TicketThread } from '@/database/models/ticket-thread'
+import { Topic } from '@/database/models/topic'
 import { Trigger } from '@/database/models/trigger'
 import { TriggerDisposition } from '@/database/models/trigger-disposition'
 import { TriggerRoute } from '@/database/models/trigger-route'
@@ -66,6 +67,7 @@ export const db = Object.assign(connection, {
   ticketLink: new TicketLink(connection),
   ticketRepository: new TicketRepository(connection),
   ticketThread: new TicketThread(connection),
+  topic: new Topic(connection),
   trigger: new Trigger(connection),
   triggerDisposition: new TriggerDisposition(connection),
   triggerRoute: new TriggerRoute(connection),

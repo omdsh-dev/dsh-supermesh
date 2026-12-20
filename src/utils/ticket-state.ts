@@ -1,6 +1,6 @@
 import type { PullRequestState, ReportState, TicketStatus, WorkerEndReason, WorkerStatus } from '@/database/types'
 
-export type TicketStage = 'needs_human' | 'running' | 'queued' | 'review' | 'ended' | 'cancelled'
+export type TicketStage = 'needs_human' | 'running' | 'queued' | 'idle' | 'review' | 'ended' | 'cancelled'
 
 export interface TicketStageInput {
   ticket: {
@@ -52,30 +52,21 @@ function deriveStage(
     return 'ended'
   if (pendingAsk)
     return 'needs_human'
-  if (!worker) {
-    if (ticket.status === 'queued')
-      return 'queued'
-    if (ticket.status === 'running')
-      return 'running'
-    if (ticket.status === 'ready')
-      return 'review'
-    return 'ended'
-  }
+  if (!worker)
+    return ticket.status === 'ready' ? 'review' : ticket.status
   if (worker.reportState === 'failed')
     return 'needs_human'
   if (worker.status === 'running')
     return 'running'
   if (worker.status === 'queued')
     return 'queued'
-  if (ticket.status === 'ready' || worker.reportState === 'ready')
+  if (worker.reportState === 'ready')
+    return 'review'
+  if (ticket.status === 'ready' && worker.endedReason !== 'failed')
     return 'review'
   if (worker.endedReason === 'failed')
     return 'needs_human'
-  if (ticket.status === 'queued')
-    return 'queued'
-  if (ticket.status === 'running')
-    return 'running'
-  return 'ended'
+  return ticket.status === 'ready' ? 'review' : ticket.status
 }
 
 function effectivePrepareError(

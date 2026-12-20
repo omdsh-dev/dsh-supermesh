@@ -39,7 +39,7 @@ const presets = ['reception', 'orchestrator', 'manager'] as const
 const presetIds = new Set<string>(presets)
 type Role = typeof presets[number] | 'worker'
 interface Identity { role: Role, mainAgentId?: string, projectId?: string, ticketId?: string, workerId?: string }
-const workerExcludedPresets = new Set(['cordis'])
+const workerExcludedPresets = new Set(['cordis', 'worker'])
 
 const registered = new Set<string>()
 const activeWorkers = new Set<string>()

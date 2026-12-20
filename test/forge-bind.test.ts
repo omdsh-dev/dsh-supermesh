@@ -7,13 +7,18 @@ const ticketId = 'T-901'
 const ownerId = 'T-902'
 const threadId = 'github:omdsh-dev/dsh-supermesh:4242'
 const url = 'https://github.com/omdsh-dev/dsh-supermesh/pull/4242'
+const replacementUrl = 'https://github.com/omdsh-dev/dsh-supermesh/pull/4243'
+const replacementThreadId = 'github:omdsh-dev/dsh-supermesh:4243'
 const at = '2026-12-03T00:00:00.000Z'
 
 async function cleanup(): Promise<void> {
   const linked = [...await db.ticketThread.listByTicket(ticketId), ...await db.ticketThread.listByTicket(ownerId)]
+  const threadIds = [...new Set([threadId, replacementThreadId, ...linked.map(row => row.threadId)])]
   await db.deleteFrom('ticket_thread').where('ticketId', '=', ticketId).execute()
   await db.deleteFrom('ticket_thread').where('ticketId', '=', ownerId).execute()
-  await db.deleteFrom('thread').where('id', 'in', [...new Set([threadId, ...linked.map(row => row.threadId)])]).execute()
+  await db.deleteFrom('source_state').where('name', 'in', threadIds.map(id => `thread_closed:${id}`)).execute()
+  await db.deleteFrom('inbox').where('ticketId', 'in', [ticketId, ownerId]).execute()
+  await db.deleteFrom('thread').where('id', 'in', threadIds).execute()
   await db.deleteFrom('ticket').where('id', 'in', [ticketId, ownerId]).execute()
   await db.deleteFrom('project').where('id', '=', projectId).execute()
 }
@@ -86,6 +91,22 @@ describe('report 带上的变更请求地址', () => {
     expect(await forge.bind(ticketId, url)).toEqual({ ok: false, reason: 'owned', owner: ownerId })
     expect((await db.ticket.findById(ticketId))?.prUrl).toBeNull()
     expect(await db.ticketThread.listByTicket(ticketId)).toEqual([])
+  })
+
+  it('同一张票可以继续绑定替换或拆分的 PR，旧 PR 关闭后仍由替换 PR 决定结单', async () => {
+    expect(await forge.bind(ticketId, url)).toEqual({ ok: true })
+    expect(await forge.bind(ticketId, replacementUrl)).toEqual({ ok: true })
+    expect((await db.ticket.findById(ticketId))?.prUrl).toBe(replacementUrl)
+    const links = await db.ticketThread.listByTicket(ticketId)
+    expect(links.map(link => [link.threadId, link.ownsPullRequest])).toEqual([
+      [threadId, 1],
+      [replacementThreadId, 1],
+    ])
+    const later = '2026-12-03T01:00:00.000Z'
+    expect(await db.ticket.closeThread(threadId, 'closed', later)).toEqual([])
+    expect(await db.ticket.findById(ticketId)).toMatchObject({ status: 'running', prUrl: replacementUrl, prState: 'open' })
+    expect(await db.ticket.closeThread(replacementThreadId, 'merged', '2026-12-03T02:00:00.000Z')).toEqual([ticketId])
+    expect(await db.ticket.findById(ticketId)).toMatchObject({ status: 'done', prUrl: replacementUrl, prState: 'merged', endedAt: '2026-12-03T02:00:00.000Z' })
   })
 })
 

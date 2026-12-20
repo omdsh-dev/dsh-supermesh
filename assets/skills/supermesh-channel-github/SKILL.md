@@ -15,4 +15,4 @@ description: 读写 GitHub 的 issue、PR、review 和 CI 时用这个。
 
 ## Worker 汇报与通知
 
-过程进度通过 DSH Timeline（`timeline_tree` / `timeline_tasks`）维护，不再用 `report` 上报中间进度。代码自查验证通过并开完或接手 PR 后，调用 `report(state: "ready", changeRequest: "<真实 PR URL>", summary: "...")` 绑定 PR 并提供面向人类的交付摘要（若中途无法继续则报 `failed` 并附草稿 PR 链接）。绑定后继续留意订阅评论、review 与 CI；bot 运行标识、轮次与处置结果记入 `report`，不塞进 PR 描述。Worker 不对外发言；GitHub 渠道维持原样评论通知（不发交互卡片），由项目编排用来源对话语言简短交付。环境注入只含聊天渠道和 `target`，GitHub 等非聊天渠道不在其中。
+过程进度通过 DSH Timeline（`timeline_tree` / `timeline_tasks`）维护，不再用 `report` 上报中间进度。代码自查验证通过并开完或接手 PR 后，调用 `report(state: "ready", changeRequest: "<真实 PR URL>", summary: "...")` 绑定 PR 并提供面向人类的交付摘要（多仓、替换或拆分的 PR 用 `pullRequests` 逐条传入，票会跟踪多条；若中途无法继续则报 `failed` 并附草稿 PR 链接）。绑定后继续留意订阅评论、review 与 CI；bot 运行标识、轮次与处置结果记入 `report`，不塞进 PR 描述。Worker 不对外发言；GitHub 渠道维持原样评论通知（不发交互卡片），由项目编排用来源对话语言简短交付。环境注入只含聊天渠道和 `target`，GitHub 等非聊天渠道不在其中。

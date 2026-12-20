@@ -976,7 +976,7 @@ async function remindMissedDispatch(ticket: Selectable<DB['ticket']>): Promise<v
     kind: 'ticket',
     ticketId: ticket.id,
     title: ticket.title,
-    message: `${ticket.id} 可以派工：没有未完成的前置依赖。用 create_worker 开工。`,
+    message: `${ticket.id} 可以派工：没有未完成的前置依赖。用 dispatch_worker 开工。`,
   })
 }
 
@@ -992,7 +992,7 @@ async function notifyDispatchFailure(ticketId: string, reason: string, at: strin
     kind: 'notice',
     ticketId: ticket.id,
     title: ticket.title,
-    message: `${ticket.id} 派工失败：${reason}。票已退回 queued；用 create_worker 重新派工。`,
+    message: `${ticket.id} 派工失败：${reason}。票已退回 queued；用 dispatch_worker 重新派工。`,
   }).catch(() => undefined)
 }
 

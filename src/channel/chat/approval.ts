@@ -229,7 +229,7 @@ export async function normalizeAndValidateTicketApproval(params: {
   if (!title)
     throw new Error('approval.title 不能为空，请写清拟创建的工单标题')
   if (projectId && !(await db.project.findById(projectId)))
-    throw new Error(`approval.projectId "${projectId}" 不存在，请通过 read_mailbox 或 read_channel 核对可用项目 ID`)
+    throw new Error(`approval.projectId "${projectId}" 不存在，请通过 inbox_read 或 read_channel 核对可用项目 ID`)
 
   return {
     title,

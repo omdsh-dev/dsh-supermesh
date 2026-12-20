@@ -1,21 +1,21 @@
 import type { ReactNode } from 'react'
-import type { GetApiSupermeshDeliveryResponse, GetApiSupermeshThreadResponse } from '@/client/apis/index.type'
+import type { GetApiSupermeshDeliveryBlockedResponse } from '@/client/apis/index.type'
 import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { getApiSupermeshDelivery, getApiSupermeshThread, postApiSupermeshDeliveryAck } from '@/client/apis'
+import { getApiSupermeshDeliveryBlocked, postApiSupermeshDeliveryAck } from '@/client/apis'
 import { keys } from '@/client/config/query-keys'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { formatDeliveryError, formatDeliveryTarget, isBlockedDelivery, isDeliveryRetrying } from '@/utils/display'
 
-type Delivery = GetApiSupermeshDeliveryResponse[number]
-type Thread = GetApiSupermeshThreadResponse[number]
+type Delivery = GetApiSupermeshDeliveryBlockedResponse[number]
 
 interface BlockedGroup {
   key: string
   triggerId?: string
   threadId?: string
+  thread: Delivery['thread']
   title: string
   at: string
   targets: Delivery[]
@@ -33,7 +33,7 @@ function retryTime(value: string | null): string {
 }
 
 /** 同一条触发上多个目标受阻只占一条；按最近失败时间排序，人先看刚坏的。 */
-function groupBlocked(rows: readonly Delivery[], threads: ReadonlyMap<string, Thread>, fallbackTitle: string): BlockedGroup[] {
+function groupBlocked(rows: readonly Delivery[], fallbackTitle: string): BlockedGroup[] {
   const groups = new Map<string, Delivery[]>()
   for (const row of rows) {
     if (!isBlockedDelivery(row))
@@ -47,11 +47,12 @@ function groupBlocked(rows: readonly Delivery[], threads: ReadonlyMap<string, Th
   }
   return [...groups.entries()].map(([key, targets]) => {
     const head = targets[0]!
-    const thread = head.threadId ? threads.get(head.threadId) : undefined
+    const thread = head.thread
     return {
       key,
       triggerId: head.triggerId ?? undefined,
-      threadId: head.threadId ?? undefined,
+      threadId: head.threadId ?? thread?.id ?? undefined,
+      thread,
       title: thread?.title || fallbackTitle,
       at: head.createdAt,
       targets,
@@ -64,14 +65,13 @@ export function BlockedCard(): ReactNode {
   const { openTriggerDelivery } = useActions()
   const client = useQueryClient()
   const [expanded, setExpanded] = useState<string | null>(null)
-  const delivery = useQuery({ queryKey: keys.delivery, queryFn: () => getApiSupermeshDelivery(), refetchInterval: 15_000 })
-  const thread = useQuery({ queryKey: keys.thread, queryFn: () => getApiSupermeshThread(), refetchInterval: 30_000 })
-  const threads = new Map((thread.data ?? []).map(row => [row.id, row]))
-  const groups = groupBlocked(delivery.data ?? [], threads, t('overviewDeliveryFallback'))
+  const delivery = useQuery({ queryKey: keys.deliveryBlocked, queryFn: () => getApiSupermeshDeliveryBlocked(), refetchInterval: 15_000 })
+  const groups = groupBlocked(delivery.data ?? [], t('overviewDeliveryFallback'))
   const acknowledge = useMutation({
     mutationFn: async (ids: string[]) => {
       await postApiSupermeshDeliveryAck({ ids })
       await Promise.all([
+        client.invalidateQueries({ queryKey: keys.deliveryBlocked }),
         client.invalidateQueries({ queryKey: keys.delivery }),
         client.invalidateQueries({ queryKey: keys.status }),
       ])
@@ -101,8 +101,7 @@ export function BlockedCard(): ReactNode {
       </header>
       <ul className="m-0 mt-3 flex list-none flex-col gap-2 p-0">
         {groups.map((group) => {
-          const threadRow = group.threadId ? threads.get(group.threadId) : undefined
-          const target = threadRow ? formatDeliveryTarget(threadRow) : undefined
+          const target = group.thread ? formatDeliveryTarget(group.thread) : undefined
           const first = group.targets[0]!
           const retrying = group.targets.some(item => isDeliveryRetrying(item))
           const nextRetryAt = group.targets.map(item => item.nextRetryAt).filter((value): value is string => Boolean(value)).sort()[0] ?? null

@@ -1467,6 +1467,19 @@ const migrations = {
 
     PRAGMA foreign_keys=ON;
     PRAGMA defer_foreign_keys=OFF;
+  `,
+	"20261220000000_ticket_pull_request_ownership": `
+    -- 一张票跟踪多条变更请求：在订阅关系上标记票自己的 PR/MR。
+    ALTER TABLE "ticket_thread" ADD COLUMN "ownsPullRequest" BOOLEAN NOT NULL DEFAULT false;
+
+    -- 既有 prUrl 对应的话题链接归为该票自己的变更请求；来源 PR 话题继续按 source 关系识别。
+    UPDATE "ticket_thread" SET "ownsPullRequest" = true
+    WHERE EXISTS (
+        SELECT 1 FROM "ticket" JOIN "thread" ON "thread"."url" = "ticket"."prUrl"
+        WHERE "ticket"."id" = "ticket_thread"."ticketId"
+          AND "thread"."id" = "ticket_thread"."threadId"
+          AND "thread"."kind" = 'pull'
+    );
   `
 };
 // src/database/models/channel.ts
@@ -1992,6 +2005,28 @@ var Inbox = class Inbox extends Model {
 	}
 	async listRecent(limit = 100) {
 		return (await this.db.selectFrom("inbox").selectAll().orderBy("createdAt", "desc").orderBy("id").limit(Math.max(1, Math.min(1e3, limit))).execute()).map(inboxRow);
+	}
+	async listByTriggerIds(triggerIds) {
+		const ids = [...new Set(triggerIds)];
+		if (!ids.length) return [];
+		const rows = [];
+		for (let index = 0; index < ids.length; index += 400) rows.push(...await this.db.selectFrom("inbox").selectAll().where("triggerId", "in", ids.slice(index, index + 400)).orderBy("createdAt", "desc").orderBy("id").execute());
+		rows.sort((left, right) => right.createdAt.localeCompare(left.createdAt) || left.id.localeCompare(right.id));
+		return rows.map(inboxRow);
+	}
+	async listBlocked() {
+		return (await this.db.selectFrom("inbox").selectAll().where(sql`"inbox"."doneAt" is null and (
+        "inbox"."status" = 'stalled' or (
+          "inbox"."status" = 'pending' and (
+            "inbox"."deliveryState" = 'failed' or (
+              "inbox"."deliveryState" = 'none'
+              and "inbox"."deliveryError" is not null
+              and "inbox"."deliveryError" <> ''
+              and "inbox"."deliveryError" <> 'publishing'
+            )
+          )
+        )
+      )`).orderBy("inbox.createdAt", "desc").orderBy("inbox.id").execute()).map(inboxRow);
 	}
 	async isRoutedToManager(projectId, triggerId) {
 		return await this.db.selectFrom("inbox").select("id").where("type", "=", storedRole.manager).where("origin", "=", storedRole.orchestrator).where("projectId", "=", projectId).where("triggerId", "=", triggerId).executeTakeFirst() !== void 0;
@@ -3126,6 +3161,10 @@ var TicketThread = class {
 	async listByThread(threadId) {
 		return this.db.selectFrom("ticket_thread").selectAll().where("threadId", "=", threadId).orderBy("createdAt").execute();
 	}
+	async listByThreads(threadIds) {
+		if (!threadIds.length) return [];
+		return this.db.selectFrom("ticket_thread").selectAll().where("threadId", "in", [...new Set(threadIds)]).orderBy("createdAt").execute();
+	}
 	async findRelation(ticketId, threadId) {
 		return (await this.db.selectFrom("ticket_thread").select("relation").where("ticketId", "=", ticketId).where("threadId", "=", threadId).executeTakeFirst())?.relation;
 	}
@@ -3163,6 +3202,28 @@ var TicketThread = class {
 				return true;
 			}
 			return false;
+		};
+		return this.db.isTransaction ? run(this.db) : this.db.transaction().execute(run);
+	}
+	async ownPullRequest(ticketId, threadId, createdAt) {
+		const run = async (trx) => {
+			const existing = await trx.selectFrom("ticket_thread").select(["relation", "ownsPullRequest"]).where("ticketId", "=", ticketId).where("threadId", "=", threadId).executeTakeFirst();
+			if (!existing) {
+				const resolved = await trx.selectFrom("ticket_thread").select("threadId").where("ticketId", "=", ticketId).executeTakeFirst() ? "followed" : "source";
+				await trx.insertInto("ticket_thread").values({
+					ticketId,
+					threadId,
+					relation: resolved,
+					ownsPullRequest: 1,
+					createdAt
+				}).execute();
+				return;
+			}
+			if (existing.ownsPullRequest && existing.relation !== "context") return;
+			await trx.updateTable("ticket_thread").set({
+				ownsPullRequest: 1,
+				...existing.relation === "context" ? { relation: "followed" } : {}
+			}).where("ticketId", "=", ticketId).where("threadId", "=", threadId).execute();
 		};
 		return this.db.isTransaction ? run(this.db) : this.db.transaction().execute(run);
 	}
@@ -3919,20 +3980,14 @@ function deriveStage(ticket, worker, pendingAsk) {
 	if (ticket.status === "cancelled") return "cancelled";
 	if (ticket.status === "done") return "ended";
 	if (pendingAsk) return "needs_human";
-	if (!worker) {
-		if (ticket.status === "queued") return "queued";
-		if (ticket.status === "running") return "running";
-		if (ticket.status === "ready") return "review";
-		return "ended";
-	}
+	if (!worker) return ticket.status === "ready" ? "review" : ticket.status;
 	if (worker.reportState === "failed") return "needs_human";
 	if (worker.status === "running") return "running";
 	if (worker.status === "queued") return "queued";
-	if (ticket.status === "ready" || worker.reportState === "ready") return "review";
+	if (worker.reportState === "ready") return "review";
+	if (ticket.status === "ready" && worker.endedReason !== "failed") return "review";
 	if (worker.endedReason === "failed") return "needs_human";
-	if (ticket.status === "queued") return "queued";
-	if (ticket.status === "running") return "running";
-	return "ended";
+	return ticket.status === "ready" ? "review" : ticket.status;
 }
 function effectivePrepareError(ticket, worker) {
 	if (!ticket.prepareError || isTicketClosed(ticket.status)) return null;
@@ -4059,7 +4114,25 @@ var Ticket = class Ticket extends Model {
 		});
 	}
 	async listByPullRequest(projectId, prUrl) {
-		return this.db.selectFrom("ticket").selectAll().where("projectId", "=", projectId).where((eb) => eb.or([eb("prUrl", "=", prUrl), eb.exists(eb.selectFrom("ticket_repository").select("ticket_repository.ticketId").whereRef("ticket_repository.ticketId", "=", "ticket.id").where("ticket_repository.prUrl", "=", prUrl))])).execute();
+		return this.db.selectFrom("ticket").selectAll().where("ticket.projectId", "=", projectId).where((eb) => eb.or([
+			eb("ticket.prUrl", "=", prUrl),
+			eb.exists(eb.selectFrom("ticket_repository").select("ticket_repository.ticketId").whereRef("ticket_repository.ticketId", "=", "ticket.id").where("ticket_repository.prUrl", "=", prUrl)),
+			eb.exists(eb.selectFrom("ticket_thread").innerJoin("thread", "thread.id", "ticket_thread.threadId").select("ticket_thread.threadId").whereRef("ticket_thread.ticketId", "=", "ticket.id").where("ticket_thread.ownsPullRequest", "=", 1).where("thread.kind", "=", "pull").where("thread.url", "=", prUrl))
+		])).execute();
+	}
+	async ownedPullRequestUrls(ticketId) {
+		const ticket = await this.findById(ticketId);
+		if (!ticket) return [];
+		const [rows, repoRows] = await Promise.all([this.db.selectFrom("ticket_thread").innerJoin("thread", "thread.id", "ticket_thread.threadId").select("thread.url").where("ticket_thread.ticketId", "=", ticketId).where("ticket_thread.ownsPullRequest", "=", 1).where("thread.kind", "=", "pull").execute(), this.db.selectFrom("ticket_repository").select("prUrl").where("ticketId", "=", ticketId).where("prUrl", "is not", null).where("prUrl", "!=", "").execute()]);
+		const urls = /* @__PURE__ */ new Set();
+		if (ticket.prUrl) {
+			urls.add(ticket.prUrl);
+			const source = await this.sourceThread(ticketId);
+			if (source?.kind === "pull" && source.url) urls.add(source.url);
+		}
+		for (const row of rows) if (row.url) urls.add(row.url);
+		for (const row of repoRows) if (row.prUrl) urls.add(row.prUrl);
+		return [...urls];
 	}
 	async hasPullRequest(id) {
 		const ticket = await this.findById(id);
@@ -4082,18 +4155,48 @@ var Ticket = class Ticket extends Model {
 				ok: false,
 				reason: "closed"
 			};
-			if (ticket.prUrl && ticket.prUrl !== prUrl) return {
-				ok: false,
-				reason: "bound"
-			};
-			const owner = await trx.selectFrom("ticket").select("id").where("prUrl", "=", prUrl).where("id", "!=", ticketId).where("status", "!=", "cancelled").executeTakeFirst();
+			const owners = /* @__PURE__ */ new Set();
+			const byUrl = await trx.selectFrom("ticket").select("ticket.id").where("ticket.id", "!=", ticketId).where("ticket.status", "!=", "cancelled").where("ticket.prUrl", "=", prUrl).execute();
+			for (const row of byUrl) owners.add(row.id);
+			const byRepo = await trx.selectFrom("ticket_repository").innerJoin("ticket", "ticket.id", "ticket_repository.ticketId").select("ticket_repository.ticketId").where("ticket_repository.ticketId", "!=", ticketId).where("ticket_repository.prUrl", "=", prUrl).where("ticket.status", "!=", "cancelled").execute();
+			for (const row of byRepo) owners.add(row.ticketId);
+			const links = await trx.selectFrom("ticket_thread").innerJoin("ticket", "ticket.id", "ticket_thread.ticketId").select([
+				"ticket_thread.ticketId",
+				"ticket_thread.ownsPullRequest",
+				"ticket_thread.createdAt"
+			]).where("ticket_thread.threadId", "=", threadId).where("ticket_thread.ticketId", "!=", ticketId).where("ticket.status", "!=", "cancelled").execute();
+			for (const link of links) {
+				if (link.ownsPullRequest) {
+					owners.add(link.ticketId);
+					continue;
+				}
+				if (!await trx.selectFrom("ticket_thread").select("threadId").where("ticketId", "=", link.ticketId).where("createdAt", "<", link.createdAt).executeTakeFirst()) owners.add(link.ticketId);
+			}
+			const owner = [...owners][0];
 			if (owner) return {
 				ok: false,
 				reason: "owned",
-				owner: owner.id
+				owner
 			};
-			await new TicketThread(trx).link(ticketId, threadId, at, "followed");
-			if (!ticket.prUrl) await trx.updateTable("ticket").set({ prUrl }).where("id", "=", ticketId).execute();
+			const existing = await trx.selectFrom("ticket_thread").select("ownsPullRequest").where("ticketId", "=", ticketId).where("threadId", "=", threadId).executeTakeFirst();
+			const alreadyOwned = ticket.prUrl === prUrl || Boolean(existing?.ownsPullRequest);
+			let ownsAsSource = false;
+			if (!alreadyOwned && ticket.prUrl) ownsAsSource = (await trx.selectFrom("ticket_thread").select("threadId").where("ticketId", "=", ticketId).orderBy("createdAt").executeTakeFirst())?.threadId === threadId;
+			if (alreadyOwned || ownsAsSource) {
+				await new TicketThread(trx).ownPullRequest(ticketId, threadId, at);
+				return { ok: true };
+			}
+			if (ticket.prUrl) {
+				const previous = await trx.selectFrom("thread").select("id").where("url", "=", ticket.prUrl).where("kind", "=", "pull").executeTakeFirst();
+				if (previous) await new TicketThread(trx).ownPullRequest(ticketId, previous.id, at);
+			}
+			await new TicketThread(trx).ownPullRequest(ticketId, threadId, at);
+			const prState = ticket.prState === "merged" || ticket.prState === "closed" ? "open" : ticket.prState;
+			await trx.updateTable("ticket").set({
+				prUrl,
+				prState,
+				ciState: null
+			}).where("id", "=", ticketId).execute();
 			return { ok: true };
 		};
 		return this.db.isTransaction ? claim(this.db) : this.db.transaction().execute(claim);
@@ -4460,7 +4563,9 @@ var Ticket = class Ticket extends Model {
 			status: "queued",
 			endedAt: null,
 			updatedAt,
-			prepareError: null
+			prepareError: null,
+			prState: null,
+			ciState: null
 		}).where("id", "=", id).where("status", "=", "done").executeTakeFirst();
 		return Number(result.numUpdatedRows ?? 0) > 0;
 	}
@@ -4469,15 +4574,22 @@ var Ticket = class Ticket extends Model {
 		if (!thread?.url || thread.kind !== "pull") return [];
 		await this.threadClosed(thread, outcome, at);
 		const ended = [];
-		for (const { ticketId } of await this.db.selectFrom("ticket_thread").select("ticketId").where("threadId", "=", threadId).orderBy("createdAt").execute()) {
+		const ticketIds = /* @__PURE__ */ new Set();
+		for (const { ticketId } of await this.db.selectFrom("ticket_thread").select("ticketId").where("threadId", "=", threadId).orderBy("createdAt").execute()) ticketIds.add(ticketId);
+		if (thread.projectId) for (const { id } of await this.db.selectFrom("ticket").select("id").where("projectId", "=", thread.projectId).where("prUrl", "=", thread.url).execute()) ticketIds.add(id);
+		for (const { ticketId } of await this.db.selectFrom("ticket_repository").select("ticketId").where("prUrl", "=", thread.url).execute()) ticketIds.add(ticketId);
+		for (const ticketId of ticketIds) {
 			const row = await this.findById(ticketId);
 			if (!row || CLOSED_STATUS$3.includes(row.status)) continue;
 			if (!await this.ownsPullRequest(row, thread)) continue;
-			if (row.prUrl === thread.url) await this.setPullRequest(ticketId, thread.url, outcome, row.ciState);
-			const ticket = await this.findById(ticketId);
-			const closed = await this.followsDone(ticket);
+			const closed = await this.followsDone(row);
+			if (row.prUrl) {
+				const nextState = closed ? closed.outcome : "open";
+				if (row.prState !== nextState) await this.setPullRequest(ticketId, row.prUrl, nextState, row.ciState);
+			}
 			if (!closed || await this.unfinished(ticketId, at)) continue;
-			await this.end(ticket, closed.outcome, closed.at);
+			const ticket = await this.findById(ticketId);
+			await this.end(ticket, closed.outcome, closed.at, closed.url);
 			ended.push(ticketId);
 		}
 		return ended;
@@ -4487,13 +4599,14 @@ var Ticket = class Ticket extends Model {
 		if (!ticket || CLOSED_STATUS$3.includes(ticket.status)) return false;
 		const closed = await this.followsDone(ticket);
 		if (!closed) return false;
-		await this.end(ticket, closed.outcome, at);
+		await this.end(ticket, closed.outcome, at, closed.url);
 		return true;
 	}
-	async end(ticket, outcome, at) {
+	async end(ticket, outcome, at, closedUrl) {
 		await this.finish(ticket.id, "done", at, (/* @__PURE__ */ new Date()).toISOString());
-		const message = `${ticket.id} 的变更请求已${outcome === "merged" ? "合并" : "关闭"}：${ticket.prUrl ?? ticket.id}`;
-		const title = formatForgeOutcomeTitle(ticket.id, outcome, ticket.prUrl);
+		const target = ticket.prUrl ? closedUrl ?? ticket.prUrl : ticket.id;
+		const message = `${ticket.id} 的变更请求已${outcome === "merged" ? "合并" : "关闭"}：${target}`;
+		const title = formatForgeOutcomeTitle(ticket.id, outcome, ticket.prUrl ? target : null);
 		for (const type of ["manager", "orchestrator"]) await new Inbox(this.db).enqueue({
 			id: `supermesh:${outcome}:${ticket.id}:${storedRole[type]}`,
 			type,
@@ -4523,7 +4636,10 @@ var Ticket = class Ticket extends Model {
 		})).execute();
 	}
 	async ownsPullRequest(ticket, thread) {
-		if (ticket.prUrl) return ticket.prUrl === thread.url;
+		if (!thread.url || thread.kind !== "pull") return false;
+		if (ticket.prUrl === thread.url) return true;
+		if ((await this.db.selectFrom("ticket_thread").select("ownsPullRequest").where("ticketId", "=", ticket.id).where("threadId", "=", thread.id).executeTakeFirst())?.ownsPullRequest) return true;
+		if (await this.db.selectFrom("ticket_repository").select("repositoryId").where("ticketId", "=", ticket.id).where("prUrl", "=", thread.url).executeTakeFirst()) return true;
 		return (await this.sourceThread(ticket.id))?.id === thread.id;
 	}
 	async sourceThread(ticketId) {
@@ -4536,22 +4652,28 @@ var Ticket = class Ticket extends Model {
 		for (const thread of counted) {
 			const closed = await this.threadClosedAt(thread);
 			if (!closed) return void 0;
-			closes.push(closed);
+			closes.push({
+				...closed,
+				url: thread.url
+			});
 		}
 		return closes.sort((left, right) => left.at.localeCompare(right.at)).at(-1);
 	}
 	async ownPullThreads(ticket) {
-		const threads = await this.pullThreads(ticket.id);
-		if (ticket.prUrl) return threads.filter((thread) => thread.url === ticket.prUrl);
-		const source = await this.sourceThread(ticket.id);
-		return source?.kind === "pull" ? threads.filter((thread) => thread.id === source.id) : [];
+		const [threads, source, repoUrls] = await Promise.all([
+			this.pullThreads(ticket.id),
+			this.sourceThread(ticket.id),
+			this.db.selectFrom("ticket_repository").select("prUrl").where("ticketId", "=", ticket.id).where("prUrl", "is not", null).where("prUrl", "!=", "").execute()
+		]);
+		const repoUrlSet = new Set(repoUrls.map((row) => row.prUrl).filter((url) => Boolean(url)));
+		return threads.filter((thread) => Boolean(thread.ownsPullRequest) || thread.id === source?.id || Boolean(ticket.prUrl && thread.url === ticket.prUrl) || Boolean(thread.url && repoUrlSet.has(thread.url)));
 	}
 	async threadClosedAt(thread) {
 		const row = await this.db.selectFrom("source_state").select("value").where("channelId", "=", thread.channelId).where("name", "=", closedName(thread.id)).executeTakeFirst();
 		return row ? JSON.parse(row.value) : void 0;
 	}
 	async pullThreads(ticketId) {
-		return this.db.selectFrom("ticket_thread").innerJoin("thread", "thread.id", "ticket_thread.threadId").selectAll("thread").where("ticket_thread.ticketId", "=", ticketId).where("thread.kind", "=", "pull").orderBy("ticket_thread.createdAt").execute();
+		return this.db.selectFrom("ticket_thread").innerJoin("thread", "thread.id", "ticket_thread.threadId").selectAll("thread").select("ticket_thread.ownsPullRequest").where("ticket_thread.ticketId", "=", ticketId).where("thread.kind", "=", "pull").orderBy("ticket_thread.createdAt").execute();
 	}
 	async unfinished(ticketId, at) {
 		const worker = await this.latestWorker(ticketId);
@@ -4602,7 +4724,150 @@ var TicketLink = class {
 		return this.db.selectFrom("ticket_link").selectAll().orderBy("createdAt").execute();
 	}
 };
+// src/database/models/topic.ts
+const EVENT_STATUS = sql`case
+  when exists (
+    select 1 from "trigger_disposition" as "admission"
+    where "admission"."triggerId" = "trigger"."id"
+      and "admission"."stage" = 'admission'
+      and "admission"."outcome" <> 'admitted'
+      and "admission"."rowid" = (
+        select "latest"."rowid" from "trigger_disposition" as "latest"
+        where "latest"."triggerId" = "trigger"."id" and "latest"."stage" = 'admission'
+        order by "latest"."at" desc, "latest"."rowid" desc limit 1
+      )
+  ) then 'filtered'
+  when exists (
+    select 1 from "inbox" as "delivery"
+    where "delivery"."triggerId" = "trigger"."id"
+      and (
+        ("delivery"."status" = 'stalled' and "delivery"."doneAt" is null)
+        or ("delivery"."status" = 'pending' and "delivery"."nextRetryAt" is null and (
+          "delivery"."deliveryState" = 'failed'
+          or ("delivery"."deliveryState" = 'none' and "delivery"."deliveryError" is not null and "delivery"."deliveryError" <> '' and "delivery"."deliveryError" <> 'publishing')
+        ))
+      )
+  ) then 'stalled'
+  when exists (
+    select 1 from "inbox" as "delivery"
+    where "delivery"."triggerId" = "trigger"."id"
+      and "delivery"."status" = 'pending'
+      and not (
+        "delivery"."nextRetryAt" is null and (
+          "delivery"."deliveryState" = 'failed'
+          or ("delivery"."deliveryState" = 'none' and "delivery"."deliveryError" is not null and "delivery"."deliveryError" <> '' and "delivery"."deliveryError" <> 'publishing')
+        )
+      )
+  ) then 'pending'
+  when exists (select 1 from "inbox" as "delivery" where "delivery"."triggerId" = "trigger"."id") then 'done'
+  else 'not-delivered'
+end`;
+function likePattern(search) {
+	return `%${search.replace(/[\\%_]/g, "\\$&")}%`;
+}
+function eventSource(filters) {
+	const conditions = [];
+	if (filters.channel && filters.channel !== "all") conditions.push(sql`"trigger"."channelId" = ${filters.channel}`);
+	if (filters.kind && filters.kind !== "all") conditions.push(sql`"trigger"."kind" = ${filters.kind}`);
+	if (filters.mentionedOnly) conditions.push(sql`"trigger"."mentioned" <> 0`);
+	const search = filters.query?.trim().toLocaleLowerCase();
+	if (search) {
+		const pattern = likePattern(search);
+		conditions.push(sql`(${sql.join([
+			sql`lower("trigger"."id") like ${pattern} escape '\\'`,
+			sql`lower(coalesce("trigger"."actorName", '')) like ${pattern} escape '\\'`,
+			sql`lower("trigger"."channelId") like ${pattern} escape '\\'`,
+			sql`lower("thread"."refId") like ${pattern} escape '\\'`,
+			sql`lower(coalesce("project"."name", '')) like ${pattern} escape '\\'`,
+			sql`lower(coalesce("trigger"."ref", '')) like ${pattern} escape '\\'`,
+			sql`lower("thread"."title") like ${pattern} escape '\\'`,
+			sql`lower("trigger"."text") like ${pattern} escape '\\'`,
+			sql`exists (select 1 from "ticket_thread" as "link" where "link"."threadId" = "thread"."id" and lower("link"."ticketId") like ${pattern} escape '\\')`
+		], sql` or `)})`);
+	}
+	if (filters.status && filters.status !== "all") conditions.push(sql`(${EVENT_STATUS}) = ${filters.status}`);
+	return sql`
+    select "trigger"."id" as "id", "trigger"."channelId" as "channelId", "trigger"."kind" as "kind",
+      "trigger"."actorName" as "actorName", "trigger"."human" as "human", "trigger"."mentioned" as "mentioned",
+      "trigger"."text" as "text", "trigger"."url" as "url", "trigger"."at" as "at", "trigger"."ref" as "ref",
+      "trigger_thread"."threadId" as "threadId",
+      ${EVENT_STATUS} as "status"
+    from "trigger"
+    inner join "trigger_thread" on "trigger_thread"."triggerId" = "trigger"."id" and "trigger_thread"."relation" = 'primary'
+    inner join "thread" on "thread"."id" = "trigger_thread"."threadId"
+    left join "project" on "project"."id" = "thread"."projectId"
+    ${conditions.length ? sql`where ${sql.join(conditions, sql` and `)}` : sql``}
+  `;
+}
+var Topic = class {
+	db;
+	constructor(db) {
+		this.db = db;
+	}
+	async countByStatus(filters) {
+		const counts = {
+			pending: 0,
+			done: 0,
+			stalled: 0,
+			filtered: 0,
+			notDelivered: 0
+		};
+		const events = eventSource({
+			...filters,
+			status: void 0
+		});
+		const result = await sql`
+      select "ranked"."status" as "status", count(*) as "count"
+      from (
+        select "events"."threadId" as "threadId", "events"."status" as "status", "events"."at" as "at", "events"."id" as "id",
+          row_number() over (partition by "events"."threadId" order by "events"."at" desc, "events"."id" desc) as "rn"
+        from (${events}) as "events"
+      ) as "ranked"
+      where "ranked"."rn" = 1
+      group by "ranked"."status"
+    `.execute(this.db);
+		for (const row of result.rows) {
+			const count = Number(row.count);
+			if (row.status === "pending") counts.pending += count;
+			else if (row.status === "done") counts.done += count;
+			else if (row.status === "stalled") counts.stalled += count;
+			else if (row.status === "filtered") counts.filtered += count;
+			else counts.notDelivered += count;
+		}
+		return counts;
+	}
+	async page(filters, page, pageSize) {
+		const totalResult = await sql`
+      select count(distinct "events"."threadId") as "count"
+      from (${eventSource(filters)}) as "events"
+    `.execute(this.db);
+		return {
+			threadIds: (await sql`
+      select "latest"."threadId" as "threadId"
+      from (
+        select "events"."threadId" as "threadId", "events"."at" as "at", "events"."id" as "id",
+          row_number() over (partition by "events"."threadId" order by "events"."at" desc, "events"."id" desc) as "rn"
+        from (${eventSource(filters)}) as "events"
+      ) as "latest"
+      where "latest"."rn" = 1
+      order by "latest"."at" desc, "latest"."id" desc
+      limit ${pageSize} offset ${(page - 1) * pageSize}
+    `.execute(this.db)).rows.map((row) => row.threadId),
+			total: Number(totalResult.rows[0]?.count ?? 0)
+		};
+	}
+	async listEvents(filters, threadIds) {
+		if (!threadIds.length) return [];
+		return (await sql`
+      select "events".*
+      from (${eventSource(filters)}) as "events"
+      where "events"."threadId" in (${sql.join(threadIds, sql`, `)})
+      order by "events"."at" desc, "events"."id" desc
+    `.execute(this.db)).rows;
+	}
+};
 // src/database/models/trigger.ts
+const HOUR_MS = 36e5;
 var Trigger = class Trigger extends Model {
 	constructor(db) {
 		super(db, "trigger", "id");
@@ -4612,6 +4877,9 @@ var Trigger = class Trigger extends Model {
 	}
 	async listByThread(threadId, limit = 50) {
 		return this.withPrimary().where("trigger_thread.threadId", "=", threadId).orderBy("trigger.at", "desc").orderBy("trigger.id", "desc").limit(limit).execute();
+	}
+	async listAllByThread(threadId) {
+		return this.withPrimary().where("trigger_thread.threadId", "=", threadId).orderBy("trigger.at", "desc").orderBy("trigger.id", "desc").execute();
 	}
 	async lastByThread(threadId) {
 		return this.withPrimary().where("trigger_thread.threadId", "=", threadId).orderBy("trigger.at", "desc").orderBy("trigger.id", "desc").executeTakeFirst();
@@ -4636,6 +4904,57 @@ var Trigger = class Trigger extends Model {
 	}
 	async listRecent(limit = 100) {
 		return this.withPrimary().orderBy("trigger.at", "desc").orderBy("trigger.id").limit(Math.max(1, Math.min(1e3, limit))).execute();
+	}
+	async statsSince(since, now = /* @__PURE__ */ new Date()) {
+		const until = now.toISOString();
+		const hourSince = (/* @__PURE__ */ new Date(now.getTime() - HOUR_MS)).toISOString();
+		const currentHour = new Date(now.getTime());
+		currentHour.setMinutes(0, 0, 0);
+		const countWindow = async (start, end) => {
+			const row = await this.db.selectFrom("trigger").select(this.db.fn.countAll().as("count")).where("trigger.at", ">=", start).where("trigger.at", "<=", end).executeTakeFirst();
+			return Number(row?.count ?? 0);
+		};
+		const [received, rate, reasonRows, buckets] = await Promise.all([
+			countWindow(since, until),
+			countWindow(hourSince, until),
+			sql`
+        select "latest"."outcome" as "outcome", "latest"."reason" as "reason", count(*) as "count"
+        from (
+          select "disposition"."outcome" as "outcome", "disposition"."reason" as "reason",
+            row_number() over (partition by "disposition"."triggerId" order by "disposition"."at" desc, "disposition"."rowid" desc) as "rn"
+          from "trigger_disposition" as "disposition"
+          inner join "trigger" on "trigger"."id" = "disposition"."triggerId"
+          where "disposition"."stage" = 'admission'
+            and "trigger"."at" >= ${since}
+            and "trigger"."at" <= ${until}
+        ) as "latest"
+        where "latest"."rn" = 1 and "latest"."outcome" <> 'admitted'
+        group by "latest"."outcome", "latest"."reason"
+        order by "count" desc, "latest"."outcome", "latest"."reason"
+      `.execute(this.db),
+			Promise.all(Array.from({ length: 24 }, async (_, index) => {
+				const end = /* @__PURE__ */ new Date(currentHour.getTime() - (23 - index) * HOUR_MS);
+				const start = /* @__PURE__ */ new Date(end.getTime() - HOUR_MS);
+				const row = await this.db.selectFrom("trigger").select(this.db.fn.countAll().as("count")).where("trigger.at", ">=", start.toISOString()).where("trigger.at", "<", end.toISOString()).executeTakeFirst();
+				return {
+					start: start.toISOString(),
+					end: end.toISOString(),
+					count: Number(row?.count ?? 0)
+				};
+			}))
+		]);
+		const filterReasons = reasonRows.rows.map((row) => ({
+			outcome: row.outcome,
+			reason: row.reason,
+			count: Number(row.count)
+		}));
+		return {
+			received,
+			rate,
+			filtered: filterReasons.reduce((sum, row) => sum + row.count, 0),
+			filterReasons,
+			buckets
+		};
 	}
 	/**
 	* 同一条消息会被编辑：id 不变，正文、点名和时间都会变。
@@ -5110,6 +5429,7 @@ const db = Object.assign(connection, {
 	ticketLink: new TicketLink(connection),
 	ticketRepository: new TicketRepository(connection),
 	ticketThread: new TicketThread(connection),
+	topic: new Topic(connection),
 	trigger: new Trigger(connection),
 	triggerDisposition: new TriggerDisposition(connection),
 	triggerRoute: new TriggerRoute(connection),
@@ -19948,13 +20268,13 @@ const inbox = defineService({
 			agent.followup(reminderMessage);
 			return;
 		}
-		const headline = `你有${mailbox.pendingCount}个未处理邮件。用 read_mailbox 读取邮件和项目上下文，处理完成后显式完成邮件。`;
+		const headline = `你有${mailbox.pendingCount}个未处理邮件。用 inbox_read 读取邮件和项目上下文，处理完成后显式完成邮件。`;
 		const textParts = [headline];
 		if (mailbox.role === "reception" && mailbox.messages.length > 0 && mailbox.messages.length <= 3) {
 			const nowIso = (/* @__PURE__ */ new Date()).toISOString();
 			const unreadIds = mailbox.messages.filter((item) => !item.readAt).map((item) => item.id);
 			if (unreadIds.length > 0) await db.inbox.markRead(unreadIds, nowIso).catch(() => void 0);
-			const inlineParts = [`你有 ${mailbox.pendingCount} 条待处理聊天/协作消息（已内联全文与近期上下文，可直接 send_channel / delegate_to_orchestrator / inbox_kill，无需额外调 read_mailbox）：`];
+			const inlineParts = [`你有 ${mailbox.pendingCount} 条待处理聊天/协作消息（已内联全文与近期上下文，可直接 send_channel / delegate_to_orchestrator / inbox_kill，无需额外调 inbox_read）：`];
 			for (const item of mailbox.messages) {
 				if (item.thread?.kind === "chat" && item.threadId) await markThread({ agent }, item.threadId).catch(() => void 0);
 				const meta = [
@@ -21849,23 +22169,30 @@ async function isSettledChangeRequest(ticketIds) {
 async function syncChangeRequestState(input) {
 	const { projectId, repositoryId, thread, title, state, ciState, skipClosedTickets = false, closedAt, onClosed } = input;
 	if (typeof title === "string" && title && thread.title !== title) await db.thread.setTitle(thread.id, title);
+	const owners = thread.url ? await db.ticket.listByPullRequest(projectId, thread.url) : [];
 	if (thread.url) {
-		for (const ticket of await db.ticket.listByPullRequest(projectId, thread.url)) {
-			await db.ticketThread.link(ticket.id, thread.id, now());
-			const nextCiState = ciState === void 0 ? ticket.ciState : ciState;
-			await db.ticket.setPullRequest(ticket.id, thread.url, state, nextCiState);
-			if (repositoryId && await db.ticketRepository.find(ticket.id, repositoryId)) await db.ticketRepository.setPullRequest(ticket.id, repositoryId, thread.url, state, nextCiState);
+		for (const ticket of owners) {
+			await db.ticketThread.ownPullRequest(ticket.id, thread.id, now());
+			if (repositoryId && await db.ticketRepository.find(ticket.id, repositoryId)) await db.ticketRepository.setPullRequest(ticket.id, repositoryId, thread.url, state, ciState === void 0 ? ticket.ciState : ciState);
 		}
 		for (const link of await db.ticketRepository.listByPullRequest(thread.url)) await db.ticketRepository.setPullRequest(link.ticketId, link.repositoryId, thread.url, state, ciState === void 0 ? link.ciState : ciState);
 	}
 	const subscriptions = await db.ticketThread.listTicketIds(thread.id);
-	for (const ticketId of subscriptions) {
-		const ticket = await db.ticket.findById(ticketId);
-		if (!ticket || ticket.projectId !== projectId || ticket.prUrl !== thread.url) continue;
-		if (skipClosedTickets && ["done", "cancelled"].includes(ticket.status)) continue;
-		await db.ticket.setPullRequest(ticketId, thread.url, state, ciState === void 0 ? ticket.ciState : ciState);
+	const primary = owners.filter((ticket) => ticket.prUrl === thread.url && !(skipClosedTickets && ["done", "cancelled"].includes(ticket.status)));
+	if (state === "open") {
+		for (const ticket of primary) await db.ticket.setPullRequest(ticket.id, thread.url, "open", ciState === void 0 ? ticket.ciState : ciState);
+		return subscriptions;
 	}
-	if ((state === "merged" || state === "closed") && closedAt && onClosed) await onClosed(projectId, thread, state, closedAt);
+	if (closedAt && onClosed) {
+		await onClosed(projectId, thread, state, closedAt);
+		for (const ticket of primary) {
+			const current = await db.ticket.findById(ticket.id);
+			if (!current) continue;
+			await db.ticket.setPullRequest(current.id, thread.url, current.prState ?? state, ciState === void 0 ? current.ciState : ciState);
+		}
+		return subscriptions;
+	}
+	for (const ticket of primary) await db.ticket.setPullRequest(ticket.id, thread.url, state, ciState === void 0 ? ticket.ciState : ciState);
 	return subscriptions;
 }
 async function recordChangeRequestCiRevision(input) {
@@ -25648,7 +25975,7 @@ async function normalizeAndValidateTicketApproval(params) {
 	const summary = params.approval.summary?.trim() || void 0;
 	if (!params.trigger || !params.thread || params.thread.kind !== "chat" || !params.thread.channelId.trim()) throw new Error("附带 approval 发起建单确认时，必须提供聊天渠道触发的 triggerId");
 	if (!title) throw new Error("approval.title 不能为空，请写清拟创建的工单标题");
-	if (projectId && !await db.project.findById(projectId)) throw new Error(`approval.projectId "${projectId}" 不存在，请通过 read_mailbox 或 read_channel 核对可用项目 ID`);
+	if (projectId && !await db.project.findById(projectId)) throw new Error(`approval.projectId "${projectId}" 不存在，请通过 inbox_read 或 read_channel 核对可用项目 ID`);
 	return {
 		title,
 		...projectId ? { projectId } : {},
@@ -25870,7 +26197,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-Dpkg40I4.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-CpZ2pxWM.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -25918,7 +26245,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-kefoCaN7.js");
+					const { chat } = await import("./chat-_Dt3WhIX.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -25938,10 +26265,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-kefoCaN7.js");
+			const { chat } = await import("./chat-_Dt3WhIX.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-Dpkg40I4.js");
+			const { bot } = await import("./bot-CpZ2pxWM.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -29804,8 +30131,30 @@ async function listRecent(limit = 100) {
 		deliveryAcknowledged: isBlockedDelivery(row) && deliveryAcknowledged(row, acks.get(row.id))
 	}));
 }
+async function listBlocked() {
+	const rows = await db.inbox.listBlocked();
+	const acks = await db.deliveryAck.list(rows.map((row) => row.id));
+	const blocked = rows.map((row) => ({
+		...row,
+		deliveryAcknowledged: deliveryAcknowledged(row, acks.get(row.id))
+	})).filter((row) => isBlockedDelivery(row));
+	const missingTriggerIds = [...new Set(blocked.filter((row) => !row.threadId && row.triggerId).map((row) => row.triggerId))];
+	const triggerThreads = /* @__PURE__ */ new Map();
+	if (missingTriggerIds.length) {
+		const triggers = await Promise.all(missingTriggerIds.map((id) => db.trigger.findById(id)));
+		for (const trigger of triggers) if (trigger) triggerThreads.set(trigger.id, trigger.threadId);
+	}
+	const threadIds = [.../* @__PURE__ */ new Set([...blocked.flatMap((row) => row.threadId ? [row.threadId] : []), ...triggerThreads.values()])];
+	const threads = await db.thread.listByIds(threadIds);
+	const threadById = new Map(threads.map((thread) => [thread.id, thread]));
+	return blocked.map((row) => ({
+		...row,
+		thread: threadById.get(row.threadId ?? triggerThreads.get(row.triggerId ?? "") ?? "") ?? null
+	}));
+}
 const delivery = defineService({
 	listRecent,
+	listBlocked,
 	async acknowledge(ids) {
 		const now = (/* @__PURE__ */ new Date()).toISOString();
 		let acknowledged = 0;
@@ -29835,6 +30184,8 @@ var delivery_ack_post_default = defineHandler(async (event) => {
 	});
 	return { acknowledged: await delivery.acknowledge(body.ids) };
 });
+// src/server/routes/delivery.blocked.get.ts
+var delivery_blocked_get_default = defineHandler(async () => delivery.listBlocked());
 // src/server/routes/delivery.get.ts
 var delivery_get_default = defineHandler(async () => delivery.listRecent());
 // src/server/routes/edge.get.ts
@@ -30922,11 +31273,11 @@ var setting_patch_default = defineHandler(async (event) => {
 });
 // src/server/routes/status.get.ts
 var status_get_default = defineHandler(async () => {
-	const [projects, runningWorkers, queuedWorkers, messages, orchestratorSessionId] = await Promise.all([
+	const [projects, runningWorkers, queuedWorkers, blocked, orchestratorSessionId] = await Promise.all([
 		db.project.listAll(),
 		db.worker.listRunning(),
 		db.worker.listQueued(),
-		delivery.listRecent(),
+		delivery.listBlocked(),
 		session.findOrchestrator()
 	]);
 	const bindings = [...orchestratorSessionId ? [{ sessionId: orchestratorSessionId }] : [], ...projects.flatMap((item) => item.orchestratorSessionId ? [{ sessionId: item.orchestratorSessionId }] : [])];
@@ -30935,8 +31286,8 @@ var status_get_default = defineHandler(async () => {
 		background: false,
 		queued: false
 	}));
-	const failed = messages.find(isBlockedDelivery);
-	const failedThread = failed?.threadId ? await db.thread.findById(failed.threadId) : failed?.triggerId ? await db.trigger.findById(failed.triggerId).then((trigger) => trigger ? db.thread.findById(trigger.threadId) : void 0) : void 0;
+	const failed = blocked[0];
+	const failedThread = failed?.thread ?? null;
 	const active = activities.some((activity) => activity.running || activity.background);
 	const queued = queuedWorkers.length > 0 || activities.some((activity) => activity.queued);
 	return {
@@ -31785,85 +32136,19 @@ var ticket_get_default = defineHandler(async (event) => {
 	};
 });
 // src/service/topic.ts
-function latestAdmission(event) {
-	return event.dispositions.filter((item) => item.stage === "admission").at(-1);
-}
-function eventStatus(event) {
-	const admission = latestAdmission(event);
-	if (admission && admission.outcome !== "admitted") return "filtered";
-	if (event.deliveries.some((item) => item.status === "stalled")) return "stalled";
-	if (event.deliveries.some((item) => item.status === "pending")) return "pending";
-	return event.deliveries.length ? "done" : "not-delivered";
-}
-function matchEvent(event, filters, thread, projectName) {
-	const query = (filters.query ?? "").trim().toLocaleLowerCase();
-	if (filters.channel && filters.channel !== "all" && event.channel !== filters.channel) return false;
-	if (filters.kind && filters.kind !== "all" && event.kind !== filters.kind) return false;
-	if (filters.mentionedOnly && !event.mentioned) return false;
-	if (filters.status && filters.status !== "all") {
-		if (eventStatus(event) !== filters.status) return false;
-	}
-	if (query) {
-		if (![
-			event.id,
-			event.actor,
-			event.channel,
-			thread.refId,
-			projectName,
-			event.ref,
-			thread.title,
-			event.text,
-			...event.tickets
-		].filter(Boolean).join(" ").toLocaleLowerCase().includes(query)) return false;
-	}
-	return true;
-}
-const topic = defineService({
-	async page(filters, page = 1, pageSize = 5) {
-		const size = Math.max(1, Math.min(100, pageSize));
-		const rows = await collect(filters);
-		const offset = (Math.max(1, page) - 1) * size;
-		return {
-			data: rows.slice(offset, offset + size),
-			total: rows.length,
-			page: Math.max(1, page),
-			pageSize: size
-		};
-	},
-	/** 统计卡片用：按话题去重的全量计数，与分页和当前页数据无关。 */
-	async count(filters) {
-		const rows = await collect({
-			...filters,
-			status: void 0
-		});
-		const counts = {
-			all: rows.length,
-			pending: 0,
-			done: 0,
-			stalled: 0,
-			filtered: 0
-		};
-		for (const row of rows) {
-			const status = eventStatus(row.latest);
-			if (status === "pending") counts.pending++;
-			else if (status === "done") counts.done++;
-			else if (status === "stalled") counts.stalled++;
-			else if (status === "filtered") counts.filtered++;
-		}
-		return counts;
-	}
-});
-/** 按筛选条件装配全量话题行（未分页），page 与 count 共用。 */
-async function collect(filters) {
-	const [triggers, threads, projects, subscriptions, deliveries] = await Promise.all([
-		db.trigger.listRecent(1e3),
-		db.thread.listRecent(1e3),
-		db.project.listAll(),
-		db.ticketThread.listAll(),
-		db.inbox.listRecent(1e3)
-	]);
+async function loadEvents(triggers) {
+	if (!triggers.length) return [];
 	const triggerIds = triggers.map((item) => item.id);
-	const [dispositions, routes] = await Promise.all([db.triggerDisposition.listByTriggers(triggerIds), db.triggerRoute.listStates(triggerIds)]);
+	const threadIds = [...new Set(triggers.map((item) => item.threadId))];
+	const [threads, projects, tickets, deliveries, dispositions, routes, contexts] = await Promise.all([
+		db.thread.listByIds(threadIds),
+		db.project.listAll(),
+		db.ticketThread.listByThreads(threadIds),
+		db.inbox.listByTriggerIds(triggerIds),
+		db.triggerDisposition.listByTriggers(triggerIds),
+		db.triggerRoute.listStates(triggerIds),
+		db.triggerThread.listContextThreadsFor(triggerIds)
+	]);
 	const dispositionsByTrigger = /* @__PURE__ */ new Map();
 	for (const row of dispositions) {
 		const list = dispositionsByTrigger.get(row.triggerId);
@@ -31871,9 +32156,9 @@ async function collect(filters) {
 		else dispositionsByTrigger.set(row.triggerId, [row]);
 	}
 	const threadById = new Map(threads.map((item) => [item.id, item]));
-	const projectById = new Map(projects.map((item) => [item.id, item]));
+	const projectById = new Map(projects.map((item) => [item.id, item.name]));
 	const ticketsByThread = /* @__PURE__ */ new Map();
-	for (const link of subscriptions) {
+	for (const link of tickets) {
 		const list = ticketsByThread.get(link.threadId);
 		if (list) list.push(link.ticketId);
 		else ticketsByThread.set(link.threadId, [link.ticketId]);
@@ -31883,7 +32168,7 @@ async function collect(filters) {
 		if (!message.triggerId) continue;
 		const entry = {
 			target: message.type,
-			project: message.projectId ? projectById.get(message.projectId)?.name : void 0,
+			project: message.projectId ? projectById.get(message.projectId) : void 0,
 			ticketId: message.ticketId ?? void 0,
 			status: inboxDisplayStatus(message),
 			read: Boolean(message.readAt),
@@ -31894,13 +32179,32 @@ async function collect(filters) {
 		if (list) list.push(entry);
 		else deliveriesByTrigger.set(message.triggerId, [entry]);
 	}
-	const grouped = /* @__PURE__ */ new Map();
+	const contextsByTrigger = /* @__PURE__ */ new Map();
+	for (const context of contexts) {
+		const entry = {
+			relation: context.relation,
+			createdAt: context.createdAt,
+			thread: {
+				id: context.thread.id,
+				channel: context.thread.channelId,
+				kind: context.thread.kind,
+				ref: context.thread.refId,
+				title: context.thread.title,
+				triage: context.thread.triage,
+				project: context.thread.projectId ? projectById.get(context.thread.projectId) : void 0,
+				url: context.thread.url ?? void 0
+			}
+		};
+		const list = contextsByTrigger.get(context.triggerId);
+		if (list) list.push(entry);
+		else contextsByTrigger.set(context.triggerId, [entry]);
+	}
+	const events = [];
 	for (const item of triggers) {
 		const thread = threadById.get(item.threadId);
 		if (!thread) continue;
-		const projectName = thread.projectId ? projectById.get(thread.projectId)?.name : void 0;
 		const route = routes.get(item.id);
-		const event = {
+		events.push({
 			id: item.id,
 			channel: item.channelId,
 			kind: item.kind,
@@ -31917,7 +32221,7 @@ async function collect(filters) {
 				ref: thread.refId,
 				title: thread.title,
 				triage: thread.triage,
-				project: projectName,
+				project: thread.projectId ? projectById.get(thread.projectId) : void 0,
 				url: thread.url ?? void 0
 			},
 			tickets: ticketsByThread.get(thread.id) ?? [],
@@ -31928,23 +32232,62 @@ async function collect(filters) {
 				requeuedAt: route?.requeuedAt ?? null,
 				fanout: route?.fanouts ?? [],
 				handbacks: route?.handbacks ?? []
-			}
-		};
-		if (!matchEvent(event, filters, thread, projectName)) continue;
-		const events = grouped.get(thread.id) ?? [];
-		events.push(event);
-		grouped.set(thread.id, events);
+			},
+			contexts: contextsByTrigger.get(item.id) ?? []
+		});
 	}
-	const rows = [...grouped.values()].map((events) => {
-		events.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.id.localeCompare(a.id));
-		return {
-			latest: events[0],
-			events
-		};
-	});
-	rows.sort((a, b) => Date.parse(b.latest.at) - Date.parse(a.latest.at) || b.latest.id.localeCompare(a.latest.id));
-	return rows;
+	return events;
 }
+const topic = defineService({
+	async page(filters, page = 1, pageSize = 5) {
+		const size = Math.max(1, Math.min(100, pageSize));
+		const current = Math.max(1, page);
+		const { threadIds, total } = await db.topic.page(filters, current, size);
+		if (!threadIds.length) return {
+			data: [],
+			total,
+			page: current,
+			pageSize: size
+		};
+		const events = await loadEvents(await db.topic.listEvents(filters, threadIds));
+		const grouped = /* @__PURE__ */ new Map();
+		for (const event of events) {
+			const list = grouped.get(event.thread.id);
+			if (list) list.push(event);
+			else grouped.set(event.thread.id, [event]);
+		}
+		const rows = [...grouped.values()].map((items) => {
+			items.sort((left, right) => Date.parse(right.at) - Date.parse(left.at) || right.id.localeCompare(left.id));
+			return {
+				latest: items[0],
+				events: items
+			};
+		});
+		rows.sort((left, right) => Date.parse(right.latest.at) - Date.parse(left.latest.at) || right.latest.id.localeCompare(left.latest.id));
+		return {
+			data: rows,
+			total,
+			page: current,
+			pageSize: size
+		};
+	},
+	async count(filters) {
+		const counts = await db.topic.countByStatus({
+			...filters,
+			status: void 0
+		});
+		return {
+			all: counts.pending + counts.done + counts.stalled + counts.filtered + counts.notDelivered,
+			pending: counts.pending,
+			done: counts.done,
+			stalled: counts.stalled,
+			filtered: counts.filtered
+		};
+	},
+	async detail(threadId) {
+		return loadEvents(await db.trigger.listAllByThread(threadId));
+	}
+});
 // src/server/routes/topic.count.get.ts
 var topic_count_get_default = defineHandler(async (event) => {
 	const query = getQuery(event);
@@ -31954,6 +32297,13 @@ var topic_count_get_default = defineHandler(async (event) => {
 		kind: query.kind,
 		mentionedOnly: query.mentionedOnly === "true"
 	});
+});
+// src/server/routes/topic.detail.get.ts
+var topic_detail_get_default = defineHandler(async (event) => {
+	const query = getQuery(event);
+	const id = typeof query.id === "string" ? query.id.trim() : "";
+	if (!id) return [];
+	return topic.detail(id);
 });
 // src/server/routes/topic.get.ts
 var topic_get_default = defineHandler(async (event) => {
@@ -31984,6 +32334,12 @@ var trigger_get_default = defineHandler(async () => {
 		...trigger,
 		contexts: byTrigger.get(trigger.id) ?? []
 	}));
+});
+// src/server/routes/trigger.stats.get.ts
+const DAY_MS = 864e5;
+var trigger_stats_get_default = defineHandler(async () => {
+	const now = /* @__PURE__ */ new Date();
+	return db.trigger.statsSince((/* @__PURE__ */ new Date(now.getTime() - DAY_MS)).toISOString(), now);
 });
 // src/server/routes/worker.get.ts
 var worker_get_default = defineHandler(async () => {
@@ -32045,12 +32401,15 @@ const server = defineWebServer((app) => {
 	app.get("/api/supermesh/message", message_get_default);
 	app.get("/api/supermesh/pending", pending_get_default);
 	app.get("/api/supermesh/delivery", delivery_get_default);
+	app.get("/api/supermesh/delivery/blocked", delivery_blocked_get_default);
 	app.post("/api/supermesh/delivery/ack", delivery_ack_post_default);
 	app.get("/api/supermesh/thread", thread_get_default);
 	app.get("/api/supermesh/trigger/disposition", trigger_disposition_get_default);
+	app.get("/api/supermesh/trigger/stats", trigger_stats_get_default);
 	app.get("/api/supermesh/trigger", trigger_get_default);
 	app.get("/api/supermesh/topic", topic_get_default);
 	app.get("/api/supermesh/topic/count", topic_count_get_default);
+	app.get("/api/supermesh/topic/detail", topic_detail_get_default);
 	app.get("/api/supermesh/subscription", subscription_get_default);
 	app.get("/api/supermesh/channel", channel_get_default);
 	app.post("/api/supermesh/channel", channel_post_default);
@@ -32095,7 +32454,7 @@ const presets = [
 	"manager"
 ];
 const presetIds = new Set(presets);
-const workerExcludedPresets = /* @__PURE__ */ new Set(["cordis"]);
+const workerExcludedPresets = /* @__PURE__ */ new Set(["cordis", "worker"]);
 const registered = /* @__PURE__ */ new Set();
 const activeWorkers = /* @__PURE__ */ new Set();
 const persistedMetaCache = /* @__PURE__ */ new Map();
@@ -33591,12 +33950,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-Dpkg40I4.js");
+			const { bot } = await import("./bot-CpZ2pxWM.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-kefoCaN7.js");
+			const { chat } = await import("./chat-_Dt3WhIX.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -33655,7 +34014,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-kefoCaN7.js");
+	const { chat } = await import("./chat-_Dt3WhIX.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -35274,7 +35633,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-kefoCaN7.js");
+	const { chat } = await import("./chat-_Dt3WhIX.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -35369,7 +35728,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-kefoCaN7.js");
+		const { chat } = await import("./chat-_Dt3WhIX.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,
@@ -36504,7 +36863,7 @@ async function remindMissedDispatch(ticket) {
 		kind: "ticket",
 		ticketId: ticket.id,
 		title: ticket.title,
-		message: `${ticket.id} 可以派工：没有未完成的前置依赖。用 create_worker 开工。`
+		message: `${ticket.id} 可以派工：没有未完成的前置依赖。用 dispatch_worker 开工。`
 	});
 }
 async function notifyDispatchFailure(ticketId, reason, at) {
@@ -36518,7 +36877,7 @@ async function notifyDispatchFailure(ticketId, reason, at) {
 		kind: "notice",
 		ticketId: ticket.id,
 		title: ticket.title,
-		message: `${ticket.id} 派工失败：${reason}。票已退回 queued；用 create_worker 重新派工。`
+		message: `${ticket.id} 派工失败：${reason}。票已退回 queued；用 dispatch_worker 重新派工。`
 	}).catch(() => void 0);
 }
 async function deferWhileWaiting(current) {

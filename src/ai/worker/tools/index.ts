@@ -30,11 +30,11 @@ export const report = defineTool({
     },
     changeRequest: {
       type: 'string',
-      description: '单仓变更请求的真实 Web 地址（GitHub PR / GitLab MR）；多仓请用 pullRequests。不要编造。',
+      description: '单仓变更请求的真实 Web 地址（GitHub PR / GitLab MR）；票会跟踪多条（替换或拆分也逐条传入），多仓或多条 PR/MR 请用 pullRequests。不要编造。',
     },
     pullRequests: {
       type: 'array',
-      description: '多仓交付时每个远端仓对应的 PR/MR URL 列表。纯本地仓无需填写。',
+      description: '多仓或多条 PR/MR 交付时每个远端仓对应的 PR/MR URL 列表。纯本地仓无需填写。',
       items: {
         type: 'object',
         additionalProperties: false,

@@ -4924,8 +4924,8 @@ async function getApiSupermeshPending(config) {
 	return response.json();
 }
 /** @method get */
-async function getApiSupermeshDelivery(config) {
-	const response = await fetch("/api/supermesh/delivery", { ...config });
+async function getApiSupermeshDeliveryBlocked(config) {
+	const response = await fetch("/api/supermesh/delivery/blocked", { ...config });
 	if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
 	return response.json();
 }
@@ -4941,20 +4941,8 @@ async function postApiSupermeshDeliveryAck(body, config) {
 	return response.json();
 }
 /** @method get */
-async function getApiSupermeshThread(config) {
-	const response = await fetch("/api/supermesh/thread", { ...config });
-	if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
-	return response.json();
-}
-/** @method get */
-async function getApiSupermeshTriggerDisposition(config) {
-	const response = await fetch("/api/supermesh/trigger/disposition", { ...config });
-	if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
-	return response.json();
-}
-/** @method get */
-async function getApiSupermeshTrigger(config) {
-	const response = await fetch("/api/supermesh/trigger", { ...config });
+async function getApiSupermeshTriggerStats(config) {
+	const response = await fetch("/api/supermesh/trigger/stats", { ...config });
 	if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
 	return response.json();
 }
@@ -4973,8 +4961,9 @@ async function getApiSupermeshTopicCount(query, config) {
 	return response.json();
 }
 /** @method get */
-async function getApiSupermeshSubscription(config) {
-	const response = await fetch("/api/supermesh/subscription", { ...config });
+async function getApiSupermeshTopicDetail(query, config) {
+	const querystr = new URLSearchParams(Object.entries(query || {}));
+	const response = await fetch(`/api/supermesh/topic/detail?${querystr}`, { ...config });
 	if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
 	return response.json();
 }
@@ -5764,6 +5753,34 @@ function AgentIcon(props) {
 		$[7] = t6;
 	} else t6 = $[7];
 	return t6;
+}
+function ReceptionIcon(props) {
+	const $ = (0, import_dist.c)(3);
+	let t0;
+	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
+		t0 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" });
+		$[0] = t0;
+	} else t0 = $[0];
+	let t1;
+	if ($[1] !== props) {
+		t1 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("svg", {
+			width: 16,
+			height: 16,
+			xmlns: "http://www.w3.org/2000/svg",
+			viewBox: "0 0 24 24",
+			fill: "none",
+			stroke: "currentColor",
+			strokeWidth: "2",
+			strokeLinecap: "round",
+			strokeLinejoin: "round",
+			"aria-hidden": "true",
+			...props,
+			children: t0
+		});
+		$[1] = props;
+		$[2] = t1;
+	} else t1 = $[2];
+	return t1;
 }
 function GitForkIcon(props) {
 	const $ = (0, import_dist.c)(7);
@@ -6837,6 +6854,11 @@ const keys = {
 		"count",
 		filters
 	],
+	topicDetail: (id) => [
+		"topic",
+		"detail",
+		id
+	],
 	worker: ["worker"],
 	scope: ["scope"],
 	node: ["node"],
@@ -6846,8 +6868,10 @@ const keys = {
 	message: ["message"],
 	pending: ["pending"],
 	delivery: ["delivery"],
+	deliveryBlocked: ["delivery", "blocked"],
 	thread: ["thread"],
 	trigger: ["trigger"],
+	triggerStats: ["trigger", "stats"],
 	triggerDisposition: ["trigger", "disposition"],
 	subscription: ["subscription"],
 	channel: ["channel"],
@@ -10353,11 +10377,6 @@ function isDeliveryFailed(row) {
 function isBlockedDelivery(row) {
 	return !row.deliveryAcknowledged && row.doneAt == null && isDeliveryFailed(row);
 }
-function inboxDisplayStatus(row) {
-	if (legacyStalled(row)) return row.doneAt == null ? "stalled" : "done";
-	if (row.status === "pending") return isDeliveryPermanentFailure(row) ? "stalled" : "pending";
-	return "done";
-}
 // src/client/pages/chat/model.ts
 function formatShortTime(iso) {
 	if (!iso) return "—";
@@ -11122,7 +11141,7 @@ function ObserverHistory(t0) {
 							}),
 							run.keyQuotes && run.keyQuotes.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 								className: "flex flex-col gap-1 border-l-2 border-(--dsw-alias-border-l2) pl-2.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-								children: run.keyQuotes.map(_temp$53)
+								children: run.keyQuotes.map(_temp$54)
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 								className: "flex flex-wrap items-center gap-2 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
@@ -11162,7 +11181,7 @@ function ObserverHistory(t0) {
 	} else t31 = $[80];
 	return t31;
 }
-function _temp$53(quote) {
+function _temp$54(quote) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: `「${sanitizeChatText(quote)}」` }, quote);
 }
 // src/channel/chat/registry.ts
@@ -11312,7 +11331,7 @@ function ObserverTopicList(t0) {
 	const [draft, setDraft] = (0, react.useState)("");
 	const [draftError, setDraftError] = (0, react.useState)(false);
 	const inputRef = (0, react.useRef)(null);
-	const items = value.map(_temp$52).filter(Boolean);
+	const items = value.map(_temp$53).filter(Boolean);
 	let t1;
 	let t2;
 	if ($[0] !== adding) {
@@ -11330,7 +11349,7 @@ function ObserverTopicList(t0) {
 	(0, react.useEffect)(t1, t2);
 	const commit = (raw, t3) => {
 		const keepOpen = t3 === void 0 ? false : t3;
-		const tokens = raw.split(/[,，\r\n]+/).map(_temp2$36).filter(Boolean);
+		const tokens = raw.split(/[,，\r\n]+/).map(_temp2$35).filter(Boolean);
 		if (tokens.length === 0) {
 			setDraft("");
 			setDraftError(false);
@@ -11338,7 +11357,7 @@ function ObserverTopicList(t0) {
 			return true;
 		}
 		const next = [...items];
-		const seen = new Set(items.map(_temp3$22));
+		const seen = new Set(items.map(_temp3$21));
 		const invalidTokens = [];
 		for (const token_0 of tokens) {
 			if (token_0.length > 100 || next.length >= 50) {
@@ -11467,13 +11486,13 @@ function ObserverTopicList(t0) {
 	} else t10 = $[22];
 	return t10;
 }
-function _temp3$22(entry_0) {
+function _temp3$21(entry_0) {
 	return entry_0.toLowerCase();
 }
-function _temp2$36(token) {
+function _temp2$35(token) {
 	return token.trim();
 }
-function _temp$52(entry) {
+function _temp$53(entry) {
 	return entry.trim();
 }
 function InlineChoiceMenu(t0) {
@@ -11482,7 +11501,7 @@ function InlineChoiceMenu(t0) {
 	const [open, setOpen] = (0, react.useState)(false);
 	let t1;
 	if ($[0] !== options) {
-		t1 = options.map(_temp4$16);
+		t1 = options.map(_temp4$14);
 		$[0] = options;
 		$[1] = t1;
 	} else t1 = $[1];
@@ -11513,7 +11532,7 @@ function InlineChoiceMenu(t0) {
 	const t5 = `${label}: ${currentLabel}`;
 	let t6;
 	if ($[9] === Symbol.for("react.memo_cache_sentinel")) {
-		t6 = () => setOpen(_temp5$13);
+		t6 = () => setOpen(_temp5$12);
 		$[9] = t6;
 	} else t6 = $[9];
 	let t7;
@@ -11578,10 +11597,10 @@ function InlineChoiceMenu(t0) {
 	} else t11 = $[25];
 	return t11;
 }
-function _temp5$13(prev) {
+function _temp5$12(prev) {
 	return !prev;
 }
-function _temp4$16(option) {
+function _temp4$14(option) {
 	return {
 		id: option.id,
 		label: option.label
@@ -12329,7 +12348,7 @@ function ObserverRules(t0) {
 	let t3;
 	if ($[10] !== client) {
 		t3 = {
-			mutationFn: _temp$51,
+			mutationFn: _temp$52,
 			onSettled: () => {
 				client.invalidateQueries({ queryKey: keys.chat });
 				client.invalidateQueries({ queryKey: keys.channel });
@@ -12353,9 +12372,9 @@ function ObserverRules(t0) {
 					scope: "group"
 				} : { scope: "channel" },
 				instructions: draft.instructions.trim(),
-				replaceFocusTopics: draft.focusTopics.map(_temp2$35).filter(Boolean),
-				replaceIgnoreTopics: draft.ignoreTopics.map(_temp3$21).filter(Boolean),
-				replaceTriggerKeywords: draft.triggerKeywords.map(_temp4$15).filter(Boolean),
+				replaceFocusTopics: draft.focusTopics.map(_temp2$34).filter(Boolean),
+				replaceIgnoreTopics: draft.ignoreTopics.map(_temp3$20).filter(Boolean),
+				replaceTriggerKeywords: draft.triggerKeywords.map(_temp4$13).filter(Boolean),
 				...draft.reason.trim() ? { reason: draft.reason.trim() } : {}
 			};
 			saveMutation.mutate(body_0, {
@@ -12633,7 +12652,7 @@ function ObserverRules(t0) {
 	} else t27 = $[94];
 	let t28;
 	if ($[95] !== t27) {
-		t28 = t27.map(_temp5$12);
+		t28 = t27.map(_temp5$11);
 		$[95] = t27;
 		$[96] = t28;
 	} else t28 = $[96];
@@ -12850,7 +12869,7 @@ function ObserverRules(t0) {
 	const t37 = `${baseId}-ch-panel`;
 	let t38;
 	if ($[127] !== setChannelOpen) {
-		t38 = () => setChannelOpen(_temp6$8);
+		t38 = () => setChannelOpen(_temp6$6);
 		$[127] = setChannelOpen;
 		$[128] = t38;
 	} else t38 = $[128];
@@ -13154,25 +13173,25 @@ function ObserverRules(t0) {
 	} else t53 = $[178];
 	return t53;
 }
-function _temp6$8(open) {
+function _temp6$6(open) {
 	return !open;
 }
-function _temp5$12(keyword) {
+function _temp5$11(keyword) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 		className: "inline-flex items-center gap-1 rounded-md border border-(--dsw-alias-state-business-primary) bg-(--dsw-alias-card-fill) px-2 py-0.5 text-xs text-(--dsw-alias-label-primary)",
 		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: keyword })
 	}, `eff-kw-${keyword}`);
 }
-function _temp4$15(item_1) {
+function _temp4$13(item_1) {
 	return item_1.trim();
 }
-function _temp3$21(item_0) {
+function _temp3$20(item_0) {
 	return item_0.trim();
 }
-function _temp2$35(item) {
+function _temp2$34(item) {
 	return item.trim();
 }
-function _temp$51(body) {
+function _temp$52(body) {
 	return patchApiSupermeshChatObserverCriteria(body);
 }
 // src/client/components/compact-id.tsx
@@ -14216,7 +14235,7 @@ function RoomDetailPane(t0) {
 function Chat() {
 	const $ = (0, import_dist.c)(76);
 	const { t } = useTranslation();
-	const chatState = useStore(_temp$50);
+	const chatState = useStore(_temp$51);
 	const { selectChatRoom, setChatFilters, go } = useActions();
 	const [mobileDetailOpen, setMobileDetailOpen] = (0, react.useState)(false);
 	let t0;
@@ -14521,7 +14540,7 @@ function Chat() {
 	} else t30 = $[75];
 	return t30;
 }
-function _temp$50(state) {
+function _temp$51(state) {
 	return state.chat;
 }
 // src/client/components/pagination.tsx
@@ -14780,21 +14799,6 @@ function deliveryStatus(record) {
 	if (record.deliveries.some((delivery) => delivery.status === "pending")) return "pending";
 	return record.deliveries.length ? "done" : "not-delivered";
 }
-function groupTopics(records) {
-	const grouped = /* @__PURE__ */ new Map();
-	for (const record of records) {
-		const events = grouped.get(record.thread.id) ?? [];
-		events.push(record);
-		grouped.set(record.thread.id, events);
-	}
-	return [...grouped.values()].map((events) => {
-		events.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.id.localeCompare(a.id));
-		return {
-			latest: events[0],
-			events
-		};
-	}).sort((a, b) => Date.parse(b.latest.at) - Date.parse(a.latest.at) || b.latest.id.localeCompare(a.latest.id));
-}
 const TRIAGE = {
 	pending: "triggerTriagePending",
 	claimed: "triggerTriageClaimed",
@@ -14826,74 +14830,11 @@ const OUTCOMES = {
 	reattached: "triggerOutcomeReattached",
 	created: "triggerOutcomeCreated"
 };
-function recordsOf(source) {
-	const { project, trigger, thread, subscription, delivery, trace } = source;
-	if (!project || !trigger || !thread || !subscription || !delivery) return [];
-	return trigger.flatMap((item) => {
-		const topic = thread.find((row) => row.id === item.threadId);
-		if (!topic) return [];
-		return [{
-			id: item.id,
-			channel: item.channelId,
-			kind: item.kind,
-			actor: item.actorName ?? "",
-			human: Boolean(item.human),
-			mentioned: Boolean(item.mentioned),
-			text: item.text,
-			at: item.at,
-			ref: item.ref ?? void 0,
-			url: item.url ?? void 0,
-			thread: {
-				id: topic.id,
-				kind: topic.kind,
-				ref: topic.refId,
-				title: topic.title,
-				triage: topic.triage,
-				project: project.find((row) => row.id === topic.projectId)?.name,
-				url: topic.url ?? void 0
-			},
-			tickets: subscription.filter((link) => link.threadId === topic.id).map((link) => link.ticketId),
-			deliveries: delivery.filter((message) => message.triggerId === item.id).map((message) => ({
-				target: message.type,
-				project: project.find((row) => row.id === message.projectId)?.name,
-				ticketId: message.ticketId ?? void 0,
-				status: inboxDisplayStatus(message),
-				read: Boolean(message.readAt),
-				attempts: message.deliveryAttempts,
-				error: formatDeliveryError(message.deliveryError) ?? void 0
-			})),
-			dispositions: trace?.find((row) => row.triggerId === item.id)?.dispositions ?? [],
-			route: (() => {
-				const found = trace?.find((row) => row.triggerId === item.id);
-				return {
-					requeued: found?.requeued ?? false,
-					requeuedAt: found?.requeuedAt ?? null,
-					fanout: found?.fanout ?? [],
-					handbacks: found?.handbacks ?? []
-				};
-			})(),
-			contexts: (item.contexts ?? []).map((context) => ({
-				relation: context.relation,
-				createdAt: context.createdAt,
-				thread: {
-					id: context.thread.id,
-					channel: context.thread.channelId,
-					kind: context.thread.kind,
-					ref: context.thread.refId,
-					title: context.thread.title,
-					triage: context.thread.triage,
-					project: project.find((row) => row.id === context.thread.projectId)?.name,
-					url: context.thread.url ?? void 0
-				}
-			}))
-		}];
-	});
-}
 // src/client/pages/trigger/components/filters.tsx
 function Filters$1() {
 	const $ = (0, import_dist.c)(48);
 	const { t } = useTranslation();
-	const { filters, openFilter } = useStore(_temp$49);
+	const { filters, openFilter } = useStore(_temp$50);
 	const { setTriggerFilters, resetTriggerFilters, setTriggerFilterMenu } = useActions();
 	let t0;
 	if ($[0] !== filters.channel || $[1] !== filters.kind || $[2] !== filters.mentionedOnly || $[3] !== filters.query || $[4] !== filters.status) {
@@ -15083,7 +15024,7 @@ function Filters$1() {
 	} else t9 = $[47];
 	return t9;
 }
-function _temp$49(state) {
+function _temp$50(state) {
 	return state.trigger;
 }
 // src/client/pages/trigger/components/row.tsx
@@ -15097,7 +15038,7 @@ function Row$1(t0) {
 	const Icon = source?.icon ?? ActivityIcon;
 	const status = STATUSES[deliveryStatus({
 		...record,
-		deliveries: topic.events.flatMap(_temp$48)
+		deliveries: topic.events.flatMap(_temp$49)
 	})];
 	let t1;
 	if ($[0] !== record.channel || $[1] !== source || $[2] !== t) {
@@ -15439,7 +15380,7 @@ function Row$1(t0) {
 	} else t39 = $[94];
 	return t39;
 }
-function _temp$48(event) {
+function _temp$49(event) {
 	return [...event.deliveries];
 }
 // src/client/pages/trigger/components/summary.tsx
@@ -15448,12 +15389,12 @@ function Summary(t0) {
 	const { filters } = t0;
 	const { t } = useTranslation();
 	const { setTriggerFilters } = useActions();
-	const selected = useStore(_temp$47);
+	const selected = useStore(_temp$48);
 	let t1;
 	let t2;
 	let t3;
 	if ($[0] !== filters) {
-		const params = Object.fromEntries(Object.entries(filters).filter(_temp2$34));
+		const params = Object.fromEntries(Object.entries(filters).filter(_temp2$33));
 		t2 = useQuery;
 		t1 = keys.topicCount(params);
 		t3 = () => getApiSupermeshTopicCount(params);
@@ -15575,17 +15516,17 @@ function Summary(t0) {
 	} else t13 = $[28];
 	return t13;
 }
-function _temp2$34(t0) {
+function _temp2$33(t0) {
 	const [, value] = t0;
 	return value !== void 0 && value !== "";
 }
-function _temp$47(state) {
+function _temp$48(state) {
 	return state.trigger.filters.status;
 }
 function Trigger() {
 	const $ = (0, import_dist.c)(112);
 	const { t } = useTranslation();
-	const filters = useStore(_temp$46);
+	const filters = useStore(_temp$47);
 	const { resetTriggerFilters } = useActions();
 	let t0;
 	if ($[0] !== filters.query) {
@@ -15638,7 +15579,7 @@ function Trigger() {
 			...countFilters,
 			status: filters.status === "all" ? void 0 : filters.status
 		};
-		params = Object.fromEntries(Object.entries(query).filter(_temp2$33));
+		params = Object.fromEntries(Object.entries(query).filter(_temp2$32));
 		t8 = useQuery;
 		t7 = keys.topicPage(page, 5, query);
 		$[9] = filters.status;
@@ -15729,7 +15670,7 @@ function Trigger() {
 			content = t20;
 		} else if (total) content = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
 			className: "m-0 list-none p-0",
-			children: records.map(_temp3$20)
+			children: records.map(_temp3$19)
 		});
 		else {
 			let t20;
@@ -15985,21 +15926,21 @@ function Trigger() {
 	} else t27 = $[111];
 	return t27;
 }
-function _temp3$20(item) {
+function _temp3$19(item) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row$1, { topic: item }, item.latest.thread.id);
 }
-function _temp2$33(t0) {
+function _temp2$32(t0) {
 	const [, value] = t0;
 	return value !== void 0;
 }
-function _temp$46(state) {
+function _temp$47(state) {
 	return state.trigger.filters;
 }
 // src/client/pages/activity/page.tsx
 function Activity() {
 	const $ = (0, import_dist.c)(39);
 	const { t } = useTranslation();
-	const subTab = useStore(_temp$45);
+	const subTab = useStore(_temp$46);
 	const { setActivitySubTab } = useActions();
 	const t0 = (0, react.useId)();
 	let t1;
@@ -16136,7 +16077,7 @@ function Activity() {
 	} else t19 = $[38];
 	return t19;
 }
-function _temp$45(state) {
+function _temp$46(state) {
 	return state.activity.subTab;
 }
 // src/channel/chat/config.ts
@@ -17211,7 +17152,7 @@ function ChatAccessTab(t0) {
 					disabled,
 					"aria-haspopup": "menu",
 					"aria-expanded": memberPermissionMenuOpen,
-					onClick: () => setMemberPermissionMenuOpen(_temp$44),
+					onClick: () => setMemberPermissionMenuOpen(_temp$45),
 					children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 						className: "inline-flex items-center gap-1.5",
 						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: permissionLabel[form.memberPermission] }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
@@ -17447,7 +17388,7 @@ function ChatAccessTab(t0) {
 	} else t34 = $[93];
 	return t34;
 }
-function _temp$44(prev) {
+function _temp$45(prev) {
 	return !prev;
 }
 // src/client/pages/channel/detail/components/chat-advanced-tab.tsx
@@ -18161,7 +18102,7 @@ function ChatConnectionSection(t0) {
 	let t3;
 	if ($[0] !== appSecret || $[1] !== bindMethod || $[2] !== busy || $[3] !== channel || $[4] !== credentialsDirty || $[5] !== credentialsValid || $[6] !== editingCredentials || $[7] !== effectiveAppId || $[8] !== hasCredential || $[9] !== id || $[10] !== onAppIdChange || $[11] !== onAppSecretChange || $[12] !== onEditingCredentialsChange || $[13] !== onSaveCredentials || $[14] !== savingCredentials || $[15] !== supportsManual || $[16] !== supportsQr || $[17] !== t) {
 		const status = channelStatus(channel);
-		const botAccount = channel?.accounts.find(_temp$43)?.name;
+		const botAccount = channel?.accounts.find(_temp$44)?.name;
 		effectiveMethod = supportsQr && supportsManual ? bindMethod ?? "qr" : supportsQr ? "qr" : "manual";
 		showCredentialForm = !hasCredential || editingCredentials;
 		let t4;
@@ -18622,7 +18563,7 @@ function ChatConnectionSection(t0) {
 						"aria-haspopup": "menu",
 						"aria-expanded": personaModeMenuOpen,
 						"aria-label": t("channelPersonaModeLabel"),
-						onClick: () => setPersonaModeMenuOpen(_temp2$32),
+						onClick: () => setPersonaModeMenuOpen(_temp2$31),
 						className: "inline-flex h-8 min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2) pr-2 pl-2.5 text-xs leading-4 font-normal text-(--dsw-alias-label-primary) outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) focus-visible:ring-2 focus-visible:ring-(--dsw-alias-state-business-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)",
 						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 							className: "truncate",
@@ -18721,10 +18662,10 @@ function ChatConnectionSection(t0) {
 	} else t8 = $[150];
 	return t8;
 }
-function _temp2$32(open) {
+function _temp2$31(open) {
 	return !open;
 }
-function _temp$43(account) {
+function _temp$44(account) {
 	return account.role === "bot";
 }
 // src/client/pages/channel/detail/components/chat-groups-tab.tsx
@@ -19080,7 +19021,7 @@ function ChatGroupsTab(t0) {
 	} else t43 = $[89];
 	let t44;
 	if ($[90] === Symbol.for("react.memo_cache_sentinel")) {
-		t44 = () => setPolicyMenuOpen(_temp$42);
+		t44 = () => setPolicyMenuOpen(_temp$43);
 		$[90] = t44;
 	} else t44 = $[90];
 	const t45 = form.passiveTicketPolicy === "auto_create" ? "channelChatPolicyAutoCreate" : "channelChatPolicyRequireApproval";
@@ -19707,7 +19648,7 @@ function ChatGroupsTab(t0) {
 	} else t123 = $[279];
 	return t123;
 }
-function _temp$42(open) {
+function _temp$43(open) {
 	return !open;
 }
 // src/client/pages/channel/detail/components/chat-model.ts
@@ -20132,7 +20073,7 @@ function ChatDetail(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.channel,
-			queryFn: _temp$41,
+			queryFn: _temp$42,
 			refetchInterval: 8e3,
 			staleTime: 0,
 			gcTime: 0,
@@ -20165,7 +20106,7 @@ function ChatDetail(t0) {
 	} else t3 = $[8];
 	return t3;
 }
-function _temp$41(t0) {
+function _temp$42(t0) {
 	const { signal } = t0;
 	return getApiSupermeshChannel({ signal });
 }
@@ -20227,7 +20168,7 @@ function ChatDetailForm(t0) {
 	if ($[14] !== t7) {
 		t8 = {
 			queryKey: keys.project,
-			queryFn: _temp2$31,
+			queryFn: _temp2$30,
 			enabled: t7
 		};
 		$[14] = t7;
@@ -20272,7 +20213,7 @@ function ChatDetailForm(t0) {
 	const knownMembers = t12;
 	let t13;
 	if ($[26] !== projects.data) {
-		t13 = (projects.data ?? []).filter(_temp3$19).map(_temp4$14);
+		t13 = (projects.data ?? []).filter(_temp3$18).map(_temp4$12);
 		$[26] = projects.data;
 		$[27] = t13;
 	} else t13 = $[27];
@@ -20546,8 +20487,8 @@ function ChatDetailForm(t0) {
 				groupListenMode: effectiveForm.groupListenMode,
 				groups: fromGroupDrafts(effectiveForm.groups),
 				access: {
-					allowUsers: effectiveForm.allowUsers.map(_temp5$11).filter(Boolean),
-					denyUsers: effectiveForm.denyUsers.map(_temp6$7).filter(Boolean),
+					allowUsers: effectiveForm.allowUsers.map(_temp5$10).filter(Boolean),
+					denyUsers: effectiveForm.denyUsers.map(_temp6$5).filter(Boolean),
 					bindings: fromBindingDrafts(effectiveForm.bindings)
 				},
 				passiveGroupEnabled: effectiveForm.passiveGroupEnabled,
@@ -20565,9 +20506,9 @@ function ChatDetailForm(t0) {
 					keywordBypassCooldown: effectiveForm.observer.keywordBypassCooldown ?? true,
 					criteria: {
 						instructions: effectiveForm.observer.criteria.instructions.trim(),
-						focusTopics: effectiveForm.observer.criteria.focusTopics.map(_temp7$5).filter(Boolean),
-						ignoreTopics: effectiveForm.observer.criteria.ignoreTopics.map(_temp8$4).filter(Boolean),
-						triggerKeywords: (effectiveForm.observer.criteria.triggerKeywords ?? []).map(_temp9$4).filter(Boolean)
+						focusTopics: effectiveForm.observer.criteria.focusTopics.map(_temp7$3).filter(Boolean),
+						ignoreTopics: effectiveForm.observer.criteria.ignoreTopics.map(_temp8$3).filter(Boolean),
+						triggerKeywords: (effectiveForm.observer.criteria.triggerKeywords ?? []).map(_temp9$3).filter(Boolean)
 					}
 				}
 			};
@@ -21234,31 +21175,31 @@ function _temp0$1(item_4) {
 		userIds: [...item_4.userIds]
 	};
 }
-function _temp9$4(item_3) {
+function _temp9$3(item_3) {
 	return item_3.trim();
 }
-function _temp8$4(item_2) {
+function _temp8$3(item_2) {
 	return item_2.trim();
 }
-function _temp7$5(item_1) {
+function _temp7$3(item_1) {
 	return item_1.trim();
 }
-function _temp6$7(item_0) {
+function _temp6$5(item_0) {
 	return item_0.trim();
 }
-function _temp5$11(item) {
+function _temp5$10(item) {
 	return item.trim();
 }
-function _temp4$14(project_0) {
+function _temp4$12(project_0) {
 	return {
 		id: project_0.id,
 		name: project_0.name
 	};
 }
-function _temp3$19(project) {
+function _temp3$18(project) {
 	return project.available !== false;
 }
-function _temp2$31() {
+function _temp2$30() {
 	return getApiSupermeshProject();
 }
 // src/client/pages/channel/detail/components/admission.tsx
@@ -21271,7 +21212,7 @@ function AdmissionNotice(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.setting,
-			queryFn: _temp$40
+			queryFn: _temp$41
 		};
 		$[0] = t1;
 	} else t1 = $[0];
@@ -21280,7 +21221,7 @@ function AdmissionNotice(t0) {
 	if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
 		t2 = {
 			queryKey: keys.administrator,
-			queryFn: _temp2$30
+			queryFn: _temp2$29
 		};
 		$[1] = t2;
 	} else t2 = $[1];
@@ -21344,10 +21285,10 @@ function AdmissionNotice(t0) {
 	} else t6 = $[16];
 	return t6;
 }
-function _temp2$30() {
+function _temp2$29() {
 	return getApiSupermeshAdministrator();
 }
-function _temp$40() {
+function _temp$41() {
 	return getApiSupermeshSetting();
 }
 // src/client/pages/channel/detail/components/mesh-bot-create.tsx
@@ -22582,12 +22523,12 @@ function ChannelDetail() {
 	const $ = (0, import_dist.c)(23);
 	const { t } = useTranslation();
 	const { go } = useActions();
-	const selected = useStore(_temp$39);
+	const selected = useStore(_temp$40);
 	let t0;
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.channel,
-			queryFn: _temp2$29
+			queryFn: _temp2$28
 		};
 		$[0] = t0;
 	} else t0 = $[0];
@@ -22683,11 +22624,11 @@ function ChannelDetail() {
 	} else t5 = $[22];
 	return t5;
 }
-function _temp2$29(t0) {
+function _temp2$28(t0) {
 	const { signal } = t0;
 	return getApiSupermeshChannel({ signal });
 }
-function _temp$39(state) {
+function _temp$40(state) {
 	return state.channel.selected;
 }
 // src/client/pages/channel/components/card.tsx
@@ -22887,7 +22828,7 @@ function Channel() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.channel,
-			queryFn: _temp$38
+			queryFn: _temp$39
 		};
 		$[0] = t0;
 	} else t0 = $[0];
@@ -22896,7 +22837,7 @@ function Channel() {
 	if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.mainAgent,
-			queryFn: _temp2$28
+			queryFn: _temp2$27
 		};
 		$[1] = t1;
 	} else t1 = $[1];
@@ -22911,7 +22852,7 @@ function Channel() {
 	let t2;
 	if ($[2] !== client) {
 		t2 = {
-			mutationFn: _temp3$18,
+			mutationFn: _temp3$17,
 			onSettled: () => {
 				client.invalidateQueries({ queryKey: keys.channel });
 				client.invalidateQueries({ queryKey: keys.mainAgent });
@@ -22924,9 +22865,9 @@ function Channel() {
 	const channelList = channels ?? [];
 	const dynamicPlatforms = [];
 	for (const item of channelList) if (item.category === "chat" && item.supportsMultiInstance && isChatPlatformId(item.kind) && !dynamicPlatforms.includes(item.kind)) dynamicPlatforms.push(item.kind);
-	const availablePlatforms = dynamicPlatforms.length > 0 ? dynamicPlatforms : channelKinds.filter(_temp4$13);
+	const availablePlatforms = dynamicPlatforms.length > 0 ? dynamicPlatforms : channelKinds.filter(_temp4$11);
 	const platform = selectedPlatform && availablePlatforms.includes(selectedPlatform) ? selectedPlatform : availablePlatforms[0] ?? "feishu";
-	const effectiveTargetAgent = targetMainAgentId || mainAgents.find(_temp5$10)?.id || mainAgents[0]?.id || "default";
+	const effectiveTargetAgent = targetMainAgentId || mainAgents.find(_temp5$9)?.id || mainAgents[0]?.id || "default";
 	const handleCreate = () => {
 		if (createMutation.isPending) return;
 		setCreateError(null);
@@ -22943,9 +22884,9 @@ function Channel() {
 			onError: (err) => setCreateError(err instanceof Error ? err.message : t("channelSaveFailed"))
 		});
 	};
-	const agentNameById = new Map(mainAgents.map(_temp6$6));
+	const agentNameById = new Map(mainAgents.map(_temp6$4));
 	const entriesByCategory = (category) => {
-		if (channelList.length === 0) return channelKinds.filter((kind_0) => CHANNELS[kind_0].category === category).map(_temp7$4);
+		if (channelList.length === 0) return channelKinds.filter((kind_0) => CHANNELS[kind_0].category === category).map(_temp7$2);
 		return channelList.filter((item_0) => {
 			if (item_0.category !== category) return false;
 			if (category === "git" || !hasMultiAgents || agentFilter === "all") return true;
@@ -23003,7 +22944,7 @@ function Channel() {
 		size: "sm",
 		variant: "outline",
 		icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconPlusOutlineRegular, { size: 14 }),
-		onClick: () => setCreating(_temp8$3),
+		onClick: () => setCreating(_temp8$2),
 		children: t(creating ? "settingCancel" : "channelAddInstance")
 	});
 	let t10;
@@ -23064,7 +23005,7 @@ function Channel() {
 							value: effectiveTargetAgent,
 							onChange: (e) => setTargetMainAgentId(e.target.value),
 							className: "h-8 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 font-[inherit] text-xs text-(--dsw-alias-label-primary) outline-none focus:border-(--dsw-alias-state-business-primary)",
-							children: mainAgents.map(_temp9$3)
+							children: mainAgents.map(_temp9$2)
 						})]
 					}),
 					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
@@ -23174,16 +23115,16 @@ function Channel() {
 	} else t19 = $[29];
 	return t19;
 }
-function _temp9$3(agent_1) {
+function _temp9$2(agent_1) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
 		value: agent_1.id,
 		children: agent_1.name
 	}, agent_1.id);
 }
-function _temp8$3(prev) {
+function _temp8$2(prev) {
 	return !prev;
 }
-function _temp7$4(kind_1) {
+function _temp7$2(kind_1) {
 	return {
 		key: kind_1,
 		kind: kind_1,
@@ -23192,22 +23133,22 @@ function _temp7$4(kind_1) {
 		mainAgentName: null
 	};
 }
-function _temp6$6(agent) {
+function _temp6$4(agent) {
 	return [agent.id, agent.name];
 }
-function _temp5$10(a) {
+function _temp5$9(a) {
 	return !a.isDefault;
 }
-function _temp4$13(kind) {
+function _temp4$11(kind) {
 	return CHANNELS[kind].category === "chat" && isChatPlatformId(kind);
 }
-function _temp3$18(body) {
+function _temp3$17(body) {
 	return postApiSupermeshChannel(body);
 }
-function _temp2$28() {
+function _temp2$27() {
 	return getApiSupermeshMainAgent();
 }
-function _temp$38() {
+function _temp$39() {
 	return getApiSupermeshChannel();
 }
 // node_modules/.pnpm/clsx@2.1.1/node_modules/clsx/dist/clsx.js
@@ -73540,8 +73481,8 @@ var import_lib = (/* @__PURE__ */ __commonJSMin(((exports) => {
 	var _legacyTheme = require_legacyTheme();
 })))();
 function ActivityChart(t0) {
-	const $ = (0, import_dist.c)(17);
-	const { triggers: source } = t0;
+	const $ = (0, import_dist.c)(16);
+	const { buckets } = t0;
 	const t1 = (0, react.useId)();
 	let t2;
 	if ($[0] !== t1) {
@@ -73550,45 +73491,31 @@ function ActivityChart(t0) {
 		$[1] = t2;
 	} else t2 = $[1];
 	const id = t2;
-	const now = Date.now();
 	let t3;
-	if ($[2] !== source) {
-		let t4;
-		if ($[4] === Symbol.for("react.memo_cache_sentinel")) {
-			t4 = (trigger) => Date.parse(trigger.at) >= now - 864e5 && Date.parse(trigger.at) <= now;
-			$[4] = t4;
-		} else t4 = $[4];
-		const triggers = source.filter(t4);
-		t3 = Array.from({ length: 24 }, (_, index) => {
-			const end = now - (23 - index) * 36e5;
-			const start = end - 36e5;
-			return {
-				time: new Date(end).toISOString(),
-				messages: triggers.filter((trigger_0) => Date.parse(trigger_0.at) >= start && (index === 23 ? Date.parse(trigger_0.at) <= end : Date.parse(trigger_0.at) < end)).length
-			};
-		});
-		$[2] = source;
+	if ($[2] !== buckets) {
+		t3 = buckets.map(_temp$38);
+		$[2] = buckets;
 		$[3] = t3;
 	} else t3 = $[3];
 	const activity = t3;
 	let t4;
-	if ($[5] === Symbol.for("react.memo_cache_sentinel")) {
+	if ($[4] === Symbol.for("react.memo_cache_sentinel")) {
 		t4 = { maskImage: "linear-gradient(to right, transparent 5%, black 70%)" };
-		$[5] = t4;
-	} else t4 = $[5];
+		$[4] = t4;
+	} else t4 = $[4];
 	let t5;
-	if ($[6] === Symbol.for("react.memo_cache_sentinel")) {
+	if ($[5] === Symbol.for("react.memo_cache_sentinel")) {
 		t5 = {
 			top: 10,
 			right: 0,
 			bottom: 0,
 			left: 0
 		};
-		$[6] = t5;
-	} else t5 = $[6];
+		$[5] = t5;
+	} else t5 = $[5];
 	let t6;
 	let t7;
-	if ($[7] === Symbol.for("react.memo_cache_sentinel")) {
+	if ($[6] === Symbol.for("react.memo_cache_sentinel")) {
 		t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("stop", {
 			offset: "0%",
 			stopColor: "var(--dsw-alias-state-business-primary)",
@@ -73599,14 +73526,14 @@ function ActivityChart(t0) {
 			stopColor: "var(--dsw-alias-state-business-primary)",
 			stopOpacity: .02
 		});
-		$[7] = t6;
-		$[8] = t7;
+		$[6] = t6;
+		$[7] = t7;
 	} else {
-		t6 = $[7];
-		t7 = $[8];
+		t6 = $[6];
+		t7 = $[7];
 	}
 	let t8;
-	if ($[9] !== id) {
+	if ($[8] !== id) {
 		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("defs", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("linearGradient", {
 			id,
 			x1: "0",
@@ -73615,12 +73542,12 @@ function ActivityChart(t0) {
 			y2: "1",
 			children: [t6, t7]
 		}) });
-		$[9] = id;
-		$[10] = t8;
-	} else t8 = $[10];
+		$[8] = id;
+		$[9] = t8;
+	} else t8 = $[9];
 	const t9 = `url(#${id})`;
 	let t10;
-	if ($[11] !== t9) {
+	if ($[10] !== t9) {
 		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(import_lib.Area, {
 			type: "monotone",
 			dataKey: "messages",
@@ -73631,11 +73558,11 @@ function ActivityChart(t0) {
 			animationDuration: 420,
 			animationEasing: "ease-out"
 		});
-		$[11] = t9;
-		$[12] = t10;
-	} else t10 = $[12];
+		$[10] = t9;
+		$[11] = t10;
+	} else t10 = $[11];
 	let t11;
-	if ($[13] !== activity || $[14] !== t10 || $[15] !== t8) {
+	if ($[12] !== activity || $[13] !== t10 || $[14] !== t8) {
 		t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "pointer-events-none absolute inset-x-0 bottom-0 h-42 opacity-65",
 			"aria-hidden": "true",
@@ -73652,12 +73579,18 @@ function ActivityChart(t0) {
 				})
 			})
 		});
-		$[13] = activity;
-		$[14] = t10;
-		$[15] = t8;
-		$[16] = t11;
-	} else t11 = $[16];
+		$[12] = activity;
+		$[13] = t10;
+		$[14] = t8;
+		$[15] = t11;
+	} else t11 = $[15];
 	return t11;
+}
+function _temp$38(bucket) {
+	return {
+		time: bucket.end,
+		messages: bucket.count
+	};
 }
 // src/client/pages/overview/components/summary-card.tsx
 function SummaryCard(t0) {
@@ -73753,122 +73686,77 @@ function SummaryCard(t0) {
 }
 // src/client/pages/overview/components/activity-card.tsx
 function ActivityCard(t0) {
-	const $ = (0, import_dist.c)(35);
+	const $ = (0, import_dist.c)(27);
 	const { onMore } = t0;
 	const { t } = useTranslation();
 	let t1;
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
-			queryKey: keys.trigger,
+			queryKey: keys.triggerStats,
 			queryFn: _temp$37,
 			refetchInterval: 3e4
 		};
 		$[0] = t1;
 	} else t1 = $[0];
-	const triggerQuery = useQuery(t1);
-	let t2;
-	if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
-		t2 = {
-			queryKey: keys.triggerDisposition,
-			queryFn: _temp2$27,
-			refetchInterval: 3e4
+	const statsQuery = useQuery(t1);
+	const stats = statsQuery.data;
+	const t2 = stats?.received ?? 0;
+	const t3 = stats?.filtered ?? 0;
+	const t4 = stats?.rate ?? 0;
+	let t5;
+	if ($[1] !== t2 || $[2] !== t3 || $[3] !== t4) {
+		t5 = {
+			received: t2,
+			filtered: t3,
+			rate: t4
 		};
 		$[1] = t2;
-	} else t2 = $[1];
-	const traceQuery = useQuery(t2);
-	const { data: triggers } = triggerQuery;
-	const isLoading = triggerQuery.isLoading || traceQuery.isLoading;
-	const error = triggerQuery.error ?? traceQuery.error;
-	const now = Date.now();
-	let t3;
-	let t4;
-	let t5;
-	if ($[2] !== traceQuery.data || $[3] !== triggers) {
-		let t6;
-		if ($[7] === Symbol.for("react.memo_cache_sentinel")) {
-			t6 = (trigger) => Date.parse(trigger.at) >= now - 864e5 && Date.parse(trigger.at) <= now;
-			$[7] = t6;
-		} else t6 = $[7];
-		const recent = (triggers ?? []).filter(t6);
-		const traceById = new Map((traceQuery.data ?? []).map(_temp3$17));
-		let filtered = 0;
-		for (const trigger_0 of recent) {
-			const admission = traceById.get(trigger_0.id)?.dispositions.filter(_temp4$12).at(-1);
-			if (!admission || admission.outcome === "admitted") continue;
-			filtered++;
-		}
-		t3 = recent.length;
-		t4 = filtered;
-		let t7;
-		if ($[8] === Symbol.for("react.memo_cache_sentinel")) {
-			t7 = (trigger_1) => Date.parse(trigger_1.at) >= now - 36e5;
-			$[8] = t7;
-		} else t7 = $[8];
-		t5 = recent.filter(t7);
-		$[2] = traceQuery.data;
-		$[3] = triggers;
-		$[4] = t3;
-		$[5] = t4;
-		$[6] = t5;
-	} else {
-		t3 = $[4];
-		t4 = $[5];
-		t5 = $[6];
-	}
+		$[2] = t3;
+		$[3] = t4;
+		$[4] = t5;
+	} else t5 = $[4];
+	const metrics = t5;
 	let t6;
-	if ($[9] !== t3 || $[10] !== t4 || $[11] !== t5.length) {
-		t6 = {
-			received: t3,
-			filtered: t4,
-			rate: t5.length
-		};
-		$[9] = t3;
-		$[10] = t4;
-		$[11] = t5.length;
-		$[12] = t6;
-	} else t6 = $[12];
-	const metrics = t6;
+	if ($[5] !== t) {
+		t6 = t("overviewReceived");
+		$[5] = t;
+		$[6] = t6;
+	} else t6 = $[6];
 	let t7;
-	if ($[13] !== t) {
-		t7 = t("overviewReceived");
-		$[13] = t;
-		$[14] = t7;
-	} else t7 = $[14];
+	if ($[7] !== t) {
+		t7 = t("overviewLastDay");
+		$[7] = t;
+		$[8] = t7;
+	} else t7 = $[8];
 	let t8;
-	if ($[15] !== t) {
-		t8 = t("overviewLastDay");
-		$[15] = t;
-		$[16] = t8;
-	} else t8 = $[16];
-	let t9;
-	if ($[17] === Symbol.for("react.memo_cache_sentinel")) {
-		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ActivityIcon, {
+	if ($[9] === Symbol.for("react.memo_cache_sentinel")) {
+		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ActivityIcon, {
 			width: 18,
 			height: 18,
 			className: "shrink-0"
 		});
-		$[17] = t9;
-	} else t9 = $[17];
+		$[9] = t8;
+	} else t8 = $[9];
+	let t9;
+	if ($[10] !== t) {
+		t9 = t("overviewMoreActivity");
+		$[10] = t;
+		$[11] = t9;
+	} else t9 = $[11];
 	let t10;
-	if ($[18] !== t) {
-		t10 = t("overviewMoreActivity");
-		$[18] = t;
-		$[19] = t10;
-	} else t10 = $[19];
+	if ($[12] !== stats?.buckets || $[13] !== statsQuery.error) {
+		t10 = statsQuery.error ? void 0 : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ActivityChart, { buckets: stats?.buckets ?? [] });
+		$[12] = stats?.buckets;
+		$[13] = statsQuery.error;
+		$[14] = t10;
+	} else t10 = $[14];
 	let t11;
-	if ($[20] !== error || $[21] !== triggers) {
-		t11 = error ? void 0 : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ActivityChart, { triggers: triggers ?? [] });
-		$[20] = error;
-		$[21] = triggers;
-		$[22] = t11;
-	} else t11 = $[22];
-	let t12;
-	if ($[23] !== error || $[24] !== isLoading || $[25] !== metrics || $[26] !== t) {
-		t12 = error ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+	if ($[15] !== metrics || $[16] !== statsQuery.error || $[17] !== statsQuery.isLoading || $[18] !== t) {
+		t11 = statsQuery.error ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
 			className: "mt-auto text-xs leading-5 text-(--dsw-alias-state-error-primary)",
-			children: error instanceof Error ? error.message : "触发记录加载失败"
-		}) : isLoading ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			children: statsQuery.error instanceof Error ? statsQuery.error.message : "触发记录加载失败"
+		}) : statsQuery.isLoading ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "status",
 			className: "mt-auto text-xs leading-5 text-(--dsw-alias-label-tertiary)",
 			children: "加载中…"
@@ -73898,44 +73786,35 @@ function ActivityCard(t0) {
 				})]
 			})]
 		})] });
-		$[23] = error;
-		$[24] = isLoading;
-		$[25] = metrics;
-		$[26] = t;
-		$[27] = t12;
-	} else t12 = $[27];
-	let t13;
-	if ($[28] !== onMore || $[29] !== t10 || $[30] !== t11 || $[31] !== t12 || $[32] !== t7 || $[33] !== t8) {
-		t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SummaryCard, {
-			title: t7,
-			meta: t8,
-			icon: t9,
-			actionLabel: t10,
+		$[15] = metrics;
+		$[16] = statsQuery.error;
+		$[17] = statsQuery.isLoading;
+		$[18] = t;
+		$[19] = t11;
+	} else t11 = $[19];
+	let t12;
+	if ($[20] !== onMore || $[21] !== t10 || $[22] !== t11 || $[23] !== t6 || $[24] !== t7 || $[25] !== t9) {
+		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SummaryCard, {
+			title: t6,
+			meta: t7,
+			icon: t8,
+			actionLabel: t9,
 			onMore,
-			background: t11,
-			children: t12
+			background: t10,
+			children: t11
 		});
-		$[28] = onMore;
-		$[29] = t10;
-		$[30] = t11;
-		$[31] = t12;
-		$[32] = t7;
-		$[33] = t8;
-		$[34] = t13;
-	} else t13 = $[34];
-	return t13;
-}
-function _temp4$12(item) {
-	return item.stage === "admission";
-}
-function _temp3$17(trace) {
-	return [trace.triggerId, trace];
-}
-function _temp2$27() {
-	return getApiSupermeshTriggerDisposition();
+		$[20] = onMore;
+		$[21] = t10;
+		$[22] = t11;
+		$[23] = t6;
+		$[24] = t7;
+		$[25] = t9;
+		$[26] = t12;
+	} else t12 = $[26];
+	return t12;
 }
 function _temp$37() {
-	return getApiSupermeshTrigger();
+	return getApiSupermeshTriggerStats();
 }
 // src/client/pages/overview/components/ask-card.tsx
 const REPO_SOURCE_KEYS$1 = {
@@ -74279,7 +74158,7 @@ function retryTime$1(value) {
 	});
 }
 /** 同一条触发上多个目标受阻只占一条；按最近失败时间排序，人先看刚坏的。 */
-function groupBlocked(rows, threads, fallbackTitle) {
+function groupBlocked(rows, fallbackTitle) {
 	const groups = /* @__PURE__ */ new Map();
 	for (const row of rows) {
 		if (!isBlockedDelivery(row)) continue;
@@ -74290,11 +74169,12 @@ function groupBlocked(rows, threads, fallbackTitle) {
 	}
 	return [...groups.entries()].map(([key, targets]) => {
 		const head = targets[0];
-		const thread = head.threadId ? threads.get(head.threadId) : void 0;
+		const thread = head.thread;
 		return {
 			key,
 			triggerId: head.triggerId ?? void 0,
-			threadId: head.threadId ?? void 0,
+			threadId: head.threadId ?? thread?.id ?? void 0,
+			thread,
 			title: thread?.title || fallbackTitle,
 			at: head.createdAt,
 			targets
@@ -74302,7 +74182,7 @@ function groupBlocked(rows, threads, fallbackTitle) {
 	}).sort((left, right) => right.at.localeCompare(left.at));
 }
 function BlockedCard() {
-	const $ = (0, import_dist.c)(31);
+	const $ = (0, import_dist.c)(34);
 	const { t } = useTranslation();
 	const { openTriggerDelivery } = useActions();
 	const client = useQueryClient();
@@ -74310,40 +74190,33 @@ function BlockedCard() {
 	let t0;
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
-			queryKey: keys.delivery,
+			queryKey: keys.deliveryBlocked,
 			queryFn: _temp$36,
 			refetchInterval: 15e3
 		};
 		$[0] = t0;
 	} else t0 = $[0];
 	const delivery = useQuery(t0);
+	const groups = groupBlocked(delivery.data ?? [], t("overviewDeliveryFallback"));
 	let t1;
-	if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
-		t1 = {
-			queryKey: keys.thread,
-			queryFn: _temp2$26,
-			refetchInterval: 3e4
-		};
-		$[1] = t1;
-	} else t1 = $[1];
-	const thread = useQuery(t1);
-	const threads = new Map((thread.data ?? []).map(_temp3$16));
-	const groups = groupBlocked(delivery.data ?? [], threads, t("overviewDeliveryFallback"));
-	let t2;
-	if ($[2] !== client) {
-		t2 = { mutationFn: async (ids) => {
+	if ($[1] !== client) {
+		t1 = { mutationFn: async (ids) => {
 			await postApiSupermeshDeliveryAck({ ids });
-			await Promise.all([client.invalidateQueries({ queryKey: keys.delivery }), client.invalidateQueries({ queryKey: keys.status })]);
+			await Promise.all([
+				client.invalidateQueries({ queryKey: keys.deliveryBlocked }),
+				client.invalidateQueries({ queryKey: keys.delivery }),
+				client.invalidateQueries({ queryKey: keys.status })
+			]);
 		} };
-		$[2] = client;
-		$[3] = t2;
-	} else t2 = $[3];
-	const acknowledge = useMutation(t2);
-	let t3;
-	if ($[4] !== acknowledge || $[5] !== openTriggerDelivery) {
-		t3 = (group) => {
+		$[1] = client;
+		$[2] = t1;
+	} else t1 = $[2];
+	const acknowledge = useMutation(t1);
+	let t2;
+	if ($[3] !== acknowledge || $[4] !== openTriggerDelivery) {
+		t2 = (group) => {
 			if (!group.threadId || !group.triggerId) return;
-			const ids_0 = group.targets.map(_temp4$11);
+			const ids_0 = group.targets.map(_temp2$26);
 			const navigate = () => openTriggerDelivery(group.threadId, group.triggerId);
 			if (!ids_0.length) {
 				navigate();
@@ -74351,213 +74224,214 @@ function BlockedCard() {
 			}
 			acknowledge.mutateAsync(ids_0).then(navigate, navigate);
 		};
-		$[4] = acknowledge;
-		$[5] = openTriggerDelivery;
-		$[6] = t3;
-	} else t3 = $[6];
-	const openDelivery = t3;
+		$[3] = acknowledge;
+		$[4] = openTriggerDelivery;
+		$[5] = t2;
+	} else t2 = $[5];
+	const openDelivery = t2;
 	if (delivery.error) {
+		let t3;
+		if ($[6] !== delivery.error.message || $[7] !== t) {
+			t3 = delivery.error.message || t("overviewDeliveryFailed");
+			$[6] = delivery.error.message;
+			$[7] = t;
+			$[8] = t3;
+		} else t3 = $[8];
 		let t4;
-		if ($[7] !== delivery.error.message || $[8] !== t) {
-			t4 = delivery.error.message || t("overviewDeliveryFailed");
-			$[7] = delivery.error.message;
-			$[8] = t;
-			$[9] = t4;
-		} else t4 = $[9];
-		let t5;
-		if ($[10] !== t4) {
-			t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		if ($[9] !== t3) {
+			t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 				role: "alert",
 				className: "m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
-				children: t4
+				children: t3
 			});
+			$[9] = t3;
 			$[10] = t4;
-			$[11] = t5;
-		} else t5 = $[11];
-		return t5;
+		} else t4 = $[10];
+		return t4;
 	}
 	if (!groups.length) return null;
-	const t4 = "rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-5";
+	const t3 = "rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-5";
+	let t4;
+	if ($[11] !== t) {
+		t4 = t("overviewDeliveryTitle");
+		$[11] = t;
+		$[12] = t4;
+	} else t4 = $[12];
 	let t5;
-	if ($[12] !== t) {
+	if ($[13] !== t) {
 		t5 = t("overviewDeliveryTitle");
-		$[12] = t;
-		$[13] = t5;
-	} else t5 = $[13];
+		$[13] = t;
+		$[14] = t5;
+	} else t5 = $[14];
 	let t6;
-	if ($[14] !== t) {
-		t6 = t("overviewDeliveryTitle");
-		$[14] = t;
-		$[15] = t6;
-	} else t6 = $[15];
-	let t7;
-	if ($[16] !== t6) {
-		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
+	if ($[15] !== t5) {
+		t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
 			className: "m-0 text-sm font-medium",
-			children: t6
+			children: t5
 		});
+		$[15] = t5;
 		$[16] = t6;
-		$[17] = t7;
-	} else t7 = $[17];
+	} else t6 = $[16];
+	let t7;
+	if ($[17] !== t) {
+		t7 = t("overviewDeliveryHint");
+		$[17] = t;
+		$[18] = t7;
+	} else t7 = $[18];
 	let t8;
-	if ($[18] !== t) {
-		t8 = t("overviewDeliveryHint");
-		$[18] = t;
-		$[19] = t8;
-	} else t8 = $[19];
-	let t9;
-	if ($[20] !== t8) {
-		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+	if ($[19] !== t7) {
+		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 			className: "text-xs text-(--dsw-alias-label-tertiary)",
-			children: t8
+			children: t7
 		});
+		$[19] = t7;
 		$[20] = t8;
-		$[21] = t9;
-	} else t9 = $[21];
-	let t10;
-	if ($[22] !== t7 || $[23] !== t9) {
-		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
+	} else t8 = $[20];
+	let t9;
+	if ($[21] !== t6 || $[22] !== t8) {
+		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
 			className: "flex flex-wrap items-center justify-between gap-2",
-			children: [t7, t9]
+			children: [t6, t8]
 		});
-		$[22] = t7;
+		$[21] = t6;
+		$[22] = t8;
 		$[23] = t9;
-		$[24] = t10;
-	} else t10 = $[24];
-	const t11 = "m-0 mt-3 flex list-none flex-col gap-2 p-0";
-	const t12 = groups.map((group_0) => {
-		const threadRow = group_0.threadId ? threads.get(group_0.threadId) : void 0;
-		const target = threadRow ? formatDeliveryTarget(threadRow) : void 0;
-		const first = group_0.targets[0];
-		const retrying = group_0.targets.some(_temp5$9);
-		const nextRetryAt = group_0.targets.map(_temp6$5).filter(_temp7$3).sort()[0] ?? null;
-		const nextStep = retrying ? t("overviewDeliveryRetrying", { time: retryTime$1(nextRetryAt) }) : t("overviewDeliveryExhausted");
-		const open = Boolean(group_0.threadId && group_0.triggerId);
-		return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-			className: "rounded-xl border border-(--dsw-alias-border-l3) px-3.5 py-2.5",
-			children: [
-				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: "flex flex-wrap items-center justify-between gap-2",
-					children: [open ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-						type: "button",
-						onClick: () => openDelivery(group_0),
-						className: "min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
-						title: target ?? group_0.title,
-						children: group_0.title
-					}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						className: "min-w-0 truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
-						title: target ?? group_0.title,
-						children: group_0.title
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "flex shrink-0 items-center gap-2",
-						children: [
-							group_0.targets.length > 1 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-								tone: "danger",
-								children: t("overviewDeliveryTargetCount", { count: group_0.targets.length })
-							}),
-							group_0.targets.length > 1 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-								size: "sm",
-								variant: "ghost",
-								"aria-expanded": expanded === group_0.key,
-								onClick: () => setExpanded((value_0) => value_0 === group_0.key ? null : group_0.key),
-								children: t(expanded === group_0.key ? "triggerCollapseBody" : "triggerExpandBody")
-							}),
-							open && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-								size: "sm",
-								variant: "outline",
-								onClick: () => openDelivery(group_0),
-								children: t("overviewDeliveryOpen")
-							})
-						]
-					})]
-				}),
-				target && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-					className: "m-0 mt-1 break-all text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
-					children: target
-				}),
-				expanded === group_0.key ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-					className: "m-0 mt-2 flex list-none flex-col gap-1.5 p-0",
-					children: group_0.targets.map((item_2) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-						className: "flex flex-wrap items-baseline gap-2 text-[11px] leading-4",
-						children: [
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-								tone: "danger",
-								children: t(TARGET_LABELS[item_2.type])
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "min-w-0 flex-1 break-all text-(--dsw-alias-state-error-primary)",
-								children: formatDeliveryError(item_2.deliveryError) ?? t("overviewDeliveryFailed")
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "tabular-nums text-(--dsw-alias-label-tertiary)",
-								children: t("triggerAttempts", { count: item_2.deliveryAttempts })
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "min-w-full text-(--dsw-alias-label-tertiary)",
-								children: isDeliveryRetrying(item_2) ? t("overviewDeliveryRetrying", { time: retryTime$1(item_2.nextRetryAt) }) : t("overviewDeliveryExhausted")
-							})
-						]
-					}, item_2.id))
-				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", {
-					className: "m-0 mt-1 flex flex-wrap items-baseline gap-2 text-[11px] leading-4",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						className: "min-w-0 flex-1 break-all text-(--dsw-alias-state-error-primary)",
-						children: formatDeliveryError(first.deliveryError) ?? t("overviewDeliveryFailed")
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						className: "shrink-0 tabular-nums text-(--dsw-alias-label-tertiary)",
-						children: t("triggerAttempts", { count: first.deliveryAttempts })
-					})]
-				}),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-					className: "m-0 mt-0.5 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
-					children: nextStep
-				})
-			]
-		}, group_0.key);
-	});
+	} else t9 = $[23];
+	const t10 = "m-0 mt-3 flex list-none flex-col gap-2 p-0";
+	let t11;
+	if ($[24] !== expanded || $[25] !== openDelivery || $[26] !== t) {
+		t11 = (group_0) => {
+			const target = group_0.thread ? formatDeliveryTarget(group_0.thread) : void 0;
+			const first = group_0.targets[0];
+			const retrying = group_0.targets.some(_temp3$16);
+			const nextRetryAt = group_0.targets.map(_temp4$10).filter(_temp5$8).sort()[0] ?? null;
+			const nextStep = retrying ? t("overviewDeliveryRetrying", { time: retryTime$1(nextRetryAt) }) : t("overviewDeliveryExhausted");
+			const open = Boolean(group_0.threadId && group_0.triggerId);
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+				className: "rounded-xl border border-(--dsw-alias-border-l3) px-3.5 py-2.5",
+				children: [
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "flex flex-wrap items-center justify-between gap-2",
+						children: [open ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+							type: "button",
+							onClick: () => openDelivery(group_0),
+							className: "min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+							title: target ?? group_0.title,
+							children: group_0.title
+						}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: "min-w-0 truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+							title: target ?? group_0.title,
+							children: group_0.title
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex shrink-0 items-center gap-2",
+							children: [
+								group_0.targets.length > 1 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+									tone: "danger",
+									children: t("overviewDeliveryTargetCount", { count: group_0.targets.length })
+								}),
+								group_0.targets.length > 1 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+									size: "sm",
+									variant: "ghost",
+									"aria-expanded": expanded === group_0.key,
+									onClick: () => setExpanded((value_0) => value_0 === group_0.key ? null : group_0.key),
+									children: t(expanded === group_0.key ? "triggerCollapseBody" : "triggerExpandBody")
+								}),
+								open && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+									size: "sm",
+									variant: "outline",
+									onClick: () => openDelivery(group_0),
+									children: t("overviewDeliveryOpen")
+								})
+							]
+						})]
+					}),
+					target && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						className: "m-0 mt-1 break-all text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
+						children: target
+					}),
+					expanded === group_0.key ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+						className: "m-0 mt-2 flex list-none flex-col gap-1.5 p-0",
+						children: group_0.targets.map((item_2) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+							className: "flex flex-wrap items-baseline gap-2 text-[11px] leading-4",
+							children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+									tone: "danger",
+									children: t(TARGET_LABELS[item_2.type])
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "min-w-0 flex-1 break-all text-(--dsw-alias-state-error-primary)",
+									children: formatDeliveryError(item_2.deliveryError) ?? t("overviewDeliveryFailed")
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "tabular-nums text-(--dsw-alias-label-tertiary)",
+									children: t("triggerAttempts", { count: item_2.deliveryAttempts })
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "min-w-full text-(--dsw-alias-label-tertiary)",
+									children: isDeliveryRetrying(item_2) ? t("overviewDeliveryRetrying", { time: retryTime$1(item_2.nextRetryAt) }) : t("overviewDeliveryExhausted")
+								})
+							]
+						}, item_2.id))
+					}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", {
+						className: "m-0 mt-1 flex flex-wrap items-baseline gap-2 text-[11px] leading-4",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: "min-w-0 flex-1 break-all text-(--dsw-alias-state-error-primary)",
+							children: formatDeliveryError(first.deliveryError) ?? t("overviewDeliveryFailed")
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: "shrink-0 tabular-nums text-(--dsw-alias-label-tertiary)",
+							children: t("triggerAttempts", { count: first.deliveryAttempts })
+						})]
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						className: "m-0 mt-0.5 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
+						children: nextStep
+					})
+				]
+			}, group_0.key);
+		};
+		$[24] = expanded;
+		$[25] = openDelivery;
+		$[26] = t;
+		$[27] = t11;
+	} else t11 = $[27];
+	const t12 = groups.map(t11);
 	let t13;
-	if ($[25] !== t12) {
+	if ($[28] !== t12) {
 		t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-			className: t11,
+			className: t10,
 			children: t12
 		});
-		$[25] = t12;
-		$[26] = t13;
-	} else t13 = $[26];
+		$[28] = t12;
+		$[29] = t13;
+	} else t13 = $[29];
 	let t14;
-	if ($[27] !== t10 || $[28] !== t13 || $[29] !== t5) {
+	if ($[30] !== t13 || $[31] !== t4 || $[32] !== t9) {
 		t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-			className: t4,
-			"aria-label": t5,
-			children: [t10, t13]
+			className: t3,
+			"aria-label": t4,
+			children: [t9, t13]
 		});
-		$[27] = t10;
-		$[28] = t13;
-		$[29] = t5;
-		$[30] = t14;
-	} else t14 = $[30];
+		$[30] = t13;
+		$[31] = t4;
+		$[32] = t9;
+		$[33] = t14;
+	} else t14 = $[33];
 	return t14;
 }
-function _temp7$3(value) {
+function _temp5$8(value) {
 	return Boolean(value);
 }
-function _temp6$5(item_1) {
+function _temp4$10(item_1) {
 	return item_1.nextRetryAt;
 }
-function _temp5$9(item_0) {
+function _temp3$16(item_0) {
 	return isDeliveryRetrying(item_0);
 }
-function _temp4$11(item) {
+function _temp2$26(item) {
 	return item.id;
 }
-function _temp3$16(row) {
-	return [row.id, row];
-}
-function _temp2$26() {
-	return getApiSupermeshThread();
-}
 function _temp$36() {
-	return getApiSupermeshDelivery();
+	return getApiSupermeshDeliveryBlocked();
 }
 // src/client/pages/overview/components/channel-tile.tsx
 function ChannelTile(t0) {
@@ -74666,7 +74540,7 @@ function ChannelCard(t0) {
 			$[13] = t;
 			$[14] = t2;
 		} else t2 = $[14];
-		t3 = `${items.filter(_temp4$10).length}/${items.length}`;
+		t3 = `${items.filter(_temp4$9).length}/${items.length}`;
 		if ($[15] === Symbol.for("react.memo_cache_sentinel")) {
 			t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChannelsIcon, {
 				width: 18,
@@ -74691,7 +74565,7 @@ function ChannelCard(t0) {
 			children: "加载中…"
 		}) : items.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "mt-auto grid min-h-[98px] grid-cols-3 gap-2",
-			children: displayed.map(_temp5$8)
+			children: displayed.map(_temp5$7)
 		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
 			title: t("overviewChannelsEmpty"),
 			description: t("overviewChannelsEmptyDescription"),
@@ -74758,10 +74632,10 @@ function ChannelCard(t0) {
 	} else t10 = $[30];
 	return t10;
 }
-function _temp5$8(channel_1) {
+function _temp5$7(channel_1) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChannelTile, { channel: channel_1 }, channel_1.id);
 }
-function _temp4$10(channel_0) {
+function _temp4$9(channel_0) {
 	return channel_0.connected;
 }
 function _temp3$15(left, right) {
@@ -77876,7 +77750,7 @@ function Project() {
 	let t5;
 	if ($[5] !== client) {
 		t5 = {
-			mutationFn: _temp4$9,
+			mutationFn: _temp4$8,
 			onSettled: () => {
 				client.invalidateQueries({ queryKey: keys.project });
 				client.invalidateQueries({ queryKey: keys.repository });
@@ -77920,7 +77794,7 @@ function Project() {
 	let visibleProjects;
 	if ($[10] !== channelsQuery.data || $[11] !== mainAgentsQuery.data || $[12] !== projectsQuery.data || $[13] !== query || $[14] !== t) {
 		allProjects = projectsQuery.data ?? [];
-		const totalRepos = allProjects.reduce(_temp5$7, 0);
+		const totalRepos = allProjects.reduce(_temp5$6, 0);
 		normalized = query.trim().toLocaleLowerCase();
 		visibleProjects = normalized ? allProjects.filter((project) => {
 			if (project.name.toLocaleLowerCase().includes(normalized)) return true;
@@ -77933,7 +77807,7 @@ function Project() {
 		}) : allProjects;
 		let t15;
 		if ($[29] !== channelsQuery.data) {
-			t15 = channelsQuery.data?.find(_temp6$4)?.host ?? "https://gitlab.com";
+			t15 = channelsQuery.data?.find(_temp6$3)?.host ?? "https://gitlab.com";
 			$[29] = channelsQuery.data;
 			$[30] = t15;
 		} else t15 = $[30];
@@ -78418,13 +78292,13 @@ function Project() {
 	} else t52 = $[138];
 	return t52;
 }
-function _temp6$4(channel) {
+function _temp6$3(channel) {
 	return channel.id === "gitlab";
 }
-function _temp5$7(sum, item) {
+function _temp5$6(sum, item) {
 	return sum + item.repositories.length;
 }
-function _temp4$9() {
+function _temp4$8() {
 	return postApiSupermeshProjectSync();
 }
 function _temp3$13() {
@@ -79722,7 +79596,7 @@ function DeliverableShowcase(t0) {
 	let t8;
 	let t9;
 	if ($[4] !== deliverables || $[5] !== exportedImageUrl || $[6] !== exporting || $[7] !== headline || $[8] !== markdownLabels || $[9] !== onExport || $[10] !== summaryMarkdown || $[11] !== t) {
-		const highlights = (deliverables?.highlights ?? []).map(_temp4$8).filter(Boolean);
+		const highlights = (deliverables?.highlights ?? []).map(_temp4$7).filter(Boolean);
 		let t12;
 		if ($[21] !== deliverables?.steps) {
 			t12 = deliverables?.steps ?? [];
@@ -79731,13 +79605,13 @@ function DeliverableShowcase(t0) {
 		} else t12 = $[22];
 		let t13;
 		if ($[23] !== t12) {
-			t13 = t12.filter(_temp5$6);
+			t13 = t12.filter(_temp5$5);
 			$[23] = t12;
 			$[24] = t13;
 		} else t13 = $[24];
 		const steps = t13;
-		const metrics = (deliverables?.metrics ?? []).filter(_temp6$3);
-		const visuals = (deliverables?.visuals ?? []).filter(_temp7$2);
+		const metrics = (deliverables?.metrics ?? []).filter(_temp6$2);
+		const visuals = (deliverables?.visuals ?? []).filter(_temp7$1);
 		artifacts = deliverables?.artifacts ?? [];
 		let t14;
 		if ($[25] !== deliverables || $[26] !== headline || $[27] !== summaryMarkdown) {
@@ -79878,7 +79752,7 @@ function DeliverableShowcase(t0) {
 				highlights.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
 					className: "m-0 flex list-none flex-col gap-2 p-0",
 					"aria-label": t("resultPageHighlightsTitle"),
-					children: highlights.map(_temp8$2)
+					children: highlights.map(_temp8$1)
 				}),
 				showCollapsibleSummary && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", {
 					className: "group rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/30 px-3.5 py-2.5",
@@ -79929,7 +79803,7 @@ function DeliverableShowcase(t0) {
 				children: t("resultPageMetricsTitle")
 			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 				className: `grid gap-2.5 ${metricGridClass(metrics.length)}`,
-				children: metrics.map(_temp9$2)
+				children: metrics.map(_temp9$1)
 			})]
 		});
 		t11 = visuals.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
@@ -80155,7 +80029,7 @@ function DeliverableShowcase(t0) {
 	} else t22 = $[100];
 	return t22;
 }
-function _temp9$2(metric_0, index_0) {
+function _temp9$1(metric_0, index_0) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 		className: "flex min-w-0 flex-col gap-1.5 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/35 px-3.5 py-3",
 		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
@@ -80184,7 +80058,7 @@ function _temp9$2(metric_0, index_0) {
 		})]
 	}, `${index_0}:${metric_0.label}`);
 }
-function _temp8$2(point_0, index) {
+function _temp8$1(point_0, index) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
 		className: "flex items-start gap-2 text-[13px] leading-5 text-(--dsw-alias-label-primary)",
 		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconCheckCircleOutlineRegular, {
@@ -80196,18 +80070,18 @@ function _temp8$2(point_0, index) {
 		})]
 	}, `${index}:${point_0}`);
 }
-function _temp7$2(visual) {
+function _temp7$1(visual) {
 	if (visual.kind === "image") return Boolean(safeDeliverableUrl(visual.url));
 	if (visual.kind === "compare") return Boolean(safeDeliverableUrl(visual.beforeUrl) && safeDeliverableUrl(visual.afterUrl));
 	return Boolean(visual.diagram.trim());
 }
-function _temp6$3(metric) {
+function _temp6$2(metric) {
 	return metric.label.trim() && metric.value.trim();
 }
-function _temp5$6(step) {
+function _temp5$5(step) {
 	return step.title.trim();
 }
-function _temp4$8(point) {
+function _temp4$7(point) {
 	return point.trim();
 }
 // src/client/pages/result/components/repo-delivery-card.tsx
@@ -80731,12 +80605,16 @@ const TICKET_STAGE_META = {
 		label: "ticketStatusQueued",
 		tone: "quiet"
 	},
+	idle: {
+		label: "ticketStatusIdle",
+		tone: "quiet"
+	},
 	review: {
 		label: "ticketStatusReady",
 		tone: "warning"
 	},
 	ended: {
-		label: "ticketStatusDone",
+		label: "ticketStageEnded",
 		tone: "success"
 	},
 	cancelled: {
@@ -81552,34 +81430,6 @@ function ObserverIcon(props) {
 	} else t2 = $[3];
 	return t2;
 }
-function ReceptionIcon(props) {
-	const $ = (0, import_dist.c)(3);
-	let t0;
-	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
-		t0 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" });
-		$[0] = t0;
-	} else t0 = $[0];
-	let t1;
-	if ($[1] !== props) {
-		t1 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("svg", {
-			width: 16,
-			height: 16,
-			xmlns: "http://www.w3.org/2000/svg",
-			viewBox: "0 0 24 24",
-			fill: "none",
-			stroke: "currentColor",
-			strokeWidth: "2",
-			strokeLinecap: "round",
-			strokeLinejoin: "round",
-			"aria-hidden": "true",
-			...props,
-			children: t0
-		});
-		$[1] = props;
-		$[2] = t1;
-	} else t1 = $[2];
-	return t1;
-}
 const ROLES = [
 	{
 		role: "reception",
@@ -82368,7 +82218,7 @@ function AdministratorsSetting(t0) {
 	let t7;
 	if ($[11] !== client) {
 		t7 = {
-			mutationFn: _temp4$7,
+			mutationFn: _temp4$6,
 			onMutate: t4,
 			onSuccess: t5,
 			onError: t6,
@@ -82444,7 +82294,7 @@ function AdministratorsSetting(t0) {
 	} else t14 = $[27];
 	let t15;
 	if ($[28] !== options) {
-		t15 = options.map(_temp5$5);
+		t15 = options.map(_temp5$4);
 		$[28] = options;
 		$[29] = t15;
 	} else t15 = $[29];
@@ -82462,7 +82312,7 @@ function AdministratorsSetting(t0) {
 	} else t18 = $[32];
 	let t19;
 	if ($[33] === Symbol.for("react.memo_cache_sentinel")) {
-		t19 = () => setScopeOpen(_temp6$2);
+		t19 = () => setScopeOpen(_temp6$1);
 		$[33] = t19;
 	} else t19 = $[33];
 	let t20;
@@ -82643,16 +82493,16 @@ function AdministratorsSetting(t0) {
 	} else t27 = $[72];
 	return t27;
 }
-function _temp6$2(open) {
+function _temp6$1(open) {
 	return !open;
 }
-function _temp5$5(option) {
+function _temp5$4(option) {
 	return {
 		id: option.id,
 		label: option.label
 	};
 }
-function _temp4$7(input) {
+function _temp4$6(input) {
 	return putApiSupermeshChannelIdAdministrators({ id: input.channelId }, { administrators: input.administrators });
 }
 function _temp3$11(name) {
@@ -84374,7 +84224,7 @@ function MainAgents(t0) {
 	let t11;
 	if ($[23] === Symbol.for("react.memo_cache_sentinel")) {
 		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconPlusOutlineRegular, { size: 14 });
-		t11 = () => setCreating(_temp4$6);
+		t11 = () => setCreating(_temp4$5);
 		$[23] = t10;
 		$[24] = t11;
 	} else {
@@ -84527,7 +84377,7 @@ function MainAgents(t0) {
 	} else t20 = $[57];
 	return t20;
 }
-function _temp4$6(prev) {
+function _temp4$5(prev) {
 	return !prev;
 }
 function _temp3$10(body) {
@@ -87920,7 +87770,7 @@ function TimelinePanel(t0) {
 										children: t("ticketDetailTimelineReportUncertainties")
 									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
 										className: "m-0 list-disc pl-4 text-(--dsw-alias-label-secondary)",
-										children: report.summary.uncertainties.map(_temp4$5)
+										children: report.summary.uncertainties.map(_temp4$4)
 									})]
 								}),
 								report.summary.userActions.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
@@ -87930,7 +87780,7 @@ function TimelinePanel(t0) {
 										children: t("ticketDetailTimelineReportUserActions")
 									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
 										className: "m-0 list-disc pl-4 text-(--dsw-alias-label-primary)",
-										children: report.summary.userActions.map(_temp5$4)
+										children: report.summary.userActions.map(_temp5$3)
 									})]
 								})
 							]
@@ -87977,10 +87827,10 @@ function TimelinePanel(t0) {
 	} else t33 = $[106];
 	return t33;
 }
-function _temp5$4(line_1, index_1) {
+function _temp5$3(line_1, index_1) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("li", { children: line_1 }, index_1);
 }
-function _temp4$5(line_0, index_0) {
+function _temp4$4(line_0, index_0) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("li", { children: line_0 }, index_0);
 }
 function _temp3$7(line, index) {
@@ -88690,7 +88540,7 @@ function TicketDetail() {
 									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
 										title: t("ticketDependencies"),
 										children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Relations, {
-											links: detail.dependencies.filter(_temp4$4),
+											links: detail.dependencies.filter(_temp4$3),
 											ticketId: task.id,
 											empty: t("ticketDependenciesEmpty"),
 											clear: true
@@ -88699,7 +88549,7 @@ function TicketDetail() {
 									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
 										title: t("ticketRelatedTasks"),
 										children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Relations, {
-											links: detail.dependencies.filter(_temp5$3),
+											links: detail.dependencies.filter(_temp5$2),
 											ticketId: task.id,
 											empty: t("ticketRelatedTasksEmpty")
 										})
@@ -88873,10 +88723,10 @@ function TicketDetail() {
 	} else t36 = $[124];
 	return t36;
 }
-function _temp5$3(link_0) {
+function _temp5$2(link_0) {
 	return link_0.kind === "relates";
 }
-function _temp4$4(link) {
+function _temp4$3(link) {
 	return link.kind === "depends";
 }
 function _temp3$6(topic) {
@@ -90068,7 +89918,7 @@ function Graph() {
 	if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.edge,
-			queryFn: _temp4$3,
+			queryFn: _temp4$2,
 			refetchInterval: 15e3
 		};
 		$[1] = t1;
@@ -90078,7 +89928,7 @@ function Graph() {
 	if ($[2] === Symbol.for("react.memo_cache_sentinel")) {
 		t2 = {
 			queryKey: keys.group,
-			queryFn: _temp5$2,
+			queryFn: _temp5$1,
 			refetchInterval: 15e3
 		};
 		$[2] = t2;
@@ -90252,10 +90102,10 @@ function Graph() {
 	} else t16 = $[42];
 	return t16;
 }
-function _temp5$2() {
+function _temp5$1() {
 	return getApiSupermeshGroup();
 }
-function _temp4$3() {
+function _temp4$2() {
 	return getApiSupermeshEdge();
 }
 function _temp3$5() {
@@ -91340,7 +91190,7 @@ function Filters(t0) {
 		const projectItems = [{
 			id: "all",
 			label: t("ticketAllProjects")
-		}, ...(projects.data ?? []).filter(_temp3$3).map(_temp4$2)];
+		}, ...(projects.data ?? []).filter(_temp3$3).map(_temp4$1)];
 		const menus = [{
 			key: "projectId",
 			label: t("ticketProjectFilter"),
@@ -91503,7 +91353,7 @@ function Filters(t0) {
 	} else t15 = $[51];
 	return t15;
 }
-function _temp4$2(item_0) {
+function _temp4$1(item_0) {
 	return {
 		id: item_0.id,
 		label: item_0.name
@@ -92836,84 +92686,42 @@ function Event$1({ event, focused = false }) {
 }
 // src/client/pages/trigger/detail/page.tsx
 function TriggerDetail() {
-	const $ = (0, import_dist.c)(163);
+	const $ = (0, import_dist.c)(168);
 	const { t } = useTranslation();
 	const { go, openTicket } = useActions();
 	const id = useStore(_temp$3);
 	const focusTriggerId = useStore(_temp2$2);
 	let t0;
-	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
-		t0 = {
-			queryKey: keys.project,
-			queryFn: _temp3$1
-		};
-		$[0] = t0;
-	} else t0 = $[0];
-	const project = useQuery(t0);
+	if ($[0] !== id) {
+		t0 = keys.topicDetail(id ?? "");
+		$[0] = id;
+		$[1] = t0;
+	} else t0 = $[1];
 	let t1;
-	if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
-		t1 = {
-			queryKey: keys.trigger,
-			queryFn: _temp4$1,
-			refetchInterval: 3e4,
-			staleTime: 0,
-			gcTime: 0,
-			refetchOnMount: "always"
-		};
-		$[1] = t1;
-	} else t1 = $[1];
-	const trigger = useQuery(t1);
-	let t2;
-	if ($[2] === Symbol.for("react.memo_cache_sentinel")) {
-		t2 = {
-			queryKey: keys.thread,
-			queryFn: _temp5$1,
-			staleTime: 0,
-			gcTime: 0,
-			refetchOnMount: "always"
-		};
-		$[2] = t2;
-	} else t2 = $[2];
-	const thread = useQuery(t2);
+	if ($[2] !== id) {
+		t1 = () => getApiSupermeshTopicDetail({ id });
+		$[2] = id;
+		$[3] = t1;
+	} else t1 = $[3];
+	const t2 = Boolean(id);
 	let t3;
-	if ($[3] === Symbol.for("react.memo_cache_sentinel")) {
+	if ($[4] !== t0 || $[5] !== t1 || $[6] !== t2) {
 		t3 = {
-			queryKey: keys.subscription,
-			queryFn: _temp6$1,
-			staleTime: 0,
-			gcTime: 0,
-			refetchOnMount: "always"
-		};
-		$[3] = t3;
-	} else t3 = $[3];
-	const subscription = useQuery(t3);
-	let t4;
-	if ($[4] === Symbol.for("react.memo_cache_sentinel")) {
-		t4 = {
-			queryKey: keys.delivery,
-			queryFn: _temp7$1,
-			staleTime: 0,
-			gcTime: 0,
-			refetchOnMount: "always"
-		};
-		$[4] = t4;
-	} else t4 = $[4];
-	const delivery = useQuery(t4);
-	let t5;
-	if ($[5] === Symbol.for("react.memo_cache_sentinel")) {
-		t5 = {
-			queryKey: keys.triggerDisposition,
-			queryFn: _temp8$1,
+			queryKey: t0,
+			queryFn: t1,
+			enabled: t2,
 			refetchInterval: 3e4,
 			staleTime: 0,
 			gcTime: 0,
 			refetchOnMount: "always"
 		};
-		$[5] = t5;
-	} else t5 = $[5];
-	const trace = useQuery(t5);
-	const error = project.error ?? trigger.error ?? thread.error ?? subscription.error ?? delivery.error ?? trace.error;
-	const loading = project.isLoading || trigger.isLoading || thread.isLoading || subscription.isLoading || delivery.isLoading || trace.isLoading;
+		$[4] = t0;
+		$[5] = t1;
+		$[6] = t2;
+		$[7] = t3;
+	} else t3 = $[7];
+	const detail = useQuery(t3);
+	let events;
 	let href;
 	let latest;
 	let t10;
@@ -92921,178 +92729,182 @@ function TriggerDetail() {
 	let t12;
 	let t13;
 	let t14;
-	let t15;
+	let t4;
+	let t5;
 	let t6;
 	let t7;
 	let t8;
 	let t9;
 	let threadLabel;
 	let tickets;
-	if ($[6] !== delivery.data || $[7] !== error || $[8] !== focusTriggerId || $[9] !== go || $[10] !== id || $[11] !== loading || $[12] !== project.data || $[13] !== subscription.data || $[14] !== t || $[15] !== thread.data || $[16] !== trace.data || $[17] !== trigger.data) {
-		t15 = Symbol.for("react.early_return_sentinel");
+	if ($[8] !== detail.data || $[9] !== detail.error || $[10] !== detail.isLoading || $[11] !== go || $[12] !== t) {
+		t14 = Symbol.for("react.early_return_sentinel");
 		bb0: {
-			let t16;
-			if ($[32] !== id) {
-				t16 = (topic) => topic.latest.thread.id === id;
-				$[32] = id;
-				$[33] = t16;
-			} else t16 = $[33];
-			const topic_0 = groupTopics(recordsOf({
-				project: project.data,
-				trigger: trigger.data,
-				thread: thread.data,
-				subscription: subscription.data,
-				delivery: delivery.data,
-				trace: trace.data
-			})).find(t16);
-			let t17;
-			if ($[34] === Symbol.for("react.memo_cache_sentinel")) {
-				t17 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ArrowLeftIcon, {
+			events = detail.data ?? [];
+			let t15;
+			if ($[29] === Symbol.for("react.memo_cache_sentinel")) {
+				t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ArrowLeftIcon, {
 					width: 16,
 					height: 16
 				});
-				$[34] = t17;
-			} else t17 = $[34];
+				$[29] = t15;
+			} else t15 = $[29];
+			let t16;
+			if ($[30] !== go) {
+				t16 = () => go("trigger");
+				$[30] = go;
+				$[31] = t16;
+			} else t16 = $[31];
+			let t17;
+			if ($[32] !== t) {
+				t17 = t("triggerBack");
+				$[32] = t;
+				$[33] = t17;
+			} else t17 = $[33];
 			let t18;
-			if ($[35] !== go) {
-				t18 = () => go("trigger");
-				$[35] = go;
-				$[36] = t18;
-			} else t18 = $[36];
-			let t19;
-			if ($[37] !== t) {
-				t19 = t("triggerBack");
-				$[37] = t;
-				$[38] = t19;
-			} else t19 = $[38];
-			let t20;
-			if ($[39] !== t18 || $[40] !== t19) {
-				t20 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+			if ($[34] !== t16 || $[35] !== t17) {
+				t18 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 					size: "sm",
 					variant: "ghost",
-					icon: t17,
-					onClick: t18,
-					children: t19
+					icon: t15,
+					onClick: t16,
+					children: t17
 				});
-				$[39] = t18;
-				$[40] = t19;
-				$[41] = t20;
-			} else t20 = $[41];
-			const back = t20;
-			if (error) {
+				$[34] = t16;
+				$[35] = t17;
+				$[36] = t18;
+			} else t18 = $[36];
+			const back = t18;
+			if (detail.error) {
+				let t19;
+				if ($[37] !== back) {
+					t19 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", { children: back });
+					$[37] = back;
+					$[38] = t19;
+				} else t19 = $[38];
+				const t20 = detail.error.message || "话题详情加载失败，请重试。";
 				let t21;
-				if ($[42] !== back) {
-					t21 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", { children: back });
-					$[42] = back;
-					$[43] = t21;
-				} else t21 = $[43];
-				const t22 = error.message || "话题详情加载失败，请重试。";
-				let t23;
-				if ($[44] !== t22) {
-					t23 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				if ($[39] !== t20) {
+					t21 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 						role: "alert",
 						className: "m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
-						children: t22
+						children: t20
 					});
-					$[44] = t22;
-					$[45] = t23;
-				} else t23 = $[45];
-				let t24;
-				if ($[46] !== t21 || $[47] !== t23) {
-					t24 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+					$[39] = t20;
+					$[40] = t21;
+				} else t21 = $[40];
+				let t22;
+				if ($[41] !== t19 || $[42] !== t21) {
+					t22 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 						className: "flex flex-col gap-5 pb-10",
-						children: [t21, t23]
+						children: [t19, t21]
 					});
-					$[46] = t21;
-					$[47] = t23;
-					$[48] = t24;
-				} else t24 = $[48];
-				t15 = t24;
+					$[41] = t19;
+					$[42] = t21;
+					$[43] = t22;
+				} else t22 = $[43];
+				t14 = t22;
 				break bb0;
 			}
-			if (loading) {
-				let t21;
-				if ($[49] !== back) {
-					t21 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", { children: back });
-					$[49] = back;
-					$[50] = t21;
-				} else t21 = $[50];
-				let t22;
-				if ($[51] === Symbol.for("react.memo_cache_sentinel")) {
-					t22 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			if (detail.isLoading) {
+				let t19;
+				if ($[44] !== back) {
+					t19 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", { children: back });
+					$[44] = back;
+					$[45] = t19;
+				} else t19 = $[45];
+				let t20;
+				if ($[46] === Symbol.for("react.memo_cache_sentinel")) {
+					t20 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 						role: "status",
 						className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 						children: "正在载入话题详情…"
 					});
-					$[51] = t22;
-				} else t22 = $[51];
-				let t23;
-				if ($[52] !== t21) {
-					t23 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+					$[46] = t20;
+				} else t20 = $[46];
+				let t21;
+				if ($[47] !== t19) {
+					t21 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 						className: "flex flex-col gap-5 pb-10",
-						children: [t21, t22]
+						children: [t19, t20]
 					});
-					$[52] = t21;
-					$[53] = t23;
-				} else t23 = $[53];
-				t15 = t23;
+					$[47] = t19;
+					$[48] = t21;
+				} else t21 = $[48];
+				t14 = t21;
 				break bb0;
 			}
-			if (!topic_0) {
+			if (!events.length) {
+				let t19;
+				if ($[49] !== back) {
+					t19 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", { children: back });
+					$[49] = back;
+					$[50] = t19;
+				} else t19 = $[50];
+				let t20;
+				if ($[51] !== t) {
+					t20 = t("triggerTopicNotFound");
+					$[51] = t;
+					$[52] = t20;
+				} else t20 = $[52];
 				let t21;
-				if ($[54] !== back) {
-					t21 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", { children: back });
-					$[54] = back;
-					$[55] = t21;
-				} else t21 = $[55];
-				let t22;
-				if ($[56] !== t) {
-					t22 = t("triggerTopicNotFound");
-					$[56] = t;
-					$[57] = t22;
-				} else t22 = $[57];
-				let t23;
-				if ($[58] !== t22) {
-					t23 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
+				if ($[53] !== t20) {
+					t21 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
 						compact: true,
 						className: "rounded-xl border border-(--dsw-alias-border-l3) p-5 [&>p]:text-sm [&>p]:text-(--dsw-alias-label-primary)",
-						title: t22
+						title: t20
 					});
-					$[58] = t22;
-					$[59] = t23;
-				} else t23 = $[59];
-				let t24;
-				if ($[60] !== t21 || $[61] !== t23) {
-					t24 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+					$[53] = t20;
+					$[54] = t21;
+				} else t21 = $[54];
+				let t22;
+				if ($[55] !== t19 || $[56] !== t21) {
+					t22 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 						className: "flex flex-col gap-5 pb-10",
-						children: [t21, t23]
+						children: [t19, t21]
 					});
-					$[60] = t21;
-					$[61] = t23;
-					$[62] = t24;
-				} else t24 = $[62];
-				t15 = t24;
+					$[55] = t19;
+					$[56] = t21;
+					$[57] = t22;
+				} else t22 = $[57];
+				t14 = t22;
 				break bb0;
 			}
-			const { latest: t21, events } = topic_0;
-			latest = t21;
+			latest = events[0];
 			href = sourceHref(latest.channel, latest.thread.url);
 			const channel = isChannelKind(latest.channel) ? t(CHANNELS[latest.channel].label) : latest.channel;
 			threadLabel = formatTriggerThreadLabel(latest.thread, latest.channel, t);
 			const threadTitle = sanitizeChatTitle(latest.thread.title, threadLabel.text);
-			tickets = [...new Set(events.flatMap(_temp9$1))];
-			t11 = "@container flex min-w-0 flex-col gap-5 pb-10";
-			if ($[63] !== t) {
-				t12 = t("triggerTopicDetail");
-				$[63] = t;
-				$[64] = t12;
-			} else t12 = $[64];
-			if ($[65] !== back) {
-				t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", { children: back });
-				$[65] = back;
-				$[66] = t13;
-			} else t13 = $[66];
-			const t22 = THREAD_KINDS[latest.thread.kind];
+			tickets = [...new Set(events.flatMap(_temp3$1))];
+			t10 = "@container flex min-w-0 flex-col gap-5 pb-10";
+			if ($[58] !== t) {
+				t11 = t("triggerTopicDetail");
+				$[58] = t;
+				$[59] = t11;
+			} else t11 = $[59];
+			if ($[60] !== back) {
+				t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", { children: back });
+				$[60] = back;
+				$[61] = t12;
+			} else t12 = $[61];
+			const t19 = THREAD_KINDS[latest.thread.kind];
+			let t20;
+			if ($[62] !== t || $[63] !== t19) {
+				t20 = t(t19);
+				$[62] = t;
+				$[63] = t19;
+				$[64] = t20;
+			} else t20 = $[64];
+			let t21;
+			if ($[65] !== t20) {
+				t21 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+					tone: "neutral",
+					children: t20
+				});
+				$[65] = t20;
+				$[66] = t21;
+			} else t21 = $[66];
+			const t22 = TRIAGE[latest.thread.triage];
 			let t23;
 			if ($[67] !== t || $[68] !== t22) {
 				t23 = t(t22);
@@ -93103,30 +92915,13 @@ function TriggerDetail() {
 			let t24;
 			if ($[70] !== t23) {
 				t24 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-					tone: "neutral",
+					tone: "outline",
 					children: t23
 				});
 				$[70] = t23;
 				$[71] = t24;
 			} else t24 = $[71];
-			const t25 = TRIAGE[latest.thread.triage];
-			let t26;
-			if ($[72] !== t || $[73] !== t25) {
-				t26 = t(t25);
-				$[72] = t;
-				$[73] = t25;
-				$[74] = t26;
-			} else t26 = $[74];
-			let t27;
-			if ($[75] !== t26) {
-				t27 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-					tone: "outline",
-					children: t26
-				});
-				$[75] = t26;
-				$[76] = t27;
-			} else t27 = $[76];
-			t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: "mb-2 flex flex-wrap items-center gap-2 text-xs text-(--dsw-alias-label-tertiary)",
 				children: [
 					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: channel }),
@@ -93146,197 +92941,214 @@ function TriggerDetail() {
 						className: "whitespace-nowrap",
 						children: threadLabel.text
 					}),
-					t24,
-					t27
+					t21,
+					t24
 				]
 			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
 				className: "m-0 text-lg leading-7 font-medium [overflow-wrap:anywhere]",
 				children: threadTitle
 			})] });
-			t10 = "grid min-w-0 gap-5 @min-[780px]:grid-cols-[minmax(0,1fr)_250px]";
+			t9 = "grid min-w-0 gap-5 @min-[780px]:grid-cols-[minmax(0,1fr)_250px]";
 			t8 = "min-w-0";
-			let t28;
-			if ($[77] !== t) {
-				t28 = t("triggerTimeline");
-				$[77] = t;
-				$[78] = t28;
-			} else t28 = $[78];
-			let t29;
-			if ($[79] !== t28) {
-				t29 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
+			t6 = "mb-4 flex items-center justify-between gap-2";
+			let t25;
+			if ($[72] !== t) {
+				t25 = t("triggerTimeline");
+				$[72] = t;
+				$[73] = t25;
+			} else t25 = $[73];
+			if ($[74] !== t25) {
+				t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
 					className: "m-0 text-sm font-medium",
-					children: t28
+					children: t25
 				});
-				$[79] = t28;
-				$[80] = t29;
-			} else t29 = $[80];
-			const t30 = t("triggerEventCount", { count: events.length });
-			let t31;
-			if ($[81] !== t) {
-				t31 = t("triggerNewestFirst");
-				$[81] = t;
-				$[82] = t31;
-			} else t31 = $[82];
-			t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				className: "mb-4 flex items-center justify-between gap-2",
-				children: [t29, /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-					className: "text-xs text-(--dsw-alias-label-tertiary)",
-					children: [
-						t30,
-						" ",
-						"·",
-						" ",
-						t31
-					]
-				})]
-			});
-			t6 = "m-0 list-none p-0 pl-1.5";
-			let t32;
-			if ($[83] !== focusTriggerId) {
-				t32 = (event_0) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Event$1, {
-					event: event_0,
-					focused: event_0.id === focusTriggerId
-				}, event_0.id);
-				$[83] = focusTriggerId;
-				$[84] = t32;
-			} else t32 = $[84];
-			t7 = events.map(t32);
+				$[74] = t25;
+				$[75] = t7;
+			} else t7 = $[75];
+			t4 = "text-xs text-(--dsw-alias-label-tertiary)";
+			t5 = t("triggerEventCount", { count: events.length });
 		}
-		$[6] = delivery.data;
-		$[7] = error;
-		$[8] = focusTriggerId;
-		$[9] = go;
-		$[10] = id;
-		$[11] = loading;
-		$[12] = project.data;
-		$[13] = subscription.data;
-		$[14] = t;
-		$[15] = thread.data;
-		$[16] = trace.data;
-		$[17] = trigger.data;
-		$[18] = href;
-		$[19] = latest;
-		$[20] = t10;
-		$[21] = t11;
-		$[22] = t12;
-		$[23] = t13;
-		$[24] = t14;
-		$[25] = t15;
-		$[26] = t6;
-		$[27] = t7;
-		$[28] = t8;
-		$[29] = t9;
-		$[30] = threadLabel;
-		$[31] = tickets;
+		$[8] = detail.data;
+		$[9] = detail.error;
+		$[10] = detail.isLoading;
+		$[11] = go;
+		$[12] = t;
+		$[13] = events;
+		$[14] = href;
+		$[15] = latest;
+		$[16] = t10;
+		$[17] = t11;
+		$[18] = t12;
+		$[19] = t13;
+		$[20] = t14;
+		$[21] = t4;
+		$[22] = t5;
+		$[23] = t6;
+		$[24] = t7;
+		$[25] = t8;
+		$[26] = t9;
+		$[27] = threadLabel;
+		$[28] = tickets;
 	} else {
-		href = $[18];
-		latest = $[19];
-		t10 = $[20];
-		t11 = $[21];
-		t12 = $[22];
-		t13 = $[23];
-		t14 = $[24];
-		t15 = $[25];
-		t6 = $[26];
-		t7 = $[27];
-		t8 = $[28];
-		t9 = $[29];
-		threadLabel = $[30];
-		tickets = $[31];
+		events = $[13];
+		href = $[14];
+		latest = $[15];
+		t10 = $[16];
+		t11 = $[17];
+		t12 = $[18];
+		t13 = $[19];
+		t14 = $[20];
+		t4 = $[21];
+		t5 = $[22];
+		t6 = $[23];
+		t7 = $[24];
+		t8 = $[25];
+		t9 = $[26];
+		threadLabel = $[27];
+		tickets = $[28];
 	}
-	if (t15 !== Symbol.for("react.early_return_sentinel")) return t15;
+	if (t14 !== Symbol.for("react.early_return_sentinel")) return t14;
+	let t15;
+	if ($[76] !== t) {
+		t15 = t("triggerNewestFirst");
+		$[76] = t;
+		$[77] = t15;
+	} else t15 = $[77];
 	let t16;
-	if ($[85] !== t6 || $[86] !== t7) {
-		t16 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ol", {
-			className: t6,
-			children: t7
+	if ($[78] !== t15 || $[79] !== t4 || $[80] !== t5) {
+		t16 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+			className: t4,
+			children: [
+				t5,
+				" ",
+				"·",
+				" ",
+				t15
+			]
 		});
-		$[85] = t6;
-		$[86] = t7;
-		$[87] = t16;
-	} else t16 = $[87];
+		$[78] = t15;
+		$[79] = t4;
+		$[80] = t5;
+		$[81] = t16;
+	} else t16 = $[81];
 	let t17;
-	if ($[88] !== t16 || $[89] !== t8 || $[90] !== t9) {
+	if ($[82] !== t16 || $[83] !== t6 || $[84] !== t7) {
 		t17 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: t8,
-			children: [t9, t16]
+			className: t6,
+			children: [t7, t16]
 		});
-		$[88] = t16;
-		$[89] = t8;
-		$[90] = t9;
-		$[91] = t17;
-	} else t17 = $[91];
+		$[82] = t16;
+		$[83] = t6;
+		$[84] = t7;
+		$[85] = t17;
+	} else t17 = $[85];
 	let t18;
-	if ($[92] !== t) {
-		t18 = t("triggerThread");
-		$[92] = t;
-		$[93] = t18;
-	} else t18 = $[93];
+	if ($[86] !== events || $[87] !== focusTriggerId) {
+		let t19;
+		if ($[89] !== focusTriggerId) {
+			t19 = (event_0) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Event$1, {
+				event: event_0,
+				focused: event_0.id === focusTriggerId
+			}, event_0.id);
+			$[89] = focusTriggerId;
+			$[90] = t19;
+		} else t19 = $[90];
+		t18 = events.map(t19);
+		$[86] = events;
+		$[87] = focusTriggerId;
+		$[88] = t18;
+	} else t18 = $[88];
 	let t19;
-	if ($[94] !== t18) {
-		t19 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
-			className: "m-0 text-sm font-medium",
+	if ($[91] !== t18) {
+		t19 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ol", {
+			className: "m-0 list-none p-0 pl-1.5",
 			children: t18
 		});
-		$[94] = t18;
-		$[95] = t19;
-	} else t19 = $[95];
+		$[91] = t18;
+		$[92] = t19;
+	} else t19 = $[92];
 	let t20;
-	if ($[96] !== t) {
-		t20 = t("ticketProject");
-		$[96] = t;
-		$[97] = t20;
-	} else t20 = $[97];
+	if ($[93] !== t17 || $[94] !== t19 || $[95] !== t8) {
+		t20 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: t8,
+			children: [t17, t19]
+		});
+		$[93] = t17;
+		$[94] = t19;
+		$[95] = t8;
+		$[96] = t20;
+	} else t20 = $[96];
 	let t21;
-	if ($[98] !== t20) {
-		t21 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", {
-			className: "text-(--dsw-alias-label-tertiary)",
-			children: t20
-		});
-		$[98] = t20;
-		$[99] = t21;
-	} else t21 = $[99];
+	if ($[97] !== t) {
+		t21 = t("triggerThread");
+		$[97] = t;
+		$[98] = t21;
+	} else t21 = $[98];
 	let t22;
-	if ($[100] !== latest.thread.project || $[101] !== t) {
-		t22 = latest.thread.project ?? t("triggerNoProject");
-		$[100] = latest.thread.project;
-		$[101] = t;
-		$[102] = t22;
-	} else t22 = $[102];
-	let t23;
-	if ($[103] !== t22) {
-		t23 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", {
-			className: "m-0 mt-1 break-all leading-5",
-			children: t22
+	if ($[99] !== t21) {
+		t22 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
+			className: "m-0 text-sm font-medium",
+			children: t21
 		});
-		$[103] = t22;
-		$[104] = t23;
-	} else t23 = $[104];
+		$[99] = t21;
+		$[100] = t22;
+	} else t22 = $[100];
+	let t23;
+	if ($[101] !== t) {
+		t23 = t("ticketProject");
+		$[101] = t;
+		$[102] = t23;
+	} else t23 = $[102];
 	let t24;
-	if ($[105] !== t21 || $[106] !== t23) {
-		t24 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [t21, t23] });
-		$[105] = t21;
-		$[106] = t23;
-		$[107] = t24;
-	} else t24 = $[107];
-	let t25;
-	if ($[108] !== t) {
-		t25 = t("triggerThreadSource");
-		$[108] = t;
-		$[109] = t25;
-	} else t25 = $[109];
-	let t26;
-	if ($[110] !== t25) {
-		t26 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", {
+	if ($[103] !== t23) {
+		t24 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", {
 			className: "text-(--dsw-alias-label-tertiary)",
+			children: t23
+		});
+		$[103] = t23;
+		$[104] = t24;
+	} else t24 = $[104];
+	let t25;
+	if ($[105] !== latest.thread.project || $[106] !== t) {
+		t25 = latest.thread.project ?? t("triggerNoProject");
+		$[105] = latest.thread.project;
+		$[106] = t;
+		$[107] = t25;
+	} else t25 = $[107];
+	let t26;
+	if ($[108] !== t25) {
+		t26 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", {
+			className: "m-0 mt-1 break-all leading-5",
 			children: t25
 		});
-		$[110] = t25;
-		$[111] = t26;
-	} else t26 = $[111];
+		$[108] = t25;
+		$[109] = t26;
+	} else t26 = $[109];
 	let t27;
-	if ($[112] !== href || $[113] !== latest.thread.id || $[114] !== threadLabel.text) {
-		t27 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", {
+	if ($[110] !== t24 || $[111] !== t26) {
+		t27 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [t24, t26] });
+		$[110] = t24;
+		$[111] = t26;
+		$[112] = t27;
+	} else t27 = $[112];
+	let t28;
+	if ($[113] !== t) {
+		t28 = t("triggerThreadSource");
+		$[113] = t;
+		$[114] = t28;
+	} else t28 = $[114];
+	let t29;
+	if ($[115] !== t28) {
+		t29 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", {
+			className: "text-(--dsw-alias-label-tertiary)",
+			children: t28
+		});
+		$[115] = t28;
+		$[116] = t29;
+	} else t29 = $[116];
+	let t30;
+	if ($[117] !== href || $[118] !== latest.thread.id || $[119] !== threadLabel.text) {
+		t30 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", {
 			className: "m-0 mt-1 text-xs leading-5",
 			children: href ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("a", {
 				href,
@@ -93352,56 +93164,56 @@ function TriggerDetail() {
 				copyable: true
 			})
 		});
-		$[112] = href;
-		$[113] = latest.thread.id;
-		$[114] = threadLabel.text;
-		$[115] = t27;
-	} else t27 = $[115];
-	let t28;
-	if ($[116] !== t26 || $[117] !== t27) {
-		t28 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [t26, t27] });
-		$[116] = t26;
-		$[117] = t27;
-		$[118] = t28;
-	} else t28 = $[118];
-	let t29;
-	if ($[119] !== t24 || $[120] !== t28) {
-		t29 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("dl", {
-			className: "m-0 mt-3 flex flex-col gap-3 text-xs",
-			children: [t24, t28]
-		});
-		$[119] = t24;
-		$[120] = t28;
-		$[121] = t29;
-	} else t29 = $[121];
-	let t30;
-	if ($[122] !== t19 || $[123] !== t29) {
-		t30 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-			className: "rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-4",
-			children: [t19, t29]
-		});
-		$[122] = t19;
-		$[123] = t29;
-		$[124] = t30;
-	} else t30 = $[124];
+		$[117] = href;
+		$[118] = latest.thread.id;
+		$[119] = threadLabel.text;
+		$[120] = t30;
+	} else t30 = $[120];
 	let t31;
-	if ($[125] !== t) {
-		t31 = t("triggerLinkedTasks");
-		$[125] = t;
-		$[126] = t31;
-	} else t31 = $[126];
+	if ($[121] !== t29 || $[122] !== t30) {
+		t31 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [t29, t30] });
+		$[121] = t29;
+		$[122] = t30;
+		$[123] = t31;
+	} else t31 = $[123];
 	let t32;
-	if ($[127] !== t31) {
-		t32 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
-			className: "m-0 text-sm font-medium",
-			children: t31
+	if ($[124] !== t27 || $[125] !== t31) {
+		t32 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("dl", {
+			className: "m-0 mt-3 flex flex-col gap-3 text-xs",
+			children: [t27, t31]
 		});
-		$[127] = t31;
-		$[128] = t32;
-	} else t32 = $[128];
+		$[124] = t27;
+		$[125] = t31;
+		$[126] = t32;
+	} else t32 = $[126];
 	let t33;
-	if ($[129] !== openTicket || $[130] !== t || $[131] !== tickets) {
-		t33 = tickets.length ? tickets.map((ticket) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+	if ($[127] !== t22 || $[128] !== t32) {
+		t33 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+			className: "rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-4",
+			children: [t22, t32]
+		});
+		$[127] = t22;
+		$[128] = t32;
+		$[129] = t33;
+	} else t33 = $[129];
+	let t34;
+	if ($[130] !== t) {
+		t34 = t("triggerLinkedTasks");
+		$[130] = t;
+		$[131] = t34;
+	} else t34 = $[131];
+	let t35;
+	if ($[132] !== t34) {
+		t35 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
+			className: "m-0 text-sm font-medium",
+			children: t34
+		});
+		$[132] = t34;
+		$[133] = t35;
+	} else t35 = $[133];
+	let t36;
+	if ($[134] !== openTicket || $[135] !== t || $[136] !== tickets) {
+		t36 = tickets.length ? tickets.map((ticket) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 			size: "sm",
 			variant: "outline",
 			onClick: () => openTicket(ticket),
@@ -93411,131 +93223,113 @@ function TriggerDetail() {
 			className: "[&>p]:text-xs [&>p]:text-(--dsw-alias-label-tertiary)",
 			title: t("triggerNoTask")
 		});
-		$[129] = openTicket;
-		$[130] = t;
-		$[131] = tickets;
-		$[132] = t33;
-	} else t33 = $[132];
-	let t34;
-	if ($[133] !== t33) {
-		t34 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-			className: "mt-3 flex flex-wrap gap-2",
-			children: t33
-		});
-		$[133] = t33;
-		$[134] = t34;
-	} else t34 = $[134];
-	let t35;
-	if ($[135] !== t32 || $[136] !== t34) {
-		t35 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-			className: "rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-4",
-			children: [t32, t34]
-		});
-		$[135] = t32;
-		$[136] = t34;
-		$[137] = t35;
-	} else t35 = $[137];
-	let t36;
-	if ($[138] !== latest.thread.id) {
-		t36 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(AnswerBox, { threadId: latest.thread.id });
-		$[138] = latest.thread.id;
-		$[139] = t36;
-	} else t36 = $[139];
+		$[134] = openTicket;
+		$[135] = t;
+		$[136] = tickets;
+		$[137] = t36;
+	} else t36 = $[137];
 	let t37;
-	if ($[140] !== t) {
-		t37 = t("triggerExternalText");
-		$[140] = t;
-		$[141] = t37;
-	} else t37 = $[141];
-	let t38;
-	if ($[142] !== t37) {
-		t38 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 text-[11px] leading-5 text-(--dsw-alias-label-tertiary)",
-			children: t37
+	if ($[138] !== t36) {
+		t37 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			className: "mt-3 flex flex-wrap gap-2",
+			children: t36
 		});
-		$[142] = t37;
-		$[143] = t38;
-	} else t38 = $[143];
+		$[138] = t36;
+		$[139] = t37;
+	} else t37 = $[139];
+	let t38;
+	if ($[140] !== t35 || $[141] !== t37) {
+		t38 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+			className: "rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-4",
+			children: [t35, t37]
+		});
+		$[140] = t35;
+		$[141] = t37;
+		$[142] = t38;
+	} else t38 = $[142];
 	let t39;
-	if ($[144] !== href || $[145] !== t) {
-		t39 = href && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+	if ($[143] !== latest.thread.id) {
+		t39 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(AnswerBox, { threadId: latest.thread.id });
+		$[143] = latest.thread.id;
+		$[144] = t39;
+	} else t39 = $[144];
+	let t40;
+	if ($[145] !== t) {
+		t40 = t("triggerExternalText");
+		$[145] = t;
+		$[146] = t40;
+	} else t40 = $[146];
+	let t41;
+	if ($[147] !== t40) {
+		t41 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: "m-0 text-[11px] leading-5 text-(--dsw-alias-label-tertiary)",
+			children: t40
+		});
+		$[147] = t40;
+		$[148] = t41;
+	} else t41 = $[148];
+	let t42;
+	if ($[149] !== href || $[150] !== t) {
+		t42 = href && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			className: "m-0 text-[11px] leading-5 text-(--dsw-alias-label-tertiary)",
 			children: t("triggerSampleLink")
 		});
-		$[144] = href;
-		$[145] = t;
-		$[146] = t39;
-	} else t39 = $[146];
-	let t40;
-	if ($[147] !== t30 || $[148] !== t35 || $[149] !== t36 || $[150] !== t38 || $[151] !== t39) {
-		t40 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("aside", {
+		$[149] = href;
+		$[150] = t;
+		$[151] = t42;
+	} else t42 = $[151];
+	let t43;
+	if ($[152] !== t33 || $[153] !== t38 || $[154] !== t39 || $[155] !== t41 || $[156] !== t42) {
+		t43 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("aside", {
 			className: "flex min-w-0 flex-col gap-4 self-start @min-[780px]:sticky @min-[780px]:top-4",
 			children: [
-				t30,
-				t35,
-				t36,
+				t33,
 				t38,
-				t39
+				t39,
+				t41,
+				t42
 			]
 		});
-		$[147] = t30;
-		$[148] = t35;
-		$[149] = t36;
-		$[150] = t38;
-		$[151] = t39;
-		$[152] = t40;
-	} else t40 = $[152];
-	let t41;
-	if ($[153] !== t10 || $[154] !== t17 || $[155] !== t40) {
-		t41 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		$[152] = t33;
+		$[153] = t38;
+		$[154] = t39;
+		$[155] = t41;
+		$[156] = t42;
+		$[157] = t43;
+	} else t43 = $[157];
+	let t44;
+	if ($[158] !== t20 || $[159] !== t43 || $[160] !== t9) {
+		t44 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: t9,
+			children: [t20, t43]
+		});
+		$[158] = t20;
+		$[159] = t43;
+		$[160] = t9;
+		$[161] = t44;
+	} else t44 = $[161];
+	let t45;
+	if ($[162] !== t10 || $[163] !== t11 || $[164] !== t12 || $[165] !== t13 || $[166] !== t44) {
+		t45 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 			className: t10,
-			children: [t17, t40]
-		});
-		$[153] = t10;
-		$[154] = t17;
-		$[155] = t40;
-		$[156] = t41;
-	} else t41 = $[156];
-	let t42;
-	if ($[157] !== t11 || $[158] !== t12 || $[159] !== t13 || $[160] !== t14 || $[161] !== t41) {
-		t42 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-			className: t11,
-			"aria-label": t12,
+			"aria-label": t11,
 			children: [
+				t12,
 				t13,
-				t14,
-				t41
+				t44
 			]
 		});
-		$[157] = t11;
-		$[158] = t12;
-		$[159] = t13;
-		$[160] = t14;
-		$[161] = t41;
-		$[162] = t42;
-	} else t42 = $[162];
-	return t42;
+		$[162] = t10;
+		$[163] = t11;
+		$[164] = t12;
+		$[165] = t13;
+		$[166] = t44;
+		$[167] = t45;
+	} else t45 = $[167];
+	return t45;
 }
-function _temp9$1(event) {
+function _temp3$1(event) {
 	return [...event.tickets];
-}
-function _temp8$1() {
-	return getApiSupermeshTriggerDisposition();
-}
-function _temp7$1() {
-	return getApiSupermeshDelivery();
-}
-function _temp6$1() {
-	return getApiSupermeshSubscription();
-}
-function _temp5$1() {
-	return getApiSupermeshThread();
-}
-function _temp4$1() {
-	return getApiSupermeshTrigger();
-}
-function _temp3$1() {
-	return getApiSupermeshProject();
 }
 function _temp2$2(state_0) {
 	return state_0.trigger.focusTriggerId;
@@ -95633,8 +95427,14 @@ function SessionRoleHeaderBadge({ sessionId, useSessions }) {
 	});
 }
 // src/client/index.tsx
+const ROLE_ICONS = {
+	reception: ReceptionIcon,
+	orchestrator: GitForkIcon,
+	manager: Layers2Icon,
+	worker: AgentIcon
+};
 function SessionRoleIcon(t0) {
-	const $ = (0, import_dist.c)(4);
+	const $ = (0, import_dist.c)(3);
 	const { sessionId } = t0;
 	let t1;
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
@@ -95646,31 +95446,14 @@ function SessionRoleIcon(t0) {
 	} else t1 = $[0];
 	const { data } = useQuery(t1);
 	const role = data?.sessions.find((session) => session.sessionId === sessionId)?.role;
-	if (role === "orchestrator") {
-		let t2;
-		if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
-			t2 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(GitForkIcon, {});
-			$[1] = t2;
-		} else t2 = $[1];
-		return t2;
-	}
-	if (role === "manager") {
-		let t2;
-		if ($[2] === Symbol.for("react.memo_cache_sentinel")) {
-			t2 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Layers2Icon, {});
-			$[2] = t2;
-		} else t2 = $[2];
-		return t2;
-	}
-	if (role === "worker") {
-		let t2;
-		if ($[3] === Symbol.for("react.memo_cache_sentinel")) {
-			t2 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(AgentIcon, {});
-			$[3] = t2;
-		} else t2 = $[3];
-		return t2;
-	}
-	return null;
+	const Icon = role && Object.hasOwn(ROLE_ICONS, role) ? ROLE_ICONS[role] : null;
+	let t2;
+	if ($[1] !== Icon) {
+		t2 = Icon ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Icon, {}) : null;
+		$[1] = Icon;
+		$[2] = t2;
+	} else t2 = $[2];
+	return t2;
 }
 function _temp() {
 	return getApiSupermeshSessionRole();

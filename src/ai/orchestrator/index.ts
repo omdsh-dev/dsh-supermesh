@@ -23,7 +23,7 @@ export const orchestrator = definePreset({
 
     sharedCommunicate.answer,
 
-    inbox.read_mailbox,
+    inbox.inbox_read,
     inbox.inbox_list,
     inbox.inbox_kill,
 

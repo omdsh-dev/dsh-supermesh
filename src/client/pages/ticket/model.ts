@@ -49,8 +49,9 @@ export const TICKET_STAGE_META: Record<TicketStage, { label: DshSupermeshKey, to
   needs_human: { label: 'ticketStageNeedsHuman', tone: 'warning' },
   running: { label: 'ticketStatusRunning', tone: 'info' },
   queued: { label: 'ticketStatusQueued', tone: 'quiet' },
+  idle: { label: 'ticketStatusIdle', tone: 'quiet' },
   review: { label: 'ticketStatusReady', tone: 'warning' },
-  ended: { label: 'ticketStatusDone', tone: 'success' },
+  ended: { label: 'ticketStageEnded', tone: 'success' },
   cancelled: { label: 'ticketStatusCancelled', tone: 'quiet' },
 }
 

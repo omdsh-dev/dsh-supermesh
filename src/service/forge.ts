@@ -22,7 +22,7 @@ const outsiders = new Set<string>()
 
 export type BindResult
   = | { readonly ok: true }
-    | { readonly ok: false, readonly reason: 'repository' | 'closed' | 'bound' | 'owned', readonly owner?: string }
+    | { readonly ok: false, readonly reason: 'repository' | 'closed' | 'owned', readonly owner?: string }
 
 export const forge = defineService({
   async observe(source: Session, event: SessionEvent): Promise<void> {
@@ -49,8 +49,6 @@ export const forge = defineService({
       reconciled.add(ticket.id)
       const settled = event.type === 'turn/end'
       for (const item of remoteRepos) {
-        if (item.prUrl)
-          continue
         const urls = await evidenceOf(source, item.repo, item.branch ?? worker.branch ?? null, settled, true)
         if (!urls.length)
           continue
@@ -74,7 +72,7 @@ export const forge = defineService({
       const project = await db.project.findById(ticket.projectId)
       if (!worker || !project?.enabled)
         continue
-      const repos = (await ticketRepositories(ticket)).filter(item => Boolean(item.repo.remoteUrl) && !item.prUrl)
+      const repos = (await ticketRepositories(ticket)).filter(item => Boolean(item.repo.remoteUrl))
       if (!repos.length)
         continue
       const source = await session.instance(worker.id)
@@ -237,46 +235,56 @@ async function changeRequestOf(repo: RepositoryRow, url: string): Promise<boolea
 }
 
 async function attachToRepository(ticket: Ticket, repo: RepositoryRow, urls: readonly string[]): Promise<BindResult> {
-  let refusal: BindResult = { ok: false, reason: 'repository' }
-  for (const url of urls) {
+  if (!urls.length)
+    return { ok: false, reason: 'repository' }
+  const owned = new Set(await db.ticket.ownedPullRequestUrls(ticket.id))
+  const pending = urls.filter(url => !owned.has(url))
+  if (!pending.length)
+    return { ok: true }
+  let refusal: BindResult | undefined
+  for (const url of pending) {
     const current = await db.ticket.findById(ticket.id)
     if (!current || ['done', 'cancelled'].includes(current.status))
       return { ok: false, reason: 'closed' }
-    const existingRepoRow = await db.ticketRepository.find(current.id, repo.id)
-    if (existingRepoRow?.prUrl)
-      return existingRepoRow.prUrl === url ? { ok: true } : { ok: false, reason: 'bound' }
     if (!(await changeRequestOf(repo, url))) {
       refusal = { ok: false, reason: 'repository' }
       continue
     }
     const existingOwners = await db.ticketRepository.listByPullRequest(url)
+    let ownedByOther: string | undefined
     for (const ownerRow of existingOwners) {
       if (ownerRow.ticketId === current.id)
         continue
       const ownerTicket = await db.ticket.findById(ownerRow.ticketId)
-      if (ownerTicket && ownerTicket.status !== 'cancelled')
-        return { ok: false, reason: 'owned', owner: ownerTicket.id }
-    }
-    const threadId = await ensureThread(current, repo, url)
-    if (!threadId)
-      continue
-    const at = now()
-    if (!current.prUrl) {
-      const claim = await db.ticket.claimPullRequest(current.id, threadId, url, at)
-      if (!claim.ok) {
-        refusal = claim
-        continue
+      if (ownerTicket && ownerTicket.status !== 'cancelled') {
+        ownedByOther = ownerTicket.id
+        break
       }
     }
-    else {
-      await db.ticketThread.link(current.id, threadId, at, 'followed')
+    if (ownedByOther) {
+      refusal = { ok: false, reason: 'owned', owner: ownedByOther }
+      continue
     }
+    const threadId = await ensureThread(current, repo, url)
+    if (!threadId) {
+      refusal = { ok: false, reason: 'repository' }
+      continue
+    }
+    const at = now()
+    const claim = await db.ticket.claimPullRequest(current.id, threadId, url, at)
+    if (!claim.ok) {
+      refusal = claim
+      continue
+    }
+    const existingRepoRow = await db.ticketRepository.find(current.id, repo.id)
     if (!existingRepoRow)
       await db.ticketRepository.attachMany(current.id, [repo.id], at)
-    await db.ticketRepository.setPullRequest(current.id, repo.id, url, 'open', null, at)
-    return { ok: true }
+    const nextPrState = existingRepoRow?.prState === 'merged' || existingRepoRow?.prState === 'closed'
+      ? 'open'
+      : (existingRepoRow?.prState ?? 'open')
+    await db.ticketRepository.setPullRequest(current.id, repo.id, url, nextPrState, null, at)
   }
-  return refusal
+  return refusal ?? { ok: true }
 }
 
 async function ensureThread(ticket: Ticket, repo: RepositoryRow, url: string): Promise<string | null> {

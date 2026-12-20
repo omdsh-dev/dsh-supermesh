@@ -67,7 +67,7 @@ interface TicketTriggerSummary {
 
 export type PullRequestClaim
   = | { readonly ok: true }
-    | { readonly ok: false, readonly reason: 'closed' | 'bound' | 'owned', readonly owner?: string }
+    | { readonly ok: false, readonly reason: 'closed' | 'owned', readonly owner?: string }
 
 export interface TicketCounts {
   all: number
@@ -191,17 +191,65 @@ export class Ticket extends Model<DB, 'ticket'> {
     return this.db
       .selectFrom('ticket')
       .selectAll()
-      .where('projectId', '=', projectId)
+      .where('ticket.projectId', '=', projectId)
       .where(eb => eb.or([
-        eb('prUrl', '=', prUrl),
+        eb('ticket.prUrl', '=', prUrl),
         eb.exists(
           eb.selectFrom('ticket_repository')
             .select('ticket_repository.ticketId')
             .whereRef('ticket_repository.ticketId', '=', 'ticket.id')
             .where('ticket_repository.prUrl', '=', prUrl),
         ),
+        eb.exists(
+          eb.selectFrom('ticket_thread')
+            .innerJoin('thread', 'thread.id', 'ticket_thread.threadId')
+            .select('ticket_thread.threadId')
+            .whereRef('ticket_thread.ticketId', '=', 'ticket.id')
+            .where('ticket_thread.ownsPullRequest', '=', 1)
+            .where('thread.kind', '=', 'pull')
+            .where('thread.url', '=', prUrl),
+        ),
       ]))
       .execute()
+  }
+
+  async ownedPullRequestUrls(ticketId: string): Promise<string[]> {
+    const ticket = await this.findById(ticketId)
+    if (!ticket)
+      return []
+    const [rows, repoRows] = await Promise.all([
+      this.db
+        .selectFrom('ticket_thread')
+        .innerJoin('thread', 'thread.id', 'ticket_thread.threadId')
+        .select('thread.url')
+        .where('ticket_thread.ticketId', '=', ticketId)
+        .where('ticket_thread.ownsPullRequest', '=', 1)
+        .where('thread.kind', '=', 'pull')
+        .execute(),
+      this.db
+        .selectFrom('ticket_repository')
+        .select('prUrl')
+        .where('ticketId', '=', ticketId)
+        .where('prUrl', 'is not', null)
+        .where('prUrl', '!=', '')
+        .execute(),
+    ])
+    const urls = new Set<string>()
+    if (ticket.prUrl) {
+      urls.add(ticket.prUrl)
+      const source = await this.sourceThread(ticketId)
+      if (source?.kind === 'pull' && source.url)
+        urls.add(source.url)
+    }
+    for (const row of rows) {
+      if (row.url)
+        urls.add(row.url)
+    }
+    for (const row of repoRows) {
+      if (row.prUrl)
+        urls.add(row.prUrl)
+    }
+    return [...urls]
   }
 
   async hasPullRequest(id: string): Promise<boolean> {
@@ -233,20 +281,85 @@ export class Ticket extends Model<DB, 'ticket'> {
       const ticket = await trx.selectFrom('ticket').selectAll().where('id', '=', ticketId).executeTakeFirst()
       if (!ticket || CLOSED_STATUS.includes(ticket.status))
         return { ok: false, reason: 'closed' }
-      if (ticket.prUrl && ticket.prUrl !== prUrl)
-        return { ok: false, reason: 'bound' }
-      const owner = await trx
+      const owners = new Set<string>()
+      const byUrl = await trx
         .selectFrom('ticket')
-        .select('id')
-        .where('prUrl', '=', prUrl)
-        .where('id', '!=', ticketId)
-        .where('status', '!=', 'cancelled')
-        .executeTakeFirst()
+        .select('ticket.id')
+        .where('ticket.id', '!=', ticketId)
+        .where('ticket.status', '!=', 'cancelled')
+        .where('ticket.prUrl', '=', prUrl)
+        .execute()
+      for (const row of byUrl)
+        owners.add(row.id)
+      const byRepo = await trx
+        .selectFrom('ticket_repository')
+        .innerJoin('ticket', 'ticket.id', 'ticket_repository.ticketId')
+        .select('ticket_repository.ticketId')
+        .where('ticket_repository.ticketId', '!=', ticketId)
+        .where('ticket_repository.prUrl', '=', prUrl)
+        .where('ticket.status', '!=', 'cancelled')
+        .execute()
+      for (const row of byRepo)
+        owners.add(row.ticketId)
+      const links = await trx
+        .selectFrom('ticket_thread')
+        .innerJoin('ticket', 'ticket.id', 'ticket_thread.ticketId')
+        .select(['ticket_thread.ticketId', 'ticket_thread.ownsPullRequest', 'ticket_thread.createdAt'])
+        .where('ticket_thread.threadId', '=', threadId)
+        .where('ticket_thread.ticketId', '!=', ticketId)
+        .where('ticket.status', '!=', 'cancelled')
+        .execute()
+      for (const link of links) {
+        if (link.ownsPullRequest) {
+          owners.add(link.ticketId)
+          continue
+        }
+        const earlier = await trx
+          .selectFrom('ticket_thread')
+          .select('threadId')
+          .where('ticketId', '=', link.ticketId)
+          .where('createdAt', '<', link.createdAt)
+          .executeTakeFirst()
+        if (!earlier)
+          owners.add(link.ticketId)
+      }
+      const owner = [...owners][0]
       if (owner)
-        return { ok: false, reason: 'owned', owner: owner.id }
-      await new TicketThread(trx).link(ticketId, threadId, at, 'followed')
-      if (!ticket.prUrl)
-        await trx.updateTable('ticket').set({ prUrl }).where('id', '=', ticketId).execute()
+        return { ok: false, reason: 'owned', owner }
+      const existing = await trx
+        .selectFrom('ticket_thread')
+        .select('ownsPullRequest')
+        .where('ticketId', '=', ticketId)
+        .where('threadId', '=', threadId)
+        .executeTakeFirst()
+      const alreadyOwned = ticket.prUrl === prUrl || Boolean(existing?.ownsPullRequest)
+      let ownsAsSource = false
+      if (!alreadyOwned && ticket.prUrl) {
+        const source = await trx
+          .selectFrom('ticket_thread')
+          .select('threadId')
+          .where('ticketId', '=', ticketId)
+          .orderBy('createdAt')
+          .executeTakeFirst()
+        ownsAsSource = source?.threadId === threadId
+      }
+      if (alreadyOwned || ownsAsSource) {
+        await new TicketThread(trx).ownPullRequest(ticketId, threadId, at)
+        return { ok: true }
+      }
+      if (ticket.prUrl) {
+        const previous = await trx
+          .selectFrom('thread')
+          .select('id')
+          .where('url', '=', ticket.prUrl)
+          .where('kind', '=', 'pull')
+          .executeTakeFirst()
+        if (previous)
+          await new TicketThread(trx).ownPullRequest(ticketId, previous.id, at)
+      }
+      await new TicketThread(trx).ownPullRequest(ticketId, threadId, at)
+      const prState: PullRequestState | null = ticket.prState === 'merged' || ticket.prState === 'closed' ? 'open' : ticket.prState
+      await trx.updateTable('ticket').set({ prUrl, prState, ciState: null }).where('id', '=', ticketId).execute()
       return { ok: true }
     }
     return this.db.isTransaction ? claim(this.db) : this.db.transaction().execute(claim)
@@ -653,7 +766,7 @@ export class Ticket extends Model<DB, 'ticket'> {
   async revive(id: string, updatedAt: string): Promise<boolean> {
     const result = await this.db
       .updateTable('ticket')
-      .set({ status: 'queued', endedAt: null, updatedAt, prepareError: null })
+      .set({ status: 'queued', endedAt: null, updatedAt, prepareError: null, prState: null, ciState: null })
       .where('id', '=', id)
       .where('status', '=', 'done')
       .executeTakeFirst()
@@ -666,19 +779,31 @@ export class Ticket extends Model<DB, 'ticket'> {
       return []
     await this.threadClosed(thread, outcome, at)
     const ended: string[] = []
-    for (const { ticketId } of await this.db.selectFrom('ticket_thread').select('ticketId').where('threadId', '=', threadId).orderBy('createdAt').execute()) {
+    const ticketIds = new Set<string>()
+    for (const { ticketId } of await this.db.selectFrom('ticket_thread').select('ticketId').where('threadId', '=', threadId).orderBy('createdAt').execute())
+      ticketIds.add(ticketId)
+    if (thread.projectId) {
+      for (const { id } of await this.db.selectFrom('ticket').select('id').where('projectId', '=', thread.projectId).where('prUrl', '=', thread.url).execute())
+        ticketIds.add(id)
+    }
+    for (const { ticketId } of await this.db.selectFrom('ticket_repository').select('ticketId').where('prUrl', '=', thread.url).execute())
+      ticketIds.add(ticketId)
+    for (const ticketId of ticketIds) {
       const row = await this.findById(ticketId)
       if (!row || CLOSED_STATUS.includes(row.status))
         continue
       if (!(await this.ownsPullRequest(row, thread)))
         continue
-      if (row.prUrl === thread.url)
-        await this.setPullRequest(ticketId, thread.url, outcome, row.ciState)
-      const ticket = (await this.findById(ticketId))!
-      const closed = await this.followsDone(ticket)
+      const closed = await this.followsDone(row)
+      if (row.prUrl) {
+        const nextState = closed ? closed.outcome : 'open'
+        if (row.prState !== nextState)
+          await this.setPullRequest(ticketId, row.prUrl, nextState, row.ciState)
+      }
       if (!closed || await this.unfinished(ticketId, at))
         continue
-      await this.end(ticket, closed.outcome, closed.at)
+      const ticket = (await this.findById(ticketId))!
+      await this.end(ticket, closed.outcome, closed.at, closed.url)
       ended.push(ticketId)
     }
     return ended
@@ -691,14 +816,15 @@ export class Ticket extends Model<DB, 'ticket'> {
     const closed = await this.followsDone(ticket)
     if (!closed)
       return false
-    await this.end(ticket, closed.outcome, at)
+    await this.end(ticket, closed.outcome, at, closed.url)
     return true
   }
 
-  private async end(ticket: Selectable<DB['ticket']>, outcome: 'merged' | 'closed', at: string): Promise<void> {
+  private async end(ticket: Selectable<DB['ticket']>, outcome: 'merged' | 'closed', at: string, closedUrl?: string | null): Promise<void> {
     await this.finish(ticket.id, 'done', at, new Date().toISOString())
-    const message = `${ticket.id} 的变更请求已${outcome === 'merged' ? '合并' : '关闭'}：${ticket.prUrl ?? ticket.id}`
-    const title = formatForgeOutcomeTitle(ticket.id, outcome, ticket.prUrl)
+    const target = ticket.prUrl ? (closedUrl ?? ticket.prUrl) : ticket.id
+    const message = `${ticket.id} 的变更请求已${outcome === 'merged' ? '合并' : '关闭'}：${target}`
+    const title = formatForgeOutcomeTitle(ticket.id, outcome, ticket.prUrl ? target : null)
     for (const type of ['manager', 'orchestrator'] as const)
       await new Inbox(this.db).enqueue({ id: `supermesh:${outcome}:${ticket.id}:${storedRole[type]}`, type, origin: 'system', kind: 'notice', mainAgentId: ticket.mainAgentId, projectId: ticket.projectId, ticketId: ticket.id, title, message })
   }
@@ -714,9 +840,28 @@ export class Ticket extends Model<DB, 'ticket'> {
   }
 
   private async ownsPullRequest(ticket: Selectable<DB['ticket']>, thread: Selectable<DB['thread']>): Promise<boolean> {
-    if (ticket.prUrl)
-      return ticket.prUrl === thread.url
-    return (await this.sourceThread(ticket.id))?.id === thread.id
+    if (!thread.url || thread.kind !== 'pull')
+      return false
+    if (ticket.prUrl === thread.url)
+      return true
+    const link = await this.db
+      .selectFrom('ticket_thread')
+      .select('ownsPullRequest')
+      .where('ticketId', '=', ticket.id)
+      .where('threadId', '=', thread.id)
+      .executeTakeFirst()
+    if (link?.ownsPullRequest)
+      return true
+    const repoLink = await this.db
+      .selectFrom('ticket_repository')
+      .select('repositoryId')
+      .where('ticketId', '=', ticket.id)
+      .where('prUrl', '=', thread.url)
+      .executeTakeFirst()
+    if (repoLink)
+      return true
+    const source = await this.sourceThread(ticket.id)
+    return source?.id === thread.id
   }
 
   private async sourceThread(ticketId: string): Promise<Selectable<DB['thread']> | undefined> {
@@ -729,26 +874,39 @@ export class Ticket extends Model<DB, 'ticket'> {
       .executeTakeFirst()
   }
 
-  private async followsDone(ticket: Selectable<DB['ticket']>): Promise<{ at: string, outcome: 'merged' | 'closed' } | undefined> {
+  private async followsDone(ticket: Selectable<DB['ticket']>): Promise<{ at: string, outcome: 'merged' | 'closed', url: string | null } | undefined> {
     const counted = await this.ownPullThreads(ticket)
     if (!counted.length)
       return undefined
-    const closes: { at: string, outcome: 'merged' | 'closed' }[] = []
+    const closes: { at: string, outcome: 'merged' | 'closed', url: string | null }[] = []
     for (const thread of counted) {
       const closed = await this.threadClosedAt(thread)
       if (!closed)
         return undefined
-      closes.push(closed)
+      closes.push({ ...closed, url: thread.url })
     }
     return closes.sort((left, right) => left.at.localeCompare(right.at)).at(-1)
   }
 
   private async ownPullThreads(ticket: Selectable<DB['ticket']>): Promise<Selectable<DB['thread']>[]> {
-    const threads = await this.pullThreads(ticket.id)
-    if (ticket.prUrl)
-      return threads.filter(thread => thread.url === ticket.prUrl)
-    const source = await this.sourceThread(ticket.id)
-    return source?.kind === 'pull' ? threads.filter(thread => thread.id === source.id) : []
+    const [threads, source, repoUrls] = await Promise.all([
+      this.pullThreads(ticket.id),
+      this.sourceThread(ticket.id),
+      this.db
+        .selectFrom('ticket_repository')
+        .select('prUrl')
+        .where('ticketId', '=', ticket.id)
+        .where('prUrl', 'is not', null)
+        .where('prUrl', '!=', '')
+        .execute(),
+    ])
+    const repoUrlSet = new Set(repoUrls.map(row => row.prUrl).filter((url): url is string => Boolean(url)))
+    return threads.filter(thread =>
+      Boolean(thread.ownsPullRequest)
+      || thread.id === source?.id
+      || Boolean(ticket.prUrl && thread.url === ticket.prUrl)
+      || Boolean(thread.url && repoUrlSet.has(thread.url)),
+    )
   }
 
   private async threadClosedAt(thread: Selectable<DB['thread']>): Promise<{ at: string, outcome: 'merged' | 'closed' } | undefined> {
@@ -756,11 +914,12 @@ export class Ticket extends Model<DB, 'ticket'> {
     return row ? JSON.parse(row.value) as { at: string, outcome: 'merged' | 'closed' } : undefined
   }
 
-  private async pullThreads(ticketId: string): Promise<Selectable<DB['thread']>[]> {
+  private async pullThreads(ticketId: string) {
     return this.db
       .selectFrom('ticket_thread')
       .innerJoin('thread', 'thread.id', 'ticket_thread.threadId')
       .selectAll('thread')
+      .select('ticket_thread.ownsPullRequest')
       .where('ticket_thread.ticketId', '=', ticketId)
       .where('thread.kind', '=', 'pull')
       .orderBy('ticket_thread.createdAt')
