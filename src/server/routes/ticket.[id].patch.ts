@@ -28,8 +28,14 @@ export default defineHandler(async (event) => {
     throw new HTTPError({ status: 409, message: 'ticket_closed' })
   const now = new Date().toISOString()
   if (body.status === 'cancelled') {
-    await worker.cancel(id)
-    await db.ticket.finish(id, 'cancelled', now, now, body.reason ?? 'cancelled_by_user')
+    try {
+      await worker.stopTicket(id, body.reason ?? 'cancelled_by_user')
+    }
+    catch (error) {
+      if (error instanceof Error && error.message === '工单已结束')
+        throw new HTTPError({ status: 409, message: 'ticket_closed' })
+      throw error
+    }
     await worker.archiveSessions(id)
     return await db.ticket.findById(id)
   }

@@ -7,6 +7,7 @@ import { db } from '@/database'
 import { authorization, authorizationDenialMessage } from '@/service/authorization'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
+import { ticketStop } from '@/service/ticket-stop'
 import { triggerRouting } from '@/service/trigger-routing'
 import { worker as workerService } from '@/service/worker'
 
@@ -92,7 +93,7 @@ export const link_ticket = defineTool({
 
 export const stop_ticket = defineTool({
   name: 'stop_ticket',
-  description: '按人的明确要求结单为 cancelled。必须绑一条 human=true 的触发 —— 停止是人的决定，不是编排的判断。',
+  description: '按人的明确要求取消工单，并撤回其排队或运行中的 Worker。',
   parameters: {
     ticketId: {
       type: 'string',
@@ -102,7 +103,7 @@ export const stop_ticket = defineTool({
     triggerId: {
       type: 'string',
       required: true,
-      description: '人说停的那条触发。必须是 human=true，否则拒绝。',
+      description: '人说停的那条触发：必须是本票来源或跟进话题中的人类触发，或已验证管理员发出的触发。',
     },
     reason: {
       type: 'string',
@@ -119,26 +120,11 @@ export const stop_ticket = defineTool({
       throw new Error('仅项目编排可调用')
     const ticket = await db.ticket.requireOpen(args.ticketId, identity.projectId)
     const refs = await references.load(identity)
-    const trigger = await db.trigger.findById(refs.resolve('tr', args.triggerId))
-    if (!trigger || trigger.human !== 1)
-      throw new Error('停止工单必须绑定 human=true 的触发')
-    if (!(await db.ticketThread.listByTicket(ticket.id)).some(row => row.threadId === trigger.threadId && row.relation !== 'context'))
-      throw new Error('停止触发不属于当前工单来源')
-    // 先结单再收 Worker：反过来的话，收尾期间任何一次并发派工都能把还开着的票重新排队，
-    // 结单结果随后被覆盖，票就再也停不下来了。
-    const now = new Date().toISOString()
-    await db.ticket.finish(ticket.id, 'cancelled', now, now, args.reason ?? '人类要求停止')
-    for (const worker of await db.worker.listByTicket(ticket.id)) {
-      if (worker.status === 'ended')
-        continue
-      // 会话可能已经归档、resolve 不出来：收尾不能因此中断，worker 行照样结束。
-      if (worker.status === 'running')
-        await session.cancel(worker.id).catch(() => undefined)
-      await db.worker.end(worker.id, 'stopped', new Date().toISOString())
-    }
-    await workerService.archiveSessions(ticket.id)
-    for (const link of await db.supervisorTicket.listByTicket(ticket.id)) await db.inbox.enqueue({ type: 'supervisor', supervisorId: link.supervisorId, projectId: ticket.projectId, origin: 'manager', kind: 'ticket', ticketId: ticket.id, title: 'dropped', message: args.reason ?? '人类要求停止' })
-    return `cancelled ${ticket.id}`
+    const stopped = await ticketStop.stop({ ticketId: ticket.id, projectId: identity.projectId, triggerId: refs.resolve('tr', args.triggerId), reason: args.reason })
+    await workerService.archiveSessions(stopped.ticketId)
+    for (const link of await db.supervisorTicket.listByTicket(stopped.ticketId))
+      await db.inbox.enqueue({ type: 'supervisor', supervisorId: link.supervisorId, projectId: identity.projectId, origin: 'manager', kind: 'ticket', ticketId: stopped.ticketId, title: 'dropped', message: stopped.reason })
+    return `cancelled ${stopped.ticketId}`
   },
 })
 

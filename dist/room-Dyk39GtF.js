@@ -22836,7 +22836,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-Dnuqq871.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-v64L2IED.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -22884,7 +22884,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-CksWTLgc.js");
+					const { chat } = await import("./chat-CzjwRlnK.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -22904,10 +22904,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-CksWTLgc.js");
+			const { chat } = await import("./chat-CzjwRlnK.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-Dnuqq871.js");
+			const { bot } = await import("./bot-v64L2IED.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -27324,8 +27324,15 @@ var ticket__id__patch_default = defineHandler(async (event) => {
 	});
 	const now = (/* @__PURE__ */ new Date()).toISOString();
 	if (body.status === "cancelled") {
-		await worker.cancel(id);
-		await db.ticket.finish(id, "cancelled", now, now, body.reason ?? "cancelled_by_user");
+		try {
+			await worker.stopTicket(id, body.reason ?? "cancelled_by_user");
+		} catch (error) {
+			if (error instanceof Error && error.message === "工单已结束") throw new HTTPError({
+				status: 409,
+				message: "ticket_closed"
+			});
+			throw error;
+		}
 		await worker.archiveSessions(id);
 		return await db.ticket.findById(id);
 	}
@@ -28264,14 +28271,33 @@ const worker = defineService({
 		}
 	}),
 	archiveSessions: archiveEndedWorkers,
-	cancel: singlet((ticketId) => `worker:cancel:${ticketId}`, async (ticketId) => {
-		const now = (/* @__PURE__ */ new Date()).toISOString();
-		for (const current of await db.worker.listByTicket(ticketId)) {
-			if (current.status === "ended") continue;
-			await session.stop(current.id).catch(() => void 0);
+	async stopTicket(ticketId, reason) {
+		return withSlotLock(async () => {
+			const now = (/* @__PURE__ */ new Date()).toISOString();
+			const ticket = await db.ticket.findById(ticketId);
+			if (!ticket) throw new Error("工单不存在");
+			if (closed(ticket)) throw new Error("工单已结束");
+			await db.ticket.finish(ticket.id, "cancelled", now, now, reason);
+			for (const current of await db.worker.listByTicket(ticketId)) {
+				if (current.status === "ended") continue;
+				if (current.status === "running") await session.cancel(current.id).catch(() => void 0);
+				await db.worker.end(current.id, "stopped", now);
+			}
+			return await db.ticket.findById(ticket.id);
+		});
+	},
+	async withdraw(id) {
+		return withSlotLock(async () => {
+			const current = await db.worker.findById(id);
+			if (!current) return "missing";
+			if (current.status === "ended") return "ended";
+			if (current.status === "running") return "running";
+			const now = (/* @__PURE__ */ new Date()).toISOString();
 			await db.worker.end(current.id, "stopped", now);
-		}
-	}),
+			if (!(await db.worker.listByTicket(current.ticketId)).some((row) => row.status !== "ended")) await db.ticket.setOpenStatus(current.ticketId, "idle", now);
+			return "withdrawn";
+		});
+	},
 	/** 事实结单的兜底：改动请求已经合并 / 关闭的票不再需要 Worker，直接收掉。 */
 	rescue: singlet("worker:rescue", async () => {
 		for (const ticket of await db.ticket.listOpen()) {

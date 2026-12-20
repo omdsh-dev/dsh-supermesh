@@ -554,18 +554,41 @@ export const worker = defineService({
     }
   }),
   archiveSessions: archiveEndedWorkers,
-  cancel: singlet(
-    (ticketId: string) => `worker:cancel:${ticketId}`,
-    async (ticketId: string): Promise<void> => {
+  async stopTicket(ticketId: string, reason: string): Promise<Selectable<DB['ticket']>> {
+    return withSlotLock(async () => {
       const now = new Date().toISOString()
+      const ticket = await db.ticket.findById(ticketId)
+      if (!ticket)
+        throw new Error('工单不存在')
+      if (closed(ticket))
+        throw new Error('工单已结束')
+      await db.ticket.finish(ticket.id, 'cancelled', now, now, reason)
       for (const current of await db.worker.listByTicket(ticketId)) {
         if (current.status === 'ended')
           continue
-        await session.stop(current.id).catch(() => undefined)
+        if (current.status === 'running')
+          await session.cancel(current.id).catch(() => undefined)
         await db.worker.end(current.id, 'stopped', now)
       }
-    },
-  ),
+      return (await db.ticket.findById(ticket.id))!
+    })
+  },
+  async withdraw(id: string): Promise<'withdrawn' | 'running' | 'ended' | 'missing'> {
+    return withSlotLock(async () => {
+      const current = await db.worker.findById(id)
+      if (!current)
+        return 'missing'
+      if (current.status === 'ended')
+        return 'ended'
+      if (current.status === 'running')
+        return 'running'
+      const now = new Date().toISOString()
+      await db.worker.end(current.id, 'stopped', now)
+      if (!(await db.worker.listByTicket(current.ticketId)).some(row => row.status !== 'ended'))
+        await db.ticket.setOpenStatus(current.ticketId, 'idle', now)
+      return 'withdrawn'
+    })
+  },
   /** 事实结单的兜底：改动请求已经合并 / 关闭的票不再需要 Worker，直接收掉。 */
   rescue: singlet('worker:rescue', async () => {
     for (const ticket of await db.ticket.listOpen()) {
