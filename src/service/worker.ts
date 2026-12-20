@@ -361,14 +361,14 @@ export const worker = defineService({
         else
           await db.ticket.setOpenStatus(ticket.id, 'idle', now)
       }
-      // 新票的派工通知由编排 dispatch_ticket 发出；超过等待窗口仍没有派工通知的才兜底提醒一次。
+      // 新票的派工通知由编排 dispatch_manager 发出；超过等待窗口仍没有派工通知的才兜底提醒一次。
       for (const queued of await db.ticket.listFiltered({ status: 'queued' })) {
         if (stopped)
           break
         await remindMissedDispatch(queued)
       }
       let counts = countWorkerSlots(await db.worker.listRunning())
-      // 只有显式排队的 Worker 会被派工：create_worker / retry_ticket / 渠道上的新事实。
+      // 只有显式排队的 Worker 会被派工：dispatch_worker / retry_ticket / 渠道上的新事实。
       // 按 id 去重，同一个 worker 派两次会重复投递 prompt。
       const queueable = new Map<string, Selectable<DB['worker']>>()
       for (const worker of await db.worker.listQueued())
@@ -461,7 +461,7 @@ export const worker = defineService({
             ])
             return { threadId: link.threadId, thread, latest }
           }))
-          // 完整派工指令只在会话里还没有派工记录时发一次。重派（create_worker / retry_ticket /
+          // 完整派工指令只在会话里还没有派工记录时发一次。重派（dispatch_worker / retry_ticket /
           // 渠道新事实 / 重启恢复）复用同一个会话，Worker 已经读过票号、标题、执行配置和来源，
           // 再铺一遍只会让它重读范围，甚至把已经做过的外部动作再做一次。
           const dispatched = Boolean(existing) && await session.dispatched(worker.id)
@@ -519,7 +519,7 @@ export const worker = defineService({
           if (neverDispatched)
             await archive.session(worker.id, { force: true }).catch(() => undefined)
           // 派工没成：结束这条 worker 记录，票退回 queued 并留下原因。不自动重试 ——
-          // 每轮扫描重撞同一个失败只会刷屏，原因留在票面上，由编排 create_worker 显式重派。
+          // 每轮扫描重撞同一个失败只会刷屏，原因留在票面上，由编排 dispatch_worker 显式重派。
           await db.worker.end(worker.id, 'failed', now)
           const latest = await db.ticket.findById(ticket.id)
           if (latest && latest.prState === 'merged' && !closed(latest))
@@ -913,7 +913,7 @@ async function remindMissedDispatch(ticket: Selectable<DB['ticket']>): Promise<v
     kind: 'ticket',
     ticketId: ticket.id,
     title: ticket.title,
-    message: `${ticket.id} 可以派工：没有未完成的前置依赖。用 create_worker 开工。`,
+    message: `${ticket.id} 可以派工：没有未完成的前置依赖。用 dispatch_worker 开工。`,
   })
 }
 
@@ -930,7 +930,7 @@ async function notifyDispatchFailure(ticketId: string, reason: string, at: strin
     kind: 'notice',
     ticketId: ticket.id,
     title: ticket.title,
-    message: `${ticket.id} 派工失败：${reason}。票已退回 queued；用 create_worker 重新派工。`,
+    message: `${ticket.id} 派工失败：${reason}。票已退回 queued；用 dispatch_worker 重新派工。`,
   }).catch(() => undefined)
 }
 
@@ -979,7 +979,7 @@ async function closingText(id: string): Promise<string[]> {
 
 /**
  * Worker 是独立根会话，不在官方 subagent 树里，拿不到官方的结算通知。
- * 结算落成项目编排的一条邮件：会话里只留紧凑通知，收尾文本由 read_mailbox 取。
+ * 结算落成项目编排的一条邮件：会话里只留紧凑通知，收尾文本由 inbox_read 取。
  */
 async function notifyRouter(current: Selectable<DB['worker']>, reason?: 'failed' | 'stopped'): Promise<void> {
   try {

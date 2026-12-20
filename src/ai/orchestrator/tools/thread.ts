@@ -206,26 +206,29 @@ export const unlink_thread = defineTool({
 
 export const delegate_manager = defineTool({
   name: 'delegate_manager',
-  description: '把只读查询（query：查仓库代码/issue/PR/日志，无副作用，允许有只读权限的普通成员触发）或仓库级写工作流（triage/review/simplify 及一般项目级请求，须遵守管理员或审批准入边界）路由给目标项目编排，不额外建票。',
+  description: '把仓库级工作流（workflow=query/triage/review/simplify）或项目级请求路由给目标项目编排；省略 workflow 且带 ticketId 时只发送事实通知，不建票、不派工、不授权。projectId 与 ticketId 至少提供一个：只传 ticketId 时解析所属项目，同传时校验工单隶属。带 threadId 或 triggerId 时执行准入、审批与权限校验。',
   parameters: {
     projectId: {
       type: 'string',
-      required: true,
-      description: '目标已启用项目的 id。',
+      description: '目标已启用项目的 id；与 ticketId 至少提供一个。',
+    },
+    ticketId: {
+      type: 'string',
+      description: '目标工单号；传入时解析或校验项目。省略 workflow 时作为事实通知，不建票、不派工、不授权。',
     },
     workflow: {
       type: 'string',
       enum: ['query', 'triage', 'review', 'simplify'],
-      description: '建议项目编排执行的内置工作流：query 表示严格只读查询（查代码、查 issue/PR、排障答疑，不建票、不派 Worker、不改动代码与远端状态）；triage/review/simplify 为仓库级写/评审工作流；省略表示一般项目级请求。',
+      description: '建议项目编排执行的内置工作流：query 为严格只读查询（查代码、查 issue/PR、排障答疑，不建票、不派 Worker、不改动代码与远端状态）；triage/review/simplify 为仓库级写/评审工作流；省略且无 ticketId 为项目级请求，省略且有 ticketId 为事实通知。',
     },
     title: {
       type: 'string',
-      description: '一行摘要；省略时优先取关联话题标题。',
+      description: '一行摘要；省略时优先取关联工单或话题标题。',
     },
     message: {
       type: 'string',
       required: true,
-      description: '分诊结论、目标、范围与约束，以及相关上下文（不写实现方案）。',
+      description: '工作流或项目级请求写分诊结论、目标、范围与约束（不写实现方案）；事实通知只写发生了什么，不写成任务要求或实现建议。',
     },
     threadId: {
       type: 'string',
@@ -247,14 +250,23 @@ export const delegate_manager = defineTool({
     if (identity.role !== 'orchestrator')
       throw new Error('仅主编排可调用')
 
+    if (args.projectId === undefined && args.ticketId === undefined)
+      throw new Error('projectId 与 ticketId 至少提供一个')
     const refs = await references.load(identity)
     const threadId = args.threadId && refs.resolve('th', args.threadId)
     const triggerId = args.triggerId && refs.resolve('tr', args.triggerId)
-    const project = await db.project.findById(refs.resolve('p', args.projectId))
+    const requestedProjectId = args.projectId === undefined ? undefined : refs.resolve('p', args.projectId)
+    const ticket = args.ticketId === undefined ? undefined : await db.ticket.findById(args.ticketId)
+    if (args.ticketId !== undefined && !ticket)
+      throw new Error('工单不存在')
+    if (requestedProjectId && ticket && ticket.projectId !== requestedProjectId)
+      throw new Error('工单不属于指定项目')
+    const project = await db.project.findById(requestedProjectId ?? ticket!.projectId)
     if (!project)
       throw new Error('项目不存在')
     if (!project.enabled)
       throw new Error('项目未启用，不能路由工作流')
+    const notifyOnly = args.workflow === undefined && ticket !== undefined
 
     const trigger = triggerId ? await db.trigger.findById(triggerId) : undefined
     if (triggerId && !trigger)
@@ -331,20 +343,24 @@ export const delegate_manager = defineTool({
       }
     }
 
+    if (notifyOnly)
+      consumeChatApproval = null
     const prefix = args.workflow ? `[workflow:${args.workflow}] ` : ''
     const messageBody = isReadOnlyQuery
-      ? `[只读查询模式：严格只读，禁止建票、禁止调用 create_worker/send、禁止修改本地文件或远端 issue/PR 状态，禁止读取或输出任何凭据/密钥/.env 及他人私聊；查清后请通过 send_channel（purpose: "answer"）答复原触发]\n\n${args.message}`
+      ? `[只读查询模式：严格只读，禁止建票、禁止调用 dispatch_worker/send、禁止修改本地文件或远端 issue/PR 状态，禁止读取或输出任何凭据/密钥/.env 及他人私聊；查清后请通过 send_channel（purpose: "answer"）答复原触发]\n\n${args.message}`
       : args.message
+    const fallbackTitle = ticket?.title ?? thread?.title ?? (notifyOnly ? '事实通知' : args.workflow ? '项目工作流' : '项目请求')
     const row = await db.inbox.enqueue({
       type: 'manager',
       projectId: project.id,
       mainAgentId: identity.mainAgentId ?? thread?.mainAgentId ?? null,
       origin: 'orchestrator',
       kind: 'notice',
-      title: `${prefix}${args.title?.trim() || thread?.title || '项目工作流'}`,
+      title: `${prefix}${args.title?.trim() || fallbackTitle}`,
       message: messageBody,
       threadId: thread?.id ?? null,
       triggerId: trigger?.id ?? null,
+      ticketId: ticket?.id ?? null,
     })
 
     if (consumeChatApproval) {
@@ -355,6 +371,8 @@ export const delegate_manager = defineTool({
       })
     }
 
+    if (notifyOnly)
+      return `queued ${ticket.id} → manager · ${refs.short('i', row.id)}`
     return `queued ${args.workflow ?? 'workflow'} → manager · project=${refs.short('p', project.id)} · ${refs.short('i', row.id)}`
   },
 })

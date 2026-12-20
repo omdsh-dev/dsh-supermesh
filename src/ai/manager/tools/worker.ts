@@ -11,8 +11,8 @@ import { triggerRouting } from '@/service/trigger-routing'
 import { worker as workerService } from '@/service/worker'
 import { PROJECT_CHECKOUT } from '@/utils/branch'
 
-export const create_worker = defineTool({
-  name: 'create_worker',
+export const dispatch_worker = defineTool({
+  name: 'dispatch_worker',
   description: '给本项目的一张票开 Worker；人工触发或人工跟进的任务优先派工，其余并发满了就留在 queued。',
   parameters: {
     ticketId: {

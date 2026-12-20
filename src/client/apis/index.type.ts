@@ -11,7 +11,7 @@ export type GetApiSupermeshTicketResponse = {
     activeSessionStatus: null | string;
     latestWorkerId: null | string;
     latestWorkerEndedAt: null | string;
-    stage: "cancelled" | "queued" | "running" | "review" | "ended" | "needs_human";
+    stage: "cancelled" | "queued" | "running" | "idle" | "review" | "ended" | "needs_human";
     latestTriggerRef: null | string;
     latestTriggerKind: null | string;
     latestTriggerActor: null | string;
@@ -54,10 +54,10 @@ export type GetApiSupermeshTicketCountQueryQuery = undefined | string;
 export type GetApiSupermeshTicketCountQueryChannel = undefined | string;
 export type GetApiSupermeshTicketCountQueryProjectId = undefined | string;
 export type GetApiSupermeshTicketCountQueryHasPrOnly = undefined | string;
-export type GetApiSupermeshTicketCurrentResponse = { prepareError: null | string; stage: "cancelled" | "queued" | "running" | "review" | "ended" | "needs_human"; id: string; mainAgentId: null | string; projectId: string; status: "done" | "cancelled" | "queued" | "running" | "idle" | "review" | "completed"; channelId: string; title: string; createdAt: string; updatedAt: string; description: null | string; startedAt: null | string; endedAt: null | string; prUrl: null | string; prState: null | "closed" | "open" | "merged"; ciState: null | "pending" | "running" | "passing" | "failing"; paused: number }[];
+export type GetApiSupermeshTicketCurrentResponse = { prepareError: null | string; stage: "cancelled" | "queued" | "running" | "idle" | "review" | "ended" | "needs_human"; id: string; mainAgentId: null | string; projectId: string; status: "done" | "cancelled" | "queued" | "running" | "idle" | "review" | "completed"; channelId: string; title: string; createdAt: string; updatedAt: string; description: null | string; startedAt: null | string; endedAt: null | string; prUrl: null | string; prState: null | "closed" | "open" | "merged"; ciState: null | "pending" | "running" | "passing" | "failing"; paused: number }[];
 export type GetApiSupermeshTicketidResponse = {
   ticket: { prepareError: null | string; id: string; mainAgentId: null | string; projectId: string; status: "done" | "cancelled" | "queued" | "running" | "idle" | "review" | "completed"; channelId: string; title: string; createdAt: string; updatedAt: string; description: null | string; startedAt: null | string; endedAt: null | string; prUrl: null | string; prState: null | "closed" | "open" | "merged"; ciState: null | "pending" | "running" | "passing" | "failing"; paused: number };
-  stage: "cancelled" | "queued" | "running" | "review" | "ended" | "needs_human";
+  stage: "cancelled" | "queued" | "running" | "idle" | "review" | "ended" | "needs_human";
   project: null | { id: string; createdAt: string; updatedAt: string; name: string; workspaceId: string; directory: string; remoteUrl: null | string; enabled: number; orchestratorSessionId: null | string; defaultMainAgentId: null | string };
   executions: { id: string; status: "queued" | "running" | "ended"; title: null | string; createdAt: string; ticketId: string; startedAt: null | string; endedAt: null | string; priority: "human" | "background"; endedReason: null | "failed" | "completed" | "stopped" | "restarted"; branch: null | string; worktree: null | string; reportState: null | "failed" | "progress" | "ready" | "dropped"; report: null | string; reportAt: null | string; backgroundUntil: null | string; recoveryNote: null | string }[];
   dependencies: { kind: "depends" | "relates"; createdAt: string; ticketId: string; relatedId: string }[];

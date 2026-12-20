@@ -50,7 +50,7 @@ export const list_ticket = defineTool({
 
 export const link_ticket = defineTool({
   name: 'link_ticket',
-  description: '建一张工单到另一张工单的关联。限本项目；跨项目依赖由 Supervisor 的 link_dependency 记。',
+  description: '建一张工单到另一张工单的关联。限本项目。',
   parameters: {
     ticketId: {
       type: 'string',

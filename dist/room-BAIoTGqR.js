@@ -3220,22 +3220,17 @@ function deriveStage(ticket, worker, pendingAsk) {
 	if (ticket.status === "cancelled") return "cancelled";
 	if (ticket.status === "done" || ticket.status === "completed") return "ended";
 	if (pendingAsk) return "needs_human";
-	if (!worker) {
-		if (ticket.status === "queued") return "queued";
-		if (ticket.status === "running") return "running";
-		if (ticket.status === "review") return "review";
-		return "ended";
-	}
+	if (!worker) return ticket.status;
 	if (worker.reportState === "failed") return "needs_human";
 	if (worker.status === "running") return "running";
 	if (worker.status === "queued") return "queued";
 	if (worker.reportState === "ready") {
 		const reviewablePr = Boolean(ticket.prUrl) && ticket.prState !== "merged" && ticket.prState !== "closed";
-		return ticket.status === "review" || reviewablePr ? "review" : "ended";
+		if (ticket.status === "review" || reviewablePr) return "review";
 	}
 	if (ticket.status === "review" && worker.endedReason !== "failed") return "review";
 	if (worker.endedReason === "failed") return "needs_human";
-	return "ended";
+	return ticket.status;
 }
 function effectivePrepareError(ticket, worker) {
 	if (!ticket.prepareError || isTicketClosed(ticket.status)) return null;
@@ -3499,7 +3494,7 @@ var Ticket = class Ticket extends Model {
 			].includes(state.stage);
 			if (filters.status === "blocked") return !["ended", "cancelled"].includes(state.stage) && (row.paused !== 0 || state.stage === "needs_human");
 			if (filters.status === "completed") return state.stage === "ended";
-			if (filters.status === "idle") return row.status === "idle";
+			if (filters.status === "idle") return state.stage === "idle";
 			return state.stage === filters.status;
 		});
 		const total = matching.length;
@@ -15991,7 +15986,7 @@ const presets = [
 	"supervisor"
 ];
 const presetIds = new Set(presets);
-const workerExcludedPresets = /* @__PURE__ */ new Set(["cordis"]);
+const workerExcludedPresets = /* @__PURE__ */ new Set(["cordis", "worker"]);
 const registered = /* @__PURE__ */ new Set();
 const activeWorkers = /* @__PURE__ */ new Set();
 const persistedMetaCache = /* @__PURE__ */ new Map();
@@ -16555,13 +16550,13 @@ const inbox = defineService({
 			agent.followup(reminderMessage);
 			return;
 		}
-		const headline = `你有${mailbox.pendingCount}个未处理邮件。用 read_mailbox 读取邮件和项目上下文，处理完成后显式完成邮件。`;
+		const headline = `你有${mailbox.pendingCount}个未处理邮件。用 inbox_read 读取邮件和项目上下文，处理完成后显式完成邮件。`;
 		const textParts = [headline];
 		if (mailbox.role === "reception" && mailbox.messages.length > 0 && mailbox.messages.length <= 3) {
 			const nowIso = (/* @__PURE__ */ new Date()).toISOString();
 			const unreadIds = mailbox.messages.filter((item) => !item.readAt).map((item) => item.id);
 			if (unreadIds.length > 0) await db.inbox.markRead(unreadIds, nowIso).catch(() => void 0);
-			const inlineParts = [`你有 ${mailbox.pendingCount} 条待处理聊天/协作消息（已内联全文与近期上下文，可直接 send_channel / delegate_to_orchestrator / inbox_kill，无需额外调 read_mailbox）：`];
+			const inlineParts = [`你有 ${mailbox.pendingCount} 条待处理聊天/协作消息（已内联全文与近期上下文，可直接 send_channel / delegate_to_orchestrator / inbox_kill，无需额外调 inbox_read）：`];
 			for (const item of mailbox.messages) {
 				if (item.thread?.kind === "chat" && item.threadId) await markThread({ agent }, item.threadId).catch(() => void 0);
 				const meta = [
@@ -22615,7 +22610,7 @@ async function normalizeAndValidateTicketApproval(params) {
 	const summary = params.approval.summary?.trim() || void 0;
 	if (!params.trigger || !params.thread || params.thread.kind !== "chat" || !params.thread.channelId.trim()) throw new Error("附带 approval 发起建单确认时，必须提供聊天渠道触发的 triggerId");
 	if (!title) throw new Error("approval.title 不能为空，请写清拟创建的工单标题");
-	if (projectId && !await db.project.findById(projectId)) throw new Error(`approval.projectId "${projectId}" 不存在，请通过 read_mailbox 或 read_channel 核对可用项目 ID`);
+	if (projectId && !await db.project.findById(projectId)) throw new Error(`approval.projectId "${projectId}" 不存在，请通过 inbox_read 或 read_channel 核对可用项目 ID`);
 	return {
 		title,
 		...projectId ? { projectId } : {},
@@ -22836,7 +22831,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-Ds35B8Wo.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-CG3yTmvE.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -22884,7 +22879,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-D9srwrrW.js");
+					const { chat } = await import("./chat-BZquUXMc.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -22904,10 +22899,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-D9srwrrW.js");
+			const { chat } = await import("./chat-BZquUXMc.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-Ds35B8Wo.js");
+			const { bot } = await import("./bot-CG3yTmvE.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -28537,7 +28532,7 @@ async function remindMissedDispatch(ticket) {
 		kind: "ticket",
 		ticketId: ticket.id,
 		title: ticket.title,
-		message: `${ticket.id} 可以派工：没有未完成的前置依赖。用 create_worker 开工。`
+		message: `${ticket.id} 可以派工：没有未完成的前置依赖。用 dispatch_worker 开工。`
 	});
 }
 /** 派工失败必须让编排看见原因：票退回 queued 后不会自动重试，只能由它显式重派。 */
@@ -28552,7 +28547,7 @@ async function notifyDispatchFailure(ticketId, reason, at) {
 		kind: "notice",
 		ticketId: ticket.id,
 		title: ticket.title,
-		message: `${ticket.id} 派工失败：${reason}。票已退回 queued；用 create_worker 重新派工。`
+		message: `${ticket.id} 派工失败：${reason}。票已退回 queued；用 dispatch_worker 重新派工。`
 	}).catch(() => void 0);
 }
 async function deferWhileWaiting(current) {
@@ -28584,7 +28579,7 @@ async function closingText(id) {
 }
 /**
 * Worker 是独立根会话，不在官方 subagent 树里，拿不到官方的结算通知。
-* 结算落成项目编排的一条邮件：会话里只留紧凑通知，收尾文本由 read_mailbox 取。
+* 结算落成项目编排的一条邮件：会话里只留紧凑通知，收尾文本由 inbox_read 取。
 */
 async function notifyRouter(current, reason) {
 	try {
