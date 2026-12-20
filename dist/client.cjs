@@ -74206,6 +74206,10 @@ const TICKET_STATUS_OPTIONS = [
 		label: "overviewStatusReview"
 	},
 	{
+		id: "idle",
+		label: "ticketStatusIdle"
+	},
+	{
 		id: "completed",
 		label: "ticketStageEnded"
 	},
@@ -74225,6 +74229,10 @@ const TICKET_STAGE_META = {
 	},
 	queued: {
 		label: "ticketStatusQueued",
+		tone: "quiet"
+	},
+	idle: {
+		label: "ticketStatusIdle",
 		tone: "quiet"
 	},
 	review: {

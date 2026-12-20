@@ -2659,14 +2659,20 @@ const cases = {
     const runningRow = (await db.ticket.findManyPage(1, 10, { query: 'prep-complete' })).data[0]
     assert.equal(runningRow.stage, 'running')
     assert.equal(runningRow.prepareError, 'worktree_branch_conflict', '还在运行的 Worker 分支冲突仍要能被看到')
+    const completedBeforeIdle = (await db.ticket.countFiltered()).completed
     completeHold.release()
     await waitFor(async () => (await db.worker.findById(complete.id)).status === 'ended')
     await settle()
     assert.equal((await db.worker.findById(complete.id)).endedReason, 'completed')
+    assert.equal((await db.ticket.findById('prep-complete')).status, 'idle')
     assert.equal((await db.ticket.findById('prep-complete')).prepareError, null, '完成结算后清除准备错误')
     const completeRow = (await db.ticket.findManyPage(1, 10, { query: 'prep-complete' })).data[0]
-    assert.equal(completeRow.stage, 'ended')
+    assert.equal(completeRow.stage, 'idle')
     assert.equal(completeRow.prepareError, null)
+    assert.equal((await db.ticket.countFiltered()).completed, completedBeforeIdle, 'worker 结束回到 idle 的票不计入 completed')
+    assert.equal((await db.ticket.findManyPage(1, 10, { status: 'completed' })).data.some(row => row.id === 'prep-complete'), false)
+    assert.equal((await db.ticket.findManyPage(1, 10, { status: 'idle' })).data.some(row => row.id === 'prep-complete'), true)
+    assert.equal((await db.ticket.listFiltered({ projectId: p.id })).find(row => row.id === 'prep-complete')?.stage, 'idle')
     // 失败结算：报告失败的 Worker 进入需要人阶段，准备错误被清掉，只留失败摘要。
     const failed = await setup('prep-failed')
     const failedHold = runtime.holdPreStep()
@@ -2704,7 +2710,7 @@ const cases = {
     assert.equal((await db.ticket.findById('prep-ask')).prepareError, null)
     const askRow = (await db.ticket.findManyPage(1, 10, { query: 'prep-ask' })).data[0]
     assert.equal(askRow.stage, 'needs_human')
-    // 后台回收：过期后台 Worker 被停止并结单，准备错误清理，阶段已结束。
+    // 后台回收：过期后台 Worker 被停止并结单，准备错误清理，票回到等待触发。
     const background = await setup('prep-background')
     const backgroundHold = runtime.holdPreStep()
     await session.send(background.id, '执行这张票', 'queue', 'prep:background')
@@ -2718,7 +2724,7 @@ const cases = {
     assert.equal((await db.worker.findById(background.id)).endedReason, 'stopped')
     assert.equal((await db.ticket.findById('prep-background')).prepareError, null)
     const backgroundRow = (await db.ticket.findManyPage(1, 10, { query: 'prep-background' })).data[0]
-    assert.equal(backgroundRow.stage, 'ended')
+    assert.equal(backgroundRow.stage, 'idle')
   },
   /**
    * 报 ready 的落点看票有没有变更请求：没有 PR 的票直接 completed，
@@ -2752,10 +2758,14 @@ const cases = {
     assert.equal(completed.status, 'completed', 'ready without a pull request must complete the ticket')
     assert.notEqual(completed.endedAt, null, 'completed is terminal and records its end time')
     assert.equal((await db.worker.findById(completedWorker.id)).status, 'ended')
+    assert.equal((await db.ticket.findManyPage(1, 10, { query: 'ready-without-pr' })).data[0].stage, 'ended')
 
     const reviewWorker = await run('ready-with-pr', 'https://github.com/example/ready-settlement/pull/7')
     assert.equal((await db.ticket.findById('ready-with-pr')).status, 'review', 'ready with a pull request must wait for review')
     assert.equal((await db.worker.findById(reviewWorker.id)).status, 'ended')
+    assert.equal((await db.ticket.findManyPage(1, 10, { query: 'ready-with-pr' })).data[0].stage, 'review')
+    assert.equal((await db.ticket.countFiltered()).completed, 1, 'completed 票计入完成数，review 票不计入')
+    assert.deepEqual((await db.ticket.findManyPage(1, 10, { status: 'completed' })).data.map(row => row.id), ['ready-without-pr'])
   },
   async answerNotice() {
     const p = await project('answer-notice-project')
