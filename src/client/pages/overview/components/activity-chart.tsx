@@ -1,18 +1,12 @@
 import type { } from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { ReactNode } from 'react'
-import type { GetApiSupermeshTriggerResponse } from '@/client/apis/index.type'
+import type { GetApiSupermeshTriggerStatsResponse } from '@/client/apis/index.type'
 import { useId } from 'react'
 import { Area, AreaChart, ResponsiveContainer } from 'recharts'
 
-export function ActivityChart({ triggers: source }: { triggers: GetApiSupermeshTriggerResponse }): ReactNode {
+export function ActivityChart({ buckets }: { buckets: GetApiSupermeshTriggerStatsResponse['buckets'] }): ReactNode {
   const id = useId().replaceAll(':', '')
-  const now = Date.now()
-  const triggers = source.filter(trigger => Date.parse(trigger.at) >= now - 86400000 && Date.parse(trigger.at) <= now)
-  const activity = Array.from({ length: 24 }, (_, index) => {
-    const end = now - (23 - index) * 3600000
-    const start = end - 3600000
-    return { time: new Date(end).toISOString(), messages: triggers.filter(trigger => Date.parse(trigger.at) >= start && (index === 23 ? Date.parse(trigger.at) <= end : Date.parse(trigger.at) < end)).length }
-  })
+  const activity = buckets.map(bucket => ({ time: bucket.end, messages: bucket.count }))
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 h-37 opacity-60" aria-hidden="true" style={{ maskImage: 'linear-gradient(to right, transparent 5%, black 70%)' }}>
       <ResponsiveContainer width="100%" height="100%" minWidth={0}>

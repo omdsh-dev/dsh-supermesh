@@ -133,7 +133,7 @@ function toContextThread(row: {
   return {
     triggerId: row.triggerId,
     threadId: row.id,
-    relation: row.relation,
+    relation: row.relation as ContextRelation,
     createdAt: row.linkCreatedAt,
     thread: {
       id: row.id,

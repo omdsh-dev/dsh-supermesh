@@ -1,11 +1,10 @@
-import type { GetApiSupermeshDeliveryResponse, GetApiSupermeshProjectResponse, GetApiSupermeshSubscriptionResponse, GetApiSupermeshThreadResponse, GetApiSupermeshTriggerDispositionResponse, GetApiSupermeshTriggerResponse } from '@/client/apis/index.type'
 import type { DshSupermeshKey, T } from '@/client/locale'
 import type { OverviewChannelKind } from '@/client/types'
 import type { InboxTarget } from '@/database/inbox-roles'
 import type { ThreadKind, ThreadTriage, TriggerKind, TriggerThreadRelation } from '@/database/types'
 import type { InboxDisplayStatus } from '@/utils/display'
 import { CHANNELS, isChannelKind } from '@/client/config/channels'
-import { formatDeliveryError, inboxDisplayStatus, middleEllipsis, parseThreadTarget } from '@/utils/display'
+import { middleEllipsis, parseThreadTarget } from '@/utils/display'
 
 export interface DispositionRecord {
   id?: string
@@ -146,37 +145,9 @@ export function deliveryStatus(record: EventRecord): DeliveryStatus {
   return record.deliveries.length ? 'done' : 'not-delivered'
 }
 
-export function filterRecords(records: readonly EventRecord[], filters: Filters): EventRecord[] {
-  const query = filters.query.trim().toLocaleLowerCase()
-  return records.filter(record =>
-    (filters.channel === 'all' || record.channel === filters.channel)
-    && (filters.status === 'all' || deliveryStatus(record) === filters.status)
-    && (filters.kind === 'all' || record.kind === filters.kind)
-    && (!filters.mentionedOnly || record.mentioned)
-    && (!query || [record.id, record.actor, record.channel, record.thread.ref, record.thread.project, record.ref, record.thread.title, record.text, ...record.tickets].join(' ').toLocaleLowerCase().includes(query)),
-  ).sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.id.localeCompare(a.id))
-}
-
 export interface Topic {
   latest: EventRecord
   events: readonly EventRecord[]
-}
-
-export function groupTopics(records: readonly EventRecord[]): Topic[] {
-  const grouped = new Map<string, EventRecord[]>()
-  for (const record of records) {
-    const events = grouped.get(record.thread.id) ?? []
-    events.push(record)
-    grouped.set(record.thread.id, events)
-  }
-  return [...grouped.values()].map((events) => {
-    events.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.id.localeCompare(a.id))
-    return { latest: events[0], events }
-  }).sort((a, b) => Date.parse(b.latest.at) - Date.parse(a.latest.at) || b.latest.id.localeCompare(a.latest.id))
-}
-
-export function filterTopics(topics: readonly Topic[], filters: Filters): Topic[] {
-  return topics.filter(topic => filterRecords(topic.events, filters).length > 0)
 }
 
 export const TRIAGE = { pending: 'triggerTriagePending', claimed: 'triggerTriageClaimed', ignored: 'triggerTriageIgnored' } as const
@@ -200,58 +171,4 @@ export const OUTCOMES: Partial<Record<string, DshSupermeshKey>> = {
   skipped: 'triggerOutcomeSkipped',
   reattached: 'triggerOutcomeReattached',
   created: 'triggerOutcomeCreated',
-}
-
-export interface RecordSource {
-  project: GetApiSupermeshProjectResponse | null | undefined
-  trigger: GetApiSupermeshTriggerResponse | null | undefined
-  thread: GetApiSupermeshThreadResponse | null | undefined
-  subscription: GetApiSupermeshSubscriptionResponse | null | undefined
-  delivery: GetApiSupermeshDeliveryResponse | null | undefined
-  trace?: GetApiSupermeshTriggerDispositionResponse | null | undefined
-}
-
-export function recordsOf(source: RecordSource): EventRecord[] {
-  const { project, trigger, thread, subscription, delivery, trace } = source
-  if (!project || !trigger || !thread || !subscription || !delivery)
-    return []
-  return trigger.flatMap((item) => {
-    const topic = thread.find(row => row.id === item.threadId)
-    if (!topic)
-      return []
-    return [{
-      id: item.id,
-      channel: item.channelId,
-      kind: item.kind,
-      actor: item.actorName ?? '',
-      human: Boolean(item.human),
-      mentioned: Boolean(item.mentioned),
-      text: item.text,
-      at: item.at,
-      ref: item.ref ?? undefined,
-      url: item.url ?? undefined,
-      thread: { id: topic.id, kind: topic.kind, ref: topic.refId, title: topic.title, triage: topic.triage, project: project.find(row => row.id === topic.projectId)?.name, url: topic.url ?? undefined },
-      tickets: subscription.filter(link => link.threadId === topic.id).map(link => link.ticketId),
-      deliveries: delivery.filter(message => message.triggerId === item.id).map(message => ({ target: message.type, project: project.find(row => row.id === message.projectId)?.name, ticketId: message.ticketId ?? undefined, status: inboxDisplayStatus(message), read: Boolean(message.readAt), attempts: message.deliveryAttempts, error: formatDeliveryError(message.deliveryError) ?? undefined })),
-      dispositions: trace?.find(row => row.triggerId === item.id)?.dispositions ?? [],
-      route: (() => {
-        const found = trace?.find(row => row.triggerId === item.id)
-        return { requeued: found?.requeued ?? false, requeuedAt: found?.requeuedAt ?? null, fanout: found?.fanout ?? [], handbacks: found?.handbacks ?? [] }
-      })(),
-      contexts: (item.contexts ?? []).map(context => ({
-        relation: context.relation,
-        createdAt: context.createdAt,
-        thread: {
-          id: context.thread.id,
-          channel: context.thread.channelId,
-          kind: context.thread.kind,
-          ref: context.thread.refId,
-          title: context.thread.title,
-          triage: context.thread.triage,
-          project: project.find(row => row.id === context.thread.projectId)?.name,
-          url: context.thread.url ?? undefined,
-        },
-      })),
-    }]
-  })
 }
