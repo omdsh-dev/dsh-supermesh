@@ -42,6 +42,7 @@ export const TICKET_STATUS_OPTIONS = [
   { id: 'queued', label: 'ticketStatusQueued' },
   { id: 'running', label: 'overviewStatusRunning' },
   { id: 'review', label: 'overviewStatusReview' },
+  { id: 'idle', label: 'ticketStatusIdle' },
   { id: 'completed', label: 'ticketStageEnded' },
   { id: 'cancelled', label: 'ticketStatusCancelled' },
 ] as const satisfies readonly { id: TicketStatusFilter, label: DshSupermeshKey }[]
@@ -50,6 +51,7 @@ export const TICKET_STAGE_META: Record<TicketStage, { label: DshSupermeshKey, to
   needs_human: { label: 'ticketStageNeedsHuman', tone: 'warning' },
   running: { label: 'overviewStatusRunning', tone: 'info' },
   queued: { label: 'ticketStatusQueued', tone: 'quiet' },
+  idle: { label: 'ticketStatusIdle', tone: 'quiet' },
   review: { label: 'overviewStatusReview', tone: 'warning' },
   ended: { label: 'ticketStageEnded', tone: 'success' },
   cancelled: { label: 'ticketStatusCancelled', tone: 'quiet' },

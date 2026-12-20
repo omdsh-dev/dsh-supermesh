@@ -337,7 +337,7 @@ export class Ticket extends Model<DB, 'ticket'> {
       if (filters.status === 'completed')
         return state.stage === 'ended'
       if (filters.status === 'idle')
-        return row.status === 'idle'
+        return state.stage === 'idle'
       return state.stage === filters.status
     })
     const total = matching.length
