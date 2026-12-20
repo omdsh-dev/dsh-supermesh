@@ -5668,6 +5668,34 @@ function AgentIcon(props) {
 	} else t6 = $[7];
 	return t6;
 }
+function ReceptionIcon(props) {
+	const $ = (0, import_dist.c)(3);
+	let t0;
+	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
+		t0 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" });
+		$[0] = t0;
+	} else t0 = $[0];
+	let t1;
+	if ($[1] !== props) {
+		t1 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("svg", {
+			width: 16,
+			height: 16,
+			xmlns: "http://www.w3.org/2000/svg",
+			viewBox: "0 0 24 24",
+			fill: "none",
+			stroke: "currentColor",
+			strokeWidth: "2",
+			strokeLinecap: "round",
+			strokeLinejoin: "round",
+			"aria-hidden": "true",
+			...props,
+			children: t0
+		});
+		$[1] = props;
+		$[2] = t1;
+	} else t1 = $[2];
+	return t1;
+}
 function GitForkIcon(props) {
 	const $ = (0, import_dist.c)(7);
 	let t0;
@@ -74842,34 +74870,6 @@ function ObserverIcon(props) {
 	} else t2 = $[3];
 	return t2;
 }
-function ReceptionIcon(props) {
-	const $ = (0, import_dist.c)(3);
-	let t0;
-	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
-		t0 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" });
-		$[0] = t0;
-	} else t0 = $[0];
-	let t1;
-	if ($[1] !== props) {
-		t1 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("svg", {
-			width: 16,
-			height: 16,
-			xmlns: "http://www.w3.org/2000/svg",
-			viewBox: "0 0 24 24",
-			fill: "none",
-			stroke: "currentColor",
-			strokeWidth: "2",
-			strokeLinecap: "round",
-			strokeLinejoin: "round",
-			"aria-hidden": "true",
-			...props,
-			children: t0
-		});
-		$[1] = props;
-		$[2] = t1;
-	} else t1 = $[2];
-	return t1;
-}
 const ROLES = [
 	{
 		role: "reception",
@@ -86843,8 +86843,15 @@ function SessionRoleHeaderBadge({ sessionId, useSessions }) {
 	});
 }
 // src/client/index.tsx
+const ROLE_ICONS = {
+	reception: ReceptionIcon,
+	orchestrator: GitForkIcon,
+	manager: Layers2Icon,
+	supervisor: UsersRoundIcon,
+	worker: AgentIcon
+};
 function SessionRoleIcon(t0) {
-	const $ = (0, import_dist.c)(5);
+	const $ = (0, import_dist.c)(3);
 	const { sessionId } = t0;
 	let t1;
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
@@ -86856,39 +86863,14 @@ function SessionRoleIcon(t0) {
 	} else t1 = $[0];
 	const { data } = useQuery(t1);
 	const role = data?.sessions.find((session) => session.sessionId === sessionId)?.role;
-	if (role === "orchestrator") {
-		let t2;
-		if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
-			t2 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(GitForkIcon, {});
-			$[1] = t2;
-		} else t2 = $[1];
-		return t2;
-	}
-	if (role === "manager") {
-		let t2;
-		if ($[2] === Symbol.for("react.memo_cache_sentinel")) {
-			t2 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Layers2Icon, {});
-			$[2] = t2;
-		} else t2 = $[2];
-		return t2;
-	}
-	if (role === "supervisor") {
-		let t2;
-		if ($[3] === Symbol.for("react.memo_cache_sentinel")) {
-			t2 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(UsersRoundIcon, {});
-			$[3] = t2;
-		} else t2 = $[3];
-		return t2;
-	}
-	if (role === "worker") {
-		let t2;
-		if ($[4] === Symbol.for("react.memo_cache_sentinel")) {
-			t2 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(AgentIcon, {});
-			$[4] = t2;
-		} else t2 = $[4];
-		return t2;
-	}
-	return null;
+	const Icon = role && Object.hasOwn(ROLE_ICONS, role) ? ROLE_ICONS[role] : null;
+	let t2;
+	if ($[1] !== Icon) {
+		t2 = Icon ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Icon, {}) : null;
+		$[1] = Icon;
+		$[2] = t2;
+	} else t2 = $[2];
+	return t2;
 }
 function _temp() {
 	return getApiSupermeshSessionRole();
