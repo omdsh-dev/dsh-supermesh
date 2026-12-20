@@ -1,4 +1,4 @@
-import { $ as addressedToBot, A as chatEnvironment, B as setting, C as githubResource, D as inbox, E as bot, F as registerMissingThreads, G as isThreadSubscribedForTrigger, H as channelResource, I as resolveChatTriggerAuthority, J as relayChatReplyToReception, K as markThread, L as triggerStrength, M as authorizationDenialMessage, N as isChannelAdministrator, O as session, P as latestTriggerStrength, Q as questionParameters, R as chat, S as isGitChannelId, T as worktree, U as filterContextThreadsForRole, V as assertRoleCanReadThread, W as filterTicketThreadsForRole, X as requireObserved, Y as replyKey, Z as shortKind, _ as isBotChannelId, _t as record, a as worker$1, at as extractChatScopeAndId, b as shell, bt as ChannelError, c as isMemorySection, ct as resolveGroupPolicy, d as consumeTicketApprovalGrant, dt as readChatArchive, et as ticketAllowed, f as findTicketApprovalGrant, ft as db, g as resolveEffectiveTicketPolicy, gt as number, h as registerTicketApproval, ht as now, i as extractBotScopeAndId, it as CHAT_SCENARIO_PRESET_LABELS, j as authorization, k as references, l as memory, lt as isChatChannelId, m as normalizeAndValidateTicketApproval, mt as DSH_PLUGIN_HOME, n as formatRoundContext, nt as triggerRouting, o as archive, ot as isGroupListened, p as hasTicketApprovalGrant, pt as isOpenAsk, q as relayChatAskToReception, r as enqueueQuestion, rt as defineService, s as server, st as resolveEffectivePersona, t as registerDsBot, tt as ticketAuthorizationRequired, u as channel, ut as listChatChannelIds, v as courier, vt as text, w as project, x as hasGitCapability, y as git, yt as timestamp, z as roleModel } from "./room-fO9bYUSK.js";
+import { $ as addressedToBot, A as chatEnvironment, B as setting, C as githubResource, D as inbox, E as bot, F as registerMissingThreads, G as isThreadSubscribedForTrigger, H as channelResource, I as resolveChatTriggerAuthority, J as relayChatReplyToReception, K as markThread, L as triggerStrength, M as authorizationDenialMessage, N as isChannelAdministrator, O as session, P as latestTriggerStrength, Q as questionParameters, R as chat, S as isGitChannelId, T as worktree, U as filterContextThreadsForRole, V as assertRoleCanReadThread, W as filterTicketThreadsForRole, X as requireObserved, Y as replyKey, Z as shortKind, _ as isBotChannelId, _t as record, a as worker$1, at as extractChatScopeAndId, b as shell, bt as ChannelError, c as isMemorySection, ct as resolveGroupPolicy, d as consumeTicketApprovalGrant, dt as readChatArchive, et as ticketAllowed, f as findTicketApprovalGrant, ft as db, g as resolveEffectiveTicketPolicy, gt as number, h as registerTicketApproval, ht as now, i as extractBotScopeAndId, it as CHAT_SCENARIO_PRESET_LABELS, j as authorization, k as references, l as memory, lt as isChatChannelId, m as normalizeAndValidateTicketApproval, mt as DSH_PLUGIN_HOME, n as formatRoundContext, nt as triggerRouting, o as archive, ot as isGroupListened, p as hasTicketApprovalGrant, pt as isOpenAsk, q as relayChatAskToReception, r as enqueueQuestion, rt as defineService, s as server, st as resolveEffectivePersona, t as registerDsBot, tt as ticketAuthorizationRequired, u as channel, ut as listChatChannelIds, v as courier, vt as text, w as project, x as hasGitCapability, y as git, yt as timestamp, z as roleModel } from "./room-C_05-rRO.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -3860,7 +3860,6 @@ const ticketIssues = defineService({
 							const claim = await models.ticket.claimPullRequest(ticketId, id, topic.url, at);
 							if (!claim.ok) {
 								if (claim.reason === "owned") throw new Error(`这条变更请求已经绑定在 ${claim.owner} 上：一个 PR 只能属于一张票，不能同时挂到两张。`);
-								if (claim.reason === "bound") throw new Error(`这张票已经绑定了另一个变更请求（${target.prUrl}），不能再挂第二个。`);
 								throw new Error("工单已结束");
 							}
 						} else await models.links.link(ticketId, id, at, relation);
@@ -5066,7 +5065,7 @@ const forge = defineService({
 				return;
 			}
 			const ticket = await db.ticket.findById(worker.ticketId);
-			if (!ticket || ticket.prUrl || [
+			if (!ticket || [
 				"done",
 				"completed",
 				"cancelled"
@@ -5082,7 +5081,7 @@ const forge = defineService({
 	},
 	async reconcile() {
 		for (const ticket of await db.ticket.listOpen()) {
-			if (ticket.prUrl || reconciled.has(ticket.id)) continue;
+			if (reconciled.has(ticket.id)) continue;
 			if (ticket.status !== "idle" && ticket.status !== "review") continue;
 			reconciled.add(ticket.id);
 			const worker = (await db.worker.listByTicket(ticket.id)).at(-1);
@@ -5191,19 +5190,23 @@ async function changeRequestOf(project, url) {
 	return changeRequestScopeOf(resolved.provider, url, resolved.target.site) === resolved.provider.source(resolved.target);
 }
 async function attach(ticket, project, urls) {
-	let refusal = {
+	if (!urls.length) return {
 		ok: false,
 		reason: "repository"
 	};
-	for (const url of urls) {
+	const owned = new Set(await db.ticket.ownedPullRequestUrls(ticket.id));
+	const pending = urls.filter((url) => !owned.has(url));
+	if (!pending.length) return { ok: true };
+	let refusal;
+	for (const url of pending) {
 		const current = await db.ticket.findById(ticket.id);
-		if (!current) return {
+		if (!current || [
+			"done",
+			"completed",
+			"cancelled"
+		].includes(current.status)) return {
 			ok: false,
 			reason: "closed"
-		};
-		if (current.prUrl) return current.prUrl === url ? { ok: true } : {
-			ok: false,
-			reason: "bound"
 		};
 		if (!await changeRequestOf(project, url)) {
 			refusal = {
@@ -5213,12 +5216,17 @@ async function attach(ticket, project, urls) {
 			continue;
 		}
 		const threadId = await ensureThread(current, project, url);
-		if (!threadId) continue;
+		if (!threadId) {
+			refusal = {
+				ok: false,
+				reason: "repository"
+			};
+			continue;
+		}
 		const claim = await db.ticket.claimPullRequest(current.id, threadId, url, now());
-		if (claim.ok) return claim;
-		refusal = claim;
+		if (!claim.ok) refusal = claim;
 	}
-	return refusal;
+	return refusal ?? { ok: true };
 }
 async function ensureThread(ticket, project, url) {
 	const resolved = await git.resolveForRemote(project.remoteUrl);
@@ -5267,7 +5275,7 @@ const report = defineTool({
 		},
 		changeRequest: {
 			type: "string",
-			description: "变更请求的真实 Web 地址（GitHub PR / GitLab MR）。开完或接手 PR/MR 后带上，插件据此把票挂到变更请求上；不要编造。"
+			description: "变更请求的真实 Web 地址（GitHub PR / GitLab MR）。每新开或接手一条就传入，票会跟踪多条；替换或拆分也逐条传入，不要编造。"
 		}
 	},
 	output: {

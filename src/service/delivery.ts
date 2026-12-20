@@ -1,10 +1,13 @@
+import type { Selectable } from 'kysely'
 import type { InboxRow } from '@/database/inbox-roles'
 import type { DeliveryAcknowledgement } from '@/database/models/delivery-ack'
+import type { DB } from '@/database/types'
 import { db } from '@/database'
 import { isBlockedDelivery } from '@/utils/display'
 import { defineService } from '@/utils/service'
 
 export type DeliveryRow = InboxRow & { deliveryAcknowledged: boolean }
+export type BlockedDeliveryRow = DeliveryRow & { thread: Selectable<DB['thread']> | null }
 
 export function deliveryAcknowledged(
   row: Pick<InboxRow, 'deliveryAttempts' | 'status' | 'deliveryState' | 'deliveryError'>,
@@ -36,8 +39,36 @@ async function listRecent(limit = 100): Promise<DeliveryRow[]> {
   }))
 }
 
+async function listBlocked(): Promise<BlockedDeliveryRow[]> {
+  const rows = await db.inbox.listBlocked()
+  const acks = await db.deliveryAck.list(rows.map(row => row.id))
+  const blocked = rows
+    .map(row => ({ ...row, deliveryAcknowledged: deliveryAcknowledged(row, acks.get(row.id)) }))
+    .filter(row => isBlockedDelivery(row))
+  const missingTriggerIds = [...new Set(blocked.filter(row => !row.threadId && row.triggerId).map(row => row.triggerId!))]
+  const triggerThreads = new Map<string, string>()
+  if (missingTriggerIds.length) {
+    const triggers = await Promise.all(missingTriggerIds.map(id => db.trigger.findById(id)))
+    for (const trigger of triggers) {
+      if (trigger)
+        triggerThreads.set(trigger.id, trigger.threadId)
+    }
+  }
+  const threadIds = [...new Set([
+    ...blocked.flatMap(row => row.threadId ? [row.threadId] : []),
+    ...triggerThreads.values(),
+  ])]
+  const threads = await db.thread.listByIds(threadIds)
+  const threadById = new Map(threads.map(thread => [thread.id, thread]))
+  return blocked.map(row => ({
+    ...row,
+    thread: threadById.get(row.threadId ?? triggerThreads.get(row.triggerId ?? '') ?? '') ?? null,
+  }))
+}
+
 export const delivery = defineService({
   listRecent,
+  listBlocked,
   async acknowledge(ids: readonly string[]): Promise<number> {
     const now = new Date().toISOString()
     let acknowledged = 0

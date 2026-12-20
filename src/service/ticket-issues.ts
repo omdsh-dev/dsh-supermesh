@@ -155,8 +155,6 @@ export const ticketIssues = defineService({
               if (!claim.ok) {
                 if (claim.reason === 'owned')
                   throw new Error(`这条变更请求已经绑定在 ${claim.owner} 上：一个 PR 只能属于一张票，不能同时挂到两张。`)
-                if (claim.reason === 'bound')
-                  throw new Error(`这张票已经绑定了另一个变更请求（${target.prUrl}），不能再挂第二个。`)
                 throw new Error('工单已结束')
               }
             }

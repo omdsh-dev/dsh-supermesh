@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { getApiSupermeshTrigger, getApiSupermeshTriggerDisposition } from '@/client/apis'
+import { getApiSupermeshTriggerStats } from '@/client/apis'
 import { ActivityIcon } from '@/client/components/icons'
 import { keys } from '@/client/config/query-keys'
 import { useTranslation } from '@/client/hooks/use-translation'
@@ -9,22 +9,9 @@ import { SummaryCard } from '@/client/pages/overview/components/summary-card'
 
 export function ActivityCard({ onMore }: { onMore: () => void }): ReactNode {
   const { t } = useTranslation()
-  const triggerQuery = useQuery({ queryKey: keys.trigger, queryFn: () => getApiSupermeshTrigger(), refetchInterval: 30_000 })
-  const traceQuery = useQuery({ queryKey: keys.triggerDisposition, queryFn: () => getApiSupermeshTriggerDisposition(), refetchInterval: 30_000 })
-  const { data: triggers } = triggerQuery
-  const isLoading = triggerQuery.isLoading || traceQuery.isLoading
-  const error = triggerQuery.error ?? traceQuery.error
-  const now = Date.now()
-  const recent = (triggers ?? []).filter(trigger => Date.parse(trigger.at) >= now - 86400000 && Date.parse(trigger.at) <= now)
-  const traceById = new Map((traceQuery.data ?? []).map(trace => [trace.triggerId, trace]))
-  let filtered = 0
-  for (const trigger of recent) {
-    const admission = traceById.get(trigger.id)?.dispositions.filter(item => item.stage === 'admission').at(-1)
-    if (!admission || admission.outcome === 'admitted')
-      continue
-    filtered++
-  }
-  const metrics = { received: recent.length, filtered, rate: recent.filter(trigger => Date.parse(trigger.at) >= now - 3600000).length }
+  const statsQuery = useQuery({ queryKey: keys.triggerStats, queryFn: () => getApiSupermeshTriggerStats(), refetchInterval: 30_000 })
+  const stats = statsQuery.data
+  const metrics = { received: stats?.received ?? 0, filtered: stats?.filtered ?? 0, rate: stats?.rate ?? 0 }
   return (
     <SummaryCard
       title={t('overviewReceived')}
@@ -32,11 +19,11 @@ export function ActivityCard({ onMore }: { onMore: () => void }): ReactNode {
       icon={<ActivityIcon width={18} height={18} className="shrink-0" />}
       actionLabel={t('overviewMoreActivity')}
       onMore={onMore}
-      background={error ? undefined : <ActivityChart triggers={triggers ?? []} />}
+      background={statsQuery.error ? undefined : <ActivityChart buckets={stats?.buckets ?? []} />}
     >
-      {error
-        ? <p role="alert" className="mt-auto text-xs leading-5 text-(--dsw-alias-state-error-primary)">{error instanceof Error ? error.message : '触发记录加载失败'}</p>
-        : isLoading
+      {statsQuery.error
+        ? <p role="alert" className="mt-auto text-xs leading-5 text-(--dsw-alias-state-error-primary)">{statsQuery.error instanceof Error ? statsQuery.error.message : '触发记录加载失败'}</p>
+        : statsQuery.isLoading
           ? <p role="status" className="mt-auto text-xs leading-5 text-(--dsw-alias-label-tertiary)">加载中…</p>
           : (
               <>

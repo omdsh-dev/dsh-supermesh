@@ -49,6 +49,17 @@ export class TicketThread {
       .execute()
   }
 
+  async listByThreads(threadIds: readonly string[]): Promise<Selectable<DB['ticket_thread']>[]> {
+    if (!threadIds.length)
+      return []
+    return this.db
+      .selectFrom('ticket_thread')
+      .selectAll()
+      .where('threadId', 'in', [...new Set(threadIds)])
+      .orderBy('createdAt')
+      .execute()
+  }
+
   async findRelation(ticketId: string, threadId: string): Promise<TicketThreadRelation | undefined> {
     const row = await this.db
       .selectFrom('ticket_thread')
@@ -120,6 +131,31 @@ export class TicketThread {
         return true
       }
       return false
+    }
+    return this.db.isTransaction ? run(this.db) : this.db.transaction().execute(run)
+  }
+
+  async ownPullRequest(ticketId: string, threadId: string, createdAt: string): Promise<void> {
+    const run = async (trx: Kysely<DB>): Promise<void> => {
+      const existing = await trx
+        .selectFrom('ticket_thread')
+        .select(['relation', 'ownsPullRequest'])
+        .where('ticketId', '=', ticketId)
+        .where('threadId', '=', threadId)
+        .executeTakeFirst()
+      if (!existing) {
+        const resolved = (await trx.selectFrom('ticket_thread').select('threadId').where('ticketId', '=', ticketId).executeTakeFirst()) ? 'followed' : 'source'
+        await trx.insertInto('ticket_thread').values({ ticketId, threadId, relation: resolved, ownsPullRequest: 1, createdAt }).execute()
+        return
+      }
+      if (existing.ownsPullRequest && existing.relation !== 'context')
+        return
+      await trx
+        .updateTable('ticket_thread')
+        .set({ ownsPullRequest: 1, ...(existing.relation === 'context' ? { relation: 'followed' as const } : {}) })
+        .where('ticketId', '=', ticketId)
+        .where('threadId', '=', threadId)
+        .execute()
     }
     return this.db.isTransaction ? run(this.db) : this.db.transaction().execute(run)
   }
