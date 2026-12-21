@@ -10675,9 +10675,9 @@ function createGitBinding(provider, channel) {
 			channel: provider.id,
 			detail: provider.detailErrors,
 			status: true,
-			scope: (project) => channel.scopeOf(project),
+			scopes: (project) => channel.scopesOf(project),
 			project: (projectId) => channel.project(projectId),
-			probe: (projectId, signal) => channel.probe(projectId, signal),
+			probe: (projectId, scope, signal) => channel.probeRepository(projectId, scope, signal),
 			collect: (context, signal) => channel.collectProject(context, signal),
 			collectBranch: (projectId, branch, signal) => provider.collectBranchCi(channel, projectId, branch, signal),
 			onFailure: (project, reason) => console.error(`[${provider.id}:collect] ${project.name} (${project.id}) -> ${reason}`)
@@ -22115,50 +22115,61 @@ var GitChannel = class {
 		if (matches.length !== 1) throw new ChannelError(matches.length ? "ambiguous_repository" : "unknown_repository");
 		return matches[0];
 	}
-	async scopeOf(project$1) {
+	async scopesOf(project$1) {
 		const site = await this.site();
 		let repos;
 		if (this.provider.requiresAvailableProject) {
 			const current = "available" in project$1 && "repositories" in project$1 ? project$1 : (await project.list()).find((row) => row.id === project$1.id);
-			if (!current || !current.available) return null;
+			if (!current || !current.available) return [];
 			repos = current.repositories.filter((repo) => repo.enabled && repo.available);
 		} else repos = await db.repository.listEnabledByProject(project$1.id);
 		const primary = await this.primaryIds(project$1.id);
+		const scopes = /* @__PURE__ */ new Set();
 		for (const repo of repos) {
 			if (!primary.has(repo.id)) continue;
 			const target = this.provider.remote(repo.remoteUrl, site);
-			if (target) return this.provider.source(target);
+			if (target) scopes.add(this.provider.source(target));
 		}
-		return null;
+		return [...scopes];
 	}
-	async probe(projectId, signal) {
+	async probe(projectId, signal, scope) {
+		return (await this.probeRepository(projectId, scope, signal)).environment;
+	}
+	async probeRepository(projectId, scope, signal) {
+		const { repos } = await this.repositories(projectId);
+		const site = await this.site();
+		const repo = repos.find((row) => !scope || this.provider.source(this.provider.remote(row.remoteUrl, site)) === scope);
+		if (!repo) throw new ChannelError("unknown_repository");
+		const key = JSON.stringify([
+			projectId,
+			repo.id,
+			site,
+			repo.remoteUrl
+		]);
 		const ttl = this.provider.probeTtlMs;
-		if (!ttl) return this.verify(projectId, signal);
-		const cached = this.probes.get(projectId);
+		if (!ttl) return this.verify(repo, site, signal);
+		const cached = this.probes.get(key);
 		if (cached && Date.now() - cached.at < ttl) return cached.identity;
-		const pending = this.verify(projectId, signal);
+		const pending = this.verify(repo, site, signal);
 		const entry = {
 			at: Date.now(),
 			identity: pending
 		};
-		this.probes.set(projectId, entry);
+		this.probes.set(key, entry);
 		pending.catch(() => {
-			if (this.probes.get(projectId) === entry) this.probes.delete(projectId);
+			if (this.probes.get(key) === entry) this.probes.delete(key);
 		});
 		return pending;
 	}
-	async verify(projectId, signal) {
-		const { repos } = await this.repositories(projectId);
-		const primaryRepo = repos[0];
+	async verify(repo, site, signal) {
 		if (!(await db.channel.findById(this.provider.id))?.enabled) throw new ChannelError("channel_disabled");
-		const site = await this.site();
-		const target = this.provider.remote(primaryRepo.remoteUrl, site);
+		const target = this.provider.remote(repo.remoteUrl, site);
 		const bots = (await db.channelAccount.findByRole(this.provider.id, "bot")).filter((account) => account.status === "online");
 		const accountRow = record$2(await this.request(site, "user", signal));
 		const verified = this.provider.parseIdentity(accountRow);
 		if (!bots.some((bot) => bot.name.toLowerCase() === verified.login.toLowerCase()) || this.provider.verifyAccountActive && !this.provider.verifyAccountActive(accountRow)) throw new ChannelError("account_mismatch");
 		const repoRow = await this.provider.fetchRepository(this, site, target.repository, signal);
-		const { canonical, repositoryId, defaultBranch } = await this.provider.verifyRepository(this, site, target, repoRow, primaryRepo);
+		const { canonical, repositoryId, defaultBranch } = await this.provider.verifyRepository(this, site, target, repoRow, repo);
 		const scope = this.provider.source({
 			site,
 			repository: canonical
@@ -22172,7 +22183,10 @@ var GitChannel = class {
 		const previous = await courier.state(this.provider.id, scope, "verified_environment");
 		if (previous && (previous.providerId !== result.providerId || previous.repositoryId !== result.repositoryId)) throw new ChannelError("environment_identity_changed");
 		await courier.record(this.provider.id, scope, "verified_environment", result);
-		return result;
+		return {
+			scope,
+			environment: result
+		};
 	}
 	async stream(input) {
 		if (this.provider.conditionalFirstPageOnly) {
@@ -22730,13 +22744,14 @@ const githubCi = defineService({
 		await courier.record("github", root.slice(6), `ci_runs:${head}`, result);
 		return result;
 	},
-	async branch(remote, projectId, branch, signal) {
+	async branch(remote, projectId, branch, signal, scope) {
 		await remote.project(projectId);
 		const repos = (await db.repository.listEnabledByProject(projectId)).map((repo) => githubResource.of(repo.remoteUrl)).filter((name) => Boolean(name));
 		for (const repository of [...new Set(repos)]) {
+			if (scope && scope !== repository) continue;
 			const ref = `${repository}:branch:${branch}`;
 			if (!await isBranchCiObserved("github", projectId, ref, branch)) continue;
-			await remote.probe(projectId, signal);
+			await remote.probe(projectId, signal, repository);
 			const head = text(record$2(await remote.request(GITHUB_SITE, `repos/${repository}/commits/${encodeURIComponent(branch)}`, signal)).sha);
 			const snapshot = await githubCi.snapshot(remote, `repos/${repository}`, head, signal);
 			const failing = snapshot.checks.filter((check) => check.status === "completed" && ![
@@ -22765,12 +22780,12 @@ const githubCi = defineService({
 const githubPull = defineService({ async collect(remote, projectId, threadId, signal) {
 	return singlet.immediate(`github:exclusive:pull:${threadId}`, async () => {
 		await remote.project(projectId);
-		await remote.probe(projectId, signal);
 		const thread = await db.thread.findById(threadId);
 		if (!thread?.url || thread.kind !== "pull") throw new ChannelError("invalid_pull_request");
 		const target = githubResource.parse(thread.url);
 		const matchedRepo = (await db.repository.listByProject(projectId)).find((repo) => githubResource.of(repo.remoteUrl) === target.repository);
 		if (!matchedRepo) throw new ChannelError("source_repository_mismatch");
+		await remote.probe(projectId, signal, target.repository);
 		const root = `repos/${target.repository}`;
 		const detail = record$2(await remote.request(GITHUB_SITE, `${root}/pulls/${target.number}`, signal));
 		githubResource.validate(detail, target);
@@ -24290,7 +24305,7 @@ const githubProvider = {
 				await collectPullRequest(remote, context.projectId, thread.id, target.number, signal);
 			});
 		}
-		if (environment.defaultBranch) await attempt("ci", () => githubCi.branch(remote, context.projectId, environment.defaultBranch, signal));
+		if (environment.defaultBranch) await attempt("ci", () => githubCi.branch(remote, context.projectId, environment.defaultBranch, signal, repo));
 	},
 	collectBranchCi: (remote, projectId, branch, signal) => githubCi.branch(remote, projectId, branch, signal),
 	async closeIssue(remote, target, signal) {
@@ -24786,7 +24801,7 @@ const gitlabProvider = {
 		const site = await remote.site();
 		const scope = context.scope;
 		const { repos } = await remote.repositories(context.projectId);
-		const target = repos.map((repo) => gitlabResource.remote(repo.remoteUrl, site)).find((item) => Boolean(item && gitlabResource.source(item) === scope)) ?? repos.map((repo) => gitlabResource.remote(repo.remoteUrl, site)).find((item) => Boolean(item));
+		const target = repos.map((repo) => gitlabResource.remote(repo.remoteUrl, site)).find((item) => Boolean(item && gitlabResource.source(item) === scope));
 		if (!target) throw new ChannelError("unknown_repository");
 		const repository = target.repository;
 		const owner = await remote.bindingProject(site, repository);
@@ -25422,7 +25437,7 @@ const courier = defineService({
 		const results = [];
 		for (const project of await db.project.listAll()) {
 			signal?.throwIfAborted();
-			if (!project.enabled || !await port.scope(project)) continue;
+			if (!project.enabled || !(await port.scopes(project)).length) continue;
 			const outcome = await courier.collect(port, project.id, void 0, signal);
 			if (!outcome.ok) port.onFailure?.(project, outcome.reason ?? "channel_operation_failed");
 			results.push(outcome);
@@ -25439,54 +25454,38 @@ const courier = defineService({
 		}
 		return singlet.immediate(`${port.channel}:exclusive:collect:${projectId}`, async () => {
 			const errors = [];
-			let scope;
 			let project;
-			const context = {
-				channel: port.channel,
-				projectId,
-				scope: "",
-				baseline: "",
-				environment: {
-					providerId: "",
-					login: "",
-					repositoryId: ""
-				},
-				attempt: async (step, operation) => {
-					try {
-						await operation();
-					} catch (error) {
-						if (signal?.aborted) throw error;
-						errors.push(courier.reason(error, port.detail, step));
-					}
-				},
-				fail: (error, step) => {
-					if (signal?.aborted) throw error;
-					errors.push(courier.reason(error, port.detail, step));
+			const fail = (error, step) => {
+				if (signal?.aborted) throw error;
+				errors.push(courier.reason(error, port.detail, step));
+			};
+			const attempt = async (step, operation) => {
+				signal?.throwIfAborted();
+				try {
+					await operation();
+				} catch (error) {
+					fail(error, step);
 				}
 			};
-			let ready = false;
-			try {
+			await attempt("probe", async () => {
 				project = await port.project(projectId);
-				const environment = await port.probe(projectId, signal);
-				const resolved = await port.scope(await port.project(projectId));
-				if (!resolved) throw new ChannelError("unknown_repository");
-				scope = resolved;
-				const baseline = await courier.state(port.channel, scope, "baseline") ?? now();
-				await courier.record(port.channel, scope, "baseline", baseline);
-				context.scope = scope;
-				context.baseline = baseline;
-				context.environment = environment;
-				ready = true;
-			} catch (error) {
-				if (signal?.aborted) throw error;
-				errors.push(courier.reason(error, port.detail, "probe"));
-			}
-			if (ready) try {
-				await port.collect(context, signal);
-			} catch (error) {
-				if (signal?.aborted) throw error;
-				errors.push(courier.reason(error, port.detail, "collect"));
-			}
+				const scopes = await port.scopes(project);
+				if (!scopes.length) throw new ChannelError("unknown_repository");
+				for (const requested of scopes) await attempt("probe", async () => {
+					const { scope, environment } = await port.probe(projectId, requested, signal);
+					const baseline = await courier.state(port.channel, scope, "baseline") ?? now();
+					await courier.record(port.channel, scope, "baseline", baseline);
+					await attempt("collect", () => port.collect({
+						channel: port.channel,
+						projectId,
+						scope,
+						baseline,
+						environment,
+						attempt,
+						fail
+					}, signal));
+				});
+			});
 			if (port.status && project) await courier.record(port.channel, projectId, "collection_status", {
 				ok: !errors.length,
 				reasons: [...new Set(errors)],
@@ -26459,7 +26458,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-S1be5eLl.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-cLPX5asi.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -26507,7 +26506,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-PK0LBKR2.js");
+					const { chat } = await import("./chat-b9xnlsBL.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -26527,10 +26526,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-PK0LBKR2.js");
+			const { chat } = await import("./chat-b9xnlsBL.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-S1be5eLl.js");
+			const { bot } = await import("./bot-cLPX5asi.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -34229,12 +34228,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-S1be5eLl.js");
+			const { bot } = await import("./bot-cLPX5asi.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-PK0LBKR2.js");
+			const { chat } = await import("./chat-b9xnlsBL.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -34293,7 +34292,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-PK0LBKR2.js");
+	const { chat } = await import("./chat-b9xnlsBL.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -35912,7 +35911,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-PK0LBKR2.js");
+	const { chat } = await import("./chat-b9xnlsBL.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -36007,7 +36006,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-PK0LBKR2.js");
+		const { chat } = await import("./chat-b9xnlsBL.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,
