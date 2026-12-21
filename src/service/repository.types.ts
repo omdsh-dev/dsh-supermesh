@@ -35,7 +35,9 @@ export interface InitLocalRepositoryInput {
 export interface UpdateRepositoryInput {
   name?: string
   enabled?: boolean
-  projectId?: string
+  projectId?: string | null
+  addProjectId?: string
+  removeProjectId?: string
   defaultBranch?: string | null
 }
 

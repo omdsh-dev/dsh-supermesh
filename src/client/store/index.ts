@@ -2,13 +2,14 @@ import type { TicketFilters, TicketViewMode } from '@/client/pages/ticket/model'
 import type { Filters } from '@/client/pages/trigger/model'
 import type { ReturnPage } from '@/client/router/hash'
 import type { RuntimeSettings, Section } from '@/client/store/setting'
+import type { OverviewView } from '@/client/types'
 import type { MessagingChannelId } from '@/types/chat'
 import { defineStore } from '@deepseek-ai/dsh-client-store'
 import { AGENT_GRAPH } from '@/client/config/constants'
 import { parseLocationHash, syncBrowserHash } from '@/client/router/hash'
 import { GROUPS, validSettings } from '@/client/store/setting'
 
-export type TabKind = 'overview' | 'ticket' | 'activity' | 'project' | 'channel' | 'setting'
+export type TabKind = 'overview' | 'ticket' | 'activity' | 'channel' | 'setting'
 export type ActivitySubTab = 'chat' | 'trigger'
 export type Page = TabKind | 'chat' | 'trigger' | 'channel/detail' | 'ticket/detail' | 'result/detail' | 'trigger/detail'
 export type ChatDetailSubTab = 'messages' | 'observer' | 'rules'
@@ -23,7 +24,7 @@ function initialRoute() {
 }
 
 function toReturnPage(page: Page): ReturnPage {
-  if (page === 'overview' || page === 'ticket' || page === 'activity' || page === 'project' || page === 'chat' || page === 'trigger' || page === 'trigger/detail')
+  if (page === 'overview' || page === 'ticket' || page === 'activity' || page === 'chat' || page === 'trigger' || page === 'trigger/detail')
     return page
   return 'ticket'
 }
@@ -47,7 +48,7 @@ export const store = defineStore({
       memoryMaxEntryChars: 200,
     }
     const route = initialRoute()
-    const initialActivitySubTab: ActivitySubTab = route.page === 'trigger' || route.page === 'trigger/detail' ? 'trigger' : 'chat'
+    const initialActivitySubTab: ActivitySubTab = route.page === 'chat' ? 'chat' : 'trigger'
     const initialPage: Page = route.page === 'chat' || route.page === 'trigger' ? 'activity' : route.page
     return ({
       navigation: {
@@ -55,6 +56,7 @@ export const store = defineStore({
         ticketId: route.ticketId,
         returnTo: 'overview' as ReturnPage,
       },
+      overview: { view: 'needs-action' as OverviewView },
       activity: { subTab: initialActivitySubTab },
       channel: { selected: route.channelId },
       chat: {
@@ -64,12 +66,12 @@ export const store = defineStore({
         query: '',
         subTab: 'messages' as ChatDetailSubTab,
       },
-      setting: { section: 'general' as Section, saved, draft: { ...saved }, notice: null as 'saved' | 'reset' | null, invalid: false },
+      setting: { section: (route.section === 'projects' ? 'projects' : 'general') as Section, saved, draft: { ...saved }, notice: null as 'saved' | 'reset' | null, invalid: false },
       ticket: {
-        viewMode: 'hierarchy' as TicketViewMode,
+        viewMode: 'list' as TicketViewMode,
         fullscreen: false,
         openFilter: null as 'channel' | 'projectId' | null,
-        filters: { query: '', channel: 'all', projectId: 'all', showCancelled: false } as TicketFilters,
+        filters: { query: '', channel: 'all', projectId: 'all', status: 'all', showCancelled: false } as TicketFilters,
       },
       trigger: { selectedId: route.threadId, focusTriggerId: null as string | null, openFilter: null as 'channel' | 'kind' | 'status' | null, filters: { query: '', channel: 'all', status: 'all', kind: 'all', mentionedOnly: false } as Filters },
       graph: { zoom: 1, x: 0, y: 0, selectedId: null as string | null, fullscreen: false },
@@ -101,6 +103,8 @@ export const store = defineStore({
       else {
         if (parsed.page === 'trigger/detail')
           draft.activity.subTab = 'trigger'
+        if (parsed.section === 'projects')
+          draft.setting.section = 'projects'
         draft.navigation.page = parsed.page
       }
       draft.navigation.ticketId = parsed.ticketId
@@ -145,6 +149,11 @@ export const store = defineStore({
       draft.activity.subTab = subTab
       if (draft.navigation.page === 'activity' || draft.navigation.page === 'chat' || draft.navigation.page === 'trigger')
         syncBrowserHash({ page: subTab })
+    },
+    setOverviewView: (draft, view: OverviewView) => {
+      draft.overview.view = view
+      if (view !== 'hierarchy')
+        draft.graph.fullscreen = false
     },
     openChannel: (draft, id: string) => {
       draft.channel.selected = id
@@ -197,10 +206,9 @@ export const store = defineStore({
       syncBrowserHash({ page: 'trigger/detail', threadId })
     },
     setTicketViewMode: (draft, viewMode: TicketViewMode) => {
-      const wasFullscreen = draft.graph.fullscreen || draft.ticket.fullscreen
       draft.ticket.viewMode = viewMode
-      draft.graph.fullscreen = viewMode === 'hierarchy' ? wasFullscreen : false
-      draft.ticket.fullscreen = viewMode !== 'hierarchy' ? wasFullscreen : false
+      if (viewMode === 'board')
+        draft.ticket.filters.status = 'all'
     },
     setTicketFullscreen: (draft, fullscreen: boolean) => {
       draft.ticket.fullscreen = fullscreen
@@ -216,7 +224,7 @@ export const store = defineStore({
     },
     resetTicketFilters: (draft) => {
       draft.ticket.openFilter = null
-      draft.ticket.filters = { query: '', channel: 'all', projectId: 'all', showCancelled: false }
+      draft.ticket.filters = { query: '', channel: 'all', projectId: 'all', status: 'all', showCancelled: false }
     },
     setTriggerFilterMenu: (draft, filter: 'channel' | 'kind' | 'status' | null) => {
       draft.trigger.openFilter = filter
@@ -261,11 +269,6 @@ export const store = defineStore({
     panGraph: (draft, x: number, y: number) => {
       draft.graph.x += x
       draft.graph.y += y
-    },
-    resetGraph: (draft) => {
-      draft.graph.zoom = 1
-      draft.graph.x = 0
-      draft.graph.y = 0
     },
     setGraphFullscreen: (draft, fullscreen: boolean) => {
       draft.graph.fullscreen = fullscreen

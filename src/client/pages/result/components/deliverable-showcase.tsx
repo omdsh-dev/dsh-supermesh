@@ -1106,11 +1106,11 @@ export function DeliverableShowcase({
         )}
       >
         {lightbox?.kind === 'image' && (
-          <div className="flex items-center justify-center rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/20 p-2">
+          <div className="flex items-center justify-center">
             <img
               src={lightbox.url}
               alt={lightbox.title}
-              className="block max-h-[72vh] max-w-full object-contain"
+              className="block max-h-[72vh] max-w-full rounded-xl object-contain"
             />
           </div>
         )}

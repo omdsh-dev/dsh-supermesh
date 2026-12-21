@@ -2,6 +2,7 @@ import type { GetApiSupermeshChannelResponse } from '@/client/apis/index.type'
 import type { DshSupermeshKey } from '@/client/locale'
 
 export type OverviewChannelKind = GetApiSupermeshChannelResponse[number]['kind']
+export type OverviewView = 'needs-action' | 'hierarchy'
 
 export interface OverviewChannel {
   kind: OverviewChannelKind

@@ -484,7 +484,7 @@ export const inbox = defineService({
       : enriched
     const enabledProjects = (scope.type === 'orchestrator' || scope.type === 'reception') && rows.some(row => isMeshGroup(row.threadId))
       ? []
-      : (await db.project.listAll()).filter(project => project.enabled && (identity.role === 'orchestrator' || identity.role === 'reception' || project.id === identity.projectId))
+      : (await db.project.listVisible(true)).filter(project => identity.role === 'orchestrator' || identity.role === 'reception' || project.id === identity.projectId)
     const allRepos = enabledProjects.length ? await db.repository.listByProjectIds(enabledProjects.map(p => p.id)) : []
     const reposByProject = new Map<string, typeof allRepos>()
     for (const repo of allRepos) {

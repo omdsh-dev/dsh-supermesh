@@ -2,7 +2,7 @@ import type { TagTone } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ReactNode } from 'react'
 import type { GetApiSupermeshPendingResponse } from '@/client/apis/index.type'
 import type { ChangeRadarDimension, ChangeRadarStatus, DeliveryChangeOverview } from '@/service/deliverable.types'
-import { Button, IconDownloadOutlineRegular, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { postApiSupermeshTicketIdAccept, postApiSupermeshTicketIdMerge } from '@/client/apis'
@@ -78,6 +78,7 @@ export function ReadyResultsCard({
   const { openResult, openTicket } = useActions()
   const [busyTicketId, setBusyTicketId] = useState<string | null>(null)
   const [feedbackByTicket, setFeedbackByTicket] = useState<Record<string, { tone: 'error' | 'warning', text: string }>>({})
+  const [imagePreview, setImagePreview] = useState<{ title: string, url: string } | null>(null)
 
   const mergeAll = useMutation({
     mutationFn: (ticketId: string) => postApiSupermeshTicketIdMerge({ id: encodeURIComponent(ticketId) }, {}),
@@ -207,7 +208,17 @@ export function ReadyResultsCard({
                     const previewMetrics = (deliverables?.metrics ?? [])
                       .filter(metric => metric.label.trim() && metric.value.trim())
                       .slice(0, 3)
-                    const exportedImageUrl = safePreviewUrl(deliverables?.exportedImageUrl)
+                    const title = item.title.trim()
+                    const fallbackSummary = item.resultSummary?.trim() ?? ''
+                    const headline = deliverables?.headline.trim() ?? ''
+                    const summary = headline && headline !== title
+                      ? headline
+                      : fallbackSummary && fallbackSummary !== title
+                        ? fallbackSummary
+                        : null
+                    const hasDuplicateProjectTag = item.repositories.some(repo =>
+                      repo.repositoryName.trim().toLocaleLowerCase() === item.projectName.trim().toLocaleLowerCase(),
+                    )
 
                     return (
                       <li key={item.ticketId} className="flex flex-col gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 p-4">
@@ -215,7 +226,27 @@ export function ReadyResultsCard({
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="font-mono text-xs text-(--dsw-alias-label-tertiary)">{item.ticketId}</span>
-                              <Tag tone="outline">{item.projectName}</Tag>
+                              {!hasDuplicateProjectTag && <Tag tone="outline">{item.projectName}</Tag>}
+                              {item.repositories.map((repo) => {
+                                const statusMeta = REPO_STATUS_META[repo.status]
+                                return (
+                                  <span
+                                    key={repo.repositoryId}
+                                    className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 py-1 text-xs"
+                                  >
+                                    <GitBranchIcon width={12} height={12} className="shrink-0 text-(--dsw-alias-label-tertiary)" />
+                                    <span className="truncate font-medium text-(--dsw-alias-label-primary)">{repo.repositoryName}</span>
+                                    {repo.branch && (
+                                      <span className="hidden truncate font-mono text-[11px] text-(--dsw-alias-label-tertiary) @min-[520px]:inline">
+                                        {repo.branch}
+                                      </span>
+                                    )}
+                                    <Tag tone={repo.mergeError ? 'danger' : statusMeta.tone} className="px-1.5! py-0! text-[10px]! leading-4!">
+                                      {t(repo.mergeError ? 'ticketBoardMergeErrorBadge' : statusMeta.label)}
+                                    </Tag>
+                                  </span>
+                                )
+                              })}
                               {item.hasMergeError && <Tag tone="danger">{t('ticketBoardMergeErrorBadge')}</Tag>}
                             </div>
                             <h3 className="m-0 mt-1 text-[14px] leading-5 font-medium text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]">
@@ -268,9 +299,11 @@ export function ReadyResultsCard({
                         {deliverables
                           ? (
                               <div className="flex flex-col gap-2.5">
-                                <p className="m-0 line-clamp-2 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]">
-                                  {deliverables.headline.trim() || item.resultSummary?.trim() || t('actionCenterNoSummary')}
-                                </p>
+                                {summary && (
+                                  <p className="m-0 line-clamp-2 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]">
+                                    {summary}
+                                  </p>
+                                )}
 
                                 {(previewRadar.length > 0 || changedModuleCount > 0) && (
                                   <div className="flex flex-wrap items-center gap-1.5">
@@ -317,7 +350,7 @@ export function ReadyResultsCard({
                                       <button
                                         key={`${index}:${thumb.url}`}
                                         type="button"
-                                        onClick={() => openResult(item.ticketId)}
+                                        onClick={() => setImagePreview({ title: thumb.title, url: thumb.url })}
                                         className="group relative h-20 w-32 shrink-0 cursor-pointer overflow-hidden rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-0 transition-colors hover:border-(--dsw-alias-state-business-primary)"
                                       >
                                         <img
@@ -334,51 +367,13 @@ export function ReadyResultsCard({
                                   </div>
                                 )}
 
-                                {exportedImageUrl && (
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <a
-                                      href={exportedImageUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-1 rounded-md border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2 py-0.5 text-[11px] font-medium text-(--dsw-alias-label-secondary) no-underline transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary)"
-                                    >
-                                      <IconDownloadOutlineRegular size={11} />
-                                      <span>{t('actionCenterQuickImage')}</span>
-                                    </a>
-                                  </div>
-                                )}
                               </div>
                             )
                           : (
                               <p className="m-0 line-clamp-2 whitespace-pre-wrap text-xs leading-5 text-(--dsw-alias-label-secondary)">
-                                {item.resultSummary?.trim() || t('actionCenterNoSummary')}
+                                {summary || t('actionCenterNoSummary')}
                               </p>
                             )}
-
-                        {item.repositories.length > 0 && (
-                          <div className="flex flex-wrap items-center gap-2">
-                            {item.repositories.map((repo) => {
-                              const statusMeta = REPO_STATUS_META[repo.status]
-                              return (
-                                <span
-                                  key={repo.repositoryId}
-                                  className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 py-1 text-xs"
-                                >
-                                  <GitBranchIcon width={12} height={12} className="shrink-0 text-(--dsw-alias-label-tertiary)" />
-                                  <span className="truncate font-medium text-(--dsw-alias-label-primary)">{repo.repositoryName}</span>
-                                  {repo.branch && (
-                                    <span className="hidden truncate font-mono text-[11px] text-(--dsw-alias-label-tertiary) @min-[520px]:inline">
-                                      {repo.branch}
-                                    </span>
-                                  )}
-                                  <Tag tone={repo.mergeError ? 'danger' : statusMeta.tone} className="px-1.5! py-0! text-[10px]! leading-4!">
-                                    {t(repo.mergeError ? 'ticketBoardMergeErrorBadge' : statusMeta.label)}
-                                  </Tag>
-                                </span>
-                              )
-                            })}
-                          </div>
-                        )}
 
                         {feedback && (
                           <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-(--dsw-alias-state-error-primary)/40 bg-(--dsw-alias-state-error-primary)/5 px-3 py-2 text-xs text-(--dsw-alias-state-error-primary)">
@@ -393,6 +388,30 @@ export function ReadyResultsCard({
                   })}
                 </ul>
               )}
+      <Modal
+        open={Boolean(imagePreview)}
+        onClose={() => setImagePreview(null)}
+        title={imagePreview?.title ?? ''}
+        closeLabel={t('resultPageCloseLightbox')}
+        className="w-[min(92vw,1080px)]! max-w-5xl!"
+        footer={imagePreview && (
+          <div className="flex w-full justify-end">
+            <Button type="button" size="sm" variant="outline" onClick={() => setImagePreview(null)}>
+              {t('resultPageCloseLightbox')}
+            </Button>
+          </div>
+        )}
+      >
+        {imagePreview && (
+          <div className="flex items-center justify-center">
+            <img
+              src={imagePreview.url}
+              alt={imagePreview.title}
+              className="block max-h-[72vh] max-w-full rounded-xl object-contain"
+            />
+          </div>
+        )}
+      </Modal>
     </section>
   )
 }

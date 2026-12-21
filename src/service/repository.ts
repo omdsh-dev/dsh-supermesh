@@ -46,6 +46,8 @@ async function resolveOrCreateProject(input: { projectId?: string, projectName?:
     const existing = await db.project.findById(explicitId)
     if (!existing)
       throw new Error('project_not_found')
+    if (!existing.isGroup)
+      throw new Error('project_not_group')
     return existing
   }
   const name = validateDisplayName(input.projectName, fallbackName)
@@ -53,13 +55,13 @@ async function resolveOrCreateProject(input: { projectId?: string, projectName?:
   return db.project.createProject({ id, name })
 }
 
-async function allocateSlug(projectId: string, desired: string, excludeRepositoryId?: string): Promise<string> {
+async function allocateSlug(projectId: string, desired: string): Promise<string> {
   const base = normalizeRepositorySlug(desired, 'repo')
   let candidate = base
   let suffix = 2
   while (true) {
     const existing = await db.repository.findByProjectSlug(projectId, candidate)
-    if (!existing || existing.id === excludeRepositoryId)
+    if (!existing)
       return candidate
     candidate = `${base}-${suffix}`
     suffix++
@@ -106,9 +108,10 @@ async function persistCreatedRepository(input: {
   const now = new Date().toISOString()
   const existingByDir = await db.repository.findByDirectory(input.directory)
   if (existingByDir) {
+    if (existingByDir.projectId !== input.projectId)
+      throw new Error('repository_already_registered')
     const workspaceId = existingByDir.workspaceId ?? await registerWorkspaceIfAvailable(input.directory, input.name)
     const updated = await db.repository.save(existingByDir.id, {
-      projectId: input.projectId,
       name: input.name,
       remoteUrl: input.remoteUrl ?? existingByDir.remoteUrl,
       defaultBranch: input.defaultBranch ?? existingByDir.defaultBranch,
@@ -142,8 +145,9 @@ async function persistCreatedRepository(input: {
     if (!raced)
       throw error
     if (samePath(raced.directory, input.directory)) {
+      if (raced.projectId !== input.projectId)
+        throw new Error('repository_already_registered')
       const reconciled = await db.repository.save(raced.id, {
-        projectId: input.projectId,
         name: input.name,
         remoteUrl: input.remoteUrl ?? raced.remoteUrl,
         defaultBranch: input.defaultBranch ?? raced.defaultBranch,
@@ -304,22 +308,15 @@ export const repository = defineService({
     const current = await db.repository.findById(id)
     if (!current)
       throw new Error('repository_not_found')
-    let nextProjectId = current.projectId
-    let nextSlug: string | undefined
-    if (patch.projectId !== undefined && patch.projectId !== current.projectId) {
-      const targetProject = await db.project.findById(patch.projectId)
-      if (!targetProject)
-        throw new Error('project_not_found')
-      nextProjectId = targetProject.id
-      nextSlug = await allocateSlug(targetProject.id, current.slug, current.id)
-    }
-    const updated = await db.repository.save(id, {
+    const changes = {
       ...(patch.name !== undefined ? { name: validateDisplayName(patch.name, current.name) } : {}),
       ...(patch.enabled !== undefined ? { enabled: patch.enabled ? 1 : 0 } : {}),
-      ...(patch.projectId !== undefined ? { projectId: nextProjectId } : {}),
-      ...(nextSlug !== undefined ? { slug: nextSlug } : {}),
       ...(patch.defaultBranch !== undefined ? { defaultBranch: patch.defaultBranch?.trim() || null } : {}),
-    })
+    }
+    const target = patch.addProjectId ?? patch.projectId
+    const updated = target === undefined && patch.removeProjectId === undefined
+      ? await db.repository.save(id, changes)
+      : await db.repository.move(id, target?.trim() ?? null, changes, patch.removeProjectId?.trim())
     if (!updated)
       throw new Error('repository_not_found')
     return updated

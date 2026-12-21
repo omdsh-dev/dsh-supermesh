@@ -71,6 +71,35 @@ afterAll(async () => {
 })
 
 describe('gitHub projectForRepository 与 bindingProject 仓库解析', () => {
+  it('共享仓库只在主组采集，次组工单仅在有效归属期间可投递', async () => {
+    const suffix = randomUUID().slice(0, 8)
+    const repo = `omdsh-dev/shared-${suffix}`
+    const owner = await db.project.createProject({ id: `primary-${suffix}`, name: 'Primary', isGroup: 1, enabled: 1 })
+    const member = await db.project.createProject({ id: `secondary-${suffix}`, name: 'Secondary', isGroup: 1, enabled: 1 })
+    insertedProjects.push(member.id, owner.id)
+    const repository = await db.repository.createRepository({
+      id: `repo-${suffix}`,
+      projectId: owner.id,
+      name: 'Shared',
+      slug: 'shared',
+      directory: `/isolated/${suffix}`,
+      remoteUrl: `https://github.com/${repo}`,
+      sourceKind: 'clone',
+      enabled: 1,
+      createdAt: at,
+      updatedAt: at,
+    })
+    await db.repository.move(repository.id, member.id)
+    const channel = createGitChannel(githubProvider)
+    expect(await channel.scopeOf(owner)).toBe(repo)
+    expect(await channel.scopeOf(member)).toBeNull()
+    expect(await channel.bindingProject(GITHUB_SITE, repo)).toBe(owner.id)
+    expect((await channel.projectForRepository(repo)).id).toBe(owner.id)
+    expect((await channel.projectForRepository(repo, GITHUB_SITE, member.id)).id).toBe(member.id)
+    await db.repository.move(repository.id, null, {}, member.id)
+    await expect(channel.projectForRepository(repo, GITHUB_SITE, member.id)).rejects.toThrow('scope_denied')
+  })
+
   it('同仓库存在派工 worktree 留下的多条已禁用项目行时只匹配唯一启用项目', async () => {
     const suffix = randomUUID().slice(0, 8)
     const repo = `omdsh-dev/supermesh-${suffix}`

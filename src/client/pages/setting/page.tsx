@@ -4,6 +4,7 @@ import type { RuntimeSettings } from '@/client/store/setting'
 import type { InferredMode } from '@/types/admission'
 import {
   IconAgentPresetOutlineRegular,
+  IconBranchOutlineRegular,
   IconNewChatOutlineRegular,
   IconSettingsOutlineRegular,
   IconSlidersTwoOutlineRegular,
@@ -15,6 +16,7 @@ import { getApiSupermeshSetting, patchApiSupermeshSetting } from '@/client/apis'
 import { keys } from '@/client/config/query-keys'
 import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
+import { Project } from '@/client/pages/project/page'
 import { Agents } from '@/client/pages/setting/components/agents'
 import { General } from '@/client/pages/setting/components/general'
 import { MainAgents } from '@/client/pages/setting/components/main-agents'
@@ -138,10 +140,11 @@ export function Setting(): ReactNode {
   const sections = [
     { value: 'general', label: 'settingGeneral', icon: IconSettingsOutlineRegular },
     { value: 'mainAgents', label: 'settingMainAgents', icon: IconNewChatOutlineRegular },
+    { value: 'projects', label: 'settingProjects', icon: IconBranchOutlineRegular },
     { value: 'agents', label: 'settingAgents', icon: IconAgentPresetOutlineRegular },
     { value: 'runtime', label: 'settingRuntime', icon: IconSlidersTwoOutlineRegular },
   ] as const
-  const dirty = { general: generalDirty, mainAgents: false, agents: false, runtime: runtimeDirty }
+  const dirty = { general: generalDirty, mainAgents: false, projects: false, agents: false, runtime: runtimeDirty }
 
   let content: ReactNode
   if (activeSection === 'agents') {
@@ -149,6 +152,9 @@ export function Setting(): ReactNode {
   }
   else if (activeSection === 'mainAgents') {
     content = <MainAgents onNotice={() => setNotice('saved')} />
+  }
+  else if (activeSection === 'projects') {
+    content = <Project />
   }
   else if (setting.error) {
     content = <p role="alert" className="m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)">{setting.error.message || t('settingSaveFailed')}</p>

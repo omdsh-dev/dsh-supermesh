@@ -10,6 +10,34 @@ afterEach(() => {
 })
 
 describe('project schema migration', () => {
+  it('keeps renamed single repositories standalone and preserves multi-repository and empty groups', () => {
+    const database = new DatabaseSync(':memory:')
+    databases.push(database)
+    for (const [name, sql] of Object.entries(migrations)) {
+      if (name === '20261221000000_repository_groups') {
+        database.exec(`
+          INSERT INTO project (id, name, createdAt, updatedAt) VALUES
+            ('proj_one', 'Renamed', 'now', 'now'), ('multi', 'Multi', 'now', 'now'), ('proj_empty', 'Empty', 'now', 'now');
+          INSERT INTO repository (id, projectId, name, slug, directory, createdAt, updatedAt) VALUES
+            ('one', 'proj_one', 'Old', 'old', '/one', 'now', 'now'),
+            ('two', 'multi', 'Two', 'two', '/two', 'now', 'now'), ('three', 'multi', 'Three', 'three', '/three', 'now', 'now');
+        `)
+      }
+      database.exec(sql)
+    }
+    expect(database.prepare('SELECT id, isGroup FROM project ORDER BY id').all()).toEqual([
+      { id: 'multi', isGroup: 1 },
+      { id: 'proj_empty', isGroup: 1 },
+      { id: 'proj_one', isGroup: 0 },
+    ])
+    expect(database.prepare('SELECT projectId, repositoryId, slug FROM project_repository ORDER BY repositoryId').all()).toEqual([
+      { projectId: 'proj_one', repositoryId: 'one', slug: 'old' },
+      { projectId: 'multi', repositoryId: 'three', slug: 'three' },
+      { projectId: 'multi', repositoryId: 'two', slug: 'two' },
+    ])
+    expect(database.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+  })
+
   it.each([true, false])('keeps projects and linked tickets and restores foreign keys=%s', async (foreignKeys) => {
     const database = new DatabaseSync(':memory:')
     databases.push(database)

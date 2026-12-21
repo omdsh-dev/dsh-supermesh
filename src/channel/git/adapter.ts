@@ -133,7 +133,15 @@ export class GitChannel implements GitChannelInstance {
     const repos = candidateRepos.filter(repo => Boolean(this.provider.remote(repo.remoteUrl, site)))
     if (!repos.length)
       throw new ChannelError('unknown_repository')
+    if (repos.length > 1) {
+      const primary = await this.primaryIds(projectId)
+      repos.sort((a, b) => Number(primary.has(b.id)) - Number(primary.has(a.id)))
+    }
     return { project: row, repos }
+  }
+
+  private async primaryIds(projectId: string): Promise<Set<string>> {
+    return new Set((await db.repository.listEnabled()).filter(repo => repo.projectId === projectId).map(repo => repo.id))
   }
 
   async project(projectId: string): Promise<ProjectRow> {
@@ -151,21 +159,25 @@ export class GitChannel implements GitChannelInstance {
     return projectIds.size === 1 ? [...projectIds][0]! : null
   }
 
-  async projectForRepository(repository: string, site?: string): Promise<ProjectRow> {
+  async projectForRepository(repository: string, site?: string, ticketProjectId?: string): Promise<ProjectRow> {
     const resolvedSite = site ?? await this.site()
     const match = async (name: string) => {
       const enabledProjects = await db.project.listEnabled()
       const byId = new Map(enabledProjects.map(project => [project.id, project]))
-      const matchedIds = new Set(
-        (await db.repository.listEnabled())
-          .filter((repo) => {
-            if (!byId.has(repo.projectId))
-              return false
-            const remote = this.provider.remote(repo.remoteUrl, resolvedSite)
-            return Boolean(remote && (this.provider.source(remote) === name || remote.repository === name))
-          })
-          .map(repo => repo.projectId),
-      )
+      const repos = (await db.repository.listEnabled()).filter((repo) => {
+        if (!byId.has(repo.projectId))
+          return false
+        const remote = this.provider.remote(repo.remoteUrl, resolvedSite)
+        return Boolean(remote && (this.provider.source(remote) === name || remote.repository === name))
+      })
+      const matchedIds = new Set(repos.map(repo => repo.projectId))
+      if (ticketProjectId !== undefined && matchedIds.size === 1 && !matchedIds.has(ticketProjectId)) {
+        const project = byId.get(ticketProjectId)
+        const members = await db.repository.listEnabledByProject(ticketProjectId)
+        if (!project || !repos.some(repo => members.some(member => member.id === repo.id)))
+          throw new ChannelError('scope_denied')
+        return [project]
+      }
       return [...matchedIds].map(id => byId.get(id)!)
     }
     let matches = await match(repository)
@@ -193,7 +205,10 @@ export class GitChannel implements GitChannelInstance {
     else {
       repos = await db.repository.listEnabledByProject(project.id)
     }
+    const primary = await this.primaryIds(project.id)
     for (const repo of repos) {
+      if (!primary.has(repo.id))
+        continue
       const target = this.provider.remote(repo.remoteUrl, site)
       if (target)
         return this.provider.source(target)

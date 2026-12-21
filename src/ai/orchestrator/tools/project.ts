@@ -27,7 +27,7 @@ const SOURCE_KIND_LABELS: Record<RepositorySourceKind, string> = {
 
 export const list_projects = defineTool({
   name: 'list_projects',
-  description: '列出项目及其绑定的全部 Git 仓库（同时包含有远端仓库和纯本地无远端仓库）。可按 projectId 查看单个项目，或筛选仅启用项目。',
+  description: '列出独立仓库与分组项目，包含远端及纯本地 Git 仓库。同一分组的所有仓库作为一个项目处理，共用 projectId。可按 projectId 查看单个项目，或筛选仅启用项目。',
   parameters: {
     projectId: {
       type: 'string',
@@ -52,11 +52,8 @@ export const list_projects = defineTool({
 
     const refs = await references.load(identity)
     const projectId = args.projectId?.trim() ? refs.resolve('p', args.projectId.trim()) : undefined
-    const projects = projectId
-      ? [await db.project.findById(projectId)].filter((row): row is NonNullable<typeof row> => Boolean(row))
-      : args.enabledOnly
-        ? await db.project.listEnabled()
-        : await db.project.listAll()
+    const visible = await db.project.listVisible(Boolean(args.enabledOnly))
+    const projects = projectId ? visible.filter(project => project.id === projectId) : visible
 
     if (projectId && !projects.length)
       throw new Error('项目不存在')
@@ -76,6 +73,7 @@ export const list_projects = defineTool({
     const items = projects.map(project => ({
       id: project.id,
       name: project.name,
+      isGroup: Boolean(project.isGroup),
       enabled: Boolean(project.enabled),
       defaultMainAgentId: project.defaultMainAgentId,
       repositories: (byProject.get(project.id) ?? []).map(repo => ({
@@ -99,6 +97,7 @@ export const list_projects = defineTool({
         projects: view.map(project => ({
           id: project.id,
           name: project.name,
+          isGroup: project.isGroup,
           enabled: project.enabled,
           repoCount: project.repositories.length,
         })),
@@ -126,7 +125,7 @@ export const list_projects = defineTool({
 
 export const create_project = defineTool({
   name: 'create_project',
-  description: '创建一个新的项目（Project 业务容器，不涉及磁盘或 Git 操作）。建完后如需绑定已有本地目录、克隆远端仓或初始化新仓，请调用 request_add_repository 经人类确认。',
+  description: '创建一个空分组，组内仓库按同一个项目处理。添加独立仓库无需先建组，直接调用 request_add_repository 经人类确认。',
   parameters: {
     name: {
       type: 'string',
@@ -156,6 +155,7 @@ export const create_project = defineTool({
     const project = await db.project.createProject({
       id: randomUUID(),
       name,
+      isGroup: 1,
       enabled: 1,
       defaultMainAgentId: args.defaultMainAgentId?.trim() || identity.mainAgentId || null,
     })

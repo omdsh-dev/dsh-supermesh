@@ -2,13 +2,12 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ReactNode } from 'react'
 import type { GetApiSupermeshMainAgentResponse, GetApiSupermeshProjectResponse } from '@/client/apis/index.type'
 import type { T } from '@/client/locale'
-import { Button, IconPlusOutlineRegular, IconRightUpOutlineRegular, Modal, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconRightUpOutlineRegular, Menu, Modal, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useAsyncFn } from '@reause/core'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import {
   deleteApiSupermeshProjectId,
-  deleteApiSupermeshRepositoryId,
   patchApiSupermeshProjectId,
   patchApiSupermeshRepositoryId,
   putApiSupermeshProjectIdSession,
@@ -64,25 +63,43 @@ function collectionFailure(collection: { ok: boolean, reasons: string[] }): stri
 
 export function ProjectCard({
   project,
+  repository,
+  repositories,
   mainAgents,
   gitlabHost,
   onEditProject,
-  onAddRepository,
   onEditRepository,
 }: {
   project: ProjectItem
+  repository: RepoItem | null
+  repositories: readonly { repo: RepoItem, groups: ProjectItem[] }[]
   mainAgents: readonly MainAgentItem[]
   gitlabHost: string
   onEditProject: (project: ProjectItem) => void
-  onAddRepository: (projectId: string) => void
   onEditRepository: (repo: RepoItem) => void
 }): ReactNode {
   const { t } = useTranslation()
   const ctx = useDshContext()
   const client = useQueryClient()
   const [deleteProjectOpen, setDeleteProjectOpen] = useState(false)
-  const [unbindTarget, setUnbindTarget] = useState<RepoItem | null>(null)
+  const [moveOpen, setMoveOpen] = useState(false)
+  const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
+
+  const membership = useMutation({
+    mutationFn: ({ id, action }: { id: string, action: 'add' | 'remove' }) => patchApiSupermeshRepositoryId(
+      { id: encodeURIComponent(id) },
+      action === 'add' ? { addProjectId: project.id } : { removeProjectId: project.id },
+    ),
+    onError: reason => setError(reason instanceof Error ? reason.message : t('commonError')),
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: keys.project }),
+      client.invalidateQueries({ queryKey: keys.repository }),
+    ]),
+  })
+  const candidates = moveOpen
+    ? repositories.filter(({ repo, groups }) => !groups.some(group => group.id === project.id) && [repo.name, repo.slug, repo.directory, ...groups.map(group => group.name)].join(' ').toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
+    : []
 
   const toggleProject = useMutation({
     mutationFn: (enabled: boolean) => patchApiSupermeshProjectId({ id: encodeURIComponent(project.id) }, { enabled }),
@@ -95,15 +112,11 @@ export function ProjectCard({
   })
 
   const toggleRepo = useMutation({
-    mutationFn: (input: { id: string, enabled: boolean }) => patchApiSupermeshRepositoryId({ id: encodeURIComponent(input.id) }, { enabled: input.enabled }),
-    onSettled: () => {
-      void client.invalidateQueries({ queryKey: keys.project })
-      void client.invalidateQueries({ queryKey: keys.repository })
+    mutationFn: async (input: { id: string, enabled: boolean }) => {
+      const updated = await patchApiSupermeshRepositoryId({ id: encodeURIComponent(input.id) }, { enabled: input.enabled })
+      if (input.enabled && !project.isGroup && !project.enabled && updated.projectId === project.id)
+        await patchApiSupermeshProjectId({ id: encodeURIComponent(project.id) }, { enabled: true })
     },
-  })
-
-  const unbindRepo = useMutation({
-    mutationFn: (id: string) => deleteApiSupermeshRepositoryId({ id: encodeURIComponent(id) }),
     onSettled: () => {
       void client.invalidateQueries({ queryKey: keys.project })
       void client.invalidateQueries({ queryKey: keys.repository })
@@ -132,84 +145,108 @@ export function ProjectCard({
     : null
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)">
-      <header className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="m-0 truncate text-sm font-semibold text-(--dsw-alias-label-primary)">{project.name}</h3>
-            <Tag tone="quiet">{project.repositories.length}</Tag>
-            {agentName && <Tag tone="outline">{agentName}</Tag>}
+    <li className="border-t border-(--dsw-alias-border-l3) first:border-t-0">
+      {!repository && (
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-5 py-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="m-0 truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{project.name}</h3>
+              <Tag tone="quiet">{project.repositories.length}</Tag>
+              {agentName && <Tag tone="outline">{agentName}</Tag>}
+            </div>
+            {collectionStatus && (
+              <p
+                title={collectionStatus}
+                className={`m-0 mt-0.5 truncate text-[11px] leading-4 ${project.collection?.ok ? 'text-(--dsw-alias-label-tertiary)' : 'text-(--dsw-alias-state-error-primary)'}`}
+              >
+                {collectionStatus}
+              </p>
+            )}
           </div>
-          {collectionStatus && (
-            <p
-              title={collectionStatus}
-              className={`m-0 mt-0.5 truncate text-[11px] leading-4 ${project.collection?.ok ? 'text-(--dsw-alias-label-tertiary)' : 'text-(--dsw-alias-state-error-primary)'}`}
-            >
-              {collectionStatus}
-            </p>
-          )}
-        </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={openingManager.loading}
-            onClick={() => void openManager()}
-          >
-            {t('projectOpenManager')}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            icon={<IconPlusOutlineRegular size={13} />}
-            onClick={() => onAddRepository(project.id)}
-          >
-            {t('projectAddRepoButton')}
-          </Button>
-          <Button type="button" size="sm" variant="ghost" onClick={() => onEditProject(project)}>
-            {t('commonEdit')}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            className="text-(--dsw-alias-state-error-primary)"
-            onClick={() => setDeleteProjectOpen(true)}
-          >
-            {t('commonDelete')}
-          </Button>
-          <Switch
-            checked={Boolean(project.enabled)}
-            disabled={toggleProject.isPending}
-            label={t('settingSelectProject', { name: project.name })}
-            onChange={(enabled) => {
-              setError(null)
-              toggleProject.mutate(enabled, {
-                onError: reason => setError(reason instanceof Error ? reason.message : t('projectEditFailed')),
-              })
-            }}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={openingManager.loading}
+              onClick={() => void openManager()}
+            >
+              {t('projectOpenManager')}
+            </Button>
+            <Menu
+              open={moveOpen}
+              onClose={() => setMoveOpen(false)}
+              items={candidates.map(({ repo }) => ({
+                id: repo.id,
+                label: repo.name,
+              }))}
+              search={{ label: t('projectMoveIn'), value: search, onChange: setSearch, emptyMessage: t('projectMoveEmpty') }}
+              maxVisibleRows={7}
+              onSelect={(id) => {
+                setMoveOpen(false)
+                setError(null)
+                membership.mutate({ id, action: 'add' })
+              }}
+              portal
+              dense
+              anchor={(
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={membership.isPending}
+                  onClick={() => {
+                    setSearch('')
+                    setMoveOpen(open => !open)
+                  }}
+                >
+                  {t('projectMoveIn')}
+                </Button>
+              )}
+            />
+            <Button type="button" size="sm" variant="ghost" onClick={() => onEditProject(project)}>
+              {t('commonEdit')}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="text-(--dsw-alias-state-error-primary)"
+              disabled={project.repositories.length > 0 || membership.isPending}
+              onClick={() => setDeleteProjectOpen(true)}
+            >
+              {t('commonDelete')}
+            </Button>
+            <Switch
+              checked={Boolean(project.enabled)}
+              disabled={toggleProject.isPending}
+              label={t('settingSelectProject', { name: project.name })}
+              onChange={(enabled) => {
+                setError(null)
+                toggleProject.mutate(enabled, {
+                  onError: reason => setError(reason instanceof Error ? reason.message : t('projectEditFailed')),
+                })
+              }}
+            />
+          </div>
         </div>
-      </header>
+      )}
 
       {(error || openingManager.error) && (
-        <p role="alert" className="m-0 border-t border-(--dsw-alias-border-l3) px-5 py-2.5 text-xs text-(--dsw-alias-state-error-primary)">
+        <p role="alert" className="m-0 border-t border-(--dsw-alias-border-l3) bg-(--dsw-alias-state-error-primary)/5 px-5 py-2.5 text-xs text-(--dsw-alias-state-error-primary)">
           {error ?? openingManager.error?.message}
         </p>
       )}
 
       {project.repositories.length === 0
         ? (
-            <p className="m-0 border-t border-(--dsw-alias-border-l3) px-5 py-4 text-xs text-(--dsw-alias-label-tertiary)">
+            <p className="m-0 border-t border-(--dsw-alias-border-l3) px-5 py-3 text-xs text-(--dsw-alias-label-tertiary)">
               {t('projectNoRepos')}
             </p>
           )
         : (
             <ul className="m-0 list-none p-0">
-              {project.repositories.map((repo) => {
+              {(repository ? [repository] : project.repositories).map((repo) => {
                 let parsedRemote: ReturnType<typeof parseRepositoryRemote> | null = null
                 if (repo.remoteUrl) {
                   try {
@@ -220,7 +257,7 @@ export function ProjectCard({
                 const remoteHref = parsedRemote?.webUrl ?? (repo.remoteUrl && /^https?:\/\//i.test(repo.remoteUrl) ? repo.remoteUrl : null)
 
                 return (
-                  <li key={repo.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-(--dsw-alias-border-l3) px-5 py-3.5">
+                  <li key={repo.id} className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3 ${repository ? '' : 'border-t border-(--dsw-alias-border-l3)'}`}>
                     <div className="min-w-0 flex-1 basis-60">
                       <div className="flex flex-wrap items-center gap-2">
                         <GitBranchIcon width={14} height={14} className="shrink-0 text-(--dsw-alias-label-tertiary)" />
@@ -240,9 +277,9 @@ export function ProjectCard({
                                 href={remoteHref}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-0.5 font-mono text-[11px] text-(--dsw-alias-state-business-primary) underline-offset-4 hover:underline"
+                                className="group/remote inline-flex items-center gap-0.5 font-mono text-[11px] text-(--dsw-alias-state-business-primary) no-underline!"
                               >
-                                <span className="truncate">
+                                <span className="truncate underline-offset-2 group-hover/remote:underline group-focus-visible/remote:underline">
                                   {parsedRemote ? `${parsedRemote.platform}:${parsedRemote.owner}/${parsedRemote.name}` : repo.remoteUrl}
                                 </span>
                                 <IconRightUpOutlineRegular size={11} className="shrink-0" />
@@ -254,21 +291,31 @@ export function ProjectCard({
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-2">
+                    {repository && collectionStatus && (
+                      <span title={collectionStatus} className="max-w-44 truncate text-[11px] text-(--dsw-alias-label-tertiary)">{collectionStatus}</span>
+                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {repository
+                        ? <Button type="button" size="sm" variant="outline" disabled={openingManager.loading} onClick={() => void openManager()}>{t('projectOpenManager')}</Button>
+                        : (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={membership.isPending}
+                              onClick={() => {
+                                setError(null)
+                                membership.mutate({ id: repo.id, action: 'remove' })
+                              }}
+                            >
+                              {t('projectMoveOut')}
+                            </Button>
+                          )}
                       <Button type="button" size="sm" variant="ghost" onClick={() => onEditRepository(repo)}>
                         {t('commonEdit')}
                       </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        className="text-(--dsw-alias-state-error-primary)"
-                        onClick={() => setUnbindTarget(repo)}
-                      >
-                        {t('projectRepoUnbindButton')}
-                      </Button>
                       <Switch
-                        checked={Boolean(repo.enabled)}
+                        checked={Boolean(repo.enabled && (project.isGroup || project.enabled))}
                         disabled={toggleRepo.isPending}
                         label={repo.name}
                         onChange={(enabled) => {
@@ -314,38 +361,6 @@ export function ProjectCard({
           </>
         )}
       />
-
-      <Modal
-        open={Boolean(unbindTarget)}
-        onClose={() => !unbindRepo.isPending && setUnbindTarget(null)}
-        title={t('projectRepoUnbindTitle', { name: unbindTarget?.name ?? '' })}
-        description={t('projectRepoUnbindDesc')}
-        closeLabel={t('commonCancel')}
-        footer={(
-          <>
-            <Button variant="outline" disabled={unbindRepo.isPending} onClick={() => setUnbindTarget(null)}>{t('commonCancel')}</Button>
-            <Button
-              variant="primary"
-              className="border-(--dsw-alias-state-error-primary) text-(--dsw-alias-state-error-primary)"
-              disabled={unbindRepo.isPending}
-              onClick={() => {
-                if (!unbindTarget)
-                  return
-                setError(null)
-                unbindRepo.mutate(unbindTarget.id, {
-                  onSuccess: () => setUnbindTarget(null),
-                  onError: (reason) => {
-                    setUnbindTarget(null)
-                    setError(reason instanceof Error ? reason.message : t('projectRepoUnbindFailed'))
-                  },
-                })
-              }}
-            >
-              {t(unbindRepo.isPending ? 'commonDeleting' : 'projectRepoUnbindConfirm')}
-            </Button>
-          </>
-        )}
-      />
-    </section>
+    </li>
   )
 }

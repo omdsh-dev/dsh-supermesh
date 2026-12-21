@@ -333,9 +333,9 @@ export const courier = defineService({
       if (!thread?.url || thread.channelId !== port.channel || !['issue', 'pull'].includes(thread.kind) || (row.threadId && row.threadId !== thread.id))
         throw new ChannelError('no_reply_address')
       const target = await port.parse(thread.url)
-      const project = await projectFor(port, thread, target)
+      const ticket = row.ticketId ? await db.ticket.findById(row.ticketId) : undefined
+      const project = await projectFor(port, thread, target, ticket?.projectId)
       if (row.ticketId) {
-        const ticket = await db.ticket.findById(row.ticketId)
         if (row.kind === 'ask' && ticket && ['done', 'cancelled'].includes(ticket.status))
           throw new ChannelError('delivery_superseded')
         if (!ticket || ticket.projectId !== project.id)
@@ -654,10 +654,10 @@ async function deliveryTargetSuffix(row: InboxRow): Promise<string> {
 }
 
 /** 话题仓库对不上任何项目时把两边地址写进失败原因，否则回复只会停在 unknown_repository，看不出差在哪。 */
-async function projectFor<Resource>(port: DeliveryPort<Resource>, thread: ThreadRow, target: Resource): Promise<{ id: string }> {
+async function projectFor<Resource>(port: DeliveryPort<Resource>, thread: ThreadRow, target: Resource, ticketProjectId?: string): Promise<{ id: string }> {
   let project: { id: string } | undefined
   try {
-    project = await port.projectFor(target)
+    project = await port.projectFor(target, ticketProjectId)
   }
   catch (error) {
     if (!(error instanceof ChannelError) || error.code !== 'unknown_repository')

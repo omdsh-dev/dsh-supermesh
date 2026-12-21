@@ -27,7 +27,7 @@ export function createGitBinding(provider: GitProvider, channel: GitChannelInsta
     detail: provider.detailErrors,
     parse: async value => provider.parse(value, await channel.site()),
     scope: target => provider.source(target),
-    projectFor: target => channel.projectForRepository(provider.source(target), target.site),
+    projectFor: (target, ticketProjectId) => channel.projectForRepository(provider.source(target), target.site, ticketProjectId),
     probe: (projectId, signal) => channel.probe(projectId, signal),
     comments: async (target, signal) => (await channel.pages(target.site, provider.commentsPath(target), signal)).rows,
     authorId: row => provider.authorId(row),

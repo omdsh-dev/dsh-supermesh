@@ -43,10 +43,10 @@ export function BoardColumn({
 
   return (
     <section
-      className="flex min-w-[280px] flex-1 shrink-0 flex-col gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 p-3 @min-[1120px]:min-w-0"
+      className="flex min-h-0 w-[360px] flex-none flex-col gap-3 overflow-hidden rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 p-3"
       aria-label={title}
     >
-      <header className="flex items-center justify-between gap-2 px-1">
+      <header className="flex shrink-0 items-center justify-between gap-2 px-1">
         <div className="flex min-w-0 items-center gap-2">
           <span className="size-2 shrink-0 rounded-full" style={{ background: dotColor }} aria-hidden="true" />
           <h3 className="m-0 truncate text-xs leading-5 font-semibold text-(--dsw-alias-label-primary)">{title}</h3>
@@ -69,7 +69,7 @@ export function BoardColumn({
                 </p>
               )
             : (
-                <div className="flex flex-col gap-2.5">
+                <div className="-mr-2 flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overscroll-y-contain pr-2 [&>*]:shrink-0">
                   {items.map(task => <BoardCard key={task.id} task={task} refreshedAt={refreshedAt} />)}
                   {remaining > 0 && (
                     <Button

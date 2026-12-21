@@ -9,6 +9,7 @@ export default defineHandler(async (event): Promise<{ ok: true, id: string }> =>
   const current = await db.project.findById(id)
   if (!current)
     throw new HTTPError({ status: 404, message: 'not_found' })
-  await project.remove(id)
+  if (!await project.remove(id))
+    throw new HTTPError({ status: 409, message: 'project_in_use' })
   return { ok: true, id }
 })

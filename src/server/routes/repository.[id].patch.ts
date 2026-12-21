@@ -2,7 +2,7 @@ import type { RepositoryRow, UpdateRepositoryInput } from '@/service/repository.
 import { defineHandler, getRouterParam, HTTPError, readBody } from 'h3'
 import { repository } from '@/service/repository'
 
-const ALLOWED_KEYS = new Set(['name', 'enabled', 'projectId', 'defaultBranch'])
+const ALLOWED_KEYS = new Set(['name', 'enabled', 'projectId', 'addProjectId', 'removeProjectId', 'defaultBranch'])
 
 export default defineHandler(async (event): Promise<RepositoryRow> => {
   const id = getRouterParam(event, 'id', { decode: true })
@@ -16,7 +16,9 @@ export default defineHandler(async (event): Promise<RepositoryRow> => {
     || Object.keys(body).some(key => !ALLOWED_KEYS.has(key))
     || (body.name !== undefined && typeof body.name !== 'string')
     || (body.enabled !== undefined && typeof body.enabled !== 'boolean')
-    || (body.projectId !== undefined && typeof body.projectId !== 'string')
+    || (body.projectId !== undefined && body.projectId !== null && (typeof body.projectId !== 'string' || !body.projectId.trim()))
+    || [body.addProjectId, body.removeProjectId].some(value => value !== undefined && (typeof value !== 'string' || !value.trim()))
+    || [body.projectId, body.addProjectId, body.removeProjectId].filter(value => value !== undefined).length > 1
     || (body.defaultBranch !== undefined && body.defaultBranch !== null && typeof body.defaultBranch !== 'string')
   ) {
     throw new HTTPError({ status: 400, message: 'invalid_repository_patch' })
@@ -28,7 +30,9 @@ export default defineHandler(async (event): Promise<RepositoryRow> => {
     const reason = error instanceof Error ? error.message : ''
     if (reason === 'repository_not_found' || reason === 'project_not_found')
       throw new HTTPError({ status: 404, message: reason })
-    if (reason === 'invalid_repository_name')
+    if (reason === 'repository_not_in_group')
+      throw new HTTPError({ status: 409, message: reason })
+    if (reason === 'invalid_repository_name' || reason === 'project_not_group')
       throw new HTTPError({ status: 400, message: reason })
     throw error
   }

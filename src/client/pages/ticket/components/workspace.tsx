@@ -10,11 +10,11 @@ import { keys } from '@/client/config/query-keys'
 import { useDebouncedValue } from '@/client/hooks/use-debounced-value'
 import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
-import { Graph } from '@/client/pages/overview/components/graph'
 import { StatusTag } from '@/client/pages/overview/components/status-tag'
 import { BoardColumn } from '@/client/pages/ticket/components/board-column'
 import { Filters } from '@/client/pages/ticket/components/filters'
 import { TicketListView } from '@/client/pages/ticket/components/list-view'
+import { TicketSummary } from '@/client/pages/ticket/components/summary'
 
 const BOARD_COLUMNS = [
   { status: 'queued', label: 'ticketBoardColQueued', color: 'var(--dsw-alias-label-tertiary)' },
@@ -25,23 +25,20 @@ const BOARD_COLUMNS = [
 
 export function TicketWorkspace(): ReactNode {
   const { t } = useTranslation()
-  const { filters, viewMode, fullscreen } = useStore(state => state.ticket)
-  const graphFullscreen = useStore(state => state.graph.fullscreen)
-  const { setTicketViewMode, setTicketFullscreen, setGraphFullscreen } = useActions()
+  const { filters, viewMode: storedViewMode, fullscreen } = useStore(state => state.ticket)
+  const viewMode: TicketViewMode = storedViewMode === 'list' ? 'list' : 'board'
+  const { setTicketViewMode, setTicketFullscreen } = useActions()
   const debouncedQuery = useDebouncedValue(filters.query.trim())
   const viewTabsId = useId().replaceAll(':', '')
-  const isHierarchy = viewMode === 'hierarchy'
-  const activeFullscreen = isHierarchy ? graphFullscreen : fullscreen
 
-  const viewTabs: [SegmentedTab<TicketViewMode>, SegmentedTab<TicketViewMode>, SegmentedTab<TicketViewMode>] = [
-    { value: 'hierarchy', label: t('ticketViewHierarchy'), id: `${viewTabsId}-hierarchy`, panelId: `${viewTabsId}-hierarchy-panel` },
-    { value: 'board', label: t('ticketViewBoard'), id: `${viewTabsId}-board`, panelId: `${viewTabsId}-board-panel` },
+  const viewTabs: [SegmentedTab<TicketViewMode>, SegmentedTab<TicketViewMode>] = [
     { value: 'list', label: t('ticketViewList'), id: `${viewTabsId}-list`, panelId: `${viewTabsId}-list-panel` },
+    { value: 'board', label: t('ticketViewBoard'), id: `${viewTabsId}-board`, panelId: `${viewTabsId}-board-panel` },
   ]
 
   // keep:effect 全屏时监听 Escape 键退出全屏
   useEffect(() => {
-    if (isHierarchy || !fullscreen)
+    if (!fullscreen)
       return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape')
@@ -49,7 +46,7 @@ export function TicketWorkspace(): ReactNode {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [isHierarchy, fullscreen, setTicketFullscreen])
+  }, [fullscreen, setTicketFullscreen])
 
   const filterParams = Object.fromEntries(
     Object.entries({
@@ -58,27 +55,23 @@ export function TicketWorkspace(): ReactNode {
       projectId: filters.projectId === 'all' ? undefined : filters.projectId,
     }).filter((entry): entry is [string, string] => Boolean(entry[1])),
   )
-  const filterKey = JSON.stringify(filterParams)
+  const listFilterParams: Record<string, string> = {
+    ...filterParams,
+    ...(filters.status === 'all' ? {} : { status: filters.status }),
+  }
+  const listFilterKey = JSON.stringify(listFilterParams)
 
   const counts = useQuery({
     queryKey: keys.ticketCountFiltered(filterParams),
     queryFn: () => getApiSupermeshTicketCount(filterParams),
-    enabled: !isHierarchy,
     refetchInterval: 4_000,
     placeholderData: keepPreviousData,
   })
 
-  const toggleFullscreen = (): void => {
-    if (isHierarchy)
-      setGraphFullscreen(!graphFullscreen)
-    else
-      setTicketFullscreen(!fullscreen)
-  }
-
-  const sectionClass = !isHierarchy && fullscreen
+  const sectionClass = fullscreen
     ? '@container supermesh-fullscreen-enter absolute inset-0 z-20 flex min-h-0 flex-col gap-4 overflow-hidden bg-(--dsw-alias-bg-layer-1) px-6 py-5'
-    : isHierarchy && graphFullscreen
-      ? 'flex min-w-0 flex-col gap-4 pb-10'
+    : viewMode === 'board'
+      ? '@container flex min-h-0 min-w-0 flex-1 flex-col gap-4'
       : '@container flex min-w-0 flex-col gap-4 pb-10'
 
   const content = (
@@ -86,39 +79,34 @@ export function TicketWorkspace(): ReactNode {
       id={`${viewTabsId}-${viewMode}-panel`}
       role="tabpanel"
       aria-labelledby={`${viewTabsId}-${viewMode}`}
-      className="min-w-0"
+      className={viewMode === 'board' ? 'min-h-0 min-w-0 flex-1' : fullscreen ? 'min-h-0 min-w-0 flex-1 overflow-y-auto pr-1' : 'min-w-0'}
     >
-      <div key={viewMode} className={activeFullscreen ? 'min-w-0' : 'supermesh-view-enter min-w-0'}>
-        {isHierarchy
-          ? <Graph />
-          : viewMode === 'list'
-            ? <TicketListView key={filterKey} filterParams={filterParams} showCancelled={filters.showCancelled} />
-            : (
-                <div className="flex flex-col gap-4">
-                  <div className="flex items-start gap-3.5 overflow-x-auto pb-2 @min-[1120px]:grid @min-[1120px]:grid-cols-4 @min-[1120px]:overflow-x-visible">
-                    {BOARD_COLUMNS.map(column => (
-                      <BoardColumn
-                        key={column.status}
-                        status={column.status}
-                        title={t(column.label)}
-                        dotColor={column.color}
-                        count={counts.data?.[column.status]}
-                        filterParams={filterParams}
-                      />
-                    ))}
-                  </div>
-
-                  {filters.showCancelled && (
-                    <BoardColumn
-                      status="cancelled"
-                      title={t('ticketBoardColCancelled')}
-                      dotColor="var(--dsw-alias-label-dimmed)"
-                      count={counts.data?.cancelled}
-                      filterParams={filterParams}
-                    />
-                  )}
-                </div>
-              )}
+      <div key={viewMode} className={`${fullscreen ? '' : 'supermesh-view-enter'} ${viewMode === 'board' ? 'h-full' : ''} min-w-0`}>
+        {viewMode === 'list'
+          ? <TicketListView key={listFilterKey} filterParams={listFilterParams} showCancelled={filters.showCancelled} />
+          : (
+              <div className="flex h-full gap-3.5 overflow-x-auto overflow-y-hidden pb-2">
+                {BOARD_COLUMNS.map(column => (
+                  <BoardColumn
+                    key={column.status}
+                    status={column.status}
+                    title={t(column.label)}
+                    dotColor={column.color}
+                    count={counts.data?.[column.status]}
+                    filterParams={filterParams}
+                  />
+                ))}
+                {filters.showCancelled && (
+                  <BoardColumn
+                    status="cancelled"
+                    title={t('ticketBoardColCancelled')}
+                    dotColor="var(--dsw-alias-label-dimmed)"
+                    count={counts.data?.cancelled}
+                    filterParams={filterParams}
+                  />
+                )}
+              </div>
+            )}
       </div>
     </div>
   )
@@ -137,32 +125,41 @@ export function TicketWorkspace(): ReactNode {
         <div className="flex items-center gap-2">
           <StatusTag />
           <Button
+            className="supermesh-icon-button"
             size="sm"
             variant="outline"
-            title={t(activeFullscreen ? 'ticketExitFullscreen' : 'ticketFullscreen')}
-            aria-label={t(activeFullscreen ? 'ticketExitFullscreen' : 'ticketFullscreen')}
-            aria-pressed={activeFullscreen}
-            onClick={toggleFullscreen}
-            icon={activeFullscreen ? <MinimizeIcon width={15} height={15} /> : <MaximizeIcon width={15} height={15} />}
+            title={t(fullscreen ? 'ticketExitFullscreen' : 'ticketFullscreen')}
+            aria-label={t(fullscreen ? 'ticketExitFullscreen' : 'ticketFullscreen')}
+            aria-pressed={fullscreen}
+            onClick={() => setTicketFullscreen(!fullscreen)}
+            icon={fullscreen ? <MinimizeIcon width={15} height={15} /> : <MaximizeIcon width={15} height={15} />}
           />
         </div>
       </header>
 
-      {!isHierarchy && (
+      {!fullscreen && viewMode === 'list' && (
+        <div className="flex flex-col gap-5">
+          <div>
+            <h2 className="m-0 text-base leading-6 font-medium">{t('ticketTitle')}</h2>
+            <p className="m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('ticketListDescription')}</p>
+          </div>
+          <TicketSummary filters={filterParams} />
+        </div>
+      )}
+
+      {!fullscreen && (
         <div className="flex-none">
           <Filters cancelledCount={counts.data?.cancelled} />
         </div>
       )}
 
-      {!isHierarchy && counts.error && (
+      {counts.error && (
         <p role="alert" className="m-0 flex-none text-xs text-(--dsw-alias-state-error-primary)">
           {counts.error instanceof Error ? counts.error.message : t('commonError')}
         </p>
       )}
 
-      {!isHierarchy && fullscreen
-        ? <div className="min-h-0 flex-1 overflow-y-auto pr-1">{content}</div>
-        : content}
+      {content}
     </section>
   )
 }

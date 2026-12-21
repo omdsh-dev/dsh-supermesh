@@ -131,12 +131,10 @@ async function ticketRepositories(ticket: Ticket): Promise<Array<{ repo: Reposit
 }
 
 async function candidateRepositories(ticket: Ticket, repositoryId?: string): Promise<RepositoryRow[]> {
-  if (repositoryId) {
-    const repo = await db.repository.findById(repositoryId)
-    return repo && repo.projectId === ticket.projectId ? [repo] : []
-  }
-  const attached = await db.ticketRepository.listByTicket(ticket.id)
   const projectRepos = await db.repository.listByProject(ticket.projectId)
+  if (repositoryId)
+    return projectRepos.filter(repo => repo.id === repositoryId)
+  const attached = await db.ticketRepository.listByTicket(ticket.id)
   const attachedIds = new Set(attached.map(item => item.repositoryId))
   return [
     ...projectRepos.filter(repo => attachedIds.has(repo.id)),

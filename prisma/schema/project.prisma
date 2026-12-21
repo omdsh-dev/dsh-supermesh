@@ -2,13 +2,16 @@ model Project {
   id                    String  @id
   name                  String
   enabled               Boolean @default(true)
+  isGroup               Boolean @default(false)
   orchestratorSessionId String?
   defaultMainAgentId    String?
   createdAt             String
   updatedAt             String
 
   defaultMainAgent MainAgent?   @relation(fields: [defaultMainAgentId], references: [id], onDelete: SetNull)
-  repositories     Repository[]
+  repositories     Repository[] @relation("CurrentProject")
+  memberships      ProjectRepository[]
+  standaloneRepo   Repository?  @relation("StandaloneProject")
   threads          Thread[]
   tickets          Ticket[]
   inbox            Inbox[]

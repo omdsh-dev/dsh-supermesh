@@ -23,6 +23,12 @@ const CATEGORY_SECTIONS: readonly { category: ChannelCategory, label: DshSuperme
   { category: 'bot', label: 'channelCategoryBot' },
 ]
 
+const SECTION_SPAN: Record<ChannelCategory, string> = {
+  chat: 'col-span-full',
+  git: 'col-span-full @min-[880px]:col-span-2',
+  bot: 'col-span-full @min-[880px]:col-span-1',
+}
+
 interface CardEntry {
   key: string
   kind: OverviewChannelKind
@@ -215,29 +221,27 @@ export function Channel(): ReactNode {
         </div>
       )}
 
-      <div className="flex flex-col gap-6">
+      <div className="grid grid-cols-1 gap-x-4 gap-y-6 @min-[500px]:grid-cols-2 @min-[880px]:grid-cols-3">
         {CATEGORY_SECTIONS.map(({ category, label }) => {
           const entries = entriesByCategory(category)
           if (entries.length === 0)
             return null
           return (
-            <div key={category} className="flex flex-col gap-2.5">
-              <h3 className="m-0 text-xs font-medium tracking-wide text-(--dsw-alias-label-secondary)">
+            <div key={category} className={`grid min-w-0 grid-cols-subgrid gap-x-4 gap-y-2.5 ${SECTION_SPAN[category]}`}>
+              <h3 className="col-span-full m-0 text-xs font-medium tracking-wide text-(--dsw-alias-label-secondary)">
                 {t(label)}
               </h3>
-              <div className="grid gap-4 @min-[500px]:grid-cols-2 @min-[880px]:grid-cols-3">
-                {entries.map(entry => (
-                  <Card
-                    key={entry.key}
-                    kind={entry.kind}
-                    channelId={entry.channelId}
-                    mainAgentName={entry.mainAgentName}
-                    channel={entry.channel}
-                    isLoading={isLoading}
-                    error={error}
-                  />
-                ))}
-              </div>
+              {entries.map(entry => (
+                <Card
+                  key={entry.key}
+                  kind={entry.kind}
+                  channelId={entry.channelId}
+                  mainAgentName={entry.mainAgentName}
+                  channel={entry.channel}
+                  isLoading={isLoading}
+                  error={error}
+                />
+              ))}
             </div>
           )
         })}

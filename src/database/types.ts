@@ -427,14 +427,22 @@ export type Project = {
     id: string;
     name: string;
     enabled: Generated<number>;
+    isGroup: Generated<number>;
     orchestratorSessionId: string | null;
     defaultMainAgentId: string | null;
     createdAt: string;
     updatedAt: string;
 };
+export type ProjectRepository = {
+    projectId: string;
+    repositoryId: string;
+    slug: string;
+    createdAt: string;
+};
 export type Repository = {
     id: string;
     projectId: string;
+    standaloneProjectId: string | null;
     name: string;
     slug: string;
     workspaceId: string | null;
@@ -735,6 +743,7 @@ export type DB = {
     inbox: Inbox;
     main_agent: MainAgent;
     project: Project;
+    project_repository: ProjectRepository;
     repository: Repository;
     source_admin: SourceAdmin;
     source_state: SourceState;

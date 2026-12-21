@@ -1289,4 +1289,60 @@ export const migrations: Record<string, string> = {
           AND "thread"."kind" = 'pull'
     );
   `,
+
+  '20261221000000_repository_groups': `
+    ALTER TABLE "project" ADD COLUMN "isGroup" BOOLEAN NOT NULL DEFAULT false;
+
+    UPDATE "project" SET "isGroup" = true
+    WHERE "id" IN (SELECT "projectId" FROM "repository" GROUP BY "projectId" HAVING COUNT(*) > 1)
+       OR ("id" GLOB 'proj_*' AND NOT EXISTS (
+         SELECT 1 FROM "repository" WHERE "repository"."projectId" = "project"."id" AND "repository"."name" = "project"."name"
+       ));
+  `,
+
+  '20261221001000_standalone_project': `
+    -- Old single-repository projects may have been renamed independently.
+    UPDATE "project" SET "isGroup" = false
+    WHERE "id" IN (SELECT "projectId" FROM "repository" GROUP BY "projectId" HAVING COUNT(*) = 1);
+
+    ALTER TABLE "repository" ADD COLUMN "standaloneProjectId" TEXT REFERENCES "project"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+    CREATE UNIQUE INDEX "repository_standaloneProjectId_key" ON "repository"("standaloneProjectId");
+  `,
+
+  '20261221070255_project_membership': `
+    -- CreateTable
+    CREATE TABLE "project_repository" (
+        "projectId" TEXT NOT NULL,
+        "repositoryId" TEXT NOT NULL,
+        "slug" TEXT NOT NULL,
+        "createdAt" TEXT NOT NULL,
+
+        PRIMARY KEY ("projectId", "repositoryId"),
+        CONSTRAINT "project_repository_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "project" ("id") ON DELETE NO ACTION ON UPDATE CASCADE,
+        CONSTRAINT "project_repository_repositoryId_fkey" FOREIGN KEY ("repositoryId") REFERENCES "repository" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+    );
+
+    -- CreateIndex
+    CREATE INDEX "project_repository_repositoryId_idx" ON "project_repository"("repositoryId");
+
+    -- CreateIndex
+    CREATE UNIQUE INDEX "project_repository_projectId_slug_key" ON "project_repository"("projectId", "slug");
+
+    INSERT INTO project_repository (projectId, repositoryId, slug, createdAt)
+    SELECT projectId, id, slug, createdAt FROM repository;
+
+    CREATE TRIGGER repository_initial_membership AFTER INSERT ON repository
+    BEGIN
+        INSERT INTO project_repository (projectId, repositoryId, slug, createdAt)
+        VALUES (NEW.projectId, NEW.id, NEW.slug, NEW.createdAt);
+    END;
+
+    CREATE TRIGGER repository_primary_membership AFTER UPDATE OF projectId, slug ON repository
+    BEGIN
+        DELETE FROM project_repository WHERE repositoryId = NEW.id AND projectId = OLD.projectId AND OLD.projectId <> NEW.projectId;
+        INSERT INTO project_repository (projectId, repositoryId, slug, createdAt)
+        VALUES (NEW.projectId, NEW.id, NEW.slug, NEW.updatedAt)
+        ON CONFLICT (projectId, repositoryId) DO UPDATE SET slug = excluded.slug;
+    END;
+  `,
 }

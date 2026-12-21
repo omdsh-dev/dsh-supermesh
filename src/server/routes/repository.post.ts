@@ -92,6 +92,7 @@ export default defineHandler(async (event): Promise<RepositoryMutationResult> =>
     if (reason === 'project_not_found')
       throw new HTTPError({ status: 404, message: reason })
     const badRequest = [
+      'project_not_group',
       'invalid_repository_remote',
       'invalid_workspace_name',
       'invalid_repository_name',

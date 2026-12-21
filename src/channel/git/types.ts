@@ -117,7 +117,7 @@ export interface GitRemotePort {
   project: (projectId: string) => Promise<ProjectRow>
   repositories: (projectId: string) => Promise<{ project: ProjectRow, repos: RepositoryRow[] }>
   bindingProject: (site: string, repository: string) => Promise<string | null>
-  projectForRepository: (repository: string, site?: string) => Promise<ProjectRow>
+  projectForRepository: (repository: string, site?: string, ticketProjectId?: string) => Promise<ProjectRow>
   scopeOf: (project: ProjectRow) => Promise<string | null>
   probe: (projectId: string, signal?: AbortSignal) => Promise<ChannelIdentity>
   stream: (input: GitStreamOptions) => Promise<void>

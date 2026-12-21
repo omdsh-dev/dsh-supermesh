@@ -1480,6 +1480,59 @@ const migrations = {
           AND "thread"."id" = "ticket_thread"."threadId"
           AND "thread"."kind" = 'pull'
     );
+  `,
+	"20261221000000_repository_groups": `
+    ALTER TABLE "project" ADD COLUMN "isGroup" BOOLEAN NOT NULL DEFAULT false;
+
+    UPDATE "project" SET "isGroup" = true
+    WHERE "id" IN (SELECT "projectId" FROM "repository" GROUP BY "projectId" HAVING COUNT(*) > 1)
+       OR ("id" GLOB 'proj_*' AND NOT EXISTS (
+         SELECT 1 FROM "repository" WHERE "repository"."projectId" = "project"."id" AND "repository"."name" = "project"."name"
+       ));
+  `,
+	"20261221001000_standalone_project": `
+    -- Old single-repository projects may have been renamed independently.
+    UPDATE "project" SET "isGroup" = false
+    WHERE "id" IN (SELECT "projectId" FROM "repository" GROUP BY "projectId" HAVING COUNT(*) = 1);
+
+    ALTER TABLE "repository" ADD COLUMN "standaloneProjectId" TEXT REFERENCES "project"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+    CREATE UNIQUE INDEX "repository_standaloneProjectId_key" ON "repository"("standaloneProjectId");
+  `,
+	"20261221070255_project_membership": `
+    -- CreateTable
+    CREATE TABLE "project_repository" (
+        "projectId" TEXT NOT NULL,
+        "repositoryId" TEXT NOT NULL,
+        "slug" TEXT NOT NULL,
+        "createdAt" TEXT NOT NULL,
+
+        PRIMARY KEY ("projectId", "repositoryId"),
+        CONSTRAINT "project_repository_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "project" ("id") ON DELETE NO ACTION ON UPDATE CASCADE,
+        CONSTRAINT "project_repository_repositoryId_fkey" FOREIGN KEY ("repositoryId") REFERENCES "repository" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+    );
+
+    -- CreateIndex
+    CREATE INDEX "project_repository_repositoryId_idx" ON "project_repository"("repositoryId");
+
+    -- CreateIndex
+    CREATE UNIQUE INDEX "project_repository_projectId_slug_key" ON "project_repository"("projectId", "slug");
+
+    INSERT INTO project_repository (projectId, repositoryId, slug, createdAt)
+    SELECT projectId, id, slug, createdAt FROM repository;
+
+    CREATE TRIGGER repository_initial_membership AFTER INSERT ON repository
+    BEGIN
+        INSERT INTO project_repository (projectId, repositoryId, slug, createdAt)
+        VALUES (NEW.projectId, NEW.id, NEW.slug, NEW.createdAt);
+    END;
+
+    CREATE TRIGGER repository_primary_membership AFTER UPDATE OF projectId, slug ON repository
+    BEGIN
+        DELETE FROM project_repository WHERE repositoryId = NEW.id AND projectId = OLD.projectId AND OLD.projectId <> NEW.projectId;
+        INSERT INTO project_repository (projectId, repositoryId, slug, createdAt)
+        VALUES (NEW.projectId, NEW.id, NEW.slug, NEW.updatedAt)
+        ON CONFLICT (projectId, repositoryId) DO UPDATE SET slug = excluded.slug;
+    END;
   `
 };
 // src/database/models/channel.ts
@@ -2417,6 +2470,11 @@ var Project = class extends Model {
 	async listEnabled() {
 		return this.db.selectFrom("project").selectAll().where("enabled", "=", 1).orderBy("createdAt").orderBy("id").execute();
 	}
+	async listVisible(enabledOnly = false) {
+		let query = this.db.selectFrom("project").selectAll().where((eb) => eb.or([eb("isGroup", "=", 1), eb.exists(eb.selectFrom("project_repository").select("repositoryId").whereRef("project_repository.projectId", "=", "project.id"))]));
+		if (enabledOnly) query = query.where("enabled", "=", 1);
+		return query.orderBy("createdAt").orderBy("id").execute();
+	}
 	async findBySession(sessionId) {
 		const rows = await this.db.selectFrom("project").selectAll().where("orchestratorSessionId", "=", sessionId).limit(2).execute();
 		if (rows.length > 1) throw new Error("session_binding_conflict");
@@ -2465,7 +2523,7 @@ var Project = class extends Model {
 		}).where("id", "=", id).returningAll().executeTakeFirst();
 	}
 	async remove(id) {
-		const result = await this.db.deleteFrom("project").where("id", "=", id).executeTakeFirst();
+		const result = await this.db.deleteFrom("project").where("id", "=", id).where("isGroup", "=", 1).where("orchestratorSessionId", "is", null).where((eb) => eb.not(eb.exists(eb.selectFrom("project_repository").select("repositoryId").whereRef("project_repository.projectId", "=", "project.id")))).where((eb) => eb.not(eb.exists(eb.selectFrom("ticket").select("id").whereRef("ticket.projectId", "=", "project.id")))).where((eb) => eb.not(eb.exists(eb.selectFrom("thread").select("id").whereRef("thread.projectId", "=", "project.id")))).where((eb) => eb.not(eb.exists(eb.selectFrom("inbox").select("id").whereRef("inbox.projectId", "=", "project.id")))).executeTakeFirst();
 		return Number(result.numDeletedRows ?? 0) > 0;
 	}
 };
@@ -2653,7 +2711,33 @@ var Repository = class Repository extends Model {
 		return this.db.selectFrom("repository").selectAll().where("remoteUrl", "=", remoteUrl).executeTakeFirst();
 	}
 	async findByProjectSlug(projectId, slug) {
-		return this.db.selectFrom("repository").selectAll().where("projectId", "=", projectId).where("slug", "=", slug).executeTakeFirst();
+		return this.projectRepositories().where("membership.projectId", "=", projectId).where("membership.slug", "=", slug).executeTakeFirst();
+	}
+	projectRepositories() {
+		return this.db.selectFrom("repository").innerJoin("project_repository as membership", "membership.repositoryId", "repository.id").select([
+			"repository.id",
+			"membership.projectId",
+			"repository.standaloneProjectId",
+			"repository.name",
+			"membership.slug",
+			"repository.workspaceId",
+			"repository.directory",
+			"repository.remoteUrl",
+			"repository.defaultBranch",
+			"repository.sourceKind",
+			"repository.enabled",
+			"repository.createdAt",
+			"repository.updatedAt"
+		]).orderBy("repository.createdAt").orderBy("repository.id").orderBy("membership.projectId");
+	}
+	groupMemberships() {
+		return this.db.selectFrom("project_repository as membership").innerJoin("project", "project.id", "membership.projectId").innerJoin("repository", "repository.id", "membership.repositoryId").where("project.isGroup", "=", 1).select(["membership.repositoryId", "membership.projectId"]).orderBy("membership.repositoryId").orderBy((eb) => eb("membership.projectId", "=", eb.ref("repository.projectId")), "desc").orderBy("membership.createdAt").orderBy("membership.projectId");
+	}
+	async listGroupMemberships() {
+		return this.groupMemberships().execute();
+	}
+	async listGroupIds(id) {
+		return (await this.groupMemberships().where("membership.repositoryId", "=", id).execute()).map((row) => row.projectId);
 	}
 	async listAll() {
 		return this.db.selectFrom("repository").selectAll().orderBy("projectId").orderBy("slug").orderBy("id").execute();
@@ -2662,14 +2746,14 @@ var Repository = class Repository extends Model {
 		return this.db.selectFrom("repository").selectAll().where("enabled", "=", 1).orderBy("projectId").orderBy("slug").orderBy("id").execute();
 	}
 	async listByProject(projectId) {
-		return this.db.selectFrom("repository").selectAll().where("projectId", "=", projectId).orderBy("createdAt").orderBy("id").execute();
+		return this.listByProjectIds([projectId]);
 	}
 	async listEnabledByProject(projectId) {
-		return this.db.selectFrom("repository").selectAll().where("projectId", "=", projectId).where("enabled", "=", 1).orderBy("createdAt").orderBy("id").execute();
+		return this.projectRepositories().where("membership.projectId", "=", projectId).where("repository.enabled", "=", 1).execute();
 	}
 	async listByProjectIds(projectIds) {
 		if (!projectIds.length) return [];
-		return this.db.selectFrom("repository").selectAll().where("projectId", "in", [...projectIds]).orderBy("createdAt").orderBy("id").execute();
+		return this.projectRepositories().where("membership.projectId", "in", projectIds).execute();
 	}
 	async createRepository(value) {
 		const slug = normalizeRepositorySlug(value.slug || value.name, value.id);
@@ -2694,6 +2778,61 @@ var Repository = class Repository extends Model {
 		if (patch.workspaceId !== void 0) next.workspaceId = patch.workspaceId?.trim() || null;
 		if (patch.defaultBranch !== void 0) next.defaultBranch = patch.defaultBranch?.trim() || null;
 		return this.db.updateTable("repository").set(next).where("id", "=", id).returningAll().executeTakeFirst();
+	}
+	async move(id, groupId, patch = {}, removeGroupId) {
+		return this.db.transaction().execute(async (trx) => {
+			const projects = new Project(trx);
+			const repositories = new Repository(trx);
+			const current = await repositories.findById(id);
+			if (!current) throw new Error("repository_not_found");
+			const owner = await projects.findById(current.projectId);
+			if (!owner) throw new Error("project_not_found");
+			const memberships = await repositories.groupMemberships().select("membership.slug").where("membership.repositoryId", "=", id).execute();
+			if (groupId !== null) {
+				if (memberships.some((row) => row.projectId === groupId)) return repositories.save(id, patch);
+				const group = await projects.findById(groupId);
+				if (!group) throw new Error("project_not_found");
+				if (!group.isGroup) throw new Error("project_not_group");
+				let slug = current.slug;
+				let suffix = 2;
+				while (await repositories.findByProjectSlug(groupId, slug)) slug = `${current.slug}-${suffix++}`;
+				if (!owner.isGroup) return repositories.save(id, {
+					...patch,
+					projectId: groupId,
+					slug,
+					standaloneProjectId: owner.id
+				});
+				await trx.insertInto("project_repository").values({
+					projectId: groupId,
+					repositoryId: id,
+					slug,
+					createdAt: (/* @__PURE__ */ new Date()).toISOString()
+				}).execute();
+				return repositories.save(id, patch);
+			}
+			if (removeGroupId !== void 0 && !memberships.some((row) => row.projectId === removeGroupId)) throw new Error("repository_not_in_group");
+			if (!owner.isGroup) return repositories.save(id, patch);
+			if (removeGroupId !== void 0 && removeGroupId !== owner.id) {
+				await trx.deleteFrom("project_repository").where("repositoryId", "=", id).where("projectId", "=", removeGroupId).execute();
+				return repositories.save(id, patch);
+			}
+			const successor = memberships.find((row) => row.projectId !== owner.id);
+			if (successor) return repositories.save(id, {
+				...patch,
+				projectId: successor.projectId,
+				slug: successor.slug
+			});
+			const projectId = current.standaloneProjectId ?? `proj_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+			if (!current.standaloneProjectId) await projects.createProject({
+				id: projectId,
+				name: typeof patch.name === "string" ? patch.name : current.name
+			});
+			return repositories.save(id, {
+				...patch,
+				projectId,
+				standaloneProjectId: null
+			});
+		});
 	}
 	async setEnabled(id, enabled, updatedAt = (/* @__PURE__ */ new Date()).toISOString()) {
 		return this.db.updateTable("repository").set({
@@ -10461,7 +10600,7 @@ function createGitBinding(provider, channel) {
 			detail: provider.detailErrors,
 			parse: async (value) => provider.parse(value, await channel.site()),
 			scope: (target) => provider.source(target),
-			projectFor: (target) => channel.projectForRepository(provider.source(target), target.site),
+			projectFor: (target, ticketProjectId) => channel.projectForRepository(provider.source(target), target.site, ticketProjectId),
 			probe: (projectId, signal) => channel.probe(projectId, signal),
 			comments: async (target, signal) => (await channel.pages(target.site, provider.commentsPath(target), signal)).rows,
 			authorId: (row) => provider.authorId(row),
@@ -18574,11 +18713,12 @@ function describeBot(bot) {
 	return `${botLabel(bot)} target: ${bot.target}`;
 }
 async function buildFullEnvironment() {
-	const [rows, repositories, mesh] = await Promise.all([
+	const [rows, projects, mesh] = await Promise.all([
 		db.channel.listAll(),
-		db.repository.listEnabled(),
+		db.project.listEnabled(),
 		bot.meshBot()
 	]);
+	const repositories = await db.repository.listByProjectIds(projects.map((project) => project.id));
 	const channelIds = [.../* @__PURE__ */ new Set([
 		...CHAT_ORDER,
 		...listBotChannelIds(),
@@ -19912,6 +20052,7 @@ async function resolveOrCreateProject(input, fallbackName) {
 	if (explicitId) {
 		const existing = await db.project.findById(explicitId);
 		if (!existing) throw new Error("project_not_found");
+		if (!existing.isGroup) throw new Error("project_not_group");
 		return existing;
 	}
 	const name = validateDisplayName(input.projectName, fallbackName);
@@ -19921,13 +20062,12 @@ async function resolveOrCreateProject(input, fallbackName) {
 		name
 	});
 }
-async function allocateSlug(projectId, desired, excludeRepositoryId) {
+async function allocateSlug(projectId, desired) {
 	const base = normalizeRepositorySlug(desired, "repo");
 	let candidate = base;
 	let suffix = 2;
 	while (true) {
-		const existing = await db.repository.findByProjectSlug(projectId, candidate);
-		if (!existing || existing.id === excludeRepositoryId) return candidate;
+		if (!await db.repository.findByProjectSlug(projectId, candidate)) return candidate;
 		candidate = `${base}-${suffix}`;
 		suffix++;
 	}
@@ -19955,9 +20095,9 @@ async function persistCreatedRepository(input) {
 	const now = (/* @__PURE__ */ new Date()).toISOString();
 	const existingByDir = await db.repository.findByDirectory(input.directory);
 	if (existingByDir) {
+		if (existingByDir.projectId !== input.projectId) throw new Error("repository_already_registered");
 		const workspaceId = existingByDir.workspaceId ?? await registerWorkspaceIfAvailable(input.directory, input.name);
 		return await db.repository.save(existingByDir.id, {
-			projectId: input.projectId,
 			name: input.name,
 			remoteUrl: input.remoteUrl ?? existingByDir.remoteUrl,
 			defaultBranch: input.defaultBranch ?? existingByDir.defaultBranch,
@@ -19985,15 +20125,16 @@ async function persistCreatedRepository(input) {
 	} catch (error) {
 		const raced = await db.repository.findByDirectory(input.directory) ?? await db.repository.findByProjectSlug(input.projectId, input.slug);
 		if (!raced) throw error;
-		if (samePath$2(raced.directory, input.directory)) created = await db.repository.save(raced.id, {
-			projectId: input.projectId,
-			name: input.name,
-			remoteUrl: input.remoteUrl ?? raced.remoteUrl,
-			defaultBranch: input.defaultBranch ?? raced.defaultBranch,
-			enabled: 1,
-			updatedAt: now
-		}) ?? raced;
-		else {
+		if (samePath$2(raced.directory, input.directory)) {
+			if (raced.projectId !== input.projectId) throw new Error("repository_already_registered");
+			created = await db.repository.save(raced.id, {
+				name: input.name,
+				remoteUrl: input.remoteUrl ?? raced.remoteUrl,
+				defaultBranch: input.defaultBranch ?? raced.defaultBranch,
+				enabled: 1,
+				updatedAt: now
+			}) ?? raced;
+		} else {
 			const nextSlug = await allocateSlug(input.projectId, `${input.slug}-${randomUUID().slice(0, 4)}`);
 			created = await db.repository.createRepository({
 				id: `repo_${randomUUID().replaceAll("-", "").slice(0, 12)}`,
@@ -20131,21 +20272,13 @@ const repository = defineService({
 	async update(id, patch) {
 		const current = await db.repository.findById(id);
 		if (!current) throw new Error("repository_not_found");
-		let nextProjectId = current.projectId;
-		let nextSlug;
-		if (patch.projectId !== void 0 && patch.projectId !== current.projectId) {
-			const targetProject = await db.project.findById(patch.projectId);
-			if (!targetProject) throw new Error("project_not_found");
-			nextProjectId = targetProject.id;
-			nextSlug = await allocateSlug(targetProject.id, current.slug, current.id);
-		}
-		const updated = await db.repository.save(id, {
+		const changes = {
 			...patch.name !== void 0 ? { name: validateDisplayName(patch.name, current.name) } : {},
 			...patch.enabled !== void 0 ? { enabled: patch.enabled ? 1 : 0 } : {},
-			...patch.projectId !== void 0 ? { projectId: nextProjectId } : {},
-			...nextSlug !== void 0 ? { slug: nextSlug } : {},
 			...patch.defaultBranch !== void 0 ? { defaultBranch: patch.defaultBranch?.trim() || null } : {}
-		});
+		};
+		const target = patch.addProjectId ?? patch.projectId;
+		const updated = target === void 0 && patch.removeProjectId === void 0 ? await db.repository.save(id, changes) : await db.repository.move(id, target?.trim() ?? null, changes, patch.removeProjectId?.trim());
 		if (!updated) throw new Error("repository_not_found");
 		return updated;
 	},
@@ -20539,7 +20672,7 @@ const inbox = defineService({
 			};
 		}));
 		const messages = scope.type === "orchestrator" || scope.type === "reception" ? [...enriched].sort((a, b) => orchestratorMessagePriority(a, passiveTriggerIds) - orchestratorMessagePriority(b, passiveTriggerIds) || a.createdAt.localeCompare(b.createdAt) || a.seq - b.seq) : enriched;
-		const enabledProjects = (scope.type === "orchestrator" || scope.type === "reception") && rows.some((row) => isMeshGroup(row.threadId)) ? [] : (await db.project.listAll()).filter((project) => project.enabled && (identity.role === "orchestrator" || identity.role === "reception" || project.id === identity.projectId));
+		const enabledProjects = (scope.type === "orchestrator" || scope.type === "reception") && rows.some((row) => isMeshGroup(row.threadId)) ? [] : (await db.project.listVisible(true)).filter((project) => identity.role === "orchestrator" || identity.role === "reception" || project.id === identity.projectId);
 		const allRepos = enabledProjects.length ? await db.repository.listByProjectIds(enabledProjects.map((p) => p.id)) : [];
 		const reposByProject = /* @__PURE__ */ new Map();
 		for (const repo of allRepos) {
@@ -21594,28 +21727,27 @@ const project = defineService({
 		};
 	},
 	async list() {
-		const [rows, allRepos, gitlabHost, statuses] = await Promise.all([
-			db.project.listAll(),
-			db.repository.listAll(),
+		const [rows, gitlabHost, statuses] = await Promise.all([
+			db.project.listVisible(),
 			gitlabChannelHost(),
 			db.sourceState.listBySuffix(COLLECTION_STATE)
 		]);
+		const allRepos = await db.repository.listByProjectIds(rows.map((row) => row.id));
 		const collection = new Map(statuses.map((row) => [row.name.slice(0, row.name.length - 17 - 1), collectionStatus(row.value)]));
 		const reposByProject = /* @__PURE__ */ new Map();
+		const availability = /* @__PURE__ */ new Map();
 		for (const repo of allRepos) {
+			if (!availability.has(repo.id)) availability.set(repo.id, repositoryFacts(repo.directory, gitlabHost).then((facts) => Boolean(facts && samePath$1(facts.directory, repo.directory))).catch(() => false));
 			const list = reposByProject.get(repo.projectId);
 			if (list) list.push(repo);
 			else reposByProject.set(repo.projectId, [repo]);
 		}
 		return Promise.all(rows.map(async (current) => {
 			const projectRepos = reposByProject.get(current.id) ?? [];
-			const repositories = await Promise.all(projectRepos.map(async (repo) => {
-				const facts = await repositoryFacts(repo.directory, gitlabHost).catch(() => null);
-				return {
-					...repo,
-					available: Boolean(facts && samePath$1(facts.directory, repo.directory))
-				};
-			}));
+			const repositories = await Promise.all(projectRepos.map(async (repo) => ({
+				...repo,
+				available: await availability.get(repo.id)
+			})));
 			const available = repositories.length === 0 || repositories.some((repo) => repo.available);
 			return {
 				...current,
@@ -21632,6 +21764,7 @@ const project = defineService({
 		return db.project.createProject({
 			id,
 			name,
+			isGroup: 1,
 			enabled: input.enabled === false ? 0 : 1,
 			defaultMainAgentId: input.defaultMainAgentId ?? null
 		});
@@ -21723,7 +21856,7 @@ async function synchronize() {
 	await db.repository.disableUnavailableWorkspaces(available, now);
 	await db.repository.keepSingleEnabledPerRemote(previouslyEnabled, now);
 	await db.repository.rebindMovedThreads(available, gitlabHost);
-	return db.project.listAll();
+	return db.project.listVisible();
 }
 async function registerMeshWorkspaces(directories, registry, gitlabHost) {
 	const registered = registry.list();
@@ -21872,10 +22005,17 @@ var GitChannel = class {
 		const site = await this.site();
 		const repos = (listItem ? listItem.repositories.filter((repo) => repo.enabled && repo.available) : await db.repository.listEnabledByProject(projectId)).filter((repo) => Boolean(this.provider.remote(repo.remoteUrl, site)));
 		if (!repos.length) throw new ChannelError("unknown_repository");
+		if (repos.length > 1) {
+			const primary = await this.primaryIds(projectId);
+			repos.sort((a, b) => Number(primary.has(b.id)) - Number(primary.has(a.id)));
+		}
 		return {
 			project: row,
 			repos
 		};
+	}
+	async primaryIds(projectId) {
+		return new Set((await db.repository.listEnabled()).filter((repo) => repo.projectId === projectId).map((repo) => repo.id));
 	}
 	async project(projectId) {
 		const { project } = await this.repositories(projectId);
@@ -21886,16 +22026,24 @@ var GitChannel = class {
 		const projectIds = new Set((await db.repository.listEnabled()).filter((repo) => enabledProjects.has(repo.projectId) && this.provider.remote(repo.remoteUrl, site)?.repository === repository).map((repo) => repo.projectId));
 		return projectIds.size === 1 ? [...projectIds][0] : null;
 	}
-	async projectForRepository(repository, site) {
+	async projectForRepository(repository, site, ticketProjectId) {
 		const resolvedSite = site ?? await this.site();
 		const match = async (name) => {
 			const enabledProjects = await db.project.listEnabled();
 			const byId = new Map(enabledProjects.map((project) => [project.id, project]));
-			return [...new Set((await db.repository.listEnabled()).filter((repo) => {
+			const repos = (await db.repository.listEnabled()).filter((repo) => {
 				if (!byId.has(repo.projectId)) return false;
 				const remote = this.provider.remote(repo.remoteUrl, resolvedSite);
 				return Boolean(remote && (this.provider.source(remote) === name || remote.repository === name));
-			}).map((repo) => repo.projectId))].map((id) => byId.get(id));
+			});
+			const matchedIds = new Set(repos.map((repo) => repo.projectId));
+			if (ticketProjectId !== void 0 && matchedIds.size === 1 && !matchedIds.has(ticketProjectId)) {
+				const project = byId.get(ticketProjectId);
+				const members = await db.repository.listEnabledByProject(ticketProjectId);
+				if (!project || !repos.some((repo) => members.some((member) => member.id === repo.id))) throw new ChannelError("scope_denied");
+				return [project];
+			}
+			return [...matchedIds].map((id) => byId.get(id));
 		};
 		let matches = await match(repository);
 		if (!matches.length && this.provider.canonicalRepository) {
@@ -21913,7 +22061,9 @@ var GitChannel = class {
 			if (!current || !current.available) return null;
 			repos = current.repositories.filter((repo) => repo.enabled && repo.available);
 		} else repos = await db.repository.listEnabledByProject(project$1.id);
+		const primary = await this.primaryIds(project$1.id);
 		for (const repo of repos) {
+			if (!primary.has(repo.id)) continue;
 			const target = this.provider.remote(repo.remoteUrl, site);
 			if (target) return this.provider.source(target);
 		}
@@ -24968,9 +25118,9 @@ const courier = defineService({
 			const thread = trigger && await db.thread.findById(trigger.threadId);
 			if (!thread?.url || thread.channelId !== port.channel || !["issue", "pull"].includes(thread.kind) || row.threadId && row.threadId !== thread.id) throw new ChannelError("no_reply_address");
 			const target = await port.parse(thread.url);
-			const project = await projectFor(port, thread, target);
+			const ticket = row.ticketId ? await db.ticket.findById(row.ticketId) : void 0;
+			const project = await projectFor(port, thread, target, ticket?.projectId);
 			if (row.ticketId) {
-				const ticket = await db.ticket.findById(row.ticketId);
 				if (row.kind === "ask" && ticket && ["done", "cancelled"].includes(ticket.status)) throw new ChannelError("delivery_superseded");
 				if (!ticket || ticket.projectId !== project.id) throw new ChannelError("scope_denied");
 				if (ticket.paused) throw new ChannelError("human_paused");
@@ -25294,10 +25444,10 @@ async function deliveryTargetSuffix(row) {
 	return thread ? `\n目标会话：${formatDeliveryTarget(thread)}` : "";
 }
 /** 话题仓库对不上任何项目时把两边地址写进失败原因，否则回复只会停在 unknown_repository，看不出差在哪。 */
-async function projectFor(port, thread, target) {
+async function projectFor(port, thread, target, ticketProjectId) {
 	let project;
 	try {
-		project = await port.projectFor(target);
+		project = await port.projectFor(target, ticketProjectId);
 	} catch (error) {
 		if (!(error instanceof ChannelError) || error.code !== "unknown_repository") throw error;
 	}
@@ -26207,7 +26357,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-M8sZp6mn.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-CriRpeDk.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -26255,7 +26405,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-Bq9VaVR9.js");
+					const { chat } = await import("./chat-BTZ56uB2.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -26275,10 +26425,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-Bq9VaVR9.js");
+			const { chat } = await import("./chat-BTZ56uB2.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-M8sZp6mn.js");
+			const { bot } = await import("./bot-CriRpeDk.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -30852,7 +31002,10 @@ var project__id__delete_default = defineHandler(async (event) => {
 		status: 404,
 		message: "not_found"
 	});
-	await project.remove(id);
+	if (!await project.remove(id)) throw new HTTPError({
+		status: 409,
+		message: "project_in_use"
+	});
 	return {
 		ok: true,
 		id
@@ -30980,12 +31133,18 @@ const ALLOWED_KEYS = /* @__PURE__ */ new Set([
 	"name",
 	"enabled",
 	"projectId",
+	"addProjectId",
+	"removeProjectId",
 	"defaultBranch"
 ]);
 var repository__id__patch_default = defineHandler(async (event) => {
 	const id = getRouterParam(event, "id", { decode: true });
 	const body = await readBody(event);
-	if (!id?.trim() || !body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length === 0 || Object.keys(body).some((key) => !ALLOWED_KEYS.has(key)) || body.name !== void 0 && typeof body.name !== "string" || body.enabled !== void 0 && typeof body.enabled !== "boolean" || body.projectId !== void 0 && typeof body.projectId !== "string" || body.defaultBranch !== void 0 && body.defaultBranch !== null && typeof body.defaultBranch !== "string") throw new HTTPError({
+	if (!id?.trim() || !body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length === 0 || Object.keys(body).some((key) => !ALLOWED_KEYS.has(key)) || body.name !== void 0 && typeof body.name !== "string" || body.enabled !== void 0 && typeof body.enabled !== "boolean" || body.projectId !== void 0 && body.projectId !== null && (typeof body.projectId !== "string" || !body.projectId.trim()) || [body.addProjectId, body.removeProjectId].some((value) => value !== void 0 && (typeof value !== "string" || !value.trim())) || [
+		body.projectId,
+		body.addProjectId,
+		body.removeProjectId
+	].filter((value) => value !== void 0).length > 1 || body.defaultBranch !== void 0 && body.defaultBranch !== null && typeof body.defaultBranch !== "string") throw new HTTPError({
 		status: 400,
 		message: "invalid_repository_patch"
 	});
@@ -30997,7 +31156,11 @@ var repository__id__patch_default = defineHandler(async (event) => {
 			status: 404,
 			message: reason
 		});
-		if (reason === "invalid_repository_name") throw new HTTPError({
+		if (reason === "repository_not_in_group") throw new HTTPError({
+			status: 409,
+			message: reason
+		});
+		if (reason === "invalid_repository_name" || reason === "project_not_group") throw new HTTPError({
 			status: 400,
 			message: reason
 		});
@@ -31076,6 +31239,7 @@ var repository_post_default = defineHandler(async (event) => {
 			message: reason
 		});
 		if ([
+			"project_not_group",
 			"invalid_repository_remote",
 			"invalid_workspace_name",
 			"invalid_repository_name",
@@ -33959,12 +34123,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-M8sZp6mn.js");
+			const { bot } = await import("./bot-CriRpeDk.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-Bq9VaVR9.js");
+			const { chat } = await import("./chat-BTZ56uB2.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -34023,7 +34187,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-Bq9VaVR9.js");
+	const { chat } = await import("./chat-BTZ56uB2.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -35642,7 +35806,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-Bq9VaVR9.js");
+	const { chat } = await import("./chat-BTZ56uB2.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -35737,7 +35901,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-Bq9VaVR9.js");
+		const { chat } = await import("./chat-BTZ56uB2.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,
@@ -40306,7 +40470,8 @@ function matchesDirectories(project, directories) {
 	return projectDirectories(project).some((projectDir) => directories.some((dir) => isAbsolute(dir) && relative(dir, projectDir) === ""));
 }
 async function loadProjectsWithDirectories() {
-	const [projects, repos] = await Promise.all([db.project.listAll(), db.repository.listAll()]);
+	const projects = await db.project.listAll();
+	const repos = await db.repository.listByProjectIds(projects.map((project) => project.id));
 	const dirsByProject = /* @__PURE__ */ new Map();
 	for (const repo of repos) {
 		if (!repo.enabled) continue;

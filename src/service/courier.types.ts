@@ -69,7 +69,7 @@ export interface DeliveryPort<Resource> {
   detail: boolean
   parse: (value: string) => Promise<Resource>
   scope: (resource: Resource) => string
-  projectFor: (resource: Resource) => Promise<{ id: string }>
+  projectFor: (resource: Resource, ticketProjectId?: string) => Promise<{ id: string }>
   probe: (projectId: string, signal?: AbortSignal) => Promise<ChannelIdentity>
   comments: (resource: Resource, signal?: AbortSignal) => Promise<ChannelRow[]>
   authorId: (row: ChannelRow) => string | null

@@ -1,4 +1,4 @@
-import { $ as relayChatAskToReception, A as inbox, At as ChannelError, B as latestTriggerStrength, C as git, Ct as isForbiddenRepoPath, D as githubResource, Dt as record, E as isGitChannelId, Et as number, F as authorization, G as roleModel, H as resolveChatTriggerAuthority, I as authorizationDenialMessage, J as channelResource, K as setting, L as askScopeKeyOf, M as worktree, N as references, O as project, Ot as text, P as chatEnvironment, Q as markThread, R as askWait, S as courier, St as DSH_PLUGIN_HOME, T as hasGitCapability, Tt as now, U as triggerStrength, V as registerMissingThreads, W as chat, X as filterTicketThreadsForRole, Y as filterContextThreadsForRole, Z as isThreadSubscribedForTrigger, _ as hasTicketApprovalGrant, _t as resolveGroupPolicy, a as worker$1, at as addressedToBot, b as resolveEffectiveTicketPolicy, bt as db, c as notifyTicketReady, ct as triggerRouting, d as server, dt as deliverable, et as relayChatReplyToReception, f as isMemorySection, ft as defineService, g as findTicketApprovalGrant, gt as resolveEffectivePersona, h as consumeTicketApprovalGrant, ht as isGroupListened, i as extractBotScopeAndId, it as questionParameters, j as repository, k as bot, kt as timestamp, l as result, lt as readChatArchive, m as channel, mt as extractChatScopeAndId, n as formatRoundContext, nt as requireObserved, o as notifyFeishuTicketCreated, ot as ticketAllowed, p as memory, pt as CHAT_SCENARIO_PRESET_LABELS, q as assertRoleCanReadThread, r as enqueueQuestion, rt as shortKind, s as syncRunningFeishuProgressCards, st as ticketAuthorizationRequired, t as registerDsBot, tt as replyKey, u as session, ut as singlet, v as normalizeAndValidateTicketApproval, vt as isChatChannelId, w as shell, wt as digest, x as isBotChannelId, xt as isOpenAsk, y as registerTicketApproval, yt as listChatChannelIds, z as isChannelAdministrator } from "./room-wrD855CV.js";
+import { $ as relayChatAskToReception, A as inbox, At as ChannelError, B as latestTriggerStrength, C as git, Ct as isForbiddenRepoPath, D as githubResource, Dt as record, E as isGitChannelId, Et as number, F as authorization, G as roleModel, H as resolveChatTriggerAuthority, I as authorizationDenialMessage, J as channelResource, K as setting, L as askScopeKeyOf, M as worktree, N as references, O as project, Ot as text, P as chatEnvironment, Q as markThread, R as askWait, S as courier, St as DSH_PLUGIN_HOME, T as hasGitCapability, Tt as now, U as triggerStrength, V as registerMissingThreads, W as chat, X as filterTicketThreadsForRole, Y as filterContextThreadsForRole, Z as isThreadSubscribedForTrigger, _ as hasTicketApprovalGrant, _t as resolveGroupPolicy, a as worker$1, at as addressedToBot, b as resolveEffectiveTicketPolicy, bt as db, c as notifyTicketReady, ct as triggerRouting, d as server, dt as deliverable, et as relayChatReplyToReception, f as isMemorySection, ft as defineService, g as findTicketApprovalGrant, gt as resolveEffectivePersona, h as consumeTicketApprovalGrant, ht as isGroupListened, i as extractBotScopeAndId, it as questionParameters, j as repository, k as bot, kt as timestamp, l as result, lt as readChatArchive, m as channel, mt as extractChatScopeAndId, n as formatRoundContext, nt as requireObserved, o as notifyFeishuTicketCreated, ot as ticketAllowed, p as memory, pt as CHAT_SCENARIO_PRESET_LABELS, q as assertRoleCanReadThread, r as enqueueQuestion, rt as shortKind, s as syncRunningFeishuProgressCards, st as ticketAuthorizationRequired, t as registerDsBot, tt as replyKey, u as session, ut as singlet, v as normalizeAndValidateTicketApproval, vt as isChatChannelId, w as shell, wt as digest, x as isBotChannelId, xt as isOpenAsk, y as registerTicketApproval, yt as listChatChannelIds, z as isChannelAdministrator } from "./room-BY5tNnt1.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -3769,7 +3769,7 @@ const SOURCE_KIND_LABELS = {
 };
 const list_projects = defineTool({
 	name: "list_projects",
-	description: "列出项目及其绑定的全部 Git 仓库（同时包含有远端仓库和纯本地无远端仓库）。可按 projectId 查看单个项目，或筛选仅启用项目。",
+	description: "列出独立仓库与分组项目，包含远端及纯本地 Git 仓库。同一分组的所有仓库作为一个项目处理，共用 projectId。可按 projectId 查看单个项目，或筛选仅启用项目。",
 	parameters: {
 		projectId: {
 			type: "string",
@@ -3797,7 +3797,8 @@ const list_projects = defineTool({
 		if (identity.role !== "orchestrator" && identity.role !== "reception") throw new Error("仅前台接待或主编排可调用");
 		const refs = await references.load(identity);
 		const projectId = args.projectId?.trim() ? refs.resolve("p", args.projectId.trim()) : void 0;
-		const projects = projectId ? [await db.project.findById(projectId)].filter((row) => Boolean(row)) : args.enabledOnly ? await db.project.listEnabled() : await db.project.listAll();
+		const visible = await db.project.listVisible(Boolean(args.enabledOnly));
+		const projects = projectId ? visible.filter((project) => project.id === projectId) : visible;
 		if (projectId && !projects.length) throw new Error("项目不存在");
 		const repos = await db.repository.listByProjectIds(projects.map((project) => project.id));
 		const byProject = /* @__PURE__ */ new Map();
@@ -3810,6 +3811,7 @@ const list_projects = defineTool({
 		const items = projects.map((project) => ({
 			id: project.id,
 			name: project.name,
+			isGroup: Boolean(project.isGroup),
 			enabled: Boolean(project.enabled),
 			defaultMainAgentId: project.defaultMainAgentId,
 			repositories: (byProject.get(project.id) ?? []).map((repo) => ({
@@ -3828,6 +3830,7 @@ const list_projects = defineTool({
 		const lines = [toon({ projects: view.map((project) => ({
 			id: project.id,
 			name: project.name,
+			isGroup: project.isGroup,
 			enabled: project.enabled,
 			repoCount: project.repositories.length
 		})) })];
@@ -3849,7 +3852,7 @@ const list_projects = defineTool({
 });
 const create_project = defineTool({
 	name: "create_project",
-	description: "创建一个新的项目（Project 业务容器，不涉及磁盘或 Git 操作）。建完后如需绑定已有本地目录、克隆远端仓或初始化新仓，请调用 request_add_repository 经人类确认。",
+	description: "创建一个空分组，组内仓库按同一个项目处理。添加独立仓库无需先建组，直接调用 request_add_repository 经人类确认。",
 	parameters: {
 		name: {
 			type: "string",
@@ -3880,6 +3883,7 @@ const create_project = defineTool({
 		const project = await db.project.createProject({
 			id: randomUUID(),
 			name,
+			isGroup: 1,
 			enabled: 1,
 			defaultMainAgentId: args.defaultMainAgentId?.trim() || identity.mainAgentId || null
 		});
@@ -5466,12 +5470,9 @@ async function ticketRepositories(ticket) {
 	}));
 }
 async function candidateRepositories(ticket, repositoryId) {
-	if (repositoryId) {
-		const repo = await db.repository.findById(repositoryId);
-		return repo && repo.projectId === ticket.projectId ? [repo] : [];
-	}
-	const attached = await db.ticketRepository.listByTicket(ticket.id);
 	const projectRepos = await db.repository.listByProject(ticket.projectId);
+	if (repositoryId) return projectRepos.filter((repo) => repo.id === repositoryId);
+	const attached = await db.ticketRepository.listByTicket(ticket.id);
 	const attachedIds = new Set(attached.map((item) => item.repositoryId));
 	return [...projectRepos.filter((repo) => attachedIds.has(repo.id)), ...projectRepos.filter((repo) => !attachedIds.has(repo.id))];
 }

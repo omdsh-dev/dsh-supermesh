@@ -53,15 +53,21 @@ export const project = defineService({
     }
   },
   async list(): Promise<ProjectListItem[]> {
-    const [rows, allRepos, gitlabHost, statuses] = await Promise.all([
-      db.project.listAll(),
-      db.repository.listAll(),
+    const [rows, gitlabHost, statuses] = await Promise.all([
+      db.project.listVisible(),
       gitlabChannelHost(),
       db.sourceState.listBySuffix(COLLECTION_STATE),
     ])
+    const allRepos = await db.repository.listByProjectIds(rows.map(row => row.id))
     const collection = new Map(statuses.map(row => [row.name.slice(0, row.name.length - COLLECTION_STATE.length - 1), collectionStatus(row.value)]))
     const reposByProject = new Map<string, Selectable<DB['repository']>[]>()
+    const availability = new Map<string, Promise<boolean>>()
     for (const repo of allRepos) {
+      if (!availability.has(repo.id)) {
+        availability.set(repo.id, repositoryFacts(repo.directory, gitlabHost)
+          .then(facts => Boolean(facts && samePath(facts.directory, repo.directory)))
+          .catch(() => false))
+      }
       const list = reposByProject.get(repo.projectId)
       if (list)
         list.push(repo)
@@ -70,13 +76,10 @@ export const project = defineService({
     }
     return Promise.all(rows.map(async (current) => {
       const projectRepos = reposByProject.get(current.id) ?? []
-      const repositories = await Promise.all(projectRepos.map(async (repo): Promise<ProjectRepositoryView> => {
-        const facts = await repositoryFacts(repo.directory, gitlabHost).catch(() => null)
-        return {
-          ...repo,
-          available: Boolean(facts && samePath(facts.directory, repo.directory)),
-        }
-      }))
+      const repositories = await Promise.all(projectRepos.map(async (repo): Promise<ProjectRepositoryView> => ({
+        ...repo,
+        available: await availability.get(repo.id)!,
+      })))
       const available = repositories.length === 0 || repositories.some(repo => repo.available)
       return {
         ...current,
@@ -94,6 +97,7 @@ export const project = defineService({
     return db.project.createProject({
       id,
       name,
+      isGroup: 1,
       enabled: input.enabled === false ? 0 : 1,
       defaultMainAgentId: input.defaultMainAgentId ?? null,
     })
@@ -203,7 +207,7 @@ async function synchronize(): Promise<Selectable<DB['project']>[]> {
   await db.repository.disableUnavailableWorkspaces(available, now)
   await db.repository.keepSingleEnabledPerRemote(previouslyEnabled, now)
   await db.repository.rebindMovedThreads(available, gitlabHost)
-  return db.project.listAll()
+  return db.project.listVisible()
 }
 
 export async function registerMeshWorkspaces(
