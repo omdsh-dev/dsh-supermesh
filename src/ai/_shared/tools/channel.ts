@@ -48,7 +48,7 @@ import {
 } from '@/channel/chat'
 import { readChatArchive } from '@/channel/chat/archive'
 import { notifyTicketReady } from '@/channel/chat/result-card'
-import { isGitChannelId } from '@/channel/git'
+import { getGitProvider, isGitChannelId } from '@/channel/git'
 import { db } from '@/database'
 import { isOpenAsk } from '@/database/inbox-roles'
 import { resolveChatTriggerAuthority, triggerStrength } from '@/service/admission'
@@ -580,6 +580,16 @@ function isDirectBotDelegation(thread: Pick<ThreadRow, 'channelId' | 'kind' | 'r
   return thread.kind === 'chat' && isBotChannelId(thread.channelId) && bot.isDirectBotDelegation(thread)
 }
 
+async function triggerMentionedOthers(trigger: { human: number, kind: string, text: string }, thread: ThreadRow): Promise<boolean> {
+  if (!trigger.human || trigger.kind !== 'comment' || !trigger.text || !isGitChannelId(thread.channelId))
+    return false
+  const provider = getGitProvider(thread.channelId)
+  if (!provider)
+    return false
+  const bots = (await db.channelAccount.findByChannel(thread.channelId)).filter(account => account.role === 'bot')
+  return provider.mentionedOthers(trigger.text, bots)
+}
+
 async function noticeReply(args: ReplyArgs, identity: ChatEnvironmentIdentity, exec: { agent?: Agent }, refs: ShortIds): Promise<string> {
   const targetHandle = args.target?.trim()
   if (!targetHandle)
@@ -715,7 +725,7 @@ export const send_channel = defineTool({
       ? await assertResultReady(trigger.id, thread.id, identity)
       : undefined
     const subscribed = await isThreadSubscribedForTrigger(thread.id, trigger.at)
-    if (!addressedToBot({ mentioned: Boolean(trigger.mentioned), subscribed })) {
+    if (!addressedToBot({ mentioned: Boolean(trigger.mentioned), subscribed, mentionedOthers: await triggerMentionedOthers(trigger, thread) })) {
       if (thread.kind === 'chat')
         throw new Error('这条群聊消息没有 @ bot，也没有对应建单订阅，不能直接对外发言：若需人工确认建单请调用 ask_user（附 triggerId 与 approval），无需跟进则保持静默并结束邮件')
       throw new Error('这条消息没有 @ bot，也不是已订阅话题上的跟进：只做分诊记录，不对外发言')

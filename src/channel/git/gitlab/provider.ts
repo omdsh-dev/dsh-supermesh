@@ -9,7 +9,7 @@ import type {
 } from '@/channel/git/types'
 import type { CollectContext, Cursor } from '@/service/courier.types'
 import { ChannelError } from '@/channel/_shared/error'
-import { gitlabMentioned } from '@/channel/_shared/mention'
+import { gitlabMentioned, gitlabMentionTargets } from '@/channel/_shared/mention'
 import { cursorAt, identity, number, record, text, timestamp } from '@/channel/_shared/primitives'
 import { bindThreads } from '@/channel/_shared/thread'
 import { collectBranchesCi } from '@/channel/git/ci'
@@ -188,6 +188,7 @@ export const gitlabProvider: GitProvider = {
   at: (row, kind) => kind === 'close' ? timestamp(row.closed_at ?? row.updated_at ?? row.created_at) : timestamp(row.created_at),
   createdAt: row => timestamp(row.created_at),
   mentioned: gitlabMentioned,
+  mentionedOthers: (body, bots) => gitlabMentionTargets(body, bots).mentionedOthers,
   initialCursor: () => INITIAL_CURSOR,
   advanceCursor: (_cursor, _rows, startedAt) => ({ since: cursorAt(startedAt) }),
   async collectProject(remote: GitRemotePort, context: CollectContext, ports: GitBindingPorts, signal?: AbortSignal): Promise<void> {

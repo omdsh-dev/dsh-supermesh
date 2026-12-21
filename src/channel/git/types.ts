@@ -208,6 +208,7 @@ export interface GitProvider {
   at: (row: ChannelRow, kind: 'open' | 'comment' | 'close') => string
   createdAt: (row: ChannelRow) => string
   mentioned: (body: string, bots: { name: string }[]) => boolean
+  mentionedOthers: (body: string, bots: { name: string }[]) => boolean
   onSubscribedTicket?: (ticket: TicketRow) => Promise<void>
   initialCursor: (baseline: string) => Cursor
   advanceCursor: (cursor: Cursor, rows: ChannelRow[], startedAt: string) => Cursor

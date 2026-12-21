@@ -20,6 +20,7 @@ export function createGitBinding(provider: GitProvider, channel: GitChannelInsta
     at: (row, kind) => provider.at(row, kind),
     createdAt: row => provider.createdAt(row),
     mentioned: (body, bots) => provider.mentioned(body, bots),
+    mentionedOthers: (body, bots) => provider.mentionedOthers(body, bots),
     ...(provider.onSubscribedTicket ? { onSubscribedTicket: ticket => provider.onSubscribedTicket!(ticket) } : {}),
   }
   const delivery: DeliveryPort<GitResource> = {

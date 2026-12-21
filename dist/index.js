@@ -1,4 +1,4 @@
-import { $ as relayChatAskToReception, A as inbox, At as ChannelError, B as latestTriggerStrength, C as git, Ct as isForbiddenRepoPath, D as githubResource, Dt as record, E as isGitChannelId, Et as number, F as authorization, G as roleModel, H as resolveChatTriggerAuthority, I as authorizationDenialMessage, J as channelResource, K as setting, L as askScopeKeyOf, M as worktree, N as references, O as project, Ot as text, P as chatEnvironment, Q as markThread, R as askWait, S as courier, St as DSH_PLUGIN_HOME, T as hasGitCapability, Tt as now, U as triggerStrength, V as registerMissingThreads, W as chat, X as filterTicketThreadsForRole, Y as filterContextThreadsForRole, Z as isThreadSubscribedForTrigger, _ as hasTicketApprovalGrant, _t as resolveGroupPolicy, a as worker$1, at as addressedToBot, b as resolveEffectiveTicketPolicy, bt as db, c as notifyTicketReady, ct as triggerRouting, d as server, dt as deliverable, et as relayChatReplyToReception, f as isMemorySection, ft as defineService, g as findTicketApprovalGrant, gt as resolveEffectivePersona, h as consumeTicketApprovalGrant, ht as isGroupListened, i as extractBotScopeAndId, it as questionParameters, j as repository, k as bot, kt as timestamp, l as result, lt as readChatArchive, m as channel, mt as extractChatScopeAndId, n as formatRoundContext, nt as requireObserved, o as notifyFeishuTicketCreated, ot as ticketAllowed, p as memory, pt as CHAT_SCENARIO_PRESET_LABELS, q as assertRoleCanReadThread, r as enqueueQuestion, rt as shortKind, s as syncRunningFeishuProgressCards, st as ticketAuthorizationRequired, t as registerDsBot, tt as replyKey, u as session, ut as singlet, v as normalizeAndValidateTicketApproval, vt as isChatChannelId, w as shell, wt as digest, x as isBotChannelId, xt as isOpenAsk, y as registerTicketApproval, yt as listChatChannelIds, z as isChannelAdministrator } from "./room-BY5tNnt1.js";
+import { $ as markThread, A as bot, At as timestamp, B as isChannelAdministrator, C as git, Ct as DSH_PLUGIN_HOME, D as isGitChannelId, Dt as number, E as hasGitCapability, Et as now, F as chatEnvironment, G as chat, H as registerMissingThreads, I as authorization, J as assertRoleCanReadThread, K as roleModel, L as authorizationDenialMessage, M as repository, N as worktree, O as githubResource, Ot as record, P as references, Q as isThreadSubscribedForTrigger, R as askScopeKeyOf, S as courier, St as isOpenAsk, T as getGitProvider, Tt as digest, U as resolveChatTriggerAuthority, V as latestTriggerStrength, W as triggerStrength, X as filterContextThreadsForRole, Y as channelResource, Z as filterTicketThreadsForRole, _ as hasTicketApprovalGrant, _t as resolveEffectivePersona, a as worker$1, at as questionParameters, b as resolveEffectiveTicketPolicy, bt as listChatChannelIds, c as notifyTicketReady, ct as ticketAuthorizationRequired, d as server, dt as singlet, et as relayChatAskToReception, f as isMemorySection, ft as deliverable, g as findTicketApprovalGrant, gt as isGroupListened, h as consumeTicketApprovalGrant, ht as extractChatScopeAndId, i as extractBotScopeAndId, it as shortKind, j as inbox, jt as ChannelError, k as project, kt as text, l as result, lt as triggerRouting, m as channel, mt as CHAT_SCENARIO_PRESET_LABELS, n as formatRoundContext, nt as replyKey, o as notifyFeishuTicketCreated, ot as addressedToBot, p as memory, pt as defineService, q as setting, r as enqueueQuestion, rt as requireObserved, s as syncRunningFeishuProgressCards, st as ticketAllowed, t as registerDsBot, tt as relayChatReplyToReception, u as session, ut as readChatArchive, v as normalizeAndValidateTicketApproval, vt as resolveGroupPolicy, w as shell, wt as isForbiddenRepoPath, x as isBotChannelId, xt as db, y as registerTicketApproval, yt as isChatChannelId, z as askWait } from "./room-VNVDCjEI.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1322,6 +1322,13 @@ async function assertResultReady(triggerId, threadId, identity) {
 function isDirectBotDelegation(thread) {
 	return thread.kind === "chat" && isBotChannelId(thread.channelId) && bot.isDirectBotDelegation(thread);
 }
+async function triggerMentionedOthers(trigger, thread) {
+	if (!trigger.human || trigger.kind !== "comment" || !trigger.text || !isGitChannelId(thread.channelId)) return false;
+	const provider = getGitProvider(thread.channelId);
+	if (!provider) return false;
+	const bots = (await db.channelAccount.findByChannel(thread.channelId)).filter((account) => account.role === "bot");
+	return provider.mentionedOthers(trigger.text, bots);
+}
 async function noticeReply(args, identity, exec, refs) {
 	const targetHandle = args.target?.trim();
 	if (!targetHandle) throw new Error("notice 必须提供环境注入的 target 句柄");
@@ -1447,7 +1454,8 @@ const send_channel = defineTool({
 		const subscribed = await isThreadSubscribedForTrigger(thread.id, trigger.at);
 		if (!addressedToBot({
 			mentioned: Boolean(trigger.mentioned),
-			subscribed
+			subscribed,
+			mentionedOthers: await triggerMentionedOthers(trigger, thread)
 		})) {
 			if (thread.kind === "chat") throw new Error("这条群聊消息没有 @ bot，也没有对应建单订阅，不能直接对外发言：若需人工确认建单请调用 ask_user（附 triggerId 与 approval），无需跟进则保持静默并结束邮件");
 			throw new Error("这条消息没有 @ bot，也不是已订阅话题上的跟进：只做分诊记录，不对外发言");

@@ -65,14 +65,58 @@ function stripInlineCode(text: string): string {
   return visible
 }
 
+export interface MentionTargets {
+  mentioned: boolean
+  mentionedOthers: boolean
+}
+
+const MENTION_PATTERNS = {
+  github: {
+    bot: (name: string) => new RegExp(`@${escapeRegex(name)}(?![a-z0-9-])`, 'i'),
+    token: /^@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?(?![a-z0-9-])/i,
+  },
+  gitlab: {
+    bot: (name: string) => new RegExp(`(?:^|[^a-z0-9_@])@${escapeRegex(name)}(?![a-z0-9_.-])`, 'i'),
+    token: /^@\w[\w.-]*/,
+  },
+} as const
+
+function mentionTargets(body: string, bots: { name: string }[], platform: keyof typeof MENTION_PATTERNS): MentionTargets {
+  const visible = stripCodeAndQuotes(body)
+  const pattern = MENTION_PATTERNS[platform]
+  const mentioned = bots.some(bot => pattern.bot(bot.name).test(visible))
+  const names = new Set(bots.map(bot => bot.name.toLowerCase()))
+  let mentionedOthers = false
+  for (let index = visible.indexOf('@'); index >= 0; index = visible.indexOf('@', index + 1)) {
+    const previous = index > 0 ? visible[index - 1]! : ''
+    if (previous && /[\w@]/.test(previous))
+      continue
+    const match = pattern.token.exec(visible.slice(index))
+    if (!match)
+      continue
+    const name = match[0].slice(1).toLowerCase()
+    if (!names.has(name)) {
+      mentionedOthers = true
+      break
+    }
+  }
+  return { mentioned, mentionedOthers }
+}
+
 /** GitHub 的 @ 只要求后面不是用户名字符。 */
 export function githubMentioned(body: string, bots: { name: string }[]): boolean {
-  const visible = stripCodeAndQuotes(body)
-  return bots.some(bot => new RegExp(`@${escapeRegex(bot.name)}(?![a-z0-9-])`, 'i').test(visible))
+  return mentionTargets(body, bots, 'github').mentioned
 }
 
 /** GitLab 的 @ 还要求前面不是用户名字符，避免把邮箱当成点名。 */
 export function gitlabMentioned(body: string, bots: { name: string }[]): boolean {
-  const visible = stripCodeAndQuotes(body)
-  return bots.some(bot => new RegExp(`(?:^|[^a-z0-9_@])@${escapeRegex(bot.name)}(?![a-z0-9_.-])`, 'i').test(visible))
+  return mentionTargets(body, bots, 'gitlab').mentioned
+}
+
+export function githubMentionTargets(body: string, bots: { name: string }[]): MentionTargets {
+  return mentionTargets(body, bots, 'github')
+}
+
+export function gitlabMentionTargets(body: string, bots: { name: string }[]): MentionTargets {
+  return mentionTargets(body, bots, 'gitlab')
 }
