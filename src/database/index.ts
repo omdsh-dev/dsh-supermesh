@@ -5,7 +5,6 @@ import process from 'node:process'
 import { DatabaseSync } from 'node:sqlite'
 import { NodeSqliteDialect } from '@fileshed/kysely-node-sqlite'
 import { Kysely } from 'kysely'
-import { Migrator } from 'kysely/migration'
 import { DSH_PLUGIN_HOME } from '@/config/paths'
 import { migrations } from '@/database/migrations'
 import { Channel } from '@/database/models/channel'
@@ -31,7 +30,7 @@ import { TriggerDisposition } from '@/database/models/trigger-disposition'
 import { TriggerRoute } from '@/database/models/trigger-route'
 import { TriggerThread } from '@/database/models/trigger-thread'
 import { Worker } from '@/database/models/worker'
-import { MigrationProvider } from '@/database/utils/migration'
+import { createMigrator } from '@/database/utils/migration'
 
 const worker = process.env.VITEST_POOL_ID ?? process.env.VITEST_WORKER_ID
 const name = worker ? `data.worker-${worker}.db` : 'data.db'
@@ -75,10 +74,7 @@ export const db = Object.assign(connection, {
   worker: new Worker(connection),
 })
 
-const migrator = new Migrator({
-  db,
-  provider: new MigrationProvider(database, migrations),
-})
+const migrator = createMigrator(connection, database, migrations)
 const { error } = await migrator.migrateToLatest()
 if (error)
   throw error

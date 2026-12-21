@@ -5,9 +5,9 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { NodeSqliteDialect } from "@fileshed/kysely-node-sqlite";
 import { Kysely, sql } from "kysely";
-import { Migrator } from "kysely/migration";
 import { homedir } from "node:os";
 import { Model } from "kysely-model";
+import { Migrator } from "kysely/migration";
 import { LlmAdapter, LlmError, ReasoningEffortId, ToolCallId, boundContextSummary, createUserMessage, isAgentLoopRequest, joinAssistantStreamText } from "@deepseek-ai/dsh-llm";
 import { SessionId, checkSessionLog } from "@deepseek-ai/dsh-session";
 import { getServerContext, getServerOptions } from "dsh-h3/utils";
@@ -5593,6 +5593,13 @@ var MigrationProvider = class {
 		} }]));
 	}
 };
+function createMigrator(db, database, migrations) {
+	return new Migrator({
+		db,
+		provider: new MigrationProvider(database, migrations),
+		allowUnorderedMigrations: true
+	});
+}
 // src/database/index.ts
 const worker$1 = process.env.VITEST_POOL_ID ?? process.env.VITEST_WORKER_ID;
 const name = worker$1 ? `data.worker-${worker$1}.db` : "data.db";
@@ -5630,10 +5637,7 @@ const db = Object.assign(connection, {
 	triggerThread: new TriggerThread(connection),
 	worker: new Worker(connection)
 });
-const { error } = await new Migrator({
-	db,
-	provider: new MigrationProvider(database, migrations)
-}).migrateToLatest();
+const { error } = await createMigrator(connection, database, migrations).migrateToLatest();
 if (error) throw error;
 // src/channel/chat/capabilities.ts
 function isPrivateOnly(driver) {
@@ -26455,7 +26459,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-CicwS5Up.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-S1be5eLl.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -26503,7 +26507,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-DS2mPXSG.js");
+					const { chat } = await import("./chat-PK0LBKR2.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -26523,10 +26527,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-DS2mPXSG.js");
+			const { chat } = await import("./chat-PK0LBKR2.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-CicwS5Up.js");
+			const { bot } = await import("./bot-S1be5eLl.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -34225,12 +34229,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-CicwS5Up.js");
+			const { bot } = await import("./bot-S1be5eLl.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-DS2mPXSG.js");
+			const { chat } = await import("./chat-PK0LBKR2.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -34289,7 +34293,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-DS2mPXSG.js");
+	const { chat } = await import("./chat-PK0LBKR2.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -35908,7 +35912,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-DS2mPXSG.js");
+	const { chat } = await import("./chat-PK0LBKR2.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -36003,7 +36007,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-DS2mPXSG.js");
+		const { chat } = await import("./chat-PK0LBKR2.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,
