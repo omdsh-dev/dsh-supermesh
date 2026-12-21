@@ -75,7 +75,7 @@ export function RoomList({
           />
         </div>
         <Input
-          type="search"
+          type="text"
           value={query}
           placeholder={t('chatSearchRoomsPlaceholder')}
           aria-label={t('chatSearchRoomsPlaceholder')}

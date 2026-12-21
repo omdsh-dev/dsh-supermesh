@@ -113,7 +113,7 @@ export function Project(): ReactNode {
 
         <div className="flex flex-wrap items-center gap-3 border-t border-(--dsw-alias-border-l3) px-5 py-3">
           <Input
-            type="search"
+            type="text"
             value={query}
             placeholder={t(grouped ? 'projectSearchPlaceholder' : 'projectRepoSearchPlaceholder')}
             aria-label={t(grouped ? 'projectSearchPlaceholder' : 'projectRepoSearchPlaceholder')}

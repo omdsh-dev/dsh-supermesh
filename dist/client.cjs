@@ -10571,7 +10571,7 @@ function MessageStream(t0) {
 		t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "min-w-44 flex-1",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
-				type: "search",
+				type: "text",
 				value: query,
 				placeholder: t1,
 				"aria-label": t2,
@@ -13766,7 +13766,7 @@ function RoomList(t0) {
 	let t37;
 	if ($[69] !== query || $[70] !== t34 || $[71] !== t35 || $[72] !== t36) {
 		t37 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
-			type: "search",
+			type: "text",
 			value: query,
 			placeholder: t34,
 			"aria-label": t35,
@@ -14886,7 +14886,7 @@ function Filters$1() {
 		} else t10 = $[22];
 		if ($[23] !== filters.query || $[24] !== t10 || $[25] !== t8 || $[26] !== t9) {
 			t2 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
-				type: "search",
+				type: "text",
 				value: t7,
 				onChange: t8,
 				placeholder: t9,
@@ -81972,7 +81972,7 @@ function Project() {
 		let t38;
 		if ($[81] !== query || $[82] !== t34 || $[83] !== t36) {
 			t38 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
-				type: "search",
+				type: "text",
 				value: query,
 				placeholder: t34,
 				"aria-label": t36,
@@ -90476,7 +90476,7 @@ function _temp$9(current) {
 }
 // src/client/pages/ticket/components/filters.tsx
 function Filters(t0) {
-	const $ = (0, import_dist.c)(59);
+	const $ = (0, import_dist.c)(53);
 	const { cancelledCount } = t0;
 	const { t } = useTranslation();
 	const { filters, openFilter } = useStore(_temp$8);
@@ -90504,8 +90504,7 @@ function Filters(t0) {
 	let t3;
 	let t4;
 	let t5;
-	let t6;
-	if ($[7] !== active || $[8] !== filters || $[9] !== openFilter || $[10] !== projects.data || $[11] !== resetTicketFilters || $[12] !== setTicketFilterMenu || $[13] !== setTicketFilters || $[14] !== t) {
+	if ($[7] !== filters || $[8] !== openFilter || $[9] !== projects.data || $[10] !== setTicketFilterMenu || $[11] !== setTicketFilters || $[12] !== t) {
 		const projectItems = [{
 			id: "all",
 			label: t("ticketAllProjects")
@@ -90520,64 +90519,41 @@ function Filters(t0) {
 			items: channelFilterItems(t)
 		}];
 		t3 = "flex flex-wrap items-center gap-2";
-		const t7 = filters.query;
+		const t6 = filters.query;
+		let t7;
+		if ($[16] !== setTicketFilters) {
+			t7 = (event) => setTicketFilters({ query: event.currentTarget.value });
+			$[16] = setTicketFilters;
+			$[17] = t7;
+		} else t7 = $[17];
 		let t8;
-		if ($[19] !== setTicketFilters) {
-			t8 = (event) => setTicketFilters({ query: event.currentTarget.value });
-			$[19] = setTicketFilters;
-			$[20] = t8;
-		} else t8 = $[20];
+		if ($[18] !== t) {
+			t8 = t("ticketSearch");
+			$[18] = t;
+			$[19] = t8;
+		} else t8 = $[19];
 		let t9;
-		if ($[21] !== t) {
+		if ($[20] !== t) {
 			t9 = t("ticketSearch");
-			$[21] = t;
-			$[22] = t9;
-		} else t9 = $[22];
-		let t10;
-		if ($[23] !== t) {
-			t10 = t("ticketSearch");
-			$[23] = t;
-			$[24] = t10;
-		} else t10 = $[24];
-		if ($[25] !== filters.query || $[26] !== t10 || $[27] !== t8 || $[28] !== t9) {
+			$[20] = t;
+			$[21] = t9;
+		} else t9 = $[21];
+		if ($[22] !== filters.query || $[23] !== t7 || $[24] !== t8 || $[25] !== t9) {
 			t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
-				type: "search",
-				value: t7,
-				onChange: t8,
-				placeholder: t9,
-				"aria-label": t10,
+				type: "text",
+				value: t6,
+				onChange: t7,
+				placeholder: t8,
+				"aria-label": t9,
 				className: "min-w-44 flex-1 !text-xs"
 			});
-			$[25] = filters.query;
-			$[26] = t10;
-			$[27] = t8;
-			$[28] = t9;
-			$[29] = t4;
-		} else t4 = $[29];
-		const t11 = active ? void 0 : "invisible";
-		const t12 = !active;
-		let t13;
-		if ($[30] !== t) {
-			t13 = t("triggerReset");
-			$[30] = t;
-			$[31] = t13;
-		} else t13 = $[31];
-		if ($[32] !== resetTicketFilters || $[33] !== t11 || $[34] !== t12 || $[35] !== t13) {
-			t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-				size: "sm",
-				variant: "ghost",
-				className: t11,
-				disabled: t12,
-				onClick: resetTicketFilters,
-				children: t13
-			});
-			$[32] = resetTicketFilters;
-			$[33] = t11;
-			$[34] = t12;
-			$[35] = t13;
-			$[36] = t5;
-		} else t5 = $[36];
-		t6 = menus.map((menu) => {
+			$[22] = filters.query;
+			$[23] = t7;
+			$[24] = t8;
+			$[25] = t9;
+			$[26] = t4;
+		} else t4 = $[26];
+		t5 = menus.map((menu) => {
 			const currentLabel = menu.items.find((item_1) => item_1.id === filters[menu.key])?.label ?? menu.items[0]?.label ?? "";
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
 				open: openFilter === menu.key,
@@ -90600,75 +90576,84 @@ function Filters(t0) {
 				})
 			}, menu.key);
 		});
-		$[7] = active;
-		$[8] = filters;
-		$[9] = openFilter;
-		$[10] = projects.data;
-		$[11] = resetTicketFilters;
-		$[12] = setTicketFilterMenu;
-		$[13] = setTicketFilters;
-		$[14] = t;
-		$[15] = t3;
-		$[16] = t4;
-		$[17] = t5;
-		$[18] = t6;
+		$[7] = filters;
+		$[8] = openFilter;
+		$[9] = projects.data;
+		$[10] = setTicketFilterMenu;
+		$[11] = setTicketFilters;
+		$[12] = t;
+		$[13] = t3;
+		$[14] = t4;
+		$[15] = t5;
 	} else {
-		t3 = $[15];
-		t4 = $[16];
-		t5 = $[17];
-		t6 = $[18];
+		t3 = $[13];
+		t4 = $[14];
+		t5 = $[15];
 	}
+	let t6;
+	if ($[27] !== active || $[28] !== resetTicketFilters || $[29] !== t) {
+		t6 = active && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+			size: "sm",
+			variant: "ghost",
+			onClick: resetTicketFilters,
+			children: t("triggerReset")
+		});
+		$[27] = active;
+		$[28] = resetTicketFilters;
+		$[29] = t;
+		$[30] = t6;
+	} else t6 = $[30];
 	let t7;
-	if ($[37] !== t) {
+	if ($[31] !== t) {
 		t7 = t("ticketBoardShowCancelled");
-		$[37] = t;
-		$[38] = t7;
-	} else t7 = $[38];
+		$[31] = t;
+		$[32] = t7;
+	} else t7 = $[32];
 	const t8 = cancelledCount !== void 0 && cancelledCount > 0 ? ` (${cancelledCount})` : "";
 	let t9;
-	if ($[39] !== t7 || $[40] !== t8) {
+	if ($[33] !== t7 || $[34] !== t8) {
 		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [t7, t8] });
-		$[39] = t7;
-		$[40] = t8;
-		$[41] = t9;
-	} else t9 = $[41];
+		$[33] = t7;
+		$[34] = t8;
+		$[35] = t9;
+	} else t9 = $[35];
 	const t10 = filters.showCancelled;
 	let t11;
-	if ($[42] !== t) {
+	if ($[36] !== t) {
 		t11 = t("ticketBoardShowCancelled");
-		$[42] = t;
-		$[43] = t11;
-	} else t11 = $[43];
+		$[36] = t;
+		$[37] = t11;
+	} else t11 = $[37];
 	let t12;
-	if ($[44] !== setTicketFilters) {
+	if ($[38] !== setTicketFilters) {
 		t12 = (showCancelled) => setTicketFilters({ showCancelled });
-		$[44] = setTicketFilters;
-		$[45] = t12;
-	} else t12 = $[45];
+		$[38] = setTicketFilters;
+		$[39] = t12;
+	} else t12 = $[39];
 	let t13;
-	if ($[46] !== filters.showCancelled || $[47] !== t11 || $[48] !== t12) {
+	if ($[40] !== filters.showCancelled || $[41] !== t11 || $[42] !== t12) {
 		t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
 			checked: t10,
 			label: t11,
 			onChange: t12
 		});
-		$[46] = filters.showCancelled;
-		$[47] = t11;
-		$[48] = t12;
-		$[49] = t13;
-	} else t13 = $[49];
+		$[40] = filters.showCancelled;
+		$[41] = t11;
+		$[42] = t12;
+		$[43] = t13;
+	} else t13 = $[43];
 	let t14;
-	if ($[50] !== t13 || $[51] !== t9) {
+	if ($[44] !== t13 || $[45] !== t9) {
 		t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex h-8 items-center gap-2 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 text-xs text-(--dsw-alias-label-secondary)",
 			children: [t9, t13]
 		});
-		$[50] = t13;
-		$[51] = t9;
-		$[52] = t14;
-	} else t14 = $[52];
+		$[44] = t13;
+		$[45] = t9;
+		$[46] = t14;
+	} else t14 = $[46];
 	let t15;
-	if ($[53] !== t14 || $[54] !== t3 || $[55] !== t4 || $[56] !== t5 || $[57] !== t6) {
+	if ($[47] !== t14 || $[48] !== t3 || $[49] !== t4 || $[50] !== t5 || $[51] !== t6) {
 		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: t3,
 			children: [
@@ -90678,13 +90663,13 @@ function Filters(t0) {
 				t14
 			]
 		});
-		$[53] = t14;
-		$[54] = t3;
-		$[55] = t4;
-		$[56] = t5;
-		$[57] = t6;
-		$[58] = t15;
-	} else t15 = $[58];
+		$[47] = t14;
+		$[48] = t3;
+		$[49] = t4;
+		$[50] = t5;
+		$[51] = t6;
+		$[52] = t15;
+	} else t15 = $[52];
 	return t15;
 }
 function _temp4$1(item_0) {
