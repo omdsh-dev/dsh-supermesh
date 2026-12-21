@@ -191,6 +191,7 @@ export const send = defineTool({
       if (!resumed)
         throw new Error('Worker 槽位已满，暂时无法直接发送，请稍后重试或改为排队派工')
     }
+    await db.worker.clearRetry(worker.id, true)
     await session.activate(worker.id)
     await db.worker.resume(worker.id, new Date().toISOString())
     await session.send(worker.id, refs.text(args.text), args.mode === 'interrupt' ? 'interrupt' : 'wake')
@@ -277,6 +278,7 @@ export const cancel = defineTool({
         return `accepted worker=${refs.short('s', worker.id)} · cancelled`
     }
     await session.cancel(worker.id, args.keepInbox)
+    await db.worker.clearRetry(worker.id)
     return `accepted worker=${refs.short('s', worker.id)} · cancelled`
   },
 })

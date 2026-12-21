@@ -1481,6 +1481,11 @@ const migrations = {
           AND "thread"."kind" = 'pull'
     );
   `,
+	"20261220060000_worker_retry": `
+    -- AlterTable
+    ALTER TABLE "worker" ADD COLUMN "retryAttempts" INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE "worker" ADD COLUMN "retryAt" TEXT;
+  `,
 	"20261221000000_repository_groups": `
     ALTER TABLE "project" ADD COLUMN "isGroup" BOOLEAN NOT NULL DEFAULT false;
 
@@ -5306,7 +5311,9 @@ var Worker = class Worker extends Model {
 				status: "running",
 				endedAt: null,
 				endedReason: null,
-				backgroundUntil: null
+				backgroundUntil: null,
+				retryAttempts: 0,
+				retryAt: null
 			}).where("id", "=", row.id).execute();
 			await trx.updateTable("ticket").set({
 				status: "running",
@@ -5348,7 +5355,9 @@ var Worker = class Worker extends Model {
 				status: "running",
 				endedAt: null,
 				endedReason: null,
-				backgroundUntil: null
+				backgroundUntil: null,
+				retryAttempts: 0,
+				retryAt: null
 			}).where("id", "=", id).where("status", "=", "ended").execute();
 			if (ticket && !CLOSED_STATUS$2.includes(ticket.status)) await new Ticket(trx).start(ticket.id, at, at);
 			return true;
@@ -5358,7 +5367,9 @@ var Worker = class Worker extends Model {
 		await this.db.updateTable("worker").set({
 			status: "ended",
 			endedReason,
-			endedAt
+			endedAt,
+			retryAt: null,
+			...endedReason === "completed" ? { retryAttempts: 0 } : {}
 		}).where("id", "=", id).execute();
 	}
 	async setReport(id, reportState, report, reportAt) {
@@ -5373,6 +5384,41 @@ var Worker = class Worker extends Model {
 	}
 	async setBackgroundUntil(id, backgroundUntil) {
 		await this.db.updateTable("worker").set({ backgroundUntil }).where("id", "=", id).execute();
+	}
+	async listPendingRetries() {
+		return this.db.selectFrom("worker").selectAll().where("status", "=", "running").where("retryAt", "is not", null).orderBy("retryAt").orderBy("id").execute();
+	}
+	async scheduleRetry(id, retryAttempts, retryAt) {
+		const result = await this.db.updateTable("worker").set({
+			retryAttempts,
+			retryAt
+		}).where("id", "=", id).where("status", "=", "running").executeTakeFirst();
+		return Number(result.numUpdatedRows ?? 0) > 0;
+	}
+	async clearRetry(id, resetAttempts = false) {
+		await this.db.updateTable("worker").set(resetAttempts ? {
+			retryAttempts: 0,
+			retryAt: null
+		} : { retryAt: null }).where("id", "=", id).execute();
+	}
+	async restoreRetry(id, retryAt) {
+		await this.db.updateTable("worker").set({ retryAt }).where("id", "=", id).where("status", "=", "running").where("retryAt", "is", null).execute();
+	}
+	async claimRetry(id, at) {
+		return this.db.transaction().execute(async (trx) => {
+			const row = await trx.selectFrom("worker").innerJoin("ticket", "ticket.id", "worker.ticketId").select([
+				"worker.status as workerStatus",
+				"worker.retryAt as retryAt",
+				"ticket.status as ticketStatus",
+				"ticket.paused as paused",
+				"ticket.prState as prState"
+			]).where("worker.id", "=", id).executeTakeFirst();
+			if (!row || row.workerStatus !== "running" || !row.retryAt || row.retryAt > at) return false;
+			if (row.paused || row.ticketStatus === "done" || row.ticketStatus === "cancelled") return false;
+			if (row.prState === "merged" || row.prState === "closed") return false;
+			const result = await trx.updateTable("worker").set({ retryAt: null }).where("id", "=", id).where("status", "=", "running").where("retryAt", "=", row.retryAt).executeTakeFirst();
+			return Number(result.numUpdatedRows ?? 0) > 0;
+		});
 	}
 	async setRecoveryNote(id, recoveryNote) {
 		await this.db.updateTable("worker").set({ recoveryNote }).where("id", "=", id).execute();
@@ -5445,7 +5491,9 @@ var Worker = class Worker extends Model {
 					backgroundUntil: null,
 					recoveryNote: null,
 					workspaceDir: nextWorkspaceDir,
-					branch: nextBranch
+					branch: nextBranch,
+					retryAttempts: 0,
+					retryAt: null
 				}).where("id", "=", previous.id).execute();
 				return await new Worker(trx).findById(previous.id);
 			}
@@ -5467,7 +5515,9 @@ var Worker = class Worker extends Model {
 				report: null,
 				reportAt: null,
 				backgroundUntil: null,
-				recoveryNote: null
+				recoveryNote: null,
+				retryAttempts: 0,
+				retryAt: null
 			}).execute();
 			return await new Worker(trx).findById(id);
 		});
@@ -5484,7 +5534,8 @@ var Worker = class Worker extends Model {
 			reportState: null,
 			report: null,
 			reportAt: null,
-			backgroundUntil: null
+			backgroundUntil: null,
+			retryAt: null
 		}).where("id", "=", id).execute();
 	}
 	async reportProgress(id, reportState, report) {
@@ -26404,7 +26455,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-DjYG-iX_.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-CicwS5Up.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -26452,7 +26503,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-CldvK_IE.js");
+					const { chat } = await import("./chat-DS2mPXSG.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -26472,10 +26523,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-CldvK_IE.js");
+			const { chat } = await import("./chat-DS2mPXSG.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-DjYG-iX_.js");
+			const { bot } = await import("./bot-CicwS5Up.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -32046,6 +32097,10 @@ var ticket__id__patch_default = defineHandler(async (event) => {
 		status: 409,
 		message: "ticket_closed"
 	});
+	if (body.paused) {
+		await worker.cancelPendingRetry(id);
+		return await db.ticket.findById(id) ?? updated;
+	}
 	return updated;
 });
 // src/server/routes/ticket.[id].reject.post.ts
@@ -34170,12 +34225,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-DjYG-iX_.js");
+			const { bot } = await import("./bot-CicwS5Up.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-CldvK_IE.js");
+			const { chat } = await import("./chat-DS2mPXSG.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -34234,7 +34289,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-CldvK_IE.js");
+	const { chat } = await import("./chat-DS2mPXSG.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -35853,7 +35908,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-CldvK_IE.js");
+	const { chat } = await import("./chat-DS2mPXSG.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -35948,7 +36003,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-CldvK_IE.js");
+		const { chat } = await import("./chat-DS2mPXSG.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,
@@ -36298,6 +36353,49 @@ function formatWorkerDispatchPrompt(input, refs) {
 		note
 	].filter(Boolean).join("\n");
 }
+const RETRY_BASE_DELAY_MS = 1e3;
+const RETRY_MAX_DELAY_MS = 3e4;
+const TRANSIENT_CODES = /* @__PURE__ */ new Set([
+	"RATE_LIMIT",
+	"SERVER",
+	"STREAM_CLOSED",
+	"TIMEOUT",
+	"TRANSPORT"
+]);
+const TERMINAL_CODES = /* @__PURE__ */ new Set([
+	"AUTH",
+	"ACCOUNT_QUOTA",
+	"CONTENT_REFUSED",
+	"CONTEXT_WINDOW_EXCEEDED",
+	"EMPTY_RESPONSE",
+	"INVALID_CREDENTIAL",
+	"INVALID_REQUEST",
+	"INVALID_TOOL_ARGUMENTS",
+	"MALFORMED_RESPONSE",
+	"QUOTA"
+]);
+const HTTP_TRANSIENT_CODE = /^HTTP_(?:408|429|5\d{2})$/;
+const NETWORK_FAILURE_MESSAGE = /\b(?:ECONNABORTED|ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|ENOTFOUND|EPIPE|ETIMEDOUT|EAI_AGAIN|UND_ERR_[A-Z_]+)\b|socket hang up|fetch failed|connection (?:refused|reset|closed|timed out)/i;
+function isTransientFailure(failure) {
+	if (TERMINAL_CODES.has(failure.code)) return false;
+	if (typeof failure.status === "number") return failure.status === 408 || failure.status === 429 || failure.status >= 500 && failure.status <= 599;
+	if (TRANSIENT_CODES.has(failure.code) || HTTP_TRANSIENT_CODE.test(failure.code)) return true;
+	return (failure.code === "UNKNOWN" || failure.code === "PI_AI_ERROR") && NETWORK_FAILURE_MESSAGE.test(failure.message);
+}
+function retryDelayMs(attempt, providerRetryAfterMs) {
+	const local = RETRY_BASE_DELAY_MS * 2 ** Math.max(0, attempt - 1);
+	return Math.min(RETRY_MAX_DELAY_MS, Math.max(local, providerRetryAfterMs !== void 0 && Number.isFinite(providerRetryAfterMs) && providerRetryAfterMs > 0 ? providerRetryAfterMs : 0));
+}
+function decideTransientRetry(input) {
+	if (input.attempts >= 3 || !isTransientFailure(input.failure)) return { kind: "fail" };
+	const attempt = Math.max(0, input.attempts) + 1;
+	const delay = retryDelayMs(attempt, input.failure.providerRetryAfterMs);
+	return {
+		kind: "retry",
+		attempt,
+		retryAt: new Date(input.now + delay).toISOString()
+	};
+}
 // src/service/worker.ts
 const eventQueues = /* @__PURE__ */ new Map();
 let recoveryId = randomUUID();
@@ -36438,6 +36536,96 @@ const finish = singlet((current) => `worker:finish:${current.id}`, async (curren
 	if (ended && closed(ended)) await archiveEndedWorkers(ended.id);
 	await notifyRouter(workerRow, reason);
 });
+async function retryOrFail(current, failure) {
+	const worker = await db.worker.findById(current.id);
+	if (!worker || worker.status !== "running") return;
+	const activity = await session.activity(worker.id).catch(() => null);
+	if (activity && (activity.running || activity.queued)) return;
+	const ticket = await db.ticket.findById(worker.ticketId);
+	if (!ticket || closed(ticket) || ticket.paused || ticket.prState === "merged" || ticket.prState === "closed") {
+		await finish(worker, "failed");
+		return;
+	}
+	const decision = (await db.inbox.listByTicket(ticket.id)).filter((message) => message.kind === "ask" && message.workerId === worker.id && isOpenAsk(message)).length > 0 ? { kind: "fail" } : decideTransientRetry({
+		attempts: worker.retryAttempts,
+		failure,
+		now: Date.now()
+	});
+	if (decision.kind === "fail") {
+		await finish(worker, "failed");
+		return;
+	}
+	await db.worker.scheduleRetry(worker.id, decision.attempt, decision.retryAt);
+}
+async function dispatchRetry(worker, ticket, project, now) {
+	const retryAt = worker.retryAt;
+	if (!retryAt || !await db.worker.claimRetry(worker.id, now)) return;
+	try {
+		const agent = await session.activate(worker.id);
+		const direct = worker.branch === "";
+		let attached = await db.ticketRepository.listWithRepositoryByTicket(ticket.id);
+		if (!attached.length) {
+			const projectRepos = await db.repository.listEnabledByProject(project.id);
+			if (projectRepos.length) {
+				await db.ticketRepository.attachMany(ticket.id, projectRepos.map((repo) => repo.id));
+				attached = await db.ticketRepository.listWithRepositoryByTicket(ticket.id);
+			}
+		}
+		let targetDir = ticket.workspaceDir || worker.workspaceDir || null;
+		if (!direct && attached.length) {
+			const preferredBranch = worker.branch?.trim() || void 0;
+			const prepared = await worktree.prepareTicketWorkspace(ticket.id, attached.map((repo) => ({
+				repositoryId: repo.repositoryId,
+				directory: repo.directory,
+				slug: repo.repositorySlug,
+				defaultBranch: repo.defaultBranch,
+				branch: repo.branch,
+				baseBranch: repo.baseBranch,
+				worktreePath: repo.worktreePath
+			})), preferredBranch ? { branch: preferredBranch } : void 0);
+			targetDir = prepared.workspaceDir;
+			for (const entry of prepared.entries) await db.ticketRepository.setWorktree(ticket.id, entry.repositoryId, {
+				worktreePath: entry.worktreePath,
+				branch: entry.branch,
+				baseBranch: entry.baseBranch
+			}, now);
+			await db.ticket.setWorkspaceDir(ticket.id, prepared.workspaceDir, now);
+			await db.worker.setWorkspaceDir(worker.id, prepared.workspaceDir);
+			const firstEntry = prepared.entries[0];
+			await db.worker.update(worker.id, {
+				workspaceDir: prepared.workspaceDir,
+				branch: firstEntry?.branch ?? (preferredBranch || ticketBranch(ticket.id)),
+				worktree: firstEntry?.worktreePath ?? prepared.workspaceDir
+			});
+		} else if (direct && attached[0]) targetDir = attached[0].directory;
+		const wd = getServerContext(server).workingDirectory;
+		if (wd && targetDir && !samePath(wd.get(agent.session), targetDir)) await wd.set(agent, targetDir);
+		if (stopped) {
+			await db.worker.restoreRetry(worker.id, retryAt);
+			return;
+		}
+		const activity = await session.activity(worker.id).catch(() => null);
+		if (!activity || activity.background) {
+			await db.worker.restoreRetry(worker.id, retryAt);
+			return;
+		}
+		if (activity.running || activity.queued) return;
+		const latestWorker = await db.worker.findById(worker.id);
+		const latestTicket = await db.ticket.findById(ticket.id);
+		if (!latestWorker || latestWorker.status !== "running" || !latestTicket || latestTicket.paused || closed(latestTicket) || latestTicket.prState === "merged" || latestTicket.prState === "closed") {
+			await db.worker.restoreRetry(worker.id, retryAt);
+			return;
+		}
+		await session.send(worker.id, RESUME_NOTE, "queue", `supermesh:retry:${worker.id}:${worker.retryAttempts}:${randomUUID()}`);
+	} catch (error) {
+		if (stopped) {
+			await db.worker.restoreRetry(worker.id, retryAt);
+			return;
+		}
+		getServerContext(server).logger.warn("supermesh: retry dispatch for worker %s failed: %s", worker.id, error instanceof Error ? error.message : String(error));
+		await finish(worker, "failed");
+	}
+}
 const worker = defineService({
 	start() {
 		if (singlet.busy("worker:slots") || eventQueues.size || slotActive > 0) throw new Error("worker_busy");
@@ -36482,7 +36670,10 @@ const worker = defineService({
 			allowed: false,
 			notice: owner ? `工单 ${ticket.id} 的 Worker 记录不存在；请让项目编排重新派工。` : void 0
 		};
-		if (workerRow.status !== "ended") return { allowed: true };
+		if (workerRow.status !== "ended") {
+			if (owner) await db.worker.clearRetry(id, true);
+			return { allowed: true };
+		}
 		if (!owner) return { allowed: false };
 		const current = await db.worker.findDirectExecution(id);
 		if (!current) return {
@@ -36581,6 +36772,7 @@ const worker = defineService({
 					continue;
 				}
 				if (ticket.paused) continue;
+				if (workerRow.retryAt) continue;
 				if (askWait.isSessionWaiting(workerRow.id)) continue;
 				const activity = await session.activity(workerRow.id).catch(() => null);
 				if (!activity || activity.running || activity.background || activity.queued) continue;
@@ -36810,6 +37002,68 @@ const worker = defineService({
 			await finish(workerRow, expired ? "stopped" : void 0);
 		}
 	}),
+	reconcileRetries: singlet("worker:retries", async () => {
+		const now = (/* @__PURE__ */ new Date()).toISOString();
+		for (const worker of await db.worker.listPendingRetries()) {
+			if (stopped) break;
+			const ticket = await db.ticket.findById(worker.ticketId);
+			if (!ticket || closed(ticket)) {
+				await db.worker.end(worker.id, "stopped", now);
+				if (ticket) await archiveEndedWorkers(ticket.id);
+				continue;
+			}
+			if (ticket.paused) {
+				await db.worker.clearRetry(worker.id);
+				await db.worker.end(worker.id, "stopped", now);
+				await db.ticket.setOpenStatus(ticket.id, "running", now);
+				continue;
+			}
+			if (ticket.prState === "merged" || ticket.prState === "closed") {
+				await db.worker.clearRetry(worker.id);
+				await db.worker.end(worker.id, "stopped", now);
+				await finishTicket(ticket.id, "done", now, now);
+				continue;
+			}
+			if (!worker.retryAt || worker.retryAt > now) continue;
+			if (worker.retryAttempts > 3) {
+				await finish(worker, "failed");
+				continue;
+			}
+			const project = await db.project.findById(ticket.projectId);
+			if (!project) {
+				await finish(worker, "failed");
+				continue;
+			}
+			if (!project.enabled) continue;
+			if (session.isArchived(worker.id)) {
+				await db.worker.end(worker.id, "stopped", now);
+				await db.ticket.setOpenStatus(ticket.id, "running", now);
+				continue;
+			}
+			if (askWait.isSessionWaiting(worker.id)) continue;
+			const activity = await session.activity(worker.id).catch(() => null);
+			if (!activity || activity.running || activity.background || activity.queued) continue;
+			if ((await db.inbox.listByTicket(ticket.id)).some((message) => isOpenAsk(message) && message.workerId === worker.id)) continue;
+			const decision = await authorization.recheck(ticket.id, { dedupe: true });
+			if (!decision.allowed) {
+				await authorization.notifyDenied(ticket.id, decision);
+				await db.worker.clearRetry(worker.id);
+				await db.worker.end(worker.id, "stopped", now);
+				await db.ticket.setOpenStatus(ticket.id, "running", now);
+				continue;
+			}
+			await dispatchRetry(worker, ticket, project, now);
+		}
+	}),
+	async cancelPendingRetry(ticketId) {
+		const now = (/* @__PURE__ */ new Date()).toISOString();
+		for (const current of await db.worker.listByTicket(ticketId)) {
+			if (current.status !== "running" || !current.retryAt) continue;
+			await db.worker.clearRetry(current.id);
+			await db.worker.end(current.id, "stopped", now);
+			await db.ticket.setOpenStatus(ticketId, "running", now);
+		}
+	},
 	archiveSessions: archiveEndedWorkers,
 	async stopTicket(ticketId, reason) {
 		return withSlotLock(async () => {
@@ -36892,11 +37146,24 @@ const worker = defineService({
 					continue;
 				}
 				const last = (await session.history(workerRow.id)).events.findLast((event) => event.type === "turn/end" || event.type === "turn/start");
-				if (last?.type === "turn/end" && last.data.reason.kind === "aborted" && last.data.reason.reason.kind !== "disposed") {
-					await db.worker.end(workerRow.id, "stopped", (/* @__PURE__ */ new Date()).toISOString());
-					await db.ticket.setOpenStatus(ticket.id, "running", (/* @__PURE__ */ new Date()).toISOString());
-					continue;
+				if (last?.type === "turn/end") {
+					const reason = last.data.reason;
+					if (reason.kind === "aborted" && reason.reason.kind !== "disposed") {
+						await db.worker.end(workerRow.id, "stopped", (/* @__PURE__ */ new Date()).toISOString());
+						await db.ticket.setOpenStatus(ticket.id, "running", (/* @__PURE__ */ new Date()).toISOString());
+						continue;
+					}
+					if (reason.kind === "error") {
+						if (!workerRow.retryAt) await retryOrFail(workerRow, reason.error);
+						continue;
+					}
+					if (workerRow.retryAt || workerRow.retryAttempts > 0) {
+						await db.worker.clearRetry(workerRow.id, true);
+						workerRow.retryAt = null;
+						workerRow.retryAttempts = 0;
+					}
 				}
+				if (workerRow.retryAt) continue;
 				if ((await db.inbox.listByTicket(ticket.id)).some((message) => isOpenAsk(message) && message.workerId === workerRow.id)) continue;
 				const agent = await session.activate(workerRow.id);
 				const direct = workerRow.branch === "";
@@ -36963,7 +37230,7 @@ const worker = defineService({
 		}
 		for (const ticketId of staleTickets) await archiveEndedWorkers(ticketId);
 	}),
-	observe: singlet((source) => `worker:event:${source.id}`, async (source, event) => {
+	async observe(source, event) {
 		if (!observing || stopped || event.type !== "turn/end") return;
 		if (event.data.reason.kind === "interrupted" || event.data.reason.kind === "aborted" && event.data.reason.reason.kind === "disposed") return;
 		const previous = eventQueues.get(source.id) ?? Promise.resolve();
@@ -36980,14 +37247,18 @@ const worker = defineService({
 				return;
 			}
 			if (activity.running || activity.queued) return;
-			await finish(current, event.data.reason.kind === "error" ? "failed" : event.data.reason.kind === "aborted" ? "stopped" : void 0);
+			if (event.data.reason.kind === "error") {
+				await retryOrFail(current, event.data.reason.error);
+				return;
+			}
+			await finish(current, event.data.reason.kind === "aborted" ? "stopped" : void 0);
 		})();
 		const current = previous.then(action, action).finally(() => {
 			if (eventQueues.get(source.id) === current) eventQueues.delete(source.id);
 		});
 		eventQueues.set(source.id, current);
 		return current;
-	})
+	}
 });
 async function settleReady(ticket, workerRow, now) {
 	const summary = ticket.resultSummary?.trim() || workerRow.report?.trim() || null;

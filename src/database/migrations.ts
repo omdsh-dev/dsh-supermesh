@@ -1290,6 +1290,12 @@ export const migrations: Record<string, string> = {
     );
   `,
 
+  '20261220060000_worker_retry': `
+    -- AlterTable
+    ALTER TABLE "worker" ADD COLUMN "retryAttempts" INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE "worker" ADD COLUMN "retryAt" TEXT;
+  `,
+
   '20261221000000_repository_groups': `
     ALTER TABLE "project" ADD COLUMN "isGroup" BOOLEAN NOT NULL DEFAULT false;
 
