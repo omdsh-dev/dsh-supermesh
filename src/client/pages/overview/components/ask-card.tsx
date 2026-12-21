@@ -79,7 +79,7 @@ export function AskCard({
         <div className="min-w-0">
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <h2 className="m-0 text-[13px] font-medium">{t('actionCenterPendingAsks')}</h2>
-            <Tag tone={asks.length > 0 ? 'warning' : 'quiet'}>{asks.length}</Tag>
+            {asks.length > 0 && <Tag tone="warning">{asks.length}</Tag>}
           </div>
           <p className="mb-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)">{t('actionCenterPendingAsksDesc')}</p>
         </div>

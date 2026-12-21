@@ -73865,8 +73865,8 @@ function AskCard({ asks, loading, error }) {
 					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
 						className: "m-0 text-[13px] font-medium",
 						children: t("actionCenterPendingAsks")
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-						tone: asks.length > 0 ? "warning" : "quiet",
+					}), asks.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+						tone: "warning",
 						children: asks.length
 					})]
 				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
@@ -76199,8 +76199,8 @@ function ReadyResultsCard({ results, loading, error }) {
 						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
 							className: "m-0 text-[13px] font-medium",
 							children: t("actionCenterReadyResults")
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-							tone: results.length > 0 ? "success" : "quiet",
+						}), results.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+							tone: "success",
 							children: results.length
 						})]
 					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
