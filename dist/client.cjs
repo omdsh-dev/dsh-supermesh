@@ -14295,7 +14295,7 @@ function Chat() {
 	let t10;
 	if ($[22] !== t9) {
 		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-			className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+			className: "m-0 text-base leading-6 font-medium text-(--dsw-alias-label-primary)",
 			children: t9
 		});
 		$[22] = t9;
@@ -14310,7 +14310,7 @@ function Chat() {
 	let t12;
 	if ($[26] !== t11) {
 		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
+			className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 			children: t11
 		});
 		$[26] = t11;
@@ -15719,7 +15719,7 @@ function Trigger() {
 		let t21;
 		if ($[69] !== t20) {
 			t21 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-				className: "m-0 text-[13px] leading-5 font-medium",
+				className: "m-0 text-base leading-6 font-medium",
 				children: t20
 			});
 			$[69] = t20;
@@ -15734,7 +15734,7 @@ function Trigger() {
 		let t23;
 		if ($[73] !== t22) {
 			t23 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
+				className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 				children: t22
 			});
 			$[73] = t22;
@@ -16980,12 +16980,12 @@ function ChatUserBindings(t0) {
 }
 // src/client/pages/channel/detail/components/section.tsx
 function Section$1(t0) {
-	const $ = (0, import_dist.c)(10);
+	const $ = (0, import_dist.c)(12);
 	const { title, description, children } = t0;
 	let t1;
 	if ($[0] !== title) {
 		t1 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
-			className: "m-0 text-[13px] leading-5 font-medium",
+			className: "mb-0 mt-1 text-[13px] font-medium",
 			children: title
 		});
 		$[0] = title;
@@ -16994,7 +16994,7 @@ function Section$1(t0) {
 	let t2;
 	if ($[2] !== description) {
 		t2 = description && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
+			className: "mb-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
 			children: description
 		});
 		$[2] = description;
@@ -17002,25 +17002,37 @@ function Section$1(t0) {
 	} else t2 = $[3];
 	let t3;
 	if ($[4] !== t1 || $[5] !== t2) {
-		t3 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
-			className: "flex flex-col gap-1.5",
-			children: [t1, t2]
+		t3 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("header", {
+			className: "flex flex-none items-center justify-between gap-3 border-b border-(--dsw-alias-border-l3) px-5 py-2",
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "min-w-0",
+				children: [t1, t2]
+			})
 		});
 		$[4] = t1;
 		$[5] = t2;
 		$[6] = t3;
 	} else t3 = $[6];
 	let t4;
-	if ($[7] !== children || $[8] !== t3) {
-		t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-			className: "flex min-w-0 flex-col gap-4 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-5",
-			children: [t3, children]
+	if ($[7] !== children) {
+		t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			className: "flex min-w-0 flex-col gap-4 p-5",
+			children
 		});
 		$[7] = children;
-		$[8] = t3;
-		$[9] = t4;
-	} else t4 = $[9];
-	return t4;
+		$[8] = t4;
+	} else t4 = $[8];
+	let t5;
+	if ($[9] !== t3 || $[10] !== t4) {
+		t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+			className: "flex min-w-0 flex-col overflow-hidden rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)",
+			children: [t3, t4]
+		});
+		$[9] = t3;
+		$[10] = t4;
+		$[11] = t5;
+	} else t5 = $[11];
+	return t5;
 }
 // src/client/pages/channel/detail/components/chat-access-tab.tsx
 function ChatAccessTab(t0) {
@@ -17978,7 +17990,7 @@ function DetailHeader(t0) {
 		let t5;
 		if ($[17] !== t4) {
 			t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-				className: "m-0 text-[13px] leading-5 font-medium",
+				className: "m-0 text-base font-medium",
 				children: t4
 			});
 			$[17] = t4;
@@ -17993,7 +18005,7 @@ function DetailHeader(t0) {
 		let t7;
 		if ($[21] !== t6) {
 			t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				className: "m-0 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
+				className: "m-0 text-xs text-(--dsw-alias-label-secondary)",
 				children: t6
 			});
 			$[21] = t6;
@@ -22891,7 +22903,7 @@ function Channel() {
 	let t5;
 	if ($[6] !== t4) {
 		t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-			className: "m-0 text-[13px] leading-5 font-medium",
+			className: "m-0 text-base font-medium",
 			children: t4
 		});
 		$[6] = t4;
@@ -22906,7 +22918,7 @@ function Channel() {
 	let t7;
 	if ($[10] !== t6) {
 		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
+			className: "m-0 text-[13px] leading-5 text-(--dsw-alias-label-secondary)",
 			children: t6
 		});
 		$[10] = t6;
@@ -22914,7 +22926,10 @@ function Channel() {
 	} else t7 = $[11];
 	let t8;
 	if ($[12] !== t5 || $[13] !== t7) {
-		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [t5, t7] });
+		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex flex-col gap-1.5",
+			children: [t5, t7]
+		});
 		$[12] = t5;
 		$[13] = t7;
 		$[14] = t8;
@@ -73841,34 +73856,33 @@ function AskCard({ asks, loading, error }) {
 		}
 	};
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-		className: "flex flex-col gap-3 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-5",
+		className: "flex flex-col overflow-hidden rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)",
 		"aria-label": t("actionCenterPendingAsks"),
-		children: [
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("header", {
-				className: "flex flex-wrap items-start justify-between gap-2",
-				children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: "min-w-0",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "flex flex-wrap items-center gap-2",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-							className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
-							children: t("actionCenterPendingAsks")
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-							tone: asks.length > 0 ? "warning" : "quiet",
-							children: asks.length
-						})]
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-						className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
-						children: t("actionCenterPendingAsksDesc")
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("header", {
+			className: "flex flex-none flex-wrap items-center justify-between gap-3 border-b border-(--dsw-alias-border-l3) px-5 py-2",
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "min-w-0",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "mt-1 flex flex-wrap items-center gap-2",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
+						className: "m-0 text-[13px] font-medium",
+						children: t("actionCenterPendingAsks")
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+						tone: asks.length > 0 ? "warning" : "quiet",
+						children: asks.length
 					})]
-				})
-			}),
-			error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					className: "mb-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
+					children: t("actionCenterPendingAsksDesc")
+				})]
+			})
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex flex-col gap-3 p-5",
+			children: [error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 				role: "alert",
 				className: "m-0 text-xs text-(--dsw-alias-state-error-primary)",
 				children: error.message || t("askLoadFailed")
-			}),
-			loading && !asks.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			}), loading && !asks.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 				role: "status",
 				className: "m-0 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
 				children: t("commonLoading")
@@ -74113,8 +74127,8 @@ function AskCard({ asks, loading, error }) {
 						]
 					}, message.id);
 				})
-			})
-		]
+			})]
+		})]
 	});
 }
 // src/client/pages/overview/components/blocked-card.tsx
@@ -74256,7 +74270,7 @@ function BlockedCard(t0) {
 		} else t4 = $[18];
 		return t4;
 	}
-	const t4 = "rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-5";
+	const t4 = "overflow-hidden rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)";
 	let t5;
 	if ($[19] !== t) {
 		t5 = t("overviewDeliveryTitle");
@@ -74272,7 +74286,7 @@ function BlockedCard(t0) {
 	let t7;
 	if ($[23] !== t6) {
 		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
-			className: "m-0 text-[13px] leading-5 font-medium",
+			className: "mb-0 mt-1 text-[13px] font-medium",
 			children: t6
 		});
 		$[23] = t6;
@@ -74296,17 +74310,18 @@ function BlockedCard(t0) {
 	let t10;
 	if ($[29] !== t7 || $[30] !== t9) {
 		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
-			className: "flex flex-wrap items-center justify-between gap-2",
+			className: "flex flex-none flex-wrap items-center justify-between gap-3 border-b border-(--dsw-alias-border-l3) px-5 py-2",
 			children: [t7, t9]
 		});
 		$[29] = t7;
 		$[30] = t9;
 		$[31] = t10;
 	} else t10 = $[31];
-	const t11 = "m-0 mt-3 flex list-none flex-col gap-2 p-0";
-	let t12;
+	const t11 = "p-5";
+	const t12 = "m-0 flex list-none flex-col gap-2 p-0";
+	let t13;
 	if ($[32] !== expanded || $[33] !== openDelivery || $[34] !== t) {
-		t12 = (group_0) => {
+		t13 = (group_0) => {
 			const target = group_0.thread ? formatDeliveryTarget(group_0.thread) : void 0;
 			const first = group_0.targets[0];
 			const retrying = group_0.targets.some(_temp3$15);
@@ -74398,31 +74413,34 @@ function BlockedCard(t0) {
 		$[32] = expanded;
 		$[33] = openDelivery;
 		$[34] = t;
-		$[35] = t12;
-	} else t12 = $[35];
-	const t13 = groups.map(t12);
-	let t14;
-	if ($[36] !== t13) {
-		t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-			className: t11,
-			children: t13
-		});
-		$[36] = t13;
-		$[37] = t14;
-	} else t14 = $[37];
+		$[35] = t13;
+	} else t13 = $[35];
+	const t14 = groups.map(t13);
 	let t15;
-	if ($[38] !== t10 || $[39] !== t14 || $[40] !== t5) {
-		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+	if ($[36] !== t14) {
+		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			className: t11,
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+				className: t12,
+				children: t14
+			})
+		});
+		$[36] = t14;
+		$[37] = t15;
+	} else t15 = $[37];
+	let t16;
+	if ($[38] !== t10 || $[39] !== t15 || $[40] !== t5) {
+		t16 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 			className: t4,
 			"aria-label": t5,
-			children: [t10, t14]
+			children: [t10, t15]
 		});
 		$[38] = t10;
-		$[39] = t14;
+		$[39] = t15;
 		$[40] = t5;
-		$[41] = t15;
-	} else t15 = $[41];
-	return t15;
+		$[41] = t16;
+	} else t16 = $[41];
+	return t16;
 }
 function _temp5$8(value) {
 	return Boolean(value);
@@ -76201,234 +76219,236 @@ function ReadyResultsCard({ results, loading, error }) {
 		}
 	};
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-		className: "flex flex-col gap-3 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-5",
+		className: "flex flex-col overflow-hidden rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)",
 		"aria-label": t("actionCenterReadyResults"),
 		children: [
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("header", {
-				className: "flex flex-wrap items-start justify-between gap-2",
+				className: "flex flex-none flex-wrap items-center justify-between gap-3 border-b border-(--dsw-alias-border-l3) px-5 py-2",
 				children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 					className: "min-w-0",
 					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "flex flex-wrap items-center gap-2",
+						className: "mt-1 flex flex-wrap items-center gap-2",
 						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-							className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+							className: "m-0 text-[13px] font-medium",
 							children: t("actionCenterReadyResults")
 						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
 							tone: results.length > 0 ? "success" : "quiet",
 							children: results.length
 						})]
 					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-						className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
+						className: "mb-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
 						children: t("actionCenterReadyResultsDesc")
 					})]
 				})
 			}),
-			error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				role: "alert",
-				className: "m-0 text-xs text-(--dsw-alias-state-error-primary)",
-				children: error.message || t("resultPageLoadFailed")
-			}),
-			loading && !results.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				role: "status",
-				className: "m-0 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
-				children: t("commonLoading")
-			}) : !results.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
-				compact: true,
-				className: "!min-h-0 !gap-1 rounded-xl border border-dashed border-(--dsw-alias-border-l3) px-4 py-5",
-				title: t("actionCenterReadyResultsEmpty"),
-				description: t("actionCenterReadyResultsEmptyDesc")
-			}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-				className: "m-0 flex list-none flex-col gap-3 p-0",
-				children: results.map((item_1) => {
-					const busy = busyTicketId === item_1.ticketId && (mergeAll.isPending || acceptTicket.isPending);
-					const hasMergeableRepos = item_1.repositories.some((repo) => repo.status !== "merged" && repo.status !== "closed");
-					const feedback = feedbackByTicket[item_1.ticketId];
-					const deliverables = item_1.deliverables;
-					const previewRadar = selectPreviewRadarDimensions(deliverables?.changeOverview?.dimensions ?? []);
-					const changedModuleCount = deliverables?.changeOverview?.modules.length ?? 0;
-					const previewThumbnails = (deliverables?.thumbnails ?? []).map((thumb) => ({
-						title: thumb.title,
-						url: safePreviewUrl(thumb.url)
-					})).filter((thumb_0) => Boolean(thumb_0.url)).slice(0, 3);
-					const previewMetrics = (deliverables?.metrics ?? []).filter((metric) => metric.label.trim() && metric.value.trim()).slice(0, 3);
-					const title = item_1.title.trim();
-					const fallbackSummary = item_1.resultSummary?.trim() ?? "";
-					const headline = deliverables?.headline.trim() ?? "";
-					const summary = headline && headline !== title ? headline : fallbackSummary && fallbackSummary !== title ? fallbackSummary : null;
-					const hasDuplicateProjectTag = item_1.repositories.some((repo_0) => repo_0.repositoryName.trim().toLocaleLowerCase() === item_1.projectName.trim().toLocaleLowerCase());
-					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-						className: "flex flex-col gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 p-4",
-						children: [
-							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex flex-wrap items-start justify-between gap-3",
-								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "min-w-0 flex-1",
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "flex flex-col gap-3 p-5",
+				children: [error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					role: "alert",
+					className: "m-0 text-xs text-(--dsw-alias-state-error-primary)",
+					children: error.message || t("resultPageLoadFailed")
+				}), loading && !results.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					role: "status",
+					className: "m-0 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
+					children: t("commonLoading")
+				}) : !results.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
+					compact: true,
+					className: "!min-h-0 !gap-1 rounded-xl border border-dashed border-(--dsw-alias-border-l3) px-4 py-5",
+					title: t("actionCenterReadyResultsEmpty"),
+					description: t("actionCenterReadyResultsEmptyDesc")
+				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+					className: "m-0 flex list-none flex-col gap-3 p-0",
+					children: results.map((item_1) => {
+						const busy = busyTicketId === item_1.ticketId && (mergeAll.isPending || acceptTicket.isPending);
+						const hasMergeableRepos = item_1.repositories.some((repo) => repo.status !== "merged" && repo.status !== "closed");
+						const feedback = feedbackByTicket[item_1.ticketId];
+						const deliverables = item_1.deliverables;
+						const previewRadar = selectPreviewRadarDimensions(deliverables?.changeOverview?.dimensions ?? []);
+						const changedModuleCount = deliverables?.changeOverview?.modules.length ?? 0;
+						const previewThumbnails = (deliverables?.thumbnails ?? []).map((thumb) => ({
+							title: thumb.title,
+							url: safePreviewUrl(thumb.url)
+						})).filter((thumb_0) => Boolean(thumb_0.url)).slice(0, 3);
+						const previewMetrics = (deliverables?.metrics ?? []).filter((metric) => metric.label.trim() && metric.value.trim()).slice(0, 3);
+						const title = item_1.title.trim();
+						const fallbackSummary = item_1.resultSummary?.trim() ?? "";
+						const headline = deliverables?.headline.trim() ?? "";
+						const summary = headline && headline !== title ? headline : fallbackSummary && fallbackSummary !== title ? fallbackSummary : null;
+						const hasDuplicateProjectTag = item_1.repositories.some((repo_0) => repo_0.repositoryName.trim().toLocaleLowerCase() === item_1.projectName.trim().toLocaleLowerCase());
+						return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+							className: "flex flex-col gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 p-4",
+							children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									className: "flex flex-wrap items-start justify-between gap-3",
 									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-										className: "flex flex-wrap items-center gap-2",
-										children: [
-											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-												className: "font-mono text-xs text-(--dsw-alias-label-tertiary)",
-												children: item_1.ticketId
-											}),
-											!hasDuplicateProjectTag && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-												tone: "outline",
-												children: item_1.projectName
-											}),
-											item_1.repositories.map((repo_1) => {
-												const statusMeta = REPO_STATUS_META$2[repo_1.status];
-												return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-													className: "inline-flex max-w-full items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 py-1 text-xs",
-													children: [
-														/* @__PURE__ */ (0, react_jsx_runtime.jsx)(GitBranchIcon, {
-															width: 12,
-															height: 12,
-															className: "shrink-0 text-(--dsw-alias-label-tertiary)"
-														}),
-														/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-															className: "truncate font-medium text-(--dsw-alias-label-primary)",
-															children: repo_1.repositoryName
-														}),
-														repo_1.branch && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-															className: "hidden truncate font-mono text-[11px] text-(--dsw-alias-label-tertiary) @min-[520px]:inline",
-															children: repo_1.branch
-														}),
-														/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-															tone: repo_1.mergeError ? "danger" : statusMeta.tone,
-															className: "px-1.5! py-0! text-[10px]! leading-4!",
-															children: t(repo_1.mergeError ? "ticketBoardMergeErrorBadge" : statusMeta.label)
-														})
-													]
-												}, repo_1.repositoryId);
-											}),
-											item_1.hasMergeError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-												tone: "danger",
-												children: t("ticketBoardMergeErrorBadge")
-											})
-										]
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
-										className: "m-0 mt-1 text-[14px] leading-5 font-medium text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]",
-										children: item_1.title
-									})]
-								}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "flex shrink-0 flex-wrap items-center gap-2",
-									children: [
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-											type: "button",
-											size: "sm",
-											variant: "primary",
-											onClick: () => openResult(item_1.ticketId),
-											children: t("actionCenterViewResultAndMerge")
-										}),
-										hasMergeableRepos ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-											type: "button",
-											size: "sm",
-											variant: "outline",
-											disabled: busy,
-											onClick: () => void handleQuickMerge(item_1.ticketId),
-											children: t(busy ? "actionCenterQuickMerging" : "actionCenterQuickMerge")
-										}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-											type: "button",
-											size: "sm",
-											variant: "outline",
-											disabled: busy,
-											onClick: () => void handleQuickAccept(item_1.ticketId),
-											children: t(busy ? "actionCenterQuickAccepting" : "actionCenterQuickAccept")
-										}),
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-											type: "button",
-											size: "sm",
-											variant: "ghost",
-											onClick: () => openTicket(item_1.ticketId),
-											children: t("actionCenterOpenTicket")
-										})
-									]
-								})]
-							}),
-							deliverables ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex flex-col gap-2.5",
-								children: [
-									summary && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-										className: "m-0 line-clamp-2 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]",
-										children: summary
-									}),
-									(previewRadar.length > 0 || changedModuleCount > 0) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-										className: "flex flex-wrap items-center gap-1.5",
-										children: [previewRadar.map((dim, index) => {
-											const meta = RADAR_PREVIEW_META[dim.status];
-											return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-												title: dim.detail,
-												children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-													tone: meta.tone,
-													className: "px-1.5! py-0! text-[10px]! leading-4!",
-													children: `${dim.label} · ${t(meta.label)}`
-												})
-											}, `${index}:${dim.key}:${dim.label}`);
-										}), changedModuleCount > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-											tone: "neutral",
-											className: "px-1.5! py-0! text-[10px]! leading-4!",
-											children: t("actionCenterChangedModulesCount", { count: changedModuleCount })
-										})]
-									}),
-									previewMetrics.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-										className: "flex flex-wrap items-center gap-1.5",
-										children: previewMetrics.map((metric_0, index_0) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-											className: "inline-flex max-w-full min-w-0 items-center gap-1 overflow-hidden rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2 py-0.5 text-xs",
+										className: "min-w-0 flex-1",
+										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+											className: "flex flex-wrap items-center gap-2",
 											children: [
 												/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-													className: "min-w-0 truncate text-(--dsw-alias-label-secondary)",
-													title: metric_0.label,
-													children: `${metric_0.label}:`
+													className: "font-mono text-xs text-(--dsw-alias-label-tertiary)",
+													children: item_1.ticketId
 												}),
-												/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-													className: "min-w-0 truncate font-semibold tabular-nums text-(--dsw-alias-label-primary)",
-													title: metric_0.value,
-													children: metric_0.value
+												!hasDuplicateProjectTag && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+													tone: "outline",
+													children: item_1.projectName
 												}),
-												metric_0.delta && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-													className: `shrink-0 tabular-nums ${metricDeltaClass(metric_0.tone)}`,
-													children: `(${metric_0.delta})`
+												item_1.repositories.map((repo_1) => {
+													const statusMeta = REPO_STATUS_META$2[repo_1.status];
+													return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+														className: "inline-flex max-w-full items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 py-1 text-xs",
+														children: [
+															/* @__PURE__ */ (0, react_jsx_runtime.jsx)(GitBranchIcon, {
+																width: 12,
+																height: 12,
+																className: "shrink-0 text-(--dsw-alias-label-tertiary)"
+															}),
+															/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+																className: "truncate font-medium text-(--dsw-alias-label-primary)",
+																children: repo_1.repositoryName
+															}),
+															repo_1.branch && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+																className: "hidden truncate font-mono text-[11px] text-(--dsw-alias-label-tertiary) @min-[520px]:inline",
+																children: repo_1.branch
+															}),
+															/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+																tone: repo_1.mergeError ? "danger" : statusMeta.tone,
+																className: "px-1.5! py-0! text-[10px]! leading-4!",
+																children: t(repo_1.mergeError ? "ticketBoardMergeErrorBadge" : statusMeta.label)
+															})
+														]
+													}, repo_1.repositoryId);
+												}),
+												item_1.hasMergeError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+													tone: "danger",
+													children: t("ticketBoardMergeErrorBadge")
 												})
 											]
-										}, `${index_0}:${metric_0.label}`))
-									}),
-									previewThumbnails.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-										className: "flex items-center gap-2 overflow-x-auto pb-0.5",
-										children: previewThumbnails.map((thumb_1, index_1) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
-											type: "button",
-											onClick: () => setImagePreview({
-												title: thumb_1.title,
-												url: thumb_1.url
+										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
+											className: "m-0 mt-1 text-[14px] leading-5 font-medium text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]",
+											children: item_1.title
+										})]
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+										className: "flex shrink-0 flex-wrap items-center gap-2",
+										children: [
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+												type: "button",
+												size: "sm",
+												variant: "primary",
+												onClick: () => openResult(item_1.ticketId),
+												children: t("actionCenterViewResultAndMerge")
 											}),
-											className: "group relative h-20 w-32 shrink-0 cursor-pointer overflow-hidden rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-0 transition-colors hover:border-(--dsw-alias-state-business-primary)",
-											children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
-												src: thumb_1.url,
-												alt: thumb_1.title,
-												loading: "lazy",
-												className: "h-full w-full object-cover"
-											}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-												className: "absolute inset-x-0 bottom-0 truncate border-t border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)/90 px-1.5 py-0.5 text-left text-[10px] leading-4 text-(--dsw-alias-label-primary)",
-												children: thumb_1.title
+											hasMergeableRepos ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+												type: "button",
+												size: "sm",
+												variant: "outline",
+												disabled: busy,
+												onClick: () => void handleQuickMerge(item_1.ticketId),
+												children: t(busy ? "actionCenterQuickMerging" : "actionCenterQuickMerge")
+											}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+												type: "button",
+												size: "sm",
+												variant: "outline",
+												disabled: busy,
+												onClick: () => void handleQuickAccept(item_1.ticketId),
+												children: t(busy ? "actionCenterQuickAccepting" : "actionCenterQuickAccept")
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+												type: "button",
+												size: "sm",
+												variant: "ghost",
+												onClick: () => openTicket(item_1.ticketId),
+												children: t("actionCenterOpenTicket")
+											})
+										]
+									})]
+								}),
+								deliverables ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									className: "flex flex-col gap-2.5",
+									children: [
+										summary && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+											className: "m-0 line-clamp-2 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]",
+											children: summary
+										}),
+										(previewRadar.length > 0 || changedModuleCount > 0) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+											className: "flex flex-wrap items-center gap-1.5",
+											children: [previewRadar.map((dim, index) => {
+												const meta = RADAR_PREVIEW_META[dim.status];
+												return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+													title: dim.detail,
+													children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+														tone: meta.tone,
+														className: "px-1.5! py-0! text-[10px]! leading-4!",
+														children: `${dim.label} · ${t(meta.label)}`
+													})
+												}, `${index}:${dim.key}:${dim.label}`);
+											}), changedModuleCount > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+												tone: "neutral",
+												className: "px-1.5! py-0! text-[10px]! leading-4!",
+												children: t("actionCenterChangedModulesCount", { count: changedModuleCount })
 											})]
-										}, `${index_1}:${thumb_1.url}`))
-									})
-								]
-							}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-								className: "m-0 line-clamp-2 whitespace-pre-wrap text-xs leading-5 text-(--dsw-alias-label-secondary)",
-								children: summary || t("actionCenterNoSummary")
-							}),
-							feedback && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								role: "alert",
-								className: "flex flex-wrap items-center justify-between gap-2 rounded-lg border border-(--dsw-alias-state-error-primary)/40 bg-(--dsw-alias-state-error-primary)/5 px-3 py-2 text-xs text-(--dsw-alias-state-error-primary)",
-								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: feedback.text }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-									size: "sm",
-									variant: "outline",
-									onClick: () => openResult(item_1.ticketId),
-									children: t("actionCenterViewResultAndMerge")
-								})]
-							})
-						]
-					}, item_1.ticketId);
-				})
+										}),
+										previewMetrics.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+											className: "flex flex-wrap items-center gap-1.5",
+											children: previewMetrics.map((metric_0, index_0) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+												className: "inline-flex max-w-full min-w-0 items-center gap-1 overflow-hidden rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2 py-0.5 text-xs",
+												children: [
+													/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+														className: "min-w-0 truncate text-(--dsw-alias-label-secondary)",
+														title: metric_0.label,
+														children: `${metric_0.label}:`
+													}),
+													/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+														className: "min-w-0 truncate font-semibold tabular-nums text-(--dsw-alias-label-primary)",
+														title: metric_0.value,
+														children: metric_0.value
+													}),
+													metric_0.delta && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+														className: `shrink-0 tabular-nums ${metricDeltaClass(metric_0.tone)}`,
+														children: `(${metric_0.delta})`
+													})
+												]
+											}, `${index_0}:${metric_0.label}`))
+										}),
+										previewThumbnails.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+											className: "flex items-center gap-2 overflow-x-auto pb-0.5",
+											children: previewThumbnails.map((thumb_1, index_1) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+												type: "button",
+												onClick: () => setImagePreview({
+													title: thumb_1.title,
+													url: thumb_1.url
+												}),
+												className: "group relative h-20 w-32 shrink-0 cursor-pointer overflow-hidden rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-0 transition-colors hover:border-(--dsw-alias-state-business-primary)",
+												children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
+													src: thumb_1.url,
+													alt: thumb_1.title,
+													loading: "lazy",
+													className: "h-full w-full object-cover"
+												}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+													className: "absolute inset-x-0 bottom-0 truncate border-t border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)/90 px-1.5 py-0.5 text-left text-[10px] leading-4 text-(--dsw-alias-label-primary)",
+													children: thumb_1.title
+												})]
+											}, `${index_1}:${thumb_1.url}`))
+										})
+									]
+								}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+									className: "m-0 line-clamp-2 whitespace-pre-wrap text-xs leading-5 text-(--dsw-alias-label-secondary)",
+									children: summary || t("actionCenterNoSummary")
+								}),
+								feedback && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									role: "alert",
+									className: "flex flex-wrap items-center justify-between gap-2 rounded-lg border border-(--dsw-alias-state-error-primary)/40 bg-(--dsw-alias-state-error-primary)/5 px-3 py-2 text-xs text-(--dsw-alias-state-error-primary)",
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: feedback.text }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+										size: "sm",
+										variant: "outline",
+										onClick: () => openResult(item_1.ticketId),
+										children: t("actionCenterViewResultAndMerge")
+									})]
+								})
+							]
+						}, item_1.ticketId);
+					})
+				})]
 			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Modal, {
 				open: Boolean(imagePreview),
@@ -81813,14 +81833,14 @@ function Project() {
 		let t16;
 		if ($[40] !== t15) {
 			t16 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-				className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+				className: "m-0 text-[13px] font-medium text-(--dsw-alias-label-primary)",
 				children: t15
 			});
 			$[40] = t15;
 			$[41] = t16;
 		} else t16 = $[41];
 		const t17 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-wrap items-center gap-2",
+			className: "mt-1 flex flex-wrap items-center gap-2",
 			children: [t16, /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
 				tone: "quiet",
 				children: t("projectCountBadge", {
@@ -81838,7 +81858,7 @@ function Project() {
 		let t19;
 		if ($[44] !== t18) {
 			t19 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
+				className: "mb-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
 				children: t18
 			});
 			$[44] = t18;
@@ -81938,7 +81958,7 @@ function Project() {
 		} else t32 = $[70];
 		if ($[71] !== t20 || $[72] !== t32) {
 			t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
-				className: "flex flex-wrap items-start justify-between gap-3 px-5 py-4",
+				className: "flex flex-none flex-wrap items-center justify-between gap-3 px-5 py-2",
 				children: [t20, t32]
 			});
 			$[71] = t20;
@@ -82791,24 +82811,27 @@ function Agents({ onNotice }) {
 		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)",
 			children: [
-				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
-					className: "px-5 py-4",
-					children: [
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
-							id: "supermesh-agents",
-							className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
-							children: t("settingAgents")
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-							className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
-							children: t("settingAgentsHelp")
-						}),
-						catalogue.groups.length === 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-							role: "status",
-							className: "m-0 mt-1.5 text-[11px] leading-5 text-(--dsw-alias-label-tertiary)",
-							children: t("settingAgentsEmpty")
-						})
-					]
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("header", {
+					className: "flex flex-none flex-wrap items-center justify-between gap-3 px-5 py-2",
+					children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "min-w-0",
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
+								id: "supermesh-agents",
+								className: "mb-0 mt-1 text-[13px] font-medium text-(--dsw-alias-label-primary)",
+								children: t("settingAgents")
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+								className: "mb-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
+								children: t("settingAgentsHelp")
+							}),
+							catalogue.groups.length === 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+								role: "status",
+								className: "m-0 mt-1.5 text-[11px] leading-5 text-(--dsw-alias-label-tertiary)",
+								children: t("settingAgentsEmpty")
+							})
+						]
+					})
 				}),
 				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 					className: "flex flex-wrap items-center justify-between gap-3 border-t border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-5 py-3.5",
@@ -83674,7 +83697,7 @@ function General(t0) {
 	if ($[27] !== t7 || $[28] !== t8) {
 		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
 			id: t7,
-			className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+			className: "mb-0 mt-1 text-[13px] font-medium text-(--dsw-alias-label-primary)",
 			children: t8
 		});
 		$[27] = t7;
@@ -83690,7 +83713,7 @@ function General(t0) {
 	let t11;
 	if ($[32] !== t10) {
 		t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
+			className: "mb-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
 			children: t10
 		});
 		$[32] = t10;
@@ -83698,9 +83721,12 @@ function General(t0) {
 	} else t11 = $[33];
 	let t12;
 	if ($[34] !== t11 || $[35] !== t9) {
-		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
-			className: "px-5 py-4",
-			children: [t9, t11]
+		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("header", {
+			className: "flex flex-none flex-wrap items-center justify-between gap-3 px-5 py-2",
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "min-w-0",
+				children: [t9, t11]
+			})
 		});
 		$[34] = t11;
 		$[35] = t9;
@@ -85237,7 +85263,7 @@ function MainAgents(t0) {
 	if ($[13] !== id || $[14] !== t5) {
 		t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
 			id,
-			className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+			className: "mb-0 mt-1 text-[13px] font-medium text-(--dsw-alias-label-primary)",
 			children: t5
 		});
 		$[13] = id;
@@ -85253,7 +85279,7 @@ function MainAgents(t0) {
 	let t8;
 	if ($[18] !== t7) {
 		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
+			className: "mb-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
 			children: t7
 		});
 		$[18] = t7;
@@ -85303,7 +85329,7 @@ function MainAgents(t0) {
 	let t15;
 	if ($[30] !== t14 || $[31] !== t9) {
 		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
-			className: "flex flex-wrap items-start justify-between gap-3 px-5 py-4",
+			className: "flex flex-none flex-wrap items-center justify-between gap-3 px-5 py-2",
 			children: [t9, t14]
 		});
 		$[30] = t14;
@@ -85785,7 +85811,7 @@ function Runtime(t0) {
 	if ($[27] !== t6 || $[28] !== t7) {
 		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
 			id: t6,
-			className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+			className: "mb-0 mt-1 text-[13px] font-medium text-(--dsw-alias-label-primary)",
 			children: t7
 		});
 		$[27] = t6;
@@ -85801,7 +85827,7 @@ function Runtime(t0) {
 	let t10;
 	if ($[32] !== t9) {
 		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
+			className: "mb-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
 			children: t9
 		});
 		$[32] = t9;
@@ -85848,7 +85874,7 @@ function Runtime(t0) {
 	let t16;
 	if ($[45] !== t11 || $[46] !== t15) {
 		t16 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
-			className: "flex flex-wrap items-start justify-between gap-3 px-5 py-4",
+			className: "flex flex-none flex-wrap items-center justify-between gap-3 px-5 py-2",
 			children: [t11, t15]
 		});
 		$[45] = t11;
@@ -86662,7 +86688,7 @@ function Setting() {
 			let t28;
 			if ($[116] !== t27) {
 				t28 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-					className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+					className: "m-0 text-base font-medium text-(--dsw-alias-label-primary)",
 					children: t27
 				});
 				$[116] = t27;
@@ -86677,7 +86703,7 @@ function Setting() {
 			let t30;
 			if ($[120] !== t29) {
 				t30 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-					className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
+					className: "m-0 mt-1 text-[13px] leading-5 text-(--dsw-alias-label-secondary)",
 					children: t29
 				});
 				$[120] = t29;
@@ -91527,10 +91553,10 @@ function TicketWorkspace() {
 		t37 = !fullscreen && viewMode === "list" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex flex-col gap-5",
 			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-				className: "m-0 text-[13px] leading-5 font-medium",
+				className: "m-0 text-base leading-6 font-medium",
 				children: t("ticketTitle")
 			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
+				className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 				children: t("ticketListDescription")
 			})] }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TicketSummary, { filters: filterParams })]
 		});

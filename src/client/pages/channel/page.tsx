@@ -136,9 +136,9 @@ export function Channel(): ReactNode {
   return (
     <section className="@container flex flex-col gap-5 pb-10">
       <header className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="m-0 text-[13px] leading-5 font-medium">{t('tabChannels')}</h2>
-          <p className="m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)">{t('channelDescription')}</p>
+        <div className="flex flex-col gap-1.5">
+          <h2 className="m-0 text-base font-medium">{t('tabChannels')}</h2>
+          <p className="m-0 text-[13px] leading-5 text-(--dsw-alias-label-secondary)">{t('channelDescription')}</p>
         </div>
         {hasMultiAgents && availablePlatforms.length > 0 && (
           <Button size="sm" variant="outline" icon={<IconPlusOutlineRegular size={14} />} onClick={() => setCreating(prev => !prev)}>

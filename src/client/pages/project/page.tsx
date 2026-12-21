@@ -80,13 +80,13 @@ export function Project(): ReactNode {
   return (
     <section className="@container flex min-w-0 flex-col gap-5 pb-10" aria-label={t('tabProjects')}>
       <div className="overflow-hidden rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)">
-        <header className="flex flex-wrap items-start justify-between gap-3 px-5 py-4">
+        <header className="flex flex-none flex-wrap items-center justify-between gap-3 px-5 py-2">
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('projectPageTitle')}</h2>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <h2 className="m-0 text-[13px] font-medium text-(--dsw-alias-label-primary)">{t('projectPageTitle')}</h2>
               <Tag tone="quiet">{t('projectCountBadge', { projects: groups.length, repos: repositories.size })}</Tag>
             </div>
-            <p className="m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)">{t('projectPageDescription')}</p>
+            <p className="mb-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)">{t('projectPageDescription')}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button

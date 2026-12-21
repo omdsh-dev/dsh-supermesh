@@ -45,8 +45,8 @@ export function DetailHeader({ kind, channel, busy, onDelete, onToggle }: {
     <header className="flex flex-wrap items-center gap-3">
       <span className="flex size-11 items-center justify-center rounded-xl bg-(--dsw-alias-card-fill)"><Icon width={27} height={27} /></span>
       <div className="flex flex-col gap-1">
-        <h2 className="m-0 text-[13px] leading-5 font-medium">{channel?.name ?? t(label)}</h2>
-        <p className="m-0 text-xs leading-5 text-(--dsw-alias-label-tertiary)">{t('channelSettings')}</p>
+        <h2 className="m-0 text-base font-medium">{channel?.name ?? t(label)}</h2>
+        <p className="m-0 text-xs text-(--dsw-alias-label-secondary)">{t('channelSettings')}</p>
       </div>
       {channel && (
         <div className="ml-auto flex flex-wrap items-center gap-2.5">

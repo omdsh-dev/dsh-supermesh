@@ -256,12 +256,14 @@ export function Agents({ onNotice }: { onNotice: () => void }): ReactNode {
       }}
     >
       <div className="rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)">
-        <header className="px-5 py-4">
-          <h3 id="supermesh-agents" className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('settingAgents')}</h3>
-          <p className="m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)">{t('settingAgentsHelp')}</p>
-          {catalogue.groups.length === 0 && (
-            <p role="status" className="m-0 mt-1.5 text-[11px] leading-5 text-(--dsw-alias-label-tertiary)">{t('settingAgentsEmpty')}</p>
-          )}
+        <header className="flex flex-none flex-wrap items-center justify-between gap-3 px-5 py-2">
+          <div className="min-w-0">
+            <h3 id="supermesh-agents" className="mb-0 mt-1 text-[13px] font-medium text-(--dsw-alias-label-primary)">{t('settingAgents')}</h3>
+            <p className="mb-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)">{t('settingAgentsHelp')}</p>
+            {catalogue.groups.length === 0 && (
+              <p role="status" className="m-0 mt-1.5 text-[11px] leading-5 text-(--dsw-alias-label-tertiary)">{t('settingAgentsEmpty')}</p>
+            )}
+          </div>
         </header>
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-5 py-3.5">
