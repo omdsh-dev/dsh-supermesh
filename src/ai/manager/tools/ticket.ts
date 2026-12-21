@@ -160,7 +160,7 @@ export const retry_ticket = defineTool({
     const ticket = await db.ticket.requireOpen(args.ticketId, identity.projectId)
     const workers = await db.worker.listByTicket(ticket.id)
     const old = workers.at(-1)
-    if (!old || old.reportState !== 'failed')
+    if (!old || (old.reportState !== 'failed' && !(old.endedReason === 'failed' && old.startedAt)))
       throw new Error('只允许重试 failed Worker')
     const decision = await authorization.recheck(ticket.id)
     if (!decision.allowed)
