@@ -31,18 +31,13 @@ export async function bindThreads(input: { channel: ChannelId, refPrefix: string
   }
 }
 
-/** 结单话题；合并时顺带关闭同一项目下已结单票关联的 issue。 */
+/** 结单话题；合并时只关闭本次交付明确跟进的 issue，跳过触发来源与仍有活跃票引用的 issue。 */
 export async function closeThread(input: { channel: ChannelId, projectId: string, thread: ThreadRow, outcome: 'merged' | 'closed', at: string, closeIssue: (url: string) => Promise<void> }): Promise<void> {
   const ended = await db.ticket.closeThread(input.thread.id, input.outcome, input.at)
   for (const ticketId of ended)
     await worker.archiveSessions(ticketId)
   if (input.outcome !== 'merged' || !ended.length)
     return
-  for (const source of await db.thread.listByChannel(input.channel)) {
-    if (source.kind !== 'issue' || source.projectId !== input.projectId || !source.url)
-      continue
-    if (!(await db.ticketThread.listTicketIds(source.id)).some(id => ended.includes(id)))
-      continue
-    await input.closeIssue(source.url).catch(() => undefined)
-  }
+  for (const url of await db.ticketThread.listDeliveredIssueUrls(ended, input.channel, input.projectId))
+    await input.closeIssue(url).catch(() => undefined)
 }

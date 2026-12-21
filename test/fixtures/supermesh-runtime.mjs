@@ -1293,6 +1293,50 @@ const cases = {
     assert.equal((await db.ticket.findById('archive-pull-ticket')).status, 'done')
     assert.equal(archived().includes(pullWorker.id), true, 'PR 合并结单同样要归档票名下的 Worker 会话')
   },
+  async threadIssueClose() {
+    const p = await project('thread-issue-close-project')
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    const { closeThread } = await import('@/channel/_shared/thread.ts')
+    const repo = `example/thread-issue-close-${p.id}`
+    const thread = (number, kind) => ({
+      id: `github:${repo}:${number}`,
+      channelId: 'github',
+      projectId: p.id,
+      refId: `${repo}:${number}`,
+      kind,
+      title: `${kind} ${number}`,
+      url: `https://github.com/${repo}/${kind === 'pull' ? 'pull' : 'issues'}/${number}`,
+      createdAt: now,
+      updatedAt: now,
+      triage: 'claimed',
+      triagedAt: now,
+    })
+    const digest = thread(1352, 'issue')
+    const delivery = thread(120, 'issue')
+    const context = thread(121, 'issue')
+    const blocked = thread(122, 'issue')
+    const pull = thread(7, 'pull')
+    for (const row of [digest, delivery, context, blocked, pull])
+      await db.thread.record(row)
+    for (const [id, prUrl] of [['T-close-1', pull.url], ['T-close-2', null]]) {
+      await db.ticket.create({ id, projectId: p.id, channelId: 'github', title: id, description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl, prState: null, ciState: null, paused: 0, prepareError: null })
+    }
+    const later = new Date(Date.now() + 5000).toISOString()
+    await db.ticketThread.link('T-close-1', digest.id, now, 'source')
+    await db.ticketThread.link('T-close-1', delivery.id, later, 'followed')
+    await db.ticketThread.link('T-close-1', context.id, later, 'context')
+    await db.ticketThread.link('T-close-1', blocked.id, later, 'followed')
+    await db.ticketThread.link('T-close-1', pull.id, later, 'followed')
+    await db.ticketThread.link('T-close-2', digest.id, now, 'source')
+    await db.ticketThread.link('T-close-2', blocked.id, later, 'followed')
+    const closed = []
+    await closeThread({ channel: 'github', projectId: p.id, thread: pull, outcome: 'merged', at: later, closeIssue: async (url) => {
+      closed.push(url)
+    } })
+    assert.deepEqual(closed, [delivery.url])
+    assert.equal((await db.ticket.findById('T-close-1')).status, 'done')
+    assert.equal((await db.ticket.findById('T-close-2')).status, 'queued')
+  },
   async workerRedispatch() {
     const p = await project('redispatch-project')
     await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
