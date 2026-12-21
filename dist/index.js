@@ -1,4 +1,4 @@
-import { $ as relayChatReplyToReception, A as repository, B as registerMissingThreads, C as shell, Ct as digest, D as project, Dt as text, E as githubResource, Et as record, F as authorizationDenialMessage, G as setting, H as triggerStrength, I as askScopeKeyOf, J as filterContextThreadsForRole, K as assertRoleCanReadThread, L as askWait, M as references, N as chatEnvironment, O as bot, Ot as timestamp, P as authorization, Q as relayChatAskToReception, R as isChannelAdministrator, S as git, St as isForbiddenRepoPath, T as isGitChannelId, Tt as number, U as chat, V as resolveChatTriggerAuthority, W as roleModel, X as isThreadSubscribedForTrigger, Y as filterTicketThreadsForRole, Z as markThread, _ as normalizeAndValidateTicketApproval, _t as isChatChannelId, a as worker$1, at as ticketAllowed, b as isBotChannelId, bt as isOpenAsk, c as notifyTicketReady, ct as readChatArchive, d as isMemorySection, dt as defineService, et as replyKey, f as memory, ft as CHAT_SCENARIO_PRESET_LABELS, g as hasTicketApprovalGrant, gt as resolveGroupPolicy, h as findTicketApprovalGrant, ht as resolveEffectivePersona, i as extractBotScopeAndId, it as addressedToBot, j as worktree, k as inbox, kt as ChannelError, l as session, lt as singlet, m as consumeTicketApprovalGrant, mt as isGroupListened, n as formatRoundContext, nt as shortKind, o as notifyFeishuTicketCreated, ot as ticketAuthorizationRequired, p as channel, pt as extractChatScopeAndId, q as channelResource, r as enqueueQuestion, rt as questionParameters, s as syncRunningFeishuProgressCards, st as triggerRouting, t as registerDsBot, tt as requireObserved, u as server, ut as deliverable, v as registerTicketApproval, vt as listChatChannelIds, w as hasGitCapability, wt as now, x as courier, xt as DSH_PLUGIN_HOME, y as resolveEffectiveTicketPolicy, yt as db, z as latestTriggerStrength } from "./room-ovQIuYQY.js";
+import { $ as relayChatAskToReception, A as inbox, At as ChannelError, B as latestTriggerStrength, C as git, Ct as isForbiddenRepoPath, D as githubResource, Dt as record, E as isGitChannelId, Et as number, F as authorization, G as roleModel, H as resolveChatTriggerAuthority, I as authorizationDenialMessage, J as channelResource, K as setting, L as askScopeKeyOf, M as worktree, N as references, O as project, Ot as text, P as chatEnvironment, Q as markThread, R as askWait, S as courier, St as DSH_PLUGIN_HOME, T as hasGitCapability, Tt as now, U as triggerStrength, V as registerMissingThreads, W as chat, X as filterTicketThreadsForRole, Y as filterContextThreadsForRole, Z as isThreadSubscribedForTrigger, _ as hasTicketApprovalGrant, _t as resolveGroupPolicy, a as worker$1, at as addressedToBot, b as resolveEffectiveTicketPolicy, bt as db, c as notifyTicketReady, ct as triggerRouting, d as server, dt as deliverable, et as relayChatReplyToReception, f as isMemorySection, ft as defineService, g as findTicketApprovalGrant, gt as resolveEffectivePersona, h as consumeTicketApprovalGrant, ht as isGroupListened, i as extractBotScopeAndId, it as questionParameters, j as repository, k as bot, kt as timestamp, l as result, lt as readChatArchive, m as channel, mt as extractChatScopeAndId, n as formatRoundContext, nt as requireObserved, o as notifyFeishuTicketCreated, ot as ticketAllowed, p as memory, pt as CHAT_SCENARIO_PRESET_LABELS, q as assertRoleCanReadThread, r as enqueueQuestion, rt as shortKind, s as syncRunningFeishuProgressCards, st as ticketAuthorizationRequired, t as registerDsBot, tt as replyKey, u as session, ut as singlet, v as normalizeAndValidateTicketApproval, vt as isChatChannelId, w as shell, wt as digest, x as isBotChannelId, xt as isOpenAsk, y as registerTicketApproval, yt as listChatChannelIds, z as isChannelAdministrator } from "./room-wrD855CV.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -2390,6 +2390,37 @@ function formatTicketList(refs, rows) {
 	for (const row of view) if (row.prepareError) lines.push(`blocked ${row.id}: prepareError=${row.prepareError}`);
 	return lines.join("\n");
 }
+// src/service/ticket-stop.ts
+const closed = (ticket) => ticket.status === "done" || ticket.status === "cancelled";
+async function verifiedAdministrator(trigger) {
+	if (isChatChannelId(trigger.channelId) || isBotChannelId(trigger.channelId)) return (await resolveChatTriggerAuthority(trigger))?.canDispatch === true;
+	return isChannelAdministrator(trigger.channelId, trigger.actorName);
+}
+const ticketStop = defineService({ async stop(input) {
+	const ticket = await db.ticket.findById(input.ticketId);
+	if (!ticket || ticket.projectId !== input.projectId) throw new Error("工单不存在或不属于当前项目");
+	if (closed(ticket)) throw new Error("工单已结束");
+	const trigger = await db.trigger.findById(input.triggerId);
+	if (!trigger) throw new Error("触发不存在");
+	if (!trigger.human) throw new Error("停止工单必须绑定人发出的触发");
+	if (!(await db.ticketThread.listByTicket(ticket.id)).some((row) => row.threadId === trigger.threadId && row.relation !== "context") && !await verifiedAdministrator(trigger)) throw new Error("停止工单必须绑定本票来源或跟进话题的人类触发，或已验证管理员发出的触发");
+	const reason = input.reason?.trim() || "人类要求停止";
+	await result.dismiss(ticket.id, reason);
+	const endedAt = (await db.ticket.findById(ticket.id))?.endedAt ?? (/* @__PURE__ */ new Date()).toISOString();
+	await db.triggerDisposition.append({
+		triggerId: trigger.id,
+		stage: "stop",
+		outcome: "cancelled",
+		reason: `${reason} · 操作者=${trigger.actorName ?? "未知"} · 来源=${trigger.channelId} · 话题=${trigger.threadId}`,
+		at: endedAt,
+		ticketId: ticket.id
+	});
+	return {
+		ticketId: ticket.id,
+		endedAt,
+		reason
+	};
+} });
 // src/ai/manager/tools/ticket.ts
 const list_ticket$1 = defineTool({
 	name: "list_ticket",
@@ -2493,7 +2524,7 @@ const link_ticket = defineTool({
 });
 const stop_ticket = defineTool({
 	name: "stop_ticket",
-	description: "按人的明确要求结单为 cancelled。必须绑一条 human=true 的触发 —— 停止是人的决定，不是编排的判断。",
+	description: "按人的明确要求取消工单，并撤回其排队或运行中的 Worker。",
 	parameters: {
 		ticketId: {
 			type: "string",
@@ -2503,7 +2534,7 @@ const stop_ticket = defineTool({
 		triggerId: {
 			type: "string",
 			required: true,
-			description: "人说停的那条触发。必须是 human=true，否则拒绝。"
+			description: "人说停的那条触发：必须是本票来源或跟进话题中的人类触发，或已验证管理员发出的触发。"
 		},
 		reason: {
 			type: "string",
@@ -2525,18 +2556,12 @@ const stop_ticket = defineTool({
 		if (identity?.role !== "manager" || !identity.projectId) throw new Error("仅项目编排可调用");
 		const ticket = await db.ticket.requireOpen(args.ticketId, identity.projectId);
 		const refs = await references.load(identity);
-		const trigger = await db.trigger.findById(refs.resolve("tr", args.triggerId));
-		if (!trigger || trigger.human !== 1) throw new Error("停止工单必须绑定 human=true 的触发");
-		if (!(await db.ticketThread.listByTicket(ticket.id)).some((row) => row.threadId === trigger.threadId && row.relation !== "context")) throw new Error("停止触发不属于当前工单来源");
-		const now = (/* @__PURE__ */ new Date()).toISOString();
-		await db.ticket.finish(ticket.id, "cancelled", now, now, args.reason ?? "人类要求停止");
-		for (const worker of await db.worker.listByTicket(ticket.id)) {
-			if (worker.status === "ended") continue;
-			if (worker.status === "running") await session.cancel(worker.id).catch(() => void 0);
-			await db.worker.end(worker.id, "stopped", (/* @__PURE__ */ new Date()).toISOString());
-		}
-		await worker$1.archiveSessions(ticket.id);
-		return `cancelled ${ticket.id}`;
+		return `cancelled ${(await ticketStop.stop({
+			ticketId: ticket.id,
+			projectId: identity.projectId,
+			triggerId: refs.resolve("tr", args.triggerId),
+			reason: args.reason
+		})).ticketId}`;
 	}
 });
 const retry_ticket = defineTool({
@@ -2786,12 +2811,12 @@ const view = defineTool({
 });
 const cancel = defineTool({
 	name: "cancel",
-	description: "中断 Worker 当前回合：那一次回合作废，会话不结束，之后还能用 send 继续。票已结束也能停，只看 Worker 是否还活着。",
+	description: "取消 Worker：运行中中断当前回合，排队中撤回排队且不再自动启动。",
 	parameters: {
 		workerId: {
 			type: "string",
 			required: true,
-			description: "要中止的 Worker。"
+			description: "要取消的 Worker。"
 		},
 		keepInbox: {
 			type: "boolean",
@@ -2817,6 +2842,12 @@ const cancel = defineTool({
 		const ticket = await db.ticket.findById(worker.ticketId);
 		if (!ticket || ticket.projectId !== identity.projectId) throw new Error("Worker 不属于当前项目");
 		if (worker.status === "ended") throw new Error("Worker 已结束");
+		if (worker.status === "queued") {
+			const outcome = await worker$1.withdraw(worker.id);
+			if (outcome === "missing") throw new Error("Worker 不存在");
+			if (outcome === "ended") throw new Error("Worker 已结束");
+			if (outcome === "withdrawn") return `accepted worker=${refs.short("s", worker.id)} · cancelled`;
+		}
 		await session.cancel(worker.id, args.keepInbox);
 		return `accepted worker=${refs.short("s", worker.id)} · cancelled`;
 	}

@@ -124,6 +124,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['workerDispatchNotice', 'a ticket keeps one effective dispatch notice across dispatch, fallback reminder, dedupe and dependency release'],
     ['workerHumanPrioritySlots', 'full workers reserve a slot for human requests, keep background work queued, preempt without duplicate dispatch, and preserve persisted priority across restart'],
     ['workerHumanPriorityLiveYield', 'a live background worker yields its slot to a human request, then resumes in the same session and worktree without duplicate dispatch'],
+    ['ticketStop', 'admin stop cancels a bot-sourced ticket, withdraws queued workers before released slots can dispatch them, handles workers started just before stop, and rejects unauthorized or bot triggers'],
     ['workerDispatchWorktree', 'a dispatch without a worktree creates one instead of running in the project clone'],
     ['workerCheckoutMode', 'dispatch_worker defaults to an isolated checkout and only explicit false uses the project directory'],
     ['workerDispatchFailure', 'a dispatch that cannot create a worktree fails loudly, archives its orphaned session, and recovers on redispatch'],

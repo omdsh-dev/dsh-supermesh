@@ -772,7 +772,7 @@ export const result = defineService({
     if (!ticket)
       throw new Error('ticket_not_found')
     const now = new Date().toISOString()
-    await worker.cancel(ticketId).catch(() => undefined)
+    await worker.stopTicket(ticketId, reason ?? 'cancelled_by_user')
     const repos = await db.ticketRepository.listWithRepositoryByTicket(ticketId)
     for (const repo of repos) {
       if (repo.status !== 'merged' && repo.status !== 'closed')
@@ -782,7 +782,6 @@ export const result = defineService({
         await db.ticketRepository.setWorktree(ticketId, repo.repositoryId, { worktreePath: null, branch: repo.branch, baseBranch: repo.baseBranch }, now)
       }
     }
-    await db.ticket.finish(ticketId, 'cancelled', now, now, reason)
     await worktree.cleanupTicketWorkspace(ticketId, repos)
     await worker.archiveSessions(ticketId).catch(() => undefined)
     await refreshResultCard(ticketId).catch(() => undefined)

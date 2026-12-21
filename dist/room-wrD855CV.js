@@ -26207,7 +26207,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-ZWVKN_pf.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-M8sZp6mn.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -26255,7 +26255,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-B_VAnycx.js");
+					const { chat } = await import("./chat-Bq9VaVR9.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -26275,10 +26275,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-B_VAnycx.js");
+			const { chat } = await import("./chat-Bq9VaVR9.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-ZWVKN_pf.js");
+			const { bot } = await import("./bot-M8sZp6mn.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -33679,7 +33679,7 @@ const result = defineService({
 	async dismiss(ticketId, reason) {
 		if (!await db.ticket.findById(ticketId)) throw new Error("ticket_not_found");
 		const now = (/* @__PURE__ */ new Date()).toISOString();
-		await worker.cancel(ticketId).catch(() => void 0);
+		await worker.stopTicket(ticketId, reason ?? "cancelled_by_user");
 		const repos = await db.ticketRepository.listWithRepositoryByTicket(ticketId);
 		for (const repo of repos) {
 			if (repo.status !== "merged" && repo.status !== "closed") await db.ticketRepository.setStatus(ticketId, repo.repositoryId, "closed", now, { mergeError: null });
@@ -33692,7 +33692,6 @@ const result = defineService({
 				}, now);
 			}
 		}
-		await db.ticket.finish(ticketId, "cancelled", now, now, reason);
 		await worktree.cleanupTicketWorkspace(ticketId, repos);
 		await worker.archiveSessions(ticketId).catch(() => void 0);
 		await refreshResultCard(ticketId).catch(() => void 0);
@@ -33960,12 +33959,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-ZWVKN_pf.js");
+			const { bot } = await import("./bot-M8sZp6mn.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-B_VAnycx.js");
+			const { chat } = await import("./chat-Bq9VaVR9.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -34024,7 +34023,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-B_VAnycx.js");
+	const { chat } = await import("./chat-Bq9VaVR9.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -35643,7 +35642,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-B_VAnycx.js");
+	const { chat } = await import("./chat-Bq9VaVR9.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -35738,7 +35737,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-B_VAnycx.js");
+		const { chat } = await import("./chat-Bq9VaVR9.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,
@@ -36601,14 +36600,31 @@ const worker = defineService({
 		}
 	}),
 	archiveSessions: archiveEndedWorkers,
-	cancel: singlet((ticketId) => `worker:cancel:${ticketId}`, async (ticketId) => {
-		const now = (/* @__PURE__ */ new Date()).toISOString();
-		for (const current of await db.worker.listByTicket(ticketId)) {
-			if (current.status === "ended") continue;
-			await session.stop(current.id).catch(() => void 0);
-			await db.worker.end(current.id, "stopped", now);
-		}
-	}),
+	async stopTicket(ticketId, reason) {
+		return withSlotLock(async () => {
+			const now = (/* @__PURE__ */ new Date()).toISOString();
+			const ticket = await db.ticket.findById(ticketId);
+			if (!ticket) throw new Error("工单不存在");
+			if (closed(ticket)) throw new Error("工单已结束");
+			await db.ticket.finish(ticket.id, "cancelled", now, now, reason);
+			for (const current of await db.worker.listByTicket(ticketId)) {
+				if (current.status === "ended") continue;
+				if (current.status === "running") await session.cancel(current.id).catch(() => void 0);
+				await db.worker.end(current.id, "stopped", now);
+			}
+			return await db.ticket.findById(ticket.id);
+		});
+	},
+	async withdraw(id) {
+		return withSlotLock(async () => {
+			const current = await db.worker.findById(id);
+			if (!current) return "missing";
+			if (current.status === "ended") return "ended";
+			if (current.status === "running") return "running";
+			await db.worker.end(current.id, "stopped", (/* @__PURE__ */ new Date()).toISOString());
+			return "withdrawn";
+		});
+	},
 	rescue: singlet("worker:rescue", async () => {
 		for (const ticket of await db.ticket.listOpen()) {
 			if (stopped) break;
@@ -40353,4 +40369,4 @@ async function meshRoomProject(chatId, defaultProjectId, workspaceDirectories) {
 		projectStatus: defaultProjectId ? meshProjectOverrideStatus(projects, defaultProjectId) : meshProjectStatus(projects, room.directories, workspaceDirectories)
 	};
 }
-export { relayChatReplyToReception as $, repository as A, registerMissingThreads as B, shell as C, digest as Ct, project as D, text as Dt, githubResource as E, record$2 as Et, authorizationDenialMessage as F, setting as G, triggerStrength as H, askScopeKeyOf as I, filterContextThreadsForRole as J, assertRoleCanReadThread as K, askWait as L, references as M, chatEnvironment as N, bot as O, timestamp as Ot, authorization as P, relayChatAskToReception as Q, isChannelAdministrator as R, git$1 as S, isForbiddenRepoPath as St, isGitChannelId as T, number as Tt, chat as U, resolveChatTriggerAuthority as V, roleModel as W, isThreadSubscribedForTrigger as X, filterTicketThreadsForRole as Y, markThread as Z, normalizeAndValidateTicketApproval as _, isChatChannelId as _t, worker as a, ticketAllowed as at, isBotChannelId as b, isOpenAsk as bt, notifyTicketReady as c, readChatArchive as ct, isMemorySection as d, defineService as dt, replyKey as et, memory as f, CHAT_SCENARIO_PRESET_LABELS as ft, hasTicketApprovalGrant as g, resolveGroupPolicy as gt, findTicketApprovalGrant as h, resolveEffectivePersona as ht, extractBotScopeAndId as i, addressedToBot as it, worktree as j, inbox as k, ChannelError as kt, session as l, singlet as lt, consumeTicketApprovalGrant as m, isGroupListened as mt, formatRoundContext as n, shortKind as nt, notifyFeishuTicketCreated as o, ticketAuthorizationRequired as ot, channel as p, extractChatScopeAndId as pt, channelResource as q, enqueueQuestion as r, questionParameters as rt, syncRunningFeishuProgressCards as s, triggerRouting as st, registerDsBot as t, requireObserved as tt, server as u, deliverable as ut, registerTicketApproval as v, listChatChannelIds as vt, hasGitCapability as w, now as wt, courier as x, DSH_PLUGIN_HOME as xt, resolveEffectiveTicketPolicy as y, db as yt, latestTriggerStrength as z };
+export { relayChatAskToReception as $, inbox as A, ChannelError as At, latestTriggerStrength as B, git$1 as C, isForbiddenRepoPath as Ct, githubResource as D, record$2 as Dt, isGitChannelId as E, number as Et, authorization as F, roleModel as G, resolveChatTriggerAuthority as H, authorizationDenialMessage as I, channelResource as J, setting as K, askScopeKeyOf as L, worktree as M, references as N, project as O, text as Ot, chatEnvironment as P, markThread as Q, askWait as R, courier as S, DSH_PLUGIN_HOME as St, hasGitCapability as T, now as Tt, triggerStrength as U, registerMissingThreads as V, chat as W, filterTicketThreadsForRole as X, filterContextThreadsForRole as Y, isThreadSubscribedForTrigger as Z, hasTicketApprovalGrant as _, resolveGroupPolicy as _t, worker as a, addressedToBot as at, resolveEffectiveTicketPolicy as b, db as bt, notifyTicketReady as c, triggerRouting as ct, server as d, deliverable as dt, relayChatReplyToReception as et, isMemorySection as f, defineService as ft, findTicketApprovalGrant as g, resolveEffectivePersona as gt, consumeTicketApprovalGrant as h, isGroupListened as ht, extractBotScopeAndId as i, questionParameters as it, repository as j, bot as k, timestamp as kt, result as l, readChatArchive as lt, channel as m, extractChatScopeAndId as mt, formatRoundContext as n, requireObserved as nt, notifyFeishuTicketCreated as o, ticketAllowed as ot, memory as p, CHAT_SCENARIO_PRESET_LABELS as pt, assertRoleCanReadThread as q, enqueueQuestion as r, shortKind as rt, syncRunningFeishuProgressCards as s, ticketAuthorizationRequired as st, registerDsBot as t, replyKey as tt, session as u, singlet as ut, normalizeAndValidateTicketApproval as v, isChatChannelId as vt, shell as w, digest as wt, isBotChannelId as x, isOpenAsk as xt, registerTicketApproval as y, listChatChannelIds as yt, isChannelAdministrator as z };

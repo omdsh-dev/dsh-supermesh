@@ -82,6 +82,7 @@ const worktreeCases = new Set([
   'workerCompletionReclaims',
   'workerHumanPrioritySlots',
   'workerHumanPriorityLiveYield',
+  'ticketStop',
 ])
 const skillCases = new Set(['roleSkills', 'pluginStartup'])
 let runtime
@@ -3873,6 +3874,123 @@ const cases = {
     await workers.recover()
     await waitFor(async () => !existsSync(orphan.worktree) && (await db.worker.findById(orphan.id)).worktree === null)
     assert.equal(runtime.ctx.workspaceRegistry.archivedSessionIds.includes(orphan.id), true, '重启回收历史结单票遗留的会话')
+  },
+  async ticketStop() {
+    const { setting } = await import('@/service/setting.ts')
+    await setting.save({ inferred: 'auto', inboxPush: false, maxWorkers: 1, humanReservedSlots: 0 })
+    await seedSourceAdmins('github', ['alice'])
+    await seedSourceAdmins('qq', ['alice'])
+    for (const [id, name] of [['github', 'GitHub'], ['qq', 'QQ']])
+      await db.insertInto('channel').values({ id, name, enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    const p = await project('ticket-stop-project')
+    await initRepository(p.directory)
+    const orchestrator = await session.activate(await session.create('orchestrator', {}))
+    const manager = await session.activate(await session.create('manager', { projectId: p.id }))
+    let sequence = 0
+    const call = async (agent, name, args, denied) => {
+      const outcome = await runtime.ctx.tools.execute({
+        calls: [{ type: 'tool-call', id: `stop-${++sequence}`, name, arguments: JSON.stringify(args) }],
+        signal: AbortSignal.timeout(15000),
+        agent,
+      })
+      const result = outcome.results[0].result
+      if (denied) {
+        assert.equal(result.isError, true, `${name} must be rejected`)
+        assert.match(JSON.stringify(result), denied)
+        return null
+      }
+      assert.equal(result.isError, false, `${name} failed: ${JSON.stringify(result)}`)
+      return result.content ? result.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n') : result.value
+    }
+    const botTicket = async (name) => {
+      const threadId = `github:bot/${name}:1`
+      await db.thread.record({ id: threadId, channelId: 'github', projectId: p.id, refId: `bot/${name}:1`, kind: 'issue', title: name, url: `https://github.com/bot/${name}/issues/1`, createdAt: now, updatedAt: now, triage: 'claimed', triagedAt: now })
+      await db.trigger.ingest({ id: `${threadId}:open`, channelId: 'github', threadId, kind: 'open', actorName: 'hairyfbot', human: 0, mentioned: 0, text: 'bot opened issue', url: `https://github.com/bot/${name}/issues/1`, at: now, ref: null })
+      return db.ticket.createWithThreads(p.id, `bot ticket ${name}`, [threadId])
+    }
+    const qqTrigger = async (name, actorName = 'alice', human = 1) => {
+      const threadId = `qq:group:${name}`
+      await db.thread.record({ id: threadId, channelId: 'qq', projectId: null, refId: `group:${name}`, kind: 'chat', title: name, url: `thread/${threadId}`, createdAt: now, updatedAt: now })
+      return db.trigger.ingest({ id: `${threadId}:message:1`, channelId: 'qq', threadId, kind: 'comment', actorName, human, mentioned: 1, text: '管理员要求停止该票', at: new Date().toISOString() })
+    }
+    const blocker = await botTicket('stop-blocker')
+    const blockerWorker = await db.worker.queue(blocker.id, p.id, 'dsh/stop-blocker')
+    const held = runtime.holdPreStep()
+    await workers.reconcile()
+    await waitFor(async () => (await db.worker.findById(blockerWorker.id))?.status === 'running')
+    await waitFor(() => runtime.proposals.some(item => item.id === blockerWorker.id))
+
+    const queuedTicket = await botTicket('stop-queued')
+    const queuedWorker = await db.worker.queue(queuedTicket.id, p.id, 'dsh/stop-queued')
+    assert.equal(queuedWorker.status, 'queued', '槽位被占用时目标 Worker 留在队列')
+    const admin = await qqTrigger('stop-admin-1')
+    const cancelled = await call(manager, 'stop_ticket', { ticketId: queuedTicket.id, triggerId: admin.id, reason: '管理员在会话中要求停止' })
+    assert.equal(cancelled, `cancelled ${queuedTicket.id}`)
+    const stoppedTicket = await db.ticket.findById(queuedTicket.id)
+    assert.equal(stoppedTicket.status, 'cancelled')
+    assert.equal(typeof stoppedTicket.endedAt, 'string')
+    const stoppedWorker = await db.worker.findById(queuedWorker.id)
+    assert.equal(stoppedWorker.status, 'ended')
+    assert.equal(stoppedWorker.endedReason, 'stopped')
+    assert.equal(stoppedWorker.endedAt, stoppedTicket.endedAt)
+    const queuedRecord = (await db.triggerDisposition.listByTrigger(admin.id)).find(row => row.stage === 'stop')
+    assert.equal(queuedRecord?.ticketId, queuedTicket.id)
+    assert.equal(queuedRecord?.outcome, 'cancelled')
+    assert.equal(queuedRecord?.at, stoppedTicket.endedAt)
+    assert.match(queuedRecord.reason, /操作者=alice/)
+    assert.match(queuedRecord.reason, /来源=qq/)
+    assert.match(queuedRecord.reason, /管理员在会话中要求停止/)
+    assert.equal((await db.worker.findById(blockerWorker.id)).status, 'running', '停票只回收本票的 Worker')
+    held.release()
+    await settle()
+    await workers.reconcile()
+    await settle()
+    assert.equal((await db.worker.findById(queuedWorker.id)).status, 'ended')
+    assert.equal((await db.ticket.findById(queuedTicket.id)).status, 'cancelled')
+    assert.equal(runtime.proposals.some(item => item.id === queuedWorker.id), false, '槽位释放后已撤回的 Worker 不得自动启动')
+    assert.equal(await session.resolve(queuedWorker.id), null)
+
+    const raceTicket = await botTicket('stop-race')
+    const raceWorker = await db.worker.queue(raceTicket.id, p.id, 'dsh/stop-race')
+    const raceAdmin = await qqTrigger('stop-admin-2')
+    const raceHold = runtime.holdPreStep()
+    const dispatching = workers.reconcile()
+    const racingStop = call(manager, 'stop_ticket', { ticketId: raceTicket.id, triggerId: raceAdmin.id })
+    const [raceReceipt] = await Promise.all([racingStop, dispatching])
+    assert.equal(raceReceipt, `cancelled ${raceTicket.id}`)
+    raceHold.release()
+    await settle()
+    await workers.reconcile()
+    await settle()
+    assert.equal((await db.ticket.findById(raceTicket.id)).status, 'cancelled')
+    assert.equal((await db.worker.findById(raceWorker.id)).status, 'ended')
+    assert.equal((await db.triggerDisposition.listByTrigger(raceAdmin.id)).some(row => row.stage === 'stop' && row.outcome === 'cancelled'), true)
+
+    const cancelTicket = await botTicket('stop-cancel-queued')
+    const cancelWorker = await db.worker.queue(cancelTicket.id, p.id, 'dsh/stop-cancel-queued')
+    const cancelReceipt = await call(manager, 'cancel', { workerId: cancelWorker.id })
+    assert.match(cancelReceipt, /^accepted worker=s:[a-f0-9]+ · cancelled$/)
+    assert.equal((await db.worker.findById(cancelWorker.id)).status, 'ended')
+    assert.equal((await db.worker.findById(cancelWorker.id)).endedReason, 'stopped')
+    assert.equal((await db.ticket.findById(cancelTicket.id)).status, 'queued')
+    await workers.reconcile()
+    await settle()
+    assert.equal(runtime.proposals.some(item => item.id === cancelWorker.id), false)
+    assert.equal((await db.worker.findById(cancelWorker.id)).status, 'ended')
+
+    const guardTicket = await botTicket('stop-guard')
+    const guardWorker = await db.worker.queue(guardTicket.id, p.id, 'dsh/stop-guard')
+    const nonAdmin = await qqTrigger('stop-non-admin', 'bob')
+    await db.inbox.enqueue({ id: 'stop-non-admin-mail', type: 'manager', projectId: p.id, origin: 'channel', kind: 'notice', ticketId: guardTicket.id, triggerId: nonAdmin.id, threadId: nonAdmin.threadId, message: '普通成员要求停止' })
+    await call(manager, 'stop_ticket', { ticketId: guardTicket.id, triggerId: nonAdmin.id }, /必须绑定/)
+    const botTrigger = await qqTrigger('stop-bot', 'hairyfbot', 0)
+    await db.inbox.enqueue({ id: 'stop-bot-mail', type: 'manager', projectId: p.id, origin: 'channel', kind: 'notice', ticketId: guardTicket.id, triggerId: botTrigger.id, threadId: botTrigger.threadId, message: '机器人要求停止' })
+    await call(manager, 'stop_ticket', { ticketId: guardTicket.id, triggerId: botTrigger.id }, /人发出的触发/)
+    await call(orchestrator, 'stop_ticket', { ticketId: guardTicket.id, triggerId: admin.id }, /unknown tool|仅项目编排/)
+    assert.equal((await db.ticket.findById(guardTicket.id)).status, 'queued')
+    assert.equal((await db.worker.findById(guardWorker.id)).status, 'queued')
+    assert.equal((await db.triggerDisposition.listByTrigger(nonAdmin.id)).some(row => row.stage === 'stop'), false)
+    assert.equal((await db.triggerDisposition.listByTrigger(botTrigger.id)).some(row => row.stage === 'stop'), false)
   },
   async authorizationRecheck() {
     const { setting } = await import('@/service/setting.ts')

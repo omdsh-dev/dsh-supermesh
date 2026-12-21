@@ -238,12 +238,12 @@ export const view = defineTool({
 
 export const cancel = defineTool({
   name: 'cancel',
-  description: '中断 Worker 当前回合：那一次回合作废，会话不结束，之后还能用 send 继续。票已结束也能停，只看 Worker 是否还活着。',
+  description: '取消 Worker：运行中中断当前回合，排队中撤回排队且不再自动启动。',
   parameters: {
     workerId: {
       type: 'string',
       required: true,
-      description: '要中止的 Worker。',
+      description: '要取消的 Worker。',
     },
     keepInbox: {
       type: 'boolean',
@@ -267,6 +267,15 @@ export const cancel = defineTool({
       throw new Error('Worker 不属于当前项目')
     if (worker.status === 'ended')
       throw new Error('Worker 已结束')
+    if (worker.status === 'queued') {
+      const outcome = await workerService.withdraw(worker.id)
+      if (outcome === 'missing')
+        throw new Error('Worker 不存在')
+      if (outcome === 'ended')
+        throw new Error('Worker 已结束')
+      if (outcome === 'withdrawn')
+        return `accepted worker=${refs.short('s', worker.id)} · cancelled`
+    }
     await session.cancel(worker.id, args.keepInbox)
     return `accepted worker=${refs.short('s', worker.id)} · cancelled`
   },
