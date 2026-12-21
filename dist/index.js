@@ -6405,13 +6405,15 @@ async function apply(ctx) {
 	ctx.on("agent/created", ({ agent, source }) => handleAgentCreated(ctx, agent, source));
 	ctx.on("session/event", handleSessionEvent);
 	ctx.inject(["dsBotPlugins", "llm"], registerDsBot);
-	await ctx.effect(() => server(ctx, { admit: (event) => ctx.connection.admit({ headers: event.req.headers }) }), "supermesh:routes");
-	await ctx.effect(() => skill.install(ctx), "supermesh:skills");
-	for (const agent of existing) {
-		const identity = await session.resolve(agent.id);
-		if (identity && ctx.agents.get(agent.id) === agent) await attachAgentSkills(ctx, agent, identity.role);
-	}
-	await ctx.effect(() => runtime.start(), "supermesh:runtime");
+	await ctx.effect(async function* () {
+		yield server(ctx, { admit: (event) => ctx.connection.admit({ headers: event.req.headers }) });
+		yield await skill.install(ctx);
+		for (const agent of existing) {
+			const identity = await session.resolve(agent.id);
+			if (identity && ctx.agents.get(agent.id) === agent) await attachAgentSkills(ctx, agent, identity.role);
+		}
+		yield await runtime.start();
+	}, "supermesh:runtime");
 	for (const agent of existing) {
 		const identity = await session.resolve(agent.id);
 		if (identity && ctx.agents.get(agent.id) === agent) await chatEnvironment.attach(agent, identity);
