@@ -11,7 +11,7 @@ import { Model } from "kysely-model";
 import { LlmAdapter, LlmError, ReasoningEffortId, ToolCallId, boundContextSummary, createUserMessage, isAgentLoopRequest, joinAssistantStreamText } from "@deepseek-ai/dsh-llm";
 import { SessionId, checkSessionLog } from "@deepseek-ai/dsh-session";
 import { getServerContext, getServerOptions } from "dsh-h3/utils";
-import { access as access$1, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access as access$1, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { execFile, spawn } from "node:child_process";
 import { promisify, stripVTControlCharacters } from "node:util";
 import { agentPresetProjectionDefinition } from "@deepseek-ai/dsh-agent-preset-registry";
@@ -19297,6 +19297,52 @@ const references = defineService({
 		return refs;
 	}
 });
+// src/utils/remove-tree.ts
+function isMissing(error) {
+	return error instanceof Error && "code" in error && error.code === "ENOENT";
+}
+/**
+* Electron treats `.asar` paths as archives on Windows. Unlink those files explicitly; otherwise
+* `fs.rm` recurses into them as directories and retries indefinitely when it cannot remove them.
+*/
+async function unlinkAsarFiles(target) {
+	let info;
+	try {
+		info = await lstat(target);
+	} catch (error) {
+		if (isMissing(error)) return;
+		throw error;
+	}
+	if (!info.isDirectory()) {
+		if (target.toLowerCase().endsWith(".asar")) await unlink(target).catch((error) => {
+			if (!isMissing(error)) throw error;
+		});
+		return;
+	}
+	let entries;
+	try {
+		entries = await readdir(target, { withFileTypes: true });
+	} catch (error) {
+		if (isMissing(error)) return;
+		throw error;
+	}
+	for (const entry of entries) {
+		const child = join(target, entry.name);
+		if (entry.isDirectory()) await unlinkAsarFiles(child);
+		else if (entry.name.toLowerCase().endsWith(".asar")) await unlink(child).catch((error) => {
+			if (!isMissing(error)) throw error;
+		});
+	}
+}
+async function removeTree(target) {
+	await unlinkAsarFiles(target);
+	await rm(target, {
+		recursive: true,
+		force: true,
+		maxRetries: 3,
+		retryDelay: 50
+	});
+}
 // src/service/worktree.ts
 const execute$1 = promisify(execFile);
 const repoQueues = /* @__PURE__ */ new Map();
@@ -19404,10 +19450,7 @@ const worktree = defineService({
 				defaultBranch
 			};
 		} finally {
-			await rm(temporary, {
-				recursive: true,
-				force: true
-			}).catch(() => void 0);
+			await removeTree(temporary).catch(() => void 0);
 		}
 	}),
 	async init(target, defaultBranch = "main", signal) {
@@ -19486,12 +19529,7 @@ const worktree = defineService({
 					"--force",
 					actual
 				]).catch(async () => {
-					await rm(actual, {
-						recursive: true,
-						force: true,
-						maxRetries: 3,
-						retryDelay: 50
-					}).catch(() => void 0);
+					await removeTree(actual).catch(() => void 0);
 				});
 				await git$2(root, ["worktree", "prune"]).catch(() => void 0);
 				if (options?.deleteBranch?.trim()) {
@@ -19502,12 +19540,7 @@ const worktree = defineService({
 						branch
 					]).catch(() => void 0);
 				}
-			} else await rm(actual, {
-				recursive: true,
-				force: true,
-				maxRetries: 3,
-				retryDelay: 50
-			}).catch(() => void 0);
+			} else await removeTree(actual).catch(() => void 0);
 			return {
 				path: await pathExists(actual) ? null : actual,
 				missing: !entry
@@ -19520,12 +19553,7 @@ const worktree = defineService({
 			await worktree.removeRepoWorktree(repo.directory, repo.worktreePath).catch(() => void 0);
 		}
 		const workspaceDir = ticketWorkspaceDir(ticketId);
-		if (isInside$2(DSH_TICKET_WORKSPACES_HOME, workspaceDir)) await rm(workspaceDir, {
-			recursive: true,
-			force: true,
-			maxRetries: 3,
-			retryDelay: 50
-		}).catch(() => void 0);
+		if (isInside$2(DSH_TICKET_WORKSPACES_HOME, workspaceDir)) await removeTree(workspaceDir).catch(() => void 0);
 	},
 	async waitForCleanup(id) {
 		const { worktrees } = getServerContext(server);
@@ -19591,12 +19619,7 @@ async function prepareSingleRepoWorktree(ticketId, repo, preferredBranch) {
 				"--force",
 				targetPath
 			]).catch(() => void 0);
-			await rm(targetPath, {
-				recursive: true,
-				force: true,
-				maxRetries: 3,
-				retryDelay: 50
-			}).catch(() => void 0);
+			await removeTree(targetPath).catch(() => void 0);
 		}
 		await git$2(root, ["worktree", "prune"]).catch(() => void 0);
 		const gitCommonDir = resolve(root, await git$2(root, ["rev-parse", "--git-common-dir"]).catch(() => ".git"));
@@ -19642,12 +19665,7 @@ async function prepareSingleRepoWorktree(ticketId, repo, preferredBranch) {
 							maxRetries: 3,
 							retryDelay: 50
 						}).catch(() => void 0);
-						await rm(targetPath, {
-							recursive: true,
-							force: true,
-							maxRetries: 3,
-							retryDelay: 50
-						}).catch(() => void 0);
+						await removeTree(targetPath).catch(() => void 0);
 						await git$2(root, ["worktree", "prune"]).catch(() => void 0);
 						if (attempt < TRANSIENT_MAX_ATTEMPTS) {
 							await delay(TRANSIENT_BACKOFF_MS[attempt - 1] ?? 400, controller$2.signal);
@@ -19656,12 +19674,7 @@ async function prepareSingleRepoWorktree(ticketId, repo, preferredBranch) {
 						throw worktreeCreateFailure(branchName, baseRef, root, targetPath, ["git", ...args], error, attempt);
 					}
 					if (isAlreadyExistsError(error)) break;
-					await rm(targetPath, {
-						recursive: true,
-						force: true,
-						maxRetries: 3,
-						retryDelay: 50
-					}).catch(() => void 0);
+					await removeTree(targetPath).catch(() => void 0);
 					await git$2(root, ["worktree", "prune"]).catch(() => void 0);
 					throw worktreeCreateFailure(branchName, baseRef, root, targetPath, ["git", ...args], error, attempt);
 				}
@@ -23572,10 +23585,7 @@ async function authenticate(task) {
 	} finally {
 		clearTimeout(timeout);
 		try {
-			await rm(directory, {
-				recursive: true,
-				force: true
-			});
+			await removeTree(directory);
 		} catch {
 			if (task.view.status !== "succeeded") task.view.status = "failed";
 			task.view.error = "channel_auth_cleanup_failed";
@@ -26197,7 +26207,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-BOrkdJI8.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-ZWVKN_pf.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -26245,7 +26255,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-xz5V2j4G.js");
+					const { chat } = await import("./chat-B_VAnycx.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -26265,10 +26275,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-xz5V2j4G.js");
+			const { chat } = await import("./chat-B_VAnycx.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-BOrkdJI8.js");
+			const { bot } = await import("./bot-ZWVKN_pf.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -33950,12 +33960,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-BOrkdJI8.js");
+			const { bot } = await import("./bot-ZWVKN_pf.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-xz5V2j4G.js");
+			const { chat } = await import("./chat-B_VAnycx.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -34014,7 +34024,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-xz5V2j4G.js");
+	const { chat } = await import("./chat-B_VAnycx.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -35633,7 +35643,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-xz5V2j4G.js");
+	const { chat } = await import("./chat-B_VAnycx.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -35728,7 +35738,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-xz5V2j4G.js");
+		const { chat } = await import("./chat-B_VAnycx.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,
