@@ -83,6 +83,10 @@ async function runCase(name: string): Promise<string> {
 describe('supermesh services composed with the installed official runtime', () => {
   it.each([
     ['shell', 'native CLI shims use isolated bot credentials and git identities, reject other hosts and restore the process environment'],
+    ...(process.platform === 'win32'
+      ? [['niubWorkerShell', 'Windows dsh-niub Worker bash receives the isolated bot environment and refuses host-credential fallback']] as [string, string][]
+      : []),
+    ['runCodeWorkerShell', 'run_code Worker programs receive the isolated bot environment and reject identity spoofing and publishing without bot credentials'],
     ['shellGitRevision', 'git revision syntax reaches the real git through the official resolver and a native shell instead of a cmd shim'],
     ['projectSync', 'official workspace changes discover and disable repositories while preserving history and explicit choices'],
     ['meshWorkspaceRegistration', 'a previously unregistered group directory becomes a workspace and project while a plain directory is skipped'],

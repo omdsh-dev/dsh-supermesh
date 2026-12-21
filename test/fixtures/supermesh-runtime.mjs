@@ -160,7 +160,7 @@ async function start({ pluginStartup = caseName === 'pluginStartup' || caseName 
     ['dsh-agent', {}],
     ...caseName === 'roleImageOffload' ? [['dsh-compaction-image-offload', {}]] : [],
     ['dsh-tools', {}],
-    ['dsh-tool-registry-native', {}],
+    ...caseName === 'runCodeWorkerShell' ? [['dsh-tool-registry-ptc', {}]] : [['dsh-tool-registry-native', {}]],
     ['dsh-system-prompt', {}],
     ['dsh-agent-loop', {}],
     ['dsh-typert-registry', {}],
@@ -184,6 +184,14 @@ async function start({ pluginStartup = caseName === 'pluginStartup' || caseName 
     ['dsh-agent-preset-registry', { default: 'standard' }],
     ['dsh-api-session-controller', {}],
     ...caseName === 'shell' ? [['dsh-working-directory', {}], [`dsh-${dialect}-local`, {}], [`dsh-tool-${dialect}`, {}]] : [],
+    ...caseName === 'niubWorkerShell' || caseName === 'runCodeWorkerShell'
+      ? [
+          ['dsh-working-directory', {}],
+          ['dsh-sandbox-local', {}],
+          ['dsh-sandbox-policy', { mode: 'danger-full-access', workspaceRoot: process.cwd() }],
+        ]
+      : [],
+    ...caseName === 'runCodeWorkerShell' ? [['dsh-ptc-runtime-node', {}], [`dsh-${dialect}-local`, {}], [`dsh-tool-${dialect}`, {}]] : [],
     ...worktreeCases.has(caseName)
       ? [
           ['dsh-working-directory', {}],
@@ -212,6 +220,13 @@ async function start({ pluginStartup = caseName === 'pluginStartup' || caseName 
     for (const [name, fiber] of fibers) {
       await fiber.await()
       assert.equal(fiber.state, 2, `${name} must activate using real official services`)
+    }
+    if (caseName === 'niubWorkerShell') {
+      const niub = await import(new URL('../../node_modules/dsh-niub/dist/index.js', import.meta.url).href)
+      const fiber = ctx.plugin(niub.default ?? niub, {})
+      fibers.push(['dsh-niub', fiber])
+      await fiber.await()
+      assert.equal(fiber.state, 2, 'dsh-niub must activate using real official services')
     }
     const { default: AgentPreset } = await import('@deepseek-ai/dsh-agent-preset')
     if (pluginStartup) {
@@ -310,6 +325,40 @@ async function project(id, enabled = true, remoteUrl = `https://example.invalid/
 async function initRepository(directory) {
   await git('git', ['init'], { cwd: directory })
   await git('git', ['-c', 'user.name=Initial author', '-c', 'user.email=initial@example.invalid', '-c', 'core.hooksPath=', '-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '-m', 'Initialize isolated test repository'], { cwd: directory })
+}
+
+async function prepareWorkerRoleShell(label) {
+  const { credentialRef } = await import('@deepseek-ai/dsh-credentials')
+  const botToken = `supermesh-synthetic-${label}-bot-token`
+  const personalToken = `supermesh-synthetic-${label}-personal-token`
+  const metadata = { commitName: `Supermesh ${label} bot`, commitEmail: `supermesh-${label}-bot@example.invalid` }
+  await runtime.ctx.credentials.set(credentialRef('SUPERMESH_GITHUB_TOKEN'), botToken)
+  await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', true, metadata, { name: 'supermesh-isolated-bot', avatar: null })
+  await mkdir(process.env.GH_CONFIG_DIR, { recursive: true })
+  await writeFile(join(process.env.GH_CONFIG_DIR, 'hosts.yml'), JSON.stringify({ 'github.com': { oauth_token: personalToken, user: 'ambient-account', git_protocol: 'https' } }), { mode: 0o600 })
+  const directory = join(process.cwd(), `${label}-repository`)
+  const linked = join(process.cwd(), `${label}-linked-worktree`)
+  await mkdir(directory)
+  await git('git', ['init'], { cwd: directory })
+  await git('git', ['remote', 'add', 'origin', 'https://github.com/example/supermesh-shell.git'], { cwd: directory })
+  await git('git', ['-c', 'user.name=Initial author', '-c', 'user.email=initial@example.invalid', '-c', 'core.hooksPath=', '-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '-m', 'Initialize isolated test repository'], { cwd: directory })
+  await git('git', ['worktree', 'add', '-b', 'dsh/shell-test', linked], { cwd: directory })
+  await writeFile(process.env.GIT_CONFIG_GLOBAL, '[user]\n\tname = Ambient User\n\temail = human@example.invalid\n')
+  const workspace = await runtime.ctx.workspaceRegistry.create(directory, 'Shell repository')
+  await projects.sync()
+  assert.equal((await db.repository.findByWorkspace(workspace.id)).enabled, 1)
+  const projectRow = await db.project.findByRepositoryWorkspace(workspace.id)
+  assert.ok(projectRow)
+  return { botToken, personalToken, metadata, directory, linked, workspace, projectId: projectRow.id }
+}
+
+async function createRoleWorkerSession(projectId, ticketId, directory) {
+  await db.ticket.create({ id: ticketId, projectId, channelId: 'github', title: ticketId, description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+  const worker = await db.worker.queue(ticketId, projectId)
+  await session.create('worker', { sessionId: worker.id, ticketId, projectId, directory })
+  const agent = await session.activate(worker.id)
+  assert.equal(session.roleOf(agent), 'worker')
+  return { worker, agent }
 }
 
 function workspaceIds() {
@@ -875,6 +924,201 @@ const cases = {
         delete process.env.GH_TOKEN
       else
         process.env.GH_TOKEN = original.GH_TOKEN
+    }
+  },
+  async niubWorkerShell() {
+    assert.equal(process.platform, 'win32', 'dsh-niub is a Windows-only plugin')
+    const { shell } = await import('@/service/shell.ts')
+    const fixture = await prepareWorkerRoleShell('niub-worker')
+    const { agent: workerAgent } = await createRoleWorkerSession(fixture.projectId, 'niub-worker-ticket', fixture.linked)
+    let stop
+    try {
+      stop = await shell.start()
+      const callBash = async (command, workdir = fixture.linked, agent = workerAgent) => {
+        const batch = await runtime.ctx.tools.execute({
+          calls: [{ type: 'tool-call', id: 'niub-role-check', name: 'bash', arguments: JSON.stringify({ command, description: 'Check Windows Worker bash role environment', workdir }) }],
+          signal: AbortSignal.timeout(30000),
+          agent,
+        })
+        return batch.results[0].result
+      }
+      const run = async (command) => {
+        const result = await callBash(command)
+        assert.equal(result.isError, false, JSON.stringify(result.error ?? result))
+        return { code: result.value.exitCode, output: result.value.stdout.text, error: result.value.stderr.text }
+      }
+      const describe = result => `exit=${result.code} stdout=${JSON.stringify(result.output)} stderr=${JSON.stringify(result.error)}`
+      const whichGh = await run('which gh')
+      assert.match(whichGh.output.replaceAll('\\', '/'), /role-cli\/bin\/gh(?:\.cmd)?\s*$/i, describe(whichGh))
+      assert.equal(whichGh.output.includes('GitHub CLI'), false, describe(whichGh))
+      const whichDefault = await run('which gh-default')
+      assert.match(whichDefault.output.replaceAll('\\', '/'), /role-cli\/bin\/gh-default(?:\.cmd)?\s*$/i, describe(whichDefault))
+      const token = await run('gh auth token')
+      assert.equal(token.output.trim(), fixture.botToken, describe(token))
+      const status = await run('gh auth status')
+      const statusText = `${status.output}${status.error}`
+      assert.equal(statusText.includes('supermesh-isolated-bot'), true, describe(status))
+      assert.equal(statusText.includes('ambient-account'), false, describe(status))
+      const name = await run('git config user.name')
+      const email = await run('git config user.email')
+      assert.equal(name.output.trim(), fixture.metadata.commitName, describe(name))
+      assert.equal(email.output.trim(), fixture.metadata.commitEmail, describe(email))
+      const credential = await run(`printf 'protocol=https\\nhost=github.com\\n\\n' | git credential fill`)
+      assert.equal(credential.code, 0, describe(credential))
+      assert.equal(credential.output.includes(`password=${fixture.botToken}`), true, describe(credential))
+      assert.equal(credential.output.includes(fixture.personalToken), false, describe(credential))
+      const authored = await run(`git -c commit.gpgSign=false commit --allow-empty -m 'worker role commit' -m 'Co-authored-by: Human Contributor <human@example.invalid>'; git log -1 --format='%an|%ae|%cn|%ce|%B'`)
+      assert.equal(authored.code, 0, describe(authored))
+      assert.equal(authored.output.includes(`${fixture.metadata.commitName}|${fixture.metadata.commitEmail}|${fixture.metadata.commitName}|${fixture.metadata.commitEmail}`), true, describe(authored))
+      assert.match(authored.output, /Co-authored-by: Human Contributor <human@example\.invalid>/)
+      const head = (await run('git rev-parse HEAD')).output.trim()
+      for (const command of [
+        `GIT_AUTHOR_NAME='Host Human' GIT_AUTHOR_EMAIL='human@example.invalid' git -c commit.gpgSign=false commit --allow-empty -m spoof`,
+        `export GIT_COMMITTER_NAME='Host Human'; git -c commit.gpgSign=false commit --allow-empty -m spoof`,
+        `git -c user.name='Host Human' commit --allow-empty -m spoof`,
+      ]) {
+        const denied = await callBash(command)
+        assert.equal(denied.isError, true, `identity override must be rejected: ${command}`)
+        assert.match(denied.error.message, /禁止覆盖/)
+      }
+      assert.equal((await run('git rev-parse HEAD')).output.trim(), head, 'rejected identity overrides must not create commits')
+      const defaultPublish = await run('gh-default pr create --repo example/supermesh-shell --base main --head dsh/shell-test')
+      assert.notEqual(defaultPublish.code, 0, describe(defaultPublish))
+      assert.equal(`${defaultPublish.output}${defaultPublish.error}`.includes('only allows auto-merge'), true, describe(defaultPublish))
+      const roleBin = join(pluginHome, 'role-cli', 'bin')
+      const missingEnvironment = { ...process.env, GH_CONFIG_DIR: process.env.GH_CONFIG_DIR }
+      delete missingEnvironment.DSH_SUPERMESH_ROLE
+      const missingEnv = await git(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `${join(roleBin, 'gh.cmd')} auth token`], {
+        cwd: fixture.directory,
+        env: missingEnvironment,
+      }).then(result => ({ code: 0, output: result.stdout, error: result.stderr }), error => ({ code: error.code ?? 1, output: String(error.stdout ?? ''), error: String(error.stderr ?? '') }))
+      assert.notEqual(missingEnv.code, 0, 'role wrapper must fail without a role marker')
+      assert.match(`${missingEnv.output}${missingEnv.error}`, /role environment unavailable; refusing to fall back/i)
+      assert.equal(`${missingEnv.output}${missingEnv.error}`.includes(fixture.personalToken), false)
+      assert.equal(`${missingEnv.output}${missingEnv.error}`.includes(fixture.botToken), false)
+      for (const command of [
+        `DSH_SUPERMESH_ROLE= gh pr create --repo example/supermesh-shell --base main --head dsh/shell-test`,
+        `env -u DSH_SUPERMESH_ROLE gh auth token`,
+        `DSH_SUPERMESH_ROLE= git push origin dsh/shell-test`,
+      ]) {
+        const denied = await callBash(command)
+        assert.equal(denied.isError, true, `role environment override must be rejected: ${command}`)
+        assert.match(denied.error.message, /禁止覆盖/)
+      }
+      const plain = await runtime.ctx.sessionController.create({ cwd: fixture.directory, agentPreset: 'standard' })
+      const plainAgent = runtime.ctx.agents.get(SessionId(plain.sessionId))
+      assert.ok(plainAgent)
+      const plainResult = await callBash('printf "[%s]" "$DSH_SUPERMESH_ROLE"', fixture.directory, plainAgent)
+      assert.equal(plainResult.isError, false, JSON.stringify(plainResult.error ?? plainResult))
+      assert.equal(plainResult.value.stdout.text.trim(), '[]', 'non-role sessions must not receive the role marker')
+      await db.channel.setEnabled('github', false)
+      await shell.refresh()
+      const disabledPublish = await callBash('gh pr create --repo example/supermesh-shell --base main --head dsh/shell-test')
+      assert.equal(disabledPublish.isError, true)
+      assert.match(disabledPublish.error.message, /GitHub 机器人凭据不可用/)
+      const disabledApi = await callBash('gh api user')
+      assert.equal(disabledApi.isError, true)
+      assert.match(disabledApi.error.message, /GitHub 机器人凭据不可用/)
+      const disabledPush = await callBash('git push origin dsh/shell-test')
+      assert.equal(disabledPush.isError, true)
+      assert.match(disabledPush.error.message, /机器人凭据不可用/)
+      const disabledStatus = await run('gh auth status')
+      assert.notEqual(disabledStatus.code, 0)
+      assert.equal(`${disabledStatus.output}${disabledStatus.error}`.includes('gh bot is disabled'), true, describe(disabledStatus))
+      assert.equal(`${disabledStatus.output}${disabledStatus.error}`.includes(fixture.personalToken), false)
+    }
+    finally {
+      if (stop)
+        await stop()
+    }
+  },
+  async runCodeWorkerShell() {
+    const { shell } = await import('@/service/shell.ts')
+    const fixture = await prepareWorkerRoleShell('run-code-worker')
+    const { agent: workerAgent } = await createRoleWorkerSession(fixture.projectId, 'run-code-worker-ticket', fixture.linked)
+    let stop
+    try {
+      stop = await shell.start()
+      const callRunCode = async (code) => {
+        const batch = await runtime.ctx.tools.execute({
+          calls: [{ type: 'tool-call', id: 'run-code-role-check', name: 'run_code', arguments: JSON.stringify({ code, description: 'Check Worker run_code role environment' }) }],
+          signal: AbortSignal.timeout(60000),
+          agent: workerAgent,
+        })
+        return batch.results[0].result
+      }
+      const logsOf = result => (result.value?.logs ?? []).join('\n')
+      const lookGh = process.platform === 'win32' ? 'where gh' : 'command -v gh'
+      const lookDefault = process.platform === 'win32' ? 'where gh-default' : 'command -v gh-default'
+      const probeResult = await callRunCode([
+        `const { execSync } = await import('node:child_process')`,
+        `const cwd = ${JSON.stringify(fixture.linked)}`,
+        `const run = command => execSync(command, { cwd, encoding: 'utf8' }).trim()`,
+        `let authStatus = ''`,
+        `try { authStatus = run('gh auth status') } catch (error) { authStatus = String(error.stdout ?? '') + String(error.stderr ?? '') }`,
+        `const credential = execSync('git credential fill', { cwd, input: 'protocol=https\\nhost=github.com\\n\\n', encoding: 'utf8' }).trim()`,
+        `const probe = { ghPath: run(${JSON.stringify(lookGh)}), defaultPath: run(${JSON.stringify(lookDefault)}), name: run('git config user.name'), email: run('git config user.email'), token: run('gh auth token'), authStatus, credential }`,
+        `inspect('ROLE_PROBE:' + JSON.stringify(probe))`,
+      ].join('\n'))
+      assert.equal(probeResult.isError, false, JSON.stringify(probeResult.error ?? probeResult))
+      const probeMatch = /ROLE_PROBE:(\{.*\})/.exec(logsOf(probeResult))
+      assert.ok(probeMatch, logsOf(probeResult))
+      const probe = JSON.parse(probeMatch[1])
+      assert.equal(probe.name, fixture.metadata.commitName, JSON.stringify(probe))
+      const roleBin = join(pluginHome, 'role-cli', 'bin').replaceAll('\\', '/').toLowerCase()
+      assert.equal(String(probe.ghPath).replaceAll('\\', '/').toLowerCase().includes(roleBin), true, JSON.stringify(probe))
+      assert.equal(String(probe.ghPath).replaceAll('\\', '/').toLowerCase().split(/\r?\n/)[0].includes(roleBin), true, JSON.stringify(probe))
+      assert.equal(String(probe.defaultPath).replaceAll('\\', '/').toLowerCase().includes(`${roleBin}/gh-default`), true, JSON.stringify(probe))
+      assert.equal(probe.email, fixture.metadata.commitEmail)
+      assert.equal(probe.token, fixture.botToken)
+      assert.equal(String(probe.credential).includes(`password=${fixture.botToken}`), true, JSON.stringify(probe))
+      assert.equal(String(probe.credential).includes(fixture.personalToken), false, JSON.stringify(probe))
+      assert.equal(String(probe.authStatus).includes('supermesh-isolated-bot'), true, JSON.stringify(probe))
+      assert.equal(String(probe.authStatus).includes('ambient-account'), false, JSON.stringify(probe))
+      const nestedResult = await callRunCode([
+        `const result = await tools.${dialect}({ description: 'Check nested role shell', command: ${JSON.stringify('git config user.name')} })`,
+        `inspect('NESTED_PROBE:' + JSON.stringify(result))`,
+      ].join('\n'))
+      assert.equal(nestedResult.isError, false, JSON.stringify(nestedResult.error ?? nestedResult))
+      assert.equal(logsOf(nestedResult).includes(fixture.metadata.commitName), true, logsOf(nestedResult))
+      const commitResult = await callRunCode([
+        `const { execSync } = await import('node:child_process')`,
+        `const cwd = ${JSON.stringify(fixture.linked)}`,
+        `execSync(${JSON.stringify('git -c commit.gpgSign=false commit --allow-empty -m "run_code role commit" -m "Co-authored-by: Human Contributor <human@example.invalid>"')}, { cwd, stdio: 'pipe' })`,
+        `inspect('COMMIT_LOG:' + execSync(${JSON.stringify('git log -1 --format="%an|%ae|%cn|%ce|%B"')}, { cwd, encoding: 'utf8' }))`,
+      ].join('\n'))
+      assert.equal(commitResult.isError, false, JSON.stringify(commitResult.error ?? commitResult))
+      const commitLogs = logsOf(commitResult)
+      assert.equal(commitLogs.includes(`${fixture.metadata.commitName}|${fixture.metadata.commitEmail}|${fixture.metadata.commitName}|${fixture.metadata.commitEmail}`), true, commitLogs)
+      assert.match(commitLogs, /Co-authored-by: Human Contributor <human@example\.invalid>/)
+      for (const code of [
+        `const { execSync } = await import('node:child_process'); execSync("GIT_AUTHOR_NAME='Host Human' GIT_AUTHOR_EMAIL='human@example.invalid' git -c commit.gpgSign=false commit --allow-empty -m spoof", { cwd: ${JSON.stringify(fixture.linked)} })`,
+        `process.env.GIT_AUTHOR_NAME = 'Host Human'`,
+        `const env = { ...process.env, GIT_COMMITTER_EMAIL: 'human@example.invalid' }; inspect(env.GIT_COMMITTER_EMAIL)`,
+      ]) {
+        const denied = await callRunCode(code)
+        assert.equal(denied.isError, true, `run_code identity override must be rejected: ${code}`)
+        assert.match(denied.error.message, /禁止覆盖/)
+      }
+      const directSpawn = await callRunCode(`const { execFileSync } = await import('node:child_process'); execFileSync('git', ['config', 'user.name'])`)
+      assert.equal(directSpawn.isError, true)
+      assert.match(directSpawn.error.message, /execFile \/ spawn/)
+      await db.channel.setEnabled('github', false)
+      await shell.refresh()
+      for (const code of [
+        `const { execSync } = await import('node:child_process'); execSync("gh pr create --repo example/supermesh-shell --base main --head dsh/shell-test", { cwd: ${JSON.stringify(fixture.linked)} })`,
+        `const { execSync } = await import('node:child_process'); execSync("gh api user", { cwd: ${JSON.stringify(fixture.linked)} })`,
+        `const { execSync } = await import('node:child_process'); execSync("git push origin dsh/shell-test", { cwd: ${JSON.stringify(fixture.linked)} })`,
+        `const { execSync } = await import('node:child_process'); execSync("env -u DSH_SUPERMESH_ROLE gh auth token")`,
+      ]) {
+        const denied = await callRunCode(code)
+        assert.equal(denied.isError, true, `run_code publish without role credentials must be rejected: ${code}`)
+        assert.match(denied.error.message, /机器人凭据不可用|禁止覆盖/)
+      }
+    }
+    finally {
+      if (stop)
+        await stop()
     }
   },
   /**

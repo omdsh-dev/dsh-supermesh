@@ -195,6 +195,9 @@ catalogs:
     '@deepseek-ai/dsh-skill-filesystem':
       specifier: 0.3.0-rc.1
       version: 0.3.0-rc.1
+    '@deepseek-ai/dsh-subprocess':
+      specifier: 0.3.0-rc.1
+      version: 0.3.0-rc.1
     '@deepseek-ai/dsh-tool-registry-ptc':
       specifier: 0.3.0-rc.1
       version: 0.3.0-rc.1
@@ -213,6 +216,9 @@ catalogs:
     '@deepseek-ai/dsh-workspace':
       specifier: 0.3.0-rc.1
       version: 0.3.0-rc.1
+    dsh-niub:
+      specifier: 0.1.1
+      version: 0.1.1
   http:
     h3:
       specifier: ^2.0.8
@@ -450,6 +456,9 @@ importers:
       '@deepseek-ai/dsh-skill-filesystem':
         specifier: catalog:dsh
         version: 0.3.0-rc.1(1835c47be20b35922513a0052ec3a2bd)
+      '@deepseek-ai/dsh-subprocess':
+        specifier: catalog:dsh
+        version: 0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0))(@deepseek-ai/dsh-http-proxy@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0))
       '@deepseek-ai/dsh-tool-registry-ptc':
         specifier: catalog:dsh
         version: 0.3.0-rc.1(1539f53309f92d7adb3b28d04ba42c08)
@@ -507,6 +516,9 @@ importers:
       bumpp:
         specifier: catalog:cli
         version: 12.0.0
+      dsh-niub:
+        specifier: catalog:dsh
+        version: 0.1.1
       eslint:
         specifier: catalog:cli
         version: 10.7.0(jiti@2.6.1)
@@ -3377,6 +3389,9 @@ packages:
         optional: true
       typescript:
         optional: true
+
+  dsh-niub@0.1.1:
+    resolution: {integrity: sha512-17M5Dr0kXqnudskSqLQbtguY3rFlDQtRxxN8Jjih6k8Gw3xktFNxqPqUh1OYBzVeyPy7mGivA++ZlMltiwbrzg==}
 
   dsh-taiwind@0.4.1:
     resolution: {integrity: sha512-CgKnUY2SWPQltOYxdunOaIPERx8362NOqMdRVhQoGEpFS9dHYVGseuZxDCVXpbdHNxQk0ddflYDfBcal12gzjA==}
@@ -8525,6 +8540,8 @@ snapshots:
     transitivePeerDependencies:
       - crossws
       - ocache
+
+  dsh-niub@0.1.1: {}
 
   dsh-taiwind@0.4.1:
     dependencies:

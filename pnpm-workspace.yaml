@@ -95,12 +95,14 @@ catalogs:
     '@deepseek-ai/dsh-session-store': 0.3.0-rc.1
     '@deepseek-ai/dsh-shell-env': 0.3.0-rc.1
     '@deepseek-ai/dsh-skill-filesystem': 0.3.0-rc.1
+    '@deepseek-ai/dsh-subprocess': 0.3.0-rc.1
     '@deepseek-ai/dsh-tool-registry-ptc': 0.3.0-rc.1
     '@deepseek-ai/dsh-tool-schedule': 0.3.0-rc.1
     '@deepseek-ai/dsh-tools': 0.3.0-rc.1
     '@deepseek-ai/dsh-user-approval': 0.3.0-rc.1
     '@deepseek-ai/dsh-util-values': 0.3.0-rc.1
     '@deepseek-ai/dsh-workspace': 0.3.0-rc.1
+    dsh-niub: 0.1.1
   http:
     h3: ^2.0.8
     undici: 8.11.2
