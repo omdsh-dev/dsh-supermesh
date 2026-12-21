@@ -188,7 +188,7 @@ describe('触发页全量统计与分页', () => {
     await deliver(topics[7]!.triggerId, topics[7]!.threadId, `${topics[7]!.triggerId}:inbox:b`, 'done')
     await deliver(topics[8]!.triggerId, topics[8]!.threadId, `${topics[8]!.triggerId}:inbox`, 'cancelled')
     const ticketId = `T-777-${channelId}`
-    await db.insertInto('ticket').values({ id: ticketId, projectId, channelId, mainAgentId: null, title: '关联任务', description: null, status: 'queued', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null }).execute()
+    await db.insertInto('ticket').values({ id: ticketId, projectId, channelId, mainAgentId: null, title: '关联任务', description: null, status: 'queued', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, paused: 0, prepareError: null }).execute()
     await db.ticketThread.link(ticketId, topics[9]!.threadId, at, 'source')
     await deliver(topics[9]!.triggerId, topics[9]!.threadId, `${topics[9]!.triggerId}:inbox`, 'done')
 
@@ -233,8 +233,8 @@ describe('触发详情按话题直接读取完整历史', () => {
       await deliver(oldestTrigger, targetThreadId, `${oldestTrigger}:inbox:${index}`, 'done')
     const ticketId1 = `T-OLD-1-${channelId}`
     const ticketId2 = `T-OLD-2-${channelId}`
-    await db.insertInto('ticket').values({ id: ticketId1, projectId, channelId, mainAgentId: null, title: '旧任务', description: null, status: 'queued', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null }).execute()
-    await db.insertInto('ticket').values({ id: ticketId2, projectId, channelId, mainAgentId: null, title: '旧任务二', description: null, status: 'queued', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null }).execute()
+    await db.insertInto('ticket').values({ id: ticketId1, projectId, channelId, mainAgentId: null, title: '旧任务', description: null, status: 'queued', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, paused: 0, prepareError: null }).execute()
+    await db.insertInto('ticket').values({ id: ticketId2, projectId, channelId, mainAgentId: null, title: '旧任务二', description: null, status: 'queued', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, paused: 0, prepareError: null }).execute()
     const admissionAt = new Date(base - 2.9 * 3_600_000).toISOString()
     await db.triggerDisposition.append({ triggerId: oldestTrigger, stage: 'admission', outcome: 'admitted', reason: '通过', at: admissionAt })
     await db.triggerDisposition.append({ triggerId: oldestTrigger, stage: 'evaluation', outcome: 'entered', reason: '进入评估', at: admissionAt })

@@ -370,11 +370,9 @@ export interface TicketDetailView {
   id: string
   title?: string | null
   status: string
+  deliveryMode?: string
   paused?: number | boolean
   projectId?: string | null
-  prUrl?: string | null
-  prState?: string | null
-  ciState?: string | null
   prepareError?: string | null
   resultSummary?: string | null
   workspaceDir?: string | null
@@ -385,6 +383,8 @@ export interface TicketDetailView {
     branch?: string | null
     status?: string
     prUrl?: string | null
+    prState?: string | null
+    ciState?: string | null
     mergeError?: string | null
   }[]
 }
@@ -399,19 +399,24 @@ export function renderTicketDetail(
   for (const item of page) {
     if (item && typeof item === 'object' && 'status' in item) {
       const ticket = item as TicketDetailView
-      const number = ticket.prUrl?.match(/\/(\d+)\/?$/)?.[1]
+      const repoPrs = ticket.repositories ?? []
+      const primaryPr = repoPrs.find(repo => repo.prUrl && repo.prState === 'open') ?? repoPrs.find(repo => repo.prUrl)
+      const number = primaryPr?.prUrl?.match(/\/(\d+)\/?$/)?.[1]
       lines.push(line(
         ticket.id,
         ticket.status,
+        ticket.deliveryMode ? `mode=${ticket.deliveryMode}` : undefined,
         `paused=${Boolean(ticket.paused)}`,
         `project=${ticket.projectId ?? 'null'}`,
         ticket.title ? `title=${field(ticket.title)}` : undefined,
       ))
-      lines.push(line(
-        `PR ${number ? `#${number}` : 'null'}`,
-        `prState=${ticket.prState ?? 'null'}`,
-        `ciState=${ticket.ciState ?? 'null'}`,
-      ))
+      if (primaryPr || ticket.deliveryMode !== 'task') {
+        lines.push(line(
+          `PR ${number ? `#${number}` : 'null'}`,
+          `prState=${primaryPr?.prState ?? 'null'}`,
+          `ciState=${primaryPr?.ciState ?? 'null'}`,
+        ))
+      }
       if (ticket.repositories?.length) {
         for (const repo of ticket.repositories) {
           lines.push(line(

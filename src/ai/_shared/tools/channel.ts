@@ -564,7 +564,8 @@ async function assertResultReady(triggerId: string, threadId: string, identity: 
   for (const ticket of tickets) {
     if (ticket.status === 'cancelled')
       continue
-    if (['ready', 'done'].includes(ticket.status) || ticket.prState === 'merged')
+    const ticketRepos = await db.ticketRepository.listByTicket(ticket.id)
+    if (['ready', 'done'].includes(ticket.status) || ticketRepos.some(repo => repo.prState === 'merged'))
       return ticket
     const latest = (await db.worker.listByTicket(ticket.id))
       .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id))

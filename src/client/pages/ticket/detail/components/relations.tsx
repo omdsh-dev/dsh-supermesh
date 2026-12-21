@@ -7,7 +7,7 @@ import { Empty } from '@/client/components/empty'
 import { keys } from '@/client/config/query-keys'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
-import { ticketStageMeta } from '@/client/pages/ticket/model'
+import { TICKET_STATUS_META } from '@/client/pages/ticket/model'
 
 export function Relations({ links, ticketId, empty, clear }: { clear?: boolean, links: GetApiSupermeshTicketidResponse['dependencies'], ticketId: string, empty: string }): ReactNode {
   const { openTicket } = useActions()
@@ -28,10 +28,11 @@ export function Relations({ links, ticketId, empty, clear }: { clear?: boolean, 
                   {task && <span className="[overflow-wrap:anywhere]">{task.title}</span>}
                 </Button>
                 {task && (() => {
-                  const meta = ticketStageMeta(task.stage)
+                  const meta = TICKET_STATUS_META[task.status]
                   return <Tag tone={meta.tone}>{t(meta.label)}</Tag>
                 })()}
-                {task?.paused && <Tag tone="warning">{t('ticketStatusPaused')}</Tag>}
+                {task?.needsHuman && <Tag tone="warning">{t('ticketStageNeedsHuman')}</Tag>}
+                {Boolean(task?.paused) && <Tag tone="warning">{t('ticketStatusPaused')}</Tag>}
               </li>
             )
           })}

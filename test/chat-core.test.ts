@@ -1477,9 +1477,6 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
       updatedAt: baseIso,
       startedAt: baseIso,
       endedAt: null,
-      prUrl: null,
-      prState: null,
-      ciState: null,
       paused: 0,
       prepareError: null,
     })
@@ -2086,9 +2083,6 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
         updatedAt: baseIso,
         startedAt: baseIso,
         endedAt: baseIso,
-        prUrl: null,
-        prState: null,
-        ciState: null,
         paused: 0,
         prepareError: null,
       })
@@ -2103,9 +2097,6 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
         updatedAt: baseIso,
         startedAt: null,
         endedAt: baseIso,
-        prUrl: null,
-        prState: null,
-        ciState: null,
         paused: 0,
         prepareError: null,
       })

@@ -30,15 +30,20 @@ beforeEach(async () => {
   await db.insertInto('channel').values({ id: 'ds-bot', name: 'DS Bot', enabled: 1, host: null, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
   await db.insertInto('project').values({ id: projectId, name: projectId, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
   await db.repository.createRepository({ id: 'repo-forge-bind', projectId, name: projectId, slug: 'forge-bind', workspaceId: 'w-forge-bind', directory: '/repo/forge-bind', remoteUrl: 'https://github.com/omdsh-dev/dsh-supermesh', defaultBranch: null, sourceKind: 'clone', enabled: 1, createdAt: at, updatedAt: at })
-  await db.insertInto('ticket').values({ id: ticketId, projectId, channelId: 'github', title: 'report 兜底挂票', description: null, status: 'running', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null }).execute()
+  await db.insertInto('ticket').values({ id: ticketId, projectId, channelId: 'github', title: 'report 兜底挂票', description: null, status: 'running', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, paused: 0, prepareError: null }).execute()
 })
 
 afterEach(cleanup)
 
+async function primaryRepoPr(id: string) {
+  const rows = await db.ticketRepository.listByTicket(id)
+  return rows.find(row => Boolean(row.prUrl)) ?? null
+}
+
 describe('report 带上的变更请求地址', () => {
   it('把属于项目仓库的 PR 挂到票上并订阅话题', async () => {
     expect(await forge.bind(ticketId, url)).toEqual({ ok: true })
-    expect((await db.ticket.findById(ticketId))?.prUrl).toBe(url)
+    expect((await primaryRepoPr(ticketId))?.prUrl).toBe(url)
     expect((await db.ticketThread.listByTicket(ticketId)).map(link => link.threadId)).toEqual([threadId])
     expect((await db.thread.findById(threadId))?.url).toBe(url)
   })
@@ -46,7 +51,7 @@ describe('report 带上的变更请求地址', () => {
   it('dS Bot 来源的票也能挂项目仓库的 GitHub PR', async () => {
     await db.updateTable('ticket').set({ channelId: 'ds-bot' }).where('id', '=', ticketId).execute()
     expect(await forge.bind(ticketId, url)).toEqual({ ok: true })
-    expect((await db.ticket.findById(ticketId))?.prUrl).toBe(url)
+    expect((await primaryRepoPr(ticketId))?.prUrl).toBe(url)
     expect((await db.ticketThread.listByTicket(ticketId)).map(link => link.threadId)).toEqual([threadId])
   })
 
@@ -60,24 +65,24 @@ describe('report 带上的变更请求地址', () => {
     const links = await db.ticketThread.listByTicket(ticketId)
     expect(links).toHaveLength(1)
     expect(await db.thread.findById(links[0]!.threadId)).toMatchObject({ channelId: 'gitlab', kind: 'pull', projectId })
-    expect((await db.ticket.findById(ticketId))?.prUrl).toBe(mrUrl)
+    expect((await primaryRepoPr(ticketId))?.prUrl).toBe(mrUrl)
   })
 
   it('拒绝别的仓库的 PR，票保持未绑定', async () => {
     expect(await forge.bind(ticketId, 'https://github.com/other/repo/pull/4242')).toEqual({ ok: false, reason: 'repository' })
-    expect((await db.ticket.findById(ticketId))?.prUrl).toBeNull()
+    expect(await primaryRepoPr(ticketId)).toBeNull()
     expect(await db.ticketThread.listByTicket(ticketId)).toEqual([])
   })
 
   it('拒绝 issue 地址，只认变更请求', async () => {
     expect(await forge.bind(ticketId, 'https://github.com/omdsh-dev/dsh-supermesh/issues/103')).toEqual({ ok: false, reason: 'repository' })
-    expect((await db.ticket.findById(ticketId))?.prUrl).toBeNull()
+    expect(await primaryRepoPr(ticketId)).toBeNull()
   })
 
   it('票已经结束时不再挂', async () => {
     await db.ticket.finish(ticketId, 'done', at, at)
     expect(await forge.bind(ticketId, url)).toEqual({ ok: false, reason: 'closed' })
-    expect((await db.ticket.findById(ticketId))?.prUrl).toBeNull()
+    expect(await primaryRepoPr(ticketId)).toBeNull()
   })
 
   it('重复带同一个地址是幂等的', async () => {
@@ -87,16 +92,18 @@ describe('report 带上的变更请求地址', () => {
   })
 
   it('拒绝别的票已经认领的 PR，并说明占用者', async () => {
-    await db.insertInto('ticket').values({ id: ownerId, projectId, channelId: 'github', title: '真正的作者', description: null, status: 'done', createdAt: at, updatedAt: at, startedAt: null, endedAt: at, prUrl: url, prState: 'merged', ciState: null, paused: 0, prepareError: null }).execute()
+    await db.insertInto('ticket').values({ id: ownerId, projectId, channelId: 'github', title: '真正的作者', description: null, status: 'done', createdAt: at, updatedAt: at, startedAt: null, endedAt: at, paused: 0, prepareError: null }).execute()
+    await db.ticketRepository.attachMany(ownerId, ['repo-forge-bind'], at)
+    await db.ticketRepository.setPullRequest(ownerId, 'repo-forge-bind', url, 'merged', null, at)
     expect(await forge.bind(ticketId, url)).toEqual({ ok: false, reason: 'owned', owner: ownerId })
-    expect((await db.ticket.findById(ticketId))?.prUrl).toBeNull()
+    expect(await primaryRepoPr(ticketId)).toBeNull()
     expect(await db.ticketThread.listByTicket(ticketId)).toEqual([])
   })
 
   it('同一张票可以继续绑定替换或拆分的 PR，旧 PR 关闭后仍由替换 PR 决定结单', async () => {
     expect(await forge.bind(ticketId, url)).toEqual({ ok: true })
     expect(await forge.bind(ticketId, replacementUrl)).toEqual({ ok: true })
-    expect((await db.ticket.findById(ticketId))?.prUrl).toBe(replacementUrl)
+    expect((await primaryRepoPr(ticketId))?.prUrl).toBe(replacementUrl)
     const links = await db.ticketThread.listByTicket(ticketId)
     expect(links.map(link => [link.threadId, link.ownsPullRequest])).toEqual([
       [threadId, 1],
@@ -104,9 +111,11 @@ describe('report 带上的变更请求地址', () => {
     ])
     const later = '2026-12-03T01:00:00.000Z'
     expect(await db.ticket.closeThread(threadId, 'closed', later)).toEqual([])
-    expect(await db.ticket.findById(ticketId)).toMatchObject({ status: 'running', prUrl: replacementUrl, prState: 'open' })
+    expect(await db.ticket.findById(ticketId)).toMatchObject({ status: 'running' })
+    expect(await primaryRepoPr(ticketId)).toMatchObject({ prUrl: replacementUrl, prState: 'open' })
     expect(await db.ticket.closeThread(replacementThreadId, 'merged', '2026-12-03T02:00:00.000Z')).toEqual([ticketId])
-    expect(await db.ticket.findById(ticketId)).toMatchObject({ status: 'done', prUrl: replacementUrl, prState: 'merged', endedAt: '2026-12-03T02:00:00.000Z' })
+    expect(await db.ticket.findById(ticketId)).toMatchObject({ status: 'done', endedAt: '2026-12-03T02:00:00.000Z' })
+    expect(await primaryRepoPr(ticketId)).toMatchObject({ prUrl: replacementUrl, prState: 'merged' })
   })
 })
 

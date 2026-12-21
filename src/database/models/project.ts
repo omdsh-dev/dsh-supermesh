@@ -2,6 +2,9 @@ import type { Insertable, Kysely, Selectable, Updateable } from 'kysely'
 import type { DB } from '@/database/types'
 import { Model } from 'kysely-model'
 
+export const DEFAULT_PROJECT_ID = 'default_ops'
+export const DEFAULT_PROJECT_NAME = '通用与运维'
+
 export class Project extends Model<DB, 'project'> {
   constructor(db: Kysely<DB>) {
     super(db, 'project', 'id')
@@ -9,6 +12,41 @@ export class Project extends Model<DB, 'project'> {
 
   async findById(id: string): Promise<Selectable<DB['project']> | undefined> {
     return this.db.selectFrom('project').selectAll().where('id', '=', id).executeTakeFirst()
+  }
+
+  async findDefault(): Promise<Selectable<DB['project']> | undefined> {
+    const flagged = await this.db.selectFrom('project').selectAll().where('isDefault', '=', 1).orderBy('createdAt').executeTakeFirst()
+    if (flagged)
+      return flagged
+    return this.findById(DEFAULT_PROJECT_ID)
+  }
+
+  async ensureDefault(): Promise<Selectable<DB['project']>> {
+    const existing = await this.findDefault()
+    if (existing) {
+      if (existing.isDefault !== 1 || existing.enabled !== 1) {
+        const updated = await this.save(existing.id, { isDefault: 1, enabled: 1 })
+        if (updated)
+          return updated
+      }
+      return existing
+    }
+    const now = new Date().toISOString()
+    await this.db
+      .insertInto('project')
+      .values({
+        id: DEFAULT_PROJECT_ID,
+        name: DEFAULT_PROJECT_NAME,
+        enabled: 1,
+        isDefault: 1,
+        orchestratorSessionId: null,
+        defaultMainAgentId: null,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .onConflict(oc => oc.column('id').doUpdateSet({ isDefault: 1, enabled: 1, updatedAt: now }))
+      .execute()
+    return (await this.findById(DEFAULT_PROJECT_ID))!
   }
 
   async listAll(): Promise<Selectable<DB['project']>[]> {
@@ -52,6 +90,7 @@ export class Project extends Model<DB, 'project'> {
       .insertInto('project')
       .values({
         enabled: 1,
+        isDefault: 0,
         orchestratorSessionId: null,
         defaultMainAgentId: null,
         createdAt: now,

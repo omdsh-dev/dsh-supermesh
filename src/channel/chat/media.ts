@@ -77,9 +77,15 @@ export interface LandChatImagesOptions {
   signal?: AbortSignal
 }
 
+export interface FailedChatImage {
+  fileName?: string
+  error: string
+}
+
 export interface LandedChatAttachments {
   images: LandedChatImage[]
   files: ChatAttachmentRecord[]
+  imageErrors?: FailedChatImage[]
 }
 
 export interface LandChatAttachmentsOptions {
@@ -363,37 +369,42 @@ function classifyDownloadFailure(error: unknown, timeoutSignal: AbortSignal): st
 async function landImageAttachment(
   attachment: ChatAttachment,
   context: AttachmentDownloadContext,
-): Promise<LandedChatImage | null> {
+): Promise<{ ok: true, image: LandedChatImage } | { ok: false, error: string }> {
   if (attachment.size !== undefined && attachment.size > context.maxBytes)
-    return null
+    return { ok: false, error: 'attachment_too_large' }
 
   const timeoutSignal = AbortSignal.timeout(context.timeoutMs)
   const combinedSignal = context.signal ? AbortSignal.any([context.signal, timeoutSignal]) : timeoutSignal
 
   try {
     const bytes = await downloadAttachmentBytes(attachment, context, combinedSignal)
-    if (bytes.byteLength === 0 || bytes.byteLength > context.maxBytes)
-      return null
+    if (bytes.byteLength === 0)
+      return { ok: false, error: 'attachment_empty' }
+    if (bytes.byteLength > context.maxBytes)
+      return { ok: false, error: 'attachment_too_large' }
 
     const sniffed = sniffImageMagicBytes(bytes)
     if (!sniffed)
-      return null
+      return { ok: false, error: 'unsupported_image_format' }
 
     const sha256Prefix = createHash('sha256').update(bytes).digest('hex').slice(0, 16)
     const fileName = `${sha256Prefix}${sniffed.ext}`
     const localPath = await persistAttachmentFile(context.dir, fileName, bytes)
     return {
-      localPath,
-      fileName,
-      mimeType: sniffed.mimeType,
-      size: bytes.byteLength,
-      sha256Prefix,
+      ok: true,
+      image: {
+        localPath,
+        fileName,
+        mimeType: sniffed.mimeType,
+        size: bytes.byteLength,
+        sha256Prefix,
+      },
     }
   }
   catch (error) {
     if (context.signal?.aborted)
       throw error
-    return null
+    return { ok: false, error: classifyDownloadFailure(error, timeoutSignal) }
   }
 }
 
@@ -454,19 +465,22 @@ export async function landChatAttachments(options: LandChatAttachmentsOptions): 
   const maxFileBytes = options.maxFileBytes ?? CHAT_FILE_MAX_BYTES
   const images: LandedChatImage[] = []
   const files: ChatAttachmentRecord[] = []
+  const imageErrors: FailedChatImage[] = []
 
   for (const attachment of options.attachments) {
     options.signal?.throwIfAborted()
     if (attachment.kind === 'image') {
-      const landed = await landImageAttachment(attachment, {
+      const outcome = await landImageAttachment(attachment, {
         dir,
         maxBytes: maxImageBytes,
         timeoutMs: options.timeoutMs ?? CHAT_IMAGE_TIMEOUT_MS,
         downloadAttachment: options.downloadAttachment,
         signal: options.signal,
       })
-      if (landed)
-        images.push(landed)
+      if (outcome.ok)
+        images.push(outcome.image)
+      else
+        imageErrors.push({ ...(attachment.fileName ? { fileName: attachment.fileName } : {}), error: outcome.error })
       continue
     }
     files.push(await landFileAttachment(attachment, {
@@ -478,7 +492,7 @@ export async function landChatAttachments(options: LandChatAttachmentsOptions): 
     }))
   }
 
-  return { images, files }
+  return { images, files, ...(imageErrors.length ? { imageErrors } : {}) }
 }
 
 export async function landChatImages(options: LandChatImagesOptions): Promise<LandedChatImage[]> {
@@ -493,15 +507,15 @@ export async function landChatImages(options: LandChatImagesOptions): Promise<La
 
   for (const attachment of images) {
     options.signal?.throwIfAborted()
-    const item = await landImageAttachment(attachment, {
+    const outcome = await landImageAttachment(attachment, {
       dir,
       maxBytes,
       timeoutMs,
       downloadAttachment: options.downloadAttachment,
       signal: options.signal,
     })
-    if (item)
-      landed.push(item)
+    if (outcome.ok)
+      landed.push(outcome.image)
   }
 
   return landed
@@ -509,6 +523,18 @@ export async function landChatImages(options: LandChatImagesOptions): Promise<La
 
 export function formatLandedImageLines(paths: readonly string[]): string {
   return paths.map(path => `[图片附件: ${path}]`).join('\n')
+}
+
+export function formatFailedImageLines(errors: readonly FailedChatImage[] | undefined): string {
+  if (!errors?.length)
+    return ''
+  return errors.map((item) => {
+    const label = item.fileName ? `${sanitizeDisplayName(item.fileName)} ` : ''
+    const reason = item.error === 'unsupported_image_format'
+      ? '不支持的图片格式'
+      : formatAttachmentFailureReason(item.error)
+    return `[图片附件下载失败: ${label}（${reason}）]`
+  }).join('\n')
 }
 
 function attachmentKindLabel(kind: ChatAttachmentRecord['kind'], landed: boolean): string {

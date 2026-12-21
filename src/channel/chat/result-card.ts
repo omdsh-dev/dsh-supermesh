@@ -1,4 +1,4 @@
-import type { ChatRepoAddPrompt, ChatResultCardData, ChatResultCardRepo } from '@/channel/chat/types'
+import type { ChatRepoAddPrompt, ChatResultCardData, ChatResultCardRepo, ChatTicketImageRef } from '@/channel/chat/types'
 import type { TicketRepositoryStatus, TicketStatus } from '@/database/types'
 import type { RepoActionPayload } from '@/service/repository.types'
 import type { MergeMethod } from '@/service/result.types'
@@ -17,6 +17,8 @@ import { chatPlatformOf, isChatChannelId } from '@/channel/chat/registry'
 import { db } from '@/database'
 import { deliverable } from '@/service/deliverable'
 import { result } from '@/service/result'
+import { setting } from '@/service/setting'
+import { latestWorker as pickLatestWorker } from '@/utils/ticket-state'
 
 export const RESULT_STATUS_LABELS: Record<TicketStatus, string> = {
   queued: '排队中',
@@ -141,10 +143,11 @@ export function isAbsoluteHttpUrl(value: string): boolean {
 }
 
 export function formatPlainResultCard(data: ChatResultCardData, options?: { channelPlatform?: ChatPlatformId | BotPlatformId }): string {
+  const isTask = data.deliveryMode === 'task'
   const badge = data.status === 'ready'
     ? '结果待验收'
     : data.status === 'done'
-      ? '已合入完成'
+      ? (isTask ? '任务已完成' : '已合入完成')
       : data.status === 'cancelled'
         ? '已放弃'
         : data.status === 'running'
@@ -179,11 +182,44 @@ export function formatPlainResultCard(data: ChatResultCardData, options?: { chan
       lines.push(`• ${formatDeliveryMetricLine(metric)}`)
   }
 
-  const attachmentSummary = summarizeDeliverableAttachments(pkg)
-  if (attachmentSummary)
-    lines.push('', attachmentSummary)
+  const publicOrigin = setting.publicBaseUrl()?.trim().replace(/\/+$/, '') || ''
+  const isDsBot = options?.channelPlatform === 'ds-bot'
+  if (isDsBot && publicOrigin) {
+    const outputList = data.outputImages ?? []
+    const inputList = data.inputImages ?? []
+    if (outputList.length > 0) {
+      lines.push('', '交付成果图：')
+      for (const img of outputList.slice(0, 4)) {
+        if (img.url)
+          lines.push(`![${img.caption || img.name}](${publicOrigin}${img.url})`)
+      }
+    }
+    if (inputList.length > 0) {
+      lines.push('', '工单发起图片：')
+      for (const img of inputList.slice(0, 3)) {
+        if (img.url)
+          lines.push(`![${img.caption || img.name}](${publicOrigin}${img.url})`)
+      }
+    }
+  }
+  else {
+    const attachmentSummary = summarizeDeliverableAttachments(pkg)
+    const inputCount = data.inputImages?.length ?? 0
+    if (isDsBot) {
+      const totalImgs = (data.outputImages?.length ?? 0) + inputCount
+      if (totalImgs > 0)
+        lines.push('', `包含 ${totalImgs} 张图片素材/成果图，请在结果页查看。`)
+    }
+    else if (attachmentSummary || inputCount > 0) {
+      const parts = [
+        attachmentSummary,
+        inputCount > 0 ? `${inputCount} 张发起图片` : null,
+      ].filter(Boolean)
+      lines.push('', parts.join(' · '))
+    }
+  }
 
-  if (data.repositories.length > 0) {
+  if (!isTask && data.repositories.length > 0) {
     lines.push('', '涉及仓库：')
     for (const repo of data.repositories) {
       const status = REPO_STATUS_LABELS[repo.status] ?? repo.status
@@ -193,19 +229,45 @@ export function formatPlainResultCard(data: ChatResultCardData, options?: { chan
     }
   }
   lines.push('', `查看结果：${data.resultUrl}`)
-  if (data.status === 'ready') {
+  if (data.status === 'ready' && !isTask) {
     const isTextFirst = options?.channelPlatform === 'ds-bot' || options?.channelPlatform === 'wechat'
     lines.push(isTextFirst
       ? '可回复「合入」一键合入、回复「放弃」取消，或回复「拒绝：<原因>」/「修改：<你的意见>」打回继续修改。'
       : '可点击卡片按钮操作，或回复「合入」/「拒绝：<原因>」/「放弃」。')
   }
+  else if (data.status === 'done' && isTask) {
+    lines.push('如需补充修改或继续处理，可回复「修改：<你的意见>」。')
+  }
   return lines.join('\n')
+}
+
+async function loadTicketImageRefs(ticketId: string): Promise<{ inputImages: ChatTicketImageRef[], outputImages: ChatTicketImageRef[] }> {
+  const rows = await db.ticketMedia.listByTicket(ticketId).catch(() => [])
+  const inputImages: ChatTicketImageRef[] = []
+  const outputImages: ChatTicketImageRef[] = []
+  for (const row of rows) {
+    if (row.kind !== 'image')
+      continue
+    const ref: ChatTicketImageRef = {
+      id: row.id,
+      name: row.name,
+      path: row.path,
+      url: `/api/supermesh/ticket/${encodeURIComponent(ticketId)}/media/${encodeURIComponent(row.id)}`,
+      caption: row.caption,
+    }
+    if (row.role === 'input')
+      inputImages.push(ref)
+    else
+      outputImages.push(ref)
+  }
+  return { inputImages, outputImages }
 }
 
 export async function buildResultCardData(ticketId: string): Promise<ChatResultCardData | null> {
   const ticket = await db.ticket.findById(ticketId)
   if (!ticket)
     return null
+  const { inputImages, outputImages } = await loadTicketImageRefs(ticketId)
   try {
     const view = await result.getTicketResult(ticketId)
     const repositories: ChatResultCardRepo[] = view.repositories.map(repo => ({
@@ -234,14 +296,17 @@ export async function buildResultCardData(ticketId: string): Promise<ChatResultC
       title: view.title,
       projectName: view.projectName,
       status: view.status,
+      deliveryMode: view.deliveryMode,
       summary,
       resultUrl: view.resultUrl,
       repositories,
       totals: view.totals,
       hasConflicts: conflictFiles.length > 0,
       conflictFiles,
-      canMerge: view.status === 'ready' && (repositories.length === 0 || repositories.some(repo => repo.status === 'ready' || repo.status === 'rejected')),
+      canMerge: view.deliveryMode === 'code' && view.status === 'ready' && repositories.some(repo => repo.status === 'ready' || repo.status === 'rejected'),
       deliverables: view.deliverables ?? null,
+      ...(inputImages.length > 0 ? { inputImages } : {}),
+      ...(outputImages.length > 0 ? { outputImages } : {}),
     }
   }
   catch {
@@ -251,7 +316,7 @@ export async function buildResultCardData(ticketId: string): Promise<ChatResultC
       db.worker.listByTicket(ticket.id),
       deliverable.load(ticket.id).catch(() => null),
     ])
-    const latestWorker = workers.at(-1)
+    const latestWorker = pickLatestWorker(workers)
     const repositories: ChatResultCardRepo[] = repoLinks.map(repo => ({
       repositoryId: repo.repositoryId,
       name: repo.repositoryName,
@@ -267,7 +332,7 @@ export async function buildResultCardData(ticketId: string): Promise<ChatResultC
       additions: 0,
       deletions: 0,
       mergeError: repo.mergeError,
-      availableMergeMethods: repo.status === 'merged' || repo.status === 'closed'
+      availableMergeMethods: ticket.deliveryMode === 'task' || repo.status === 'merged' || repo.status === 'closed'
         ? []
         : (repo.prUrl && repo.prState !== 'merged' && repo.prState !== 'closed'
             ? ['pr', 'merge', 'squash']
@@ -281,14 +346,17 @@ export async function buildResultCardData(ticketId: string): Promise<ChatResultC
       title: ticket.title,
       projectName: project?.name ?? ticket.projectId,
       status: ticket.status,
+      deliveryMode: ticket.deliveryMode,
       summary: ticket.resultSummary?.trim() || latestWorker?.report?.trim() || '',
       resultUrl: result.buildResultUrl(ticket.id),
       repositories,
       totals: { filesChanged: 0, additions: 0, deletions: 0 },
       hasConflicts: conflictFiles.length > 0,
       conflictFiles,
-      canMerge: ticket.status === 'ready' && (repositories.length === 0 || repositories.some(repo => repo.status === 'ready' || repo.status === 'rejected')),
+      canMerge: ticket.deliveryMode === 'code' && ticket.status === 'ready' && repositories.some(repo => repo.status === 'ready' || repo.status === 'rejected'),
       deliverables,
+      ...(inputImages.length > 0 ? { inputImages } : {}),
+      ...(outputImages.length > 0 ? { outputImages } : {}),
     }
   }
 }
@@ -344,7 +412,7 @@ export async function notifyTicketReady(
     : (chatPlatformOf(channelId) ?? undefined)
   const message = formatPlainResultCard(cardData, { channelPlatform: platform })
   const workers = await db.worker.listByTicket(ticket.id)
-  const latestWorker = workers.at(-1)
+  const latestWorker = pickLatestWorker(workers)
   const revisionKey = latestWorker?.reportAt ?? latestWorker?.endedAt ?? ticket.updatedAt
   const dedupeKey = options?.forceNew
     ? `result:${ticket.id}:${revisionKey}:${Date.now()}`
@@ -363,7 +431,7 @@ export async function notifyTicketReady(
   }
 
   if (platform === 'feishu')
-    await finalizeFeishuProgressCard(ticket.id, 'ready').catch(() => undefined)
+    await finalizeFeishuProgressCard(ticket.id, ticket.deliveryMode === 'task' ? 'done' : 'ready').catch(() => undefined)
 
   if (!options?.forceNew) {
     const existing = await db.inbox.findLatestResultByTicket(ticket.id, channelId)
@@ -409,7 +477,7 @@ export async function notifyTicketReady(
           targetId: extracted.chatId,
         }
       : {}),
-    title: `结果待验收 · ${ticket.id} ${ticket.title}`,
+    title: `${ticket.deliveryMode === 'task' ? '任务已完成' : '结果待验收'} · ${ticket.id} ${ticket.title}`,
     message,
   })
 

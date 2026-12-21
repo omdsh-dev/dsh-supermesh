@@ -263,6 +263,22 @@ export class TicketRepository {
       .execute()
   }
 
+  async markNoChanges(ticketId: string, repositoryId: string, updatedAt = new Date().toISOString()): Promise<Selectable<DB['ticket_repository']> | undefined> {
+    return this.setStatus(ticketId, repositoryId, 'closed', updatedAt, {
+      mergeMethod: 'no_changes',
+      mergedAt: updatedAt,
+      mergeError: null,
+    })
+  }
+
+  async resetToPending(ticketId: string, updatedAt = new Date().toISOString()): Promise<void> {
+    await this.db
+      .updateTable('ticket_repository')
+      .set({ status: 'pending', mergeError: null, updatedAt })
+      .where('ticketId', '=', ticketId)
+      .execute()
+  }
+
   async areAllSettled(ticketId: string): Promise<boolean> {
     const rows = await this.listByTicket(ticketId)
     return rows.length > 0 && rows.every(row => SETTLED_STATUS.includes(row.status))

@@ -189,6 +189,40 @@ function buildApprovalBodyMarkdown(approval: ChatApprovalSummary, question?: str
   return lines.join('\n') || '检测到可跟进事项，请确认是否创建工单。'
 }
 
+function buildFeishuInputImageElements(
+  inputImages: readonly { name?: string, path: string, caption?: string | null }[] | undefined,
+  feishuInputImageKeys: Record<string, string> | undefined,
+  sectionLabel = '工单发起图片',
+): Record<string, unknown>[] {
+  if (!inputImages?.length || !feishuInputImageKeys)
+    return []
+  const items: Array<{ imageKey: string, alt: string }> = []
+  for (const img of inputImages) {
+    const key = feishuInputImageKeys[img.path]
+    if (!key)
+      continue
+    items.push({ imageKey: key, alt: clampSingleLine(img.caption?.trim() || img.name?.trim() || sectionLabel, 60) })
+  }
+  if (!items.length)
+    return []
+  const elements: Record<string, unknown>[] = [
+    {
+      tag: 'markdown',
+      content: `**${sectionLabel}**`,
+    },
+  ]
+  for (const item of items) {
+    elements.push({
+      tag: 'img',
+      img_key: item.imageKey,
+      alt: { tag: 'plain_text', content: item.alt },
+      mode: 'fit_horizontal',
+      preview: true,
+    })
+  }
+  return elements
+}
+
 export function buildFeishuApprovalCard(
   approval: ChatApprovalSummary,
   question?: string,
@@ -196,12 +230,12 @@ export function buildFeishuApprovalCard(
 export function buildFeishuApprovalCard(
   approval: ChatApprovalSummary,
   question: string | undefined,
-  options: { visualPackage?: DeliveryPackage | null, feishuImageKeys?: Record<string, string> },
+  options: { visualPackage?: DeliveryPackage | null, feishuImageKeys?: Record<string, string>, inputImages?: readonly { name?: string, path: string, caption?: string | null }[], feishuInputImageKeys?: Record<string, string> },
 ): FeishuInteractiveCard
 export function buildFeishuApprovalCard(
   approval: ChatApprovalSummary,
   question?: string,
-  options?: { visualPackage?: DeliveryPackage | null, feishuImageKeys?: Record<string, string> },
+  options?: { visualPackage?: DeliveryPackage | null, feishuImageKeys?: Record<string, string>, inputImages?: readonly { name?: string, path: string, caption?: string | null }[], feishuInputImageKeys?: Record<string, string> },
 ): FeishuInteractiveCard {
   const isPreset = approval.kind === 'group_preset'
   const presetLabel = approval.targetPreset ? CHAT_SCENARIO_PRESET_LABELS[approval.targetPreset] : '自定义'
@@ -209,13 +243,16 @@ export function buildFeishuApprovalCard(
     ? `群聊预设切换确认 · ${presetLabel}`
     : (approval.title?.trim() ? `建单确认 · ${approval.title.trim()}` : '建单确认')
   const markdown = buildApprovalBodyMarkdown(approval, question)
+  const inputImageElements = buildFeishuInputImageElements(options?.inputImages, options?.feishuInputImageKeys, '发起附图')
 
-  if (options?.visualPackage) {
-    const visualElements = buildFeishuVisualElements(
-      options.visualPackage,
-      options.feishuImageKeys ?? {},
-      { fallbackAlt: headerTitle },
-    )
+  if (options?.visualPackage || inputImageElements.length > 0) {
+    const visualElements = options?.visualPackage
+      ? buildFeishuVisualElements(
+          options.visualPackage,
+          options.feishuImageKeys ?? {},
+          { fallbackAlt: headerTitle },
+        )
+      : []
     return {
       schema: '2.0',
       config: {
@@ -236,6 +273,7 @@ export function buildFeishuApprovalCard(
             content: markdown,
           },
           ...visualElements,
+          ...inputImageElements,
           { tag: 'hr' },
           {
             tag: 'column_set',
@@ -353,6 +391,7 @@ export function buildFeishuApprovalCard(
 export function buildFeishuApprovalDecisionCard(
   summary: ChatApprovalSummary,
   statusText: string,
+  preservedImages?: readonly { imageKey: string, caption?: string }[],
 ): FeishuV1Card {
   const isApproved = summary.status === 'approved'
   const isRejected = summary.status === 'rejected'
@@ -371,6 +410,14 @@ export function buildFeishuApprovalDecisionCard(
   if (summary.decidedBy?.trim() && !noteParts[0]!.includes(summary.decidedBy.trim()))
     noteParts.push(`操作人：${summary.decidedBy.trim()}`)
 
+  const imageElements: Record<string, unknown>[] = (preservedImages ?? []).slice(0, 4).map(item => ({
+    tag: 'img',
+    img_key: item.imageKey,
+    alt: { tag: 'plain_text', content: clampSingleLine(item.caption || '原附图', 60) },
+    mode: 'fit_horizontal',
+    preview: true,
+  }))
+
   return {
     config: {
       wide_screen_mode: true,
@@ -388,6 +435,7 @@ export function buildFeishuApprovalDecisionCard(
         tag: 'markdown',
         content: markdown,
       },
+      ...imageElements,
       {
         tag: 'hr',
       },
@@ -445,32 +493,36 @@ export function buildFeishuAskCard(
   askId: string,
   question: string,
   explicitOptions: readonly FeishuParsedOption[] | undefined,
-  options: { visualPackage?: DeliveryPackage | null, feishuImageKeys?: Record<string, string> },
+  options: { visualPackage?: DeliveryPackage | null, feishuImageKeys?: Record<string, string>, inputImages?: readonly { name?: string, path: string, caption?: string | null }[], feishuInputImageKeys?: Record<string, string> },
 ): FeishuInteractiveCard
 export function buildFeishuAskCard(
   askId: string,
   question: string,
   explicitOptions?: readonly FeishuParsedOption[],
-  options?: { visualPackage?: DeliveryPackage | null, feishuImageKeys?: Record<string, string> },
+  options?: { visualPackage?: DeliveryPackage | null, feishuImageKeys?: Record<string, string>, inputImages?: readonly { name?: string, path: string, caption?: string | null }[], feishuInputImageKeys?: Record<string, string> },
 ): FeishuInteractiveCard {
   const parsed = explicitOptions?.length
     ? { prompt: question.trim(), options: [...explicitOptions] }
     : parseFeishuAskOptions(question)
 
   const hasOptions = parsed.options.length >= 2
+  const inputImageElements = buildFeishuInputImageElements(options?.inputImages, options?.feishuInputImageKeys, '关联发起图片')
 
-  if (options?.visualPackage) {
-    const visualElements = buildFeishuVisualElements(
-      options.visualPackage,
-      options.feishuImageKeys ?? {},
-      { fallbackAlt: options.visualPackage.headline || '附图' },
-    )
+  if (options?.visualPackage || inputImageElements.length > 0) {
+    const visualElements = options?.visualPackage
+      ? buildFeishuVisualElements(
+          options.visualPackage,
+          options.feishuImageKeys ?? {},
+          { fallbackAlt: options.visualPackage.headline || '附图' },
+        )
+      : []
     const v2Elements: Record<string, unknown>[] = [
       {
         tag: 'markdown',
         content: question.trim(),
       },
       ...visualElements,
+      ...inputImageElements,
       { tag: 'hr' },
     ]
     if (hasOptions) {
@@ -635,6 +687,7 @@ export function buildFeishuAskClosedCard(input: {
   status: 'answered' | 'dismissed'
   answer?: string
   note: string
+  preservedImages?: readonly { imageKey: string, caption?: string }[]
 }): FeishuV1Card {
   const isAnswered = input.status === 'answered'
   const baseQuestion = input.question.trim()
@@ -646,6 +699,13 @@ export function buildFeishuAskClosedCard(input: {
     markdownParts.push(`**已回复：** ${answerText.slice(0, 500)}`)
   const content = markdownParts.join('\n\n') || (isAnswered ? '该提问已回答。' : '该提问已关闭/忽略。')
   const noteText = input.note.trim() || (isAnswered ? '已回答' : '已关闭 / 已忽略')
+  const imageElements: Record<string, unknown>[] = (input.preservedImages ?? []).slice(0, 4).map(item => ({
+    tag: 'img',
+    img_key: item.imageKey,
+    alt: { tag: 'plain_text', content: clampSingleLine(item.caption || '原附图', 60) },
+    mode: 'fit_horizontal',
+    preview: true,
+  }))
 
   return {
     config: {
@@ -664,6 +724,7 @@ export function buildFeishuAskClosedCard(input: {
         tag: 'markdown',
         content,
       },
+      ...imageElements,
       {
         tag: 'hr',
       },
@@ -684,6 +745,7 @@ export function buildFeishuAskAnsweredCard(
   question: string,
   selectedText: string,
   actor?: string,
+  preservedImages?: readonly { imageKey: string, caption?: string }[],
 ): FeishuV1Card {
   const noteParts = [`已选择：${selectedText}`]
   if (actor?.trim())
@@ -693,6 +755,7 @@ export function buildFeishuAskAnsweredCard(
     status: 'answered',
     answer: selectedText,
     note: noteParts.join(' · '),
+    preservedImages,
   })
 }
 
@@ -1674,6 +1737,7 @@ export function buildFeishuResultCard(
   data: ChatResultCardData,
   options?: { note?: string },
 ): FeishuV2Card {
+  const isTask = data.deliveryMode === 'task'
   const isReady = data.status === 'ready'
   const isDone = data.status === 'done'
   const isCancelled = data.status === 'cancelled'
@@ -1690,7 +1754,7 @@ export function buildFeishuResultCard(
           ? 'orange'
           : 'blue'
   const headerPrefix = isDone
-    ? '已合入完成'
+    ? (isTask ? '任务已完成' : '已合入完成')
     : isCancelled
       ? '已放弃'
       : isRunning
@@ -1779,8 +1843,11 @@ export function buildFeishuResultCard(
   }
 
   const visualBlocks = pkg ? buildRenderableVisualBlocks(pkg.visuals, imageKeys) : []
+  const inputImageElements = buildFeishuInputImageElements(data.inputImages, data.feishuInputImageKeys, '工单发起图片')
   if (visualBlocks.length > 0)
     elements.push(...visualBlocks[0]!)
+  else if (inputImageElements.length > 0)
+    elements.push(...inputImageElements.slice(0, 3))
 
   detailSections.push(...buildChangeOverviewDetailLines(pkg?.changeOverview))
 
@@ -1798,7 +1865,8 @@ export function buildFeishuResultCard(
   }
 
   const extraVisualBlocks = visualBlocks.slice(1)
-  if (detailSections.length > 0 || extraVisualBlocks.length > 0) {
+  const foldedInputImages = visualBlocks.length > 0 ? inputImageElements : inputImageElements.slice(3)
+  if (detailSections.length > 0 || extraVisualBlocks.length > 0 || foldedInputImages.length > 0) {
     const panelElements: Record<string, unknown>[] = []
     if (detailSections.length > 0) {
       panelElements.push({
@@ -1808,6 +1876,9 @@ export function buildFeishuResultCard(
     }
     for (const block of extraVisualBlocks)
       panelElements.push(...block)
+    if (foldedInputImages.length > 0)
+      panelElements.push(...foldedInputImages)
+    const hasMoreImages = extraVisualBlocks.length > 0 || foldedInputImages.length > 0
     elements.push({
       tag: 'collapsible_panel',
       expanded: false,
@@ -1815,7 +1886,7 @@ export function buildFeishuResultCard(
       header: {
         title: {
           tag: 'plain_text',
-          content: extraVisualBlocks.length > 0 ? '查看改动明细、验证与更多截图' : '查看改动明细与验证',
+          content: hasMoreImages ? '查看明细、发起图片与更多截图' : '查看改动明细与验证',
         },
       },
       elements: panelElements,
@@ -1828,7 +1899,7 @@ export function buildFeishuResultCard(
     tailLines.push(`**相关链接：** ${urlArtifacts.slice(0, 4).map(a => `[${a.title}](${a.url})`).join(' · ')}`)
   }
 
-  if (data.repositories.length > 0) {
+  if (!isTask && data.repositories.length > 0) {
     if (tailLines.length > 0)
       tailLines.push('')
     for (const repo of data.repositories) {
@@ -1854,7 +1925,7 @@ export function buildFeishuResultCard(
   }
 
   const actionColumns: Record<string, unknown>[] = []
-  if (isReady) {
+  if (isReady && !isTask) {
     if (data.repositories.length === 0) {
       actionColumns.push(v2ButtonColumn({
         tag: 'button',
@@ -1986,7 +2057,7 @@ export function buildFeishuResultCard(
     )
   }
 
-  if (isReady) {
+  if (isReady || (isTask && isDone)) {
     elements.push({
       tag: 'form',
       name: `result_reject_form_${data.ticketId.replace(/[^\w-]/g, '_')}`,
@@ -1996,15 +2067,15 @@ export function buildFeishuResultCard(
           name: 'reject_reason',
           placeholder: {
             tag: 'plain_text',
-            content: '如需打回修改，请填写修改原因或具体意见…',
+            content: isTask ? '如需继续处理或补充修改，请填写反馈意见…' : '如需打回修改，请填写修改原因或具体意见…',
           },
           width: 'fill',
         },
         {
           tag: 'button',
           name: 'submit_reject',
-          text: { tag: 'plain_text', content: '提交打回' },
-          type: 'danger',
+          text: { tag: 'plain_text', content: isTask ? '继续处理' : '提交打回' },
+          type: isTask ? 'default' : 'danger',
           form_action_type: 'submit',
           behaviors: [
             {

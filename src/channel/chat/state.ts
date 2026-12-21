@@ -21,7 +21,7 @@ import type {
 } from '@/types/chat'
 import { now } from '@/channel/_shared/primitives'
 import { extractChatScopeAndId } from '@/channel/chat/config'
-import { formatAttachmentLines, formatLandedImageLines, landChatAttachments } from '@/channel/chat/media'
+import { formatAttachmentLines, formatFailedImageLines, formatLandedImageLines, landChatAttachments } from '@/channel/chat/media'
 import { db } from '@/database'
 import { triggerRouting } from '@/service/trigger-routing'
 import { formatActorDisplay, sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
@@ -84,6 +84,7 @@ export interface ChatDeliveryReceipt {
 export interface LandedInboundAttachments {
   imagePaths: string[]
   files: ChatAttachmentRecord[]
+  imageErrors?: Array<{ fileName?: string, error: string }>
 }
 
 export interface StoredAskMessageRef {
@@ -344,12 +345,14 @@ export async function landInboundAttachments(
   return {
     imagePaths: landed.images.map(item => item.localPath),
     files: landed.files,
+    ...(landed.imageErrors?.length ? { imageErrors: landed.imageErrors } : {}),
   }
 }
 
 export function formatInboundAttachmentLines(landed: LandedInboundAttachments): string {
   return [
     formatLandedImageLines(landed.imagePaths),
+    formatFailedImageLines(landed.imageErrors),
     formatAttachmentLines(landed.files),
   ].filter(Boolean).join('\n')
 }

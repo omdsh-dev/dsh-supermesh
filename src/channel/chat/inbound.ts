@@ -309,23 +309,30 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
 
     if (!targetTicketId && effectiveMentioned) {
       const linkedTicketIds = await db.ticketThread.listTicketIds(threadId)
-      const readyTickets = (await Promise.all(linkedTicketIds.map(id => db.ticket.findById(id))))
-        .filter((ticket): ticket is NonNullable<typeof ticket> => Boolean(ticket && ticket.status === 'ready'))
+      const candidates = (await Promise.all(linkedTicketIds.map(id => db.ticket.findById(id))))
+        .filter((ticket): ticket is NonNullable<typeof ticket> => Boolean(
+          ticket && (ticket.status === 'ready' || (parsed.action === 'reject' && ticket.status === 'done')),
+        ))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      if (readyTickets.length > 0)
-        targetTicketId = readyTickets[0]!.id
+      if (candidates.length > 0)
+        targetTicketId = candidates[0]!.id
     }
 
     if (!targetTicketId)
       return null
 
     const ticket = await db.ticket.findById(targetTicketId)
-    if (!ticket || ticket.status !== 'ready')
+    if (!ticket)
+      return null
+    const canHandleNatural = parsed.action === 'reject'
+      ? (ticket.status === 'ready' || ticket.status === 'done')
+      : ticket.status === 'ready'
+    if (!canHandleNatural)
       return null
 
     if (parsed.action === 'merge') {
       const repos = await db.ticketRepository.listByTicket(ticket.id)
-      if (repos.length === 0) {
+      if (ticket.deliveryMode === 'task' || repos.length === 0) {
         await resultService.accept(ticket.id)
         await helpers.sendSystemReply(message, resolvedRef.refId, threadId, `result-accept:${message.messageId}`, `已确认完成工单 ${ticket.id}（${ticket.title}）。`, signal)
         return { action: 'answered', reason: 'result_accepted', threadId }
@@ -396,7 +403,10 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
       const ticket = await db.ticket.findById(ticketId)
       if (!ticket)
         return { ok: false, status: 'not_found' }
-      if (ticket.status !== 'ready') {
+      const canActOnResult = action.decision === 'result_reject'
+        ? (ticket.status === 'ready' || ticket.status === 'done')
+        : ticket.status === 'ready'
+      if (!canActOnResult) {
         const cardData = await buildResultCardData(ticket.id)
         return { ok: true, status: 'already_decided', ...(cardData ? { resultCard: cardData } : {}) }
       }
@@ -422,7 +432,7 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
       if (action.decision === 'result_merge') {
         try {
           const repos = await db.ticketRepository.listByTicket(ticket.id)
-          if (repos.length === 0) {
+          if (ticket.deliveryMode === 'task' || repos.length === 0) {
             await resultService.accept(ticket.id)
             const cardData = await buildResultCardData(ticket.id)
             return { ok: true, status: 'merged', ...(cardData ? { resultCard: cardData } : {}) }
@@ -1070,7 +1080,7 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
       senderId: message.senderId,
       senderName: actorLabel,
       scope: 'group',
-      text: passiveText,
+      text: message.text,
       createdAt,
       ...(message.replyToMessageId ? { replyToMessageId: message.replyToMessageId } : {}),
       ...(message.rootId ? { rootId: message.rootId } : {}),
@@ -1100,7 +1110,7 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
           messageId: message.messageId,
           senderId: message.senderId,
           senderName: actorLabel,
-          text: passiveText,
+          text: message.text,
           createdAt,
           rootId: message.rootId,
           replyToMessageId: message.replyToMessageId,

@@ -11,6 +11,7 @@ import { GitBranchIcon } from '@/client/components/icons'
 import { keys } from '@/client/config/query-keys'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
+import { TICKET_DELIVERY_MODE_META } from '@/client/pages/ticket/model'
 
 type ReadyResultItem = GetApiSupermeshPendingResponse['readyResults'][number]
 type ReadyResultDeliverables = NonNullable<ReadyResultItem['deliverables']> & {
@@ -195,7 +196,9 @@ export function ReadyResultsCard({
                 <ul className="m-0 flex list-none flex-col gap-3 p-0">
                   {results.map((item) => {
                     const busy = busyTicketId === item.ticketId && (mergeAll.isPending || acceptTicket.isPending)
-                    const hasMergeableRepos = item.repositories.some(repo => repo.status !== 'merged' && repo.status !== 'closed')
+                    const isTask = item.deliveryMode === 'task'
+                    const deliveryMeta = TICKET_DELIVERY_MODE_META[item.deliveryMode]
+                    const hasMergeableRepos = !isTask && item.repositories.some(repo => repo.status !== 'merged' && repo.status !== 'closed')
                     const feedback = feedbackByTicket[item.ticketId]
                     const deliverables: ReadyResultDeliverables | null = item.deliverables
                     const previewRadar = selectPreviewRadarDimensions(deliverables?.changeOverview?.dimensions ?? [])
@@ -216,6 +219,7 @@ export function ReadyResultsCard({
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="font-mono text-xs text-(--dsw-alias-label-tertiary)">{item.ticketId}</span>
                               <Tag tone="outline">{item.projectName}</Tag>
+                              <Tag tone={deliveryMeta.tone}>{t(deliveryMeta.label)}</Tag>
                               {item.hasMergeError && <Tag tone="danger">{t('ticketBoardMergeErrorBadge')}</Tag>}
                             </div>
                             <h3 className="m-0 mt-1 text-[14px] leading-5 font-medium text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]">
@@ -229,7 +233,7 @@ export function ReadyResultsCard({
                               variant="primary"
                               onClick={() => openResult(item.ticketId)}
                             >
-                              {t('actionCenterViewResultAndMerge')}
+                              {t(isTask ? 'actionCenterViewResult' : 'actionCenterViewResultAndMerge')}
                             </Button>
                             {hasMergeableRepos
                               ? (
@@ -359,6 +363,7 @@ export function ReadyResultsCard({
                           <div className="flex flex-wrap items-center gap-2">
                             {item.repositories.map((repo) => {
                               const statusMeta = REPO_STATUS_META[repo.status]
+                              const isNoChanges = repo.status === 'closed' && repo.mergeMethod === 'no_changes'
                               return (
                                 <span
                                   key={repo.repositoryId}
@@ -372,7 +377,7 @@ export function ReadyResultsCard({
                                     </span>
                                   )}
                                   <Tag tone={repo.mergeError ? 'danger' : statusMeta.tone} className="px-1.5! py-0! text-[10px]! leading-4!">
-                                    {t(repo.mergeError ? 'ticketBoardMergeErrorBadge' : statusMeta.label)}
+                                    {t(repo.mergeError ? 'ticketBoardMergeErrorBadge' : isNoChanges ? 'resultPageRepoNoChanges' : statusMeta.label)}
                                   </Tag>
                                 </span>
                               )

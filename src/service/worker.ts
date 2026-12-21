@@ -4,11 +4,13 @@ import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Selectable } from 'kysely'
 import type { InboxRow } from '@/database/inbox-roles'
 import type { DB, WorkerPriority } from '@/database/types'
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { access, mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import process from 'node:process'
+import { promisify } from 'node:util'
 import { joinAssistantStreamText } from '@deepseek-ai/dsh-llm'
-import { SessionId } from '@deepseek-ai/dsh-session'
 import { getServerContext } from 'dsh-h3/utils'
 import { isBotChannelId } from '@/channel/bot'
 import { finalizeFeishuProgressCard, startFeishuProgressCard } from '@/channel/chat/progress-card'
@@ -25,14 +27,18 @@ import { authorization, authorizationDenialMessage } from '@/service/authorizati
 import { deliverable } from '@/service/deliverable'
 import { inbox } from '@/service/inbox'
 import { references } from '@/service/references'
+import { repository as repositoryService } from '@/service/repository'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
+import { ticketMedia } from '@/service/ticket-media'
 import { timeline } from '@/service/timeline'
 import { formatWorkerDispatchPrompt } from '@/service/worker.prompt'
 import { worktree } from '@/service/worktree'
-import { PROJECT_CHECKOUT, ticketBranch } from '@/utils/branch'
 import { defineService } from '@/utils/service'
+import { summarizeTicketPullRequests } from '@/utils/ticket-state'
 import { canStartWorker, countWorkerSlots, normalizeWorkerPriority } from '@/utils/worker-slots'
+
+const execGit = promisify(execFile)
 
 const eventQueues = new Map<string, Promise<void>>()
 let recoveryId = randomUUID()
@@ -42,6 +48,41 @@ let slotTail: Promise<void> = Promise.resolve()
 let slotActive = 0
 
 const closed = (ticket: Selectable<DB['ticket']>): boolean => ticket.status === 'done' || ticket.status === 'cancelled'
+
+async function allPullRequestsSettled(ticketId: string): Promise<boolean> {
+  const repos = await db.ticketRepository.listByTicket(ticketId)
+  const withPr = repos.filter(repo => Boolean(repo.prUrl))
+  if (!withPr.length)
+    return false
+  return repos.every(repo =>
+    repo.status === 'merged'
+    || repo.status === 'closed'
+    || repo.prState === 'merged'
+    || repo.prState === 'closed',
+  )
+}
+
+async function repoHasLocalChanges(repo: { directory: string, worktreePath: string | null, branch: string | null, baseBranch: string | null, defaultBranch: string | null }): Promise<boolean> {
+  const cwd = repo.worktreePath && await access(repo.worktreePath).then(() => true, () => false)
+    ? repo.worktreePath
+    : repo.directory
+  if (!(await access(cwd).then(() => true, () => false)))
+    return false
+  const env = { ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }
+  const statusOut = await execGit('git', ['status', '--porcelain=v1'], { cwd, timeout: 15_000, windowsHide: true, env })
+    .then(res => res.stdout.trim(), () => '')
+  if (statusOut.length > 0)
+    return true
+  const baseBranch = repo.baseBranch || repo.defaultBranch || await worktree.detectDefaultBranch(cwd).catch(() => null)
+  if (!baseBranch)
+    return true
+  const compareTarget = repo.worktreePath ? 'HEAD' : (repo.branch || 'HEAD')
+  const aheadRaw = await execGit('git', ['rev-list', '--count', `${baseBranch}..${compareTarget}`], { cwd, timeout: 15_000, windowsHide: true, env })
+    .then(res => res.stdout.trim(), () => null)
+  if (aheadRaw === null)
+    return true
+  return (Number.parseInt(aheadRaw, 10) || 0) > 0
+}
 
 function samePath(left: string, right: string): boolean {
   return process.platform === 'win32' ? resolve(left).toLowerCase() === resolve(right).toLowerCase() : resolve(left) === resolve(right)
@@ -154,8 +195,6 @@ const archiveEndedWorkers = singlet(
       })
       if (archived)
         ctx.logger.info('supermesh: reclaimed worker session ticket=%s session=%s at=%s', ticketId, current.id, new Date().toISOString())
-      if (finished && current.worktree)
-        await db.worker.update(current.id, { worktree: null }).catch(() => undefined)
     }
     if (finished) {
       const repos = await db.ticketRepository.listWithRepositoryByTicket(ticketId)
@@ -200,11 +239,11 @@ const finish = singlet(
     await db.worker.end(workerRow.id, reason ?? (workerRow.reportState === 'failed' ? 'failed' : 'completed'), now)
     const ticket = await db.ticket.findById(workerRow.ticketId)
     if (ticket && !closed(ticket)) {
-      if (ticket.prState === 'merged' || ticket.prState === 'closed') {
+      if (await allPullRequestsSettled(ticket.id)) {
         await finishTicket(ticket.id, 'done', now, now)
       }
       else if (!reason && workerRow.reportState === 'dropped') {
-        await finishTicket(ticket.id, 'done', now, now)
+        await finishTicket(ticket.id, 'cancelled', now, now, workerRow.report ?? 'worker_dropped')
       }
       else if (!reason && workerRow.reportState === 'ready') {
         await settleReady(ticket, workerRow, now)
@@ -263,16 +302,16 @@ export const worker = defineService({
     if (!owner)
       return { allowed: false }
     const current = await db.worker.findDirectExecution(id)
-    if (!current)
+    if (!current || await allPullRequestsSettled(ticket.id))
       return { allowed: false, notice: await directInputNotice(ticket, workerRow, identity.projectId) }
     const project = await db.project.findById(identity.projectId)
     if (!project?.enabled)
       return { allowed: false, notice: await directInputNotice(ticket, workerRow, identity.projectId) }
     const ctx = getServerContext<Context>(server)
-    const direct = current.branch === PROJECT_CHECKOUT
+    const direct = current.directCheckout === 1
     const attached = await db.ticketRepository.listWithRepositoryByTicket(ticket.id)
     const expectedDir = direct
-      ? (current.workspaceDir || ticket.workspaceDir || attached[0]?.directory || ticketWorkspaceDir(ticket.id))
+      ? (current.workspaceDir || ticket.workspaceDir || ticketWorkspaceDir(ticket.id))
       : (ticket.workspaceDir || current.workspaceDir || ticketWorkspaceDir(ticket.id))
     const activeDir = ctx.workingDirectory.get(agent.session)
     if (stopped || signal.aborted || session.isArchived(id) || ctx.agents.get(id) !== agent || !samePath(activeDir, expectedDir))
@@ -341,7 +380,7 @@ export const worker = defineService({
           await archiveEndedWorkers(ticket.id)
           continue
         }
-        if (ticket.prState === 'merged' || ticket.prState === 'closed') {
+        if (await allPullRequestsSettled(ticket.id)) {
           const now = new Date().toISOString()
           await db.worker.end(workerRow.id, 'stopped', now)
           await finishTicket(ticket.id, 'done', now, now)
@@ -389,7 +428,7 @@ export const worker = defineService({
           await db.worker.end(workerRow.id, 'stopped', new Date().toISOString())
           continue
         }
-        if (ticket.prState === 'merged' || ticket.prState === 'closed') {
+        if (await allPullRequestsSettled(ticket.id)) {
           const now = new Date().toISOString()
           await db.worker.end(workerRow.id, 'stopped', now)
           await finishTicket(ticket.id, 'done', now, now)
@@ -421,7 +460,7 @@ export const worker = defineService({
           if (!canStartWorker(priority, counts, settings))
             continue
         }
-        const direct = workerRow.branch === PROJECT_CHECKOUT
+        const direct = workerRow.directCheckout === 1
         if (direct && await db.worker.projectCheckoutBusy(project.id, workerRow.id))
           continue
         let started = false
@@ -429,10 +468,17 @@ export const worker = defineService({
         try {
           let attached = await db.ticketRepository.listWithRepositoryByTicket(ticket.id)
           if (!attached.length) {
-            const projectRepos = await db.repository.listEnabledByProject(project.id)
-            if (projectRepos.length) {
-              await db.ticketRepository.attachMany(ticket.id, projectRepos.map(repo => repo.id))
+            let projectRepos = await db.repository.listEnabledByProject(project.id)
+            if (!projectRepos.length) {
+              await repositoryService.ensureDefaultWorkspace(project.id)
+              projectRepos = await db.repository.listEnabledByProject(project.id)
+            }
+            if (projectRepos.length === 1) {
+              await db.ticketRepository.attachMany(ticket.id, [projectRepos[0]!.id])
               attached = await db.ticketRepository.listWithRepositoryByTicket(ticket.id)
+            }
+            else if (projectRepos.length > 1) {
+              throw new Error(`项目绑定了多个仓库（${projectRepos.map(repo => repo.slug).join(', ')}），请显式指定 repositoryIds 后再派工`)
             }
           }
           const prepAt = new Date().toISOString()
@@ -440,15 +486,13 @@ export const worker = defineService({
           let targetDir: string
           if (direct) {
             targetDir = attached[0]?.directory ?? ticketWorkspaceDir(ticket.id)
+            if (!attached[0]?.directory)
+              await mkdir(targetDir, { recursive: true })
             await db.ticket.setWorkspaceDir(ticket.id, targetDir, prepAt)
-            await db.worker.update(workerRow.id, {
-              workspaceDir: targetDir,
-              branch: PROJECT_CHECKOUT,
-              worktree: null,
-            })
+            await db.worker.setWorkspaceDir(workerRow.id, targetDir)
           }
           else {
-            const preferredBranch = workerRow.branch?.trim() || undefined
+            const preferredBranch = attached.find(repo => repo.branch)?.branch?.trim() || undefined
             const prepared = await worktree.prepareTicketWorkspace(
               ticket.id,
               attached.map(repo => ({
@@ -472,23 +516,14 @@ export const worker = defineService({
                 baseBranch: entry.baseBranch,
               }, prepAt)
             }
-            const firstEntry = prepared.entries[0]
-            await db.worker.update(workerRow.id, {
-              workspaceDir: prepared.workspaceDir,
-              branch: firstEntry?.branch ?? (preferredBranch || ticketBranch(ticket.id)),
-              worktree: firstEntry?.worktreePath ?? prepared.workspaceDir,
-            })
           }
           if (stopped)
             throw new Error('worker_stopped')
 
           const existing = await session.resolve(workerRow.id)
           if (!existing) {
-            if (session.isArchived(workerRow.id)) {
-              if (workerRow.worktree)
-                await worktree.waitForCleanup(SessionId(workerRow.id))
+            if (session.isArchived(workerRow.id))
               throw new Error('session_identity_conflict')
-            }
             await session.create('worker', {
               sessionId: workerRow.id,
               ticketId: ticket.id,
@@ -513,7 +548,10 @@ export const worker = defineService({
             latestRepos.map(repo => ({ id: repo.repositoryId, name: repo.repositoryName, slug: repo.repositorySlug })),
           )
 
-          const threads = await db.ticketThread.listSubscriptionsByTicket(ticket.id)
+          const [threads, inputMedia] = await Promise.all([
+            db.ticketThread.listSubscriptionsByTicket(ticket.id),
+            ticketMedia.list(ticket.id, 'input'),
+          ])
           const sources = await Promise.all(threads.map(async (link) => {
             const [thread, latest] = await Promise.all([
               db.thread.findById(link.threadId),
@@ -534,6 +572,11 @@ export const worker = defineService({
               baseBranch: repo.baseBranch ?? repo.defaultBranch,
               remoteUrl: repo.remoteUrl,
               worktreePath: repo.worktreePath,
+            })),
+            inputMedia: inputMedia.map(item => ({
+              name: item.name,
+              path: item.path,
+              caption: item.caption,
             })),
             dispatched,
             recoveryNote: workerRow.recoveryNote,
@@ -560,7 +603,7 @@ export const worker = defineService({
                 : { ...counts, backgroundRunning: Math.max(0, counts.backgroundRunning - 1) }
             }
             await db.worker.end(workerRow.id, 'stopped', now)
-            const replacement = await db.worker.queue(ticket.id, ticket.projectId, workerRow.branch ?? undefined, true, priority).catch(() => undefined)
+            const replacement = await db.worker.queue(ticket.id, ticket.projectId, workerRow.directCheckout === 1, true, priority).catch(() => undefined)
             if (replacement && !rotated.has(ticket.id)) {
               rotated.add(ticket.id)
               queueable.set(replacement.id, replacement)
@@ -582,7 +625,7 @@ export const worker = defineService({
             await archive.session(workerRow.id, { force: true }).catch(() => undefined)
           await db.worker.end(workerRow.id, 'failed', now)
           const latest = await db.ticket.findById(ticket.id)
-          if (latest && latest.prState === 'merged' && !closed(latest))
+          if (latest && !closed(latest) && await allPullRequestsSettled(latest.id))
             await finishTicket(latest.id, 'done', now, now)
           else if (await db.ticket.setOpenStatus(ticket.id, 'queued', now))
             await db.ticket.setPrepareError(ticket.id, reason, now)
@@ -630,10 +673,7 @@ export const worker = defineService({
     for (const ticket of await db.ticket.listOpen()) {
       if (stopped)
         break
-      if (ticket.prState !== 'merged' && ticket.prState !== 'closed')
-        continue
-      const repos = await db.ticketRepository.listByTicket(ticket.id)
-      if (repos.length > 1 && !(await db.ticketRepository.areAllSettled(ticket.id)))
+      if (!(await allPullRequestsSettled(ticket.id)))
         continue
       const now = new Date().toISOString()
       await finishTicket(ticket.id, 'done', now, now)
@@ -667,7 +707,7 @@ export const worker = defineService({
         continue
       try {
         const project = await db.project.findById(ticket.projectId)
-        if (ticket.prState === 'merged' || ticket.prState === 'closed') {
+        if (await allPullRequestsSettled(ticket.id)) {
           await db.worker.end(workerRow.id, 'stopped', new Date().toISOString())
           await finishTicket(ticket.id, 'done', new Date().toISOString(), new Date().toISOString())
           continue
@@ -704,11 +744,11 @@ export const worker = defineService({
         if (asks.some(message => isOpenAsk(message) && message.workerId === workerRow.id))
           continue
         const agent = await session.activate(workerRow.id)
-        const direct = workerRow.branch === PROJECT_CHECKOUT
+        const direct = workerRow.directCheckout === 1
         const attached = await db.ticketRepository.listWithRepositoryByTicket(ticket.id)
         let targetDir = ticket.workspaceDir || workerRow.workspaceDir || null
         if (!direct && attached.length) {
-          const preferredBranch = workerRow.branch?.trim() || undefined
+          const preferredBranch = attached.find(repo => repo.branch)?.branch?.trim() || undefined
           const prepared = await worktree.prepareTicketWorkspace(
             ticket.id,
             attached.map(repo => ({
@@ -749,7 +789,7 @@ export const worker = defineService({
         if (activity.running || stopped)
           continue
         const latest = await db.ticket.findById(ticket.id)
-        if (!latest || latest.paused || closed(latest) || latest.prState === 'closed' || latest.prState === 'merged' || (await db.worker.findById(workerRow.id))?.status !== 'running' || session.isArchived(workerRow.id))
+        if (!latest || latest.paused || closed(latest) || await allPullRequestsSettled(latest.id) || (await db.worker.findById(workerRow.id))?.status !== 'running' || session.isArchived(workerRow.id))
           continue
         const note = '运行已恢复。先检查目录、git 历史与渠道的当前事实，再决定是否重做外部动作；不要重复开 PR 或发布评论。'
         await session.send(workerRow.id, note, 'recover', `supermesh:recovery:${workerRow.id}:${recoveryId}`)
@@ -762,8 +802,8 @@ export const worker = defineService({
           break
         const now = new Date().toISOString()
         const latest = await db.ticket.findById(ticket.id)
-        if (latest && (closed(latest) || latest.prState === 'merged')) {
-          if (latest.prState === 'merged' && !closed(latest))
+        if (latest && (closed(latest) || await allPullRequestsSettled(latest.id))) {
+          if (!closed(latest))
             await finishTicket(latest.id, 'done', now, now)
           await db.worker.end(workerRow.id, 'stopped', now)
           continue
@@ -775,13 +815,6 @@ export const worker = defineService({
       }
     }
     const staleTickets = new Set<string>()
-    for (const workerRow of await db.worker.listEndedWorktrees()) {
-      if (stopped)
-        break
-      const ticket = await db.ticket.findById(workerRow.ticketId)
-      if (ticket && closed(ticket))
-        staleTickets.add(ticket.id)
-    }
     for (const repoRow of await db.ticketRepository.listActiveWorktrees()) {
       if (stopped)
         break
@@ -834,7 +867,36 @@ export const worker = defineService({
 
 async function settleReady(ticket: Selectable<DB['ticket']>, workerRow: Selectable<DB['worker']>, now: string): Promise<void> {
   const summary = ticket.resultSummary?.trim() || workerRow.report?.trim() || null
+  if (ticket.deliveryMode === 'task') {
+    if (summary !== null)
+      await db.ticket.setResultSummary(ticket.id, summary, now)
+    const repos = await db.ticketRepository.listByTicket(ticket.id)
+    for (const repo of repos) {
+      if (repo.status !== 'merged' && repo.status !== 'closed')
+        await db.ticketRepository.setStatus(ticket.id, repo.repositoryId, 'closed', now, { mergeMethod: 'task_done', mergedAt: now, mergeError: null })
+    }
+    await deliverable.ensureForTicket(ticket.id).catch(() => undefined)
+    await db.ticket.finish(ticket.id, 'done', now, now)
+    if (isChatChannelId(ticket.channelId) || isBotChannelId(ticket.channelId))
+      await notifyTicketReady(ticket.id).catch(() => undefined)
+    await archiveEndedWorkers(ticket.id)
+    return
+  }
+
   await db.ticketRepository.markAllReady(ticket.id, now)
+  const repos = await db.ticketRepository.listWithRepositoryByTicket(ticket.id)
+  if (repos.length > 1) {
+    const inspected = await Promise.all(repos.map(async repo => ({
+      repo,
+      changed: Boolean(repo.prUrl) || await repoHasLocalChanges(repo),
+    })))
+    if (inspected.some(item => item.changed)) {
+      for (const item of inspected) {
+        if (!item.changed && item.repo.status === 'ready')
+          await db.ticketRepository.markNoChanges(ticket.id, item.repo.repositoryId, now)
+      }
+    }
+  }
   await db.ticket.markReady(ticket.id, summary, now)
   await deliverable.ensureForTicket(ticket.id).catch(() => undefined)
   if (isChatChannelId(ticket.channelId) || isBotChannelId(ticket.channelId))
@@ -890,8 +952,10 @@ async function directInputNotice(ticket: Selectable<DB['ticket']>, workerRow: Se
     return `项目未启用，Worker 不能继续执行工单 ${ticket.id}；请先启用项目再重新发送消息。`
   if (ticket.paused)
     return `工单 ${ticket.id} 已暂停，Worker 不能开始这一轮；请先在工单面板解除暂停，再重新发送消息。`
-  if (ticket.prState === 'merged' || ticket.prState === 'closed')
-    return `工单 ${ticket.id} 的变更请求已${ticket.prState === 'merged' ? '合并' : '关闭'}，Worker 不能继续执行；请等待工单结单，或让项目编排新建工单。`
+  if (await allPullRequestsSettled(ticket.id)) {
+    const prSummary = summarizeTicketPullRequests(await db.ticketRepository.listByTicket(ticket.id))
+    return `工单 ${ticket.id} 的变更请求已${prSummary.prState === 'merged' ? '合并' : '关闭'}，Worker 不能继续执行；请等待工单结单，或让项目编排新建工单。`
+  }
   if (ticket.status !== 'running' && ticket.status !== 'ready')
     return `工单 ${ticket.id} 当前状态为 ${ticket.status}，不能直接续跑；请等待当前调度完成，或让项目编排重新派工。`
   if (ticket.prepareError)
@@ -912,10 +976,10 @@ async function directInputNotice(ticket: Selectable<DB['ticket']>, workerRow: Se
   return `工单 ${ticket.id} 当前执行状态不允许直接续跑；请让项目编排重新派工，或稍后重试。`
 }
 
-async function finishTicket(id: string, status: 'done' | 'cancelled', endedAt: string, updatedAt: string): Promise<void> {
-  await db.ticket.finish(id, status, endedAt, updatedAt)
+async function finishTicket(id: string, status: 'done' | 'cancelled', endedAt: string, updatedAt: string, reason?: string): Promise<void> {
+  await db.ticket.finish(id, status, endedAt, updatedAt, reason)
   if (status === 'cancelled')
-    void finalizeFeishuProgressCard(id, 'cancelled').catch(() => undefined)
+    void finalizeFeishuProgressCard(id, 'cancelled', reason).catch(() => undefined)
   await archiveEndedWorkers(id)
 }
 
@@ -954,7 +1018,7 @@ async function queueDispatchNotice(ticket: Selectable<DB['ticket']>, input: { or
 }
 
 async function remindMissedDispatch(ticket: Selectable<DB['ticket']>): Promise<void> {
-  if (ticket.paused || ticket.prepareError || ticket.prState === 'merged' || ticket.prState === 'closed')
+  if (ticket.paused || ticket.prepareError || await allPullRequestsSettled(ticket.id))
     return
   const queuedAt = Math.min(Date.parse(ticket.createdAt), Date.parse(ticket.updatedAt))
   if (!Number.isFinite(queuedAt) || Date.now() - queuedAt < DISPATCH_REMINDER_DELAY_MS)
@@ -1002,7 +1066,7 @@ async function deferWhileWaiting(current: Selectable<DB['worker']>): Promise<voi
     return
   const now = new Date().toISOString()
   await db.worker.end(current.id, 'completed', now)
-  if (ticket.prState === 'merged')
+  if (await allPullRequestsSettled(ticket.id))
     await finishTicket(ticket.id, 'done', now, now)
   else
     await db.ticket.setOpenStatus(ticket.id, 'running', now)

@@ -39,6 +39,7 @@ function sampleResultCardData(overrides: Partial<ChatResultCardData> = {}): Chat
     title: '支持双仓协同合入',
     projectName: 'SuperMesh',
     status: 'ready',
+    deliveryMode: 'code',
     summary: '已完成后端服务与前端结果页联调，全部单元测试通过。',
     resultUrl: 'https://mesh.example.com/#/result/T-501',
     repositories: [
@@ -539,9 +540,6 @@ describe('notifyTicketReady 渠道分发边界（GitHub / GitLab 跳过，聊天
         updatedAt: now,
         startedAt: now,
         endedAt: null,
-        prUrl: null,
-        prState: null,
-        ciState: null,
         paused: 0,
         prepareError: null,
         resultSummary: '交付摘要',

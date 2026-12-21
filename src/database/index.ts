@@ -23,6 +23,7 @@ import { Thread } from '@/database/models/thread'
 import { Ticket } from '@/database/models/ticket'
 import { TicketAuthorization } from '@/database/models/ticket-authorization'
 import { TicketLink } from '@/database/models/ticket-link'
+import { TicketMedia } from '@/database/models/ticket-media'
 import { TicketRepository } from '@/database/models/ticket-repository'
 import { TicketThread } from '@/database/models/ticket-thread'
 import { Topic } from '@/database/models/topic'
@@ -65,6 +66,7 @@ export const db = Object.assign(connection, {
   ticket: new Ticket(connection),
   ticketAuthorization: new TicketAuthorization(connection),
   ticketLink: new TicketLink(connection),
+  ticketMedia: new TicketMedia(connection),
   ticketRepository: new TicketRepository(connection),
   ticketThread: new TicketThread(connection),
   topic: new Topic(connection),

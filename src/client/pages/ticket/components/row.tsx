@@ -7,7 +7,7 @@ import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { TimelineInline } from '@/client/pages/ticket/components/timeline-inline'
-import { formatTicketDuration, formatTicketTriggerSource, inactiveRunningBadge, ticketStageMeta } from '@/client/pages/ticket/model'
+import { formatTicketDuration, formatTicketTriggerSource, inactiveRunningBadge, TICKET_DELIVERY_MODE_META, TICKET_STATUS_META, ticketPrimaryPrUrl } from '@/client/pages/ticket/model'
 import { sanitizeChatTitle } from '@/utils/display'
 
 const MAX_REPO_CHIPS = 4
@@ -21,9 +21,10 @@ export function Row({ task, refreshedAt, className = '', queue }: {
   const { t } = useTranslation()
   const { openTicket, openResult } = useActions()
   const ctx = useDshContext()
-  const stage = ticketStageMeta(task.stage)
+  const statusMeta = TICKET_STATUS_META[task.status]
+  const deliveryMeta = TICKET_DELIVERY_MODE_META[task.deliveryMode]
   const sessionId = task.latestWorkerId ?? task.activeSessionId
-  const prUrl = task.prUrl && /^https?:\/\//i.test(task.prUrl) ? task.prUrl : null
+  const prUrl = ticketPrimaryPrUrl(task.repositories)
   const source = formatTicketTriggerSource(task, t)
   const title = sanitizeChatTitle(task.title, task.title)
   const duration = formatTicketDuration(task, refreshedAt)
@@ -61,7 +62,9 @@ export function Row({ task, refreshedAt, className = '', queue }: {
               </button>
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">
-              <Tag tone={stage.tone} className="px-1.5! py-0! text-[11px]! leading-5!">{t(stage.label)}</Tag>
+              <Tag tone={statusMeta.tone} className="px-1.5! py-0! text-[11px]! leading-5!">{t(statusMeta.label)}</Tag>
+              <Tag tone={deliveryMeta.tone} className="px-1.5! py-0! text-[11px]! leading-5!">{t(deliveryMeta.label)}</Tag>
+              {!lifecycleBadge && task.needsHuman && !task.prepareError && <Tag tone="warning" className="px-1.5! py-0! text-[11px]! leading-5!">{t('ticketStageNeedsHuman')}</Tag>}
               {lifecycleBadge && <Tag tone={lifecycleBadge.tone} className="px-1.5! py-0! text-[11px]! leading-5!">{t(lifecycleBadge.label)}</Tag>}
               {Boolean(task.paused) && <Tag tone="warning" className="px-1.5! py-0! text-[11px]! leading-5!">{t('ticketStatusPaused')}</Tag>}
               {hasMergeError && <Tag tone="danger" className="px-1.5! py-0! text-[11px]! leading-5!">{t('ticketBoardMergeErrorBadge')}</Tag>}

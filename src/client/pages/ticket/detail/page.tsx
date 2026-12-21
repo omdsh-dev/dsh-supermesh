@@ -22,7 +22,7 @@ import { PrStatus } from '@/client/pages/ticket/detail/components/pr-status'
 import { Relations } from '@/client/pages/ticket/detail/components/relations'
 import { Section } from '@/client/pages/ticket/detail/components/section'
 import { TimelinePanel } from '@/client/pages/ticket/detail/components/timeline-panel'
-import { executionFailure, latestExecution, TICKET_STATUS_META, ticketStageMeta } from '@/client/pages/ticket/model'
+import { executionFailure, latestExecution, TICKET_DELIVERY_MODE_META, TICKET_STATUS_META } from '@/client/pages/ticket/model'
 
 const REPO_SOURCE_KEYS = {
   local: 'repoAddSourceLocal',
@@ -82,10 +82,18 @@ export function TicketDetail(): ReactNode {
   const latest = latestExecution(detail?.executions ?? [])
   const failure = executionFailure(latest)
   const closed = Boolean(task && (task.status === 'done' || task.status === 'cancelled'))
-  const stage = detail?.stage
-  const stageMeta = stage ? ticketStageMeta(stage) : null
   const active = Boolean(task && !closed)
   const pendingAsks = (detail?.inbox ?? []).filter(message => message.kind === 'ask' && message.status === 'pending')
+  const inputImages = (detail?.media ?? []).filter(item => item.role === 'input' && item.kind === 'image' && item.url.startsWith('/api/supermesh/'))
+  const hasResultView = Boolean(
+    task && (
+      task.status === 'ready'
+      || task.status === 'done'
+      || Boolean(task.resultSummary?.trim())
+      || Boolean(detail?.prSummary?.prUrl)
+      || (detail?.media ?? []).some(item => item.role === 'output')
+    ),
+  )
   const channel = channelList?.find(item => item.id === task?.channelId)
   const end = task?.endedAt ?? latest?.endedAt ?? new Date().toISOString()
   const seconds = task?.status !== 'queued' && task?.startedAt ? Math.max(0, Math.floor((new Date(end).getTime() - new Date(task.startedAt).getTime()) / 1000)) : null
@@ -113,17 +121,16 @@ export function TicketDetail(): ReactNode {
               <div className="mb-2 flex flex-wrap items-center gap-2">
                 <span className="font-mono text-xs text-(--dsw-alias-label-tertiary)">{task.id}</span>
                 <Tag tone={TICKET_STATUS_META[task.status].tone}>{t(TICKET_STATUS_META[task.status].label)}</Tag>
-                {stageMeta && stage !== 'ended' && stage !== 'cancelled' && stage !== 'review' && (
-                  <Tag tone={stageMeta.tone}>{t(stageMeta.label)}</Tag>
-                )}
+                <Tag tone={TICKET_DELIVERY_MODE_META[task.deliveryMode].tone}>{t(TICKET_DELIVERY_MODE_META[task.deliveryMode].label)}</Tag>
+                {detail.needsHuman && <Tag tone="warning">{t('ticketStageNeedsHuman')}</Tag>}
                 {Boolean(task.paused) && <Tag tone="warning">{t('ticketStatusPaused')}</Tag>}
               </div>
               <h2 className="m-0 text-lg leading-7 font-medium [overflow-wrap:anywhere]">{task.title}</h2>
             </div>
             <div className="flex min-w-0 flex-col items-end gap-1.5">
               <div className="flex flex-wrap items-center justify-end gap-2">
-                <PrStatus ticket={task} />
-                {(task.status === 'ready' || task.status === 'done' || Boolean(task.resultSummary) || detail.repositories.length > 0) && (
+                <PrStatus prSummary={detail.prSummary} />
+                {hasResultView && (
                   <Button
                     variant={task.status === 'ready' ? 'primary' : 'outline'}
                     size="sm"
@@ -197,6 +204,32 @@ export function TicketDetail(): ReactNode {
             </Section>
           )}
 
+          {inputImages.length > 0 && (
+            <Section title={t('ticketDetailInputMediaTitle')} meta={<Tag tone="quiet">{inputImages.length}</Tag>}>
+              <div className="flex flex-wrap gap-2.5">
+                {inputImages.map(media => (
+                  <a
+                    key={media.id}
+                    href={media.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="group flex w-36 flex-col overflow-hidden rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 no-underline transition-colors hover:border-(--dsw-alias-state-business-primary)"
+                  >
+                    <img
+                      src={media.url}
+                      alt={media.caption || media.name}
+                      loading="lazy"
+                      className="h-24 w-full object-cover"
+                    />
+                    <span className="truncate border-t border-(--dsw-alias-border-l3) px-2 py-1 text-[11px] text-(--dsw-alias-label-secondary)">
+                      {media.caption || media.name}
+                    </span>
+                  </a>
+                ))}
+              </div>
+            </Section>
+          )}
+
           {(task.resultSummary?.trim() || task.status === 'ready') && (
             <Section
               title={t('ticketDetailResultSummaryTitle')}
@@ -226,6 +259,7 @@ export function TicketDetail(): ReactNode {
                   <ul className="m-0 flex list-none flex-wrap gap-2.5 p-0">
                     {detail.repositories.map((repo) => {
                       const statusMeta = REPO_STATUS_META[repo.status]
+                      const isNoChanges = repo.status === 'closed' && repo.mergeMethod === 'no_changes'
                       const prUrl = repo.prUrl && /^https?:\/\//i.test(repo.prUrl) ? repo.prUrl : null
                       return (
                         <li
@@ -237,7 +271,7 @@ export function TicketDetail(): ReactNode {
                             <span className="font-medium text-(--dsw-alias-label-primary)">{repo.repositoryName}</span>
                             <Tag tone="neutral" className="px-1.5! py-0! text-[10px]! leading-4!">{t(REPO_SOURCE_KEYS[repo.sourceKind])}</Tag>
                             <Tag tone={repo.mergeError ? 'danger' : statusMeta.tone} className="px-1.5! py-0! text-[10px]! leading-4!">
-                              {t(repo.mergeError ? 'ticketBoardMergeErrorBadge' : statusMeta.label)}
+                              {t(repo.mergeError ? 'ticketBoardMergeErrorBadge' : isNoChanges ? 'resultPageRepoNoChanges' : statusMeta.label)}
                             </Tag>
                           </div>
                           {repo.branch && (
@@ -294,8 +328,8 @@ export function TicketDetail(): ReactNode {
                 : <Empty inline title={t('ticketDurationUnknown')} className="font-normal" />}
             </Metric>
             <Metric label={t('ticketExecutionBranch')} icon={<GitBranchIcon width={17} height={17} />}>
-              {detail.repositories[0]?.branch ?? latest?.branch
-                ? <span className="min-w-0 truncate font-mono text-xs" title={detail.repositories[0]?.branch ?? latest?.branch ?? undefined}>{detail.repositories[0]?.branch ?? latest?.branch}</span>
+              {detail.repositories[0]?.branch
+                ? <span className="min-w-0 truncate font-mono text-xs" title={detail.repositories[0].branch}>{detail.repositories[0].branch}</span>
                 : <Empty inline title={t('ticketBranchPending')} className="font-normal" />}
             </Metric>
           </dl>
@@ -321,7 +355,6 @@ export function TicketDetail(): ReactNode {
                               <span className="font-mono text-[11px] text-(--dsw-alias-label-tertiary)">{exec.id}</span>
                               <Tag tone={exec.status === 'running' ? 'info' : exec.reportState === 'failed' || exec.endedReason === 'failed' ? 'danger' : 'quiet'}>{exec.status}</Tag>
                               {exec.reportState && <Tag tone={exec.reportState === 'ready' ? 'success' : 'danger'}>{exec.reportState}</Tag>}
-                              {exec.branch && <span className="truncate font-mono text-[11px] text-(--dsw-alias-label-secondary)">{exec.branch}</span>}
                             </div>
                             <Button size="sm" variant="outline" onClick={() => ctx.uiWorkspace.openSession(exec.id as SessionId)}>
                               {t('overviewOpenSession')}

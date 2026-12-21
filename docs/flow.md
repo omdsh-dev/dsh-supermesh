@@ -41,25 +41,27 @@ Worker 无独立收件箱，由项目编排通过 `dispatch_worker` / `send` 驱
 4. 无有效订阅时，`Thread.triage=pending` 投 `orchestrator`，`claimed` 投归属 `manager`，`ignored` 仅记录；未 `@` 且不满足准入策略的触发不唤醒角色。
 5. `TicketThread` 统一承载 `source`（来源）、`followed`（跟进）与 `context`（仅上下文）三种关联；`context` 关联仅作参考，不参与路由、归属或授权。
 
-## 5 态工单流转
+## 5 态工单流转与双交付模式（`code` vs `task`）
 
 ```mermaid
 stateDiagram-v2
     [*] --> queued: dispatch_ticket
     queued --> running: 拉起 Worker
-    running --> ready: Worker report(ready)
+    running --> ready: code 模式 Worker report(ready)
+    running --> done: task 模式 Worker report(ready) 自动收口
     ready --> running: 人类打回修改 / 冲突交回 Worker / 续做
-    ready --> done: 全部参与仓库合入或验收收口
+    done --> queued: 人类打回/继续处理一键复活
+    ready --> done: 全部有改动仓库合入或验收收口
     queued --> cancelled: 人取消
-    running --> cancelled: 人取消
+    running --> cancelled: 人取消 / Worker report(dropped)
     ready --> cancelled: 人取消 / 放弃
 ```
 
-- `queued`：已派单等待 Worker 槽位。
-- `running`：单 Worker 正在共享工单工作区执行，进度通过 DSH Timeline 实时展示。
-- `ready`：交付物已自检就绪（含 `resultSummary`、分仓 Diff / PR 状态），等待人类在 Web `/result/:id` 或聊天结果卡片验收与合入。
-- `done`：所有参与仓库已合入/收口（或非代码交付确认完成），系统回收 worktree。
-- `cancelled`：由人类取消或放弃，系统关闭未完成邮件并清理工作树。
+- `deliveryMode`:
+  - `code`：代码变更交付，走 `queued → running → ready → done`，等待人类审 Diff/PR 合入（多仓中 0 改动参考仓自动标为无变更免合入）。
+  - `task`：非代码执行（OPS 运维、排障、调研、报告、评审、triage 等），走 `queued → running → done`，`report(ready)` 后自动推结果卡片/交付图并回收 worktree，支持运行中升级为 `code` 及完成后一键复活。
+- 统一 5 态 `TicketStatus`（`queued | running | ready | done | cancelled`）+ 正交标记（待介入 / 已暂停 / 准备失败）；PR/CI 与 worktree 唯一真相源位于 `TicketRepository`。
+- 每个项目至少绑定 1 个仓库（无业务仓项目自动初始化内置默认本地仓），并提供内置「通用与运维」默认项目承接跨项目/纯 OPS 任务；多仓项目派单必须显式指定 `repositoryIds`，禁止隐式全仓挂载；仅严格只读 `workflow: "query"` 免建单。
 
 ## 统一多仓工作区与双模合入
 

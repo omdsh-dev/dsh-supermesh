@@ -86,17 +86,26 @@ export const project = defineService({
       }
     }))
   },
-  async create(input: { name: string, defaultMainAgentId?: string | null, enabled?: boolean }): Promise<Selectable<DB['project']>> {
+  async ensureDefault(signal?: AbortSignal): Promise<Selectable<DB['project']>> {
+    const combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal
+    const defaultProject = await db.project.ensureDefault()
+    await repository.ensureDefaultWorkspace(defaultProject.id, combined)
+    return defaultProject
+  },
+  async create(input: { name: string, defaultMainAgentId?: string | null, enabled?: boolean, skipDefaultRepository?: boolean }): Promise<Selectable<DB['project']>> {
     const name = input.name.trim()
     if (!name || name.length > 200)
       throw new Error('invalid_project_name')
     const id = `proj_${randomUUID().replaceAll('-', '').slice(0, 12)}`
-    return db.project.createProject({
+    const created = await db.project.createProject({
       id,
       name,
       enabled: input.enabled === false ? 0 : 1,
       defaultMainAgentId: input.defaultMainAgentId ?? null,
     })
+    if (!input.skipDefaultRepository)
+      await repository.ensureDefaultWorkspace(created.id, controller.signal)
+    return created
   },
   async update(id: string, patch: { name?: string, enabled?: boolean, defaultMainAgentId?: string | null }): Promise<Selectable<DB['project']>> {
     const current = await db.project.findById(id)
@@ -112,6 +121,9 @@ export const project = defineService({
     return updated
   },
   async remove(id: string): Promise<boolean> {
+    const current = await db.project.findById(id)
+    if (current?.isDefault)
+      throw new Error('cannot_delete_default_project')
     return db.project.remove(id)
   },
   async addRepository(remoteUrl: string, name?: string, signal?: AbortSignal): Promise<{ project: Selectable<DB['project']>, repository: Selectable<DB['repository']>, workspaceId: string | null }> {
@@ -153,6 +165,7 @@ function isIgnoredWorkspacePath(candidate: string): boolean {
 
 async function synchronize(): Promise<Selectable<DB['project']>[]> {
   factsCache.clear()
+  await project.ensureDefault(controller.signal).catch(() => undefined)
   const registry = getServerContext<Context>(server).workspaceRegistry
   const gitlabHost = await gitlabChannelHost()
   await registerMeshWorkspaces(bot.workspaceDirectories(), registry, gitlabHost)

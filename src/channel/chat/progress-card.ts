@@ -392,63 +392,6 @@ export async function syncRunningFeishuProgressCards(): Promise<void> {
   }
 }
 
-export async function evolveFeishuProgressCardToResult(
-  ticketId: string,
-  cardData: ChatResultCardData,
-  options?: { note?: string, credentials?: ChatCredentials },
-): Promise<{ evolved: boolean, messageId?: string }> {
-  return serializeByKey(ticketLocks, ticketId, async () => {
-    const ticket = await db.ticket.findById(ticketId)
-    if (!ticket || !isFeishuChannel(ticket.channelId))
-      return { evolved: false }
-    const existing = await loadState(ticket.channelId, ticketId)
-    if (!existing)
-      return { evolved: false }
-    const credentials = options?.credentials ?? await loadCredentials(ticket.channelId)
-    if (!credentials)
-      return { evolved: false }
-
-    const enriched = await prepareFeishuDeliverableMedia(credentials, cardData)
-    const resultCard = buildFeishuResultCard(enriched, options)
-    const nextSeq = existing.sequence + 1
-    const nowMs = Date.now()
-
-    try {
-      if (existing.mode === 'cardkit' && existing.cardId) {
-        const closedCard = {
-          ...resultCard,
-          config: {
-            ...resultCard.config,
-            streaming_mode: false,
-          },
-        }
-        await updateFeishuCardEntity(credentials, existing.cardId, closedCard, nextSeq, { uuid: `res-${ticketId}-${nextSeq}` })
-      }
-      else {
-        await updateFeishuMessage(credentials, existing.messageId, resultCard)
-      }
-    }
-    catch {
-      try {
-        await updateFeishuMessage(credentials, existing.messageId, resultCard)
-      }
-      catch {
-        return { evolved: false }
-      }
-    }
-
-    await saveState({
-      ...existing,
-      sequence: nextSeq,
-      streamingClosed: true,
-      finalized: true,
-      lastUpdatedAtMs: nowMs,
-    })
-
-    return { evolved: true, messageId: existing.messageId }
-  })
-}
-
 export async function refreshFeishuCardKitResult(
   ticketId: string,
   cardData: ChatResultCardData,
@@ -510,7 +453,7 @@ export async function reopenFeishuProgressCard(ticketId: string): Promise<boolea
 
 export async function finalizeFeishuProgressCard(
   ticketId: string,
-  status: 'ready' | 'cancelled' | 'failed',
+  status: 'ready' | 'done' | 'cancelled' | 'failed',
   note?: string,
   options?: { credentials?: ChatCredentials },
 ): Promise<boolean> {

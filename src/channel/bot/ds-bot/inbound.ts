@@ -1,7 +1,12 @@
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { Room as DsBotRoom } from './driver.types'
 import type { BotInboundMessage, BotRoundContext } from '@/channel/bot/types'
+import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import process from 'node:process'
 import { questionAnswer } from './questions'
 
 // DS Bot 0.4.12 的「回复」只插入 Markdown 引文，不带原消息标识。
@@ -43,6 +48,64 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function extractDsBotContentText(content: readonly unknown[]): string {
+  const parts: string[] = []
+  for (const raw of content) {
+    if (!isRecord(raw))
+      continue
+    if (raw.type === 'text' && typeof raw.text === 'string' && raw.text.trim()) {
+      parts.push(raw.text)
+      continue
+    }
+    if (raw.type === 'image') {
+      const localPath = typeof raw.path === 'string' && raw.path.trim()
+        ? raw.path.trim()
+        : typeof raw.filePath === 'string' && raw.filePath.trim()
+          ? raw.filePath.trim()
+          : null
+      if (localPath) {
+        parts.push(`[图片附件: ${localPath}]`)
+        continue
+      }
+      const url = typeof raw.url === 'string' && raw.url.trim()
+        ? raw.url.trim()
+        : isRecord(raw.source) && typeof raw.source.url === 'string' && raw.source.url.trim()
+          ? raw.source.url.trim()
+          : null
+      if (url && !url.startsWith('data:')) {
+        parts.push(`[图片附件: ${url}]`)
+        continue
+      }
+      const dataStr = typeof raw.data === 'string' && raw.data.trim()
+        ? raw.data.trim()
+        : isRecord(raw.source) && typeof raw.source.data === 'string' && raw.source.data.trim()
+          ? raw.source.data.trim()
+          : url?.startsWith('data:image/')
+            ? url.split(',')[1] ?? ''
+            : ''
+      if (dataStr) {
+        try {
+          const bytes = Buffer.from(dataStr, 'base64')
+          if (bytes.byteLength > 0 && bytes.byteLength <= 10 * 1024 * 1024) {
+            const mediaType = (typeof raw.mediaType === 'string' ? raw.mediaType : isRecord(raw.source) && typeof raw.source.media_type === 'string' ? raw.source.media_type : 'image/png').toLowerCase()
+            const ext = mediaType.includes('jpeg') || mediaType.includes('jpg') ? '.jpg' : mediaType.includes('webp') ? '.webp' : mediaType.includes('gif') ? '.gif' : '.png'
+            const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 16)
+            const dshHome = process.env.DSH_HOME ?? join(homedir(), '.dsh')
+            const dir = join(dshHome, '.supermesh', 'uploads', 'ds-bot')
+            mkdirSync(dir, { recursive: true })
+            const target = join(dir, `${hash}${ext}`)
+            if (!existsSync(target))
+              writeFileSync(target, bytes)
+            parts.push(`[图片附件: ${target}]`)
+          }
+        }
+        catch {}
+      }
+    }
+  }
+  return parts.join('\n').trim()
+}
+
 export function dsBotTurn(messages: GenerateOptions['messages'], claimed: ReadonlySet<string>) {
   const inputs: { source: Record<string, unknown>, id: string, text: string }[] = []
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -53,12 +116,12 @@ export function dsBotTurn(messages: GenerateOptions['messages'], claimed: Readon
       continue
     const source: Record<string, unknown> = message.source
     if (source.kind === 'user' || source.kind === 'user-question-reply') {
-      const text = message.content.filter(block => block.type === 'text').map(block => block.text).join('\n').trim()
+      const text = extractDsBotContentText(message.content)
       inputs.push({ source, id: message.id, text })
     }
     else if (source.kind === 'bot' && (source.role === 'room' || source.role === 'request')) {
       const text = source.role === 'request'
-        ? message.content.filter(block => block.type === 'text').map(block => block.text).join('\n').trim()
+        ? extractDsBotContentText(message.content)
         : ''
       inputs.push({ source, id: message.id, text })
     }

@@ -13,12 +13,14 @@ import type {
 } from '@/channel/chat/types'
 import type { DeliveryPackage } from '@/service/deliverable.types'
 import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { ApiError, createLogger, MediaDownloader, NoContextError, WeChatBot } from '@wechatbot/wechatbot'
 import {
   collectNonCardDeliverableImageFiles,
   formatVisualPackageSummaryLines,
   readDeliverableAsset,
 } from '@/channel/chat/deliverable-media'
+import { CHAT_IMAGE_MAX_BYTES } from '@/channel/chat/media'
 import { decodeWechatMediaKey, normalizeWechatMessage } from './normalize'
 import { startWechatQrBind } from './qr-bind'
 import { WechatStateStore } from './state'
@@ -177,24 +179,51 @@ export function createWechatDriver(options?: WechatDriverOptions): WechatDriver 
     bot: WeChatBot,
     userId: string,
     pkg: DeliveryPackage | null | undefined,
+    inputImages?: readonly { path: string, name?: string }[],
     signal?: AbortSignal,
-  ): Promise<void> {
-    if (!pkg)
-      return
+  ): Promise<{ sentPaths: string[], failedCount: number }> {
+    const sentPaths: string[] = []
+    let failedCount = 0
 
-    const imageFiles = collectNonCardDeliverableImageFiles(pkg, 2)
-    for (const fileName of imageFiles) {
+    if (pkg) {
+      const imageFiles = collectNonCardDeliverableImageFiles(pkg, 3)
+      for (const fileName of imageFiles) {
+        if (signal?.aborted)
+          return { sentPaths, failedCount }
+        const file = await readDeliverableAsset(pkg.ticketId, fileName)
+        if (!file || file.bytes.byteLength === 0)
+          continue
+        try {
+          const sent = await bot.send(userId, { image: file.bytes })
+          addOwnMessageId(sent.messageId)
+        }
+        catch (err) {
+          failedCount++
+          console.warn(`[wechat] deliverable image send failed (${fileName}):`, err instanceof Error ? err.message : String(err))
+        }
+      }
+    }
+
+    for (const img of (inputImages ?? []).slice(0, 2)) {
       if (signal?.aborted)
-        return
-      const file = await readDeliverableAsset(pkg.ticketId, fileName)
-      if (!file || file.bytes.byteLength === 0)
+        return { sentPaths, failedCount }
+      if (!img.path)
+        continue
+      const bytes = await readFile(img.path).catch(() => null)
+      if (!bytes || bytes.byteLength === 0)
         continue
       try {
-        const sent = await bot.send(userId, { image: file.bytes })
+        const sent = await bot.send(userId, { image: bytes })
         addOwnMessageId(sent.messageId)
+        sentPaths.push(img.path)
       }
-      catch {}
+      catch (err) {
+        failedCount++
+        console.warn(`[wechat] input image send failed (${img.name || img.path}):`, err instanceof Error ? err.message : String(err))
+      }
     }
+
+    return { sentPaths, failedCount }
   }
 
   async function sendTextWithBot(
@@ -220,10 +249,22 @@ export function createWechatDriver(options?: WechatDriverOptions): WechatDriver 
       const mediaPkg = request.kind === 'result'
         ? request.resultCard?.deliverables
         : request.visualPackage
-      if (mediaPkg)
-        await deliverWechatVisualMedia(bot, request.chatId, mediaPkg, signal).catch(() => undefined)
+      const inputImages = request.kind === 'result'
+        ? request.resultCard?.inputImages
+        : request.inputImages
+      let sentImagePaths: string[] = []
+      if (mediaPkg || inputImages?.length) {
+        const outcome = await deliverWechatVisualMedia(bot, request.chatId, mediaPkg, inputImages, signal)
+        sentImagePaths = outcome.sentPaths
+        if (outcome.failedCount > 0 && request.resultCard?.resultUrl) {
+          await bot.send(request.chatId, `部分图片（${outcome.failedCount} 张）发送失败，请前往结果页查看：${request.resultCard.resultUrl}`).catch(() => undefined)
+        }
+      }
       void bot.stopTyping(request.chatId).catch(() => undefined)
-      return { remoteId }
+      return {
+        remoteId,
+        ...(sentImagePaths.length > 0 ? { sentImagePaths } : {}),
+      }
     }
     catch (error) {
       if (isWechatSessionExpiredError(error))
@@ -298,7 +339,21 @@ export function createWechatDriver(options?: WechatDriverOptions): WechatDriver 
           const descriptor = decodeWechatMediaKey(attachment.fileKey)
           if (!descriptor)
             throw new Error('wechat_attachment_descriptor_missing')
-          const buffer = await downloader.download(descriptor.media, descriptor.aeskey)
+          const downloadPromise = downloader.download(descriptor.media, descriptor.aeskey)
+          const buffer = signal
+            ? await Promise.race([
+                downloadPromise,
+                new Promise<never>((_resolve, reject) => {
+                  const onAbort = () => reject(signal.reason instanceof Error ? signal.reason : new Error('attachment_timeout'))
+                  if (signal.aborted)
+                    onAbort()
+                  else
+                    signal.addEventListener('abort', onAbort, { once: true })
+                }),
+              ])
+            : await downloadPromise
+          if (buffer.byteLength > CHAT_IMAGE_MAX_BYTES)
+            throw new Error('attachment_too_large')
           return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)
         },
       },

@@ -108,6 +108,7 @@ import { DEFAULT_MAIN_AGENT_ID } from '@/database/models/main-agent'
 import { server } from '@/server'
 import { inbox } from '@/service/inbox'
 import { mainAgent } from '@/service/main-agent'
+import { chatUploadUrlFromPath } from '@/service/ticket-media'
 import { storage } from '@/storage'
 import { formatChannelName, isOpaqueIdentifier, isSyntheticChatTitle, sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
 import { defineService } from '@/utils/service'
@@ -2010,6 +2011,9 @@ export const chat = defineService({
         ? (resolvedMsgUserNames.get(msg.senderId) ?? rawSenderName)
         : rawSenderName
 
+      const imageUrls = msg.imagePaths
+        ?.map(filePath => chatUploadUrlFromPath(filePath))
+        .filter((url): url is string => Boolean(url))
       return {
         messageId: msg.messageId,
         senderId: msg.senderId,
@@ -2020,6 +2024,7 @@ export const chat = defineService({
         status,
         ...(msg.kind ? { kind: msg.kind } : {}),
         ...(msg.imagePaths?.length ? { imagePaths: msg.imagePaths } : {}),
+        ...(imageUrls?.length ? { imageUrls } : {}),
         ...(msg.attachments?.length ? { attachments: msg.attachments } : {}),
         ...(msg.replyToMessageId ? { replyToMessageId: msg.replyToMessageId } : {}),
         ...(msg.rootId ? { rootId: msg.rootId } : {}),

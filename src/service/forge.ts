@@ -49,7 +49,7 @@ export const forge = defineService({
       reconciled.add(ticket.id)
       const settled = event.type === 'turn/end'
       for (const item of remoteRepos) {
-        const urls = await evidenceOf(source, item.repo, item.branch ?? worker.branch ?? null, settled, true)
+        const urls = await evidenceOf(source, item.repo, item.branch ?? null, settled, true)
         if (!urls.length)
           continue
         const bound = await attachToRepository(ticket, item.repo, urls)
@@ -80,7 +80,7 @@ export const forge = defineService({
         continue
       try {
         for (const item of repos) {
-          const urls = await evidenceOf(source, item.repo, item.branch ?? worker.branch ?? null, true, false)
+          const urls = await evidenceOf(source, item.repo, item.branch ?? null, true, false)
           if (urls.length)
             await attachToRepository(ticket, item.repo, urls)
         }
@@ -127,7 +127,7 @@ async function ticketRepositories(ticket: Ticket): Promise<Array<{ repo: Reposit
     return repos.filter((item): item is NonNullable<typeof item> => item !== undefined)
   }
   const projectRepos = await db.repository.listEnabledByProject(ticket.projectId)
-  return projectRepos.map(repo => ({ repo, branch: null, prUrl: ticket.prUrl, remoteUrl: repo.remoteUrl }))
+  return projectRepos.map(repo => ({ repo, branch: null, prUrl: null, remoteUrl: repo.remoteUrl }))
 }
 
 async function candidateRepositories(ticket: Ticket, repositoryId?: string): Promise<RepositoryRow[]> {

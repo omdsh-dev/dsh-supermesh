@@ -4,7 +4,7 @@ import { result } from '@/service/result'
 import { setting } from '@/service/setting'
 import { timeline } from '@/service/timeline'
 import { triggerRouting } from '@/service/trigger-routing'
-import { deriveTicketState, latestWorker } from '@/utils/ticket-state'
+import { deriveTicketState, latestWorker, summarizeTicketPullRequests } from '@/utils/ticket-state'
 import { workerQueueStatus } from '@/utils/worker-slots'
 
 export default defineHandler(async (event) => {
@@ -14,9 +14,10 @@ export default defineHandler(async (event) => {
   const ticket = await db.ticket.findById(id)
   if (!ticket)
     throw new HTTPError({ status: 404, message: 'not_found' })
-  const [project, repositories, executions, outgoing, incoming, subscriptions, contextLinks, inbox, authorizations, followups, settings, runningWorkers, queuedWorkers, timelineSnapshot] = await Promise.all([
+  const [project, repositories, mediaRows, executions, outgoing, incoming, subscriptions, contextLinks, inbox, authorizations, followups, settings, runningWorkers, queuedWorkers, timelineSnapshot] = await Promise.all([
     db.project.findById(ticket.projectId),
     db.ticketRepository.listWithRepositoryByTicket(id),
+    db.ticketMedia.listByTicket(id),
     db.worker.listByTicket(id),
     db.ticketLink.listByTicket(id),
     db.ticketLink.listByRelated(id),
@@ -51,12 +52,26 @@ export default defineHandler(async (event) => {
   })
   const queue = workerQueueStatus(settings, runningWorkers, queuedWorkers, id)
   const waitingForSlot = ticket.status === 'queued' && queue.position !== null && !ticket.paused && !state.prepareError
+  const prSummary = summarizeTicketPullRequests(repositories)
+  const media = mediaRows.map(item => ({
+    id: item.id,
+    role: item.role,
+    kind: item.kind,
+    name: item.name,
+    mimeType: item.mimeType,
+    caption: item.caption,
+    url: `/api/supermesh/ticket/${encodeURIComponent(id)}/media/${encodeURIComponent(item.id)}`,
+    createdAt: item.createdAt,
+  }))
   const origin = event.url.origin && event.url.origin !== 'null' ? event.url.origin : undefined
   return {
     ticket: { ...ticket, prepareError: state.prepareError },
-    stage: state.stage,
+    needsHuman: state.needsHuman,
+    pendingAsk: state.pendingAsk,
+    prSummary,
     project: project ?? null,
     repositories,
+    media,
     timeline: timelineSnapshot,
     resultUrl: result.buildResultUrl(id, origin),
     executions,

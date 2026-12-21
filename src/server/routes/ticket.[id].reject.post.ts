@@ -27,8 +27,8 @@ export default defineHandler(async (event): Promise<{ ok: true, ticket: Selectab
   const ticket = await db.ticket.findById(id)
   if (!ticket)
     throw new HTTPError({ status: 404, message: 'not_found' })
-  if (ticket.status === 'done' || ticket.status === 'cancelled')
-    throw new HTTPError({ status: 409, message: 'ticket_closed' })
+  if (ticket.status === 'cancelled')
+    throw new HTTPError({ status: 409, message: 'ticket_cancelled' })
 
   try {
     await result.reject(id, {

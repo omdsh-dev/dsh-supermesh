@@ -28,6 +28,7 @@ import chatObserverCriteriaPatch from '@/server/routes/chat.observer.criteria.pa
 import chatRoomDetailGet from '@/server/routes/chat.room.[channelId].[chatId].get'
 import chatRoomObservePost from '@/server/routes/chat.room.[channelId].[chatId].observe.post'
 import chatRoomGet from '@/server/routes/chat.room.get'
+import chatUploadGet from '@/server/routes/chat.upload.[channelId].[name].get'
 import deliveryAckPost from '@/server/routes/delivery.ack.post'
 import deliveryBlockedGet from '@/server/routes/delivery.blocked.get'
 import deliveryGet from '@/server/routes/delivery.get'
@@ -67,6 +68,7 @@ import ticketArtifactGet from '@/server/routes/ticket.[id].artifact.[name].get'
 import ticketAuthorizationPost from '@/server/routes/ticket.[id].authorization.post'
 import ticketExportPost from '@/server/routes/ticket.[id].export.post'
 import ticketGet from '@/server/routes/ticket.[id].get'
+import ticketMediaGet from '@/server/routes/ticket.[id].media.[mediaId].get'
 import ticketMergePost from '@/server/routes/ticket.[id].merge.post'
 import ticketPatch from '@/server/routes/ticket.[id].patch'
 import ticketRejectPost from '@/server/routes/ticket.[id].reject.post'
@@ -103,6 +105,8 @@ export const authorize = defineHandler(async (event) => {
 export const server = defineWebServer<ServerOptions>((app) => {
   app.use(authorize)
   app.use(ticketArtifactGet)
+  app.use(ticketMediaGet)
+  app.use(chatUploadGet)
 
   app.get('/api/supermesh/project', projectGet)
   app.post('/api/supermesh/project', projectPost)

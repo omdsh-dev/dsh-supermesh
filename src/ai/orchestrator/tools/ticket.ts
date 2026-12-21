@@ -1,6 +1,6 @@
 import type { ResponseFormat } from '@/ai/_shared/tools/output'
 import type { TicketApprovalGrant } from '@/channel/chat'
-import type { TicketStatus } from '@/database/types'
+import type { TicketDeliveryMode, TicketStatus } from '@/database/types'
 import type { AuthorizationBasis } from '@/types/authorization'
 import { defineTool } from '@/ai/_shared/tools/define'
 import { issueRefs, issueWarning } from '@/ai/_shared/tools/issue-refs'
@@ -24,24 +24,32 @@ import { authorization, authorizationDenialMessage } from '@/service/authorizati
 import { bot } from '@/service/bot'
 import { chat } from '@/service/chat'
 import { references } from '@/service/references'
+import { repository as repositoryService } from '@/service/repository'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
 import { ticketIssues } from '@/service/ticket-issues'
 import { triggerRouting } from '@/service/trigger-routing'
 import { worker } from '@/service/worker'
 
-const WORKFLOW_VALUES = ['query', 'triage', 'review', 'simplify'] as const
+const WORKFLOW_VALUES = ['query'] as const
 type DispatchWorkflow = typeof WORKFLOW_VALUES[number]
+const DELIVERY_MODES = ['code', 'task'] as const
 
 async function resolveProjectRepositories(projectId: string, requested?: readonly string[]): Promise<{ ids: string[], slugs: string[] }> {
-  if (requested?.length) {
-    const unique = [...new Set(requested.map(id => id.trim()).filter(Boolean))]
-    const repos = await db.repository.listByProject(projectId)
+  let repos = await db.repository.listByProject(projectId)
+  let enabled = repos.filter(repo => repo.enabled === 1)
+  if (!enabled.length) {
+    await repositoryService.ensureDefaultWorkspace(projectId)
+    repos = await db.repository.listByProject(projectId)
+    enabled = repos.filter(repo => repo.enabled === 1)
+  }
+  const uniqueRequested = requested ? [...new Set(requested.map(id => id.trim()).filter(Boolean))] : []
+  if (uniqueRequested.length) {
     const byId = new Map(repos.map(repo => [repo.id, repo]))
     const bySlug = new Map(repos.map(repo => [repo.slug, repo]))
     const resolved: typeof repos = []
     const seen = new Set<string>()
-    for (const ref of unique) {
+    for (const ref of uniqueRequested) {
       const repo = byId.get(ref) ?? bySlug.get(ref)
       if (!repo)
         throw new Error(`仓库 "${ref}" 不属于目标项目或不存在`)
@@ -54,8 +62,9 @@ async function resolveProjectRepositories(projectId: string, requested?: readonl
     }
     return { ids: resolved.map(repo => repo.id), slugs: resolved.map(repo => repo.slug) }
   }
-  const enabled = await db.repository.listEnabledByProject(projectId)
-  return { ids: enabled.map(repo => repo.id), slugs: enabled.map(repo => repo.slug) }
+  if (enabled.length === 1)
+    return { ids: [enabled[0]!.id], slugs: [enabled[0]!.slug] }
+  throw new Error(`目标项目绑定了多个已启用仓库（${enabled.map(repo => repo.slug).join(', ')}），禁止隐式全仓挂载：请显式传入 repositoryIds 指定本次参与的仓库（1..N 个）；若为跨项目/纯 OPS 任务，请派往默认通用与运维项目。`)
 }
 
 async function validateDependsOn(dependsOn: readonly string[] | undefined, selfId?: string): Promise<string[]> {
@@ -74,7 +83,7 @@ async function validateDependsOn(dependsOn: readonly string[] | undefined, selfI
 
 export const dispatch_ticket = defineTool({
   name: 'dispatch_ticket',
-  description: '主编排统一一步派单入口，支持三种模式：1) 新建交付工单并一步绑定项目仓库、前置依赖并唤醒项目编排（传 projectId + title + threadIds，可选 repositoryIds/dependsOn/description/triggerId/issueRefs/authorizedBy）；2) 补充派发或提醒已有工单（传 ticketId + 可选 message/repositoryIds/dependsOn）；3) 路由项目级工作流不建交付票（传 workflow=query|triage|review|simplify + projectId + message/description，其中 query 为严格只读查询）。',
+  description: '主编排统一一步派单入口，支持三种模式：1) 新建工单并绑定目标仓库、交付模式（code 代码交付 / task 非代码执行，覆盖 OPS/运维/调研/整理/评审）与前置依赖并唤醒项目编排（传 projectId + title + threadIds，多仓项目必须显式传 repositoryIds）；2) 补充派发或提醒已有工单（传 ticketId + 可选 message/repositoryIds/dependsOn）；3) 路由只读查询工作流不建工单（传 workflow=query + projectId + message/description）。',
   parameters: {
     ticketId: {
       type: 'string',
@@ -83,16 +92,21 @@ export const dispatch_ticket = defineTool({
     workflow: {
       type: 'string',
       enum: [...WORKFLOW_VALUES],
-      description: '项目级工作流（不建研发交付票）：query 严格只读查询（查代码/issue/PR/排障答疑，允许有 canReadRepo 权限的普通成员）；triage/review/simplify 为仓库整理或 PR 评审工作流。',
+      description: '严格只读查询工作流（不建工单，允许有 canReadRepo 权限的普通成员查代码/issue/PR/排障答疑）。所有有执行过程或产出的任务（含 OPS/调研/triage/review/simplify）一律建 task 工单。',
+    },
+    deliveryMode: {
+      type: 'string',
+      enum: [...DELIVERY_MODES],
+      description: '新建工单时的交付模式：code（默认，代码修改交付，需人工审 Diff/PR 合入）或 task（非代码执行，覆盖 OPS/运维/排障/调研/整理/评审，交付后自动 done 并回收工作树，不走代码合入）。',
     },
     projectId: {
       type: 'string',
-      description: '目标已启用项目 ID（p: 短 ID 或完整 ID）。新建工单或路由 workflow 时必填。',
+      description: '目标已启用项目 ID（p: 短 ID 或完整 ID）。新建工单或路由 workflow 时必填；跨项目/纯 OPS 任务可派往默认通用与运维项目。',
     },
     repositoryIds: {
       type: 'array',
       items: { type: 'string' },
-      description: '可选参与本工单的仓库 ID 或 slug 列表（须属于目标项目且已启用）；省略时默认绑定项目下全部已启用仓库。',
+      description: '参与本工单的仓库 ID 或 slug 列表（须属于目标项目且已启用）。单仓项目可省略自动绑定；多仓项目新建工单时必填，禁止隐式全仓挂载。',
     },
     title: {
       type: 'string',
@@ -231,7 +245,7 @@ export const dispatch_ticket = defineTool({
               }
             }
           }
-          else if (!isReadOnlyQuery && !ticketAllowed(admission.strength, (await setting.load()).inferred)) {
+          else if (!ticketAllowed(admission.strength, (await setting.load()).inferred)) {
             throw new Error(`触发 ${source} 没有 @ bot，只是 inferred 候选，当前 inferred 模式不是 auto：只能做分诊记录，不能路由给项目编排执行。`)
           }
         }
@@ -403,6 +417,7 @@ export const dispatch_ticket = defineTool({
       actorId,
     })
 
+    const deliveryMode: TicketDeliveryMode = args.deliveryMode === 'task' ? 'task' : 'code'
     const result = await ticketIssues.create({
       projectId,
       title,
@@ -413,6 +428,7 @@ export const dispatch_ticket = defineTool({
       authorization: prepared,
       mainAgentId: identity.mainAgentId,
       repositoryIds: selectedRepos.ids,
+      deliveryMode,
     })
     if (!('id' in result))
       return formatTicketCreated(refs, result)

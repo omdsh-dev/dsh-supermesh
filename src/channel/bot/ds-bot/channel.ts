@@ -530,23 +530,30 @@ export function createDsBotChannel(driver: BotDriver, deps: BotChannelDeps): Bot
 
     if (!targetTicketId && effectiveMentioned) {
       const linkedTicketIds = await db.ticketThread.listTicketIds(threadId)
-      const readyTickets = (await Promise.all(linkedTicketIds.map(id => db.ticket.findById(id))))
-        .filter((ticket): ticket is NonNullable<typeof ticket> => Boolean(ticket && ticket.status === 'ready'))
+      const candidates = (await Promise.all(linkedTicketIds.map(id => db.ticket.findById(id))))
+        .filter((ticket): ticket is NonNullable<typeof ticket> => Boolean(
+          ticket && (ticket.status === 'ready' || (parsed.action === 'reject' && ticket.status === 'done')),
+        ))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      if (readyTickets.length > 0)
-        targetTicketId = readyTickets[0]!.id
+      if (candidates.length > 0)
+        targetTicketId = candidates[0]!.id
     }
 
     if (!targetTicketId)
       return null
 
     const ticket = await db.ticket.findById(targetTicketId)
-    if (!ticket || ticket.status !== 'ready')
+    if (!ticket)
+      return null
+    const canHandleNatural = parsed.action === 'reject'
+      ? (ticket.status === 'ready' || ticket.status === 'done')
+      : ticket.status === 'ready'
+    if (!canHandleNatural)
       return null
 
     if (parsed.action === 'merge') {
       const repos = await db.ticketRepository.listByTicket(ticket.id)
-      if (repos.length === 0) {
+      if (ticket.deliveryMode === 'task' || repos.length === 0) {
         await resultService.accept(ticket.id)
         await sendSystemReply(message, resolvedRef.refId, threadId, `result-accept:${message.messageId}`, `已确认完成工单 ${ticket.id}（${ticket.title}）。`, signal)
         return { action: 'answered', reason: 'result_accepted', threadId }

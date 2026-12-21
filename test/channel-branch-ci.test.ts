@@ -63,7 +63,7 @@ describe('gitHub 分支 CI 的订阅闸', () => {
   })
 
   it('挂了活票的默认分支恢复轮询，没人订阅后再次跳过', async () => {
-    await db.ticket.create({ id: ticketId, projectId, channelId: 'github', title: '看 CI', description: null, status: 'queued', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+    await db.ticket.create({ id: ticketId, projectId, channelId: 'github', title: '看 CI', description: null, status: 'queued', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, paused: 0, prepareError: null })
     await db.ticketThread.link(ticketId, threadId, at)
     await ci.branch(remote, projectId, 'main')
     expect(requests[0]).toContain(`repos/${repository}/commits/main`)

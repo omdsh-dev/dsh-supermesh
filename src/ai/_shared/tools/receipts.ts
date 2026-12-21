@@ -2,6 +2,7 @@ import type { FollowupLike } from '@/ai/_shared/tools/output'
 import type { ShortIds } from '@/utils/short-ids'
 import { excerpt, formatFollowup, line, toon } from '@/ai/_shared/tools/output'
 import { shortenValue } from '@/ai/_shared/tools/rows'
+import { summarizeTicketPullRequests } from '@/utils/ticket-state'
 
 interface IssueError {
   issueRef?: number
@@ -115,19 +116,24 @@ export function formatTicketList(refs: ShortIds, rows: readonly unknown[]): stri
   const hasSummary = view.some(row => typeof row.resultSummary === 'string' && row.resultSummary.trim().length > 0)
   const lines = [
     toon({
-      tickets: view.map(row => ({
-        id: row.id,
-        projectId: row.projectId ?? null,
-        title: row.title ?? null,
-        status: row.status ?? null,
-        ...(hasRepos ? { repositories: reposOf(row) } : {}),
-        prState: row.prState ?? null,
-        ciState: row.ciState ?? null,
-        paused: Boolean(row.paused),
-        attention: Boolean(row.attention),
-        ...(hasSummary ? { resultSummary: typeof row.resultSummary === 'string' && row.resultSummary.trim() ? excerpt(row.resultSummary, 100) : null } : {}),
-        ...(hasFollowups ? { followups: followupsOf(row) } : {}),
-      })),
+      tickets: view.map((row) => {
+        const repoList = Array.isArray(row.repositories) ? row.repositories as Array<{ prUrl?: string | null, prState?: any, ciState?: any }> : []
+        const prSummary = summarizeTicketPullRequests(repoList)
+        return {
+          id: row.id,
+          projectId: row.projectId ?? null,
+          title: row.title ?? null,
+          status: row.status ?? null,
+          deliveryMode: row.deliveryMode ?? 'code',
+          ...(hasRepos ? { repositories: reposOf(row) } : {}),
+          prState: prSummary.prState,
+          ciState: prSummary.ciState,
+          paused: Boolean(row.paused),
+          attention: Boolean(row.attention),
+          ...(hasSummary ? { resultSummary: typeof row.resultSummary === 'string' && row.resultSummary.trim() ? excerpt(row.resultSummary, 100) : null } : {}),
+          ...(hasFollowups ? { followups: followupsOf(row) } : {}),
+        }
+      }),
     }),
   ]
   for (const row of view) {

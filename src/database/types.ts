@@ -139,6 +139,21 @@ export const TicketRepositoryStatus = {
     rejected: "rejected"
 } as const;
 export type TicketRepositoryStatus = (typeof TicketRepositoryStatus)[keyof typeof TicketRepositoryStatus];
+export const TicketDeliveryMode = {
+    code: "code",
+    task: "task"
+} as const;
+export type TicketDeliveryMode = (typeof TicketDeliveryMode)[keyof typeof TicketDeliveryMode];
+export const TicketMediaRole = {
+    input: "input",
+    output: "output"
+} as const;
+export type TicketMediaRole = (typeof TicketMediaRole)[keyof typeof TicketMediaRole];
+export const TicketMediaKind = {
+    image: "image",
+    file: "file"
+} as const;
+export type TicketMediaKind = (typeof TicketMediaKind)[keyof typeof TicketMediaKind];
 export const TicketStatus = {
     queued: "queued",
     running: "running",
@@ -427,6 +442,7 @@ export type Project = {
     id: string;
     name: string;
     enabled: Generated<number>;
+    isDefault: Generated<number>;
     orchestratorSessionId: string | null;
     defaultMainAgentId: string | null;
     createdAt: string;
@@ -533,6 +549,7 @@ export type Ticket = {
      */
     description: string | null;
     status: TicketStatus;
+    deliveryMode: Generated<TicketDeliveryMode>;
     resultSummary: string | null;
     workspaceDir: string | null;
     createdAt: string;
@@ -545,12 +562,6 @@ export type Ticket = {
      * 结束（完成 / 取消）的时间；为空表示还没结束
      */
     endedAt: string | null;
-    /**
-     * PR 已创建时才有
-     */
-    prUrl: string | null;
-    prState: PullRequestState | null;
-    ciState: CiState | null;
     /**
      * 暂停这个任务。**在任务详情里按，不是全局开关**。
      *
@@ -584,6 +595,18 @@ export type TicketLink = {
     ticketId: string;
     relatedId: string;
     kind: TicketLinkKind;
+    createdAt: string;
+};
+export type TicketMedia = {
+    id: string;
+    ticketId: string;
+    role: TicketMediaRole;
+    kind: Generated<TicketMediaKind>;
+    name: string;
+    mimeType: string | null;
+    path: string;
+    caption: string | null;
+    sourceTriggerId: string | null;
     createdAt: string;
 };
 export type TicketRepository = {
@@ -702,8 +725,7 @@ export type Worker = {
     title: string | null;
     endedReason: WorkerEndReason | null;
     workspaceDir: string | null;
-    branch: string | null;
-    worktree: string | null;
+    directCheckout: Generated<number>;
     /**
      * 最近一次汇报：状态 + 一句话摘要，详情页直接显示。
      * 和会话正文是两条通道 —— 这里只有状态，正文靠 view 读
@@ -742,6 +764,7 @@ export type DB = {
     ticket: Ticket;
     ticket_authorization: TicketAuthorization;
     ticket_link: TicketLink;
+    ticket_media: TicketMedia;
     ticket_repository: TicketRepository;
     ticket_thread: TicketThread;
     trigger: Trigger;

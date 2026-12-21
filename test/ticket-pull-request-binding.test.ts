@@ -29,6 +29,7 @@ beforeEach(async () => {
   ticket = new Ticket(connection)
   await connection.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: at }).execute()
   await connection.insertInto('project').values({ id: 'p1', name: 'p1', enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
+  await connection.insertInto('repository').values({ id: 'repo-p1', projectId: 'p1', name: 'p1', slug: 'p1', workspaceId: 'w-p1', directory: '/repo/p1', remoteUrl: 'https://github.com/owner/repo', defaultBranch: 'main', sourceKind: 'clone', enabled: 1, createdAt: at, updatedAt: at }).execute()
   await connection.insertInto('thread').values([
     { id: 'github:owner/repo:111', channelId: 'github', projectId: 'p1', refId: 'owner/repo:111', kind: 'issue', title: 'issue 111', url: 'https://github.com/owner/repo/issues/111', createdAt: at, updatedAt: at, triage: 'claimed', triagedAt: at },
     { id: 'github:owner/repo:112', channelId: 'github', projectId: 'p1', refId: 'owner/repo:112', kind: 'issue', title: 'issue 112', url: 'https://github.com/owner/repo/issues/112', createdAt: at, updatedAt: at, triage: 'claimed', triagedAt: at },
@@ -38,9 +39,12 @@ beforeEach(async () => {
     { id: thread10, channelId: 'github', projectId: 'p1', refId: 'owner/repo:10', kind: 'pull', title: 'PR #10', url: url10, createdAt: at, updatedAt: at, triage: 'claimed', triagedAt: at },
   ]).execute()
   await connection.insertInto('ticket').values([
-    { id: 'T-001', projectId: 'p1', channelId: 'github', title: 'PR 的真正归属', description: null, status: 'queued', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl, prState: null, ciState: null, paused: 0, prepareError: null },
-    { id: 'T-002', projectId: 'p1', channelId: 'github', title: '被误挂订阅的票', description: null, status: 'queued', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null },
-    { id: 'T-003', projectId: 'p1', channelId: 'github', title: '从 PR 话题开的票', description: null, status: 'queued', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null },
+    { id: 'T-001', projectId: 'p1', channelId: 'github', title: 'PR 的真正归属', description: null, status: 'queued', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, paused: 0, prepareError: null },
+    { id: 'T-002', projectId: 'p1', channelId: 'github', title: '被误挂订阅的票', description: null, status: 'queued', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, paused: 0, prepareError: null },
+    { id: 'T-003', projectId: 'p1', channelId: 'github', title: '从 PR 话题开的票', description: null, status: 'queued', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, paused: 0, prepareError: null },
+  ]).execute()
+  await connection.insertInto('ticket_repository').values([
+    { ticketId: 'T-001', repositoryId: 'repo-p1', status: 'ready', prUrl, prState: null, ciState: null, createdAt: at, updatedAt: at },
   ]).execute()
   await connection.insertInto('ticket_thread').values([
     { ticketId: 'T-001', threadId: 'github:owner/repo:111', createdAt: at },
@@ -55,13 +59,13 @@ describe('一条 PR 只归一张票', () => {
   it('别人已经认领的 PR 挂不到第二张票上，并说明占用者', async () => {
     const claim = await ticket.claimPullRequest('T-002', thread7, prUrl, later)
     expect(claim).toEqual({ ok: false, reason: 'owned', owner: 'T-001' })
-    expect((await ticket.findById('T-002'))?.prUrl).toBeNull()
+    expect(await ticket.ownedPullRequestUrls('T-002')).toEqual([])
     expect(await connection.selectFrom('ticket_thread').select('ticketId').where('threadId', '=', thread7).execute()).toEqual([{ ticketId: 'T-001' }])
   })
 
   it('别人作为来源的 PR 也不能认领到第二张票', async () => {
     expect(await ticket.claimPullRequest('T-002', thread8, otherUrl, later)).toEqual({ ok: false, reason: 'owned', owner: 'T-003' })
-    expect((await ticket.findById('T-002'))?.prUrl).toBeNull()
+    expect(await ticket.ownedPullRequestUrls('T-002')).toEqual([])
     expect(await connection.selectFrom('ticket_thread').select('ticketId').where('threadId', '=', thread8).execute()).toEqual([{ ticketId: 'T-003' }])
   })
 
@@ -79,7 +83,7 @@ describe('一条 PR 只归一张票', () => {
   it('票面切到新 PR 后旧 PR 仍只归原票', async () => {
     expect(await ticket.claimPullRequest('T-001', thread9, url9, later)).toEqual({ ok: true })
     expect(await ticket.claimPullRequest('T-002', thread7, prUrl, evenLater)).toEqual({ ok: false, reason: 'owned', owner: 'T-001' })
-    expect((await ticket.findById('T-002'))?.prUrl).toBeNull()
+    expect(await ticket.ownedPullRequestUrls('T-002')).toEqual([])
   })
 })
 
@@ -87,7 +91,7 @@ describe('一张票跟踪多条变更请求', () => {
   it('先后认领两条 PR 都保留归属并收到事件，旧 PR 关闭后替换 PR 合并才结单', async () => {
     expect(await ticket.claimPullRequest('T-002', thread9, url9, later)).toEqual({ ok: true })
     expect(await ticket.claimPullRequest('T-002', thread10, url10, evenLater)).toEqual({ ok: true })
-    expect((await ticket.findById('T-002'))).toMatchObject({ prUrl: url10, prState: null })
+    expect(await ticket.ownedPullRequestUrls('T-002')).toEqual([url9, url10])
     const links = await connection.selectFrom('ticket_thread').select(['threadId', 'ownsPullRequest']).where('ticketId', '=', 'T-002').orderBy('createdAt').execute()
     expect(links).toEqual([
       { threadId: 'github:owner/repo:112', ownsPullRequest: 0 },
@@ -98,11 +102,11 @@ describe('一张票跟踪多条变更请求', () => {
     expect(await ticket.listByPullRequest('p1', url10)).toHaveLength(1)
 
     expect(await ticket.closeThread(thread9, 'closed', evenLater)).toEqual([])
-    expect(await ticket.findById('T-002')).toMatchObject({ status: 'queued', prUrl: url10, prState: 'open' })
+    expect(await ticket.findById('T-002')).toMatchObject({ status: 'queued' })
     expect(await connection.selectFrom('inbox').select('title').where('ticketId', '=', 'T-002').execute()).toEqual([])
 
     expect(await ticket.closeThread(thread10, 'merged', '2026-01-01T03:00:00.000Z')).toEqual(['T-002'])
-    expect(await ticket.findById('T-002')).toMatchObject({ status: 'done', prUrl: url10, prState: 'merged', endedAt: '2026-01-01T03:00:00.000Z' })
+    expect(await ticket.findById('T-002')).toMatchObject({ status: 'done', endedAt: '2026-01-01T03:00:00.000Z' })
     expect(await connection.selectFrom('inbox').select('title').where('ticketId', '=', 'T-002').orderBy('type').execute()).toEqual([
       { title: 'PR #10 merged · T-002' },
       { title: 'PR #10 merged · T-002' },
@@ -113,9 +117,9 @@ describe('一张票跟踪多条变更请求', () => {
     expect(await ticket.claimPullRequest('T-002', thread9, url9, later)).toEqual({ ok: true })
     expect(await ticket.claimPullRequest('T-002', thread10, url10, evenLater)).toEqual({ ok: true })
     expect(await ticket.closeThread(thread10, 'merged', evenLater)).toEqual([])
-    expect(await ticket.findById('T-002')).toMatchObject({ status: 'queued', prState: 'open' })
+    expect(await ticket.findById('T-002')).toMatchObject({ status: 'queued' })
     expect(await ticket.closeThread(thread9, 'merged', '2026-01-01T03:00:00.000Z')).toEqual(['T-002'])
-    expect(await ticket.findById('T-002')).toMatchObject({ status: 'done', prState: 'merged', endedAt: '2026-01-01T03:00:00.000Z' })
+    expect(await ticket.findById('T-002')).toMatchObject({ status: 'done', endedAt: '2026-01-01T03:00:00.000Z' })
     expect(await connection.selectFrom('inbox').select('title').where('ticketId', '=', 'T-002').orderBy('type').execute()).toEqual([
       { title: 'PR #9 merged · T-002' },
       { title: 'PR #9 merged · T-002' },
@@ -127,7 +131,7 @@ describe('一张票跟踪多条变更请求', () => {
     expect(await ticket.claimPullRequest('T-002', thread10, url10, evenLater)).toEqual({ ok: true })
     expect(await ticket.closeThread(thread9, 'merged', evenLater)).toEqual([])
     expect(await ticket.closeThread(thread10, 'closed', '2026-01-01T03:00:00.000Z')).toEqual(['T-002'])
-    expect(await ticket.findById('T-002')).toMatchObject({ status: 'done', prState: 'closed', prUrl: url10 })
+    expect(await ticket.findById('T-002')).toMatchObject({ status: 'done' })
     expect(await connection.selectFrom('inbox').select('title').where('ticketId', '=', 'T-002').orderBy('type').execute()).toEqual([
       { title: 'PR #10 closed · T-002' },
       { title: 'PR #10 closed · T-002' },
@@ -137,20 +141,20 @@ describe('一张票跟踪多条变更请求', () => {
   it('来源 PR 话题和后来认领的 PR 一起计入完成判定', async () => {
     expect(await ticket.claimPullRequest('T-003', thread9, url9, later)).toEqual({ ok: true })
     expect(await ticket.closeThread(thread8, 'closed', evenLater)).toEqual([])
-    expect(await ticket.findById('T-003')).toMatchObject({ status: 'queued', prUrl: url9, prState: 'open' })
+    expect(await ticket.findById('T-003')).toMatchObject({ status: 'queued' })
     expect(await ticket.closeThread(thread9, 'merged', '2026-01-01T03:00:00.000Z')).toEqual(['T-003'])
-    expect(await ticket.findById('T-003')).toMatchObject({ status: 'done', prState: 'merged' })
+    expect(await ticket.findById('T-003')).toMatchObject({ status: 'done' })
   })
 
   it('旧 PR 关闭后恢复票，可以认领替换 PR 并等它合并', async () => {
     expect(await ticket.claimPullRequest('T-002', thread9, url9, later)).toEqual({ ok: true })
     expect(await ticket.closeThread(thread9, 'merged', later)).toEqual(['T-002'])
     expect(await ticket.revive('T-002', evenLater)).toBe(true)
-    expect(await ticket.findById('T-002')).toMatchObject({ status: 'queued', endedAt: null, prState: null, ciState: null })
+    expect(await ticket.findById('T-002')).toMatchObject({ status: 'queued', endedAt: null })
     expect(await ticket.claimPullRequest('T-002', thread10, url10, '2026-01-01T03:00:00.000Z')).toEqual({ ok: true })
-    expect(await ticket.findById('T-002')).toMatchObject({ status: 'queued', prUrl: url10 })
+    expect(await ticket.ownedPullRequestUrls('T-002')).toContain(url10)
     expect(await ticket.closeThread(thread10, 'merged', '2026-01-01T04:00:00.000Z')).toEqual(['T-002'])
-    expect(await ticket.findById('T-002')).toMatchObject({ status: 'done', prState: 'merged', endedAt: '2026-01-01T04:00:00.000Z' })
+    expect(await ticket.findById('T-002')).toMatchObject({ status: 'done', endedAt: '2026-01-01T04:00:00.000Z' })
   })
 })
 
@@ -159,7 +163,8 @@ describe('pR 合并 / 关闭时的结单归属', () => {
     await connection.insertInto('ticket_thread').values({ ticketId: 'T-002', threadId: thread7, createdAt: later }).execute()
     expect(await ticket.closeThread(thread7, 'merged', later)).toEqual(['T-001'])
     expect((await ticket.findById('T-001'))?.status).toBe('done')
-    expect(await ticket.findById('T-002')).toMatchObject({ status: 'queued', prUrl: null, prState: null })
+    expect(await ticket.findById('T-002')).toMatchObject({ status: 'queued' })
+    expect(await ticket.ownedPullRequestUrls('T-002')).toEqual([])
     const merged = await connection.selectFrom('inbox').select('title').where('ticketId', '=', 'T-001').orderBy('type').execute()
     expect(merged).toEqual([{ title: 'PR #7 merged · T-001' }, { title: 'PR #7 merged · T-001' }])
   })
@@ -175,13 +180,14 @@ describe('pR 合并 / 关闭时的结单归属', () => {
     expect(await ticket.closeThread(thread8, 'closed', later)).toEqual(['T-003'])
     expect(await ticket.findById('T-003')).toMatchObject({ status: 'done', endedAt: later })
     const closed = await connection.selectFrom('inbox').select('title').where('ticketId', '=', 'T-003').orderBy('type').execute()
-    expect(closed).toEqual([{ title: 'T-003 closed' }, { title: 'T-003 closed' }])
+    expect(closed).toEqual([{ title: 'PR #8 closed · T-003' }, { title: 'PR #8 closed · T-003' }])
   })
 
   it('挂着别的 PR 的票不受这条话题影响', async () => {
     await connection.insertInto('ticket_thread').values({ ticketId: 'T-002', threadId: thread7, createdAt: later }).execute()
-    await connection.updateTable('ticket').set({ prUrl: otherUrl }).where('id', '=', 'T-002').execute()
+    await connection.insertInto('ticket_repository').values({ ticketId: 'T-002', repositoryId: 'repo-p1', status: 'ready', prUrl: otherUrl, prState: 'open', ciState: null, createdAt: later, updatedAt: later }).execute()
     expect(await ticket.closeThread(thread7, 'merged', later)).toEqual(['T-001'])
-    expect(await ticket.findById('T-002')).toMatchObject({ status: 'queued', prUrl: otherUrl })
+    expect(await ticket.findById('T-002')).toMatchObject({ status: 'queued' })
+    expect(await ticket.ownedPullRequestUrls('T-002')).toEqual([otherUrl])
   })
 })

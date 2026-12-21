@@ -127,7 +127,7 @@ describe('gitHub 采集的配额收敛', () => {
   }, 30_000)
 
   it('票挂上分支 CI 话题后才恢复轮询', async () => {
-    await db.ticket.create({ id: ticketId, projectId, channelId: 'github', title: '看 CI', description: null, status: 'queued', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+    await db.ticket.create({ id: ticketId, projectId, channelId: 'github', title: '看 CI', description: null, status: 'queued', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, paused: 0, prepareError: null })
     await db.ticketThread.link(ticketId, ciThreadId, at)
     await channel.collectProject(context())
     expect(ciReads().filter(request => request.path === `repos/${repository}/commits/main`)).toHaveLength(2)

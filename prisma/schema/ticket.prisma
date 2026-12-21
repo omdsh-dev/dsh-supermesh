@@ -19,10 +19,11 @@ model Ticket {
   channelId   String
   /// 归属主代理；升级提问与状态回推按此回到对应主代理
   mainAgentId String?
-  title       String
+  title        String
   /// 需求正文
-  description String?
-  status        TicketStatus
+  description  String?
+  status       TicketStatus
+  deliveryMode TicketDeliveryMode @default(code)
   resultSummary String?
   workspaceDir  String?
   createdAt     String
@@ -31,11 +32,6 @@ model Ticket {
   startedAt   String?
   /// 结束（完成 / 取消）的时间；为空表示还没结束
   endedAt     String?
-
-  /// PR 已创建时才有
-  prUrl   String?
-  prState PullRequestState?
-  ciState CiState?
 
   /// 暂停这个任务。**在任务详情里按，不是全局开关**。
   ///
@@ -50,6 +46,7 @@ model Ticket {
   channel             Channel               @relation(fields: [channelId], references: [id])
   mainAgent           MainAgent?            @relation(fields: [mainAgentId], references: [id], onDelete: SetNull)
   repositories        TicketRepository[]
+  media               TicketMedia[]
   threads             TicketThread[]
   links               TicketLink[]          @relation("LinkOwner")
   linkedBy            TicketLink[]          @relation("LinkTarget")
@@ -146,6 +143,40 @@ model TicketLink {
   @@id([ticketId, relatedId, kind])
   @@index([relatedId])
   @@map("ticket_link")
+}
+
+enum TicketDeliveryMode {
+  code
+  task
+}
+
+enum TicketMediaRole {
+  input
+  output
+}
+
+enum TicketMediaKind {
+  image
+  file
+}
+
+model TicketMedia {
+  id              String          @id
+  ticketId        String
+  role            TicketMediaRole
+  kind            TicketMediaKind @default(image)
+  name            String
+  mimeType        String?
+  path            String
+  caption         String?
+  sourceTriggerId String?
+  createdAt       String
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@unique([ticketId, role, path])
+  @@index([ticketId, role, createdAt])
+  @@map("ticket_media")
 }
 
 /// 任务的状态机。阶段按事实派生，不由会话写。

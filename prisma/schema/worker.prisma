@@ -23,9 +23,8 @@ model Worker {
   title       String?
   endedReason WorkerEndReason?
 
-  workspaceDir String?
-  branch       String?
-  worktree     String?
+  workspaceDir   String?
+  directCheckout Boolean @default(false)
 
   /// 最近一次汇报：状态 + 一句话摘要，详情页直接显示。
   /// 和会话正文是两条通道 —— 这里只有状态，正文靠 view 读

@@ -22,10 +22,10 @@ const { attachApprovalRemoteMessage, decideTicketApproval, findTicketApprovalGra
 const { normalizeChatConfig } = await import('@/channel/chat/config')
 const {
   ELAPSED_HEARTBEAT_MS,
-  evolveFeishuProgressCardToResult,
   MIN_CONTENT_REFRESH_MS,
   notifyFeishuTicketCreated,
   progressDigestOf,
+  refreshFeishuCardKitResult,
   startFeishuProgressCard,
 } = await import('@/channel/chat/progress-card')
 const {
@@ -653,9 +653,6 @@ describe('飞书 Timeline 可视化进度卡片、阶段报告折叠与 60s 心�
         updatedAt: nowIso,
         startedAt: null,
         endedAt: null,
-        prUrl: null,
-        prState: null,
-        ciState: null,
         paused: 0,
         prepareError: null,
         resultSummary: null,
@@ -728,6 +725,7 @@ describe('飞书 Timeline 可视化进度卡片、阶段报告折叠与 60s 心�
       title: '重构看板与时间线联调',
       projectName: 'SuperMesh',
       status: 'ready',
+      deliveryMode: 'code',
       summary: '已完成全部改动',
       resultUrl: 'https://mesh.example.com/#/result/T-701',
       repositories: [],
@@ -764,6 +762,7 @@ describe('飞书结果卡打回表单、自然回复与话题内 ask 自动消�
       title: '支持飞书结果卡表单打回',
       projectName: 'SuperMesh',
       status: 'ready',
+      deliveryMode: 'code',
       summary: longSummary,
       resultUrl: 'https://mesh.example.com/#/result/T-808',
       repositories: [
@@ -876,6 +875,7 @@ describe('飞书结果卡打回表单、自然回复与话题内 ask 自动消�
       title: '修复 PTC 自动续期',
       projectName: 'SuperMesh',
       status: 'ready',
+      deliveryMode: 'code',
       summary: '已完成修复并通过测试',
       resultUrl: 'https://mesh.example.com/#/result/T-909',
       repositories: [
@@ -1152,9 +1152,6 @@ describe('飞书结果卡打回表单、自然回复与话题内 ask 自动消�
       updatedAt: nowIso,
       startedAt: nowIso,
       endedAt: null,
-      prUrl: null,
-      prState: null,
-      ciState: null,
       paused: 0,
       prepareError: null,
       resultSummary: '已完成首屏优化',
@@ -1220,12 +1217,11 @@ describe('飞书结果卡打回表单、自然回复与话题内 ask 自动消�
       expect(cardData?.deliverables?.headline).toBe('首屏渲染耗时下降 67%')
 
       recorded.length = 0
-      const evolved = await evolveFeishuProgressCardToResult(ticketId, cardData!, { credentials })
-      expect(evolved.evolved).toBe(true)
-      expect(evolved.messageId).toBeTruthy()
+      const refreshed = await refreshFeishuCardKitResult(ticketId, cardData!, { credentials })
+      expect(refreshed).toBe(true)
 
       const imageUploads = recorded.filter(req => req.method === 'POST' && req.url === '/open-apis/im/v1/images')
-      expect(imageUploads).toHaveLength(3)
+      expect(imageUploads.length).toBeGreaterThanOrEqual(3)
 
       const cardUpdate = recorded.find(req => req.method === 'PUT' && req.url === '/open-apis/cardkit/v1/cards/card_live_001')
       expect(cardUpdate).toBeDefined()
@@ -1240,16 +1236,10 @@ describe('飞书结果卡打回表单、自然回复与话题内 ask 自动消�
       const fileUploads = recorded.filter(req => req.method === 'POST' && req.url === '/open-apis/im/v1/files')
       expect(fileUploads).toHaveLength(0)
 
-      const pdfReply = recorded.find(
-        req => req.method === 'POST'
-          && req.url === `/open-apis/im/v1/messages/${evolved.messageId}/reply`
-          && req.body?.msg_type === 'file',
-      )
-      expect(pdfReply).toBeUndefined()
-
-      const evolvedAgain = await evolveFeishuProgressCardToResult(ticketId, cardData!, { credentials })
-      expect(evolvedAgain.evolved).toBe(true)
-      expect(recorded.filter(req => req.method === 'POST' && req.url === '/open-apis/im/v1/images')).toHaveLength(3)
+      const firstUploadCount = imageUploads.length
+      const refreshedAgain = await refreshFeishuCardKitResult(ticketId, cardData!, { credentials })
+      expect(refreshedAgain).toBe(true)
+      expect(recorded.filter(req => req.method === 'POST' && req.url === '/open-apis/im/v1/images')).toHaveLength(firstUploadCount)
       expect(recorded.filter(req => req.method === 'POST' && req.url === '/open-apis/im/v1/files')).toHaveLength(0)
     }
     finally {

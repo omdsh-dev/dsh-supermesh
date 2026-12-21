@@ -27,8 +27,10 @@ import process from 'node:process'
 import { promisify } from 'node:util'
 import { DSH_ARTIFACTS_HOME, DSH_HOME, ticketArtifactsDir } from '@/config/paths'
 import { db } from '@/database'
-import { renderDeliveryVisualExports } from '@/service/deliverable-render'
+import { rasterizeSvgToPng, renderDeliveryVisualExports } from '@/service/deliverable-render'
+import { ticketMedia } from '@/service/ticket-media'
 import { defineService } from '@/utils/service'
+import { latestWorker } from '@/utils/ticket-state'
 
 const execGit = promisify(execFile)
 
@@ -616,14 +618,23 @@ export const deliverable = defineService({
           const copied = await copyManagedFile(filesDir, resolved, `img-${id}`, IMAGE_EXTS)
           if (!copied)
             continue
+          let finalFileName = copied.fileName
+          let finalMimeType = copied.mimeType
+          if (extname(finalFileName).toLowerCase() === '.svg' && options?.renderExports !== false) {
+            const pngName = `${finalFileName.slice(0, -4)}.png`
+            if (await rasterizeSvgToPng(join(filesDir, finalFileName), join(filesDir, pngName)).catch(() => false)) {
+              finalFileName = pngName
+              finalMimeType = 'image/png'
+            }
+          }
           visuals.push({
             id,
             kind: 'image',
             title,
             ...(caption ? { caption } : {}),
-            fileName: copied.fileName,
-            mimeType: copied.mimeType,
-            url: safeArtifactUrl(ticketId, copied.fileName),
+            fileName: finalFileName,
+            mimeType: finalMimeType,
+            url: safeArtifactUrl(ticketId, finalFileName),
           })
         }
         else if (raw.kind === 'compare' && raw.beforePath && raw.afterPath) {
@@ -637,6 +648,26 @@ export const deliverable = defineService({
           ])
           if (!beforeCopied || !afterCopied)
             continue
+          let beforeFileName = beforeCopied.fileName
+          let beforeMimeType = beforeCopied.mimeType
+          let afterFileName = afterCopied.fileName
+          let afterMimeType = afterCopied.mimeType
+          if (options?.renderExports !== false) {
+            if (extname(beforeFileName).toLowerCase() === '.svg') {
+              const pngName = `${beforeFileName.slice(0, -4)}.png`
+              if (await rasterizeSvgToPng(join(filesDir, beforeFileName), join(filesDir, pngName)).catch(() => false)) {
+                beforeFileName = pngName
+                beforeMimeType = 'image/png'
+              }
+            }
+            if (extname(afterFileName).toLowerCase() === '.svg') {
+              const pngName = `${afterFileName.slice(0, -4)}.png`
+              if (await rasterizeSvgToPng(join(filesDir, afterFileName), join(filesDir, pngName)).catch(() => false)) {
+                afterFileName = pngName
+                afterMimeType = 'image/png'
+              }
+            }
+          }
           visuals.push({
             id,
             kind: 'compare',
@@ -644,12 +675,12 @@ export const deliverable = defineService({
             ...(caption ? { caption } : {}),
             beforeLabel: raw.beforeLabel?.trim() || '改动前',
             afterLabel: raw.afterLabel?.trim() || '改动后',
-            beforeFileName: beforeCopied.fileName,
-            afterFileName: afterCopied.fileName,
-            beforeMimeType: beforeCopied.mimeType,
-            afterMimeType: afterCopied.mimeType,
-            beforeUrl: safeArtifactUrl(ticketId, beforeCopied.fileName),
-            afterUrl: safeArtifactUrl(ticketId, afterCopied.fileName),
+            beforeFileName,
+            afterFileName,
+            beforeMimeType,
+            afterMimeType,
+            beforeUrl: safeArtifactUrl(ticketId, beforeFileName),
+            afterUrl: safeArtifactUrl(ticketId, afterFileName),
           })
         }
         else if (raw.kind === 'mermaid' && raw.diagram?.trim()) {
@@ -744,6 +775,7 @@ export const deliverable = defineService({
     }
 
     await writeFile(manifestPath(ticketId), JSON.stringify(pkg, null, 2), 'utf8')
+    await ticketMedia.syncOutputsFromDeliverables(ticketId, pkg).catch(() => undefined)
     return pkg
   },
 
@@ -796,6 +828,7 @@ export const deliverable = defineService({
       title: ticket.title,
       projectName: project?.name,
       summary: ticket.resultSummary ?? undefined,
+      deliveryMode: ticket.deliveryMode,
     })
     for (const visual of pkg.visuals) {
       if (visual.kind === 'mermaid') {
@@ -815,6 +848,7 @@ export const deliverable = defineService({
     }
     delete pkg.exportedPdf
     await writeFile(manifestPath(ticketId), JSON.stringify(pkg, null, 2), 'utf8')
+    await ticketMedia.syncOutputsFromDeliverables(ticketId, pkg).catch(() => undefined)
     return pkg
   },
 
@@ -830,13 +864,15 @@ export const deliverable = defineService({
       deliverable.load(ticketId),
       db.worker.listByTicket(ticketId),
     ])
-    const summary = ticket.resultSummary?.trim() || workers.at(-1)?.report?.trim() || ticket.title
-    const autoOverview = existing?.changeOverview
+    const summary = ticket.resultSummary?.trim() || latestWorker(workers)?.report?.trim() || ticket.title
+    const autoOverview = existing?.changeOverview || ticket.deliveryMode === 'task'
       ? undefined
       : await synthesizeChangeOverviewFromRepos(ticketId, summary).catch(() => undefined)
 
-    if (existing && !autoOverview)
+    if (existing && !autoOverview) {
+      await ticketMedia.syncOutputsFromDeliverables(ticketId, existing).catch(() => undefined)
       return existing
+    }
 
     const filesDir = filesDirOf(ticketId)
     await mkdir(filesDir, { recursive: true })
@@ -868,6 +904,7 @@ export const deliverable = defineService({
         title: ticket.title,
         projectName: project?.name,
         summary,
+        deliveryMode: ticket.deliveryMode,
       }).catch(() => ({ mermaidFiles: new Map<string, string>() }))
 
       if ('exportedImageFile' in rendered && rendered.exportedImageFile) {
@@ -881,6 +918,7 @@ export const deliverable = defineService({
     delete pkg.exportedPdf
 
     await writeFile(manifestPath(ticketId), JSON.stringify(pkg, null, 2), 'utf8')
+    await ticketMedia.syncOutputsFromDeliverables(ticketId, pkg).catch(() => undefined)
     return pkg
   },
 

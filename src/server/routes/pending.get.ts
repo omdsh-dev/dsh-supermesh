@@ -1,6 +1,6 @@
 import type { InboxRow } from '@/database/inbox-roles'
 import type { TicketRepositoryWithRepo } from '@/database/models/ticket-repository'
-import type { CiState, PullRequestState } from '@/database/types'
+import type { CiState, PullRequestState, TicketDeliveryMode } from '@/database/types'
 import type { DeliveryPreviewSummary } from '@/service/deliverable.types'
 import type { RepoActionPayload } from '@/service/repository.types'
 import type { ChatApprovalSummary } from '@/types/chat'
@@ -9,6 +9,7 @@ import { lookupTicketApproval, parseRepoActionPayload } from '@/channel/chat'
 import { db } from '@/database'
 import { deliverable, summarizeDeliveryPreview } from '@/service/deliverable'
 import { result } from '@/service/result'
+import { summarizeTicketPullRequests } from '@/utils/ticket-state'
 
 export interface PendingInboxItem extends InboxRow {
   approval?: ChatApprovalSummary
@@ -23,6 +24,7 @@ export interface ReadyResultSummaryItem {
   projectName: string
   channelId: string
   title: string
+  deliveryMode: TicketDeliveryMode
   resultSummary: string | null
   resultUrl: string
   prUrl: string | null
@@ -81,6 +83,7 @@ export default defineHandler(async (event): Promise<PendingActionCenterResponse>
 
   const readyResults: ReadyResultSummaryItem[] = await Promise.all(readyTickets.map(async (ticket) => {
     const repositories = reposByTicket.get(ticket.id) ?? []
+    const prSummary = summarizeTicketPullRequests(repositories)
     const pkg = await deliverable.load(ticket.id).catch(() => null)
     return {
       ticketId: ticket.id,
@@ -88,11 +91,12 @@ export default defineHandler(async (event): Promise<PendingActionCenterResponse>
       projectName: projectNameById.get(ticket.projectId) ?? ticket.projectId,
       channelId: ticket.channelId,
       title: ticket.title,
+      deliveryMode: ticket.deliveryMode,
       resultSummary: ticket.resultSummary,
       resultUrl: result.buildResultUrl(ticket.id, origin),
-      prUrl: ticket.prUrl,
-      prState: ticket.prState,
-      ciState: ticket.ciState,
+      prUrl: prSummary.prUrl,
+      prState: prSummary.prState,
+      ciState: prSummary.ciState,
       updatedAt: ticket.updatedAt,
       repositories,
       hasMergeError: repositories.some(repo => Boolean(repo.mergeError)),

@@ -1,4 +1,5 @@
 import type { TicketRepositoryWithRepo } from '@/database/models/ticket-repository'
+import type { TicketDeliveryMode } from '@/database/types'
 import type {
   FileDiffEntry,
   MergeAllResult,
@@ -7,6 +8,7 @@ import type {
   MergeResult,
   RejectTicketInput,
   RepositoryDiffSummary,
+  TicketMediaView,
   TicketRepositoryResultView,
   TicketResultView,
 } from '@/service/result.types'
@@ -27,6 +29,7 @@ import { timeline } from '@/service/timeline'
 import { worker } from '@/service/worker'
 import { worktree } from '@/service/worktree'
 import { defineService } from '@/utils/service'
+import { summarizeTicketPullRequests } from '@/utils/ticket-state'
 
 const execute = promisify(execFile)
 const mergeQueues = new Map<string, Promise<void>>()
@@ -301,11 +304,13 @@ function normalizeRenamePath(raw: string): string {
   return raw
 }
 
-function availableMergeMethodsOf(repo: TicketRepositoryWithRepo): MergeMethod[] {
-  if (repo.status === 'merged' || repo.status === 'closed')
+function availableMergeMethodsOf(repo: TicketRepositoryWithRepo, deliveryMode: TicketDeliveryMode, diff: RepositoryDiffSummary): MergeMethod[] {
+  if (deliveryMode === 'task' || repo.status === 'merged' || repo.status === 'closed')
     return []
   if (repo.prUrl && repo.prState !== 'merged' && repo.prState !== 'closed')
     return ['pr', 'merge', 'squash']
+  if (diff.aheadCommits === 0 && !diff.uncommittedChanges && diff.filesChanged === 0)
+    return []
   return ['merge', 'squash']
 }
 
@@ -377,12 +382,13 @@ export const result = defineService({
     const ticket = await db.ticket.findById(ticketId)
     if (!ticket)
       throw new Error('ticket_not_found')
-    const [projectRow, repoRows, workers, timelineSnapshot, deliverables] = await Promise.all([
+    const [projectRow, repoRows, workers, timelineSnapshot, deliverables, mediaRows] = await Promise.all([
       db.project.findById(ticket.projectId),
       db.ticketRepository.listWithRepositoryByTicket(ticket.id),
       db.worker.listByTicket(ticket.id),
       timeline.readForTicket(ticket.id),
       deliverable.load(ticket.id),
+      db.ticketMedia.listByTicket(ticket.id),
       setting.load().catch(() => null),
     ])
     const latest = [...workers].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id)).at(-1)
@@ -405,9 +411,20 @@ export const result = defineService({
         mergeMethod: row.mergeMethod,
         mergedAt: row.mergedAt,
         mergeError: row.mergeError,
-        availableMergeMethods: availableMergeMethodsOf(row),
+        availableMergeMethods: availableMergeMethodsOf(row, ticket.deliveryMode, diff),
         diff,
       }
+    }))
+    const prSummary = summarizeTicketPullRequests(repositories)
+    const media: TicketMediaView[] = mediaRows.map(item => ({
+      id: item.id,
+      role: item.role,
+      kind: item.kind,
+      name: item.name,
+      mimeType: item.mimeType,
+      caption: item.caption,
+      url: `/api/supermesh/ticket/${encodeURIComponent(ticket.id)}/media/${encodeURIComponent(item.id)}`,
+      createdAt: item.createdAt,
     }))
     const totals = repositories.reduce(
       (acc, item) => ({
@@ -425,11 +442,12 @@ export const result = defineService({
       title: ticket.title,
       description: ticket.description,
       status: ticket.status,
+      deliveryMode: ticket.deliveryMode,
       resultSummary: ticket.resultSummary,
       workspaceDir: ticket.workspaceDir,
-      prUrl: ticket.prUrl,
-      prState: ticket.prState,
-      ciState: ticket.ciState,
+      prUrl: prSummary.prUrl,
+      prState: prSummary.prState,
+      ciState: prSummary.ciState,
       createdAt: ticket.createdAt,
       updatedAt: ticket.updatedAt,
       startedAt: ticket.startedAt,
@@ -441,6 +459,7 @@ export const result = defineService({
       totals,
       timeline: timelineSnapshot,
       deliverables,
+      media,
     }
   },
   async mergeRepository(ticketId: string, repositoryId: string, options: MergeOptions = {}): Promise<MergeResult> {
@@ -476,8 +495,6 @@ export const result = defineService({
         await mergePullRequest(repo, prStrategy)
         await db.ticketRepository.setPullRequest(ticketId, repositoryId, repo.prUrl, 'merged', repo.ciState, now)
         await db.ticketRepository.setStatus(ticketId, repositoryId, 'merged', now, { mergeMethod: method, mergedAt: now, mergeError: null })
-        if (ticket.prUrl === repo.prUrl)
-          await db.ticket.setPullRequest(ticketId, repo.prUrl, 'merged', ticket.ciState)
         if (repo.worktreePath) {
           await worktree.removeRepoWorktree(repo.directory, repo.worktreePath, { deleteBranch: repo.branch }).catch(() => undefined)
           await db.ticketRepository.setWorktree(ticketId, repositoryId, { worktreePath: null, branch: repo.branch, baseBranch: repo.baseBranch }, now)
@@ -686,30 +703,41 @@ export const result = defineService({
     const targetIds = input.repositoryIds?.length
       ? new Set(input.repositoryIds)
       : new Set(repos.filter(repo => repo.status !== 'merged').map(repo => repo.repositoryId))
-    for (const repo of repos) {
-      if (targetIds.has(repo.repositoryId) && repo.status !== 'merged')
-        await db.ticketRepository.setStatus(ticketId, repo.repositoryId, 'rejected', now, { mergeError: null })
+    if (ticket.deliveryMode === 'task') {
+      await db.ticketRepository.resetToPending(ticketId, now)
+    }
+    else {
+      for (const repo of repos) {
+        if (targetIds.has(repo.repositoryId) && repo.status !== 'merged')
+          await db.ticketRepository.setStatus(ticketId, repo.repositoryId, 'rejected', now, { mergeError: null })
+      }
     }
     if (ticket.status === 'done')
       await db.ticket.revive(ticketId, now)
 
     const targetRepos = repos.filter(repo => targetIds.has(repo.repositoryId))
-    const repoHint = targetRepos.length
+    const repoHint = ticket.deliveryMode === 'code' && targetRepos.length
       ? `涉及仓库：${targetRepos.map(repo => `${repo.repositorySlug} (branch=${repo.branch ?? '-'}, base=${repo.baseBranch ?? repo.defaultBranch ?? 'main'})`).join('、')}`
       : ''
-    const promptLines = input.resolveConflict
+    const promptLines = ticket.deliveryMode === 'task'
       ? [
-          `[合并冲突需解决 · ${ticket.id}]`,
-          repoHint,
-          `请先在对应仓库目录中拉取/合并最新目标基础分支，彻底解决合并冲突并验证通过、提交干净改动后再次调用 report(ready)。`,
-          `人类补充说明：${feedback}`,
-        ]
-      : [
-          `[验收打回需修改 · ${ticket.id}]`,
-          repoHint,
-          `请根据以下人类反馈继续修改，验证通过并提交改动后再次调用 report(ready) 交付：`,
+          `[继续处理/返工 · ${ticket.id}]`,
+          `请根据以下人类补充反馈继续执行并验证结果，完成后再次调用 report(ready) 汇报交付：`,
           feedback,
         ]
+      : input.resolveConflict
+        ? [
+            `[合并冲突需解决 · ${ticket.id}]`,
+            repoHint,
+            `请先在对应仓库目录中拉取/合并最新目标基础分支，彻底解决合并冲突并验证通过、提交干净改动后再次调用 report(ready)。`,
+            `人类补充说明：${feedback}`,
+          ]
+        : [
+            `[验收打回需修改 · ${ticket.id}]`,
+            repoHint,
+            `请根据以下人类反馈继续修改，验证通过并提交改动后再次调用 report(ready) 交付：`,
+            feedback,
+          ]
     const prompt = promptLines.filter(Boolean).join('\n')
 
     const workers = await db.worker.listByTicket(ticketId)

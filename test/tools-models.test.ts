@@ -63,32 +63,28 @@ describe('ticket and worker transactions', () => {
   it('worker queue reserves one worker for concurrent calls and rejects other project access', async () => {
     const [first, second] = await Promise.all([models.worker.queue(ticketId, 'p1'), models.worker.queue(ticketId, 'p1')])
     expect(first.id).toBe(second.id)
-    expect(first).toMatchObject({ status: 'queued', branch: null, worktree: null })
+    expect(first).toMatchObject({ status: 'queued', directCheckout: 0 })
     expect(await models.worker.listByTicket(ticketId)).toHaveLength(1)
     expect(await models.ticket.findById(ticketId)).toMatchObject({ status: 'queued' })
     await expect(models.worker.queue(ticketId, 'p2')).rejects.toThrow('不属于当前项目')
-    // 分支名不再要求末段是任务号，只用 ASCII；已排队的 worker 原样复用。
-    await expect(models.worker.queue(ticketId, 'p1', 'dsh/custom-name')).resolves.toMatchObject({ ticketId })
-    await expect(models.worker.queue(ticketId, 'p1', 'dsh/中文分支')).rejects.toThrow('分支名只能是 ASCII')
+    await expect(models.worker.queue(ticketId, 'p1', false)).resolves.toMatchObject({ ticketId, directCheckout: 0 })
+    await expect(models.worker.queue(ticketId, 'p1', true)).rejects.toThrow('不能切换')
   })
 
-  it('worker queue keeps branch and worktree in the same round', async () => {
-    const first = await models.worker.queue(ticketId, 'p1', 'dsh/first')
+  it('worker queue preserves directCheckout and workspaceDir across resume and fresh rounds', async () => {
+    const first = await models.worker.queue(ticketId, 'p1', false)
     await models.worker.end(first.id, 'stopped', now)
-    await connection.updateTable('worker').set({ worktree: '/repo/.agents/worktrees/dsh/first' }).where('id', '=', first.id).execute()
-    // 复用同一会话的续派保留原工作树，由派工在旧 checkout 上切分支。
-    const resumed = await models.worker.queue(ticketId, 'p1', 'dsh/second')
-    expect(resumed).toMatchObject({ id: first.id, branch: 'dsh/second', worktree: '/repo/.agents/worktrees/dsh/first' })
-    // 换新记录时换了分支：不得沿用上一轮的工作树。
+    await connection.updateTable('worker').set({ workspaceDir: '/repo/.agents/worktrees/T-001' }).where('id', '=', first.id).execute()
+    const resumed = await models.worker.queue(ticketId, 'p1', false)
+    expect(resumed).toMatchObject({ id: first.id, directCheckout: 0, workspaceDir: '/repo/.agents/worktrees/T-001' })
     await models.worker.end(first.id, 'stopped', now)
-    const fresh = await models.worker.queue(ticketId, 'p1', 'dsh/third', true)
+    const fresh = await models.worker.queue(ticketId, 'p1', false, true)
     expect(fresh.id).not.toBe(first.id)
-    expect(fresh).toMatchObject({ branch: 'dsh/third', worktree: null })
-    // 换新记录但分支没变：沿用旧工作树，避免同一棵树被重复创建。
+    expect(fresh).toMatchObject({ directCheckout: 0, workspaceDir: '/repo/.agents/worktrees/T-001' })
     await models.worker.end(fresh.id, 'stopped', now)
-    await connection.updateTable('worker').set({ worktree: '/repo/.agents/worktrees/dsh/third' }).where('id', '=', fresh.id).execute()
-    const sameBranch = await models.worker.queue(ticketId, 'p1', 'dsh/third', true)
-    expect(sameBranch).toMatchObject({ branch: 'dsh/third', worktree: '/repo/.agents/worktrees/dsh/third' })
+    const switched = await models.worker.queue(ticketId, 'p1', true, true)
+    expect(switched.id).not.toBe(fresh.id)
+    expect(switched).toMatchObject({ directCheckout: 1, workspaceDir: null })
   })
 
   it('worker current sessions fold every earlier round of a ticket', async () => {
@@ -110,8 +106,6 @@ describe('ticket and worker transactions', () => {
       endedAt: now,
       title: null,
       endedReason: 'completed' as const,
-      branch: null,
-      worktree: null,
       reportState: null,
       report: null,
       reportAt: null,
@@ -303,7 +297,8 @@ describe('workspace fact synchronization', () => {
 describe('terminal ticket state', () => {
   it('ready settlement distinguishes tickets that own a pull request from those that do not', async () => {
     expect(await models.ticket.hasPullRequest(ticketId)).toBe(false)
-    await models.ticket.save(ticketId, { prUrl: 'https://github.com/org/p1/pull/9' })
+    const repo = (await models.repository.listByProject('p1'))[0]!
+    await connection.insertInto('ticket_repository').values({ ticketId, repositoryId: repo.id, status: 'ready', prUrl: 'https://github.com/org/p1/pull/9', prState: 'open', ciState: null, createdAt: now, updatedAt: now }).execute()
     expect(await models.ticket.hasPullRequest(ticketId)).toBe(true)
     // 只订阅话题不算归属：一条被误挂上来的 PR 不能让票停在 review 等人审。
     const linked = await models.ticket.createWithThreads('p1', 'Pull thread', ['thread-3'])

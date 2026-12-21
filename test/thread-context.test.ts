@@ -186,9 +186,9 @@ describe('多话题关联只作上下文', () => {
   it('pR 只是上下文时不认领归属、不订阅、不结单', async () => {
     await threadContext.linkTicket({ role: 'orchestrator' }, ticketId, pr.id)
     await threadContext.linkTrigger({ role: 'orchestrator' }, triggerId, pr.id)
-    expect(await db.ticket.findById(ticketId)).toMatchObject({ prUrl: null, status: 'queued', endedAt: null })
+    expect(await db.ticket.findById(ticketId)).toMatchObject({ status: 'queued', endedAt: null })
     expect(await db.ticket.closeThread(pr.id, 'merged', later)).toEqual([])
-    expect(await db.ticket.findById(ticketId)).toMatchObject({ prUrl: null, status: 'queued', endedAt: null })
+    expect(await db.ticket.findById(ticketId)).toMatchObject({ status: 'queued', endedAt: null })
     expect(await db.ticket.hasPullRequest(ticketId)).toBe(false)
   })
 

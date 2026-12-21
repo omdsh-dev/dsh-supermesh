@@ -27,7 +27,9 @@ beforeAll(async () => {
   await db.insertInto('project').values({ id: projectId, name: projectId, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
   await db.repository.createRepository({ id: `repo-${suffix}`, projectId, name: projectId, slug: suffix, workspaceId: `workspace-${suffix}`, directory: `/isolated/${suffix}`, remoteUrl: `https://github.com/${repository}`, defaultBranch: null, sourceKind: 'clone', enabled: 1, createdAt: at, updatedAt: at })
   thread = await db.thread.record({ id: threadId, channelId: 'github', refId: `${repository}:7`, kind: 'pull', title: 'PR 7', url, createdAt: at, updatedAt: at, projectId, triage: 'claimed', triagedAt: at })
-  await db.ticket.create({ id: ticketId, projectId, channelId: 'github', title: '修 PR', description: null, status: 'ready', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: url, prState: 'open', ciState: 'passing', paused: 0, prepareError: null })
+  await db.ticket.create({ id: ticketId, projectId, channelId: 'github', title: '修 PR', description: null, status: 'ready', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, paused: 0, prepareError: null })
+  await db.ticketRepository.attachMany(ticketId, [`repo-${suffix}`], at)
+  await db.ticketRepository.setPullRequest(ticketId, `repo-${suffix}`, url, 'open', 'passing', at)
   await db.ticketThread.link(ticketId, threadId, at)
   const triggerId = `${threadId}:comment:0`
   await db.trigger.ingest({ id: triggerId, channelId: 'github', threadId, kind: 'comment', actorName: admin, human: 1, mentioned: 1, text: '开始处理', url, at, ref: null })

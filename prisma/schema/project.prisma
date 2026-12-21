@@ -2,6 +2,7 @@ model Project {
   id                    String  @id
   name                  String
   enabled               Boolean @default(true)
+  isDefault             Boolean @default(false)
   orchestratorSessionId String?
   defaultMainAgentId    String?
   createdAt             String

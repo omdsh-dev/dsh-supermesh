@@ -22,6 +22,8 @@ import { worktree } from '@/service/worktree'
 import { parseCloneRemote, tryParseGitRemote } from '@/utils/repository'
 import { defineService } from '@/utils/service'
 
+const ensuringDefaultWorkspace = new Map<string, Promise<RepositoryRow>>()
+
 function validateDisplayName(value: string | undefined, fallback: string): string {
   const name = (value ?? fallback).trim()
   if (!name || name.length > 200 || [...name].some(ch => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127))
@@ -102,11 +104,13 @@ async function persistCreatedRepository(input: {
   remoteUrl: string | null
   defaultBranch: string | null
   sourceKind: RepositorySourceKind
+  registerWorkspace?: boolean
 }): Promise<RepositoryRow> {
   const now = new Date().toISOString()
+  const shouldRegister = input.registerWorkspace !== false
   const existingByDir = await db.repository.findByDirectory(input.directory)
   if (existingByDir) {
-    const workspaceId = existingByDir.workspaceId ?? await registerWorkspaceIfAvailable(input.directory, input.name)
+    const workspaceId = existingByDir.workspaceId ?? (shouldRegister ? await registerWorkspaceIfAvailable(input.directory, input.name) : null)
     const updated = await db.repository.save(existingByDir.id, {
       projectId: input.projectId,
       name: input.name,
@@ -171,7 +175,7 @@ async function persistCreatedRepository(input: {
     }
   }
 
-  if (!created.workspaceId) {
+  if (shouldRegister && !created.workspaceId) {
     const workspaceId = await registerWorkspaceIfAvailable(input.directory, input.name)
     if (workspaceId) {
       const withWorkspace = await db.repository.save(created.id, { workspaceId, updatedAt: new Date().toISOString() })
@@ -323,6 +327,47 @@ export const repository = defineService({
     if (!updated)
       throw new Error('repository_not_found')
     return updated
+  },
+  async ensureDefaultWorkspace(projectId: string, signal?: AbortSignal): Promise<RepositoryRow> {
+    const existingEnabled = await db.repository.listEnabledByProject(projectId)
+    if (existingEnabled.length)
+      return existingEnabled[0]!
+    const inflight = ensuringDefaultWorkspace.get(projectId)
+    if (inflight)
+      return inflight
+    const task = (async (): Promise<RepositoryRow> => {
+      const enabledAgain = await db.repository.listEnabledByProject(projectId)
+      if (enabledAgain.length)
+        return enabledAgain[0]!
+      const owner = await db.project.findById(projectId)
+      if (!owner)
+        throw new Error('project_not_found')
+      const allRepos = await db.repository.listByProject(projectId)
+      const existingWorkspace = allRepos.find(repo => repo.slug === 'workspace' && repo.sourceKind === 'init')
+      if (existingWorkspace) {
+        await worktree.init(existingWorkspace.directory, existingWorkspace.defaultBranch || 'main', signal)
+        const restored = await db.repository.save(existingWorkspace.id, { enabled: 1 })
+        return restored ?? existingWorkspace
+      }
+      const slug = await allocateSlug(projectId, 'workspace')
+      const targetDir = managedRepoDir(projectId, slug)
+      const initialized = await worktree.init(targetDir, 'main', signal)
+      return persistCreatedRepository({
+        projectId,
+        name: 'workspace',
+        slug,
+        directory: initialized.directory,
+        remoteUrl: null,
+        defaultBranch: initialized.defaultBranch,
+        sourceKind: 'init',
+        registerWorkspace: false,
+      })
+    })().finally(() => {
+      if (ensuringDefaultWorkspace.get(projectId) === task)
+        ensuringDefaultWorkspace.delete(projectId)
+    })
+    ensuringDefaultWorkspace.set(projectId, task)
+    return task
   },
   async remove(id: string): Promise<boolean> {
     return db.repository.remove(id)

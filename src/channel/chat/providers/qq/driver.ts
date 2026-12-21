@@ -12,6 +12,10 @@ import type {
   ChatOutboundResult,
 } from '@/channel/chat/types'
 import type { DeliveryPackage } from '@/service/deliverable.types'
+import { Buffer } from 'node:buffer'
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, rm } from 'node:fs/promises'
+import { join } from 'node:path'
 import process from 'node:process'
 import {
   ApiError,
@@ -24,7 +28,9 @@ import {
   quoteRef,
 } from '@tencent-connect/qqbot-nodejs'
 import { ChannelError, sanitizePlatformText } from '@/channel/_shared/error'
-import { collectNonCardDeliverableImageFiles, readDeliverableAsset } from '@/channel/chat/deliverable-media'
+import { collectDeliverableImageFiles, readDeliverableAsset } from '@/channel/chat/deliverable-media'
+import { DSH_ARTIFACTS_HOME } from '@/config/paths'
+import { renderCompositeSummaryImage } from '@/service/deliverable-render'
 import { resolveQqGroupNameCached } from './groups'
 import {
   buildQqApprovalKeyboard,
@@ -56,6 +62,7 @@ const msgIdCache = new MsgIdCache()
 const replyLimiter = new ReplyLimiter()
 const ownMessageIds = new Set<string>()
 const refStore = new MemoryRefIndexStore(500)
+const markdownRejectedApps = new Set<string>()
 
 function addOwnMessageId(id: string | undefined): void {
   const trimmed = id?.trim()
@@ -232,6 +239,18 @@ async function sendWithBotInner(
     keyboard: ReturnType<typeof buildQqApprovalKeyboard>,
     fallbackText: string,
   ): Promise<ChatOutboundResult> {
+    if (markdownRejectedApps.has(appId)) {
+      const plainResponse = await bot.send({
+        target,
+        msgType: MsgType.TEXT,
+        content: sanitizeQqPlainText(fallbackText),
+        ...(extra ? { extra } : {}),
+      })
+      return {
+        ...recordOutboundMessage(plainResponse, appId, fallbackText),
+        usedFallback: true,
+      }
+    }
     try {
       const response = await bot.send({
         target,
@@ -246,6 +265,7 @@ async function sendWithBotInner(
       signal?.throwIfAborted()
       if (!shouldFallbackApprovalToText(error))
         throw error
+      markdownRejectedApps.add(appId)
 
       const retryResolved = resolveReplyTarget({
         scope: qqScope,
@@ -268,32 +288,123 @@ async function sendWithBotInner(
     }
   }
 
-  async function sendVisualImages(pkg: DeliveryPackage | null | undefined): Promise<void> {
-    if (!pkg)
-      return
-    const imageFiles = collectNonCardDeliverableImageFiles(pkg, 2)
-    for (const fileName of imageFiles) {
-      if (signal?.aborted)
-        break
-      const imgResolved = resolveReplyTarget({
-        scope: qqScope,
-        targetId: request.chatId,
-        explicitMsgId: request.replyToMessageId,
-        cache: msgIdCache,
-        limiter: replyLimiter,
-      })
-      if (imgResolved.mode !== 'passive')
-        break
-      const file = await readDeliverableAsset(pkg.ticketId, fileName)
-      if (!file || file.bytes.byteLength === 0)
-        continue
-      try {
-        const sentImg = await bot.sendImage(toSdkReplyTarget(imgResolved).target, { buffer: file.bytes })
-        if (sentImg.message)
-          recordOutboundMessage(sentImg.message, appId, fileName)
-      }
-      catch {}
+  async function sendQuotaSafeImage(options: {
+    ticketId: string
+    title: string
+    projectName?: string
+    deliveryMode?: 'code' | 'task'
+    badgeText?: string
+    headline: string
+    highlights?: readonly string[]
+    pkg?: DeliveryPackage | null
+    inputImages?: readonly { path: string, name?: string, caption?: string | null }[]
+    outputImages?: readonly { path: string, name?: string, caption?: string | null }[]
+  }): Promise<string[]> {
+    if (signal?.aborted)
+      return []
+    const inputList = (options.inputImages ?? []).filter(item => Boolean(item.path))
+    const outputList = (options.outputImages ?? []).filter(item => Boolean(item.path))
+    const pkgVisualFiles = options.pkg ? collectDeliverableImageFiles(options.pkg, 4, { includeExportedImage: false }) : []
+    const exportedFile = options.pkg?.exportedImage?.fileName
+
+    const totalRealImages = inputList.length + Math.max(outputList.length, pkgVisualFiles.length)
+    if (totalRealImages === 0 && !exportedFile)
+      return []
+
+    const imgResolved = resolveReplyTarget({
+      scope: qqScope,
+      targetId: request.chatId,
+      explicitMsgId: request.replyToMessageId,
+      cache: msgIdCache,
+      limiter: replyLimiter,
+    })
+    if (imgResolved.mode !== 'passive') {
+      console.warn(`[qq] passive reply budget exhausted for ${request.chatId}, skipped image delivery`)
+      return []
     }
+
+    const sendBytes = async (bytes: Uint8Array | Buffer, label: string, recordPath?: string): Promise<string[]> => {
+      try {
+        const buffer = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes)
+        const sentImg = await bot.sendImage(toSdkReplyTarget(imgResolved).target, { buffer })
+        if (sentImg.message)
+          recordOutboundMessage(sentImg.message, appId, label)
+        return recordPath ? [recordPath] : []
+      }
+      catch (err) {
+        console.warn(`[qq] sendImage failed (${label}):`, err instanceof Error ? err.message : String(err))
+        return []
+      }
+    }
+
+    // 仅 1 张真实图时直接发原图（仅占 1 次被动额度）；多张图（含发起图+交付图）合成为 1 张高清汇总图避免撞 4 次上限。
+    if (totalRealImages === 1) {
+      if (outputList.length === 1) {
+        const bytes = await readFile(outputList[0]!.path).catch(() => null)
+        if (bytes?.byteLength)
+          return sendBytes(bytes, outputList[0]!.name || 'output.png', outputList[0]!.path)
+      }
+      else if (pkgVisualFiles.length === 1 && options.pkg) {
+        const asset = await readDeliverableAsset(options.pkg.ticketId, pkgVisualFiles[0]!)
+        if (asset?.bytes.byteLength)
+          return sendBytes(asset.bytes, asset.fileName)
+      }
+      else if (inputList.length === 1) {
+        const bytes = await readFile(inputList[0]!.path).catch(() => null)
+        if (bytes?.byteLength)
+          return sendBytes(bytes, inputList[0]!.name || 'input.png', inputList[0]!.path)
+      }
+    }
+
+    if (totalRealImages >= 2) {
+      const compositeDir = join(DSH_ARTIFACTS_HOME, '_composite')
+      await mkdir(compositeDir, { recursive: true }).catch(() => undefined)
+      const compositePath = join(compositeDir, `qq-${randomUUID().slice(0, 12)}.png`)
+      try {
+        const rendered = await renderCompositeSummaryImage({
+          ticketId: options.ticketId,
+          title: options.title,
+          projectName: options.projectName,
+          deliveryMode: options.deliveryMode,
+          badgeText: options.badgeText,
+          headline: options.headline,
+          highlights: options.highlights,
+          inputImages: inputList.map(item => ({ path: item.path, label: item.caption || item.name })),
+          outputImages: outputList.map(item => ({ path: item.path, label: item.caption || item.name })),
+        }, compositePath)
+        if (rendered) {
+          const bytes = await readFile(compositePath).catch(() => null)
+          if (bytes?.byteLength)
+            return await sendBytes(bytes, 'composite-summary.png')
+        }
+      }
+      finally {
+        await rm(compositePath, { force: true }).catch(() => undefined)
+      }
+    }
+
+    // 兜底：优先发主交付图，其次 summary-card.png，再次首张发起图
+    if (outputList[0]) {
+      const bytes = await readFile(outputList[0].path).catch(() => null)
+      if (bytes?.byteLength)
+        return sendBytes(bytes, outputList[0].name || 'output.png', outputList[0].path)
+    }
+    if (pkgVisualFiles[0] && options.pkg) {
+      const asset = await readDeliverableAsset(options.pkg.ticketId, pkgVisualFiles[0])
+      if (asset?.bytes.byteLength)
+        return sendBytes(asset.bytes, asset.fileName)
+    }
+    if (exportedFile && options.pkg) {
+      const asset = await readDeliverableAsset(options.pkg.ticketId, exportedFile)
+      if (asset?.bytes.byteLength)
+        return sendBytes(asset.bytes, asset.fileName)
+    }
+    if (inputList[0]) {
+      const bytes = await readFile(inputList[0].path).catch(() => null)
+      if (bytes?.byteLength)
+        return sendBytes(bytes, inputList[0].name || 'input.png', inputList[0].path)
+    }
+    return []
   }
 
   if (request.kind === 'result' && request.resultCard) {
@@ -302,9 +413,18 @@ async function sendWithBotInner(
       buildQqResultKeyboard(request.resultCard),
       formatQqResultFallbackText(request.resultCard),
     )
-    if (request.resultCard.deliverables)
-      await sendVisualImages(request.resultCard.deliverables)
-    return primary
+    const sentImagePaths = await sendQuotaSafeImage({
+      ticketId: request.resultCard.ticketId,
+      title: request.resultCard.title,
+      projectName: request.resultCard.projectName,
+      deliveryMode: request.resultCard.deliveryMode,
+      headline: request.resultCard.deliverables?.headline || request.resultCard.summary || request.resultCard.title,
+      highlights: request.resultCard.deliverables?.highlights,
+      pkg: request.resultCard.deliverables,
+      inputImages: request.resultCard.inputImages,
+      outputImages: request.resultCard.outputImages,
+    })
+    return sentImagePaths.length > 0 ? { ...primary, sentImagePaths } : primary
   }
 
   if (request.kind === 'repo_add' && request.repoAction) {
@@ -321,19 +441,45 @@ async function sendWithBotInner(
       buildQqApprovalKeyboard(request.approval),
       formatQqApprovalFallbackText(request.approval, request.rawMessage || request.text, request.visualPackage),
     )
-    if (request.visualPackage)
-      await sendVisualImages(request.visualPackage)
-    return primary
+    const sentImagePaths = await sendQuotaSafeImage({
+      ticketId: request.approval.askId,
+      title: request.approval.title || '建单确认',
+      badgeText: '建单确认',
+      headline: request.approval.summary || request.rawMessage || request.text,
+      highlights: request.visualPackage?.highlights,
+      pkg: request.visualPackage,
+      inputImages: request.inputImages,
+    })
+    return sentImagePaths.length > 0 ? { ...primary, sentImagePaths } : primary
   }
 
-  if (request.visualPackage) {
-    const primary = await sendMarkdownWithFallback(
-      formatQqVisualMarkdown(request.text, request.visualPackage),
-      { content: { rows: [] } },
-      formatQqVisualFallbackText(request.text, request.visualPackage),
-    )
-    await sendVisualImages(request.visualPackage)
-    return primary
+  if (request.visualPackage || request.inputImages?.length) {
+    const primary = request.visualPackage
+      ? await sendMarkdownWithFallback(
+          formatQqVisualMarkdown(request.text, request.visualPackage),
+          { content: { rows: [] } },
+          formatQqVisualFallbackText(request.text, request.visualPackage),
+        )
+      : (() => {
+          const content = sanitizeQqPlainText(request.text)
+          return bot.send({
+            target,
+            msgType: MsgType.TEXT,
+            content,
+            ...(extra ? { extra } : {}),
+          }).then(response => recordOutboundMessage(response, appId, content))
+        })()
+    const resolvedPrimary = await primary
+    const sentImagePaths = await sendQuotaSafeImage({
+      ticketId: request.inboxId,
+      title: request.visualPackage?.headline || '附图通知',
+      badgeText: '附图详情',
+      headline: request.visualPackage?.headline || request.text,
+      highlights: request.visualPackage?.highlights,
+      pkg: request.visualPackage,
+      inputImages: request.inputImages,
+    })
+    return sentImagePaths.length > 0 ? { ...resolvedPrimary, sentImagePaths } : resolvedPrimary
   }
 
   const content = sanitizeQqPlainText(request.text)

@@ -47,8 +47,11 @@ import {
   shouldUseFeishuRichCard,
 } from '@/channel/chat/providers/feishu/card'
 import {
+  getFeishuAskImages,
   prepareFeishuDeliverableMedia,
+  prepareFeishuInputImages,
   prepareFeishuVisualMedia,
+  rememberFeishuAskImages,
 } from '@/channel/chat/providers/feishu/deliverables'
 import { getFeishuNameCache, listFeishuChatsCached, resolveFeishuChatName, resolveFeishuMemberNameCached } from '@/channel/chat/providers/feishu/names'
 import {
@@ -247,7 +250,7 @@ export function buildFeishuCardCallbackResponse(
     const statusText = actor ? `已允许建单 · 操作人：${actor}` : '已允许建单'
     return {
       toast: { type: 'success', content: '已允许建单' },
-      card: { type: 'raw', data: buildFeishuApprovalDecisionCard(summary, statusText) },
+      card: { type: 'raw', data: buildFeishuApprovalDecisionCard(summary, statusText, getFeishuAskImages(action.askId)) },
     }
   }
 
@@ -266,7 +269,7 @@ export function buildFeishuCardCallbackResponse(
     const statusText = actor ? `已忽略建单请求 · 操作人：${actor}` : '已忽略建单请求'
     return {
       toast: { type: 'info', content: '已忽略该建单请求' },
-      card: { type: 'raw', data: buildFeishuApprovalDecisionCard(summary, statusText) },
+      card: { type: 'raw', data: buildFeishuApprovalDecisionCard(summary, statusText, getFeishuAskImages(action.askId)) },
     }
   }
 
@@ -286,6 +289,7 @@ export function buildFeishuCardCallbackResponse(
           question: result.question || '',
           status: 'dismissed',
           note,
+          preservedImages: getFeishuAskImages(action.askId),
         }),
       },
     }
@@ -295,7 +299,7 @@ export function buildFeishuCardCallbackResponse(
     const selected = result.answerText || action.answerText || '已确认'
     return {
       toast: { type: 'success', content: '已记录你的选择' },
-      card: { type: 'raw', data: buildFeishuAskAnsweredCard(result.question || '', selected, actor) },
+      card: { type: 'raw', data: buildFeishuAskAnsweredCard(result.question || '', selected, actor, getFeishuAskImages(action.askId)) },
     }
   }
 
@@ -311,7 +315,7 @@ export function buildFeishuCardCallbackResponse(
     return {
       toast: { type: 'info', content: statusText },
       ...(result.summary
-        ? { card: { type: 'raw', data: buildFeishuApprovalDecisionCard(result.summary, statusText) } }
+        ? { card: { type: 'raw', data: buildFeishuApprovalDecisionCard(result.summary, statusText, getFeishuAskImages(action.askId)) } }
         : {}),
     }
   }
@@ -383,8 +387,26 @@ async function sendOutboundRequest(
   let msgType: 'text' | 'post' | 'interactive'
   let content: unknown
   let preparedResultCard = request.resultCard
+  const fallbackImageKeys: string[] = []
+  const sentImagePaths: string[] = []
+  const collectImageEntries = (keys: Record<string, string>, labelPrefix?: string) => {
+    const entries: Array<{ imageKey: string, caption?: string }> = []
+    for (const [key, imageKey] of Object.entries(keys)) {
+      if (!fallbackImageKeys.includes(imageKey))
+        fallbackImageKeys.push(imageKey)
+      entries.push({ imageKey, caption: labelPrefix ? `${labelPrefix} · ${key.split(/[/\\]/).pop() ?? ''}` : undefined })
+    }
+    return entries
+  }
   if (request.kind === 'result' && request.resultCard) {
     preparedResultCard = await prepareFeishuDeliverableMedia(credentials, request.resultCard, signal)
+    if (preparedResultCard.feishuImageKeys)
+      collectImageEntries(preparedResultCard.feishuImageKeys)
+    if (preparedResultCard.feishuInputImageKeys) {
+      collectImageEntries(preparedResultCard.feishuInputImageKeys)
+      for (const path of Object.keys(preparedResultCard.feishuInputImageKeys))
+        sentImagePaths.push(path)
+    }
     msgType = 'interactive'
     content = buildFeishuResultCard(preparedResultCard)
   }
@@ -394,17 +416,32 @@ async function sendOutboundRequest(
   }
   else if (request.kind === 'approval' && request.approval) {
     msgType = 'interactive'
-    if (request.visualPackage) {
-      const visualImageKeys = await prepareFeishuVisualMedia(
-        credentials,
-        request.visualPackage,
-        signal,
-        request.feishuImageKeys,
-      )
+    const [visualImageKeys, inputImageKeys] = await Promise.all([
+      request.visualPackage
+        ? prepareFeishuVisualMedia(credentials, request.visualPackage, signal, request.feishuImageKeys)
+        : Promise.resolve({} as Record<string, string>),
+      request.inputImages?.length
+        ? prepareFeishuInputImages(credentials, request.inputImages, signal, request.feishuInputImageKeys)
+        : Promise.resolve({} as Record<string, string>),
+    ])
+    const preserved = [
+      ...collectImageEntries(visualImageKeys),
+      ...collectImageEntries(inputImageKeys, '发起附图'),
+    ]
+    if (preserved.length > 0)
+      rememberFeishuAskImages(request.approval.askId, preserved)
+    for (const path of Object.keys(inputImageKeys))
+      sentImagePaths.push(path)
+    if (request.visualPackage || Object.keys(inputImageKeys).length > 0) {
       content = buildFeishuApprovalCard(
         request.approval,
         request.rawMessage || request.approval.question,
-        { visualPackage: request.visualPackage, feishuImageKeys: visualImageKeys },
+        {
+          visualPackage: request.visualPackage,
+          feishuImageKeys: visualImageKeys,
+          inputImages: request.inputImages,
+          feishuInputImageKeys: inputImageKeys,
+        },
       )
     }
     else {
@@ -413,18 +450,33 @@ async function sendOutboundRequest(
   }
   else if (request.kind === 'ask') {
     msgType = 'interactive'
-    if (request.visualPackage) {
-      const visualImageKeys = await prepareFeishuVisualMedia(
-        credentials,
-        request.visualPackage,
-        signal,
-        request.feishuImageKeys,
-      )
+    const [visualImageKeys, inputImageKeys] = await Promise.all([
+      request.visualPackage
+        ? prepareFeishuVisualMedia(credentials, request.visualPackage, signal, request.feishuImageKeys)
+        : Promise.resolve({} as Record<string, string>),
+      request.inputImages?.length
+        ? prepareFeishuInputImages(credentials, request.inputImages, signal, request.feishuInputImageKeys)
+        : Promise.resolve({} as Record<string, string>),
+    ])
+    const preserved = [
+      ...collectImageEntries(visualImageKeys),
+      ...collectImageEntries(inputImageKeys, '关联发起图片'),
+    ]
+    if (preserved.length > 0)
+      rememberFeishuAskImages(request.inboxId, preserved)
+    for (const path of Object.keys(inputImageKeys))
+      sentImagePaths.push(path)
+    if (request.visualPackage || Object.keys(inputImageKeys).length > 0) {
       content = buildFeishuAskCard(
         request.inboxId,
         request.rawMessage || request.text,
         undefined,
-        { visualPackage: request.visualPackage, feishuImageKeys: visualImageKeys },
+        {
+          visualPackage: request.visualPackage,
+          feishuImageKeys: visualImageKeys,
+          inputImages: request.inputImages,
+          feishuInputImageKeys: inputImageKeys,
+        },
       )
     }
     else {
@@ -438,6 +490,7 @@ async function sendOutboundRequest(
       signal,
       request.feishuImageKeys,
     )
+    collectImageEntries(visualImageKeys)
     msgType = 'interactive'
     content = buildFeishuRichReplyCard(request.text, {
       mentionUserIds: request.mentionUserIds,
@@ -459,7 +512,7 @@ async function sendOutboundRequest(
   }
 
   const dispatchOnce = async (
-    targetMsgType: 'text' | 'post' | 'interactive',
+    targetMsgType: 'text' | 'post' | 'interactive' | 'image',
     targetContent: unknown,
     inboxKey: string,
   ) => {
@@ -488,6 +541,20 @@ async function sendOutboundRequest(
     )
   }
 
+  const sendFallbackImages = async (): Promise<void> => {
+    for (const [index, imageKey] of fallbackImageKeys.slice(0, 6).entries()) {
+      if (signal?.aborted)
+        break
+      try {
+        const sentImg = await dispatchOnce('image', { image_key: imageKey }, `${request.inboxId}:img:${index}`)
+        rememberFeishuOwnMessage(sentImg.messageId)
+      }
+      catch (imgError) {
+        console.warn(`[feishu] fallback image send failed (${request.inboxId}#${index}):`, imgError instanceof Error ? imgError.message : String(imgError))
+      }
+    }
+  }
+
   try {
     const sent = await dispatchOnce(msgType, content, request.inboxId)
     rememberFeishuOwnMessage(sent.messageId)
@@ -495,6 +562,7 @@ async function sendOutboundRequest(
       remoteId: sent.messageId,
       ...(sent.threadId ? { platformThreadId: sent.threadId } : {}),
       ...(sent.rootId ? { rootId: sent.rootId } : {}),
+      ...(sentImagePaths.length > 0 ? { sentImagePaths } : {}),
     }
   }
   catch (error) {
@@ -511,6 +579,7 @@ async function sendOutboundRequest(
             remoteId: retried.messageId,
             ...(retried.threadId ? { platformThreadId: retried.threadId } : {}),
             ...(retried.rootId ? { rootId: retried.rootId } : {}),
+            ...(sentImagePaths.length > 0 ? { sentImagePaths } : {}),
           }
         }
         catch (retryError) {
@@ -523,10 +592,12 @@ async function sendOutboundRequest(
       }
       const fallback = await dispatchOnce('text', { text: request.text }, `${request.inboxId}:txt`)
       rememberFeishuOwnMessage(fallback.messageId)
+      await sendFallbackImages()
       return {
         remoteId: fallback.messageId,
         ...(fallback.threadId ? { platformThreadId: fallback.threadId } : {}),
         ...(fallback.rootId ? { rootId: fallback.rootId } : {}),
+        ...(sentImagePaths.length > 0 ? { sentImagePaths } : {}),
         usedFallback: true,
       }
     }
@@ -537,10 +608,12 @@ async function sendOutboundRequest(
     ) {
       const fallback = await dispatchOnce('text', { text: request.text }, `${request.inboxId}:txt`)
       rememberFeishuOwnMessage(fallback.messageId)
+      await sendFallbackImages()
       return {
         remoteId: fallback.messageId,
         ...(fallback.threadId ? { platformThreadId: fallback.threadId } : {}),
         ...(fallback.rootId ? { rootId: fallback.rootId } : {}),
+        ...(sentImagePaths.length > 0 ? { sentImagePaths } : {}),
         usedFallback: true,
       }
     }
@@ -736,7 +809,7 @@ export const feishuDriver: ChatDriver = {
         await updateFeishuMessage(credentials, messageId, card, signal)
       },
       buildApprovalDecisionCard(summary: ChatApprovalSummary, statusText: string): unknown {
-        return buildFeishuApprovalDecisionCard(summary, statusText)
+        return buildFeishuApprovalDecisionCard(summary, statusText, getFeishuAskImages(summary.askId))
       },
       prepareResultCard(data, credentials, signal) {
         return prepareFeishuDeliverableMedia(credentials, data, signal)

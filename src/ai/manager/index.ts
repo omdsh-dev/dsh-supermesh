@@ -38,6 +38,7 @@ export const manager = definePreset({
     contextTools.unlink_context_thread,
     ticketTools.stop_ticket,
     ticketTools.retry_ticket,
+    ticketTools.set_ticket_delivery_mode,
 
     workerTools.dispatch_worker,
     workerTools.send,

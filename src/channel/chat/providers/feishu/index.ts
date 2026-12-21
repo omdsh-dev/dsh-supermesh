@@ -70,13 +70,14 @@ export type {
   FeishuV2Card,
 } from '@/channel/chat/providers/feishu/card'
 export {
-  deliverFeishuDeliverablePdfs,
-  deliverFeishuVisualPdfs,
+  getFeishuAskImages,
   MAX_FEISHU_DELIVERABLE_IMAGES,
+  MAX_FEISHU_INPUT_IMAGES,
   prepareFeishuDeliverableMedia,
+  prepareFeishuInputImages,
   prepareFeishuVisualMedia,
+  rememberFeishuAskImages,
 } from '@/channel/chat/providers/feishu/deliverables'
-export type { FeishuDeliverablePdfTarget } from '@/channel/chat/providers/feishu/deliverables'
 export {
   buildFeishuCardCallbackResponse,
   expandFeishuMergeForward,

@@ -28,6 +28,7 @@ import { administrator } from '@/service/administrator'
 import { authorization } from '@/service/authorization'
 import { mainAgent } from '@/service/main-agent'
 import { setting } from '@/service/setting'
+import { ticketMedia } from '@/service/ticket-media'
 import { ticketTarget, triggerRouting } from '@/service/trigger-routing'
 import { formatDeliveryError, formatDeliveryTarget } from '@/utils/display'
 import { repositoryOf } from '@/utils/repository'
@@ -251,11 +252,15 @@ export const courier = defineService({
         }
         if (!(await db.ticket.revive(ticket.id, at)))
           continue
+        if (human)
+          await ticketMedia.ingestFromText(ticket.id, body, { sourceTriggerId: id, createdAt: at }).catch(() => undefined)
         await db.worker.queue(ticket.id, ticket.projectId, undefined, false, 'human')
         offer(target, `发给工单 ${ticket.id} 的项目编排，并重新唤醒该工单`)
         pendingClaims.push(ticket.id)
       }
       for (const { ticket, target } of plan.follow.filter(item => allowed(item.ticket.id))) {
+        if (human)
+          await ticketMedia.ingestFromText(ticket.id, body, { sourceTriggerId: id, createdAt: at }).catch(() => undefined)
         if (fresh && human && kind === 'comment') {
           await port.onSubscribedTicket?.(ticket)
           if (ticket.status === 'ready' && !ticket.paused)
@@ -401,7 +406,26 @@ export const courier = defineService({
           await destination(current)
           await db.inbox.markSending(row.id)
           posting = true
-          const body = row.kind === 'ask' ? repositoryQuestion(row.message, environment.login) : row.message
+          let body = row.kind === 'ask' ? repositoryQuestion(row.message, environment.login) : row.message
+          if (row.replyPurpose === 'result' && row.ticketId) {
+            const ticketId = row.ticketId
+            const publicOrigin = setting.publicBaseUrl()?.trim().replace(/\/+$/, '')
+            if (publicOrigin) {
+              const resultLink = `${publicOrigin}/#/result/${encodeURIComponent(ticketId)}`
+              const extraLines: string[] = []
+              if (!body.includes(resultLink))
+                extraLines.push(`查看完整交付结果：[${ticketId}](${resultLink})`)
+              const mediaRows = await db.ticketMedia.listByTicket(ticketId).catch(() => [])
+              const imageLinks = mediaRows
+                .filter(item => item.kind === 'image')
+                .slice(0, 4)
+                .map(item => `![${item.caption || item.name}](${publicOrigin}/api/supermesh/ticket/${encodeURIComponent(ticketId)}/media/${encodeURIComponent(item.id)})`)
+              if (imageLinks.length)
+                extraLines.push(...imageLinks)
+              if (extraLines.length)
+                body = `${body}\n\n${extraLines.join('\n')}`
+            }
+          }
           remote = await port.post(target, `${body}\n\n${marker}`, signal)
         }
         if (port.authorId(remote) !== environment.providerId || !port.body(remote).includes(marker))

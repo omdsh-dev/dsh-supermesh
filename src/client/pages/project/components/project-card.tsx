@@ -137,6 +137,7 @@ export function ProjectCard({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="m-0 truncate text-sm font-semibold text-(--dsw-alias-label-primary)">{project.name}</h3>
+            {Boolean(project.isDefault) && <Tag tone="info">{t('projectDefaultBadge')}</Tag>}
             <Tag tone="quiet">{project.repositories.length}</Tag>
             {agentName && <Tag tone="outline">{agentName}</Tag>}
           </div>
@@ -172,15 +173,17 @@ export function ProjectCard({
           <Button type="button" size="sm" variant="ghost" onClick={() => onEditProject(project)}>
             {t('commonEdit')}
           </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            className="text-(--dsw-alias-state-error-primary)"
-            onClick={() => setDeleteProjectOpen(true)}
-          >
-            {t('commonDelete')}
-          </Button>
+          {!project.isDefault && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="text-(--dsw-alias-state-error-primary)"
+              onClick={() => setDeleteProjectOpen(true)}
+            >
+              {t('commonDelete')}
+            </Button>
+          )}
           <Switch
             checked={Boolean(project.enabled)}
             disabled={toggleProject.isPending}

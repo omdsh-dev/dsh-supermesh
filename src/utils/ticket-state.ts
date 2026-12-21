@@ -1,13 +1,10 @@
-import type { PullRequestState, ReportState, TicketStatus, WorkerEndReason, WorkerStatus } from '@/database/types'
+import type { CiState, PullRequestState, ReportState, TicketStatus, WorkerEndReason, WorkerStatus } from '@/database/types'
 
-export type TicketStage = 'needs_human' | 'running' | 'queued' | 'idle' | 'review' | 'ended' | 'cancelled'
-
-export interface TicketStageInput {
+export interface TicketStateInput {
   ticket: {
     status: TicketStatus
+    paused?: number | boolean
     prepareError: string | null
-    prUrl?: string | null
-    prState?: PullRequestState | null
   }
   latestWorker?: {
     status: WorkerStatus
@@ -18,12 +15,22 @@ export interface TicketStageInput {
 }
 
 export interface TicketDerivedState {
-  stage: TicketStage
+  status: TicketStatus
+  needsHuman: boolean
+  paused: boolean
   prepareError: string | null
   pendingAsk: boolean
 }
 
+export interface TicketPullRequestSummary {
+  prUrl: string | null
+  prState: PullRequestState | null
+  ciState: CiState | null
+  prCount: number
+}
+
 const CLOSED_STATUS: readonly TicketStatus[] = ['done', 'cancelled']
+const CI_PRIORITY: readonly CiState[] = ['failing', 'running', 'pending', 'passing']
 
 export function isTicketClosed(status: TicketStatus): boolean {
   return CLOSED_STATUS.includes(status)
@@ -33,45 +40,49 @@ export function latestWorker<T extends { id: string, createdAt: string }>(worker
   return [...workers].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id)).at(-1)
 }
 
-export function deriveTicketState({ ticket, latestWorker: worker, pendingAsk }: TicketStageInput): TicketDerivedState {
+export function deriveTicketState({ ticket, latestWorker: worker, pendingAsk }: TicketStateInput): TicketDerivedState {
+  const closed = isTicketClosed(ticket.status)
+  const needsHuman = !closed && (
+    pendingAsk
+    || worker?.reportState === 'failed'
+    || (worker?.status === 'ended' && worker.endedReason === 'failed')
+  )
   return {
-    stage: deriveStage(ticket, worker, pendingAsk),
+    status: ticket.status,
+    needsHuman,
+    paused: Boolean(ticket.paused),
     prepareError: effectivePrepareError(ticket, worker),
-    pendingAsk,
+    pendingAsk: !closed && pendingAsk,
   }
 }
 
-function deriveStage(
-  ticket: TicketStageInput['ticket'],
-  worker: TicketStageInput['latestWorker'],
-  pendingAsk: boolean,
-): TicketStage {
-  if (ticket.status === 'cancelled')
-    return 'cancelled'
-  if (ticket.status === 'done')
-    return 'ended'
-  if (pendingAsk)
-    return 'needs_human'
-  if (!worker)
-    return ticket.status === 'ready' ? 'review' : ticket.status
-  if (worker.reportState === 'failed')
-    return 'needs_human'
-  if (worker.status === 'running')
-    return 'running'
-  if (worker.status === 'queued')
-    return 'queued'
-  if (worker.reportState === 'ready')
-    return 'review'
-  if (ticket.status === 'ready' && worker.endedReason !== 'failed')
-    return 'review'
-  if (worker.endedReason === 'failed')
-    return 'needs_human'
-  return ticket.status === 'ready' ? 'review' : ticket.status
+export function summarizeTicketPullRequests(
+  repositories: readonly { prUrl?: string | null, prState?: PullRequestState | null, ciState?: CiState | null }[],
+): TicketPullRequestSummary {
+  const withPr = repositories.filter(repo => Boolean(repo.prUrl))
+  if (!withPr.length)
+    return { prUrl: null, prState: null, ciState: null, prCount: 0 }
+  const primary = withPr.find(repo => repo.prState === 'open')
+    ?? withPr.find(repo => repo.prState === null)
+    ?? withPr[0]!
+  let ciState: CiState | null = null
+  for (const priority of CI_PRIORITY) {
+    if (withPr.some(repo => repo.ciState === priority)) {
+      ciState = priority
+      break
+    }
+  }
+  return {
+    prUrl: primary.prUrl ?? null,
+    prState: primary.prState ?? null,
+    ciState,
+    prCount: withPr.length,
+  }
 }
 
 function effectivePrepareError(
-  ticket: TicketStageInput['ticket'],
-  worker: TicketStageInput['latestWorker'],
+  ticket: TicketStateInput['ticket'],
+  worker: TicketStateInput['latestWorker'],
 ): string | null {
   if (!ticket.prepareError || isTicketClosed(ticket.status))
     return null

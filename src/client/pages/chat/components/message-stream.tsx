@@ -113,6 +113,7 @@ export function MessageStream({
                   const sender = formatChatMessageSender(msg)
                   const bodyText = msg.text ? sanitizeChatText(msg.text) : ''
                   const runTitle = msg.runTitle ? sanitizeChatTitle(msg.runTitle) : ''
+                  const imageUrls = (msg.imageUrls ?? []).filter(url => url.startsWith('/api/supermesh/'))
                   return (
                     <li
                       key={msg.messageId}
@@ -151,6 +152,27 @@ export function MessageStream({
                         <p className="m-0 text-[13px] leading-5 whitespace-pre-wrap break-words text-(--dsw-alias-label-primary)">
                           {bodyText}
                         </p>
+                      )}
+
+                      {imageUrls.length > 0 && (
+                        <div className="flex flex-wrap gap-2 pt-0.5">
+                          {imageUrls.map((url, index) => (
+                            <a
+                              key={`${msg.messageId}:img:${index}`}
+                              href={url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="block h-20 w-28 overflow-hidden rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 transition-colors hover:border-(--dsw-alias-state-business-primary)"
+                            >
+                              <img
+                                src={url}
+                                alt={t('chatMessageImageCount', { count: index + 1 })}
+                                loading="lazy"
+                                className="h-full w-full object-cover"
+                              />
+                            </a>
+                          ))}
+                        </div>
                       )}
 
                       {runTitle && (

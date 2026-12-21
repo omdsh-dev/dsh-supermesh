@@ -1,6 +1,17 @@
-import type { CiState, PullRequestState, RepositorySourceKind, TicketRepositoryStatus, TicketStatus } from '@/database/types'
+import type { CiState, PullRequestState, RepositorySourceKind, TicketDeliveryMode, TicketMediaKind, TicketMediaRole, TicketRepositoryStatus, TicketStatus } from '@/database/types'
 import type { DeliveryPackage } from '@/service/deliverable.types'
 import type { TimelineSnapshot } from '@/service/timeline.types'
+
+export interface TicketMediaView {
+  id: string
+  role: TicketMediaRole
+  kind: TicketMediaKind
+  name: string
+  mimeType: string | null
+  caption: string | null
+  url: string
+  createdAt: string
+}
 
 export type MergeMethod = 'merge' | 'squash' | 'pr'
 
@@ -57,6 +68,7 @@ export interface TicketResultView {
   title: string
   description: string | null
   status: TicketStatus
+  deliveryMode: TicketDeliveryMode
   resultSummary: string | null
   workspaceDir: string | null
   prUrl: string | null
@@ -77,6 +89,7 @@ export interface TicketResultView {
   }
   timeline: TimelineSnapshot | null
   deliverables: DeliveryPackage | null
+  media: TicketMediaView[]
 }
 
 export interface MergeOptions {

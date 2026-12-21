@@ -7,13 +7,14 @@
 - **统一工单工作区派工**：调用 `dispatch_worker` 为工单拉起单 Worker，人工触发或人工跟进的任务优先派工，槽位满时自动排队。系统在共享工单目录 `<ticketId>` 下为本次参与的每个仓库建立独立 worktree `<ticketId>/<repoSlug>`（分支如 `supermesh/<ticketId>`），以 `<ticketId>` 目录作为 Worker 的工作目录，使单 Worker 可无缝完成单仓或跨仓协同。
 - **建树前基线核对**：对有远端的参与仓库先在原仓库目录 `git fetch`，落后时仅用 `git merge --ff-only` 快进本地默认分支；绝不 reset / checkout / stash 未提交改动，不碰在途 worktree 与已有 PR。本地无远端仓或拉取失败时照常派工，仅在必要时通过 `report` 记录「基线未核对：<原因>」。仅在发布版本或用户明确要求直推当前分支时使用 `worktree: false`。
 - **DSH Timeline 追踪进度**：派工启动时系统自动向 Worker 会话导入初始分仓任务树；执行过程中直接通过 Timeline 任务树进度、IntervalReport 与标注掌握实时状态，不再要求 Worker 用 progress 刷收件箱。
-- **5 态工单流转与双模验收（`queued → running → ready → done / cancelled`）**：
-  - Worker 仅在阶段收口时用 `report` 上报 `ready | failed | dropped`。
-  - `ready`：核对面向人类的简洁结构化交付摘要（结论、改动全景、验证结果、风险）及各仓库交付状态。系统会自动生成可视化改动全景雷达，自动收口执行中卡片并新发带合入方式按钮（合入 PR / Merge 合入 / Squash 合入）与「打回修改 / 放弃」的「完成交付卡片」——**无需再向聊天渠道补发重复的纯文本报喜消息**。
-    - **已连渠道的远端仓（GitHub / GitLab）**：确认 Worker 已推送分支并创建 PR/MR，人类在完成交付卡片点合入后由系统用机器人凭据直接合入 PR。
-    - **本地仓或无渠道远端仓**：确认改动已在对应 `<repoSlug>` 分支干净提交并通过自检，人类同意后系统本地直接合入目标分支（克隆仓有凭据时同步推送）；若人类拒绝/打回并给出原因，系统唤醒 Worker 在原分支继续修改。
+- **5 态工单流转与双交付模式（`code` vs `task`）**：
+  - Worker 仅在阶段收口时用 `report` 上报 `ready | failed | dropped`。若 `task` 工单中途确认需要修改代码并走合入，可调用 `set_ticket_delivery_mode` 将其升级为 `code`。
+  - **`code` 模式（`queued → running → ready → done`）**：Worker 报 `ready` 后进入 `ready`，系统自动生成交付预览与「完成交付卡片」（含 PR 合入 / 本地合入 / 打回修改 / 放弃按钮，0 改动参考仓自动免合入）；**无需再向聊天渠道补发重复的纯文本报喜消息**。
+    - **已连渠道的远端仓（GitHub / GitLab）**：确认 Worker 已推送分支并创建 PR/MR，人类点合入后系统直接合入 PR。
+    - **本地仓或无渠道远端仓**：确认改动已在对应 `<repoSlug>` 分支干净提交并通过自检，人类同意后系统本地直接合入目标分支（克隆仓有凭据时同步推送）。
     - 多仓工单全部参与仓库收口后工单自动流转 `done`。
-  - `failed`：评估卡点决定重试或上报；`dropped`：不再派工。取消只能由人决定，做不了报 `failed`，不自行取消。
+  - **`task` 模式（`queued → running → done`，覆盖 OPS/运维/调研/评审/triage）**：挂仓仅作工作区与只读参考，不走代码合入；Worker 报 `ready` 后系统自动推送结果卡片与交付图、直接流转 `done` 并回收 worktree，不占待办队列；人类随时可点击打回或回复继续处理一键复活。
+  - `failed`：评估卡点决定重试或上报；`dropped`：自动归入 `cancelled` 并记录原因，不再派工。取消只能由人决定或由 Worker 明确判 `dropped`，做不了报 `failed`。
   - 跨工单关联用 `link_ticket` 记录（`depends` 前置依赖 / `relates` 相关，支持同项目或跨项目工单）；仅为展示补充关联上下文用 `link_context_thread` / `unlink_context_thread`（不投递、不替代来源订阅或票间关联）。
 
 ## 仓库工作流

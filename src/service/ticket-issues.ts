@@ -1,5 +1,5 @@
 import type { Selectable } from 'kysely'
-import type { DB } from '@/database/types'
+import type { DB, TicketDeliveryMode } from '@/database/types'
 import type { PreparedAuthorization } from '@/service/authorization.types'
 import type { InferredMode } from '@/types/admission'
 import { randomUUID } from 'node:crypto'
@@ -7,6 +7,7 @@ import { db } from '@/database'
 import { registerMissingThreads } from '@/service/admission'
 import { authorization } from '@/service/authorization'
 import { issueRefs } from '@/service/issue-refs'
+import { ticketMedia } from '@/service/ticket-media'
 import { defineService } from '@/utils/service'
 
 type Models = Parameters<Parameters<typeof db.ticket.withThreads>[0]>[0]
@@ -60,8 +61,8 @@ function failure(error: unknown, refs?: number[]) {
 }
 
 export const ticketIssues = defineService({
-  async create(input: { projectId: string, title: string, threadIds: string[], description?: string, issueRefs?: number[], repositoryIds?: string[], inferred?: InferredMode, authorization?: PreparedAuthorization, mainAgentId?: string | null }): Promise<ReturnType<typeof changes> | (ReturnType<typeof changes> & Selectable<DB['ticket']> & { ticketId: string })> {
-    const { projectId, title, threadIds, description, issueRefs: refs = [], repositoryIds } = input
+  async create(input: { projectId: string, title: string, threadIds: string[], description?: string, issueRefs?: number[], repositoryIds?: string[], deliveryMode?: TicketDeliveryMode, inferred?: InferredMode, authorization?: PreparedAuthorization, mainAgentId?: string | null }): Promise<ReturnType<typeof changes> | (ReturnType<typeof changes> & Selectable<DB['ticket']> & { ticketId: string })> {
+    const { projectId, title, threadIds, description, issueRefs: refs = [], repositoryIds, deliveryMode = 'code' } = input
     if (!threadIds.length)
       throw new Error('至少需要一条来源话题')
     const batch = await issueRefs.prepare(projectId, refs)
@@ -79,11 +80,25 @@ export const ticketIssues = defineService({
       actorId: null,
     })
     try {
-      return await db.ticket.withThreads(async (models) => {
+      const created = await db.ticket.withThreads(async (models) => {
         await validate(models, projectId, batch)
+        const enabledRepos = await models.repository.listEnabledByProject(projectId)
+        let effectiveRepoIds = repositoryIds?.length ? [...new Set(repositoryIds)] : undefined
+        if (effectiveRepoIds?.length) {
+          const validIds = new Set((await models.repository.listByProject(projectId)).map(repo => repo.id))
+          const unknown = effectiveRepoIds.filter(id => !validIds.has(id))
+          if (unknown.length)
+            throw new Error(`仓库不属于该项目：${unknown.join(', ')}`)
+        }
+        else if (enabledRepos.length === 1) {
+          effectiveRepoIds = [enabledRepos[0]!.id]
+        }
+        else if (enabledRepos.length > 1) {
+          throw new Error('该项目绑定了多个仓库，创建工单时必须显式传入 repositoryIds 指定目标仓库')
+        }
         await registerMissingThreads(threadIds, input.inferred ?? 'off', models.thread)
         const ids = [...threadIds, ...batch.issues.map(issue => issue.thread.id)]
-        const ticket = await models.ticket.createWithThreads(projectId, title, ids, description, input.mainAgentId ?? sourceThread?.mainAgentId ?? null, repositoryIds)
+        const ticket = await models.ticket.createWithThreads(projectId, title, ids, description, input.mainAgentId ?? sourceThread?.mainAgentId ?? null, effectiveRepoIds, deliveryMode)
         await models.authorization.append({
           id: randomUUID(),
           ticketId: ticket.id,
@@ -96,6 +111,9 @@ export const ticketIssues = defineService({
         })
         return { ...ticket, ticketId: ticket.id, ...changes([], numbers(await linked(models, ticket.id)), refs) }
       })
+      if ('id' in created)
+        await ticketMedia.ingestFromTriggers(created.id, threadIds).catch(() => undefined)
+      return created
     }
     catch (error) {
       return changes([], [], [], failure(error, refs))

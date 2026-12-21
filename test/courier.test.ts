@@ -10,7 +10,7 @@ function thread(projectId: string | null, triage: 'pending' | 'claimed' | 'ignor
 }
 
 function ticket(id: string, projectId: string, status: TicketRow['status']): TicketRow {
-  return { id, projectId, channelId: 'github', mainAgentId: null, title: id, description: null, status, resultSummary: null, workspaceDir: null, createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null }
+  return { id, projectId, channelId: 'github', mainAgentId: null, title: id, description: null, status, deliveryMode: 'code', resultSummary: null, workspaceDir: null, createdAt: at, updatedAt: at, startedAt: null, endedAt: null, paused: 0, prepareError: null }
 }
 
 describe('渠道分页切片', () => {

@@ -1133,9 +1133,19 @@ export async function uploadFeishuImage(
   credentials: ChatCredentials,
   data: Uint8Array,
   signal?: AbortSignal,
+  fileName = 'image.png',
 ): Promise<string> {
   const baseUrl = resolveFeishuBaseUrl(credentials.domain)
   const path = '/open-apis/im/v1/images'
+  const safeName = fileName.trim() || 'image.png'
+  const lower = safeName.toLowerCase()
+  const mimeType = lower.endsWith('.jpg') || lower.endsWith('.jpeg')
+    ? 'image/jpeg'
+    : lower.endsWith('.webp')
+      ? 'image/webp'
+      : lower.endsWith('.gif')
+        ? 'image/gif'
+        : 'image/png'
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const token = await getTenantAccessToken(credentials, signal)
@@ -1143,7 +1153,7 @@ export async function uploadFeishuImage(
     form.set('image_type', 'message')
     const copy = new Uint8Array(data.byteLength)
     copy.set(data)
-    form.set('image', new Blob([copy]), 'image.png')
+    form.set('image', new Blob([copy], { type: mimeType }), safeName)
 
     const response = await rawFetch(
       baseUrl,

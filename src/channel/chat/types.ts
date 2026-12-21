@@ -2,7 +2,7 @@ import type { UserQuestion } from '@/channel/_shared/question'
 import type { ChannelIdentity, MessagingChannelRuntime, ResourceReaded } from '@/channel/_shared/types'
 import type { RedeemAdminBindOutcome, RedeemAdminBindTokenInput } from '@/channel/chat/admin-bind'
 import type { BufferedChatMessage } from '@/channel/chat/buffer'
-import type { CiState, PullRequestState, RepositorySourceKind, TicketRepositoryStatus, TicketStatus } from '@/database/types'
+import type { CiState, PullRequestState, RepositorySourceKind, TicketDeliveryMode, TicketRepositoryStatus, TicketStatus } from '@/database/types'
 import type { DeliveryPackage } from '@/service/deliverable.types'
 import type { RepoActionOutcome, RepoActionPayload } from '@/service/repository.types'
 import type { MergeMethod } from '@/service/result.types'
@@ -38,11 +38,20 @@ export interface ChatResultCardRepo {
   availableMergeMethods?: MergeMethod[]
 }
 
+export interface ChatTicketImageRef {
+  id?: string
+  name: string
+  path: string
+  url?: string
+  caption?: string | null
+}
+
 export interface ChatResultCardData {
   ticketId: string
   title: string
   projectName: string
   status: TicketStatus
+  deliveryMode: TicketDeliveryMode
   summary: string
   resultUrl: string
   repositories: ChatResultCardRepo[]
@@ -55,7 +64,10 @@ export interface ChatResultCardData {
   conflictFiles: string[]
   canMerge: boolean
   deliverables?: DeliveryPackage | null
+  inputImages?: ChatTicketImageRef[]
+  outputImages?: ChatTicketImageRef[]
   feishuImageKeys?: Record<string, string>
+  feishuInputImageKeys?: Record<string, string>
 }
 
 export interface ChatRepoAddPrompt {
@@ -184,7 +196,9 @@ export interface ChatOutboundRequest {
   approval?: ChatApprovalSummary
   resultCard?: ChatResultCardData
   visualPackage?: DeliveryPackage | null
+  inputImages?: ChatTicketImageRef[]
   feishuImageKeys?: Record<string, string>
+  feishuInputImageKeys?: Record<string, string>
   repoAction?: ChatRepoAddPrompt
   target?: { type: 'bot' | 'group', id: string }
   mentionUserIds?: string[]
@@ -198,6 +212,7 @@ export interface ChatOutboundResult {
   rootId?: string
   url?: string
   usedFallback?: boolean
+  sentImagePaths?: string[]
 }
 
 export type ChatReadMode = 'message' | 'thread' | 'around' | 'root' | 'parent'

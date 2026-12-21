@@ -39,6 +39,7 @@ import { chatAdministratorsFor } from '@/service/admission'
 import { courier } from '@/service/courier'
 import { deliverable } from '@/service/deliverable'
 import { setting } from '@/service/setting'
+import { extractImagePathsFromText } from '@/service/ticket-media'
 
 export function createChatOutbound(
   ctx: ChatRuntimeContext,
@@ -384,6 +385,26 @@ export function createChatOutbound(
           ? await deliverable.loadVisualPackage(current.id).catch(() => null)
           : null
 
+        const inputImages: Array<{ name: string, path: string, caption?: string | null }> = []
+        if (outboundKind === 'approval' || outboundKind === 'ask') {
+          const seenPaths = new Set<string>()
+          for (const imgPath of extractImagePathsFromText(trigger.text)) {
+            if (seenPaths.has(imgPath))
+              continue
+            seenPaths.add(imgPath)
+            const name = imgPath.split(/[/\\]/).pop() || 'image.png'
+            inputImages.push({ name, path: imgPath })
+          }
+          if (current.ticketId) {
+            for (const row of await db.ticketMedia.listByTicket(current.ticketId, 'input').catch(() => [])) {
+              if (row.kind !== 'image' || seenPaths.has(row.path))
+                continue
+              seenPaths.add(row.path)
+              inputImages.push({ name: row.name, path: row.path, caption: row.caption })
+            }
+          }
+        }
+
         const request: ChatOutboundRequest = {
           inboxId: current.id,
           kind: outboundKind,
@@ -399,6 +420,7 @@ export function createChatOutbound(
           ...(approval && !isMemberDirectApproval ? { approval } : {}),
           ...(resultCard ? { resultCard } : {}),
           ...(visualPackage && !isMemberDirectApproval ? { visualPackage } : {}),
+          ...(inputImages.length > 0 && !isMemberDirectApproval ? { inputImages } : {}),
           ...(repoAction ? { repoAction } : {}),
           ...(ctx.driver.facets.mention?.supportsOutboundMention && replyMeta?.mentionUserIds?.length ? { mentionUserIds: replyMeta.mentionUserIds } : {}),
           ...(replyMeta?.cardMode ? { cardMode: replyMeta.cardMode } : {}),
@@ -450,6 +472,7 @@ export function createChatOutbound(
               rawMessage: current.message,
               approval,
               ...(visualPackage ? { visualPackage } : {}),
+              ...(inputImages.length > 0 ? { inputImages } : {}),
             }
             try {
               const adminSent = handle?.send
@@ -496,6 +519,7 @@ export function createChatOutbound(
           createdAt: sentAt,
           ...(replyToMessageId ? { replyToMessageId } : {}),
           ...(rootId ? { rootId } : {}),
+          ...(sent.sentImagePaths?.length ? { imagePaths: sent.sentImagePaths } : {}),
           ...(sent.url ?? thread.url ? { url: sent.url ?? thread.url ?? undefined } : {}),
         })
         await recordChatRoomMeta(ctx.driver.id, {

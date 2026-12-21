@@ -28,11 +28,18 @@ export interface WorkerPromptRepository {
   worktreePath: string | null
 }
 
+export interface WorkerPromptMedia {
+  name: string
+  path: string
+  caption?: string | null
+}
+
 export interface WorkerDispatchPromptInput {
-  ticket: Pick<Selectable<DB['ticket']>, 'id' | 'title' | 'description' | 'workspaceDir'>
+  ticket: Pick<Selectable<DB['ticket']>, 'id' | 'title' | 'description' | 'workspaceDir'> & { deliveryMode?: Selectable<DB['ticket']>['deliveryMode'] }
   settings: { autoMerge: boolean, autoMergeMaxLines: number }
   sources: readonly WorkerPromptSource[]
   repositories?: readonly WorkerPromptRepository[]
+  inputMedia?: readonly WorkerPromptMedia[]
   dispatched: boolean
   worktree?: boolean
   recoveryNote?: string | null
@@ -133,11 +140,22 @@ export function formatWorkerDispatchPrompt(input: WorkerDispatchPromptInput, ref
         ...input.repositories.map(repo => `- ./${repo.slug} (${repo.name}) | branch=${repo.branch ?? '-'} | base=${repo.baseBranch ?? '-'} | mode=${repo.remoteUrl ? 'remote' : 'local'}`),
       ].join('\n')
     : ''
+  const modeLine = !input.dispatched && input.ticket.deliveryMode === 'task'
+    ? '交付模式：task（非代码执行，如 OPS 运维/排障/调研/报告/评审）。挂载仓库仅作工作区与参考，不要提交代码或开 PR，完成后通过 report(ready) 交付摘要与 deliverables 产物即可自动收口。'
+    : ''
+  const mediaLines = !input.dispatched && input.inputMedia?.length
+    ? [
+        '工单发起图片（可直接用读图工具查看）：',
+        ...input.inputMedia.map(item => `- ${item.path}${item.caption ? ` (${item.caption})` : ''}`),
+      ].join('\n')
+    : ''
   const context = refs.text([
     `${input.ticket.id}: ${input.ticket.title}`,
     !input.dispatched && input.ticket.description,
+    modeLine,
+    mediaLines,
     repoLines,
-    !input.dispatched && formatWorkerExecutionConfig(input.settings),
+    !input.dispatched && input.ticket.deliveryMode !== 'task' && formatWorkerExecutionConfig(input.settings),
     !input.dispatched && checkout,
     input.dispatched && (input.recoveryNote ?? input.resumeNote),
   ].filter(Boolean).join('\n'))

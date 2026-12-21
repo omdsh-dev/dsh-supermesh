@@ -48,7 +48,7 @@ export default defineHandler(async () => {
         latestWorker: latestWorker(workers) ?? null,
         pendingAsk: inbox.some(message => message.kind === 'ask' && message.status === 'pending'),
       })
-      return { id: `ticket:${ticket.id}`, kind: 'ticket', label: ticket.title, status: ticket.paused ? 'paused' : state.stage, projectId: ticket.projectId, ticketId: ticket.id, sessionId: null as string | null }
+      return { id: `ticket:${ticket.id}`, kind: 'ticket', label: ticket.title, status: ticket.paused ? 'paused' : state.needsHuman ? 'needs_human' : ticket.status, projectId: ticket.projectId, ticketId: ticket.id, sessionId: null as string | null }
     })),
     ...currentWorkers.map(worker => ({ id: `worker:${worker.id}`, kind: 'worker', label: worker.title, status: worker.status, projectId: ticketMap.get(worker.ticketId)!.projectId, ticketId: worker.ticketId, sessionId: worker.status === 'running' ? worker.id : null })),
   ]

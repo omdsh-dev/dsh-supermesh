@@ -25,9 +25,9 @@ beforeEach(async () => {
   await connection.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: at }).execute()
   await connection.insertInto('project').values({ id: 'p1', name: 'p1', enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
   await connection.insertInto('ticket').values([
-    { id: 'T-001', projectId: 'p1', channelId: 'github', title: 'first', description: null, status: 'queued', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null },
-    { id: 'T-002', projectId: 'p1', channelId: 'github', title: 'second', description: null, status: 'queued', createdAt: later, updatedAt: later, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null },
-    { id: 'T-003', projectId: 'p1', channelId: 'github', title: 'third', description: null, status: 'queued', createdAt: later, updatedAt: later, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null },
+    { id: 'T-001', projectId: 'p1', channelId: 'github', title: 'first', description: null, status: 'queued', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, paused: 0, prepareError: null },
+    { id: 'T-002', projectId: 'p1', channelId: 'github', title: 'second', description: null, status: 'queued', createdAt: later, updatedAt: later, startedAt: null, endedAt: null, paused: 0, prepareError: null },
+    { id: 'T-003', projectId: 'p1', channelId: 'github', title: 'third', description: null, status: 'queued', createdAt: later, updatedAt: later, startedAt: null, endedAt: null, paused: 0, prepareError: null },
   ]).execute()
 })
 

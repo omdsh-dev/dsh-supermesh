@@ -1,13 +1,27 @@
 import type { Buffer } from 'node:buffer'
+import type { TicketDeliveryMode } from '@/database/types'
 import type { DeliveryPackage, DeliveryVisual } from '@/service/deliverable.types'
 import { readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { extname, join } from 'node:path'
 
 interface RenderMeta {
   ticketId: string
   title: string
   projectName?: string
   summary?: string
+  deliveryMode?: TicketDeliveryMode
+}
+
+export interface CompositeSummaryImageInput {
+  ticketId: string
+  title: string
+  projectName?: string
+  deliveryMode?: TicketDeliveryMode
+  badgeText?: string
+  headline: string
+  highlights?: readonly string[]
+  inputImages?: readonly { path: string, label?: string | null }[]
+  outputImages?: readonly { path: string, label?: string | null }[]
 }
 
 export interface RenderedVisualOutputs {
@@ -608,7 +622,7 @@ export async function buildDeliveryReportHtml(
         <span class="badge badge-ticket">${escapeHtml(meta.ticketId)}</span>
         ${meta.projectName ? `<span class="badge badge-project">${escapeHtml(meta.projectName)}</span>` : ''}
       </div>
-      <span class="header-tag">交付成果</span>
+      <span class="header-tag">${meta.deliveryMode === 'task' ? '任务交付' : '交付成果'}</span>
     </header>
     <div class="content">
       <h1>${escapeHtml(meta.title)}</h1>
@@ -630,7 +644,361 @@ export async function buildDeliveryReportHtml(
 </html>`
 }
 
+async function filePathToDataUri(filePath: string): Promise<string | null> {
+  const ext = extname(filePath).toLowerCase()
+  const mime = ext === '.jpg' || ext === '.jpeg'
+    ? 'image/jpeg'
+    : ext === '.webp'
+      ? 'image/webp'
+      : ext === '.gif'
+        ? 'image/gif'
+        : ext === '.svg'
+          ? 'image/svg+xml'
+          : 'image/png'
+  try {
+    const bytes = await readFile(filePath)
+    if (bytes.byteLength === 0)
+      return null
+    return `data:${mime};base64,${bytes.toString('base64')}`
+  }
+  catch {
+    return null
+  }
+}
+
+export function renderMermaidToSvg(source: string): string | null {
+  const rawLines = source
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(line => line && !line.startsWith('%%'))
+  if (!rawLines.length)
+    return null
+
+  const header = rawLines[0]!
+  if (/^sequenceDiagram\b/i.test(header))
+    return renderSequenceDiagramSvg(rawLines.slice(1))
+  if (/^(?:flowchart|graph)\b/i.test(header)) {
+    const dir = /\b(LR|RL|BT|TD|TB)\b/i.exec(header)?.[1]?.toUpperCase() ?? 'TD'
+    return renderFlowDiagramSvg(rawLines.slice(1), dir === 'LR' || dir === 'RL')
+  }
+  if (/^stateDiagram(?:-v2)?\b/i.test(header))
+    return renderFlowDiagramSvg(rawLines.slice(1), false, true)
+  return null
+}
+
+function renderSequenceDiagramSvg(lines: readonly string[]): string | null {
+  const participants: string[] = []
+  const labels = new Map<string, string>()
+  const messages: Array<{ from: string, to: string, text: string, dashed: boolean }> = []
+  const ensure = (id: string, label?: string) => {
+    const clean = id.trim()
+    if (!clean)
+      return
+    if (!participants.includes(clean))
+      participants.push(clean)
+    if (label?.trim())
+      labels.set(clean, label.trim())
+  }
+  for (const line of lines) {
+    const partMatch = /^(?:participant|actor)\s+(\S+)(?:\s+as\s+(\S.*))?$/i.exec(line)
+    if (partMatch) {
+      ensure(partMatch[1]!, partMatch[2])
+      continue
+    }
+    const colonIdx = line.indexOf(':')
+    if (colonIdx <= 0)
+      continue
+    const leftSide = line.slice(0, colonIdx).trim()
+    const msgMatch = /^([^-\s>]+)\s*(--?>>?)\s*([^-\s>]+)$/.exec(leftSide)
+    if (msgMatch) {
+      const from = msgMatch[1]!
+      const arrow = msgMatch[2]!
+      const to = msgMatch[3]!
+      const text = line.slice(colonIdx + 1).trim()
+      ensure(from)
+      ensure(to)
+      messages.push({ from, to, text, dashed: arrow.startsWith('--') })
+    }
+  }
+  if (!participants.length || !messages.length)
+    return null
+
+  const colGap = 170
+  const padX = 80
+  const topY = 24
+  const boxW = 132
+  const boxH = 38
+  const rowGap = 46
+  const width = Math.max(420, padX * 2 + Math.max(0, participants.length - 1) * colGap)
+  const height = topY + boxH + 34 + messages.length * rowGap + 30
+  const xOf = (id: string) => padX + participants.indexOf(id) * colGap
+
+  const parts: string[] = [
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" style="max-width:100%;height:auto;display:block;margin:0 auto">`,
+    `<defs><marker id="sm-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/></marker></defs>`,
+  ]
+  for (const id of participants) {
+    const cx = xOf(id)
+    const label = clampText(labels.get(id) ?? id, 18)
+    parts.push(`<line x1="${cx}" y1="${topY + boxH}" x2="${cx}" y2="${height - 16}" stroke="#d4d4d8" stroke-width="1.5" stroke-dasharray="4 4"/>`)
+    parts.push(`<rect x="${cx - boxW / 2}" y="${topY}" width="${boxW}" height="${boxH}" rx="8" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>`)
+    parts.push(`<text x="${cx}" y="${topY + 23}" text-anchor="middle" font-size="12" font-weight="600" fill="#1e3a8a">${escapeHtml(label)}</text>`)
+  }
+  messages.forEach((msg, index) => {
+    const y = topY + boxH + 32 + index * rowGap
+    const x1 = xOf(msg.from)
+    const x2 = xOf(msg.to)
+    const dash = msg.dashed ? ' stroke-dasharray="5 3"' : ''
+    if (x1 === x2) {
+      parts.push(`<path d="M ${x1} ${y - 8} C ${x1 + 48} ${y - 8}, ${x1 + 48} ${y + 14}, ${x1} ${y + 14}" fill="none" stroke="#2563eb" stroke-width="1.5"${dash} marker-end="url(#sm-arrow)"/>`)
+      if (msg.text)
+        parts.push(`<text x="${x1 + 54}" y="${y + 6}" font-size="11" fill="#3f3f46">${escapeHtml(clampText(msg.text, 28))}</text>`)
+    }
+    else {
+      const dir = x2 > x1 ? 1 : -1
+      parts.push(`<line x1="${x1}" y1="${y}" x2="${x2 - dir * 6}" y2="${y}" stroke="#2563eb" stroke-width="1.5"${dash} marker-end="url(#sm-arrow)"/>`)
+      if (msg.text)
+        parts.push(`<text x="${(x1 + x2) / 2}" y="${y - 7}" text-anchor="middle" font-size="11" fill="#3f3f46">${escapeHtml(clampText(msg.text, 34))}</text>`)
+    }
+  })
+  parts.push('</svg>')
+  return parts.join('')
+}
+
+function parseMermaidNodeToken(raw: string): { id: string, label: string, shape: 'rect' | 'round' | 'diamond' | 'circle' } {
+  const token = raw.trim()
+  if (token === '[*]')
+    return { id: '__start__', label: '●', shape: 'circle' }
+  const patterns: Array<{ re: RegExp, shape: 'rect' | 'round' | 'diamond' | 'circle' }> = [
+    { re: /^([\w.-]+)\(\((.+)\)\)$/, shape: 'circle' },
+    { re: /^([\w.-]+)\{(.+)\}$/, shape: 'diamond' },
+    { re: /^([\w.-]+)\((.+)\)$/, shape: 'round' },
+    { re: /^([\w.-]+)\[(.+)\]$/, shape: 'rect' },
+  ]
+  for (const { re, shape } of patterns) {
+    const match = re.exec(token)
+    if (match) {
+      const label = match[2]!.trim().replace(/^["']|["']$/g, '')
+      return { id: match[1]!, label: label || match[1]!, shape }
+    }
+  }
+  const cleanId = token.replace(/^["']|["']$/g, '')
+  return { id: cleanId, label: cleanId, shape: 'rect' }
+}
+
+function renderFlowDiagramSvg(lines: readonly string[], horizontal: boolean, isState = false): string | null {
+  const nodes = new Map<string, { id: string, label: string, shape: 'rect' | 'round' | 'diamond' | 'circle' }>()
+  const edges: Array<{ from: string, to: string, label?: string, dashed?: boolean }> = []
+  const upsertNode = (token: string) => {
+    const parsed = parseMermaidNodeToken(token)
+    const prev = nodes.get(parsed.id)
+    if (!prev || (prev.label === prev.id && parsed.label !== parsed.id))
+      nodes.set(parsed.id, parsed)
+    return parsed.id
+  }
+
+  for (const line of lines) {
+    if (/^(?:subgraph|end|classDef|class|style|linkStyle|direction)\b/i.test(line))
+      continue
+    const clean = line.replace(/;$/, '').trim()
+    if (isState) {
+      const arrowIdx = clean.indexOf('-->')
+      if (arrowIdx > 0) {
+        const left = clean.slice(0, arrowIdx).trim()
+        const rightRaw = clean.slice(arrowIdx + 3).trim()
+        const colonIdx = rightRaw.indexOf(':')
+        const right = (colonIdx >= 0 ? rightRaw.slice(0, colonIdx) : rightRaw).trim()
+        const label = colonIdx >= 0 ? rightRaw.slice(colonIdx + 1).trim() : ''
+        if (/^(?:\[\*\]|[\w.-]+)$/.test(left) && /^(?:\[\*\]|[\w.-]+)$/.test(right)) {
+          const from = upsertNode(left)
+          const to = upsertNode(right === '[*]' ? '__end__' : right)
+          if (right === '[*]')
+            nodes.set('__end__', { id: '__end__', label: '◉', shape: 'circle' })
+          edges.push({ from, to, ...(label ? { label } : {}) })
+          continue
+        }
+      }
+    }
+    const arrowToken = ['-.->', '==>', '-->'].find(tok => clean.includes(tok))
+    if (!arrowToken)
+      continue
+    const arrowIdx = clean.indexOf(arrowToken)
+    let leftRaw = clean.slice(0, arrowIdx).trim()
+    let rightRaw = clean.slice(arrowIdx + arrowToken.length).trim()
+    if (!leftRaw || !rightRaw)
+      continue
+    let label = ''
+    if (rightRaw.startsWith('|')) {
+      const endPipe = rightRaw.indexOf('|', 1)
+      if (endPipe > 1) {
+        label = rightRaw.slice(1, endPipe).trim()
+        rightRaw = rightRaw.slice(endPipe + 1).trim()
+      }
+    }
+    else {
+      const inlineIdx = leftRaw.lastIndexOf(' -- ')
+      if (inlineIdx > 0) {
+        label = leftRaw.slice(inlineIdx + 4).trim()
+        leftRaw = leftRaw.slice(0, inlineIdx).trim()
+      }
+    }
+    if (!leftRaw || !rightRaw)
+      continue
+    const from = upsertNode(leftRaw)
+    const to = upsertNode(rightRaw)
+    edges.push({ from, to, ...(label ? { label } : {}), dashed: arrowToken === '-.->' })
+  }
+
+  if (nodes.size === 0 || edges.length === 0)
+    return null
+
+  const nodeIds = [...nodes.keys()]
+  const inDegree = new Map(nodeIds.map(id => [id, 0]))
+  const outgoing = new Map<string, string[]>(nodeIds.map(id => [id, []]))
+  for (const edge of edges) {
+    if (edge.from !== edge.to) {
+      outgoing.get(edge.from)?.push(edge.to)
+      inDegree.set(edge.to, (inDegree.get(edge.to) ?? 0) + 1)
+    }
+  }
+  const rank = new Map<string, number>()
+  const queue = nodeIds.filter(id => (inDegree.get(id) ?? 0) === 0)
+  if (!queue.length)
+    queue.push(nodeIds[0]!)
+  for (const id of queue)
+    rank.set(id, 0)
+  let guard = 0
+  while (queue.length && guard < nodeIds.length * 6) {
+    guard++
+    const current = queue.shift()!
+    const currentRank = rank.get(current) ?? 0
+    for (const next of outgoing.get(current) ?? []) {
+      const nextRank = currentRank + 1
+      if ((rank.get(next) ?? -1) < nextRank && nextRank < nodeIds.length) {
+        rank.set(next, nextRank)
+        queue.push(next)
+      }
+    }
+  }
+  for (const id of nodeIds) {
+    if (!rank.has(id))
+      rank.set(id, 0)
+  }
+
+  const layers = new Map<number, string[]>()
+  for (const id of nodeIds) {
+    const r = rank.get(id) ?? 0
+    const list = layers.get(r)
+    if (list)
+      list.push(id)
+    else
+      layers.set(r, [id])
+  }
+
+  const sortedRanks = [...layers.keys()].sort((a, b) => a - b)
+  const boxW = horizontal ? 156 : 176
+  const boxH = 44
+  const gapX = horizontal ? 72 : 34
+  const gapY = horizontal ? 28 : 56
+  const pad = 28
+  const maxPerLayer = Math.max(...sortedRanks.map(r => layers.get(r)!.length))
+
+  const width = horizontal
+    ? pad * 2 + sortedRanks.length * boxW + Math.max(0, sortedRanks.length - 1) * gapX
+    : Math.max(380, pad * 2 + maxPerLayer * boxW + Math.max(0, maxPerLayer - 1) * gapX)
+  const height = horizontal
+    ? Math.max(220, pad * 2 + maxPerLayer * boxH + Math.max(0, maxPerLayer - 1) * gapY)
+    : pad * 2 + sortedRanks.length * boxH + Math.max(0, sortedRanks.length - 1) * gapY
+
+  const pos = new Map<string, { x: number, y: number }>()
+  for (const [layerIndex, r] of sortedRanks.entries()) {
+    const items = layers.get(r)!
+    if (horizontal) {
+      const colH = items.length * boxH + Math.max(0, items.length - 1) * gapY
+      const startY = (height - colH) / 2
+      const x = pad + layerIndex * (boxW + gapX)
+      items.forEach((id, idx) => {
+        pos.set(id, { x, y: startY + idx * (boxH + gapY) })
+      })
+    }
+    else {
+      const rowW = items.length * boxW + Math.max(0, items.length - 1) * gapX
+      const startX = (width - rowW) / 2
+      const y = pad + layerIndex * (boxH + gapY)
+      items.forEach((id, idx) => {
+        pos.set(id, { x: startX + idx * (boxW + gapX), y })
+      })
+    }
+  }
+
+  const parts: string[] = [
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" style="max-width:100%;height:auto;display:block;margin:0 auto">`,
+    `<defs><marker id="fl-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#3b82f6"/></marker></defs>`,
+  ]
+
+  for (const edge of edges) {
+    const p1 = pos.get(edge.from)
+    const p2 = pos.get(edge.to)
+    if (!p1 || !p2)
+      continue
+    const dash = edge.dashed ? ' stroke-dasharray="5 3"' : ''
+    let d: string
+    let lx: number
+    let ly: number
+    if (horizontal) {
+      const sx = p1.x + boxW
+      const sy = p1.y + boxH / 2
+      const tx = p2.x
+      const ty = p2.y + boxH / 2
+      const midX = (sx + tx) / 2
+      d = `M ${sx} ${sy} C ${midX} ${sy}, ${midX} ${ty}, ${tx} ${ty}`
+      lx = midX
+      ly = (sy + ty) / 2 - 6
+    }
+    else {
+      const sx = p1.x + boxW / 2
+      const sy = p1.y + boxH
+      const tx = p2.x + boxW / 2
+      const ty = p2.y
+      const midY = (sy + ty) / 2
+      d = `M ${sx} ${sy} C ${sx} ${midY}, ${tx} ${midY}, ${tx} ${ty}`
+      lx = (sx + tx) / 2
+      ly = midY - 4
+    }
+    parts.push(`<path d="${d}" fill="none" stroke="#3b82f6" stroke-width="1.6"${dash} marker-end="url(#fl-arrow)"/>`)
+    if (edge.label) {
+      const label = clampText(edge.label, 22)
+      parts.push(`<rect x="${lx - Math.min(84, label.length * 4.5 + 8)}" y="${ly - 11}" width="${Math.min(168, label.length * 9 + 16)}" height="16" rx="4" fill="#ffffff" stroke="#e4e4e7" stroke-width="1"/>`)
+      parts.push(`<text x="${lx}" y="${ly + 1}" text-anchor="middle" font-size="10.5" fill="#52525b">${escapeHtml(label)}</text>`)
+    }
+  }
+
+  for (const [id, node] of nodes) {
+    const p = pos.get(id)
+    if (!p)
+      continue
+    const cx = p.x + boxW / 2
+    const cy = p.y + boxH / 2
+    const label = clampText(node.label, 22)
+    if (node.shape === 'circle') {
+      parts.push(`<circle cx="${cx}" cy="${cy}" r="18" fill="#dbeafe" stroke="#2563eb" stroke-width="1.6"/>`)
+    }
+    else if (node.shape === 'diamond') {
+      parts.push(`<polygon points="${cx},${p.y} ${p.x + boxW},${cy} ${cx},${p.y + boxH} ${p.x},${cy}" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>`)
+    }
+    else {
+      const rx = node.shape === 'round' ? 20 : 8
+      parts.push(`<rect x="${p.x}" y="${p.y}" width="${boxW}" height="${boxH}" rx="${rx}" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>`)
+    }
+    parts.push(`<text x="${cx}" y="${cy + 4}" text-anchor="middle" font-size="12" font-weight="600" fill="#0f172a">${escapeHtml(label)}</text>`)
+  }
+
+  parts.push('</svg>')
+  return parts.join('')
+}
+
 function buildMermaidCardHtml(visual: Extract<DeliveryVisual, { kind: 'mermaid' }>): string {
+  const svg = renderMermaidToSvg(visual.diagram)
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -644,19 +1012,25 @@ function buildMermaidCardHtml(visual: Extract<DeliveryVisual, { kind: 'mermaid' 
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
   }
   .card {
-    max-width: 780px;
+    max-width: 820px;
     border: 1px solid #e4e4e7;
     border-radius: 12px;
     padding: 18px 20px;
-    background: #fafafa;
+    background: #ffffff;
   }
-  .title { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
-  .caption { font-size: 12px; color: #71717a; margin: 0 0 12px; }
+  .title { font-size: 15px; font-weight: 600; margin: 0 0 6px; color: #0f172a; }
+  .caption { font-size: 12px; color: #71717a; margin: 0 0 14px; }
+  .diagram-canvas {
+    padding: 14px;
+    border-radius: 8px;
+    background: #fafafa;
+    border: 1px solid #e4e4e7;
+  }
   pre {
     margin: 0;
     padding: 14px;
     border-radius: 8px;
-    background: #ffffff;
+    background: #fafafa;
     border: 1px solid #e4e4e7;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 12.5px;
@@ -670,10 +1044,173 @@ function buildMermaidCardHtml(visual: Extract<DeliveryVisual, { kind: 'mermaid' 
   <div class="card">
     <h1 class="title">${escapeHtml(visual.title)}</h1>
     ${visual.caption ? `<p class="caption">${escapeHtml(visual.caption)}</p>` : ''}
-    <pre>${escapeHtml(visual.diagram)}</pre>
+    ${svg ? `<div class="diagram-canvas">${svg}</div>` : `<pre>${escapeHtml(visual.diagram)}</pre>`}
   </div>
 </body>
 </html>`
+}
+
+export async function rasterizeSvgToPng(
+  svgPath: string,
+  outPngPath: string,
+  timeoutMs = 12_000,
+): Promise<boolean> {
+  const chromium = await loadPlaywrightChromium()
+  if (!chromium)
+    return false
+  let svgText: string
+  try {
+    svgText = await readFile(svgPath, 'utf8')
+  }
+  catch {
+    return false
+  }
+  if (!svgText.trim())
+    return false
+
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | null = null
+  try {
+    browser = await Promise.race([
+      chromium.launch({ headless: true }),
+      new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error('chromium_launch_timeout')), timeoutMs)),
+    ])
+    const page = await browser.newPage({ viewport: { width: 960, height: 640 }, deviceScaleFactor: 2 })
+    try {
+      const html = `<!DOCTYPE html><html><head><meta charset="utf-8" /><style>body{margin:0;padding:16px;background:#fff;display:inline-block;}svg{max-width:920px;height:auto;display:block;}</style></head><body>${svgText}</body></html>`
+      await page.setContent(html, { waitUntil: 'load', timeout: timeoutMs })
+      const png = await page.screenshot({ fullPage: true, type: 'png', timeout: timeoutMs })
+      await writeFile(outPngPath, png)
+      return true
+    }
+    finally {
+      await page.close().catch(() => undefined)
+    }
+  }
+  catch {
+    return false
+  }
+  finally {
+    if (browser)
+      await browser.close().catch(() => undefined)
+  }
+}
+
+export async function renderCompositeSummaryImage(
+  input: CompositeSummaryImageInput,
+  outPngPath: string,
+  timeoutMs = 15_000,
+): Promise<boolean> {
+  const chromium = await loadPlaywrightChromium()
+  if (!chromium)
+    return false
+
+  const loadEntries = async (items: readonly { path: string, label?: string | null }[] | undefined, maxCount: number) => {
+    const result: Array<{ dataUri: string, label: string }> = []
+    for (const item of (items ?? []).slice(0, maxCount)) {
+      const uri = await filePathToDataUri(item.path)
+      if (uri)
+        result.push({ dataUri: uri, label: clampText(item.label?.trim() || '', 48) })
+    }
+    return result
+  }
+
+  const [inputs, outputs] = await Promise.all([
+    loadEntries(input.inputImages, 3),
+    loadEntries(input.outputImages, 4),
+  ])
+  const highlights = (input.highlights ?? []).slice(0, 5)
+  const modeLabel = input.badgeText || (input.deliveryMode === 'task' ? '任务交付' : '代码交付')
+
+  const renderGallery = (sectionTitle: string, items: Array<{ dataUri: string, label: string }>) => {
+    if (!items.length)
+      return ''
+    const cols = items.length === 1 ? 'grid-1' : 'grid-2'
+    const cards = items.map(item => `
+      <figure class="img-card">
+        <img src="${item.dataUri}" alt="${escapeHtml(item.label || sectionTitle)}" />
+        ${item.label ? `<figcaption>${escapeHtml(item.label)}</figcaption>` : ''}
+      </figure>
+    `).join('')
+    return `<section class="section"><h2 class="section-title">${escapeHtml(sectionTitle)}</h2><div class="img-grid ${cols}">${cards}</div></section>`
+  }
+
+  const html = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px; background: #f4f4f5; color: #18181b; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; }
+  .poster { width: 760px; background: #ffffff; border: 1px solid #e4e4e7; border-radius: 14px; overflow: hidden; }
+  .header { display: flex; justify-content: space-between; align-items: center; padding: 14px 22px; background: #fafafa; border-bottom: 1px solid #e4e4e7; }
+  .badges { display: flex; gap: 8px; align-items: center; }
+  .badge { font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; }
+  .badge-id { background: #18181b; color: #ffffff; }
+  .badge-proj { background: #eff6ff; color: #1d4ed8; }
+  .badge-mode { font-size: 12px; font-weight: 600; color: #059669; }
+  .body { padding: 20px 22px 22px; }
+  h1 { margin: 0 0 10px; font-size: 18px; line-height: 1.35; color: #09090b; }
+  .headline { margin: 0 0 14px; padding: 11px 14px; background: #f8fafc; border-left: 3px solid #2563eb; border-radius: 6px; font-size: 13.5px; line-height: 1.55; color: #27272a; }
+  .section { margin-top: 16px; }
+  .section-title { margin: 0 0 8px; font-size: 12.5px; font-weight: 700; color: #52525b; letter-spacing: 0.02em; }
+  ul.highlights { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.6; color: #3f3f46; }
+  .img-grid { display: grid; gap: 10px; }
+  .img-grid.grid-1 { grid-template-columns: 1fr; }
+  .img-grid.grid-2 { grid-template-columns: 1fr 1fr; }
+  .img-card { margin: 0; border: 1px solid #e4e4e7; border-radius: 8px; overflow: hidden; background: #fafafa; }
+  .img-card img { width: 100%; max-height: 360px; object-fit: contain; display: block; background: #ffffff; }
+  .img-card figcaption { padding: 6px 10px; font-size: 11.5px; color: #52525b; border-top: 1px solid #f4f4f5; }
+  .footer { display: flex; justify-content: space-between; padding: 10px 22px; background: #fafafa; border-top: 1px solid #e4e4e7; font-size: 11.5px; color: #71717a; }
+</style>
+</head>
+<body>
+  <article class="poster">
+    <header class="header">
+      <div class="badges">
+        <span class="badge badge-id">${escapeHtml(input.ticketId)}</span>
+        ${input.projectName ? `<span class="badge badge-proj">${escapeHtml(input.projectName)}</span>` : ''}
+      </div>
+      <span class="badge-mode">${escapeHtml(modeLabel)}</span>
+    </header>
+    <div class="body">
+      <h1>${escapeHtml(clampText(input.title, 120))}</h1>
+      <p class="headline">${escapeHtml(clampText(input.headline, 240))}</p>
+      ${highlights.length ? `<section class="section"><h2 class="section-title">核心要点</h2><ul class="highlights">${highlights.map(item => `<li>${escapeHtml(clampText(item, 120))}</li>`).join('')}</ul></section>` : ''}
+      ${renderGallery('交付成果图', outputs)}
+      ${renderGallery('工单发起图片', inputs)}
+    </div>
+    <footer class="footer">
+      <span>${escapeHtml(input.ticketId)}</span>
+      <span>SuperMesh</span>
+    </footer>
+  </article>
+</body>
+</html>`
+
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | null = null
+  try {
+    browser = await Promise.race([
+      chromium.launch({ headless: true }),
+      new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error('chromium_launch_timeout')), timeoutMs)),
+    ])
+    const page = await browser.newPage({ viewport: { width: 800, height: 640 }, deviceScaleFactor: 2 })
+    try {
+      await page.setContent(html, { waitUntil: 'load', timeout: timeoutMs })
+      const png = await page.screenshot({ fullPage: true, type: 'png', timeout: timeoutMs })
+      await writeFile(outPngPath, png)
+      return true
+    }
+    finally {
+      await page.close().catch(() => undefined)
+    }
+  }
+  catch {
+    return false
+  }
+  finally {
+    if (browser)
+      await browser.close().catch(() => undefined)
+  }
 }
 
 async function loadPlaywrightChromium(): Promise<{ launch: (options?: Record<string, unknown>) => Promise<{ newPage: (options?: Record<string, unknown>) => Promise<{ setContent: (html: string, options?: Record<string, unknown>) => Promise<void>, screenshot: (options?: Record<string, unknown>) => Promise<Buffer>, close: () => Promise<void> }>, close: () => Promise<void> }> } | null> {

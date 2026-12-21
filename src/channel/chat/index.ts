@@ -203,7 +203,6 @@ export type {
 } from '@/channel/chat/observer'
 export {
   ELAPSED_HEARTBEAT_MS,
-  evolveFeishuProgressCardToResult,
   finalizeFeishuProgressCard,
   MIN_CONTENT_REFRESH_MS,
   notifyFeishuTicketCreated,

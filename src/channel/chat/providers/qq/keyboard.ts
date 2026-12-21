@@ -234,7 +234,7 @@ export function buildQqResultKeyboard(data: ChatResultCardData): InlineKeyboard 
   const mergeButtons: QqButton[] = []
   const secondaryButtons: QqButton[] = []
 
-  if (data.status === 'ready') {
+  if (data.status === 'ready' && data.deliveryMode !== 'task') {
     if (data.repositories.length === 0) {
       const mergePayload: QqButtonPayload = { t: 'result', a: 'merge', id: data.ticketId }
       mergeButtons.push({
@@ -380,7 +380,10 @@ export function buildQqResultKeyboard(data: ChatResultCardData): InlineKeyboard 
 }
 
 export function formatQqResultMarkdown(data: ChatResultCardData): string {
-  const badge = data.status === 'ready' ? '结果待验收' : (RESULT_STATUS_LABELS[data.status] ?? data.status)
+  const isTask = data.deliveryMode === 'task'
+  const badge = data.status === 'ready'
+    ? '结果待验收'
+    : (data.status === 'done' && isTask ? '任务已完成' : (RESULT_STATUS_LABELS[data.status] ?? data.status))
   const lines: string[] = [`**【${badge}】${data.ticketId} · ${data.title}**`]
   if (data.projectName)
     lines.push(`项目：${data.projectName}`)
@@ -421,7 +424,7 @@ export function formatQqResultMarkdown(data: ChatResultCardData): string {
     lines.push('', parts.join(' · '))
   }
 
-  if (data.repositories.length > 0) {
+  if (!isTask && data.repositories.length > 0) {
     lines.push('')
     for (const repo of data.repositories) {
       const status = REPO_STATUS_LABELS[repo.status] ?? repo.status
@@ -432,8 +435,10 @@ export function formatQqResultMarkdown(data: ChatResultCardData): string {
   }
   lines.push('')
   lines.push(isAbsoluteHttpUrl(data.resultUrl) ? `[查看完整结果](${data.resultUrl})` : `结果页：\`${data.resultUrl}\``)
-  if (data.status === 'ready')
+  if (data.status === 'ready' && !isTask)
     lines.push('> 可点击下方按钮操作，或回复「合入」「拒绝：<原因>」「放弃」。')
+  else if (data.status === 'done' && isTask)
+    lines.push('> 如需补充修改或继续处理，可回复「修改：<你的意见>」。')
   return lines.join('\n')
 }
 

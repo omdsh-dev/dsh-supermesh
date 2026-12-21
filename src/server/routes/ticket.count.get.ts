@@ -33,8 +33,15 @@ export default defineHandler(async (event): Promise<TicketStatusCounts> => {
     else
       statusQuery = statusQuery.where('ticket.mainAgentId', '=', filters.mainAgentId)
   }
-  if (filters.hasPrOnly)
-    statusQuery = statusQuery.where('ticket.prUrl', 'is not', null).where('ticket.prUrl', '!=', '')
+  if (filters.hasPrOnly) {
+    statusQuery = statusQuery.where(eb => eb.exists(
+      eb.selectFrom('ticket_repository')
+        .select('ticket_repository.repositoryId')
+        .whereRef('ticket_repository.ticketId', '=', 'ticket.id')
+        .where('ticket_repository.prUrl', 'is not', null)
+        .where('ticket_repository.prUrl', '!=', ''),
+    ))
+  }
   const search = (filters.query ?? '').trim().toLowerCase()
   if (search) {
     const pattern = `%${search.replace(/[\\%_]/g, '\\$&')}%`
@@ -42,7 +49,12 @@ export default defineHandler(async (event): Promise<TicketStatusCounts> => {
       sql<boolean>`lower("ticket"."id") like ${pattern} escape '\\'`,
       sql<boolean>`lower("ticket"."title") like ${pattern} escape '\\'`,
       sql<boolean>`lower(coalesce("ticket"."description", '')) like ${pattern} escape '\\'`,
-      sql<boolean>`lower(coalesce("ticket"."prUrl", '')) like ${pattern} escape '\\'`,
+      eb.exists(
+        eb.selectFrom('ticket_repository')
+          .select('ticket_repository.repositoryId')
+          .whereRef('ticket_repository.ticketId', '=', 'ticket.id')
+          .where(sql<boolean>`lower(coalesce("ticket_repository"."prUrl", '')) like ${pattern} escape '\\'`),
+      ),
       eb.exists(
         eb.selectFrom('project')
           .select('project.id')

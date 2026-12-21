@@ -2,8 +2,8 @@ import type { GetApiSupermeshTicketResponse } from '@/client/apis/index.type'
 import type { DshSupermeshKey, T } from '@/client/locale'
 import type { OverviewChannelKind } from '@/client/types'
 import type { TicketStatusFilter } from '@/database/models/ticket'
-import type { TicketStage } from '@/utils/ticket-state'
 import { isOpaqueIdentifier, middleEllipsis, parseThreadTarget } from '@/utils/display'
+import { summarizeTicketPullRequests } from '@/utils/ticket-state'
 
 export type { TicketStatusFilter }
 
@@ -45,18 +45,17 @@ export const TICKET_STATUS_META: Record<TicketBoardStatus, { label: DshSupermesh
   cancelled: { label: 'ticketStatusCancelled', tone: 'quiet' },
 }
 
-export const TICKET_STAGE_META: Record<TicketStage, { label: DshSupermeshKey, tone: 'info' | 'warning' | 'success' | 'quiet' | 'danger' }> = {
-  needs_human: { label: 'ticketStageNeedsHuman', tone: 'warning' },
-  running: { label: 'ticketStatusRunning', tone: 'info' },
-  queued: { label: 'ticketStatusQueued', tone: 'quiet' },
-  idle: { label: 'ticketStatusIdle', tone: 'quiet' },
-  review: { label: 'ticketStatusReady', tone: 'warning' },
-  ended: { label: 'ticketStageEnded', tone: 'success' },
-  cancelled: { label: 'ticketStatusCancelled', tone: 'quiet' },
+export const TICKET_DELIVERY_MODE_META: Record<'code' | 'task', { label: DshSupermeshKey, tone: 'info' | 'neutral' }> = {
+  code: { label: 'ticketDeliveryModeCode', tone: 'info' },
+  task: { label: 'ticketDeliveryModeTask', tone: 'neutral' },
 }
 
-export function ticketStageMeta(stage: TicketStage): { label: DshSupermeshKey, tone: 'info' | 'warning' | 'success' | 'quiet' | 'danger' } {
-  return TICKET_STAGE_META[stage]
+export function ticketPrimaryPrUrl(repositories: readonly { prUrl: string | null }[]): string | null {
+  for (const repo of repositories) {
+    if (repo.prUrl && /^https?:\/\//i.test(repo.prUrl))
+      return repo.prUrl
+  }
+  return null
 }
 
 export interface TicketExecutionFailure {
@@ -147,11 +146,11 @@ export interface InactiveRunningBadge {
 }
 
 export function inactiveRunningBadge(
-  task: Pick<TicketRowItem, 'status' | 'activeSessionId' | 'stage' | 'pendingAsk' | 'latestWorkerEndedReason' | 'latestWorkerReportState'>,
+  task: Pick<TicketRowItem, 'status' | 'activeSessionId' | 'needsHuman' | 'pendingAsk' | 'latestWorkerEndedReason' | 'latestWorkerReportState'>,
 ): InactiveRunningBadge | null {
   if (task.status !== 'running' || task.activeSessionId)
     return null
-  if (task.pendingAsk || task.stage === 'needs_human')
+  if (task.pendingAsk || task.needsHuman)
     return { label: 'ticketWorkerWaitingHuman', tone: 'warning' }
   if (task.latestWorkerEndedReason === 'failed' || task.latestWorkerReportState === 'failed')
     return { label: 'ticketWorkerFailedPending', tone: 'danger' }
@@ -201,15 +200,16 @@ export function formatTicketDuration(
 export function formatTicketTriggerSource(
   task: Pick<
     TicketRowItem,
-    'channelId' | 'prUrl' | 'prState' | 'latestTriggerRef' | 'latestTriggerKind' | 'latestTriggerActor' | 'latestTriggerUrl' | 'latestThreadRef' | 'latestThreadKind'
+    'channelId' | 'repositories' | 'latestTriggerRef' | 'latestTriggerKind' | 'latestTriggerActor' | 'latestTriggerUrl' | 'latestThreadRef' | 'latestThreadKind'
   >,
   t: T,
 ): FormattedTicketTriggerSource | null {
-  const prUrl = task.prUrl && /^https?:\/\//i.test(task.prUrl) ? task.prUrl : null
+  const prSummary = summarizeTicketPullRequests(task.repositories)
+  const prUrl = prSummary.prUrl && /^https?:\/\//i.test(prSummary.prUrl) ? prSummary.prUrl : null
   const prNumber = prUrl?.match(/\/(?:pull|merge_requests)\/(\d+)(?:[/?#]|$)/)?.[1]
   if (prNumber && prUrl) {
-    const stateKey = task.prState ? PR_STATE_KEYS[task.prState] : undefined
-    const stateLabel = stateKey ? t(stateKey) : task.prState
+    const stateKey = prSummary.prState ? PR_STATE_KEYS[prSummary.prState] : undefined
+    const stateLabel = stateKey ? t(stateKey) : prSummary.prState
     return {
       text: stateLabel ? `PR #${prNumber} · ${stateLabel}` : `PR #${prNumber}`,
       title: prUrl,

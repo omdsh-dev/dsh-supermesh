@@ -118,6 +118,7 @@ export interface ChatRoomMessageItem {
   status: ChatMessageStatus
   kind?: 'notice' | 'ask' | 'approval'
   imagePaths?: string[]
+  imageUrls?: string[]
   attachments?: ChatAttachmentRecord[]
   replyToMessageId?: string
   rootId?: string

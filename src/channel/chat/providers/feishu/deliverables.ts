@@ -1,8 +1,10 @@
-import type { ChatCredentials, ChatResultCardData } from '@/channel/chat/types'
+import type { ChatCredentials, ChatResultCardData, ChatTicketImageRef } from '@/channel/chat/types'
 import type { DeliveryPackage } from '@/service/deliverable.types'
-import type { ChatChannelId } from '@/types/chat'
+import { readFile } from 'node:fs/promises'
+import { basename } from 'node:path'
 import {
   collectDeliverableImageFiles,
+  isUploadableDeliverableImage,
   readDeliverableAsset,
 } from '@/channel/chat/deliverable-media'
 import {
@@ -11,9 +13,11 @@ import {
 } from '@/channel/chat/providers/feishu/api'
 
 export const MAX_FEISHU_DELIVERABLE_IMAGES = 6
+export const MAX_FEISHU_INPUT_IMAGES = 4
 const FEISHU_IMAGE_CACHE_LIMIT = 256
 
 const feishuImageKeyCache = new Map<string, string>()
+const feishuAskPreservedImages = new Map<string, Array<{ imageKey: string, caption?: string }>>()
 
 function rememberImageKey(cacheKey: string, imageKey: string): void {
   if (feishuImageKeyCache.has(cacheKey)) {
@@ -28,6 +32,31 @@ function rememberImageKey(cacheKey: string, imageKey: string): void {
     }
   }
   feishuImageKeyCache.set(cacheKey, imageKey)
+}
+
+export function rememberFeishuAskImages(
+  askId: string,
+  images: readonly { imageKey: string, caption?: string }[],
+): void {
+  const key = askId.trim()
+  if (!key || !images.length)
+    return
+  if (feishuAskPreservedImages.has(key)) {
+    feishuAskPreservedImages.delete(key)
+  }
+  else {
+    while (feishuAskPreservedImages.size >= FEISHU_IMAGE_CACHE_LIMIT) {
+      const oldest = feishuAskPreservedImages.keys().next().value
+      if (oldest === undefined)
+        break
+      feishuAskPreservedImages.delete(oldest)
+    }
+  }
+  feishuAskPreservedImages.set(key, [...images])
+}
+
+export function getFeishuAskImages(askId: string): Array<{ imageKey: string, caption?: string }> {
+  return feishuAskPreservedImages.get(askId.trim()) ?? []
 }
 
 export async function prepareFeishuVisualMedia(
@@ -61,13 +90,57 @@ export async function prepareFeishuVisualMedia(
     if (!file || file.bytes.byteLength === 0)
       continue
     try {
-      const imageKey = await uploadFeishuImage(credentials, file.bytes, signal)
+      const imageKey = await uploadFeishuImage(credentials, file.bytes, signal, file.fileName)
       if (imageKey) {
         rememberImageKey(cacheKey, imageKey)
         keys[fileName] = imageKey
       }
     }
-    catch {}
+    catch (error) {
+      console.warn(`[feishu] upload deliverable image failed (${fileName}):`, error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  return keys
+}
+
+export async function prepareFeishuInputImages(
+  credentials: ChatCredentials,
+  inputImages: readonly ChatTicketImageRef[] | undefined,
+  signal?: AbortSignal,
+  existingKeys?: Record<string, string>,
+): Promise<Record<string, string>> {
+  const keys: Record<string, string> = { ...(existingKeys ?? {}) }
+  if (!inputImages?.length)
+    return keys
+
+  const baseUrl = resolveFeishuBaseUrl(credentials.domain)
+  const appId = credentials.appId.trim()
+
+  for (const item of inputImages.slice(0, MAX_FEISHU_INPUT_IMAGES)) {
+    if (signal?.aborted)
+      break
+    if (!item.path || keys[item.path] || !isUploadableDeliverableImage(item.name || item.path))
+      continue
+    const cacheKey = `${baseUrl}\0${appId}\0input\0${item.path}`
+    const cached = feishuImageKeyCache.get(cacheKey)
+    if (cached) {
+      keys[item.path] = cached
+      continue
+    }
+    try {
+      const bytes = await readFile(item.path)
+      if (bytes.byteLength === 0)
+        continue
+      const imageKey = await uploadFeishuImage(credentials, bytes, signal, item.name || basename(item.path))
+      if (imageKey) {
+        rememberImageKey(cacheKey, imageKey)
+        keys[item.path] = imageKey
+      }
+    }
+    catch (error) {
+      console.warn(`[feishu] upload input image failed (${item.name || item.path}):`, error instanceof Error ? error.message : String(error))
+    }
   }
 
   return keys
@@ -78,46 +151,18 @@ export async function prepareFeishuDeliverableMedia(
   cardData: ChatResultCardData,
   signal?: AbortSignal,
 ): Promise<ChatResultCardData> {
-  if (!cardData.deliverables)
-    return cardData
-  const keys = await prepareFeishuVisualMedia(
-    credentials,
-    cardData.deliverables,
-    signal,
-    cardData.feishuImageKeys,
-  )
-  return Object.keys(keys).length > 0
-    ? { ...cardData, feishuImageKeys: keys }
-    : cardData
-}
-
-export interface FeishuDeliverablePdfTarget {
-  channelId?: ChatChannelId
-  chatId?: string
-  replyToMessageId?: string
-  replyInThread?: boolean
-}
-
-export async function deliverFeishuVisualPdfs(
-  _credentials: ChatCredentials,
-  _target: FeishuDeliverablePdfTarget,
-  _pkg: DeliveryPackage | null | undefined,
-  _options?: {
-    signal?: AbortSignal
-    onMessageSent?: (messageId: string) => void
-  },
-): Promise<string[]> {
-  return []
-}
-
-export async function deliverFeishuDeliverablePdfs(
-  _credentials: ChatCredentials,
-  _target: FeishuDeliverablePdfTarget,
-  _cardData: ChatResultCardData,
-  _options?: {
-    signal?: AbortSignal
-    onMessageSent?: (messageId: string) => void
-  },
-): Promise<string[]> {
-  return []
+  const [outputKeys, inputKeys] = await Promise.all([
+    cardData.deliverables
+      ? prepareFeishuVisualMedia(credentials, cardData.deliverables, signal, cardData.feishuImageKeys)
+      : Promise.resolve(cardData.feishuImageKeys ?? {}),
+    cardData.inputImages?.length
+      ? prepareFeishuInputImages(credentials, cardData.inputImages, signal, cardData.feishuInputImageKeys)
+      : Promise.resolve(cardData.feishuInputImageKeys ?? {}),
+  ])
+  const next: ChatResultCardData = { ...cardData }
+  if (Object.keys(outputKeys).length > 0)
+    next.feishuImageKeys = outputKeys
+  if (Object.keys(inputKeys).length > 0)
+    next.feishuInputImageKeys = inputKeys
+  return next
 }

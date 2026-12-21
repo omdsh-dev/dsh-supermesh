@@ -7,7 +7,6 @@ import { migrations } from '@/database/migrations'
 import { Ticket } from '@/database/models/ticket'
 import { TicketThread } from '@/database/models/ticket-thread'
 import { Worker } from '@/database/models/worker'
-import { PROJECT_CHECKOUT } from '@/utils/branch'
 
 let native: DatabaseSync
 let connection: Kysely<DB>
@@ -28,9 +27,9 @@ beforeEach(async () => {
   await connection.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: at }).execute()
   await connection.insertInto('project').values({ id: 'p1', name: 'p1', enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
   await connection.insertInto('ticket').values([
-    { id: 'T-001', projectId: 'p1', channelId: 'github', title: 'cancelled', description: null, status: 'cancelled', createdAt: at, updatedAt: at, startedAt: null, endedAt: at, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null },
-    { id: 'T-002', projectId: 'p1', channelId: 'github', title: 'done', description: null, status: 'done', createdAt: at, updatedAt: at, startedAt: null, endedAt: at, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null },
-    { id: 'T-003', projectId: 'p1', channelId: 'github', title: 'queued', description: null, status: 'queued', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null },
+    { id: 'T-001', projectId: 'p1', channelId: 'github', title: 'cancelled', description: null, status: 'cancelled', createdAt: at, updatedAt: at, startedAt: null, endedAt: at, paused: 0, prepareError: null },
+    { id: 'T-002', projectId: 'p1', channelId: 'github', title: 'done', description: null, status: 'done', createdAt: at, updatedAt: at, startedAt: null, endedAt: at, paused: 0, prepareError: null },
+    { id: 'T-003', projectId: 'p1', channelId: 'github', title: 'queued', description: null, status: 'queued', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, paused: 0, prepareError: null },
   ]).execute()
   await connection.insertInto('thread').values([
     { id: 'github:1', channelId: 'github', projectId: 'p1', refId: 'owner/repo:1', kind: 'issue', title: 'cancelled source', url: 'https://github.com/owner/repo/issues/1', createdAt: at, updatedAt: at, triage: 'claimed', triagedAt: at },
@@ -76,7 +75,7 @@ describe('内部调度推进票状态', () => {
   })
 
   it('准备错误只写入仍在运行 Worker 对应的未结束工单', async () => {
-    const base = { ticketId: 'T-003', createdAt: at, startedAt: at, title: null, branch: null, worktree: null, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null }
+    const base = { ticketId: 'T-003', createdAt: at, startedAt: at, title: null, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null }
     await connection.insertInto('worker').values([
       { ...base, id: 'w-running', status: 'running', endedAt: null, endedReason: null },
       { ...base, id: 'w-ended', status: 'ended', endedAt: later, endedReason: 'completed' },
@@ -88,7 +87,7 @@ describe('内部调度推进票状态', () => {
   })
 
   it('已结束的工单不接受准备错误，即使 Worker 仍在运行', async () => {
-    await connection.insertInto('worker').values({ id: 'w-cancelled', ticketId: 'T-001', status: 'running', createdAt: at, startedAt: at, endedAt: null, title: null, endedReason: null, branch: null, worktree: null, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null }).execute()
+    await connection.insertInto('worker').values({ id: 'w-cancelled', ticketId: 'T-001', status: 'running', createdAt: at, startedAt: at, endedAt: null, title: null, endedReason: null, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null }).execute()
     expect(await ticket.setPrepareError('T-001', 'worktree_branch_conflict', later, { workerId: 'w-cancelled' })).toBe(false)
     expect((await ticket.findById('T-001'))?.prepareError).toBeNull()
   })
@@ -131,7 +130,7 @@ describe('同一话题上的多张工单', () => {
   })
 
   it('做完的票不占话题，同一话题上的新活另开一张', async () => {
-    await connection.insertInto('ticket').values({ id: 'T-004', projectId: 'p1', channelId: 'github', title: 'done', description: null, status: 'done', createdAt: at, updatedAt: at, startedAt: at, endedAt: at, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null }).execute()
+    await connection.insertInto('ticket').values({ id: 'T-004', projectId: 'p1', channelId: 'github', title: 'done', description: null, status: 'done', createdAt: at, updatedAt: at, startedAt: at, endedAt: at, paused: 0, prepareError: null }).execute()
     await connection.insertInto('ticket_thread').values([{ ticketId: 'T-002', threadId: 'github:2', createdAt: at }, { ticketId: 'T-004', threadId: 'github:2', createdAt: later }]).execute()
     const created = await ticket.createWithThreads('p1', '按调研结论开工实施', ['github:2'])
     expect(created).toMatchObject({ status: 'queued', title: '按调研结论开工实施' })
@@ -153,39 +152,39 @@ describe('派工排队', () => {
   })
 
   it('项目目录模式保留到重排与会话轮换，不得切换在途 Worker 的模式', async () => {
-    const first = await worker.queue('T-003', 'p1', PROJECT_CHECKOUT)
-    await expect(worker.queue('T-003', 'p1', 'dsh/other')).rejects.toThrow('不能切换')
+    const first = await worker.queue('T-003', 'p1', true)
+    await expect(worker.queue('T-003', 'p1', false)).rejects.toThrow('不能切换')
     await worker.start(first.id, at)
     await worker.requeue(first.id)
-    expect(await worker.listQueued()).toMatchObject([{ id: first.id, branch: PROJECT_CHECKOUT, worktree: null }])
+    expect(await worker.listQueued()).toMatchObject([{ id: first.id, directCheckout: 1 }])
     await worker.end(first.id, 'stopped', later)
-    const next = await worker.queue('T-003', 'p1', first.branch ?? undefined, true)
+    const next = await worker.queue('T-003', 'p1', first.directCheckout === 1, true)
     expect(next.id).not.toBe(first.id)
-    expect(next).toMatchObject({ branch: PROJECT_CHECKOUT, worktree: null })
+    expect(next).toMatchObject({ directCheckout: 1 })
     await worker.end(next.id, 'completed', later)
     const automatic = await worker.queue('T-003', 'p1')
     expect(automatic.id).not.toBe(next.id)
-    expect(automatic.branch).toBeNull()
+    expect(automatic.directCheckout).toBe(0)
   })
 
   it('项目目录有运行中的 Worker 时不续跑另一个，独立工作树不占项目目录', async () => {
     await ticket.revive('T-002', later)
-    const first = await worker.queue('T-003', 'p1', PROJECT_CHECKOUT)
-    const second = await worker.queue('T-002', 'p1', PROJECT_CHECKOUT)
+    const first = await worker.queue('T-003', 'p1', true)
+    const second = await worker.queue('T-002', 'p1', true)
     expect(await Promise.all([worker.start(first.id, at), worker.start(second.id, at)])).toEqual([true, false])
     expect((await worker.findById(second.id))?.status).toBe('queued')
     await worker.end(second.id, 'completed', later)
     expect(await worker.projectCheckoutBusy('p1', second.id)).toBe(true)
     await expect(worker.resume(second.id, later)).rejects.toThrow('项目目录已有 Worker')
     await worker.end(first.id, 'completed', later)
-    const isolated = await worker.queue('T-003', 'p1', 'dsh/isolated')
+    const isolated = await worker.queue('T-003', 'p1', false)
     await worker.start(isolated.id, later)
     expect(await worker.resume(second.id, later)).toBe(true)
   })
 })
 
 describe('这一轮结束后的 Worker 续跑', () => {
-  const ended = (id: string, ticketId: string) => connection.insertInto('worker').values({ id, ticketId, status: 'ended', createdAt: at, startedAt: at, endedAt: at, title: ticketId, endedReason: 'completed', branch: null, worktree: null, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null }).execute()
+  const ended = (id: string, ticketId: string) => connection.insertInto('worker').values({ id, ticketId, status: 'ended', createdAt: at, startedAt: at, endedAt: at, title: ticketId, endedReason: 'completed', reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null }).execute()
 
   it('会话还在时把 Worker 和票一起拉回 running', async () => {
     await ended('w-1', 'T-003')
@@ -201,13 +200,12 @@ describe('这一轮结束后的 Worker 续跑', () => {
   })
 
   it('还在跑的记录不重复拉起', async () => {
-    await connection.insertInto('worker').values({ id: 'w-3', ticketId: 'T-003', status: 'running', createdAt: at, startedAt: at, endedAt: null, title: 'T-003', endedReason: null, branch: null, worktree: null, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null }).execute()
+    await connection.insertInto('worker').values({ id: 'w-3', ticketId: 'T-003', status: 'running', createdAt: at, startedAt: at, endedAt: null, title: 'T-003', endedReason: null, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null }).execute()
     expect(await worker.resume('w-3', later)).toBe(false)
     expect((await ticket.findById('T-003'))?.status).toBe('queued')
   })
 
   it('未结单票的 ready 汇报与失败记录都可直接续跑，已结单票不可', async () => {
-    await connection.updateTable('ticket').set({ prUrl: 'https://github.com/owner/repo/pull/1', prState: 'open', ciState: 'failing' }).where('id', '=', 'T-003').execute()
     await ended('w-review', 'T-003')
     await connection.updateTable('worker').set({ reportState: 'ready', report: '完成', reportAt: later }).where('id', '=', 'w-review').execute()
     await connection.updateTable('ticket').set({ status: 'ready' }).where('id', '=', 'T-003').execute()
@@ -216,9 +214,9 @@ describe('这一轮结束后的 Worker 续跑', () => {
     const project = await connection.selectFrom('project').selectAll().where('id', '=', 'p1').executeTakeFirstOrThrow()
     expect(current && await worker.resume('w-review', later, { current, project })).toBe(true)
     expect(await worker.findById('w-review')).toMatchObject({ status: 'running', endedAt: null, endedReason: null, reportState: 'ready' })
-    expect(await ticket.findById('T-003')).toMatchObject({ status: 'running', ciState: 'failing' })
+    expect(await ticket.findById('T-003')).toMatchObject({ status: 'running' })
 
-    await connection.insertInto('ticket').values({ id: 'T-failed', projectId: 'p1', channelId: 'github', title: 'failed', description: null, status: 'running', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null }).execute()
+    await connection.insertInto('ticket').values({ id: 'T-failed', projectId: 'p1', channelId: 'github', title: 'failed', description: null, status: 'running', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, paused: 0, prepareError: null }).execute()
     await ended('w-failed', 'T-failed')
     await connection.updateTable('worker').set({ endedReason: 'failed', reportState: 'failed', report: '失败', reportAt: later }).where('id', '=', 'w-failed').execute()
     expect(await worker.findDirectExecution('w-failed')).toMatchObject({ id: 'w-failed', endedReason: 'failed', reportState: 'failed' })
@@ -226,7 +224,7 @@ describe('这一轮结束后的 Worker 续跑', () => {
     for (const status of ['done', 'cancelled'] as const) {
       const ticketId = `T-${status}`
       const workerId = `w-${status}`
-      await connection.insertInto('ticket').values({ id: ticketId, projectId: 'p1', channelId: 'github', title: status, description: null, status: 'queued', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null }).execute()
+      await connection.insertInto('ticket').values({ id: ticketId, projectId: 'p1', channelId: 'github', title: status, description: null, status: 'queued', createdAt: at, updatedAt: at, startedAt: null, endedAt: null, paused: 0, prepareError: null }).execute()
       await ended(workerId, ticketId)
       await connection.updateTable('worker').set({ reportState: 'ready', report: '完成', reportAt: later }).where('id', '=', workerId).execute()
       await connection.updateTable('ticket').set({ status }).where('id', '=', ticketId).execute()

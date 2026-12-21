@@ -1,5 +1,5 @@
 import type { ResponseFormat } from '@/ai/_shared/tools/output'
-import type { TicketStatus } from '@/database/types'
+import type { TicketDeliveryMode, TicketStatus } from '@/database/types'
 import { defineTool } from '@/ai/_shared/tools/define'
 import { responseFormat, wantsDetailed } from '@/ai/_shared/tools/output'
 import { formatTicketList } from '@/ai/_shared/tools/receipts'
@@ -184,13 +184,44 @@ export const retry_ticket = defineTool({
       await session.cancel(old.id)
     await db.worker.end(old.id, 'restarted', new Date().toISOString())
     const priority = await workerService.queuePriority(ticket.id)
-    const worker = await db.worker.queue(ticket.id, identity.projectId, old.branch ?? undefined, false, priority)
-    if (old.branch && old.worktree)
-      await db.worker.update(worker.id, { branch: old.branch, worktree: old.worktree })
+    const worker = await db.worker.queue(ticket.id, identity.projectId, old.directCheckout === 1, false, priority)
     await workerService.reconcile()
     const created = await db.worker.findById(worker.id)
     if (!created)
       throw new Error('Worker 不存在')
     return `retried worker=${refs.short('s', created.id)} · ${created.ticketId} · status=${created.status}`
+  },
+})
+
+export const set_ticket_delivery_mode = defineTool({
+  name: 'set_ticket_delivery_mode',
+  description: '切换本项目未结束工单的交付模式（例如 task 非代码任务中途确认需要改代码交付时升级为 code）。',
+  parameters: {
+    ticketId: {
+      type: 'string',
+      required: true,
+      description: '要调整的工单号，必须是本项目的未结束工单。',
+    },
+    deliveryMode: {
+      type: 'string',
+      enum: ['code', 'task'],
+      required: true,
+      description: '目标交付模式：code 代码交付（需人工审 Diff/PR 合入）或 task 非代码执行（交付即自动 done）。',
+    },
+  },
+  output: {
+    schema: { type: 'string', description: '单行回执：已更新后的工单号与交付模式。' },
+    render: (_args, value) => [{ type: 'text', text: value }],
+  },
+  execute: async (args, exec) => {
+    const identity = await session.resolve(exec.agent?.session.id ?? '')
+    if (identity?.role !== 'manager' || !identity.projectId)
+      throw new Error('仅项目编排可调用')
+    const ticket = await db.ticket.requireOpen(args.ticketId, identity.projectId)
+    const nextMode = args.deliveryMode as TicketDeliveryMode
+    const updated = await db.ticket.setDeliveryMode(ticket.id, nextMode)
+    if (!updated)
+      throw new Error('工单已结束')
+    return `updated ${updated.id} · deliveryMode=${updated.deliveryMode}`
   },
 })

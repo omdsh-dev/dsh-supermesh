@@ -23,6 +23,6 @@ export default defineHandler(async () => {
       latestWorker: latestWorker(workers) ?? null,
       pendingAsk: inbox.some(message => message.kind === 'ask' && message.status === 'pending'),
     })
-    return { ...ticket, prepareError: state.prepareError, stage: state.stage }
+    return { ...ticket, prepareError: state.prepareError, needsHuman: state.needsHuman, pendingAsk: state.pendingAsk }
   }))
 })

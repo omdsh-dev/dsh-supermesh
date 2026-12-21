@@ -3,7 +3,6 @@ import type { DB, ReportState, TicketStatus, WorkerEndReason, WorkerPriority } f
 import { randomUUID } from 'node:crypto'
 import { Model } from 'kysely-model'
 import { Ticket } from '@/database/models/ticket'
-import { PROJECT_CHECKOUT } from '@/utils/branch'
 
 const CLOSED_STATUS: readonly TicketStatus[] = ['done', 'cancelled']
 const missingWorkingDirectory = 'cannot get property "workingDirectory" without inject'
@@ -14,15 +13,21 @@ function endedExecutions(db: Kysely<DB>) {
     .innerJoin('project', 'project.id', 'ticket.projectId')
     .selectAll('worker')
     .where('ticket.endedAt', 'is', null)
+    .where('ticket.status', 'not in', [...CLOSED_STATUS])
     .where('ticket.paused', '=', 0)
-    .where(eb => eb.or([eb('ticket.prState', 'is', null), eb('ticket.prState', 'not in', ['merged', 'closed'])]))
     .where('project.enabled', '=', 1)
     .where('worker.status', '=', 'ended')
     .whereRef('worker.startedAt', '<=', 'worker.endedAt')
     .where('worker.id', '=', eb => eb.selectFrom('worker as latest').select('latest.id').whereRef('latest.ticketId', '=', 'ticket.id').orderBy('latest.createdAt', 'desc').orderBy('latest.id', 'desc').limit(1))
     .where(eb => eb.not(eb.exists(eb.selectFrom('worker as active').select('active.id')
       .where('active.status', '!=', 'ended')
-      .where(inner => inner.or([inner('active.ticketId', '=', inner.ref('ticket.id')), inner('active.worktree', '=', inner.ref('worker.worktree'))])))))
+      .where(inner => inner.or([
+        inner('active.ticketId', '=', inner.ref('ticket.id')),
+        inner.and([
+          inner('worker.workspaceDir', 'is not', null),
+          inner('active.workspaceDir', '=', inner.ref('worker.workspaceDir')),
+        ]),
+      ])))))
 }
 
 function failedRestores(db: Kysely<DB>) {
@@ -32,8 +37,8 @@ function failedRestores(db: Kysely<DB>) {
     .where('ticket.prepareError', '=', missingWorkingDirectory)
     .where('worker.endedReason', '=', 'failed')
     .whereRef('worker.endedAt', '=', 'ticket.updatedAt')
-    .where('worker.worktree', 'is not', null)
-    .where('worker.branch', '!=', PROJECT_CHECKOUT)
+    .where('worker.workspaceDir', 'is not', null)
+    .where('worker.directCheckout', '=', 0)
     .where(eb => eb.not(eb.exists(eb.selectFrom('inbox').select('inbox.id')
       .whereRef('inbox.workerId', '=', 'worker.id').where('inbox.kind', '=', 'ask').where('inbox.status', '=', 'pending'))))
 }
@@ -82,7 +87,7 @@ export class Worker extends Model<DB, 'worker'> {
   async claimFailedRestore(previous: Selectable<DB['worker']>, projectId: string): Promise<boolean> {
     return this.db.transaction().execute(async (trx) => {
       const row = await failedRestores(trx).where('worker.id', '=', previous.id).where('ticket.projectId', '=', projectId).executeTakeFirst()
-      if (!row || row.ticketId !== previous.ticketId || row.endedAt !== previous.endedAt || row.worktree !== previous.worktree || row.branch !== previous.branch)
+      if (!row || row.ticketId !== previous.ticketId || row.endedAt !== previous.endedAt || row.workspaceDir !== previous.workspaceDir || row.directCheckout !== previous.directCheckout)
         return false
       await trx.updateTable('worker').set({ status: 'running', endedAt: null, endedReason: null, backgroundUntil: null }).where('id', '=', row.id).execute()
       await trx.updateTable('ticket').set({ status: 'running', prepareError: null, updatedAt: new Date().toISOString() }).where('id', '=', row.ticketId).execute()
@@ -90,19 +95,10 @@ export class Worker extends Model<DB, 'worker'> {
     })
   }
 
-  async findRunningByBranch(branch: string): Promise<Selectable<DB['worker']> | undefined> {
-    return this.db
-      .selectFrom('worker')
-      .selectAll()
-      .where('branch', '=', branch)
-      .where('status', '=', 'running')
-      .executeTakeFirst()
-  }
-
   async start(id: string, startedAt: string): Promise<boolean> {
     return this.db.transaction().execute(async (trx) => {
-      const worker = await trx.selectFrom('worker').innerJoin('ticket', 'ticket.id', 'worker.ticketId').select(['worker.branch', 'ticket.projectId']).where('worker.id', '=', id).executeTakeFirstOrThrow()
-      if (worker.branch === PROJECT_CHECKOUT && await new Worker(trx).projectCheckoutBusy(worker.projectId, id))
+      const worker = await trx.selectFrom('worker').innerJoin('ticket', 'ticket.id', 'worker.ticketId').select(['worker.directCheckout', 'ticket.projectId']).where('worker.id', '=', id).executeTakeFirstOrThrow()
+      if (worker.directCheckout === 1 && await new Worker(trx).projectCheckoutBusy(worker.projectId, id))
         return false
       await trx.updateTable('worker')
         .set(eb => ({ status: 'running' as const, startedAt: eb.fn.coalesce('startedAt', eb.val(startedAt)) }))
@@ -118,7 +114,7 @@ export class Worker extends Model<DB, 'worker'> {
       .select('worker.id')
       .where('ticket.projectId', '=', projectId)
       .where('worker.id', '!=', exceptId)
-      .where('worker.branch', '=', PROJECT_CHECKOUT)
+      .where('worker.directCheckout', '=', 1)
       .where('worker.status', '=', 'running')
       .executeTakeFirst()
     return Boolean(running)
@@ -135,11 +131,11 @@ export class Worker extends Model<DB, 'worker'> {
         return false
       if (direct) {
         const { current } = direct
-        if (worker.ticketId !== current.ticketId || worker.endedAt !== current.endedAt || worker.branch !== current.branch || worker.worktree !== current.worktree)
+        if (worker.ticketId !== current.ticketId || worker.endedAt !== current.endedAt || worker.directCheckout !== current.directCheckout || worker.workspaceDir !== current.workspaceDir)
           return false
       }
       const ticket = await trx.selectFrom('ticket').selectAll().where('id', '=', worker.ticketId).executeTakeFirst()
-      if (worker.branch === PROJECT_CHECKOUT && ticket && await new Worker(trx).projectCheckoutBusy(ticket.projectId, id))
+      if (worker.directCheckout === 1 && ticket && await new Worker(trx).projectCheckoutBusy(ticket.projectId, id))
         throw new Error('项目目录已有 Worker 在执行，请稍后再试')
       await trx
         .updateTable('worker')
@@ -210,33 +206,11 @@ export class Worker extends Model<DB, 'worker'> {
     return [...current.values()]
   }
 
-  async listEndedWorktrees(): Promise<Selectable<DB['worker']>[]> {
-    return this.db
-      .selectFrom('worker')
-      .selectAll()
-      .where('status', '=', 'ended')
-      .where('worktree', 'is not', null)
-      .execute()
-  }
-
-  async hasActiveWorktree(path: string, exceptId: string): Promise<boolean> {
-    const row = await this.db
-      .selectFrom('worker')
-      .select('id')
-      .where('worktree', '=', path)
-      .where('id', '!=', exceptId)
-      .where('status', '!=', 'ended')
-      .executeTakeFirst()
-    return Boolean(row)
-  }
-
   async listQueued(): Promise<Selectable<DB['worker']>[]> {
     return this.db.selectFrom('worker').selectAll().where('status', '=', 'queued').orderBy('priority', 'desc').orderBy('createdAt').orderBy('id').execute()
   }
 
-  async queue(ticketId: string, projectId: string, branch?: string, fresh = false, priority: WorkerPriority = 'background'): Promise<Selectable<DB['worker']>> {
-    if (branch && !/^[\w./-]+$/.test(branch))
-      throw new Error('分支名只能是 ASCII')
+  async queue(ticketId: string, projectId: string, directCheckout?: boolean, fresh = false, priority: WorkerPriority = 'background'): Promise<Selectable<DB['worker']>> {
     return this.db.transaction().execute(async (trx) => {
       const ticket = await trx.selectFrom('ticket').selectAll().where('id', '=', ticketId).where('projectId', '=', projectId).executeTakeFirst()
       if (!ticket || CLOSED_STATUS.includes(ticket.status))
@@ -253,7 +227,7 @@ export class Worker extends Model<DB, 'worker'> {
           throw new Error(`依赖的 ${related.id} 还没完成`)
       }
       const existing = await trx.selectFrom('worker').selectAll().where('ticketId', '=', ticketId).where('status', '!=', 'ended').executeTakeFirst()
-      if (existing && branch !== undefined && (existing.branch === PROJECT_CHECKOUT) !== (branch === PROJECT_CHECKOUT))
+      if (existing && directCheckout !== undefined && (existing.directCheckout === 1) !== directCheckout)
         throw new Error('Worker 已排队或运行，不能切换工作目录模式')
       if (existing) {
         if (priority === 'human' && existing.priority !== 'human') {
@@ -264,10 +238,9 @@ export class Worker extends Model<DB, 'worker'> {
       }
       const previous = await trx.selectFrom('worker').selectAll().where('ticketId', '=', ticketId).orderBy('createdAt', 'desc').orderBy('id', 'desc').executeTakeFirst()
       const now = new Date(Math.max(Date.now(), previous ? Date.parse(previous.createdAt) + 1 : 0)).toISOString()
-      const nextBranch = branch ?? (previous?.branch || null)
-      const nextWorktree = nextBranch !== PROJECT_CHECKOUT && previous?.branch === nextBranch ? previous?.worktree ?? null : null
-      const nextWorkspaceDir = ticket.workspaceDir ?? previous?.workspaceDir ?? null
-      const changedMode = (previous?.branch === PROJECT_CHECKOUT) !== (nextBranch === PROJECT_CHECKOUT)
+      const nextDirect = directCheckout ? 1 : 0
+      const changedMode = previous ? previous.directCheckout !== nextDirect : false
+      const nextWorkspaceDir = changedMode ? null : (ticket.workspaceDir ?? previous?.workspaceDir ?? null)
       const queued = await trx
         .updateTable('ticket')
         .set({ status: 'queued', prepareError: null, updatedAt: now })
@@ -277,11 +250,11 @@ export class Worker extends Model<DB, 'worker'> {
       if (!Number(queued.numUpdatedRows ?? 0))
         throw new Error('工单已结束')
       if (previous && !fresh && !changedMode && !(previous.endedReason === 'failed' && !previous.startedAt)) {
-        await trx.updateTable('worker').set({ status: 'queued', priority, startedAt: null, endedAt: null, endedReason: null, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null, workspaceDir: nextWorkspaceDir, branch: nextBranch }).where('id', '=', previous.id).execute()
+        await trx.updateTable('worker').set({ status: 'queued', priority, startedAt: null, endedAt: null, endedReason: null, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null, workspaceDir: nextWorkspaceDir, directCheckout: nextDirect }).where('id', '=', previous.id).execute()
         return (await new Worker(trx).findById(previous.id))!
       }
       const id = randomUUID()
-      await trx.insertInto('worker').values({ id, ticketId, status: 'queued', priority, createdAt: now, startedAt: null, endedAt: null, title: ticket.title, endedReason: null, workspaceDir: nextWorkspaceDir, branch: nextBranch, worktree: nextWorktree, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null }).execute()
+      await trx.insertInto('worker').values({ id, ticketId, status: 'queued', priority, createdAt: now, startedAt: null, endedAt: null, title: ticket.title, endedReason: null, workspaceDir: nextWorkspaceDir, directCheckout: nextDirect, reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null }).execute()
       return (await new Worker(trx).findById(id))!
     })
   }
@@ -312,7 +285,7 @@ export class Worker extends Model<DB, 'worker'> {
         throw new Error('工单已结束或不存在')
       const now = new Date().toISOString()
       await new Worker(trx).setReport(id, reportState, report, now)
-      if (reportState === 'ready')
+      if (reportState === 'ready' && ticket.deliveryMode === 'code')
         await new Ticket(trx).endOnReport(ticket.id, now)
     })
   }

@@ -22,7 +22,7 @@ beforeEach(async () => {
   await project.createProject({ id: 'p1', name: 'Repo', createdAt: '2025-01-01T00:00:00.000Z', updatedAt: '2025-01-01T00:00:00.000Z' })
   await project.createProject({ id: 'p2', name: 'Other', createdAt: '2025-01-01T00:00:00.000Z', updatedAt: '2025-01-01T00:00:00.000Z' })
   await connection.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: '2025-01-01T00:00:00.000Z' }).execute()
-  await connection.insertInto('ticket').values(['T-1', 'T-2'].map(id => ({ id, projectId: 'p1', channelId: 'github', title: id, description: null, status: 'queued' as const, createdAt: '2025-01-01T00:00:00.000Z', updatedAt: '2025-01-01T00:00:00.000Z', startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null }))).execute()
+  await connection.insertInto('ticket').values(['T-1', 'T-2'].map(id => ({ id, projectId: 'p1', channelId: 'github', title: id, description: null, status: 'queued' as const, createdAt: '2025-01-01T00:00:00.000Z', updatedAt: '2025-01-01T00:00:00.000Z', startedAt: null, endedAt: null, paused: 0, prepareError: null }))).execute()
 })
 afterEach(async () => connection.destroy())
 

@@ -6,10 +6,10 @@ import { db } from '@/database'
 import { isOpenAsk } from '@/database/inbox-roles'
 import { authorization, authorizationDenialMessage } from '@/service/authorization'
 import { references } from '@/service/references'
+import { repository as repositoryService } from '@/service/repository'
 import { session } from '@/service/session'
 import { triggerRouting } from '@/service/trigger-routing'
 import { worker as workerService } from '@/service/worker'
-import { PROJECT_CHECKOUT } from '@/utils/branch'
 
 function normalizeWorkerBranch(ticketId: string, rawBranch?: string): string {
   const trimmed = rawBranch?.trim()
@@ -25,16 +25,20 @@ async function resolveWorkerRepositories(
   ticketId: string,
   requested?: readonly string[],
 ): Promise<string[]> {
-  const projectRepos = await db.repository.listByProject(projectId)
-  if (requested?.length) {
+  let projectRepos = await db.repository.listByProject(projectId)
+  let enabled = projectRepos.filter(repo => repo.enabled === 1)
+  if (!enabled.length) {
+    await repositoryService.ensureDefaultWorkspace(projectId)
+    projectRepos = await db.repository.listByProject(projectId)
+    enabled = projectRepos.filter(repo => repo.enabled === 1)
+  }
+  const uniqueRequested = requested ? [...new Set(requested.map(id => id.trim()).filter(Boolean))] : []
+  if (uniqueRequested.length) {
     const byId = new Map(projectRepos.map(repo => [repo.id, repo]))
     const bySlug = new Map(projectRepos.map(repo => [repo.slug, repo]))
     const selected: typeof projectRepos = []
     const seen = new Set<string>()
-    for (const raw of requested) {
-      const key = raw.trim()
-      if (!key)
-        continue
+    for (const key of uniqueRequested) {
       const repo = byId.get(key) ?? bySlug.get(key)
       if (!repo)
         throw new Error(`仓库 "${key}" 不属于当前项目或不存在`)
@@ -45,8 +49,6 @@ async function resolveWorkerRepositories(
         selected.push(repo)
       }
     }
-    if (!selected.length)
-      throw new Error('repositoryIds 不能为空列表')
     const existing = await db.ticketRepository.listByTicket(ticketId)
     for (const row of existing) {
       if (!seen.has(row.repositoryId) && !row.worktreePath && !row.prUrl && row.status === 'pending')
@@ -60,17 +62,16 @@ async function resolveWorkerRepositories(
   if (existing.length)
     return existing.map(repo => repo.repositorySlug)
 
-  const enabled = projectRepos.filter(repo => repo.enabled === 1)
-  if (enabled.length) {
-    await db.ticketRepository.attachMany(ticketId, enabled.map(repo => repo.id))
-    return enabled.map(repo => repo.slug)
+  if (enabled.length === 1) {
+    await db.ticketRepository.attachMany(ticketId, [enabled[0]!.id])
+    return [enabled[0]!.slug]
   }
-  return []
+  throw new Error(`当前项目绑定了多个已启用仓库（${enabled.map(repo => repo.slug).join(', ')}），禁止隐式全仓挂载：请显式传入 repositoryIds 指定参与仓库。`)
 }
 
 export const dispatch_worker = defineTool({
   name: 'dispatch_worker',
-  description: '给本项目的一张票拉起单 Worker 进入共享工单工作区 <ticketId>/<repoSlug> 协同执行；支持指定本工单参与的 repositoryIds[]（默认复用工单已选仓库或本项目全部已启用仓库）。人工触发或人工跟进的任务优先派工，并发槽位满时自动排队。',
+  description: '给本项目的一张票拉起单 Worker 进入共享工单工作区 <ticketId>/<repoSlug> 协同执行；复用工单已绑仓库或显式指定 repositoryIds[]（多仓项目禁止隐式全仓挂载）。人工触发或人工跟进的任务优先派工，并发槽位满时自动排队。',
   parameters: {
     ticketId: {
       type: 'string',
@@ -80,7 +81,7 @@ export const dispatch_worker = defineTool({
     repositoryIds: {
       type: 'array',
       items: { type: 'string' },
-      description: '可选本工单参与的仓库 ID 或 slug 列表（须属于本项目且已启用）。省略时优先复用工单已选仓库，否则默认挂载本项目全部已启用仓库。',
+      description: '可选本工单参与的仓库 ID 或 slug 列表（须属于本项目且已启用）。省略时复用工单已绑仓库或单仓项目的唯一仓库；多仓项目未绑仓时必填。',
     },
     worktree: {
       type: 'boolean',
@@ -109,9 +110,17 @@ export const dispatch_worker = defineTool({
       throw new Error(authorizationDenialMessage(current.id, decision.reason))
 
     const repoSlugs = await resolveWorkerRepositories(identity.projectId, current.id, args.repositoryIds)
+    if (isolated && args.branch?.trim()) {
+      const targetBranch = normalizeWorkerBranch(current.id, args.branch)
+      if (!/^[\w./-]+$/.test(targetBranch))
+        throw new Error('分支名只能是 ASCII')
+      const boundRepos = await db.ticketRepository.listByTicket(current.id)
+      const now = new Date().toISOString()
+      for (const bound of boundRepos)
+        await db.ticketRepository.setWorktree(current.id, bound.repositoryId, { worktreePath: bound.worktreePath, branch: targetBranch, baseBranch: bound.baseBranch }, now)
+    }
     const priority = await workerService.queuePriority(current.id)
-    const targetBranch = isolated ? normalizeWorkerBranch(current.id, args.branch) : PROJECT_CHECKOUT
-    const worker = await db.worker.queue(current.id, identity.projectId, targetBranch, false, priority)
+    const worker = await db.worker.queue(current.id, identity.projectId, !isolated, false, priority)
     if (worker.status === 'running' && session.isArchived(worker.id))
       await db.worker.requeue(worker.id)
     await triggerRouting.claimPendingForTicket(current.id)
@@ -122,7 +131,8 @@ export const dispatch_worker = defineTool({
     const result = latest ?? await db.worker.findById(worker.id)
     if (!result)
       throw new Error('Worker 不存在')
-    const resultBranch = result.branch === PROJECT_CHECKOUT ? null : result.branch
+    const ticketRepos = await db.ticketRepository.listByTicket(current.id)
+    const resultBranch = result.directCheckout === 1 ? null : (ticketRepos.find(repo => repo.branch)?.branch ?? null)
     return line(
       `created worker=${refs.short('s', result.id)}`,
       result.ticketId,
