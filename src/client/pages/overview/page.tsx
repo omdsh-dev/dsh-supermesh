@@ -103,7 +103,7 @@ export function Overview(): ReactNode {
                   </div>
                 )}
 
-                <BlockedCard />
+                <BlockedCard showEmpty={pending.isSuccess && !hasAsks && !hasResults} />
               </>
             )}
       </div>

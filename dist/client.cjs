@@ -74160,26 +74160,27 @@ function groupBlocked(rows, fallbackTitle) {
 		};
 	}).sort((left, right) => right.at.localeCompare(left.at));
 }
-function BlockedCard() {
-	const $ = (0, import_dist.c)(34);
+function BlockedCard(t0) {
+	const $ = (0, import_dist.c)(42);
+	const { showEmpty } = t0;
 	const { t } = useTranslation();
 	const { openTriggerDelivery } = useActions();
 	const client = useQueryClient();
 	const [expanded, setExpanded] = (0, react.useState)(null);
-	let t0;
+	let t1;
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
-		t0 = {
+		t1 = {
 			queryKey: keys.deliveryBlocked,
 			queryFn: _temp$35,
 			refetchInterval: 15e3
 		};
-		$[0] = t0;
-	} else t0 = $[0];
-	const delivery = useQuery(t0);
+		$[0] = t1;
+	} else t1 = $[0];
+	const delivery = useQuery(t1);
 	const groups = groupBlocked(delivery.data ?? [], t("overviewDeliveryFallback"));
-	let t1;
+	let t2;
 	if ($[1] !== client) {
-		t1 = { mutationFn: async (ids) => {
+		t2 = { mutationFn: async (ids) => {
 			await postApiSupermeshDeliveryAck({ ids });
 			await Promise.all([
 				client.invalidateQueries({ queryKey: keys.deliveryBlocked }),
@@ -74188,12 +74189,12 @@ function BlockedCard() {
 			]);
 		} };
 		$[1] = client;
-		$[2] = t1;
-	} else t1 = $[2];
-	const acknowledge = useMutation(t1);
-	let t2;
+		$[2] = t2;
+	} else t2 = $[2];
+	const acknowledge = useMutation(t2);
+	let t3;
 	if ($[3] !== acknowledge || $[4] !== openTriggerDelivery) {
-		t2 = (group) => {
+		t3 = (group) => {
 			if (!group.threadId || !group.triggerId) return;
 			const ids_0 = group.targets.map(_temp2$25);
 			const navigate = () => openTriggerDelivery(group.threadId, group.triggerId);
@@ -74205,81 +74206,110 @@ function BlockedCard() {
 		};
 		$[3] = acknowledge;
 		$[4] = openTriggerDelivery;
-		$[5] = t2;
-	} else t2 = $[5];
-	const openDelivery = t2;
+		$[5] = t3;
+	} else t3 = $[5];
+	const openDelivery = t3;
 	if (delivery.error) {
-		let t3;
+		let t4;
 		if ($[6] !== delivery.error.message || $[7] !== t) {
-			t3 = delivery.error.message || t("overviewDeliveryFailed");
+			t4 = delivery.error.message || t("overviewDeliveryFailed");
 			$[6] = delivery.error.message;
 			$[7] = t;
-			$[8] = t3;
-		} else t3 = $[8];
-		let t4;
-		if ($[9] !== t3) {
-			t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			$[8] = t4;
+		} else t4 = $[8];
+		let t5;
+		if ($[9] !== t4) {
+			t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 				role: "alert",
 				className: "m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
-				children: t3
+				children: t4
 			});
-			$[9] = t3;
-			$[10] = t4;
-		} else t4 = $[10];
+			$[9] = t4;
+			$[10] = t5;
+		} else t5 = $[10];
+		return t5;
+	}
+	if (showEmpty && delivery.isLoading) {
+		let t4;
+		if ($[11] !== t) {
+			t4 = t("commonLoading");
+			$[11] = t;
+			$[12] = t4;
+		} else t4 = $[12];
+		let t5;
+		if ($[13] !== t4) {
+			t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				role: "status",
+				className: "m-0 text-xs text-(--dsw-alias-label-tertiary)",
+				children: t4
+			});
+			$[13] = t4;
+			$[14] = t5;
+		} else t5 = $[14];
+		return t5;
+	}
+	if (!groups.length) {
+		let t4;
+		if ($[15] !== delivery.isSuccess || $[16] !== showEmpty || $[17] !== t) {
+			t4 = showEmpty && delivery.isSuccess ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, { title: t("overviewRuntimeAllClear") }) : null;
+			$[15] = delivery.isSuccess;
+			$[16] = showEmpty;
+			$[17] = t;
+			$[18] = t4;
+		} else t4 = $[18];
 		return t4;
 	}
-	if (!groups.length) return null;
-	const t3 = "rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-5";
-	let t4;
-	if ($[11] !== t) {
-		t4 = t("overviewDeliveryTitle");
-		$[11] = t;
-		$[12] = t4;
-	} else t4 = $[12];
+	const t4 = "rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-5";
 	let t5;
-	if ($[13] !== t) {
+	if ($[19] !== t) {
 		t5 = t("overviewDeliveryTitle");
-		$[13] = t;
-		$[14] = t5;
-	} else t5 = $[14];
+		$[19] = t;
+		$[20] = t5;
+	} else t5 = $[20];
 	let t6;
-	if ($[15] !== t5) {
-		t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
-			className: "m-0 text-sm font-medium",
-			children: t5
-		});
-		$[15] = t5;
-		$[16] = t6;
-	} else t6 = $[16];
+	if ($[21] !== t) {
+		t6 = t("overviewDeliveryTitle");
+		$[21] = t;
+		$[22] = t6;
+	} else t6 = $[22];
 	let t7;
-	if ($[17] !== t) {
-		t7 = t("overviewDeliveryHint");
-		$[17] = t;
-		$[18] = t7;
-	} else t7 = $[18];
+	if ($[23] !== t6) {
+		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
+			className: "m-0 text-sm font-medium",
+			children: t6
+		});
+		$[23] = t6;
+		$[24] = t7;
+	} else t7 = $[24];
 	let t8;
-	if ($[19] !== t7) {
-		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: "text-xs text-(--dsw-alias-label-tertiary)",
-			children: t7
-		});
-		$[19] = t7;
-		$[20] = t8;
-	} else t8 = $[20];
+	if ($[25] !== t) {
+		t8 = t("overviewDeliveryHint");
+		$[25] = t;
+		$[26] = t8;
+	} else t8 = $[26];
 	let t9;
-	if ($[21] !== t6 || $[22] !== t8) {
-		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
-			className: "flex flex-wrap items-center justify-between gap-2",
-			children: [t6, t8]
+	if ($[27] !== t8) {
+		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "text-xs text-(--dsw-alias-label-tertiary)",
+			children: t8
 		});
-		$[21] = t6;
-		$[22] = t8;
-		$[23] = t9;
-	} else t9 = $[23];
-	const t10 = "m-0 mt-3 flex list-none flex-col gap-2 p-0";
-	let t11;
-	if ($[24] !== expanded || $[25] !== openDelivery || $[26] !== t) {
-		t11 = (group_0) => {
+		$[27] = t8;
+		$[28] = t9;
+	} else t9 = $[28];
+	let t10;
+	if ($[29] !== t7 || $[30] !== t9) {
+		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
+			className: "flex flex-wrap items-center justify-between gap-2",
+			children: [t7, t9]
+		});
+		$[29] = t7;
+		$[30] = t9;
+		$[31] = t10;
+	} else t10 = $[31];
+	const t11 = "m-0 mt-3 flex list-none flex-col gap-2 p-0";
+	let t12;
+	if ($[32] !== expanded || $[33] !== openDelivery || $[34] !== t) {
+		t12 = (group_0) => {
 			const target = group_0.thread ? formatDeliveryTarget(group_0.thread) : void 0;
 			const first = group_0.targets[0];
 			const retrying = group_0.targets.some(_temp3$15);
@@ -74368,34 +74398,34 @@ function BlockedCard() {
 				]
 			}, group_0.key);
 		};
-		$[24] = expanded;
-		$[25] = openDelivery;
-		$[26] = t;
-		$[27] = t11;
-	} else t11 = $[27];
-	const t12 = groups.map(t11);
-	let t13;
-	if ($[28] !== t12) {
-		t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-			className: t10,
-			children: t12
-		});
-		$[28] = t12;
-		$[29] = t13;
-	} else t13 = $[29];
+		$[32] = expanded;
+		$[33] = openDelivery;
+		$[34] = t;
+		$[35] = t12;
+	} else t12 = $[35];
+	const t13 = groups.map(t12);
 	let t14;
-	if ($[30] !== t13 || $[31] !== t4 || $[32] !== t9) {
-		t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-			className: t3,
-			"aria-label": t4,
-			children: [t9, t13]
+	if ($[36] !== t13) {
+		t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+			className: t11,
+			children: t13
 		});
-		$[30] = t13;
-		$[31] = t4;
-		$[32] = t9;
-		$[33] = t14;
-	} else t14 = $[33];
-	return t14;
+		$[36] = t13;
+		$[37] = t14;
+	} else t14 = $[37];
+	let t15;
+	if ($[38] !== t10 || $[39] !== t14 || $[40] !== t5) {
+		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+			className: t4,
+			"aria-label": t5,
+			children: [t10, t14]
+		});
+		$[38] = t10;
+		$[39] = t14;
+		$[40] = t5;
+		$[41] = t15;
+	} else t15 = $[41];
+	return t15;
 }
 function _temp5$8(value) {
 	return Boolean(value);
@@ -76675,7 +76705,7 @@ function TaskCard({ onMore }) {
 }
 // src/client/pages/overview/page.tsx
 function Overview() {
-	const $ = (0, import_dist.c)(68);
+	const $ = (0, import_dist.c)(69);
 	const { t } = useTranslation();
 	const view = useStore(_temp$30);
 	const { go: navigate, setOverviewView } = useActions();
@@ -76856,7 +76886,7 @@ function Overview() {
 	const t25 = `${tabsId}-${view}-panel`;
 	const t26 = `${tabsId}-${view}`;
 	let t27;
-	if ($[49] !== hasAsks || $[50] !== hasResults || $[51] !== pending.data || $[52] !== pending.isLoading || $[53] !== pendingAsks || $[54] !== pendingError || $[55] !== readyResults || $[56] !== t || $[57] !== view) {
+	if ($[49] !== hasAsks || $[50] !== hasResults || $[51] !== pending.data || $[52] !== pending.isLoading || $[53] !== pending.isSuccess || $[54] !== pendingAsks || $[55] !== pendingError || $[56] !== readyResults || $[57] !== t || $[58] !== view) {
 		t27 = view === "hierarchy" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Graph, {}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 			pendingError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 				role: "alert",
@@ -76880,21 +76910,22 @@ function Overview() {
 					error: pendingError
 				})]
 			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(BlockedCard, {})
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(BlockedCard, { showEmpty: pending.isSuccess && !hasAsks && !hasResults })
 		] });
 		$[49] = hasAsks;
 		$[50] = hasResults;
 		$[51] = pending.data;
 		$[52] = pending.isLoading;
-		$[53] = pendingAsks;
-		$[54] = pendingError;
-		$[55] = readyResults;
-		$[56] = t;
-		$[57] = view;
-		$[58] = t27;
-	} else t27 = $[58];
+		$[53] = pending.isSuccess;
+		$[54] = pendingAsks;
+		$[55] = pendingError;
+		$[56] = readyResults;
+		$[57] = t;
+		$[58] = view;
+		$[59] = t27;
+	} else t27 = $[59];
 	let t28;
-	if ($[59] !== t25 || $[60] !== t26 || $[61] !== t27) {
+	if ($[60] !== t25 || $[61] !== t26 || $[62] !== t27) {
 		t28 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			id: t25,
 			role: "tabpanel",
@@ -76903,13 +76934,13 @@ function Overview() {
 			className: "flex min-w-0 flex-col gap-5 rounded-2xl outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--dsw-alias-state-business-primary)",
 			children: t27
 		});
-		$[59] = t25;
-		$[60] = t26;
-		$[61] = t27;
-		$[62] = t28;
-	} else t28 = $[62];
+		$[60] = t25;
+		$[61] = t26;
+		$[62] = t27;
+		$[63] = t28;
+	} else t28 = $[63];
 	let t29;
-	if ($[63] !== t15 || $[64] !== t20 || $[65] !== t24 || $[66] !== t28) {
+	if ($[64] !== t15 || $[65] !== t20 || $[66] !== t24 || $[67] !== t28) {
 		t29 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "@container flex flex-col gap-5 pb-10",
 			"aria-label": t15,
@@ -76919,12 +76950,12 @@ function Overview() {
 				t28
 			]
 		});
-		$[63] = t15;
-		$[64] = t20;
-		$[65] = t24;
-		$[66] = t28;
-		$[67] = t29;
-	} else t29 = $[67];
+		$[64] = t15;
+		$[65] = t20;
+		$[66] = t24;
+		$[67] = t28;
+		$[68] = t29;
+	} else t29 = $[68];
 	return t29;
 }
 function _temp2$21() {
@@ -90687,6 +90718,7 @@ function Row({ task, refreshedAt, className = "", queue }) {
 	const isDone = task.status === "done";
 	const hasMergeError = task.repositories.some((repo) => Boolean(repo.mergeError));
 	const lifecycleBadge = inactiveRunningBadge(task);
+	const showStage = task.stage !== "needs_human" || lifecycleBadge?.label !== "ticketWorkerWaitingHuman";
 	const lastProgress = pickLatestReportHighlight(task.timeline?.latestReport);
 	const visibleRepos = task.repositories.slice(0, MAX_REPO_CHIPS);
 	const hiddenRepos = task.repositories.slice(MAX_REPO_CHIPS);
@@ -90722,7 +90754,7 @@ function Row({ task, refreshedAt, className = "", queue }) {
 					}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 						className: "mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 						children: [
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+							showStage && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
 								tone: stage.tone,
 								className: "px-1.5! py-0! text-[11px]! leading-5!",
 								children: t(stage.label)

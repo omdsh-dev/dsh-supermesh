@@ -31,6 +31,7 @@ export function Row({ task, refreshedAt, className = '', queue }: {
   const isDone = task.status === 'done'
   const hasMergeError = task.repositories.some(repo => Boolean(repo.mergeError))
   const lifecycleBadge = inactiveRunningBadge(task)
+  const showStage = task.stage !== 'needs_human' || lifecycleBadge?.label !== 'ticketWorkerWaitingHuman'
   const lastProgress = pickLatestReportHighlight(task.timeline?.latestReport)
   const visibleRepos = task.repositories.slice(0, MAX_REPO_CHIPS)
   const hiddenRepos = task.repositories.slice(MAX_REPO_CHIPS)
@@ -59,7 +60,7 @@ export function Row({ task, refreshedAt, className = '', queue }: {
               </button>
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">
-              <Tag tone={stage.tone} className="px-1.5! py-0! text-[11px]! leading-5!">{t(stage.label)}</Tag>
+              {showStage && <Tag tone={stage.tone} className="px-1.5! py-0! text-[11px]! leading-5!">{t(stage.label)}</Tag>}
               {lifecycleBadge && <Tag tone={lifecycleBadge.tone} className="px-1.5! py-0! text-[11px]! leading-5!">{t(lifecycleBadge.label)}</Tag>}
               {Boolean(task.paused) && <Tag tone="warning" className="px-1.5! py-0! text-[11px]! leading-5!">{t('ticketStatusPaused')}</Tag>}
               {hasMergeError && <Tag tone="danger" className="px-1.5! py-0! text-[11px]! leading-5!">{t('ticketBoardMergeErrorBadge')}</Tag>}
