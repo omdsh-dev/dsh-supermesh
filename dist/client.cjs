@@ -7026,6 +7026,7 @@ const dicts = {
 		settingAddRepository: "新增仓库",
 		settingRemoteUrl: "Git remote 地址",
 		settingWorkspaceName: "工作区名称",
+		settingWorkspaceNamePlaceholder: "例如：my-repo",
 		settingAddRepositoryHelp: "输入 GitHub 或 GitLab remote，将克隆仓库并创建工作区。",
 		settingAddingRepository: "正在新增…",
 		settingRepositoryCreated: "仓库和工作区已创建",
@@ -8501,6 +8502,7 @@ const dicts = {
 		settingAddRepository: "Add repository",
 		settingRemoteUrl: "Git remote URL",
 		settingWorkspaceName: "Workspace name",
+		settingWorkspaceNamePlaceholder: "e.g. my-repo",
 		settingAddRepositoryHelp: "Enter a GitHub or GitLab remote to clone and create a workspace.",
 		settingAddingRepository: "Adding…",
 		settingRepositoryCreated: "Repository and workspace created",
@@ -79900,7 +79902,7 @@ function parseRepositoryRemote(value, gitlabHost = "https://gitlab.com") {
 }
 // src/client/pages/project/components/add-repository-modal.tsx
 function AddRepositoryModal(t0) {
-	const $ = (0, import_dist.c)(139);
+	const $ = (0, import_dist.c)(142);
 	const { gitlabHost, onClose, onAdded } = t0;
 	const { t } = useTranslation();
 	const client = useQueryClient();
@@ -80164,206 +80166,214 @@ function AddRepositoryModal(t0) {
 	} else t33 = $[77];
 	const t34 = `${id}-name`;
 	let t35;
-	if ($[78] !== addMutation) {
-		t35 = (event_0) => {
+	if ($[78] !== t) {
+		t35 = t("settingWorkspaceNamePlaceholder");
+		$[78] = t;
+		$[79] = t35;
+	} else t35 = $[79];
+	let t36;
+	if ($[80] !== addMutation) {
+		t36 = (event_0) => {
 			setName(event_0.currentTarget.value);
 			if (addMutation.isError) addMutation.reset();
 		};
-		$[78] = addMutation;
-		$[79] = t35;
-	} else t35 = $[79];
-	const t36 = `${id}-name-help`;
-	let t37;
-	if ($[80] !== addMutation.isPending || $[81] !== t34 || $[82] !== t35 || $[83] !== t36 || $[84] !== workspaceName) {
-		t37 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+		$[80] = addMutation;
+		$[81] = t36;
+	} else t36 = $[81];
+	const t37 = `${id}-name-help`;
+	let t38;
+	if ($[82] !== addMutation.isPending || $[83] !== t34 || $[84] !== t35 || $[85] !== t36 || $[86] !== t37 || $[87] !== workspaceName) {
+		t38 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
 			id: t34,
 			value: workspaceName,
-			onChange: t35,
+			placeholder: t35,
+			onChange: t36,
 			disabled: addMutation.isPending,
 			maxLength: 120,
-			"aria-describedby": t36
+			"aria-describedby": t37
 		});
-		$[80] = addMutation.isPending;
-		$[81] = t34;
-		$[82] = t35;
-		$[83] = t36;
-		$[84] = workspaceName;
-		$[85] = t37;
-	} else t37 = $[85];
-	const t38 = `${id}-name-help`;
-	const t39 = url ? "settingRepositoryNameHelp" : "projectLocalNameHelp";
-	let t40;
-	if ($[86] !== t || $[87] !== t39) {
-		t40 = t(t39);
-		$[86] = t;
-		$[87] = t39;
-		$[88] = t40;
-	} else t40 = $[88];
+		$[82] = addMutation.isPending;
+		$[83] = t34;
+		$[84] = t35;
+		$[85] = t36;
+		$[86] = t37;
+		$[87] = workspaceName;
+		$[88] = t38;
+	} else t38 = $[88];
+	const t39 = `${id}-name-help`;
+	const t40 = url ? "settingRepositoryNameHelp" : "projectLocalNameHelp";
 	let t41;
-	if ($[89] !== t38 || $[90] !== t40) {
-		t41 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			id: t38,
-			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-			children: t40
-		});
-		$[89] = t38;
+	if ($[89] !== t || $[90] !== t40) {
+		t41 = t(t40);
+		$[89] = t;
 		$[90] = t40;
 		$[91] = t41;
 	} else t41 = $[91];
 	let t42;
-	if ($[92] !== t33 || $[93] !== t37 || $[94] !== t41) {
-		t42 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+	if ($[92] !== t39 || $[93] !== t41) {
+		t42 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			id: t39,
+			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			children: t41
+		});
+		$[92] = t39;
+		$[93] = t41;
+		$[94] = t42;
+	} else t42 = $[94];
+	let t43;
+	if ($[95] !== t33 || $[96] !== t38 || $[97] !== t42) {
+		t43 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex flex-col gap-2",
 			children: [
 				t33,
-				t37,
-				t41
+				t38,
+				t42
 			]
 		});
-		$[92] = t33;
-		$[93] = t37;
-		$[94] = t41;
-		$[95] = t42;
-	} else t42 = $[95];
-	let t43;
-	if ($[96] !== t) {
-		t43 = t("projectAddRepoDirectory");
-		$[96] = t;
-		$[97] = t43;
-	} else t43 = $[97];
+		$[95] = t33;
+		$[96] = t38;
+		$[97] = t42;
+		$[98] = t43;
+	} else t43 = $[98];
 	let t44;
-	if ($[98] !== id || $[99] !== t43) {
-		t44 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
-			htmlFor: id,
-			className: "text-xs font-medium",
-			children: t43
-		});
-		$[98] = id;
-		$[99] = t43;
+	if ($[99] !== t) {
+		t44 = t("projectAddRepoDirectory");
+		$[99] = t;
 		$[100] = t44;
 	} else t44 = $[100];
-	const t45 = `${id}-path-help`;
-	const t46 = addMutation.isPending;
-	let t47;
-	if ($[101] !== t) {
-		t47 = t("projectAddRepoDirectoryPlaceholder");
-		$[101] = t;
-		$[102] = t47;
-	} else t47 = $[102];
+	let t45;
+	if ($[101] !== id || $[102] !== t44) {
+		t45 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+			htmlFor: id,
+			className: "text-xs font-medium",
+			children: t44
+		});
+		$[101] = id;
+		$[102] = t44;
+		$[103] = t45;
+	} else t45 = $[103];
+	const t46 = `${id}-path-help`;
+	const t47 = addMutation.isPending;
 	let t48;
-	if ($[103] !== addMutation) {
-		t48 = (event_1) => {
+	if ($[104] !== t) {
+		t48 = t("projectAddRepoDirectoryPlaceholder");
+		$[104] = t;
+		$[105] = t48;
+	} else t48 = $[105];
+	let t49;
+	if ($[106] !== addMutation) {
+		t49 = (event_1) => {
 			setDirectory(event_1.currentTarget.value);
 			if (addMutation.isError) addMutation.reset();
 		};
-		$[103] = addMutation;
-		$[104] = t48;
-	} else t48 = $[104];
-	let t49;
-	if ($[105] !== addMutation.isPending || $[106] !== directory || $[107] !== id || $[108] !== t45 || $[109] !== t47 || $[110] !== t48) {
-		t49 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+		$[106] = addMutation;
+		$[107] = t49;
+	} else t49 = $[107];
+	let t50;
+	if ($[108] !== addMutation.isPending || $[109] !== directory || $[110] !== id || $[111] !== t46 || $[112] !== t48 || $[113] !== t49) {
+		t50 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
 			id,
-			"aria-describedby": t45,
+			"aria-describedby": t46,
 			value: directory,
-			disabled: t46,
-			placeholder: t47,
+			disabled: t47,
+			placeholder: t48,
 			autoComplete: "off",
 			spellCheck: false,
-			onChange: t48
+			onChange: t49
 		});
-		$[105] = addMutation.isPending;
-		$[106] = directory;
-		$[107] = id;
-		$[108] = t45;
-		$[109] = t47;
-		$[110] = t48;
-		$[111] = t49;
-	} else t49 = $[111];
-	const t50 = `${id}-path-help`;
-	const t51 = url ? "projectClonePathHelp" : "projectLocalPathHelp";
-	let t52;
-	if ($[112] !== t || $[113] !== t51) {
-		t52 = t(t51);
-		$[112] = t;
-		$[113] = t51;
-		$[114] = t52;
-	} else t52 = $[114];
+		$[108] = addMutation.isPending;
+		$[109] = directory;
+		$[110] = id;
+		$[111] = t46;
+		$[112] = t48;
+		$[113] = t49;
+		$[114] = t50;
+	} else t50 = $[114];
+	const t51 = `${id}-path-help`;
+	const t52 = url ? "projectClonePathHelp" : "projectLocalPathHelp";
 	let t53;
-	if ($[115] !== t50 || $[116] !== t52) {
-		t53 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			id: t50,
-			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-			children: t52
-		});
-		$[115] = t50;
+	if ($[115] !== t || $[116] !== t52) {
+		t53 = t(t52);
+		$[115] = t;
 		$[116] = t52;
 		$[117] = t53;
 	} else t53 = $[117];
 	let t54;
-	if ($[118] !== t44 || $[119] !== t49 || $[120] !== t53) {
-		t54 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+	if ($[118] !== t51 || $[119] !== t53) {
+		t54 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			id: t51,
+			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			children: t53
+		});
+		$[118] = t51;
+		$[119] = t53;
+		$[120] = t54;
+	} else t54 = $[120];
+	let t55;
+	if ($[121] !== t45 || $[122] !== t50 || $[123] !== t54) {
+		t55 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex flex-col gap-2",
 			children: [
-				t44,
-				t49,
-				t53
+				t45,
+				t50,
+				t54
 			]
 		});
-		$[118] = t44;
-		$[119] = t49;
-		$[120] = t53;
-		$[121] = t54;
-	} else t54 = $[121];
-	let t55;
-	if ($[122] !== addMutation.error || $[123] !== addMutation.isError || $[124] !== t || $[125] !== url) {
-		t55 = addMutation.isError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		$[121] = t45;
+		$[122] = t50;
+		$[123] = t54;
+		$[124] = t55;
+	} else t55 = $[124];
+	let t56;
+	if ($[125] !== addMutation.error || $[126] !== addMutation.isError || $[127] !== t || $[128] !== url) {
+		t56 = addMutation.isError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
 			className: "m-0 break-words text-xs text-(--dsw-alias-state-error-primary)",
 			children: addMutation.error instanceof Error ? addMutation.error.message : t(url ? "settingRepositoryAddFailed" : "projectAddRepoFailed")
 		});
-		$[122] = addMutation.error;
-		$[123] = addMutation.isError;
-		$[124] = t;
-		$[125] = url;
-		$[126] = t55;
-	} else t55 = $[126];
-	let t56;
-	if ($[127] !== t30 || $[128] !== t42 || $[129] !== t54 || $[130] !== t55) {
-		t56 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		$[125] = addMutation.error;
+		$[126] = addMutation.isError;
+		$[127] = t;
+		$[128] = url;
+		$[129] = t56;
+	} else t56 = $[129];
+	let t57;
+	if ($[130] !== t30 || $[131] !== t43 || $[132] !== t55 || $[133] !== t56) {
+		t57 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex min-w-0 flex-col gap-4",
 			children: [
 				t30,
-				t42,
-				t54,
-				t55
+				t43,
+				t55,
+				t56
 			]
 		});
-		$[127] = t30;
-		$[128] = t42;
-		$[129] = t54;
-		$[130] = t55;
-		$[131] = t56;
-	} else t56 = $[131];
-	let t57;
-	if ($[132] !== t18 || $[133] !== t56 || $[134] !== t6 || $[135] !== t7 || $[136] !== t8 || $[137] !== t9) {
-		t57 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Modal, {
+		$[130] = t30;
+		$[131] = t43;
+		$[132] = t55;
+		$[133] = t56;
+		$[134] = t57;
+	} else t57 = $[134];
+	let t58;
+	if ($[135] !== t18 || $[136] !== t57 || $[137] !== t6 || $[138] !== t7 || $[139] !== t8 || $[140] !== t9) {
+		t58 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Modal, {
 			open: true,
 			onClose: t6,
 			title: t7,
 			description: t8,
 			closeLabel: t9,
 			footer: t18,
-			children: t56
+			children: t57
 		});
-		$[132] = t18;
-		$[133] = t56;
-		$[134] = t6;
-		$[135] = t7;
-		$[136] = t8;
-		$[137] = t9;
-		$[138] = t57;
-	} else t57 = $[138];
-	return t57;
+		$[135] = t18;
+		$[136] = t57;
+		$[137] = t6;
+		$[138] = t7;
+		$[139] = t8;
+		$[140] = t9;
+		$[141] = t58;
+	} else t58 = $[141];
+	return t58;
 }
 // src/client/pages/project/components/edit-repository-modal.tsx
 function EditRepositoryModal(t0) {
@@ -90435,7 +90445,7 @@ function _temp$9(current) {
 }
 // src/client/pages/ticket/components/filters.tsx
 function Filters(t0) {
-	const $ = (0, import_dist.c)(53);
+	const $ = (0, import_dist.c)(59);
 	const { cancelledCount } = t0;
 	const { t } = useTranslation();
 	const { filters, openFilter } = useStore(_temp$8);
@@ -90463,7 +90473,8 @@ function Filters(t0) {
 	let t3;
 	let t4;
 	let t5;
-	if ($[7] !== filters || $[8] !== openFilter || $[9] !== projects.data || $[10] !== setTicketFilterMenu || $[11] !== setTicketFilters || $[12] !== t) {
+	let t6;
+	if ($[7] !== active || $[8] !== filters || $[9] !== openFilter || $[10] !== projects.data || $[11] !== resetTicketFilters || $[12] !== setTicketFilterMenu || $[13] !== setTicketFilters || $[14] !== t) {
 		const projectItems = [{
 			id: "all",
 			label: t("ticketAllProjects")
@@ -90478,41 +90489,64 @@ function Filters(t0) {
 			items: channelFilterItems(t)
 		}];
 		t3 = "flex flex-wrap items-center gap-2";
-		const t6 = filters.query;
-		let t7;
-		if ($[16] !== setTicketFilters) {
-			t7 = (event) => setTicketFilters({ query: event.currentTarget.value });
-			$[16] = setTicketFilters;
-			$[17] = t7;
-		} else t7 = $[17];
+		const t7 = filters.query;
 		let t8;
-		if ($[18] !== t) {
-			t8 = t("ticketSearch");
-			$[18] = t;
-			$[19] = t8;
-		} else t8 = $[19];
+		if ($[19] !== setTicketFilters) {
+			t8 = (event) => setTicketFilters({ query: event.currentTarget.value });
+			$[19] = setTicketFilters;
+			$[20] = t8;
+		} else t8 = $[20];
 		let t9;
-		if ($[20] !== t) {
+		if ($[21] !== t) {
 			t9 = t("ticketSearch");
-			$[20] = t;
-			$[21] = t9;
-		} else t9 = $[21];
-		if ($[22] !== filters.query || $[23] !== t7 || $[24] !== t8 || $[25] !== t9) {
+			$[21] = t;
+			$[22] = t9;
+		} else t9 = $[22];
+		let t10;
+		if ($[23] !== t) {
+			t10 = t("ticketSearch");
+			$[23] = t;
+			$[24] = t10;
+		} else t10 = $[24];
+		if ($[25] !== filters.query || $[26] !== t10 || $[27] !== t8 || $[28] !== t9) {
 			t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
 				type: "search",
-				value: t6,
-				onChange: t7,
-				placeholder: t8,
-				"aria-label": t9,
+				value: t7,
+				onChange: t8,
+				placeholder: t9,
+				"aria-label": t10,
 				className: "min-w-44 flex-1 !text-xs"
 			});
-			$[22] = filters.query;
-			$[23] = t7;
-			$[24] = t8;
-			$[25] = t9;
-			$[26] = t4;
-		} else t4 = $[26];
-		t5 = menus.map((menu) => {
+			$[25] = filters.query;
+			$[26] = t10;
+			$[27] = t8;
+			$[28] = t9;
+			$[29] = t4;
+		} else t4 = $[29];
+		const t11 = active ? void 0 : "invisible";
+		const t12 = !active;
+		let t13;
+		if ($[30] !== t) {
+			t13 = t("triggerReset");
+			$[30] = t;
+			$[31] = t13;
+		} else t13 = $[31];
+		if ($[32] !== resetTicketFilters || $[33] !== t11 || $[34] !== t12 || $[35] !== t13) {
+			t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+				size: "sm",
+				variant: "ghost",
+				className: t11,
+				disabled: t12,
+				onClick: resetTicketFilters,
+				children: t13
+			});
+			$[32] = resetTicketFilters;
+			$[33] = t11;
+			$[34] = t12;
+			$[35] = t13;
+			$[36] = t5;
+		} else t5 = $[36];
+		t6 = menus.map((menu) => {
 			const currentLabel = menu.items.find((item_1) => item_1.id === filters[menu.key])?.label ?? menu.items[0]?.label ?? "";
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
 				open: openFilter === menu.key,
@@ -90535,100 +90569,91 @@ function Filters(t0) {
 				})
 			}, menu.key);
 		});
-		$[7] = filters;
-		$[8] = openFilter;
-		$[9] = projects.data;
-		$[10] = setTicketFilterMenu;
-		$[11] = setTicketFilters;
-		$[12] = t;
-		$[13] = t3;
-		$[14] = t4;
-		$[15] = t5;
+		$[7] = active;
+		$[8] = filters;
+		$[9] = openFilter;
+		$[10] = projects.data;
+		$[11] = resetTicketFilters;
+		$[12] = setTicketFilterMenu;
+		$[13] = setTicketFilters;
+		$[14] = t;
+		$[15] = t3;
+		$[16] = t4;
+		$[17] = t5;
+		$[18] = t6;
 	} else {
-		t3 = $[13];
-		t4 = $[14];
-		t5 = $[15];
+		t3 = $[15];
+		t4 = $[16];
+		t5 = $[17];
+		t6 = $[18];
 	}
-	let t6;
-	if ($[27] !== t) {
-		t6 = t("ticketBoardShowCancelled");
-		$[27] = t;
-		$[28] = t6;
-	} else t6 = $[28];
-	const t7 = cancelledCount !== void 0 && cancelledCount > 0 ? ` (${cancelledCount})` : "";
-	let t8;
-	if ($[29] !== t6 || $[30] !== t7) {
-		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [t6, t7] });
-		$[29] = t6;
-		$[30] = t7;
-		$[31] = t8;
-	} else t8 = $[31];
-	const t9 = filters.showCancelled;
-	let t10;
-	if ($[32] !== t) {
-		t10 = t("ticketBoardShowCancelled");
-		$[32] = t;
-		$[33] = t10;
-	} else t10 = $[33];
+	let t7;
+	if ($[37] !== t) {
+		t7 = t("ticketBoardShowCancelled");
+		$[37] = t;
+		$[38] = t7;
+	} else t7 = $[38];
+	const t8 = cancelledCount !== void 0 && cancelledCount > 0 ? ` (${cancelledCount})` : "";
+	let t9;
+	if ($[39] !== t7 || $[40] !== t8) {
+		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [t7, t8] });
+		$[39] = t7;
+		$[40] = t8;
+		$[41] = t9;
+	} else t9 = $[41];
+	const t10 = filters.showCancelled;
 	let t11;
-	if ($[34] !== setTicketFilters) {
-		t11 = (showCancelled) => setTicketFilters({ showCancelled });
-		$[34] = setTicketFilters;
-		$[35] = t11;
-	} else t11 = $[35];
+	if ($[42] !== t) {
+		t11 = t("ticketBoardShowCancelled");
+		$[42] = t;
+		$[43] = t11;
+	} else t11 = $[43];
 	let t12;
-	if ($[36] !== filters.showCancelled || $[37] !== t10 || $[38] !== t11) {
-		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
-			checked: t9,
-			label: t10,
-			onChange: t11
-		});
-		$[36] = filters.showCancelled;
-		$[37] = t10;
-		$[38] = t11;
-		$[39] = t12;
-	} else t12 = $[39];
+	if ($[44] !== setTicketFilters) {
+		t12 = (showCancelled) => setTicketFilters({ showCancelled });
+		$[44] = setTicketFilters;
+		$[45] = t12;
+	} else t12 = $[45];
 	let t13;
-	if ($[40] !== t12 || $[41] !== t8) {
-		t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex h-8 items-center gap-2 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 text-xs text-(--dsw-alias-label-secondary)",
-			children: [t8, t12]
+	if ($[46] !== filters.showCancelled || $[47] !== t11 || $[48] !== t12) {
+		t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
+			checked: t10,
+			label: t11,
+			onChange: t12
 		});
-		$[40] = t12;
-		$[41] = t8;
-		$[42] = t13;
-	} else t13 = $[42];
+		$[46] = filters.showCancelled;
+		$[47] = t11;
+		$[48] = t12;
+		$[49] = t13;
+	} else t13 = $[49];
 	let t14;
-	if ($[43] !== active || $[44] !== resetTicketFilters || $[45] !== t) {
-		t14 = active && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-			size: "sm",
-			variant: "ghost",
-			onClick: resetTicketFilters,
-			children: t("triggerReset")
+	if ($[50] !== t13 || $[51] !== t9) {
+		t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex h-8 items-center gap-2 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 text-xs text-(--dsw-alias-label-secondary)",
+			children: [t9, t13]
 		});
-		$[43] = active;
-		$[44] = resetTicketFilters;
-		$[45] = t;
-		$[46] = t14;
-	} else t14 = $[46];
+		$[50] = t13;
+		$[51] = t9;
+		$[52] = t14;
+	} else t14 = $[52];
 	let t15;
-	if ($[47] !== t13 || $[48] !== t14 || $[49] !== t3 || $[50] !== t4 || $[51] !== t5) {
+	if ($[53] !== t14 || $[54] !== t3 || $[55] !== t4 || $[56] !== t5 || $[57] !== t6) {
 		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: t3,
 			children: [
 				t4,
 				t5,
-				t13,
+				t6,
 				t14
 			]
 		});
-		$[47] = t13;
-		$[48] = t14;
-		$[49] = t3;
-		$[50] = t4;
-		$[51] = t5;
-		$[52] = t15;
-	} else t15 = $[52];
+		$[53] = t14;
+		$[54] = t3;
+		$[55] = t4;
+		$[56] = t5;
+		$[57] = t6;
+		$[58] = t15;
+	} else t15 = $[58];
 	return t15;
 }
 function _temp4$1(item_0) {

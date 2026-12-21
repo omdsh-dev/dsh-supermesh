@@ -79,6 +79,7 @@ export function AddRepositoryModal({ gitlabHost, onClose, onAdded }: { gitlabHos
           <Input
             id={`${id}-name`}
             value={workspaceName}
+            placeholder={t('settingWorkspaceNamePlaceholder')}
             onChange={(event) => {
               setName(event.currentTarget.value)
               if (addMutation.isError)

@@ -39,6 +39,7 @@ export function Filters({
         aria-label={t('ticketSearch')}
         className="min-w-44 flex-1 !text-xs"
       />
+      <Button size="sm" variant="ghost" className={active ? undefined : 'invisible'} disabled={!active} onClick={resetTicketFilters}>{t('triggerReset')}</Button>
       {menus.map((menu) => {
         const currentLabel = menu.items.find(item => item.id === filters[menu.key])?.label ?? menu.items[0]?.label ?? ''
         return (
@@ -80,7 +81,6 @@ export function Filters({
           onChange={showCancelled => setTicketFilters({ showCancelled })}
         />
       </div>
-      {active && <Button size="sm" variant="ghost" onClick={resetTicketFilters}>{t('triggerReset')}</Button>}
     </div>
   )
 }

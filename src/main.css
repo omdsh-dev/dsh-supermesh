@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+.timeline-dock-bar:hover:not(:active) > .timeline-dock-highlight {
+  opacity: 0;
+}
+
 .supermesh-icon-button {
   @apply aspect-square shrink-0 p-0!;
 }
