@@ -153,6 +153,7 @@ export const courier = defineService({
     const human = port.human(row, bots)
     const body = port.body(row)
     const mentioned = port.mentioned(body, bots)
+    const mentionedOthers = port.mentionedOthers(body, bots)
     const at = port.at(row, kind)
     const id = `${thread.id}:${sourceKind}:${identity(row.id)}`
     // 采集游标回退 5 秒、靠确定性 id 去重：同一条消息会被反复重读。
@@ -168,7 +169,7 @@ export const courier = defineService({
     const historical = port.createdAt(row) < baseline
     const { inferred } = await setting.load()
     const admin = await administrator.isAdministrator(port.channel, actorName)
-    const admission = { self, human, historical, subscribed: subscriptions.length > 0, admin, mentioned, kind, issue: thread.kind === 'issue', ignored: thread.triage === 'ignored', inferred }
+    const admission = { self, human, historical, subscribed: subscriptions.length > 0, admin, mentioned, mentionedOthers, kind, issue: thread.kind === 'issue', ignored: thread.triage === 'ignored', inferred }
     const strength = channelTriggerStrength(admission)
     if (!strength) {
       const rejection = channelTriggerRejection(admission) ?? 'rejected'

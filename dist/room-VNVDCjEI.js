@@ -9688,6 +9688,7 @@ const ADMISSION_REASONS = {
 	not_administrator: "发送者不在管理员名单中；请由管理员发起，或将其加入管理员名单",
 	ignored_thread: "话题已忽略且未重新 @ 提及；如需处理，请重新 @ 提及",
 	not_mentioned: "未 @ 提及，只记录为时间线；如需处理，请 @ 提及机器人",
+	addressed_elsewhere: "消息只 @ 了其他人、未 @ 机器人，发给其他成员处理",
 	user_denied: "发送者已被加入黑名单；请调整渠道黑名单后再试",
 	user_not_allowed: "发送者不在允许名单中；请由管理员将其加入渠道允许名单",
 	group_not_listened: "群聊未开启监听；请在渠道设置中监听该群",
@@ -10477,6 +10478,7 @@ function channelTriggerRejection(input) {
 }
 function evaluate(input) {
 	if (input.self) return input.kind === "open" && input.issue && !input.subscribed ? { strength: "self" } : { reason: "self_actor" };
+	if (input.kind === "comment" && input.human && input.mentionedOthers && !input.mentioned) return { reason: "addressed_elsewhere" };
 	if (input.subscribed) return { strength: input.human && input.admin ? "explicit" : "inferred" };
 	if (!input.human) return { reason: "bot_actor" };
 	if (input.historical) return { reason: "historical" };
@@ -10516,10 +10518,10 @@ function ticketAuthorizationRequired(strength, inferred) {
 }
 /**
 * 进流程不等于被点名。没 @ bot 的消息只是时间线记录：可以分诊，但不建票、不派工、也不在渠道上发言。
-* 只有明确 @、或者这条话题已经被票订阅（人在跟进已有任务）才算在跟 bot 说话。
+* 只有明确 @、或者这条话题已经被票订阅（人在跟进已有任务）且没有只 @ 其他人，才算在跟 bot 说话。
 */
 function addressedToBot(input) {
-	return input.mentioned || input.subscribed;
+	return input.mentioned || input.subscribed && !input.mentionedOthers;
 }
 // src/channel/_shared/repository-answers.ts
 function repositoryQuestion(message, login) {
@@ -10592,6 +10594,7 @@ function createGitBinding(provider, channel) {
 		at: (row, kind) => provider.at(row, kind),
 		createdAt: (row) => provider.createdAt(row),
 		mentioned: (body, bots) => provider.mentioned(body, bots),
+		mentionedOthers: (body, bots) => provider.mentionedOthers(body, bots),
 		...provider.onSubscribedTicket ? { onSubscribedTicket: (ticket) => provider.onSubscribedTicket(ticket) } : {}
 	};
 	return {
@@ -22311,15 +22314,51 @@ function stripInlineCode(text) {
 	}
 	return visible;
 }
+const MENTION_PATTERNS = {
+	github: {
+		bot: (name) => new RegExp(`@${escapeRegex$1(name)}(?![a-z0-9-])`, "i"),
+		token: /^@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?(?![a-z0-9-])/i
+	},
+	gitlab: {
+		bot: (name) => new RegExp(`(?:^|[^a-z0-9_@])@${escapeRegex$1(name)}(?![a-z0-9_.-])`, "i"),
+		token: /^@\w[\w.-]*/
+	}
+};
+function mentionTargets(body, bots, platform) {
+	const visible = stripCodeAndQuotes(body);
+	const pattern = MENTION_PATTERNS[platform];
+	const mentioned = bots.some((bot) => pattern.bot(bot.name).test(visible));
+	const names = new Set(bots.map((bot) => bot.name.toLowerCase()));
+	let mentionedOthers = false;
+	for (let index = visible.indexOf("@"); index >= 0; index = visible.indexOf("@", index + 1)) {
+		const previous = index > 0 ? visible[index - 1] : "";
+		if (previous && /[\w@]/.test(previous)) continue;
+		const match = pattern.token.exec(visible.slice(index));
+		if (!match) continue;
+		const name = match[0].slice(1).toLowerCase();
+		if (!names.has(name)) {
+			mentionedOthers = true;
+			break;
+		}
+	}
+	return {
+		mentioned,
+		mentionedOthers
+	};
+}
 /** GitHub 的 @ 只要求后面不是用户名字符。 */
 function githubMentioned(body, bots) {
-	const visible = stripCodeAndQuotes(body);
-	return bots.some((bot) => new RegExp(`@${escapeRegex$1(bot.name)}(?![a-z0-9-])`, "i").test(visible));
+	return mentionTargets(body, bots, "github").mentioned;
 }
 /** GitLab 的 @ 还要求前面不是用户名字符，避免把邮箱当成点名。 */
 function gitlabMentioned(body, bots) {
-	const visible = stripCodeAndQuotes(body);
-	return bots.some((bot) => new RegExp(`(?:^|[^a-z0-9_@])@${escapeRegex$1(bot.name)}(?![a-z0-9_.-])`, "i").test(visible));
+	return mentionTargets(body, bots, "gitlab").mentioned;
+}
+function githubMentionTargets(body, bots) {
+	return mentionTargets(body, bots, "github");
+}
+function gitlabMentionTargets(body, bots) {
+	return mentionTargets(body, bots, "gitlab");
 }
 // src/channel/git/change-request.ts
 function isStaleChangeRequestSnapshot(previous, updatedAt, state) {
@@ -24095,6 +24134,7 @@ const githubProvider = {
 	at: (row, kind) => kind === "close" ? timestamp(row.closed_at ?? row.updated_at ?? row.created_at) : timestamp(row.created_at ?? row.submitted_at),
 	createdAt: (row) => timestamp(row.created_at ?? row.submitted_at),
 	mentioned: githubMentioned,
+	mentionedOthers: (body, bots) => githubMentionTargets(body, bots).mentionedOthers,
 	async onSubscribedTicket(ticket) {
 		if (ticket.status !== "ready" || ticket.paused) return;
 		const decision = await authorization.recheck(ticket.id);
@@ -24680,6 +24720,7 @@ const gitlabProvider = {
 	at: (row, kind) => kind === "close" ? timestamp(row.closed_at ?? row.updated_at ?? row.created_at) : timestamp(row.created_at),
 	createdAt: (row) => timestamp(row.created_at),
 	mentioned: gitlabMentioned,
+	mentionedOthers: (body, bots) => gitlabMentionTargets(body, bots).mentionedOthers,
 	initialCursor: () => INITIAL_CURSOR,
 	advanceCursor: (_cursor, _rows, startedAt) => ({ since: cursorAt(startedAt) }),
 	async collectProject(remote, context, ports, signal) {
@@ -24919,6 +24960,7 @@ const courier = defineService({
 		const human = port.human(row, bots);
 		const body = port.body(row);
 		const mentioned = port.mentioned(body, bots);
+		const mentionedOthers = port.mentionedOthers(body, bots);
 		const at = port.at(row, kind);
 		const id = `${thread.id}:${sourceKind}:${identity(row.id)}`;
 		const previous = await db.trigger.findById(id);
@@ -24949,6 +24991,7 @@ const courier = defineService({
 			subscribed: subscriptions.length > 0,
 			admin,
 			mentioned,
+			mentionedOthers,
 			kind,
 			issue: thread.kind === "issue",
 			ignored: thread.triage === "ignored",
@@ -26357,7 +26400,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-CriRpeDk.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-BTPKAUfN.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -26405,7 +26448,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-BTZ56uB2.js");
+					const { chat } = await import("./chat-DP0FaU0d.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -26425,10 +26468,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-BTZ56uB2.js");
+			const { chat } = await import("./chat-DP0FaU0d.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-CriRpeDk.js");
+			const { bot } = await import("./bot-BTPKAUfN.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -34123,12 +34166,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-CriRpeDk.js");
+			const { bot } = await import("./bot-BTPKAUfN.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-BTZ56uB2.js");
+			const { chat } = await import("./chat-DP0FaU0d.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -34187,7 +34230,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-BTZ56uB2.js");
+	const { chat } = await import("./chat-DP0FaU0d.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -35806,7 +35849,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-BTZ56uB2.js");
+	const { chat } = await import("./chat-DP0FaU0d.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -35901,7 +35944,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-BTZ56uB2.js");
+		const { chat } = await import("./chat-DP0FaU0d.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,
@@ -40534,4 +40577,4 @@ async function meshRoomProject(chatId, defaultProjectId, workspaceDirectories) {
 		projectStatus: defaultProjectId ? meshProjectOverrideStatus(projects, defaultProjectId) : meshProjectStatus(projects, room.directories, workspaceDirectories)
 	};
 }
-export { relayChatAskToReception as $, inbox as A, ChannelError as At, latestTriggerStrength as B, git$1 as C, isForbiddenRepoPath as Ct, githubResource as D, record$2 as Dt, isGitChannelId as E, number as Et, authorization as F, roleModel as G, resolveChatTriggerAuthority as H, authorizationDenialMessage as I, channelResource as J, setting as K, askScopeKeyOf as L, worktree as M, references as N, project as O, text as Ot, chatEnvironment as P, markThread as Q, askWait as R, courier as S, DSH_PLUGIN_HOME as St, hasGitCapability as T, now as Tt, triggerStrength as U, registerMissingThreads as V, chat as W, filterTicketThreadsForRole as X, filterContextThreadsForRole as Y, isThreadSubscribedForTrigger as Z, hasTicketApprovalGrant as _, resolveGroupPolicy as _t, worker as a, addressedToBot as at, resolveEffectiveTicketPolicy as b, db as bt, notifyTicketReady as c, triggerRouting as ct, server as d, deliverable as dt, relayChatReplyToReception as et, isMemorySection as f, defineService as ft, findTicketApprovalGrant as g, resolveEffectivePersona as gt, consumeTicketApprovalGrant as h, isGroupListened as ht, extractBotScopeAndId as i, questionParameters as it, repository as j, bot as k, timestamp as kt, result as l, readChatArchive as lt, channel as m, extractChatScopeAndId as mt, formatRoundContext as n, requireObserved as nt, notifyFeishuTicketCreated as o, ticketAllowed as ot, memory as p, CHAT_SCENARIO_PRESET_LABELS as pt, assertRoleCanReadThread as q, enqueueQuestion as r, shortKind as rt, syncRunningFeishuProgressCards as s, ticketAuthorizationRequired as st, registerDsBot as t, replyKey as tt, session as u, singlet as ut, normalizeAndValidateTicketApproval as v, isChatChannelId as vt, shell as w, digest as wt, isBotChannelId as x, isOpenAsk as xt, registerTicketApproval as y, listChatChannelIds as yt, isChannelAdministrator as z };
+export { markThread as $, bot as A, timestamp as At, isChannelAdministrator as B, git$1 as C, DSH_PLUGIN_HOME as Ct, isGitChannelId as D, number as Dt, hasGitCapability as E, now as Et, chatEnvironment as F, chat as G, registerMissingThreads as H, authorization as I, assertRoleCanReadThread as J, roleModel as K, authorizationDenialMessage as L, repository as M, worktree as N, githubResource as O, record$2 as Ot, references as P, isThreadSubscribedForTrigger as Q, askScopeKeyOf as R, courier as S, isOpenAsk as St, getGitProvider as T, digest as Tt, resolveChatTriggerAuthority as U, latestTriggerStrength as V, triggerStrength as W, filterContextThreadsForRole as X, channelResource as Y, filterTicketThreadsForRole as Z, hasTicketApprovalGrant as _, resolveEffectivePersona as _t, worker as a, questionParameters as at, resolveEffectiveTicketPolicy as b, listChatChannelIds as bt, notifyTicketReady as c, ticketAuthorizationRequired as ct, server as d, singlet as dt, relayChatAskToReception as et, isMemorySection as f, deliverable as ft, findTicketApprovalGrant as g, isGroupListened as gt, consumeTicketApprovalGrant as h, extractChatScopeAndId as ht, extractBotScopeAndId as i, shortKind as it, inbox as j, ChannelError as jt, project as k, text as kt, result as l, triggerRouting as lt, channel as m, CHAT_SCENARIO_PRESET_LABELS as mt, formatRoundContext as n, replyKey as nt, notifyFeishuTicketCreated as o, addressedToBot as ot, memory as p, defineService as pt, setting as q, enqueueQuestion as r, requireObserved as rt, syncRunningFeishuProgressCards as s, ticketAllowed as st, registerDsBot as t, relayChatReplyToReception as tt, session as u, readChatArchive as ut, normalizeAndValidateTicketApproval as v, resolveGroupPolicy as vt, shell as w, isForbiddenRepoPath as wt, isBotChannelId as x, db as xt, registerTicketApproval as y, isChatChannelId as yt, askWait as z };

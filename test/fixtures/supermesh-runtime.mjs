@@ -2485,6 +2485,18 @@ const cases = {
     assert.equal(answerRow?.replyPurpose, 'answer')
     assert.equal((await db.inbox.listRecent(100)).filter(row => row.triggerId === triggerId && row.kind === 'ask').length, 0)
 
+    const otherOnlyTriggerId = `${threadId}:comment:other-only`
+    await db.trigger.ingest({ id: otherOnlyTriggerId, channelId: 'github', threadId, kind: 'comment', actorName: 'hairyf', human: 1, mentioned: 0, text: '@wally8-8 请看这里', url: 'https://github.com/example/reply-purpose/issues/1#issuecomment-other-only', at: now, ref: null })
+    const otherOnlyReply = await call(orchestrator, 'send_channel', { purpose: 'ack', triggerId: otherOnlyTriggerId, text: '不应回复只 @ 别人的评论' })
+    assert.equal(otherOnlyReply.failed, true, 'a trigger only mentioning another member must not pass send_channel')
+    assert.match(otherOnlyReply.text, /没有 @ bot/)
+    assert.equal((await db.inbox.listRecent(100)).filter(row => row.triggerId === otherOnlyTriggerId).length, 0)
+    const bothTriggerId = `${threadId}:comment:both`
+    await db.trigger.ingest({ id: bothTriggerId, channelId: 'github', threadId, kind: 'comment', actorName: 'hairyf', human: 1, mentioned: 1, text: '@hairyfbot @wally8-8 一起看', url: 'https://github.com/example/reply-purpose/issues/1#issuecomment-both', at: now, ref: null })
+    const bothReply = await call(orchestrator, 'send_channel', { purpose: 'ack', triggerId: bothTriggerId, text: '收到' })
+    assert.equal(bothReply.failed, false, bothReply.text)
+    assert.equal(parseReply(bothReply.text).purpose, 'ack')
+
     const removedAttention = await call(orchestrator, 'send_channel', { purpose: 'attention', triggerId, question: '不应再接受 attention' })
     assert.equal(removedAttention.failed, true, 'send_channel must not keep a question or attention branch')
     const panel = await call(orchestrator, 'ask_user', { question: '面板选择', detail: '可以多选或补充', options: [{ label: '甲' }, { label: '乙' }], multiSelect: true, allowCustom: true })

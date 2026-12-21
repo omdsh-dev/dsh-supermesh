@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { addressedToBot, channelTriggerRejection, channelTriggerStrength, latestTrigger, ticketAllowed, triggerStrengthOf } from '@/channel/_shared/admission'
 
 describe('渠道准入强度', () => {
-  const base = { self: false, human: true, historical: false, subscribed: false, admin: false, mentioned: false, kind: 'comment', issue: false, ignored: false, inferred: 'observe' } as const
+  const base = { self: false, human: true, historical: false, subscribed: false, admin: false, mentioned: false, mentionedOthers: false, kind: 'comment', issue: false, ignored: false, inferred: 'observe' } as const
 
   it('没 @ bot 的消息最多是 inferred 候选', () => {
     expect(channelTriggerStrength({ ...base, admin: true, kind: 'open' })).toBe('inferred')
@@ -40,10 +40,30 @@ describe('渠道准入强度', () => {
     expect(channelTriggerStrength({ ...base, subscribed: true, self: true })).toBeNull()
     expect(channelTriggerStrength({ ...base, self: true, admin: true, mentioned: true })).toBeNull()
   })
+
+  it('只 @ 其他人的评论不进流程，同时 @ bot 或只 @ bot 时正常处理', () => {
+    expect(channelTriggerStrength({ ...base, admin: true, mentionedOthers: true })).toBeNull()
+    expect(channelTriggerRejection({ ...base, admin: true, mentionedOthers: true })).toBe('addressed_elsewhere')
+    expect(channelTriggerStrength({ ...base, subscribed: true, admin: true, mentionedOthers: true })).toBeNull()
+    expect(channelTriggerRejection({ ...base, subscribed: true, mentionedOthers: true })).toBe('addressed_elsewhere')
+    expect(channelTriggerStrength({ ...base, subscribed: true, mentioned: true, mentionedOthers: true })).toBe('inferred')
+    expect(channelTriggerStrength({ ...base, subscribed: true, mentioned: true, mentionedOthers: true, admin: true })).toBe('explicit')
+    expect(channelTriggerStrength({ ...base, admin: true, mentioned: true, mentionedOthers: true })).toBe('explicit')
+    expect(channelTriggerStrength({ ...base, admin: true, mentioned: true })).toBe('explicit')
+  })
+
+  it('已订阅话题上没 @ 任何人的评论仍正常跟进，纯 @ 别人的机器人消息只作上下文', () => {
+    expect(channelTriggerStrength({ ...base, subscribed: true, admin: true })).toBe('explicit')
+    expect(channelTriggerStrength({ ...base, subscribed: true })).toBe('inferred')
+    expect(channelTriggerStrength({ ...base, subscribed: true, human: false, mentionedOthers: true })).toBe('inferred')
+    expect(channelTriggerStrength({ ...base, human: false, admin: true, mentionedOthers: true })).toBeNull()
+    expect(channelTriggerStrength({ ...base, subscribed: true, kind: 'close', mentionedOthers: true })).toBe('inferred')
+    expect(channelTriggerStrength({ ...base, subscribed: true, kind: 'open', mentionedOthers: true })).toBe('inferred')
+  })
 })
 
 describe('自己开的 issue', () => {
-  const self = { self: true, human: false, historical: false, subscribed: false, admin: false, mentioned: false, kind: 'open', issue: true, ignored: false, inferred: 'observe' } as const
+  const self = { self: true, human: false, historical: false, subscribed: false, admin: false, mentioned: false, mentionedOthers: false, kind: 'open', issue: true, ignored: false, inferred: 'observe' } as const
 
   it('自己开的 issue 以 self 强度回到主编排，不受 inferred 档位影响', () => {
     expect(channelTriggerStrength(self)).toBe('self')
@@ -72,7 +92,7 @@ describe('自己开的 issue', () => {
 })
 
 describe('准入拒绝原因', () => {
-  const base = { self: false, human: true, historical: false, subscribed: false, admin: false, mentioned: false, kind: 'comment', issue: false, ignored: false, inferred: 'observe' } as const
+  const base = { self: false, human: true, historical: false, subscribed: false, admin: false, mentioned: false, mentionedOthers: false, kind: 'comment', issue: false, ignored: false, inferred: 'observe' } as const
 
   it('被拒绝的消息给出可诊断原因，放行的消息没有原因', () => {
     expect(channelTriggerRejection({ ...base, mentioned: true })).toBe('not_administrator')
@@ -100,6 +120,7 @@ describe('准入拒绝原因', () => {
       { ...base, self: true, kind: 'open', issue: true },
       { ...base, self: true, kind: 'open', issue: true, subscribed: true },
       { ...base, admin: true, kind: 'open', ignored: true },
+      { ...base, subscribed: true, mentionedOthers: true },
     ]) {
       const strength = channelTriggerStrength(input)
       const reason = channelTriggerRejection(input)
@@ -167,8 +188,13 @@ describe('是否在跟 bot 说话', () => {
     expect(addressedToBot({ mentioned: true, subscribed: false })).toBe(true)
     expect(addressedToBot({ mentioned: false, subscribed: true })).toBe(true)
   })
+  it('已订阅话题上只 @ 了其他人不算跟 bot 说话，同时 @ bot 仍然算', () => {
+    expect(addressedToBot({ mentioned: false, subscribed: true, mentionedOthers: true })).toBe(false)
+    expect(addressedToBot({ mentioned: true, subscribed: true, mentionedOthers: true })).toBe(true)
+    expect(addressedToBot({ mentioned: true, subscribed: false, mentionedOthers: true })).toBe(true)
+  })
   it('进流程的准入与是否被点名是两件事', () => {
-    const base = { self: false, human: true, historical: false, subscribed: false, admin: true, mentioned: false, kind: 'open', issue: true, ignored: false, inferred: 'observe' } as const
+    const base = { self: false, human: true, historical: false, subscribed: false, admin: true, mentioned: false, mentionedOthers: false, kind: 'open', issue: true, ignored: false, inferred: 'observe' } as const
     expect(channelTriggerStrength(base)).toBe('inferred')
     expect(addressedToBot({ mentioned: base.mentioned, subscribed: base.subscribed })).toBe(false)
   })

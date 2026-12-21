@@ -55,6 +55,7 @@ export interface IngestPort {
   at: (row: ChannelRow, kind: 'open' | 'comment' | 'close') => string
   createdAt: (row: ChannelRow) => string
   mentioned: (body: string, bots: { name: string }[]) => boolean
+  mentionedOthers: (body: string, bots: { name: string }[]) => boolean
   onSubscribedTicket?: (ticket: TicketRow) => Promise<void>
 }
 
