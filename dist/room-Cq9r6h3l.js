@@ -3322,6 +3322,10 @@ var TicketThread = class {
 	async listTicketIds(threadId) {
 		return (await this.db.selectFrom("ticket_thread").select("ticketId").where("threadId", "=", threadId).where("relation", "!=", "context").orderBy("createdAt").execute()).map((row) => row.ticketId);
 	}
+	async listDeliveredIssueUrls(ticketIds, channelId, projectId) {
+		if (!ticketIds.length) return [];
+		return (await this.db.selectFrom("ticket_thread as delivered").innerJoin("thread", "thread.id", "delivered.threadId").select("thread.url").where("delivered.ticketId", "in", [...ticketIds]).where("delivered.relation", "=", "followed").where("thread.kind", "=", "issue").where("thread.channelId", "=", channelId).where("thread.projectId", "=", projectId).where("thread.url", "is not", null).where((eb) => eb.not(eb.exists(eb.selectFrom("ticket_thread as active").innerJoin("ticket", "ticket.id", "active.ticketId").select("active.ticketId").whereRef("active.threadId", "=", "thread.id").where("active.relation", "!=", "context").where("ticket.status", "not in", ["done", "cancelled"])))).distinct().orderBy("thread.url").execute()).map((row) => row.url).filter((url) => Boolean(url));
+	}
 	async link(ticketId, threadId, createdAt, relation) {
 		const run = async (trx) => {
 			const existing = await trx.selectFrom("ticket_thread").select(["relation"]).where("ticketId", "=", ticketId).where("threadId", "=", threadId).executeTakeFirst();
@@ -26400,7 +26404,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-BTPKAUfN.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-DjYG-iX_.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -26448,7 +26452,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-DP0FaU0d.js");
+					const { chat } = await import("./chat-CldvK_IE.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -26468,10 +26472,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-DP0FaU0d.js");
+			const { chat } = await import("./chat-CldvK_IE.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-BTPKAUfN.js");
+			const { bot } = await import("./bot-DjYG-iX_.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -34166,12 +34170,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-BTPKAUfN.js");
+			const { bot } = await import("./bot-DjYG-iX_.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-DP0FaU0d.js");
+			const { chat } = await import("./chat-CldvK_IE.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -34230,7 +34234,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-DP0FaU0d.js");
+	const { chat } = await import("./chat-CldvK_IE.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -35849,7 +35853,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-DP0FaU0d.js");
+	const { chat } = await import("./chat-CldvK_IE.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -35944,7 +35948,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-DP0FaU0d.js");
+		const { chat } = await import("./chat-CldvK_IE.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,
@@ -37207,16 +37211,12 @@ async function bindThreads(input) {
 		await db.thread.bindProject(thread.id, input.projectId);
 	}
 }
-/** 结单话题；合并时顺带关闭同一项目下已结单票关联的 issue。 */
+/** 结单话题；合并时只关闭本次交付明确跟进的 issue，跳过触发来源与仍有活跃票引用的 issue。 */
 async function closeThread(input) {
 	const ended = await db.ticket.closeThread(input.thread.id, input.outcome, input.at);
 	for (const ticketId of ended) await worker.archiveSessions(ticketId);
 	if (input.outcome !== "merged" || !ended.length) return;
-	for (const source of await db.thread.listByChannel(input.channel)) {
-		if (source.kind !== "issue" || source.projectId !== input.projectId || !source.url) continue;
-		if (!(await db.ticketThread.listTicketIds(source.id)).some((id) => ended.includes(id))) continue;
-		await input.closeIssue(source.url).catch(() => void 0);
-	}
+	for (const url of await db.ticketThread.listDeliveredIssueUrls(ended, input.channel, input.projectId)) await input.closeIssue(url).catch(() => void 0);
 }
 // src/channel/bot/ds-bot/questions.ts
 function questionCall({ question, detail, options, multiSelect, allowCustom }, tools) {

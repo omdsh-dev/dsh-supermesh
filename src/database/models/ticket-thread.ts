@@ -127,6 +127,33 @@ export class TicketThread {
     return rows.map(row => row.ticketId)
   }
 
+  async listDeliveredIssueUrls(ticketIds: readonly string[], channelId: string, projectId: string): Promise<string[]> {
+    if (!ticketIds.length)
+      return []
+    const rows = await this.db
+      .selectFrom('ticket_thread as delivered')
+      .innerJoin('thread', 'thread.id', 'delivered.threadId')
+      .select('thread.url')
+      .where('delivered.ticketId', 'in', [...ticketIds])
+      .where('delivered.relation', '=', 'followed')
+      .where('thread.kind', '=', 'issue')
+      .where('thread.channelId', '=', channelId)
+      .where('thread.projectId', '=', projectId)
+      .where('thread.url', 'is not', null)
+      .where(eb => eb.not(eb.exists(
+        eb.selectFrom('ticket_thread as active')
+          .innerJoin('ticket', 'ticket.id', 'active.ticketId')
+          .select('active.ticketId')
+          .whereRef('active.threadId', '=', 'thread.id')
+          .where('active.relation', '!=', 'context')
+          .where('ticket.status', 'not in', ['done', 'cancelled']),
+      )))
+      .distinct()
+      .orderBy('thread.url')
+      .execute()
+    return rows.map(row => row.url).filter((url): url is string => Boolean(url))
+  }
+
   async link(ticketId: string, threadId: string, createdAt: string, relation?: TicketThreadRelation): Promise<boolean> {
     const run = async (trx: Kysely<DB>): Promise<boolean> => {
       const existing = await trx

@@ -112,6 +112,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['completedThread', 'a done ticket keeps its subscription but no longer holds the thread, so the orchestrator can open the implementation ticket and only the current ticket is woken'],
     ['ticketOwnership', 'same-thread tickets fan out independently and executor handbacks queue one orchestrator reassessment'],
     ['ticketArchive', 'a ticket that reached a terminal state archives its ended worker sessions and skips them when archiving is off'],
+    ['threadIssueClose', 'merging a pull request closes delivered issues without closing shared task lists or issues referenced by active tickets'],
     ['workerRedispatch', 'a requeued worker receives the dispatch prompt again instead of being deduplicated by request id'],
     ['workerRestart', 'plugin startup wakes the interrupted worker once in its original worktree with report and ask available'],
     ['workerLegacyRecovery', 'plugin startup repairs a persisted workingDirectory recovery failure on the original execution exactly once'],
