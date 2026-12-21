@@ -4,7 +4,6 @@ import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { getApiSupermeshDeliveryBlocked, postApiSupermeshDeliveryAck } from '@/client/apis'
-import { Empty } from '@/client/components/empty'
 import { keys } from '@/client/config/query-keys'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
@@ -61,7 +60,7 @@ function groupBlocked(rows: readonly Delivery[], fallbackTitle: string): Blocked
   }).sort((left, right) => right.at.localeCompare(left.at))
 }
 
-export function BlockedCard({ showEmpty }: { showEmpty: boolean }): ReactNode {
+export function BlockedCard(): ReactNode {
   const { t } = useTranslation()
   const { openTriggerDelivery } = useActions()
   const client = useQueryClient()
@@ -92,10 +91,8 @@ export function BlockedCard({ showEmpty }: { showEmpty: boolean }): ReactNode {
   if (delivery.error) {
     return <p role="alert" className="m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)">{delivery.error.message || t('overviewDeliveryFailed')}</p>
   }
-  if (showEmpty && delivery.isLoading)
-    return <p role="status" className="m-0 text-xs text-(--dsw-alias-label-tertiary)">{t('commonLoading')}</p>
   if (!groups.length)
-    return showEmpty && delivery.isSuccess ? <Empty title={t('overviewRuntimeAllClear')} /> : null
+    return null
   return (
     <section className="overflow-hidden rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)" aria-label={t('overviewDeliveryTitle')}>
       <header className="flex flex-none flex-wrap items-center justify-between gap-3 border-b border-(--dsw-alias-border-l3) px-5 py-2">

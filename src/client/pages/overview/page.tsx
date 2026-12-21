@@ -33,8 +33,6 @@ export function Overview(): ReactNode {
   })
   const pendingAsks = pending.data?.pendingAsks ?? []
   const readyResults = pending.data?.readyResults ?? []
-  const hasAsks = pendingAsks.length > 0
-  const hasResults = readyResults.length > 0
   const pendingError = pending.error instanceof Error
     ? pending.error
     : pending.error
@@ -84,26 +82,20 @@ export function Overview(): ReactNode {
                   </p>
                 )}
 
-                {(hasAsks || hasResults) && (
-                  <div className={`grid grid-cols-1 gap-4 ${hasAsks && hasResults ? '@min-[920px]:grid-cols-2' : ''}`}>
-                    {hasAsks && (
-                      <AskCard
-                        asks={pendingAsks}
-                        loading={pending.isLoading}
-                        error={pendingError}
-                      />
-                    )}
-                    {hasResults && (
-                      <ReadyResultsCard
-                        results={readyResults}
-                        loading={pending.isLoading}
-                        error={pendingError}
-                      />
-                    )}
-                  </div>
-                )}
+                <div className="grid grid-cols-1 gap-4 @min-[920px]:grid-cols-2">
+                  <AskCard
+                    asks={pendingAsks}
+                    loading={pending.isLoading}
+                    error={pendingError}
+                  />
+                  <ReadyResultsCard
+                    results={readyResults}
+                    loading={pending.isLoading}
+                    error={pendingError}
+                  />
+                </div>
 
-                <BlockedCard showEmpty={pending.isSuccess && !hasAsks && !hasResults} />
+                <BlockedCard />
               </>
             )}
       </div>
