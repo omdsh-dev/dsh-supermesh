@@ -94,9 +94,9 @@ export interface CollectPort {
   channel: ChannelId
   detail: boolean
   status: boolean
-  scope: (project: ProjectRow) => Promise<string | null>
+  scopes: (project: ProjectRow) => Promise<string[]>
   project: (projectId: string) => Promise<ProjectRow>
-  probe: (projectId: string, signal?: AbortSignal) => Promise<ChannelIdentity>
+  probe: (projectId: string, scope: string, signal?: AbortSignal) => Promise<{ scope: string, environment: ChannelIdentity }>
   collect: (context: CollectContext, signal?: AbortSignal) => Promise<void>
   collectBranch: (projectId: string, branch: string, signal?: AbortSignal) => Promise<void>
   onFailure?: (project: ProjectRow, reason: string) => void

@@ -91,8 +91,28 @@ describe('gitHub projectForRepository 与 bindingProject 仓库解析', () => {
     })
     await db.repository.move(repository.id, member.id)
     const channel = createGitChannel(githubProvider)
-    expect(await channel.scopeOf(owner)).toBe(repo)
-    expect(await channel.scopeOf(member)).toBeNull()
+    expect(await channel.scopesOf(owner)).toEqual([repo])
+    expect(await channel.scopesOf(member)).toEqual([])
+    const second = `omdsh-dev/second-${suffix}`
+    for (const [slug, remoteUrl, enabled] of [
+      ['second', `https://github.com/${second}`, 1],
+      ['disabled', `https://github.com/omdsh-dev/disabled-${suffix}`, 0],
+      ['gitlab', `https://gitlab.com/${second}`, 1],
+    ] as const) {
+      await db.repository.createRepository({
+        id: `${slug}-${suffix}`,
+        projectId: owner.id,
+        name: slug,
+        slug,
+        remoteUrl,
+        enabled,
+        directory: `/isolated/${slug}-${suffix}`,
+        sourceKind: 'clone',
+        createdAt: at,
+        updatedAt: at,
+      })
+    }
+    expect((await channel.scopesOf(owner)).sort()).toEqual([repo, second].sort())
     expect(await channel.bindingProject(GITHUB_SITE, repo)).toBe(owner.id)
     expect((await channel.projectForRepository(repo)).id).toBe(owner.id)
     expect((await channel.projectForRepository(repo, GITHUB_SITE, member.id)).id).toBe(member.id)

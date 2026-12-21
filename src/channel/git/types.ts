@@ -118,8 +118,9 @@ export interface GitRemotePort {
   repositories: (projectId: string) => Promise<{ project: ProjectRow, repos: RepositoryRow[] }>
   bindingProject: (site: string, repository: string) => Promise<string | null>
   projectForRepository: (repository: string, site?: string, ticketProjectId?: string) => Promise<ProjectRow>
-  scopeOf: (project: ProjectRow) => Promise<string | null>
-  probe: (projectId: string, signal?: AbortSignal) => Promise<ChannelIdentity>
+  scopesOf: (project: ProjectRow) => Promise<string[]>
+  probeRepository: CollectPort['probe']
+  probe: (projectId: string, signal?: AbortSignal, scope?: string) => Promise<ChannelIdentity>
   stream: (input: GitStreamOptions) => Promise<void>
   ensureThread: (target: GitResource, row: ChannelRow, projectId: string | null) => Promise<ThreadRow>
   threadClosed: (projectId: string, thread: ThreadRow, outcome: 'merged' | 'closed', at: string) => Promise<void>

@@ -198,7 +198,6 @@ export const gitlabProvider: GitProvider = {
     const target = repos
       .map(repo => gitlabResource.remote(repo.remoteUrl, site))
       .find((item): item is NonNullable<typeof item> => Boolean(item && gitlabResource.source(item) === scope))
-      ?? repos.map(repo => gitlabResource.remote(repo.remoteUrl, site)).find((item): item is NonNullable<typeof item> => Boolean(item))
     if (!target)
       throw new ChannelError('unknown_repository')
     const repository = target.repository

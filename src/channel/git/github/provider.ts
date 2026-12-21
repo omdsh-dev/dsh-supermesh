@@ -302,7 +302,7 @@ export const githubProvider: GitProvider = {
       })
     }
     if (environment.defaultBranch)
-      await attempt('ci', () => githubCi.branch(remote, context.projectId, environment.defaultBranch!, signal))
+      await attempt('ci', () => githubCi.branch(remote, context.projectId, environment.defaultBranch!, signal, repo))
   },
   collectBranchCi: (remote, projectId, branch, signal) => githubCi.branch(remote, projectId, branch, signal),
   async closeIssue(remote, target, signal) {

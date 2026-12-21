@@ -521,7 +521,7 @@ export const courier = defineService({
     const results: CollectOutcome[] = []
     for (const project of await db.project.listAll()) {
       signal?.throwIfAborted()
-      if (!project.enabled || !(await port.scope(project)))
+      if (!project.enabled || !(await port.scopes(project)).length)
         continue
       const outcome = await courier.collect(port, project.id, undefined, signal)
       if (!outcome.ok)
@@ -537,61 +537,43 @@ export const courier = defineService({
     }
     return singlet.immediate(`${port.channel}:exclusive:collect:${projectId}`, async () => {
       const errors: string[] = []
-      let scope: string | undefined
       let project: Selectable<DB['project']> | undefined
-      const context: CollectContext = {
-        channel: port.channel,
-        projectId,
-        scope: '',
-        baseline: '',
-        environment: { providerId: '', login: '', repositoryId: '' },
-        attempt: async (step, operation) => {
-          try {
-            await operation()
-          }
-          catch (error) {
-            if (signal?.aborted)
-              throw error
-            errors.push(courier.reason(error, port.detail, step))
-          }
-        },
-        fail: (error, step) => {
-          if (signal?.aborted)
-            throw error
-          errors.push(courier.reason(error, port.detail, step))
-        },
-      }
-      let ready = false
-      try {
-        project = await port.project(projectId)
-        const environment = await port.probe(projectId, signal)
-        // probe 可能把改名后的仓库写回项目，作用域必须按最新记录解析。
-        const resolved = await port.scope(await port.project(projectId))
-        if (!resolved)
-          throw new ChannelError('unknown_repository')
-        scope = resolved
-        const baseline = await courier.state<string>(port.channel, scope, 'baseline') ?? now()
-        await courier.record(port.channel, scope, 'baseline', baseline)
-        context.scope = scope
-        context.baseline = baseline
-        context.environment = environment
-        ready = true
-      }
-      catch (error) {
+      const fail: CollectContext['fail'] = (error, step) => {
         if (signal?.aborted)
           throw error
-        errors.push(courier.reason(error, port.detail, 'probe'))
+        errors.push(courier.reason(error, port.detail, step))
       }
-      if (ready) {
+      const attempt: CollectContext['attempt'] = async (step, operation) => {
+        signal?.throwIfAborted()
         try {
-          await port.collect(context, signal)
+          await operation()
         }
         catch (error) {
-          if (signal?.aborted)
-            throw error
-          errors.push(courier.reason(error, port.detail, 'collect'))
+          fail(error, step)
         }
       }
+      await attempt('probe', async () => {
+        project = await port.project(projectId)
+        const scopes = await port.scopes(project)
+        if (!scopes.length)
+          throw new ChannelError('unknown_repository')
+        for (const requested of scopes) {
+          await attempt('probe', async () => {
+            const { scope, environment } = await port.probe(projectId, requested, signal)
+            const baseline = await courier.state<string>(port.channel, scope, 'baseline') ?? now()
+            await courier.record(port.channel, scope, 'baseline', baseline)
+            await attempt('collect', () => port.collect({
+              channel: port.channel,
+              projectId,
+              scope,
+              baseline,
+              environment,
+              attempt,
+              fail,
+            }, signal))
+          })
+        }
+      })
       // probe 失败时作用域解析不出来，仍要按项目记录状态，否则整条采集链无声消失。
       if (port.status && project)
         await courier.record(port.channel, projectId, 'collection_status', { ok: !errors.length, reasons: [...new Set(errors)], collectedAt: now() })
