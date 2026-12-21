@@ -117,9 +117,10 @@ export interface GitRemotePort {
   project: (projectId: string) => Promise<ProjectRow>
   repositories: (projectId: string) => Promise<{ project: ProjectRow, repos: RepositoryRow[] }>
   bindingProject: (site: string, repository: string) => Promise<string | null>
-  projectForRepository: (repository: string, site?: string) => Promise<ProjectRow>
-  scopeOf: (project: ProjectRow) => Promise<string | null>
-  probe: (projectId: string, signal?: AbortSignal) => Promise<ChannelIdentity>
+  projectForRepository: (repository: string, site?: string, ticketProjectId?: string) => Promise<ProjectRow>
+  scopesOf: (project: ProjectRow) => Promise<string[]>
+  probeRepository: CollectPort['probe']
+  probe: (projectId: string, signal?: AbortSignal, scope?: string) => Promise<ChannelIdentity>
   stream: (input: GitStreamOptions) => Promise<void>
   ensureThread: (target: GitResource, row: ChannelRow, projectId: string | null) => Promise<ThreadRow>
   threadClosed: (projectId: string, thread: ThreadRow, outcome: 'merged' | 'closed', at: string) => Promise<void>
@@ -208,6 +209,7 @@ export interface GitProvider {
   at: (row: ChannelRow, kind: 'open' | 'comment' | 'close') => string
   createdAt: (row: ChannelRow) => string
   mentioned: (body: string, bots: { name: string }[]) => boolean
+  mentionedOthers: (body: string, bots: { name: string }[]) => boolean
   onSubscribedTicket?: (ticket: TicketRow) => Promise<void>
   initialCursor: (baseline: string) => Cursor
   advanceCursor: (cursor: Cursor, rows: ChannelRow[], startedAt: string) => Cursor

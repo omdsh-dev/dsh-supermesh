@@ -6,8 +6,8 @@ import { GitBranchIcon, TasksIcon } from '@/client/components/icons'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
-import { TimelineInline } from '@/client/pages/ticket/components/timeline-inline'
-import { formatTicketDuration, formatTicketTriggerSource, inactiveRunningBadge, TICKET_DELIVERY_MODE_META, TICKET_STATUS_META, ticketPrimaryPrUrl } from '@/client/pages/ticket/model'
+import { TicketLastProgress } from '@/client/pages/ticket/components/last-progress'
+import { formatTicketDuration, formatTicketTriggerSource, inactiveRunningBadge, pickLatestReportHighlight, TICKET_DELIVERY_MODE_META, TICKET_STATUS_META, ticketPrimaryPrUrl } from '@/client/pages/ticket/model'
 import { sanitizeChatTitle } from '@/utils/display'
 
 const MAX_REPO_CHIPS = 4
@@ -30,11 +30,9 @@ export function Row({ task, refreshedAt, className = '', queue }: {
   const duration = formatTicketDuration(task, refreshedAt)
   const isReady = task.status === 'ready'
   const isDone = task.status === 'done'
-  const isClosed = isDone || task.status === 'cancelled'
   const hasMergeError = task.repositories.some(repo => Boolean(repo.mergeError))
   const lifecycleBadge = inactiveRunningBadge(task)
-  const timeline = task.timeline
-  const showTimeline = Boolean(timeline && (timeline.tasks.length > 0 || timeline.activeTask || timeline.latestReport || timeline.progress[1] > 0))
+  const lastProgress = pickLatestReportHighlight(task.timeline?.latestReport)
   const visibleRepos = task.repositories.slice(0, MAX_REPO_CHIPS)
   const hiddenRepos = task.repositories.slice(MAX_REPO_CHIPS)
 
@@ -75,12 +73,7 @@ export function Row({ task, refreshedAt, className = '', queue }: {
                 </>
               )}
               <span>{`${t('overviewSource')}: ${task.channelName ?? task.channelId}`}</span>
-              {task.projectName && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <Tag tone="outline" className="px-1.5! py-0! text-[11px]! leading-5!">{task.projectName}</Tag>
-                </>
-              )}
+              {visibleRepos.length > 0 && <span aria-hidden="true">·</span>}
               {visibleRepos.map(repo => (
                 <span
                   key={repo.repositoryId}
@@ -156,9 +149,9 @@ export function Row({ task, refreshedAt, className = '', queue }: {
         </div>
       </div>
 
-      {showTimeline && timeline && (
+      {lastProgress && (
         <div className="pl-6">
-          <TimelineInline ticketId={task.id} timeline={timeline} closed={isClosed} compact />
+          <TicketLastProgress highlight={lastProgress} />
         </div>
       )}
     </li>

@@ -1,5 +1,13 @@
 @import "tailwindcss";
 
+.timeline-dock-bar:hover:not(:active) > .timeline-dock-highlight {
+  opacity: 0;
+}
+
+.supermesh-icon-button {
+  @apply aspect-square shrink-0 p-0!;
+}
+
 /*
  * 预设选择下拉的高度上限（330px，超出滚动）。
  */

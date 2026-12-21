@@ -39,6 +39,7 @@ export class Project extends Model<DB, 'project'> {
         name: DEFAULT_PROJECT_NAME,
         enabled: 1,
         isDefault: 1,
+        isGroup: 0,
         orchestratorSessionId: null,
         defaultMainAgentId: null,
         createdAt: now,
@@ -55,6 +56,18 @@ export class Project extends Model<DB, 'project'> {
 
   async listEnabled(): Promise<Selectable<DB['project']>[]> {
     return this.db.selectFrom('project').selectAll().where('enabled', '=', 1).orderBy('createdAt').orderBy('id').execute()
+  }
+
+  // Keep dormant standalone projects addressable for historical tickets and sessions.
+  async listVisible(enabledOnly = false): Promise<Selectable<DB['project']>[]> {
+    let query = this.db.selectFrom('project').selectAll().where(eb => eb.or([
+      eb('isGroup', '=', 1),
+      eb('isDefault', '=', 1),
+      eb.exists(eb.selectFrom('project_repository').select('repositoryId').whereRef('project_repository.projectId', '=', 'project.id')),
+    ]))
+    if (enabledOnly)
+      query = query.where('enabled', '=', 1)
+    return query.orderBy('createdAt').orderBy('id').execute()
   }
 
   async findBySession(sessionId: string): Promise<Selectable<DB['project']> | undefined> {
@@ -91,6 +104,7 @@ export class Project extends Model<DB, 'project'> {
       .values({
         enabled: 1,
         isDefault: 0,
+        isGroup: 0,
         orchestratorSessionId: null,
         defaultMainAgentId: null,
         createdAt: now,
@@ -137,7 +151,16 @@ export class Project extends Model<DB, 'project'> {
   }
 
   async remove(id: string): Promise<boolean> {
-    const result = await this.db.deleteFrom('project').where('id', '=', id).executeTakeFirst()
+    const result = await this.db.deleteFrom('project')
+      .where('id', '=', id)
+      .where('isGroup', '=', 1)
+      .where('isDefault', '=', 0)
+      .where('orchestratorSessionId', 'is', null)
+      .where(eb => eb.not(eb.exists(eb.selectFrom('project_repository').select('repositoryId').whereRef('project_repository.projectId', '=', 'project.id'))))
+      .where(eb => eb.not(eb.exists(eb.selectFrom('ticket').select('id').whereRef('ticket.projectId', '=', 'project.id'))))
+      .where(eb => eb.not(eb.exists(eb.selectFrom('thread').select('id').whereRef('thread.projectId', '=', 'project.id'))))
+      .where(eb => eb.not(eb.exists(eb.selectFrom('inbox').select('id').whereRef('inbox.projectId', '=', 'project.id'))))
+      .executeTakeFirst()
     return Number(result.numDeletedRows ?? 0) > 0
   }
 }

@@ -8,6 +8,7 @@ export interface AdmissionInput {
   subscribed: boolean
   admin: boolean
   mentioned: boolean
+  mentionedOthers: boolean
   kind: string
   /** 这条话题是不是 issue：只有自己开的 issue 才算主编排自己的活。 */
   issue: boolean
@@ -38,6 +39,8 @@ function evaluate(input: AdmissionInput): Admission {
   // self 必须排在 subscribed 之前：订阅只放行别人的跟进，不能把自己发的消息漏进来。
   if (input.self)
     return input.kind === 'open' && input.issue && !input.subscribed ? { strength: 'self' } : { reason: 'self_actor' }
+  if (input.kind === 'comment' && input.human && input.mentionedOthers && !input.mentioned)
+    return { reason: 'addressed_elsewhere' }
   if (input.subscribed)
     return { strength: input.human && input.admin ? 'explicit' : 'inferred' }
   if (!input.human)
@@ -91,8 +94,8 @@ export function ticketAuthorizationRequired(strength: TriggerStrength | undefine
 
 /**
  * 进流程不等于被点名。没 @ bot 的消息只是时间线记录：可以分诊，但不建票、不派工、也不在渠道上发言。
- * 只有明确 @、或者这条话题已经被票订阅（人在跟进已有任务）才算在跟 bot 说话。
+ * 只有明确 @、或者这条话题已经被票订阅（人在跟进已有任务）且没有只 @ 其他人，才算在跟 bot 说话。
  */
-export function addressedToBot(input: { mentioned: boolean, subscribed: boolean }): boolean {
-  return input.mentioned || input.subscribed
+export function addressedToBot(input: { mentioned: boolean, subscribed: boolean, mentionedOthers?: boolean }): boolean {
+  return input.mentioned || (input.subscribed && !input.mentionedOthers)
 }

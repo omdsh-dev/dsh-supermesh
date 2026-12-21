@@ -5,13 +5,13 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { NodeSqliteDialect } from "@fileshed/kysely-node-sqlite";
 import { Kysely, sql } from "kysely";
-import { Migrator } from "kysely/migration";
 import { homedir } from "node:os";
 import { Model } from "kysely-model";
+import { Migrator } from "kysely/migration";
 import { LlmAdapter, LlmError, ReasoningEffortId, ToolCallId, boundContextSummary, createUserMessage, isAgentLoopRequest, joinAssistantStreamText } from "@deepseek-ai/dsh-llm";
 import { SessionId, checkSessionLog } from "@deepseek-ai/dsh-session";
 import { getServerContext, getServerOptions } from "dsh-h3/utils";
-import { access as access$1, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access as access$1, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { execFile, spawn } from "node:child_process";
 import { promisify, stripVTControlCharacters } from "node:util";
 import { agentPresetProjectionDefinition } from "@deepseek-ai/dsh-agent-preset-registry";
@@ -1480,6 +1480,64 @@ const migrations = {
           AND "thread"."id" = "ticket_thread"."threadId"
           AND "thread"."kind" = 'pull'
     );
+  `,
+	"20261220060000_worker_retry": `
+    -- AlterTable
+    ALTER TABLE "worker" ADD COLUMN "retryAttempts" INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE "worker" ADD COLUMN "retryAt" TEXT;
+  `,
+	"20261221000000_repository_groups": `
+    ALTER TABLE "project" ADD COLUMN "isGroup" BOOLEAN NOT NULL DEFAULT false;
+
+    UPDATE "project" SET "isGroup" = true
+    WHERE "id" IN (SELECT "projectId" FROM "repository" GROUP BY "projectId" HAVING COUNT(*) > 1)
+       OR ("id" GLOB 'proj_*' AND NOT EXISTS (
+         SELECT 1 FROM "repository" WHERE "repository"."projectId" = "project"."id" AND "repository"."name" = "project"."name"
+       ));
+  `,
+	"20261221001000_standalone_project": `
+    -- Old single-repository projects may have been renamed independently.
+    UPDATE "project" SET "isGroup" = false
+    WHERE "id" IN (SELECT "projectId" FROM "repository" GROUP BY "projectId" HAVING COUNT(*) = 1);
+
+    ALTER TABLE "repository" ADD COLUMN "standaloneProjectId" TEXT REFERENCES "project"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+    CREATE UNIQUE INDEX "repository_standaloneProjectId_key" ON "repository"("standaloneProjectId");
+  `,
+	"20261221070255_project_membership": `
+    -- CreateTable
+    CREATE TABLE "project_repository" (
+        "projectId" TEXT NOT NULL,
+        "repositoryId" TEXT NOT NULL,
+        "slug" TEXT NOT NULL,
+        "createdAt" TEXT NOT NULL,
+
+        PRIMARY KEY ("projectId", "repositoryId"),
+        CONSTRAINT "project_repository_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "project" ("id") ON DELETE NO ACTION ON UPDATE CASCADE,
+        CONSTRAINT "project_repository_repositoryId_fkey" FOREIGN KEY ("repositoryId") REFERENCES "repository" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+    );
+
+    -- CreateIndex
+    CREATE INDEX "project_repository_repositoryId_idx" ON "project_repository"("repositoryId");
+
+    -- CreateIndex
+    CREATE UNIQUE INDEX "project_repository_projectId_slug_key" ON "project_repository"("projectId", "slug");
+
+    INSERT INTO project_repository (projectId, repositoryId, slug, createdAt)
+    SELECT projectId, id, slug, createdAt FROM repository;
+
+    CREATE TRIGGER repository_initial_membership AFTER INSERT ON repository
+    BEGIN
+        INSERT INTO project_repository (projectId, repositoryId, slug, createdAt)
+        VALUES (NEW.projectId, NEW.id, NEW.slug, NEW.createdAt);
+    END;
+
+    CREATE TRIGGER repository_primary_membership AFTER UPDATE OF projectId, slug ON repository
+    BEGIN
+        DELETE FROM project_repository WHERE repositoryId = NEW.id AND projectId = OLD.projectId AND OLD.projectId <> NEW.projectId;
+        INSERT INTO project_repository (projectId, repositoryId, slug, createdAt)
+        VALUES (NEW.projectId, NEW.id, NEW.slug, NEW.updatedAt)
+        ON CONFLICT (projectId, repositoryId) DO UPDATE SET slug = excluded.slug;
+    END;
   `
 };
 // src/database/models/channel.ts
@@ -2417,6 +2475,11 @@ var Project = class extends Model {
 	async listEnabled() {
 		return this.db.selectFrom("project").selectAll().where("enabled", "=", 1).orderBy("createdAt").orderBy("id").execute();
 	}
+	async listVisible(enabledOnly = false) {
+		let query = this.db.selectFrom("project").selectAll().where((eb) => eb.or([eb("isGroup", "=", 1), eb.exists(eb.selectFrom("project_repository").select("repositoryId").whereRef("project_repository.projectId", "=", "project.id"))]));
+		if (enabledOnly) query = query.where("enabled", "=", 1);
+		return query.orderBy("createdAt").orderBy("id").execute();
+	}
 	async findBySession(sessionId) {
 		const rows = await this.db.selectFrom("project").selectAll().where("orchestratorSessionId", "=", sessionId).limit(2).execute();
 		if (rows.length > 1) throw new Error("session_binding_conflict");
@@ -2465,7 +2528,7 @@ var Project = class extends Model {
 		}).where("id", "=", id).returningAll().executeTakeFirst();
 	}
 	async remove(id) {
-		const result = await this.db.deleteFrom("project").where("id", "=", id).executeTakeFirst();
+		const result = await this.db.deleteFrom("project").where("id", "=", id).where("isGroup", "=", 1).where("orchestratorSessionId", "is", null).where((eb) => eb.not(eb.exists(eb.selectFrom("project_repository").select("repositoryId").whereRef("project_repository.projectId", "=", "project.id")))).where((eb) => eb.not(eb.exists(eb.selectFrom("ticket").select("id").whereRef("ticket.projectId", "=", "project.id")))).where((eb) => eb.not(eb.exists(eb.selectFrom("thread").select("id").whereRef("thread.projectId", "=", "project.id")))).where((eb) => eb.not(eb.exists(eb.selectFrom("inbox").select("id").whereRef("inbox.projectId", "=", "project.id")))).executeTakeFirst();
 		return Number(result.numDeletedRows ?? 0) > 0;
 	}
 };
@@ -2653,7 +2716,33 @@ var Repository = class Repository extends Model {
 		return this.db.selectFrom("repository").selectAll().where("remoteUrl", "=", remoteUrl).executeTakeFirst();
 	}
 	async findByProjectSlug(projectId, slug) {
-		return this.db.selectFrom("repository").selectAll().where("projectId", "=", projectId).where("slug", "=", slug).executeTakeFirst();
+		return this.projectRepositories().where("membership.projectId", "=", projectId).where("membership.slug", "=", slug).executeTakeFirst();
+	}
+	projectRepositories() {
+		return this.db.selectFrom("repository").innerJoin("project_repository as membership", "membership.repositoryId", "repository.id").select([
+			"repository.id",
+			"membership.projectId",
+			"repository.standaloneProjectId",
+			"repository.name",
+			"membership.slug",
+			"repository.workspaceId",
+			"repository.directory",
+			"repository.remoteUrl",
+			"repository.defaultBranch",
+			"repository.sourceKind",
+			"repository.enabled",
+			"repository.createdAt",
+			"repository.updatedAt"
+		]).orderBy("repository.createdAt").orderBy("repository.id").orderBy("membership.projectId");
+	}
+	groupMemberships() {
+		return this.db.selectFrom("project_repository as membership").innerJoin("project", "project.id", "membership.projectId").innerJoin("repository", "repository.id", "membership.repositoryId").where("project.isGroup", "=", 1).select(["membership.repositoryId", "membership.projectId"]).orderBy("membership.repositoryId").orderBy((eb) => eb("membership.projectId", "=", eb.ref("repository.projectId")), "desc").orderBy("membership.createdAt").orderBy("membership.projectId");
+	}
+	async listGroupMemberships() {
+		return this.groupMemberships().execute();
+	}
+	async listGroupIds(id) {
+		return (await this.groupMemberships().where("membership.repositoryId", "=", id).execute()).map((row) => row.projectId);
 	}
 	async listAll() {
 		return this.db.selectFrom("repository").selectAll().orderBy("projectId").orderBy("slug").orderBy("id").execute();
@@ -2662,14 +2751,14 @@ var Repository = class Repository extends Model {
 		return this.db.selectFrom("repository").selectAll().where("enabled", "=", 1).orderBy("projectId").orderBy("slug").orderBy("id").execute();
 	}
 	async listByProject(projectId) {
-		return this.db.selectFrom("repository").selectAll().where("projectId", "=", projectId).orderBy("createdAt").orderBy("id").execute();
+		return this.listByProjectIds([projectId]);
 	}
 	async listEnabledByProject(projectId) {
-		return this.db.selectFrom("repository").selectAll().where("projectId", "=", projectId).where("enabled", "=", 1).orderBy("createdAt").orderBy("id").execute();
+		return this.projectRepositories().where("membership.projectId", "=", projectId).where("repository.enabled", "=", 1).execute();
 	}
 	async listByProjectIds(projectIds) {
 		if (!projectIds.length) return [];
-		return this.db.selectFrom("repository").selectAll().where("projectId", "in", [...projectIds]).orderBy("createdAt").orderBy("id").execute();
+		return this.projectRepositories().where("membership.projectId", "in", projectIds).execute();
 	}
 	async createRepository(value) {
 		const slug = normalizeRepositorySlug(value.slug || value.name, value.id);
@@ -2694,6 +2783,61 @@ var Repository = class Repository extends Model {
 		if (patch.workspaceId !== void 0) next.workspaceId = patch.workspaceId?.trim() || null;
 		if (patch.defaultBranch !== void 0) next.defaultBranch = patch.defaultBranch?.trim() || null;
 		return this.db.updateTable("repository").set(next).where("id", "=", id).returningAll().executeTakeFirst();
+	}
+	async move(id, groupId, patch = {}, removeGroupId) {
+		return this.db.transaction().execute(async (trx) => {
+			const projects = new Project(trx);
+			const repositories = new Repository(trx);
+			const current = await repositories.findById(id);
+			if (!current) throw new Error("repository_not_found");
+			const owner = await projects.findById(current.projectId);
+			if (!owner) throw new Error("project_not_found");
+			const memberships = await repositories.groupMemberships().select("membership.slug").where("membership.repositoryId", "=", id).execute();
+			if (groupId !== null) {
+				if (memberships.some((row) => row.projectId === groupId)) return repositories.save(id, patch);
+				const group = await projects.findById(groupId);
+				if (!group) throw new Error("project_not_found");
+				if (!group.isGroup) throw new Error("project_not_group");
+				let slug = current.slug;
+				let suffix = 2;
+				while (await repositories.findByProjectSlug(groupId, slug)) slug = `${current.slug}-${suffix++}`;
+				if (!owner.isGroup) return repositories.save(id, {
+					...patch,
+					projectId: groupId,
+					slug,
+					standaloneProjectId: owner.id
+				});
+				await trx.insertInto("project_repository").values({
+					projectId: groupId,
+					repositoryId: id,
+					slug,
+					createdAt: (/* @__PURE__ */ new Date()).toISOString()
+				}).execute();
+				return repositories.save(id, patch);
+			}
+			if (removeGroupId !== void 0 && !memberships.some((row) => row.projectId === removeGroupId)) throw new Error("repository_not_in_group");
+			if (!owner.isGroup) return repositories.save(id, patch);
+			if (removeGroupId !== void 0 && removeGroupId !== owner.id) {
+				await trx.deleteFrom("project_repository").where("repositoryId", "=", id).where("projectId", "=", removeGroupId).execute();
+				return repositories.save(id, patch);
+			}
+			const successor = memberships.find((row) => row.projectId !== owner.id);
+			if (successor) return repositories.save(id, {
+				...patch,
+				projectId: successor.projectId,
+				slug: successor.slug
+			});
+			const projectId = current.standaloneProjectId ?? `proj_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+			if (!current.standaloneProjectId) await projects.createProject({
+				id: projectId,
+				name: typeof patch.name === "string" ? patch.name : current.name
+			});
+			return repositories.save(id, {
+				...patch,
+				projectId,
+				standaloneProjectId: null
+			});
+		});
 	}
 	async setEnabled(id, enabled, updatedAt = (/* @__PURE__ */ new Date()).toISOString()) {
 		return this.db.updateTable("repository").set({
@@ -3182,6 +3326,10 @@ var TicketThread = class {
 	}
 	async listTicketIds(threadId) {
 		return (await this.db.selectFrom("ticket_thread").select("ticketId").where("threadId", "=", threadId).where("relation", "!=", "context").orderBy("createdAt").execute()).map((row) => row.ticketId);
+	}
+	async listDeliveredIssueUrls(ticketIds, channelId, projectId) {
+		if (!ticketIds.length) return [];
+		return (await this.db.selectFrom("ticket_thread as delivered").innerJoin("thread", "thread.id", "delivered.threadId").select("thread.url").where("delivered.ticketId", "in", [...ticketIds]).where("delivered.relation", "=", "followed").where("thread.kind", "=", "issue").where("thread.channelId", "=", channelId).where("thread.projectId", "=", projectId).where("thread.url", "is not", null).where((eb) => eb.not(eb.exists(eb.selectFrom("ticket_thread as active").innerJoin("ticket", "ticket.id", "active.ticketId").select("active.ticketId").whereRef("active.threadId", "=", "thread.id").where("active.relation", "!=", "context").where("ticket.status", "not in", ["done", "cancelled"])))).distinct().orderBy("thread.url").execute()).map((row) => row.url).filter((url) => Boolean(url));
 	}
 	async link(ticketId, threadId, createdAt, relation) {
 		const run = async (trx) => {
@@ -5163,7 +5311,9 @@ var Worker = class Worker extends Model {
 				status: "running",
 				endedAt: null,
 				endedReason: null,
-				backgroundUntil: null
+				backgroundUntil: null,
+				retryAttempts: 0,
+				retryAt: null
 			}).where("id", "=", row.id).execute();
 			await trx.updateTable("ticket").set({
 				status: "running",
@@ -5205,7 +5355,9 @@ var Worker = class Worker extends Model {
 				status: "running",
 				endedAt: null,
 				endedReason: null,
-				backgroundUntil: null
+				backgroundUntil: null,
+				retryAttempts: 0,
+				retryAt: null
 			}).where("id", "=", id).where("status", "=", "ended").execute();
 			if (ticket && !CLOSED_STATUS$2.includes(ticket.status)) await new Ticket(trx).start(ticket.id, at, at);
 			return true;
@@ -5215,7 +5367,9 @@ var Worker = class Worker extends Model {
 		await this.db.updateTable("worker").set({
 			status: "ended",
 			endedReason,
-			endedAt
+			endedAt,
+			retryAt: null,
+			...endedReason === "completed" ? { retryAttempts: 0 } : {}
 		}).where("id", "=", id).execute();
 	}
 	async setReport(id, reportState, report, reportAt) {
@@ -5230,6 +5384,41 @@ var Worker = class Worker extends Model {
 	}
 	async setBackgroundUntil(id, backgroundUntil) {
 		await this.db.updateTable("worker").set({ backgroundUntil }).where("id", "=", id).execute();
+	}
+	async listPendingRetries() {
+		return this.db.selectFrom("worker").selectAll().where("status", "=", "running").where("retryAt", "is not", null).orderBy("retryAt").orderBy("id").execute();
+	}
+	async scheduleRetry(id, retryAttempts, retryAt) {
+		const result = await this.db.updateTable("worker").set({
+			retryAttempts,
+			retryAt
+		}).where("id", "=", id).where("status", "=", "running").executeTakeFirst();
+		return Number(result.numUpdatedRows ?? 0) > 0;
+	}
+	async clearRetry(id, resetAttempts = false) {
+		await this.db.updateTable("worker").set(resetAttempts ? {
+			retryAttempts: 0,
+			retryAt: null
+		} : { retryAt: null }).where("id", "=", id).execute();
+	}
+	async restoreRetry(id, retryAt) {
+		await this.db.updateTable("worker").set({ retryAt }).where("id", "=", id).where("status", "=", "running").where("retryAt", "is", null).execute();
+	}
+	async claimRetry(id, at) {
+		return this.db.transaction().execute(async (trx) => {
+			const row = await trx.selectFrom("worker").innerJoin("ticket", "ticket.id", "worker.ticketId").select([
+				"worker.status as workerStatus",
+				"worker.retryAt as retryAt",
+				"ticket.status as ticketStatus",
+				"ticket.paused as paused",
+				"ticket.prState as prState"
+			]).where("worker.id", "=", id).executeTakeFirst();
+			if (!row || row.workerStatus !== "running" || !row.retryAt || row.retryAt > at) return false;
+			if (row.paused || row.ticketStatus === "done" || row.ticketStatus === "cancelled") return false;
+			if (row.prState === "merged" || row.prState === "closed") return false;
+			const result = await trx.updateTable("worker").set({ retryAt: null }).where("id", "=", id).where("status", "=", "running").where("retryAt", "=", row.retryAt).executeTakeFirst();
+			return Number(result.numUpdatedRows ?? 0) > 0;
+		});
 	}
 	async setRecoveryNote(id, recoveryNote) {
 		await this.db.updateTable("worker").set({ recoveryNote }).where("id", "=", id).execute();
@@ -5302,7 +5491,9 @@ var Worker = class Worker extends Model {
 					backgroundUntil: null,
 					recoveryNote: null,
 					workspaceDir: nextWorkspaceDir,
-					branch: nextBranch
+					branch: nextBranch,
+					retryAttempts: 0,
+					retryAt: null
 				}).where("id", "=", previous.id).execute();
 				return await new Worker(trx).findById(previous.id);
 			}
@@ -5324,7 +5515,9 @@ var Worker = class Worker extends Model {
 				report: null,
 				reportAt: null,
 				backgroundUntil: null,
-				recoveryNote: null
+				recoveryNote: null,
+				retryAttempts: 0,
+				retryAt: null
 			}).execute();
 			return await new Worker(trx).findById(id);
 		});
@@ -5341,7 +5534,8 @@ var Worker = class Worker extends Model {
 			reportState: null,
 			report: null,
 			reportAt: null,
-			backgroundUntil: null
+			backgroundUntil: null,
+			retryAt: null
 		}).where("id", "=", id).execute();
 	}
 	async reportProgress(id, reportState, report) {
@@ -5399,6 +5593,13 @@ var MigrationProvider = class {
 		} }]));
 	}
 };
+function createMigrator(db, database, migrations) {
+	return new Migrator({
+		db,
+		provider: new MigrationProvider(database, migrations),
+		allowUnorderedMigrations: true
+	});
+}
 // src/database/index.ts
 const worker$1 = process.env.VITEST_POOL_ID ?? process.env.VITEST_WORKER_ID;
 const name = worker$1 ? `data.worker-${worker$1}.db` : "data.db";
@@ -5436,10 +5637,7 @@ const db = Object.assign(connection, {
 	triggerThread: new TriggerThread(connection),
 	worker: new Worker(connection)
 });
-const { error } = await new Migrator({
-	db,
-	provider: new MigrationProvider(database, migrations)
-}).migrateToLatest();
+const { error } = await createMigrator(connection, database, migrations).migrateToLatest();
 if (error) throw error;
 // src/channel/chat/capabilities.ts
 function isPrivateOnly(driver) {
@@ -9549,6 +9747,7 @@ const ADMISSION_REASONS = {
 	not_administrator: "发送者不在管理员名单中；请由管理员发起，或将其加入管理员名单",
 	ignored_thread: "话题已忽略且未重新 @ 提及；如需处理，请重新 @ 提及",
 	not_mentioned: "未 @ 提及，只记录为时间线；如需处理，请 @ 提及机器人",
+	addressed_elsewhere: "消息只 @ 了其他人、未 @ 机器人，发给其他成员处理",
 	user_denied: "发送者已被加入黑名单；请调整渠道黑名单后再试",
 	user_not_allowed: "发送者不在允许名单中；请由管理员将其加入渠道允许名单",
 	group_not_listened: "群聊未开启监听；请在渠道设置中监听该群",
@@ -10338,6 +10537,7 @@ function channelTriggerRejection(input) {
 }
 function evaluate(input) {
 	if (input.self) return input.kind === "open" && input.issue && !input.subscribed ? { strength: "self" } : { reason: "self_actor" };
+	if (input.kind === "comment" && input.human && input.mentionedOthers && !input.mentioned) return { reason: "addressed_elsewhere" };
 	if (input.subscribed) return { strength: input.human && input.admin ? "explicit" : "inferred" };
 	if (!input.human) return { reason: "bot_actor" };
 	if (input.historical) return { reason: "historical" };
@@ -10377,10 +10577,10 @@ function ticketAuthorizationRequired(strength, inferred) {
 }
 /**
 * 进流程不等于被点名。没 @ bot 的消息只是时间线记录：可以分诊，但不建票、不派工、也不在渠道上发言。
-* 只有明确 @、或者这条话题已经被票订阅（人在跟进已有任务）才算在跟 bot 说话。
+* 只有明确 @、或者这条话题已经被票订阅（人在跟进已有任务）且没有只 @ 其他人，才算在跟 bot 说话。
 */
 function addressedToBot(input) {
-	return input.mentioned || input.subscribed;
+	return input.mentioned || input.subscribed && !input.mentionedOthers;
 }
 // src/channel/_shared/repository-answers.ts
 function repositoryQuestion(message, login) {
@@ -10453,6 +10653,7 @@ function createGitBinding(provider, channel) {
 		at: (row, kind) => provider.at(row, kind),
 		createdAt: (row) => provider.createdAt(row),
 		mentioned: (body, bots) => provider.mentioned(body, bots),
+		mentionedOthers: (body, bots) => provider.mentionedOthers(body, bots),
 		...provider.onSubscribedTicket ? { onSubscribedTicket: (ticket) => provider.onSubscribedTicket(ticket) } : {}
 	};
 	return {
@@ -10461,7 +10662,7 @@ function createGitBinding(provider, channel) {
 			detail: provider.detailErrors,
 			parse: async (value) => provider.parse(value, await channel.site()),
 			scope: (target) => provider.source(target),
-			projectFor: (target) => channel.projectForRepository(provider.source(target), target.site),
+			projectFor: (target, ticketProjectId) => channel.projectForRepository(provider.source(target), target.site, ticketProjectId),
 			probe: (projectId, signal) => channel.probe(projectId, signal),
 			comments: async (target, signal) => (await channel.pages(target.site, provider.commentsPath(target), signal)).rows,
 			authorId: (row) => provider.authorId(row),
@@ -10474,9 +10675,9 @@ function createGitBinding(provider, channel) {
 			channel: provider.id,
 			detail: provider.detailErrors,
 			status: true,
-			scope: (project) => channel.scopeOf(project),
+			scopes: (project) => channel.scopesOf(project),
 			project: (projectId) => channel.project(projectId),
-			probe: (projectId, signal) => channel.probe(projectId, signal),
+			probe: (projectId, scope, signal) => channel.probeRepository(projectId, scope, signal),
 			collect: (context, signal) => channel.collectProject(context, signal),
 			collectBranch: (projectId, branch, signal) => provider.collectBranchCi(channel, projectId, branch, signal),
 			onFailure: (project, reason) => console.error(`[${provider.id}:collect] ${project.name} (${project.id}) -> ${reason}`)
@@ -18574,11 +18775,12 @@ function describeBot(bot) {
 	return `${botLabel(bot)} target: ${bot.target}`;
 }
 async function buildFullEnvironment() {
-	const [rows, repositories, mesh] = await Promise.all([
+	const [rows, projects, mesh] = await Promise.all([
 		db.channel.listAll(),
-		db.repository.listEnabled(),
+		db.project.listEnabled(),
 		bot.meshBot()
 	]);
+	const repositories = await db.repository.listByProjectIds(projects.map((project) => project.id));
 	const channelIds = [.../* @__PURE__ */ new Set([
 		...CHAT_ORDER,
 		...listBotChannelIds(),
@@ -19297,6 +19499,52 @@ const references = defineService({
 		return refs;
 	}
 });
+// src/utils/remove-tree.ts
+function isMissing(error) {
+	return error instanceof Error && "code" in error && error.code === "ENOENT";
+}
+/**
+* Electron treats `.asar` paths as archives on Windows. Unlink those files explicitly; otherwise
+* `fs.rm` recurses into them as directories and retries indefinitely when it cannot remove them.
+*/
+async function unlinkAsarFiles(target) {
+	let info;
+	try {
+		info = await lstat(target);
+	} catch (error) {
+		if (isMissing(error)) return;
+		throw error;
+	}
+	if (!info.isDirectory()) {
+		if (target.toLowerCase().endsWith(".asar")) await unlink(target).catch((error) => {
+			if (!isMissing(error)) throw error;
+		});
+		return;
+	}
+	let entries;
+	try {
+		entries = await readdir(target, { withFileTypes: true });
+	} catch (error) {
+		if (isMissing(error)) return;
+		throw error;
+	}
+	for (const entry of entries) {
+		const child = join(target, entry.name);
+		if (entry.isDirectory()) await unlinkAsarFiles(child);
+		else if (entry.name.toLowerCase().endsWith(".asar")) await unlink(child).catch((error) => {
+			if (!isMissing(error)) throw error;
+		});
+	}
+}
+async function removeTree(target) {
+	await unlinkAsarFiles(target);
+	await rm(target, {
+		recursive: true,
+		force: true,
+		maxRetries: 3,
+		retryDelay: 50
+	});
+}
 // src/service/worktree.ts
 const execute$1 = promisify(execFile);
 const repoQueues = /* @__PURE__ */ new Map();
@@ -19404,10 +19652,7 @@ const worktree = defineService({
 				defaultBranch
 			};
 		} finally {
-			await rm(temporary, {
-				recursive: true,
-				force: true
-			}).catch(() => void 0);
+			await removeTree(temporary).catch(() => void 0);
 		}
 	}),
 	async init(target, defaultBranch = "main", signal) {
@@ -19486,12 +19731,7 @@ const worktree = defineService({
 					"--force",
 					actual
 				]).catch(async () => {
-					await rm(actual, {
-						recursive: true,
-						force: true,
-						maxRetries: 3,
-						retryDelay: 50
-					}).catch(() => void 0);
+					await removeTree(actual).catch(() => void 0);
 				});
 				await git$2(root, ["worktree", "prune"]).catch(() => void 0);
 				if (options?.deleteBranch?.trim()) {
@@ -19502,12 +19742,7 @@ const worktree = defineService({
 						branch
 					]).catch(() => void 0);
 				}
-			} else await rm(actual, {
-				recursive: true,
-				force: true,
-				maxRetries: 3,
-				retryDelay: 50
-			}).catch(() => void 0);
+			} else await removeTree(actual).catch(() => void 0);
 			return {
 				path: await pathExists(actual) ? null : actual,
 				missing: !entry
@@ -19520,12 +19755,7 @@ const worktree = defineService({
 			await worktree.removeRepoWorktree(repo.directory, repo.worktreePath).catch(() => void 0);
 		}
 		const workspaceDir = ticketWorkspaceDir(ticketId);
-		if (isInside$2(DSH_TICKET_WORKSPACES_HOME, workspaceDir)) await rm(workspaceDir, {
-			recursive: true,
-			force: true,
-			maxRetries: 3,
-			retryDelay: 50
-		}).catch(() => void 0);
+		if (isInside$2(DSH_TICKET_WORKSPACES_HOME, workspaceDir)) await removeTree(workspaceDir).catch(() => void 0);
 	},
 	async waitForCleanup(id) {
 		const { worktrees } = getServerContext(server);
@@ -19591,12 +19821,7 @@ async function prepareSingleRepoWorktree(ticketId, repo, preferredBranch) {
 				"--force",
 				targetPath
 			]).catch(() => void 0);
-			await rm(targetPath, {
-				recursive: true,
-				force: true,
-				maxRetries: 3,
-				retryDelay: 50
-			}).catch(() => void 0);
+			await removeTree(targetPath).catch(() => void 0);
 		}
 		await git$2(root, ["worktree", "prune"]).catch(() => void 0);
 		const gitCommonDir = resolve(root, await git$2(root, ["rev-parse", "--git-common-dir"]).catch(() => ".git"));
@@ -19642,12 +19867,7 @@ async function prepareSingleRepoWorktree(ticketId, repo, preferredBranch) {
 							maxRetries: 3,
 							retryDelay: 50
 						}).catch(() => void 0);
-						await rm(targetPath, {
-							recursive: true,
-							force: true,
-							maxRetries: 3,
-							retryDelay: 50
-						}).catch(() => void 0);
+						await removeTree(targetPath).catch(() => void 0);
 						await git$2(root, ["worktree", "prune"]).catch(() => void 0);
 						if (attempt < TRANSIENT_MAX_ATTEMPTS) {
 							await delay(TRANSIENT_BACKOFF_MS[attempt - 1] ?? 400, controller$2.signal);
@@ -19656,12 +19876,7 @@ async function prepareSingleRepoWorktree(ticketId, repo, preferredBranch) {
 						throw worktreeCreateFailure(branchName, baseRef, root, targetPath, ["git", ...args], error, attempt);
 					}
 					if (isAlreadyExistsError(error)) break;
-					await rm(targetPath, {
-						recursive: true,
-						force: true,
-						maxRetries: 3,
-						retryDelay: 50
-					}).catch(() => void 0);
+					await removeTree(targetPath).catch(() => void 0);
 					await git$2(root, ["worktree", "prune"]).catch(() => void 0);
 					throw worktreeCreateFailure(branchName, baseRef, root, targetPath, ["git", ...args], error, attempt);
 				}
@@ -19899,6 +20114,7 @@ async function resolveOrCreateProject(input, fallbackName) {
 	if (explicitId) {
 		const existing = await db.project.findById(explicitId);
 		if (!existing) throw new Error("project_not_found");
+		if (!existing.isGroup) throw new Error("project_not_group");
 		return existing;
 	}
 	const name = validateDisplayName(input.projectName, fallbackName);
@@ -19908,13 +20124,12 @@ async function resolveOrCreateProject(input, fallbackName) {
 		name
 	});
 }
-async function allocateSlug(projectId, desired, excludeRepositoryId) {
+async function allocateSlug(projectId, desired) {
 	const base = normalizeRepositorySlug(desired, "repo");
 	let candidate = base;
 	let suffix = 2;
 	while (true) {
-		const existing = await db.repository.findByProjectSlug(projectId, candidate);
-		if (!existing || existing.id === excludeRepositoryId) return candidate;
+		if (!await db.repository.findByProjectSlug(projectId, candidate)) return candidate;
 		candidate = `${base}-${suffix}`;
 		suffix++;
 	}
@@ -19942,9 +20157,9 @@ async function persistCreatedRepository(input) {
 	const now = (/* @__PURE__ */ new Date()).toISOString();
 	const existingByDir = await db.repository.findByDirectory(input.directory);
 	if (existingByDir) {
+		if (existingByDir.projectId !== input.projectId) throw new Error("repository_already_registered");
 		const workspaceId = existingByDir.workspaceId ?? await registerWorkspaceIfAvailable(input.directory, input.name);
 		return await db.repository.save(existingByDir.id, {
-			projectId: input.projectId,
 			name: input.name,
 			remoteUrl: input.remoteUrl ?? existingByDir.remoteUrl,
 			defaultBranch: input.defaultBranch ?? existingByDir.defaultBranch,
@@ -19972,15 +20187,16 @@ async function persistCreatedRepository(input) {
 	} catch (error) {
 		const raced = await db.repository.findByDirectory(input.directory) ?? await db.repository.findByProjectSlug(input.projectId, input.slug);
 		if (!raced) throw error;
-		if (samePath$2(raced.directory, input.directory)) created = await db.repository.save(raced.id, {
-			projectId: input.projectId,
-			name: input.name,
-			remoteUrl: input.remoteUrl ?? raced.remoteUrl,
-			defaultBranch: input.defaultBranch ?? raced.defaultBranch,
-			enabled: 1,
-			updatedAt: now
-		}) ?? raced;
-		else {
+		if (samePath$2(raced.directory, input.directory)) {
+			if (raced.projectId !== input.projectId) throw new Error("repository_already_registered");
+			created = await db.repository.save(raced.id, {
+				name: input.name,
+				remoteUrl: input.remoteUrl ?? raced.remoteUrl,
+				defaultBranch: input.defaultBranch ?? raced.defaultBranch,
+				enabled: 1,
+				updatedAt: now
+			}) ?? raced;
+		} else {
 			const nextSlug = await allocateSlug(input.projectId, `${input.slug}-${randomUUID().slice(0, 4)}`);
 			created = await db.repository.createRepository({
 				id: `repo_${randomUUID().replaceAll("-", "").slice(0, 12)}`,
@@ -20118,21 +20334,13 @@ const repository = defineService({
 	async update(id, patch) {
 		const current = await db.repository.findById(id);
 		if (!current) throw new Error("repository_not_found");
-		let nextProjectId = current.projectId;
-		let nextSlug;
-		if (patch.projectId !== void 0 && patch.projectId !== current.projectId) {
-			const targetProject = await db.project.findById(patch.projectId);
-			if (!targetProject) throw new Error("project_not_found");
-			nextProjectId = targetProject.id;
-			nextSlug = await allocateSlug(targetProject.id, current.slug, current.id);
-		}
-		const updated = await db.repository.save(id, {
+		const changes = {
 			...patch.name !== void 0 ? { name: validateDisplayName(patch.name, current.name) } : {},
 			...patch.enabled !== void 0 ? { enabled: patch.enabled ? 1 : 0 } : {},
-			...patch.projectId !== void 0 ? { projectId: nextProjectId } : {},
-			...nextSlug !== void 0 ? { slug: nextSlug } : {},
 			...patch.defaultBranch !== void 0 ? { defaultBranch: patch.defaultBranch?.trim() || null } : {}
-		});
+		};
+		const target = patch.addProjectId ?? patch.projectId;
+		const updated = target === void 0 && patch.removeProjectId === void 0 ? await db.repository.save(id, changes) : await db.repository.move(id, target?.trim() ?? null, changes, patch.removeProjectId?.trim());
 		if (!updated) throw new Error("repository_not_found");
 		return updated;
 	},
@@ -20526,7 +20734,7 @@ const inbox = defineService({
 			};
 		}));
 		const messages = scope.type === "orchestrator" || scope.type === "reception" ? [...enriched].sort((a, b) => orchestratorMessagePriority(a, passiveTriggerIds) - orchestratorMessagePriority(b, passiveTriggerIds) || a.createdAt.localeCompare(b.createdAt) || a.seq - b.seq) : enriched;
-		const enabledProjects = (scope.type === "orchestrator" || scope.type === "reception") && rows.some((row) => isMeshGroup(row.threadId)) ? [] : (await db.project.listAll()).filter((project) => project.enabled && (identity.role === "orchestrator" || identity.role === "reception" || project.id === identity.projectId));
+		const enabledProjects = (scope.type === "orchestrator" || scope.type === "reception") && rows.some((row) => isMeshGroup(row.threadId)) ? [] : (await db.project.listVisible(true)).filter((project) => identity.role === "orchestrator" || identity.role === "reception" || project.id === identity.projectId);
 		const allRepos = enabledProjects.length ? await db.repository.listByProjectIds(enabledProjects.map((p) => p.id)) : [];
 		const reposByProject = /* @__PURE__ */ new Map();
 		for (const repo of allRepos) {
@@ -21581,28 +21789,27 @@ const project = defineService({
 		};
 	},
 	async list() {
-		const [rows, allRepos, gitlabHost, statuses] = await Promise.all([
-			db.project.listAll(),
-			db.repository.listAll(),
+		const [rows, gitlabHost, statuses] = await Promise.all([
+			db.project.listVisible(),
 			gitlabChannelHost(),
 			db.sourceState.listBySuffix(COLLECTION_STATE)
 		]);
+		const allRepos = await db.repository.listByProjectIds(rows.map((row) => row.id));
 		const collection = new Map(statuses.map((row) => [row.name.slice(0, row.name.length - 17 - 1), collectionStatus(row.value)]));
 		const reposByProject = /* @__PURE__ */ new Map();
+		const availability = /* @__PURE__ */ new Map();
 		for (const repo of allRepos) {
+			if (!availability.has(repo.id)) availability.set(repo.id, repositoryFacts(repo.directory, gitlabHost).then((facts) => Boolean(facts && samePath$1(facts.directory, repo.directory))).catch(() => false));
 			const list = reposByProject.get(repo.projectId);
 			if (list) list.push(repo);
 			else reposByProject.set(repo.projectId, [repo]);
 		}
 		return Promise.all(rows.map(async (current) => {
 			const projectRepos = reposByProject.get(current.id) ?? [];
-			const repositories = await Promise.all(projectRepos.map(async (repo) => {
-				const facts = await repositoryFacts(repo.directory, gitlabHost).catch(() => null);
-				return {
-					...repo,
-					available: Boolean(facts && samePath$1(facts.directory, repo.directory))
-				};
-			}));
+			const repositories = await Promise.all(projectRepos.map(async (repo) => ({
+				...repo,
+				available: await availability.get(repo.id)
+			})));
 			const available = repositories.length === 0 || repositories.some((repo) => repo.available);
 			return {
 				...current,
@@ -21619,6 +21826,7 @@ const project = defineService({
 		return db.project.createProject({
 			id,
 			name,
+			isGroup: 1,
 			enabled: input.enabled === false ? 0 : 1,
 			defaultMainAgentId: input.defaultMainAgentId ?? null
 		});
@@ -21710,7 +21918,7 @@ async function synchronize() {
 	await db.repository.disableUnavailableWorkspaces(available, now);
 	await db.repository.keepSingleEnabledPerRemote(previouslyEnabled, now);
 	await db.repository.rebindMovedThreads(available, gitlabHost);
-	return db.project.listAll();
+	return db.project.listVisible();
 }
 async function registerMeshWorkspaces(directories, registry, gitlabHost) {
 	const registered = registry.list();
@@ -21859,10 +22067,17 @@ var GitChannel = class {
 		const site = await this.site();
 		const repos = (listItem ? listItem.repositories.filter((repo) => repo.enabled && repo.available) : await db.repository.listEnabledByProject(projectId)).filter((repo) => Boolean(this.provider.remote(repo.remoteUrl, site)));
 		if (!repos.length) throw new ChannelError("unknown_repository");
+		if (repos.length > 1) {
+			const primary = await this.primaryIds(projectId);
+			repos.sort((a, b) => Number(primary.has(b.id)) - Number(primary.has(a.id)));
+		}
 		return {
 			project: row,
 			repos
 		};
+	}
+	async primaryIds(projectId) {
+		return new Set((await db.repository.listEnabled()).filter((repo) => repo.projectId === projectId).map((repo) => repo.id));
 	}
 	async project(projectId) {
 		const { project } = await this.repositories(projectId);
@@ -21873,16 +22088,24 @@ var GitChannel = class {
 		const projectIds = new Set((await db.repository.listEnabled()).filter((repo) => enabledProjects.has(repo.projectId) && this.provider.remote(repo.remoteUrl, site)?.repository === repository).map((repo) => repo.projectId));
 		return projectIds.size === 1 ? [...projectIds][0] : null;
 	}
-	async projectForRepository(repository, site) {
+	async projectForRepository(repository, site, ticketProjectId) {
 		const resolvedSite = site ?? await this.site();
 		const match = async (name) => {
 			const enabledProjects = await db.project.listEnabled();
 			const byId = new Map(enabledProjects.map((project) => [project.id, project]));
-			return [...new Set((await db.repository.listEnabled()).filter((repo) => {
+			const repos = (await db.repository.listEnabled()).filter((repo) => {
 				if (!byId.has(repo.projectId)) return false;
 				const remote = this.provider.remote(repo.remoteUrl, resolvedSite);
 				return Boolean(remote && (this.provider.source(remote) === name || remote.repository === name));
-			}).map((repo) => repo.projectId))].map((id) => byId.get(id));
+			});
+			const matchedIds = new Set(repos.map((repo) => repo.projectId));
+			if (ticketProjectId !== void 0 && matchedIds.size === 1 && !matchedIds.has(ticketProjectId)) {
+				const project = byId.get(ticketProjectId);
+				const members = await db.repository.listEnabledByProject(ticketProjectId);
+				if (!project || !repos.some((repo) => members.some((member) => member.id === repo.id))) throw new ChannelError("scope_denied");
+				return [project];
+			}
+			return [...matchedIds].map((id) => byId.get(id));
 		};
 		let matches = await match(repository);
 		if (!matches.length && this.provider.canonicalRepository) {
@@ -21892,48 +22115,61 @@ var GitChannel = class {
 		if (matches.length !== 1) throw new ChannelError(matches.length ? "ambiguous_repository" : "unknown_repository");
 		return matches[0];
 	}
-	async scopeOf(project$1) {
+	async scopesOf(project$1) {
 		const site = await this.site();
 		let repos;
 		if (this.provider.requiresAvailableProject) {
 			const current = "available" in project$1 && "repositories" in project$1 ? project$1 : (await project.list()).find((row) => row.id === project$1.id);
-			if (!current || !current.available) return null;
+			if (!current || !current.available) return [];
 			repos = current.repositories.filter((repo) => repo.enabled && repo.available);
 		} else repos = await db.repository.listEnabledByProject(project$1.id);
+		const primary = await this.primaryIds(project$1.id);
+		const scopes = /* @__PURE__ */ new Set();
 		for (const repo of repos) {
+			if (!primary.has(repo.id)) continue;
 			const target = this.provider.remote(repo.remoteUrl, site);
-			if (target) return this.provider.source(target);
+			if (target) scopes.add(this.provider.source(target));
 		}
-		return null;
+		return [...scopes];
 	}
-	async probe(projectId, signal) {
+	async probe(projectId, signal, scope) {
+		return (await this.probeRepository(projectId, scope, signal)).environment;
+	}
+	async probeRepository(projectId, scope, signal) {
+		const { repos } = await this.repositories(projectId);
+		const site = await this.site();
+		const repo = repos.find((row) => !scope || this.provider.source(this.provider.remote(row.remoteUrl, site)) === scope);
+		if (!repo) throw new ChannelError("unknown_repository");
+		const key = JSON.stringify([
+			projectId,
+			repo.id,
+			site,
+			repo.remoteUrl
+		]);
 		const ttl = this.provider.probeTtlMs;
-		if (!ttl) return this.verify(projectId, signal);
-		const cached = this.probes.get(projectId);
+		if (!ttl) return this.verify(repo, site, signal);
+		const cached = this.probes.get(key);
 		if (cached && Date.now() - cached.at < ttl) return cached.identity;
-		const pending = this.verify(projectId, signal);
+		const pending = this.verify(repo, site, signal);
 		const entry = {
 			at: Date.now(),
 			identity: pending
 		};
-		this.probes.set(projectId, entry);
+		this.probes.set(key, entry);
 		pending.catch(() => {
-			if (this.probes.get(projectId) === entry) this.probes.delete(projectId);
+			if (this.probes.get(key) === entry) this.probes.delete(key);
 		});
 		return pending;
 	}
-	async verify(projectId, signal) {
-		const { repos } = await this.repositories(projectId);
-		const primaryRepo = repos[0];
+	async verify(repo, site, signal) {
 		if (!(await db.channel.findById(this.provider.id))?.enabled) throw new ChannelError("channel_disabled");
-		const site = await this.site();
-		const target = this.provider.remote(primaryRepo.remoteUrl, site);
+		const target = this.provider.remote(repo.remoteUrl, site);
 		const bots = (await db.channelAccount.findByRole(this.provider.id, "bot")).filter((account) => account.status === "online");
 		const accountRow = record$2(await this.request(site, "user", signal));
 		const verified = this.provider.parseIdentity(accountRow);
 		if (!bots.some((bot) => bot.name.toLowerCase() === verified.login.toLowerCase()) || this.provider.verifyAccountActive && !this.provider.verifyAccountActive(accountRow)) throw new ChannelError("account_mismatch");
 		const repoRow = await this.provider.fetchRepository(this, site, target.repository, signal);
-		const { canonical, repositoryId, defaultBranch } = await this.provider.verifyRepository(this, site, target, repoRow, primaryRepo);
+		const { canonical, repositoryId, defaultBranch } = await this.provider.verifyRepository(this, site, target, repoRow, repo);
 		const scope = this.provider.source({
 			site,
 			repository: canonical
@@ -21947,7 +22183,10 @@ var GitChannel = class {
 		const previous = await courier.state(this.provider.id, scope, "verified_environment");
 		if (previous && (previous.providerId !== result.providerId || previous.repositoryId !== result.repositoryId)) throw new ChannelError("environment_identity_changed");
 		await courier.record(this.provider.id, scope, "verified_environment", result);
-		return result;
+		return {
+			scope,
+			environment: result
+		};
 	}
 	async stream(input) {
 		if (this.provider.conditionalFirstPageOnly) {
@@ -22148,15 +22387,51 @@ function stripInlineCode(text) {
 	}
 	return visible;
 }
+const MENTION_PATTERNS = {
+	github: {
+		bot: (name) => new RegExp(`@${escapeRegex$1(name)}(?![a-z0-9-])`, "i"),
+		token: /^@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?(?![a-z0-9-])/i
+	},
+	gitlab: {
+		bot: (name) => new RegExp(`(?:^|[^a-z0-9_@])@${escapeRegex$1(name)}(?![a-z0-9_.-])`, "i"),
+		token: /^@\w[\w.-]*/
+	}
+};
+function mentionTargets(body, bots, platform) {
+	const visible = stripCodeAndQuotes(body);
+	const pattern = MENTION_PATTERNS[platform];
+	const mentioned = bots.some((bot) => pattern.bot(bot.name).test(visible));
+	const names = new Set(bots.map((bot) => bot.name.toLowerCase()));
+	let mentionedOthers = false;
+	for (let index = visible.indexOf("@"); index >= 0; index = visible.indexOf("@", index + 1)) {
+		const previous = index > 0 ? visible[index - 1] : "";
+		if (previous && /[\w@]/.test(previous)) continue;
+		const match = pattern.token.exec(visible.slice(index));
+		if (!match) continue;
+		const name = match[0].slice(1).toLowerCase();
+		if (!names.has(name)) {
+			mentionedOthers = true;
+			break;
+		}
+	}
+	return {
+		mentioned,
+		mentionedOthers
+	};
+}
 /** GitHub 的 @ 只要求后面不是用户名字符。 */
 function githubMentioned(body, bots) {
-	const visible = stripCodeAndQuotes(body);
-	return bots.some((bot) => new RegExp(`@${escapeRegex$1(bot.name)}(?![a-z0-9-])`, "i").test(visible));
+	return mentionTargets(body, bots, "github").mentioned;
 }
 /** GitLab 的 @ 还要求前面不是用户名字符，避免把邮箱当成点名。 */
 function gitlabMentioned(body, bots) {
-	const visible = stripCodeAndQuotes(body);
-	return bots.some((bot) => new RegExp(`(?:^|[^a-z0-9_@])@${escapeRegex$1(bot.name)}(?![a-z0-9_.-])`, "i").test(visible));
+	return mentionTargets(body, bots, "gitlab").mentioned;
+}
+function githubMentionTargets(body, bots) {
+	return mentionTargets(body, bots, "github");
+}
+function gitlabMentionTargets(body, bots) {
+	return mentionTargets(body, bots, "gitlab");
 }
 // src/channel/git/change-request.ts
 function isStaleChangeRequestSnapshot(previous, updatedAt, state) {
@@ -22469,13 +22744,14 @@ const githubCi = defineService({
 		await courier.record("github", root.slice(6), `ci_runs:${head}`, result);
 		return result;
 	},
-	async branch(remote, projectId, branch, signal) {
+	async branch(remote, projectId, branch, signal, scope) {
 		await remote.project(projectId);
 		const repos = (await db.repository.listEnabledByProject(projectId)).map((repo) => githubResource.of(repo.remoteUrl)).filter((name) => Boolean(name));
 		for (const repository of [...new Set(repos)]) {
+			if (scope && scope !== repository) continue;
 			const ref = `${repository}:branch:${branch}`;
 			if (!await isBranchCiObserved("github", projectId, ref, branch)) continue;
-			await remote.probe(projectId, signal);
+			await remote.probe(projectId, signal, repository);
 			const head = text(record$2(await remote.request(GITHUB_SITE, `repos/${repository}/commits/${encodeURIComponent(branch)}`, signal)).sha);
 			const snapshot = await githubCi.snapshot(remote, `repos/${repository}`, head, signal);
 			const failing = snapshot.checks.filter((check) => check.status === "completed" && ![
@@ -22504,12 +22780,12 @@ const githubCi = defineService({
 const githubPull = defineService({ async collect(remote, projectId, threadId, signal) {
 	return singlet.immediate(`github:exclusive:pull:${threadId}`, async () => {
 		await remote.project(projectId);
-		await remote.probe(projectId, signal);
 		const thread = await db.thread.findById(threadId);
 		if (!thread?.url || thread.kind !== "pull") throw new ChannelError("invalid_pull_request");
 		const target = githubResource.parse(thread.url);
 		const matchedRepo = (await db.repository.listByProject(projectId)).find((repo) => githubResource.of(repo.remoteUrl) === target.repository);
 		if (!matchedRepo) throw new ChannelError("source_repository_mismatch");
+		await remote.probe(projectId, signal, target.repository);
 		const root = `repos/${target.repository}`;
 		const detail = record$2(await remote.request(GITHUB_SITE, `${root}/pulls/${target.number}`, signal));
 		githubResource.validate(detail, target);
@@ -23572,10 +23848,7 @@ async function authenticate(task) {
 	} finally {
 		clearTimeout(timeout);
 		try {
-			await rm(directory, {
-				recursive: true,
-				force: true
-			});
+			await removeTree(directory);
 		} catch {
 			if (task.view.status !== "succeeded") task.view.status = "failed";
 			task.view.error = "channel_auth_cleanup_failed";
@@ -23935,6 +24208,7 @@ const githubProvider = {
 	at: (row, kind) => kind === "close" ? timestamp(row.closed_at ?? row.updated_at ?? row.created_at) : timestamp(row.created_at ?? row.submitted_at),
 	createdAt: (row) => timestamp(row.created_at ?? row.submitted_at),
 	mentioned: githubMentioned,
+	mentionedOthers: (body, bots) => githubMentionTargets(body, bots).mentionedOthers,
 	async onSubscribedTicket(ticket) {
 		if (ticket.status !== "ready" || ticket.paused) return;
 		const decision = await authorization.recheck(ticket.id);
@@ -24031,7 +24305,7 @@ const githubProvider = {
 				await collectPullRequest(remote, context.projectId, thread.id, target.number, signal);
 			});
 		}
-		if (environment.defaultBranch) await attempt("ci", () => githubCi.branch(remote, context.projectId, environment.defaultBranch, signal));
+		if (environment.defaultBranch) await attempt("ci", () => githubCi.branch(remote, context.projectId, environment.defaultBranch, signal, repo));
 	},
 	collectBranchCi: (remote, projectId, branch, signal) => githubCi.branch(remote, projectId, branch, signal),
 	async closeIssue(remote, target, signal) {
@@ -24520,13 +24794,14 @@ const gitlabProvider = {
 	at: (row, kind) => kind === "close" ? timestamp(row.closed_at ?? row.updated_at ?? row.created_at) : timestamp(row.created_at),
 	createdAt: (row) => timestamp(row.created_at),
 	mentioned: gitlabMentioned,
+	mentionedOthers: (body, bots) => gitlabMentionTargets(body, bots).mentionedOthers,
 	initialCursor: () => INITIAL_CURSOR,
 	advanceCursor: (_cursor, _rows, startedAt) => ({ since: cursorAt(startedAt) }),
 	async collectProject(remote, context, ports, signal) {
 		const site = await remote.site();
 		const scope = context.scope;
 		const { repos } = await remote.repositories(context.projectId);
-		const target = repos.map((repo) => gitlabResource.remote(repo.remoteUrl, site)).find((item) => Boolean(item && gitlabResource.source(item) === scope)) ?? repos.map((repo) => gitlabResource.remote(repo.remoteUrl, site)).find((item) => Boolean(item));
+		const target = repos.map((repo) => gitlabResource.remote(repo.remoteUrl, site)).find((item) => Boolean(item && gitlabResource.source(item) === scope));
 		if (!target) throw new ChannelError("unknown_repository");
 		const repository = target.repository;
 		const owner = await remote.bindingProject(site, repository);
@@ -24759,6 +25034,7 @@ const courier = defineService({
 		const human = port.human(row, bots);
 		const body = port.body(row);
 		const mentioned = port.mentioned(body, bots);
+		const mentionedOthers = port.mentionedOthers(body, bots);
 		const at = port.at(row, kind);
 		const id = `${thread.id}:${sourceKind}:${identity(row.id)}`;
 		const previous = await db.trigger.findById(id);
@@ -24789,6 +25065,7 @@ const courier = defineService({
 			subscribed: subscriptions.length > 0,
 			admin,
 			mentioned,
+			mentionedOthers,
 			kind,
 			issue: thread.kind === "issue",
 			ignored: thread.triage === "ignored",
@@ -24958,9 +25235,9 @@ const courier = defineService({
 			const thread = trigger && await db.thread.findById(trigger.threadId);
 			if (!thread?.url || thread.channelId !== port.channel || !["issue", "pull"].includes(thread.kind) || row.threadId && row.threadId !== thread.id) throw new ChannelError("no_reply_address");
 			const target = await port.parse(thread.url);
-			const project = await projectFor(port, thread, target);
+			const ticket = row.ticketId ? await db.ticket.findById(row.ticketId) : void 0;
+			const project = await projectFor(port, thread, target, ticket?.projectId);
 			if (row.ticketId) {
-				const ticket = await db.ticket.findById(row.ticketId);
 				if (row.kind === "ask" && ticket && ["done", "cancelled"].includes(ticket.status)) throw new ChannelError("delivery_superseded");
 				if (!ticket || ticket.projectId !== project.id) throw new ChannelError("scope_denied");
 				if (ticket.paused) throw new ChannelError("human_paused");
@@ -25160,7 +25437,7 @@ const courier = defineService({
 		const results = [];
 		for (const project of await db.project.listAll()) {
 			signal?.throwIfAborted();
-			if (!project.enabled || !await port.scope(project)) continue;
+			if (!project.enabled || !(await port.scopes(project)).length) continue;
 			const outcome = await courier.collect(port, project.id, void 0, signal);
 			if (!outcome.ok) port.onFailure?.(project, outcome.reason ?? "channel_operation_failed");
 			results.push(outcome);
@@ -25177,54 +25454,38 @@ const courier = defineService({
 		}
 		return singlet.immediate(`${port.channel}:exclusive:collect:${projectId}`, async () => {
 			const errors = [];
-			let scope;
 			let project;
-			const context = {
-				channel: port.channel,
-				projectId,
-				scope: "",
-				baseline: "",
-				environment: {
-					providerId: "",
-					login: "",
-					repositoryId: ""
-				},
-				attempt: async (step, operation) => {
-					try {
-						await operation();
-					} catch (error) {
-						if (signal?.aborted) throw error;
-						errors.push(courier.reason(error, port.detail, step));
-					}
-				},
-				fail: (error, step) => {
-					if (signal?.aborted) throw error;
-					errors.push(courier.reason(error, port.detail, step));
+			const fail = (error, step) => {
+				if (signal?.aborted) throw error;
+				errors.push(courier.reason(error, port.detail, step));
+			};
+			const attempt = async (step, operation) => {
+				signal?.throwIfAborted();
+				try {
+					await operation();
+				} catch (error) {
+					fail(error, step);
 				}
 			};
-			let ready = false;
-			try {
+			await attempt("probe", async () => {
 				project = await port.project(projectId);
-				const environment = await port.probe(projectId, signal);
-				const resolved = await port.scope(await port.project(projectId));
-				if (!resolved) throw new ChannelError("unknown_repository");
-				scope = resolved;
-				const baseline = await courier.state(port.channel, scope, "baseline") ?? now();
-				await courier.record(port.channel, scope, "baseline", baseline);
-				context.scope = scope;
-				context.baseline = baseline;
-				context.environment = environment;
-				ready = true;
-			} catch (error) {
-				if (signal?.aborted) throw error;
-				errors.push(courier.reason(error, port.detail, "probe"));
-			}
-			if (ready) try {
-				await port.collect(context, signal);
-			} catch (error) {
-				if (signal?.aborted) throw error;
-				errors.push(courier.reason(error, port.detail, "collect"));
-			}
+				const scopes = await port.scopes(project);
+				if (!scopes.length) throw new ChannelError("unknown_repository");
+				for (const requested of scopes) await attempt("probe", async () => {
+					const { scope, environment } = await port.probe(projectId, requested, signal);
+					const baseline = await courier.state(port.channel, scope, "baseline") ?? now();
+					await courier.record(port.channel, scope, "baseline", baseline);
+					await attempt("collect", () => port.collect({
+						channel: port.channel,
+						projectId,
+						scope,
+						baseline,
+						environment,
+						attempt,
+						fail
+					}, signal));
+				});
+			});
 			if (port.status && project) await courier.record(port.channel, projectId, "collection_status", {
 				ok: !errors.length,
 				reasons: [...new Set(errors)],
@@ -25284,10 +25545,10 @@ async function deliveryTargetSuffix(row) {
 	return thread ? `\n目标会话：${formatDeliveryTarget(thread)}` : "";
 }
 /** 话题仓库对不上任何项目时把两边地址写进失败原因，否则回复只会停在 unknown_repository，看不出差在哪。 */
-async function projectFor(port, thread, target) {
+async function projectFor(port, thread, target, ticketProjectId) {
 	let project;
 	try {
-		project = await port.projectFor(target);
+		project = await port.projectFor(target, ticketProjectId);
 	} catch (error) {
 		if (!(error instanceof ChannelError) || error.code !== "unknown_repository") throw error;
 	}
@@ -26197,7 +26458,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-BOrkdJI8.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-cLPX5asi.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -26245,7 +26506,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-xz5V2j4G.js");
+					const { chat } = await import("./chat-b9xnlsBL.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -26265,10 +26526,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-xz5V2j4G.js");
+			const { chat } = await import("./chat-b9xnlsBL.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-BOrkdJI8.js");
+			const { bot } = await import("./bot-cLPX5asi.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -30842,7 +31103,10 @@ var project__id__delete_default = defineHandler(async (event) => {
 		status: 404,
 		message: "not_found"
 	});
-	await project.remove(id);
+	if (!await project.remove(id)) throw new HTTPError({
+		status: 409,
+		message: "project_in_use"
+	});
 	return {
 		ok: true,
 		id
@@ -30970,12 +31234,18 @@ const ALLOWED_KEYS = /* @__PURE__ */ new Set([
 	"name",
 	"enabled",
 	"projectId",
+	"addProjectId",
+	"removeProjectId",
 	"defaultBranch"
 ]);
 var repository__id__patch_default = defineHandler(async (event) => {
 	const id = getRouterParam(event, "id", { decode: true });
 	const body = await readBody(event);
-	if (!id?.trim() || !body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length === 0 || Object.keys(body).some((key) => !ALLOWED_KEYS.has(key)) || body.name !== void 0 && typeof body.name !== "string" || body.enabled !== void 0 && typeof body.enabled !== "boolean" || body.projectId !== void 0 && typeof body.projectId !== "string" || body.defaultBranch !== void 0 && body.defaultBranch !== null && typeof body.defaultBranch !== "string") throw new HTTPError({
+	if (!id?.trim() || !body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length === 0 || Object.keys(body).some((key) => !ALLOWED_KEYS.has(key)) || body.name !== void 0 && typeof body.name !== "string" || body.enabled !== void 0 && typeof body.enabled !== "boolean" || body.projectId !== void 0 && body.projectId !== null && (typeof body.projectId !== "string" || !body.projectId.trim()) || [body.addProjectId, body.removeProjectId].some((value) => value !== void 0 && (typeof value !== "string" || !value.trim())) || [
+		body.projectId,
+		body.addProjectId,
+		body.removeProjectId
+	].filter((value) => value !== void 0).length > 1 || body.defaultBranch !== void 0 && body.defaultBranch !== null && typeof body.defaultBranch !== "string") throw new HTTPError({
 		status: 400,
 		message: "invalid_repository_patch"
 	});
@@ -30987,7 +31257,11 @@ var repository__id__patch_default = defineHandler(async (event) => {
 			status: 404,
 			message: reason
 		});
-		if (reason === "invalid_repository_name") throw new HTTPError({
+		if (reason === "repository_not_in_group") throw new HTTPError({
+			status: 409,
+			message: reason
+		});
+		if (reason === "invalid_repository_name" || reason === "project_not_group") throw new HTTPError({
 			status: 400,
 			message: reason
 		});
@@ -31066,6 +31340,7 @@ var repository_post_default = defineHandler(async (event) => {
 			message: reason
 		});
 		if ([
+			"project_not_group",
 			"invalid_repository_remote",
 			"invalid_workspace_name",
 			"invalid_repository_name",
@@ -31825,6 +32100,10 @@ var ticket__id__patch_default = defineHandler(async (event) => {
 		status: 409,
 		message: "ticket_closed"
 	});
+	if (body.paused) {
+		await worker.cancelPendingRetry(id);
+		return await db.ticket.findById(id) ?? updated;
+	}
 	return updated;
 });
 // src/server/routes/ticket.[id].reject.post.ts
@@ -33669,7 +33948,7 @@ const result = defineService({
 	async dismiss(ticketId, reason) {
 		if (!await db.ticket.findById(ticketId)) throw new Error("ticket_not_found");
 		const now = (/* @__PURE__ */ new Date()).toISOString();
-		await worker.cancel(ticketId).catch(() => void 0);
+		await worker.stopTicket(ticketId, reason ?? "cancelled_by_user");
 		const repos = await db.ticketRepository.listWithRepositoryByTicket(ticketId);
 		for (const repo of repos) {
 			if (repo.status !== "merged" && repo.status !== "closed") await db.ticketRepository.setStatus(ticketId, repo.repositoryId, "closed", now, { mergeError: null });
@@ -33682,7 +33961,6 @@ const result = defineService({
 				}, now);
 			}
 		}
-		await db.ticket.finish(ticketId, "cancelled", now, now, reason);
 		await worktree.cleanupTicketWorkspace(ticketId, repos);
 		await worker.archiveSessions(ticketId).catch(() => void 0);
 		await refreshResultCard(ticketId).catch(() => void 0);
@@ -33950,12 +34228,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-BOrkdJI8.js");
+			const { bot } = await import("./bot-cLPX5asi.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-xz5V2j4G.js");
+			const { chat } = await import("./chat-b9xnlsBL.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -34014,7 +34292,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-xz5V2j4G.js");
+	const { chat } = await import("./chat-b9xnlsBL.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -35633,7 +35911,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-xz5V2j4G.js");
+	const { chat } = await import("./chat-b9xnlsBL.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -35728,7 +36006,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-xz5V2j4G.js");
+		const { chat } = await import("./chat-b9xnlsBL.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,
@@ -36078,6 +36356,49 @@ function formatWorkerDispatchPrompt(input, refs) {
 		note
 	].filter(Boolean).join("\n");
 }
+const RETRY_BASE_DELAY_MS = 1e3;
+const RETRY_MAX_DELAY_MS = 3e4;
+const TRANSIENT_CODES = /* @__PURE__ */ new Set([
+	"RATE_LIMIT",
+	"SERVER",
+	"STREAM_CLOSED",
+	"TIMEOUT",
+	"TRANSPORT"
+]);
+const TERMINAL_CODES = /* @__PURE__ */ new Set([
+	"AUTH",
+	"ACCOUNT_QUOTA",
+	"CONTENT_REFUSED",
+	"CONTEXT_WINDOW_EXCEEDED",
+	"EMPTY_RESPONSE",
+	"INVALID_CREDENTIAL",
+	"INVALID_REQUEST",
+	"INVALID_TOOL_ARGUMENTS",
+	"MALFORMED_RESPONSE",
+	"QUOTA"
+]);
+const HTTP_TRANSIENT_CODE = /^HTTP_(?:408|429|5\d{2})$/;
+const NETWORK_FAILURE_MESSAGE = /\b(?:ECONNABORTED|ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|ENOTFOUND|EPIPE|ETIMEDOUT|EAI_AGAIN|UND_ERR_[A-Z_]+)\b|socket hang up|fetch failed|connection (?:refused|reset|closed|timed out)/i;
+function isTransientFailure(failure) {
+	if (TERMINAL_CODES.has(failure.code)) return false;
+	if (typeof failure.status === "number") return failure.status === 408 || failure.status === 429 || failure.status >= 500 && failure.status <= 599;
+	if (TRANSIENT_CODES.has(failure.code) || HTTP_TRANSIENT_CODE.test(failure.code)) return true;
+	return (failure.code === "UNKNOWN" || failure.code === "PI_AI_ERROR") && NETWORK_FAILURE_MESSAGE.test(failure.message);
+}
+function retryDelayMs(attempt, providerRetryAfterMs) {
+	const local = RETRY_BASE_DELAY_MS * 2 ** Math.max(0, attempt - 1);
+	return Math.min(RETRY_MAX_DELAY_MS, Math.max(local, providerRetryAfterMs !== void 0 && Number.isFinite(providerRetryAfterMs) && providerRetryAfterMs > 0 ? providerRetryAfterMs : 0));
+}
+function decideTransientRetry(input) {
+	if (input.attempts >= 3 || !isTransientFailure(input.failure)) return { kind: "fail" };
+	const attempt = Math.max(0, input.attempts) + 1;
+	const delay = retryDelayMs(attempt, input.failure.providerRetryAfterMs);
+	return {
+		kind: "retry",
+		attempt,
+		retryAt: new Date(input.now + delay).toISOString()
+	};
+}
 // src/service/worker.ts
 const eventQueues = /* @__PURE__ */ new Map();
 let recoveryId = randomUUID();
@@ -36218,6 +36539,96 @@ const finish = singlet((current) => `worker:finish:${current.id}`, async (curren
 	if (ended && closed(ended)) await archiveEndedWorkers(ended.id);
 	await notifyRouter(workerRow, reason);
 });
+async function retryOrFail(current, failure) {
+	const worker = await db.worker.findById(current.id);
+	if (!worker || worker.status !== "running") return;
+	const activity = await session.activity(worker.id).catch(() => null);
+	if (activity && (activity.running || activity.queued)) return;
+	const ticket = await db.ticket.findById(worker.ticketId);
+	if (!ticket || closed(ticket) || ticket.paused || ticket.prState === "merged" || ticket.prState === "closed") {
+		await finish(worker, "failed");
+		return;
+	}
+	const decision = (await db.inbox.listByTicket(ticket.id)).filter((message) => message.kind === "ask" && message.workerId === worker.id && isOpenAsk(message)).length > 0 ? { kind: "fail" } : decideTransientRetry({
+		attempts: worker.retryAttempts,
+		failure,
+		now: Date.now()
+	});
+	if (decision.kind === "fail") {
+		await finish(worker, "failed");
+		return;
+	}
+	await db.worker.scheduleRetry(worker.id, decision.attempt, decision.retryAt);
+}
+async function dispatchRetry(worker, ticket, project, now) {
+	const retryAt = worker.retryAt;
+	if (!retryAt || !await db.worker.claimRetry(worker.id, now)) return;
+	try {
+		const agent = await session.activate(worker.id);
+		const direct = worker.branch === "";
+		let attached = await db.ticketRepository.listWithRepositoryByTicket(ticket.id);
+		if (!attached.length) {
+			const projectRepos = await db.repository.listEnabledByProject(project.id);
+			if (projectRepos.length) {
+				await db.ticketRepository.attachMany(ticket.id, projectRepos.map((repo) => repo.id));
+				attached = await db.ticketRepository.listWithRepositoryByTicket(ticket.id);
+			}
+		}
+		let targetDir = ticket.workspaceDir || worker.workspaceDir || null;
+		if (!direct && attached.length) {
+			const preferredBranch = worker.branch?.trim() || void 0;
+			const prepared = await worktree.prepareTicketWorkspace(ticket.id, attached.map((repo) => ({
+				repositoryId: repo.repositoryId,
+				directory: repo.directory,
+				slug: repo.repositorySlug,
+				defaultBranch: repo.defaultBranch,
+				branch: repo.branch,
+				baseBranch: repo.baseBranch,
+				worktreePath: repo.worktreePath
+			})), preferredBranch ? { branch: preferredBranch } : void 0);
+			targetDir = prepared.workspaceDir;
+			for (const entry of prepared.entries) await db.ticketRepository.setWorktree(ticket.id, entry.repositoryId, {
+				worktreePath: entry.worktreePath,
+				branch: entry.branch,
+				baseBranch: entry.baseBranch
+			}, now);
+			await db.ticket.setWorkspaceDir(ticket.id, prepared.workspaceDir, now);
+			await db.worker.setWorkspaceDir(worker.id, prepared.workspaceDir);
+			const firstEntry = prepared.entries[0];
+			await db.worker.update(worker.id, {
+				workspaceDir: prepared.workspaceDir,
+				branch: firstEntry?.branch ?? (preferredBranch || ticketBranch(ticket.id)),
+				worktree: firstEntry?.worktreePath ?? prepared.workspaceDir
+			});
+		} else if (direct && attached[0]) targetDir = attached[0].directory;
+		const wd = getServerContext(server).workingDirectory;
+		if (wd && targetDir && !samePath(wd.get(agent.session), targetDir)) await wd.set(agent, targetDir);
+		if (stopped) {
+			await db.worker.restoreRetry(worker.id, retryAt);
+			return;
+		}
+		const activity = await session.activity(worker.id).catch(() => null);
+		if (!activity || activity.background) {
+			await db.worker.restoreRetry(worker.id, retryAt);
+			return;
+		}
+		if (activity.running || activity.queued) return;
+		const latestWorker = await db.worker.findById(worker.id);
+		const latestTicket = await db.ticket.findById(ticket.id);
+		if (!latestWorker || latestWorker.status !== "running" || !latestTicket || latestTicket.paused || closed(latestTicket) || latestTicket.prState === "merged" || latestTicket.prState === "closed") {
+			await db.worker.restoreRetry(worker.id, retryAt);
+			return;
+		}
+		await session.send(worker.id, RESUME_NOTE, "queue", `supermesh:retry:${worker.id}:${worker.retryAttempts}:${randomUUID()}`);
+	} catch (error) {
+		if (stopped) {
+			await db.worker.restoreRetry(worker.id, retryAt);
+			return;
+		}
+		getServerContext(server).logger.warn("supermesh: retry dispatch for worker %s failed: %s", worker.id, error instanceof Error ? error.message : String(error));
+		await finish(worker, "failed");
+	}
+}
 const worker = defineService({
 	start() {
 		if (singlet.busy("worker:slots") || eventQueues.size || slotActive > 0) throw new Error("worker_busy");
@@ -36262,7 +36673,10 @@ const worker = defineService({
 			allowed: false,
 			notice: owner ? `工单 ${ticket.id} 的 Worker 记录不存在；请让项目编排重新派工。` : void 0
 		};
-		if (workerRow.status !== "ended") return { allowed: true };
+		if (workerRow.status !== "ended") {
+			if (owner) await db.worker.clearRetry(id, true);
+			return { allowed: true };
+		}
 		if (!owner) return { allowed: false };
 		const current = await db.worker.findDirectExecution(id);
 		if (!current) return {
@@ -36361,6 +36775,7 @@ const worker = defineService({
 					continue;
 				}
 				if (ticket.paused) continue;
+				if (workerRow.retryAt) continue;
 				if (askWait.isSessionWaiting(workerRow.id)) continue;
 				const activity = await session.activity(workerRow.id).catch(() => null);
 				if (!activity || activity.running || activity.background || activity.queued) continue;
@@ -36590,15 +37005,94 @@ const worker = defineService({
 			await finish(workerRow, expired ? "stopped" : void 0);
 		}
 	}),
-	archiveSessions: archiveEndedWorkers,
-	cancel: singlet((ticketId) => `worker:cancel:${ticketId}`, async (ticketId) => {
+	reconcileRetries: singlet("worker:retries", async () => {
 		const now = (/* @__PURE__ */ new Date()).toISOString();
-		for (const current of await db.worker.listByTicket(ticketId)) {
-			if (current.status === "ended") continue;
-			await session.stop(current.id).catch(() => void 0);
-			await db.worker.end(current.id, "stopped", now);
+		for (const worker of await db.worker.listPendingRetries()) {
+			if (stopped) break;
+			const ticket = await db.ticket.findById(worker.ticketId);
+			if (!ticket || closed(ticket)) {
+				await db.worker.end(worker.id, "stopped", now);
+				if (ticket) await archiveEndedWorkers(ticket.id);
+				continue;
+			}
+			if (ticket.paused) {
+				await db.worker.clearRetry(worker.id);
+				await db.worker.end(worker.id, "stopped", now);
+				await db.ticket.setOpenStatus(ticket.id, "running", now);
+				continue;
+			}
+			if (ticket.prState === "merged" || ticket.prState === "closed") {
+				await db.worker.clearRetry(worker.id);
+				await db.worker.end(worker.id, "stopped", now);
+				await finishTicket(ticket.id, "done", now, now);
+				continue;
+			}
+			if (!worker.retryAt || worker.retryAt > now) continue;
+			if (worker.retryAttempts > 3) {
+				await finish(worker, "failed");
+				continue;
+			}
+			const project = await db.project.findById(ticket.projectId);
+			if (!project) {
+				await finish(worker, "failed");
+				continue;
+			}
+			if (!project.enabled) continue;
+			if (session.isArchived(worker.id)) {
+				await db.worker.end(worker.id, "stopped", now);
+				await db.ticket.setOpenStatus(ticket.id, "running", now);
+				continue;
+			}
+			if (askWait.isSessionWaiting(worker.id)) continue;
+			const activity = await session.activity(worker.id).catch(() => null);
+			if (!activity || activity.running || activity.background || activity.queued) continue;
+			if ((await db.inbox.listByTicket(ticket.id)).some((message) => isOpenAsk(message) && message.workerId === worker.id)) continue;
+			const decision = await authorization.recheck(ticket.id, { dedupe: true });
+			if (!decision.allowed) {
+				await authorization.notifyDenied(ticket.id, decision);
+				await db.worker.clearRetry(worker.id);
+				await db.worker.end(worker.id, "stopped", now);
+				await db.ticket.setOpenStatus(ticket.id, "running", now);
+				continue;
+			}
+			await dispatchRetry(worker, ticket, project, now);
 		}
 	}),
+	async cancelPendingRetry(ticketId) {
+		const now = (/* @__PURE__ */ new Date()).toISOString();
+		for (const current of await db.worker.listByTicket(ticketId)) {
+			if (current.status !== "running" || !current.retryAt) continue;
+			await db.worker.clearRetry(current.id);
+			await db.worker.end(current.id, "stopped", now);
+			await db.ticket.setOpenStatus(ticketId, "running", now);
+		}
+	},
+	archiveSessions: archiveEndedWorkers,
+	async stopTicket(ticketId, reason) {
+		return withSlotLock(async () => {
+			const now = (/* @__PURE__ */ new Date()).toISOString();
+			const ticket = await db.ticket.findById(ticketId);
+			if (!ticket) throw new Error("工单不存在");
+			if (closed(ticket)) throw new Error("工单已结束");
+			await db.ticket.finish(ticket.id, "cancelled", now, now, reason);
+			for (const current of await db.worker.listByTicket(ticketId)) {
+				if (current.status === "ended") continue;
+				if (current.status === "running") await session.cancel(current.id).catch(() => void 0);
+				await db.worker.end(current.id, "stopped", now);
+			}
+			return await db.ticket.findById(ticket.id);
+		});
+	},
+	async withdraw(id) {
+		return withSlotLock(async () => {
+			const current = await db.worker.findById(id);
+			if (!current) return "missing";
+			if (current.status === "ended") return "ended";
+			if (current.status === "running") return "running";
+			await db.worker.end(current.id, "stopped", (/* @__PURE__ */ new Date()).toISOString());
+			return "withdrawn";
+		});
+	},
 	rescue: singlet("worker:rescue", async () => {
 		for (const ticket of await db.ticket.listOpen()) {
 			if (stopped) break;
@@ -36655,11 +37149,24 @@ const worker = defineService({
 					continue;
 				}
 				const last = (await session.history(workerRow.id)).events.findLast((event) => event.type === "turn/end" || event.type === "turn/start");
-				if (last?.type === "turn/end" && last.data.reason.kind === "aborted" && last.data.reason.reason.kind !== "disposed") {
-					await db.worker.end(workerRow.id, "stopped", (/* @__PURE__ */ new Date()).toISOString());
-					await db.ticket.setOpenStatus(ticket.id, "running", (/* @__PURE__ */ new Date()).toISOString());
-					continue;
+				if (last?.type === "turn/end") {
+					const reason = last.data.reason;
+					if (reason.kind === "aborted" && reason.reason.kind !== "disposed") {
+						await db.worker.end(workerRow.id, "stopped", (/* @__PURE__ */ new Date()).toISOString());
+						await db.ticket.setOpenStatus(ticket.id, "running", (/* @__PURE__ */ new Date()).toISOString());
+						continue;
+					}
+					if (reason.kind === "error") {
+						if (!workerRow.retryAt) await retryOrFail(workerRow, reason.error);
+						continue;
+					}
+					if (workerRow.retryAt || workerRow.retryAttempts > 0) {
+						await db.worker.clearRetry(workerRow.id, true);
+						workerRow.retryAt = null;
+						workerRow.retryAttempts = 0;
+					}
 				}
+				if (workerRow.retryAt) continue;
 				if ((await db.inbox.listByTicket(ticket.id)).some((message) => isOpenAsk(message) && message.workerId === workerRow.id)) continue;
 				const agent = await session.activate(workerRow.id);
 				const direct = workerRow.branch === "";
@@ -36726,7 +37233,7 @@ const worker = defineService({
 		}
 		for (const ticketId of staleTickets) await archiveEndedWorkers(ticketId);
 	}),
-	observe: singlet((source) => `worker:event:${source.id}`, async (source, event) => {
+	async observe(source, event) {
 		if (!observing || stopped || event.type !== "turn/end") return;
 		if (event.data.reason.kind === "interrupted" || event.data.reason.kind === "aborted" && event.data.reason.reason.kind === "disposed") return;
 		const previous = eventQueues.get(source.id) ?? Promise.resolve();
@@ -36743,14 +37250,18 @@ const worker = defineService({
 				return;
 			}
 			if (activity.running || activity.queued) return;
-			await finish(current, event.data.reason.kind === "error" ? "failed" : event.data.reason.kind === "aborted" ? "stopped" : void 0);
+			if (event.data.reason.kind === "error") {
+				await retryOrFail(current, event.data.reason.error);
+				return;
+			}
+			await finish(current, event.data.reason.kind === "aborted" ? "stopped" : void 0);
 		})();
 		const current = previous.then(action, action).finally(() => {
 			if (eventQueues.get(source.id) === current) eventQueues.delete(source.id);
 		});
 		eventQueues.set(source.id, current);
 		return current;
-	})
+	}
 });
 async function settleReady(ticket, workerRow, now) {
 	const summary = ticket.resultSummary?.trim() || workerRow.report?.trim() || null;
@@ -36974,16 +37485,12 @@ async function bindThreads(input) {
 		await db.thread.bindProject(thread.id, input.projectId);
 	}
 }
-/** 结单话题；合并时顺带关闭同一项目下已结单票关联的 issue。 */
+/** 结单话题；合并时只关闭本次交付明确跟进的 issue，跳过触发来源与仍有活跃票引用的 issue。 */
 async function closeThread(input) {
 	const ended = await db.ticket.closeThread(input.thread.id, input.outcome, input.at);
 	for (const ticketId of ended) await worker.archiveSessions(ticketId);
 	if (input.outcome !== "merged" || !ended.length) return;
-	for (const source of await db.thread.listByChannel(input.channel)) {
-		if (source.kind !== "issue" || source.projectId !== input.projectId || !source.url) continue;
-		if (!(await db.ticketThread.listTicketIds(source.id)).some((id) => ended.includes(id))) continue;
-		await input.closeIssue(source.url).catch(() => void 0);
-	}
+	for (const url of await db.ticketThread.listDeliveredIssueUrls(ended, input.channel, input.projectId)) await input.closeIssue(url).catch(() => void 0);
 }
 // src/channel/bot/ds-bot/questions.ts
 function questionCall({ question, detail, options, multiSelect, allowCustom }, tools) {
@@ -40280,7 +40787,8 @@ function matchesDirectories(project, directories) {
 	return projectDirectories(project).some((projectDir) => directories.some((dir) => isAbsolute(dir) && relative(dir, projectDir) === ""));
 }
 async function loadProjectsWithDirectories() {
-	const [projects, repos] = await Promise.all([db.project.listAll(), db.repository.listAll()]);
+	const projects = await db.project.listAll();
+	const repos = await db.repository.listByProjectIds(projects.map((project) => project.id));
 	const dirsByProject = /* @__PURE__ */ new Map();
 	for (const repo of repos) {
 		if (!repo.enabled) continue;
@@ -40343,4 +40851,4 @@ async function meshRoomProject(chatId, defaultProjectId, workspaceDirectories) {
 		projectStatus: defaultProjectId ? meshProjectOverrideStatus(projects, defaultProjectId) : meshProjectStatus(projects, room.directories, workspaceDirectories)
 	};
 }
-export { relayChatReplyToReception as $, repository as A, registerMissingThreads as B, shell as C, digest as Ct, project as D, text as Dt, githubResource as E, record$2 as Et, authorizationDenialMessage as F, setting as G, triggerStrength as H, askScopeKeyOf as I, filterContextThreadsForRole as J, assertRoleCanReadThread as K, askWait as L, references as M, chatEnvironment as N, bot as O, timestamp as Ot, authorization as P, relayChatAskToReception as Q, isChannelAdministrator as R, git$1 as S, isForbiddenRepoPath as St, isGitChannelId as T, number as Tt, chat as U, resolveChatTriggerAuthority as V, roleModel as W, isThreadSubscribedForTrigger as X, filterTicketThreadsForRole as Y, markThread as Z, normalizeAndValidateTicketApproval as _, isChatChannelId as _t, worker as a, ticketAllowed as at, isBotChannelId as b, isOpenAsk as bt, notifyTicketReady as c, readChatArchive as ct, isMemorySection as d, defineService as dt, replyKey as et, memory as f, CHAT_SCENARIO_PRESET_LABELS as ft, hasTicketApprovalGrant as g, resolveGroupPolicy as gt, findTicketApprovalGrant as h, resolveEffectivePersona as ht, extractBotScopeAndId as i, addressedToBot as it, worktree as j, inbox as k, ChannelError as kt, session as l, singlet as lt, consumeTicketApprovalGrant as m, isGroupListened as mt, formatRoundContext as n, shortKind as nt, notifyFeishuTicketCreated as o, ticketAuthorizationRequired as ot, channel as p, extractChatScopeAndId as pt, channelResource as q, enqueueQuestion as r, questionParameters as rt, syncRunningFeishuProgressCards as s, triggerRouting as st, registerDsBot as t, requireObserved as tt, server as u, deliverable as ut, registerTicketApproval as v, listChatChannelIds as vt, hasGitCapability as w, now as wt, courier as x, DSH_PLUGIN_HOME as xt, resolveEffectiveTicketPolicy as y, db as yt, latestTriggerStrength as z };
+export { markThread as $, bot as A, timestamp as At, isChannelAdministrator as B, git$1 as C, DSH_PLUGIN_HOME as Ct, isGitChannelId as D, number as Dt, hasGitCapability as E, now as Et, chatEnvironment as F, chat as G, registerMissingThreads as H, authorization as I, assertRoleCanReadThread as J, roleModel as K, authorizationDenialMessage as L, repository as M, worktree as N, githubResource as O, record$2 as Ot, references as P, isThreadSubscribedForTrigger as Q, askScopeKeyOf as R, courier as S, isOpenAsk as St, getGitProvider as T, digest as Tt, resolveChatTriggerAuthority as U, latestTriggerStrength as V, triggerStrength as W, filterContextThreadsForRole as X, channelResource as Y, filterTicketThreadsForRole as Z, hasTicketApprovalGrant as _, resolveEffectivePersona as _t, worker as a, questionParameters as at, resolveEffectiveTicketPolicy as b, listChatChannelIds as bt, notifyTicketReady as c, ticketAuthorizationRequired as ct, server as d, singlet as dt, relayChatAskToReception as et, isMemorySection as f, deliverable as ft, findTicketApprovalGrant as g, isGroupListened as gt, consumeTicketApprovalGrant as h, extractChatScopeAndId as ht, extractBotScopeAndId as i, shortKind as it, inbox as j, ChannelError as jt, project as k, text as kt, result as l, triggerRouting as lt, channel as m, CHAT_SCENARIO_PRESET_LABELS as mt, formatRoundContext as n, replyKey as nt, notifyFeishuTicketCreated as o, addressedToBot as ot, memory as p, defineService as pt, setting as q, enqueueQuestion as r, requireObserved as rt, syncRunningFeishuProgressCards as s, ticketAllowed as st, registerDsBot as t, relayChatReplyToReception as tt, session as u, readChatArchive as ut, normalizeAndValidateTicketApproval as v, resolveGroupPolicy as vt, shell as w, isForbiddenRepoPath as wt, isBotChannelId as x, db as xt, registerTicketApproval as y, isChatChannelId as yt, askWait as z };

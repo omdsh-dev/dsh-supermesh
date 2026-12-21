@@ -14,8 +14,8 @@ export function Activity(): ReactNode {
   const { setActivitySubTab } = useActions()
   const tabsId = useId().replaceAll(':', '')
   const tabs: [SegmentedTab<ActivitySubTab>, SegmentedTab<ActivitySubTab>] = [
-    { value: 'chat', label: t('tabChats'), id: `${tabsId}-chat`, panelId: `${tabsId}-chat-panel` },
     { value: 'trigger', label: t('tabTriggers'), id: `${tabsId}-trigger`, panelId: `${tabsId}-trigger-panel` },
+    { value: 'chat', label: t('tabChats'), id: `${tabsId}-chat`, panelId: `${tabsId}-chat-panel` },
   ]
 
   return (

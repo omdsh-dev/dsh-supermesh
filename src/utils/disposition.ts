@@ -6,6 +6,7 @@ const ADMISSION_REASONS: Record<string, string> = {
   not_administrator: '发送者不在管理员名单中；请由管理员发起，或将其加入管理员名单',
   ignored_thread: '话题已忽略且未重新 @ 提及；如需处理，请重新 @ 提及',
   not_mentioned: '未 @ 提及，只记录为时间线；如需处理，请 @ 提及机器人',
+  addressed_elsewhere: '消息只 @ 了其他人、未 @ 机器人，发给其他成员处理',
   user_denied: '发送者已被加入黑名单；请调整渠道黑名单后再试',
   user_not_allowed: '发送者不在允许名单中；请由管理员将其加入渠道允许名单',
   group_not_listened: '群聊未开启监听；请在渠道设置中监听该群',

@@ -17,7 +17,7 @@ export function Filters({
   const { filters, openFilter } = useStore(state => state.ticket)
   const { setTicketFilters, resetTicketFilters, setTicketFilterMenu } = useActions()
   const projects = useQuery({ queryKey: keys.project, queryFn: () => getApiSupermeshProject() })
-  const active = Boolean(filters.query.trim() || filters.channel !== 'all' || filters.projectId !== 'all' || filters.showCancelled)
+  const active = Boolean(filters.query.trim() || filters.channel !== 'all' || filters.projectId !== 'all' || filters.status !== 'all' || filters.showCancelled)
   const projectItems = [
     { id: 'all', label: t('ticketAllProjects') },
     ...(projects.data ?? [])
@@ -32,13 +32,14 @@ export function Filters({
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Input
-        type="search"
+        type="text"
         value={filters.query}
         onChange={event => setTicketFilters({ query: event.currentTarget.value })}
         placeholder={t('ticketSearch')}
         aria-label={t('ticketSearch')}
         className="min-w-44 flex-1 !text-xs"
       />
+      {active && <Button size="sm" variant="ghost" onClick={resetTicketFilters}>{t('triggerReset')}</Button>}
       {menus.map((menu) => {
         const currentLabel = menu.items.find(item => item.id === filters[menu.key])?.label ?? menu.items[0]?.label ?? ''
         return (
@@ -46,6 +47,7 @@ export function Filters({
             key={menu.key}
             open={openFilter === menu.key}
             items={menu.items}
+            maxVisibleRows={menu.key === 'projectId' ? 8 : undefined}
             selectedId={filters[menu.key]}
             onClose={() => setTicketFilterMenu(null)}
             onSelect={value => setTicketFilters({ [menu.key]: value } as Partial<TicketFilters>)}
@@ -79,7 +81,6 @@ export function Filters({
           onChange={showCancelled => setTicketFilters({ showCancelled })}
         />
       </div>
-      {active && <Button size="sm" variant="ghost" onClick={resetTicketFilters}>{t('triggerReset')}</Button>}
     </div>
   )
 }

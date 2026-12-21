@@ -16,7 +16,6 @@ import { Activity } from '@/client/pages/activity/page'
 import { ChannelDetail } from '@/client/pages/channel/detail/page'
 import { Channel } from '@/client/pages/channel/page'
 import { Overview } from '@/client/pages/overview/page'
-import { Project } from '@/client/pages/project/page'
 import { ResultPage } from '@/client/pages/result/page'
 import { Setting } from '@/client/pages/setting/page'
 import { TicketDetail } from '@/client/pages/ticket/detail/page'
@@ -27,7 +26,6 @@ const TABS = [
   { kind: 'overview', label: 'tabOverview' },
   { kind: 'ticket', label: 'tabTickets' },
   { kind: 'activity', label: 'tabActivity' },
-  { kind: 'project', label: 'tabProjects' },
   { kind: 'channel', label: 'tabChannels' },
   { kind: 'setting', label: 'tabSettings' },
 ] as const
@@ -37,8 +35,6 @@ function tabOf(page: Page): TabKind {
     return 'ticket'
   if (page === 'activity' || page === 'chat' || page === 'trigger' || page === 'trigger/detail')
     return 'activity'
-  if (page === 'project')
-    return 'project'
   if (page === 'channel' || page === 'channel/detail')
     return 'channel'
   if (page === 'setting')
@@ -97,9 +93,13 @@ export function Panel(): ReactNode {
   })
   const selectedTicketId = useStore(state => state.navigation.ticketId)
   const page = useStore(state => state.navigation.page)
+  const overviewView = useStore(state => state.overview.view)
   const graphFullscreen = useStore(state => state.graph.fullscreen)
   const ticketFullscreen = useStore(state => state.ticket.fullscreen)
-  const workspaceFullscreen = page === 'ticket' && (graphFullscreen || ticketFullscreen)
+  const boardView = useStore(state => state.ticket.viewMode === 'board')
+  const fillBoard = page === 'ticket' && boardView && !ticketFullscreen
+  const workspaceFullscreen = (page === 'overview' && overviewView === 'hierarchy' && graphFullscreen)
+    || (page === 'ticket' && ticketFullscreen)
   const { go: navigate, syncHash } = useActions()
 
   // keep:effect Synchronize browser URL hash deep links (such as #/result/:id) into panel navigation state.
@@ -166,6 +166,7 @@ export function Panel(): ReactNode {
                 align="end"
                 portal
                 items={projectItems}
+                maxVisibleRows={8}
                 onClose={() => setProjectMenuOpen(false)}
                 onSelect={(projectId) => {
                   setProjectMenuOpen(false)
@@ -197,12 +198,12 @@ export function Panel(): ReactNode {
           </div>
           <div className="w-full min-w-0 overflow-x-auto"><SegmentedTabs size="sm" items={items} value={tab} onChange={navigate} label={t('tabsLabel')} className="w-fit" /></div>
         </header>
-        <div id={`${tabsId}-${tab}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${tab}`} className="mt-6 flex w-full min-w-0 max-w-300 flex-none flex-col gap-6">
+        <div id={`${tabsId}-${tab}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${tab}`} className={`mt-6 flex w-full min-w-0 max-w-300 flex-col gap-6 ${fillBoard ? 'min-h-80 flex-1' : 'flex-none'}`}>
           {opening.error && <p role="alert">{opening.error.message}</p>}
           {openingManager.error && <p role="alert">{openingManager.error.message}</p>}
           {settings.error && <p role="alert">{settings.error.message}</p>}
           {togglePush.error && <p role="alert">{t('inboxPushFailed')}</p>}
-          <div key={page} className={workspaceFullscreen ? 'min-w-0' : 'supermesh-view-enter min-w-0'}>
+          <div key={page} className={`min-w-0 ${workspaceFullscreen ? '' : 'supermesh-view-enter'} ${fillBoard ? 'flex min-h-0 flex-1 flex-col' : ''}`}>
             <Switch value={page}>
               <Case cond="overview"><Overview /></Case>
               <Case cond="ticket"><Ticket /></Case>
@@ -212,7 +213,6 @@ export function Panel(): ReactNode {
               <Case cond="chat"><Activity /></Case>
               <Case cond="trigger"><Activity /></Case>
               <Case cond="trigger/detail"><TriggerDetail /></Case>
-              <Case cond="project"><Project /></Case>
               <Case cond="channel"><Channel /></Case>
               <Case cond="channel/detail"><ChannelDetail /></Case>
               <Case cond="setting"><Setting /></Case>

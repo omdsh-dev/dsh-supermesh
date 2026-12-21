@@ -100,6 +100,7 @@ describe('多仓库管理、共享工单工作区与双模合入', () => {
     const project = await db.project.createProject({
       id: `proj_${randomUUID().slice(0, 8)}`,
       name: 'Multi Repo Lifecycle',
+      isGroup: 1,
     })
     createdProjectIds.push(project.id)
 
@@ -153,6 +154,7 @@ describe('多仓库管理、共享工单工作区与双模合入', () => {
     const project = await db.project.createProject({
       id: `proj_${randomUUID().slice(0, 8)}`,
       name: 'Dual Repo Delivery',
+      isGroup: 1,
     })
     createdProjectIds.push(project.id)
 

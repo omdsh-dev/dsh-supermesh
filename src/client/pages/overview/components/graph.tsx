@@ -53,6 +53,7 @@ export function Graph(): ReactNode {
         </div>
         {fullscreen && !laid.nodes.length && (
           <Button
+            className="supermesh-icon-button"
             size="sm"
             variant="outline"
             title={t('graphExitFullscreen')}

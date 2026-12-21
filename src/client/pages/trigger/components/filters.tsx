@@ -18,7 +18,7 @@ export function Filters(): ReactNode {
   ]
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Input type="search" value={filters.query} onChange={event => setTriggerFilters({ query: event.currentTarget.value })} placeholder={t('triggerSearch')} aria-label={t('triggerSearch')} className="min-w-48 flex-1 !text-xs" />
+      <Input type="text" value={filters.query} onChange={event => setTriggerFilters({ query: event.currentTarget.value })} placeholder={t('triggerSearch')} aria-label={t('triggerSearch')} className="min-w-48 flex-1 !text-xs" />
       {active && <Button size="sm" variant="ghost" onClick={resetTriggerFilters}>{t('triggerReset')}</Button>}
       {menus.map(menu => (
         <Menu

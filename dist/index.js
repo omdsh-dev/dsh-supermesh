@@ -1,4 +1,4 @@
-import { $ as relayChatReplyToReception, A as repository, B as registerMissingThreads, C as shell, Ct as digest, D as project, Dt as text, E as githubResource, Et as record, F as authorizationDenialMessage, G as setting, H as triggerStrength, I as askScopeKeyOf, J as filterContextThreadsForRole, K as assertRoleCanReadThread, L as askWait, M as references, N as chatEnvironment, O as bot, Ot as timestamp, P as authorization, Q as relayChatAskToReception, R as isChannelAdministrator, S as git, St as isForbiddenRepoPath, T as isGitChannelId, Tt as number, U as chat, V as resolveChatTriggerAuthority, W as roleModel, X as isThreadSubscribedForTrigger, Y as filterTicketThreadsForRole, Z as markThread, _ as normalizeAndValidateTicketApproval, _t as isChatChannelId, a as worker$1, at as ticketAllowed, b as isBotChannelId, bt as isOpenAsk, c as notifyTicketReady, ct as readChatArchive, d as isMemorySection, dt as defineService, et as replyKey, f as memory, ft as CHAT_SCENARIO_PRESET_LABELS, g as hasTicketApprovalGrant, gt as resolveGroupPolicy, h as findTicketApprovalGrant, ht as resolveEffectivePersona, i as extractBotScopeAndId, it as addressedToBot, j as worktree, k as inbox, kt as ChannelError, l as session, lt as singlet, m as consumeTicketApprovalGrant, mt as isGroupListened, n as formatRoundContext, nt as shortKind, o as notifyFeishuTicketCreated, ot as ticketAuthorizationRequired, p as channel, pt as extractChatScopeAndId, q as channelResource, r as enqueueQuestion, rt as questionParameters, s as syncRunningFeishuProgressCards, st as triggerRouting, t as registerDsBot, tt as requireObserved, u as server, ut as deliverable, v as registerTicketApproval, vt as listChatChannelIds, w as hasGitCapability, wt as now, x as courier, xt as DSH_PLUGIN_HOME, y as resolveEffectiveTicketPolicy, yt as db, z as latestTriggerStrength } from "./room-BtRJxKpq.js";
+import { $ as markThread, A as bot, At as timestamp, B as isChannelAdministrator, C as git, Ct as DSH_PLUGIN_HOME, D as isGitChannelId, Dt as number, E as hasGitCapability, Et as now, F as chatEnvironment, G as chat, H as registerMissingThreads, I as authorization, J as assertRoleCanReadThread, K as roleModel, L as authorizationDenialMessage, M as repository, N as worktree, O as githubResource, Ot as record, P as references, Q as isThreadSubscribedForTrigger, R as askScopeKeyOf, S as courier, St as isOpenAsk, T as getGitProvider, Tt as digest, U as resolveChatTriggerAuthority, V as latestTriggerStrength, W as triggerStrength, X as filterContextThreadsForRole, Y as channelResource, Z as filterTicketThreadsForRole, _ as hasTicketApprovalGrant, _t as resolveEffectivePersona, a as worker$1, at as questionParameters, b as resolveEffectiveTicketPolicy, bt as listChatChannelIds, c as notifyTicketReady, ct as ticketAuthorizationRequired, d as server, dt as singlet, et as relayChatAskToReception, f as isMemorySection, ft as deliverable, g as findTicketApprovalGrant, gt as isGroupListened, h as consumeTicketApprovalGrant, ht as extractChatScopeAndId, i as extractBotScopeAndId, it as shortKind, j as inbox, jt as ChannelError, k as project, kt as text, l as result, lt as triggerRouting, m as channel, mt as CHAT_SCENARIO_PRESET_LABELS, n as formatRoundContext, nt as replyKey, o as notifyFeishuTicketCreated, ot as addressedToBot, p as memory, pt as defineService, q as setting, r as enqueueQuestion, rt as requireObserved, s as syncRunningFeishuProgressCards, st as ticketAllowed, t as registerDsBot, tt as relayChatReplyToReception, u as session, ut as readChatArchive, v as normalizeAndValidateTicketApproval, vt as resolveGroupPolicy, w as shell, wt as isForbiddenRepoPath, x as isBotChannelId, xt as db, y as registerTicketApproval, yt as isChatChannelId, z as askWait } from "./room-BV6T6lH1.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1322,6 +1322,13 @@ async function assertResultReady(triggerId, threadId, identity) {
 function isDirectBotDelegation(thread) {
 	return thread.kind === "chat" && isBotChannelId(thread.channelId) && bot.isDirectBotDelegation(thread);
 }
+async function triggerMentionedOthers(trigger, thread) {
+	if (!trigger.human || trigger.kind !== "comment" || !trigger.text || !isGitChannelId(thread.channelId)) return false;
+	const provider = getGitProvider(thread.channelId);
+	if (!provider) return false;
+	const bots = (await db.channelAccount.findByChannel(thread.channelId)).filter((account) => account.role === "bot");
+	return provider.mentionedOthers(trigger.text, bots);
+}
 async function noticeReply(args, identity, exec, refs) {
 	const targetHandle = args.target?.trim();
 	if (!targetHandle) throw new Error("notice 必须提供环境注入的 target 句柄");
@@ -1447,7 +1454,8 @@ const send_channel = defineTool({
 		const subscribed = await isThreadSubscribedForTrigger(thread.id, trigger.at);
 		if (!addressedToBot({
 			mentioned: Boolean(trigger.mentioned),
-			subscribed
+			subscribed,
+			mentionedOthers: await triggerMentionedOthers(trigger, thread)
 		})) {
 			if (thread.kind === "chat") throw new Error("这条群聊消息没有 @ bot，也没有对应建单订阅，不能直接对外发言：若需人工确认建单请调用 ask_user（附 triggerId 与 approval），无需跟进则保持静默并结束邮件");
 			throw new Error("这条消息没有 @ bot，也不是已订阅话题上的跟进：只做分诊记录，不对外发言");
@@ -2390,6 +2398,37 @@ function formatTicketList(refs, rows) {
 	for (const row of view) if (row.prepareError) lines.push(`blocked ${row.id}: prepareError=${row.prepareError}`);
 	return lines.join("\n");
 }
+// src/service/ticket-stop.ts
+const closed = (ticket) => ticket.status === "done" || ticket.status === "cancelled";
+async function verifiedAdministrator(trigger) {
+	if (isChatChannelId(trigger.channelId) || isBotChannelId(trigger.channelId)) return (await resolveChatTriggerAuthority(trigger))?.canDispatch === true;
+	return isChannelAdministrator(trigger.channelId, trigger.actorName);
+}
+const ticketStop = defineService({ async stop(input) {
+	const ticket = await db.ticket.findById(input.ticketId);
+	if (!ticket || ticket.projectId !== input.projectId) throw new Error("工单不存在或不属于当前项目");
+	if (closed(ticket)) throw new Error("工单已结束");
+	const trigger = await db.trigger.findById(input.triggerId);
+	if (!trigger) throw new Error("触发不存在");
+	if (!trigger.human) throw new Error("停止工单必须绑定人发出的触发");
+	if (!(await db.ticketThread.listByTicket(ticket.id)).some((row) => row.threadId === trigger.threadId && row.relation !== "context") && !await verifiedAdministrator(trigger)) throw new Error("停止工单必须绑定本票来源或跟进话题的人类触发，或已验证管理员发出的触发");
+	const reason = input.reason?.trim() || "人类要求停止";
+	await result.dismiss(ticket.id, reason);
+	const endedAt = (await db.ticket.findById(ticket.id))?.endedAt ?? (/* @__PURE__ */ new Date()).toISOString();
+	await db.triggerDisposition.append({
+		triggerId: trigger.id,
+		stage: "stop",
+		outcome: "cancelled",
+		reason: `${reason} · 操作者=${trigger.actorName ?? "未知"} · 来源=${trigger.channelId} · 话题=${trigger.threadId}`,
+		at: endedAt,
+		ticketId: ticket.id
+	});
+	return {
+		ticketId: ticket.id,
+		endedAt,
+		reason
+	};
+} });
 // src/ai/manager/tools/ticket.ts
 const list_ticket$1 = defineTool({
 	name: "list_ticket",
@@ -2493,7 +2532,7 @@ const link_ticket = defineTool({
 });
 const stop_ticket = defineTool({
 	name: "stop_ticket",
-	description: "按人的明确要求结单为 cancelled。必须绑一条 human=true 的触发 —— 停止是人的决定，不是编排的判断。",
+	description: "按人的明确要求取消工单，并撤回其排队或运行中的 Worker。",
 	parameters: {
 		ticketId: {
 			type: "string",
@@ -2503,7 +2542,7 @@ const stop_ticket = defineTool({
 		triggerId: {
 			type: "string",
 			required: true,
-			description: "人说停的那条触发。必须是 human=true，否则拒绝。"
+			description: "人说停的那条触发：必须是本票来源或跟进话题中的人类触发，或已验证管理员发出的触发。"
 		},
 		reason: {
 			type: "string",
@@ -2525,18 +2564,12 @@ const stop_ticket = defineTool({
 		if (identity?.role !== "manager" || !identity.projectId) throw new Error("仅项目编排可调用");
 		const ticket = await db.ticket.requireOpen(args.ticketId, identity.projectId);
 		const refs = await references.load(identity);
-		const trigger = await db.trigger.findById(refs.resolve("tr", args.triggerId));
-		if (!trigger || trigger.human !== 1) throw new Error("停止工单必须绑定 human=true 的触发");
-		if (!(await db.ticketThread.listByTicket(ticket.id)).some((row) => row.threadId === trigger.threadId && row.relation !== "context")) throw new Error("停止触发不属于当前工单来源");
-		const now = (/* @__PURE__ */ new Date()).toISOString();
-		await db.ticket.finish(ticket.id, "cancelled", now, now, args.reason ?? "人类要求停止");
-		for (const worker of await db.worker.listByTicket(ticket.id)) {
-			if (worker.status === "ended") continue;
-			if (worker.status === "running") await session.cancel(worker.id).catch(() => void 0);
-			await db.worker.end(worker.id, "stopped", (/* @__PURE__ */ new Date()).toISOString());
-		}
-		await worker$1.archiveSessions(ticket.id);
-		return `cancelled ${ticket.id}`;
+		return `cancelled ${(await ticketStop.stop({
+			ticketId: ticket.id,
+			projectId: identity.projectId,
+			triggerId: refs.resolve("tr", args.triggerId),
+			reason: args.reason
+		})).ticketId}`;
 	}
 });
 const retry_ticket = defineTool({
@@ -2562,7 +2595,7 @@ const retry_ticket = defineTool({
 		if (identity?.role !== "manager" || !identity.projectId) throw new Error("仅项目编排可调用");
 		const ticket = await db.ticket.requireOpen(args.ticketId, identity.projectId);
 		const old = (await db.worker.listByTicket(ticket.id)).at(-1);
-		if (!old || old.reportState !== "failed") throw new Error("只允许重试 failed Worker");
+		if (!old || old.reportState !== "failed" && !(old.endedReason === "failed" && old.startedAt)) throw new Error("只允许重试 failed Worker");
 		const decision = await authorization.recheck(ticket.id);
 		if (!decision.allowed) throw new Error(authorizationDenialMessage(ticket.id, decision.reason));
 		const refs = await references.load(identity);
@@ -2739,6 +2772,7 @@ const send = defineTool({
 		if (worker.status === "ended") {
 			if (!await worker$1.resume(worker.id, (/* @__PURE__ */ new Date()).toISOString(), human ? { priority: "human" } : {})) throw new Error("Worker 槽位已满，暂时无法直接发送，请稍后重试或改为排队派工");
 		}
+		await db.worker.clearRetry(worker.id, true);
 		await session.activate(worker.id);
 		await db.worker.resume(worker.id, (/* @__PURE__ */ new Date()).toISOString());
 		await session.send(worker.id, refs.text(args.text), args.mode === "interrupt" ? "interrupt" : "wake");
@@ -2786,12 +2820,12 @@ const view = defineTool({
 });
 const cancel = defineTool({
 	name: "cancel",
-	description: "中断 Worker 当前回合：那一次回合作废，会话不结束，之后还能用 send 继续。票已结束也能停，只看 Worker 是否还活着。",
+	description: "取消 Worker：运行中中断当前回合，排队中撤回排队且不再自动启动。",
 	parameters: {
 		workerId: {
 			type: "string",
 			required: true,
-			description: "要中止的 Worker。"
+			description: "要取消的 Worker。"
 		},
 		keepInbox: {
 			type: "boolean",
@@ -2817,7 +2851,14 @@ const cancel = defineTool({
 		const ticket = await db.ticket.findById(worker.ticketId);
 		if (!ticket || ticket.projectId !== identity.projectId) throw new Error("Worker 不属于当前项目");
 		if (worker.status === "ended") throw new Error("Worker 已结束");
+		if (worker.status === "queued") {
+			const outcome = await worker$1.withdraw(worker.id);
+			if (outcome === "missing") throw new Error("Worker 不存在");
+			if (outcome === "ended") throw new Error("Worker 已结束");
+			if (outcome === "withdrawn") return `accepted worker=${refs.short("s", worker.id)} · cancelled`;
+		}
 		await session.cancel(worker.id, args.keepInbox);
+		await db.worker.clearRetry(worker.id);
 		return `accepted worker=${refs.short("s", worker.id)} · cancelled`;
 	}
 });
@@ -3738,7 +3779,7 @@ const SOURCE_KIND_LABELS = {
 };
 const list_projects = defineTool({
 	name: "list_projects",
-	description: "列出项目及其绑定的全部 Git 仓库（同时包含有远端仓库和纯本地无远端仓库）。可按 projectId 查看单个项目，或筛选仅启用项目。",
+	description: "列出独立仓库与分组项目，包含远端及纯本地 Git 仓库。同一分组的所有仓库作为一个项目处理，共用 projectId。可按 projectId 查看单个项目，或筛选仅启用项目。",
 	parameters: {
 		projectId: {
 			type: "string",
@@ -3766,7 +3807,8 @@ const list_projects = defineTool({
 		if (identity.role !== "orchestrator" && identity.role !== "reception") throw new Error("仅前台接待或主编排可调用");
 		const refs = await references.load(identity);
 		const projectId = args.projectId?.trim() ? refs.resolve("p", args.projectId.trim()) : void 0;
-		const projects = projectId ? [await db.project.findById(projectId)].filter((row) => Boolean(row)) : args.enabledOnly ? await db.project.listEnabled() : await db.project.listAll();
+		const visible = await db.project.listVisible(Boolean(args.enabledOnly));
+		const projects = projectId ? visible.filter((project) => project.id === projectId) : visible;
 		if (projectId && !projects.length) throw new Error("项目不存在");
 		const repos = await db.repository.listByProjectIds(projects.map((project) => project.id));
 		const byProject = /* @__PURE__ */ new Map();
@@ -3779,6 +3821,7 @@ const list_projects = defineTool({
 		const items = projects.map((project) => ({
 			id: project.id,
 			name: project.name,
+			isGroup: Boolean(project.isGroup),
 			enabled: Boolean(project.enabled),
 			defaultMainAgentId: project.defaultMainAgentId,
 			repositories: (byProject.get(project.id) ?? []).map((repo) => ({
@@ -3797,6 +3840,7 @@ const list_projects = defineTool({
 		const lines = [toon({ projects: view.map((project) => ({
 			id: project.id,
 			name: project.name,
+			isGroup: project.isGroup,
 			enabled: project.enabled,
 			repoCount: project.repositories.length
 		})) })];
@@ -3818,7 +3862,7 @@ const list_projects = defineTool({
 });
 const create_project = defineTool({
 	name: "create_project",
-	description: "创建一个新的项目（Project 业务容器，不涉及磁盘或 Git 操作）。建完后如需绑定已有本地目录、克隆远端仓或初始化新仓，请调用 request_add_repository 经人类确认。",
+	description: "创建一个空分组，组内仓库按同一个项目处理。添加独立仓库无需先建组，直接调用 request_add_repository 经人类确认。",
 	parameters: {
 		name: {
 			type: "string",
@@ -3849,6 +3893,7 @@ const create_project = defineTool({
 		const project = await db.project.createProject({
 			id: randomUUID(),
 			name,
+			isGroup: 1,
 			enabled: 1,
 			defaultMainAgentId: args.defaultMainAgentId?.trim() || identity.mainAgentId || null
 		});
@@ -5435,12 +5480,9 @@ async function ticketRepositories(ticket) {
 	}));
 }
 async function candidateRepositories(ticket, repositoryId) {
-	if (repositoryId) {
-		const repo = await db.repository.findById(repositoryId);
-		return repo && repo.projectId === ticket.projectId ? [repo] : [];
-	}
-	const attached = await db.ticketRepository.listByTicket(ticket.id);
 	const projectRepos = await db.repository.listByProject(ticket.projectId);
+	if (repositoryId) return projectRepos.filter((repo) => repo.id === repositoryId);
+	const attached = await db.ticketRepository.listByTicket(ticket.id);
 	const attachedIds = new Set(attached.map((item) => item.repositoryId));
 	return [...projectRepos.filter((repo) => attachedIds.has(repo.id)), ...projectRepos.filter((repo) => !attachedIds.has(repo.id))];
 }
@@ -6260,6 +6302,7 @@ async function activate() {
 		}, () => track(async () => {
 			await worker$1.rescue();
 			await worker$1.reconcileBackground();
+			await worker$1.reconcileRetries();
 			await inbox.deliverAnswers();
 			await inbox.deliver();
 			await worker$1.reconcile();
@@ -6362,13 +6405,15 @@ async function apply(ctx) {
 	ctx.on("agent/created", ({ agent, source }) => handleAgentCreated(ctx, agent, source));
 	ctx.on("session/event", handleSessionEvent);
 	ctx.inject(["dsBotPlugins", "llm"], registerDsBot);
-	await ctx.effect(() => server(ctx, { admit: (event) => ctx.connection.admit({ headers: event.req.headers }) }), "supermesh:routes");
-	await ctx.effect(() => skill.install(ctx), "supermesh:skills");
-	for (const agent of existing) {
-		const identity = await session.resolve(agent.id);
-		if (identity && ctx.agents.get(agent.id) === agent) await attachAgentSkills(ctx, agent, identity.role);
-	}
-	await ctx.effect(() => runtime.start(), "supermesh:runtime");
+	await ctx.effect(async function* () {
+		yield server(ctx, { admit: (event) => ctx.connection.admit({ headers: event.req.headers }) });
+		yield await skill.install(ctx);
+		for (const agent of existing) {
+			const identity = await session.resolve(agent.id);
+			if (identity && ctx.agents.get(agent.id) === agent) await attachAgentSkills(ctx, agent, identity.role);
+		}
+		yield await runtime.start();
+	}, "supermesh:runtime");
 	for (const agent of existing) {
 		const identity = await session.resolve(agent.id);
 		if (identity && ctx.agents.get(agent.id) === agent) await chatEnvironment.attach(agent, identity);

@@ -51,16 +51,18 @@ export const githubCi = defineService({
     await courier.record('github', root.slice(6), `ci_runs:${head}`, result)
     return result
   },
-  async branch(remote: GitHubCiRemote, projectId: string, branch: string, signal?: AbortSignal): Promise<void> {
+  async branch(remote: GitHubCiRemote, projectId: string, branch: string, signal?: AbortSignal, scope?: string): Promise<void> {
     await remote.project(projectId)
     const repos = (await db.repository.listEnabledByProject(projectId))
       .map(repo => githubResource.of(repo.remoteUrl))
       .filter((name): name is string => Boolean(name))
     for (const repository of [...new Set(repos)]) {
+      if (scope && scope !== repository)
+        continue
       const ref = `${repository}:branch:${branch}`
       if (!await isBranchCiObserved('github', projectId, ref, branch))
         continue
-      await remote.probe(projectId, signal)
+      await remote.probe(projectId, signal, repository)
       const commit = record(await remote.request(GITHUB_SITE, `repos/${repository}/commits/${encodeURIComponent(branch)}`, signal))
       const head = text(commit.sha)
       const snapshot = await githubCi.snapshot(remote, `repos/${repository}`, head, signal)
@@ -85,7 +87,6 @@ export const githubPull = defineService({
   async collect(remote: GitHubPullRemote, projectId: string, threadId: string, signal?: AbortSignal): Promise<{ ok: boolean, reason?: string, location?: string }> {
     return singlet.immediate(`github:exclusive:pull:${threadId}`, async () => {
       await remote.project(projectId)
-      await remote.probe(projectId, signal)
       const thread = await db.thread.findById(threadId)
       if (!thread?.url || thread.kind !== 'pull')
         throw new ChannelError('invalid_pull_request')
@@ -94,6 +95,7 @@ export const githubPull = defineService({
       const matchedRepo = projectRepos.find(repo => githubResource.of(repo.remoteUrl) === target.repository)
       if (!matchedRepo)
         throw new ChannelError('source_repository_mismatch')
+      await remote.probe(projectId, signal, target.repository)
       const root = `repos/${target.repository}`
       const detail = record(await remote.request(GITHUB_SITE, `${root}/pulls/${target.number}`, signal))
       githubResource.validate(detail, target)

@@ -56,77 +56,20 @@ CREATE TABLE "ticket_media" (
     CONSTRAINT "ticket_media_ticketId_fkey" FOREIGN KEY ("ticketId") REFERENCES "ticket" ("id") ON DELETE CASCADE ON UPDATE CASCADE
 );
 
--- RedefineTables
-PRAGMA defer_foreign_keys=ON;
-PRAGMA foreign_keys=OFF;
-CREATE TABLE "new_project" (
-    "id" TEXT NOT NULL PRIMARY KEY,
-    "name" TEXT NOT NULL,
-    "enabled" BOOLEAN NOT NULL DEFAULT true,
-    "isDefault" BOOLEAN NOT NULL DEFAULT false,
-    "orchestratorSessionId" TEXT,
-    "defaultMainAgentId" TEXT,
-    "createdAt" TEXT NOT NULL,
-    "updatedAt" TEXT NOT NULL,
-    CONSTRAINT "project_defaultMainAgentId_fkey" FOREIGN KEY ("defaultMainAgentId") REFERENCES "main_agent" ("id") ON DELETE SET NULL ON UPDATE CASCADE
-);
-INSERT INTO "new_project" ("createdAt", "defaultMainAgentId", "enabled", "id", "name", "orchestratorSessionId", "updatedAt") SELECT "createdAt", "defaultMainAgentId", "enabled", "id", "name", "orchestratorSessionId", "updatedAt" FROM "project";
-DROP TABLE "project";
-ALTER TABLE "new_project" RENAME TO "project";
-CREATE INDEX "project_defaultMainAgentId_idx" ON "project"("defaultMainAgentId");
-CREATE TABLE "new_ticket" (
-    "id" TEXT NOT NULL PRIMARY KEY,
-    "projectId" TEXT NOT NULL,
-    "channelId" TEXT NOT NULL,
-    "mainAgentId" TEXT,
-    "title" TEXT NOT NULL,
-    "description" TEXT,
-    "status" TEXT NOT NULL,
-    "deliveryMode" TEXT NOT NULL DEFAULT 'code',
-    "resultSummary" TEXT,
-    "workspaceDir" TEXT,
-    "createdAt" TEXT NOT NULL,
-    "updatedAt" TEXT NOT NULL,
-    "startedAt" TEXT,
-    "endedAt" TEXT,
-    "paused" BOOLEAN NOT NULL DEFAULT false,
-    "prepareError" TEXT,
-    CONSTRAINT "ticket_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "project" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
-    CONSTRAINT "ticket_channelId_fkey" FOREIGN KEY ("channelId") REFERENCES "channel" ("id") ON DELETE RESTRICT ON UPDATE CASCADE,
-    CONSTRAINT "ticket_mainAgentId_fkey" FOREIGN KEY ("mainAgentId") REFERENCES "main_agent" ("id") ON DELETE SET NULL ON UPDATE CASCADE
-);
-INSERT INTO "new_ticket" ("channelId", "createdAt", "description", "endedAt", "id", "mainAgentId", "paused", "prepareError", "projectId", "resultSummary", "startedAt", "status", "title", "updatedAt", "workspaceDir") SELECT "channelId", "createdAt", "description", "endedAt", "id", "mainAgentId", "paused", "prepareError", "projectId", "resultSummary", "startedAt", "status", "title", "updatedAt", "workspaceDir" FROM "ticket";
-DROP TABLE "ticket";
-ALTER TABLE "new_ticket" RENAME TO "ticket";
-CREATE INDEX "ticket_projectId_status_idx" ON "ticket"("projectId", "status");
-CREATE INDEX "ticket_mainAgentId_status_idx" ON "ticket"("mainAgentId", "status");
-CREATE INDEX "ticket_status_updatedAt_idx" ON "ticket"("status", "updatedAt");
-CREATE TABLE "new_worker" (
-    "id" TEXT NOT NULL PRIMARY KEY,
-    "ticketId" TEXT NOT NULL,
-    "status" TEXT NOT NULL,
-    "priority" TEXT NOT NULL DEFAULT 'background',
-    "createdAt" TEXT NOT NULL,
-    "startedAt" TEXT,
-    "endedAt" TEXT,
-    "title" TEXT,
-    "endedReason" TEXT,
-    "workspaceDir" TEXT,
-    "directCheckout" BOOLEAN NOT NULL DEFAULT false,
-    "reportState" TEXT,
-    "report" TEXT,
-    "reportAt" TEXT,
-    "backgroundUntil" TEXT,
-    "recoveryNote" TEXT,
-    CONSTRAINT "worker_ticketId_fkey" FOREIGN KEY ("ticketId") REFERENCES "ticket" ("id") ON DELETE CASCADE ON UPDATE CASCADE
-);
-INSERT INTO "new_worker" ("backgroundUntil", "createdAt", "directCheckout", "endedAt", "endedReason", "id", "priority", "recoveryNote", "report", "reportAt", "reportState", "startedAt", "status", "ticketId", "title", "workspaceDir") SELECT "backgroundUntil", "createdAt", CASE WHEN "branch" = '' THEN 1 ELSE 0 END, "endedAt", "endedReason", "id", "priority", "recoveryNote", "report", "reportAt", "reportState", "startedAt", "status", "ticketId", "title", "workspaceDir" FROM "worker";
-DROP TABLE "worker";
-ALTER TABLE "new_worker" RENAME TO "worker";
-CREATE INDEX "worker_ticketId_createdAt_idx" ON "worker"("ticketId", "createdAt");
-CREATE INDEX "worker_status_priority_createdAt_idx" ON "worker"("status", "priority", "createdAt");
-PRAGMA foreign_keys=ON;
-PRAGMA defer_foreign_keys=OFF;
+-- AlterTable
+ALTER TABLE "project" ADD COLUMN "isDefault" BOOLEAN NOT NULL DEFAULT false;
+
+-- AlterTable
+ALTER TABLE "ticket" ADD COLUMN "deliveryMode" TEXT NOT NULL DEFAULT 'code';
+ALTER TABLE "ticket" DROP COLUMN "prUrl";
+ALTER TABLE "ticket" DROP COLUMN "prState";
+ALTER TABLE "ticket" DROP COLUMN "ciState";
+
+-- AlterTable
+ALTER TABLE "worker" ADD COLUMN "directCheckout" BOOLEAN NOT NULL DEFAULT false;
+UPDATE "worker" SET "directCheckout" = 1 WHERE "branch" = '';
+ALTER TABLE "worker" DROP COLUMN "branch";
+ALTER TABLE "worker" DROP COLUMN "worktree";
 
 -- CreateIndex
 CREATE INDEX "ticket_media_ticketId_role_createdAt_idx" ON "ticket_media"("ticketId", "role", "createdAt");

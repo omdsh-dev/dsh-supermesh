@@ -154,6 +154,7 @@ export const courier = defineService({
     const human = port.human(row, bots)
     const body = port.body(row)
     const mentioned = port.mentioned(body, bots)
+    const mentionedOthers = port.mentionedOthers(body, bots)
     const at = port.at(row, kind)
     const id = `${thread.id}:${sourceKind}:${identity(row.id)}`
     // 采集游标回退 5 秒、靠确定性 id 去重：同一条消息会被反复重读。
@@ -169,7 +170,7 @@ export const courier = defineService({
     const historical = port.createdAt(row) < baseline
     const { inferred } = await setting.load()
     const admin = await administrator.isAdministrator(port.channel, actorName)
-    const admission = { self, human, historical, subscribed: subscriptions.length > 0, admin, mentioned, kind, issue: thread.kind === 'issue', ignored: thread.triage === 'ignored', inferred }
+    const admission = { self, human, historical, subscribed: subscriptions.length > 0, admin, mentioned, mentionedOthers, kind, issue: thread.kind === 'issue', ignored: thread.triage === 'ignored', inferred }
     const strength = channelTriggerStrength(admission)
     if (!strength) {
       const rejection = channelTriggerRejection(admission) ?? 'rejected'
@@ -338,9 +339,9 @@ export const courier = defineService({
       if (!thread?.url || thread.channelId !== port.channel || !['issue', 'pull'].includes(thread.kind) || (row.threadId && row.threadId !== thread.id))
         throw new ChannelError('no_reply_address')
       const target = await port.parse(thread.url)
-      const project = await projectFor(port, thread, target)
+      const ticket = row.ticketId ? await db.ticket.findById(row.ticketId) : undefined
+      const project = await projectFor(port, thread, target, ticket?.projectId)
       if (row.ticketId) {
-        const ticket = await db.ticket.findById(row.ticketId)
         if (row.kind === 'ask' && ticket && ['done', 'cancelled'].includes(ticket.status))
           throw new ChannelError('delivery_superseded')
         if (!ticket || ticket.projectId !== project.id)
@@ -544,7 +545,7 @@ export const courier = defineService({
     const results: CollectOutcome[] = []
     for (const project of await db.project.listAll()) {
       signal?.throwIfAborted()
-      if (!project.enabled || !(await port.scope(project)))
+      if (!project.enabled || !(await port.scopes(project)).length)
         continue
       const outcome = await courier.collect(port, project.id, undefined, signal)
       if (!outcome.ok)
@@ -560,61 +561,43 @@ export const courier = defineService({
     }
     return singlet.immediate(`${port.channel}:exclusive:collect:${projectId}`, async () => {
       const errors: string[] = []
-      let scope: string | undefined
       let project: Selectable<DB['project']> | undefined
-      const context: CollectContext = {
-        channel: port.channel,
-        projectId,
-        scope: '',
-        baseline: '',
-        environment: { providerId: '', login: '', repositoryId: '' },
-        attempt: async (step, operation) => {
-          try {
-            await operation()
-          }
-          catch (error) {
-            if (signal?.aborted)
-              throw error
-            errors.push(courier.reason(error, port.detail, step))
-          }
-        },
-        fail: (error, step) => {
-          if (signal?.aborted)
-            throw error
-          errors.push(courier.reason(error, port.detail, step))
-        },
-      }
-      let ready = false
-      try {
-        project = await port.project(projectId)
-        const environment = await port.probe(projectId, signal)
-        // probe 可能把改名后的仓库写回项目，作用域必须按最新记录解析。
-        const resolved = await port.scope(await port.project(projectId))
-        if (!resolved)
-          throw new ChannelError('unknown_repository')
-        scope = resolved
-        const baseline = await courier.state<string>(port.channel, scope, 'baseline') ?? now()
-        await courier.record(port.channel, scope, 'baseline', baseline)
-        context.scope = scope
-        context.baseline = baseline
-        context.environment = environment
-        ready = true
-      }
-      catch (error) {
+      const fail: CollectContext['fail'] = (error, step) => {
         if (signal?.aborted)
           throw error
-        errors.push(courier.reason(error, port.detail, 'probe'))
+        errors.push(courier.reason(error, port.detail, step))
       }
-      if (ready) {
+      const attempt: CollectContext['attempt'] = async (step, operation) => {
+        signal?.throwIfAborted()
         try {
-          await port.collect(context, signal)
+          await operation()
         }
         catch (error) {
-          if (signal?.aborted)
-            throw error
-          errors.push(courier.reason(error, port.detail, 'collect'))
+          fail(error, step)
         }
       }
+      await attempt('probe', async () => {
+        project = await port.project(projectId)
+        const scopes = await port.scopes(project)
+        if (!scopes.length)
+          throw new ChannelError('unknown_repository')
+        for (const requested of scopes) {
+          await attempt('probe', async () => {
+            const { scope, environment } = await port.probe(projectId, requested, signal)
+            const baseline = await courier.state<string>(port.channel, scope, 'baseline') ?? now()
+            await courier.record(port.channel, scope, 'baseline', baseline)
+            await attempt('collect', () => port.collect({
+              channel: port.channel,
+              projectId,
+              scope,
+              baseline,
+              environment,
+              attempt,
+              fail,
+            }, signal))
+          })
+        }
+      })
       // probe 失败时作用域解析不出来，仍要按项目记录状态，否则整条采集链无声消失。
       if (port.status && project)
         await courier.record(port.channel, projectId, 'collection_status', { ok: !errors.length, reasons: [...new Set(errors)], collectedAt: now() })
@@ -678,10 +661,10 @@ async function deliveryTargetSuffix(row: InboxRow): Promise<string> {
 }
 
 /** 话题仓库对不上任何项目时把两边地址写进失败原因，否则回复只会停在 unknown_repository，看不出差在哪。 */
-async function projectFor<Resource>(port: DeliveryPort<Resource>, thread: ThreadRow, target: Resource): Promise<{ id: string }> {
+async function projectFor<Resource>(port: DeliveryPort<Resource>, thread: ThreadRow, target: Resource, ticketProjectId?: string): Promise<{ id: string }> {
   let project: { id: string } | undefined
   try {
-    project = await port.projectFor(target)
+    project = await port.projectFor(target, ticketProjectId)
   }
   catch (error) {
     if (!(error instanceof ChannelError) || error.code !== 'unknown_repository')

@@ -1,5 +1,7 @@
+import type { Kysely } from 'kysely'
 import type { Migration, MigrationProvider as MigrationProviderContract } from 'kysely/migration'
 import type { DatabaseSync } from 'node:sqlite'
+import { Migrator } from 'kysely/migration'
 
 /**
  * 把 SQL 文本包成 Kysely 迁移。
@@ -54,4 +56,12 @@ export class MigrationProvider implements MigrationProviderContract {
       ]),
     )
   }
+}
+
+export function createMigrator<DB>(db: Kysely<DB>, database: DatabaseSync, migrations: Record<string, string>) {
+  return new Migrator({
+    db,
+    provider: new MigrationProvider(database, migrations),
+    allowUnorderedMigrations: true,
+  })
 }

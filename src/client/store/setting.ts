@@ -17,7 +17,7 @@ export interface RuntimeSettings {
   memoryMaxEntryChars: number
 }
 
-export type Section = 'general' | 'mainAgents' | 'agents' | 'runtime'
+export type Section = 'general' | 'mainAgents' | 'projects' | 'agents' | 'runtime'
 
 export const GROUPS = {
   runtime: [

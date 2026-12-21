@@ -48,7 +48,7 @@ export function MessageStream({
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="min-w-44 flex-1">
             <Input
-              type="search"
+              type="text"
               value={query}
               placeholder={t('chatSearchMessagesPlaceholder')}
               aria-label={t('chatSearchMessagesPlaceholder')}

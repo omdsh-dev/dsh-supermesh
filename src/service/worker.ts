@@ -4,6 +4,7 @@ import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Selectable } from 'kysely'
 import type { InboxRow } from '@/database/inbox-roles'
 import type { DB, WorkerPriority } from '@/database/types'
+import type { TransientFailure } from '@/utils/worker-retry'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { access, mkdir } from 'node:fs/promises'
@@ -36,6 +37,7 @@ import { formatWorkerDispatchPrompt } from '@/service/worker.prompt'
 import { worktree } from '@/service/worktree'
 import { defineService } from '@/utils/service'
 import { summarizeTicketPullRequests } from '@/utils/ticket-state'
+import { decideTransientRetry, MAX_TRANSIENT_RETRIES } from '@/utils/worker-retry'
 import { canStartWorker, countWorkerSlots, normalizeWorkerPriority } from '@/utils/worker-slots'
 
 const execGit = promisify(execFile)
@@ -261,6 +263,110 @@ const finish = singlet(
   },
 )
 
+async function retryOrFail(current: Selectable<DB['worker']>, failure: TransientFailure): Promise<void> {
+  const worker = await db.worker.findById(current.id)
+  if (!worker || worker.status !== 'running')
+    return
+  const activity = await session.activity(worker.id).catch(() => null)
+  if (activity && (activity.running || activity.queued))
+    return
+  const ticket = await db.ticket.findById(worker.ticketId)
+  if (!ticket || closed(ticket) || ticket.paused || await allPullRequestsSettled(ticket.id)) {
+    await finish(worker, 'failed')
+    return
+  }
+  const asks = (await db.inbox.listByTicket(ticket.id)).filter(message => message.kind === 'ask' && message.workerId === worker.id && isOpenAsk(message))
+  const decision = asks.length > 0
+    ? { kind: 'fail' as const }
+    : decideTransientRetry({ attempts: worker.retryAttempts, failure, now: Date.now() })
+  if (decision.kind === 'fail') {
+    await finish(worker, 'failed')
+    return
+  }
+  await db.worker.scheduleRetry(worker.id, decision.attempt, decision.retryAt)
+}
+
+async function dispatchRetry(worker: Selectable<DB['worker']>, ticket: Selectable<DB['ticket']>, project: Selectable<DB['project']>, now: string): Promise<void> {
+  const retryAt = worker.retryAt
+  if (!retryAt || !(await db.worker.claimRetry(worker.id, now)))
+    return
+  try {
+    const agent = await session.activate(worker.id)
+    const direct = worker.directCheckout === 1
+    let attached = await db.ticketRepository.listWithRepositoryByTicket(ticket.id)
+    if (!attached.length) {
+      let projectRepos = await db.repository.listEnabledByProject(project.id)
+      if (!projectRepos.length) {
+        await repositoryService.ensureDefaultWorkspace(project.id)
+        projectRepos = await db.repository.listEnabledByProject(project.id)
+      }
+      if (projectRepos.length === 1) {
+        await db.ticketRepository.attachMany(ticket.id, [projectRepos[0]!.id])
+        attached = await db.ticketRepository.listWithRepositoryByTicket(ticket.id)
+      }
+    }
+    let targetDir = ticket.workspaceDir || worker.workspaceDir || null
+    if (!direct && attached.length) {
+      const preferredBranch = attached.find(repo => repo.branch)?.branch?.trim() || undefined
+      const prepared = await worktree.prepareTicketWorkspace(
+        ticket.id,
+        attached.map(repo => ({
+          repositoryId: repo.repositoryId,
+          directory: repo.directory,
+          slug: repo.repositorySlug,
+          defaultBranch: repo.defaultBranch,
+          branch: repo.branch,
+          baseBranch: repo.baseBranch,
+          worktreePath: repo.worktreePath,
+        })),
+        preferredBranch ? { branch: preferredBranch } : undefined,
+      )
+      targetDir = prepared.workspaceDir
+      for (const entry of prepared.entries) {
+        await db.ticketRepository.setWorktree(ticket.id, entry.repositoryId, {
+          worktreePath: entry.worktreePath,
+          branch: entry.branch,
+          baseBranch: entry.baseBranch,
+        }, now)
+      }
+      await db.ticket.setWorkspaceDir(ticket.id, prepared.workspaceDir, now)
+      await db.worker.setWorkspaceDir(worker.id, prepared.workspaceDir)
+    }
+    else if (direct && attached[0]) {
+      targetDir = attached[0].directory
+    }
+    const wd = getServerContext<Context>(server).workingDirectory
+    if (wd && targetDir && !samePath(wd.get(agent.session), targetDir))
+      await wd.set(agent, targetDir)
+    if (stopped) {
+      await db.worker.restoreRetry(worker.id, retryAt)
+      return
+    }
+    const activity = await session.activity(worker.id).catch(() => null)
+    if (!activity || activity.background) {
+      await db.worker.restoreRetry(worker.id, retryAt)
+      return
+    }
+    if (activity.running || activity.queued)
+      return
+    const latestWorker = await db.worker.findById(worker.id)
+    const latestTicket = await db.ticket.findById(ticket.id)
+    if (!latestWorker || latestWorker.status !== 'running' || !latestTicket || latestTicket.paused || closed(latestTicket) || await allPullRequestsSettled(latestTicket.id)) {
+      await db.worker.restoreRetry(worker.id, retryAt)
+      return
+    }
+    await session.send(worker.id, RESUME_NOTE, 'queue', `supermesh:retry:${worker.id}:${worker.retryAttempts}:${randomUUID()}`)
+  }
+  catch (error) {
+    if (stopped) {
+      await db.worker.restoreRetry(worker.id, retryAt)
+      return
+    }
+    getServerContext<Context>(server).logger.warn('supermesh: retry dispatch for worker %s failed: %s', worker.id, error instanceof Error ? error.message : String(error))
+    await finish(worker, 'failed')
+  }
+}
+
 export const worker = defineService({
   start(): () => Promise<void> {
     if (singlet.busy('worker:slots') || eventQueues.size || slotActive > 0)
@@ -297,8 +403,11 @@ export const worker = defineService({
     const workerRow = await db.worker.findById(id)
     if (!workerRow)
       return { allowed: false, notice: owner ? `工单 ${ticket.id} 的 Worker 记录不存在；请让项目编排重新派工。` : undefined }
-    if (workerRow.status !== 'ended')
+    if (workerRow.status !== 'ended') {
+      if (owner)
+        await db.worker.clearRetry(id, true)
       return { allowed: true }
+    }
     if (!owner)
       return { allowed: false }
     const current = await db.worker.findDirectExecution(id)
@@ -387,6 +496,8 @@ export const worker = defineService({
           continue
         }
         if (ticket.paused)
+          continue
+        if (workerRow.retryAt)
           continue
         if (askWait.isSessionWaiting(workerRow.id))
           continue
@@ -656,19 +767,110 @@ export const worker = defineService({
       await finish(workerRow, expired ? 'stopped' : undefined)
     }
   }),
+  reconcileRetries: singlet('worker:retries', async () => {
+    const now = new Date().toISOString()
+    for (const worker of await db.worker.listPendingRetries()) {
+      if (stopped)
+        break
+      const ticket = await db.ticket.findById(worker.ticketId)
+      if (!ticket || closed(ticket)) {
+        await db.worker.end(worker.id, 'stopped', now)
+        if (ticket)
+          await archiveEndedWorkers(ticket.id)
+        continue
+      }
+      if (ticket.paused) {
+        await db.worker.clearRetry(worker.id)
+        await db.worker.end(worker.id, 'stopped', now)
+        await db.ticket.setOpenStatus(ticket.id, 'running', now)
+        continue
+      }
+      if (await allPullRequestsSettled(ticket.id)) {
+        await db.worker.clearRetry(worker.id)
+        await db.worker.end(worker.id, 'stopped', now)
+        await finishTicket(ticket.id, 'done', now, now)
+        continue
+      }
+      if (!worker.retryAt || worker.retryAt > now)
+        continue
+      if (worker.retryAttempts > MAX_TRANSIENT_RETRIES) {
+        await finish(worker, 'failed')
+        continue
+      }
+      const project = await db.project.findById(ticket.projectId)
+      if (!project) {
+        await finish(worker, 'failed')
+        continue
+      }
+      if (!project.enabled)
+        continue
+      if (session.isArchived(worker.id)) {
+        await db.worker.end(worker.id, 'stopped', now)
+        await db.ticket.setOpenStatus(ticket.id, 'running', now)
+        continue
+      }
+      if (askWait.isSessionWaiting(worker.id))
+        continue
+      const activity = await session.activity(worker.id).catch(() => null)
+      if (!activity || activity.running || activity.background || activity.queued)
+        continue
+      const asks = await db.inbox.listByTicket(ticket.id)
+      if (asks.some(message => isOpenAsk(message) && message.workerId === worker.id))
+        continue
+      const decision = await authorization.recheck(ticket.id, { dedupe: true })
+      if (!decision.allowed) {
+        await authorization.notifyDenied(ticket.id, decision)
+        await db.worker.clearRetry(worker.id)
+        await db.worker.end(worker.id, 'stopped', now)
+        await db.ticket.setOpenStatus(ticket.id, 'running', now)
+        continue
+      }
+      await dispatchRetry(worker, ticket, project, now)
+    }
+  }),
+  async cancelPendingRetry(ticketId: string): Promise<void> {
+    const now = new Date().toISOString()
+    for (const current of await db.worker.listByTicket(ticketId)) {
+      if (current.status !== 'running' || !current.retryAt)
+        continue
+      await db.worker.clearRetry(current.id)
+      await db.worker.end(current.id, 'stopped', now)
+      await db.ticket.setOpenStatus(ticketId, 'running', now)
+    }
+  },
   archiveSessions: archiveEndedWorkers,
-  cancel: singlet(
-    (ticketId: string) => `worker:cancel:${ticketId}`,
-    async (ticketId: string): Promise<void> => {
+  async stopTicket(ticketId: string, reason: string): Promise<Selectable<DB['ticket']>> {
+    return withSlotLock(async () => {
       const now = new Date().toISOString()
+      const ticket = await db.ticket.findById(ticketId)
+      if (!ticket)
+        throw new Error('工单不存在')
+      if (closed(ticket))
+        throw new Error('工单已结束')
+      await db.ticket.finish(ticket.id, 'cancelled', now, now, reason)
       for (const current of await db.worker.listByTicket(ticketId)) {
         if (current.status === 'ended')
           continue
-        await session.stop(current.id).catch(() => undefined)
+        if (current.status === 'running')
+          await session.cancel(current.id).catch(() => undefined)
         await db.worker.end(current.id, 'stopped', now)
       }
-    },
-  ),
+      return (await db.ticket.findById(ticket.id))!
+    })
+  },
+  async withdraw(id: string): Promise<'withdrawn' | 'running' | 'ended' | 'missing'> {
+    return withSlotLock(async () => {
+      const current = await db.worker.findById(id)
+      if (!current)
+        return 'missing'
+      if (current.status === 'ended')
+        return 'ended'
+      if (current.status === 'running')
+        return 'running'
+      await db.worker.end(current.id, 'stopped', new Date().toISOString())
+      return 'withdrawn'
+    })
+  },
   rescue: singlet('worker:rescue', async () => {
     for (const ticket of await db.ticket.listOpen()) {
       if (stopped)
@@ -735,11 +937,26 @@ export const worker = defineService({
           continue
         }
         const last = (await session.history(workerRow.id)).events.findLast(event => event.type === 'turn/end' || event.type === 'turn/start')
-        if (last?.type === 'turn/end' && last.data.reason.kind === 'aborted' && last.data.reason.reason.kind !== 'disposed') {
-          await db.worker.end(workerRow.id, 'stopped', new Date().toISOString())
-          await db.ticket.setOpenStatus(ticket.id, 'running', new Date().toISOString())
-          continue
+        if (last?.type === 'turn/end') {
+          const reason = last.data.reason
+          if (reason.kind === 'aborted' && reason.reason.kind !== 'disposed') {
+            await db.worker.end(workerRow.id, 'stopped', new Date().toISOString())
+            await db.ticket.setOpenStatus(ticket.id, 'running', new Date().toISOString())
+            continue
+          }
+          if (reason.kind === 'error') {
+            if (!workerRow.retryAt)
+              await retryOrFail(workerRow, reason.error)
+            continue
+          }
+          if (workerRow.retryAt || workerRow.retryAttempts > 0) {
+            await db.worker.clearRetry(workerRow.id, true)
+            workerRow.retryAt = null
+            workerRow.retryAttempts = 0
+          }
         }
+        if (workerRow.retryAt)
+          continue
         const asks = await db.inbox.listByTicket(ticket.id)
         if (asks.some(message => isOpenAsk(message) && message.workerId === workerRow.id))
           continue
@@ -825,44 +1042,45 @@ export const worker = defineService({
     for (const ticketId of staleTickets)
       await archiveEndedWorkers(ticketId)
   }),
-  observe: singlet(
-    source => `worker:event:${source.id}`,
-    async (source: Session, event: SessionEvent): Promise<void> => {
-      if (!observing || stopped || event.type !== 'turn/end')
-        return
-      if (event.data.reason.kind === 'interrupted' || (event.data.reason.kind === 'aborted' && event.data.reason.reason.kind === 'disposed'))
-        return
-      const previous = eventQueues.get(source.id) ?? Promise.resolve()
-      const action = (): Promise<void> => stopped
-        ? Promise.resolve()
-        : (async () => {
-            if (event.data.reason.kind === 'aborted' && event.data.reason.reason.kind === 'hook' && event.data.reason.reason.reason === 'supermesh_cancel')
-              return
-            const identity = await session.resolve(source.id)
-            if (!identity || identity.role !== 'worker' || !identity.workerId)
-              return
-            const current = await db.worker.findById(identity.workerId)
-            if (!current || current.status !== 'running')
-              return
-            const activity = await session.activity(current.id)
-            if (activity.background) {
-              const settings = await setting.load()
-              if (!current.backgroundUntil)
-                await db.worker.setBackgroundUntil(current.id, new Date(Date.now() + Math.min(30, settings.backgroundLimitMinutes) * 60000).toISOString())
-              return
-            }
-            if (activity.running || activity.queued)
-              return
-            await finish(current, event.data.reason.kind === 'error' ? 'failed' : event.data.reason.kind === 'aborted' ? 'stopped' : undefined)
-          })()
-      const current = previous.then(action, action).finally(() => {
-        if (eventQueues.get(source.id) === current)
-          eventQueues.delete(source.id)
-      })
-      eventQueues.set(source.id, current)
-      return current
-    },
-  ),
+  async observe(source: Session, event: SessionEvent): Promise<void> {
+    if (!observing || stopped || event.type !== 'turn/end')
+      return
+    if (event.data.reason.kind === 'interrupted' || (event.data.reason.kind === 'aborted' && event.data.reason.reason.kind === 'disposed'))
+      return
+    const previous = eventQueues.get(source.id) ?? Promise.resolve()
+    const action = (): Promise<void> => stopped
+      ? Promise.resolve()
+      : (async () => {
+          if (event.data.reason.kind === 'aborted' && event.data.reason.reason.kind === 'hook' && event.data.reason.reason.reason === 'supermesh_cancel')
+            return
+          const identity = await session.resolve(source.id)
+          if (!identity || identity.role !== 'worker' || !identity.workerId)
+            return
+          const current = await db.worker.findById(identity.workerId)
+          if (!current || current.status !== 'running')
+            return
+          const activity = await session.activity(current.id)
+          if (activity.background) {
+            const settings = await setting.load()
+            if (!current.backgroundUntil)
+              await db.worker.setBackgroundUntil(current.id, new Date(Date.now() + Math.min(30, settings.backgroundLimitMinutes) * 60000).toISOString())
+            return
+          }
+          if (activity.running || activity.queued)
+            return
+          if (event.data.reason.kind === 'error') {
+            await retryOrFail(current, event.data.reason.error)
+            return
+          }
+          await finish(current, event.data.reason.kind === 'aborted' ? 'stopped' : undefined)
+        })()
+    const current = previous.then(action, action).finally(() => {
+      if (eventQueues.get(source.id) === current)
+        eventQueues.delete(source.id)
+    })
+    eventQueues.set(source.id, current)
+    return current
+  },
 })
 
 async function settleReady(ticket: Selectable<DB['ticket']>, workerRow: Selectable<DB['worker']>, now: string): Promise<void> {

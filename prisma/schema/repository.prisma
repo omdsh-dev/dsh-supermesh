@@ -7,6 +7,7 @@ enum RepositorySourceKind {
 model Repository {
   id            String               @id
   projectId     String
+  standaloneProjectId String? @unique
   name          String
   slug          String
   workspaceId   String?              @unique
@@ -18,11 +19,28 @@ model Repository {
   createdAt     String
   updatedAt     String
 
-  project            Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project            Project            @relation("CurrentProject", fields: [projectId], references: [id], onDelete: Cascade)
+  standaloneProject  Project?           @relation("StandaloneProject", fields: [standaloneProjectId], references: [id], onDelete: SetNull)
   ticketRepositories TicketRepository[]
+  memberships        ProjectRepository[]
 
   @@unique([projectId, slug])
   @@index([projectId])
   @@index([remoteUrl])
   @@map("repository")
+}
+
+model ProjectRepository {
+  projectId    String
+  repositoryId String
+  slug         String
+  createdAt    String
+
+  project    Project    @relation(fields: [projectId], references: [id], onDelete: NoAction)
+  repository Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, repositoryId])
+  @@unique([projectId, slug])
+  @@index([repositoryId])
+  @@map("project_repository")
 }

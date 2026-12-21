@@ -20,6 +20,7 @@ export function createGitBinding(provider: GitProvider, channel: GitChannelInsta
     at: (row, kind) => provider.at(row, kind),
     createdAt: row => provider.createdAt(row),
     mentioned: (body, bots) => provider.mentioned(body, bots),
+    mentionedOthers: (body, bots) => provider.mentionedOthers(body, bots),
     ...(provider.onSubscribedTicket ? { onSubscribedTicket: ticket => provider.onSubscribedTicket!(ticket) } : {}),
   }
   const delivery: DeliveryPort<GitResource> = {
@@ -27,7 +28,7 @@ export function createGitBinding(provider: GitProvider, channel: GitChannelInsta
     detail: provider.detailErrors,
     parse: async value => provider.parse(value, await channel.site()),
     scope: target => provider.source(target),
-    projectFor: target => channel.projectForRepository(provider.source(target), target.site),
+    projectFor: (target, ticketProjectId) => channel.projectForRepository(provider.source(target), target.site, ticketProjectId),
     probe: (projectId, signal) => channel.probe(projectId, signal),
     comments: async (target, signal) => (await channel.pages(target.site, provider.commentsPath(target), signal)).rows,
     authorId: row => provider.authorId(row),
@@ -40,9 +41,9 @@ export function createGitBinding(provider: GitProvider, channel: GitChannelInsta
     channel: provider.id,
     detail: provider.detailErrors,
     status: true,
-    scope: project => channel.scopeOf(project),
+    scopes: project => channel.scopesOf(project),
     project: projectId => channel.project(projectId),
-    probe: (projectId, signal) => channel.probe(projectId, signal),
+    probe: (projectId, scope, signal) => channel.probeRepository(projectId, scope, signal),
     collect: (context, signal) => channel.collectProject(context, signal),
     collectBranch: (projectId, branch, signal) => provider.collectBranchCi(channel, projectId, branch, signal),
     onFailure: (project, reason) => console.error(`[${provider.id}:collect] ${project.name} (${project.id}) -> ${reason}`),

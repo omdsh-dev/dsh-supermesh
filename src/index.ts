@@ -34,18 +34,20 @@ export async function apply(ctx: Context): Promise<void> {
   ctx.on('session/event', handleSessionEvent)
   ctx.inject(['dsBotPlugins', 'llm'], registerDsBot)
 
-  await ctx.effect(() => server(ctx, {
-    admit: event => ctx.connection.admit({ headers: event.req.headers }),
-  }), 'supermesh:routes')
-
-  await ctx.effect(() => skill.install(ctx), 'supermesh:skills')
-  // 宿主可能先恢复会话，agent/created 不会向后来启动的插件重播。
-  for (const agent of existing) {
-    const identity = await session.resolve(agent.id)
-    if (identity && ctx.agents.get(agent.id) === agent)
-      await attachAgentSkills(ctx, agent, identity.role)
-  }
-  await ctx.effect(() => runtime.start(), 'supermesh:runtime')
+  // 同一 effect 逆序清理，等后台任务退出后再释放 H3 上下文。
+  await ctx.effect(async function* () {
+    yield server(ctx, {
+      admit: event => ctx.connection.admit({ headers: event.req.headers }),
+    })
+    yield await skill.install(ctx)
+    // 宿主可能先恢复会话，agent/created 不会向后来启动的插件重播。
+    for (const agent of existing) {
+      const identity = await session.resolve(agent.id)
+      if (identity && ctx.agents.get(agent.id) === agent)
+        await attachAgentSkills(ctx, agent, identity.role)
+    }
+    yield await runtime.start()
+  }, 'supermesh:runtime')
   for (const agent of existing) {
     const identity = await session.resolve(agent.id)
     if (identity && ctx.agents.get(agent.id) === agent)

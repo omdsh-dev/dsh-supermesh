@@ -7,8 +7,8 @@ import { channelMeta } from '@/client/config/channels'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
-import { TimelineInline } from '@/client/pages/ticket/components/timeline-inline'
-import { formatTicketDuration, inactiveRunningBadge, TICKET_DELIVERY_MODE_META, ticketPrimaryPrUrl } from '@/client/pages/ticket/model'
+import { TicketLastProgress } from '@/client/pages/ticket/components/last-progress'
+import { formatTicketDuration, inactiveRunningBadge, pickLatestReportHighlight, TICKET_DELIVERY_MODE_META, ticketPrimaryPrUrl } from '@/client/pages/ticket/model'
 import { sanitizeChatTitle } from '@/utils/display'
 
 type TicketItem = GetApiSupermeshTicketResponse['data'][number]
@@ -22,7 +22,6 @@ export function BoardCard({ task, refreshedAt }: { task: TicketItem, refreshedAt
   const title = sanitizeChatTitle(task.title, task.title)
   const isReady = task.status === 'ready'
   const isDone = task.status === 'done'
-  const isClosed = isDone || task.status === 'cancelled'
   const hasMergeError = task.repositories.some(repo => Boolean(repo.mergeError))
   const lifecycleBadge = inactiveRunningBadge(task)
   const needsAttention = Boolean(task.prepareError || hasMergeError || lifecycleBadge?.tone === 'danger')
@@ -31,11 +30,13 @@ export function BoardCard({ task, refreshedAt }: { task: TicketItem, refreshedAt
   const sessionId = task.latestWorkerId ?? task.activeSessionId
   const prUrl = ticketPrimaryPrUrl(task.repositories)
   const deliveryMeta = TICKET_DELIVERY_MODE_META[task.deliveryMode]
-  const timeline = task.timeline
-  const showTimeline = Boolean(timeline && (timeline.tasks.length > 0 || timeline.activeTask || timeline.latestReport || timeline.progress[1] > 0))
+  const lastProgress = pickLatestReportHighlight(task.timeline?.latestReport)
   const ChannelIcon = channelMeta(task.channelId).icon
   const visibleRepos = task.repositories.slice(0, MAX_REPO_CHIPS)
   const hiddenRepos = task.repositories.slice(MAX_REPO_CHIPS)
+  const hasDuplicateProjectTag = task.repositories.some(repo =>
+    repo.repositoryName.trim().toLocaleLowerCase() === task.projectName?.trim().toLocaleLowerCase(),
+  )
 
   const accentClass = needsAttention
     ? 'border-l-2 border-l-(--dsw-alias-state-error-primary)'
@@ -54,7 +55,7 @@ export function BoardCard({ task, refreshedAt }: { task: TicketItem, refreshedAt
 
   return (
     <article
-      className={`group flex flex-col gap-2.5 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-3 transition-colors hover:border-(--dsw-alias-border-l1) ${accentClass}`}
+      className={`flex flex-col gap-2.5 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-3 ${accentClass}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <div className="flex min-w-0 items-center gap-2 font-mono text-[11px] tabular-nums text-(--dsw-alias-label-tertiary)">
@@ -75,19 +76,19 @@ export function BoardCard({ task, refreshedAt }: { task: TicketItem, refreshedAt
         </div>
       </div>
 
-      <button
-        type="button"
-        onClick={handlePrimaryClick}
-        className="w-full cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] outline-none focus-visible:underline"
-      >
-        <h4 className="m-0 line-clamp-2 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary) [overflow-wrap:anywhere] group-hover:text-(--dsw-alias-state-business-primary)">
+      <h4 className="m-0 min-w-0">
+        <button
+          type="button"
+          onClick={handlePrimaryClick}
+          className="line-clamp-2 w-fit max-w-full cursor-pointer border-0 bg-transparent p-0 text-left text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary) underline-offset-2 outline-none [overflow-wrap:anywhere] hover:text-(--dsw-alias-state-business-primary) hover:underline focus-visible:text-(--dsw-alias-state-business-primary) focus-visible:underline"
+        >
           {title}
-        </h4>
-      </button>
+        </button>
+      </h4>
 
       {(task.projectName || task.repositories.length > 0) && (
         <div className="flex flex-wrap items-center gap-1.5">
-          {task.projectName && <Tag tone="outline" className="px-1.5! py-0! text-[11px]! leading-5!">{task.projectName}</Tag>}
+          {task.projectName && !hasDuplicateProjectTag && <Tag tone="outline" className="px-1.5! py-0! text-[11px]! leading-5!">{task.projectName}</Tag>}
           {visibleRepos.map(repo => (
             <span
               key={repo.repositoryId}
@@ -109,9 +110,7 @@ export function BoardCard({ task, refreshedAt }: { task: TicketItem, refreshedAt
         </div>
       )}
 
-      {showTimeline && timeline && (
-        <TimelineInline ticketId={task.id} timeline={timeline} closed={isClosed} />
-      )}
+      <TicketLastProgress highlight={lastProgress} />
 
       {task.status === 'queued' && task.queuePosition !== null && (
         <p className="m-0 font-mono text-[11px] text-(--dsw-alias-label-tertiary)">

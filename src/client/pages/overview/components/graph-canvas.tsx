@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import type { GraphContainer, GraphGroup } from '@/client/pages/overview/components/graph-layout'
 import type { AgentGraphEdge, GraphNode } from '@/client/types'
 import { Button, IconRightUpOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AgentIcon, ChannelsIcon, FitViewIcon, MaximizeIcon, MinimizeIcon, SupermeshIcon, TasksIcon, ZoomInIcon, ZoomOutIcon } from '@/client/components/icons'
 import { AGENT_GRAPH } from '@/client/config/constants'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
@@ -29,14 +29,30 @@ export function GraphCanvas({
 }): ReactNode {
   const { t } = useTranslation()
   const ctx = useDshContext()
-  const { zoomGraph, setGraphView, panGraph, resetGraph, setGraphFullscreen, selectAgent, openTicket } = useActions()
+  const { zoomGraph, setGraphView, panGraph, setGraphFullscreen, selectAgent, openTicket } = useActions()
   const { zoom, x, y, selectedId, fullscreen } = useStore(state => state.graph)
   const svgRef = useRef<SVGSVGElement | null>(null)
   const drag = useRef<{ id: number, x: number, y: number } | null>(null)
   const bounds = graphBounds(nodes, containers)
-  const { width, height, left, top } = graphViewport(nodes, { zoom, x, y }, containers)
-  const latest = useRef({ bounds, zoom, x, y })
-  latest.current = { bounds, zoom, x, y }
+  const [size, setSize] = useState({ width: 1100, height: 560 })
+  const fit = Math.min(size.width / bounds.width, size.height / bounds.height)
+  const resetGraph = () => setGraphView({ zoom: fit, x: 0, y: 0 })
+  const { width, height, left, top } = graphViewport(nodes, { zoom: zoom / fit, x, y }, containers)
+  const latest = useRef({ bounds: size, zoom, x, y })
+  latest.current = { bounds: size, zoom, x, y }
+
+  // keep:effect 订阅画布尺寸，100% 按实际像素展示节点，不随工单数量缩小
+  useEffect(() => {
+    const svg = svgRef.current
+    if (!svg)
+      return
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry && entry.contentRect.width > 0 && entry.contentRect.height > 0)
+        setSize({ width: entry.contentRect.width, height: entry.contentRect.height })
+    })
+    observer.observe(svg)
+    return () => observer.disconnect()
+  }, [])
 
   // keep:effect 注册非 passive 滚轮事件以支持画布以光标为中心缩放并阻止外层滚动
   useEffect(() => {
@@ -93,7 +109,7 @@ export function GraphCanvas({
         <svg
           ref={svgRef}
           viewBox={`${left} ${top} ${width} ${height}`}
-          className={`block w-full touch-none select-none bg-(--dsw-alias-bg-layer-2)/40 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--dsw-alias-state-business-primary) ${fullscreen ? 'h-full' : 'h-105'}`}
+          className={`block w-full touch-none select-none bg-(--dsw-alias-bg-layer-2)/40 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--dsw-alias-state-business-primary) ${fullscreen ? 'h-full' : 'h-[clamp(420px,65vh,760px)]'}`}
           aria-label={t('graphTitle')}
           role="group"
           tabIndex={0}
@@ -215,11 +231,12 @@ export function GraphCanvas({
           ))}
         </svg>
         <div className="absolute top-3 right-3 flex items-center gap-1 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-1 shadow-sm">
-          <Button size="sm" variant="ghost" title={t('graphZoomOut')} aria-label={t('graphZoomOut')} disabled={zoom <= AGENT_GRAPH.zoomMin} onClick={() => zoomGraph(-0.2)} icon={<ZoomOutIcon width={16} height={16} />} />
+          <Button className="supermesh-icon-button" size="sm" variant="ghost" title={t('graphZoomOut')} aria-label={t('graphZoomOut')} disabled={zoom <= AGENT_GRAPH.zoomMin} onClick={() => zoomGraph(-0.2)} icon={<ZoomOutIcon width={16} height={16} />} />
           <span className="min-w-10 text-center text-xs tabular-nums text-(--dsw-alias-label-secondary)">{`${Math.round(zoom * 100)}%`}</span>
-          <Button size="sm" variant="ghost" title={t('graphZoomIn')} aria-label={t('graphZoomIn')} disabled={zoom >= AGENT_GRAPH.zoomMax} onClick={() => zoomGraph(0.2)} icon={<ZoomInIcon width={16} height={16} />} />
-          <Button size="sm" variant="ghost" title={t('graphFit')} aria-label={t('graphFit')} onClick={() => resetGraph()} icon={<FitViewIcon width={16} height={16} />} />
+          <Button className="supermesh-icon-button" size="sm" variant="ghost" title={t('graphZoomIn')} aria-label={t('graphZoomIn')} disabled={zoom >= AGENT_GRAPH.zoomMax} onClick={() => zoomGraph(0.2)} icon={<ZoomInIcon width={16} height={16} />} />
+          <Button className="supermesh-icon-button" size="sm" variant="ghost" title={t('graphFit')} aria-label={t('graphFit')} onClick={() => resetGraph()} icon={<FitViewIcon width={16} height={16} />} />
           <Button
+            className="supermesh-icon-button"
             size="sm"
             variant="ghost"
             title={t(fullscreen ? 'graphExitFullscreen' : 'graphFullscreen')}

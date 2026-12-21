@@ -144,7 +144,8 @@ function describeBot(bot: ChatEnvironmentBot): string {
 }
 
 async function buildFullEnvironment(): Promise<FullEnvironment> {
-  const [rows, repositories, mesh] = await Promise.all([db.channel.listAll(), db.repository.listEnabled(), bot.meshBot()])
+  const [rows, projects, mesh] = await Promise.all([db.channel.listAll(), db.project.listEnabled(), bot.meshBot()])
+  const repositories = await db.repository.listByProjectIds(projects.map(project => project.id))
   const channelIds = [...new Set<MessagingChannelId>([...CHAT_ORDER, ...listBotChannelIds(), ...listChatChannelIds()])]
   const channels: FullChannel[] = []
   const threadsByChannel = new Map<MessagingChannelId, Awaited<ReturnType<typeof db.thread.listByChannel>>>()

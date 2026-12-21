@@ -31,10 +31,8 @@ function matchesDirectories(project: Project, directories: readonly string[]): b
 }
 
 async function loadProjectsWithDirectories(): Promise<Project[]> {
-  const [projects, repos] = await Promise.all([
-    db.project.listAll(),
-    db.repository.listAll(),
-  ])
+  const projects = await db.project.listAll()
+  const repos = await db.repository.listByProjectIds(projects.map(project => project.id))
   const dirsByProject = new Map<string, string[]>()
   for (const repo of repos) {
     if (!repo.enabled)

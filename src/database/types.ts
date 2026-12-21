@@ -443,14 +443,22 @@ export type Project = {
     name: string;
     enabled: Generated<number>;
     isDefault: Generated<number>;
+    isGroup: Generated<number>;
     orchestratorSessionId: string | null;
     defaultMainAgentId: string | null;
     createdAt: string;
     updatedAt: string;
 };
+export type ProjectRepository = {
+    projectId: string;
+    repositoryId: string;
+    slug: string;
+    createdAt: string;
+};
 export type Repository = {
     id: string;
     projectId: string;
+    standaloneProjectId: string | null;
     name: string;
     slug: string;
     workspaceId: string | null;
@@ -749,6 +757,14 @@ export type Worker = {
      * 没有它，重启后的 Worker 不知道自己在哪，会重复开 PR、重复发评论。
      */
     recoveryNote: string | null;
+    /**
+     * 连续瞬时失败已经消耗的自动重试次数；回合成功后归零。
+     */
+    retryAttempts: Generated<number>;
+    /**
+     * 下一次自动重试的 ISO 时间；为空表示没有待执行重试。
+     */
+    retryAt: string | null;
 };
 export type DB = {
     channel: Channel;
@@ -757,6 +773,7 @@ export type DB = {
     inbox: Inbox;
     main_agent: MainAgent;
     project: Project;
+    project_repository: ProjectRepository;
     repository: Repository;
     source_admin: SourceAdmin;
     source_state: SourceState;

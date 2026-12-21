@@ -1,7 +1,9 @@
 import type { Insertable, Kysely, Selectable, Updateable } from 'kysely'
 import type { DB, RepositorySourceKind } from '@/database/types'
+import { randomUUID } from 'node:crypto'
 import { Model } from 'kysely-model'
 import { storedRole } from '@/database/inbox-roles'
+import { Project } from '@/database/models/project'
 import { parseRepositoryRemote } from '@/utils/repository'
 
 export function normalizeRepositorySlug(raw: string, fallback = 'repo'): string {
@@ -39,12 +41,54 @@ export class Repository extends Model<DB, 'repository'> {
   }
 
   async findByProjectSlug(projectId: string, slug: string): Promise<Selectable<DB['repository']> | undefined> {
-    return this.db
-      .selectFrom('repository')
-      .selectAll()
-      .where('projectId', '=', projectId)
-      .where('slug', '=', slug)
+    return this.projectRepositories()
+      .where('membership.projectId', '=', projectId)
+      .where('membership.slug', '=', slug)
       .executeTakeFirst()
+  }
+
+  private projectRepositories() {
+    return this.db.selectFrom('repository')
+      .innerJoin('project_repository as membership', 'membership.repositoryId', 'repository.id')
+      .select([
+        'repository.id',
+        'membership.projectId',
+        'repository.standaloneProjectId',
+        'repository.name',
+        'membership.slug',
+        'repository.workspaceId',
+        'repository.directory',
+        'repository.remoteUrl',
+        'repository.defaultBranch',
+        'repository.sourceKind',
+        'repository.enabled',
+        'repository.createdAt',
+        'repository.updatedAt',
+      ])
+      .orderBy('repository.createdAt')
+      .orderBy('repository.id')
+      .orderBy('membership.projectId')
+  }
+
+  private groupMemberships() {
+    return this.db.selectFrom('project_repository as membership')
+      .innerJoin('project', 'project.id', 'membership.projectId')
+      .innerJoin('repository', 'repository.id', 'membership.repositoryId')
+      .where('project.isGroup', '=', 1)
+      .select(['membership.repositoryId', 'membership.projectId'])
+      .orderBy('membership.repositoryId')
+      .orderBy(eb => eb('membership.projectId', '=', eb.ref('repository.projectId')), 'desc')
+      .orderBy('membership.createdAt')
+      .orderBy('membership.projectId')
+  }
+
+  async listGroupMemberships() {
+    return this.groupMemberships().execute()
+  }
+
+  async listGroupIds(id: string): Promise<string[]> {
+    const rows = await this.groupMemberships().where('membership.repositoryId', '=', id).execute()
+    return rows.map(row => row.projectId)
   }
 
   async listAll(): Promise<Selectable<DB['repository']>[]> {
@@ -63,36 +107,20 @@ export class Repository extends Model<DB, 'repository'> {
   }
 
   async listByProject(projectId: string): Promise<Selectable<DB['repository']>[]> {
-    return this.db
-      .selectFrom('repository')
-      .selectAll()
-      .where('projectId', '=', projectId)
-      .orderBy('createdAt')
-      .orderBy('id')
-      .execute()
+    return this.listByProjectIds([projectId])
   }
 
   async listEnabledByProject(projectId: string): Promise<Selectable<DB['repository']>[]> {
-    return this.db
-      .selectFrom('repository')
-      .selectAll()
-      .where('projectId', '=', projectId)
-      .where('enabled', '=', 1)
-      .orderBy('createdAt')
-      .orderBy('id')
+    return this.projectRepositories()
+      .where('membership.projectId', '=', projectId)
+      .where('repository.enabled', '=', 1)
       .execute()
   }
 
   async listByProjectIds(projectIds: readonly string[]): Promise<Selectable<DB['repository']>[]> {
     if (!projectIds.length)
       return []
-    return this.db
-      .selectFrom('repository')
-      .selectAll()
-      .where('projectId', 'in', [...projectIds])
-      .orderBy('createdAt')
-      .orderBy('id')
-      .execute()
+    return this.projectRepositories().where('membership.projectId', 'in', projectIds).execute()
   }
 
   async createRepository(value: Insertable<DB['repository']>): Promise<Selectable<DB['repository']>> {
@@ -131,6 +159,54 @@ export class Repository extends Model<DB, 'repository'> {
       .where('id', '=', id)
       .returningAll()
       .executeTakeFirst()
+  }
+
+  async move(id: string, groupId: string | null, patch: Pick<Updateable<DB['repository']>, 'name' | 'enabled' | 'defaultBranch'> = {}, removeGroupId?: string) {
+    return this.db.transaction().execute(async (trx) => {
+      const projects = new Project(trx)
+      const repositories = new Repository(trx)
+      const current = await repositories.findById(id)
+      if (!current)
+        throw new Error('repository_not_found')
+      const owner = await projects.findById(current.projectId)
+      if (!owner)
+        throw new Error('project_not_found')
+
+      const memberships = await repositories.groupMemberships().select('membership.slug').where('membership.repositoryId', '=', id).execute()
+      if (groupId !== null) {
+        if (memberships.some(row => row.projectId === groupId))
+          return repositories.save(id, patch)
+        const group = await projects.findById(groupId)
+        if (!group)
+          throw new Error('project_not_found')
+        if (!group.isGroup)
+          throw new Error('project_not_group')
+        let slug = current.slug
+        let suffix = 2
+        while (await repositories.findByProjectSlug(groupId, slug))
+          slug = `${current.slug}-${suffix++}`
+        if (!owner.isGroup)
+          return repositories.save(id, { ...patch, projectId: groupId, slug, standaloneProjectId: owner.id })
+        await trx.insertInto('project_repository').values({ projectId: groupId, repositoryId: id, slug, createdAt: new Date().toISOString() }).execute()
+        return repositories.save(id, patch)
+      }
+
+      if (removeGroupId !== undefined && !memberships.some(row => row.projectId === removeGroupId))
+        throw new Error('repository_not_in_group')
+      if (!owner.isGroup)
+        return repositories.save(id, patch)
+      if (removeGroupId !== undefined && removeGroupId !== owner.id) {
+        await trx.deleteFrom('project_repository').where('repositoryId', '=', id).where('projectId', '=', removeGroupId).execute()
+        return repositories.save(id, patch)
+      }
+      const successor = memberships.find(row => row.projectId !== owner.id)
+      if (successor)
+        return repositories.save(id, { ...patch, projectId: successor.projectId, slug: successor.slug })
+      const projectId = current.standaloneProjectId ?? `proj_${randomUUID().replaceAll('-', '').slice(0, 12)}`
+      if (!current.standaloneProjectId)
+        await projects.createProject({ id: projectId, name: typeof patch.name === 'string' ? patch.name : current.name })
+      return repositories.save(id, { ...patch, projectId, standaloneProjectId: null })
+    })
   }
 
   async setEnabled(id: string, enabled: boolean, updatedAt = new Date().toISOString()): Promise<Selectable<DB['repository']> | undefined> {

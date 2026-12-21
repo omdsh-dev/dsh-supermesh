@@ -37,7 +37,7 @@ export class GitChannel implements GitChannelInstance {
   readonly provider: GitProvider
   private readonly runner: GitRunner
   private readonly ports: GitBindingPorts
-  private readonly probes = new Map<string, { at: number, identity: Promise<ChannelIdentity> }>()
+  private readonly probes = new Map<string, { at: number, identity: Promise<{ scope: string, environment: ChannelIdentity }> }>()
   private serverPoll: { at: number, seconds: number } | null = null
 
   constructor(provider: GitProvider, runner: GitRunner = provider.createRunner()) {
@@ -133,7 +133,15 @@ export class GitChannel implements GitChannelInstance {
     const repos = candidateRepos.filter(repo => Boolean(this.provider.remote(repo.remoteUrl, site)))
     if (!repos.length)
       throw new ChannelError('unknown_repository')
+    if (repos.length > 1) {
+      const primary = await this.primaryIds(projectId)
+      repos.sort((a, b) => Number(primary.has(b.id)) - Number(primary.has(a.id)))
+    }
     return { project: row, repos }
+  }
+
+  private async primaryIds(projectId: string): Promise<Set<string>> {
+    return new Set((await db.repository.listEnabled()).filter(repo => repo.projectId === projectId).map(repo => repo.id))
   }
 
   async project(projectId: string): Promise<ProjectRow> {
@@ -151,21 +159,25 @@ export class GitChannel implements GitChannelInstance {
     return projectIds.size === 1 ? [...projectIds][0]! : null
   }
 
-  async projectForRepository(repository: string, site?: string): Promise<ProjectRow> {
+  async projectForRepository(repository: string, site?: string, ticketProjectId?: string): Promise<ProjectRow> {
     const resolvedSite = site ?? await this.site()
     const match = async (name: string) => {
       const enabledProjects = await db.project.listEnabled()
       const byId = new Map(enabledProjects.map(project => [project.id, project]))
-      const matchedIds = new Set(
-        (await db.repository.listEnabled())
-          .filter((repo) => {
-            if (!byId.has(repo.projectId))
-              return false
-            const remote = this.provider.remote(repo.remoteUrl, resolvedSite)
-            return Boolean(remote && (this.provider.source(remote) === name || remote.repository === name))
-          })
-          .map(repo => repo.projectId),
-      )
+      const repos = (await db.repository.listEnabled()).filter((repo) => {
+        if (!byId.has(repo.projectId))
+          return false
+        const remote = this.provider.remote(repo.remoteUrl, resolvedSite)
+        return Boolean(remote && (this.provider.source(remote) === name || remote.repository === name))
+      })
+      const matchedIds = new Set(repos.map(repo => repo.projectId))
+      if (ticketProjectId !== undefined && matchedIds.size === 1 && !matchedIds.has(ticketProjectId)) {
+        const project = byId.get(ticketProjectId)
+        const members = await db.repository.listEnabledByProject(ticketProjectId)
+        if (!project || !repos.some(repo => members.some(member => member.id === repo.id)))
+          throw new ChannelError('scope_denied')
+        return [project]
+      }
       return [...matchedIds].map(id => byId.get(id)!)
     }
     let matches = await match(repository)
@@ -179,7 +191,7 @@ export class GitChannel implements GitChannelInstance {
     return matches[0]!
   }
 
-  async scopeOf(project: ProjectRow): Promise<string | null> {
+  async scopesOf(project: ProjectRow): Promise<string[]> {
     const site = await this.site()
     let repos: readonly RepositoryRow[]
     if (this.provider.requiresAvailableProject) {
@@ -187,46 +199,57 @@ export class GitChannel implements GitChannelInstance {
         ? project as Awaited<ReturnType<typeof projects.list>>[number]
         : (await projects.list()).find(row => row.id === project.id)
       if (!current || !current.available)
-        return null
+        return []
       repos = current.repositories.filter(repo => repo.enabled && repo.available)
     }
     else {
       repos = await db.repository.listEnabledByProject(project.id)
     }
+    const primary = await this.primaryIds(project.id)
+    const scopes = new Set<string>()
     for (const repo of repos) {
+      if (!primary.has(repo.id))
+        continue
       const target = this.provider.remote(repo.remoteUrl, site)
       if (target)
-        return this.provider.source(target)
+        scopes.add(this.provider.source(target))
     }
-    return null
+    return [...scopes]
   }
 
-  async probe(projectId: string, signal?: AbortSignal): Promise<ChannelIdentity> {
+  async probe(projectId: string, signal?: AbortSignal, scope?: string): Promise<ChannelIdentity> {
+    return (await this.probeRepository(projectId, scope, signal)).environment
+  }
+
+  async probeRepository(projectId: string, scope?: string, signal?: AbortSignal) {
+    const { repos } = await this.repositories(projectId)
+    const site = await this.site()
+    const repo = repos.find(row => !scope || this.provider.source(this.provider.remote(row.remoteUrl, site)!) === scope)
+    if (!repo)
+      throw new ChannelError('unknown_repository')
+    const key = JSON.stringify([projectId, repo.id, site, repo.remoteUrl])
     const ttl = this.provider.probeTtlMs
     if (!ttl)
-      return this.verify(projectId, signal)
-    const cached = this.probes.get(projectId)
+      return this.verify(repo, site, signal)
+    const cached = this.probes.get(key)
     if (cached && Date.now() - cached.at < ttl)
       return cached.identity
-    const pending = this.verify(projectId, signal)
+    const pending = this.verify(repo, site, signal)
     const entry = { at: Date.now(), identity: pending }
-    this.probes.set(projectId, entry)
+    this.probes.set(key, entry)
     pending.catch(() => {
       // Evict rejected probe immediately so the next cycle retries instead of caching failures.
-      if (this.probes.get(projectId) === entry)
-        this.probes.delete(projectId)
+      if (this.probes.get(key) === entry)
+        this.probes.delete(key)
     })
     return pending
   }
 
-  private async verify(projectId: string, signal?: AbortSignal): Promise<ChannelIdentity> {
-    const { repos } = await this.repositories(projectId)
-    const primaryRepo = repos[0]!
+  private async verify(repo: RepositoryRow, site: string, signal?: AbortSignal) {
     const channel = await db.channel.findById(this.provider.id)
     if (!channel?.enabled)
       throw new ChannelError('channel_disabled')
-    const site = await this.site()
-    const target = this.provider.remote(primaryRepo.remoteUrl, site)!
+    const target = this.provider.remote(repo.remoteUrl, site)!
     const bots = (await db.channelAccount.findByRole(this.provider.id, 'bot')).filter(account => account.status === 'online')
     const accountRow = record(await this.request(site, 'user', signal))
     const verified = this.provider.parseIdentity(accountRow)
@@ -237,7 +260,7 @@ export class GitChannel implements GitChannelInstance {
       throw new ChannelError('account_mismatch')
     }
     const repoRow = await this.provider.fetchRepository(this, site, target.repository, signal)
-    const { canonical, repositoryId, defaultBranch } = await this.provider.verifyRepository(this, site, target, repoRow, primaryRepo)
+    const { canonical, repositoryId, defaultBranch } = await this.provider.verifyRepository(this, site, target, repoRow, repo)
     const scope = this.provider.source({ site, repository: canonical })
     const result: ChannelIdentity = {
       providerId: verified.providerId,
@@ -249,7 +272,7 @@ export class GitChannel implements GitChannelInstance {
     if (previous && (previous.providerId !== result.providerId || previous.repositoryId !== result.repositoryId))
       throw new ChannelError('environment_identity_changed')
     await courier.record(this.provider.id, scope, 'verified_environment', result)
-    return result
+    return { scope, environment: result }
   }
 
   async stream(input: GitStreamOptions): Promise<void> {

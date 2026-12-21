@@ -9,7 +9,7 @@ import type {
 } from '@/channel/git/types'
 import type { CollectContext, Cursor } from '@/service/courier.types'
 import { ChannelError } from '@/channel/_shared/error'
-import { githubMentioned } from '@/channel/_shared/mention'
+import { githubMentioned, githubMentionTargets } from '@/channel/_shared/mention'
 import { identity, now, number, record, text, timestamp } from '@/channel/_shared/primitives'
 import { bindThreads } from '@/channel/_shared/thread'
 import { isSettledChangeRequest } from '@/channel/git/change-request'
@@ -202,6 +202,7 @@ export const githubProvider: GitProvider = {
   at: (row, kind) => kind === 'close' ? timestamp(row.closed_at ?? row.updated_at ?? row.created_at) : timestamp(row.created_at ?? row.submitted_at),
   createdAt: row => timestamp(row.created_at ?? row.submitted_at),
   mentioned: githubMentioned,
+  mentionedOthers: (body, bots) => githubMentionTargets(body, bots).mentionedOthers,
   async onSubscribedTicket(ticket) {
     if (ticket.status !== 'ready' || ticket.paused)
       return
@@ -301,7 +302,7 @@ export const githubProvider: GitProvider = {
       })
     }
     if (environment.defaultBranch)
-      await attempt('ci', () => githubCi.branch(remote, context.projectId, environment.defaultBranch!, signal))
+      await attempt('ci', () => githubCi.branch(remote, context.projectId, environment.defaultBranch!, signal, repo))
   },
   collectBranchCi: (remote, projectId, branch, signal) => githubCi.branch(remote, projectId, branch, signal),
   async closeIssue(remote, target, signal) {

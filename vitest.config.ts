@@ -12,6 +12,7 @@ export default defineConfig({
         resolve: { alias: { '@': srcDirectory } },
         test: {
           name: 'unit',
+          setupFiles: ['./test/__setup__/unit-home.ts'],
           include: ['test/**/*.test.ts'],
           sequence: {
             groupOrder: 0,

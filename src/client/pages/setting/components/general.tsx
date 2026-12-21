@@ -67,9 +67,11 @@ export function General({ value, baseline, pending, failed, onChange, onDiscard,
       }}
     >
       <div className="rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)">
-        <header className="px-5 py-4">
-          <h3 id={`${id}-title`} className="m-0 text-sm font-medium text-(--dsw-alias-label-primary)">{t('settingGeneral')}</h3>
-          <p className="m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('settingGeneralDescription')}</p>
+        <header className="flex flex-none flex-wrap items-center justify-between gap-3 px-5 py-2">
+          <div className="min-w-0">
+            <h3 id={`${id}-title`} className="mb-0 mt-1 text-[13px] font-medium text-(--dsw-alias-label-primary)">{t('settingGeneral')}</h3>
+            <p className="mb-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)">{t('settingGeneralDescription')}</p>
+          </div>
         </header>
         <div className="flex flex-col gap-3 border-t border-(--dsw-alias-border-l3) px-5 py-4">
           <div className="min-w-0">

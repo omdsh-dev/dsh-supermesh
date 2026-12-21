@@ -8,12 +8,13 @@ import { summarizeTicketPullRequests } from '@/utils/ticket-state'
 export type { TicketStatusFilter }
 
 export type TicketBoardStatus = 'queued' | 'running' | 'ready' | 'done' | 'cancelled'
-export type TicketViewMode = 'hierarchy' | 'board' | 'list'
+export type TicketViewMode = 'board' | 'list'
 
 export interface TicketFilters {
   query: string
   channel: 'all' | OverviewChannelKind
   projectId: 'all' | string
+  status: TicketStatusFilter
   showCancelled: boolean
 }
 
