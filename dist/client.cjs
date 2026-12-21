@@ -14295,7 +14295,7 @@ function Chat() {
 	let t10;
 	if ($[22] !== t9) {
 		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-			className: "m-0 text-base leading-6 font-medium text-(--dsw-alias-label-primary)",
+			className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
 			children: t9
 		});
 		$[22] = t9;
@@ -14310,7 +14310,7 @@ function Chat() {
 	let t12;
 	if ($[26] !== t11) {
 		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
 			children: t11
 		});
 		$[26] = t11;
@@ -15719,7 +15719,7 @@ function Trigger() {
 		let t21;
 		if ($[69] !== t20) {
 			t21 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-				className: "m-0 text-base leading-6 font-medium",
+				className: "m-0 text-[13px] leading-5 font-medium",
 				children: t20
 			});
 			$[69] = t20;
@@ -15734,7 +15734,7 @@ function Trigger() {
 		let t23;
 		if ($[73] !== t22) {
 			t23 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+				className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
 				children: t22
 			});
 			$[73] = t22;
@@ -16985,7 +16985,7 @@ function Section$1(t0) {
 	let t1;
 	if ($[0] !== title) {
 		t1 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
-			className: "m-0 text-sm font-medium",
+			className: "m-0 text-[13px] leading-5 font-medium",
 			children: title
 		});
 		$[0] = title;
@@ -16994,7 +16994,7 @@ function Section$1(t0) {
 	let t2;
 	if ($[2] !== description) {
 		t2 = description && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
 			children: description
 		});
 		$[2] = description;
@@ -17978,7 +17978,7 @@ function DetailHeader(t0) {
 		let t5;
 		if ($[17] !== t4) {
 			t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-				className: "m-0 text-base font-medium",
+				className: "m-0 text-[13px] leading-5 font-medium",
 				children: t4
 			});
 			$[17] = t4;
@@ -17993,7 +17993,7 @@ function DetailHeader(t0) {
 		let t7;
 		if ($[21] !== t6) {
 			t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				className: "m-0 text-xs text-(--dsw-alias-label-secondary)",
+				className: "m-0 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
 				children: t6
 			});
 			$[21] = t6;
@@ -22891,7 +22891,7 @@ function Channel() {
 	let t5;
 	if ($[6] !== t4) {
 		t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-			className: "m-0 text-base font-medium",
+			className: "m-0 text-[13px] leading-5 font-medium",
 			children: t4
 		});
 		$[6] = t4;
@@ -22906,7 +22906,7 @@ function Channel() {
 	let t7;
 	if ($[10] !== t6) {
 		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 text-[13px] leading-5 text-(--dsw-alias-label-secondary)",
+			className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
 			children: t6
 		});
 		$[10] = t6;
@@ -22914,10 +22914,7 @@ function Channel() {
 	} else t7 = $[11];
 	let t8;
 	if ($[12] !== t5 || $[13] !== t7) {
-		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-col gap-1.5",
-			children: [t5, t7]
-		});
+		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [t5, t7] });
 		$[12] = t5;
 		$[13] = t7;
 		$[14] = t8;
@@ -73854,14 +73851,14 @@ function AskCard({ asks, loading, error }) {
 					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 						className: "flex flex-wrap items-center gap-2",
 						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-							className: "m-0 text-sm leading-5 font-semibold text-(--dsw-alias-label-primary)",
+							className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
 							children: t("actionCenterPendingAsks")
 						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
 							tone: asks.length > 0 ? "warning" : "quiet",
 							children: asks.length
 						})]
 					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-						className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+						className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
 						children: t("actionCenterPendingAsksDesc")
 					})]
 				})
@@ -74275,7 +74272,7 @@ function BlockedCard(t0) {
 	let t7;
 	if ($[23] !== t6) {
 		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
-			className: "m-0 text-sm font-medium",
+			className: "m-0 text-[13px] leading-5 font-medium",
 			children: t6
 		});
 		$[23] = t6;
@@ -76214,14 +76211,14 @@ function ReadyResultsCard({ results, loading, error }) {
 					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 						className: "flex flex-wrap items-center gap-2",
 						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-							className: "m-0 text-sm leading-5 font-semibold text-(--dsw-alias-label-primary)",
+							className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
 							children: t("actionCenterReadyResults")
 						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
 							tone: results.length > 0 ? "success" : "quiet",
 							children: results.length
 						})]
 					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-						className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+						className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
 						children: t("actionCenterReadyResultsDesc")
 					})]
 				})
@@ -81816,7 +81813,7 @@ function Project() {
 		let t16;
 		if ($[40] !== t15) {
 			t16 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-				className: "m-0 text-base leading-6 font-medium text-(--dsw-alias-label-primary)",
+				className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
 				children: t15
 			});
 			$[40] = t15;
@@ -81841,7 +81838,7 @@ function Project() {
 		let t19;
 		if ($[44] !== t18) {
 			t19 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+				className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
 				children: t18
 			});
 			$[44] = t18;
@@ -82799,11 +82796,11 @@ function Agents({ onNotice }) {
 					children: [
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
 							id: "supermesh-agents",
-							className: "m-0 text-sm font-medium text-(--dsw-alias-label-primary)",
+							className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
 							children: t("settingAgents")
 						}),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-							className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+							className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
 							children: t("settingAgentsHelp")
 						}),
 						catalogue.groups.length === 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
@@ -83677,7 +83674,7 @@ function General(t0) {
 	if ($[27] !== t7 || $[28] !== t8) {
 		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
 			id: t7,
-			className: "m-0 text-sm font-medium text-(--dsw-alias-label-primary)",
+			className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
 			children: t8
 		});
 		$[27] = t7;
@@ -83693,7 +83690,7 @@ function General(t0) {
 	let t11;
 	if ($[32] !== t10) {
 		t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
 			children: t10
 		});
 		$[32] = t10;
@@ -85240,7 +85237,7 @@ function MainAgents(t0) {
 	if ($[13] !== id || $[14] !== t5) {
 		t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
 			id,
-			className: "m-0 text-sm font-medium text-(--dsw-alias-label-primary)",
+			className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
 			children: t5
 		});
 		$[13] = id;
@@ -85256,7 +85253,7 @@ function MainAgents(t0) {
 	let t8;
 	if ($[18] !== t7) {
 		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
 			children: t7
 		});
 		$[18] = t7;
@@ -85788,7 +85785,7 @@ function Runtime(t0) {
 	if ($[27] !== t6 || $[28] !== t7) {
 		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
 			id: t6,
-			className: "m-0 text-sm font-medium text-(--dsw-alias-label-primary)",
+			className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
 			children: t7
 		});
 		$[27] = t6;
@@ -85804,7 +85801,7 @@ function Runtime(t0) {
 	let t10;
 	if ($[32] !== t9) {
 		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
 			children: t9
 		});
 		$[32] = t9;
@@ -86665,7 +86662,7 @@ function Setting() {
 			let t28;
 			if ($[116] !== t27) {
 				t28 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-					className: "m-0 text-base font-medium text-(--dsw-alias-label-primary)",
+					className: "m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
 					children: t27
 				});
 				$[116] = t27;
@@ -86680,7 +86677,7 @@ function Setting() {
 			let t30;
 			if ($[120] !== t29) {
 				t30 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-					className: "m-0 mt-1 text-[13px] leading-5 text-(--dsw-alias-label-secondary)",
+					className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
 					children: t29
 				});
 				$[120] = t29;
@@ -90476,7 +90473,7 @@ function _temp$9(current) {
 }
 // src/client/pages/ticket/components/filters.tsx
 function Filters(t0) {
-	const $ = (0, import_dist.c)(53);
+	const $ = (0, import_dist.c)(56);
 	const { cancelledCount } = t0;
 	const { t } = useTranslation();
 	const { filters, openFilter } = useStore(_temp$8);
@@ -90504,7 +90501,8 @@ function Filters(t0) {
 	let t3;
 	let t4;
 	let t5;
-	if ($[7] !== filters || $[8] !== openFilter || $[9] !== projects.data || $[10] !== setTicketFilterMenu || $[11] !== setTicketFilters || $[12] !== t) {
+	let t6;
+	if ($[7] !== active || $[8] !== filters || $[9] !== openFilter || $[10] !== projects.data || $[11] !== resetTicketFilters || $[12] !== setTicketFilterMenu || $[13] !== setTicketFilters || $[14] !== t) {
 		const projectItems = [{
 			id: "all",
 			label: t("ticketAllProjects")
@@ -90519,41 +90517,53 @@ function Filters(t0) {
 			items: channelFilterItems(t)
 		}];
 		t3 = "flex flex-wrap items-center gap-2";
-		const t6 = filters.query;
-		let t7;
-		if ($[16] !== setTicketFilters) {
-			t7 = (event) => setTicketFilters({ query: event.currentTarget.value });
-			$[16] = setTicketFilters;
-			$[17] = t7;
-		} else t7 = $[17];
+		const t7 = filters.query;
 		let t8;
-		if ($[18] !== t) {
-			t8 = t("ticketSearch");
-			$[18] = t;
-			$[19] = t8;
-		} else t8 = $[19];
+		if ($[19] !== setTicketFilters) {
+			t8 = (event) => setTicketFilters({ query: event.currentTarget.value });
+			$[19] = setTicketFilters;
+			$[20] = t8;
+		} else t8 = $[20];
 		let t9;
-		if ($[20] !== t) {
+		if ($[21] !== t) {
 			t9 = t("ticketSearch");
-			$[20] = t;
-			$[21] = t9;
-		} else t9 = $[21];
-		if ($[22] !== filters.query || $[23] !== t7 || $[24] !== t8 || $[25] !== t9) {
+			$[21] = t;
+			$[22] = t9;
+		} else t9 = $[22];
+		let t10;
+		if ($[23] !== t) {
+			t10 = t("ticketSearch");
+			$[23] = t;
+			$[24] = t10;
+		} else t10 = $[24];
+		if ($[25] !== filters.query || $[26] !== t10 || $[27] !== t8 || $[28] !== t9) {
 			t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
 				type: "text",
-				value: t6,
-				onChange: t7,
-				placeholder: t8,
-				"aria-label": t9,
+				value: t7,
+				onChange: t8,
+				placeholder: t9,
+				"aria-label": t10,
 				className: "min-w-44 flex-1 !text-xs"
 			});
-			$[22] = filters.query;
-			$[23] = t7;
-			$[24] = t8;
-			$[25] = t9;
-			$[26] = t4;
-		} else t4 = $[26];
-		t5 = menus.map((menu) => {
+			$[25] = filters.query;
+			$[26] = t10;
+			$[27] = t8;
+			$[28] = t9;
+			$[29] = t4;
+		} else t4 = $[29];
+		if ($[30] !== active || $[31] !== resetTicketFilters || $[32] !== t) {
+			t5 = active && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+				size: "sm",
+				variant: "ghost",
+				onClick: resetTicketFilters,
+				children: t("triggerReset")
+			});
+			$[30] = active;
+			$[31] = resetTicketFilters;
+			$[32] = t;
+			$[33] = t5;
+		} else t5 = $[33];
+		t6 = menus.map((menu) => {
 			const currentLabel = menu.items.find((item_1) => item_1.id === filters[menu.key])?.label ?? menu.items[0]?.label ?? "";
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
 				open: openFilter === menu.key,
@@ -90576,84 +90586,75 @@ function Filters(t0) {
 				})
 			}, menu.key);
 		});
-		$[7] = filters;
-		$[8] = openFilter;
-		$[9] = projects.data;
-		$[10] = setTicketFilterMenu;
-		$[11] = setTicketFilters;
-		$[12] = t;
-		$[13] = t3;
-		$[14] = t4;
-		$[15] = t5;
+		$[7] = active;
+		$[8] = filters;
+		$[9] = openFilter;
+		$[10] = projects.data;
+		$[11] = resetTicketFilters;
+		$[12] = setTicketFilterMenu;
+		$[13] = setTicketFilters;
+		$[14] = t;
+		$[15] = t3;
+		$[16] = t4;
+		$[17] = t5;
+		$[18] = t6;
 	} else {
-		t3 = $[13];
-		t4 = $[14];
-		t5 = $[15];
+		t3 = $[15];
+		t4 = $[16];
+		t5 = $[17];
+		t6 = $[18];
 	}
-	let t6;
-	if ($[27] !== active || $[28] !== resetTicketFilters || $[29] !== t) {
-		t6 = active && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-			size: "sm",
-			variant: "ghost",
-			onClick: resetTicketFilters,
-			children: t("triggerReset")
-		});
-		$[27] = active;
-		$[28] = resetTicketFilters;
-		$[29] = t;
-		$[30] = t6;
-	} else t6 = $[30];
 	let t7;
-	if ($[31] !== t) {
+	if ($[34] !== t) {
 		t7 = t("ticketBoardShowCancelled");
-		$[31] = t;
-		$[32] = t7;
-	} else t7 = $[32];
+		$[34] = t;
+		$[35] = t7;
+	} else t7 = $[35];
 	const t8 = cancelledCount !== void 0 && cancelledCount > 0 ? ` (${cancelledCount})` : "";
 	let t9;
-	if ($[33] !== t7 || $[34] !== t8) {
+	if ($[36] !== t7 || $[37] !== t8) {
 		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [t7, t8] });
-		$[33] = t7;
-		$[34] = t8;
-		$[35] = t9;
-	} else t9 = $[35];
+		$[36] = t7;
+		$[37] = t8;
+		$[38] = t9;
+	} else t9 = $[38];
 	const t10 = filters.showCancelled;
 	let t11;
-	if ($[36] !== t) {
+	if ($[39] !== t) {
 		t11 = t("ticketBoardShowCancelled");
-		$[36] = t;
-		$[37] = t11;
-	} else t11 = $[37];
+		$[39] = t;
+		$[40] = t11;
+	} else t11 = $[40];
 	let t12;
-	if ($[38] !== setTicketFilters) {
+	if ($[41] !== setTicketFilters) {
 		t12 = (showCancelled) => setTicketFilters({ showCancelled });
-		$[38] = setTicketFilters;
-		$[39] = t12;
-	} else t12 = $[39];
+		$[41] = setTicketFilters;
+		$[42] = t12;
+	} else t12 = $[42];
 	let t13;
-	if ($[40] !== filters.showCancelled || $[41] !== t11 || $[42] !== t12) {
+	if ($[43] !== filters.showCancelled || $[44] !== t11 || $[45] !== t12) {
 		t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
 			checked: t10,
 			label: t11,
 			onChange: t12
 		});
-		$[40] = filters.showCancelled;
-		$[41] = t11;
-		$[42] = t12;
-		$[43] = t13;
-	} else t13 = $[43];
+		$[43] = filters.showCancelled;
+		$[44] = t11;
+		$[45] = t12;
+		$[46] = t13;
+	} else t13 = $[46];
 	let t14;
-	if ($[44] !== t13 || $[45] !== t9) {
+	if ($[47] !== t13 || $[48] !== t9) {
 		t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex h-8 items-center gap-2 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 text-xs text-(--dsw-alias-label-secondary)",
 			children: [t9, t13]
 		});
-		$[44] = t13;
-		$[45] = t9;
-		$[46] = t14;
-	} else t14 = $[46];
+		$[47] = t13;
+		$[48] = t9;
+		$[49] = t14;
+	} else t14 = $[49];
 	let t15;
-	if ($[47] !== t14 || $[48] !== t3 || $[49] !== t4 || $[50] !== t5 || $[51] !== t6) {
+	if ($[50] !== t14 || $[51] !== t3 || $[52] !== t4 || $[53] !== t5 || $[54] !== t6) {
 		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: t3,
 			children: [
@@ -90663,13 +90664,13 @@ function Filters(t0) {
 				t14
 			]
 		});
-		$[47] = t14;
-		$[48] = t3;
-		$[49] = t4;
-		$[50] = t5;
-		$[51] = t6;
-		$[52] = t15;
-	} else t15 = $[52];
+		$[50] = t14;
+		$[51] = t3;
+		$[52] = t4;
+		$[53] = t5;
+		$[54] = t6;
+		$[55] = t15;
+	} else t15 = $[55];
 	return t15;
 }
 function _temp4$1(item_0) {
@@ -91526,10 +91527,10 @@ function TicketWorkspace() {
 		t37 = !fullscreen && viewMode === "list" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex flex-col gap-5",
 			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-				className: "m-0 text-base leading-6 font-medium",
+				className: "m-0 text-[13px] leading-5 font-medium",
 				children: t("ticketTitle")
 			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+				className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
 				children: t("ticketListDescription")
 			})] }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TicketSummary, { filters: filterParams })]
 		});

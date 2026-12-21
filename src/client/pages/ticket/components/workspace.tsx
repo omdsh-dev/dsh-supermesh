@@ -140,8 +140,8 @@ export function TicketWorkspace(): ReactNode {
       {!fullscreen && viewMode === 'list' && (
         <div className="flex flex-col gap-5">
           <div>
-            <h2 className="m-0 text-base leading-6 font-medium">{t('ticketTitle')}</h2>
-            <p className="m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('ticketListDescription')}</p>
+            <h2 className="m-0 text-[13px] leading-5 font-medium">{t('ticketTitle')}</h2>
+            <p className="m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)">{t('ticketListDescription')}</p>
           </div>
           <TicketSummary filters={filterParams} />
         </div>

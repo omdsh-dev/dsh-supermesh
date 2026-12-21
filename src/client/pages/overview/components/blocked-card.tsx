@@ -99,7 +99,7 @@ export function BlockedCard({ showEmpty }: { showEmpty: boolean }): ReactNode {
   return (
     <section className="rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-5" aria-label={t('overviewDeliveryTitle')}>
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="m-0 text-sm font-medium">{t('overviewDeliveryTitle')}</h3>
+        <h3 className="m-0 text-[13px] leading-5 font-medium">{t('overviewDeliveryTitle')}</h3>
         <span className="text-xs text-(--dsw-alias-label-tertiary)">{t('overviewDeliveryHint')}</span>
       </header>
       <ul className="m-0 mt-3 flex list-none flex-col gap-2 p-0">

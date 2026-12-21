@@ -78,10 +78,10 @@ export function AskCard({
       <header className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="m-0 text-sm leading-5 font-semibold text-(--dsw-alias-label-primary)">{t('actionCenterPendingAsks')}</h2>
+            <h2 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('actionCenterPendingAsks')}</h2>
             <Tag tone={asks.length > 0 ? 'warning' : 'quiet'}>{asks.length}</Tag>
           </div>
-          <p className="m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('actionCenterPendingAsksDesc')}</p>
+          <p className="m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)">{t('actionCenterPendingAsksDesc')}</p>
         </div>
       </header>
 

@@ -71,8 +71,8 @@ export function Trigger(): ReactNode {
     <section className="@container flex min-w-0 flex-col gap-5 pb-10" aria-label={t('tabTriggers')}>
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="m-0 text-base leading-6 font-medium">{t('triggerTitle')}</h2>
-          <p className="m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('triggerDescription')}</p>
+          <h2 className="m-0 text-[13px] leading-5 font-medium">{t('triggerTitle')}</h2>
+          <p className="m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)">{t('triggerDescription')}</p>
         </div>
       </header>
       <Summary filters={countFilters} />

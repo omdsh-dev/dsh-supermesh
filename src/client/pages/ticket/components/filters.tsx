@@ -39,6 +39,7 @@ export function Filters({
         aria-label={t('ticketSearch')}
         className="min-w-44 flex-1 !text-xs"
       />
+      {active && <Button size="sm" variant="ghost" onClick={resetTicketFilters}>{t('triggerReset')}</Button>}
       {menus.map((menu) => {
         const currentLabel = menu.items.find(item => item.id === filters[menu.key])?.label ?? menu.items[0]?.label ?? ''
         return (
@@ -69,7 +70,6 @@ export function Filters({
           />
         )
       })}
-      {active && <Button size="sm" variant="ghost" onClick={resetTicketFilters}>{t('triggerReset')}</Button>}
       <div className="flex h-8 items-center gap-2 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 text-xs text-(--dsw-alias-label-secondary)">
         <span>
           {t('ticketBoardShowCancelled')}
