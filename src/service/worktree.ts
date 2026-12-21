@@ -11,6 +11,7 @@ import { DSH_TICKET_WORKSPACES_HOME, isForbiddenRepoPath, ticketRepoWorktreeDir,
 import { singlet } from '@/runtime/singlet'
 import { server } from '@/server'
 import { ticketBranch } from '@/utils/branch'
+import { removeTree } from '@/utils/remove-tree'
 import { parseCloneRemote } from '@/utils/repository'
 import { defineService } from '@/utils/service'
 
@@ -153,7 +154,7 @@ export const worktree = defineService({
         return { directory: finalDir, remoteUrl: facts.remoteUrl ?? cloneSource, defaultBranch }
       }
       finally {
-        await rm(temporary, { recursive: true, force: true }).catch(() => undefined)
+        await removeTree(temporary).catch(() => undefined)
       }
     },
   ),
@@ -217,7 +218,7 @@ export const worktree = defineService({
         return { path: null, missing: false }
       if (root) {
         await git(root, ['worktree', 'remove', '--force', actual]).catch(async () => {
-          await rm(actual, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined)
+          await removeTree(actual).catch(() => undefined)
         })
         await git(root, ['worktree', 'prune']).catch(() => undefined)
         if (options?.deleteBranch?.trim()) {
@@ -228,7 +229,7 @@ export const worktree = defineService({
         }
       }
       else {
-        await rm(actual, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined)
+        await removeTree(actual).catch(() => undefined)
       }
       return { path: await pathExists(actual) ? null : actual, missing: !entry }
     })
@@ -244,7 +245,7 @@ export const worktree = defineService({
     }
     const workspaceDir = ticketWorkspaceDir(ticketId)
     if (isInside(DSH_TICKET_WORKSPACES_HOME, workspaceDir))
-      await rm(workspaceDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined)
+      await removeTree(workspaceDir).catch(() => undefined)
   },
   async waitForCleanup(id: SessionId): Promise<void> {
     const { worktrees } = getServerContext<Context>(server)
@@ -319,7 +320,7 @@ async function prepareSingleRepoWorktree(
 
     if (await pathExists(targetPath)) {
       await git(root, ['worktree', 'remove', '--force', targetPath]).catch(() => undefined)
-      await rm(targetPath, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined)
+      await removeTree(targetPath).catch(() => undefined)
     }
     await git(root, ['worktree', 'prune']).catch(() => undefined)
 
@@ -354,7 +355,7 @@ async function prepareSingleRepoWorktree(
           if (isTransientError(error)) {
             const lockPath = `${join(gitCommonDir, 'refs', 'heads', ...branchName.split('/'))}.lock`
             await rm(lockPath, { force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined)
-            await rm(targetPath, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined)
+            await removeTree(targetPath).catch(() => undefined)
             await git(root, ['worktree', 'prune']).catch(() => undefined)
             if (attempt < TRANSIENT_MAX_ATTEMPTS) {
               await delay(TRANSIENT_BACKOFF_MS[attempt - 1] ?? 400, controller.signal)
@@ -364,7 +365,7 @@ async function prepareSingleRepoWorktree(
           }
           if (isAlreadyExistsError(error))
             break
-          await rm(targetPath, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined)
+          await removeTree(targetPath).catch(() => undefined)
           await git(root, ['worktree', 'prune']).catch(() => undefined)
           throw worktreeCreateFailure(branchName, baseRef, root, targetPath, ['git', ...args], error, attempt)
         }

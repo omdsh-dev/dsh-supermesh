@@ -15,7 +15,7 @@ import type { ChannelConfiguration, ChannelConnection, ChannelDrop, ChannelView 
 import type { ChannelAuthentication } from '@/service/devops.types'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdir, rm } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import process from 'node:process'
 import { StringDecoder } from 'node:string_decoder'
@@ -47,6 +47,7 @@ import { DSH_PLUGIN_HOME } from '@/config/paths'
 import { db } from '@/database'
 import { server } from '@/server'
 import { shell } from '@/service/shell'
+import { removeTree } from '@/utils/remove-tree'
 import { defineService } from '@/utils/service'
 
 interface Authentication {
@@ -588,7 +589,7 @@ async function authenticate(task: Authentication): Promise<void> {
   finally {
     clearTimeout(timeout)
     try {
-      await rm(directory, { recursive: true, force: true })
+      await removeTree(directory)
     }
     catch {
       if (task.view.status !== 'succeeded')
