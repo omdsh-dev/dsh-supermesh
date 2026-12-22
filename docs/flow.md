@@ -66,7 +66,7 @@ stateDiagram-v2
 ## 统一多仓工作区与双模合入
 
 - **项目与仓库模型**：1 个 `Project` 绑定 1..N 个 `Repository`，每个仓库具备项目内唯一 `slug`、`directory`、可选 `remoteUrl` / `defaultBranch` 与来源类型 `sourceKind`（`local | clone | init`）。主编排新增、克隆或初始化仓库前必须先经 `ask_user` 获得人类确认，且受敏感路径护栏保护。
-- **共享工作区**：工单工作区位于 `<pluginDataDir>/workspaces/<ticketId>`；系统为每个参与仓库（`TicketRepository`）创建独立 worktree `<workspaceDir>/<repo.slug>`（分支 `supermesh/<ticketId>`），以 `<workspaceDir>` 作为单 Worker 的 `cwd`。
+- **共享工作区**：工单工作区位于 `<pluginDataDir>/workspaces/<ticketId>`；系统为每个参与仓库（`TicketRepository`）创建独立 worktree `<workspaceDir>/<repo.slug>`（分支 `dsh/<英文短语>`，按工单标题生成，无可用 ASCII 时用任务号摘要兜底），以 `<workspaceDir>` 作为单 Worker 的工作目录。
 - **仓库级状态（`TicketRepository.status`）**：`pending | ready | merged | closed | rejected`。
 - **双模交付与合入**：
   - **远端仓（GitHub / GitLab）**：Worker 推本票分支并开 PR/MR，在 `report` 绑定真实 `changeRequest` / `pullRequests`（单票可跟踪多条 PR/MR）；Web 结果页 `/result/:id` 同时呈现 PR/CI 状态与本地 Diff，支持一键合入 PR 或仅验收；Git 渠道维持原样评论通知。

@@ -11,13 +11,11 @@ import { session } from '@/service/session'
 import { triggerRouting } from '@/service/trigger-routing'
 import { worker as workerService } from '@/service/worker'
 
-function normalizeWorkerBranch(ticketId: string, rawBranch?: string): string {
-  const trimmed = rawBranch?.trim()
-  if (!trimmed)
-    return `supermesh/${ticketId}`
-  if (trimmed.startsWith('supermesh/') || trimmed.startsWith('dsh/'))
-    return trimmed
-  return `supermesh/${trimmed}`
+function workerBranch(rawBranch?: string): string {
+  const branch = rawBranch?.trim().replace(/^dsh\//, '')
+  if (!branch)
+    throw new Error('使用独立工作树时必须指定 branch')
+  return `dsh/${branch}`
 }
 
 async function resolveWorkerRepositories(
@@ -89,7 +87,7 @@ export const dispatch_worker = defineTool({
     },
     branch: {
       type: 'string',
-      description: '可选独立工作树分支名（省略时默认 supermesh/<ticketId>；传英文短语时自动加 supermesh/ 前缀）。worktree 为 false 时不传。',
+      description: '使用独立工作树时必填，传描述改动的英文短语，自动加 dsh/ 前缀（已带 dsh/ 不会重复添加）。worktree 为 false 时不传。',
     },
   },
   output: {
@@ -103,6 +101,9 @@ export const dispatch_worker = defineTool({
     const isolated = args.worktree ?? true
     if (!isolated && args.branch !== undefined)
       throw new Error('worktree 为 false 时使用原仓库当前分支，不要指定 branch')
+    const targetBranch = isolated ? workerBranch(args.branch) : undefined
+    if (targetBranch && !/^[\w./-]+$/.test(targetBranch))
+      throw new Error('分支名只能是 ASCII')
     const refs = await references.load(identity)
     const current = await db.ticket.requireOpen(args.ticketId, identity.projectId)
     const decision = await authorization.recheck(current.id)
@@ -110,10 +111,7 @@ export const dispatch_worker = defineTool({
       throw new Error(authorizationDenialMessage(current.id, decision.reason))
 
     const repoSlugs = await resolveWorkerRepositories(identity.projectId, current.id, args.repositoryIds)
-    if (isolated && args.branch?.trim()) {
-      const targetBranch = normalizeWorkerBranch(current.id, args.branch)
-      if (!/^[\w./-]+$/.test(targetBranch))
-        throw new Error('分支名只能是 ASCII')
+    if (targetBranch) {
       const boundRepos = await db.ticketRepository.listByTicket(current.id)
       const now = new Date().toISOString()
       for (const bound of boundRepos)

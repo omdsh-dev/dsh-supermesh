@@ -4,7 +4,7 @@
 
 ## 多仓派工、Timeline 追踪与收尾
 
-- **统一工单工作区派工**：调用 `dispatch_worker` 为工单拉起单 Worker，人工触发或人工跟进的任务优先派工，槽位满时自动排队。系统在共享工单目录 `<ticketId>` 下为本次参与的每个仓库建立独立 worktree `<ticketId>/<repoSlug>`（分支如 `supermesh/<ticketId>`），以 `<ticketId>` 目录作为 Worker 的工作目录，使单 Worker 可无缝完成单仓或跨仓协同。
+- **统一工单工作区派工**：调用 `dispatch_worker` 为工单拉起单 Worker，人工触发或人工跟进的任务优先派工，槽位满时自动排队。使用独立工作树时必须传 `branch`，值用描述改动的英文短语，系统统一加 `dsh/` 前缀（不要带 `dsh/` 前缀或任务号）。系统在共享工单目录 `<ticketId>` 下为本次参与的每个仓库建立独立 worktree `<ticketId>/<repoSlug>`（分支 `dsh/<英文短语>`），以 `<ticketId>` 目录作为 Worker 的工作目录，使单 Worker 可无缝完成单仓或跨仓协同。
 - **建树前基线核对**：对有远端的参与仓库先在原仓库目录 `git fetch`，落后时仅用 `git merge --ff-only` 快进本地默认分支；绝不 reset / checkout / stash 未提交改动，不碰在途 worktree 与已有 PR。本地无远端仓或拉取失败时照常派工，仅在必要时通过 `report` 记录「基线未核对：<原因>」。仅在发布版本或用户明确要求直推当前分支时使用 `worktree: false`。
 - **DSH Timeline 追踪进度**：派工启动时系统自动向 Worker 会话导入初始分仓任务树；执行过程中直接通过 Timeline 任务树进度、IntervalReport 与标注掌握实时状态，不再要求 Worker 用 progress 刷收件箱。
 - **5 态工单流转与双交付模式（`code` vs `task`）**：

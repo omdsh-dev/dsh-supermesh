@@ -319,7 +319,7 @@ async function dispatchRetry(worker: Selectable<DB['worker']>, ticket: Selectabl
           baseBranch: repo.baseBranch,
           worktreePath: repo.worktreePath,
         })),
-        preferredBranch ? { branch: preferredBranch } : undefined,
+        { ...(preferredBranch ? { branch: preferredBranch } : {}), title: ticket.title },
       )
       targetDir = prepared.workspaceDir
       for (const entry of prepared.entries) {
@@ -615,7 +615,7 @@ export const worker = defineService({
                 baseBranch: repo.baseBranch,
                 worktreePath: repo.worktreePath,
               })),
-              preferredBranch ? { branch: preferredBranch } : undefined,
+              { ...(preferredBranch ? { branch: preferredBranch } : {}), title: ticket.title },
             )
             targetDir = prepared.workspaceDir
             await db.ticket.setWorkspaceDir(ticket.id, prepared.workspaceDir, prepAt)
@@ -977,7 +977,7 @@ export const worker = defineService({
               baseBranch: repo.baseBranch,
               worktreePath: repo.worktreePath,
             })),
-            preferredBranch ? { branch: preferredBranch } : undefined,
+            { ...(preferredBranch ? { branch: preferredBranch } : {}), title: ticket.title },
           )
           targetDir = prepared.workspaceDir
           for (const entry of prepared.entries) {

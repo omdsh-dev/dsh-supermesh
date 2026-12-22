@@ -83,6 +83,7 @@ const worktreeCases = new Set([
   'workerRotationReusesWorktree',
   'workerRotationRestoresWorktree',
   'workerWorkspaceMissing',
+  'workerWorkspaceGrouping',
   'workerCompletionReclaims',
   'workerHumanPrioritySlots',
   'workerHumanPriorityLiveYield',
@@ -353,7 +354,7 @@ async function prepareWorkerRoleShell(label) {
 }
 
 async function createRoleWorkerSession(projectId, ticketId, directory) {
-  await db.ticket.create({ id: ticketId, projectId, channelId: 'github', title: ticketId, description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, prUrl: null, prState: null, ciState: null, paused: 0, prepareError: null })
+  await db.ticket.create({ id: ticketId, projectId, channelId: 'github', title: ticketId, description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, paused: 0, prepareError: null })
   const worker = await db.worker.queue(ticketId, projectId)
   await session.create('worker', { sessionId: worker.id, ticketId, projectId, directory })
   const agent = await session.activate(worker.id)
@@ -385,10 +386,13 @@ async function checkWorkerLocation(p, worker, expectedIds) {
   const agent = await session.activate(worker.id)
   const expectedWorkspaceDir = worker.workspaceDir ?? join(pluginHome, 'workspaces', worker.ticketId)
   const repoRow = await primaryRepoOf(worker.ticketId)
+  const workspace = runtime.ctx.workspaceRegistry.get(p.workspaceId)
+  assert.ok(workspace, 'the worker repository workspace must remain registered')
   assert.equal(agent.session.id, worker.id)
-  assert.equal(agent.session.header.cwd, expectedWorkspaceDir)
+  assert.equal(agent.session.header.cwd, workspace.path, 'the worker session header cwd must match its repository workspace')
+  assert.equal(workspace.sessionIds.includes(worker.id), true, 'the worker session must be grouped under its repository workspace')
   assert.deepEqual(workspaceIds(), expectedIds)
-  assert.deepEqual(runtime.ctx.workspaceRegistry.list().filter(item => item.sessionIds.includes(worker.id)).map(item => item.id), [])
+  assert.deepEqual(runtime.ctx.workspaceRegistry.list().filter(item => item.sessionIds.includes(worker.id)).map(item => item.id), [p.workspaceId])
   assert.equal(session.isArchived(worker.id), false)
   assert.ok(repoRow?.worktreePath)
   assert.notEqual(repoRow.worktreePath, p.directory)
@@ -2350,7 +2354,7 @@ const cases = {
     await settle()
     const dispatched = await db.worker.findById(queued.id)
     const dispatchedRepo = await primaryRepoOf(ticketId)
-    assert.equal(typeof dispatchedRepo?.branch, 'string', '派工必须给 Worker 建出分支')
+    assert.match(dispatchedRepo?.branch, /^dsh\/task-[0-9a-f]{6}$/, '无可用 ASCII 标题时分支必须回退为 dsh/task-hash')
     assert.equal(typeof dispatchedRepo?.worktreePath, 'string', '派工必须给 Worker 建出工作树')
     assert.notEqual(dispatchedRepo.worktreePath.replace(/\\/g, '/'), p.directory.replace(/\\/g, '/'), 'Worker 绝不能跑在项目主 clone 上')
     const agent = runtime.ctx.agents.get(SessionId(queued.id))
@@ -2374,7 +2378,7 @@ const cases = {
     await writeFile(untracked, 'untouched')
     await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
     const ticketId = 'checkout-mode-ticket'
-    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: '发布版本', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, paused: 0, prepareError: null })
+    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: 'Release version', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, paused: 0, prepareError: null })
     const manager = await session.activate(await session.create('manager', { projectId: p.id }))
     const create = async (options) => {
       const outcome = await runtime.ctx.tools.execute({
@@ -2405,6 +2409,8 @@ const cases = {
     }
     await assert.rejects(create({ worktree: false, branch: 'main' }), /branch/)
     assert.equal((await db.worker.listByTicket(ticketId)).length, 0)
+    await assert.rejects(create({}), /branch/)
+    assert.equal((await db.worker.listByTicket(ticketId)).length, 0)
     const direct = await create({ worktree: false })
     assert.equal(direct.worktree, null)
     assert.equal(direct.branch, null)
@@ -2412,14 +2418,16 @@ const cases = {
     assert.equal(await repo('worktree', 'list', '--porcelain'), original)
     assert.match((await dispatchPrompts(direct.id, ticketId))[0], /worktree: false/)
     await db.worker.end(direct.id, 'completed', now)
-    const defaulted = await create({})
+    const defaulted = await create({ branch: 'release-notes' })
     assert.notEqual(defaulted.id, direct.id)
-    assert.equal(defaulted.branch, `supermesh/${ticketId}`)
+    assert.equal(defaulted.branch, 'dsh/release-notes')
     assert.ok(defaulted.worktree && defaulted.worktree !== p.directory)
     assert.equal(runtime.ctx.workingDirectory.get((await session.activate(defaulted.id)).session), defaulted.workspaceDir)
+    const grouped = runtime.ctx.workspaceRegistry.get(p.workspaceId)
+    assert.equal(grouped.sessionIds.includes(defaulted.id), true, 'a new worker must be grouped under its repository workspace')
     await db.worker.end(defaulted.id, 'completed', now)
-    const isolated = await create({ branch: 'after-release' })
-    assert.equal(isolated.branch, 'supermesh/after-release')
+    const isolated = await create({ branch: 'dsh/after-release' })
+    assert.equal(isolated.branch, 'dsh/after-release')
     assert.ok(isolated.worktree && isolated.worktree !== p.directory)
     assert.equal(runtime.ctx.workingDirectory.get((await session.activate(isolated.id)).session), isolated.workspaceDir)
     await db.worker.end(isolated.id, 'completed', now)
@@ -4368,6 +4376,121 @@ const cases = {
     assert.equal(await session.instance(queued.id), null)
     checkIds()
     assert.equal(existsSync(join(pluginHome, 'workspaces', ticketId, p.id)), false)
+  },
+  async workerWorkspaceGrouping() {
+    const p = await project('grouping-project')
+    await initRepository(p.directory)
+    const dirB = join(process.cwd(), 'grouping-repo-b')
+    await mkdir(dirB, { recursive: true })
+    await initRepository(dirB)
+    const workspaceB = await runtime.ctx.workspaceRegistry.create(dirB, 'Repository B')
+    const repoB = await db.repository.upsertWorkspace({
+      id: 'repo-grouping-b',
+      projectId: p.id,
+      workspaceId: workspaceB.id,
+      name: 'Repo B',
+      slug: 'b-repo',
+      directory: dirB,
+      remoteUrl: null,
+    }, now)
+    const dirC = join(process.cwd(), 'grouping-repo-c')
+    await mkdir(dirC, { recursive: true })
+    await initRepository(dirC)
+    const repoC = await db.repository.upsertWorkspace({
+      id: 'repo-grouping-c',
+      projectId: p.id,
+      workspaceId: 'missing-grouping-workspace',
+      name: 'Repo C',
+      slug: 'c-repo',
+      directory: dirC,
+      remoteUrl: null,
+    }, now)
+    await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', false, {}, null)
+    await session.create('manager', { projectId: p.id })
+    await session.workspace()
+    const expectedIds = workspaceIds()
+    const checkIds = watchWorkspaceIds(expectedIds)
+    const workspaceA = runtime.ctx.workspaceRegistry.get(p.workspaceId)
+    assert.ok(workspaceA)
+
+    let sequence = 0
+    const createTicket = async (suffix, repositories, title) => {
+      const id = `grouping-${suffix}`
+      const createdAt = new Date(Date.parse(now) + (++sequence) * 1000).toISOString()
+      await db.ticket.create({
+        id,
+        projectId: p.id,
+        channelId: 'github',
+        title,
+        description: null,
+        status: 'queued',
+        createdAt,
+        updatedAt: createdAt,
+        startedAt: null,
+        endedAt: null,
+        paused: 0,
+        prepareError: null,
+      })
+      for (const repositoryId of repositories) {
+        const attachedAt = new Date(Date.parse(now) + (++sequence) * 1000).toISOString()
+        await db.ticketRepository.attachMany(id, [repositoryId], attachedAt)
+      }
+      return id
+    }
+    const dispatch = async (ticketId) => {
+      const queued = await db.worker.queue(ticketId, p.id, false)
+      await workers.reconcile()
+      await settle()
+      const worker = await db.worker.findById(queued.id)
+      assert.ok(worker)
+      return worker
+    }
+    const expectGrouped = async (worker, workspace) => {
+      const agent = await session.activate(worker.id)
+      assert.ok(workspace)
+      assert.equal(workspace.sessionIds.includes(SessionId(worker.id)), true, `worker ${worker.id} must belong to workspace ${workspace.id}`)
+      assert.equal(agent.session.header.cwd, workspace.path, 'DSH workspace membership requires the immutable header cwd to match the workspace path')
+      assert.equal(runtime.ctx.workingDirectory.get(agent.session), worker.workspaceDir, 'the worker must run in the shared ticket workspace')
+    }
+
+    const single = await dispatch(await createTicket('single', [p.repositoryId], 'Single repository grouping'))
+    await expectGrouped(single, workspaceA)
+
+    const multi = await dispatch(await createTicket('multi', [p.repositoryId, repoB.id], 'Multi repository grouping'))
+    await expectGrouped(multi, workspaceA)
+    assert.equal(workspaceB.sessionIds.includes(SessionId(multi.id)), false)
+
+    const skipped = await dispatch(await createTicket('invalid', [repoC.id, repoB.id], 'Skip invalid first repo'))
+    await expectGrouped(skipped, workspaceB)
+    assert.equal(workspaceA.sessionIds.includes(SessionId(skipped.id)), false, 'an invalid first repository workspace must fall through to the next valid repository')
+
+    const fallback = await dispatch(await createTicket('fallback', [repoC.id], 'Fallback to agent workspace'))
+    const proxy = await session.workspace()
+    await expectGrouped(fallback, proxy)
+    checkIds()
+
+    await workspaceA.detachSession(SessionId(single.id))
+    assert.equal(workspaceA.sessionIds.includes(SessionId(single.id)), false)
+    await runtime.close()
+    runtime = await start()
+    const checkRestartIds = watchWorkspaceIds(expectedIds)
+    assert.deepEqual(workspaceIds(), expectedIds)
+    const restoredA = runtime.ctx.workspaceRegistry.get(p.workspaceId)
+    assert.ok(restoredA)
+    assert.equal(restoredA.sessionIds.includes(SessionId(multi.id)), true, 'a grouped worker must remain in its repository workspace after restart')
+    assert.equal(restoredA.sessionIds.includes(SessionId(single.id)), false)
+    const restoredSingle = await session.activate(single.id)
+    assert.equal(restoredA.sessionIds.includes(SessionId(single.id)), true, 'an ungrouped worker whose cwd matches its repository workspace must be rebound on load')
+    assert.equal(restoredSingle.session.header.cwd, restoredA.path)
+    const restoredMulti = await session.activate(multi.id)
+    assert.equal(restoredMulti.session.header.cwd, restoredA.path)
+
+    const mismatch = await runtime.ctx.sessionController.create({
+      cwd: join(pluginHome, 'workspaces', 'mismatch-cwd'),
+      agentPreset: 'standard',
+    })
+    await assert.rejects(restoredA.attachSession(mismatch.sessionId), /its cwd resolves to/, 'official workspace attach must reject a different immutable cwd')
+    checkRestartIds()
   },
   async workerHumanPrioritySlots() {
     const p = await project('human-priority-slots')

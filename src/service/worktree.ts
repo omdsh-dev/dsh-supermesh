@@ -10,7 +10,7 @@ import { getServerContext } from 'dsh-h3/utils'
 import { DSH_TICKET_WORKSPACES_HOME, isForbiddenRepoPath, ticketRepoWorktreeDir, ticketWorkspaceDir } from '@/config/paths'
 import { singlet } from '@/runtime/singlet'
 import { server } from '@/server'
-import { ticketBranch } from '@/utils/branch'
+import { worktreeBranch } from '@/utils/branch'
 import { removeTree } from '@/utils/remove-tree'
 import { parseCloneRemote } from '@/utils/repository'
 import { defineService } from '@/utils/service'
@@ -195,14 +195,14 @@ export const worktree = defineService({
   async prepareTicketWorkspace(
     ticketId: string,
     repos: readonly PrepareRepoWorktreeInput[],
-    options?: { branch?: string },
+    options?: { branch?: string, title?: string },
   ): Promise<{ workspaceDir: string, entries: PreparedRepoWorktree[] }> {
     const workspaceDir = ticketWorkspaceDir(ticketId)
     await mkdir(workspaceDir, { recursive: true })
     const entries: PreparedRepoWorktree[] = []
     for (const repo of repos) {
       controller.signal.throwIfAborted()
-      const prepared = await prepareSingleRepoWorktree(ticketId, repo, options?.branch)
+      const prepared = await prepareSingleRepoWorktree(ticketId, repo, options?.branch, options?.title ?? '')
       entries.push(prepared)
     }
     return { workspaceDir, entries }
@@ -285,13 +285,14 @@ async function prepareSingleRepoWorktree(
   ticketId: string,
   repo: PrepareRepoWorktreeInput,
   preferredBranch?: string,
+  title = '',
 ): Promise<PreparedRepoWorktree> {
   const root = await realpath(repo.directory)
   const targetPath = repo.worktreePath && isManagedWorktreePath(root, repo.worktreePath)
     ? resolve(repo.worktreePath)
     : ticketRepoWorktreeDir(ticketId, repo.slug)
   const baseBranch = repo.baseBranch?.trim() || repo.defaultBranch?.trim() || await detectDefaultBranch(root)
-  const desiredBranch = preferredBranch?.trim() || repo.branch?.trim() || ticketBranch(ticketId)
+  const desiredBranch = preferredBranch?.trim() || repo.branch?.trim() || worktreeBranch(title, ticketId)
 
   return serializeRepo(root, async () => {
     controller.signal.throwIfAborted()

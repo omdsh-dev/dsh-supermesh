@@ -186,7 +186,7 @@ describe('多仓库管理、共享工单工作区与双模合入', () => {
       projectId: project.id,
       channelId: 'feishu',
       mainAgentId: null,
-      title: '双仓协同交付验证',
+      title: 'Dual repo delivery verification',
       description: '同时修改 repo-a 与 repo-b',
       status: 'running',
       createdAt: now,
@@ -203,7 +203,7 @@ describe('多仓库管理、共享工单工作区与双模合入', () => {
     const prepared = await worktree.prepareTicketWorkspace(ticketId, [
       { repositoryId: repoA.id, directory: repoA.directory, slug: repoA.slug, defaultBranch: repoA.defaultBranch },
       { repositoryId: repoB.id, directory: repoB.directory, slug: repoB.slug, defaultBranch: repoB.defaultBranch },
-    ])
+    ], { title: 'Dual repo delivery verification' })
     expect(prepared.workspaceDir).toBe(paths.ticketWorkspaceDir(ticketId))
     expect(prepared.entries).toHaveLength(2)
 
@@ -211,8 +211,8 @@ describe('多仓库管理、共享工单工作区与双模合入', () => {
     const entryB = prepared.entries.find(item => item.repositoryId === repoB.id)!
     expect(entryA.worktreePath).toBe(paths.ticketRepoWorktreeDir(ticketId, 'repo-a'))
     expect(entryB.worktreePath).toBe(paths.ticketRepoWorktreeDir(ticketId, 'repo-b'))
-    expect(entryA.branch).toBe(`supermesh/${ticketId}`)
-    expect(entryB.branch).toBe(`supermesh/${ticketId}`)
+    expect(entryA.branch).toBe('dsh/dual-repo-delivery-verification')
+    expect(entryB.branch).toBe('dsh/dual-repo-delivery-verification')
     expect(existsSync(entryA.worktreePath)).toBe(true)
     expect(existsSync(entryB.worktreePath)).toBe(true)
 

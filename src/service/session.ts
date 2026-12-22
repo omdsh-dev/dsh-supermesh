@@ -3,7 +3,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import type { SessionLogSnapshot } from '@deepseek-ai/dsh-session-query'
-import type {} from '@deepseek-ai/dsh-workspace'
+import type { Workspace } from '@deepseek-ai/dsh-workspace'
 import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { basename } from 'node:path'
@@ -11,7 +11,7 @@ import { agentPresetProjectionDefinition } from '@deepseek-ai/dsh-agent-preset-r
 import { checkSessionLog, SessionId } from '@deepseek-ai/dsh-session'
 import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
 import { Session } from '@deepseek-ai/dsh-session-store'
-import { realpathNormalize } from '@deepseek-ai/dsh-workspace'
+import { realpathNormalize, WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { getServerContext } from 'dsh-h3/utils'
 import { DSH_PLUGIN_HOME, DSH_WORKSPACE_HOME, ticketWorkspaceDir } from '@/config/paths'
 import { db } from '@/database'
@@ -81,11 +81,13 @@ export const session = defineService({
     const ctx = getServerContext<Context>(server)
     if (agent.session.header.origin === 'subagent' || agent.session.header.parentSession || ctx.workspaceRegistry.archivedSessionIds.includes(agent.session.id))
       return null
-    if (await db.worker.findById(agent.session.id)) {
+    const worker = await db.worker.findById(agent.session.id)
+    if (worker) {
       activeWorkers.add(agent.session.id)
       agent.ctx.effect(() => () => {
         activeWorkers.delete(agent.session.id)
       }, 'supermesh:worker-role')
+      await bindWorkerWorkspace(agent.session.id, worker.ticketId, agent.session.header.cwd)
       return 'worker'
     }
     const preset = ctx.agentPresets.composedPreset(agent.ctx)
@@ -288,16 +290,18 @@ export const session = defineService({
         throw new Error('session_identity_conflict')
 
       let created: { sessionId: SessionId }
+      let workerDirectory: string | undefined
       if (role === 'worker') {
         const worker = await db.worker.findById(requestedId)
         const ticket = worker ? await db.ticket.findById(worker.ticketId) : undefined
         if (!worker || !ticket || worker.ticketId !== options.ticketId || worker.status === 'ended' || !project || ticket.projectId !== project.id)
           throw new Error('worker_binding_required')
-        const workerCwd = options.directory?.trim() || ticket.workspaceDir?.trim() || worker.workspaceDir?.trim() || ticketWorkspaceDir(ticket.id)
-        await mkdir(workerCwd, { recursive: true })
+        workerDirectory = options.directory?.trim() || ticket.workspaceDir?.trim() || worker.workspaceDir?.trim() || ticketWorkspaceDir(ticket.id)
+        await mkdir(workerDirectory, { recursive: true })
+        const workspace = await workerWorkspace(ticket.id)
         created = await ctx.sessionController.create({
           sessionId: SessionId(requestedId),
-          cwd: workerCwd,
+          workspaceId: workspace.id,
           ...(workerPreset ? { agentPreset: workerPreset } : {}),
         })
       }
@@ -313,6 +317,12 @@ export const session = defineService({
       if (id !== requestedId) {
         await ctx.workspaceRegistry.archiveSession(id, { stopActivity: true }).catch(() => undefined)
         throw new Error('session_identity_conflict')
+      }
+      if (workerDirectory && ctx.workingDirectory) {
+        const agent = ctx.agents.get(SessionId(id))
+        if (!agent)
+          throw new Error('worker_agent_missing')
+        await ctx.workingDirectory.set(agent, workerDirectory)
       }
       if (role === 'orchestrator' && mainAgentRow) {
         await db.mainAgent.setOrchestratorSession(mainAgentRow.id, id)
@@ -581,6 +591,37 @@ async function bindWorkspace(id: string, cwd?: string): Promise<void> {
   }
   const created = await ctx.workspaceRegistry.create(actual, basename(actual)).catch(() => undefined)
   await created?.attachSession(sid).catch(() => undefined)
+}
+
+async function workerWorkspace(ticketId: string): Promise<Workspace> {
+  const ctx = getServerContext<Context>(server)
+  for (const linked of await db.ticketRepository.listWithRepositoryByTicket(ticketId)) {
+    const repo = await db.repository.findById(linked.repositoryId)
+    if (!repo?.workspaceId)
+      continue
+    const workspace = ctx.workspaceRegistry.get(WorkspaceId(repo.workspaceId))
+    if (!workspace || await workspace.status() !== 'ok')
+      continue
+    const directory = await realpathNormalize(repo.directory).catch(() => undefined)
+    if (directory === workspace.path)
+      return workspace
+  }
+  return session.workspace()
+}
+
+async function bindWorkerWorkspace(id: string, ticketId: string, headerCwd?: string): Promise<void> {
+  const ctx = getServerContext<Context>(server)
+  const sid = SessionId(id)
+  if (ctx.workspaceRegistry.list().some(workspace => workspace.sessionIds.includes(sid)))
+    return
+  const workspace = await workerWorkspace(ticketId)
+  const storedCwd = headerCwd ?? (await ctx.sessionQuery.readSession(sid)).session.cwd ?? ''
+  const cwd = await realpathNormalize(storedCwd).catch(() => undefined)
+  if (!cwd || cwd !== workspace.path)
+    return
+  await workspace.attachSession(sid).catch((error: unknown) => {
+    ctx.logger.warn('supermesh: worker workspace attach failed for %s: %s', id, error instanceof Error ? error.message : String(error))
+  })
 }
 
 function isHumanUserMessage(message: { source: { kind: string, rpcId?: unknown, principal?: unknown } }): boolean {
