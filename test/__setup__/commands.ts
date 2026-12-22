@@ -94,7 +94,7 @@ export const openSupermeshOrchestratorSession: BrowserCommand<[], { sessionId: s
   return { sessionId: result.sessionId, panelSessionId: panel.orchestratorSessionId, errors: session.errors() }
 }
 
-export const openSupermeshManagerSessionEmptyMenu: BrowserCommand<[], { emptyText: string, errors: string[] }> = async (context) => {
+export const openSupermeshManagerSessionMenu: BrowserCommand<[], { menuItems: string[], sessionId: string, panelSessionId: string | null, errors: string[] }> = async (context) => {
   const session = sessions.get(context.sessionId)
   const page = session?.page
   if (!session || !page)
@@ -111,12 +111,26 @@ export const openSupermeshManagerSessionEmptyMenu: BrowserCommand<[], { emptyTex
   await trigger.click()
   const menu = page.getByRole('menu')
   await menu.waitFor({ state: 'visible' })
-  const empty = menu.getByText(/^(?:暂无项目|No projects yet)$/u)
-  await empty.waitFor({ state: 'visible' })
-  const emptyText = (await empty.textContent())?.trim() ?? ''
-  await page.keyboard.press('Escape')
+  const items = menu.getByRole('menuitem')
+  await items.first().waitFor({ state: 'visible' })
+  const menuItems = (await items.allTextContents()).map(text => text.trim())
+  const target = menu.getByRole('menuitem', { name: '通用与运维', exact: true })
+  await target.waitFor({ state: 'visible' })
+  const created = page.waitForResponse(response => new URL(response.url()).pathname === '/api/supermesh/project/default_ops/session' && response.request().method() === 'PUT')
+  await target.click()
+  const response = await created
+  if (response.status() !== 200)
+    throw new Error(`manager session creation failed: ${await response.text()}`)
+  const result = await response.json() as { sessionId: string }
   await menu.waitFor({ state: 'hidden' })
-  return { emptyText, errors: session.errors() }
+  const panel = await page.evaluate(async (sessionId) => {
+    const response = await fetch('/api/supermesh/session/role')
+    if (!response.ok)
+      throw new Error('session role lookup failed')
+    const value = await response.json() as { sessions: { sessionId: string, role: string }[] }
+    return { managerSessionId: value.sessions.find(item => item.role === 'manager' && item.sessionId === sessionId)?.sessionId ?? null }
+  }, result.sessionId)
+  return { menuItems, sessionId: result.sessionId, panelSessionId: panel.managerSessionId, errors: session.errors() }
 }
 
 export const openSupermeshAgentsSettings: BrowserCommand<[], { alerts: string[], errors: string[] }> = async (context) => {

@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { playwright } from '@vitest/browser-playwright'
 import { defineConfig } from 'vitest/config'
-import { closeDsh, getDshErrors, launchDsh, openDshPage, openSupermeshAgentsSettings, openSupermeshAgentsSettingsAfterSessionExpiry, openSupermeshManagerSessionEmptyMenu, openSupermeshOrchestratorSession, reenableWithForge, restartDsh, supermeshRequest } from './test/__setup__/commands'
+import { closeDsh, getDshErrors, launchDsh, openDshPage, openSupermeshAgentsSettings, openSupermeshAgentsSettingsAfterSessionExpiry, openSupermeshManagerSessionMenu, openSupermeshOrchestratorSession, reenableWithForge, restartDsh, supermeshRequest } from './test/__setup__/commands'
 
 const srcDirectory = fileURLToPath(new URL('./src', import.meta.url)).replaceAll('\\', '/')
 
@@ -33,7 +33,7 @@ export default defineConfig({
         closeDsh,
         supermeshRequest,
         openSupermeshOrchestratorSession,
-        openSupermeshManagerSessionEmptyMenu,
+        openSupermeshManagerSessionMenu,
         openSupermeshAgentsSettings,
         openSupermeshAgentsSettingsAfterSessionExpiry,
       },

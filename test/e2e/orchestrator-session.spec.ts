@@ -6,7 +6,7 @@ declare module 'vitest/browser' {
     restartDsh: () => Promise<void>
     reenableWithForge: () => Promise<void>
     openSupermeshOrchestratorSession: () => Promise<{ sessionId: string, panelSessionId: unknown, errors: string[] }>
-    openSupermeshManagerSessionEmptyMenu: () => Promise<{ emptyText: string, errors: string[] }>
+    openSupermeshManagerSessionMenu: () => Promise<{ menuItems: string[], sessionId: string, panelSessionId: string | null, errors: string[] }>
   }
 }
 
@@ -40,10 +40,26 @@ describe('supermesh orchestrator session in an isolated official DSH instance', 
     expect(restored.body).toMatchObject({ sessionId: first.sessionId })
   })
 
-  it('shows an empty manager session menu when no projects exist', async () => {
-    const result = await commands.openSupermeshManagerSessionEmptyMenu()
-    expect(result.emptyText).toMatch(/^(?:暂无项目|No projects yet)$/u)
+  it('lists the default project in the manager session menu and opens its session', async () => {
+    const before = await commands.supermeshRequest('/api/supermesh/project', 'GET')
+    expect(before.status).toBe(200)
+    expect(before.body).toEqual([
+      expect.objectContaining({ id: 'default_ops', name: '通用与运维', isDefault: 1, enabled: 1 }),
+    ])
+    const result = await commands.openSupermeshManagerSessionMenu()
+    expect(result.menuItems).toEqual(['通用与运维'])
+    expect(result.sessionId).toEqual(expect.any(String))
+    expect(result.sessionId.length).toBeGreaterThan(0)
+    expect(result.panelSessionId).toBe(result.sessionId)
     expect(result.errors).toEqual([])
+    const after = await commands.supermeshRequest('/api/supermesh/project', 'GET')
+    expect(after.status).toBe(200)
+    expect(after.body).toEqual([
+      expect.objectContaining({
+        id: 'default_ops',
+        session: expect.objectContaining({ sessionId: result.sessionId }),
+      }),
+    ])
   })
 
   it('reactivates on the same page after enabling Forge and survives another restart', async () => {

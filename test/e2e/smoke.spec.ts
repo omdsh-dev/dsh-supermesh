@@ -40,7 +40,29 @@ describe('supermesh in the official DSH shell', () => {
       commands.supermeshRequest('/api/supermesh/setting', 'GET'),
     ])
     expect(project.status).toBe(200)
-    expect(project.body).toEqual([])
+    expect(project.body).toEqual([
+      expect.objectContaining({
+        id: 'default_ops',
+        name: '通用与运维',
+        isDefault: 1,
+        isGroup: 0,
+        enabled: 1,
+        available: true,
+        session: { sessionId: null, status: 'not_created' },
+        collection: null,
+        repositories: [
+          expect.objectContaining({
+            name: 'workspace',
+            slug: 'workspace',
+            sourceKind: 'init',
+            defaultBranch: 'main',
+            enabled: 1,
+            available: true,
+            remoteUrl: null,
+          }),
+        ],
+      }),
+    ])
     expect(ticket.status).toBe(200)
     expect(ticket.body).toMatchObject({ data: [], total: 0 })
     expect(node.status).toBe(200)
