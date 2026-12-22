@@ -4,6 +4,7 @@ import { line, responseFormat, toon, wantsDetailed } from '@/ai/_shared/tools/ou
 import { shortenValue, shortJson } from '@/ai/_shared/tools/rows'
 import { db } from '@/database'
 import { isOpenAsk } from '@/database/inbox-roles'
+import { askWait } from '@/service/ask-wait'
 import { authorization, authorizationDenialMessage } from '@/service/authorization'
 import { references } from '@/service/references'
 import { repository as repositoryService } from '@/service/repository'
@@ -158,8 +159,8 @@ export const send = defineTool({
     mode: {
       type: 'string',
       enum: ['queue', 'interrupt', 'reply'],
-      required: true,
-      description: 'queue 在 Worker 运行中 steer 到最近一步，空闲时开新回合；interrupt 中止当前回合再 steer；reply 回答它的 ask，投递规则同 queue。',
+      default: 'queue',
+      description: '默认 queue（运行中 steer 到最近一步，空闲时开新回合）；interrupt 中止当前回合再 steer；reply 回答它的待答 ask。',
     },
   },
   output: {
@@ -177,11 +178,17 @@ export const send = defineTool({
     const ticket = await db.ticket.findById(worker.ticketId)
     if (!ticket || ticket.projectId !== identity.projectId)
       throw new Error('Worker 不属于当前项目')
-    if (args.mode === 'reply') {
+    const mode = args.mode ?? 'queue'
+    if (mode === 'reply') {
       const asks = (await db.inbox.listByTicket(ticket.id)).filter(row => row.workerId === worker.id && isOpenAsk(row))
       if (asks.length !== 1 || !db.inbox.owns(asks[0]!, { type: 'manager', projectId: identity.projectId }))
-        throw new Error('reply 必须唯一对应当前项目编排待答的 ask')
-      await db.inbox.answerScoped(asks[0]!.id, args.text, { type: 'manager', projectId: identity.projectId }, new Date().toISOString())
+        throw new Error('reply 必须唯一对应当前项目编排待答的 ask；若该 ask 已答复或已升级，请改用 mode="queue" 直接发消息给 Worker')
+      const now = new Date().toISOString()
+      await db.inbox.answerScoped(asks[0]!.id, args.text, { type: 'manager', projectId: identity.projectId }, now)
+      if (askWait.resolveAnswered(asks[0]!.id, args.text)) {
+        await db.inbox.finishAnswer(asks[0]!.id, now)
+        return `answered ${refs.short('i', asks[0]!.id)} · done · delivery=in_process`
+      }
       return `answered ${refs.short('i', asks[0]!.id)} · done · delivery=queued`
     }
     if (worker.status === 'queued')
@@ -202,10 +209,10 @@ export const send = defineTool({
     await db.worker.clearRetry(worker.id, true)
     await session.activate(worker.id)
     await db.worker.resume(worker.id, new Date().toISOString())
-    await session.send(worker.id, refs.text(args.text), args.mode === 'interrupt' ? 'interrupt' : 'wake')
+    await session.send(worker.id, refs.text(args.text), mode === 'interrupt' ? 'interrupt' : 'wake')
     await db.worker.resume(worker.id, new Date().toISOString())
     await triggerRouting.claimPendingForTicket(ticket.id)
-    return `queued worker=${refs.short('s', worker.id)} · mode=${args.mode}`
+    return `queued worker=${refs.short('s', worker.id)} · mode=${mode}`
   },
 })
 
@@ -291,9 +298,37 @@ export const cancel = defineTool({
   },
 })
 
+export const archive_worker = defineTool({
+  name: 'archive_worker',
+  description: '归档本项目已结束（status=ended）的 Worker 执行会话，使其从 DSH 侧栏移除且不再接收 send；保留 Worker 记录、工单、汇报、Timeline 及工作树/分支记录。已归档时幂等返回。',
+  parameters: {
+    workerId: {
+      type: 'string',
+      required: true,
+      description: '要归档的 Worker（支持 s: 短 ID）。',
+    },
+  },
+  output: {
+    schema: { type: 'string', description: '单行回执：已归档的 Worker 短 id 与票号。' },
+    render: (_args, value) => [{ type: 'text', text: value }],
+  },
+  execute: async (args, exec) => {
+    const identity = await session.resolve(exec.agent?.session.id ?? '')
+    if (identity?.role !== 'manager' || !identity.projectId)
+      throw new Error('仅项目编排可调用')
+    const refs = await references.load(identity)
+    const { worker, alreadyArchived } = await workerService.archiveWorker(refs.resolve('s', args.workerId), identity.projectId)
+    return line(
+      `archived worker=${refs.short('s', worker.id)}`,
+      worker.ticketId,
+      alreadyArchived ? 'already_archived' : undefined,
+    )
+  },
+})
+
 export const list_worker = defineTool({
   name: 'list_worker',
-  description: '列出本项目还能接消息的 Worker 和当前回合状态。running 表示正在跑；inactive 表示没有回合在跑，可以 send 继续。会话已归档的不会列出。',
+  description: '列出本项目还能接消息的 Worker 和当前回合状态（detailed 返回 JSON 字符串，在 run_code 中请用 JSON.parse 解析）。running 表示正在跑；inactive 表示没有回合在跑，可以 send 继续。会话已归档的不会列出。',
   parameters: { response_format: responseFormat },
   output: {
     schema: { type: 'string', description: 'Worker 列表；detailed 返回完整 JSON。' },

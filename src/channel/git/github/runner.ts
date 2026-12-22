@@ -86,6 +86,7 @@ function metadata(parsed: ReturnType<typeof parseResponse>, notModified: boolean
     body: notModified ? null : parsed.body,
     etag: parsed.headers.etag ?? null,
     pollInterval: poll && /^\d+$/.test(poll) ? Number(poll) : null,
+    oauthScopes: parsed.headers['x-oauth-scopes'] ?? null,
     notModified,
   }
 }

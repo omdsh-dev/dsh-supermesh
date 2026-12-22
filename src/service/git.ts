@@ -262,10 +262,11 @@ export const git = defineService({
         status,
         createdAt,
       }))
-    const [credential, stored, rejected] = await Promise.all([
+    const [credential, stored, rejected, scopeState] = await Promise.all([
       git.resolveCredential(id),
       db.sourceState.find(id, 'configuration'),
       db.triggerDisposition.latestRejected(id),
+      id === 'github' ? db.sourceState.find(id, 'token_scopes') : Promise.resolve(undefined),
     ])
     const hasCredential = Boolean(credential?.trim())
     const enabled = Boolean(row?.enabled)
@@ -274,6 +275,7 @@ export const git = defineService({
     const bot = members.find(account => account.role === 'bot')
     const defaultHost = hasGitCapability(provider.capabilities, 'custom_host') ? provider.defaultHost : null
     const suggestion = bot ? provider.noreplyEmail(bot.name, metadata.providerId, row?.host ?? provider.defaultHost) : ''
+    const missingScopes = id === 'github' && hasCredential ? missingGithubScopes(scopeState?.value) : []
     const lastDrop: ChannelDrop | null = rejected
       ? { reason: rejected.outcome, actor: rejected.actorName?.trim() || 'unknown', at: rejected.at }
       : null
@@ -306,6 +308,7 @@ export const git = defineService({
       defaultHost: provider.defaultHost,
       supportsMultiInstance: false,
       gitCapabilities: toChannelGitCapabilities(provider),
+      ...(missingScopes.length ? { missingScopes } : {}),
     }
   },
   async startAuth(id: GitPlatformId, host?: string): Promise<ChannelAuthentication> {
@@ -380,6 +383,8 @@ async function clearConfigurationCredentials(id: GitPlatformId): Promise<Channel
   const previous = await git.clearCredential(id)
   try {
     await db.channel.removeCredentials(id)
+    if (id === 'github')
+      await db.sourceState.remove(id, 'token_scopes').catch(() => undefined)
   }
   catch {
     if (previous)
@@ -411,7 +416,7 @@ async function saveConfiguration(id: GitPlatformId, patch: ChannelConfiguration)
   const url = new URL(origin)
   const hostChanged = customHost && url.origin !== new URL(current.host ?? provider.defaultHost).origin
   const token = patch.token?.trim()
-  let account: { name: string, avatar: string | null, providerId: string } | undefined
+  let account: { name: string, avatar: string | null, providerId: string, oauthScopes?: string | null } | undefined
   if (hostChanged && (current.hasCredential || current.accounts.length > 0) && !token)
     throw new TypeError('channel_account_required')
   if (token)
@@ -427,8 +432,10 @@ async function saveConfiguration(id: GitPlatformId, patch: ChannelConfiguration)
   }
   const providerId = identity?.providerId ?? current.providerId
   const login = identity?.name ?? current.accounts.find(member => member.role === 'bot')?.name ?? ''
-  const requested = patch.commitEmail?.trim() ?? current.commitEmail
-  const commitEmail = requested || provider.noreplyEmail(login, providerId, url.origin)
+  const requestedName = patch.commitName !== undefined ? patch.commitName.trim() : current.commitName.trim()
+  const commitName = requestedName || login
+  const requested = patch.commitEmail !== undefined ? patch.commitEmail.trim() : current.commitEmail.trim()
+  const commitEmail = requested || provider.noreplyEmail(login, providerId, url.origin) || (login ? `${login}@users.noreply.${url.hostname}` : '')
   const previous = token ? await git.storeCredential(id, token) : undefined
   try {
     await db.channel.saveConfiguration(
@@ -436,10 +443,16 @@ async function saveConfiguration(id: GitPlatformId, patch: ChannelConfiguration)
       current.name,
       customHost ? url.origin : null,
       enabled,
-      { commitName: patch.commitName?.trim() ?? current.commitName, commitEmail, providerId },
+      { commitName, commitEmail, providerId },
       account,
       ...(hostChanged ? [true] as const : []),
     )
+    if (id === 'github' && account) {
+      if (account.oauthScopes !== undefined && account.oauthScopes !== null)
+        await db.sourceState.set('github', 'token_scopes', account.oauthScopes, new Date().toISOString()).catch(() => undefined)
+      else
+        await db.sourceState.remove('github', 'token_scopes').catch(() => undefined)
+    }
   }
   catch {
     if (token) {
@@ -453,7 +466,16 @@ async function saveConfiguration(id: GitPlatformId, patch: ChannelConfiguration)
   return currentView(id)
 }
 
-async function verifyToken(provider: GitProvider, url: URL, token: string): Promise<{ name: string, avatar: string | null, providerId: string }> {
+function missingGithubScopes(raw: string | undefined): string[] {
+  if (!raw?.trim())
+    return []
+  const scopes = new Set(raw.split(',').map(item => item.trim().toLowerCase()).filter(Boolean))
+  if (scopes.size === 0)
+    return []
+  return scopes.has('workflow') ? [] : ['workflow']
+}
+
+async function verifyToken(provider: GitProvider, url: URL, token: string): Promise<{ name: string, avatar: string | null, providerId: string, oauthScopes?: string | null }> {
   const { endpoint, headers } = provider.verificationRequest(url, token)
   const env = await channelProxyEnvironment(endpoint, process.env)
   const dispatcher = await createRouteDispatcher({ get: name => env[name] === undefined ? undefined : { value: env[name] } }, { allowH2: false })
@@ -483,7 +505,8 @@ async function verifyToken(provider: GitProvider, url: URL, token: string): Prom
       const login = verified.login.trim()
       if (!login || login.length > 200 || /[\r\n]/.test(login) || !/^\d+$/.test(verified.providerId))
         throw new Error('channel_verification_failed')
-      return { name: login, avatar: null, providerId: verified.providerId }
+      const oauthScopes = provider.id === 'github' ? response.headers.get('x-oauth-scopes') : null
+      return { name: login, avatar: null, providerId: verified.providerId, oauthScopes }
     }
     catch {
       throw new Error('channel_verification_failed')

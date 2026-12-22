@@ -10,6 +10,7 @@ import {
   isChatChannelId,
   isPrivateChatChannel,
   normalizeChatConfig,
+  readChatKnownMembers,
 } from '@/channel/chat'
 import { db } from '@/database'
 import { administrator } from '@/service/administrator'
@@ -32,7 +33,34 @@ export interface ChatTriggerAuthority {
 }
 
 export async function isChannelAdministrator(channelId: string, name: string | null | undefined): Promise<boolean> {
-  return administrator.isAdministrator(channelId, name)
+  if (await administrator.isAdministrator(channelId, name))
+    return true
+  const raw = name?.trim()
+  if (!raw || !isChatChannelId(channelId))
+    return false
+  const target = raw.toLowerCase()
+  const [config, adminIdentities, members] = await Promise.all([
+    chat.loadConfig(channelId).catch(() => null),
+    administrator.identities(channelId),
+    readChatKnownMembers(channelId).catch(() => []),
+  ])
+  const adminAccounts = new Set(adminIdentities.map(item => item.trim().toLowerCase()).filter(Boolean))
+  const adminUserIds = new Set<string>(adminAccounts)
+  for (const binding of config?.access.bindings ?? []) {
+    if (!adminAccounts.has(binding.account.trim().toLowerCase()))
+      continue
+    for (const userId of binding.userIds) {
+      const normalized = userId.trim().toLowerCase()
+      if (normalized)
+        adminUserIds.add(normalized)
+    }
+  }
+  if (adminUserIds.has(target))
+    return true
+  return members.some(member =>
+    member.senderName.trim().toLowerCase() === target
+    && adminUserIds.has(member.senderId.trim().toLowerCase()),
+  )
 }
 
 async function ownAccount(trigger: TriggerRow): Promise<boolean> {

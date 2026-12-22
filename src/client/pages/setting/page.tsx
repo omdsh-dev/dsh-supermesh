@@ -59,7 +59,7 @@ function toRuntime(value: {
     deliveryRetryCeilingSeconds,
     memoryMaxTotalChars: memoryLimits?.maxTotalChars ?? 8000,
     memoryMaxEntries: memoryLimits?.maxEntries ?? 40,
-    memoryMaxEntryChars: memoryLimits?.maxEntryChars ?? 200,
+    memoryMaxEntryChars: memoryLimits?.maxEntryChars ?? 500,
   }
 }
 

@@ -666,6 +666,7 @@ export type GetApiSupermeshChannelResponse = {
   defaultHost?: undefined | null | string;
   supportsMultiInstance?: undefined | false | true;
   gitCapabilities?: undefined | { customHost: false | true; allowHttp?: undefined | false | true; deviceAuth: false | true; tokenAuth: false | true; pollInterval?: undefined | false | true };
+  missingScopes?: undefined | string[];
   proactiveNote?: undefined | null | string;
   appId?: undefined | string;
   dsBotAvailable?: undefined | false | true;
@@ -737,6 +738,7 @@ export type PostApiSupermeshChannelResponse = {
     defaultHost?: undefined | null | string;
     supportsMultiInstance?: undefined | false | true;
     gitCapabilities?: undefined | { customHost: false | true; allowHttp?: undefined | false | true; deviceAuth: false | true; tokenAuth: false | true; pollInterval?: undefined | false | true };
+    missingScopes?: undefined | string[];
     proactiveNote?: undefined | null | string;
     appId?: undefined | string;
     dsBotAvailable?: undefined | false | true;
@@ -810,6 +812,7 @@ export type PutApiSupermeshChannelidConfigurationResponse = {
     defaultHost?: undefined | null | string;
     supportsMultiInstance?: undefined | false | true;
     gitCapabilities?: undefined | { customHost: false | true; allowHttp?: undefined | false | true; deviceAuth: false | true; tokenAuth: false | true; pollInterval?: undefined | false | true };
+    missingScopes?: undefined | string[];
     proactiveNote?: undefined | null | string;
     appId?: undefined | string;
     dsBotAvailable?: undefined | false | true;
@@ -883,6 +886,7 @@ export type DeleteApiSupermeshChannelidCredentialResponse = {
     defaultHost?: undefined | null | string;
     supportsMultiInstance?: undefined | false | true;
     gitCapabilities?: undefined | { customHost: false | true; allowHttp?: undefined | false | true; deviceAuth: false | true; tokenAuth: false | true; pollInterval?: undefined | false | true };
+    missingScopes?: undefined | string[];
     proactiveNote?: undefined | null | string;
     appId?: undefined | string;
     dsBotAvailable?: undefined | false | true;
@@ -955,6 +959,7 @@ export type DeleteApiSupermeshChannelDsBotRolebotIdResponse = {
     defaultHost?: undefined | null | string;
     supportsMultiInstance?: undefined | false | true;
     gitCapabilities?: undefined | { customHost: false | true; allowHttp?: undefined | false | true; deviceAuth: false | true; tokenAuth: false | true; pollInterval?: undefined | false | true };
+    missingScopes?: undefined | string[];
     proactiveNote?: undefined | null | string;
     appId?: undefined | string;
     dsBotAvailable?: undefined | false | true;
@@ -1426,7 +1431,7 @@ export type PatchApiSupermeshAgentModelResponse = {
   models: { reception: null | { provider: string; model: string; reasoningEffort?: undefined | string }; worker: null | { provider: string; model: string; reasoningEffort?: undefined | string }; orchestrator: null | { provider: string; model: string; reasoningEffort?: undefined | string }; manager: null | { provider: string; model: string; reasoningEffort?: undefined | string }; observer: null | { provider: string; model: string; reasoningEffort?: undefined | string } };
   effectiveModels: { reception: null | { provider: string; model: string; reasoningEffort?: undefined | string }; worker: null | { provider: string; model: string; reasoningEffort?: undefined | string }; orchestrator: null | { provider: string; model: string; reasoningEffort?: undefined | string }; manager: null | { provider: string; model: string; reasoningEffort?: undefined | string }; observer: null | { provider: string; model: string; reasoningEffort?: undefined | string } };
 };
-export type GetApiSupermeshAgentModelCatalogResponse = { default: { provider: string; model: string; reasoningEffort?: undefined | (string & { "__@BRAND@17205": "ReasoningEffortId" }) }; routableProviders: string[]; groups: { id: string; name: string; models: { id: string; name: string; description?: undefined | string; reasoning?: undefined | { efforts: { id: string; name: string; description?: undefined | string }[]; defaultEffort?: undefined | string }; badge?: undefined | { text: string | { en: string; [key: string]: string }; tone: "neutral" | "info" | "success" | "warning" } }[] }[]; failures: { id: string; name: string; message: string }[] };
+export type GetApiSupermeshAgentModelCatalogResponse = { default: { provider: string; model: string; reasoningEffort?: undefined | (string & { "__@BRAND@17230": "ReasoningEffortId" }) }; routableProviders: string[]; groups: { id: string; name: string; models: { id: string; name: string; description?: undefined | string; reasoning?: undefined | { efforts: { id: string; name: string; description?: undefined | string }[]; defaultEffort?: undefined | string }; badge?: undefined | { text: string | { en: string; [key: string]: string }; tone: "neutral" | "info" | "success" | "warning" } }[] }[]; failures: { id: string; name: string; message: string }[] };
 export type GetApiSupermeshAgentPresetResponse = { selected: null | string; defaultId: null | string; presets: { id: string; isDefault: false | true; name?: undefined | string; description?: undefined | string; broken?: undefined | string }[] };
 export type PatchApiSupermeshAgentPresetResponse = { selected: null | string };
 export type PutApiSupermeshSessionOrchestratorResponse = { sessionId: string };

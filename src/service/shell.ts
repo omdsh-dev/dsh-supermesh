@@ -53,33 +53,11 @@ const cleared = [
 const ROLE_MARKER = 'DSH_SUPERMESH_ROLE'
 const AUTO_MERGE_REJECT = 'gh-default only allows auto-merge: pr merge --auto --merge --match-head-commit SHA --repo OWNER/REPO, or pr merge --disable-auto. Publish with the bot gh.'
 const ROLE_ENV_REJECT = 'Supermesh role environment unavailable; refusing to fall back to host credentials. Use a role shell.'
-const IDENTITY_REJECT = '禁止覆盖 GIT_AUTHOR_NAME / GIT_AUTHOR_EMAIL / GIT_COMMITTER_*、Git 身份配置或 Supermesh 角色环境变量；提交和发布身份由角色环境中的机器人配置决定，贡献者请使用 Co-authored-by。'
 const SHELL_TOOL_NAMES = new Set(['pwsh', 'bash', 'run_code'])
-const PROTECTED_ENV_NAMES = [
-  'GIT_(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL)',
-  'DSH_SUPERMESH_ROLE',
-  'GIT_CONFIG(?:_GLOBAL|_COUNT|_PARAMETERS|_NOSYSTEM)?',
-  'GIT_CONFIG_(?:KEY|VALUE)_\\d+',
-  'GH_CONFIG_DIR',
-  'GH_HOST',
-  'GLAB_CONFIG_DIR',
-  'GITLAB_HOST',
-  'GLAB_USE_KEYRING',
-  'GIT_ASKPASS',
-  'GIT_TERMINAL_PROMPT',
-].join('|')
-const PROTECTED_ASSIGNMENT = new RegExp(`(?:^|[\\s;&|(.\\x22\\x27\\x60]|\\$env:)(?:(?:export|set|declare(?:\\s+-\\w+)*|typeset(?:\\s+-\\w+)*|readonly)\\s+)?(?:${PROTECTED_ENV_NAMES})\\s*=`, 'i')
-const PROTECTED_PROPERTY = new RegExp(`(?:${PROTECTED_ENV_NAMES})\\s*:`, 'i')
-const PROTECTED_CLEAR = new RegExp(`(?:^|[\\s;&|(.\\x22\\x27\\x60])(?:unset|env\\s+(?:-u|--unset))[^\\n;&|]{0,120}(?:${PROTECTED_ENV_NAMES})\\b|(?:Remove-Item|Set-Item|Clear-Item|SetEnvironmentVariable)[^\\n;&|]{0,120}(?:${PROTECTED_ENV_NAMES})\\b`, 'i')
-const GIT_CONFIGURATION_OVERRIDE = /(?<![\w-])git(?![\w-])[^\n;&|]*?\s(?:-c|--config-env)(?:\s+|=)['"]?(?:user\.(?:name|email)|author\.|committer\.|credential\.|http\.[^\s'"]*extraheader|include(?:if)?\.)/i
-const GIT_IDENTITY_CONFIG_WRITE = /(?<![\w-])git(?![\w-])[^\n;&|]+?config(?![\w-])[^\n;&|]+?(?:user\.(?:name|email)|author\.(?:name|email)|committer\.(?:name|email))\s+\S+/i
-const GIT_IDENTITY_ASSIGNMENT = /\b(?:GIT_(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL)|user\.(?:name|email)|author\.(?:name|email)|committer\.(?:name|email))\s*[:=]/i
 const GIT_PUSH = /(?<![\w-])git(?:\s+(?:-c\s+\S+|--[\w-]+(?:=\S+)?))*\s+push\b/i
 const GIT_SPAWN_PUSH = /\b(?:execFile|execFileSync|exec|execSync|spawn|spawnSync|execa)\s*\(\s*['"`]git['"`][^\n]*?['"`]push['"`]/i
 const CLI_CALL = /(?<![\w-])(?:gh|glab)(?![\w-])/i
 const CLI_PUBLISH_OPERATION = /(?:^|[\s'"`(,[\]])(?:pr\s+(?:create|merge|edit|close|comment|review)|mr\s+(?:create|merge|edit|close|note|approve)|api(?=[\s'"`),\]&|;]|$)|repo\s+(?:create|delete|edit|fork)|release\s+create|issue\s+create|auth\s+(?:login|logout|refresh|switch|setup-git))/i
-const DIRECT_CLI_SPAWN = /\b(?:execFile|execFileSync|spawn|spawnSync)\s*\(\s*['"`](?:git|gh|glab|gh-default)(?:\.exe|\.cmd)?['"`]/i
-const PATH_ASSIGNMENT = /(?:^|[\s;&|(]|\$env:)(?:(?:export|set|declare(?:\s+-\w+)*)\s+)?PATH\s*=/i
 interface ActiveRole { role: NonNullable<ReturnType<typeof session.roleOf>>, tool: string, dialect?: 'pwsh' | 'bash' }
 const CLI_SPAWN_PUBLISH = /\b(?:execFile|execFileSync|exec|execSync|spawn|spawnSync|execa)\s*\(\s*['"`](?:gh|glab)['"`][^\n]*?['"`](?:api|create|merge|auth|repo)['"`]/i
 let restore: (() => void) | undefined
@@ -121,19 +99,13 @@ export const shell = defineService({
           return
         if (host)
           return 'Supermesh 机器人身份只在本机 Shell 可用。'
-        const command = name === 'run_code'
-          ? (args && typeof args === 'object' && 'code' in args && typeof args.code === 'string' ? args.code : undefined)
-          : (args && typeof args === 'object' && 'command' in args && typeof args.command === 'string' ? args.command : undefined)
+        if (name === 'run_code')
+          return
+        const command = args && typeof args === 'object' && 'command' in args && typeof args.command === 'string' ? args.command : undefined
         if (command === undefined)
           return '缺少 Shell 命令。'
-        if (name === 'run_code' && DIRECT_CLI_SPAWN.test(command))
-          return 'run_code 里请用 execSync 等 Shell 命令或 tools.bash / tools.pwsh 执行 Git 和平台 CLI；直接 execFile / spawn 不会经过角色包装器。'
         if (writesAuthentication(command))
           return '禁止持久化 Git 凭据或更改 CLI 登录。认证失败时请上报，不要修改仓库或全局配置。'
-        if (manipulatesIdentity(command))
-          return IDENTITY_REJECT
-        if (publishesOrAccounts(command) && PATH_ASSIGNMENT.test(command))
-          return '禁止在角色 Shell 中改写 PATH 后执行 Git 或平台 CLI 发布、账号命令；请保留角色 PATH。'
         const unavailable = unavailablePublishIdentity(command)
         if (unavailable)
           return unavailable
@@ -347,16 +319,6 @@ function writesAuthentication(command: string): boolean {
   })
 }
 
-function manipulatesIdentity(command: string): boolean {
-  return PROTECTED_ASSIGNMENT.test(command)
-    || PROTECTED_PROPERTY.test(command)
-    || PROTECTED_CLEAR.test(command)
-    || GIT_CONFIGURATION_OVERRIDE.test(command)
-    || GIT_IDENTITY_CONFIG_WRITE.test(command)
-    || GIT_IDENTITY_ASSIGNMENT.test(command)
-    || /(?:^|[\s;&|(])env\s+(?:-\S+\s+)*(?:-i|--ignore-environment)\b/i.test(command)
-}
-
 function publishesOrAccounts(command: string): boolean {
   return GIT_PUSH.test(command)
     || GIT_SPAWN_PUSH.test(command)
@@ -521,12 +483,21 @@ async function refresh(): Promise<void> {
   }
   const gitQuote = (value: string) => JSON.stringify(value)
   const cliPath = (cli: string) => quote(join(bin, cli).replaceAll('\\', '/'))
-  const defaultIdentity = entries.find(entry => entry.provider.id === 'github' && entry.view.commitName && entry.view.commitEmail)
-    ?? entries.find(entry => entry.view.commitName && entry.view.commitEmail)
+  const effectiveIdentityOf = (entry: (typeof entries)[number]) => {
+    const botLogin = entry.view.accounts.find(account => account.role === 'bot')?.name?.trim() ?? ''
+    const name = entry.view.commitName.trim() || botLogin
+    const email = entry.view.commitEmail.trim()
+      || entry.view.commitEmailSuggestion.trim()
+      || (botLogin ? `${botLogin}@users.noreply.${entry.host}` : '')
+    return name && email ? { name, email } : null
+  }
+  const defaultEntry = entries.find(entry => entry.provider.id === 'github' && effectiveIdentityOf(entry))
+    ?? entries.find(entry => effectiveIdentityOf(entry))
+  const defaultIdentity = defaultEntry ? effectiveIdentityOf(defaultEntry) : null
   const lines = [
     '[user]',
-    ...(defaultIdentity?.view.commitName && defaultIdentity.view.commitEmail
-      ? [`\tname = ${gitQuote(defaultIdentity.view.commitName)}`, `\temail = ${gitQuote(defaultIdentity.view.commitEmail)}`]
+    ...(defaultIdentity
+      ? [`\tname = ${gitQuote(defaultIdentity.name)}`, `\temail = ${gitQuote(defaultIdentity.email)}`]
       : []),
     '\tuseConfigOnly = true',
     '[credential]',
@@ -559,7 +530,7 @@ async function refresh(): Promise<void> {
     '\tprocess = git-lfs filter-process',
     '\trequired = true',
   )
-  const viewsById = new Map(entries.map(entry => [entry.provider.id, entry.view]))
+  const entriesById = new Map(entries.map(entry => [entry.provider.id, entry]))
   const resolveProviderId = async (remoteUrl: string): Promise<GitProvider['id'] | null> => {
     const resolved = await git.resolveForRemote(remoteUrl)
     return resolved?.provider.id ?? null
@@ -568,11 +539,12 @@ async function refresh(): Promise<void> {
     if (!repo.remoteUrl)
       continue
     const providerId = await resolveProviderId(repo.remoteUrl)
-    const metadata = providerId ? viewsById.get(providerId) : undefined
-    if (!metadata?.commitName || !metadata.commitEmail)
+    const entry = providerId ? entriesById.get(providerId) : undefined
+    const resolvedIdentity = entry ? effectiveIdentityOf(entry) : null
+    if (!resolvedIdentity)
       continue
     const identity = join(directory, `${repo.id}.gitconfig`)
-    await own(identity, `[user]\n\tname = ${gitQuote(metadata.commitName)}\n\temail = ${gitQuote(metadata.commitEmail)}\n`)
+    await own(identity, `[user]\n\tname = ${gitQuote(resolvedIdentity.name)}\n\temail = ${gitQuote(resolvedIdentity.email)}\n`)
     const repositoryGitdir = join(repo.directory, '.git').replaceAll('\\', '/')
     for (const pattern of [repositoryGitdir, `${repositoryGitdir}/`])
       lines.push(`[includeIf ${gitQuote(`gitdir/i:${pattern}`)}]`, `\tpath = ${gitQuote(identity)}`)

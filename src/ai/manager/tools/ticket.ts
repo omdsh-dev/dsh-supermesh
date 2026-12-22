@@ -14,7 +14,7 @@ import { worker as workerService } from '@/service/worker'
 
 export const list_ticket = defineTool({
   name: 'list_ticket',
-  description: '列本项目的任务（含参与仓库与交付摘要）。判重时必看。',
+  description: '列本项目的任务（含参与仓库与交付摘要；detailed 返回 JSON 字符串，在 run_code 中请用 JSON.parse 解析）。判重时必看。',
   parameters: {
     status: {
       type: 'string',
@@ -176,6 +176,34 @@ export const retry_ticket = defineTool({
     if (!created)
       throw new Error('Worker 不存在')
     return `retried worker=${refs.short('s', created.id)} · ${created.ticketId} · status=${created.status}`
+  },
+})
+
+export const close_ticket = defineTool({
+  name: 'close_ticket',
+  description: '在确认无需改代码即可收口时（例如已在目标分支修复、纯调研/排查结论已明确、无需开 PR）直接将本项目工单结案为 done，写入交付摘要、清理工作树、归档已结束 Worker 并推送结果通知。存在运行中/排队中 Worker 或未关闭 PR 时拒绝。',
+  parameters: {
+    ticketId: {
+      type: 'string',
+      required: true,
+      description: '要直接结案的工单号，必须是本项目的未结束工单。',
+    },
+    summary: {
+      type: 'string',
+      required: true,
+      description: '面向人类的结案结论摘要（说明为何无需改代码或排查结论）。',
+    },
+  },
+  output: {
+    schema: { type: 'string', description: '单行回执：已结案的工单号与状态。' },
+    render: (_args, value) => [{ type: 'text', text: value }],
+  },
+  execute: async (args, exec) => {
+    const identity = await session.resolve(exec.agent?.session.id ?? '')
+    if (identity?.role !== 'manager' || !identity.projectId)
+      throw new Error('仅项目编排可调用')
+    const closedTicket = await workerService.closeTicketWithoutChanges(args.ticketId, identity.projectId, args.summary)
+    return `closed ${closedTicket.id} · status=${closedTicket.status}`
   },
 })
 

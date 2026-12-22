@@ -529,7 +529,7 @@ export class Inbox extends Model<DB, 'inbox'> {
       const rows = await trx.selectFrom('inbox').selectAll().where('id', 'in', [...new Set(ids)]).execute()
       if (rows.length !== new Set(ids).size || rows.some(row => !model.owns(inboxRow(row), scope)))
         throw new Error('收件箱不存在或不属于当前身份')
-      if (rows.some(row => row.kind === 'ask' && !row.answer))
+      if (rows.some(row => row.status === 'pending' && row.kind === 'ask' && !row.answer))
         throw new Error('answer_required')
       const result = await trx.updateTable('inbox').set({ status: 'done', doneAt: now }).where('id', 'in', ids).where('status', '=', 'pending').executeTakeFirst()
       return Number(result.numUpdatedRows)
@@ -565,6 +565,40 @@ export class Inbox extends Model<DB, 'inbox'> {
   async answerByUser(id: string, answer: string, answeredAt: string): Promise<InboxRow | undefined> {
     const row = await this.db.updateTable('inbox').set({ answer, answeredBy: 'user', answeredAt, status: 'done', doneAt: answeredAt }).where('id', '=', id).where('type', '=', 'user').where('kind', '=', 'ask').where('status', '=', 'pending').where(eb => eb.or([eb('deliveryState', '!=', 'failed'), eb('nextRetryAt', 'is not', null)])).returningAll().executeTakeFirst()
     return row && inboxRow(row)
+  }
+
+  async dismissScoped(id: string, scope: InboxScope, reason: string, closedAt: string): Promise<InboxRow | undefined> {
+    return this.db.transaction().execute(async (trx) => {
+      const model = new Inbox(trx)
+      const row = await model.findById(id)
+      if (!row || row.kind !== 'ask')
+        return undefined
+      const sameScope = scope.type === 'manager'
+        ? row.projectId === scope.projectId
+        : matchesMainAgent(row.mainAgentId, scope.mainAgentId)
+      const canDismiss = model.owns(row, scope)
+        || (row.origin === scope.type && sameScope)
+        || ((scope.type === 'reception' || scope.type === 'orchestrator') && row.type === 'user' && sameScope)
+      if (!canDismiss)
+        throw new Error('无权关闭或撤回该 ask')
+      if (row.status !== 'pending')
+        return undefined
+      const updated = await trx
+        .updateTable('inbox')
+        .set({
+          status: 'cancelled',
+          closedAt,
+          closedReason: reason.trim() || 'dismissed_by_agent',
+          deliveryState: 'cancelled',
+          nextRetryAt: null,
+          deliveryError: null,
+        })
+        .where('id', '=', id)
+        .where('status', '=', 'pending')
+        .returningAll()
+        .executeTakeFirst()
+      return updated && inboxRow(updated)
+    })
   }
 
   async dismissByUser(id: string, reason: string, closedAt: string): Promise<InboxRow | undefined> {

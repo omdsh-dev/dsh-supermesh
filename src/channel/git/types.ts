@@ -42,6 +42,7 @@ export interface GitMetadataResponse {
   body: unknown
   etag: string | null
   pollInterval?: number | null
+  oauthScopes?: string | null
   notModified: boolean
 }
 

@@ -45,6 +45,26 @@ export const answer = defineTool({
     const target = await db.inbox.findById(askId)
     const now = new Date().toISOString()
 
+    if (args.dismiss) {
+      const reason = text || '已由编排关闭/撤回该提问'
+      const outcome = await inbox.dismissAskByScope(askId, scope, reason, now)
+      if (!outcome)
+        throw new Error('提问已处理或已关闭')
+      for (const item of [outcome.inbox, ...outcome.related]) {
+        if (item.externalMessageId && item.channelId && isChatChannelId(item.channelId)) {
+          const channel = chat.getChannel(item.channelId)
+          const buildAskClosed = channel?.driver.facets.interactive?.buildAskClosedCard
+          if (buildAskClosed && channel?.updateMessage) {
+            await channel.updateMessage(
+              item.externalMessageId,
+              buildAskClosed({ question: item.message, status: 'dismissed', note: reason }),
+            ).catch(() => undefined)
+          }
+        }
+      }
+      return `dismissed ${refs.short('i', askId)} · cancelled`
+    }
+
     if (
       target
       && target.type === 'user'
@@ -53,23 +73,6 @@ export const answer = defineTool({
       && (identity.role === 'reception' || identity.role === 'orchestrator')
       && (!identity.mainAgentId || !target.mainAgentId || target.mainAgentId === identity.mainAgentId)
     ) {
-      if (args.dismiss) {
-        const reason = text || '已由前台关闭该提问'
-        const dismissed = await inbox.dismissAskByUser(askId, reason, now)
-        if (!dismissed)
-          throw new Error('提问已处理或已关闭')
-        if (target.externalMessageId && target.channelId && isChatChannelId(target.channelId)) {
-          const channel = chat.getChannel(target.channelId)
-          const buildAskClosed = channel?.driver.facets.interactive?.buildAskClosedCard
-          if (buildAskClosed && channel?.updateMessage) {
-            await channel.updateMessage(
-              target.externalMessageId,
-              buildAskClosed({ question: target.message, status: 'dismissed', note: reason }),
-            ).catch(() => undefined)
-          }
-        }
-        return `dismissed ${refs.short('i', askId)} · cancelled`
-      }
       if (!text)
         throw new Error('回答待答问题时必须提供 text')
       const answered = await inbox.answerAskByUser(askId, text, now)

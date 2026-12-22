@@ -109,6 +109,7 @@ export default defineHandler(async (event): Promise<RepositoryMutationResult> =>
       'repository_path_conflict',
       'repository_remote_mismatch',
       'repository_already_registered',
+      'repository_remote_already_registered',
     ].includes(reason)
     if (conflict)
       throw new HTTPError({ status: 409, message: reason })

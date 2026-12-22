@@ -480,6 +480,11 @@ export function GitDetail({ channelId }: { channelId: string }): ReactNode {
                               ? t('channelGithubAuthorizeDescription')
                               : t('channelGitAuthorizeDescription', { name: displayName })}
                           </p>
+                          {kind === 'github' && Boolean(channel?.missingScopes?.includes('workflow')) && (
+                            <p role="alert" className="m-0 w-full rounded-lg border border-(--dsw-alias-state-warning-primary)/30 bg-(--dsw-alias-state-warning-primary)/10 px-3 py-2 text-xs leading-5 text-(--dsw-alias-state-warning-primary)">
+                              {t('channelGithubMissingWorkflowScope')}
+                            </p>
+                          )}
                           <div className="flex flex-wrap items-center gap-2">
                             <Button size="sm" variant="primary" disabled={busy} onClick={() => void authorize()}>
                               {t('channelAuthorizeAction', { name: displayName })}
