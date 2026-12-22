@@ -5,7 +5,6 @@ import type { RuntimeSettings } from '@/client/store/setting'
 import type { InferredMode } from '@/types/admission'
 import { IconChevronDownOutlineRegular, Input, Menu, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useId, useState } from 'react'
-import { ChatAdminBind } from '@/client/components/chat-admin-bind'
 import { StickySaveBar } from '@/client/components/sticky-save-bar'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { isValidAdministrator } from '@/client/pages/setting/components/administrators-input'
@@ -85,9 +84,6 @@ export function General({ value, baseline, pending, failed, onChange, onDiscard,
             describedBy={`${id}-help`}
             onChange={administrators => onChange({ administrators })}
           />
-          <div className="border-t border-(--dsw-alias-border-l3) pt-3.5">
-            <ChatAdminBind administrators={names} disabled={pending} flat />
-          </div>
         </div>
         <div className="flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) px-5 py-4">
           <div className="min-w-0">

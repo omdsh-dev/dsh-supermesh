@@ -28,6 +28,7 @@ export function ChatUserList({
   bindings = [],
   placeholder,
   pickMode = 'access',
+  administratorMode,
   excludedMemberIds,
   onSelectMember,
   onChange,
@@ -40,6 +41,7 @@ export function ChatUserList({
   bindings?: readonly ChatUserBinding[]
   placeholder?: string
   pickMode?: 'access' | 'member_id'
+  administratorMode?: 'picker' | 'remove'
   excludedMemberIds?: ReadonlySet<string>
   onSelectMember?: (member: ChatMemberOption, next: string[]) => void
   onChange: (next: string[]) => void
@@ -256,7 +258,7 @@ export function ChatUserList({
             </span>
           )
         })}
-        {adding
+        {!administratorMode && (adding
           ? (
               <input
                 ref={inputRef}
@@ -307,32 +309,34 @@ export function ChatUserList({
                 <IconPlusOutlineRegular size={12} />
                 <span>{t('settingAdministratorsAdd')}</span>
               </button>
+            ))}
+        {administratorMode !== 'remove' && (
+          <Menu
+            open={pickerOpen}
+            onClose={() => setPickerOpen(false)}
+            items={pickerEntries}
+            onSelect={(selectedId) => {
+              setPickerOpen(false)
+              pickerActionById.get(selectedId)?.()
+            }}
+            align="start"
+            side="bottom"
+            portal
+            anchor={(
+              <button
+                type="button"
+                disabled={disabled || items.length >= (administratorMode ? 100 : MAX_USER_ITEMS)}
+                aria-haspopup="menu"
+                aria-expanded={pickerOpen}
+                onClick={() => setPickerOpen(open => !open)}
+                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2) px-2.5 font-[inherit] text-xs text-(--dsw-alias-label-secondary) outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary) focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary) disabled:cursor-default disabled:opacity-50"
+              >
+                <span>{t('channelChatPickMember')}</span>
+                <IconChevronDownOutlineRegular size={13} className={`flex-none transition-transform duration-120 ${pickerOpen ? 'rotate-180' : ''}`} />
+              </button>
             )}
-        <Menu
-          open={pickerOpen}
-          onClose={() => setPickerOpen(false)}
-          items={pickerEntries}
-          onSelect={(selectedId) => {
-            setPickerOpen(false)
-            pickerActionById.get(selectedId)?.()
-          }}
-          align="start"
-          side="bottom"
-          portal
-          anchor={(
-            <button
-              type="button"
-              disabled={disabled || items.length >= MAX_USER_ITEMS}
-              aria-haspopup="menu"
-              aria-expanded={pickerOpen}
-              onClick={() => setPickerOpen(open => !open)}
-              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2) px-2.5 font-[inherit] text-xs text-(--dsw-alias-label-secondary) outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary) focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary) disabled:cursor-default disabled:opacity-50"
-            >
-              <span>{t('channelChatPickMember')}</span>
-              <IconChevronDownOutlineRegular size={13} className={`flex-none transition-transform duration-120 ${pickerOpen ? 'rotate-180' : ''}`} />
-            </button>
-          )}
-        />
+          />
+        )}
       </div>
       {draftError && <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{t('channelChatUserInvalid')}</p>}
     </div>

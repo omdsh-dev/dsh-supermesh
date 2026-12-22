@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react'
 import type { ChatChannelId } from '@/types/chat'
-import { Button, Input, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   deleteApiSupermeshChatAdminBindId,
   getApiSupermeshChatAdminBind,
@@ -29,19 +29,14 @@ function formatClockTime(iso: string): string {
 
 export function ChatAdminBind({
   channelId,
-  administrators,
   disabled = false,
-  flat = false,
   onBound,
 }: {
-  channelId?: ChatChannelId
-  administrators?: readonly string[]
+  channelId: ChatChannelId
   disabled?: boolean
-  flat?: boolean
   onBound?: (bound: { boundSenderId?: string, account?: string }) => void
 }): ReactNode {
   const { t } = useTranslation()
-  const id = useId()
   const client = useQueryClient()
   const [account, setAccount] = useState('')
   const [created, setCreated] = useState<CreatedSecretState | null>(null)
@@ -51,19 +46,18 @@ export function ChatAdminBind({
 
   const settingQuery = useQuery({
     queryKey: keys.setting,
-    queryFn: () => getApiSupermeshSetting(),
-    enabled: administrators === undefined,
+    queryFn: ({ signal }) => getApiSupermeshSetting({ signal }),
   })
-  const adminAccounts = (administrators ?? settingQuery.data?.administrators ?? [])
+  const adminAccounts = (settingQuery.data?.administrators ?? [])
     .map(name => name.trim())
     .filter(Boolean)
 
   const listQuery = useQuery({
     queryKey: keys.chatAdminBind(channelId),
-    queryFn: () => getApiSupermeshChatAdminBind(channelId ? { channel: channelId } : undefined),
+    queryFn: ({ signal }) => getApiSupermeshChatAdminBind({ channel: channelId }, { signal }),
     refetchInterval: (query) => {
       const items = query.state.data?.tokens ?? []
-      const hasPending = Boolean(created) || items.some(item => item.status === 'pending')
+      const hasPending = items.some(item => item.status === 'pending') || (created && !items.some(item => item.id === created.id))
       return hasPending ? 2_500 : false
     },
   })
@@ -89,8 +83,8 @@ export function ChatAdminBind({
 
   const createMutation = useMutation({
     mutationFn: () => postApiSupermeshChatAdminBind({
-      ...(channelId ? { channelId } : {}),
-      ...(account.trim() ? { account: account.trim() } : {}),
+      channelId,
+      ...(adminAccounts.includes(account) ? { account } : {}),
     }),
     onSuccess: (res) => {
       setErrorMessage(null)
@@ -137,29 +131,16 @@ export function ChatAdminBind({
   const recentUsedTokens = tokens.filter(item => item.status === 'used' && item.id !== created?.id).slice(0, 3)
 
   return (
-    <div className={flat ? 'flex flex-col gap-3' : 'flex flex-col gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) p-3.5'}>
+    <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">
             {t('channelChatAdminBindTitle')}
           </h4>
           <p className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">
-            {t(channelId ? 'channelChatAdminBindHelp' : 'channelChatAdminBindGlobalHelp')}
+            {t('channelChatAdminBindHelp')}
           </p>
         </div>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <Input
-          id={`${id}-account`}
-          value={account}
-          disabled={busy}
-          maxLength={100}
-          autoComplete="off"
-          placeholder={t('channelChatAdminBindAccountPlaceholder')}
-          className="min-w-52 flex-1 !text-xs"
-          onChange={event => setAccount(event.target.value)}
-        />
         <Button
           size="sm"
           variant="outline"
@@ -172,12 +153,14 @@ export function ChatAdminBind({
 
       {adminAccounts.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
-          {adminAccounts.slice(0, 6).map((name) => {
+          <span className="text-xs text-(--dsw-alias-label-secondary)">{t('channelChatAdminBindAccount')}</span>
+          {adminAccounts.map((name) => {
             const active = account.trim().toLowerCase() === name.toLowerCase()
             return (
               <button
                 key={name}
                 type="button"
+                aria-pressed={active}
                 disabled={busy}
                 onClick={() => setAccount(active ? '' : name)}
                 className={`inline-flex h-6 cursor-pointer items-center rounded-md border px-2 font-[inherit] text-[11px] leading-4 transition-colors disabled:cursor-default disabled:opacity-50 ${
@@ -243,6 +226,8 @@ export function ChatAdminBind({
                     </span>
                   </div>
                   <p className="m-0 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">
+                    {created.account ? t('channelChatAdminBindLinked', { account: created.account }) : t('channelChatAdminBindChannelOnly')}
+                    {' '}
                     {t('channelChatAdminBindSendHint')}
                   </p>
                 </>

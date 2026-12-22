@@ -3,10 +3,12 @@ import type { OverviewChannelKind } from '@/client/types'
 import { Button, IconChevronDownOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
-import { getApiSupermeshAdministrator, putApiSupermeshChannelIdAdministrators } from '@/client/apis'
+import { getApiSupermeshAdministrator, getApiSupermeshChatMember, putApiSupermeshChannelIdAdministrators } from '@/client/apis'
+import { ChatAdminBind } from '@/client/components/chat-admin-bind'
 import { channelKinds, CHANNELS } from '@/client/config/channels'
 import { keys } from '@/client/config/query-keys'
 import { useTranslation } from '@/client/hooks/use-translation'
+import { ChatUserList } from '@/client/pages/channel/detail/components/chat-user-list'
 import { AdministratorsInput, isValidChannelAdministrator } from '@/client/pages/setting/components/administrators-input'
 import { administratorSignature } from '@/client/store/setting'
 
@@ -35,6 +37,12 @@ export function AdministratorsSetting({
   const [notice, setNotice] = useState<'saved' | 'failed' | null>(null)
   const administrators = useQuery({ queryKey: keys.administrator, queryFn: () => getApiSupermeshAdministrator() })
   const channel = scope === 'all' ? null : scope
+  const members = useQuery({
+    queryKey: keys.chatMembers('qq'),
+    queryFn: ({ signal }) => getApiSupermeshChatMember({ channel: 'qq' }, { signal }),
+    enabled: channel === 'qq',
+    refetchInterval: 8_000,
+  })
   const channelHelpId = `${id}-channel-help`
   const saved = channel
     ? (administrators.data ?? []).filter(row => row.channelId === channel && row.enabled).map(row => row.identity)
@@ -59,6 +67,12 @@ export function AdministratorsSetting({
     ...channelKinds.map(kind => ({ id: kind, label: t(CHANNELS[kind].label) })),
   ]
   const currentLabel = options.find(item => item.id === scope)?.label ?? ''
+  const editChannel = (next: string[]): void => {
+    if (channel) {
+      setChannelDraft({ channelId: channel, value: next })
+      setNotice(null)
+    }
+  }
   const selectScope = (next: Scope): void => {
     setScope(next)
     setScopeOpen(false)
@@ -112,23 +126,38 @@ export function AdministratorsSetting({
             <>
               <p id={channelHelpId} className="m-0 text-xs leading-5 text-(--dsw-alias-label-tertiary)">{t('settingAdministratorsChannelHelp', { name: currentLabel })}</p>
               {administrators.error && <p role="alert" className="m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)">{t('settingChannelAdministratorsLoadFailed')}</p>}
-              {!administrators.error && !administrators.data && <p role="status" className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">加载中…</p>}
+              {(administrators.isPending || (channel === 'qq' && members.isPending)) && <p role="status" className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('commonLoading')}</p>}
               {!administrators.error && administrators.data && channel && (
                 <>
-                  <AdministratorsInput
-                    id={`${id}-${channel}-administrators`}
-                    value={channelValue}
-                    disabled={disabled || save.isPending}
-                    invalid={channelInvalid}
-                    describedBy={channelHelpId}
-                    onChange={(next) => {
-                      setChannelDraft({ channelId: channel, value: next })
-                      setNotice(null)
-                    }}
-                    opaque
-                    placeholderKey="settingChannelAdministratorsPlaceholder"
-                    invalidKey="settingChannelAdministratorsInvalid"
-                  />
+                  {channel === 'qq' && members.error && <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{t('settingQqMembersFailed')}</p>}
+                  {channel === 'qq' || channel === 'feishu'
+                    ? ((channel === 'qq' && members.isSuccess) || channelValue.length > 0) && (
+                        <ChatUserList
+                          key={channel}
+                          id={`${id}-${channel}-administrators`}
+                          value={channelValue}
+                          disabled={disabled || save.isPending}
+                          describedBy={channelHelpId}
+                          members={channel === 'qq' ? members.data?.members : undefined}
+                          pickMode="member_id"
+                          administratorMode={channel === 'qq' && members.isSuccess ? 'picker' : 'remove'}
+                          onChange={editChannel}
+                        />
+                      )
+                    : (
+                        <AdministratorsInput
+                          key={channel}
+                          id={`${id}-${channel}-administrators`}
+                          value={channelValue}
+                          disabled={disabled || save.isPending}
+                          invalid={channelInvalid}
+                          describedBy={channelHelpId}
+                          onChange={editChannel}
+                          opaque
+                          placeholderKey="settingChannelAdministratorsPlaceholder"
+                          invalidKey="settingChannelAdministratorsInvalid"
+                        />
+                      )}
                   {channelDirty && (
                     <div className="flex flex-wrap items-center gap-2">
                       <Button size="sm" variant="primary" disabled={disabled || save.isPending || channelInvalid} onClick={() => save.mutate({ channelId: channel, administrators: channelValue })}>
@@ -150,6 +179,9 @@ export function AdministratorsSetting({
                   {notice === 'saved' && <p role="status" className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('settingChannelAdministratorsSaved', { name: currentLabel })}</p>}
                   {notice === 'failed' && <p role="alert" className="m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)">{t('settingChannelAdministratorsSaveFailed')}</p>}
                 </>
+              )}
+              {(channel === 'qq' || channel === 'feishu') && (
+                <ChatAdminBind key={channel} channelId={channel} disabled={disabled || save.isPending} />
               )}
             </>
           )}

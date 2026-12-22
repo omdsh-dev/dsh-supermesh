@@ -89,7 +89,6 @@ export function ChatAccessTab({
       <ChatAdminBind
         channelId={channelId}
         disabled={disabled}
-        flat
         onBound={onAdminBound}
       />
 
