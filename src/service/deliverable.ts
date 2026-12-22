@@ -1,4 +1,5 @@
 import type { Buffer } from 'node:buffer'
+import type { ReadStream } from 'node:fs'
 import type {
   ChangeModuleAction,
   ChangeModuleItem,
@@ -6,6 +7,7 @@ import type {
   ChangeRadarDimensionKey,
   ChangeRadarStatus,
   DeliveryArtifact,
+  DeliveryArtifactFileStat,
   DeliveryArtifactKind,
   DeliveryChangeOverview,
   DeliveryInput,
@@ -21,6 +23,7 @@ import type {
 } from '@/service/deliverable.types'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { createReadStream } from 'node:fs'
 import { access, copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, extname, isAbsolute, join, resolve } from 'node:path'
 import process from 'node:process'
@@ -35,6 +38,7 @@ import { latestWorker } from '@/utils/ticket-state'
 const execGit = promisify(execFile)
 
 const MAX_ARTIFACT_BYTES = 20 * 1024 * 1024
+const MAX_VIDEO_ARTIFACT_BYTES = 100 * 1024 * 1024
 const MAX_PREVIEW_CHARS = 24_000
 const MAX_HIGHLIGHTS = 8
 const MAX_METRICS = 8
@@ -75,9 +79,14 @@ const MIME_BY_EXT: Record<string, string> = {
   '.htm': 'text/html; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.csv': 'text/csv; charset=utf-8',
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
 }
 
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'])
+const VIDEO_EXTS = new Set(['.mp4', '.m4v', '.webm', '.mov'])
 const PREVIEWABLE_TEXT_EXTS = new Set(['.md', '.markdown', '.txt', '.json', '.csv'])
 const SENSITIVE_PATH_RE = /(?:^|[/\\])(?:\.env(?:\.[^/\\]+)?|\.credentials(?:\.[^/\\]+)?|id_rsa|id_ed25519|known_hosts|hosts\.yml|auth\.json|secrets?\.ya?ml|private\.key|.*\.pem)$/i
 
@@ -122,9 +131,10 @@ async function copyManagedFile(
   sourcePath: string,
   prefix: string,
   allowedExtensions?: ReadonlySet<string>,
+  maxBytes = MAX_ARTIFACT_BYTES,
 ): Promise<{ fileName: string, mimeType: string } | null> {
   const info = await stat(sourcePath).catch(() => null)
-  if (!info || !info.isFile() || info.size <= 0 || info.size > MAX_ARTIFACT_BYTES)
+  if (!info || !info.isFile() || info.size <= 0 || info.size > maxBytes)
     return null
   const ext = extname(sourcePath).toLowerCase()
   if (allowedExtensions && !allowedExtensions.has(ext))
@@ -145,9 +155,39 @@ function inferArtifactKind(pathOrUrl: string, explicit?: DeliveryArtifactKind): 
     return 'pdf'
   if (ext === '.html' || ext === '.htm')
     return 'html'
+  if (VIDEO_EXTS.has(ext))
+    return 'video'
   if (ext === '.md' || ext === '.markdown' || ext === '.txt')
     return 'report'
   return 'file'
+}
+
+async function statManagedFile(filesDir: string, fileName: string): Promise<DeliveryArtifactFileStat | null> {
+  if (!isSafeFileName(fileName))
+    return null
+  const fullPath = join(filesDir, fileName)
+  const info = await stat(fullPath).catch(() => null)
+  if (!info || !info.isFile())
+    return null
+  return {
+    fullPath,
+    fileName,
+    mimeType: mimeForFile(fileName),
+    size: info.size,
+  }
+}
+
+function openManagedFileStream(
+  filesDir: string,
+  fileName: string,
+  range?: { start: number, end: number },
+): ReadStream | null {
+  if (!isSafeFileName(fileName))
+    return null
+  const fullPath = join(filesDir, fileName)
+  return range
+    ? createReadStream(fullPath, { start: range.start, end: range.end })
+    : createReadStream(fullPath)
 }
 
 const KNOWN_VERIFICATION_RUNNERS = new Set([
@@ -711,7 +751,10 @@ export const deliverable = defineService({
         const resolved = resolveSourcePath(pathOrUrl, options?.workspaceDir)
         if (!resolved)
           continue
-        const copied = await copyManagedFile(filesDir, resolved, `art-${id}`)
+        const maxBytes = kind === 'video' || VIDEO_EXTS.has(extname(resolved).toLowerCase())
+          ? MAX_VIDEO_ARTIFACT_BYTES
+          : MAX_ARTIFACT_BYTES
+        const copied = await copyManagedFile(filesDir, resolved, `art-${id}`, undefined, maxBytes)
         if (!copied)
           continue
         let previewText: string | undefined
@@ -790,6 +833,14 @@ export const deliverable = defineService({
     catch {
       return null
     }
+  },
+
+  async statArtifactFile(ticketId: string, fileName: string): Promise<DeliveryArtifactFileStat | null> {
+    return statManagedFile(filesDirOf(ticketId), fileName)
+  },
+
+  createArtifactStream(ticketId: string, fileName: string, range?: { start: number, end: number }): ReadStream | null {
+    return openManagedFileStream(filesDirOf(ticketId), fileName, range)
   },
 
   async readArtifactFile(ticketId: string, fileName: string): Promise<{ bytes: Buffer, mimeType: string, fileName: string } | null> {
@@ -1019,7 +1070,10 @@ export const deliverable = defineService({
         const resolved = resolveSourcePath(pathOrUrl, options?.workspaceDir)
         if (!resolved)
           continue
-        const copied = await copyManagedFile(filesDir, resolved, `art-${id}`)
+        const maxBytes = kind === 'video' || VIDEO_EXTS.has(extname(resolved).toLowerCase())
+          ? MAX_VIDEO_ARTIFACT_BYTES
+          : MAX_ARTIFACT_BYTES
+        const copied = await copyManagedFile(filesDir, resolved, `art-${id}`, undefined, maxBytes)
         if (!copied)
           continue
         let previewText: string | undefined
@@ -1097,6 +1151,14 @@ export const deliverable = defineService({
     catch {
       return null
     }
+  },
+
+  async statVisualArtifactFile(visualId: string, fileName: string): Promise<DeliveryArtifactFileStat | null> {
+    return statManagedFile(join(visualPackageDir(visualId), 'files'), fileName)
+  },
+
+  createVisualArtifactStream(visualId: string, fileName: string, range?: { start: number, end: number }): ReadStream | null {
+    return openManagedFileStream(join(visualPackageDir(visualId), 'files'), fileName, range)
   },
 
   async readVisualArtifactFile(visualId: string, fileName: string): Promise<{ bytes: Buffer, mimeType: string, fileName: string } | null> {

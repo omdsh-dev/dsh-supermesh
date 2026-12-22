@@ -40,6 +40,7 @@ export const store = defineStore({
       backgroundLimitMinutes: 30,
       autoMerge: false,
       autoMergeMaxLines: 200,
+      uiVideoDemo: false,
       autoArchiveWorkers: false,
       deliveryMaxAttempts: 3,
       deliveryRetryCeilingSeconds: 60,

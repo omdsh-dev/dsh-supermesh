@@ -32,6 +32,7 @@ const defaults: Settings = {
   autoMergeMaxLines: 200,
   autoArchiveWorkers: false,
   inboxPush: true,
+  uiVideoDemo: false,
   deliveryMaxAttempts: 3,
   deliveryRetryCeilingSeconds: 60,
   collectIntervalSeconds: 60,
@@ -54,6 +55,11 @@ let cachedPublicBaseUrl: string | null = null
 export const setting = defineService({
   publicBaseUrl(): string | null {
     return cachedPublicBaseUrl
+  },
+  resolveUiVideoDemo(projectRow: { uiVideoDemo?: boolean | number | null } | null | undefined, current: Pick<Settings, 'uiVideoDemo'>): boolean {
+    if (projectRow?.uiVideoDemo === null || projectRow?.uiVideoDemo === undefined)
+      return current.uiVideoDemo
+    return Boolean(projectRow.uiVideoDemo)
   },
   async load(): Promise<Settings> {
     const value: unknown = await storage.getItem('setting.json')
@@ -135,7 +141,7 @@ function valid(value: unknown, allowEmpty = false): value is SettingsPatch {
   return entries.every(([key, entry]) => {
     if (key === 'administrators')
       return Array.isArray(entry) && entry.length <= 100 && entry.every(name => typeof name === 'string' && /^[a-z0-9][\w.-]{0,254}$/i.test(name.trim()))
-    if (key === 'autoMerge' || key === 'autoArchiveWorkers' || key === 'inboxPush')
+    if (key === 'autoMerge' || key === 'autoArchiveWorkers' || key === 'inboxPush' || key === 'uiVideoDemo')
       return typeof entry === 'boolean'
     if (key === 'inferred')
       return entry === 'off' || entry === 'observe' || entry === 'auto'

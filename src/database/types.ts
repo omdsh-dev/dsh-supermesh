@@ -444,6 +444,7 @@ export type Project = {
     enabled: Generated<number>;
     isDefault: Generated<number>;
     isGroup: Generated<number>;
+    uiVideoDemo: number | null;
     orchestratorSessionId: string | null;
     defaultMainAgentId: string | null;
     createdAt: string;

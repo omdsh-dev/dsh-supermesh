@@ -1,20 +1,27 @@
+import type { DeliverableVideoFailure } from '@/channel/chat/deliverable-media'
+import type { FeishuSendResponse } from '@/channel/chat/providers/feishu/api'
 import type { ChatCredentials, ChatResultCardData, ChatTicketImageRef } from '@/channel/chat/types'
 import type { DeliveryPackage } from '@/service/deliverable.types'
 import { readFile } from 'node:fs/promises'
-import { basename } from 'node:path'
+import { basename, extname } from 'node:path'
 import {
   collectDeliverableImageFiles,
+  collectDeliverableVideoFiles,
+  formatDeliverableVideoFallbackText,
   isUploadableDeliverableImage,
   readDeliverableAsset,
+  statDeliverableAsset,
 } from '@/channel/chat/deliverable-media'
 import {
   resolveFeishuBaseUrl,
+  uploadFeishuFile,
   uploadFeishuImage,
 } from '@/channel/chat/providers/feishu/api'
 
 export const MAX_FEISHU_DELIVERABLE_IMAGES = 6
 export const MAX_FEISHU_INPUT_IMAGES = 4
 const FEISHU_IMAGE_CACHE_LIMIT = 256
+const FEISHU_VIDEO_MAX_BYTES = 30 * 1024 * 1024
 
 const feishuImageKeyCache = new Map<string, string>()
 const feishuAskPreservedImages = new Map<string, Array<{ imageKey: string, caption?: string }>>()
@@ -165,4 +172,88 @@ export async function prepareFeishuDeliverableMedia(
   if (Object.keys(inputKeys).length > 0)
     next.feishuInputImageKeys = inputKeys
   return next
+}
+
+export async function deliverFeishuVideoArtifacts(options: {
+  credentials: ChatCredentials
+  pkg: DeliveryPackage
+  resultUrl?: string | null
+  inboxId: string
+  sendMedia: (fileKey: string, inboxKey: string) => Promise<FeishuSendResponse>
+  sendFile: (fileKey: string, inboxKey: string) => Promise<FeishuSendResponse>
+  sendText: (text: string, inboxKey: string) => Promise<FeishuSendResponse>
+  onSent?: (messageId: string) => void
+  signal?: AbortSignal
+}): Promise<void> {
+  if (options.signal?.aborted)
+    return
+  const videos = collectDeliverableVideoFiles(options.pkg)
+  if (videos.length === 0)
+    return
+
+  const failures: DeliverableVideoFailure[] = []
+  for (const [index, video] of videos.entries()) {
+    if (options.signal?.aborted)
+      return
+    const fileStat = await statDeliverableAsset(options.pkg.ticketId, video.fileName)
+    if (!fileStat)
+      continue
+    if (fileStat.size > FEISHU_VIDEO_MAX_BYTES) {
+      const sizeMb = (fileStat.size / (1024 * 1024)).toFixed(1)
+      failures.push({
+        title: video.title,
+        fileName: video.fileName,
+        reason: `${sizeMb} MB，超过 30 MB 上限`,
+      })
+      continue
+    }
+    const bytes = await readFile(fileStat.fullPath).catch(() => null)
+    if (!bytes || bytes.byteLength === 0)
+      continue
+    const isMp4 = extname(video.fileName).toLowerCase() === '.mp4'
+    if (isMp4) {
+      try {
+        const fileKey = await uploadFeishuFile(
+          options.credentials,
+          { fileName: video.fileName, data: bytes, fileType: 'mp4' },
+          options.signal,
+        )
+        const sent = await options.sendMedia(fileKey, `${options.inboxId}:video:${index}`)
+        options.onSent?.(sent.messageId)
+        continue
+      }
+      catch (error) {
+        if (options.signal?.aborted)
+          return
+        console.warn(`[feishu] deliverable video media send failed (${video.fileName}), falling back to file:`, error instanceof Error ? error.message : String(error))
+      }
+    }
+    try {
+      const fileKey = await uploadFeishuFile(
+        options.credentials,
+        { fileName: video.fileName, data: bytes, fileType: 'stream' },
+        options.signal,
+      )
+      const inboxKey = isMp4 ? `${options.inboxId}:video:${index}:file` : `${options.inboxId}:video:${index}`
+      const sent = await options.sendFile(fileKey, inboxKey)
+      options.onSent?.(sent.messageId)
+    }
+    catch (error) {
+      if (options.signal?.aborted)
+        return
+      console.warn(`[feishu] deliverable video send failed (${video.fileName}):`, error instanceof Error ? error.message : String(error))
+      failures.push({ title: video.title, fileName: video.fileName })
+    }
+  }
+
+  if (failures.length > 0 && !options.signal?.aborted) {
+    const fallbackText = formatDeliverableVideoFallbackText(failures, options.resultUrl)
+    try {
+      const sent = await options.sendText(fallbackText, `${options.inboxId}:video:fallback`)
+      options.onSent?.(sent.messageId)
+    }
+    catch (error) {
+      console.warn(`[feishu] deliverable video fallback notice failed:`, error instanceof Error ? error.message : String(error))
+    }
+  }
 }

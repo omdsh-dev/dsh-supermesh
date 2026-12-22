@@ -95,7 +95,14 @@ export interface DeliveryMermaidVisual {
 
 export type DeliveryVisual = DeliveryImageVisual | DeliveryCompareVisual | DeliveryMermaidVisual
 
-export type DeliveryArtifactKind = 'pdf' | 'report' | 'html' | 'file' | 'url'
+export type DeliveryArtifactKind = 'pdf' | 'report' | 'html' | 'video' | 'file' | 'url'
+
+export interface DeliveryArtifactFileStat {
+  fullPath: string
+  fileName: string
+  mimeType: string
+  size: number
+}
 
 export interface DeliveryArtifact {
   id: string

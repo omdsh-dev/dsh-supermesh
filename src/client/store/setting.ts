@@ -9,6 +9,7 @@ export interface RuntimeSettings {
   backgroundLimitMinutes: number
   autoMerge: boolean
   autoMergeMaxLines: number
+  uiVideoDemo: boolean
   autoArchiveWorkers: boolean
   deliveryMaxAttempts: number
   deliveryRetryCeilingSeconds: number
@@ -26,6 +27,7 @@ export const GROUPS = {
     'backgroundLimitMinutes',
     'autoMerge',
     'autoMergeMaxLines',
+    'uiVideoDemo',
     'deliveryMaxAttempts',
     'deliveryRetryCeilingSeconds',
     'memoryMaxTotalChars',
@@ -43,6 +45,7 @@ export const RECOMMENDED_RUNTIME_DEFAULTS = {
   backgroundLimitMinutes: 30,
   autoMerge: false,
   autoMergeMaxLines: 200,
+  uiVideoDemo: false,
   deliveryMaxAttempts: 3,
   deliveryRetryCeilingSeconds: 60,
   memoryMaxTotalChars: 8000,
@@ -88,6 +91,7 @@ export function validSettings(settings: RuntimeSettings): boolean {
     && (INFERRED_MODES as readonly string[]).includes(settings.inferred)
     && isValidPublicBaseUrl(settings.publicBaseUrl)
     && typeof settings.autoMerge === 'boolean'
+    && typeof settings.uiVideoDemo === 'boolean'
     && typeof settings.autoArchiveWorkers === 'boolean'
     && Object.entries(LIMITS).every(([key, limits]) => {
       const value = settings[key as keyof typeof LIMITS]

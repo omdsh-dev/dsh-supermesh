@@ -36,7 +36,7 @@ export interface WorkerPromptMedia {
 
 export interface WorkerDispatchPromptInput {
   ticket: Pick<Selectable<DB['ticket']>, 'id' | 'title' | 'description' | 'workspaceDir'> & { deliveryMode?: Selectable<DB['ticket']>['deliveryMode'] }
-  settings: { autoMerge: boolean, autoMergeMaxLines: number }
+  settings: { autoMerge: boolean, autoMergeMaxLines: number, uiVideoDemo?: boolean }
   sources: readonly WorkerPromptSource[]
   repositories?: readonly WorkerPromptRepository[]
   inputMedia?: readonly WorkerPromptMedia[]
@@ -46,14 +46,21 @@ export interface WorkerDispatchPromptInput {
   resumeNote: string
 }
 
-export function formatWorkerExecutionConfig(settings: { autoMerge: boolean, autoMergeMaxLines: number }): string {
-  const lines = [
-    '执行配置：',
-    `Auto Merge：${settings.autoMerge ? '开启' : '关闭'}`,
-  ]
-  if (settings.autoMerge)
-    lines.push(`Auto Merge Max Lines：${settings.autoMergeMaxLines}`)
-  return lines.join('\n')
+const UI_VIDEO_DEMO_HINT = 'UI 演示视频：开启（涉及交互、动效、多步 UI 流程或用户明确要求时，交付前按 ui-demo-video skill 委托 subagent 单脚本连续录制突出重点的演示视频，控制在 60 秒内，并附入 deliverables.artifacts）'
+
+export function formatWorkerExecutionConfig(
+  settings: { autoMerge: boolean, autoMergeMaxLines: number, uiVideoDemo?: boolean },
+  options?: { deliveryMode?: Selectable<DB['ticket']>['deliveryMode'] },
+): string {
+  const lines: string[] = []
+  if (options?.deliveryMode !== 'task') {
+    lines.push(`Auto Merge：${settings.autoMerge ? '开启' : '关闭'}`)
+    if (settings.autoMerge)
+      lines.push(`Auto Merge Max Lines：${settings.autoMergeMaxLines}`)
+  }
+  if (settings.uiVideoDemo)
+    lines.push(UI_VIDEO_DEMO_HINT)
+  return lines.length ? ['执行配置：', ...lines].join('\n') : ''
 }
 
 function triggerDetailLabel(latest: WorkerPromptSource['latest']): string | null {
@@ -155,7 +162,7 @@ export function formatWorkerDispatchPrompt(input: WorkerDispatchPromptInput, ref
     modeLine,
     mediaLines,
     repoLines,
-    !input.dispatched && input.ticket.deliveryMode !== 'task' && formatWorkerExecutionConfig(input.settings),
+    !input.dispatched && formatWorkerExecutionConfig(input.settings, { deliveryMode: input.ticket.deliveryMode }),
     !input.dispatched && checkout,
     input.dispatched && (input.recoveryNote ?? input.resumeNote),
   ].filter(Boolean).join('\n'))

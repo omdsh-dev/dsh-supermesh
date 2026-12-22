@@ -152,6 +152,7 @@ export function Runtime({ value, baseline, pending, failed, onChange, onDiscard,
             backgroundLimitMinutes: value.backgroundLimitMinutes,
             autoMerge: value.autoMerge,
             autoMergeMaxLines: value.autoMergeMaxLines,
+            uiVideoDemo: value.uiVideoDemo,
             deliveryMaxAttempts: value.deliveryMaxAttempts,
             deliveryRetryCeilingSeconds: value.deliveryRetryCeilingSeconds,
             memoryLimits: {
@@ -217,6 +218,17 @@ export function Runtime({ value, baseline, pending, failed, onChange, onDiscard,
               />
             </div>
           )}
+        </div>
+
+        <div className="border-t border-(--dsw-alias-border-l3) px-5 py-4">
+          <h4 className="m-0 mb-3 text-xs font-medium tracking-wide text-(--dsw-alias-label-tertiary)">{t('settingRuntimeSectionUiVideoDemo')}</h4>
+          <div className="flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <h5 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{t('settingUiVideoDemo')}</h5>
+              <p className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('settingUiVideoDemoHelp')}</p>
+            </div>
+            <Switch disabled={pending} checked={value.uiVideoDemo} label={t('settingUiVideoDemo')} onChange={uiVideoDemo => onChange({ uiVideoDemo })} />
+          </div>
         </div>
 
         <div className="border-t border-(--dsw-alias-border-l3) px-5 py-4">

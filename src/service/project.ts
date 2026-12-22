@@ -38,6 +38,10 @@ export interface ProjectListItem extends Selectable<DB['project']> {
   collection: CollectionStatus | null
 }
 
+function encodeNullableBoolean(value: boolean | null): number | null {
+  return value === null ? null : (value ? 1 : 0)
+}
+
 export const project = defineService({
   start(): () => Promise<void> {
     if (syncing)
@@ -95,7 +99,7 @@ export const project = defineService({
     await repository.ensureDefaultWorkspace(defaultProject.id, combined)
     return defaultProject
   },
-  async create(input: { name: string, defaultMainAgentId?: string | null, enabled?: boolean }): Promise<Selectable<DB['project']>> {
+  async create(input: { name: string, defaultMainAgentId?: string | null, enabled?: boolean, uiVideoDemo?: boolean | null }): Promise<Selectable<DB['project']>> {
     const name = input.name.trim()
     if (!name || name.length > 200)
       throw new Error('invalid_project_name')
@@ -105,16 +109,18 @@ export const project = defineService({
       name,
       isGroup: 1,
       enabled: input.enabled === false ? 0 : 1,
+      uiVideoDemo: encodeNullableBoolean(input.uiVideoDemo ?? null),
       defaultMainAgentId: input.defaultMainAgentId ?? null,
     })
   },
-  async update(id: string, patch: { name?: string, enabled?: boolean, defaultMainAgentId?: string | null }): Promise<Selectable<DB['project']>> {
+  async update(id: string, patch: { name?: string, enabled?: boolean, defaultMainAgentId?: string | null, uiVideoDemo?: boolean | null }): Promise<Selectable<DB['project']>> {
     const current = await db.project.findById(id)
     if (!current)
       throw new Error('project_not_found')
     const updated = await db.project.save(id, {
       ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
       ...(patch.enabled !== undefined ? { enabled: patch.enabled ? 1 : 0 } : {}),
+      ...(patch.uiVideoDemo !== undefined ? { uiVideoDemo: encodeNullableBoolean(patch.uiVideoDemo) } : {}),
       ...(patch.defaultMainAgentId !== undefined ? { defaultMainAgentId: patch.defaultMainAgentId } : {}),
     })
     if (!updated)

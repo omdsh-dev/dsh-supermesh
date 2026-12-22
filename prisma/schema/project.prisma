@@ -1,9 +1,10 @@
 model Project {
-  id                    String  @id
+  id                    String   @id
   name                  String
-  enabled               Boolean @default(true)
-  isDefault             Boolean @default(false)
-  isGroup               Boolean @default(false)
+  enabled               Boolean  @default(true)
+  isDefault             Boolean  @default(false)
+  isGroup               Boolean  @default(false)
+  uiVideoDemo           Boolean?
   orchestratorSessionId String?
   defaultMainAgentId    String?
   createdAt             String

@@ -17,6 +17,7 @@ export interface Settings {
   autoMergeMaxLines: number
   autoArchiveWorkers: boolean
   inboxPush: boolean
+  uiVideoDemo: boolean
   deliveryMaxAttempts: number
   deliveryRetryCeilingSeconds: number
   collectIntervalSeconds: number
@@ -38,6 +39,7 @@ export interface SettingsPatch {
   autoMergeMaxLines?: number
   autoArchiveWorkers?: boolean
   inboxPush?: boolean
+  uiVideoDemo?: boolean
   deliveryMaxAttempts?: number
   deliveryRetryCeilingSeconds?: number
   collectIntervalSeconds?: number

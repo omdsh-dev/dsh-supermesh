@@ -16,6 +16,10 @@ export const skill = defineService({
     const directory = role ? ROLE_SKILL_DIRS[role] : 'skills'
     return [join(packageRoot(), 'assets', directory)].filter(path => existsSync(path))
   },
+  optionalWorkerSkillRoot(name: string): string | null {
+    const root = join(packageRoot(), 'assets', 'skills-worker-optional', name)
+    return existsSync(join(root, 'SKILL.md')) ? root : null
+  },
   async install(ctx: Context): Promise<() => void> {
     const roots = skill.roots().map(root => join(root, 'supermesh'))
     if (!roots.length)
@@ -63,6 +67,33 @@ export const skill = defineService({
       providerName: `supermesh-${role}`,
       includeDefaultRoots: false,
       customSkillDirs: roots,
+    })
+    await fiber.await()
+    return () => fiber.dispose()
+  },
+  async installOptionalWorkerSkill(ctx: Context, name: string, enabled: () => Promise<boolean>): Promise<() => void> {
+    const root = skill.optionalWorkerSkillRoot(name)
+    if (!root)
+      return () => undefined
+    const { FileSystemSkillProvider } = await import('@deepseek-ai/dsh-skill-filesystem')
+    const fiber = ctx.plugin({
+      name: `supermesh-worker-optional-${name}`,
+      inject: ['skills'],
+      apply(scope: Context) {
+        scope.skills.registerProvider((control) => {
+          const files = new FileSystemSkillProvider(scope, control, {
+            providerName: `supermesh-worker-optional-${name}`,
+            includeDefaultRoots: false,
+            customSkillDirs: [root],
+            watch: false,
+          })
+          return {
+            name: files.name,
+            list: async options => await enabled() ? files.list(options) : [],
+            get: async (candidate, options) => await enabled() ? files.get(candidate, options) : undefined,
+          }
+        })
+      },
     })
     await fiber.await()
     return () => fiber.dispose()

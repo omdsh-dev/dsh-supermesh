@@ -154,6 +154,11 @@ export function ProjectCard({
               {Boolean(project.isDefault) && <Tag tone="info">{t('projectDefaultBadge')}</Tag>}
               <Tag tone="quiet">{project.repositories.length}</Tag>
               {agentName && <Tag tone="outline">{agentName}</Tag>}
+              {project.uiVideoDemo !== null && project.uiVideoDemo !== undefined && (
+                <Tag tone={project.uiVideoDemo ? 'info' : 'neutral'}>
+                  {t(project.uiVideoDemo ? 'projectUiVideoDemoBadgeOn' : 'projectUiVideoDemoBadgeOff')}
+                </Tag>
+              )}
             </div>
             {collectionStatus && (
               <p
@@ -266,6 +271,11 @@ export function ProjectCard({
                         <GitBranchIcon width={14} height={14} className="shrink-0 text-(--dsw-alias-label-tertiary)" />
                         <span className="truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{repo.name}</span>
                         {repository && Boolean(project.isDefault) && <Tag tone="info" className="px-1.5! py-0! text-[10px]! leading-4!">{t('projectDefaultBadge')}</Tag>}
+                        {repository && project.uiVideoDemo !== null && project.uiVideoDemo !== undefined && (
+                          <Tag tone={project.uiVideoDemo ? 'info' : 'neutral'} className="px-1.5! py-0! text-[10px]! leading-4!">
+                            {t(project.uiVideoDemo ? 'projectUiVideoDemoBadgeOn' : 'projectUiVideoDemoBadgeOff')}
+                          </Tag>
+                        )}
                         <span className="font-mono text-[11px] text-(--dsw-alias-label-tertiary)">{repo.slug}</span>
                         <Tag tone="neutral" className="px-1.5! py-0! text-[10px]! leading-4!">{t(SOURCE_LABELS[repo.sourceKind])}</Tag>
                         {repo.defaultBranch && <Tag tone="outline" className="px-1.5! py-0! font-mono text-[10px]! leading-4!">{repo.defaultBranch}</Tag>}

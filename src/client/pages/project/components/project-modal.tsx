@@ -1,12 +1,14 @@
 import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ReactNode } from 'react'
 import type { GetApiSupermeshMainAgentResponse, GetApiSupermeshProjectResponse } from '@/client/apis/index.type'
-import { Button, IconChevronDownOutlineRegular, Input, Menu, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { UiVideoDemoChoice } from '@/client/pages/project/model'
+import { Button, IconChevronDownOutlineRegular, Input, Menu, Modal, SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useState } from 'react'
 import { patchApiSupermeshProjectId, postApiSupermeshProject } from '@/client/apis'
 import { keys } from '@/client/config/query-keys'
 import { useTranslation } from '@/client/hooks/use-translation'
+import { fromUiVideoDemoChoice, toUiVideoDemoChoice } from '@/client/pages/project/model'
 
 type ProjectItem = GetApiSupermeshProjectResponse[number]
 type MainAgentItem = GetApiSupermeshMainAgentResponse[number]
@@ -27,6 +29,7 @@ export function ProjectModal({
   const id = useId()
   const [name, setName] = useState('')
   const [mainAgentId, setMainAgentId] = useState<string>('__auto__')
+  const [uiVideoDemo, setUiVideoDemo] = useState<UiVideoDemoChoice>('inherit')
   const [agentMenuOpen, setAgentMenuOpen] = useState(false)
   const [error, setError] = useState('')
 
@@ -36,6 +39,7 @@ export function ProjectModal({
       return
     setName(project?.name ?? '')
     setMainAgentId(project?.defaultMainAgentId ?? '__auto__')
+    setUiVideoDemo(toUiVideoDemoChoice(project?.uiVideoDemo))
     setError('')
   }, [open, project])
 
@@ -43,15 +47,18 @@ export function ProjectModal({
     mutationFn: async () => {
       const trimmed = name.trim()
       const resolvedAgent = mainAgentId === '__auto__' ? null : mainAgentId
+      const resolvedUiVideoDemo = fromUiVideoDemoChoice(uiVideoDemo)
       if (project) {
         return patchApiSupermeshProjectId({ id: encodeURIComponent(project.id) }, {
           name: trimmed,
           defaultMainAgentId: resolvedAgent,
+          uiVideoDemo: resolvedUiVideoDemo,
         })
       }
       return postApiSupermeshProject({
         name: trimmed,
         ...(resolvedAgent ? { defaultMainAgentId: resolvedAgent } : {}),
+        ...(resolvedUiVideoDemo !== null ? { uiVideoDemo: resolvedUiVideoDemo } : {}),
       })
     },
     onSettled: () => client.invalidateQueries({ queryKey: keys.project }),
@@ -133,6 +140,23 @@ export function ProjectModal({
             />
           </div>
         )}
+
+        <div className="flex flex-col gap-1.5">
+          <span className="text-xs font-medium">{t('projectUiVideoDemo')}</span>
+          <SegmentedControl
+            id={`${id}-ui-video-demo`}
+            label={t('projectUiVideoDemo')}
+            value={uiVideoDemo}
+            disabled={saveMutation.isPending}
+            onChange={setUiVideoDemo}
+            options={[
+              { value: 'inherit', label: t('projectUiVideoDemoInherit') },
+              { value: 'on', label: t('projectUiVideoDemoOn') },
+              { value: 'off', label: t('projectUiVideoDemoOff') },
+            ]}
+          />
+          <p className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('projectUiVideoDemoHelp')}</p>
+        </div>
 
         {error && <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{error}</p>}
       </div>

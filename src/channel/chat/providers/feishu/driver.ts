@@ -1,4 +1,4 @@
-import type { FeishuApiMessage } from '@/channel/chat/providers/feishu/api'
+import type { FeishuApiMessage, FeishuSendResponse } from '@/channel/chat/providers/feishu/api'
 import type { FeishuCardCallbackResponse } from '@/channel/chat/providers/feishu/card'
 import type {
   ChatAttachment,
@@ -47,6 +47,7 @@ import {
   shouldUseFeishuRichCard,
 } from '@/channel/chat/providers/feishu/card'
 import {
+  deliverFeishuVideoArtifacts,
   getFeishuAskImages,
   prepareFeishuDeliverableMedia,
   prepareFeishuInputImages,
@@ -512,7 +513,7 @@ async function sendOutboundRequest(
   }
 
   const dispatchOnce = async (
-    targetMsgType: 'text' | 'post' | 'interactive' | 'image',
+    targetMsgType: 'text' | 'post' | 'interactive' | 'image' | 'file' | 'media',
     targetContent: unknown,
     inboxKey: string,
   ) => {
@@ -555,15 +556,11 @@ async function sendOutboundRequest(
     }
   }
 
+  let sent: FeishuSendResponse
+  let usedFallback = false
   try {
-    const sent = await dispatchOnce(msgType, content, request.inboxId)
+    sent = await dispatchOnce(msgType, content, request.inboxId)
     rememberFeishuOwnMessage(sent.messageId)
-    return {
-      remoteId: sent.messageId,
-      ...(sent.threadId ? { platformThreadId: sent.threadId } : {}),
-      ...(sent.rootId ? { rootId: sent.rootId } : {}),
-      ...(sentImagePaths.length > 0 ? { sentImagePaths } : {}),
-    }
   }
   catch (error) {
     if (msgType === 'interactive' && isFeishuCardRejectionError(error)) {
@@ -571,16 +568,11 @@ async function sendOutboundRequest(
         `[feishu] interactive card rejected (code=${error.feishuCode}, kind=${request.kind}, inbox=${request.inboxId}): ${error.message}`,
       )
       const { stripped, removed } = stripFormsFromFeishuCard(content)
+      let retried: FeishuSendResponse | null = null
       if (removed) {
         try {
-          const retried = await dispatchOnce('interactive', stripped, `${request.inboxId}:noform`)
+          retried = await dispatchOnce('interactive', stripped, `${request.inboxId}:noform`)
           rememberFeishuOwnMessage(retried.messageId)
-          return {
-            remoteId: retried.messageId,
-            ...(retried.threadId ? { platformThreadId: retried.threadId } : {}),
-            ...(retried.rootId ? { rootId: retried.rootId } : {}),
-            ...(sentImagePaths.length > 0 ? { sentImagePaths } : {}),
-          }
         }
         catch (retryError) {
           if (retryError instanceof FeishuApiError) {
@@ -590,34 +582,51 @@ async function sendOutboundRequest(
           }
         }
       }
-      const fallback = await dispatchOnce('text', { text: request.text }, `${request.inboxId}:txt`)
-      rememberFeishuOwnMessage(fallback.messageId)
-      await sendFallbackImages()
-      return {
-        remoteId: fallback.messageId,
-        ...(fallback.threadId ? { platformThreadId: fallback.threadId } : {}),
-        ...(fallback.rootId ? { rootId: fallback.rootId } : {}),
-        ...(sentImagePaths.length > 0 ? { sentImagePaths } : {}),
-        usedFallback: true,
+      if (retried) {
+        sent = retried
+      }
+      else {
+        sent = await dispatchOnce('text', { text: request.text }, `${request.inboxId}:txt`)
+        rememberFeishuOwnMessage(sent.messageId)
+        await sendFallbackImages()
+        usedFallback = true
       }
     }
-    if (
+    else if (
       msgType !== 'text'
       && error instanceof FeishuApiError
       && error.feishuCode === FEISHU_FORMAT_ERROR_CODE
     ) {
-      const fallback = await dispatchOnce('text', { text: request.text }, `${request.inboxId}:txt`)
-      rememberFeishuOwnMessage(fallback.messageId)
+      sent = await dispatchOnce('text', { text: request.text }, `${request.inboxId}:txt`)
+      rememberFeishuOwnMessage(sent.messageId)
       await sendFallbackImages()
-      return {
-        remoteId: fallback.messageId,
-        ...(fallback.threadId ? { platformThreadId: fallback.threadId } : {}),
-        ...(fallback.rootId ? { rootId: fallback.rootId } : {}),
-        ...(sentImagePaths.length > 0 ? { sentImagePaths } : {}),
-        usedFallback: true,
-      }
+      usedFallback = true
     }
-    throw error
+    else {
+      throw error
+    }
+  }
+
+  if (request.kind === 'result' && request.resultCard?.deliverables) {
+    await deliverFeishuVideoArtifacts({
+      credentials,
+      pkg: request.resultCard.deliverables,
+      resultUrl: request.resultCard.resultUrl,
+      inboxId: request.inboxId,
+      sendMedia: (fileKey, inboxKey) => dispatchOnce('media', { file_key: fileKey }, inboxKey),
+      sendFile: (fileKey, inboxKey) => dispatchOnce('file', { file_key: fileKey }, inboxKey),
+      sendText: (text, inboxKey) => dispatchOnce('text', { text }, inboxKey),
+      onSent: messageId => rememberFeishuOwnMessage(messageId),
+      signal,
+    })
+  }
+
+  return {
+    remoteId: sent.messageId,
+    ...(sent.threadId ? { platformThreadId: sent.threadId } : {}),
+    ...(sent.rootId ? { rootId: sent.rootId } : {}),
+    ...(sentImagePaths.length > 0 ? { sentImagePaths } : {}),
+    ...(usedFallback ? { usedFallback: true } : {}),
   }
 }
 

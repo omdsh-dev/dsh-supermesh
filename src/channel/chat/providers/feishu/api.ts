@@ -6,6 +6,7 @@ import { CHAT_FILE_MAX_BYTES, CHAT_FILE_TIMEOUT_MS, CHAT_IMAGE_MAX_BYTES, CHAT_I
 const DEFAULT_FEISHU_DOMAIN = 'https://open.feishu.cn'
 const DEFAULT_LARK_DOMAIN = 'https://open.larksuite.com'
 const REQUEST_TIMEOUT_MS = 15_000
+const FEISHU_FILE_UPLOAD_TIMEOUT_MS = 60_000
 const TOKEN_SAFETY_MARGIN_MS = 60_000
 const TOKEN_FALLBACK_EXPIRE_SEC = 7_200
 const TOKEN_CACHE_MAX_ENTRIES = 32
@@ -95,7 +96,7 @@ export interface FeishuApiMessage {
 
 export interface FeishuSendOptions {
   chatId: string
-  msgType: 'text' | 'post' | 'interactive' | 'image' | 'file'
+  msgType: 'text' | 'post' | 'interactive' | 'image' | 'file' | 'media'
   content: unknown
   inboxId?: string
   uuid?: string
@@ -104,7 +105,7 @@ export interface FeishuSendOptions {
 
 export interface FeishuReplyOptions {
   messageId: string
-  msgType: 'text' | 'post' | 'interactive' | 'image' | 'file'
+  msgType: 'text' | 'post' | 'interactive' | 'image' | 'file' | 'media'
   content: unknown
   replyInThread?: boolean
   inboxId?: string
@@ -1108,7 +1109,7 @@ export async function uploadFeishuFile(
         headers: { authorization: `Bearer ${token}` },
         body: form,
       },
-      CHAT_IMAGE_TIMEOUT_MS,
+      FEISHU_FILE_UPLOAD_TIMEOUT_MS,
       signal,
     )
     try {

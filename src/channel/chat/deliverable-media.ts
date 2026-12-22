@@ -3,6 +3,7 @@ import type {
   ChangeModuleAction,
   ChangeModuleItem,
   ChangeRadarDimension,
+  DeliveryArtifactFileStat,
   DeliveryChangeOverview,
   DeliveryMetric,
   DeliveryPackage,
@@ -14,6 +15,19 @@ import { extname } from 'node:path'
 import { deliverable } from '@/service/deliverable'
 
 const UPLOADABLE_IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif'])
+const DELIVERABLE_VIDEO_EXTS = new Set(['.mp4', '.m4v', '.webm', '.mov'])
+
+export interface DeliverableVideoArtifact {
+  fileName: string
+  title: string
+  mimeType?: string
+}
+
+export interface DeliverableVideoFailure {
+  title: string
+  fileName: string
+  reason?: string
+}
 
 export const CHANGE_MODULE_ACTION_LABELS: Record<ChangeModuleAction, string> = {
   added: '新增',
@@ -43,8 +57,25 @@ export async function readDeliverableAsset(
   return null
 }
 
+export async function statDeliverableAsset(
+  id: string,
+  fileName: string,
+): Promise<DeliveryArtifactFileStat | null> {
+  const fromTicket = await deliverable.statArtifactFile(id, fileName).catch(() => null)
+  if (fromTicket && fromTicket.size > 0)
+    return fromTicket
+  const fromVisual = await deliverable.statVisualArtifactFile(id, fileName).catch(() => null)
+  if (fromVisual && fromVisual.size > 0)
+    return fromVisual
+  return null
+}
+
 export function isUploadableDeliverableImage(fileName: string): boolean {
   return UPLOADABLE_IMAGE_EXTS.has(extname(fileName.trim()).toLowerCase())
+}
+
+export function isDeliverableVideoFile(fileName: string): boolean {
+  return DELIVERABLE_VIDEO_EXTS.has(extname(fileName.trim()).toLowerCase())
 }
 
 export function collectDeliverableImageFiles(
@@ -133,6 +164,41 @@ export function collectDeliverablePdfFiles(pkg: DeliveryPackage | null | undefin
     push(pkg.exportedPdf.fileName)
 
   return result
+}
+
+export function collectDeliverableVideoFiles(
+  pkg: DeliveryPackage | null | undefined,
+): DeliverableVideoArtifact[] {
+  if (!pkg)
+    return []
+  const result: DeliverableVideoArtifact[] = []
+  const seen = new Set<string>()
+  for (const artifact of pkg.artifacts) {
+    const fileName = artifact.fileName?.trim()
+    if (!fileName || seen.has(fileName))
+      continue
+    if (artifact.kind !== 'video' && !isDeliverableVideoFile(fileName))
+      continue
+    seen.add(fileName)
+    result.push({
+      fileName,
+      title: artifact.title?.trim() || fileName,
+      ...(artifact.mimeType ? { mimeType: artifact.mimeType } : {}),
+    })
+  }
+  return result
+}
+
+export function formatDeliverableVideoFallbackText(
+  failures: readonly DeliverableVideoFailure[],
+  resultUrl?: string | null,
+): string {
+  const labels = failures.map(item => (item.reason ? `${item.title}（${item.reason}）` : item.title))
+  const list = labels.join('、')
+  const trimmedUrl = resultUrl?.trim()
+  if (trimmedUrl)
+    return `演示视频未能直接发送（${list}），请前往结果页查看或下载：${trimmedUrl}`
+  return `演示视频未能直接发送（${list}），请前往结果页查看或下载。`
 }
 
 export function formatDeliveryMetricLine(metric: DeliveryMetric): string {
@@ -247,13 +313,20 @@ export function summarizeDeliverableAttachments(pkg: DeliveryPackage | null | un
   if (!pkg)
     return null
   const imageCount = collectDeliverableImageFiles(pkg, 24).length
-  const otherArtifactCount = pkg.artifacts.filter(
-    artifact => !(artifact.kind === 'pdf' || (artifact.fileName && extname(artifact.fileName).toLowerCase() === '.pdf')),
+  const videoCount = pkg.artifacts.filter(
+    artifact => artifact.kind === 'video' || Boolean(artifact.fileName && isDeliverableVideoFile(artifact.fileName)),
   ).length
+  const otherArtifactCount = pkg.artifacts.filter((artifact) => {
+    const isPdf = artifact.kind === 'pdf' || Boolean(artifact.fileName && extname(artifact.fileName).toLowerCase() === '.pdf')
+    const isVideo = artifact.kind === 'video' || Boolean(artifact.fileName && isDeliverableVideoFile(artifact.fileName))
+    return !isPdf && !isVideo
+  }).length
 
   const parts: string[] = []
   if (imageCount > 0)
     parts.push(`${imageCount} 张成果图`)
+  if (videoCount > 0)
+    parts.push(`${videoCount} 段演示视频`)
   if (otherArtifactCount > 0)
     parts.push(`${otherArtifactCount} 份产物附件`)
 

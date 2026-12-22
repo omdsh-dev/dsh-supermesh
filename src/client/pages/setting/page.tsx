@@ -26,7 +26,7 @@ import { administratorSignature, GROUPS, LIMITS } from '@/client/store/setting'
 export type SettingNotice = 'saved' | 'refreshed'
 type Failed = 'general' | 'runtime'
 
-const NUMERIC = ['maxWorkers', 'humanReservedSlots', 'backgroundLimitMinutes', 'autoMerge', 'autoMergeMaxLines', 'autoArchiveWorkers', 'deliveryMaxAttempts', 'deliveryRetryCeilingSeconds', 'memoryMaxTotalChars', 'memoryMaxEntries', 'memoryMaxEntryChars'] as const
+const NUMERIC = ['maxWorkers', 'humanReservedSlots', 'backgroundLimitMinutes', 'autoMerge', 'autoMergeMaxLines', 'uiVideoDemo', 'autoArchiveWorkers', 'deliveryMaxAttempts', 'deliveryRetryCeilingSeconds', 'memoryMaxTotalChars', 'memoryMaxEntries', 'memoryMaxEntryChars'] as const
 
 function toRuntime(value: {
   administrators: string[]
@@ -37,12 +37,13 @@ function toRuntime(value: {
   backgroundLimitMinutes: number
   autoMerge: boolean
   autoMergeMaxLines: number
+  uiVideoDemo: boolean
   autoArchiveWorkers: boolean
   deliveryMaxAttempts: number
   deliveryRetryCeilingSeconds: number
   memoryLimits?: { maxTotalChars: number, maxEntries: number, maxEntryChars: number }
 }): RuntimeSettings {
-  const { administrators, inferred, publicBaseUrl, maxWorkers, humanReservedSlots, backgroundLimitMinutes, autoMerge, autoMergeMaxLines, autoArchiveWorkers, deliveryMaxAttempts, deliveryRetryCeilingSeconds, memoryLimits } = value
+  const { administrators, inferred, publicBaseUrl, maxWorkers, humanReservedSlots, backgroundLimitMinutes, autoMerge, autoMergeMaxLines, uiVideoDemo, autoArchiveWorkers, deliveryMaxAttempts, deliveryRetryCeilingSeconds, memoryLimits } = value
   return {
     administrators,
     inferred,
@@ -52,6 +53,7 @@ function toRuntime(value: {
     backgroundLimitMinutes,
     autoMerge,
     autoMergeMaxLines,
+    uiVideoDemo,
     autoArchiveWorkers,
     deliveryMaxAttempts,
     deliveryRetryCeilingSeconds,

@@ -1,4 +1,6 @@
 import type { Credentials, FetchFunction, SendContent, UploadOptions, UploadResult } from '@wechatbot/wechatbot'
+import type { Buffer } from 'node:buffer'
+import type { DeliverableVideoFailure } from '@/channel/chat/deliverable-media'
 import type {
   ChatAttachment,
   ChatBotProfile,
@@ -14,11 +16,15 @@ import type {
 import type { DeliveryPackage } from '@/service/deliverable.types'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { ApiError, createLogger, MediaDownloader, NoContextError, WeChatBot } from '@wechatbot/wechatbot'
+import { extname } from 'node:path'
+import { ApiError, createLogger, MediaDownloader, MediaType, NoContextError, WeChatBot } from '@wechatbot/wechatbot'
 import {
+  collectDeliverableVideoFiles,
   collectNonCardDeliverableImageFiles,
+  formatDeliverableVideoFallbackText,
   formatVisualPackageSummaryLines,
   readDeliverableAsset,
+  statDeliverableAsset,
 } from '@/channel/chat/deliverable-media'
 import { CHAT_IMAGE_MAX_BYTES } from '@/channel/chat/media'
 import { decodeWechatMediaKey, normalizeWechatMessage } from './normalize'
@@ -27,6 +33,7 @@ import { WechatStateStore } from './state'
 
 const DEFAULT_ILINK_BASE_URL = 'https://ilinkai.weixin.qq.com'
 const OWN_MESSAGE_ID_LIMIT = 256
+const WECHAT_VIDEO_MAX_BYTES = 100 * 1024 * 1024
 
 export interface WechatDriverOptions {
   stateDir?: string
@@ -107,6 +114,12 @@ export function isWechatSessionExpiredError(error: unknown): boolean {
 
 export function isWechatGoneError(_error: unknown): boolean {
   return false
+}
+
+async function sendAsWechatFile(bot: WeChatBot, userId: string, bytes: Buffer, fileName: string) {
+  const uploaded = await bot.upload({ data: bytes, userId, mediaType: MediaType.FILE })
+  const payload = bot.createMessage(userId).file({ media: uploaded.media, fileName, size: bytes.length }).build()
+  return bot.sendRaw(payload)
 }
 
 export function createWechatDriver(options?: WechatDriverOptions): WechatDriver {
@@ -226,6 +239,75 @@ export function createWechatDriver(options?: WechatDriverOptions): WechatDriver 
     return { sentPaths, failedCount }
   }
 
+  async function deliverWechatVideoArtifacts(
+    bot: WeChatBot,
+    userId: string,
+    pkg: DeliveryPackage,
+    resultUrl?: string | null,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (signal?.aborted)
+      return
+    const videos = collectDeliverableVideoFiles(pkg)
+    if (videos.length === 0)
+      return
+
+    const failures: DeliverableVideoFailure[] = []
+    for (const video of videos) {
+      if (signal?.aborted)
+        return
+      const fileStat = await statDeliverableAsset(pkg.ticketId, video.fileName)
+      if (!fileStat)
+        continue
+      if (fileStat.size > WECHAT_VIDEO_MAX_BYTES) {
+        const sizeMb = (fileStat.size / (1024 * 1024)).toFixed(1)
+        failures.push({
+          title: video.title,
+          fileName: video.fileName,
+          reason: `${sizeMb} MB，超过 100 MB 上限`,
+        })
+        continue
+      }
+      const bytes = await readFile(fileStat.fullPath).catch(() => null)
+      if (!bytes || bytes.byteLength === 0)
+        continue
+      const isMp4 = extname(video.fileName).toLowerCase() === '.mp4'
+      if (isMp4) {
+        try {
+          const sent = await bot.send(userId, { video: bytes })
+          addOwnMessageId(sent.messageId)
+          continue
+        }
+        catch (err) {
+          if (signal?.aborted)
+            return
+          console.warn(`[wechat] deliverable video send failed (${video.fileName}), falling back to file:`, err instanceof Error ? err.message : String(err))
+        }
+      }
+      try {
+        const sent = await sendAsWechatFile(bot, userId, bytes, video.fileName)
+        addOwnMessageId(sent.messageId)
+      }
+      catch (err) {
+        if (signal?.aborted)
+          return
+        console.warn(`[wechat] deliverable video file send failed (${video.fileName}):`, err instanceof Error ? err.message : String(err))
+        failures.push({ title: video.title, fileName: video.fileName })
+      }
+    }
+
+    if (failures.length > 0 && !signal?.aborted) {
+      const fallbackText = formatDeliverableVideoFallbackText(failures, resultUrl)
+      try {
+        const sent = await bot.send(userId, fallbackText)
+        addOwnMessageId(sent.messageId)
+      }
+      catch (err) {
+        console.warn('[wechat] deliverable video fallback notice failed:', err instanceof Error ? err.message : String(err))
+      }
+    }
+  }
+
   async function sendTextWithBot(
     bot: WeChatBot,
     request: ChatOutboundRequest,
@@ -259,6 +341,15 @@ export function createWechatDriver(options?: WechatDriverOptions): WechatDriver 
         if (outcome.failedCount > 0 && request.resultCard?.resultUrl) {
           await bot.send(request.chatId, `部分图片（${outcome.failedCount} 张）发送失败，请前往结果页查看：${request.resultCard.resultUrl}`).catch(() => undefined)
         }
+      }
+      if (request.kind === 'result' && request.resultCard?.deliverables) {
+        await deliverWechatVideoArtifacts(
+          bot,
+          request.chatId,
+          request.resultCard.deliverables,
+          request.resultCard.resultUrl,
+          signal,
+        )
       }
       void bot.stopTyping(request.chatId).catch(() => undefined)
       return {

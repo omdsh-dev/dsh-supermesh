@@ -1,4 +1,5 @@
 import type { MessageResponse, ReplyTarget } from '@tencent-connect/qqbot-nodejs'
+import type { DeliverableVideoFailure } from '@/channel/chat/deliverable-media'
 import type {
   ChatAttachment,
   ChatBotProfile,
@@ -15,7 +16,7 @@ import type { DeliveryPackage } from '@/service/deliverable.types'
 import { Buffer } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { extname, join } from 'node:path'
 import process from 'node:process'
 import {
   ApiError,
@@ -28,7 +29,13 @@ import {
   quoteRef,
 } from '@tencent-connect/qqbot-nodejs'
 import { ChannelError, sanitizePlatformText } from '@/channel/_shared/error'
-import { collectDeliverableImageFiles, readDeliverableAsset } from '@/channel/chat/deliverable-media'
+import {
+  collectDeliverableImageFiles,
+  collectDeliverableVideoFiles,
+  formatDeliverableVideoFallbackText,
+  readDeliverableAsset,
+  statDeliverableAsset,
+} from '@/channel/chat/deliverable-media'
 import { DSH_ARTIFACTS_HOME } from '@/config/paths'
 import { renderCompositeSummaryImage } from '@/service/deliverable-render'
 import { resolveQqGroupNameCached } from './groups'
@@ -55,6 +62,7 @@ const TOKEN_TIMEOUT_MS = 10_000
 const CONNECT_READY_TIMEOUT_MS = 30_000
 const DEFAULT_TOKEN_BASE_URL = 'https://bots.qq.com'
 const QQ_ADMIN_ID_RE = /^[0-9a-f]{32}$/i
+const QQ_VIDEO_MAX_BYTES = 100 * 1024 * 1024
 
 const QQ_GONE_CODES = new Set([304003, 304004, 40034101, 40034102])
 
@@ -407,6 +415,98 @@ async function sendWithBotInner(
     return []
   }
 
+  async function sendDeliverableVideos(pkg: DeliveryPackage, resultUrl?: string | null): Promise<void> {
+    if (signal?.aborted)
+      return
+    const videos = collectDeliverableVideoFiles(pkg)
+    if (videos.length === 0)
+      return
+
+    const failures: DeliverableVideoFailure[] = []
+    for (const video of videos) {
+      if (signal?.aborted)
+        return
+      const fileStat = await statDeliverableAsset(pkg.ticketId, video.fileName)
+      if (!fileStat)
+        continue
+      if (fileStat.size > QQ_VIDEO_MAX_BYTES) {
+        const sizeMb = (fileStat.size / (1024 * 1024)).toFixed(1)
+        failures.push({
+          title: video.title,
+          fileName: video.fileName,
+          reason: `${sizeMb} MB，超过 100 MB 上限`,
+        })
+        continue
+      }
+
+      const videoResolved = resolveReplyTarget({
+        scope: qqScope,
+        targetId: request.chatId,
+        explicitMsgId: request.replyToMessageId,
+        cache: msgIdCache,
+        limiter: replyLimiter,
+      })
+      const videoTarget = toSdkReplyTarget(videoResolved).target
+      const ext = extname(video.fileName).toLowerCase()
+      try {
+        const sentMedia = ext === '.mp4'
+          ? await bot.sendVideo(videoTarget, { localPath: fileStat.fullPath })
+          : await bot.sendFile(videoTarget, { localPath: fileStat.fullPath }, { fileName: video.fileName })
+        if (sentMedia.message)
+          recordOutboundMessage(sentMedia.message, appId, video.title || video.fileName)
+      }
+      catch (err) {
+        if (
+          ext === '.mp4'
+          && err instanceof ApiError
+          && err.httpStatus >= 400
+          && err.httpStatus < 500
+          && err.httpStatus !== 401
+          && err.httpStatus !== 429
+          && !isQqGoneError(err)
+        ) {
+          try {
+            const fallbackMedia = await bot.sendFile(videoTarget, { localPath: fileStat.fullPath }, { fileName: video.fileName })
+            if (fallbackMedia.message)
+              recordOutboundMessage(fallbackMedia.message, appId, video.title || video.fileName)
+            continue
+          }
+          catch (fileErr) {
+            console.warn(`[qq] sendFile video fallback failed (${video.fileName}):`, fileErr instanceof Error ? fileErr.message : String(fileErr))
+          }
+        }
+        else {
+          console.warn(`[qq] deliverable video send failed (${video.fileName}):`, err instanceof Error ? err.message : String(err))
+        }
+        failures.push({ title: video.title, fileName: video.fileName })
+      }
+    }
+
+    if (failures.length > 0 && !signal?.aborted) {
+      const fallbackResolved = resolveReplyTarget({
+        scope: qqScope,
+        targetId: request.chatId,
+        explicitMsgId: request.replyToMessageId,
+        cache: msgIdCache,
+        limiter: replyLimiter,
+      })
+      const fallbackTarget = toSdkReplyTarget(fallbackResolved)
+      const fallbackText = sanitizeQqPlainText(formatDeliverableVideoFallbackText(failures, resultUrl))
+      try {
+        const sentNotice = await bot.send({
+          target: fallbackTarget.target,
+          msgType: MsgType.TEXT,
+          content: fallbackText,
+          ...(fallbackTarget.extra ? { extra: fallbackTarget.extra } : {}),
+        })
+        recordOutboundMessage(sentNotice, appId, fallbackText)
+      }
+      catch (err) {
+        console.warn('[qq] deliverable video fallback notice failed:', err instanceof Error ? err.message : String(err))
+      }
+    }
+  }
+
   if (request.kind === 'result' && request.resultCard) {
     const primary = await sendMarkdownWithFallback(
       formatQqResultMarkdown(request.resultCard),
@@ -424,6 +524,8 @@ async function sendWithBotInner(
       inputImages: request.resultCard.inputImages,
       outputImages: request.resultCard.outputImages,
     })
+    if (request.resultCard.deliverables)
+      await sendDeliverableVideos(request.resultCard.deliverables, request.resultCard.resultUrl)
     return sentImagePaths.length > 0 ? { ...primary, sentImagePaths } : primary
   }
 

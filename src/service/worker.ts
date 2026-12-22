@@ -671,10 +671,11 @@ export const worker = defineService({
             return { threadId: link.threadId, thread, latest }
           }))
           const dispatched = Boolean(existing) && await session.dispatched(workerRow.id)
+          const uiVideoDemo = setting.resolveUiVideoDemo(project, settings)
           const prompt = formatWorkerDispatchPrompt({
             ticket: { ...ticket, workspaceDir: targetDir },
             worktree: !direct,
-            settings,
+            settings: { ...settings, uiVideoDemo },
             sources,
             repositories: latestRepos.map(repo => ({
               name: repo.repositoryName,

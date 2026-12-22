@@ -52,7 +52,7 @@ describe('角色收到的操作指令', () => {
       for (const marker of forbidden)
         expect(prompt, `${role} contains ${marker}`).not.toContain(marker)
     }
-    for (const dir of ['skills', 'skills-manager', 'skills-worker']) {
+    for (const dir of ['skills', 'skills-manager', 'skills-worker', 'skills-worker-optional']) {
       const root = join(process.cwd(), 'assets', dir)
       for (const entry of readdirSync(root, { withFileTypes: true })) {
         if (!entry.isDirectory())

@@ -61,14 +61,25 @@ type LightboxState
   }
 
 const ARTIFACT_KIND_META: Record<DeliveryArtifact['kind'], {
-  label: 'resultPageArtifactKindPdf' | 'resultPageArtifactKindReport' | 'resultPageArtifactKindHtml' | 'resultPageArtifactKindFile' | 'resultPageArtifactKindUrl'
+  label: 'resultPageArtifactKindPdf' | 'resultPageArtifactKindReport' | 'resultPageArtifactKindHtml' | 'resultPageArtifactKindVideo' | 'resultPageArtifactKindFile' | 'resultPageArtifactKindUrl'
   tone: TagTone
 }> = {
   pdf: { label: 'resultPageArtifactKindPdf', tone: 'danger' },
   report: { label: 'resultPageArtifactKindReport', tone: 'info' },
   html: { label: 'resultPageArtifactKindHtml', tone: 'warning' },
+  video: { label: 'resultPageArtifactKindVideo', tone: 'success' },
   file: { label: 'resultPageArtifactKindFile', tone: 'neutral' },
   url: { label: 'resultPageArtifactKindUrl', tone: 'outline' },
+}
+
+const VIDEO_FILE_RE = /\.(?:mp4|webm|mov|m4v)(?:[?#].*)?$/i
+
+export function isVideoArtifact(artifact: Pick<DeliveryArtifact, 'kind' | 'mimeType' | 'fileName' | 'url'>): boolean {
+  if (artifact.kind === 'video')
+    return true
+  if (artifact.mimeType?.toLowerCase().startsWith('video/'))
+    return true
+  return VIDEO_FILE_RE.test(artifact.fileName || artifact.url || '')
 }
 
 const RADAR_STATUS_META: Record<ChangeRadarStatus, {
@@ -756,8 +767,9 @@ function ArtifactCard({
   const [expanded, setExpanded] = useState(false)
   const meta = ARTIFACT_KIND_META[artifact.kind]
   const href = safeDeliverableUrl(artifact.url)
+  const isVideo = isVideoArtifact(artifact)
   const previewText = artifact.previewText?.trim() ?? ''
-  const canOpenTab = Boolean(href && (artifact.kind === 'url' || artifact.kind === 'pdf' || artifact.kind === 'html'))
+  const canOpenTab = Boolean(href && (artifact.kind === 'url' || artifact.kind === 'pdf' || artifact.kind === 'html' || isVideo))
   const canDownload = Boolean(href && artifact.kind !== 'url')
 
   return (
@@ -771,7 +783,7 @@ function ArtifactCard({
             {artifact.title}
           </span>
           {artifact.fileName && artifact.fileName !== artifact.title && (
-            <span className="hidden truncate font-mono text-[11px] text-(--dsw-alias-label-tertiary) @min-[520px]:inline" title={artifact.fileName}>
+            <span className="hidden truncate font-mono text-[11px] text-(--dsw-alias-label-tertiary) @min-[720px]:inline" title={artifact.fileName}>
               {artifact.fileName}
             </span>
           )}
@@ -811,6 +823,21 @@ function ArtifactCard({
           )}
         </div>
       </div>
+
+      {isVideo && href && (
+        <div className="border-t border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/20 p-3">
+          <div className="overflow-hidden rounded-lg border border-(--dsw-alias-border-l3) bg-black/85">
+            <video
+              controls
+              playsInline
+              preload="metadata"
+              src={href}
+              aria-label={artifact.title}
+              className="block max-h-[480px] w-full object-contain"
+            />
+          </div>
+        </div>
+      )}
 
       {expanded && previewText && (
         <div className="max-h-120 overflow-auto border-t border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/25 p-4 text-[13px] leading-6 text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]">

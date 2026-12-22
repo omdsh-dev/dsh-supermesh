@@ -31,7 +31,7 @@ export function Project(): ReactNode {
   const [syncError, setSyncError] = useState<string | null>(null)
   const [projectModalState, setProjectModalState] = useState<{ open: boolean, project: ProjectItem | null }>({ open: false, project: null })
   const [addRepoOpen, setAddRepoOpen] = useState(false)
-  const [editRepoTarget, setEditRepoTarget] = useState<RepoItem | null>(null)
+  const [editRepoTarget, setEditRepoTarget] = useState<{ repo: RepoItem, project: ProjectItem | null } | null>(null)
 
   const syncMutation = useMutation({
     mutationFn: () => postApiSupermeshProjectSync(),
@@ -173,7 +173,7 @@ export function Project(): ReactNode {
                       mainAgents={mainAgents}
                       gitlabHost={gitlabHost}
                       onEditProject={item => setProjectModalState({ open: true, project: item })}
-                      onEditRepository={repo => setEditRepoTarget(repo)}
+                      onEditRepository={target => setEditRepoTarget({ repo: target, project: repo ? project : null })}
                     />
                   ))}
                 </ul>
@@ -201,7 +201,8 @@ export function Project(): ReactNode {
 
       <EditRepositoryModal
         open={Boolean(editRepoTarget)}
-        repository={editRepoTarget}
+        repository={editRepoTarget?.repo ?? null}
+        project={editRepoTarget?.project ?? null}
         onClose={() => setEditRepoTarget(null)}
       />
     </section>

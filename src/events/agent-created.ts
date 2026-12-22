@@ -5,11 +5,13 @@ import type { AgentPreset } from '@/ai/preset'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { agents } from '@/ai'
 import { worker } from '@/ai/worker'
+import { db } from '@/database'
 import { chatEnvironment } from '@/service/chat-environment'
 import { inbox } from '@/service/inbox'
 import { memory } from '@/service/memory'
 import { roleModel } from '@/service/role-model'
 import { session } from '@/service/session'
+import { setting } from '@/service/setting'
 import { skill } from '@/service/skill'
 import { worker as workerService } from '@/service/worker'
 
@@ -42,8 +44,19 @@ export async function attachAgentSkills(ctx: Context, agent: Agent, role: NonNul
       const identity = await session.resolve(agent.id)
       return identity?.role === role && ctx.agents.get(agent.id) === agent
     }), 'supermesh:channel-skills')
-    if (role === 'worker')
+    if (role === 'worker') {
       yield await agent.ctx.effect(() => skill.installRole(agent.ctx, 'worker'), 'supermesh:worker-skills')
+      yield await agent.ctx.effect(() => skill.installOptionalWorkerSkill(agent.ctx, 'ui-demo-video', async () => {
+        const identity = await session.resolve(agent.id)
+        if (identity?.role !== 'worker' || ctx.agents.get(agent.id) !== agent)
+          return false
+        const [currentSettings, projectRow] = await Promise.all([
+          setting.load(),
+          identity.projectId ? db.project.findById(identity.projectId) : Promise.resolve(undefined),
+        ])
+        return setting.resolveUiVideoDemo(projectRow, currentSettings)
+      }), 'supermesh:worker-optional-ui-demo-video')
+    }
   }, 'supermesh:agent-skills')
 }
 

@@ -103,13 +103,13 @@ export const visualBlockParameterSpec = {
     },
     artifacts: {
       type: 'array',
-      description: '可供预览或下载的交付产物（如 Markdown 报告、PDF、HTML 预览页或线上 URL）。',
+      description: '可供预览或下载的交付产物（如演示视频 .mp4/.webm/.mov、Markdown 报告、PDF、HTML 预览页或线上 URL）。',
       items: {
         type: 'object',
         additionalProperties: false,
         properties: {
           title: { type: 'string', required: true },
-          kind: { type: 'string', enum: ['pdf', 'report', 'html', 'file', 'url'] },
+          kind: { type: 'string', enum: ['pdf', 'report', 'html', 'video', 'file', 'url'] },
           pathOrUrl: { type: 'string', required: true },
         },
       },

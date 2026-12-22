@@ -16,6 +16,10 @@ export default defineHandler(async () => {
         sessionId = id
       }
     }
-    return { ...item, session: { sessionId, status } }
+    return {
+      ...item,
+      uiVideoDemo: item.uiVideoDemo === null ? null : Boolean(item.uiVideoDemo),
+      session: { sessionId, status },
+    }
   }))
 })

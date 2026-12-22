@@ -1432,4 +1432,9 @@ export const migrations: Record<string, string> = {
     -- CreateIndex
     CREATE UNIQUE INDEX "ticket_media_ticketId_role_path_key" ON "ticket_media"("ticketId", "role", "path");
   `,
+
+  '20261221153316_add_project_ui_video_demo': `
+    -- AlterTable
+    ALTER TABLE "project" ADD COLUMN "uiVideoDemo" BOOLEAN;
+  `,
 }
